@@ -1,10 +1,9 @@
 import type { CatalogView } from "./skills-catalog";
 
 /**
- * A real response captured from the skills-catalog function on 9 Dec 2026 10:14 EET, before the
- * function was deployed: the registry as it stands (37 skills) with availability computed against
- * this project's secrets and its enabled vision model (31 available). It is a saved sample, not
- * live data, and only the fixture source in skills-catalog.ts reads it.
+ * A real response captured from the skills-catalog function on 9 Dec 2026 10:25 EET, matching the
+ * deployed v2 (the registry with the ported design skills): 37 skills, 33 available. It is a saved
+ * sample, not live data, and only USE_SAVED_SKILLS_CATALOG in skills-catalog.ts reads it.
  */
 export const SKILLS_CATALOG_FIXTURE: CatalogView = {
   "families": [
@@ -425,7 +424,7 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
       "labelAr": "التصميم",
       "labelEn": "Design",
       "total": 4,
-      "available": 1,
+      "available": 3,
       "skills": [
         {
           "id": "design.image_prompt",
@@ -441,28 +440,24 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
         {
           "id": "design.infographic",
           "title": "إنفوجرافيك",
-          "description": "يرسم إنفوجرافيك من بيانات المستخدم.",
+          "description": "يرسم إنفوجرافيك أو رسماً بيانياً (أعمدة، خطوط، دائري، حلقي) أو بطاقات أرقام أو خطوات من بيانات المستخدم، ويعيد ملف SVG للتنزيل. استخدمها عندما يعطي المستخدم أرقاماً أو مراحل ويطلب رسماً أو إنفوجرافيك.",
           "family": "design",
-          "runner": "job",
-          "status": "needs_adaptation",
-          "available": false,
-          "reasonAr": "تحتاج نقل جزء من ستوديو إلى هذه المنصة قبل أن تعمل.",
-          "needs": [
-            "the chart renderer that Studio ran in the browser (decorate()) ported to a server-side renderer"
-          ]
+          "runner": "llm",
+          "status": "ported",
+          "available": true,
+          "reasonAr": null,
+          "needs": []
         },
         {
           "id": "design.logo_svg",
           "title": "لوجو SVG",
-          "description": "يبني شعاراً بصيغة SVG.",
+          "description": "يصمم شعاراً بصيغة SVG من وصف المستخدم (اسم المشروع ومجاله وألوانه) ويعيد ملفاً قابلاً للتنزيل والتعديل. لا يولّد صوراً نقطية. استخدمها عندما يطلب المستخدم لوجو أو شعاراً.",
           "family": "design",
-          "runner": "job",
-          "status": "needs_adaptation",
-          "available": false,
-          "reasonAr": "تحتاج نقل جزء من ستوديو إلى هذه المنصة قبل أن تعمل.",
-          "needs": [
-            "the SVG composer is client-side; a server version has to be written"
-          ]
+          "runner": "llm",
+          "status": "ported",
+          "available": true,
+          "reasonAr": null,
+          "needs": []
         },
         {
           "id": "design.website",
@@ -519,7 +514,7 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
   ],
   "counts": {
     "total": 37,
-    "available": 31
+    "available": 33
   },
-  "generatedAt": "2026-12-09T10:14:00.000Z"
+  "generatedAt": "2026-12-09T10:25:00.000Z"
 };
