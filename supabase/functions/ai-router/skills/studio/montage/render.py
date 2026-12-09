@@ -215,14 +215,99 @@ def snap_cuts(secs, T, beats, tol=0.35):
 # ----------------------------------------------------------------------------- type blocks
 
 
-def caption_frames(text, out_dir, seconds, accent_bar=True):
+def _lin(v):
+    c = v / 255.0
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def rel_luminance(rgb):
+    r, g, b = (_lin(v) for v in rgb[:3])
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def bg_limit(text_rgb, ratio=4.5):
+    """The brightest sRGB grey the backdrop may be and still hold `ratio` against this text."""
+    lt = rel_luminance(text_rgb)
+    lb = (lt + 0.05) / ratio - 0.05
+    if lb <= 0:
+        return 0
+    s = 12.92 * lb if lb <= 0.0031308 else 1.055 * (lb ** (1 / 2.4)) - 0.055
+    return max(0, min(255, int(round(s * 255))))
+
+
+def region_level(frame, box, pct=0.85):
+    """The brightness the type will actually sit on: an upper percentile of the pixels behind it.
+
+    Sampled from the rendered shot, not reasoned about from the source image, because the shot has
+    been scaled, zoomed and graded by the time the caption lands on it.
+    """
+    x0, y0, x1, y1 = [int(v) for v in box]
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(frame.width - 1, x1), min(frame.height - 1, y1)
+    if x1 <= x0 or y1 <= y0:
+        return 255
+    crop = frame.crop((x0, y0, x1, y1)).convert("L")
+    hist = crop.histogram()
+    total = float(sum(hist))
+    acc = 0
+    for level in range(256):
+        acc += hist[level]
+        if acc >= total * pct:
+            return level
+    return 255
+
+
+def probe_frame(path, seconds):
+    """One frame of a rendered shot, for measuring what sits behind the caption."""
+    out = os.path.join(TMP, "probe_%d.png" % int(abs(hash((path, round(seconds, 2)))) % 10 ** 8))
+    r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", "%0.3f" % max(0.0, seconds), "-i", path,
+                        "-frames:v", "1", out], capture_output=True, text=True)
+    if r.returncode != 0 or not os.path.exists(out):
+        return None
+    return Image.open(out).convert("RGB")
+
+
+def legibility_scrim(size, peak, block_top=0, strength_floor=0.0):
+    """A shade behind the caption, strong enough that the type keeps a measured contrast ratio.
+
+    `peak` is the alpha the type needs, measured from the frame behind it (0 means the shot is
+    already dark enough and nothing is drawn). The ramp reaches `peak` by the top of the text block
+    and holds it to the bottom edge, so the small kicker gets the same protection as the big line -
+    small type needs more contrast, not less - and the shade has no visible border anywhere.
+    """
+    w, h = size
+    ramp = Image.new("L", (1, h), 0)
+    peak = max(0.0, min(0.94, peak))
+    if peak <= 0.01:
+        return Image.new("RGBA", size, (0, 0, 0, 0))
+    top = max(0, min(h - 1, int(block_top)))
+    for y in range(h):
+        k = 1.0 if y >= top else (y / float(top) if top else 1.0)
+        ramp.putpixel((0, y), int(round(255 * peak * k)))
+    field = ramp.resize((w, h), Image.BICUBIC)
+    scrim = Image.new("RGBA", size, (0, 0, 0, 0))
+    scrim.putalpha(field)
+    return scrim
+
+
+def caption_frames(text, out_dir, seconds, accent_bar=True, bg_probe=None):
     """Kinetic Arabic line, two levels: a small accent kicker, then the line rising word by word.
 
     The kicker is written before a "|" in the customer's text ("الطحن | بنطحن طازة كل صباح").
     Returns (dir, frame_count, x, y) for the overlay input, in frame coordinates.
+
+    The block is sized to the frame, never the other way round: the type shrinks until the line
+    fits inside the margins, and a line that still does not fit at the smallest readable size
+    breaks into two balanced lines. It used to be laid out from a fixed right margin, so on a
+    1080-wide reel a long line simply ran off the left edge. Every frame also carries a soft
+    scrim behind the type, so the caption stays legible on any shot rather than only on dark ones.
     """
-    fnt_main = font("bold", 66)
-    fnt_kick = font("bold", 34)
+    space = 6
+    bar_w, gap = 9, 26
+    margin = 40
+    right = 120
+    room = W - right - 2 * margin  # widest block this frame can hold
+
     parts = [p.strip() for p in str(text).split("|") if p.strip()]
     if not parts:
         return None
@@ -231,60 +316,127 @@ def caption_frames(text, out_dir, seconds, accent_bar=True):
     words = [w for w in main.split() if w]
     if not words:
         return None
-    tiles = [word_bitmap(w, fnt_main, CREAM) for w in words]
-    space = 6
-    widths = [t.width for t in tiles]
-    text_w = sum(widths) + space * (len(words) - 1)
-    main_h = max(t.height for t in tiles)
-    kick = word_bitmap(kicker, fnt_kick, ACCENT) if kicker else None
+
+    def tiles_for(ws, size):
+        fnt = font("bold", size)
+        ts = [word_bitmap(w, fnt, CREAM) for w in ws]
+        return ts, sum(t.width for t in ts) + space * (len(ts) - 1)
+
+    bar_extra = bar_w + gap if accent_bar else 0
+    size = 66
+    row_tiles = None
+    while True:
+        ts, wide = tiles_for(words, size)
+        if wide + bar_extra <= room:
+            row_tiles = [ts]
+            break
+        if size <= 46 and len(words) > 1:
+            best = None
+            for cut in range(1, len(words)):
+                a = tiles_for(words[:cut], size)[1]
+                b = tiles_for(words[cut:], size)[1]
+                if a + bar_extra <= room and b + bar_extra <= room:
+                    err = abs(a - b)
+                    if best is None or err < best[0]:
+                        best = (err, cut)
+            if best:
+                cut = best[1]
+                row_tiles = [tiles_for(words[:cut], size)[0], tiles_for(words[cut:], size)[0]]
+                break
+        if size <= 34:
+            row_tiles = [ts]
+            break
+        size -= 4
+
+    row_w = [sum(t.width for t in ts) + space * (len(ts) - 1) for ts in row_tiles]
+    row_h = [max(t.height for t in ts) for ts in row_tiles]
+    line_gap = 10
+    text_w = max(row_w)
+    main_h = sum(row_h) + line_gap * (len(row_tiles) - 1)
+
+    kick = word_bitmap(kicker, font("bold", 34), ACCENT) if kicker else None
     kick_h = kick.height if kick else 0
     gap_k = 14 if kick else 0
     block_h = kick_h + gap_k + main_h
-
-    bar_w, gap = 9, 26
-    block_w = text_w + (bar_w + gap if accent_bar else 0)
+    block_w = text_w + bar_extra
 
     xs = []
-    cursor = text_w
-    for wdt in widths:
-        cursor -= wdt
-        xs.append(cursor)
-        cursor -= space
+    for ts in row_tiles:
+        cursor, row_xs = text_w, []
+        for tile in ts:
+            cursor -= tile.width
+            row_xs.append(cursor)
+            cursor -= space
+        xs.append(row_xs)
+    ys = []
+    top = margin + kick_h + gap_k
+    for i in range(len(row_tiles)):
+        ys.append(top)
+        top += row_h[i] + line_gap
 
-    margin = 40
-    canvas = Image.new("RGBA", (block_w + 2 * margin, block_h + 2 * margin), (0, 0, 0, 0))
-    x0 = W - 120 - block_w - 2 * margin
-    y0 = H - 140 - block_h - 2 * margin
+    # The overlay is frame-wide and runs to the bottom edge, so the scrim can span the whole
+    # picture: a block-sized overlay would end its ramp inside the frame and draw a visible edge.
+    block_x = W - right - block_w - margin
+    block_y = max(40, H - 140 - block_h - margin)
+    top = max(0, block_y - int((block_h + 2 * margin) * 0.55))
+    canvas = Image.new("RGBA", (W, H - top), (0, 0, 0, 0))
+
+    # What the type will actually sit on, measured from the rendered shot. The small kicker needs a
+    # darker field than the big line (accent is dimmer than cream), so the peak is the worse of the
+    # two: one shade that satisfies both, rather than a mood that satisfies neither.
+    peak = 0.0
+    probe = probe_frame(bg_probe[0], bg_probe[1]) if bg_probe else None
+    if probe is not None:
+        main_box = (block_x, block_y + kick_h + gap_k, block_x + text_w, block_y + block_h)
+        level_main = region_level(probe, main_box)
+        limit_main = bg_limit(CREAM)
+        if level_main > limit_main:
+            peak = max(peak, 1.0 - limit_main / float(level_main))
+        if kick is not None:
+            kick_box = (block_x + text_w - kick.width, block_y, block_x + text_w, block_y + kick_h)
+            level_kick = region_level(probe, kick_box)
+            limit_kick = bg_limit(ACCENT)
+            if level_kick > limit_kick:
+                peak = max(peak, 1.0 - limit_kick / float(level_kick))
+    scrim = legibility_scrim(canvas.size, peak, block_top=block_y - top)
+    ox, oy = block_x, block_y - top
 
     stagger, rise = 4, 11
     total = max(1, int(round(seconds * FPS)))
     out = 12
     os.makedirs(out_dir, exist_ok=True)
+    word_index = 0
     for f in range(total):
-        frame = canvas.copy()
         fade = 1.0 - ease_out((f - (total - out)) / float(out))
+        presence = min(1.0, ease_out((f - 2) / 8.0)) * fade
+        frame = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        if presence > 0.01:
+            frame.alpha_composite(alpha_scale(scrim, presence))
         if accent_bar:
             grow = ease_out((f - 6) / 10.0)
             if grow > 0:
                 bh = int(block_h * 0.66 * grow)
-                by = margin + (block_h - bh) // 2
+                by = oy + (block_h - bh) // 2
                 bar = Image.new("RGBA", (bar_w, max(1, bh)), ACCENT + (235,))
-                frame.alpha_composite(bar, (margin + text_w + gap, by))
+                frame.alpha_composite(bar, (ox + text_w + gap, oy + by))
         if kick:
             k = ease_out((f - 2) / 8.0)
             if k > 0:
-                frame.alpha_composite(alpha_scale(kick, k * fade), (margin + text_w - kick.width, margin + int((1 - k) * 10)))
-        for j, tile in enumerate(tiles):
-            k = ease_out((f - 8 - j * stagger) / float(rise))
-            if k <= 0:
-                continue
-            a = k * fade
-            if a <= 0.01:
-                continue
-            dy = int(round((1.0 - k) * 26))
-            frame.alpha_composite(alpha_scale(tile, a), (margin + xs[j], margin + kick_h + gap_k + dy))
+                frame.alpha_composite(alpha_scale(kick, k * fade), (ox + text_w - kick.width, oy + int((1 - k) * 10)))
+        word_index = 0
+        for i, ts in enumerate(row_tiles):
+            for j, tile in enumerate(ts):
+                k = ease_out((f - 8 - word_index * stagger) / float(rise))
+                word_index += 1
+                if k <= 0:
+                    continue
+                a = k * fade
+                if a <= 0.01:
+                    continue
+                dy = int(round((1.0 - k) * 26))
+                frame.alpha_composite(alpha_scale(tile, a), (ox + xs[i][j], oy + ys[i] + dy))
         frame.save(os.path.join(out_dir, "f%04d.png" % f))
-    return (out_dir, total, x0, y0)
+    return (out_dir, total, 0, top)
 
 
 def title_card(spec, low=False, at=None):
@@ -613,7 +765,8 @@ def main():
         dur = min(max(0.8, secs[i] - T * 0.9), room)
         if dur < 0.9:
             continue
-        block = caption_frames(text[:70], os.path.join(TMP, "cap%d" % i), dur)
+        block = caption_frames(text[:70], os.path.join(TMP, "cap%d" % i), dur,
+                               bg_probe=(shots[i], 0.30 + dur / 2.0))
         if not block:
             continue
         d, n, bx, by = block

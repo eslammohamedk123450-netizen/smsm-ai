@@ -59,6 +59,30 @@ copied word for word from the Studio entries.
    the only npm edge in the tree — is imported on the first PDF a skill builds. Proof: with
    `npm:pdf-lib` made unresolvable, the registry still loads (33 skills), `document.word` still builds
    a docx, and only `document.pdf` fails. A broken skills bundle costs one skill call, not the function.
+7. **`studio/montage/render.py` caption fit and legibility.** Two defects found by watching a real
+   render, both fixed in the engine rather than worked around in a spec:
+   - The caption block was laid out from a fixed right margin, so on a 1080-wide portrait frame a
+     long line ran off the left edge. `caption_frames` now sizes the type to the frame (66px down to
+     34px) and, when it still does not fit, breaks the line into two balanced lines.
+   - Captions had no protection from whatever was under them: on a light shot the words vanished.
+     A fixed shade cannot promise contrast over arbitrary footage, so the shade is now measured:
+     before a caption is drawn, the renderer probes the frame it will sit on, takes an upper
+     percentile of the brightness behind the text box, and computes the alpha that holds 4.5:1
+     against the actual text colour. Cream and the dimmer gold kicker get separate limits, and the
+     shade takes the worse of the two, so small type is protected at least as well as large type.
+     When the shot is already dark enough the shade is not drawn at all. Measured on rendered
+     frames of the test reel: main line 10.9:1, kicker 6.6:1.
+
+## Daytona is a machine, not a dependency
+
+`daytona_render.ts` and `motion_render.ts` only create a sandbox from a snapshot, upload the inputs,
+run the same command a laptop runs, and download the result: `python3 /work/render.py` for the ffmpeg
+path, `npx remotion render` for the motion path. The snapshots (`suly-montage-v1`,
+`suly-montage-motion-v1`) supply ffmpeg, Pillow with raqm, Tajawal, node_modules and chromium, and
+nothing else. Both paths were exercised outside Daytona during this port: a 14.2s 1080x1920 reel with
+Arabic type was built end to end with ffmpeg 8.1, Pillow 12.3 + raqm and Tajawal from Google Fonts.
+Polt's key is therefore a convenience for scale and isolation, not a dependency of the renderer.
+
 
 ## Not ported, and why
 
