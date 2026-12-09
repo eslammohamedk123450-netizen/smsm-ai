@@ -1,9 +1,10 @@
-// The catalog screen must never invent a skill or promise one that cannot run.
+// The catalog screen must never invent a skill, promise one that cannot run, or hide a blocked one
+// without saying why.
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { buildCatalogView, FAMILY_LABELS, type CatalogSkill, type CatalogView } from "./catalog.ts";
-import { CATALOG_ONLY, SKILLS } from "../ai-router/skills/registry.ts";
+import { BLOCKED, CATALOG_ONLY, SKILLS } from "../ai-router/skills/registry.ts";
 
-const REGISTRY = [...SKILLS, ...CATALOG_ONLY];
+const REGISTRY = [...SKILLS, ...BLOCKED.map((entry) => entry.skill), ...CATALOG_ONLY];
 
 function rows(view: CatalogView): CatalogSkill[] {
   return view.families.flatMap((family) => family.skills);
@@ -34,12 +35,22 @@ Deno.test("every family the registry uses has an Arabic label", () => {
   }
 });
 
-Deno.test("ported skills are available with nothing configured", () => {
+Deno.test("registered skills that need no key are available with nothing configured", () => {
   const view = buildCatalogView(NOTHING_CONFIGURED);
-  for (const skill of rows(view).filter((row) => row.status === "ported")) {
+  for (const skill of rows(view).filter((item) => item.state === "live" && item.status === "ported")) {
     assertEquals(skill.available, true, `${skill.id} should run without a key`);
     assertEquals(skill.reasonAr, null);
   }
+});
+
+Deno.test("a blocked skill is never offered, and says why", () => {
+  const view = buildCatalogView({ secretNames: [], hasVisionModel: true });
+  for (const skill of rows(view).filter((item) => item.state === "blocked")) {
+    assertEquals(skill.available, false, `${skill.id} is blocked by the gate but shown as available`);
+    assertEquals((skill.reasonAr ?? "").length > 0, true, `${skill.id} is blocked with no reason`);
+    assertEquals(skill.reasonAr?.includes("اختبار"), true, `${skill.id}: the reason does not mention its test`);
+  }
+  assertEquals(view.counts.blocked, BLOCKED.length);
 });
 
 Deno.test("a missing key greys the skill out and names the key", () => {
@@ -47,8 +58,9 @@ Deno.test("a missing key greys the skill out and names the key", () => {
   const search = row(view, "research.deep_search");
   assertEquals(search.available, false);
   assertEquals(search.reasonAr?.includes("TAVILY_API_KEY"), true);
-  // Ported skills, plus the one skill whose only requirement (a vision model) is met here.
-  const ported = REGISTRY.filter((skill) => skill.status === "ported").length;
+  // Registered skills that need nothing, plus the one skill whose only requirement (a vision model)
+  // is met here.
+  const ported = SKILLS.filter((skill) => skill.status === "ported").length;
   assertEquals(view.counts.available, ported + 1);
   assertEquals(row(view, "reading.ocr").available, true);
   assertEquals(row(view, "reading.invoice_extract").available, false);
@@ -84,10 +96,13 @@ Deno.test("skills that still need platform work stay unavailable and say why", (
     secretNames: ["TAVILY_API_KEY", "VERYFI_CLIENT_ID", "VERYFI_API_KEY"],
     hasVisionModel: true,
   });
-  for (const skill of rows(view).filter((row) => row.status === "needs_adaptation")) {
+  for (const skill of rows(view).filter((item) => item.state === "catalog_only")) {
     assertEquals(skill.available, false, `${skill.id} cannot run yet`);
     assertEquals(typeof skill.reasonAr, "string");
     assertEquals((skill.reasonAr ?? "").length > 0, true);
+  }
+  for (const skill of rows(view).filter((item) => item.status === "needs_adaptation")) {
+    assertEquals(skill.available, false, `${skill.id} cannot run yet`);
   }
 });
 
