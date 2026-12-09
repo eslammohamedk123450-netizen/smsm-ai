@@ -15,6 +15,7 @@ import { resolveAccountName } from "./display-name";
 import { describeProfileSaveOutcome } from "./profile-save-outcome";
 import { addUserFact, deleteUserFact, listUserFacts, MAX_USER_FACTS, USER_FACT_MAX_LENGTH, type UserFact } from "./user-facts";
 import { integrationService, type ToolkitStatus } from "../integrations/integration-service";
+import { ServiceIcon } from "../../components/ui/ServiceIcon";
 import { mintTelegramHandoff, readTelegramLink, unlinkTelegram, type TelegramLinkState } from "./telegram-link";
 
 const TOOLKIT_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
@@ -309,9 +310,7 @@ export default function ProfileDetailsScreen() {
               style={[styles.accountRow, index > 0 && styles.accountRowDivider, { flexDirection: isArabic ? "row-reverse" : "row" }]}
               accessibilityRole="button"
             >
-              <View style={[styles.accountIcon, { backgroundColor: toolkit.connected ? colors.primary + "22" : colors.surface }]}>
-                <Ionicons name={TOOLKIT_ICONS[toolkit.toolkit] ?? "apps-outline"} size={18} color={toolkit.connected ? colors.primary : colors.textMuted} />
-              </View>
+              <ServiceIcon brand={toolkit.toolkit} />
               <View style={[styles.accountCopy, { alignItems: isArabic ? "flex-end" : "flex-start" }]}>
                 <Text style={styles.accountName}>{TOOLKIT_LABELS[toolkit.toolkit] ?? toolkit.toolkit}</Text>
                 <Text style={styles.accountState}>{toolkit.connected ? (isArabic ? "متصل" : "Connected") : (isArabic ? "غير متصل" : "Not connected")}</Text>
@@ -323,9 +322,7 @@ export default function ProfileDetailsScreen() {
 
         <Text style={styles.section}>{isArabic ? "تواصل مع البوت" : "Talk to the bot"}</Text>
         <Pressable onPress={() => void handleTelegramRow()} disabled={telegramBusy || telegramLoading} style={[styles.infoRow, { flexDirection: isArabic ? "row-reverse" : "row" }]} accessibilityRole="button" accessibilityLabel={isArabic ? "ربط تليجرام" : "Telegram link"}>
-          <View style={styles.botIcon}>
-            <Ionicons name="paper-plane" size={17} color={colors.primary} />
-          </View>
+          <ServiceIcon brand="telegram" />
           <View style={[styles.infoCopy, { alignItems: isArabic ? "flex-end" : "flex-start" }]}> 
             <Text style={styles.infoValue}>
               {telegram.linked
@@ -487,15 +484,15 @@ export default function ProfileDetailsScreen() {
 const createStyles = (colors: ThemePalette, isArabic: boolean) => StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   // One narrow centred column on a flat surface: the page itself carries the ground, not cards.
-  content: { width: "100%", maxWidth: 780, alignSelf: "center", padding: 20, paddingBottom: 36, gap: 2 },
+  content: { width: "100%", maxWidth: 780, alignSelf: "center", paddingHorizontal: 20, paddingTop: 12, paddingBottom: 96, gap: 2 },
   header: { alignItems: "center", gap: 12, marginBottom: 10 },
   back: { width: 38, height: 38, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface },
   heading: { flex: 1, color: colors.textPrimary, fontSize: 20, fontWeight: "800", textAlign: isArabic ? "right" : "left" },
-  profileCard: { alignItems: "center", gap: 10, paddingVertical: 12 },
+  profileCard: { alignItems: "center", gap: 12, paddingVertical: 18 },
   editNameButton: { minHeight: 40, flexDirection: isArabic ? "row-reverse" : "row", alignItems: "center", justifyContent: "center", gap: 7 },
   editNameText: { color: colors.primary, fontSize: 12, fontWeight: "700" },
   listCard: { },
-  accountRow: { minHeight: 58, alignItems: "center", gap: 12, paddingVertical: 12 },
+  accountRow: { minHeight: 66, alignItems: "center", gap: 14, paddingVertical: 14 },
   accountRowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider },
   accountIcon: { width: 36, height: 36, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   botIcon: { width: 30, height: 30, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceElevated },
@@ -504,13 +501,13 @@ const createStyles = (colors: ThemePalette, isArabic: boolean) => StyleSheet.cre
   accountState: { color: colors.textMuted, fontSize: 12, textAlign: isArabic ? "right" : "left" },
   nameEditSheet: { gap: 12 },
   nameInput: { minHeight: 48, borderWidth: 1, borderColor: colors.divider, borderRadius: 12, paddingHorizontal: 14, color: colors.textPrimary, backgroundColor: colors.surface, textAlign: isArabic ? "right" : "left" },
-  avatar: { width: 42, height: 42, borderRadius: 21, backgroundColor: colors.surfaceElevated, alignItems: "center", justifyContent: "center", overflow: "hidden" },
-  avatarImage: { width: 42, height: 42, borderRadius: 21 },
-  avatarText: { color: colors.textPrimary, fontSize: 17, fontWeight: "700" },
+  avatar: { width: 58, height: 58, borderRadius: 29, backgroundColor: colors.surfaceElevated, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  avatarImage: { width: 58, height: 58, borderRadius: 29 },
+  avatarText: { color: colors.textPrimary, fontSize: 24, fontWeight: "800" },
   profileCopy: { flex: 1, gap: 4 },
-  name: { color: colors.textPrimary, fontSize: 16, fontWeight: "800" },
-  email: { color: colors.textSecondary, fontSize: 12 },
-  section: { color: colors.textMuted, fontSize: 12, fontWeight: "600", marginTop: 26, marginBottom: 4, textAlign: isArabic ? "right" : "left" },
+  name: { color: colors.textPrimary, fontSize: 19, fontWeight: "800" },
+  email: { color: colors.textMuted, fontSize: 13 },
+  section: { color: colors.textMuted, fontSize: 12, fontWeight: "600", marginTop: 34, marginBottom: 8, textAlign: isArabic ? "right" : "left" },
   knowledgeCard: { gap: 10, paddingVertical: 4 },
   knowledgeRow: { alignItems: "center", justifyContent: "space-between", gap: 10 },
   knowledgeLabel: { color: colors.textSecondary, fontSize: 12, fontWeight: "700" },
@@ -528,11 +525,11 @@ const createStyles = (colors: ThemePalette, isArabic: boolean) => StyleSheet.cre
   factAddButton: { minHeight: 44, paddingHorizontal: 16, borderRadius: 11, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center" },
   factAddDisabled: { opacity: 0.45 },
   factAddText: { color: colors.onPrimary, fontSize: 12, fontWeight: "800" },
-  infoRow: { minHeight: 62, alignItems: "center", justifyContent: "space-between", gap: 12, paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider },
+  infoRow: { minHeight: 68, alignItems: "center", justifyContent: "space-between", gap: 14, paddingVertical: 14, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider },
   infoCopy: { flex: 1, gap: 4 },
   infoValue: { color: colors.textPrimary, fontSize: 12, fontWeight: "700", textAlign: isArabic ? "right" : "left" },
   infoHint: { color: colors.textMuted, fontSize: 10, lineHeight: 16, textAlign: isArabic ? "right" : "left" },
-  actionRow: { minHeight: 52, alignItems: "center", justifyContent: "space-between", paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider },
+  actionRow: { minHeight: 58, alignItems: "center", justifyContent: "space-between", paddingVertical: 14, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider },
   actionText: { color: colors.textPrimary, fontSize: 13, fontWeight: "700" },
   deleteText: { color: colors.textPrimary, fontSize: 13, fontWeight: "700" },
   notice: { color: colors.textMuted, fontSize: 11, lineHeight: 18, textAlign: isArabic ? "right" : "left" },
