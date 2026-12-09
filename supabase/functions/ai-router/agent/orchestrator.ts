@@ -198,6 +198,10 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   const executed = new Set<string>();
   let writeAttempted = false;
   let toolCorrectionUsed = false;
+  let lastUncorrectedRespond: string | null = null;
+  // The answer we refused to accept first time. If the second pass cannot get a decision at all,
+  // this is returned instead of turning a weak answer into a hard failure: the router's no-tool
+  // guard then turns it into an honest refusal, which is better than "no model was available".
 
   for (let index = 0; index < maxSteps; index += 1) {
     if (await options.isCancelled?.()) return { status: "cancelled", steps };
@@ -215,6 +219,12 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         // Never lose the planner's failure reason: the step row is the only place
         // a failed turn can be explained after the fact.
         const planFailure = planError instanceof Error ? planError.message : String(planError ?? "planner_failed");
+        if (toolCorrectionUsed && lastUncorrectedRespond) {
+          const step: AgentLoopStep = { index, kind: "final", status: "completed" };
+          steps.push(step);
+          await options.onStep?.(step);
+          return { status: "completed", answer: lastUncorrectedRespond, steps };
+        }
         const step: AgentLoopStep = { index, kind: "error", status: "failed", error: planFailure.slice(0, 600) };
         steps.push(step);
         await options.onStep?.(step);
@@ -231,6 +241,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       const toolRan = steps.some((item) => item.kind === "tool");
       if (!toolRan && !toolCorrectionUsed && options.toolWorkRequired?.() === true) {
         toolCorrectionUsed = true;
+        lastUncorrectedRespond = decision.answer;
         messages.push({ role: "system", content: toolCorrectionNote(options.tools) });
         console.log(JSON.stringify({ fn: "agent-loop", planner_corrected: "answered_without_tool" }));
         if (await options.isCancelled?.()) return { status: "cancelled", steps };

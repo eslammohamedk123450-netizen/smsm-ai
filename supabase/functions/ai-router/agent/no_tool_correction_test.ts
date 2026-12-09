@@ -78,3 +78,20 @@ Deno.test("no-tool correction: the note names the tools that were actually offer
   assertEquals(note.includes("vault.list"), true);
   assertEquals(note.includes("web.search"), true);
 });
+
+Deno.test("no-tool correction: if the second pass cannot get a decision, the first answer is returned rather than failing the turn", async () => {
+  let calls = 0;
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "إيه اللي في خزنتي؟" }],
+    tools,
+    plan: async () => {
+      calls += 1;
+      if (calls === 1) return { action: "respond", answer: "لا توجد أداة." };
+      throw new Error("no_ready_candidate_within_20000ms");
+    },
+    execute: async () => ({}),
+    toolWorkRequired: () => true,
+  });
+  assertEquals(result.status, "completed");
+  if (result.status === "completed") assertEquals(result.answer, "لا توجد أداة.");
+});
