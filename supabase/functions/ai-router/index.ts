@@ -3354,7 +3354,15 @@ ${evidenceDigest}`]
       resumeSteps: agentLoopResumeSteps,
       async onDecision(decision, index) {
         agentLoopDecisions.set(index, decision);
-        await persistAgentLoopStep(index, "running", { result: { decision } });
+        // The step row is the only place a finished turn can be explained after the fact, and a
+        // planner that answers instead of calling a tool is only diagnosable if we know which
+        // tools it was actually offered.
+        await persistAgentLoopStep(index, "running", {
+          result: {
+            decision,
+            tools_offered: policyTools.filter((tool) => tool.available !== false).map((tool) => tool.name),
+          },
+        });
       },
       confirmedWrite,
       plan,
