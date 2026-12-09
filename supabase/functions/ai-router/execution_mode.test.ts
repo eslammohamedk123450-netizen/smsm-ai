@@ -1,4 +1,4 @@
-import { resolveExecutionMode } from "./execution_mode.ts";
+import { resolveExecutionMode, resolvePublicExecutionMode, resolveRequestExecutionMode } from "./execution_mode.ts";
 
 const base = {
   requestedMode: "auto" as const,
@@ -31,4 +31,58 @@ Deno.test("explicit and legacy modes remain backward compatible", () => {
   if (resolveExecutionMode({ ...base, requestedMode: "chat" }) !== "chat") throw new Error("explicit chat must remain chat");
   if (resolveExecutionMode({ ...base, requestedMode: "agent" }) !== "agent") throw new Error("explicit agent must remain agent");
   if (resolveExecutionMode({ ...base, requestedMode: undefined }) !== "agent") throw new Error("legacy requests must remain Agent-compatible");
+});
+
+Deno.test("a public request that needs a tool reaches the Agent loop", () => {
+  const toolNeed = { ...base, hasConnectorRequest: true };
+  if (resolveRequestExecutionMode(toolNeed) !== "agent") throw new Error("a public tool request must reach Agent mode");
+  if (resolveRequestExecutionMode({ ...toolNeed, requestedMode: undefined }) !== "agent") {
+    throw new Error("a legacy public tool request must reach Agent mode");
+  }
+  if (resolvePublicExecutionMode({ requestedMode: "auto", hasConnectorRequest: true }) !== "agent") {
+    throw new Error("the public decision must open Agent mode for a tool need");
+  }
+});
+
+Deno.test("a public plain chat request stays on direct chat", () => {
+  const plain = [
+    base,
+    { ...base, intent: "simple_task" as const },
+    { ...base, intent: "complex_task" as const },
+    { ...base, hasAttachments: true },
+    { ...base, requiresLiveSearch: true },
+    { ...base, requestedMode: undefined },
+  ];
+  for (const input of plain) {
+    if (resolveRequestExecutionMode(input) !== "chat") {
+      throw new Error("public conversation without a tool need must stay direct chat");
+    }
+  }
+});
+
+Deno.test("a public client cannot force Agent mode without a tool need", () => {
+  if (resolveRequestExecutionMode({ ...base, requestedMode: "agent" }) !== "chat") {
+    throw new Error("a public client must not force Agent mode without a tool need");
+  }
+  if (resolveRequestExecutionMode({ ...base, requestedMode: "agent", hasConnectorRequest: true }) !== "agent") {
+    throw new Error("an explicit Agent request with a tool need must use Agent");
+  }
+});
+
+Deno.test("an explicit chat request stays chat even when a tool is named", () => {
+  if (resolveRequestExecutionMode({ ...base, requestedMode: "chat", hasConnectorRequest: true }) !== "chat") {
+    throw new Error("explicit chat must win over a detected tool need");
+  }
+});
+
+Deno.test("the internal Brain worker keeps its Agent path", () => {
+  if (resolveRequestExecutionMode({ ...base, internalBrainCall: true }) !== "agent") {
+    throw new Error("internal Brain work must keep Agent mode");
+  }
+  if (resolveRequestExecutionMode({ ...base, internalBrainCall: true, intent: "complex_task" }) !== "agent") {
+    throw new Error("internal Brain complex work must keep Agent mode");
+  }
+  if (resolveRequestExecutionMode({ ...base, internalBrainCall: true, requestedMode: "chat" }) !== "chat") {
+    throw new Error("an internal Brain worker that asks for chat must stay chat");
+  }
 });
