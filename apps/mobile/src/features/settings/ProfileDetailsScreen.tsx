@@ -17,6 +17,9 @@ import { addUserFact, deleteUserFact, listUserFacts, MAX_USER_FACTS, USER_FACT_M
 import { integrationService, type ToolkitStatus } from "../integrations/integration-service";
 import { ServiceIcon } from "../../components/ui/ServiceIcon";
 import { mintTelegramHandoff, readTelegramLink, unlinkTelegram, type TelegramLinkState } from "./telegram-link";
+import { describeConnectionsFailure } from "./connections-status";
+import { vaultServiceRow } from "./vault-rows";
+import { vaultService, type VaultEntry } from "../vault/vault-service";
 
 const TOOLKIT_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
   gmail: "mail-outline",
@@ -44,11 +47,14 @@ const KNOWN_TOOLKITS: ToolkitStatus[] = (["gmail", "googlecalendar", "googledriv
   updatedAt: null,
 }));
 
-/** How many service slots this account's vault holds, or null when the count cannot be read. */
-async function listVaultSlots(): Promise<number | null> {
-  const { data, error } = await supabase.rpc("suly_vault_list_self");
-  if (error) return null;
-  return Array.isArray(data) ? data.length : null;
+/** Every service this account keeps a key for, or null when the vault cannot be read. Presence
+ *  only: the list RPC never returns a value. */
+async function listVaultEntries(): Promise<VaultEntry[] | null> {
+  try {
+    return await vaultService.list();
+  } catch {
+    return null;
+  }
 }
 
 export default function ProfileDetailsScreen() {
@@ -71,12 +77,13 @@ export default function ProfileDetailsScreen() {
   const [savingFact, setSavingFact] = useState(false);
   const [connections, setConnections] = useState<ToolkitStatus[]>([]);
   const [connectionsLoading, setConnectionsLoading] = useState(true);
-  const [connectionsError, setConnectionsError] = useState(false);
-  const [vaultSlots, setVaultSlots] = useState<number | null>(null);
+  const [connectionsFailure, setConnectionsFailure] = useState<{ cause: unknown } | null>(null);
+  const [vaultEntries, setVaultEntries] = useState<VaultEntry[] | null>(null);
   const [telegram, setTelegram] = useState<TelegramLinkState>({ linked: false, username: null, firstName: null, linkedAt: null });
   const [telegramLoading, setTelegramLoading] = useState(true);
   const [telegramBusy, setTelegramBusy] = useState(false);
   const name = resolveAccountName(user?.user_metadata?.full_name, profileFullName) ?? "Suly";
+  const connectionsError = connectionsFailure ? describeConnectionsFailure(connectionsFailure.cause, isArabic) : null;
   const avatarUrl = typeof user?.user_metadata?.avatar_url === "string" ? user.user_metadata.avatar_url : null;
 
   // What the assistant remembers is exactly this list plus the account name, so
@@ -107,22 +114,26 @@ export default function ProfileDetailsScreen() {
     void (async () => {
       try {
         const status = await integrationService.getStatus();
-        if (!cancelled) setConnections(status.toolkits.length > 0 ? status.toolkits : KNOWN_TOOLKITS);
-      } catch {
+        if (!cancelled) {
+          setConnections(status.toolkits.length > 0 ? status.toolkits : KNOWN_TOOLKITS);
+          setConnectionsFailure(null);
+        }
+      } catch (cause) {
         // A failed status check is not "nothing to connect": show the services this app can connect,
-        // marked not connected, and say the check failed so the person is not misled.
+        // marked not connected, and say which check failed so the person is not misled. The line only
+        // appears on a real failure, and it names the cause instead of apologising.
         if (!cancelled) {
           setConnections(KNOWN_TOOLKITS);
-          setConnectionsError(true);
+          setConnectionsFailure({ cause });
         }
       } finally {
         if (!cancelled) setConnectionsLoading(false);
       }
       try {
-        const slots = await listVaultSlots();
-        if (!cancelled) setVaultSlots(slots);
+        const entries = await listVaultEntries();
+        if (!cancelled) setVaultEntries(entries);
       } catch {
-        if (!cancelled) setVaultSlots(null);
+        if (!cancelled) setVaultEntries(null);
       }
       try {
         const link = await readTelegramLink();
@@ -299,9 +310,7 @@ export default function ProfileDetailsScreen() {
             <Text style={styles.knowledgeEmpty}>{isArabic ? "مفيش اتصالات متاحة دلوقتي." : "No connectable accounts right now."}</Text>
           ) : null}
           {connectionsError ? (
-            <Text style={styles.knowledgeError}>
-              {isArabic ? "تعذر التحقق من حالة الاتصالات دلوقتي. اللي تحت هو اللي تقدر توصله." : "Could not check the connection status right now. What is listed below is what you can connect."}
-            </Text>
+            <Text style={styles.knowledgeError}>{connectionsError}</Text>
           ) : null}
           {connections.map((toolkit, index) => (
             <Pressable
@@ -351,16 +360,52 @@ export default function ProfileDetailsScreen() {
             </View>
             <Ionicons name="create-outline" size={17} color={colors.textMuted} />
           </Pressable>
-          <Pressable onPress={() => router.push("/vault" as never)} style={[styles.accountRow, styles.accountRowDivider, { flexDirection: isArabic ? "row-reverse" : "row" }]} accessibilityRole="button">
-            <View style={[styles.accountCopy, { alignItems: isArabic ? "flex-end" : "flex-start" }]}>
-              <Text style={styles.accountName}>{isArabic ? "تسجيلات الدخول" : "Logins"}</Text>
-              <Text style={styles.accountState}>{vaultSlots === null ? "—" : (isArabic ? `${vaultSlots} خدمة في الخزنة` : `${vaultSlots} services in the vault`)}</Text>
-            </View>
-            <Ionicons name={isArabic ? "chevron-back" : "chevron-forward"} size={17} color={colors.textMuted} />
-          </Pressable>
           <Pressable onPress={() => router.push("/settings" as never)} style={[styles.accountRow, styles.accountRowDivider, { flexDirection: isArabic ? "row-reverse" : "row" }]} accessibilityRole="button">
             <View style={[styles.accountCopy, { alignItems: isArabic ? "flex-end" : "flex-start" }]}>
               <Text style={styles.accountName}>{isArabic ? "الإعدادات" : "Settings"}</Text>
+            </View>
+            <Ionicons name={isArabic ? "chevron-back" : "chevron-forward"} size={17} color={colors.textMuted} />
+          </Pressable>
+        </View>
+
+        <Text style={styles.section}>
+          {isArabic ? "تسجيلات الدخول" : "Logins"}
+          {vaultEntries && vaultEntries.length > 0 ? (isArabic ? ` · ${vaultEntries.length} خدمة` : ` · ${vaultEntries.length} services`) : ""}
+        </Text>
+        <View style={styles.listCard}>
+          {vaultEntries === null ? (
+            <Text style={styles.knowledgeEmpty}>{isArabic ? "تعذر تحميل الخزنة دلوقتي." : "Could not load the vault right now."}</Text>
+          ) : null}
+          {vaultEntries && vaultEntries.length === 0 ? (
+            <Text style={styles.knowledgeEmpty}>{isArabic ? "مفيش مفاتيح محفوظة في الخزنة لسه." : "No saved keys in the vault yet."}</Text>
+          ) : null}
+          {(vaultEntries ?? []).map((entry, index) => {
+            const row = vaultServiceRow(entry);
+            return (
+              <Pressable
+                key={entry.slotKey}
+                onPress={() => router.push("/vault" as never)}
+                style={[styles.accountRow, index > 0 && styles.accountRowDivider, { flexDirection: isArabic ? "row-reverse" : "row" }]}
+                accessibilityRole="button"
+              >
+                <ServiceIcon brand={row.brand} />
+                <View style={[styles.accountCopy, { alignItems: isArabic ? "flex-end" : "flex-start" }]}>
+                  <Text style={styles.accountName}>{row.service}</Text>
+                  <Text style={styles.accountState}>{row.account ?? (isArabic ? "محفوظ" : "Saved")}</Text>
+                </View>
+                <Ionicons name={isArabic ? "chevron-back" : "chevron-forward"} size={17} color={colors.textMuted} />
+              </Pressable>
+            );
+          })}
+          <Pressable
+            onPress={() => router.push("/vault" as never)}
+            style={[styles.accountRow, (vaultEntries?.length ?? 0) > 0 && styles.accountRowDivider, { flexDirection: isArabic ? "row-reverse" : "row" }]}
+            accessibilityRole="button"
+          >
+            <ServiceIcon brand="key" />
+            <View style={[styles.accountCopy, { alignItems: isArabic ? "flex-end" : "flex-start" }]}>
+              <Text style={styles.accountName}>{isArabic ? "إدارة الخزنة" : "Manage the vault"}</Text>
+              <Text style={styles.accountState}>{isArabic ? "إضافة مفتاح أو سحبه" : "Add a key or take one back"}</Text>
             </View>
             <Ionicons name={isArabic ? "chevron-back" : "chevron-forward"} size={17} color={colors.textMuted} />
           </Pressable>
