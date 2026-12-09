@@ -39,8 +39,17 @@ Deno.test("a public request that needs a tool reaches the Agent loop", () => {
   if (resolveRequestExecutionMode({ ...toolNeed, requestedMode: undefined }) !== "agent") {
     throw new Error("a legacy public tool request must reach Agent mode");
   }
-  if (resolvePublicExecutionMode({ requestedMode: "auto", hasConnectorRequest: true }) !== "agent") {
+  if (resolvePublicExecutionMode({ requestedMode: "auto", hasConnectorRequest: true, requiresLiveSearch: false }) !== "agent") {
     throw new Error("the public decision must open Agent mode for a tool need");
+  }
+});
+
+Deno.test("a public live-search request reaches the Agent loop", () => {
+  if (resolveRequestExecutionMode({ ...base, requiresLiveSearch: true }) !== "agent") {
+    throw new Error("a public live-search request must reach Agent mode");
+  }
+  if (resolvePublicExecutionMode({ requestedMode: "auto", hasConnectorRequest: false, requiresLiveSearch: true }) !== "agent") {
+    throw new Error("the public decision must open Agent mode for a live-search request");
   }
 });
 
@@ -50,7 +59,6 @@ Deno.test("a public plain chat request stays on direct chat", () => {
     { ...base, intent: "simple_task" as const },
     { ...base, intent: "complex_task" as const },
     { ...base, hasAttachments: true },
-    { ...base, requiresLiveSearch: true },
     { ...base, requestedMode: undefined },
   ];
   for (const input of plain) {
@@ -69,9 +77,12 @@ Deno.test("a public client cannot force Agent mode without a tool need", () => {
   }
 });
 
-Deno.test("an explicit chat request stays chat even when a tool is named", () => {
+Deno.test("an explicit chat request stays chat even when a tool or live search is requested", () => {
   if (resolveRequestExecutionMode({ ...base, requestedMode: "chat", hasConnectorRequest: true }) !== "chat") {
     throw new Error("explicit chat must win over a detected tool need");
+  }
+  if (resolveRequestExecutionMode({ ...base, requestedMode: "chat", requiresLiveSearch: true }) !== "chat") {
+    throw new Error("explicit chat must win over a live-search need");
   }
 });
 
