@@ -47,7 +47,9 @@ jobs:
       - name: Export production web app
         working-directory: apps/mobile
         env:
-          EXPO_PUBLIC_WEB_BASE_URL: ""
+          # GitHub Pages serves this project site under /smsm-ai, so the export
+          # must emit asset URLs under that path instead of the host root.
+          EXPO_PUBLIC_WEB_BASE_URL: /smsm-ai
           EXPO_PUBLIC_SUPABASE_URL: https://razvryvazmqvvqkzetuo.supabase.co
           EXPO_PUBLIC_SUPABASE_ANON_KEY: sb_publishable_t5xrzZNN6Uj9zhhBLUYQVg_mj7qPjQL
           EXPO_PUBLIC_EDGE_FUNCTION_BASE_URL: https://razvryvazmqvvqkzetuo.supabase.co/functions/v1
@@ -60,22 +62,26 @@ jobs:
           cp -R apps/mobile/dist/. site/
 
       - name: Verify production export
+        env:
+          EXPO_PUBLIC_WEB_BASE_URL: /smsm-ai
         run: |
           set -euo pipefail
           test -f site/index.html
           test -n "$(find site/_expo/static/js/web -maxdepth 1 -type f -name 'media-catalog-*.js' -print -quit)"
           python3 - <<'PY'
           from pathlib import Path
+          import os
           import re
           site = Path("site")
+          base = os.environ.get("EXPO_PUBLIC_WEB_BASE_URL", "").rstrip("/")
           html = (site / "index.html").read_text(encoding="utf-8")
           scripts = re.findall(r'<script[^>]+src="([^"]+)"', html)
           if not scripts:
               raise SystemExit("No JavaScript bundles found in production index.html")
           for url in scripts:
-              if not url.startswith("/_expo/static/js/web/"):
+              if not url.startswith(f"{base}/_expo/static/js/web/"):
                   raise SystemExit(f"Unexpected production bundle URL: {url}")
-              if not (site / url.lstrip("/")).is_file():
+              if not (site / url[len(base):].lstrip("/")).is_file():
                   raise SystemExit(f"Missing JavaScript bundle: {url}")
           if (site / "preview").exists():
               raise SystemExit("Preview content must not be deployed")
