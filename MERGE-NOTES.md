@@ -40,11 +40,18 @@ this merge is the other lane's.
 
 ## 2. Two request fields the client must send
 
-- `connector_approval_object`: the exact object the card named, in the user's words.
-- `connector_confirm_object`: the user's second yes, naming that same object.
+- `connector_approval_object`: the preview's `object`, echoed byte for byte. Not a string the client
+  builds: the server owns it.
+- `connector_confirm_object`: the user's second yes, naming that same `object`.
 
-Until both arrive, every destructive action refuses with `destructive_confirmation_required`. That is
-correct behaviour, not a bug to work around. Do not soften it to make a delete run.
+The preview the response carries is `connector_approval_preview`: `{ payload, object, object_display,
+effect, question, request_id }`. `object` binds and is echoed; `object_display` is the sentence the
+question says and is never compared; `request_id` is the id the approval is bound to. Render
+`question` as it arrives, and take the id from here rather than from the top-level response: a
+binding read from two places will one day be read from the wrong one.
+
+Until both fields arrive, every destructive action refuses with `destructive_confirmation_required`.
+That is correct behaviour, not a bug to work around. Do not soften it to make a delete run.
 
 ## 3. Four refusal reasons a caller must be able to show a user
 

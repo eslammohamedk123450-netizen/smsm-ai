@@ -2360,15 +2360,31 @@ async function handleRequest(req: Request): Promise<Response> {
     // The tier decides what may even be offered to the planner. A hand-back action (delete, share,
     // invite, spend, account settings) is never offered, whatever the approval state says, and an
     // unclassified write is not offered either: the gate fails closed.
+    // The object string comes from the server, not from the client's own rendering of the preview.
+    // The client echoes this exact string back in connector_approval_object and connector_confirm_object;
+    // its own construction is only the fallback for a request that carries no payload at all.
+    const cardPayloadForPreview = asRecord(body.connector_approval_payload);
+    const previewAction = connectorRequest
+      ? shapeActionFor(classifyIntegrationRequest(latestUserMessage, connectorRequest.toolkit)?.id ?? "", cardPayloadForPreview)
+      : "";
+    const builtPreview = Object.keys(cardPayloadForPreview).length > 0 && previewAction
+      ? buildApprovalPreview(previewAction, cardPayloadForPreview)
+      : null;
+    const connectorApprovalPreview = builtPreview && builtPreview.ok ? builtPreview.preview : null;
+    const connectorObjectRef = (connectorApprovalPreview?.object ?? "")
+      || (typeof body.connector_approval_object === "string" ? body.connector_approval_object : null);
+    const connectorObjectDisplay = connectorApprovalPreview?.object_display ?? null;
+
     const connectorVerdict = connectorRequest
       ? evaluateIntegrationGate({
         text: latestUserMessage,
         integration: connectorRequest.toolkit,
         tool: connectorRequest.intent === "write" ? "connected_app.write" : "connected_app.read",
         approved: confirmedWrite,
-        // The card's exact object, and the user's second yes on it. Both absent until the client
-        // sends them, and a destructive action refuses rather than running on one approval.
-        objectRef: typeof body.connector_approval_object === "string" ? body.connector_approval_object : null,
+        // The server-built object string, and the user's second yes on it. Both absent until the
+        // client sends them, and a destructive action refuses rather than running on one approval.
+        objectRef: connectorObjectRef,
+        objectDisplay: connectorObjectDisplay,
         confirmedObjectRef: typeof body.connector_confirm_object === "string" ? body.connector_confirm_object : null,
       })
       : null;
@@ -2688,7 +2704,8 @@ ${evidenceDigest}`]
             approved: confirmedWrite,
             approvedPayload: comparePayloads ? cardPayload : null,
             payload: comparePayloads ? proposedPayload : null,
-            objectRef: typeof body.connector_approval_object === "string" ? body.connector_approval_object : null,
+            objectRef: connectorObjectRef,
+            objectDisplay: connectorObjectDisplay,
             confirmedObjectRef: typeof body.connector_confirm_object === "string" ? body.connector_confirm_object : null,
           });
           if (!verdict.allowed) throw new Error(`integration_policy_${verdict.reason}`);
@@ -3513,6 +3530,11 @@ ${evidenceDigest}`]
       planner_failure_detail: lastPlannerFailureDetail,
       live_fact_search_skipped: shouldSearchWeb && !loopResult.steps.some((step) => step.kind === "tool" && step.tool === "web.search"),
       route: "agent",
+      // The card's own payload and the exact object string it must echo back. Present only when the
+      // request carried a card payload for an action with a pinned shape.
+      // One object for the client's envelope: the payload, the binding string, the display form and
+      // the request id the approval is bound to, so nothing has to be read from two places.
+      ...(connectorApprovalPreview ? { connector_approval_preview: previewEnvelope(connectorApprovalPreview, billingTaskId) } : {}),
       agent_status: agentCancellationObserved ? "cancelled" : loopResult.status,
       agent_steps: loopResult.steps,
       // A stopped write returns the exact payload it was about to send, bound to
@@ -4094,6 +4116,6 @@ import {
   runComposioReadOnlyTask,
   runComposioWriteTask,
 } from "../_shared/composio.ts";
-import { argumentRefusalReply, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
+import { argumentRefusalReply, buildApprovalPreview, previewEnvelope, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
 import { isLiveFactQuery, isWebSearchRequest, readTavilyApiKey, runTavilySearch } from "../_shared/tavily.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";

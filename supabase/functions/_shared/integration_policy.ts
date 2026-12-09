@@ -549,11 +549,16 @@ export interface IntegrationGateInput {
   /** The payload about to execute. Compared when an approved payload is supplied. */
   payload?: Record<string, unknown> | null;
   /**
-   * The exact object the card named, in the user's words: "الرسالة اللي بعتها لسارة يوم ٥ ديسمبر".
-   * Required for a destructive action, so the second confirmation has something to name back.
+   * The binding string the server built for this exact object. Required for a destructive action;
+   * the user's second yes is compared against it byte for byte.
    */
   objectRef?: string | null;
-  /** What the user's second yes named. It must be that same object, word for word. */
+  /**
+   * The same object in the user's words, used in the question and nowhere else. It is never compared:
+   * a person answers a sentence, and the sentence must not be the thing that binds.
+   */
+  objectDisplay?: string | null;
+  /** What the user's second yes named. It must be that same binding string, word for word. */
   confirmedObjectRef?: string | null;
 }
 
@@ -658,6 +663,7 @@ export function evaluateIntegrationGate(input: IntegrationGateInput): Integratio
         reply: "الإجراء ده مش ممكن يرجع، ومش هعمله قبل ما أوريك الشيء نفسه بالظبط: هو إيه بالظبط اللي هيتأثر؟ حدّده في الكارت الأول.",
       };
     }
+    const objectDisplay = normalize(input.objectDisplay ?? "").trim() || objectRef;
     if (!confirmedObjectRef) {
       return {
         outcome,
@@ -667,7 +673,7 @@ export function evaluateIntegrationGate(input: IntegrationGateInput): Integratio
         needsApproval: false,
         needsDestructiveConfirmation: true,
         reason: "destructive_confirmation_required",
-        reply: destructiveConfirmationQuestion(rule as IntegrationActionRule, objectRef),
+        reply: destructiveConfirmationQuestion(rule as IntegrationActionRule, objectDisplay),
       };
     }
     if (confirmedObjectRef !== objectRef) {
@@ -679,7 +685,7 @@ export function evaluateIntegrationGate(input: IntegrationGateInput): Integratio
         needsApproval: false,
         needsDestructiveConfirmation: true,
         reason: "destructive_confirmation_mismatch",
-        reply: `التأكيد اللي وصلني بيشاور على حاجة تانية («${confirmedObjectRef}»)، والشيء اللي هيتأثر هو «${objectRef}». مش هنفّذ حاجة. لو هو ده المقصود، قول «أيوه» على الاسم اللي في السؤال بالظبط.`,
+        reply: `التأكيد اللي وصلني بيشاور على حاجة تانية، والشيء اللي هيتأثر هو «${objectDisplay}». مش هنفّذ حاجة. لو هو ده المقصود، قول «أيوه» على الاسم اللي في السؤال بالظبط.`,
       };
     }
     return {
@@ -709,10 +715,11 @@ export function evaluateIntegrationGate(input: IntegrationGateInput): Integratio
 /**
  * The second confirmation, in his shape: one plain question that names the exact object and the
  * exact effect. Not a general approval, not a checkbox - a second, explicit yes on this name.
+ * The name in the question is the display form. The binding string is never shown to anyone.
  */
-export function destructiveConfirmationQuestion(rule: IntegrationActionRule, objectRef: string): string {
+export function destructiveConfirmationQuestion(rule: IntegrationActionRule, objectDisplay: string): string {
   const effect = rule.effect ?? rule.label;
-  return `متأكد إنك عايزني ${effect} ${objectRef}؟ الإجراء ده مش ممكن يترجع، ومحتاج «أيوه» تانية على الاسم ده بالظبط.`;
+  return `متأكد إنك عايزني ${effect} ${objectDisplay}؟ الإجراء ده مش ممكن يترجع، ومحتاج «أيوه» تانية على الاسم ده بالظبط.`;
 }
 
 /** The exact steps for the user, prefixed so the agent never sounds like it did the thing. */

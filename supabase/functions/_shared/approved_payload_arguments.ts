@@ -16,15 +16,20 @@ export interface ApprovedShape {
   readonly optional: readonly string[];
   /** Declared value sets. A value outside one refuses and names the field. */
   readonly enums?: Readonly<Record<string, readonly string[]>>;
+  /** The effect in the user's words, used in the second confirmation question. */
+  readonly effect?: string;
 }
 
 /** One action, one shape. There is exactly one payload shape from card to send. */
 export const APPROVED_PAYLOAD_SHAPES: Record<string, ApprovedShape> = {
   "gmail.send": { required: ["to", "subject", "body"], optional: ["cc"] },
-  "gmail.delete": { required: ["message_id"], optional: ["subject"] },
+  "gmail.delete": {
+    effect: "أمسح", required: ["message_id"], optional: ["subject"] },
   "drive.share": { required: ["file_id", "email", "role"], optional: [] },
-  "drive.delete": { required: ["file_id"], optional: ["name"] },
+  "drive.delete": {
+    effect: "أحذف", required: ["file_id"], optional: ["name"] },
   "drive.permissions": {
+    effect: "أغيّر صلاحية",
     required: ["file_id", "email", "role"],
     optional: [],
     enums: { role: ["reader", "commenter", "writer", "remove"] },
@@ -34,11 +39,13 @@ export const APPROVED_PAYLOAD_SHAPES: Record<string, ApprovedShape> = {
   "github.commit": { required: ["repo", "branch", "path", "content", "message"], optional: [] },
   "github.issue": { required: ["repo", "title", "body"], optional: [] },
   "github.merge": {
+    effect: "أدمج",
     required: ["repo", "pull_number"],
     optional: ["method"],
     enums: { method: ["merge", "squash", "rebase"] },
   },
-  "github.fork": { required: ["repo"], optional: ["organization"] },
+  "github.fork": {
+    effect: "أنشر نسخة من", required: ["repo"], optional: ["organization"] },
 };
 
 /** The rule that classified the request names the action; the calendar rules split on all_day. */
@@ -177,6 +184,115 @@ export function buildToolArguments(
     if (!(requiredName in args)) return { ok: false, reason: "missing_required_argument", field: requiredName };
   }
   return { ok: true, args };
+}
+
+function fieldText(payload: Record<string, unknown>, field: string): string {
+  const value = payload[field];
+  return typeof value === "string" ? value : typeof value === "number" ? String(value) : "";
+}
+
+/**
+ * The binding string: what the gate compares and the client echoes back, byte for byte.
+ * The server builds it, once, from the prepared payload. A string built on the client from its own
+ * preview would drift by a separator or a trimmed subject, and every destructive action would then
+ * refuse with nobody able to say why. It is deliberately machine-shaped: it is never shown to anyone.
+ */
+export function objectBindingFor(action: string, payload: Record<string, unknown>): string {
+  const text = (field: string) => fieldText(payload, field);
+  switch (action) {
+    case "gmail.delete":
+      return `gmail.delete:${text("message_id")}`;
+    case "drive.delete":
+      return `drive.delete:${text("file_id")}`;
+    case "drive.permissions":
+      return `drive.permissions:${text("file_id")}:${text("email")}:${text("role")}`;
+    case "github.merge":
+      return `github.merge:${text("repo")}#${text("pull_number")}`;
+    case "github.fork":
+      return `github.fork:${text("repo")}`;
+    default:
+      return "";
+  }
+}
+
+/**
+ * The display form: the object in the user's words, which is what the question says out loud.
+ * It is never compared against anything. A person answers a sentence, not a machine string.
+ */
+export function objectDisplayFor(action: string, payload: Record<string, unknown>): string {
+  const text = (field: string) => fieldText(payload, field);
+  switch (action) {
+    case "gmail.delete": {
+      const subject = text("subject");
+      return subject ? `الرسالة «${subject}» (رقم ${text("message_id")})` : `الرسالة رقم ${text("message_id")}`;
+    }
+    case "drive.delete": {
+      const name = text("name");
+      return name ? `الملف «${name}» (رقم ${text("file_id")})` : `الملف رقم ${text("file_id")}`;
+    }
+    case "drive.permissions":
+      return `«${text("email")}» على الملف رقم ${text("file_id")}`;
+    case "github.merge":
+      return `طلب السحب رقم ${text("pull_number")} في ${text("repo")}`;
+    case "github.fork":
+      return `الريبو ${text("repo")}`;
+    default:
+      return "";
+  }
+}
+
+export interface ApprovalPreview {
+  /** The payload that will execute: shape-checked, card-only empties dropped. */
+  payload: Record<string, unknown>;
+  /** The binding string. The gate compares this; the client echoes it back verbatim. */
+  object: string;
+  /** The object in the user's words. The question says this. Never compared, never echoed as a binding. */
+  object_display: string;
+  /** The effect in the user's words, from the rule. */
+  effect: string;
+  /** The question to show, built here so it cannot differ from what the gate compares. */
+  question: string;
+}
+
+export type PreviewResult =
+  | { ok: true; preview: ApprovalPreview }
+  | { ok: false; reason: string; field?: string; value?: string };
+
+/**
+ * Build the approval preview for one action: the binding string, the display form, the effect and
+ * the question, all from the same prepared payload the gate will compare against.
+ */
+export function buildApprovalPreview(action: string, payload: unknown): PreviewResult {
+  const prepared = prepareApprovedPayload(action, payload);
+  if (!prepared.ok) return prepared;
+  const shape = APPROVED_PAYLOAD_SHAPES[action];
+  const effect = shape?.effect ?? "";
+  const object = objectBindingFor(action, prepared.payload);
+  const object_display = objectDisplayFor(action, prepared.payload);
+  return {
+    ok: true,
+    preview: {
+      payload: prepared.payload,
+      object,
+      object_display,
+      effect,
+      question: object_display
+        ? `متأكد إنك عايزني ${effect} ${object_display}؟ الإجراء ده مش ممكن يترجع، ومحتاج «أيوه» تانية على الاسم ده بالظبط.`
+        : "",
+    },
+  };
+}
+
+/**
+ * The envelope the client builds from: the preview plus the id the approval is bound to, so
+ * everything the client needs arrives in one object instead of being read from two places. The id
+ * is the one the client already sends; it is not a secret, it is the binding.
+ */
+export function previewEnvelope(
+  preview: ApprovalPreview,
+  requestId: string,
+): ApprovalPreview & { request_id: string } {
+  return { ...preview, request_id: requestId };
 }
 
 /** The refusal, naming the field, in the user's language. */

@@ -117,6 +117,25 @@ tool's published schema, and only through the declared alias table in
 - Validation happens before the stop: the card is only shown a payload that already passed the shape
   and argument checks, so the object the user approves is one that can actually run.
 
+### The preview the card renders
+
+The server builds the preview, and the client renders it. It never builds the binding string itself:
+a string assembled on the client from its own preview would drift by a separator or a trimmed
+subject, and every destructive action would then refuse with nobody able to say why.
+
+| Field | What it is | Who uses it |
+| --- | --- | --- |
+| `payload` | the prepared payload: shape-checked, card-only empties already dropped | the card, and the call |
+| `object` | the binding string, machine-shaped, e.g. `gmail.delete:18c2f9`, `drive.permissions:1AbC:a@x.com:remove` | the gate compares it; the client echoes it back |
+| `object_display` | the same object in the user's words, e.g. «الرسالة «فاتورة نوفمبر» (رقم 18c2f9)» | the question says it, and nothing compares it |
+| `effect` | the verb in the user's words, from the rule | the question |
+| `question` | the whole second-confirmation question, built here | shown to the user as it is |
+| `request_id` | the id the approval is bound to | the envelope the client builds, from one object |
+
+The client sends `object` back in both `connector_approval_object` and `connector_confirm_object`. A
+test proves the display form never satisfies the comparison, so the sentence a person reads can never
+become the key that binds.
+
 ### The bridge: declared per-slug mappings
 
 The card shape is ours. The vendor schema is theirs. The bridge between them is declared, per family
@@ -393,6 +412,10 @@ suite was run, and the listed test failed. The source was restored and the suite
 | A mapping declared for one slug is applied to every slug in the family | a per-slug declared mapping bridges the card to the vendor, and only for that slug |
 | A mapping leaks across families | a per-slug declared mapping bridges the card to the vendor, and only for that slug |
 | The message id stops being required for a delete | a destructive action names its exact object, and a card-only field never blocks it |
+| The display form becomes the binding string | the preview carries the binding string and the display form, and only one of them binds |
+| The question says the binding string | the preview carries the binding string and the display form... ; every destructive rule and its pinned shape agree on the effect and the question |
+| The gate compares against the display form | the preview carries the binding string and the display form, and only one of them binds |
+| The preview carries the raw payload instead of the prepared one | the preview carries the binding string and the display form, and only one of them binds |
 
 Run the suite:
 
