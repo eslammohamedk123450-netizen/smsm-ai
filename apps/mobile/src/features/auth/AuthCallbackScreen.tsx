@@ -8,6 +8,8 @@ import { mapAuthError } from "./auth-errors";
 import { parseAuthCallbackUrl } from "./auth-callback";
 import { useAuth } from "./auth-provider";
 import { authService } from "./auth-service";
+import { clearPendingInvite, readPendingInvite } from "../invites/invite-pending";
+import { acceptInvite } from "../invites/invites-service";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 
@@ -70,6 +72,16 @@ export default function AuthCallbackScreen() {
       // The database trigger creates the profile. A profile refresh is best-effort:
       // it must never discard a valid session or prevent the user from entering the app.
       void authService.syncProfile(sessionData.session.user).catch(() => undefined);
+
+      // Somebody who arrived through an invite link carries its code through the Google round trip.
+      // Spending it here is what turns that link into an account; a refused or already-spent invite
+      // never blocks entry, it only means there was nothing left to do.
+      const pendingInvite = await readPendingInvite();
+      if (pendingInvite) {
+        await acceptInvite(pendingInvite).catch(() => undefined);
+        await clearPendingInvite();
+      }
+
       setCallbackStatus("finished");
       router.replace("/home");
     } catch (cause) {
