@@ -21,10 +21,15 @@ export function planMontage(input: MontagePlanInput) {
   const transitionSeconds = Number.isFinite(transition) ? transition : 1;
   const total = shots.reduce((a, b) => a + b, 0) - transitionSeconds * Math.max(0, shots.length - 1);
   const problems: string[] = [];
+  // A clip with no duration used to be counted as zero, which made a two-clip plan come out at -1
+  // second and still pass. A plan the engine cannot render must never be reported as sound.
+  const withoutDuration = shots.filter((seconds) => !Number.isFinite(seconds) || seconds <= 0).length;
   if (timeline.length < 1) problems.push("لا توجد مقاطع في الخطة.");
   if (timeline.length > 8) problems.push("الحد الأقصى 8 مقاطع.");
+  if (withoutDuration > 0) problems.push(`${withoutDuration} مقطع بلا مدة صالحة بالثواني.`);
   if (shots.some((s) => s > CAP_SHOT_SECONDS)) problems.push(`كل مقطع لحد ${CAP_SHOT_SECONDS} ثانية.`);
   if (total > CAP_TOTAL_SECONDS + 0.01) problems.push(`الفيلم كله لحد ${CAP_TOTAL_SECONDS} ثانية.`);
+  if (withoutDuration === 0 && total <= 0) problems.push("المدة النهائية صفر: راجع مدد المقاطع وانتقالاتها.");
   return { seconds: Math.round(total * 10) / 10, shots: timeline.length, problems };
 }
 
