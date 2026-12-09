@@ -253,7 +253,7 @@ function createStyles(colors: ThemePalette) { return StyleSheet.create({
   brandMark: { width: 42, height: 42, borderRadius: 13, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center" },
   brandMarkText: { color: colors.onPrimary, fontSize: 25, fontWeight: "900" },
   brand: { color: colors.textPrimary, fontSize: 30, fontWeight: "900", letterSpacing: 2 },
-  tagline: { color: colors.textMuted, fontSize: 11, textAlign: "center", marginBottom: 24, letterSpacing: 0.2 },
+  tagline: { color: colors.textMuted, fontSize: 11, textAlign: "center", marginBottom: 24, letterSpacing: 0.2, direction: "ltr", writingDirection: "ltr" },
   heading: { color: colors.textPrimary, fontSize: 22, fontWeight: "700", textAlign: "right", marginBottom: 16 },
   input: { width: "100%", height: 52, borderRadius: 12, borderWidth: 1, borderColor: colors.inputBorder, backgroundColor: colors.inputBackground, color: colors.textPrimary, paddingHorizontal: 14, marginBottom: 12, textAlign: "auto" },
   codeInput: { textAlign: "center", fontSize: 24, letterSpacing: 8, fontWeight: "700" },
