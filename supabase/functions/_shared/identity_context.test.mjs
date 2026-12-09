@@ -11,7 +11,7 @@ import {
   isIdentityQuestion,
 } from "./identity_context.ts";
 
-test("SULY identity remains consistent, useful, and professional", () => {
+test("سولينا identity remains consistent, useful, and professional", () => {
   const context = buildSulyIdentityContext();
   assert.ok(context.systemPrompt.includes("هوية ثابتة"));
   assert.ok(context.systemPrompt.includes("لا تكرر التحية"));
@@ -38,7 +38,7 @@ test("identity query and company answers are deterministic", () => {
   assert.equal(getIdentityAnswer("شركة Suly-Technologies دي بتاعة مين؟"), COMPANY_ANSWER_TEXT);
   assert.equal(getIdentityAnswer("كلمني عن Suly-Technologies"), COMPANY_ANSWER_TEXT);
   assert.equal(getIdentityAnswer("مين مؤسس الشركة؟"), COMPANY_ANSWER_TEXT);
-  assert.ok(IDENTITY_ANSWER_TEXT.includes("أنا SULY"));
+  assert.ok(IDENTITY_ANSWER_TEXT.includes("أنا سولينا"));
   assert.ok(CREATOR_ANSWER_TEXT.includes("المهندس إسلام محمد البدوي"));
   assert.equal(COMPANY_ANSWER_TEXT, "Suly-Technologies شركة تقنية تعمل على تطوير منتجات وبرمجيات وحلول ذكاء اصطناعي.");
   assert.equal(INACTIVE_UNKNOWN_ANSWER, "لا أملك معلومات حول ذلك.");

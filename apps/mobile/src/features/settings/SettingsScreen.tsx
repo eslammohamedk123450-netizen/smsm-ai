@@ -94,7 +94,7 @@ export default function SettingsScreen() {
     } catch (cause) { show(cause instanceof Error ? cause.message : "تعذر استعادة المحادثة.", "error"); }
   };
 
-  const name = resolveAccountName(user?.user_metadata?.full_name, profileFullName) ?? "Suly";
+  const name = resolveAccountName(user?.user_metadata?.full_name, profileFullName) ?? "سولينا";
   const avatarUrl = typeof user?.user_metadata?.avatar_url === "string" ? user.user_metadata.avatar_url : null;
   const back = () => { if (router.canGoBack()) router.back(); else router.replace("/home"); };
 
