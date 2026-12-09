@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import * as Clipboard from "expo-clipboard";
 import { useRouter } from "expo-router";
 import { PremiumText as Text } from "../../components/ui/PremiumText";
 import { BottomSheet } from "../../components/ui/BottomSheet";
@@ -12,6 +11,7 @@ import { useAppLocale } from "../../theme/LocaleProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { supabase } from "../../lib/supabase/client";
 import { resolveAccountName } from "./display-name";
+import { checkDisplayName } from "./name-sanity";
 import { describeProfileSaveOutcome } from "./profile-save-outcome";
 import { addUserFact, deleteUserFact, listUserFacts, MAX_USER_FACTS, USER_FACT_MAX_LENGTH, type UserFact } from "./user-facts";
 import { integrationService, type ToolkitStatus } from "../integrations/integration-service";
@@ -83,7 +83,9 @@ export default function ProfileDetailsScreen() {
   const [telegram, setTelegram] = useState<TelegramLinkState>({ linked: false, username: null, firstName: null, linkedAt: null });
   const [telegramLoading, setTelegramLoading] = useState(true);
   const [telegramBusy, setTelegramBusy] = useState(false);
-  const name = resolveAccountName(user?.user_metadata?.full_name, profileFullName) ?? "Solina";
+  const accountName = resolveAccountName(user?.user_metadata?.full_name, profileFullName);
+  const name = accountName ?? "Solina";
+  const nameIssue = useMemo(() => checkDisplayName(accountName), [accountName]);
   const connectionsError = connectionsFailure ? describeConnectionsFailure(connectionsFailure.cause, isArabic) : null;
   const avatarUrl = typeof user?.user_metadata?.avatar_url === "string" ? user.user_metadata.avatar_url : null;
 
@@ -263,16 +265,6 @@ export default function ProfileDetailsScreen() {
     }
   };
 
-  const copyUserId = async () => {
-    if (!user?.id) return;
-    try {
-      await Clipboard.setStringAsync(user.id);
-      show(isArabic ? "تم نسخ معرف المستخدم." : "User ID copied.", "success");
-    } catch {
-      show(isArabic ? "تعذر نسخ المعرف." : "Could not copy the ID.", "error");
-    }
-  };
-
   const doLogout = async () => {
     setLoggingOut(true);
     try {
@@ -441,6 +433,22 @@ export default function ProfileDetailsScreen() {
             <Text style={styles.knowledgeLabel}>{isArabic ? "الاسم اللي بينادي بيه" : "The name it calls you"}</Text>
             <Text style={styles.knowledgeValue}>{name}</Text>
           </View>
+          <Text style={styles.namePreview}>
+            {nameIssue === "empty"
+              ? (isArabic
+                  ? "المساعد مش هيعرف يناديك باسم لسه. اكتب اسمك من «تعديل الاسم» فوق."
+                  : "The assistant has no name to call you yet. Set one from the edit button above.")
+              : (isArabic
+                  ? `المساعد هيسلم عليك كده: «أهلاً يا ${name.trim()}»`
+                  : `The assistant will greet you like this: "Hi ${name.trim()}"`)}
+          </Text>
+          {nameIssue === "default" || nameIssue === "implausible" ? (
+            <Text style={styles.namePreviewWarning}>
+              {isArabic
+                ? "الاسم ده شكله مش اسم حقيقي. عدّله فوق عشان المساعد يناديك باسمك إنت."
+                : "This does not look like a real name. Change it above so the assistant calls you by your own name."}
+            </Text>
+          ) : null}
           <Text style={styles.knowledgeHint}>
             {isArabic
               ? "المساعد بيستخدم الاسم ده والحقائق اللي تحت بس. مش بيستنتج حاجة من إيميلك ولا من كلامك، وكل حساب بيشوف بياناته لوحده."
@@ -482,15 +490,6 @@ export default function ProfileDetailsScreen() {
           {facts.length >= MAX_USER_FACTS ? <Text style={styles.knowledgeHint}>{isArabic ? "وصلت للحد الأقصى للحقائق المحفوظة." : "You have reached the saved-facts limit."}</Text> : null}
           {factsError ? <Text style={styles.knowledgeError}>{factsError}</Text> : null}
         </View>
-
-        <Text style={styles.section}>{isArabic ? "معرف المستخدم" : "User ID"}</Text>
-        <Pressable onPress={() => void copyUserId()} style={[styles.infoRow, { flexDirection: isArabic ? "row-reverse" : "row" }]} accessibilityRole="button">
-          <View style={[styles.infoCopy, { alignItems: isArabic ? "flex-end" : "flex-start" }]}>
-            <Text style={styles.infoValue} selectable>{user?.id ?? "—"}</Text>
-            <Text style={styles.infoHint}>{isArabic ? "اضغط لنسخ المعرف" : "Tap to copy ID"}</Text>
-          </View>
-          <Ionicons name="copy-outline" size={19} color={colors.textSecondary} />
-        </Pressable>
 
         <Text style={styles.section}>{isArabic ? "الأجهزة المتصلة" : "Connected devices"}</Text>
         <View style={[styles.infoRow, { flexDirection: isArabic ? "row-reverse" : "row" }]}>
@@ -581,6 +580,20 @@ const createStyles = (colors: ThemePalette, isArabic: boolean) => StyleSheet.cre
   knowledgeRow: { alignItems: "center", justifyContent: "space-between", gap: 10 },
   knowledgeLabel: { color: colors.textSecondary, fontSize: 12, fontWeight: "700" },
   knowledgeValue: { color: colors.textPrimary, fontSize: 14, fontWeight: "800" },
+  namePreview: {
+    color: colors.textPrimary,
+    fontSize: 14,
+    lineHeight: 22,
+    marginTop: 4,
+    textAlign: isArabic ? "right" : "left",
+  },
+  namePreviewWarning: {
+    color: "#B45309",
+    fontSize: 13,
+    lineHeight: 20,
+    marginTop: 6,
+    textAlign: isArabic ? "right" : "left",
+  },
   knowledgeHint: { color: colors.textMuted, fontSize: 11, lineHeight: 18, textAlign: isArabic ? "right" : "left" },
   knowledgeEmpty: { color: colors.textSecondary, fontSize: 12, lineHeight: 20, textAlign: isArabic ? "right" : "left" },
   knowledgeState: { flexDirection: "row", alignItems: "center", gap: 8 },
