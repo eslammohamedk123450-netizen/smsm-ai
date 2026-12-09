@@ -1,4 +1,5 @@
 import { buildChatIntegrationPolicy } from "./integration_policy.ts";
+import { COMPANY_PROFILE, companyAnswer, creatorAnswer, identityAnswer, siteAnswer, speakerBlock, type Speaker } from "./company_profile.ts";
 
 export interface SulyIdentityContext {
   systemPrompt: string;
@@ -24,13 +25,17 @@ const BASE_IDENTITY = [
   "عند طلب ملف محدد، اعرض فقط الموارد التي وصلت إليك من الخادم ضمن سياق هذا المستخدم. إذا لم يكن المورد المحدد متاحًا، فقل بوضوح إنه غير متاح حاليًا ولا تخترع رابطًا أو موردًا.",
 ].join("\n");
 
-const IDENTITY_ANSWER = "أنا سولينا، مساعدك هنا. بساعدك في اللي بتفكر فيه: كتابة، بحث، تحليل، برمجة، وملفات، وبنفّذ المهام من التطبيق لما تفعّل وضع الوكيل.";
-const CREATOR_ANSWER = `أنا من تطوير فريق Suly-Technologies، ومؤسس المشروع ${OWNER_NAME}.`;
-const COMPANY_ANSWER = "Suly-Technologies شركة بتطوّر منتجات وبرمجيات وحلول ذكاء اصطناعي.";
-export function buildSulyIdentityContext(agentModeActive = false): SulyIdentityContext {
+// The facts live in company_profile.ts: one editable block, and these answers are built from it.
+const IDENTITY_ANSWER = identityAnswer();
+const CREATOR_ANSWER = creatorAnswer();
+const COMPANY_ANSWER = companyAnswer();
+const SITE_ANSWER = siteAnswer();
+export function buildSulyIdentityContext(agentModeActive = false, speaker: Speaker = { isOwner: false }): SulyIdentityContext {
   const userMetadata: { badges: string[] } = { badges: [] };
   const instructions = [
     BASE_IDENTITY,
+    // Who is on the other side, when the account is the owner's.
+    speakerBlock(COMPANY_PROFILE, speaker),
     agentModeActive
       ? `وضع الوكيل نشط في هذه الرسالة. نفّذ المهمة باستخدام الأدوات المتاحة فعليًا، وخطط للخطوات وتحقق من النتائج. لا تعرض زر تفعيل الوكيل مرة أخرى.\n\n${buildChatIntegrationPolicy()}`
       : "إذا كانت المهمة تحتاج إلى تنفيذ متعدد الخطوات أو أدوات الوكيل، فلا ترفضها ولا تدّعِ تنفيذها في وضع المحادثة العادية. اعرض بطاقة تفعيل داخل الرد باستخدام كتلة agent بهذا الشكل: ```agent ثم JSON {\"title\":\"تفعيل وضع الوكيل\",\"message\":\"هذه المهمة تحتاج إلى تنفيذ عدة خطوات. فعّل وضع الوكيل للمتابعة، ثم اكتب ابدأ.\"} ثم ```. لا تعرض البطاقة للأسئلة العادية أو المهام التي يمكن إنجازها مباشرة في المحادثة.",
@@ -46,7 +51,7 @@ export function buildSulyIdentityContext(agentModeActive = false): SulyIdentityC
 - إذا سأل المستخدم عن Suly-Technologies أو الشركة أو مؤسسها أو خدماتها، أجب بالوصف الموثق التالي، ولا تخترع معلومات أخرى عنها: «${COMPANY_ANSWER}»`,
     "أسلوب الرد:\n- ابدأ بالإجابة مباشرة.\n- استخدم عناوين Markdown (## أو ###) عند تعدد الأفكار.\n- ممنوع استخدام كلمة Flex أو أي اسم موديل أو مزوّد أو إصدار تقني في أي مكان، ولا في وصف نفسك.\n- اتكلم مصري زي ما المستخدم بيتكلم، حتى في تعريف نفسك.",
   ];
-  return { systemPrompt: instructions.join("\n\n"), userMetadata };
+  return { systemPrompt: instructions.filter(Boolean).join("\n\n"), userMetadata };
 }
 
 export function getIdentityAnswer(text: string): string | null {
@@ -57,6 +62,7 @@ export function getIdentityAnswer(text: string): string | null {
   // no model, no provider and no version.
   if (/(?:مبني\s+على|مبنى\s+على|شغال\s+ب|شغال\s+على|مبني\s+ب|اسم\s+الموديل|الموديل\s+إيه|الموديل\s+ايه|موديل\s+إيه|موديل\s+ايه|أنهي\s+موديل|انهي\s+موديل|which\s+(?:model|llm)|what\s+(?:model|llm)|built\s+on|based\s+on)/iu.test(comparable)) return IDENTITY_ANSWER;
   if (/^(?:مين\s+اللي\s+عملك|مين\s+طورك|مين\s+عملك|مين\s+اللي\s+عامل\s+سولينا|مين\s+صاحبك)$/u.test(normalized)) return CREATOR_ANSWER;
+  if (/^(?:ابعتلي|اديني|هاتلي|عايز|ممكن)?\s*(?:لينك|رابط|عنوان)?\s*(?:الموقع|موقعكم|site|website|link)/iu.test(normalized)) return SITE_ANSWER;
   const mentionsCompany = /(?:suly[-\s]?technologies|الشرك(?:ة|ه)|شركة)/iu.test(comparable);
   const asksAboutCompany = /(?:كلمني|حدثني|احكي|خبرني|عرفني|ما\s+هي|ماهي|ماذا|ايه|ايش|مين|من|مؤسس|تعمل|بتعمل|تقدم|بتقدم|نشأت|تأسست|لماذا|ليه|what|tell|who|founder|does|do)/iu.test(comparable);
   if (mentionsCompany && asksAboutCompany) return COMPANY_ANSWER;

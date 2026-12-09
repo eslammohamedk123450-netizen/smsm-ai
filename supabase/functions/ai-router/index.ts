@@ -6,7 +6,8 @@ import { prepareAgentMemory, saveAgentMemory } from "./agent/memory.ts";
 import { activationOutcomeMessage, parseActivationCommand, shouldReportActivationFailure } from "../_shared/activation_command.ts";
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "../_shared/feature_flags.ts";
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
-import { buildSulyIdentityContext, getIdentityAnswer, getSulyProductAnswer, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
+import { buildSulyIdentityContext, getIdentityAnswer, getSulyProductAnswer, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
+import { filterModelMentions } from "../_shared/identity_filter.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks, cacheScopeForPersonalContext } from "../_shared/user_identity.ts";
 import { loadStatedFacts } from "../_shared/user_facts.ts";
@@ -695,6 +696,9 @@ async function handleRequest(req: Request): Promise<Response> {
   }
   if (!profile) return jsonResponse({ error: "Application profile is missing. Sign out and sign in again." }, 403);
   if (profile.is_banned) return jsonResponse({ error: "This account is suspended." }, 403);
+  // The owner of the account is the founder, and the agent knows who it is talking to.
+  const { data: ownerRow } = await supabase.from("suly_admins").select("user_id").eq("user_id", user.id).maybeSingle();
+  const speakerIsOwner = Boolean(ownerRow);
   // TEMPORARY BASIC CHAT MODE:
   // Subscription tiers and plan entitlements are intentionally bypassed.
   // Keep authentication, account suspension, provider credentials, model
@@ -1028,7 +1032,7 @@ async function handleRequest(req: Request): Promise<Response> {
   let selectedProfileKey: string | null = null;
   const maxOutputChars = outputLimitForRequest(mind.intent, latestUserMessage, maxTokens);
   const streamRequested = body.stream === true;
-  const identityContext = buildSulyIdentityContext(executionMode === "agent");
+  const identityContext = buildSulyIdentityContext(executionMode === "agent", { isOwner: speakerIsOwner, name: profile.full_name ?? null });
   const userMetadata = identityContext.userMetadata;
   let systemPrompt = basicChatOnly ? "" : identityContext.systemPrompt;
   let workspaceId: string | null = null;
@@ -2107,7 +2111,7 @@ async function handleRequest(req: Request): Promise<Response> {
       user_metadata: userMetadata,
     };
     await finishAiRequest("completed", messageId, messageId ? null : cached.responseText, info);
-    const cachedSafe = guardFileClaims(cached.responseText, [], latestUserMessage).text;
+    const cachedSafe = filterModelMentions(guardFileClaims(cached.responseText, [], latestUserMessage).text, IDENTITY_ANSWER_TEXT).text;
     if (streamRequested) return sseTextResponse(cachedSafe, info, req);
     return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content: cachedSafe } }] } }, 200, req);
   }
@@ -2539,7 +2543,7 @@ async function handleRequest(req: Request): Promise<Response> {
     await updateTaskLedger(resultStepKey, "running");
     const rawMerged = mergePartAnswers(partResults);
     const limitedMerged = applyFinalOutputLimit(rawMerged, maxOutputChars);
-    const merged = guardFileClaims(limitedMerged.content, [], latestUserMessage).text;
+    const merged = filterModelMentions(guardFileClaims(limitedMerged.content, [], latestUserMessage).text, IDENTITY_ANSWER_TEXT).text;
     const mergedModel = bestCandidate;
     const messageId = mergedModel
       ? await persistAssistant(supabase, conversationId, user.id, billingTaskId, mergedModel, merged)
@@ -3915,6 +3919,10 @@ ${evidenceDigest}`]
       ? { ...selected, inputTokens: plannerInputTokens + summarizerInputTokens, outputTokens: plannerOutputTokens + summarizerOutputTokens }
       : null;
     content = guardFileClaims(content, producedFiles, latestUserMessage).text;
+    // The hard filter, after every other rewrite: a reply that names a model or the company that
+    // made it loses those sentences here, and an answer that was only about the model becomes the
+    // identity answer instead of a redaction.
+    content = filterModelMentions(content, IDENTITY_ANSWER_TEXT).text;
     // A link turn that reached the loop was not read: any summary of it would be invention, so the
     // reply is the failure sentence instead. (The pre-route normally answers these before the loop;
     // this is the belt for every other path into it.)

@@ -39,8 +39,11 @@ test("identity query and company answers are deterministic", () => {
   assert.equal(getIdentityAnswer("كلمني عن Suly-Technologies"), COMPANY_ANSWER_TEXT);
   assert.equal(getIdentityAnswer("مين مؤسس الشركة؟"), COMPANY_ANSWER_TEXT);
   assert.ok(IDENTITY_ANSWER_TEXT.includes("أنا سولينا"));
-  assert.ok(CREATOR_ANSWER_TEXT.includes("المهندس إسلام محمد البدوي"));
-  assert.equal(COMPANY_ANSWER_TEXT, "Suly-Technologies شركة بتطوّر منتجات وبرمجيات وحلول ذكاء اصطناعي.");
+  assert.ok(CREATOR_ANSWER_TEXT.includes("إسلام محمد"));
+  assert.ok(COMPANY_ANSWER_TEXT.includes("Suly Technologies"));
+  assert.ok(COMPANY_ANSWER_TEXT.includes("2025"));
+  assert.ok(COMPANY_ANSWER_TEXT.includes("إسلام محمد"));
+  assert.ok(COMPANY_ANSWER_TEXT.includes("suly.cloud"));
   assert.equal(INACTIVE_UNKNOWN_ANSWER, "لا أملك معلومات حول ذلك.");
 });
 
