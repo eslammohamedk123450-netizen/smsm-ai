@@ -86,26 +86,100 @@ async function fetchTavily(apiKey: string | null, query: string, timeRange: stri
   return await fetchTavilyOnce(apiKey, query, null);
 }
 
+function decodeEntities(value: string): string {
+  return value
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+function readRssTag(item: string, tag: string): string {
+  const match = item.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`));
+  return match ? decodeEntities(match[1]).trim() : "";
+}
+
+function stripTags(value: string): string {
+  return value.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/** Bing wraps the article behind a redirect; the real destination is the url parameter. */
+function unwrapBingLink(link: string): string {
+  const match = link.match(/[?&]url=([^&]+)/);
+  if (!match) return link;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return link;
+  }
+}
+
+/** RSS pubDate is RFC 822; the digest and the freshness clause read ISO dates. */
+function isoDate(pubDate: string): string | null {
+  if (!pubDate) return null;
+  const parsed = new Date(pubDate);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toISOString().slice(0, 10);
+}
+
 /**
- * Search Tavily with bounded retries. There is deliberately no HTML-scraping
- * second lane: DuckDuckGo's HTML endpoint answers automated clients with a bot
- * challenge, so a scrape lane would only look like a provider while returning
- * nothing, and dressing this bot up as a browser to get past that wall is not
- * something this product does. A failed search is reported as a failed search.
+ * Second lane: Bing News RSS. A feed is meant for machine reading, every item
+ * carries a publication date, and the headlines carry the numbers themselves.
+ * No user-agent games: this endpoint answers an identified bot without a wall.
+ * It is news-shaped, so a non-news question can come back empty and the chain
+ * then reports the honest no-source failure instead of inventing an answer.
+ */
+async function fetchBingNews(query: string): Promise<Omit<WebSearchResult, "attempts">> {
+  const response = await fetch(`https://www.bing.com/news/search?q=${encodeURIComponent(query.trim().slice(0, 400))}&format=RSS&setlang=ar`, {
+    headers: { "User-Agent": "Mozilla/5.0 (compatible; smsm-ai-agent/1.0)", "Accept": "application/rss+xml, application/xml" },
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) throw new Error(`bing_news_http_${response.status}`);
+  const xml = await response.text();
+  const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 5);
+  const results = items.map((match) => {
+    const item = match[1];
+    const description = readRssTag(item, "description");
+    return {
+      title: readRssTag(item, "title"),
+      url: unwrapBingLink(readRssTag(item, "link")),
+      content: description ? stripTags(description).slice(0, 1800) : null,
+      published_date: isoDate(readRssTag(item, "pubDate")),
+    };
+  }).filter((row) => row.title.length > 0 && row.url.length > 0);
+  if (!results.length) throw new Error("bing_news_no_results");
+  return { provider: "bing_news", answer: null, results };
+}
+
+/**
+ * Search with a bounded provider chain: Tavily first with two retries, then the
+ * Bing News RSS feed. There is deliberately no HTML-scraping lane: DuckDuckGo's
+ * HTML endpoint answers automated clients with a bot challenge, so a scrape lane
+ * only looked like a provider while returning nothing, and dressing this bot up
+ * as a browser to get past that wall is not something this product does. When no
+ * provider answers, the chain says so and the router sends its honest refusal.
  */
 export async function runWebSearch(apiKey: string | null, query: string, timeRange: string | null = null): Promise<WebSearchResult> {
   const attempts: string[] = [];
-  const name = (apiKey ? "tavily" : "tavily_keyless") + (timeRange ? `_${timeRange}` : "");
-  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
-    try {
-      const result = await fetchTavily(apiKey, query, timeRange);
-      attempts.push(`${name}:ok`);
-      if (result.results.length > 0 || result.answer) return { ...result, attempts };
-      attempts.push(`${name}:empty`);
-    } catch (error) {
-      attempts.push(`${name}:${String(error instanceof Error ? error.message : error).slice(0, 80)}`);
+  const providers: Array<{ name: string; run: () => Promise<Omit<WebSearchResult, "attempts">> }> = [
+    { name: (apiKey ? "tavily" : "tavily_keyless") + (timeRange ? `_${timeRange}` : ""), run: () => fetchTavily(apiKey, query, timeRange) },
+    { name: "bing_news", run: () => fetchBingNews(query) },
+  ];
+  for (const provider of providers) {
+    for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
+      try {
+        const result = await provider.run();
+        attempts.push(`${provider.name}:ok`);
+        if (result.results.length > 0 || result.answer) return { ...result, attempts };
+        attempts.push(`${provider.name}:empty`);
+      } catch (error) {
+        attempts.push(`${provider.name}:${String(error instanceof Error ? error.message : error).slice(0, 80)}`);
+      }
+      if (attempt < RETRY_DELAYS_MS.length) await sleep(RETRY_DELAYS_MS[attempt]);
     }
-    if (attempt < RETRY_DELAYS_MS.length) await sleep(RETRY_DELAYS_MS[attempt]);
   }
   return { provider: null, answer: null, results: [], attempts };
 }

@@ -44,7 +44,34 @@ Deno.test("live-fact detection leaves study questions and chat alone", () => {
   assertEquals(isWebSearchRequest("اكتبلي رسالة اعتذار لمديري"), false);
 });
 
-Deno.test("a failing search provider is retried and then reported as unavailable", async () => {
+const BING_RSS = `<rss><channel><item><title>سعر الدولار اليوم في البنوك المصرية.. 53.87 جنيه</title><link>http://www.bing.com/news/apiclick.aspx?ref=FexRss&amp;url=https%3a%2f%2fexample.com%2fnews</link><description>&lt;b&gt;53.87&lt;/b&gt; جنيه للشراء و53.97 للبيع</description><pubDate>Mon, 07 Dec 2026 02:08:00 GMT</pubDate><News:Source>example</News:Source></item></channel></rss>`;
+
+Deno.test("a failing search provider is retried, then the RSS lane answers", async () => {
+  const original = globalThis.fetch;
+  const calls: string[] = [];
+  globalThis.fetch = ((input: string | URL | Request) => {
+    const url = String(input);
+    calls.push(url);
+    if (url.includes("api.tavily.com")) return Promise.resolve(new Response("rate limited", { status: 429 }));
+    return Promise.resolve(new Response(BING_RSS, { status: 200 }));
+  }) as typeof fetch;
+  try {
+    const result = await runWebSearch(null, "الدولار بكام النهاردة في مصر؟", "day");
+    assertEquals(result.provider, "bing_news");
+    assertEquals(result.results.length, 1);
+    assertEquals(result.results[0].published_date, "2026-12-07");
+    assertEquals(result.results[0].url, "https://example.com/news");
+    assertEquals(result.results[0].content, "53.87 جنيه للشراء و53.97 للبيع");
+    // Tavily first, with its two bounded retries, and only then the feed.
+    assertEquals(calls.filter((url) => url.includes("api.tavily.com")).length, 3);
+    assertEquals(calls.filter((url) => url.includes("bing.com/news")).length, 1);
+    assertEquals(result.attempts[result.attempts.length - 1], "bing_news:ok");
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+Deno.test("when no provider answers the chain reports itself unavailable", async () => {
   const original = globalThis.fetch;
   const calls: string[] = [];
   globalThis.fetch = ((input: string | URL | Request) => {
@@ -55,10 +82,10 @@ Deno.test("a failing search provider is retried and then reported as unavailable
     const result = await runWebSearch(null, "الدولار بكام النهاردة في مصر؟", "day");
     assertEquals(result.provider, null);
     assertEquals(result.results.length, 0);
-    // No HTML scrape lane: every attempt stays on the search API.
-    assertEquals(calls.every((url) => url.includes("api.tavily.com")), true);
-    // Initial attempt plus the two bounded retries.
-    assertEquals(calls.length, 3);
+    assertEquals(calls.filter((url) => url.includes("api.tavily.com")).length, 3);
+    assertEquals(calls.filter((url) => url.includes("bing.com/news")).length, 3);
+    // No HTML scrape lane: every attempt stays on a search API or a feed.
+    assertEquals(calls.every((url) => url.includes("api.tavily.com") || url.includes("bing.com/news")), true);
   } finally {
     globalThis.fetch = original;
   }
@@ -66,14 +93,14 @@ Deno.test("a failing search provider is retried and then reported as unavailable
 
 Deno.test("a working search provider answers on the first attempt", async () => {
   const original = globalThis.fetch;
-  let calls = 0;
-  globalThis.fetch = (() => {
-    calls += 1;
+  const calls: string[] = [];
+  globalThis.fetch = ((input: string | URL | Request) => {
+    calls.push(String(input));
     return Promise.resolve(new Response(JSON.stringify({ answer: "53.94 / 54.08", results: [{ title: "CBE", url: "https://www.cbe.org.eg/", content: "53.94", published_date: "2026-12-01" }] }), { status: 200 }));
   }) as typeof fetch;
   try {
     const result = await runWebSearch(null, "الدولار بكام النهاردة في مصر؟", "day");
-    assertEquals(calls, 1);
+    assertEquals(calls.length, 1);
     assertEquals(result.provider, "tavily_keyless");
     assertEquals(result.results.length, 1);
     assertEquals(result.attempts, ["tavily_keyless_day:ok"]);
