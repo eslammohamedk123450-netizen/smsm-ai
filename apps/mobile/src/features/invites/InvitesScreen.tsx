@@ -83,8 +83,20 @@ export function InvitesScreen() {
     setCreating(true);
     setError(null);
     try {
-      const { code } = await createInvite();
-      const link = buildInviteLink(code, origin);
+      const outcome = await createInvite();
+      if (outcome.kind === "refused") {
+        setFreshLink(null);
+        setError(outcome.reason === "all_links_open"
+          ? (isArabic
+            ? "كل دعواتك محجوزة في روابط لسه مفتوحة. لو واحد منهم دخل، الرصيد بيقل ويفتح مكان، أو الغي رابط قديم."
+            : "Every invite you have is already in an open link. Once one of them is used the slot frees up, or revoke an old link.")
+          : (isArabic
+            ? "مبقاش عندك رصيد دعوات. الرصيد بيتجدد لما حد يدعوك، ومش بيتبعت رابط جديد من غير رصيد."
+            : "You have no invites left, so a new link would not work. The balance has to come back first."));
+        await refresh();
+        return;
+      }
+      const link = buildInviteLink(outcome.code, origin);
       setFreshLink(link);
       await copy(link);
       await refresh();
