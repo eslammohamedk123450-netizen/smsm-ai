@@ -131,14 +131,16 @@ export function LandingScreen() {
               : "Solina talks in the language you actually use, remembers what you wrote about yourself, and uses it from the first message. No guessing, no repeating yourself."}
           </Text>
           <View style={styles.heroActions}>
-            <Pressable onPress={startSignup} accessibilityRole="button" style={styles.primaryButton}>
-              <Text style={styles.primaryButtonText}>{isArabic ? "اعمل حسابك" : "Create your account"}</Text>
+            <Pressable onPress={startLogin} accessibilityRole="button" style={styles.primaryButton}>
+              <Text style={styles.primaryButtonText}>{isArabic ? "ادخل بحسابك" : "Sign in to your account"}</Text>
               <Ionicons name={isArabic ? "arrow-back" : "arrow-forward"} size={17} color={colors.onPrimary} />
             </Pressable>
-            <Pressable onPress={startLogin} accessibilityRole="button" style={styles.secondaryButton}>
-              <Text style={styles.secondaryButtonText}>{isArabic ? "عندي حساب بالفعل" : "I already have an account"}</Text>
-            </Pressable>
           </View>
+          <Text style={styles.heroNote}>
+            {isArabic
+              ? "سولينا بالدعوة بس: لو معاك رابط دعوة، افتحه وهو يدخلك بنفس حساب Google على طول."
+              : "Solina is invite-only: if you have an invite link, open it and it signs you in with your Google account."}
+          </Text>
           <Text style={styles.heroNote}>
             {isArabic ? "بياناتك على حسابك، والمساعد بيشوف بيانات حسابك بس." : "Your details live on your account, and the assistant reads only your own."}
           </Text>
@@ -223,12 +225,12 @@ export function LandingScreen() {
         </View>
 
         <View style={styles.footerCta}>
-          <Text style={styles.footerCtaTitle}>{isArabic ? "جاهز تجرب؟" : "Ready to try it?"}</Text>
+          <Text style={styles.footerCtaTitle}>{isArabic ? "عندك دعوة؟" : "Have an invite?"}</Text>
           <Text style={styles.footerCtaBody}>
-            {isArabic ? "الحساب بياخد دقيقة، والمساعد هيعرف اسمك من أول رسالة." : "The account takes a minute, and the assistant knows your name from the first message."}
+            {isArabic ? "افتح رابط الدعوة اللي وصلك، وهو يدخلك بحسابك على طول. مفيش تسجيل مفتوح." : "Open the invite link you were sent and it signs you in. There is no open signup."}
           </Text>
-          <Pressable onPress={startSignup} accessibilityRole="button" style={styles.primaryButton}>
-            <Text style={styles.primaryButtonText}>{isArabic ? "اعمل حسابك" : "Create your account"}</Text>
+          <Pressable onPress={startLogin} accessibilityRole="button" style={styles.primaryButton}>
+            <Text style={styles.primaryButtonText}>{isArabic ? "ادخل بحسابك" : "Sign in to your account"}</Text>
           </Pressable>
         </View>
 

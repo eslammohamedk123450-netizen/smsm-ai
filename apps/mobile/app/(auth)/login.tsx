@@ -57,9 +57,11 @@ export default function LoginPage() {
           </Pressable>
           <View style={styles.brandLockup}><AppLogo size={42} /><Text style={styles.brand}>Solina</Text></View>
           <Text style={styles.tagline}>More Than AI. Your Intelligent Partner.</Text>
-          <Text style={styles.heading}>{isRegister ? "إنشاء حساب" : "تسجيل الدخول"}</Text>
+          <Text style={styles.heading}>{isRegister ? "الدخول بالدعوة" : "تسجيل الدخول"}</Text>
           <Text style={styles.helpText}>
-            الدخول بحساب Google بس، عشان يبقى لك حساب واحد في الموقع والتطبيق وتليجرام، بنفس الاسم والبيانات.
+            {isRegister
+              ? "سولينا بالدعوة بس. لو حد جوا بعتلك رابط دعوة، افتحه وهو يدخلك على طول بحساب Google. مفيش تسجيل مفتوح للجميع."
+              : "الدخول بحساب Google بس، عشان يبقى لك حساب واحد في الموقع والتطبيق وتليجرام، بنفس الاسم والبيانات."}
           </Text>
 
           {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
@@ -69,7 +71,7 @@ export default function LoginPage() {
             onPress={() => void continueWithGoogle()}
             disabled={busy}
             accessibilityRole="button"
-            accessibilityLabel={isRegister ? "إنشاء حساب باستخدام Google" : "المتابعة باستخدام Google"}
+            accessibilityLabel={isRegister ? "الدخول بالدعوة باستخدام Google" : "المتابعة باستخدام Google"}
           >
             {busy
               ? <ActivityIndicator color={colors.background} />
@@ -77,12 +79,16 @@ export default function LoginPage() {
                 // The mark reads first: in a right-to-left row the first child sits on the right.
                 <View style={styles.googleRow}>
                   <Text style={styles.googleMark}>G</Text>
-                  <Text style={styles.googleButtonText}>{isRegister ? "إنشاء حساب باستخدام Google" : "المتابعة باستخدام Google"}</Text>
+                  <Text style={styles.googleButtonText}>{isArabic ? "المتابعة باستخدام Google" : "Continue with Google"}</Text>
                 </View>
               )}
           </Pressable>
 
-          <Text style={styles.footNote}>مفيش كلمة مرور ولا رسالة تأكيد على البريد. الحساب اللي بتعمل حساب بيه هنا هو نفسه اللي بتدخل بيه على التطبيق.</Text>
+          <Text style={styles.footNote}>
+            {isRegister
+              ? "مفيش كلمة مرور ولا رسالة تأكيد على البريد. من غير دعوة الحساب بيفتح بس مش بيشتغل، ومحتاج رابط دعوة من حد جوا."
+              : "مفيش كلمة مرور ولا رسالة تأكيد على البريد. الحساب اللي بتدخل بيه هنا هو نفسه اللي بتدخل بيه على التطبيق."}
+          </Text>
         </View>
       </ScrollView>
     </SafeAreaView>

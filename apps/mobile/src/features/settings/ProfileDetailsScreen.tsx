@@ -330,6 +330,16 @@ export default function ProfileDetailsScreen() {
           ))}
         </View>
 
+        <Text style={styles.section}>{isArabic ? "الدعوات" : "Invites"}</Text>
+        <Pressable onPress={() => router.push("/invites" as never)} style={[styles.infoRow, { flexDirection: isArabic ? "row-reverse" : "row" }]} accessibilityRole="button" accessibilityLabel={isArabic ? "الدعوات" : "Invites"}>
+          <ServiceIcon brand="key" />
+          <View style={[styles.infoCopy, { alignItems: isArabic ? "flex-end" : "flex-start" }]}>
+            <Text style={styles.infoValue}>{isArabic ? "ادعي أصحابك" : "Invite people"}</Text>
+            <Text style={styles.infoHint}>{isArabic ? "رابط دخول بحساب Google، وكل دعوة بتتحسب من رصيدك لما حد يقبلها." : "A Google sign-in link. Each invite is spent when somebody accepts it."}</Text>
+          </View>
+          <Ionicons name={isArabic ? "chevron-back" : "chevron-forward"} size={19} color={colors.textMuted} />
+        </Pressable>
+
         <Text style={styles.section}>{isArabic ? "تواصل مع البوت" : "Talk to the bot"}</Text>
         <Pressable onPress={() => void handleTelegramRow()} disabled={telegramBusy || telegramLoading} style={[styles.infoRow, { flexDirection: isArabic ? "row-reverse" : "row" }]} accessibilityRole="button" accessibilityLabel={isArabic ? "ربط تليجرام" : "Telegram link"}>
           <ServiceIcon brand="telegram" />
