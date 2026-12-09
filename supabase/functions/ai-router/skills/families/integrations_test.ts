@@ -364,7 +364,7 @@ Deno.test("drive.download refuses in words when there is nowhere to store the fi
 
 Deno.test("every calendar and Drive skill declares a named tool slug and a tier", () => {
   const skills = [...CALENDAR_SKILLS, ...DRIVE_SKILLS];
-  assertEquals(skills.length, 14);
+  assertEquals(skills.length, 19);
   const tiers = { act: 0, approve: 0, hand_back: 0 };
   for (const skill of skills) {
     assert(skill.notes, `${skill.id} has no notes`);
@@ -382,7 +382,7 @@ Deno.test("every calendar and Drive skill declares a named tool slug and a tier"
     if (skill.effect === "write") assertEquals(skill.requiresApproval, true, `${skill.id} must be approval-gated`);
     else assertEquals(skill.requiresApproval ?? false, false, `${skill.id} must not carry an approval step`);
   }
-  assertEquals(tiers, { act: 7, approve: 3, hand_back: 4 });
+  assertEquals(tiers, { act: 12, approve: 3, hand_back: 4 });
   const writes = skills.filter((skill) => skill.effect === "write").map((skill) => skill.id).sort();
   assertEquals(writes, ["calendar.create_event", "calendar.delete_event", "calendar.update_event"]);
 });
@@ -404,10 +404,10 @@ Deno.test("the four calendar and Drive hand_back skills return steps and call no
   }
 });
 
-Deno.test("the planner surface offers the fourteen skills, and only the three writes are gated", () => {
+Deno.test("the planner surface offers the nineteen skills, and only the three writes are gated", () => {
   const tools = skillAgentTools();
   const mine = tools.filter((tool) => tool.name.startsWith("calendar.") || tool.name.startsWith("drive."));
-  assertEquals(mine.length, 14);
+  assertEquals(mine.length, 19);
   assertEquals(
     mine.filter((tool) => tool.requiresApproval === true).map((tool) => tool.name).sort(),
     ["calendar.create_event", "calendar.delete_event", "calendar.update_event"],
@@ -469,3 +469,88 @@ Deno.test("every Google call goes to the connected-account service, never a shar
     assert(call.url.startsWith(COMPOSIO_HOST), `unexpected host in ${call.url}`);
   }
 });
+
+Deno.test("calendar.recurring_events asks for the series itself, not one event per day", async () => {
+  const h = harness({ GOOGLECALENDAR_EVENTS_LIST: () => SERIES_PAYLOAD });
+  const result = await runSkill("calendar.recurring_events", WINDOW, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  const args = argsOf(executeCall(h.calls, "GOOGLECALENDAR_EVENTS_LIST")!);
+  assertEquals(args.singleEvents, false, "expanding the series would hide the repetition this skill reports");
+  assertEquals(args.orderBy, undefined, "Google refuses orderBy unless the series is expanded");
+  assertEquals(args.timeMin, WINDOW.time_min);
+  assertStringIncludes(result.text, "كل أسبوع");
+  assertEquals((result.data as { recurring: number }).recurring, 1);
+});
+
+Deno.test("calendar.free_busy asks about every calendar he named, in one query", async () => {
+  const h = harness({ GOOGLECALENDAR_FREE_BUSY_QUERY: () => BUSY_PAYLOAD });
+  const result = await runSkill("calendar.free_busy", {
+    ...WINDOW,
+    calendars: ["primary", "work@example.com"],
+  }, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  const args = argsOf(executeCall(h.calls, "GOOGLECALENDAR_FREE_BUSY_QUERY")!);
+  assertEquals(args.items, ["primary", "work@example.com"]);
+  assertEquals(args.timezone, "Africa/Cairo");
+  assertEquals((result.data as { calendars: string[] }).calendars.length, 2);
+});
+
+Deno.test("calendar.free_busy refuses rather than quietly leaving a calendar out", async () => {
+  const h = harness({});
+  const many = Array.from({ length: 11 }, (_value, index) => `cal-${index}@example.com`);
+  const result = await runSkill("calendar.free_busy", { ...WINDOW, calendars: many }, h.ctx);
+  assertEquals(result.ok, false);
+  assertEquals(result.refused, "too_many_calendars");
+  assertEquals(h.calls.length, 0, "a refused request must not reach the network");
+});
+
+Deno.test("drive.search_content looks inside documents and never only at names", async () => {
+  const h = harness({ GOOGLEDRIVE_FIND_FILE: () => FILES_PAYLOAD });
+  const result = await runSkill("drive.search_content", { query: "العقد" }, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  const args = argsOf(executeCall(h.calls, "GOOGLEDRIVE_FIND_FILE")!);
+  const q = String(args.q);
+  assertStringIncludes(q, "fullText contains 'العقد'");
+  assertStringIncludes(q, "application/vnd.google-apps.document");
+  assertStringIncludes(q, "trashed = false");
+  assertEquals(args.orderBy, undefined);
+  assertEquals((result.data as { files: unknown[] }).files.length, 1);
+});
+
+Deno.test("drive.folder_tree stops at four levels however deep the request is", async () => {
+  let counter = 0;
+  const h = harness({
+    GOOGLEDRIVE_FIND_FILE: () => {
+      counter += 1;
+      return { files: [{ id: `folder-${counter}`, name: `مجلد ${counter}`, mimeType: "application/vnd.google-apps.folder" }] };
+    },
+  });
+  const result = await runSkill("drive.folder_tree", { folder_id: "root", depth: 9 }, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  const calls = h.calls.filter((call) => call.url.endsWith("/v3.1/tools/execute/GOOGLEDRIVE_FIND_FILE"));
+  assertEquals(calls.length, 4, "four levels, one call each");
+  assertEquals((result.data as { depth: number }).depth, 4);
+  assertEquals(argsOf(calls[0]).q, "'root' in parents and trashed = false");
+});
+
+Deno.test("drive.file_metadata reads a fixed field list and never the sharing permissions", async () => {
+  const h = harness({ GOOGLEDRIVE_GET_FILE_METADATA: () => METADATA_PAYLOAD });
+  const result = await runSkill("drive.file_metadata", { file_id: "doc-1" }, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  const args = argsOf(executeCall(h.calls, "GOOGLEDRIVE_GET_FILE_METADATA")!);
+  assertStringIncludes(String(args.fields), "webViewLink");
+  assertEquals(String(args.fields).includes("permissions"), false, "the sharing ACL is not this skill's business");
+  assertStringIncludes(result.text, "سمسم");
+});
+
+Deno.test("drive.file_metadata refuses without the file it is supposed to describe", async () => {
+  const h = harness({});
+  const result = await runSkill("drive.file_metadata", {}, h.ctx);
+  assertEquals(result.ok, false);
+  assertEquals(result.refused, "no_file");
+  assertEquals(h.calls.length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// The connected-account shape: his account or nothing
+// ---------------------------------------------------------------------------
