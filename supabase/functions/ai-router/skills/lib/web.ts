@@ -40,7 +40,7 @@ export function safeHttpUrl(value: unknown): URL | null {
   }
 }
 
-export async function readPage(url: URL): Promise<{ text: string; title: string; source: string }> {
+export async function readPage(url: URL, providedKey?: string): Promise<{ text: string; title: string; source: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
   try {
@@ -71,7 +71,7 @@ export async function readPage(url: URL): Promise<{ text: string; title: string;
     const title = (html.match(/<title[^>]*>([\s\S]{0,300}?)<\/title>/i)?.[1] ?? "").trim();
     const text = htmlToText(html).slice(0, MAX_CHARS);
     if (text.length >= 400) return { text, title, source: "fetch" };
-    const firecrawl = await firecrawlRead(url);
+    const firecrawl = await firecrawlRead(url, providedKey);
     if (firecrawl) return { text: firecrawl.slice(0, MAX_CHARS), title, source: "firecrawl" };
     return { text, title, source: "fetch" };
   } finally {
@@ -79,8 +79,8 @@ export async function readPage(url: URL): Promise<{ text: string; title: string;
   }
 }
 
-async function firecrawlRead(url: URL): Promise<string | null> {
-  const key = Deno.env.get("FIRECRAWL_API_KEY") ?? "";
+async function firecrawlRead(url: URL, providedKey?: string): Promise<string | null> {
+  const key = providedKey ?? Deno.env.get("FIRECRAWL_API_KEY") ?? "";
   if (!key) return null;
   try {
     const response = await fetch("https://api.firecrawl.dev/v1/scrape", {
@@ -97,8 +97,8 @@ async function firecrawlRead(url: URL): Promise<string | null> {
   }
 }
 
-export async function tavilySearch(query: string, maxResults = 5): Promise<Array<{ title: string; url: string; content: string }>> {
-  const key = Deno.env.get("TAVILY_API_KEY") ?? "";
+export async function tavilySearch(query: string, maxResults = 5, providedKey?: string): Promise<Array<{ title: string; url: string; content: string }>> {
+  const key = providedKey ?? Deno.env.get("TAVILY_API_KEY") ?? "";
   if (!key) throw new Error("tavily_key_missing");
   const response = await fetch("https://api.tavily.com/search", {
     method: "POST",

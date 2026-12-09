@@ -44,6 +44,16 @@ import { resolveRoutingMode } from "./agent/routing_mode.ts";
 import { STAGED_TURN_ERROR, stagedLoopEnabled } from "./agent/staged_flag.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
 import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "../_shared/tool_need.ts";
+import { listUserVaultEntries } from "../_shared/user_vault.ts";
+
+/** Vault slot keys that mean "this person can spend a web search". */
+const SEARCH_SLOT_KEYS = new Set([
+  "tavily_api_key",
+  "firecrawl_api_key",
+  "serper_api_key",
+  "exa_api_key",
+  "search_api_key",
+]);
 import { resolveSulyProfileKey } from "./agent/suly_profile_routing.ts";
 import { getAgentReservationCallCount } from "./agent/agent_budget_policy.ts";
 import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentProfile, type AgentProfile } from "./agent/agent_profiles.ts";
@@ -2562,6 +2572,15 @@ async function handleRequest(req: Request): Promise<Response> {
         imagePriceRows = mediaPrices.count ?? 0;
       }
     }
+    const searchSpendable = await (async () => {
+      if (Deno.env.get("TAVILY_API_KEY") ?? Deno.env.get("FIRECRAWL_API_KEY")) return true;
+      try {
+        const entries = await listUserVaultEntries(supabase as never, user.id);
+        return entries.some((entry) => SEARCH_SLOT_KEYS.has(entry.slot_key));
+      } catch {
+        return false;
+      }
+    })();
     const policyFacts = {
       modelIdentifier: raceCandidates[0]?.model?.model_identifier ?? null,
       providerServesImages: imageModelRows > 0,
@@ -2571,7 +2590,10 @@ async function handleRequest(req: Request): Promise<Response> {
       // transport for peer-agent messaging. Both stay off until the code exists.
       montageRenderWired: false,
       peerTransportReady: false,
-      searchKeyConfigured: Boolean(Deno.env.get("TAVILY_API_KEY") ?? Deno.env.get("FIRECRAWL_API_KEY")),
+      // A search key is "configured" if this person can spend one: their vault entry for a search
+      // service, or the function's own environment. It is a fact about what the planner may use,
+      // not about what the deployment happens to have in its secrets.
+      searchKeyConfigured: searchSpendable,
       writesIntoOwnScope: true,
     };
     const gatedSurface = gateToolSurface(agentTools, policyFacts);

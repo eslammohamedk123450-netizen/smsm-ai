@@ -3,6 +3,7 @@
 // around its own job tables; the part that survives without them is the search-and-cite core.
 import { str, fail, type SkillSpec } from "../types.ts";
 import { readPage, safeHttpUrl, tavilySearch } from "../lib/web.ts";
+import { SERVICE_SLOTS, resolveServiceKey } from "../../../_shared/service_keys.ts";
 
 export const RESEARCH_SKILLS: SkillSpec[] = [
   {
@@ -29,18 +30,20 @@ export const RESEARCH_SKILLS: SkillSpec[] = [
       if (query.length < 4) return fail("لا يوجد سؤال للبحث عنه.", "no_query");
       let hits: Array<{ title: string; url: string; content: string }> = [];
       try {
-        hits = await tavilySearch(query, 6);
+        const searchKey = await resolveServiceKey(ctx.supabase, ctx.userId, SERVICE_SLOTS.search);
+        hits = await tavilySearch(query, 6, searchKey?.key);
       } catch (error) {
         return fail("البحث الحي غير متاح الآن (مفتاح البحث غير مضبوط). لم أخترع مصادر.", "search_unavailable");
       }
       if (hits.length === 0) return fail("لم أجد نتائج لهذا السؤال.", "no_results");
       const wanted = Math.min(5, Math.max(1, Number(input.pages) || 3));
       const pages: Array<{ url: string; title: string; text: string }> = [];
+      const crawlKey = await resolveServiceKey(ctx.supabase, ctx.userId, SERVICE_SLOTS.crawl);
       for (const hit of hits.slice(0, wanted)) {
         const url = safeHttpUrl(hit.url);
         if (!url) continue;
         try {
-          const page = await readPage(url);
+          const page = await readPage(url, crawlKey?.key);
           if (page.text.length > 200) pages.push({ url: url.toString(), title: hit.title || page.title, text: page.text.slice(0, 6000) });
         } catch {
           pages.push({ url: url.toString(), title: hit.title, text: hit.content.slice(0, 2000) });
