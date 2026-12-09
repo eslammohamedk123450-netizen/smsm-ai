@@ -1,7 +1,7 @@
 // Runs one Gmail skill. The tier decides what must be true before the Composio call happens.
 import { isComposioToolAllowed } from "../../../_shared/composio.ts";
 import { isConnectorApprovalBoundToRequest } from "../../../_shared/connector_approval.ts";
-import { getGmailSkill } from "./skills.ts";
+import { GMAIL_READ_SLUGS, GMAIL_WRITE_SLUGS, getGmailSkill } from "./skills.ts";
 import type { GmailContext, GmailResult } from "./types.ts";
 
 const refuse = (text: string, refused: string): GmailResult => ({ ok: false, text, refused });
@@ -30,6 +30,8 @@ function validate(id: string, input: Record<string, unknown>): string | null {
     const n = (v: unknown) => (Array.isArray(v) ? v.filter((x) => String(x).trim()).length : 0);
     if (n(input.add_label_ids) + n(input.remove_label_ids) === 0) return "missing:add_label_ids_or_remove_label_ids";
   }
+  const extra = skill.check?.(input);
+  if (extra) return extra;
   const name = String(input.file_name ?? "");
   if (name && /[\\/]|\.\./.test(name)) return "bad_file_name";
   return null;
@@ -79,6 +81,8 @@ export async function runGmailSkill(id: string, input: Record<string, unknown>, 
   const problem = validate(id, input);
   if (problem) return refuse(`The input is not valid (${problem}). Ask the user for what is missing; do not guess it.`, problem);
 
+  const list = skill.tier === "read" ? GMAIL_READ_SLUGS : GMAIL_WRITE_SLUGS;
+  if (!list.has(skill.toolSlug)) return refuse("This skill's tool is not on the reviewed list for its tier.", "slug_not_allowlisted");
   // The skill's own tool must match its tier, so a read skill can never be pointed at a write tool.
   if (!isComposioToolAllowed("gmail", skill.toolSlug, skill.tier === "read" ? "read" : "write")) {
     return refuse("This skill is wired to a tool its tier does not allow.", "tier_mismatch");
@@ -114,9 +118,22 @@ export async function runGmailSkill(id: string, input: Record<string, unknown>, 
       return { ok: true, text: list.length ? lines.join("\n") : "This message has no attachments.", data: list };
     }
     case "gmail.search":
+    case "gmail.unread":
+    case "gmail.from_sender":
+    case "gmail.with_attachments":
+    case "gmail.find":
+    case "gmail.read_message":
+    case "gmail.list_threads":
+    case "gmail.get_draft":
+    case "gmail.list_drafts":
     case "gmail.read_thread":
     case "gmail.download_attachment":
       return { ok: true, text: `${UNTRUSTED}\n${clip(res.data)}`, data: res.data };
+    case "gmail.list_labels": {
+      const d = (res.data ?? {}) as { labels?: Array<Record<string, unknown>> };
+      const labels = d.labels ?? [];
+      return { ok: true, text: labels.length ? labels.map((l) => `${l.name} | id=${l.id}`).join("\n") : "No labels returned.", data: labels };
+    }
     case "gmail.label_message":
     case "gmail.mark_read":
     case "gmail.mark_unread":

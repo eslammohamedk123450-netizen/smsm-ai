@@ -22,6 +22,8 @@ export interface GmailSkillSpec {
   /** JSON schema of the planner input. */
   props: Record<string, unknown>;
   required: string[];
+  /** Extra input checks beyond the schema. Returns a machine reason, or null when the input is fine. */
+  check?: (input: Record<string, unknown>) => string | null;
   /** Turns the validated planner input into the arguments the Composio tool takes. */
   toArguments: (input: Record<string, unknown>) => Record<string, unknown>;
 }
