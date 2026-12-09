@@ -52,6 +52,24 @@ Until both land, the live guarantee is narrower: the approval is bound to the ex
 the exact original text (`_shared/connector_approval.ts`, migration `049`), so the words that run are
 the words he approved, but a tool that composes its own fields is not yet pinned to the card.
 
+### The contract both sides build to
+
+- **Request field:** `connector_approval_payload`, a JSON object: exactly the payload the approval
+  card rendered, no re-shaping on the way out. The router canonicalises it; the client does not have
+  to.
+- **Compared against:** the validated write payload about to execute, passed to
+  `evaluateIntegrationGate({ approvedPayload, payload })` as `payload`.
+- **Refusal:** `reason: "payload_changed_since_approval"`, `allowed: false`, and the Arabic line
+  «النص اللي هيتنفّذ اتغير عن اللي شفته في الكارت، فمش هبعته. راجع النص الجديد ووافق عليه من جديد.»
+- **Canonical form:** `canonicalPayload()` in `_shared/integration_policy.ts`. Keys sorted at every
+  level, strings trimmed, arrays of strings sorted, `undefined` keys dropped, `null` kept, numbers and
+  booleans untouched, `JSON.stringify` with no spaces. Field order, a stray space and guest order can
+  never fake a match; a different type (`250` versus `"250"`) is a different payload.
+- **Parity:** `_shared/canonical_payload.fixtures.json` holds the byte-exact expected strings plus the
+  pairs that must match and the pairs that must differ. A test pins the shipped function to it, and
+  any second implementation (the mobile client, another edge function) should be pinned to the same
+  file rather than inventing a second canonical form.
+
 ### 2. A destructive verb inside a benign-looking tool is still destructive
 
 The write path picks a tool from the request text, so one approval could land on a tool that

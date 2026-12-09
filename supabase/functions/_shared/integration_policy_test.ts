@@ -361,3 +361,35 @@ Deno.test("every destructive tool family is kept out of a generic write approval
     assert(owned, `${family.integration} needs a hand-back rule that covers ${family.slugs}`);
   }
 });
+
+Deno.test("the shipped canonical form matches the parity fixtures byte for byte", async () => {
+  // The mobile client and any other implementation must reproduce these strings exactly; the file
+  // is the contract both sides build to, so a second canonical form cannot quietly appear.
+  const fixtures = JSON.parse(
+    await Deno.readTextFile(new URL("./canonical_payload.fixtures.json", import.meta.url)),
+  ) as {
+    cases: Array<{ name: string; input: Record<string, unknown>; canonical: string }>;
+    equivalent: Array<{ a: string; b: string; why: string }>;
+    different: Array<{ a: string; b: string; why: string }>;
+  };
+  const byName = new Map(fixtures.cases.map((entry) => [entry.name, entry]));
+  assert(fixtures.cases.length >= 10, "the fixture file should cover the shapes we rely on");
+  for (const entry of fixtures.cases) {
+    assertEqual(canonicalPayload(entry.input), entry.canonical, `canonical form drifted for "${entry.name}"`);
+  }
+  for (const pair of fixtures.equivalent) {
+    const left = byName.get(pair.a);
+    const right = byName.get(pair.b);
+    assert(left && right, `missing fixture for ${pair.a} / ${pair.b}`);
+    assertEqual(canonicalPayload(left.input), canonicalPayload(right.input), `these must match: ${pair.why}`);
+  }
+  for (const pair of fixtures.different) {
+    const left = byName.get(pair.a);
+    const right = byName.get(pair.b);
+    assert(left && right, `missing fixture for ${pair.a} / ${pair.b}`);
+    assert(
+      canonicalPayload(left.input) !== canonicalPayload(right.input),
+      `these must differ: ${pair.why}`,
+    );
+  }
+});
