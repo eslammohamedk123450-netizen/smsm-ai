@@ -43,25 +43,25 @@ Callable today: **55**. Catalogued but not wired: **2**.
 | 33 | `design.infographic` | design | llm | ported | `services/tools/infographic.js (JSON contract and validator) + studio/design/infographic.ts (server renderer, written for this project)` | — |
 | 34 | `design.logo_svg` | design | llm | ported | `services/tools/logo_svg.js (prompt) + studio/design/logo.ts (server-side sanitiser, written for this project)` | — |
 | 35 | `montage.plan` | montage | docgen | ported | `supabase/functions/montage/index.ts (quote validation)` | — |
-| 36 | `gmail.search` | gmail | job | ported | `skills/gmail/skills.ts` | — |
-| 37 | `gmail.read_thread` | gmail | job | ported | `skills/gmail/skills.ts` | — |
-| 38 | `gmail.list_attachments` | gmail | job | ported | `skills/gmail/skills.ts` | — |
-| 39 | `gmail.download_attachment` | gmail | job | ported | `skills/gmail/skills.ts` | — |
-| 40 | `gmail.create_draft` | gmail | job | ported | `skills/gmail/skills.ts` | — |
-| 41 | `gmail.reply_in_thread` | gmail | job | ported | `skills/gmail/skills.ts` | — |
-| 42 | `gmail.send_message` | gmail | job | ported | `skills/gmail/skills.ts` | — |
-| 43 | `gmail.label_message` | gmail | job | ported | `skills/gmail/skills.ts` | — |
-| 44 | `gmail.mark_read` | gmail | job | ported | `skills/gmail/skills.ts` | — |
-| 45 | `gmail.mark_unread` | gmail | job | ported | `skills/gmail/skills.ts` | — |
-| 46 | `gmail.forward_as_draft` | gmail | job | ported | `skills/gmail/skills.ts` | — |
-| 47 | `gmail.unread` | gmail | job | ported | `skills/gmail/skills.ts` | — |
-| 48 | `gmail.from_sender` | gmail | job | ported | `skills/gmail/skills.ts` | — |
-| 49 | `gmail.with_attachments` | gmail | job | ported | `skills/gmail/skills.ts` | — |
-| 50 | `gmail.find` | gmail | job | ported | `skills/gmail/skills.ts` | — |
-| 51 | `gmail.read_message` | gmail | job | ported | `skills/gmail/skills.ts` | — |
-| 52 | `gmail.list_labels` | gmail | job | ported | `skills/gmail/skills.ts` | — |
-| 53 | `gmail.list_threads` | gmail | job | ported | `skills/gmail/skills.ts` | — |
-| 54 | `gmail.get_draft` | gmail | job | ported | `skills/gmail/skills.ts` | — |
-| 55 | `gmail.list_drafts` | gmail | job | ported | `skills/gmail/skills.ts` | — |
+| 36 | `gmail.search` | gmail | job | ported_needs_key | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 37 | `gmail.read_thread` | gmail | job | ported_needs_key | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 38 | `gmail.list_attachments` | gmail | job | ported_needs_key | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 39 | `gmail.download_attachment` | gmail | job | ported_needs_key | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 40 | `gmail.create_draft` | gmail | job | ported_needs_key | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 41 | `gmail.reply_in_thread` | gmail | job | ported_needs_key | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 42 | `gmail.send_message` | gmail | job | ported_needs_key | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 43 | `gmail.label_message` | gmail | job | ported_needs_key | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 44 | `gmail.mark_read` | gmail | job | ported_needs_key | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 45 | `gmail.mark_unread` | gmail | job | ported_needs_key | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 46 | `gmail.forward_as_draft` | gmail | job | ported_needs_key | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 47 | `gmail.unread` | gmail | job | ported_needs_key | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 48 | `gmail.from_sender` | gmail | job | ported_needs_key | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 49 | `gmail.with_attachments` | gmail | job | ported_needs_key | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 50 | `gmail.find` | gmail | job | ported_needs_key | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 51 | `gmail.read_message` | gmail | job | ported_needs_key | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 52 | `gmail.list_labels` | gmail | job | ported_needs_key | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 53 | `gmail.list_threads` | gmail | job | ported_needs_key | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 54 | `gmail.get_draft` | gmail | job | ported_needs_key | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 55 | `gmail.list_drafts` | gmail | job | ported_needs_key | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
 | 56 | `design.website` | design | job | needs_adaptation | `supabase/functions/site-builder/index.ts (975 lines) + agent/bridge.ts#build_website` | site_builder_jobs table; preview + publish storage paths; the consent-and-price gate in bridge.ts |
 | 57 | `montage.render` | montage | job | needs_adaptation | `supabase/functions/montage/index.ts + montage-worker/index.ts + _shared/montage/*` | DAYTONA_API_KEY for the account that holds the suly-montage-v1 snapshot (Polt's account today); a montage_jobs queue on this project's credit model (Studio used profiles.credit_balance); the montage + montage-worker functions deployed |

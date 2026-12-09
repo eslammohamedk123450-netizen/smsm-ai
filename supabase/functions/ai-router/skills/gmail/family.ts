@@ -6,6 +6,9 @@ import { gmailExecutorFor } from "./executor.ts";
 import { runGmailSkill } from "./run.ts";
 import { GMAIL_SKILLS } from "./skills.ts";
 
+/** The words the catalog's connection probe matches to decide whether a mailbox is linked. */
+const GMAIL_ACCOUNT_NEED = "a connected Gmail account to find the mailbox";
+
 export const GMAIL_SKILL_SPECS: SkillSpec[] = GMAIL_SKILLS.map((skill) => ({
   id: skill.id,
   title: skill.title,
@@ -20,7 +23,11 @@ export const GMAIL_SKILL_SPECS: SkillSpec[] = GMAIL_SKILLS.map((skill) => ({
   props: skill.props,
   required: skill.required,
   source: "skills/gmail/skills.ts",
-  status: "ported",
+  // Every one of these runs on his own connected mailbox, so the catalog has to check the
+  // connection before offering the row: without the need below, a skill that would refuse with
+  // "not connected" is still listed as available.
+  status: "ported_needs_key",
+  needs: [GMAIL_ACCOUNT_NEED],
   run: async (input, ctx) => {
     let execute;
     try {
