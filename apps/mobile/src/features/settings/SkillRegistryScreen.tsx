@@ -10,6 +10,7 @@ import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { useAppLocale } from "../../theme/LocaleProvider";
 import { useToast } from "../../components/ui/Toast";
+import { loadSkillsCatalog, SKILLS_CATALOG_IS_FIXTURE, type CatalogView } from "./skills-catalog";
 
 type SkillStatus = "pending" | "active" | "archived";
 type SkillItem = {
@@ -23,28 +24,6 @@ type SkillItem = {
   confidence: number;
   created_at: string;
 };
-
-/** One skill as the skills-catalog function reports it. Availability is decided server-side. */
-type CatalogSkill = {
-  id: string;
-  title: string;
-  description: string;
-  family: string;
-  runner: string;
-  status: string;
-  available: boolean;
-  reasonAr: string | null;
-  needs: string[];
-};
-type CatalogFamily = {
-  key: string;
-  labelAr: string;
-  labelEn: string;
-  total: number;
-  available: number;
-  skills: CatalogSkill[];
-};
-type CatalogView = { families: CatalogFamily[]; counts: { total: number; available: number } };
 
 type Tab = "catalog" | "learned";
 
@@ -71,15 +50,12 @@ export default function SkillRegistryScreen() {
     setCatalogLoading(true);
     setCatalogError("");
     try {
-      const { data, error: invokeError } = await supabase.functions.invoke("skills-catalog", { body: {} });
-      if (invokeError) throw invokeError;
-      const families = Array.isArray((data as CatalogView | null)?.families) ? (data as CatalogView).families : null;
-      if (!families) throw new Error("catalog_unavailable");
+      const view = await loadSkillsCatalog();
       if (!isActive()) return;
-      setCatalog({ families, counts: (data as CatalogView).counts });
+      setCatalog(view);
       setExpanded((current) => {
         if (Object.keys(current).length > 0) return current;
-        const first = families.find((family) => family.total > 0);
+        const first = view.families.find((family) => family.total > 0);
         return first ? { [first.key]: true } : {};
       });
     } catch {
@@ -215,6 +191,15 @@ export default function SkillRegistryScreen() {
               ) : null}
             </View>
 
+            {SKILLS_CATALOG_IS_FIXTURE ? (
+              <View style={styles.fixtureBanner}>
+                <Ionicons name="information-circle-outline" size={14} color={colors.textMuted} />
+                <Text style={styles.fixtureText}>{isArabic
+                  ? "هذه قائمة محفوظة من الخادم، وليست قراءة حيّة الآن."
+                  : "This list is a saved copy from the server, not a live read right now."}</Text>
+              </View>
+            ) : null}
+
             {catalogLoading && !catalog ? <View style={styles.state}><ActivityIndicator color={colors.primary} /><Text style={styles.stateText}>{isArabic ? "جارٍ تحميل المهارات…" : "Loading skills…"}</Text></View> : null}
             {!catalogLoading && catalogError ? <View style={styles.state}><Text style={styles.error}>{catalogError}</Text><TouchableOpacity onPress={() => void loadCatalog()} style={styles.retryButton}><Text style={styles.retryText}>{isArabic ? "إعادة المحاولة" : "Try again"}</Text></TouchableOpacity></View> : null}
 
@@ -334,6 +319,8 @@ function createStyles(colors: ThemePalette, isArabic: boolean) {
     noticeTitle: { color: colors.textPrimary, fontSize: 15, fontWeight: "800", textAlign: align },
     noticeBody: { color: colors.textSecondary, fontSize: 12, lineHeight: 19, textAlign: align },
     noticeFoot: { color: colors.textMuted, fontSize: 11, lineHeight: 18, textAlign: align },
+    fixtureBanner: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 4 },
+    fixtureText: { color: colors.textMuted, fontSize: 10.5, lineHeight: 16, flex: 1, textAlign: align },
     familyCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.divider, borderRadius: 14, overflow: "hidden" },
     familyHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 14, paddingVertical: 13, gap: 10 },
     familyHeading: { flexDirection: "row", alignItems: "center", gap: 8, flex: 1 },
