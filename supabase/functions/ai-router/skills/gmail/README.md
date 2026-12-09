@@ -1,6 +1,6 @@
 # Gmail skills
 
-Sixteen skills, four tiers (read, draft, modify, send). Every write skill is `requiresApproval`. Definitions in `skills.ts`, the runner in `run.ts`, tests in `gmail.test.ts`.
+Twenty skills, four tiers (read, draft, modify, send). Every write skill is `requiresApproval`. Definitions in `skills.ts`, the runner in `run.ts`, tests in `gmail.test.ts`.
 
 | skill | tier | Composio tool | what it may do |
 |---|---|---|---|
@@ -20,6 +20,13 @@ Sixteen skills, four tiers (read, draft, modify, send). Every write skill is `re
 | gmail.with_attachments | read | GMAIL_FETCH_EMAILS | `has:attachment`, optional sender and last N days (1 to 365) |
 | gmail.find | read | GMAIL_FETCH_EMAILS | structured filters (from, to, subject, dates, unread, attachment) into one query; at least one required |
 | gmail.read_message | read | GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID | one message in full, labelled untrusted |
+| gmail.list_labels | read | GMAIL_LIST_LABELS | label names and ids; label_message needs ids |
+| gmail.list_threads | read | GMAIL_LIST_THREADS | conversations, same filters as find, inbox when none |
+| gmail.get_draft | read | GMAIL_GET_DRAFT | one draft in full, to see what a send would deliver |
+| gmail.list_drafts | read | GMAIL_LIST_DRAFTS | the user's drafts |
+
+Every slug is on an exact-name list in `skills.ts` (`GMAIL_READ_SLUGS`, `GMAIL_WRITE_SLUGS`). A skill whose slug is off
+the list for its tier does not run. A slug goes on a list only after its Composio toolkit description was read.
 
 The search skills never take a raw query string, so a value cannot add a Gmail operator.
 

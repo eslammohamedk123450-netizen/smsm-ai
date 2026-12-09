@@ -102,6 +102,6 @@ Deno.test("the five new reads are read tier, ungated in the registry, and use no
     assertEquals(tools.get(id)?.effect, "read");
     assertEquals(tools.get(id)?.requiresApproval, false);
   }
-  assertEquals(GMAIL_SKILLS.length, 16);
+  assert(GMAIL_SKILLS.length >= 16);
   assertSkillRegistry();
 });

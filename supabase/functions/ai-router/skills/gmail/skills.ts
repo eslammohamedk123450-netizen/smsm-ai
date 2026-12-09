@@ -314,6 +314,85 @@ GMAIL_SKILLS.push(
   },
 );
 
+// ---- More reads: labels, conversations, drafts ------------------------------------------------
+GMAIL_SKILLS.push(
+  {
+    id: "gmail.list_labels",
+    title: "تصنيفات البريد",
+    description:
+      "List every label in the user's own Gmail with its id. Use when the user asks what labels he has, or before gmail.label_message, which needs label ids and cannot use display names.",
+    tier: "read",
+    toolSlug: "GMAIL_LIST_LABELS",
+    props: {},
+    required: [],
+    toArguments: () => ({}),
+  },
+  {
+    id: "gmail.list_threads",
+    title: "المحادثات",
+    description:
+      "List conversations (threads) in the user's own Gmail, newest first, with the same filters as gmail.find. With no filter it lists the inbox. Use for 'my latest conversations'. Open one with gmail.read_thread.",
+    tier: "read",
+    toolSlug: "GMAIL_LIST_THREADS",
+    props: {
+      from: str("Sender name or address."),
+      to: str("Recipient name or address."),
+      subject: str("Words from the subject."),
+      after: str("On or after this date, YYYY-MM-DD."),
+      before: str("Before this date, YYYY-MM-DD."),
+      newer_than_days: int("Only the last N days, 1 to 365."),
+      unread: { type: "boolean", description: "Only unread." },
+      has_attachment: { type: "boolean", description: "Only with attachments." },
+      max_results: MAX,
+    },
+    required: [],
+    check: filterProblem,
+    toArguments: (input) => ({ query: buildQuery(input) || "in:inbox", max_results: maxResults(input) }),
+  },
+  {
+    id: "gmail.get_draft",
+    title: "عرض مسودة",
+    description:
+      "Show one draft in the user's own Gmail in full by draft id. Use before gmail.send_message so the user sees exactly what would be delivered, and when he asks to see a draft.",
+    tier: "read",
+    toolSlug: "GMAIL_GET_DRAFT",
+    props: { draft_id: str("Draft id.") },
+    required: ["draft_id"],
+    toArguments: (input) => ({ draft_id: clean(input.draft_id), format: "full" }),
+  },
+  {
+    id: "gmail.list_drafts",
+    title: "المسودات",
+    description: "List the drafts in the user's own Gmail. Use for 'what drafts do I have' or to find a draft id.",
+    tier: "read",
+    toolSlug: "GMAIL_LIST_DRAFTS",
+    props: { max_results: MAX },
+    required: [],
+    toArguments: (input) => ({ max_results: maxResults(input) }),
+  },
+);
+
+// ---- The exact-name allowlist -------------------------------------------------------------------
+// Every Composio tool this family may call, by exact name, split by what it can do. A skill whose
+// slug is on neither list, or on the wrong one for its tier, does not run. Adding a slug here is
+// the review step: confirm in Composio's toolkit docs what it does before it goes on a list.
+export const GMAIL_READ_SLUGS: ReadonlySet<string> = new Set([
+  "GMAIL_FETCH_EMAILS",
+  "GMAIL_FETCH_MESSAGE_BY_THREAD_ID",
+  "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID",
+  "GMAIL_GET_ATTACHMENT",
+  "GMAIL_LIST_LABELS",
+  "GMAIL_LIST_THREADS",
+  "GMAIL_GET_DRAFT",
+  "GMAIL_LIST_DRAFTS",
+]);
+
+export const GMAIL_WRITE_SLUGS: ReadonlySet<string> = new Set([
+  "GMAIL_CREATE_EMAIL_DRAFT",
+  "GMAIL_ADD_LABEL_TO_EMAIL",
+  "GMAIL_SEND_DRAFT",
+]);
+
 export function getGmailSkill(id: string): GmailSkillSpec | null {
   return GMAIL_SKILLS.find((skill) => skill.id === id) ?? null;
 }
