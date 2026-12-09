@@ -31,8 +31,14 @@ export function normalizeInviteCode(raw: unknown): string | null {
   return code;
 }
 
-/** The link the inviter copies and sends. `origin` is the page they are standing on, when it has one. */
+/**
+ * The link the inviter copies and sends. `origin` is the page they are standing on, when it has one.
+ *
+ * The code travels as a query parameter rather than a path segment on purpose: the site is a static
+ * export, so `/invite/<code>` has no file behind it and answers 404 to the HEAD check the bot makes
+ * before it offers a link. `/invite?code=<code>` is a real file and answers 200.
+ */
 export function buildInviteLink(code: string, origin?: string | null): string {
   const base = (origin ?? "").trim() || INVITE_PUBLIC_ORIGIN;
-  return `${base.replace(/\/+$/, "")}${INVITE_PATH}/${code}`;
+  return `${base.replace(/\/+$/, "")}${INVITE_PATH}?code=${encodeURIComponent(code)}`;
 }
