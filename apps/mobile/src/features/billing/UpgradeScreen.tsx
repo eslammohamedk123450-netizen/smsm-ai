@@ -8,6 +8,7 @@ import type { ThemePalette } from "../../theme/colors";
 import { useAppLocale } from "../../theme/LocaleProvider";
 import { supabase } from "../../lib/supabase/client";
 import { useAuth } from "../auth/auth-provider";
+import { resolvePlanLoad } from "./plan-load";
 
 type Plan = { id: number; name: string; tier_key?: string | null; description: string | null; price: number; currency: string; billing_period: string; monthly_credits: number; daily_credits: number; max_requests: number; sort_order: number };
 type Feature = { id: number; plan_id: number; title: string; value: string; sort_order: number };
@@ -39,24 +40,24 @@ export default function UpgradeScreen() {
     setLoading(true);
     setError(null);
     try {
-      let [plansResult, featuresResult, tierResult] = await Promise.all([
+      const [plansInitial, featuresResult, tierResult] = await Promise.all([
         supabase.from("subscription_plans").select("id,name,tier_key,description,price,currency,billing_period,monthly_credits,daily_credits,max_requests,sort_order").eq("is_active", true).order("sort_order").limit(20),
         supabase.from("subscription_plan_features").select("id,plan_id,title,value,sort_order").eq("is_active", true).order("sort_order").limit(200),
         user ? supabase.rpc("suly_effective_subscription_tier", { p_user_id: user.id }) : Promise.resolve({ data: "free", error: null }),
       ]);
+      let plansResult = plansInitial;
       if (plansResult.error) {
         const legacyPlans = await supabase.from("subscription_plans").select("id,name,description,price,currency,billing_period,monthly_credits,daily_credits,max_requests,sort_order").eq("is_active", true).order("sort_order").limit(20);
         if (!legacyPlans.error) plansResult = { ...legacyPlans, data: (legacyPlans.data ?? []).map((plan) => ({ ...plan, tier_key: planKey(plan.name) })) } as unknown as typeof plansResult;
       }
-      if (plansResult.error || featuresResult.error || tierResult.error) {
-        setPlans([]);
-        setFeatures([]);
-        setError(isArabic ? "تعذر تحميل الباقات أو التحقق من اشتراكك الحالي. حاول مرة أخرى." : "Could not load plans or verify your current subscription. Try again.");
-      } else {
-        setPlans((plansResult.data ?? []) as Plan[]);
-        setFeatures((featuresResult.data ?? []) as Feature[]);
-        const effectiveTier = typeof tierResult.data === "string" ? tierResult.data : "free";
-        setCurrentTier(effectiveTier.toLowerCase());
+      // The plans are the screen; the feature list and the tier lookup are not.
+      // A database missing subscription_plan_features must still show the plans.
+      const resolved = resolvePlanLoad({ plans: plansResult, features: featuresResult, tier: tierResult });
+      setPlans(resolved.plans);
+      setFeatures(resolved.features);
+      setCurrentTier(resolved.currentTier);
+      if (resolved.plansFailed) {
+        setError(isArabic ? "تعذر تحميل الباقات. حاول مرة أخرى." : "Could not load the plans. Try again.");
       }
     } catch {
       setPlans([]);
