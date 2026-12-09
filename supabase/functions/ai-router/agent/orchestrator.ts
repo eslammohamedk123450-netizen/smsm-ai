@@ -141,6 +141,34 @@ export function parseAgentDecision(raw: string): AgentDecision | null {
  * Provider-neutral Agent loop. The planner proposes; the registry and executor
  * decide what is allowed. Tool output is appended as untrusted reference data.
  */
+/** The planner sometimes writes a tool name it invented by gluing a verb onto a real id
+ *  ("vault.list_items" for "vault.list"). That is a naming mistake, not a new capability, so it is
+ *  repaired only when exactly one registered tool can be meant. A name that matches nothing, or
+ *  could be two tools, is still rejected exactly as before. */
+export function resolveToolName(requested: string, names: string[]): string | null {
+  const wanted = (requested ?? "").trim();
+  if (!wanted) return null;
+  if (names.includes(wanted)) return wanted;
+  const lower = wanted.toLowerCase();
+  const exact = names.filter((name) => name.toLowerCase() === lower);
+  if (exact.length === 1) return exact[0];
+  const extended = names.filter((name) => {
+    const base = name.toLowerCase();
+    if (base === lower || !lower.startsWith(base)) return false;
+    const rest = lower.slice(base.length);
+    return rest.startsWith("_") || rest.startsWith("-") || rest.startsWith(".");
+  });
+  if (extended.length === 1) return extended[0];
+  const shortened = names.filter((name) => {
+    const base = name.toLowerCase();
+    if (base === lower || !base.startsWith(lower)) return false;
+    const rest = base.slice(lower.length);
+    return rest.startsWith("_") || rest.startsWith("-") || rest.startsWith(".");
+  });
+  if (shortened.length === 1) return shortened[0];
+  return null;
+}
+
 export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoopResult> {
   const maxSteps = Math.max(1, Math.min(MAX_STEPS, Math.floor(options.maxSteps ?? MAX_STEPS)));
   const messages = [...options.messages];
@@ -190,7 +218,11 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       return { status: "needs_clarification", question: decision.question, steps };
     }
 
-    const tool = toolByName.get(decision.tool);
+    const resolvedName = resolveToolName(decision.tool, options.tools.map((item) => item.name));
+    if (resolvedName && resolvedName !== decision.tool) {
+      console.log(JSON.stringify({ fn: "agent-loop", tool_name_repaired: { from: decision.tool.slice(0, 80), to: resolvedName } }));
+    }
+    const tool = toolByName.get(resolvedName ?? decision.tool);
     if (!tool || tool.available === false) {
       await options.onToolRejected?.(decision.tool, decision.input, "tool_not_registered");
       const step: AgentLoopStep = { index, kind: "error", tool: decision.tool, status: "failed" };

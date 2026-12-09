@@ -2769,6 +2769,7 @@ ${evidenceDigest}`]
             ]
           : []),
         `Loop step ${step + 1}. Available tools: ${JSON.stringify(tools)}.`,
+        "Copy a tool name exactly as it appears above. A name you build yourself, such as a real id with a verb glued onto it, is rejected and the step fails.",
         buildAgentRoleGuidance(selectAgentProfile(agentProfiles, "planner", step)),
         buildAgentRoleGuidance(selectAgentProfile(agentProfiles, "coordinator", step)),
       ].join("\n");
