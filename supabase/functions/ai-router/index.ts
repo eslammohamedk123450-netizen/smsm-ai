@@ -2246,6 +2246,10 @@ async function handleRequest(req: Request): Promise<Response> {
         integration: connectorRequest.toolkit,
         tool: connectorRequest.intent === "write" ? "connected_app.write" : "connected_app.read",
         approved: confirmedWrite,
+        // The card's exact object, and the user's second yes on it. Both absent until the client
+        // sends them, and a destructive action refuses rather than running on one approval.
+        objectRef: typeof body.connector_approval_object === "string" ? body.connector_approval_object : null,
+        confirmedObjectRef: typeof body.connector_confirm_object === "string" ? body.connector_confirm_object : null,
       })
       : null;
     if (connectorVerdict && !connectorVerdict.offer && connectorVerdict.reply) {
@@ -2514,6 +2518,8 @@ ${evidenceDigest}`]
             approved: confirmedWrite,
             approvedPayload: comparePayloads ? cardPayload : null,
             payload: comparePayloads ? proposedPayload : null,
+            objectRef: typeof body.connector_approval_object === "string" ? body.connector_approval_object : null,
+            confirmedObjectRef: typeof body.connector_confirm_object === "string" ? body.connector_confirm_object : null,
           });
           if (!verdict.allowed) throw new Error(`integration_policy_${verdict.reason}`);
         }

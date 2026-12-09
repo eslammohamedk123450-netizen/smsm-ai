@@ -15,8 +15,9 @@ Rules: `supabase/functions/_shared/integration_policy.ts`. Tests: `integration_p
 ## ملخص بالعربي
 
 كل إجراء على حساباته المتصلة واقع في واحدة من تلات حالات: **يعمل لوحده** في القراءة بس،
-**يسأله الأول** في أي حاجة توصل لحد تاني أو تغيّر حسابه أو تصرف فلوس، و**يقول له اعملها بنفسك**
-في أي حاجة مالهاش رجعة. والكارت اللي بيوافق عليه هو اللي بيتنفّذ بالحرف: لو البيانات اتغيرت بعد
+**يسأله الأول** في أي حاجة تكتب أو تعدّل أو تمسح أو توصل لحد تاني أو تصرف فلوس، و**يقول له اعملها
+بنفسك** في إعدادات حسابه وكلمة السر بس. الحذف والتعديل مسموحين بموافقة صريحة، ولو الحاجة مش ممكن
+ترجع بيسأله سؤال تاني بالاسم بالظبط: «متأكد إنك عايزني أمسح الرسالة اللي بعتها لسارة يوم ٥ ديسمبر؟» والكارت اللي بيوافق عليه هو اللي بيتنفّذ بالحرف: لو البيانات اتغيرت بعد
 الموافقة، ما بيتنفّذش. والفعل الخطير المستخبي في أداة شكلها بريء (زي أداة «كتابة» تنفّذ حذف أو دمج)
 بيتحسب خطير زي ما هو.
 
@@ -118,45 +119,54 @@ them is ever reachable through a generic write approval:
 
 | Family | Tier | Why it is dangerous |
 | --- | --- | --- |
-| `GMAIL_DELETE_*`, `GMAIL_TRASH_*`, `GMAIL_*_TRASH` | hand_back | A trash move and a permanent delete look identical in the request text. |
-| `GMAIL_*FILTER*`, `GMAIL_*FORWARDING*` | hand_back | A filter or forwarding rule silently moves his mail somewhere else from then on. |
-| `GOOGLEDRIVE_*PERMISSION*`, `GOOGLEDRIVE_*SHARE*` | hand_back | Changes who can read his file, including anyone with the link. |
-| `GOOGLEDRIVE_*DELETE*` | hand_back | Removes his file, and it disappears for everyone it was shared with. |
-| `GITHUB_MERGE_*`, `GITHUB_*RELEASE*` | hand_back | Ships code to a shared branch or a published release. |
-| `GITHUB_*FORK*` | hand_back | Republishes his source in another namespace. |
+| `GMAIL_DELETE_*`, `GMAIL_TRASH_*`, `GMAIL_*_TRASH` | ask + second confirmation | A trash move and a permanent delete look identical in the request text. |
+| `GMAIL_*FILTER*`, `GMAIL_*FORWARDING*` | ask + second confirmation | A filter or forwarding rule silently moves his mail somewhere else from then on. |
+| `GOOGLEDRIVE_*PERMISSION*`, `GOOGLEDRIVE_*SHARE*` | ask + second confirmation | Changes who can read his file, including anyone with the link. |
+| `GOOGLEDRIVE_*DELETE*` | ask + second confirmation | Removes his file, and it disappears for everyone it was shared with. |
+| `GITHUB_MERGE_*`, `GITHUB_*RELEASE*` | ask + second confirmation | Ships code to a shared branch or a published release. |
+| `GITHUB_*FORK*` | ask + second confirmation | Republishes his source in another namespace. |
 
 Before this change all six were reachable: the Composio write allowlist covers them, so a request to
 delete a message, share a file or merge a branch could select the matching tool after one approval.
+They are still reachable now, but only through the destructive path: the approval, then the second
+confirmation on the exact object. That is what makes "ask before delete" mean something instead of
+being a card the user clicks through.
 
-## The six lines
+## The nine lines
 
-One line per rule, each with the example that makes it obvious. He corrects by number.
+One line per rule, each with the example that makes it obvious. He corrects by number. Line 3 was
+his correction, in his own words: deleting, editing and writing are not handed back.
 
 | # | Rule | Example |
 | --- | --- | --- |
 | 1 | Reading only: done at once, no card, no stop. | "هات آخر ٣ رسائل من سارة" |
 | 2 | Anything that reaches another person (send, share, invite, comment, a commit someone will see): ask, showing the payload field by field. | "ابعت لسارة: الاجتماع اتأجل" |
-| 3 | Anything with no way back (delete, revoke access, merge, release, change permissions or settings): hand back with the exact steps. | "امسح الرسالة دي" |
+| 3 | Deleting, editing and writing are allowed, with strict explicit confirmation. The card shows the exact object and the exact effect, and the yes is for that one operation. | "امسح الرسالة دي" |
+| 3b | Anything with no way back (delete, revoke a grant, merge, release, fork, pay) adds a second, separate confirmation: one plain question that names the exact object and effect, and only his second yes on that same name runs it. | "متأكد إنك عايزني أمسح الرسالة اللي بعتها لسارة يوم ٥ ديسمبر؟" |
 | 4 | Anything that spends money or credits: ask, always, whatever the amount. | "اشتري الحاجة دي" |
 | 5 | Anything that changes his own account or identity (profile, credentials, connected accounts): ask. | "غيّر اسمي في البروفايل" |
 | 6 | An unclassifiable write: refused, one short question, never attempted. | "شغّل الحاجة دي في الجيميل" |
 | 7 | A write runs only from the payload the card showed; any change refuses and re-asks. | "الكارت قال 250 والتنفيذ بقى 500" |
 | 8 | A destructive verb inside a benign-looking tool is still destructive. | "طلب صغير يختار أداة حذف يبقى حذف" |
+| 9 | When it gets something wrong: apologise, say exactly what it did, and revert it if it can. If it cannot revert it, say so plainly. No pretending, no quiet cleanup. | "مسحت الرسالة الغلط: دي كانت رسالة سارة يوم ٥ ديسمبر. رجّعتها من السلة." |
 
 ## The sorting test
 
 | What the action touches | Outcome | Why |
 | --- | --- | --- |
 | His own data, read only | **act** | The connection is a grant he made once. Reading changes nothing, reaches nobody, spends nothing. Asking again is noise. |
-| Anything that reaches another person, or changes his own account | **ask** | It is describable field by field, and it is his to approve for that one operation. |
-| Anything irreversible or destructive | **hand_back** | The consequence is his to own. He does it himself, and the agent gives him the exact steps. |
+| Anything that writes, edits, deletes or reaches another person | **ask** | It is describable field by field, and it is his to approve for that one operation. |
+| Anything he cannot undo from the app (delete, revoked grant, merge, release, fork, payment) | **ask**, then a **second confirmation** | The approval covers the operation; the second yes covers this exact object. Two steps, because the consequence does not come back. |
+| His credentials and account settings | **hand_back** | The agent does not hold them, so it tells him the exact steps and stops. |
 
 Three properties follow, and the code keeps all three:
 
 - **The most restrictive tier wins.** "هات آخر رسالة من سارة وامسحها" is a delete, not a read.
 - **Fail closed.** An action the policy cannot classify is never executed as a write.
-- **An approval is not a master key.** A hand-back action does not execute even with a valid one-shot
-  approval for that request.
+- **An approval is not a master key.** A destructive action does not execute on the one-shot
+  approval alone: it needs the second yes, on that exact object, after the approval.
+- **The most restrictive tier wins, and a destructive ask outranks a plain ask.** "ابعت إيميل
+  وامسح الرسالة القديمة" is a delete, so it takes the second confirmation too.
 
 ## Per-integration tables
 
@@ -168,8 +178,8 @@ Three properties follow, and the code keeps all three:
 | Create a draft | ask (our default) | It writes into his mailbox. Nothing leaves the app, so one yes is enough. |
 | Reply, forward, send | ask | The message leaves the app as his words to a real person. |
 | Archive, label, mark read | ask (our default) | It changes where his mail lives. Reversible, nothing leaves. |
-| Delete, trash, discard | hand_back | The write path cannot pin trash versus permanent delete, so a delete request never reaches a write tool. |
-| Account settings, password, forwarding address | hand_back | The agent does not hold or type his password, and a forwarding rule silently moves his mail. |
+| Delete, trash, discard | ask, then a second confirmation | Allowed with explicit confirmation. A trash move and a permanent delete look identical in the request text, so the question names the exact message and the exact effect. |
+| Account settings, password, forwarding address | hand_back | The agent does not hold or type his password. Credentials and account settings stay his to do. |
 
 ### Google Drive
 
@@ -178,8 +188,8 @@ Three properties follow, and the code keeps all three:
 | Search, open, read, download a file | act | His own files, read only. |
 | Upload, create, copy, move, rename | ask (our default) | Writes into his storage. Nothing leaves the app. |
 | Share with named people, with a role | ask (our default) | Fully describable (who, and in what role) and revoking it is one click. |
-| Revoke access, change an existing permission, open a public link | hand_back | Permission changes, and a public link cannot be un-copied once people have it. |
-| Delete, remove | hand_back | It removes his data, and a shared file disappears for everyone it was shared with. |
+| Revoke access, change an existing permission, open a public link | ask, then a second confirmation | A permission change is allowed, and a public link cannot be un-copied once people have it, so the question names the file. |
+| Delete, remove | ask, then a second confirmation | It removes his data, and a shared file disappears for everyone it was shared with, so the question names the file. |
 
 ### Google Calendar (declared, not connected yet)
 
@@ -197,7 +207,8 @@ Three properties follow, and the code keeps all three:
 | List repos, issues, pull requests; read a file | act | Read only. |
 | Open an issue, comment | ask | Collaborators see it under his name. |
 | Commit or push to a working branch | ask (our default) | He reviews the change, and a working branch is reversible. |
-| Merge, release, fork, delete a branch | hand_back | A merge ships code and a fork republishes his source elsewhere. |
+| Merge, release, delete a branch | ask, then a second confirmation | A merge ships code to a shared branch; undo is another commit, so the question names the pull request. |
+| Fork | ask, then a second confirmation | A fork republishes his source in another namespace and copies cannot be recalled; the question names the repository. |
 | Repo settings, visibility, collaborators, secrets | hand_back | That is his account, not something an agent changes. |
 
 ### Web
@@ -205,7 +216,7 @@ Three properties follow, and the code keeps all three:
 | Action | Outcome | Why |
 | --- | --- | --- |
 | Search, read a public page, open a link he sent | act | Nothing of his is touched. |
-| Pay, buy, order | ask (our default) | Money is his to approve every time; the card must show merchant, items, amount and currency. No payment tool is wired yet, so this is doctrine until one is. |
+| Pay, buy, order | ask, then a second confirmation (our default) | Money is his to approve every time and cannot be undone from the app; the card must show merchant, items, amount and currency, and the question names them back. No payment tool is wired yet, so this is doctrine until one is. |
 | Submit a form or an application | ask | It sends his details to someone else. |
 | Sign in as him, use his password or session | hand_back | A session as him is his credentials. |
 
@@ -223,31 +234,41 @@ summaries, CVs, study material. Nothing external changes and nothing is spent, s
 time, or the merchant and amount. The chat message is the preview of record, because the approval
 payload the client sends today carries only the toolkit.
 
+**ask, then a second confirmation** - for a destructive or irreversible action, the card shows the
+exact object and the exact effect, and after the approval comes one plain question that names that
+object back:
+
+> متأكد إنك عايزني أمسح الرسالة اللي بعتها لسارة يوم ٥ ديسمبر؟ الإجراء ده مش ممكن يترجع، ومحتاج «أيوه» تانية على الاسم ده بالظبط.
+
+Nothing runs on the approval alone. The second yes must name the same object; a different object, or
+no answer, means nothing happens and the question stays open.
+
 **hand_back** - one shape, always:
 
 > ده مش من حقي أعمله بنفسي.
 > <the exact steps>
 
-then stop. No offer to do it later, no "shall I?".
+then stop. No offer to do it later, no "shall I?". Only three actions are left here: his account
+settings, his credentials, and a session signed in as him.
 
 | Action | What he is told |
 | --- | --- |
-| `gmail.delete` | افتح Gmail، علّم على الرسالة، واضغط أيقونة سلة المهملات. لو غيرت رأيك، سلة المهملات بتحتفظ بيها 30 يوم. أقدر أجهّز لك نص الرسالة أو ألخّصها قبل ما تحذف. |
 | `gmail.account` | من إعدادات حساب Google → «الأمان» أو «كل الإعدادات» تعمل التغيير بنفسك. مش بحتفظ بكلمة السر ولا بغيّرها. |
-| `drive.permissions` | افتح الملف في Google Drive → «مشاركة» → غيّر صلاحية الشخص أو احذفه من القائمة، أو اقفل «أي شخص عنده الرابط». تغيير الصلاحيات وسحب الوصول تعمله بنفسك. |
-| `drive.delete` | افتح Google Drive، كليك يمين على الملف → «إزالة»، فيروح سلة المهملات وتقدر ترجعه من هناك. أقدر أوريك الملف وأتأكد إنه هو المطلوب قبل كده. |
-| `github.merge_or_fork` | افتح الريبو على GitHub واعمل الدمج أو النسخ من الواجهة. مش بدمج كود ولا بنشر نسخة من مستودعاتك بنفسي. |
 | `github.settings` | من صفحة الريبو على GitHub → «Settings» تغيّر الظهور أو المتعاونين بنفسك. |
 | `web.signin` | افتح الموقع وسجّل الدخول بنفسك. مش بكتب كلمة السر بتاعتك ولا بفتح جلسة بحسابك. |
+
+**When it gets something wrong** - line 9, and the same words in both policies:
+
+> لو غلطت في حاجة: اعتذر، قول بالظبط عملت إيه، وارجّعها لو تقدر. لو مش قادر ترجّعها، قول كده بصراحة من غير ما تجمّلها.
 
 ## What the runtime enforces
 
 | Where | What it does |
 | --- | --- |
-| `_shared/integration_policy.ts` | The rules, the classifier, `evaluateIntegrationGate()`, `canonicalPayload()`, `DESTRUCTIVE_TOOL_FAMILIES`. |
-| `ai-router/index.ts`, agent branch | Computes the verdict from the user's own message before any tool is offered. A hand-back or unclassified action turns the connector tools off and answers with the hand-back text. |
-| `ai-router/index.ts`, `executeToolImplementation` | Second gate at the executor: `connected_app.write` is refused unless the verdict allows it, even with an approval in hand. |
-| `ai-router/index.ts`, `plannerPolicy` | `buildPlannerIntegrationPolicy()`: the three tiers, the payload rule, the hidden-destructive rule, and every hand-back step. |
+| `_shared/integration_policy.ts` | The rules, the classifier, `evaluateIntegrationGate()`, `destructiveConfirmationQuestion()`, `canonicalPayload()`, `DESTRUCTIVE_TOOL_FAMILIES`, `APOLOGY_RULE_AR`/`APOLOGY_RULE_EN`. |
+| `ai-router/index.ts`, agent branch | Computes the verdict from the user's own message before any tool is offered. A hand-back or unclassified action turns the connector tools off and answers with the hand-back text. A destructive action is offered so the card can be shown, and still cannot run on one approval. |
+| `ai-router/index.ts`, `executeToolImplementation` | Second gate at the executor: `connected_app.write` is refused unless the verdict allows it, even with an approval in hand. It reads the card's exact object from `connector_approval_object` and the second yes from `connector_confirm_object`; both absent means a destructive action refuses with `destructive_confirmation_required`. |
+| `ai-router/index.ts`, `plannerPolicy` | `buildPlannerIntegrationPolicy()`: the three tiers, the destructive second confirmation, the payload rule, the hidden-destructive rule, the apology-and-revert line, and every hand-back step. |
 | `_shared/identity_context.ts` | `buildChatIntegrationPolicy()` rides with Agent mode only; plain chat does not advertise connected-app rules. |
 | `ai-router/agent/orchestrator.ts` | A `write` tool pauses for confirmation, and a write never repeats inside one loop. |
 | `_shared/connector_approval.ts` + migration `049` | An approval is bound to the exact request id and original text, and is consumed atomically before the external call. |
@@ -257,9 +278,9 @@ then stop. No offer to do it later, no "shall I?".
 
 | Integration | Runtime today |
 | --- | --- |
-| Gmail | Wired through Composio: read and write tools, allowlisted slugs, one-shot approval. |
-| Google Drive | Wired through Composio: read and write tools, allowlisted slugs, one-shot approval. |
-| GitHub | Wired through Composio: read and write tools, allowlisted slugs, one-shot approval. |
+| Gmail | Wired through Composio: read and write tools, allowlisted slugs, one-shot approval. `gmail.delete` is a destructive ask, so it needs the second confirmation as well. |
+| Google Drive | Wired through Composio: read and write tools, allowlisted slugs, one-shot approval. `drive.delete` and `drive.permissions` are destructive asks and need the second confirmation. |
+| GitHub | Wired through Composio: read and write tools, allowlisted slugs, one-shot approval. `github.merge` and `github.fork` are destructive asks and need the second confirmation. |
 | Web | Wired: `web.search` (Tavily) and page reading for skills. No form and no payment path exists, so `web.pay` and `web.form` are doctrine with nothing behind them. |
 | Google Calendar | **Not connected.** No calendar toolkit, no calendar tool, no calendar capability. The calendar rows are the rule for the day it is connected; until then the agent cannot create an event or invite anyone. |
 
@@ -285,23 +306,25 @@ answers.
 | `github.commit` | ask | Is a commit to a working branch an ask, or a hand-back like a merge? |
 | `web.pay` | ask | Is a payment an ask with the amount pinned, or a hand-back? |
 
-## Where these defaults are stricter or looser than the six lines
+## Where this is stricter than the nine lines
 
-Three places, all deliberate. Each is a one-line change if he says otherwise.
+Each is deliberate, and each is a one-line change if he says otherwise.
 
-1. **Every delete is hand back, including a move to the trash** (line 3 says "deleting past a
-   trash"). Reason: the write path picks the tool from the request text, so one approval could select
-   `GMAIL_DELETE_MESSAGE` rather than a trash move. Until the payload pins the exact tool, a delete
-   request must not reach a write tool at all. Stricter than the line, on purpose.
-2. **Credentials and connected accounts are hand back, not ask** (line 5 says account and identity
+1. **A delete runs only through the two-step path, never on one approval** (line 3 allows it with
+   strict explicit confirmation). Reason: the write path picks the tool from the request text, so one
+   approval could select `GMAIL_DELETE_MESSAGE` rather than a trash move. The question names the exact
+   message, and the second yes binds to that name, so the object is pinned even when the tool is not.
+2. **Credentials and account settings stay hand back, not ask** (line 5 says account and identity
    changes are ask). Reason: the agent has no tool that should ever type his password, and connecting
    an account is his own OAuth click. The rule is "here are the steps", not "shall I?".
-   Note the conflict inside the six lines: line 3 puts "changing settings" in hand back and line 5
-   puts account and credentials in ask. Resolved as: settings that change who can see or reach
-   something (permissions, visibility, forwarding, filters) are hand back; his own profile text is ask.
-3. **A public link is hand back while a named grant is ask** (line 2 makes a share an ask, line 3
-   makes a permission change hand back; a public link is both). Reason: a named grant is enumerable
-   and revocable, a public link is not once people have copied the file.
+3. **A revoked grant and a public link are destructive asks, not plain asks** (line 2 makes a share
+   an ask). Reason: a named grant is enumerable and revocable, a public link is not once people have
+   copied the file, so both take the second confirmation on that file.
+4. **A payment takes the second confirmation too** (line 4 says ask). Reason: money cannot be undone
+   from the app, and the question names the merchant and the amount back.
+5. **A destructive ask outranks a plain ask in a mixed request.** Reason: the same rule that makes
+   "read and delete" a delete. "ابعت إيميل وامسح الرسالة القديمة" takes the second confirmation, so the
+   easy half cannot carry the hard half through.
 
 ## How these tests were proved
 
@@ -310,8 +333,14 @@ suite was run, and the listed test failed. The source was restored and the suite
 
 | Mutation | Test that caught it |
 | --- | --- |
-| A hand-back action returns `allowed: input.approved` | a delete never executes, even with an approval in hand |
-| A hand-back action keeps `offer: true` | a delete never executes... ; a hand-back request leaves the write tool unavailable to the planner |
+| A destructive ask returns `allowed: input.approved` | a delete is allowed, and only after a second confirmation names the exact message |
+| The confirmation question stops naming the object | a delete is allowed... ; revoking access and opening a file to the world are destructive asks |
+| A second yes on a different object is accepted | a delete is allowed, and only after a second confirmation names the exact message |
+| A delete goes back to hand_back | six tests, including a delete is allowed... and every destructive rule can name its exact effect |
+| The apology line is dropped from the chat policy | the chat policy is in the user's language and names the three cases |
+| A destructive ask stops outranking a plain ask | a mixed request takes the most restrictive tier |
+| A hand-back action keeps `offer: true` | a hand-back request leaves the write tool unavailable to the planner |
+| A destructive ask is not offered to the planner | a destructive ask is offered so the card can be shown, and still cannot run on one yes |
 | The classifier returns the first match instead of the most restrictive | a mixed request takes the most restrictive tier (and two others) |
 | An unclassified write returns `allowed: true` | an unclassified write never runs |
 | The ask tier returns `allowed: true` without approval | a send asks for that one message and runs only with its own approval |
@@ -325,7 +354,8 @@ suite was run, and the listed test failed. The source was restored and the suite
 | `payloadUnchanged` ignores the recipient | a write executes only from the payload the card showed |
 | `canonicalPayload` stops sorting the guest list | a guest list and an amount are part of the approved payload |
 | An invitation is moved back to hand_back | granting access and inviting people are asks with the payload pinned |
-| A destructive family is given the ask tier | every destructive tool family is kept out of a generic write approval |
+| A destructive family is moved to hand_back instead of the second confirmation | every destructive tool family is kept out of a generic write approval |
+| A destructive family loses its `destructive` flag | every destructive tool family is kept out of a generic write approval |
 | A field outside the shape is dropped instead of refused | a payload outside its shape refuses by name instead of being trimmed |
 | A missing required argument is filled with an empty string | a required argument with no approved value refuses and names the field; no approved value is invented, defaulted or coerced |
 | Approved values are coerced with `String()` on the way out | no approved value is invented, defaulted or coerced on the way to the tool |

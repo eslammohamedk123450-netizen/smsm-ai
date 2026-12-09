@@ -26,30 +26,6 @@ export const APPROVED_PAYLOAD_SHAPES: Record<string, ApprovedShape> = {
   "github.issue": { required: ["repo", "title", "body"], optional: [] },
 };
 
-/**
- * Declared aliases only: the vendor names a published schema may use for an approved field.
- * A name that is not here and not identical is not guessed at; the build refuses instead.
- */
-const FIELD_ALIASES: Record<string, readonly string[]> = {
-  guests: ["attendees", "guest_emails", "guests"],
-  file_id: ["file_id", "fileId", "file"],
-  all_day: ["all_day", "allDay", "is_all_day"],
-  to: ["to", "recipient_email", "recipients"],
-  cc: ["cc", "cc_emails"],
-  subject: ["subject"],
-  body: ["body", "message_body", "content"],
-  email: ["email", "grantee_email", "user_email"],
-  role: ["role", "permission_role"],
-  start: ["start", "start_time", "start_datetime", "start_date"],
-  end: ["end", "end_time", "end_datetime", "end_date"],
-  title: ["title", "summary", "issue_title"],
-  repo: ["repo", "repository", "repo_name"],
-  branch: ["branch", "branch_name"],
-  path: ["path", "file_path"],
-  content: ["content", "file_content"],
-  message: ["message", "commit_message"],
-};
-
 /** The rule that classified the request names the action; the calendar rules split on all_day. */
 export function shapeActionFor(ruleId: string, payload: Record<string, unknown>): string {
   if (ruleId === "calendar.invite" || ruleId === "calendar.create_own") {
@@ -84,7 +60,7 @@ export function checkApprovedPayloadShape(action: string, payload: unknown): Sha
 }
 
 export type ArgumentBuild =
-  | { ok: true; args: Record<string, unknown>; mapped: Record<string, string> }
+  | { ok: true; args: Record<string, unknown> }
   | {
     ok: false;
     reason: "schema_unavailable" | "missing_required_argument" | "field_not_in_schema";
@@ -93,9 +69,13 @@ export type ArgumentBuild =
   };
 
 /**
- * Build the vendor call from the approved payload and the tool's published input schema.
- * Values are copied untouched: no trimming, no coercion, no default. The only thing this adds is
- * the vendor's name for each approved field.
+ * Build the vendor call from the approved payload and the tool's published input schema. The schema
+ * is read by the caller, at execution, from the vendor itself: this function carries no table of
+ * vendor names, so there is nothing here to be wrong about.
+ *
+ * A property is filled only when the schema declares it and the approved payload has it, under the
+ * same name. An approved field the schema does not declare refuses; a required property the approved
+ * payload does not fill refuses. Values are copied untouched: no trimming, no coercion, no default.
  */
 export function buildToolArguments(approved: unknown, inputSchema: unknown): ArgumentBuild {
   if (!isPlainRecord(approved) || Object.keys(approved).length === 0) {
@@ -110,23 +90,15 @@ export function buildToolArguments(approved: unknown, inputSchema: unknown): Arg
     : [];
 
   const args: Record<string, unknown> = {};
-  const mapped: Record<string, string> = {};
   for (const approvedField of Object.keys(approved).sort()) {
-    const candidates = FIELD_ALIASES[approvedField] ?? [approvedField];
-    const vendorName = candidates.find((candidate) => propertyNames.includes(candidate))
-      ?? (propertyNames.includes(approvedField) ? approvedField : undefined);
-    if (!vendorName) return { ok: false, reason: "field_not_in_schema", approvedField };
-    args[vendorName] = approved[approvedField];
-    mapped[approvedField] = vendorName;
+    if (!propertyNames.includes(approvedField)) return { ok: false, reason: "field_not_in_schema", approvedField };
+    args[approvedField] = approved[approvedField];
   }
 
   for (const requiredName of requiredNames) {
-    if (!(requiredName in args)) {
-      const approvedField = Object.keys(FIELD_ALIASES).find((field) => FIELD_ALIASES[field].includes(requiredName));
-      return { ok: false, reason: "missing_required_argument", field: requiredName, approvedField };
-    }
+    if (!(requiredName in args)) return { ok: false, reason: "missing_required_argument", field: requiredName };
   }
-  return { ok: true, args, mapped };
+  return { ok: true, args };
 }
 
 /** The refusal, naming the field, in the user's language. */
@@ -138,8 +110,7 @@ export function argumentRefusalReply(result: { reason: string; field?: string; a
     return `الكارت فيه حقل مش من شكل الطلب («${result.field ?? ""}»)، فمش هبعته. راجع الطلب من جديد.`;
   }
   if (result.reason === "missing_required_argument") {
-    const named = result.approvedField ? ` («${result.approvedField}» في الكارت)` : "";
-    return `أداة الخدمة محتاجة الحقل «${result.field ?? ""}»${named}، ومفيش قيمة موافق عليها ليه، فمش هنفّذ الطلب. كمّل البيانات ووافق من جديد.`;
+    return `أداة الخدمة محتاجة الحقل «${result.field ?? ""}»، ومفيش قيمة موافق عليها ليه، فمش هنفّذ الطلب. كمّل البيانات ووافق من جديد.`;
   }
   if (result.reason === "field_not_in_schema") {
     return `الحقل «${result.approvedField ?? ""}» اللي في الكارت مش موجود في أداة الخدمة، فمش هنفّذ الطلب بدل ما أرميه.`;
