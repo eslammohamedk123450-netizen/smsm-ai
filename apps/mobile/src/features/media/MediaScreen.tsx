@@ -5,11 +5,10 @@ import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { chatService } from "../chat/chat-service";
 import * as Clipboard from "expo-clipboard";
-import { supabase } from "../../lib/supabase/client";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { useAppLocale } from "../../theme/LocaleProvider";
-import { createMediaFolder, deleteMediaAsset, deleteMediaFolder, formatBytes, listMyMedia, listMyGenerationJobs, listMyMediaAssetFolders, listMyMediaFavorites, listMyMediaFolders, pickMedia, renameMediaFolder, setMediaAssetFolder, setMediaFavorite, uploadMediaFile, type MediaAsset, type MediaFolder, type MediaGenerationJob, type PickKind } from "./media-service";
+import { createMediaFolder, deleteMediaAsset, deleteMediaFolder, formatBytes, listMyMedia, listMyGenerationJobs, listMyMediaAssetFolders, listMyMediaFavorites, listMyMediaFolders, renameMediaFolder, setMediaAssetFolder, setMediaFavorite, type MediaAsset, type MediaFolder, type MediaGenerationJob } from "./media-service";
 
 export function MediaScreen() {
   const { colors } = useSulyTheme();
@@ -27,13 +26,10 @@ export function MediaScreen() {
   const folderMutationLock = useRef(false);
   const organizationLock = useRef<string | null>(null);
   const deleteLock = useRef<string | null>(null);
-  const uploadLock = useRef(false);
   const [organizationBusyId, setOrganizationBusyId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState<PickKind | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
   const [reuseBusyId, setReuseBusyId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const router = useRouter();
@@ -60,37 +56,7 @@ export function MediaScreen() {
   }, [isArabic]);
   useEffect(() => {
     void load();
-    void (async () => {
-      try {
-        const { data } = await supabase.rpc("suly_is_admin");
-        setIsAdmin(data === true);
-      } catch {
-        setIsAdmin(false);
-      }
-    })();
   }, [load]);
-
-  const pickAndUpload = async (kind: PickKind) => {
-    if (uploadLock.current) return;
-    uploadLock.current = true;
-    setBusy(kind); setError(null); setNotice(null);
-    try {
-      const picked = await pickMedia(kind);
-      if (!picked) { setBusy(null); return; }
-      setNotice(isArabic ? `جارٍ رفع ${picked.part.name}…` : `Uploading ${picked.part.name}…`);
-      const asset = await uploadMediaFile({ picked, featureKey: "general" });
-      // Insert at the top so the file appears immediately, before the list refreshes.
-      setAssets((current) => [asset, ...current.filter((item) => item.id !== asset.id)]);
-      setNotice(isArabic ? `تم الرفع (${formatBytes(asset.sizeBytes)}).` : `Uploaded (${formatBytes(asset.sizeBytes)}).`);
-      void load();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر رفع الملف." : "Could not upload the file."));
-      setNotice(null);
-    } finally {
-      uploadLock.current = false;
-      setBusy(null);
-    }
-  };
 
   const visibleAssets = assets
     .filter((asset) => filter === "all" || (filter === "image" && asset.kind === "image") || (filter === "video" && asset.kind === "video") || (filter === "audio" && asset.mimeType?.toLowerCase().startsWith("audio/")) || (filter === "file" && asset.kind === "raw" && !asset.mimeType?.toLowerCase().startsWith("audio/")) || (filter === "favorites" && favoriteIds.includes(asset.id)))
@@ -264,21 +230,6 @@ export function MediaScreen() {
       {selectedFolder ? <Pressable disabled={folderMutationBusy} accessibilityRole="button" onPress={confirmDeleteFolder}><Text style={[styles.link, folderMutationBusy && styles.disabledText]}>{isArabic ? "حذف المجلد" : "Delete folder"}</Text></Pressable> : null}
     </View> : null}
     {null}
-    {isAdmin && (
-      <View style={styles.actions}>
-        <Text style={styles.meta}>{isArabic ? "أدوات المشرف لنشر صور وفيديوهات وملفات عامة في المكتبة، وليست لرفع ملفاتك الشخصية." : "Admin-only tools to publish shared Library images, videos, and files—not to upload personal files."}</Text>
-        <Pressable accessibilityRole="button" disabled={busy !== null} onPress={() => void pickAndUpload("image")} style={[styles.actionButton, busy !== null && styles.disabled]}>
-          <Text style={styles.actionText}>{busy === "image" ? (isArabic ? "جارٍ رفع الصورة…" : "Uploading image…") : (isArabic ? "رفع صورة (مشرف)" : "Upload image (admin)")}</Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" disabled={busy !== null} onPress={() => void pickAndUpload("video")} style={[styles.actionButton, busy !== null && styles.disabled]}>
-          <Text style={styles.actionText}>{busy === "video" ? (isArabic ? "جارٍ رفع الفيديو…" : "Uploading video…") : (isArabic ? "رفع فيديو (مشرف)" : "Upload video (admin)")}</Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" disabled={busy !== null} onPress={() => void pickAndUpload("document")} style={[styles.ghostButton, busy !== null && styles.disabled]}>
-          <Text style={styles.ghostText}>{busy === "document" ? (isArabic ? "جارٍ الرفع…" : "Uploading…") : (isArabic ? "رفع ملف (مشرف)" : "Upload file (admin)")}</Text>
-        </Pressable>
-      </View>
-    )}
-
     {error ? <View style={styles.errorState}>
       <Text accessibilityRole="alert" style={styles.error}>{error}</Text>
       <Pressable disabled={loading} onPress={() => void load()} style={styles.retryButton} accessibilityRole="button">
@@ -293,7 +244,6 @@ export function MediaScreen() {
         <Text style={styles.meta}>{isArabic ? "جارٍ تحميل ملفاتك ومجلداتك…" : "Loading your files and folders…"}</Text>
       </View>
     ) : null}
-    {busy ? <ActivityIndicator color={colors.primary} /> : null}
 
     <View style={styles.filters}>
       {([
@@ -319,7 +269,7 @@ export function MediaScreen() {
         <Text style={styles.meta}>{new Date(job.createdAt).toLocaleString(isArabic ? "ar-EG" : "en-US")}</Text>
       </View>)}
     </View> : <Text style={styles.empty}>{isArabic ? "لا توجد مهام وسائط قيد التنفيذ مسجلة حاليًا." : "No media jobs are currently in progress."}</Text>) : null}
-    {!loading && !error && filter !== "in_progress" && visibleAssets.length === 0 ? <Text style={styles.empty}>{assets.length === 0 ? (isArabic ? "لا يوجد ملف بعد. ابدأ برفع صورة." : "No files yet. Start by uploading an image.") : (isArabic ? "لا توجد عناصر في هذا التصنيف." : "No items in this category.")}</Text> : null}
+    {!loading && !error && filter !== "in_progress" && visibleAssets.length === 0 ? <Text style={styles.empty}>{assets.length === 0 ? (isArabic ? "لا يوجد ملف بعد. مرفقات محادثاتك ومخرجات الاستوديو ستظهر هنا." : "No files yet. Your chat attachments and Studio outputs will show up here.") : (isArabic ? "لا توجد عناصر في هذا التصنيف." : "No items in this category.")}</Text> : null}
     <View style={styles.grid}>
       {filter !== "in_progress" ? visibleAssets.map((asset) => <Pressable key={asset.id || asset.url} accessibilityRole="button" accessibilityLabel={isArabic ? "إضافة أو إزالة من المفضلة بالضغط المطول" : "Long press to favorite"} onLongPress={() => void toggleFavorite(asset)} delayLongPress={400} style={styles.card}>
         {asset.kind === "raw" || asset.kind === "video"
@@ -370,10 +320,6 @@ const createStyles = (colors: ThemePalette, isArabic: boolean) => StyleSheet.cre
   filterChipSelected: { borderColor: colors.textPrimary, backgroundColor: colors.surfaceElevated },
   filterText: { color: colors.textSecondary, fontSize: 11, fontWeight: "700" },
   filterTextSelected: { color: colors.textPrimary },
-  actionButton: { flexGrow: 1, minWidth: 130, minHeight: 46, borderRadius: 10, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center", paddingHorizontal: 14 },
-  actionText: { color: colors.onPrimary, fontWeight: "700" },
-  ghostButton: { flexGrow: 1, minWidth: 130, minHeight: 46, borderRadius: 10, borderWidth: 1, borderColor: colors.accent, alignItems: "center", justifyContent: "center", paddingHorizontal: 14 },
-  ghostText: { color: colors.accent, fontWeight: "700" },
   disabled: { opacity: 0.5 },
   errorState: { gap: 8, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.error, backgroundColor: colors.surface },
   error: { color: colors.error, textAlign: isArabic ? "right" : "left" },

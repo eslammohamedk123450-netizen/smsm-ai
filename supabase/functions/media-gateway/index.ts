@@ -70,7 +70,11 @@ async function verifyUploadContext(ctx: AuthContext, feature: FeatureKey, conver
     if (!ticketId) return "يجب ربط مرفق الدعم بتذكرة.";
     const { data, error } = await ctx.service.from("suly_support_tickets").select("id,status").eq("id", ticketId).eq("user_id", ctx.userId).maybeSingle();
     if (error || !data || data.status === "closed") return "لا يمكن إرفاق ملف بهذه التذكرة.";
-  } else if (feature !== "general") return "يتطلب هذا الإجراء صلاحية مشرف.";
+  } else if (feature === "general") {
+    // The library's admin upload surface is gone from the app, so a general
+    // upload stays admin-only: the endpoint cannot be reached directly.
+    if (!ctx.isAdmin) return "يتطلب هذا الإجراء صلاحية مشرف.";
+  } else return "يتطلب هذا الإجراء صلاحية مشرف.";
   return null;
 }
 
