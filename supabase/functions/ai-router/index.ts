@@ -2297,22 +2297,33 @@ async function handleRequest(req: Request): Promise<Response> {
     // prompt gets an explicit newest-first digest instead of a vague preference.
     const AR_MONTHS: Record<string, string> = { "يناير": "01", "فبراير": "02", "مارس": "03", "أبريل": "04", "ابريل": "04", "مايو": "05", "يونيو": "06", "يوليو": "07", "أغسطس": "08", "اغسطس": "08", "سبتمبر": "09", "أكتوبر": "10", "اكتوبر": "10", "نوفمبر": "11", "ديسمبر": "12" };
     const EN_MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+    const EN_MONTH_NUMBER: Record<string, string> = { jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06", jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12" };
     const normalizeDigits = (value: string): string => value.replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (digit) => String(digit.charCodeAt(0) & 0xf));
-    /** Every source date in the text as YYYY-MM-DD. */
-    const collectSourceDates = (raw: string): string[] => {
+    /**
+     * Every source date in the text as YYYY-MM-DD, each tagged with whether the
+     * page stated it unambiguously. A month-name date ("08 ديسمبر 2026", "08 Dec
+     * 2026") or an ISO date cannot be misread; a bare "01/12/2026" can mean 1
+     * December or 12 January, so it never outranks a clear date when the digest
+     * picks the freshest source.
+     */
+    type SourceDate = { date: string; clear: boolean };
+    const collectSourceDates = (raw: string): SourceDate[] => {
       const hay = normalizeDigits(raw);
-      const found: string[] = [];
-      for (const match of hay.matchAll(/(20\d{2})-(\d{2})-(\d{2})/g)) found.push(`${match[1]}-${match[2]}-${match[3]}`);
-      for (const match of hay.matchAll(/(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2})/g)) found.push(`${match[3]}-${match[2].padStart(2, "0")}-${match[1].padStart(2, "0")}`);
-      for (const match of hay.matchAll(/(\d{1,2})\s*(يناير|فبراير|مارس|أبريل|ابريل|مايو|يونيو|يوليو|أغسطس|اغسطس|سبتمبر|أكتوبر|اكتوبر|نوفمبر|ديسمبر)\s*(20\d{2})/g)) found.push(`${match[3]}-${AR_MONTHS[match[2]]}-${match[1].padStart(2, "0")}`);
-      for (const match of hay.matchAll(/(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{1,2}),?\s+(20\d{2})/gi)) found.push(`${match[3]}-${String(EN_MONTHS.indexOf(match[1].toLowerCase()) + 1).padStart(2, "0")}-${match[2].padStart(2, "0")}`);
+      const found: SourceDate[] = [];
+      for (const match of hay.matchAll(/(20\d{2})-(\d{2})-(\d{2})/g)) found.push({ date: `${match[1]}-${match[2]}-${match[3]}`, clear: true });
+      for (const match of hay.matchAll(/(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2})/g)) found.push({ date: `${match[3]}-${match[2].padStart(2, "0")}-${match[1].padStart(2, "0")}`, clear: false });
+      for (const match of hay.matchAll(/(\d{1,2})\s*(يناير|فبراير|مارس|أبريل|ابريل|مايو|يونيو|يوليو|أغسطس|اغسطس|سبتمبر|أكتوبر|اكتوبر|نوفمبر|ديسمبر)\s*(20\d{2})/g)) found.push({ date: `${match[3]}-${AR_MONTHS[match[2]]}-${match[1].padStart(2, "0")}`, clear: true });
+      // Both orders a page may print: "08 Dec 2026" and "December 8, 2026".
+      for (const match of hay.matchAll(/(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+(20\d{2})/gi)) found.push({ date: `${match[3]}-${EN_MONTH_NUMBER[match[2].toLowerCase().slice(0, 3)]}-${match[1].padStart(2, "0")}`, clear: true });
+      for (const match of hay.matchAll(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2}),?\s+(20\d{2})/gi)) found.push({ date: `${match[3]}-${EN_MONTH_NUMBER[match[1].toLowerCase().slice(0, 3)]}-${match[2].padStart(2, "0")}`, clear: true });
       return found;
     };
     /** One source date as YYYY-MM-DD, or "" when the text carries none. */
-    const extractSourceDate = (raw: string): string => collectSourceDates(raw)[0] ?? "";
+    const extractSourceDate = (raw: string): string => collectSourceDates(raw)[0]?.date ?? "";
     /** Newest date any evidence row carried, or null when none did. */
-    const newestEvidenceDate = (): string | null => {
-      let newest: string | null = null;
+    const newestEvidenceDate = (): SourceDate | null => {
+      const clear: string[] = [];
+      const ambiguous: string[] = [];
       for (const entry of agentEvidence) {
         let parsed: unknown = null;
         try { parsed = JSON.parse(entry.result); } catch { parsed = null; }
@@ -2320,16 +2331,19 @@ async function handleRequest(req: Request): Promise<Response> {
         const results = Array.isArray(data?.results) ? data!.results as Array<Record<string, unknown>> : [];
         for (const item of results) {
           const published = typeof item.published_date === "string" && /^20\d{2}-\d{2}-\d{2}/.test(item.published_date) ? item.published_date.slice(0, 10) : "";
-          const candidates = [
-            ...(published ? [published] : []),
-            ...collectSourceDates(`${typeof item.title === "string" ? item.title : ""} ${typeof item.content === "string" ? item.content.slice(0, 800) : ""}`),
-          ];
-          for (const date of candidates) if (!newest || date > newest) newest = date;
+          if (published) clear.push(published);
+          for (const found of collectSourceDates(`${typeof item.title === "string" ? item.title : ""} ${typeof item.content === "string" ? item.content.slice(0, 800) : ""}`)) {
+            (found.clear ? clear : ambiguous).push(found.date);
+          }
         }
         const answer = typeof data?.answer === "string" ? data.answer : "";
-        for (const date of collectSourceDates(answer)) if (!newest || date > newest) newest = date;
+        for (const found of collectSourceDates(answer)) (found.clear ? clear : ambiguous).push(found.date);
       }
-      return newest;
+      const newestOf = (dates: string[]): string | null => dates.reduce<string | null>((best, date) => (!best || date > best ? date : best), null);
+      const clearNewest = newestOf(clear);
+      if (clearNewest) return { date: clearNewest, clear: true };
+      const ambiguousNewest = newestOf(ambiguous);
+      return ambiguousNewest ? { date: ambiguousNewest, clear: false } : null;
     };
     const describeEvidenceSources = (): string => {
       // A search result is only useful to the planner if the planner can read it.
@@ -2337,7 +2351,7 @@ async function handleRequest(req: Request): Promise<Response> {
       // provider's own synthesized answer are still included: dropping them is
       // what left the post-tool prompt empty for sources dated in Arabic or by
       // month name, and the planner then answered from its own stale knowledge.
-      const dated: string[] = [];
+      const dated: Array<{ row: string; date: string; clear: boolean }> = [];
       const undated: string[] = [];
       for (const entry of agentEvidence.slice(-2)) {
         let parsed: unknown = null;
@@ -2351,18 +2365,26 @@ async function handleRequest(req: Request): Promise<Response> {
           const content = typeof item.content === "string" ? item.content : "";
           const hay = `${title} ${content.slice(0, 500)}`;
           const published = typeof item.published_date === "string" && /^20\d{2}-\d{2}-\d{2}/.test(item.published_date) ? item.published_date.slice(0, 10) : "";
-          const date = published || extractSourceDate(hay);
+          const found = collectSourceDates(hay);
+          const clearDate = found.find((candidate) => candidate.clear)?.date ?? "";
+          const ambiguousDate = found.find((candidate) => !candidate.clear)?.date ?? "";
+          const date = published || clearDate || ambiguousDate;
+          const clear = Boolean(published) || Boolean(clearDate);
           const url = typeof item.url === "string" ? item.url : "";
           const snippet = content.replace(/\s+/g, " ").slice(0, 120);
-          const row = `${date || "undated"} | ${url} | ${snippet}`;
-          if (date) dated.push(row); else undated.push(row);
+          if (date) dated.push({ date, clear, row: `${date}${clear ? "" : " (numeric date, could be month/day)"} | ${url} | ${snippet}` });
+          else undated.push(`${"undated"} | ${url} | ${snippet}`);
         }
       }
       if (dated.length === 0 && undated.length === 0) {
         // Say it out loud instead of letting the planner answer from memory.
         return "NO USABLE SOURCE: the search tool returned nothing usable for this question.";
       }
-      return [...new Set([...dated.sort().reverse(), ...undated])].slice(0, 6).join("\n");
+      // A date the page stated plainly outranks a bare numeric one, then newest first.
+      const orderedDated = dated
+        .sort((a, b) => (a.clear === b.clear ? 0 : a.clear ? -1 : 1) || (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
+        .map((entry) => entry.row);
+      return [...new Set([...orderedDated, ...undated])].slice(0, 6).join("\n");
     };
     const agentStartedAt = Date.now();
     const plan = async (history: Array<{ role: string; content: string }>, tools: AgentTool[], step: number) => {
@@ -3150,7 +3172,13 @@ ${evidenceDigest}`]
     if (loopResult.status === "completed" && reviewVerdict !== "rejected" && !agentCancellationObserved) {
       const sourceDate = newestEvidenceDate();
       if (sourceDate && extractSourceDate(content) === "") {
-        content = `${content.trimEnd()}\n\n${/[\u0600-\u06FF]/.test(content) ? `(تاريخ أحدث مصدر: ${sourceDate})` : `(Newest source dated ${sourceDate})`}`;
+        // A numeric-only date is still stated, but flagged, because 01/12/2026
+        // could be 1 December or 12 January.
+        const arabic = /[\u0600-\u06FF]/.test(content);
+        const clause = arabic
+          ? `(تاريخ أحدث مصدر: ${sourceDate.date}${sourceDate.clear ? "" : "، تاريخ رقمي قد يكون شهر/يوم"})`
+          : `(Newest source dated ${sourceDate.date}${sourceDate.clear ? "" : ", numeric date that could be month/day"})`;
+        content = `${content.trimEnd()}\n\n${clause}`;
       }
     }
     content = applyFinalOutputLimit(content, maxOutputChars).content;
