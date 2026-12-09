@@ -23,6 +23,15 @@
 import { isConnectorApprovalBoundToRequest } from "../../_shared/connector_approval.ts";
 import type { SkillContext, SkillLlmOptions } from "../skills/types.ts";
 import { createLiveSkillSurface } from "./live_skills.ts";
+import {
+  HEAD_CALL_MAX_TOKENS,
+  HEAD_CAPS,
+  PROMPT_TOKENS_PER_CALL,
+  runHeadTurn,
+  type HeadModel,
+  type HeadStageRecord,
+} from "./head.ts";
+import type { StepView } from "./steps.ts";
 import { STAGED_TURN_ERROR, stagedLoopEnabled, type EnvReader } from "./staged_flag.ts";
 import {
   runStagedLoop,
@@ -41,11 +50,16 @@ const MAX_COMPLETION_TOKENS = 1600;
 /** How many earlier messages travel with the request. Ten is five exchanges. */
 const HISTORY_LIMIT = 10;
 
-/** The loop's own per-stage ceilings, used as the reservation's output upper bound. */
-const OUTPUT_TOKENS_UPPER_BOUND = 3 * 900;
-
-/** Three stage prompts, bounded by their templates. */
-const PROMPT_TOKENS_UPPER_BOUND = 3000;
+/**
+ * The reservation, derived from the head's own cap rather than written out here: the most the turn
+ * can ask for is its cap times the per-call ceiling, and the most its prompts can carry is the cap
+ * times the per-call estimate. Raising the cap is one number in `head.ts`; the hold follows.
+ *
+ * The hold is an upper bound only. What the turn is charged is the tokens it actually spent, so a
+ * turn that uses two of its six calls is settled on two.
+ */
+const OUTPUT_TOKENS_UPPER_BOUND = HEAD_CAPS.modelCalls * HEAD_CALL_MAX_TOKENS;
+const PROMPT_TOKENS_UPPER_BOUND = HEAD_CAPS.modelCalls * PROMPT_TOKENS_PER_CALL;
 
 export interface StagedTurnInput {
   userId: string;
@@ -71,6 +85,16 @@ export interface StagedTurnInput {
   log?: (event: Record<string, unknown>) => void;
 }
 
+/** One row per stage that ran, whichever engine produced it. */
+export interface TurnStage {
+  stage: string;
+  status: "ok" | "stopped" | "failed";
+  modelCalls: number;
+  actions: number;
+  ms: number;
+  note?: string;
+}
+
 export interface StagedTurnOutcome {
   status: StagedLoopResult["status"] | "error";
   /** The words the user receives. */
@@ -80,7 +104,9 @@ export interface StagedTurnOutcome {
   inputTokens: number;
   outputTokens: number;
   ledger: LedgerEntry[];
-  stages: StageRecord[];
+  stages: TurnStage[];
+  /** What the screen shows: six short rows, and a count for the rest. Already free of secrets. */
+  steps?: StepView;
   approval?: StagedLoopResult["approval"];
   reason?: string;
 }
@@ -215,8 +241,71 @@ function summariseResult(value: unknown): string {
   }
 }
 
-/** Build the loop's dependencies for one turn and run it. */
+/** The head's model adapter: one call in, one completion out, metered, and clamped here as well. */
+export function headModelFromLlm(
+  llm: (options: SkillLlmOptions) => Promise<string>,
+  meter: TokenMeter = { inputTokens: 0, outputTokens: 0 },
+): HeadModel {
+  return async (call) => {
+    const answer = await llm({
+      messages: call.messages,
+      maxTokens: Math.min(call.maxTokens, HEAD_CALL_MAX_TOKENS),
+      temperature: call.temperature,
+      json: call.json,
+    });
+    meter.inputTokens += estimateTokens(call.messages.map((message) => message.content).join("\n"));
+    meter.outputTokens += estimateTokens(typeof answer === "string" ? answer : "");
+    return answer;
+  };
+}
+
+/**
+ * The staged turn: the head runs the five stages, and the loop is the engine inside it. A cap
+ * supplied by a caller can only lower the head's ceiling, never raise it, so nothing outside this
+ * file can widen a bound.
+ */
 export async function runStagedTurn(input: StagedTurnInput): Promise<StagedTurnOutcome> {
+  const skillContext = stagedSkillContext(input);
+  const meter: TokenMeter = { inputTokens: 0, outputTokens: 0 };
+  const caps = input.caps ?? {};
+
+  const result = await runHeadTurn({
+    request: input.request,
+    history: input.history,
+    today: input.today ?? "",
+    skills: createLiveSkillSurface(skillContext),
+    skillContext,
+    model: headModelFromLlm(input.llm, meter),
+    approval: input.approval,
+    caps: {
+      modelCalls: Math.min(caps.modelCalls ?? HEAD_CAPS.modelCalls, HEAD_CAPS.modelCalls),
+      actions: Math.min(caps.actions ?? HEAD_CAPS.actions, HEAD_CAPS.actions),
+      wallClockMs: Math.min(caps.wallClockMs ?? HEAD_CAPS.wallClockMs, HEAD_CAPS.wallClockMs),
+    },
+    now: input.now,
+    log: input.log,
+  });
+
+  return {
+    status: result.status,
+    text: result.answer,
+    modelCalls: result.modelCalls,
+    inputTokens: meter.inputTokens,
+    outputTokens: meter.outputTokens,
+    ledger: result.ledger,
+    stages: result.stages,
+    steps: result.steps,
+    approval: result.approval,
+    reason: result.reason,
+  };
+}
+
+/**
+ * The same turn without the head: one pass of the loop, for the day the head's shape is the thing
+ * that is wrong rather than a stage inside it. Kept runnable and tested, so switching back is one
+ * line here and not a rewrite.
+ */
+export async function runStagedTurnWithLoop(input: StagedTurnInput): Promise<StagedTurnOutcome> {
   const skillContext = stagedSkillContext(input);
   const meter: TokenMeter = { inputTokens: 0, outputTokens: 0 };
 
@@ -240,7 +329,7 @@ export async function runStagedTurn(input: StagedTurnInput): Promise<StagedTurnO
     inputTokens: meter.inputTokens,
     outputTokens: meter.outputTokens,
     ledger: result.ledger,
-    stages: result.stages,
+    stages: result.stages as TurnStage[],
     approval: result.approval,
     reason: result.reason,
   };

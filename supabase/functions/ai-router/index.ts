@@ -1082,7 +1082,14 @@ async function handleRequest(req: Request): Promise<Response> {
   // A refused hold leaves the turn to the path below, which reserves and reports in its own words.
   // A failure inside the loop is honest words, never an empty answer and never a silent success.
   if (!internalBrainCall && stagedLoopEnabled(user.id)) {
-    let staged: { text: string; status: string; modelCalls: number; settled: boolean } | null = null;
+    let staged: {
+      text: string;
+      status: string;
+      modelCalls: number;
+      settled: boolean;
+      /** The six short rows the screen shows while the turn runs. Already free of secrets. */
+      steps?: unknown;
+    } | null = null;
     try {
       const [{ runBilledStagedTurn, historyFromMessages, boundConnectorApproval }, skillLlm] = await Promise.all([
         import("./agent/staged_turn.ts"),
@@ -1145,6 +1152,7 @@ async function handleRequest(req: Request): Promise<Response> {
           status: billed.outcome.status,
           modelCalls: billed.outcome.modelCalls,
           settled: billed.settled,
+          steps: billed.outcome.steps,
         };
       }
     } catch (error) {
@@ -1157,6 +1165,9 @@ async function handleRequest(req: Request): Promise<Response> {
         staged_status: staged.status,
         staged_model_calls: staged.modelCalls,
         staged_settled: staged.settled,
+        // What a person can see of the turn: short lines in his dialect, six of them and a count
+        // for the rest. The detail behind a row stays on the server.
+        staged_steps: staged.steps,
       };
       const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, null, staged.text);
       await finishAiRequest("completed", messageId, messageId ? null : staged.text, info);

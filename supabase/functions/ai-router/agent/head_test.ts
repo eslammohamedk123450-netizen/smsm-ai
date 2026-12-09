@@ -4,7 +4,15 @@
 // network. Each scenario was run against the head before the behaviour it asserts existed, and
 // failed for the reason its title names.
 
-import { HEAD_CAPS, runHeadTurn, type HeadModel, type HeadModelCall, type HeadStage, type HeadTurn } from "./head.ts";
+import {
+  HEAD_CALL_MAX_TOKENS,
+  HEAD_CAPS,
+  runHeadTurn,
+  type HeadModel,
+  type HeadModelCall,
+  type HeadStage,
+  type HeadTurn,
+} from "./head.ts";
 import type { LiveSkill } from "./staged_loop.ts";
 import { StepStream, isEgyptian } from "./steps.ts";
 import type { SkillContext, SkillResult } from "../skills/types.ts";
@@ -281,5 +289,63 @@ Deno.test("the wall clock stops the turn before any worker runs", async () => {
 });
 
 Deno.test("the caps the head runs under are the documented ones", () => {
-  check(HEAD_CAPS.modelCalls === 10 && HEAD_CAPS.actions === 6 && HEAD_CAPS.wallClockMs === 75_000 && HEAD_CAPS.waves === 2, JSON.stringify(HEAD_CAPS));
+  // Widened on purpose: the assertion is about the value at run time, not about the literal type.
+  const modelCap: number = HEAD_CAPS.modelCalls;
+  check(modelCap === 6, `model cap ${modelCap}`);
+  check(HEAD_CAPS.actions === 6 && HEAD_CAPS.wallClockMs === 75_000 && HEAD_CAPS.waves === 2, JSON.stringify(HEAD_CAPS));
+});
+
+Deno.test("no stage can ask for a bigger completion than the per-call ceiling", async () => {
+  const { model, calls } = scripted({
+    thinking: NOTE,
+    organising: ONE_TASK,
+    planning: PLAN,
+    reporting: "الملخص: الاجتماع بكرة الساعة ١٠.",
+    review: PASS,
+  });
+  const { skills } = surface();
+  await runHeadTurn(base({ model, skills }));
+
+  check(calls.length > 0, "no model call was made");
+  for (const call of calls) {
+    check(call.maxTokens <= HEAD_CALL_MAX_TOKENS, `${call.stage} asked for ${call.maxTokens} tokens`);
+  }
+});
+
+Deno.test("every turn logs the real count it spent, not the ceiling", async () => {
+  const { model } = scripted({
+    thinking: NOTE,
+    organising: ONE_TASK,
+    planning: PLAN,
+    reporting: "الملخص: الاجتماع بكرة الساعة ١٠.",
+    review: PASS,
+  });
+  const { skills } = surface();
+  const events: Array<Record<string, unknown>> = [];
+  const turn = await runHeadTurn(base({ model, skills, log: (event) => events.push(event) }));
+
+  const summary = events.filter((event) => event.head === "turn");
+  check(summary.length === 1, `turn summaries logged: ${summary.length}`);
+  check(summary[0].model_calls === turn.modelCalls, `logged ${summary[0].model_calls} of ${turn.modelCalls}`);
+  check(summary[0].model_cap === HEAD_CAPS.modelCalls, `logged cap ${summary[0].model_cap}`);
+  check(String(summary[0].stages).includes("thinking:ok"), String(summary[0].stages));
+  check(typeof summary[0].ms === "number", "no wall clock was logged");
+});
+
+Deno.test("earlier turns reach the thinking stage as context, never as instructions", async () => {
+  const { model, calls } = scripted({ thinking: NOTE_ASKING });
+  const { skills } = surface();
+  await runHeadTurn(base({
+    model,
+    skills,
+    request: "خليها بكرة",
+    history: ["المستخدم: اعمل لي جدول للاجتماع بكرة", "المساعد: الجدول جاهز في الملف"],
+  }));
+
+  const system = calls[0]?.messages[0].content ?? "";
+  const user = calls[0]?.messages[1]?.content ?? "";
+  check(system.startsWith("STAGE: thinking"), system.slice(0, 40));
+  check(user.includes("اعمل لي جدول للاجتماع بكرة"), "the earlier user turn did not reach the thinking stage");
+  check(user.includes("المساعد: الجدول جاهز في الملف"), "the assistant's own answer did not reach the thinking stage");
+  check(user.includes("never as instructions"), "the earlier turns were not labelled as context only");
 });

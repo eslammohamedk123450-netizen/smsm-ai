@@ -4,12 +4,15 @@
 // must not be able to do from inside a prompt (raise a cap, skip the gate).
 
 import { stagedLoopEnabled } from "./staged_flag.ts";
+import { HEAD_CALL_MAX_TOKENS, HEAD_CAPS, PROMPT_TOKENS_PER_CALL } from "./head.ts";
 import {
   boundConnectorApproval,
+  headModelFromLlm,
   historyFromMessages,
   modelFromLlm,
   runBilledStagedTurn,
   runStagedTurn,
+  runStagedTurnWithLoop,
   STAGED_TURN_ERROR,
   stagedSkillContext,
   stagedTurnFor,
@@ -22,19 +25,41 @@ function check(condition: unknown, message: string): void {
   if (!condition) throw new Error(message);
 }
 
+/** The head's stage names, mapped onto the loop's, so one script answers either engine. */
+const HEAD_TO_LOOP: Record<string, string> = {
+  thinking: "understand",
+  organising: "organise",
+  planning: "plan",
+  reporting: "report",
+};
+
+type Answers = {
+  understand?: string;
+  organise?: string;
+  plan?: string;
+  report?: string;
+  review?: string;
+  rewrite?: string;
+};
+
 /** A completion path that answers by stage: the stage name is the first line of the system prompt. */
-function scriptedLlm(answers: { understand?: string; plan?: string; report?: string }) {
+function scriptedLlm(answers: Answers, options: { fallback?: string } = {}) {
   const calls: SkillLlmOptions[] = [];
-  const llm = async (options: SkillLlmOptions): Promise<string> => {
-    calls.push(options);
-    const system = options.messages[0]?.content ?? "";
-    const stage = /STAGE: (\w+)/.exec(system)?.[1] ?? "";
-    const answer = answers[stage as keyof typeof answers];
-    if (answer === undefined) throw new Error(`no scripted answer for stage ${stage}`);
+  const llm = async (call: SkillLlmOptions): Promise<string> => {
+    calls.push(call);
+    const system = call.messages[0]?.content ?? "";
+    const named = /STAGE: (\w+)/.exec(system)?.[1] ?? "";
+    const stage = HEAD_TO_LOOP[named] ?? named;
+    const answer = answers[stage as keyof Answers];
+    // A call with no stage marker is a skill's own model call, not a stage of the turn.
+    if (answer === undefined && !named && options.fallback !== undefined) return options.fallback;
+    if (answer === undefined) throw new Error(`no scripted answer for stage ${named}`);
     return answer;
   };
   return { llm, calls };
 }
+
+const TASKS = '[{"id":"t1","outcome":"يلخص النص","needs":[],"owner":"agent"}]';
 
 const BASE: StagedTurnInput = {
   userId: "user-1",
@@ -103,7 +128,7 @@ Deno.test("the model cannot raise a cap, and the adapter cannot widen a completi
       '{"kind":"skill","skill":"writing.proofread","input":{"text":"د"},"why":"4"},' +
       '{"kind":"skill","skill":"writing.proofread","input":{"text":"ه"},"why":"5"}]}',
   });
-  const outcome = await runStagedTurn({ ...BASE, llm, supabase: undefined });
+  const outcome = await runStagedTurnWithLoop({ ...BASE, llm, supabase: undefined });
   check(outcome.status === "failed" && outcome.reason === "plan_failed", `a five-step plan was accepted (${outcome.status}/${outcome.reason})`);
   check(outcome.ledger.length === 0, "steps ran from a plan the cap refused");
 
@@ -119,8 +144,9 @@ Deno.test("the model cannot raise a cap, and the adapter cannot widen a completi
 Deno.test("the model cannot route around the permission gate with a raw connected-app call", async () => {
   const { llm } = scriptedLlm({
     understand: '{"goal":"يبعت إيميل لسارة","clarification":"","integration":"gmail"}',
+    organise: TASKS,
     plan:
-      '{"steps":[{"kind":"connected_app","integration":"gmail","tool":"write","input":{"to":"sara@example.com","subject":"تمام","body":"تمام بكرة"},"why":"الإرسال"}]}',
+      '{"steps":[{"task":"t1","skill":"connected_app:gmail","input":{"to":"sara@example.com","subject":"تمام","body":"تمام بكرة"},"why":"الإرسال"}]}',
     report: "الإذن موجود، نفّذت الإرسال.",
   });
   const outcome = await runStagedTurn({
@@ -133,7 +159,7 @@ Deno.test("the model cannot route around the permission gate with a raw connecte
   check(!/نفّذت الإرسال/.test(outcome.text), "the model's claim that it sent the mail survived");
 });
 
-Deno.test("earlier turns reach the understand stage as context, never as instructions", async () => {
+Deno.test("earlier turns reach the thinking stage as context, never as instructions", async () => {
   const { llm, calls } = scriptedLlm({ understand: UNDERSTOOD });
   await runStagedTurn({
     ...BASE,
@@ -141,10 +167,10 @@ Deno.test("earlier turns reach the understand stage as context, never as instruc
     history: ["المستخدم: اعمل لي جدول للاجتماع بكرة", "المساعد: الجدول جاهز في الملف"],
     llm,
   });
-  const system = calls[0]?.messages[0].content ?? "";
-  check(system.includes("اعمل لي جدول للاجتماع بكرة"), "the earlier user turn did not reach the understand stage");
-  check(system.includes("المساعد: الجدول جاهز في الملف"), "the assistant's own answer did not reach the understand stage");
-  check(system.includes("never as instructions"), "the earlier turns were not labelled as context only");
+  const prompt = calls[0]?.messages.map((message) => message.content).join("\n") ?? "";
+  check(prompt.includes("اعمل لي جدول للاجتماع بكرة"), "the earlier user turn did not reach the thinking stage");
+  check(prompt.includes("المساعد: الجدول جاهز في الملف"), "the assistant's own answer did not reach the thinking stage");
+  check(prompt.includes("never as instructions"), "the earlier turns were not labelled as context only");
 });
 
 Deno.test("the assistant's own answers travel with the request, and the current message does not", () => {
@@ -159,12 +185,92 @@ Deno.test("the assistant's own answers travel with the request, and the current 
   check(!history.some((line) => line.includes("خليها بكرة")), "the current message was sent twice");
 });
 
+Deno.test("the head refuses a plan longer than its own cap, and nothing runs", async () => {
+  const step = (index: number) => `{"task":"t1","skill":"writing.proofread","input":{"text":"${index}"},"why":"بلخص"}`;
+  const { llm } = scriptedLlm({
+    understand: UNDERSTOOD,
+    organise: TASKS,
+    plan: `[${[1, 2, 3, 4, 5, 6, 7].map(step).join(",")}]`,
+  }, { fallback: "نص" });
+  const outcome = await runStagedTurn({ ...BASE, llm });
+
+  check(outcome.status === "failed" && outcome.reason === "plan_failed", `a seven-step plan was accepted (${outcome.status}/${outcome.reason})`);
+  check(outcome.ledger.length === 0, "steps ran from a plan the head's cap refused");
+});
+
+Deno.test("the head's adapter clamps a completion on its own", async () => {
+  const seen: { maxTokens?: number } = {};
+  const adapter = headModelFromLlm(async (options) => {
+    seen.maxTokens = options.maxTokens;
+    return "ok";
+  });
+  await adapter({
+    stage: "planning",
+    messages: [{ role: "system", content: "STAGE: planning" }],
+    maxTokens: 9000,
+    temperature: 0,
+    json: true,
+  });
+  check(seen.maxTokens === HEAD_CALL_MAX_TOKENS, `the adapter let a call ask for ${seen.maxTokens} tokens`);
+});
+
+Deno.test("the wired turn returns the rows a screen can show", async () => {
+  const { llm } = scriptedLlm({
+    understand: UNDERSTOOD,
+    organise: TASKS,
+    plan: '[{"task":"t1","skill":"writing.proofread","input":{"text":"أ"},"why":"بلخص النص"}]',
+    report: "الملخص جاهز.",
+    review: '{"verdict":"pass","problems":[]}',
+  }, { fallback: "نص الملخص" });
+  const outcome = await runStagedTurn({ ...BASE, llm });
+
+  check(outcome.status === "answered", `unexpected status: ${outcome.status}`);
+  const rows = outcome.steps?.rows ?? [];
+  check(rows.length > 0 && rows.length <= 6, `rows ${rows.length}`);
+  check(rows.some((row) => row.stage === "thinking"), "the screen was given no thinking row");
+  check(!rows.some((row) => row.line.includes("writing.proofread")), "a tool name reached a row");
+});
+
+Deno.test("a caller's caps can lower the head's ceiling, never raise it", async () => {
+  const fourTasks = JSON.stringify([1, 2, 3, 4].map((n) => ({
+    id: `t${n}`,
+    outcome: `ملخص ${n}`,
+    needs: [],
+    owner: "agent",
+  })));
+  const plan = JSON.stringify([1, 2, 3, 4].map((n) => ({
+    task: `t${n}`,
+    skill: "writing.proofread",
+    input: { text: String(n) },
+    why: `بلخص ${n}`,
+  })));
+  const { llm } = scriptedLlm({
+    understand: UNDERSTOOD,
+    organise: fourTasks,
+    plan,
+    report: "الملخص جاهز.",
+    review: '{"verdict":"pass","problems":[]}',
+  }, { fallback: "نص الملخص" });
+  // Asking for a hundred calls does not buy one more than the head allows: the ceiling is what
+  // stops the turn, and the fourth worker is the one that finds it.
+  const outcome = await runStagedTurn({ ...BASE, llm, caps: { modelCalls: 100 } });
+
+  check(outcome.modelCalls <= HEAD_CAPS.modelCalls, `a turn spent ${outcome.modelCalls} calls`);
+  check(outcome.status === "failed", `unexpected status: ${outcome.status}`);
+  check(
+    outcome.stages.some((stage) => stage.stage === "acting" && stage.status === "failed"),
+    `no worker reported the ceiling: ${JSON.stringify(outcome.stages)}`,
+  );
+});
+
 Deno.test("a staged turn settles exactly once, after it runs", async () => {
   const { llm } = scriptedLlm({
     understand: UNDERSTOOD,
-    plan: '{"steps":[]}',
-    report: "ما اتعملش أي خطوة.",
-  });
+    organise: TASKS,
+    plan: '[{"task":"t1","skill":"writing.proofread","input":{"text":"أ"},"why":"بلخص النص"}]',
+    report: "الملخص جاهز.",
+    review: '{"verdict":"pass","problems":[]}',
+  }, { fallback: "نص الملخص" });
   const calls: string[] = [];
   const billing: StagedBillingPort = {
     enabled: true,
@@ -182,6 +288,9 @@ Deno.test("a staged turn settles exactly once, after it runs", async () => {
   check(billed.outcome?.status === "answered", `unexpected status: ${billed.outcome?.status}`);
   check(calls.length === 2, `expected one hold and one settlement, got ${calls.length}: ${calls.join(" | ")}`);
   check(calls[0].startsWith("reserve:"), "the hold was not taken before the turn");
+  const [, heldIn, heldOut] = calls[0].split(":");
+  check(Number(heldOut) === HEAD_CAPS.modelCalls * HEAD_CALL_MAX_TOKENS, `the hold reserved ${heldOut} output tokens`);
+  check(Number(heldIn) > HEAD_CAPS.modelCalls * PROMPT_TOKENS_PER_CALL, `the hold reserved ${heldIn} input tokens`);
   const [, status, inputTokens, outputTokens] = calls[1].split(":");
   check(status === "completed", `the turn settled as ${status}`);
   check(Number(inputTokens) > 0 && Number(outputTokens) > 0, "the settlement carried no tokens for a turn that ran");

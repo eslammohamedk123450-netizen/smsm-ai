@@ -46,7 +46,7 @@ calls a skill itself - the loop does, behind the boundary and the permission gat
 
 | Bound | Value | What happens when it is reached |
 | --- | --- | --- |
-| `modelCalls` | 10 | the stage that needed the call fails in words; nothing further is planned or run |
+| `modelCalls` | 6 | the stage that needed the call fails in words; nothing further is planned or run |
 | `actions` | 6 | shared across workers, each worker gets its share and the loop's own cap still applies |
 | `wallClockMs` | 75s | the turn stops where it is and says what was not done |
 | `waves` | 2 | workers run two rounds at most; anything left is named in the answer as not done |
@@ -74,15 +74,39 @@ deno run --no-lock --node-modules-dir=none --allow-all head_demo.ts
 
 ## Status
 
-Built and tested: the boundary, thinking, organising, planning, review, coordinating, the step
-stream (`agent/steps.ts`, `docs/agent-steps.md`), and the composer that runs them in order
-(`agent/head.ts`). `agent/head_test.ts` holds each stage's contract and the composer's four rules to
-a scripted model; `agent/head_demo.ts` is the same path with a person-readable output.
+Built, tested and wired: the boundary, thinking, organising, planning, review, coordinating, the
+step stream (`agent/steps.ts`, `docs/agent-steps.md`), the composer that runs them in order
+(`agent/head.ts`), and the router path that runs it (`agent/staged_turn.ts`). `agent/head_test.ts`
+holds each stage's contract and the composer's four rules to a scripted model;
+`agent/staged_turn_test.ts` holds the wiring, the reservation and the fallback; `agent/head_demo.ts`
+is the same path with a person-readable output.
 
-Not wired into the router yet, on purpose: the head makes more model calls than the staged turn's
-billing reservation assumes, so turning it on needs a wider output reservation and one settlement
-per turn - the same seam `staged_turn.ts` already has, with different numbers. That is a change to
-how a turn is paid for, so it waits for a decision rather than being made quietly here.
+Wired into the router: `staged_turn.ts` runs the head, so with `STAGED_LOOP_USERS` naming an account
+the turn is the five stages, and the loop is the engine inside it. `runStagedTurnWithLoop` is the same
+turn without the head, kept runnable and tested, so going back is one line and not a rewrite.
+
+## What a turn costs, and what we learn from it
+
+The cap is one number. `HEAD_CAPS.modelCalls` is the ceiling, `HEAD_CALL_MAX_TOKENS` is the per-call
+completion ceiling, and the billing hold is `modelCalls x HEAD_CALL_MAX_TOKENS` output plus
+`modelCalls x PROMPT_TOKENS_PER_CALL` input. Raising the cap is one line, and the hold follows it
+instead of a second constant being remembered.
+
+Six is deliberate for now: one usable model on a single key that already rate-limits, so a ten-call
+turn is a turn that can die halfway on quota. Six covers the five stages, one report per worker and
+the single review rewrite.
+
+Every turn logs one line for us, not for him: the real model calls it spent, the cap it ran under,
+the actions it took, the wall clock, and how each stage ended:
+
+```
+{"head":"turn","status":"answered","model_calls":5,"model_cap":6,"actions":1,"ms":812,
+ "stages":"thinking:ok,organising:ok,planning:ok,coordinating:ok,acting:ok,review:ok","steps":7}
+```
+
+That line is how the ceiling gets raised: on what turns actually cost, not on what the ceiling
+allows. The steps travel to the screen in the turn's response as `staged_steps` (six rows and a
+count); the detail behind a row stays on the server.
 
 ## Where the site builder sits
 
