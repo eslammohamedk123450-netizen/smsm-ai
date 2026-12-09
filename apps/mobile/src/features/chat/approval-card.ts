@@ -138,3 +138,64 @@ export function readServerApproval(info: unknown): ServerApproval | null {
       : {},
   };
 }
+
+/**
+ * A destructive action needs a second, separate yes that names the object back.
+ * These helpers read that object out of the server's own preview: the client
+ * never invents what is about to be deleted, merged or unshared.
+ */
+export type DestructiveKind = "message" | "file" | "permissions" | "merge";
+
+function text(value: unknown): string | null {
+  if (typeof value === "string" && value.trim()) return value.trim();
+  if (typeof value === "number") return String(value);
+  return null;
+}
+
+export function destructiveKind(preview: Record<string, unknown>): DestructiveKind | null {
+  const messageId = text(preview.message_id);
+  if (messageId && !text(preview.to) && !text(preview.body)) return "message";
+  const pullNumber = text(preview.pull_number);
+  if (pullNumber) return "merge";
+  const role = text(preview.role);
+  if (text(preview.file_id) && role === "remove") return "permissions";
+  if (text(preview.file_id) && !text(preview.email) && !role) return "file";
+  return null;
+}
+
+/** The object string the server binds both yeses to. Language-neutral on purpose. */
+export function approvalObject(preview: Record<string, unknown>): string {
+  const kind = destructiveKind(preview);
+  if (kind === "message") {
+    const subject = text(preview.subject);
+    return `message ${text(preview.message_id)}${subject ? ` "${subject}"` : ""}`;
+  }
+  if (kind === "file") {
+    const name = text(preview.name);
+    return `file ${text(preview.file_id)}${name ? ` "${name}"` : ""}`;
+  }
+  if (kind === "permissions") {
+    return `permissions ${text(preview.file_id)} for ${text(preview.email)}`;
+  }
+  if (kind === "merge") {
+    return `pull request ${text(preview.repo)}#${text(preview.pull_number)}`;
+  }
+  return "";
+}
+
+/** The one plain question that names the object back. */
+export function confirmSentence(preview: Record<string, unknown>, isArabic: boolean): string {
+  const kind = destructiveKind(preview);
+  const object = approvalObject(preview);
+  if (!kind) return "";
+  if (isArabic) {
+    if (kind === "message") return `متأكد إنك عايزني أمسح ${object}؟ الإجراء ده مش ممكن يترجع.`;
+    if (kind === "file") return `متأكد إنك عايزني أمسح ${object}؟ الإجراء ده مش ممكن يترجع.`;
+    if (kind === "permissions") return `متأكد إنك عايزني أشيل صلاحية الوصول لـ ${object}؟`;
+    return `متأكد إنك عايز تدمج ${object}؟`;
+  }
+  if (kind === "message") return `Delete ${object}? This cannot be undone.`;
+  if (kind === "file") return `Delete ${object}? This cannot be undone.`;
+  if (kind === "permissions") return `Remove access for ${object}?`;
+  return `Merge ${object}?`;
+}

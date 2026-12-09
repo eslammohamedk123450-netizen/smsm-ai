@@ -1,4 +1,4 @@
-import { buildApprovalFields, readServerApproval } from "./approval-card";
+import { approvalObject, buildApprovalFields, confirmSentence, destructiveKind, readServerApproval } from "./approval-card";
 
 const REQUEST_ID = "6f1f0a3c-6d59-4a2f-9a1b-2f0f5f6f7a11";
 
@@ -75,5 +75,37 @@ describe("buildApprovalFields", () => {
     expect(buildApprovalFields({ to: "", subject: null, body: "نص" }).fields).toEqual([
       { key: "body", label: "body", value: "نص" },
     ]);
+  });
+});
+
+describe("destructive actions", () => {
+  test("a delete, a permission removal and a merge are destructive; a send and a share are not", () => {
+    expect(destructiveKind({ message_id: "18f", subject: "الموعد" })).toBe("message");
+    expect(destructiveKind({ file_id: "1AbC" })).toBe("file");
+    expect(destructiveKind({ file_id: "1AbC", email: "a@b.co", role: "remove" })).toBe("permissions");
+    expect(destructiveKind({ repo: "me/app", pull_number: 42 })).toBe("merge");
+    expect(destructiveKind({ to: "a@b.co", subject: "s", body: "b" })).toBeNull();
+    expect(destructiveKind({ file_id: "1AbC", email: "a@b.co", role: "reader" })).toBeNull();
+    expect(destructiveKind({ repo: "me/app", branch: "feat/x", path: "a.ts", content: "x", message: "m" })).toBeNull();
+  });
+
+  test("the object string names the exact thing, taken from the server's preview", () => {
+    expect(approvalObject({ message_id: "18f", subject: "الموعد" })).toBe('message 18f "الموعد"');
+    expect(approvalObject({ message_id: "18f" })).toBe("message 18f");
+    expect(approvalObject({ file_id: "1AbC", name: "report.pdf" })).toBe('file 1AbC "report.pdf"');
+    expect(approvalObject({ file_id: "1AbC", email: "a@b.co", role: "remove" })).toBe("permissions 1AbC for a@b.co");
+    expect(approvalObject({ repo: "me/app", pull_number: 42 })).toBe("pull request me/app#42");
+    expect(approvalObject({ to: "a@b.co", subject: "s", body: "b" })).toBe("");
+  });
+
+  test("the second question names the object back in his own words", () => {
+    const arabic = confirmSentence({ message_id: "18f", subject: "الموعد" }, true);
+    expect(arabic).toContain("18f");
+    expect(arabic).toContain("الموعد");
+    expect(arabic).toContain("مش ممكن يترجع");
+    const english = confirmSentence({ file_id: "1AbC", name: "report.pdf" }, false);
+    expect(english).toContain("report.pdf");
+    expect(english).toContain("cannot be undone");
+    expect(confirmSentence({ to: "a@b.co", subject: "s", body: "b" }, true)).toBe("");
   });
 });
