@@ -171,7 +171,7 @@ function makeHarness(options: {
         }),
       );
     }
-    if (url.includes("solina.suly.cloud/invite/")) {
+    if (url.includes("solina.suly.cloud/invite")) {
       invitePageChecks.push(`${init?.method ?? "GET"} ${url}`);
       if (inviteState.status === null) {
         return Promise.reject(new Error("timeout"));
@@ -464,11 +464,11 @@ Deno.test("an invite link is recognised and handed straight back", async () => {
   const harness = makeHarness({ invitePage: 200 });
   await harness.webhook(
     telegramUpdate({
-      text: "خد الدعوة https://solina.suly.cloud/invite/abcd2345ef?utm=x، شكراً",
+      text: "خد الدعوة https://solina.suly.cloud/invite?code=abcd2345ef&utm=x، شكراً",
     }),
   );
   const text = harness.telegram.lastText;
-  assertIncludes(text, "https://solina.suly.cloud/invite/ABCD2345EF");
+  assertIncludes(text, "https://solina.suly.cloud/invite?code=ABCD2345EF");
   assertNotIncludes(text, "supabase.co");
   assertNotIncludes(text, "utm=");
   assertEquals(harness.routerCalls.length, 0);
@@ -479,7 +479,7 @@ Deno.test("a bare invite code is recognised only when it is the whole message", 
   await harness.webhook(telegramUpdate({ text: " abcd2345ef " }));
   assertIncludes(
     harness.telegram.lastText,
-    "https://solina.suly.cloud/invite/ABCD2345EF",
+    "https://solina.suly.cloud/invite?code=ABCD2345EF",
   );
 
   const other = makeHarness({ invitePage: 200 });
@@ -487,10 +487,21 @@ Deno.test("a bare invite code is recognised only when it is the whole message", 
   assertNotIncludes(other.telegram.lastText, "solina.suly.cloud/invite");
 });
 
+Deno.test("an old path-shaped invite is accepted and answered in the new shape", async () => {
+  const harness = makeHarness({ invitePage: 200 });
+  await harness.webhook(
+    telegramUpdate({ text: "https://solina.suly.cloud/invite/abcd2345ef" }),
+  );
+  assertIncludes(
+    harness.telegram.lastText,
+    "https://solina.suly.cloud/invite?code=ABCD2345EF",
+  );
+});
+
 Deno.test("a broken invite link gets the invite-only line, not a dead URL", async () => {
   const harness = makeHarness();
   await harness.webhook(
-    telegramUpdate({ text: "https://solina.suly.cloud/invite/abc" }),
+    telegramUpdate({ text: "https://solina.suly.cloud/invite?code=abc" }),
   );
   const text = harness.telegram.lastText;
   assertNotIncludes(text, "solina.suly.cloud/invite");
@@ -500,7 +511,7 @@ Deno.test("a broken invite link gets the invite-only line, not a dead URL", asyn
 Deno.test("the invite link is withheld while the page does not answer", async () => {
   const harness = makeHarness({ invitePage: 404 });
   await harness.webhook(
-    telegramUpdate({ text: "https://solina.suly.cloud/invite/ABCD2345EF" }),
+    telegramUpdate({ text: "https://solina.suly.cloud/invite?code=ABCD2345EF" }),
   );
   const text = harness.telegram.lastText;
   assertNotIncludes(text, "solina.suly.cloud/invite", "a dead link went out");
@@ -513,7 +524,7 @@ Deno.test("the invite link is withheld while the page does not answer", async ()
 Deno.test("a page that times out is treated as not answering", async () => {
   const harness = makeHarness({ invitePage: null });
   await harness.webhook(
-    telegramUpdate({ text: "https://solina.suly.cloud/invite/ABCD2345EF" }),
+    telegramUpdate({ text: "https://solina.suly.cloud/invite?code=ABCD2345EF" }),
   );
   assertNotIncludes(harness.telegram.lastText, "solina.suly.cloud/invite");
   assertIncludes(harness.telegram.lastText, "مش شغال دلوقتي");
@@ -525,7 +536,7 @@ Deno.test("the answer is cached, so messages do not probe every time", async () 
     await harness.webhook(
       telegramUpdate({
         updateId: 400 + index,
-        text: "https://solina.suly.cloud/invite/ABCD2345EF",
+        text: "https://solina.suly.cloud/invite?code=ABCD2345EF",
       }),
     );
   }
@@ -536,7 +547,7 @@ Deno.test("the answer is cached, so messages do not probe every time", async () 
 Deno.test("a page that comes up starts working without a redeploy", async () => {
   const harness = makeHarness({ invitePage: 404 });
   await harness.webhook(
-    telegramUpdate({ text: "https://solina.suly.cloud/invite/ABCD2345EF" }),
+    telegramUpdate({ text: "https://solina.suly.cloud/invite?code=ABCD2345EF" }),
   );
   assertNotIncludes(harness.telegram.lastText, "solina.suly.cloud/invite");
 
@@ -546,7 +557,7 @@ Deno.test("a page that comes up starts working without a redeploy", async () => 
   await harness.webhook(
     telegramUpdate({
       updateId: 410,
-      text: "https://solina.suly.cloud/invite/ABCD2345EF",
+      text: "https://solina.suly.cloud/invite?code=ABCD2345EF",
     }),
   );
   assertIncludes(harness.telegram.lastText, "solina.suly.cloud/invite");
@@ -558,7 +569,7 @@ Deno.test("a linked account is answered by the agent, not by the invite rule", a
   await harness.linkAccount();
   harness.telegram.sent.length = 0;
   await harness.webhook(
-    telegramUpdate({ text: "https://solina.suly.cloud/invite/ABCD2345EF" }),
+    telegramUpdate({ text: "https://solina.suly.cloud/invite?code=ABCD2345EF" }),
   );
   assertEquals(harness.routerCalls.length, 1);
   assertEquals(harness.telegram.lastText, "ده رد الوكيل.");

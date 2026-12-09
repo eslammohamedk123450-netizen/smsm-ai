@@ -1,23 +1,34 @@
 /**
  * An invite, as the bot sees it: a link the invites lane owns.
  *
- * The code is 10 characters from ABCDEFGHJKLMNPQRSTUVWXYZ23456789 (no 0/O, no
- * 1/I), parsed case-insensitively and ignoring punctuation. The bot never
- * redeems an invite and never fetches the page: it recognises the link, answers
- * with the same link cleaned up, and lets their page do the Google sign-in. A
- * bot that spent codes itself would be a second signup flow, and there is only
- * meant to be one.
+ * Canonical shape is https://solina.suly.cloud/invite?code=XXXXXXXXXX. The site
+ * is a static export, so a path segment has no file behind it and would always
+ * 404; the query form is a real file. The code is 10 characters from
+ * ABCDEFGHJKLMNPQRSTUVWXYZ23456789 (no 0/O, no 1/I), parsed case-insensitively
+ * and ignoring punctuation.
+ *
+ * The bot never redeems an invite and never fetches the page for its content:
+ * it recognises the link, answers with the same code in canonical form, and
+ * lets their page do the Google sign-in. A bot that spent codes itself would be
+ * a second signup flow, and there is only meant to be one.
  */
 
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CODE_LENGTH = 10;
 const INVITE_HOST = "solina.suly.cloud";
+const INVITE_PATH = `https://${INVITE_HOST}/invite`;
 
 const CODE = `[${ALPHABET}]{${CODE_LENGTH}}`;
 
-/** Any casing, an optional scheme, and stray punctuation around the code. */
-const INVITE_URL = new RegExp(
-  `(?:https?://)?(?:www\\.)?${INVITE_HOST.replace(/\./g, "\\.")}/invite/(${CODE})`,
+/** The canonical link: /invite?code=… */
+const CANONICAL = new RegExp(
+  `(?:https?:\\/\\/)?(?:www\\.)?${INVITE_HOST.replace(/\./g, "\\.")}/invite\\?([^\\s"'<>]+)`,
+  "i",
+);
+
+/** The old path form, still accepted on the way in, never emitted. */
+const LEGACY = new RegExp(
+  `(?:https?:\\/\\/)?(?:www\\.)?${INVITE_HOST.replace(/\./g, "\\.")}/invite/([A-Za-z0-9]{${CODE_LENGTH}})`,
   "i",
 );
 
@@ -30,8 +41,18 @@ export interface Invite {
 
 /** The invite in a message, normalised, or null if there is not one. */
 export function findInvite(text: string): Invite | null {
-  const url = INVITE_URL.exec(text);
-  if (url) return inviteFor(url[1]);
+  const canonical = CANONICAL.exec(text);
+  if (canonical) {
+    const code = new URLSearchParams(canonical[1]).get("code");
+    const invite = code ? inviteFor(code) : null;
+    if (invite) return invite;
+  }
+
+  const legacy = LEGACY.exec(text);
+  if (legacy) {
+    const invite = inviteFor(legacy[1]);
+    if (invite) return invite;
+  }
 
   // Someone may paste just the code. Only the whole message counts, so an
   // ordinary word can never be mistaken for one.
@@ -40,13 +61,17 @@ export function findInvite(text: string): Invite | null {
   return null;
 }
 
+export function inviteUrl(code: string): string {
+  return `${INVITE_PATH}?code=${code}`;
+}
+
 function inviteFor(raw: string): Invite | null {
   const code = raw.toUpperCase().replace(/[^A-Z0-9]/g, "");
   if (code.length !== CODE_LENGTH) return null;
   for (const character of code) {
     if (!ALPHABET.includes(character)) return null;
   }
-  return { code, url: `https://${INVITE_HOST}/invite/${code}` };
+  return { code, url: inviteUrl(code) };
 }
 
 export interface InviteGateOptions {
@@ -88,12 +113,11 @@ export function createInviteGate(options: InviteGateOptions = {}): InviteGate {
         const ttl = cached.live ? liveTtlMs : downTtlMs;
         if (now() - cached.checkedAt < ttl) return cached.live;
       }
-      const url = `https://${INVITE_HOST}/invite/${code}`;
       let live = false;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
-        const response = await doFetch(url, {
+        const response = await doFetch(inviteUrl(code), {
           method: "HEAD",
           redirect: "follow",
           signal: controller.signal,
