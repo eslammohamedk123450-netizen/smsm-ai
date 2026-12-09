@@ -137,7 +137,7 @@ export function HomeScreen() {
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.shortcuts, { direction: isArabic ? "rtl" : "ltr" }]} style={[styles.shortcutScroller, { direction: isArabic ? "rtl" : "ltr" }]}>
+        <View style={[styles.shortcuts, { direction: isArabic ? "rtl" : "ltr" }]}>
           {SHORTCUTS.map((item) => (
             <Pressable
               key={item.key}
@@ -154,7 +154,7 @@ export function HomeScreen() {
               <Text numberOfLines={1} style={[styles.shortcutLabel, { color: colors.textPrimary }]}>{isArabic ? item.ar : item.en}</Text>
             </Pressable>
           ))}
-        </ScrollView>
+        </View>
 
         <View style={styles.heading}>
           <Text style={[styles.title, { color: colors.textPrimary }]}>{isArabic ? "مهامي" : "My tasks"}</Text>
@@ -270,9 +270,8 @@ const createStyles = (colors: ThemePalette, isArabic: boolean) => StyleSheet.cre
   screen: { flex: 1 },
   scroll: { flex: 1 },
   content: { width: "100%", maxWidth: 1040, alignSelf: "center", paddingHorizontal: 18, paddingTop: 14, paddingBottom: 110, gap: 22 },
-  shortcutScroller: { flexGrow: 0 },
-  shortcuts: { flexDirection: "row", alignItems: "center", gap: 9, paddingVertical: 3, paddingHorizontal: 1 },
-  shortcut: { width: 82, minHeight: 76, borderWidth: 1, borderRadius: 14, alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 6, paddingVertical: 9 },
+  shortcuts: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 9, paddingVertical: 3, paddingHorizontal: 1 },
+  shortcut: { width: "23%", minWidth: 78, minHeight: 76, borderWidth: 1, borderRadius: 14, alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 6, paddingVertical: 9 },
   shortcutLabel: { fontSize: 10, fontWeight: "700", textAlign: "center" },
   heading: { gap: 5, alignItems: isArabic ? "flex-end" : "flex-start" },
   title: { fontSize: 26, fontWeight: "900", textAlign: isArabic ? "right" : "left" },
