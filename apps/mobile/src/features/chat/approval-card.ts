@@ -163,8 +163,27 @@ export function destructiveKind(preview: Record<string, unknown>): DestructiveKi
   return null;
 }
 
-/** The object string the server binds both yeses to. Language-neutral on purpose. */
+/**
+ * The object string the server binds both yeses to.
+ *
+ * The server builds it, from the same function the gate compares against, and
+ * the client echoes it back verbatim. The construction below only runs when a
+ * preview carries no object field, so the two sides can never disagree about
+ * what the user confirmed.
+ */
+const SERVER_OBJECT_KEYS = ["object", "approval_object", "object_label"] as const;
+
+export function serverApprovalObject(preview: Record<string, unknown>): string {
+  for (const key of SERVER_OBJECT_KEYS) {
+    const value = preview[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
 export function approvalObject(preview: Record<string, unknown>): string {
+  const fromServer = serverApprovalObject(preview);
+  if (fromServer) return fromServer;
   const kind = destructiveKind(preview);
   if (kind === "message") {
     const subject = text(preview.subject);

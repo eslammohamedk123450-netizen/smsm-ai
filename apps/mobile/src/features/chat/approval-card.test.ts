@@ -1,4 +1,4 @@
-import { approvalObject, buildApprovalFields, confirmSentence, destructiveKind, readServerApproval } from "./approval-card";
+import { approvalObject, buildApprovalFields, confirmSentence, destructiveKind, readServerApproval, serverApprovalObject } from "./approval-card";
 
 const REQUEST_ID = "6f1f0a3c-6d59-4a2f-9a1b-2f0f5f6f7a11";
 
@@ -107,5 +107,24 @@ describe("destructive actions", () => {
     expect(english).toContain("report.pdf");
     expect(english).toContain("cannot be undone");
     expect(confirmSentence({ to: "a@b.co", subject: "s", body: "b" }, true)).toBe("");
+  });
+});
+
+describe("the server's object string wins", () => {
+  test("echoes the server's object verbatim instead of rebuilding it", () => {
+    const preview = { message_id: "18f", subject: "الموعد", object: 'message 18f "الموعد" sent 5 Dec' };
+    expect(serverApprovalObject(preview)).toBe('message 18f "الموعد" sent 5 Dec');
+    expect(approvalObject(preview)).toBe('message 18f "الموعد" sent 5 Dec');
+  });
+
+  test("falls back to its own construction when the preview carries no object", () => {
+    expect(serverApprovalObject({ message_id: "18f", subject: "الموعد" })).toBe("");
+    expect(approvalObject({ message_id: "18f", subject: "الموعد" })).toBe('message 18f "الموعد"');
+  });
+
+  test("accepts the other names the field may arrive under", () => {
+    expect(serverApprovalObject({ file_id: "1AbC", approval_object: "file 1AbC" })).toBe("file 1AbC");
+    expect(serverApprovalObject({ file_id: "1AbC", object_label: "file 1AbC" })).toBe("file 1AbC");
+    expect(serverApprovalObject({ file_id: "1AbC", object: "   " })).toBe("");
   });
 });
