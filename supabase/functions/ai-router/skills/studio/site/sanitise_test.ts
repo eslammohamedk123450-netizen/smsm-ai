@@ -107,3 +107,22 @@ Deno.test("the document is taken out of the block the model wrapped it in", () =
   check(!html.includes("```"), "the fence survived");
   check(!html.includes("أي حاجة تانية"), "the model's chatter came with the page");
 });
+
+Deno.test("a style block cannot load a font, an image or a stylesheet from somewhere else", () => {
+  const result = sanitisePage(PAGE(
+    `<h1>أهلاً</h1>` +
+      `<style>@import url("https://fonts.example/x.css"); body{background:url(https://tracker.example/bg.png)}</style>`,
+  ));
+  check(result.ok, "the page was refused");
+  if (!result.ok) return;
+  check(!/fonts\.example|tracker\.example/.test(result.html), "a css load survived");
+  check(result.removed.includes("css import") && result.removed.includes("css url"), result.removed.join(", "));
+  check(/body\{background:url\(""\)\}/.test(result.html), result.html);
+});
+
+Deno.test("an inline data: image in css is kept, because it travels with the file", () => {
+  const result = sanitisePage(PAGE(`<style>body{background:url("data:image/gif;base64,R0lGOD")}</style>`));
+  check(result.ok, "the page was refused");
+  if (!result.ok) return;
+  check(/data:image\/gif/.test(result.html), "a self-contained image was removed");
+});

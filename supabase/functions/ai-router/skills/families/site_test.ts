@@ -3,7 +3,7 @@
 // The site family's allowlist and its one live skill, with a scripted model and a fake upload: no
 // provider, no key, no network, no bucket.
 
-import { SITE_CATALOG_ONLY, SITE_SKILLS } from "./site.ts";
+import { planOf, SITE_CATALOG_ONLY, SITE_LIMITS, SITE_SKILLS } from "./site.ts";
 import { declaredTier, liveSkillFromSpec } from "../../agent/live_skills.ts";
 import type { SkillContext, SkillResult } from "../types.ts";
 
@@ -12,6 +12,12 @@ function check(condition: unknown, message: string): void {
 }
 
 const spec = SITE_SKILLS.find((skill) => skill.id === "site.build_page")!;
+
+async function spec_run(id: string, input: Record<string, unknown>, ctx: SkillContext): Promise<SkillResult> {
+  const found = SITE_SKILLS.find((skill) => skill.id === id);
+  if (!found?.run) throw new Error(`no skill ${id}`);
+  return await found.run(input, ctx);
+}
 
 function context(reply: string): { ctx: SkillContext; uploaded: Array<{ filename: string; mime: string; text: string }> } {
   const uploaded: Array<{ filename: string; mime: string; text: string }> = [];
@@ -82,6 +88,90 @@ Deno.test("the family's declaration is what the loop sees: build acts, publish h
 });
 
 Deno.test("publishing is not in the family's live allowlist", () => {
-  check(!SITE_SKILLS.some((skill) => skill.id === "site.publish"), "publish is live");
-  check(SITE_SKILLS.length === 1, `live skills: ${SITE_SKILLS.map((skill) => skill.id).join(", ")}`);
+  const live = SITE_SKILLS.map((skill) => skill.id).sort();
+  check(!live.includes("site.publish"), "publish is live");
+  check(live.join(",") === "site.build_page,site.build_site", live.join(","));
+});
+
+// ---- a site is several self-contained pages, not a build --------------------------------
+
+const PLAN = JSON.stringify({
+  title: "مخبز النور",
+  css: "body{font-family:system-ui;margin:0;padding:1rem} h1{font-size:1.5rem}",
+  pages: [
+    { slug: "index", title: "مخبز النور", outline: "مين إحنا وإيه اللي بنعمله" },
+    { slug: "bread", title: "الخبز", outline: "أنواع الخبز" },
+  ],
+});
+
+function siteContext(bodies: string[]) {
+  const uploaded: Array<{ filename: string; text: string }> = [];
+  let bodyIndex = 0;
+  const ctx = {
+    supabase: null,
+    userId: "user-1",
+    llm: async (options: { json?: boolean }) => {
+      if (options.json) return PLAN;
+      const next = bodies[bodyIndex] ?? "";
+      bodyIndex += 1;
+      return next;
+    },
+    upload: async (input: { bytes: Uint8Array; filename: string }) => {
+      uploaded.push({ filename: input.filename, text: new TextDecoder().decode(input.bytes) });
+      return { url: "https://files.example/signed", path: `user-1/skills/site/${input.filename}` };
+    },
+  } as unknown as SkillContext;
+  return { ctx, uploaded };
+}
+
+Deno.test("a site is one file per page, and every page carries the same stylesheet", async () => {
+  const { ctx, uploaded } = siteContext([
+    "```html\n<h1>مخبز النور</h1><h2>عننا</h2><p>خبز بلدي كل يوم.</p>\n```",
+    "```html\n<h1>الخبز</h1><h2>الأنواع</h2><p>بلدي وفينو.</p><script>alert(1)</script>\n```",
+  ]);
+  const result = await spec_run("site.build_site", { text: "موقع لمخبز بلدي اسمه مخبز النور: صفحة رئيسية وصفحة للخبز" }, ctx);
+
+  check(result.ok, result.text);
+  check(uploaded.length === 2, `uploads: ${uploaded.length}`);
+  check(uploaded[0].filename === "index.html", uploaded[0].filename);
+  check(uploaded[1].filename === "bread.html", uploaded[1].filename);
+  for (const page of uploaded) {
+    check(/^<!DOCTYPE html>/i.test(page.text), `${page.filename} is not a document`);
+    check(/body\{font-family:system-ui/.test(page.text), `${page.filename} lost the shared stylesheet`);
+    check(!/<script/i.test(page.text), `${page.filename} kept a script`);
+    check(/dir="rtl"/.test(page.text), `${page.filename} has no direction`);
+  }
+  check(result.text.includes("2 صفحات"), result.text);
+  check(result.text.includes("شلت من الصفحات"), result.text);
+});
+
+Deno.test("one page failing is named, and the pages that worked are still stored", async () => {
+  const { ctx, uploaded } = siteContext([
+    "```html\n<h1>مخبز النور</h1>\n```",
+    "معلش، محتاج أعرف أنواع الخبز الأول.",
+  ]);
+  const result = await spec_run("site.build_site", { text: "موقع لمخبز بلدي اسمه مخبز النور: صفحة رئيسية وصفحة للخبز" }, ctx);
+
+  check(result.ok, result.text);
+  check(uploaded.length === 1, `uploads: ${uploaded.length}`);
+  check(result.text.includes("ما اتعملش"), result.text);
+  check(result.text.includes("bread"), result.text);
+});
+
+Deno.test("a site where no page could be built is a refusal", async () => {
+  const { ctx, uploaded } = siteContext(["مش قادر", "مش قادر"]);
+  const result = await spec_run("site.build_site", { text: "موقع لمخبز بلدي اسمه مخبز النور" }, ctx);
+
+  check(!result.ok && result.refused === "no_pages", `${result.ok}/${result.refused}`);
+  check(uploaded.length === 0, "a refused site still stored a page");
+});
+
+Deno.test("a plan that breaks the family's limits is refused, not trimmed", () => {
+  const ok = planOf(PLAN);
+  check(ok && ok.pages.length === 2, "a valid plan was refused");
+  check(planOf(JSON.stringify({ title: "x", css: "a{}", pages: Array.from({ length: SITE_LIMITS.pages + 1 }, (_, i) => ({ slug: `p${i}`, title: "t", outline: "o" })) })) === null, "too many pages was accepted");
+  check(planOf(JSON.stringify({ title: "x", css: "a{}", pages: [{ slug: "a", title: "t", outline: "o" }, { slug: "a", title: "u", outline: "o" }] })) === null, "a duplicate slug was accepted");
+  check(planOf(JSON.stringify({ title: "x", pages: [{ slug: "a", title: "t", outline: "o" }] })) === null, "a plan with no stylesheet was accepted");
+  check(planOf("not json") === null, "a non-plan was accepted");
+  check(planOf(JSON.stringify({ title: "x", css: "a{}", pages: [] })) === null, "a plan with no pages was accepted");
 });

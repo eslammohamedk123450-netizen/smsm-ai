@@ -80,6 +80,33 @@ function scrubAttributes(html: string, removed: string[]): string {
   return out;
 }
 
+/**
+ * A style block can still reach another origin: @import and url() load a font, an image or a whole
+ * stylesheet without any tag the tag-level rules would see. Only data: urls survive, because they
+ * travel with the file.
+ */
+function scrubCss(html: string, removed: string[]): string {
+  return html.replace(/<style\b([^>]*)>([\s\S]*?)<\/style\s*>/gi, (match, attrs: string, css: string) => {
+    let body = css;
+    if (/@import/i.test(body)) {
+      removed.push("css import");
+      body = body.replace(/@import[^;]*;?/gi, "");
+    }
+    if (/expression\s*\(/i.test(body)) {
+      removed.push("css expression");
+      body = body.replace(/expression\s*\([^)]*\)/gi, "none");
+    }
+    if (/url\s*\(/i.test(body)) {
+      const before = body;
+      body = body.replace(/url\s*\(\s*(["']?)([^)"']*)\1\s*\)/gi, (whole, quote: string, value: string) =>
+        /^\s*data:/i.test(value) ? whole : "url(\"\")",
+      );
+      if (body !== before) removed.push("css url");
+    }
+    return `<style${attrs}>${body}</style>`;
+  });
+}
+
 function ensureViewport(html: string, removed: string[]): string {
   if (/<meta[^>]+name\s*=\s*["']?viewport/i.test(html)) return html;
   removed.push("added viewport");
@@ -132,6 +159,7 @@ export function sanitisePage(input: string): PageResult {
     }
   }
   html = scrubAttributes(html, removed);
+  html = scrubCss(html, removed);
 
   if (!/<body\b/i.test(html)) {
     return { ok: false, reason: "no_body", text: "اللي رجع مش صفحة HTML كاملة، فما اتحفظش حاجة." };
