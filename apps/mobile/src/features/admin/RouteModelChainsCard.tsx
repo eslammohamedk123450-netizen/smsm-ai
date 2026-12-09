@@ -4,6 +4,7 @@ import { PremiumText as Text } from "../../components/ui/PremiumText";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { adminService } from "./admin-service";
+import { humanMessage } from "../../lib/errors/human-message";
 
 export type ModelChoice = {
   id: number;
@@ -75,7 +76,7 @@ export function RouteModelChainsCard({ models }: { models: ModelChoice[] }) {
       }
       setChains(next);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذر تحميل سلاسل التوجيه. طبّق migration 063 أولاً.");
+      setError(humanMessage(cause, true, "تعذر تحميل سلاسل التوجيه. طبّق migration 063 أولاً."));
     } finally { setLoading(false); }
   };
   useEffect(() => { void load(); }, []);
@@ -87,7 +88,7 @@ export function RouteModelChainsCard({ models }: { models: ModelChoice[] }) {
       await adminService.saveRouteModelAssignments(target, nextIds);
       setChains((current) => ({ ...current, [target]: nextIds }));
       setNotice("تم حفظ ترتيب هذه السلسلة.");
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر حفظ ترتيب السلسلة."); }
+    } catch (cause) { setError(humanMessage(cause, true, "تعذر حفظ ترتيب السلسلة.")); }
     finally { setSaving(false); }
   };
   const move = (index: number, delta: -1 | 1) => {

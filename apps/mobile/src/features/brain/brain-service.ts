@@ -1,4 +1,5 @@
 import { supabase } from "../../lib/supabase/client";
+import { humanMessage } from "../../lib/errors/human-message";
 
 export type BrainTaskAccepted = {
   task_id: string;
@@ -85,7 +86,7 @@ export async function recoverBrainTask(taskId: string, objective: string): Promi
   try {
     return await resumeBrainTask(taskId, objective);
   } catch (cause) {
-    const message = cause instanceof Error ? cause.message : "";
+    const message = humanMessage(cause, true, "");
     if (!message.includes("task_not_found") && !message.includes("العثور")) throw cause;
     return runBrainTask(objective, taskId);
   }

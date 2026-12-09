@@ -11,6 +11,7 @@ import { useAppLocale } from "../../../theme/LocaleProvider";
 import type { StudioIntent } from "../image-generation";
 import { MarkdownView } from "./MarkdownView";
 import type { MediaAsset } from "../../media/media-service";
+import { humanMessage } from "../../../lib/errors/human-message";
 
 export interface MessageBubbleProps {
   role: "user" | "assistant";
@@ -147,7 +148,7 @@ export function MessageBubble({
       await onEditSave(trimmed);
       setEditing(false);
     } catch (cause) {
-      show(cause instanceof Error ? cause.message : "تعذّر حفظ تعديل الرسالة. حاول مرة أخرى.", "error");
+      show(humanMessage(cause, isArabic, "تعذّر حفظ تعديل الرسالة. حاول مرة أخرى."), "error");
     } finally {
       setSavingEdit(false);
     }

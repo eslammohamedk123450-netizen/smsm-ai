@@ -68,7 +68,7 @@ export async function streamChat(
   signal: AbortSignal,
   callbacks: StreamCallbacks,
 ): Promise<void> {
-  if (!env.isConfigured) throw new Error("إعدادات Supabase العامة غير مكتملة.");
+  if (!env.isConfigured) throw new Error("إعدادات الاتصال بالسيرفر غير مكتملة.");
   const { data, error } = await supabase.auth.getSession();
   if (error || !data.session?.access_token) throw new Error("سجّل الدخول مجددًا قبل إرسال رسالة.");
 

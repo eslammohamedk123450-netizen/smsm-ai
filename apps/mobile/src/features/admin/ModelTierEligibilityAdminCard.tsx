@@ -5,6 +5,7 @@ import { PremiumText as Text } from "../../components/ui/PremiumText";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { adminService } from "./admin-service";
+import { humanMessage } from "../../lib/errors/human-message";
 
 type Tier = "free" | "lite" | "pro" | "max" | "ultra_team";
 type ModelRow = {
@@ -53,7 +54,7 @@ export function ModelTierEligibilityAdminCard() {
       const overview = await adminService.getModelsOverview();
       setModels((overview.models ?? []) as ModelRow[]);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذر تحميل تكلفة النماذج مستقلة عن الباقات.");
+      setError(humanMessage(cause, true, "تعذر تحميل تكلفة النماذج مستقلة عن الباقات."));
     } finally {
       setLoading(false);
     }
@@ -76,7 +77,7 @@ export function ModelTierEligibilityAdminCard() {
       setModels((current) => current.map((item) => item.id === model.id ? { ...item, allowed_tiers: [tier] } : item));
       setNotice(`تم تحديث أهلية ${model.name} لتبدأ من ${TIERS.find((item) => item.key === tier)?.label}، وتَرِثها الباقات الأعلى.`);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذر تحديث أهلية النموذج.");
+      setError(humanMessage(cause, true, "تعذر تحديث أهلية النموذج."));
     } finally {
       setSavingId(null);
     }

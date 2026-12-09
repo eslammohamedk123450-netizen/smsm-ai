@@ -25,6 +25,7 @@ import {
   VaultInput,
   useVaultKit,
 } from "./vault-ui";
+import { humanMessage } from "../../lib/errors/human-message";
 
 const STATUS_LABEL: Record<VaultGrant["status"], string> = {
   active: "ساري",
@@ -85,7 +86,7 @@ export default function VaultScreen() {
       setRequests(nextRequests);
       setDeposits(nextDeposits);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذّر تحميل الخزنة.");
+      setError(humanMessage(cause, true, "تعذّر تحميل الخزنة."));
     } finally {
       setLoading(false);
     }
@@ -133,7 +134,7 @@ export default function VaultScreen() {
       if (!token) throw new Error("تعذّر إنشاء رابط الإضافة.");
       router.push({ pathname: "/vault", params: { token } } as never);
     } catch (cause) {
-      show(cause instanceof Error ? cause.message : "تعذّر إنشاء رابط الإضافة.", "error");
+      show(humanMessage(cause, true, "تعذّر إنشاء رابط الإضافة."), "error");
     } finally {
       setBusy(null);
     }
@@ -156,7 +157,7 @@ export default function VaultScreen() {
                 await load();
                 show("تم حذف السر.", "success");
               } catch (cause) {
-                show(cause instanceof Error ? cause.message : "تعذّر حذف السر.", "error");
+                show(humanMessage(cause, true, "تعذّر حذف السر."), "error");
               } finally {
                 setBusy(null);
               }
@@ -175,7 +176,7 @@ export default function VaultScreen() {
         await load();
         show("تم إلغاء الإذن.", "success");
       } catch (cause) {
-        show(cause instanceof Error ? cause.message : "تعذّر إلغاء الإذن.", "error");
+        show(humanMessage(cause, true, "تعذّر إلغاء الإذن."), "error");
       } finally {
         setBusy(null);
       }
@@ -194,7 +195,7 @@ export default function VaultScreen() {
       setPartyLink({ url: party.url, expiresAt: party.expiresAt });
       setPartyLabel("");
     } catch (cause) {
-      show(cause instanceof Error ? cause.message : "تعذّر إنشاء مفتاح الإيداع.", "error");
+      show(humanMessage(cause, true, "تعذّر إنشاء مفتاح الإيداع."), "error");
     } finally {
       setBusy(null);
     }
@@ -207,7 +208,7 @@ export default function VaultScreen() {
       await load();
       show("أُلغي مفتاح الإيداع.", "success");
     } catch (cause) {
-      show(cause instanceof Error ? cause.message : "تعذّر إلغاء مفتاح الإيداع.", "error");
+      show(humanMessage(cause, true, "تعذّر إلغاء مفتاح الإيداع."), "error");
     } finally {
       setBusy(null);
     }
@@ -243,7 +244,7 @@ export default function VaultScreen() {
       await load();
       show("تم قبول الإيداع في خزنتك.", "success");
     } catch (cause) {
-      show(cause instanceof Error ? cause.message : "تعذّر قبول الإيداع.", "error");
+      show(humanMessage(cause, true, "تعذّر قبول الإيداع."), "error");
     } finally {
       setBusy(null);
     }
@@ -256,7 +257,7 @@ export default function VaultScreen() {
       await load();
       show("حُذف الإيداع.", "success");
     } catch (cause) {
-      show(cause instanceof Error ? cause.message : "تعذّر حذف الإيداع.", "error");
+      show(humanMessage(cause, true, "تعذّر حذف الإيداع."), "error");
     } finally {
       setBusy(null);
     }

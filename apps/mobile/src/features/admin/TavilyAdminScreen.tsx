@@ -6,6 +6,7 @@ import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { AdminMobileBreadcrumb } from "./AdminMobileBreadcrumb";
 import { useAppLocale } from "../../theme/LocaleProvider";
+import { humanMessage } from "../../lib/errors/human-message";
 
 export function TavilyAdminScreen() {
   const { colors } = useSulyTheme();
@@ -21,7 +22,7 @@ export function TavilyAdminScreen() {
   const loadStatus = async () => {
     setLoading(true); setStatusAvailable(false); setError(null);
     try { const status = await adminService.getTavilyStatus(); setConfigured(status.configured); setStatusAvailable(true); }
-    catch (cause) { setStatusAvailable(false); setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر قراءة حالة Tavily." : "Could not read Tavily status.")); }
+    catch (cause) { setStatusAvailable(false); setError(humanMessage(cause, isArabic, (isArabic ? "تعذر قراءة حالة Tavily." : "Could not read Tavily status."))); }
     finally { setLoading(false); }
   };
   useEffect(() => { void loadStatus(); }, []);
@@ -30,8 +31,8 @@ export function TavilyAdminScreen() {
     const value = apiKey.trim();
     if (!/^tvly\S+$/i.test(value)) { setError((isArabic ? "مفتاح Tavily يجب أن يبدأ بـ tvly." : "The Tavily key must start with tvly.")); return; }
     setSaving(true); setError(null); setNotice(null);
-    try { await adminService.saveTavilyApiKey(value); setApiKey(""); setConfigured(true); setNotice((isArabic ? "تم حفظ مفتاح Tavily داخل Supabase Vault. لن يظهر مرة أخرى." : "Tavily key saved in Supabase Vault. It will not be shown again.")); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر حفظ مفتاح Tavily." : "Could not save the Tavily key.")); }
+    try { await adminService.saveTavilyApiKey(value); setApiKey(""); setConfigured(true); setNotice((isArabic ? "تم حفظ مفتاح Tavily في الخزنة. لن يظهر مرة أخرى." : "Tavily key saved in the vault. It will not be shown again.")); }
+    catch (cause) { setError(humanMessage(cause, isArabic, (isArabic ? "تعذر حفظ مفتاح Tavily." : "Could not save the Tavily key."))); }
     finally { setSaving(false); }
   };
   return <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">

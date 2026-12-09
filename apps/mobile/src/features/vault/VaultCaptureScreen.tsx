@@ -8,6 +8,7 @@ import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { useAppLocale } from "../../theme/LocaleProvider";
 import { vaultService, type VaultLinkPreview } from "./vault-service";
+import { humanMessage } from "../../lib/errors/human-message";
 
 /**
  * The page a capture link opens. The value typed here goes straight to the
@@ -57,7 +58,7 @@ export default function VaultCaptureScreen() {
       setSaved({ label: result.label });
     } catch (cause) {
       setValue("");
-      setError(cause instanceof Error ? cause.message : "تعذّر حفظ السر.");
+      setError(humanMessage(cause, isArabic, "تعذّر حفظ السر."));
     } finally {
       setBusy(false);
     }

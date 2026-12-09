@@ -5,6 +5,7 @@ import { adminService } from "./admin-service";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { AdminMobileBreadcrumb } from "./AdminMobileBreadcrumb";
+import { humanMessage } from "../../lib/errors/human-message";
 
 type AdSettings = { appId: string; rewardedUnitId: string; bannerUnitId: string };
 
@@ -21,7 +22,7 @@ export function AdminAdsRewardsScreen() {
   const load = async () => {
     setLoading(true); setSettingsAvailable(false); setError(null);
     try { setSettings(await adminService.getAdMobSettings()); setSettingsAvailable(true); }
-    catch (cause) { setSettingsAvailable(false); setError(cause instanceof Error ? cause.message : "تعذر تحميل إعدادات الإعلانات."); }
+    catch (cause) { setSettingsAvailable(false); setError(humanMessage(cause, true, "تعذر تحميل إعدادات الإعلانات.")); }
     finally { setLoading(false); }
   };
   useEffect(() => { void load(); }, []);
@@ -34,7 +35,7 @@ export function AdminAdsRewardsScreen() {
       await adminService.updateAdMobSettings(settings);
       setNotice("تم حفظ معرفات AdMob فقط. لم يتم تغيير الباقات أو أرصدة المستخدمين.");
       await load();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر حفظ إعدادات الإعلانات."); }
+    } catch (cause) { setError(humanMessage(cause, true, "تعذر حفظ إعدادات الإعلانات.")); }
     finally { setSaving(false); }
   };
 

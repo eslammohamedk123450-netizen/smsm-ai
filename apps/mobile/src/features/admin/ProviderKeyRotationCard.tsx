@@ -4,6 +4,7 @@ import { PremiumText as Text } from "../../components/ui/PremiumText";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { adminService, type ProviderKeyRow, type ProviderKeySwitchRow } from "./admin-service";
+import { humanMessage } from "../../lib/errors/human-message";
 
 // Which provider key is serving right now, when it was last probed, and why it
 // changed. Read-only on purpose: a key value is entered on the server and never
@@ -60,7 +61,7 @@ export function ProviderKeyRotationCard() {
       setKeys(state.keys);
       setSwitches(state.switches);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذر تحميل حالة المفاتيح. طبّق migration 20261209233000 أولاً.");
+      setError(humanMessage(cause, true, "تعذر تحميل حالة المفاتيح. طبّق migration 20261209233000 أولاً."));
     } finally { setLoading(false); }
   }, []);
   useEffect(() => { void load(); }, [load]);

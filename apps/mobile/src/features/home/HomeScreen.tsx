@@ -9,6 +9,7 @@ import type { ThemePalette } from "../../theme/colors";
 import { useAppLocale } from "../../theme/LocaleProvider";
 import { chatService, type Conversation } from "../chat/chat-service";
 import { listTaskHistory, type TaskHistoryItem } from "../brain/task-service";
+import { humanMessage } from "../../lib/errors/human-message";
 
 type HomeItem =
   | { kind: "conversation"; id: string; title: string; updatedAt: string; conversation: Conversation }
@@ -55,7 +56,7 @@ export function HomeScreen() {
       setConversations(chatRows);
       setTasks(taskRows);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر تحميل مهامك." : "Could not load your tasks."));
+      setError(humanMessage(cause, isArabic, (isArabic ? "تعذر تحميل مهامك." : "Could not load your tasks.")));
     } finally {
       setLoading(false);
     }
@@ -99,7 +100,7 @@ export function HomeScreen() {
       await chatService.setConversationPinned(selectedConversation.id, !selectedConversation.isPinned);
       setSelectedConversation(null);
       await load();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر تحديث التثبيت." : "Could not update pin.")); }
+    } catch (cause) { setError(humanMessage(cause, isArabic, (isArabic ? "تعذر تحديث التثبيت." : "Could not update pin."))); }
   };
   const toggleFavorite = async () => {
     if (!selectedConversation) return;
@@ -107,7 +108,7 @@ export function HomeScreen() {
       await chatService.setConversationFavorite(selectedConversation.id, !selectedConversation.isFavorite);
       setSelectedConversation(null);
       await load();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر تحديث المفضلة." : "Could not update favorites.")); }
+    } catch (cause) { setError(humanMessage(cause, isArabic, (isArabic ? "تعذر تحديث المفضلة." : "Could not update favorites."))); }
   };
   const archiveConversation = async () => {
     if (!selectedConversation) return;
@@ -115,7 +116,7 @@ export function HomeScreen() {
       await chatService.setConversationArchived(selectedConversation.id, true);
       setSelectedConversation(null);
       await load();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : (isArabic ? "تعذرت أرشفة المحادثة." : "Could not archive conversation.")); }
+    } catch (cause) { setError(humanMessage(cause, isArabic, (isArabic ? "تعذرت أرشفة المحادثة." : "Could not archive conversation."))); }
   };
   const deleteConversation = async () => {
     if (!deleteTarget) return;
@@ -123,7 +124,7 @@ export function HomeScreen() {
       await chatService.deleteConversation(deleteTarget.id);
       setDeleteTarget(null);
       await load();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر حذف المحادثة." : "Could not delete conversation.")); }
+    } catch (cause) { setError(humanMessage(cause, isArabic, (isArabic ? "تعذر حذف المحادثة." : "Could not delete conversation."))); }
   };
   const formatDate = (value: string) => value
     ? new Date(value).toLocaleDateString(isArabic ? "ar-EG" : "en-US", { day: "numeric", month: "short" })

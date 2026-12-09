@@ -13,8 +13,8 @@ export function describeConnectionsFailure(cause: unknown, isArabic: boolean): s
 
   if (notConfigured) {
     return isArabic
-      ? "حالة الاتصالات مش معروفة: خدمة التطبيقات المرتبطة (Composio) لسه مش متظبطة على السيرفر. اللي تحت هو اللي تقدر توصله."
-      : "The connection states are unknown: the connected-apps service (Composio) is not set up on the server yet. The rows below are what you can connect.";
+      ? "حالة الاتصالات مش معروفة: خدمة الربط بينك وبين الخدمات لسه مش متظبطة على السيرفر. اللي تحت هو اللي تقدر توصله."
+      : "The connection states are unknown: the service that links your accounts is not set up on the server yet. The rows below are what you can connect.";
   }
   if (sessionExpired) {
     return isArabic

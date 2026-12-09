@@ -5,6 +5,7 @@ import { PremiumText as Text } from "../../../components/ui/PremiumText";
 import { BottomSheet } from "../../../components/ui/BottomSheet";
 import { useToast } from "../../../components/ui/Toast";
 import { pickMedia, type PickedMedia, type PickKind } from "../../media/media-service";
+import { humanMessage } from "../../../lib/errors/human-message";
 
 type Props = { visible: boolean; onClose(): void; onPicked(media: PickedMedia): void };
 const choices: { kind: PickKind; title: string; subtitle: string; icon: string }[] = [
@@ -23,7 +24,7 @@ export function AttachSheet({ visible, onClose, onPicked }: Props) {
       if (picked) { onPicked(picked); onClose(); }
     } catch (cause) {
       onClose();
-      show(cause instanceof Error ? cause.message : "تعذّر اختيار المرفق. حاول مرة أخرى.", "error");
+      show(humanMessage(cause, true, "تعذّر اختيار المرفق. حاول مرة أخرى."), "error");
     } finally { setBusy(null); }
   };
   return (

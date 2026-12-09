@@ -6,6 +6,7 @@ import { BottomSheet } from "../../components/ui/BottomSheet";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import { useAppLocale } from "../../theme/LocaleProvider";
 import { listTaskHistory, type TaskHistoryItem } from "../brain/task-service";
+import { humanMessage } from "../../lib/errors/human-message";
 
 const STATUS_AR: Record<TaskHistoryItem["status"], string> = {
   queued: "في الانتظار",
@@ -36,7 +37,7 @@ export function TaskHistoryPanel() {
     setError(null);
     try { setItems(await listTaskHistory(100)); }
     catch (cause) {
-      setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر تحميل سجل المهام." : "Could not load task history."));
+      setError(humanMessage(cause, isArabic, (isArabic ? "تعذر تحميل سجل المهام." : "Could not load task history.")));
     } finally { setLoading(false); }
   }, [isArabic]);
 

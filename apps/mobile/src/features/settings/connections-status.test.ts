@@ -3,12 +3,12 @@ import { describeConnectionsFailure } from "./connections-status";
 describe("describeConnectionsFailure", () => {
   test("names the real cause instead of apologising when Composio is not set up", () => {
     const arabic = describeConnectionsFailure(new Error("خدمة التطبيقات المرتبطة غير مهيأة على الخادم. أضف إعداد Composio ثم أعد المحاولة."), true);
-    expect(arabic).toContain("Composio");
     expect(arabic).toContain("مش متظبطة على السيرفر");
     expect(arabic).not.toContain("تعذر التحقق");
 
     const english = describeConnectionsFailure(new Error("Composio is not configured on the server."), false);
     expect(english).toContain("not set up on the server");
+    expect(english).not.toContain("Supabase");
   });
 
   test("says the session expired when the status call was rejected for auth", () => {

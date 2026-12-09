@@ -1,6 +1,7 @@
 import { randomUUID } from "expo-crypto";
 import { supabase } from "../../lib/supabase/client";
 import { getMediaDeliveryUrl } from "../media/media-service";
+import { humanMessage } from "../../lib/errors/human-message";
 
 export interface ProviderKeyRow {
   provider_id: number;
@@ -577,7 +578,7 @@ export const adminService = {
           const item = { modelId, status: result.status, durationMs: Number(result.duration_ms ?? 0), errorCode: result.error_code ?? null };
           results.push(item); onResult?.(item);
         } catch (cause) {
-          const item = { modelId, status: "error" as const, durationMs: 0, errorCode: cause instanceof Error ? cause.message : "test_failed" };
+          const item = { modelId, status: "error" as const, durationMs: 0, errorCode: humanMessage(cause, true, "test_failed") };
           results.push(item); onResult?.(item);
         }
       }

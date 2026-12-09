@@ -10,6 +10,7 @@ import type { ThemePalette } from "../../theme/colors";
 import { useAppLocale } from "../../theme/LocaleProvider";
 import { CopyControl, PrimaryButton, useVaultKit } from "./vault-ui";
 import { vaultService, type VaultHandoffPreview } from "./vault-service";
+import { humanMessage } from "../../lib/errors/human-message";
 
 /**
  * The page a credential hand-off link opens. No account needed: whoever holds the link is the
@@ -50,7 +51,7 @@ export default function VaultHandoffScreen() {
     try {
       setOpened(await vaultService.openHandoff(token));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذّر فتح الرابط.");
+      setError(humanMessage(cause, isArabic, "تعذّر فتح الرابط."));
     } finally {
       setBusy(false);
     }

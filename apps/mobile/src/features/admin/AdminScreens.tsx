@@ -11,6 +11,7 @@ import type { ThemePalette } from "../../theme/colors";
 import { useAppLocale } from "../../theme/LocaleProvider";
 import { GmailModelPickerCard } from "./GmailModelPickerCard";
 import { ModelPricingAdminCard } from "./ModelPricingAdminCard";
+import { humanMessage } from "../../lib/errors/human-message";
 
 type ProviderRow = { id: number; name: string; provider_type: string; base_url: string | null; enabled: boolean; last_test_status: string | null };
 type ModelRow = {
@@ -183,7 +184,7 @@ export function ProvidersAdminScreen() {
       setNotice(`مزامنة ${provider.name}: إجمالي كتالوج المزود ${result.providerTotal}، نماذج دردشة ${result.chatEligible}، نماذج أخرى ${result.nonChat}، سجلات جديدة محفوظة ${result.created}، تصحيح تصنيف النماذج القديمة ${result.capabilitiesUpdated}. ملاحظة: النماذج الجديدة تُحفظ معطّلة افتراضيًا، ولن تُحسب «جاهزة» حتى تراجعها وتفعّلها وتحدد مسارها.${result.warning ? ` تنبيه: ${result.warning}` : ""}`);
       await load();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذرت مزامنة النماذج.");
+      setError(humanMessage(cause, true, "تعذرت مزامنة النماذج."));
     } finally {
       setBusyId(null);
     }
@@ -195,7 +196,7 @@ export function ProvidersAdminScreen() {
       await adminService.setProviderLifecycle(provider.id, !provider.enabled, true);
       setNotice(`${provider.name}: تم تغيير حالة المفتاح. راجع ترتيب النماذج وصحتها قبل الاعتماد عليها.`);
       await load();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر تغيير حالة المزود."); }
+    } catch (cause) { setError(humanMessage(cause, true, "تعذر تغيير حالة المزود.")); }
     finally { setBusyId(null); }
   };
 
@@ -213,7 +214,7 @@ export function ProvidersAdminScreen() {
       setNotice(`تم حذف المفتاح «${provider.name}».`);
       await load();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذر حذف المفتاح. قد تكون له سجلات مرتبطة يجب الحفاظ عليها.");
+      setError(humanMessage(cause, true, "تعذر حذف المفتاح. قد تكون له سجلات مرتبطة يجب الحفاظ عليها."));
     } finally { setBusyId(null); }
   };
 
@@ -232,7 +233,7 @@ export function ProvidersAdminScreen() {
       if (result.status === "success") setNotice(resultLabel);
       else setError(resultLabel);
     } catch (cause) {
-      const failure = cause instanceof Error ? cause.message : "فشل الاختبار.";
+      const failure = humanMessage(cause, true, "فشل الاختبار.");
       setProviderModelTestResults((current) => ({ ...current, [model.id]: failure }));
       setError(`تعذر اختبار ${model.name}: ${failure}`);
     } finally { setTestingProviderModelId(null); }
@@ -307,7 +308,7 @@ export function ProvidersAdminScreen() {
       setName("");
       await load();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "فشل حفظ المزود.");
+      setError(humanMessage(cause, true, "فشل حفظ المزود."));
     } finally {
       setBusy(false);
     }
@@ -423,7 +424,7 @@ export function ProvidersAdminScreen() {
                         if (!await confirmAdminAction("تعطيل النموذج؟", `سيُزال ${model.name} من التوجيه.`, "تعطيل النموذج")) return;
                         setBusyId(provider.id); setError(null);
                         try { await adminService.updateModel(model.id, { enabled: false, routing_group: "disabled" }); await load(); setNotice(`تم تعطيل ${model.name}.`); }
-                        catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر تعطيل النموذج."); }
+                        catch (cause) { setError(humanMessage(cause, true, "تعذر تعطيل النموذج.")); }
                         finally { setBusyId(null); }
                       }} disabled={busyId !== null || testingProviderModelId !== null} />}
                   </View>
@@ -460,7 +461,7 @@ export function ProvidersAdminScreen() {
                       ? `تمت استعادة ${provider.name} وإعداداته السابقة. راجع صحة النماذج قبل التشغيل.`
                       : `تم تفعيل ${provider.name}. لم توجد لقطة إعدادات سابقة لاستعادتها؛ راجع التعيينات يدويًا.`);
                     await load();
-                  } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذرت استعادة المفتاح."); }
+                  } catch (cause) { setError(humanMessage(cause, true, "تعذرت استعادة المفتاح.")); }
                   finally { setBusyId(null); }
                 })()}
                 disabled={busyId !== null}
@@ -627,7 +628,7 @@ export function ModelsAdminScreen({ showPricing = true }: { showPricing?: boolea
       }));
       await load();
     } catch (cause) {
-      setTestResults((current) => ({ ...current, [model.id]: `فشل الطلب · ${cause instanceof Error ? cause.message : "تعذر تشغيل الاختبار."}` }));
+      setTestResults((current) => ({ ...current, [model.id]: `فشل الطلب · ${humanMessage(cause, true, "تعذر تشغيل الاختبار.")}` }));
     } finally { setTestingModelId(null); }
   };
 
@@ -640,7 +641,7 @@ export function ModelsAdminScreen({ showPricing = true }: { showPricing?: boolea
         setTestResults((current) => ({ ...current, [result.modelId]: result.status === "success" ? `نجح الطلب · ${result.durationMs}ms · أُضيف للتشغيل` : `فشل الطلب · ${probeErrorLabel(result.errorCode)}` }));
       });
       await load();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر إكمال الاختبار الشامل."); }
+    } catch (cause) { setError(humanMessage(cause, true, "تعذر إكمال الاختبار الشامل.")); }
     finally { setBatchTesting(false); }
   };
 
@@ -908,7 +909,7 @@ export function PricingAdminScreen() {
       }));
       setNotice("تم حفظ الباقات ومزاياها بنجاح.");
       await load();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر حفظ إعدادات الباقات."); }
+    } catch (cause) { setError(humanMessage(cause, true, "تعذر حفظ إعدادات الباقات.")); }
     finally { setBusy(false); }
   };
   return <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -929,9 +930,9 @@ export function PricingAdminScreen() {
           {features.filter((feature) => feature.plan_id === plan.id).map((feature) => <View key={feature.id} style={styles.featureEditor}>
             <TextInput style={styles.input} value={featureDrafts[feature.id]?.title ?? feature.title} onChangeText={(value) => setFeatureDrafts((current) => ({ ...current, [feature.id]: { ...(current[feature.id] ?? { value: feature.value }), title: value } }))} placeholder="عنوان المزية" placeholderTextColor={colors.textMuted} />
             <TextInput style={styles.input} value={featureDrafts[feature.id]?.value ?? feature.value} onChangeText={(value) => setFeatureDrafts((current) => ({ ...current, [feature.id]: { ...(current[feature.id] ?? { title: feature.title }), value } }))} placeholder="قيمة المزية" placeholderTextColor={colors.textMuted} />
-            <Pressable onPress={() => { void adminService.deletePricingFeature(feature.id).then(() => load()).catch((cause) => setError(cause instanceof Error ? cause.message : "تعذر حذف المزية.")); }}><Text style={styles.deleteFeature}>حذف المزية</Text></Pressable>
+            <Pressable onPress={() => { void adminService.deletePricingFeature(feature.id).then(() => load()).catch((cause) => setError(humanMessage(cause, true, "تعذر حذف المزية."))); }}><Text style={styles.deleteFeature}>حذف المزية</Text></Pressable>
           </View>)}
-          <Pressable onPress={() => { void adminService.createPricingFeature({ planId: plan.id, title: "مزية جديدة", value: "اكتب قيمة المزية" }).then(() => load()).catch((cause) => setError(cause instanceof Error ? cause.message : "تعذر إضافة المزية.")); }} style={styles.addFeature}><Text style={styles.addFeatureText}>＋ إضافة مزية</Text></Pressable>
+          <Pressable onPress={() => { void adminService.createPricingFeature({ planId: plan.id, title: "مزية جديدة", value: "اكتب قيمة المزية" }).then(() => load()).catch((cause) => setError(humanMessage(cause, true, "تعذر إضافة المزية."))); }} style={styles.addFeature}><Text style={styles.addFeatureText}>＋ إضافة مزية</Text></Pressable>
         </Card>;
       })}
     </>}

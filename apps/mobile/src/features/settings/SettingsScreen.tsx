@@ -14,6 +14,7 @@ import { useSulyTheme, type ThemeMode } from "../../theme/ThemeProvider";
 import { supabase } from "../../lib/supabase/client";
 import { useAppLocale, type AppLanguage } from "../../theme/LocaleProvider";
 import { resolveAccountName } from "./display-name";
+import { humanMessage } from "../../lib/errors/human-message";
 
 export default function SettingsScreen() {
   const { user, profileFullName } = useAuth();
@@ -81,7 +82,7 @@ export default function SettingsScreen() {
     catch (cause) {
       setArchivedConversations([]);
       setArchiveLoadError(true);
-      show(cause instanceof Error ? cause.message : "تعذر تحميل الأرشيف.", "error");
+      show(humanMessage(cause, isArabic, "تعذر تحميل الأرشيف."), "error");
     }
     finally { setArchiveLoading(false); }
   };
@@ -91,7 +92,7 @@ export default function SettingsScreen() {
       await chatService.setConversationArchived(conversation.id, false);
       setArchivedConversations((current) => current.filter((item) => item.id !== conversation.id));
       show("تمت استعادة المحادثة.", "success");
-    } catch (cause) { show(cause instanceof Error ? cause.message : "تعذر استعادة المحادثة.", "error"); }
+    } catch (cause) { show(humanMessage(cause, isArabic, "تعذر استعادة المحادثة."), "error"); }
   };
 
   const name = resolveAccountName(user?.user_metadata?.full_name, profileFullName) ?? "سولينا";

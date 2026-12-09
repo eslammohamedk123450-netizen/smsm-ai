@@ -7,6 +7,7 @@ import { supabase } from "../../lib/supabase/client";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { AdminMobileBreadcrumb } from "./AdminMobileBreadcrumb";
+import { humanMessage } from "../../lib/errors/human-message";
 
 type ServiceType = "chat" | "image" | "video" | "audio";
 type OperationalState = "active" | "disabled" | "restricted" | "candidate" | "archived" | "unknown";
@@ -112,7 +113,7 @@ export function ModelCapabilitiesScreen() {
       // A disabled provider is treated as absent, not as a visible disabled model.
       setRows(next.filter((model) => providerMap.get(Number(model.provider_id))?.enabled === true));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذر تحميل دليل القدرات.");
+      setError(humanMessage(cause, true, "تعذر تحميل دليل القدرات."));
     } finally { setLoading(false); }
   }, []);
   useEffect(() => { void load(); }, [load]);
@@ -164,7 +165,7 @@ export function ModelCapabilitiesScreen() {
       setNotice(`تم ربط ${model.display_name} بقدرة ${selected.label} كاقتراح يحتاج مراجعة.`);
       await load();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذرت إضافة النموذج.");
+      setError(humanMessage(cause, true, "تعذرت إضافة النموذج."));
     } finally { setSavingId(null); }
   };
 

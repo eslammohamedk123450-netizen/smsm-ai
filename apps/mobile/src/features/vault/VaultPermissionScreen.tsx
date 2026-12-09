@@ -8,6 +8,7 @@ import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { useAppLocale } from "../../theme/LocaleProvider";
 import { vaultService, type VaultPermissionPreview } from "./vault-service";
+import { humanMessage } from "../../lib/errors/human-message";
 
 type Answer = { scope: string | null; usesLimit: number | null; expiresAt: string | null };
 
@@ -55,7 +56,7 @@ export default function VaultPermissionScreen() {
       if (decision === "denied") setDenied(true);
       else setAnswer(result);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذّر حفظ ردك.");
+      setError(humanMessage(cause, isArabic, "تعذّر حفظ ردك."));
     } finally {
       setBusy(null);
     }

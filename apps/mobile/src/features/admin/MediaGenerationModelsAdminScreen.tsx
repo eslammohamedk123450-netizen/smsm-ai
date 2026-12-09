@@ -6,6 +6,7 @@ import { useSulyTheme } from "../../theme/ThemeProvider";
 import { supabase } from "../../lib/supabase/client";
 import { adminService } from "./admin-service";
 import { AdminMobileBreadcrumb } from "./AdminMobileBreadcrumb";
+import { humanMessage } from "../../lib/errors/human-message";
 
 type Provider = { id: number; name: string; provider_type: string; enabled: boolean };
 type MediaModel = {
@@ -145,7 +146,7 @@ export function MediaGenerationModelsAdminScreen() {
       setNotice("تم حفظ نموذج الصور وأسعار الجودة. سيظهر للمستخدمين عند تفعيل النموذج والسعر.");
       await load();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذر حفظ إعدادات نموذج الصور.");
+      setError(humanMessage(cause, true, "تعذر حفظ إعدادات نموذج الصور."));
     } finally { setSaving(false); }
   };
 

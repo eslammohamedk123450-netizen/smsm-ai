@@ -5,6 +5,7 @@ import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { supportService, type SupportAttachment, type SupportReply, type SupportTicket, type TicketStatus } from "../support/support-service";
 import { AdminMobileBreadcrumb } from "./AdminMobileBreadcrumb";
+import { humanMessage } from "../../lib/errors/human-message";
 
 const statusLabel: Record<string, string> = { new: "جديد", in_progress: "قيد المعالجة", waiting_user: "بانتظار المستخدم", resolved: "تم الحل", closed: "مغلق" };
 const statuses: TicketStatus[] = ["new", "in_progress", "waiting_user", "resolved", "closed"];
@@ -37,7 +38,7 @@ export function SupportAdminScreen() {
     } catch (cause) {
       if (requestId !== listRequest.current) return;
       setTickets([]); setTotalTickets(0); setTicketsAvailable(false);
-      setError(cause instanceof Error ? cause.message : "تعذر تحميل صندوق الدعم.");
+      setError(humanMessage(cause, true, "تعذر تحميل صندوق الدعم."));
     } finally { if (requestId === listRequest.current) setLoading(false); }
   }, [page]);
   useEffect(() => { void load(); }, [load]);
@@ -49,7 +50,7 @@ export function SupportAdminScreen() {
       const [nextReplies, nextAttachments] = await Promise.all([supportService.listReplies(ticket.id), supportService.attachments(ticket.id)]);
       if (requestId !== detailRequest.current) return;
       setReplies(nextReplies); setAttachments(nextAttachments);
-    } catch (cause) { if (requestId === detailRequest.current) setError(cause instanceof Error ? cause.message : "تعذر تحميل تفاصيل الطلب."); }
+    } catch (cause) { if (requestId === detailRequest.current) setError(humanMessage(cause, true, "تعذر تحميل تفاصيل الطلب.")); }
     finally { if (requestId === detailRequest.current) setBusy(false); }
   };
   const updateStatus = async (status: TicketStatus) => {
@@ -59,7 +60,7 @@ export function SupportAdminScreen() {
       await supportService.updateTicket(selected.id, status);
       setSelected({ ...selected, status, updated_at: new Date().toISOString() });
       await load();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر تحديث حالة الطلب."); }
+    } catch (cause) { setError(humanMessage(cause, true, "تعذر تحديث حالة الطلب.")); }
     finally { setBusy(false); }
   };
   const reply = async () => {
@@ -71,7 +72,7 @@ export function SupportAdminScreen() {
       setReplyText("");
       setReplies(await supportService.listReplies(selected.id));
       await load();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر إرسال الرد."); }
+    } catch (cause) { setError(humanMessage(cause, true, "تعذر إرسال الرد.")); }
     finally { setBusy(false); }
   };
 

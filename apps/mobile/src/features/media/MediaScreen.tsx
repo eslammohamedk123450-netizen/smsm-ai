@@ -10,6 +10,7 @@ import type { ThemePalette } from "../../theme/colors";
 import { useAppLocale } from "../../theme/LocaleProvider";
 import { resolveMediaLibraryLoad } from "./library-load";
 import { createMediaFolder, deleteMediaAsset, deleteMediaFolder, formatBytes, listMyMedia, listMyGenerationJobs, listMyMediaAssetFolders, listMyMediaFavorites, listMyMediaFolders, renameMediaFolder, setMediaAssetFolder, setMediaFavorite, uploadMediaFile, type MediaAsset, type MediaFolder, type MediaGenerationJob } from "./media-service";
+import { humanMessage } from "../../lib/errors/human-message";
 
 export function MediaScreen() {
   const { colors } = useSulyTheme();
@@ -56,7 +57,7 @@ export function MediaScreen() {
       setNotice(state.notice);
     }
     catch (cause) {
-      setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر تحميل المكتبة." : "Could not load the library."));
+      setError(humanMessage(cause, isArabic, (isArabic ? "تعذر تحميل المكتبة." : "Could not load the library.")));
       setAssets([]); setJobs([]); setFolders([]); setFavoriteIds([]); setAssetFolderIds({}); setSelectedFolderId(null);
     }
     finally { setLoading(false); }
@@ -91,7 +92,7 @@ export function MediaScreen() {
       }
       setFolderEditor(null); setFolderName("");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر حفظ المجلد." : "Could not save folder."));
+      setError(humanMessage(cause, isArabic, (isArabic ? "تعذر حفظ المجلد." : "Could not save folder.")));
     } finally {
       folderMutationLock.current = false;
       setFolderMutationBusy(false);
@@ -117,7 +118,7 @@ export function MediaScreen() {
               setSelectedFolderId(null);
               setNotice(isArabic ? "تم حذف المجلد، والملفات ما زالت محفوظة." : "Folder deleted; files were kept.");
             } catch (cause) {
-              setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر حذف المجلد." : "Could not delete folder."));
+              setError(humanMessage(cause, isArabic, (isArabic ? "تعذر حذف المجلد." : "Could not delete folder.")));
             } finally {
               folderMutationLock.current = false;
               setFolderMutationBusy(false);
@@ -138,7 +139,7 @@ export function MediaScreen() {
       setFavoriteIds((current) => nextFavorite ? [...current, asset.id] : current.filter((id) => id !== asset.id));
       setNotice(nextFavorite ? (isArabic ? "أُضيف إلى المفضلة." : "Added to favorites.") : (isArabic ? "أُزيل من المفضلة." : "Removed from favorites."));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر تحديث المفضلة." : "Could not update favorites."));
+      setError(humanMessage(cause, isArabic, (isArabic ? "تعذر تحديث المفضلة." : "Could not update favorites.")));
     } finally {
       organizationLock.current = null;
       setOrganizationBusyId(null);
@@ -160,7 +161,7 @@ export function MediaScreen() {
       });
       setNotice(nextFolderId ? (isArabic ? "تم تنظيم الملف داخل المجلد." : "File moved into the folder.") : (isArabic ? "تم إخراج الملف من المجلد." : "File removed from the folder."));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر تنظيم الملف." : "Could not organize file."));
+      setError(humanMessage(cause, isArabic, (isArabic ? "تعذر تنظيم الملف." : "Could not organize file.")));
     } finally {
       organizationLock.current = null;
       setOrganizationBusyId(null);
@@ -185,7 +186,7 @@ export function MediaScreen() {
             setAssets((current) => current.filter((item) => item.id !== asset.id));
             setNotice(isArabic ? "تم حذف الملف من مكتبتك." : "File deleted from your library.");
           } catch (cause) {
-            setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر حذف الملف." : "Could not delete the file."));
+            setError(humanMessage(cause, isArabic, (isArabic ? "تعذر حذف الملف." : "Could not delete the file.")));
           } finally {
             deleteLock.current = null;
             setDeletingId(null);
@@ -211,7 +212,7 @@ export function MediaScreen() {
       });
       router.push("/(protected)/chat");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر بدء محادثة حول الصورة." : "Could not start a chat about the image."));
+      setError(humanMessage(cause, isArabic, (isArabic ? "تعذر بدء محادثة حول الصورة." : "Could not start a chat about the image.")));
     } finally { setReuseBusyId(null); }
   };
 

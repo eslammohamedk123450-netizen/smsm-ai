@@ -46,7 +46,7 @@ function friendlyIntegrationError(message: string, status?: number): string {
     return "انتهت جلسة الدخول. سجّل الدخول مجددًا ثم أعد المحاولة.";
   }
   if (/not configured|configuration is incomplete/i.test(message)) {
-    return "خدمة التطبيقات المرتبطة غير مهيأة على الخادم. أضف إعداد Composio ثم أعد المحاولة.";
+    return "خدمة التطبيقات المرتبطة غير مهيأة على الخادم. كلّم الدعم لتفعيلها ثم أعد المحاولة.";
   }
   if (/not active|not connected|no active/i.test(message)) {
     return "الحساب غير نشط أو لم يعد مرتبطًا. حدّث الحالة أو أعد ربط التطبيق.";

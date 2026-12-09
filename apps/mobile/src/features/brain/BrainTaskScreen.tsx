@@ -12,6 +12,7 @@ import { useAppLocale } from "../../theme/LocaleProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { cancelBrainTask, runBrainTask, recoverBrainTask, wakeBrainWorker, type BrainTaskResult } from "./brain-service";
 import { getTaskProgress, type TaskSnapshot } from "./task-service";
+import { humanMessage } from "../../lib/errors/human-message";
 
 const PENDING_TASK_STORAGE_PREFIX = "@suly/brain-task-pending:";
 type PendingBrainTask = { task_id: string; job_id: string; objective: string; conversation_id: string; user_id: string };
@@ -95,7 +96,7 @@ export function BrainTaskScreen() {
       }
       throw new Error("المهمة ما زالت قيد التنفيذ. يمكنك استئناف متابعتها لاحقًا؛ لم يتم حذف بيانات الاستعادة.");
     } catch (cause) {
-      if (mounted.current) setError(cause instanceof Error ? cause.message : "تعذر تنفيذ المهمة.");
+      if (mounted.current) setError(humanMessage(cause, isArabic, "تعذر تنفيذ المهمة."));
     } finally {
       monitoringTask.current = false;
       if (mounted.current) setBusy(false);
@@ -115,7 +116,7 @@ export function BrainTaskScreen() {
       setPendingTask(recovered);
       void monitorAcceptedTask(accepted, saved.objective, saved.conversation_id, saved.user_id);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذر استعادة المهمة المحفوظة.");
+      setError(humanMessage(cause, isArabic, "تعذر استعادة المهمة المحفوظة."));
       setBusy(false);
     }
   };
@@ -155,7 +156,7 @@ export function BrainTaskScreen() {
         show("تم استلام طلب الإيقاف. ستكتمل الخطوة الجارية أولًا، ثم يتوقف العامل دون بدء خطوات جديدة.", "success");
       }
     } catch (cause) {
-      show(cause instanceof Error ? cause.message : "تعذر إلغاء المهمة.", "error");
+      show(humanMessage(cause, isArabic, "تعذر إلغاء المهمة."), "error");
     }
   };
 
@@ -199,7 +200,7 @@ export function BrainTaskScreen() {
       setPendingTask(queued);
       void monitorAcceptedTask(accepted, value, targetConversationId, user.id);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذر تنفيذ المهمة.");
+      setError(humanMessage(cause, isArabic, "تعذر تنفيذ المهمة."));
       setBusy(false);
     }
   };

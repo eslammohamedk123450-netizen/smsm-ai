@@ -9,6 +9,7 @@ import { AdminMobileBreadcrumb } from "./AdminMobileBreadcrumb";
 import { supabase } from "../../lib/supabase/client";
 import { adminService } from "./admin-service";
 import { MediaModelPricingAdminCard } from "./MediaModelPricingAdminCard";
+import { humanMessage } from "../../lib/errors/human-message";
 
 type Kind = "image" | "video" | "transcription" | "voice";
 type ServiceType = "image" | "video" | "audio";
@@ -72,7 +73,7 @@ export function MediaModelsCatalogScreen() {
       setRows((priceRows ?? []) as MediaModelRow[]);
       setEvidence((evidenceResult.data ?? []) as CapabilityEvidence[]);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذر تحميل كتالوج نماذج الوسائط.");
+      setError(humanMessage(cause, true, "تعذر تحميل كتالوج نماذج الوسائط."));
     } finally { setLoading(false); }
   }, []);
   useEffect(() => { void load(); }, [load]);

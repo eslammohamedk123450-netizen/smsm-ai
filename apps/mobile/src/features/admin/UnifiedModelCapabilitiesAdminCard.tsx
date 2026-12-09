@@ -6,6 +6,7 @@ import { supabase } from "../../lib/supabase/client";
 import { adminService } from "./admin-service";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
+import { humanMessage } from "../../lib/errors/human-message";
 
 type ServiceType = "chat" | "image" | "video" | "audio";
 type ReviewStatus = "suggested" | "legacy_unreviewed" | "approved" | "rejected";
@@ -120,7 +121,7 @@ export function UnifiedModelCapabilitiesAdminCard() {
       setAudit((auditResult.data ?? []) as AuditRow[]);
       setSelectedId((current) => current && visibleNext.some((r) => r.model_id === current) ? current : (visibleNext[0]?.model_id ?? ""));
     } catch(cause) {
-      setError(cause instanceof Error ? cause.message : "تعذر تحميل سجل النماذج الموحد.");
+      setError(humanMessage(cause, true, "تعذر تحميل سجل النماذج الموحد."));
     } finally { setLoading(false); }
   },[]);
   useEffect(() => { void load(); },[load]);

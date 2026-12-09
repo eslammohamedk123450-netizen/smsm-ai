@@ -22,6 +22,7 @@ import {
   type KeyHealthNotice,
   type KeyHealthRow,
 } from "./key-health-service";
+import { humanMessage } from "../../lib/errors/human-message";
 
 /**
  * Two lists, as the owner asked: what works and what is stopped.
@@ -54,7 +55,7 @@ export default function KeyHealthScreen() {
       setRows(nextRows);
       setNotices(nextNotices);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذّر تحميل حالة المفاتيح.");
+      setError(humanMessage(cause, true, "تعذّر تحميل حالة المفاتيح."));
     } finally {
       setLoading(false);
     }
@@ -74,7 +75,7 @@ export default function KeyHealthScreen() {
       show(queued > 0 ? `بدأنا فحص ${queued} مفتاح، النتيجة بتظهر هنا` : "كل المفاتيح اتفحصت دلوقتي خلاص", "success");
       setTimeout(() => void load(), 5000);
     } catch (cause) {
-      show(cause instanceof Error ? cause.message : "تعذّر بدء الفحص.", "error");
+      show(humanMessage(cause, true, "تعذّر بدء الفحص."), "error");
     } finally {
       setBusy(false);
     }

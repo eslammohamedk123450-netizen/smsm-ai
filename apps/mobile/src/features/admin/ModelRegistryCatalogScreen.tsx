@@ -14,6 +14,7 @@ import { MediaGenerationModelsAdminScreen } from "./MediaGenerationModelsAdminSc
 import { ModelsAdminScreen } from "./AdminScreens";
 import { RouteModelChainsCard, type ModelChoice } from "./RouteModelChainsCard";
 import { ProviderKeyRotationCard } from "./ProviderKeyRotationCard";
+import { humanMessage } from "../../lib/errors/human-message";
 
 type ServiceType = "chat" | "image" | "video" | "audio";
 type OperationalState = "active" | "available" | "disabled" | "restricted" | "candidate" | "archived" | "unknown";
@@ -251,7 +252,7 @@ export function ModelRegistryCatalogScreen() {
       (chatRoutes.data ?? []).forEach((route, index) => orderMap.set(Number(route.model_id), index + 1));
       setChatOrderByModel(orderMap);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذر تحميل كتالوج النماذج.");
+      setError(humanMessage(cause, true, "تعذر تحميل كتالوج النماذج."));
     } finally {
       if (!preserveScreen) setLoading(false);
     }
@@ -291,7 +292,7 @@ export function ModelRegistryCatalogScreen() {
       setUsageTransactions([]);
       setCompanyCosts([]);
       setProbeLogs([]);
-      setHistoryError(cause instanceof Error ? cause.message : "تعذر تحميل سجل الاستخدام والتكلفة.");
+      setHistoryError(humanMessage(cause, true, "تعذر تحميل سجل الاستخدام والتكلفة."));
     }).finally(() => {
       if (active) setHistoryLoading(false);
     });
@@ -435,7 +436,7 @@ export function ModelRegistryCatalogScreen() {
                   setTestResults((current) => ({ ...current, [modelId]: "تم فك القيد وتفعيل النموذج وإضافته إلى نهاية أولوية الشات. اختبره للتأكد من استجابته." }));
                   await load(true);
                 } catch (cause) {
-                  setTestResults((current) => ({ ...current, [modelId]: cause instanceof Error ? cause.message : "تعذر فك القيد وتفعيل النموذج." }));
+                  setTestResults((current) => ({ ...current, [modelId]: humanMessage(cause, true, "تعذر فك القيد وتفعيل النموذج.") }));
                   await load(true);
                 } finally { setUpdatingModelId(null); }
               })()}
@@ -462,7 +463,7 @@ export function ModelRegistryCatalogScreen() {
                   setTestResults((current) => ({ ...current, [modelId]: "تم تفعيل النموذج وإضافته إلى نهاية أولوية الشات." }));
                   await load(true);
                 } catch (cause) {
-                  setTestResults((current) => ({ ...current, [modelId]: cause instanceof Error ? cause.message : "تعذر تفعيل النموذج." }));
+                  setTestResults((current) => ({ ...current, [modelId]: humanMessage(cause, true, "تعذر تفعيل النموذج.") }));
                   await load(true);
                 } finally { setUpdatingModelId(null); }
               })()}
@@ -485,7 +486,7 @@ export function ModelRegistryCatalogScreen() {
               setTestResults((current) => ({ ...current, [modelId]: modelTestMessage(result) }));
               await load(true);
             } catch (cause) {
-              setTestResults((current) => ({ ...current, [modelId]: cause instanceof Error ? cause.message : "تعذر تشغيل الاختبار." }));
+              setTestResults((current) => ({ ...current, [modelId]: humanMessage(cause, true, "تعذر تشغيل الاختبار.") }));
             } finally { setTestingModelId(null); }
           })()} style={styles.tileAction}><Ionicons name={testingModelId === Number(model.legacy_chat_model_id) ? "hourglass-outline" : "flask-outline"} size={16} color={colors.primary}/><Text style={styles.tileActionLabel}>{testingModelId === Number(model.legacy_chat_model_id) ? "جارٍ" : "اختبار"}</Text></Pressable> : <View style={styles.tileActionDisabled}><Ionicons name="flask-outline" size={16} color={colors.textMuted}/><Text style={styles.tileActionLabel}>اختبار</Text></View>}
           <Pressable accessibilityRole="button" accessibilityLabel="السجل والتفاصيل" onPress={() => { setSelectedModel(model); setSelectedDetailTab("info");  }} style={styles.tileAction}><Ionicons name="document-text-outline" size={16} color={colors.textSecondary}/><Text style={styles.tileActionLabel}>تفاصيل</Text></Pressable>

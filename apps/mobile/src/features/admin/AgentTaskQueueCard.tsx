@@ -4,6 +4,7 @@ import { PremiumText as Text } from "../../components/ui/PremiumText";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { adminService, type AgentTaskQueueOverview } from "./admin-service";
+import { humanMessage } from "../../lib/errors/human-message";
 
 const STATUS_LABEL: Record<string, string> = {
   queued: "بالانتظار",
@@ -33,7 +34,7 @@ export function AgentTaskQueueCard() {
     try {
       setOverview(await adminService.getAgentTaskOverview());
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذر تحميل حالة قائمة المهام.");
+      setError(humanMessage(cause, true, "تعذر تحميل حالة قائمة المهام."));
     } finally {
       setLoading(false);
       setRefreshing(false);

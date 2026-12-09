@@ -20,6 +20,7 @@ import { mintTelegramHandoff, readTelegramLink, unlinkTelegram, type TelegramLin
 import { describeConnectionsFailure } from "./connections-status";
 import { vaultServiceRow } from "./vault-rows";
 import { vaultService, type VaultEntry } from "../vault/vault-service";
+import { humanMessage } from "../../lib/errors/human-message";
 
 const TOOLKIT_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
   gmail: "mail-outline",
@@ -82,7 +83,7 @@ export default function ProfileDetailsScreen() {
   const [telegram, setTelegram] = useState<TelegramLinkState>({ linked: false, username: null, firstName: null, linkedAt: null });
   const [telegramLoading, setTelegramLoading] = useState(true);
   const [telegramBusy, setTelegramBusy] = useState(false);
-  const name = resolveAccountName(user?.user_metadata?.full_name, profileFullName) ?? "Suly";
+  const name = resolveAccountName(user?.user_metadata?.full_name, profileFullName) ?? "Solina";
   const connectionsError = connectionsFailure ? describeConnectionsFailure(connectionsFailure.cause, isArabic) : null;
   const avatarUrl = typeof user?.user_metadata?.avatar_url === "string" ? user.user_metadata.avatar_url : null;
 
@@ -181,7 +182,7 @@ export default function ProfileDetailsScreen() {
   };
 
   const factsErrorMessage = (cause: unknown) => {
-    const message = cause instanceof Error ? cause.message : "";
+    const message = humanMessage(cause, isArabic, "");
     if (/does not exist|schema cache|relation|permission denied|row-level security|not found/i.test(message)) {
       return isArabic
         ? "تخزين اللي المساعد فاكره لسه مش مفعّل على السيرفر. جرّب تاني بعد ما يتفعّل."

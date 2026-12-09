@@ -5,6 +5,7 @@ import { supabase } from "../../lib/supabase/client";
 import { adminService } from "./admin-service";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
+import { humanMessage } from "../../lib/errors/human-message";
 
 type ModelOption = { id: number; name: string; model_identifier: string; provider_name?: string };
 type EvidenceRow = {
@@ -53,7 +54,7 @@ export function ModelCapabilityEvidenceAdminCard({ models }: { models: ModelOpti
       const { data, error: rpcError } = await supabase.rpc("suly_admin_list_model_capability_evidence", { p_model_id: selectedModelId });
       if (rpcError) throw rpcError;
       setRows((data ?? []) as EvidenceRow[]);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر تحميل أدلة القدرات."); }
+    } catch (cause) { setError(humanMessage(cause, true, "تعذر تحميل أدلة القدرات.")); }
     finally { setLoading(false); }
   }, [modelId]);
   useEffect(() => {
@@ -88,7 +89,7 @@ export function ModelCapabilityEvidenceAdminCard({ models }: { models: ModelOpti
         setError(`فشل اختبار النص: ${result.error_code ?? "provider_probe_failed"}`);
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذر تنفيذ اختبار النص.");
+      setError(humanMessage(cause, true, "تعذر تنفيذ اختبار النص."));
     } finally {
       setTesting(false);
     }
@@ -114,7 +115,7 @@ export function ModelCapabilityEvidenceAdminCard({ models }: { models: ModelOpti
       if (data?.success !== true) throw new Error("لم تؤكد قاعدة البيانات حفظ سجل القدرة.");
       setNotice("تم حفظ حالة القدرة وأدلتها في سجل مستقل مع تسجيل العملية.");
       await load();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر حفظ سجل القدرة."); }
+    } catch (cause) { setError(humanMessage(cause, true, "تعذر حفظ سجل القدرة.")); }
     finally { setSaving(false); }
   };
 

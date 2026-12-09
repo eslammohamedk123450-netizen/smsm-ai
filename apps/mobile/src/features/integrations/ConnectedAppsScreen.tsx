@@ -8,6 +8,7 @@ import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { useAppLocale } from "../../theme/LocaleProvider";
 import { useToast } from "../../components/ui/Toast";
+import { humanMessage } from "../../lib/errors/human-message";
 
 const TOOLKIT_ICONS: Record<ToolkitStatus["toolkit"], keyof typeof Ionicons.glyphMap> = {
   gmail: "mail-outline",
@@ -39,7 +40,7 @@ export default function ConnectedAppsScreen() {
     } catch (cause) {
       setStatuses([]);
       setServiceReady(false);
-      show(cause instanceof Error ? cause.message : (isArabic ? "تعذّر تحميل حالة التطبيقات المرتبطة." : "Could not load connected app status."), "error");
+      show(humanMessage(cause, isArabic, (isArabic ? "تعذّر تحميل حالة التطبيقات المرتبطة." : "Could not load connected app status.")), "error");
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -75,7 +76,7 @@ export default function ConnectedAppsScreen() {
     } catch (cause) {
       setStatuses([]);
       setServiceReady(false);
-      show(cause instanceof Error ? cause.message : (isArabic ? "تعذّر بدء ربط التطبيق." : "Could not start app connection."), "error");
+      show(humanMessage(cause, isArabic, (isArabic ? "تعذّر بدء ربط التطبيق." : "Could not start app connection.")), "error");
     } finally {
       connectionLock.current = false;
       setConnecting(null);
@@ -105,7 +106,7 @@ export default function ConnectedAppsScreen() {
     } catch (cause) {
       setStatuses([]);
       setServiceReady(false);
-      show(cause instanceof Error ? cause.message : (isArabic ? "تعذّر قطع اتصال التطبيق." : "Could not disconnect the app."), "error");
+      show(humanMessage(cause, isArabic, (isArabic ? "تعذّر قطع اتصال التطبيق." : "Could not disconnect the app.")), "error");
     } finally {
       connectionLock.current = false;
       setConnecting(null);

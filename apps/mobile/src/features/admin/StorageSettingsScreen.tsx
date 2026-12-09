@@ -5,6 +5,7 @@ import { adminService } from "./admin-service";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { AdminMobileBreadcrumb } from "./AdminMobileBreadcrumb";
+import { humanMessage } from "../../lib/errors/human-message";
 
 type Bucket = Awaited<ReturnType<typeof adminService.getStorageBuckets>>[number];
 type StorageObject = Awaited<ReturnType<typeof adminService.listStorageObjects>>[number];
@@ -41,7 +42,7 @@ export function StorageSettingsScreen() {
       setBucketsAvailable(true);
       setSelectedBucket((current) => current && rows.some((row) => row.id === current) ? current : rows[0]?.id ?? null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذر تحميل مساحات التخزين. تحقق من صلاحيات Storage.");
+      setError(humanMessage(cause, true, "تعذر تحميل مساحات التخزين. تحقق من صلاحيات Storage."));
       setBuckets([]);
       setBucketsAvailable(false);
       setSelectedBucket(null);
@@ -61,7 +62,7 @@ export function StorageSettingsScreen() {
     } catch (cause) {
       setObjects([]);
       setObjectsAvailable(false);
-      setError(cause instanceof Error ? cause.message : "تعذر عرض الملفات. قد لا تسمح سياسات Storage باستعراض هذا المسار.");
+      setError(humanMessage(cause, true, "تعذر عرض الملفات. قد لا تسمح سياسات Storage باستعراض هذا المسار."));
     } finally {
       setLoadingObjects(false);
     }

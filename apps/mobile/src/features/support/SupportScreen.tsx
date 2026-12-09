@@ -8,6 +8,7 @@ import { useAppLocale } from "../../theme/LocaleProvider";
 import { logFrictionEvent } from "../telemetry/friction";
 import { pickMedia, uploadMediaFile, type PickedMedia } from "../media/media-service";
 import { supportService, type SupportAttachment, type SupportReply, type SupportTicket, type TicketCategory } from "./support-service";
+import { humanMessage } from "../../lib/errors/human-message";
 
 const categories: { key: TicketCategory; labelAr: string; labelEn: string }[] = [
   { key: "bug", labelAr: "مشكلة تقنية", labelEn: "Technical issue" }, { key: "account", labelAr: "الحساب", labelEn: "Account" },
@@ -46,14 +47,14 @@ export function SupportScreen() {
   const refresh = useCallback(async () => {
     setLoading(true);
     try { setTickets(await supportService.listMyTickets()); }
-    catch (cause) { Alert.alert(isArabic ? "الدعم" : "Support", cause instanceof Error ? cause.message : (isArabic ? "تعذر تحميل الطلبات." : "Could not load tickets.")); }
+    catch (cause) { Alert.alert(isArabic ? "الدعم" : "Support", humanMessage(cause, isArabic, (isArabic ? "تعذر تحميل الطلبات." : "Could not load tickets."))); }
     finally { setLoading(false); }
   }, [isArabic]);
   useEffect(() => { void refresh(); }, [refresh]);
 
   const chooseImage = async () => {
     try { setPicked(await pickMedia("image")); }
-    catch (cause) { Alert.alert(isArabic ? "تعذر اختيار الصورة" : "Could not select image", cause instanceof Error ? cause.message : (isArabic ? "حاول مرة أخرى." : "Try again.")); }
+    catch (cause) { Alert.alert(isArabic ? "تعذر اختيار الصورة" : "Could not select image", humanMessage(cause, isArabic, (isArabic ? "حاول مرة أخرى." : "Try again."))); }
   };
 
   const submit = async () => {
@@ -76,7 +77,7 @@ export function SupportScreen() {
       Alert.alert(attachmentFailed ? (isArabic ? "تم إرسال الطلب دون الصورة" : "Ticket sent without image") : (isArabic ? "تم إرسال طلب الدعم" : "Support ticket sent"), attachmentFailed ? (isArabic ? "حُفظ وصف المشكلة، لكن تعذر رفع الصورة. يمكنك إرسالها بردّ لاحقًا." : "The issue was saved, but the image could not be uploaded. You can attach it in a later reply.") : (isArabic ? "سيظهر الطلب في صندوق دعم المشرف." : "Your ticket will appear in the admin support inbox."));
     } catch (cause) {
       void logFrictionEvent({ eventKind: "action_failed", screenKey: "support", featureKey: "support", stepKey: "ticket_submit", errorCode: "ticket_submit_failed" });
-      Alert.alert(isArabic ? "تعذر إرسال الطلب" : "Could not send ticket", cause instanceof Error ? cause.message : (isArabic ? "حاول مرة أخرى." : "Try again."));
+      Alert.alert(isArabic ? "تعذر إرسال الطلب" : "Could not send ticket", humanMessage(cause, isArabic, (isArabic ? "حاول مرة أخرى." : "Try again.")));
     } finally { setSending(false); }
   };
 
@@ -85,7 +86,7 @@ export function SupportScreen() {
     try {
       const [nextReplies, nextAttachments] = await Promise.all([supportService.listReplies(ticket.id), supportService.attachments(ticket.id)]);
       setReplies(nextReplies); setAttachments(nextAttachments);
-    } catch (cause) { Alert.alert(isArabic ? "تعذر تحميل الطلب" : "Could not load ticket", cause instanceof Error ? cause.message : (isArabic ? "حاول مرة أخرى." : "Try again.")); }
+    } catch (cause) { Alert.alert(isArabic ? "تعذر تحميل الطلب" : "Could not load ticket", humanMessage(cause, isArabic, (isArabic ? "حاول مرة أخرى." : "Try again."))); }
     finally { setDetailLoading(false); }
   };
 
@@ -96,7 +97,7 @@ export function SupportScreen() {
       setReplyText("");
       setReplies(await supportService.listReplies(selected.id));
       await refresh();
-    } catch (cause) { Alert.alert(isArabic ? "تعذر إرسال الرد" : "Could not send reply", cause instanceof Error ? cause.message : (isArabic ? "حاول مرة أخرى." : "Try again.")); }
+    } catch (cause) { Alert.alert(isArabic ? "تعذر إرسال الرد" : "Could not send reply", humanMessage(cause, isArabic, (isArabic ? "حاول مرة أخرى." : "Try again."))); }
   };
 
   return <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : "height"} keyboardVerticalOffset={Platform.OS === "ios" ? 24 : 0}><ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">

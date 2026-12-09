@@ -6,6 +6,7 @@ import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { AdminMobileBreadcrumb } from "./AdminMobileBreadcrumb";
 import { useAppLocale } from "../../theme/LocaleProvider";
+import { humanMessage } from "../../lib/errors/human-message";
 
 export function ComposioAdminScreen() {
   const { colors } = useSulyTheme();
@@ -22,7 +23,7 @@ export function ComposioAdminScreen() {
   const loadStatus = async () => {
     setLoading(true); setStatusAvailable(false); setError(null);
     try { const status = await adminService.getComposioStatus(); setConfigured(status.configured); setStatusAvailable(true); }
-    catch (cause) { setStatusAvailable(false); setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر قراءة حالة Composio." : "Could not read Composio status.")); }
+    catch (cause) { setStatusAvailable(false); setError(humanMessage(cause, isArabic, (isArabic ? "تعذر قراءة حالة Composio." : "Could not read Composio status."))); }
     finally { setLoading(false); }
   };
   useEffect(() => { void loadStatus(); }, []);
@@ -33,8 +34,8 @@ export function ComposioAdminScreen() {
     setSaving(true); setError(null); setNotice(null);
     try {
       await adminService.saveComposioApiKey(apiKey);
-      setApiKey(""); setConfigured(true); setNotice((isArabic ? "تم حفظ المفتاح داخل Supabase Vault. لن يتم عرضه مرة أخرى." : "Key saved in Supabase Vault. It will not be shown again."));
-    } catch (cause) { setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر حفظ مفتاح Composio." : "Could not save the Composio key.")); }
+      setApiKey(""); setConfigured(true); setNotice((isArabic ? "تم حفظ المفتاح في الخزنة. لن يتم عرضه مرة أخرى." : "Key saved in the vault. It will not be shown again."));
+    } catch (cause) { setError(humanMessage(cause, isArabic, (isArabic ? "تعذر حفظ مفتاح Composio." : "Could not save the Composio key."))); }
     finally { setSaving(false); }
   };
 

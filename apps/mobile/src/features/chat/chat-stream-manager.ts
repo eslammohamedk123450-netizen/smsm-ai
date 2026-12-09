@@ -1,5 +1,6 @@
 import { streamChatPlatform } from "../../lib/network/sse-client";
 import type { ChatRequestBody, StreamCallbacks } from "../../lib/network/sse-transport";
+import { humanMessage } from "../../lib/errors/human-message";
 
 type StreamSnapshot = {
   conversationId: string;
@@ -93,7 +94,7 @@ export const chatStreamManager = {
         finish(job, null);
       },
       (cause) => {
-        const message = cause instanceof Error ? cause.message : "تعذر إكمال تدفق الرد.";
+        const message = humanMessage(cause, true, "تعذر إكمال تدفق الرد.");
         finish(job, message);
         throw cause;
       },

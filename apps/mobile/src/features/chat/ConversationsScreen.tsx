@@ -10,6 +10,7 @@ import type { ThemePalette } from "../../theme/colors";
 import { useAppLocale } from "../../theme/LocaleProvider";
 import { listTaskHistory, type TaskHistoryItem } from "../brain/task-service";
 import { resolveTaskHistoryLoad } from "./task-history-load";
+import { humanMessage } from "../../lib/errors/human-message";
 
 type UnifiedHistoryItem =
   | { kind: "conversation"; conversation: Conversation; updatedAt: string }
@@ -59,7 +60,7 @@ export function ConversationsScreen() {
       setTasks(taskLoad.tasks);
       setTaskNotice(taskLoad.notice);
     }
-    catch (cause) { setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر تحميل المحادثات." : "Could not load chats.")); }
+    catch (cause) { setError(humanMessage(cause, isArabic, (isArabic ? "تعذر تحميل المحادثات." : "Could not load chats."))); }
     finally { setLoading(false); }
   }, [filter, isArabic]);
   useEffect(() => { void load(); }, [load]);
@@ -98,7 +99,7 @@ export function ConversationsScreen() {
       await chatService.setConversationPinned(selected.id, !selected.isPinned);
       setSelected(null); setNotice(selected.isPinned ? (isArabic ? "تم إلغاء تثبيت المحادثة." : "Chat unpinned.") : (isArabic ? "تم تثبيت المحادثة." : "Chat pinned."));
       await load();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر تحديث المحادثة." : "Could not update the chat.")); }
+    } catch (cause) { setError(humanMessage(cause, isArabic, (isArabic ? "تعذر تحديث المحادثة." : "Could not update the chat."))); }
   };
   const toggleFavorite = async () => {
     if (!selected) return;
@@ -107,7 +108,7 @@ export function ConversationsScreen() {
       setSelected(null);
       setNotice(selected.isFavorite ? (isArabic ? "تمت إزالة المحادثة من المفضلة." : "Chat removed from favorites.") : (isArabic ? "تمت إضافة المحادثة للمفضلة." : "Chat added to favorites."));
       await load();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر تحديث المفضلة." : "Could not update favorites.")); }
+    } catch (cause) { setError(humanMessage(cause, isArabic, (isArabic ? "تعذر تحديث المفضلة." : "Could not update favorites."))); }
   };
 
   const archiveSelected = async () => {
@@ -116,7 +117,7 @@ export function ConversationsScreen() {
       await chatService.setConversationArchived(selected.id, true);
       setSelected(null); setNotice(isArabic ? "تمت أرشفة المحادثة." : "Chat archived.");
       await load();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر أرشفة المحادثة." : "Could not archive the chat.")); }
+    } catch (cause) { setError(humanMessage(cause, isArabic, (isArabic ? "تعذر أرشفة المحادثة." : "Could not archive the chat."))); }
   };
   const restoreSelected = async () => {
     if (!selected) return;
@@ -125,7 +126,7 @@ export function ConversationsScreen() {
       setSelected(null);
       setNotice(isArabic ? "تمت استعادة المحادثة." : "Chat restored.");
       await load();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر استعادة المحادثة." : "Could not restore the chat.")); }
+    } catch (cause) { setError(humanMessage(cause, isArabic, (isArabic ? "تعذر استعادة المحادثة." : "Could not restore the chat."))); }
   };
   const beginRename = () => {
     if (!selected) return;
@@ -137,7 +138,7 @@ export function ConversationsScreen() {
       await chatService.renameConversation(renameTarget.id, renameValue);
       setRenameTarget(null); setNotice(isArabic ? "تم تحديث اسم المحادثة." : "Chat renamed.");
       await load();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر إعادة التسمية." : "Could not rename the chat.")); }
+    } catch (cause) { setError(humanMessage(cause, isArabic, (isArabic ? "تعذر إعادة التسمية." : "Could not rename the chat."))); }
   };
   const deleteSelected = async () => {
     if (!deleteTarget) return;
@@ -145,7 +146,7 @@ export function ConversationsScreen() {
       await chatService.deleteConversation(deleteTarget.id);
       setDeleteTarget(null); setNotice(isArabic ? "تم حذف المحادثة." : "Chat deleted.");
       await load();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر حذف المحادثة." : "Could not delete the chat.")); }
+    } catch (cause) { setError(humanMessage(cause, isArabic, (isArabic ? "تعذر حذف المحادثة." : "Could not delete the chat."))); }
   };
 
   return (

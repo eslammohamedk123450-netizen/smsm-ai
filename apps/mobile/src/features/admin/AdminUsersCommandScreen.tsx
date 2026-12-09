@@ -7,6 +7,7 @@ import { confirmAdminAction } from "./admin-confirm";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { AdminMobileBreadcrumb } from "./AdminMobileBreadcrumb";
+import { humanMessage } from "../../lib/errors/human-message";
 
 type User = { id: string; email: string; full_name: string | null; subscription_tier: string | null; is_banned: boolean; balance: number; reserved_balance: number };
 type Filter = "all" | "active" | "banned";
@@ -84,7 +85,7 @@ export function AdminUsersCommandScreen() {
     try {
       for (const id of selected) { const result = await adminService.adjustCredits(id, value, reason.trim()); if (result.success !== true) throw new Error("تعذر تعديل رصيد أحد الحسابات."); }
       setSelected([]); setCreditOpen(false); setAmount(""); setReason(""); await load();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر إكمال الشحن الجماعي. تحقق من سجل النشاط والأرصدة."); }
+    } catch (cause) { setError(humanMessage(cause, true, "تعذر إكمال الشحن الجماعي. تحقق من سجل النشاط والأرصدة.")); }
     finally { setBusy(false); }
   };
   const toggleUser = async (user: User) => {
@@ -108,7 +109,7 @@ export function AdminUsersCommandScreen() {
       if (plans.length) setSubscriptionPlanId(String(plans[0].id));
       else setError("لا توجد باقات فعالة يمكن منحها.");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذر تحميل الباقات الفعالة.");
+      setError(humanMessage(cause, true, "تعذر تحميل الباقات الفعالة."));
     }
   };
 
@@ -153,13 +154,13 @@ export function AdminUsersCommandScreen() {
       setSubscriptionUser(null);
       await load();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذر منح الاشتراك. راجع سجل النشاط.");
+      setError(humanMessage(cause, true, "تعذر منح الاشتراك. راجع سجل النشاط."));
     } finally {
       setSubscriptionBusy(false);
     }
   };
 
-  const adjustSingle = async (user: User) => { const entered = Number(amount); if (!Number.isSafeInteger(entered) || entered === 0 || !reason.trim()) { setError("أدخل مبلغًا صحيحًا وسببًا."); return; } if (!await confirmAdminAction("تأكيد تعديل الرصيد؟", `المستخدم ${user.email} · ${entered} رصيد · ${reason.trim()}`, "تنفيذ")) return; try { const result = await adminService.adjustCredits(user.id, entered, reason.trim()); if (result.success !== true) throw new Error("رفضت قاعدة البيانات العملية."); setCreditOpen(false); setAmount(""); setReason(""); await load(); } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر تعديل الرصيد."); } };
+  const adjustSingle = async (user: User) => { const entered = Number(amount); if (!Number.isSafeInteger(entered) || entered === 0 || !reason.trim()) { setError("أدخل مبلغًا صحيحًا وسببًا."); return; } if (!await confirmAdminAction("تأكيد تعديل الرصيد؟", `المستخدم ${user.email} · ${entered} رصيد · ${reason.trim()}`, "تنفيذ")) return; try { const result = await adminService.adjustCredits(user.id, entered, reason.trim()); if (result.success !== true) throw new Error("رفضت قاعدة البيانات العملية."); setCreditOpen(false); setAmount(""); setReason(""); await load(); } catch (cause) { setError(humanMessage(cause, true, "تعذر تعديل الرصيد.")); } };
 
   return <View style={styles.screen}><AdminMobileBreadcrumb /><View style={styles.heading}><View style={styles.headingCopy}><Text style={styles.eyebrow}>إدارة الحسابات</Text><Text style={styles.title}>المستخدمون</Text><Text style={styles.subtitle}>{usersAvailable ? totalUsers.toLocaleString("ar-EG") : "—"} حساب · صفحة {page + 1} · تحديد متعدد وإجراءات جماعية</Text></View><Button styles={styles} label="↻ تحديث" onPress={() => void load()} /></View>
     <View style={styles.toolbar}><TextInput style={styles.search} value={search} onChangeText={(value) => { setSearch(value); setPage(0); setSelected([]); }} placeholder="بحث بالاسم أو البريد أو UUID" placeholderTextColor={colors.textMuted} autoCapitalize="none" /><View style={styles.filters}>{([ ["all", "الكل"], ["active", "نشط"], ["banned", "محظور"] ] as [Filter, string][]).map(([key, label]) => <Pressable key={key} onPress={() => { setFilter(key); setPage(0); setSelected([]); }} style={[styles.filterChip, filter === key && styles.filterActive]}><Text style={[styles.filterText, filter === key && styles.filterActiveText]}>{label}</Text></Pressable>)}</View></View>

@@ -5,6 +5,7 @@ import { PremiumText as Text } from "../../components/ui/PremiumText";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { adminService, type AgentConfig } from "./admin-service";
+import { humanMessage } from "../../lib/errors/human-message";
 
 type AgentRole = "coordinator" | "planner" | "thinker" | "worker" | "reviewer" | "summarizer";
 type ModelOption = {
@@ -62,7 +63,7 @@ export function AgentRoleProfilesAdminCard() {
       setProfiles(profileRows);
       setModels((overview.models ?? []) as ModelOption[]);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذر تحميل ملفات أدوار الوكيل والنماذج.");
+      setError(humanMessage(cause, true, "تعذر تحميل ملفات أدوار الوكيل والنماذج."));
     } finally {
       setLoading(false);
     }
@@ -103,7 +104,7 @@ export function AgentRoleProfilesAdminCard() {
       setNotice("تم حفظ ترتيب النماذج المفضلة لهذا الدور. يظل التوجيه المركزي والأهلية والميزانية هي المرجع النهائي.");
       await load();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذر حفظ تفضيلات النماذج.");
+      setError(humanMessage(cause, true, "تعذر حفظ تفضيلات النماذج."));
     } finally {
       setSaving(false);
     }
@@ -188,7 +189,7 @@ export function AgentRoleProfilesAdminCard() {
           await load();
           setNotice("تم إنشاء ملف الدور داخل الوكيل المركزي؛ لم يتم إنشاء وكيل مستقل.");
         } catch (cause) {
-          setError(cause instanceof Error ? cause.message : "تعذر إنشاء ملف الدور.");
+          setError(humanMessage(cause, true, "تعذر إنشاء ملف الدور."));
         } finally {
           setSaving(false);
         }

@@ -9,6 +9,7 @@ import { projectService, type SulyProject } from "./project-service";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import { useAppLocale } from "../../theme/LocaleProvider";
 import type { ThemePalette } from "../../theme/colors";
+import { humanMessage } from "../../lib/errors/human-message";
 
 const ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
   folder: "folder-outline", code: "code-slash-outline", briefcase: "briefcase-outline",
@@ -40,7 +41,7 @@ export default function ProjectsScreen() {
       const result = await projectService.listProjects(archived);
       setProjects(result);
     } catch (cause) {
-      const message = cause instanceof Error ? cause.message : (isArabic ? "تعذر تحميل المشاريع." : "Could not load projects.");
+      const message = humanMessage(cause, isArabic, (isArabic ? "تعذر تحميل المشاريع." : "Could not load projects."));
       setLoadError(message);
       setProjects([]);
       show(message, "error");
@@ -61,7 +62,7 @@ export default function ProjectsScreen() {
       await load();
       show(isArabic ? "تم إنشاء المشروع." : "Project created.", "success");
     } catch (cause) {
-      show(cause instanceof Error ? cause.message : (isArabic ? "تعذر إنشاء المشروع." : "Could not create project."), "error");
+      show(humanMessage(cause, isArabic, (isArabic ? "تعذر إنشاء المشروع." : "Could not create project.")), "error");
     } finally {
       createLock.current = false;
       setCreating(false);
@@ -77,7 +78,7 @@ export default function ProjectsScreen() {
       await load();
       show(project.archived_at ? (isArabic ? "تمت استعادة المشروع." : "Project restored.") : (isArabic ? "تمت أرشفة المشروع." : "Project archived."), "success");
     } catch (cause) {
-      show(cause instanceof Error ? cause.message : (isArabic ? "تعذر تحديث المشروع." : "Could not update project."), "error");
+      show(humanMessage(cause, isArabic, (isArabic ? "تعذر تحديث المشروع." : "Could not update project.")), "error");
     } finally {
       archiveLock.current = false;
       setArchivingId(null);

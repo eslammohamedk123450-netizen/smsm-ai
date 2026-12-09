@@ -6,6 +6,7 @@ import { supabase } from "../../lib/supabase/client";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { confirmAdminAction } from "./admin-confirm";
+import { humanMessage } from "../../lib/errors/human-message";
 
 type WelcomeSettings = { enabled: boolean; welcome_credits: number; max_accounts_per_24h: number };
 
@@ -34,7 +35,7 @@ export function WelcomeTrialSettingsCard() {
       setCredits(String(row.welcome_credits ?? 0));
       setMaxAccounts(String(row.max_accounts_per_24h ?? 0));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذر تحميل إعدادات التجربة الترحيبية. تأكد من تطبيق migration والصلاحيات.");
+      setError(humanMessage(cause, true, "تعذر تحميل إعدادات التجربة الترحيبية. تأكد من تطبيق migration والصلاحيات."));
     } finally {
       setLoading(false);
     }
@@ -78,7 +79,7 @@ export function WelcomeTrialSettingsCard() {
       setNotice("تم حفظ إعدادات الهدية الترحيبية للحسابات الجديدة. الأرصدة الممنوحة سابقًا لا تتغير.");
       await load();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذر حفظ إعدادات التجربة الترحيبية.");
+      setError(humanMessage(cause, true, "تعذر حفظ إعدادات التجربة الترحيبية."));
     } finally {
       setSaving(false);
     }

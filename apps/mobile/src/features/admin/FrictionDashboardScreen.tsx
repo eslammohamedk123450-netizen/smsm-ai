@@ -5,6 +5,7 @@ import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { supportService } from "../support/support-service";
 import { AdminMobileBreadcrumb } from "./AdminMobileBreadcrumb";
+import { humanMessage } from "../../lib/errors/human-message";
 
 type FrictionRow = { event_day: string; event_kind: string; feature_key: string; screen_key: string; event_count: number; user_count: number; latest_at: string };
 type FeedbackRow = { reaction: string; rating_count: number; latest_at: string };
@@ -24,7 +25,7 @@ export function FrictionDashboardScreen() {
     try {
       const [events, ratings] = await Promise.all([supportService.adminFrictionSummary(30), supportService.adminFeedbackSummary(30)]);
       setFriction(events as FrictionRow[]); setFeedback(ratings as FeedbackRow[]); setDataAvailable(true);
-    } catch (cause) { setFriction([]); setFeedback([]); setDataAvailable(false); setError(cause instanceof Error ? cause.message : "تعذر تحميل المؤشرات."); }
+    } catch (cause) { setFriction([]); setFeedback([]); setDataAvailable(false); setError(humanMessage(cause, true, "تعذر تحميل المؤشرات.")); }
     finally { setLoading(false); }
   }, []);
   useEffect(() => { void load(); }, [load]);

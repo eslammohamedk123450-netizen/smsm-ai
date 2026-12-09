@@ -9,6 +9,7 @@ import { supabase } from "../../lib/supabase/client";
 import { getMediaDeliveryUrl, listMyGenerationJobs, type MediaAsset } from "../media/media-service";
 import { chatService } from "../chat/chat-service";
 import { useAppLocale } from "../../theme/LocaleProvider";
+import { humanMessage } from "../../lib/errors/human-message";
 
 type Price = { quality: string; price_credits: number; resolution: string };
 type Model = { id: string; display_name: string; supported_qualities: string[]; is_default: boolean; prices: Price[] };
@@ -163,7 +164,7 @@ export function ImageStudioScreen() {
       setPendingRequest(null);
       setNotice(isArabic ? "تم إنشاء الصورة وحفظها تلقائيًا في مكتبتك." : "Your image was created and saved to your Library.");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر إكمال توليد الصورة." : "Image generation could not be completed."));
+      setError(humanMessage(cause, isArabic, (isArabic ? "تعذر إكمال توليد الصورة." : "Image generation could not be completed.")));
     } finally {
       generationLock.current = false;
       setGenerating(false);
@@ -213,7 +214,7 @@ export function ImageStudioScreen() {
       });
       router.push("/(protected)/chat");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر بدء محادثة حول الصورة." : "Could not start a conversation about the image."));
+      setError(humanMessage(cause, isArabic, (isArabic ? "تعذر بدء محادثة حول الصورة." : "Could not start a conversation about the image.")));
     } finally {
       conversationLock.current = false;
       setOpeningChat(false);
