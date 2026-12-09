@@ -5,42 +5,9 @@ import { useSulyTheme } from "../../../theme/ThemeProvider";
 import type { ThemePalette } from "../../../theme/colors";
 import { PremiumText as Text } from "../../../components/ui/PremiumText";
 import { parseMarkdownBlocks, type MarkdownBlock } from "./markdown-parser";
+import { parseInline, type InlineToken } from "./markdown-inline";
 import { getPlaygroundIssue } from "./playground-validation";
 import { SvgAwareImage } from "./SvgAwareImage";
-
-type InlineToken = { type: "text" | "bold" | "italic" | "code" | "link" | "image"; text: string; url?: string };
-
-const inlinePattern = /(!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|`([^`]+)`|\*\*(.+?)\*\*|__(.+?)__|\*(.+?)\*|_(.+?)_|(https?:\/\/[^\s<>()]+))/g;
-
-function appendPlainTokens(tokens: InlineToken[], text: string) {
-  if (text) tokens.push({ type: "text", text });
-}
-
-function parseInline(text: string): InlineToken[] {
-  const tokens: InlineToken[] = [];
-  let cursor = 0;
-  inlinePattern.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = inlinePattern.exec(text)) !== null) {
-    if (match.index > cursor) appendPlainTokens(tokens, text.slice(cursor, match.index));
-    const raw = match[0];
-    if (match[1]) tokens.push({ type: "image", text: match[2], url: match[3] });
-    else if (match[4]) tokens.push({ type: "link", text: match[5], url: match[6] });
-    else if (match[7]) tokens.push({ type: "code", text: match[7] });
-    else if (match[8] || match[9]) tokens.push({ type: "bold", text: match[8] || match[9] });
-    else if (match[10] || match[11]) tokens.push({ type: "italic", text: match[10] || match[11] });
-    else if (match[12]) {
-      const cleanUrl = match[12].replace(/[.,!?،؛]+$/u, "");
-      if (cleanUrl) tokens.push({ type: "link", text: cleanUrl, url: cleanUrl });
-      const trailing = match[12].slice(cleanUrl.length);
-      if (trailing) tokens.push({ type: "text", text: trailing });
-    }
-    cursor = match.index + raw.length;
-  }
-  if (cursor < text.length) appendPlainTokens(tokens, text.slice(cursor));
-  if (!tokens.length) appendPlainTokens(tokens, text);
-  return tokens;
-}
 
 function InlineText({ text, baseStyle, styles }: { text: string; baseStyle?: object; styles: ReturnType<typeof createStyles> }) {
   return <Text style={[styles.body, baseStyle]}>{parseInline(text).map((token, index) => (
