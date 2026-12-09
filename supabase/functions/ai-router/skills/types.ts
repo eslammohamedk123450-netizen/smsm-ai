@@ -26,6 +26,9 @@ export type SkillEffect = "read" | "write";
 export type SkillTier = "act" | "approve" | "hand_back";
 
 export type SkillStatus =
+  /** Written for this platform and runnable here today, with no Studio original behind it.
+   *  The content family is the first of these: it produces text for the person who asked. */
+  | "native"
   /** Runs today with no extra credential. */
   | "ported"
   /** Code is complete; needs one named key or account before it can run. */

@@ -37,7 +37,7 @@ Deno.test("every family the registry uses has an Arabic label", () => {
 
 Deno.test("registered skills that need no key are available with nothing configured", () => {
   const view = buildCatalogView(NOTHING_CONFIGURED);
-  for (const skill of rows(view).filter((item) => item.state === "live" && item.status === "ported")) {
+  for (const skill of rows(view).filter((item) => item.state === "live" && (item.status === "ported" || item.status === "native"))) {
     assertEquals(skill.available, true, `${skill.id} should run without a key`);
     assertEquals(skill.reasonAr, null);
   }
@@ -60,7 +60,7 @@ Deno.test("a missing key greys the skill out and names the key", () => {
   assertEquals(search.reasonAr?.includes("TAVILY_API_KEY"), true);
   // Registered skills that need nothing, plus the one skill whose only requirement (a vision model)
   // is met here.
-  const ported = SKILLS.filter((skill) => skill.status === "ported").length;
+  const ported = SKILLS.filter((skill) => skill.status === "ported" || skill.status === "native").length;
   assertEquals(view.counts.available, ported + 1);
   assertEquals(row(view, "reading.ocr").available, true);
   assertEquals(row(view, "reading.invoice_extract").available, false);

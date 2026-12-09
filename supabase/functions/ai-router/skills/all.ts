@@ -13,6 +13,7 @@ import { RESEARCH_SKILLS } from "./families/research.ts";
 import { VOICE_SKILLS } from "./families/voice.ts";
 import { DESIGN_SKILLS, DESIGN_CATALOG_ONLY } from "./families/design.ts";
 import { MONTAGE_SKILLS, MONTAGE_CATALOG_ONLY } from "./families/montage.ts";
+import { CONTENT_SKILLS } from "./families/content.ts";
 import { GITHUB_SKILLS } from "./families/github.ts";
 import { GMAIL_SKILL_SPECS } from "./gmail/family.ts";
 import { CALENDAR_SKILLS } from "./families/calendar.ts";
@@ -28,6 +29,7 @@ const FAMILIES: SkillSpec[][] = [
   VOICE_SKILLS,
   DESIGN_SKILLS,
   MONTAGE_SKILLS,
+  CONTENT_SKILLS,
   GITHUB_SKILLS,
   GMAIL_SKILL_SPECS,
   CALENDAR_SKILLS,

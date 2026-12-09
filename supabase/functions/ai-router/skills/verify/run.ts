@@ -85,6 +85,7 @@ function parseJunit(xml: string): Case[] {
  *  the gate exactly like `tests/` does: a test named `<id>: ...` registers that skill. */
 const LANE_TEST_FILES = [
   "families/github_test.ts",
+  "families/content.test.ts",
   "families/integrations_test.ts",
   "gmail/gmail.test.ts",
   "gmail/wiring.test.ts",

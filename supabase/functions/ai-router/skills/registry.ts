@@ -11,6 +11,7 @@ import type { AgentTool } from "../agent/orchestrator.ts";
 import { ALL_CATALOG_ONLY, ALL_SKILLS, getSpec } from "./all.ts";
 import { SKILL_GATE } from "./registry-gate.ts";
 import type { GateRefusal, RefusalReason } from "./gate.ts";
+import { CONTENT_FAMILY } from "./families/content.ts";
 import type { SkillSpec } from "./types.ts";
 const verified = new Map(SKILL_GATE.verified.map((entry) => [entry.id, entry]));
 const refusals = new Map<string, GateRefusal>(SKILL_GATE.refused.map((entry) => [entry.id, entry]));
@@ -102,6 +103,12 @@ export function assertSkillRegistry(): void {
     }
     if (skill.tier === "approve" && skill.requiresApproval !== true) {
       throw new Error(`skills: "${skill.id}" is an approve tier with no approval step`);
+    }
+    // The content family writes text for the person who asked and reaches no account. Reaching one
+    // is not part of that, so a declared tool path means the entry was copied from somewhere it
+    // does not belong. Keyed off the family, not the tier: a tier change must not open the door.
+    if (skill.family === CONTENT_FAMILY && skill.toolPath) {
+      throw new Error(`skills: "${skill.id}" is in the content family and must not declare a tool path ("${skill.toolPath}")`);
     }
   }
 }
