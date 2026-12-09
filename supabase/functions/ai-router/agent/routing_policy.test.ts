@@ -7,6 +7,7 @@ import {
   gateCapability,
   gateToolSurface,
   isMeasuredUsable,
+  measuredConnectorFlags,
   measurementFor,
   resolveActionBoundary,
   resolveFallbackPlan,
@@ -169,4 +170,44 @@ Deno.test("configuration drift is reported without stopping the router", () => {
   assert(warnings.some((warning) => warning.includes("vision")), "a capability with no measurement behind it is reported");
   assert(isMeasuredUsable("gemini-3.6-flash") && !isMeasuredUsable("gemini-3.8-flash"), "measurements are the only source of trust");
   assert(measurementFor("gemini-3.8-flash")?.http === 429, "the measured http code is kept beside the model");
+});
+
+Deno.test("connector flags follow the measured round trip, in both directions", () => {
+  assert(measuredConnectorFlags("gemini-3.5-flash-lite").length === 3, "the light row carried all three connectors");
+  assert(measuredConnectorFlags("gemini-3.6-flash").join(",") === "gmail", "only Gmail was measured on the 3.6 row");
+  assert(measuredConnectorFlags("gemini-3.8-flash").length === 0, "a quota-blocked row proves nothing");
+});
+
+Deno.test("a connector measured but not declared is reported as refused work", () => {
+  const undeclared: ModelRowFacts[] = [{
+    id: 6,
+    identifier: "gemini-3.6-flash",
+    enabled: true,
+    routingGroup: "free_race",
+    priority: 30,
+    taskRoles: ["chat", "worker"],
+    capabilities: { chat: true, read: true, tools: true },
+  }];
+  const warnings = describeRoutingConflicts(undeclared);
+  assert(
+    warnings.some((warning) => warning.includes("gmail") && warning.includes("does not declare")),
+    "a measured connector with no flag is reported",
+  );
+});
+
+Deno.test("a connector flag with no round trip behind it is reported as a promise", () => {
+  const overclaimed: ModelRowFacts[] = [{
+    id: 6,
+    identifier: "gemini-3.6-flash",
+    enabled: true,
+    routingGroup: "free_race",
+    priority: 30,
+    taskRoles: ["chat", "worker"],
+    capabilities: { chat: true, read: true, tools: true, gmail: true, google_drive: true },
+  }];
+  const warnings = describeRoutingConflicts(overclaimed);
+  assert(
+    warnings.some((warning) => warning.includes("google_drive") && warning.includes("no measurement")),
+    "a declared connector with no round trip is reported",
+  );
 });

@@ -32,14 +32,25 @@ export interface ModelMeasurement {
   http: number;
   /** True only where a function schema produced a real tool_calls reply. */
   toolCalls: boolean;
+  /**
+   * Connectors this model carried through a full round trip on the project's key:
+   * a search call, a fetch call using an id from the search result, and a final
+   * answer that quoted a fact only the fetched payload contained. A connector not
+   * listed here has not been proven and must not be declared on the row.
+   */
+  connectorRoundTrip?: readonly ConnectorKey[];
   note: string;
 }
+
+export type ConnectorKey = "gmail" | "google_drive" | "github";
+
+export const CONNECTOR_KEYS: readonly ConnectorKey[] = ["gmail", "google_drive", "github"];
 
 export const MEASURED_ON = "2026-12-09";
 
 export const MEASURED_MODELS: readonly ModelMeasurement[] = [
-  { identifier: "gemini-3.5-flash-lite", state: "usable", http: 200, toolCalls: true, note: "model row 3; chat and the tool loop both answered" },
-  { identifier: "gemini-3.6-flash", state: "usable", http: 200, toolCalls: true, note: "model row 6; chat and the tool loop both answered" },
+  { identifier: "gemini-3.5-flash-lite", state: "usable", http: 200, toolCalls: true, connectorRoundTrip: ["gmail", "google_drive", "github"], note: "model row 3; chat, the tool loop, and all three connector round trips answered" },
+  { identifier: "gemini-3.6-flash", state: "usable", http: 200, toolCalls: true, connectorRoundTrip: ["gmail"], note: "model row 6; chat, the tool loop and the Gmail round trip answered; Drive and GitHub were cut off by the free-tier quota before they could be measured" },
   { identifier: "gemini-3.8-flash", state: "quota_blocked", http: 429, toolCalls: false, note: "model row 4; one 200 early in the day, then quota exhausted, repeatable 429" },
   { identifier: "gemini-3.1-pro-preview", state: "quota_blocked", http: 429, toolCalls: false, note: "pro class is outside this key's quota" },
   { identifier: "gemini-pro-latest", state: "quota_blocked", http: 429, toolCalls: false, note: "pro class is outside this key's quota" },
@@ -58,6 +69,17 @@ export function measurementFor(identifier: string | null | undefined): ModelMeas
 /** A model counts as usable only when a measurement says it answered. */
 export function isMeasuredUsable(identifier: string | null | undefined): boolean {
   return measurementFor(identifier)?.state === "usable";
+}
+
+/**
+ * The connector flags a row is allowed to declare: exactly the connectors this
+ * model carried through a full round trip. A connector skill is dead on arrival
+ * when no enabled row declares its flag, so this list is the difference between
+ * a skill that runs and one the router refuses before it ever calls a model.
+ */
+export function measuredConnectorFlags(identifier: string | null | undefined): ConnectorKey[] {
+  const measurement = measurementFor(identifier);
+  return measurement?.connectorRoundTrip ? [...measurement.connectorRoundTrip] : [];
 }
 
 // ---------------------------------------------------------------------------
@@ -400,9 +422,15 @@ export function describeRoutingConflicts(rows: readonly ModelRowFacts[]): string
       continue;
     }
     const declared = Object.entries(row.capabilities).filter(([, value]) => value === true).map(([key]) => key);
-    const unbacked = declared.filter((key) => key !== "chat" && key !== "read" && key !== "tools");
+    const unbacked = declared.filter((key) => key !== "chat" && key !== "read" && key !== "tools" && !(measurement.connectorRoundTrip ?? []).includes(key as ConnectorKey));
     if (unbacked.length > 0) {
       warnings.push(`enabled model ${row.identifier} declares ${unbacked.join(",")} with no measurement behind it`);
+    }
+    // The other direction costs just as much: a connector measured but not declared
+    // leaves every skill for it refused before the model is even called.
+    const missing = measuredConnectorFlags(row.identifier).filter((connector) => row.capabilities[connector] !== true);
+    if (missing.length > 0) {
+      warnings.push(`enabled model ${row.identifier} is measured on ${missing.join(",")} but does not declare it, so those connector requests are refused`);
     }
   }
   const roles: AgentRole[] = ["chat", "planner", "worker", "reviewer", "summarizer"];

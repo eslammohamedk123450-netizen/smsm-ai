@@ -69,7 +69,23 @@
 هرد عليك بجواب ناقص وأقولك إنه تم. اللي ناقص: موديل مفعّل ومقاس إنه شغال على مفتاح شغال.»
 مفيش جواب مخترع، ومفيش ادّعاء نجاح.
 
-## ٥. اللي ناقص عند المزود، سطر لكل واحدة
+## ٥. الموصلات: إيه اللي اتقاس فعلاً
+
+الموديل مايقدرش يخدم طلب من Gmail أو Drive أو GitHub غير لما صفّه يعلن القدرة دي، والراوتر بيرفض قبل
+ما ينادي الموديل أصلاً. عشان كده مفيش علم بيتحط إلا بعد اختبار كامل: بحث، وبعده قراءة العنصر اللي
+رجع من البحث بالـ id بتاعه، وبعده إجابة فيها حقيقة مكنتش موجودة غير في المحتوى اللي اتقري.
+
+| الموديل | Gmail | Drive | GitHub |
+|---|---|---|---|
+| `gemini-3.5-flash-lite` | ✅ كامل | ✅ كامل | ✅ كامل |
+| `gemini-3.6-flash` | ✅ كامل | ⏳ لسه (الكوتا المجانية قطعت الاختبار) | ⏳ لسه |
+
+يعني دلوقتي أي طلب من التلاتة ينفع يخدم، وبيخدمه الموديل اللي بيعلن القدرة. اللي لسه مش مقاس على
+`gemini-3.6-flash` بيتحوّل تلقائيًا لـ`gemini-3.5-flash-lite`، وده شغل صح مش فشل. العلم اللي مش
+مقاس بيتحسب وعد، والدالة `describeRoutingConflicts` بتنبّه على الاتجاهين: علم مرفوع من غير قياس،
+وقياس من غير علم (وده اللي بيخلي مهارات الموصل ميتة وهي شغالة).
+
+## ٦. اللي ناقص عند المزود، سطر لكل واحدة
 
 - **موديلات pro**: لازم تفعيل الفاتورة (billing) على حساب Google AI، لأن الكوتا المجانية مش
   شاملة الـ pro. بعدها صف موديل واحد جديد بالمعرّف `gemini-pro-latest` وبيشتغل على نفس المفتاح.
@@ -78,13 +94,19 @@
 - **الـ embeddings**: مزود من نوع `openai` أو `openrouter` أو `custom` بمفتاح شغال، لأن الكود
   بيقبل الأنواع دي بس ويطلب ١٥٣٦ بُعد. مزود Gemini مش داخل في القائمة أصلاً.
 
-## 6. For whoever maintains this next (English)
+## 7. For whoever maintains this next (English)
 
 - The policy is pure code in `agent/routing_policy.ts`: no imports, no database, no env. Inputs are
   facts the caller already holds, so it is testable on its own.
 - Measurements live in `MEASURED_MODELS`. When a model is added, measure it first (a chat completion
   and a tool call through `.../v1beta/openai/chat/completions` with the project's own key), then add
   the row here. A row without a measurement is treated as untrusted by `isMeasuredUsable`.
+- Connector flags are measured the same way and recorded in `connectorRoundTrip`: a search call, a
+  fetch call using an id taken from the search result, and a final answer quoting a fact that only
+  the fetched payload contained. `measuredConnectorFlags` is the only source those flags should come
+  from, and `describeRoutingConflicts` reports both directions of drift.
+- The free tier rate-limits hard. A burst of tests exhausts `gemini-3.6-flash` for a while, and the
+  router then serves from `gemini-3.5-flash-lite`, which is the fallback doing its job.
 - Wiring: `agent/tool_registry.ts` carries each tool's boundary; `ai-router/index.ts` applies
   `gateToolSurface` to the agent tool list and logs `describeRoutingConflicts` once per request in
   agent mode. Nothing in the router's candidate ordering changed.
