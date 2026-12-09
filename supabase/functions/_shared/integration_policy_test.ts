@@ -7,7 +7,9 @@ import {
   APOLOGY_RULE_AR,
   APOLOGY_RULE_EN,
   buildChatIntegrationPolicy,
+  buildChatVaultPolicy,
   buildPlannerIntegrationPolicy,
+  buildPlannerVaultPolicy,
   canonicalPayload,
   classifyIntegrationRequest,
   compareApprovedPayload,
@@ -886,4 +888,36 @@ Deno.test("the envelope carries the request id beside everything else the client
     "effect,object,object_display,payload,question,request_id",
     "the envelope is the preview plus the id, nothing else",
   );
+});
+
+Deno.test("the planner policy carries the vault rules: links, not values in a chat", () => {
+  const policy = buildPlannerIntegrationPolicy();
+  assert(policy.includes("Never ask a person to type a secret in a chat"), "the rule must be stated, not implied");
+  assert(policy.includes("vault.request_secret"), "the link tool must be named, or the model has no path to it");
+  assert(policy.includes("at the moment it is used"), "the fetch-on-use rule must be there");
+  assert(policy.includes("vault.request_permission"), "the permission step must be named");
+  assert(policy.includes("only for the action it was approved for"), "the scope rule must be there");
+  for (const reason of ["missing", "expired", "out of uses", "not allowed for that action"]) {
+    assert(policy.includes(reason), `a refusal must be named for what it is: ${reason}`);
+  }
+  assert(policy.includes("Never silently retry"), "a silent retry with another secret is the failure this prevents");
+  assert(policy.includes(buildPlannerVaultPolicy()), "the vault section is carried whole, not summarised");
+});
+
+Deno.test("the chat vault rules are in the user's language and say the same four things", () => {
+  const policy = buildChatVaultPolicy();
+  assert(policy.includes("الأسرار والخزنة"), "the section has to be findable");
+  assert(policy.includes("vault.request_secret"), "the link tool is named in the Arabic rules too");
+  assert(policy.includes("ما تطلبش من حد يكتب سر في المحادثة"), "no typing a secret in chat");
+  assert(policy.includes("وقت استخدامه"), "fetch at the moment of use");
+  assert(policy.includes("ما توسّعش الإذن"), "do not stretch a permission");
+  assert(policy.includes("خلصت استخداماته"), "an out-of-uses refusal is named");
+  assert(buildChatIntegrationPolicy().includes(policy), "the chat prompt carries it with the rest of the rules");
+});
+
+Deno.test("agent mode carries the vault rules, and plain chat mode does not", () => {
+  const agent = buildSulyIdentityContext(true).systemPrompt;
+  const chat = buildSulyIdentityContext(false).systemPrompt;
+  assert(agent.includes("الأسرار والخزنة"), "agent mode is where a secret is actually needed");
+  assert(!chat.includes("الأسرار والخزنة"), "plain chat mode should not carry vault tool rules");
 });

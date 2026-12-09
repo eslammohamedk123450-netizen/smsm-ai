@@ -10,6 +10,8 @@ import { runSkill } from "../runner.ts";
 import type { SkillContext } from "../types.ts";
 import { getAgentToolsFromDatabase } from "../../agent/tool_registry.ts";
 import { userVaultTools } from "../../../_shared/user_vault.ts";
+import { buildPlannerIntegrationPolicy } from "../../../_shared/integration_policy.ts";
+import { buildSulyIdentityContext } from "../../../_shared/identity_context.ts";
 
 const UID = "d3bf43e3-2032-4b96-90cf-e5328dff58e7";
 
@@ -240,4 +242,36 @@ Deno.test("vault.list: the schema the planner sees is the module's own, and has 
     assertEquals([...(skill.required ?? [])].sort(), [...(declaredSchema.required ?? [])].sort(), `${id} requires the same inputs`);
     assertEquals(skill.effect, tool.effect, `${id} carries the module's effect`);
   }
+});
+
+Deno.test("vault.request_secret: a request that needs a secret goes down the link path, not a request to type it", async () => {
+  // The planner decides with this text in front of it, so the instruction and the tool surface
+  // have to agree: the rules forbid asking for a value, and no vault tool accepts one.
+  const planner = buildPlannerIntegrationPolicy();
+  assert(planner.includes("Never ask a person to type a secret in a chat"));
+  assert(planner.includes("vault.request_secret"), "the rule names the tool that produces the link");
+  assert(buildSulyIdentityContext(true).systemPrompt.includes("ما تطلبش من حد يكتب سر في المحادثة"));
+
+  const family = SKILLS.filter((skill) => skill.family === "vault");
+  for (const skill of family) {
+    const props = (skill as { props?: Record<string, unknown> }).props ?? {};
+    for (const key of Object.keys(props)) {
+      assert(
+        !/^(value|secret|secret_value|plaintext|password)$/i.test(key),
+        `${skill.id} must not accept a secret as input: there is no path for a value to arrive that way`,
+      );
+    }
+  }
+
+  // The only thing a request for a secret can produce is a link, and the link text tells the model
+  // to hand it over rather than ask for the value.
+  const db = fakeDb();
+  const result = await runSkill("vault.request_secret", {
+    slot_key: "openai_api_key",
+    label: "مفتاح OpenAI",
+    allowed_actions: ["openai.chat"],
+  }, ctxFor(db.supabase));
+  assert(result.ok, result.text);
+  assert(result.text.includes("?token="), "the answer is a link");
+  assert(result.text.includes("متطلبش من المستخدم يكتب القيمة"), "the answer says not to ask for the value");
 });

@@ -147,6 +147,12 @@ functions), so every skill above answers "the vault is not switched on yet" unti
 database credential applies them. That is the one step left; it is not something the code can
 route around.
 
+The rules the model follows are in the planner's own instruction, not only here: `buildPlannerVaultPolicy()`
+and `buildChatVaultPolicy()` in `_shared/integration_policy.ts` are carried by the planner prompt and by
+the agent-mode system prompt, so the agent asks for a link instead of a value without being reminded.
+`integration_policy_test.ts` pins those rules, and `skills/tests/vault.test.ts` pins the consequence:
+no vault tool accepts a secret as input, so a link is the only path a secret can arrive by.
+
 A link has to be absolute to be worth sending. `EXPO_PUBLIC_WEB_BASE_URL` is the Pages path
 (`/smsm-ai`), so `vault-service.ts` builds links from `EXPO_PUBLIC_VAULT_LINK_BASE` when it is set
 and the server side falls back to the Pages origin when `SULY_PUBLIC_WEB_BASE_URL` is unset.
