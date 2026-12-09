@@ -670,7 +670,7 @@ Deno.test("one chat's messages never reach another chat's thread", async () => {
   assertEquals(harness.routerCalls.length, 1);
 });
 
-Deno.test("a voice note is heard, shown back, and answered in voice", async () => {
+Deno.test("a voice note is heard, shown back, and answered as text", async () => {
   const harness = makeHarness();
   await harness.linkAccount();
   harness.telegram.sent.length = 0;
@@ -703,16 +703,11 @@ Deno.test("a voice note is heard, shown back, and answered in voice", async () =
   assertEquals(sent.at(-1)?.role, "user");
   assertIncludes(sent.at(-1)?.content ?? "", "إزيك يا سولينا");
 
-  // And the answer came back as a voice note, not as text.
-  assertEquals(harness.telegram.voices.length, 1);
-  assertEquals(harness.telegram.voices[0].mimeType, "audio/mpeg");
-  assert(harness.telegram.voices[0].byteLength > 0, "empty audio");
-  assertEquals(harness.telegram.voices[0].replyToMessageId, 100 + 60);
-  assertEquals(
-    harness.telegram.sent.length,
-    1,
-    "the answer must not also go out as text",
-  );
+  // And the answer comes back as text: voice is opt-in, because a spoken reply
+  // spends the owner's ElevenLabs credits.
+  assertEquals(harness.telegram.voices.length, 0);
+  assertEquals(harness.telegram.sent.length, 2);
+  assertIncludes(harness.telegram.lastText, "ده رد الوكيل");
 });
 
 Deno.test("a voice note nobody can transcribe gets a sentence, not an answer", async () => {
@@ -735,22 +730,67 @@ Deno.test("a voice note nobody can transcribe gets a sentence, not an answer", a
   assertIncludes(harness.telegram.lastText, "مش قادر أسمع");
 });
 
-Deno.test("an answer too long to speak goes out as text", async () => {
+Deno.test("asking for voice in the message gets a voice note", async () => {
+  const harness = makeHarness();
+  await harness.linkAccount();
+  harness.telegram.sent.length = 0;
+
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 64,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      text: "رد بصوت: إيه أخبار المشروع؟",
+    }),
+  );
+
+  assertEquals(harness.telegram.voices.length, 1);
+  assertEquals(harness.telegram.voices[0].mimeType, "audio/mpeg");
+  assert(harness.telegram.voices[0].byteLength > 0, "empty audio");
+  assertEquals(
+    harness.telegram.sent.length,
+    0,
+    "a spoken answer must not also go out as text",
+  );
+});
+
+Deno.test("a voice note that asks to be answered in voice gets one", async () => {
+  const harness = makeHarness({ transcript: "إيه الأخبار؟ رد بصوت" });
+  await harness.linkAccount();
+  harness.telegram.sent.length = 0;
+  harness.telegram.downloads.set("voice-5", new Uint8Array([1]));
+
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 65,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      voice: { fileId: "voice-5" },
+    }),
+  );
+
+  assertEquals(harness.telegram.voices.length, 1);
+  // The transcript line still comes first, so a mis-heard word stays visible.
+  assertEquals(harness.telegram.sent.length, 1);
+  assertIncludes(harness.telegram.sent[0].text, "🎤");
+});
+
+Deno.test("an answer too long to speak says why, then arrives as text", async () => {
   const harness = makeHarness({ answer: "ط".repeat(900) });
   await harness.linkAccount();
   harness.telegram.sent.length = 0;
-  harness.telegram.downloads.set("voice-3", new Uint8Array([1]));
 
   await harness.webhook(
     telegramUpdate({
       updateId: 62,
       chatId: CHAT_ID,
       userId: TELEGRAM_USER_ID,
-      voice: { fileId: "voice-3" },
+      text: "رد بصوت: احكيلي كل حاجة",
     }),
   );
 
   assertEquals(harness.telegram.voices.length, 0);
+  assertIncludes(harness.telegram.sent[0].text, "مش هينفع يتقال بصوت");
   assert(
     harness.telegram.lastText.length > 500,
     "the whole answer should be there as text",
@@ -762,14 +802,13 @@ Deno.test("when the voice note cannot be sent, the answer still arrives as text"
   await harness.linkAccount();
   harness.telegram.sent.length = 0;
   harness.telegram.voiceError = "sendVoice failed (400): bad audio";
-  harness.telegram.downloads.set("voice-4", new Uint8Array([1]));
 
   await harness.webhook(
     telegramUpdate({
       updateId: 63,
       chatId: CHAT_ID,
       userId: TELEGRAM_USER_ID,
-      voice: { fileId: "voice-4" },
+      text: "بالفويس: إيه الأخبار؟",
     }),
   );
 

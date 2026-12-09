@@ -29,6 +29,7 @@ import {
 } from "./linking.ts";
 import type { SessionProvider } from "./session.ts";
 import type { Speech } from "./speech.ts";
+import { wantsVoice } from "./speech.ts";
 import type { ChatMessageRow, LinkRecord, TelegramStore } from "./store.ts";
 import type { FetchLike, TelegramClient } from "./telegram_api.ts";
 import { type ParsedUpdate, parseUpdate } from "./updates.ts";
@@ -262,7 +263,7 @@ export function createHandler(
     chatId: number,
     telegramUserId: number,
     message: string,
-    options: { voiceReply?: boolean; replyToMessageId?: number } = {},
+    options: { replyToMessageId?: number } = {},
   ): Promise<void> {
     let conversationId = await ensureConversation(link, chatId, message);
     const history: ChatMessageRow[] = await store.recentMessages(
@@ -326,10 +327,10 @@ export function createHandler(
       return;
     }
 
-    // A voice note in gets a voice note back, in the same voice the app uses.
-    // Anything the provider will not say - too long, no key, a bad minute at
-    // the provider - goes out as text instead of failing the turn.
-    if (options.voiceReply && speech) {
+    // Voice is opt-in, never automatic: a spoken reply spends the owner's
+    // ElevenLabs credits. The message itself has to ask for it, whether it
+    // arrived as text or as a voice note.
+    if (wantsVoice(message) && speech) {
       const spoken = await speech.speak({
         userId: link.userId,
         text: result.text,
@@ -352,6 +353,11 @@ export function createHandler(
         log(
           `telegram: speech failed for chat ${chatId}: ${spoken.code} ${spoken.detail}`,
         );
+        if (spoken.code === "too_long") {
+          await telegram.sendText(chatId, copy.voice.tooLong(), {
+            markdown: false,
+          });
+        }
       }
     }
     await telegram.sendText(chatId, result.text);
@@ -419,7 +425,6 @@ export function createHandler(
       chatId,
       () =>
         answer(link, chatId, update.telegramUserId as number, heard.text, {
-          voiceReply: true,
           replyToMessageId: update.messageId ?? undefined,
         }),
     );

@@ -15,6 +15,7 @@ import {
   speechPlainText,
   STT_LANGUAGE,
   STT_MODEL,
+  wantsVoice,
 } from "./speech.ts";
 import { assert, assertEquals, assertIncludes } from "./test_support.ts";
 
@@ -193,6 +194,34 @@ Deno.test("a long answer is not spoken at all", async () => {
     !calls.some((call) => call.url.includes("/v1/text-to-speech/")),
     "no credits should be spent on an answer that will not be spoken",
   );
+});
+
+Deno.test("voice is asked for, never assumed", () => {
+  for (
+    const ask of [
+      "رد بصوت",
+      "ردّ بصوت لو سمحت",
+      "بالفويس",
+      "قولها بصوت",
+      "سمعني",
+      "سمّعني الرد",
+      "reply by voice",
+      "الفويس ده أحسن",
+    ]
+  ) {
+    assert(wantsVoice(ask), `should read as a voice request: ${ask}`);
+  }
+  for (
+    const quiet of [
+      "إيه الأخبار؟",
+      "صوت المكالمة كان واطي",
+      "ابعتلي الملف",
+      "invoice للشهر ده",
+      "",
+    ]
+  ) {
+    assert(!wantsVoice(quiet), `should not read as a voice request: ${quiet}`);
+  }
 });
 
 Deno.test("speech text drops the marks that only read well on a screen", () => {

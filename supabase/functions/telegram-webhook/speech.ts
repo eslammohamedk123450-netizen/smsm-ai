@@ -95,6 +95,35 @@ export function speechFits(text: string): boolean {
   return speechPlainText(text).length <= MAX_SPEECH_CHARS;
 }
 
+/**
+ * Whether this message asks to hear the answer.
+ *
+ * Voice is opt-in: a spoken reply spends the owner's ElevenLabs credits, and
+ * the free plan's 10,000 a month are his to spend, not the channel's. So a
+ * reply is text unless the message asks for voice in so many words.
+ */
+const VOICE_REQUEST = new RegExp(
+  [
+    "رد(\\s*(ده|دا|داً))?\\s*بصوت",
+    "رد\\s*صوتي",
+    "بصوتك",
+    "بالفويس",
+    "(^|[^\\p{L}])(ال)?فويس([^\\p{L}]|$)",
+    "قولها\\s*بصوت",
+    "سمعني",
+    "اسمعني",
+    "(^|[^\\p{L}])voice([^\\p{L}]|$)",
+  ].join("|"),
+  "iu",
+);
+
+export function wantsVoice(text: string): boolean {
+  const normalized = String(text ?? "")
+    .normalize("NFKC")
+    .replace(/[\u064B-\u0652\u0670]/g, "");
+  return VOICE_REQUEST.test(normalized);
+}
+
 export function createSpeech(deps: SpeechDeps): Speech {
   const fetchImpl: FetchLike = deps.fetchImpl ??
     ((input, init) => fetch(input, init));
