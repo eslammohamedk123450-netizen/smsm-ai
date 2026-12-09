@@ -10,9 +10,9 @@ export function StreamingStatus({ isStreaming, onCancel, taskLabel }: StreamingS
   const { colors } = useSulyTheme(); const { isArabic } = useAppLocale();
   const styles = useMemo(() => createStyles(colors), [colors]);
   if (!isStreaming) return null;
-  return <View style={styles.row} accessibilityRole="progressbar" accessibilityLabel={taskLabel || (isArabic ? "SULY يجهّز الرد" : "SULY is preparing a response")}>
-    <AppLogo size={28} isAnimating accessibilityLabel="شعار SULY المتحرك" />
-    <View style={styles.copy}><Text style={styles.brand}>SULY</Text><Text style={styles.taskLabel}>{taskLabel || (isArabic ? "يجهّز إجابتك…" : "Preparing your answer…")}</Text></View>
+  return <View style={styles.row} accessibilityRole="progressbar" accessibilityLabel={taskLabel || (isArabic ? "Solina يجهّز الرد" : "Solina is preparing a response")}>
+    <AppLogo size={28} isAnimating accessibilityLabel="شعار Solina المتحرك" />
+    <View style={styles.copy}><Text style={styles.brand}>Solina</Text><Text style={styles.taskLabel}>{taskLabel || (isArabic ? "يجهّز إجابتك…" : "Preparing your answer…")}</Text></View>
     {onCancel ? <Pressable onPress={onCancel} accessibilityRole="button" accessibilityLabel={isArabic ? "إيقاف الرد" : "Stop response"} style={styles.stop}><Text style={styles.stopText}>{isArabic ? "إيقاف" : "Stop"}</Text></Pressable> : null}
   </View>;
 }

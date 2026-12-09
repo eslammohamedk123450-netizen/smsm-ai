@@ -219,7 +219,7 @@ export function MessageBubble({
                   disabled={!onOpenStudio}
                   onPress={onOpenStudio}
                   accessibilityRole="button"
-                  accessibilityLabel={isArabic ? "فتح استوديو SULY" : "Open SULY Studio"}
+                  accessibilityLabel={isArabic ? "فتح استوديو Solina" : "Open Solina Studio"}
                   style={[styles.studioActionCard, { flexDirection: isArabic ? "row-reverse" : "row", opacity: onOpenStudio ? 1 : 0.55 }]}
                 >
                   <View style={styles.studioActionIcon}><Ionicons name="sparkles-outline" size={19} color={colors.primary} /></View>
@@ -249,8 +249,8 @@ export function MessageBubble({
           ) : (
             <>
               <View style={styles.assistantBrandHeader}>
-                <AppLogo size={27} isAnimating={isStreaming} accessibilityLabel="شعار SULY" />
-                <Text style={styles.assistantTitle}>SULY</Text>
+                <AppLogo size={27} isAnimating={isStreaming} accessibilityLabel="شعار Solina" />
+                <Text style={styles.assistantTitle}>Solina</Text>
               </View>
               {responseVariants.length > 1 ? (
                 <View style={styles.variantNav} accessibilityLabel={`نسخة الرد ${responseIndex + 1} من ${responseVariants.length}`}>

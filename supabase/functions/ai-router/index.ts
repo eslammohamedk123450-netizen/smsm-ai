@@ -1431,7 +1431,7 @@ async function handleRequest(req: Request): Promise<Response> {
       // Keep existing clients usable until the additive profile migration is applied.
       selectedProfileKey = null;
     } else {
-      return await failedResponse(jsonResponse({ error: "تعذر تحميل إعدادات مستوى SULY المحدد. لم يتم تغيير اختيارك." }, 503, req), "suly_profile_unavailable");
+      return await failedResponse(jsonResponse({ error: "تعذر تحميل إعدادات مستوى Solina المحدد. لم يتم تغيير اختيارك." }, 503, req), "suly_profile_unavailable");
     }
   }
   // Compatibility fallback for legacy installations missing the Lite profile row.
@@ -1454,7 +1454,7 @@ async function handleRequest(req: Request): Promise<Response> {
     ? (profileDefinition?.capabilities_json ?? {}) as Record<string, unknown>
     : {};
   if (selectedProfileKey && profileDefinition?.is_active !== true) {
-    return await failedResponse(jsonResponse({ error: "مستوى SULY المحدد غير مفعّل حاليًا. لم يتم اختيار مستوى بديل تلقائيًا." }, 503, req), "suly_profile_disabled");
+    return await failedResponse(jsonResponse({ error: "مستوى Solina المحدد غير مفعّل حاليًا. لم يتم اختيار مستوى بديل تلقائيًا." }, 503, req), "suly_profile_disabled");
   }
   // Model profiles are independent of subscription packages. Packages control
   // credits and product limits; the selected model is charged by actual usage.
@@ -2097,7 +2097,7 @@ async function handleRequest(req: Request): Promise<Response> {
     ).slice(0, 2);
     const dagMessages: ChatMessage[] = [
       { role: "system", content: [
-        "You are the task decomposition planner for the single central SULY Agent.",
+        "You are the task decomposition planner for the single central Solina Agent.",
         "Return only JSON with a root object containing a steps array. Each step has step_id, description, expected_inputs, completion_criteria, and depends_on.",
         "Create 2 to 5 executable steps only when decomposition materially improves the result.",
         "Use a directed acyclic graph with branching and merging where useful. Dependencies reference existing step IDs; IDs are unique.",

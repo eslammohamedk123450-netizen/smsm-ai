@@ -9,7 +9,7 @@ export function VideoStudioScreen() {
   const router = useRouter();
   const { isArabic } = useAppLocale();
   return <ScrollView style={{ flex: 1, backgroundColor: colors.background }} contentContainerStyle={{ padding: 18, gap: 14, maxWidth: 900, width: "100%", alignSelf: "center" }}>
-    <Text style={{ color: colors.primary, textAlign: isArabic ? "right" : "left", fontSize: 11, fontWeight: "800" }}>SULY CREATIVE</Text>
+    <Text style={{ color: colors.primary, textAlign: isArabic ? "right" : "left", fontSize: 11, fontWeight: "800" }}>Solina CREATIVE</Text>
     <Text style={{ color: colors.textPrimary, textAlign: isArabic ? "right" : "left", fontSize: 25, fontWeight: "900" }}>{isArabic ? "استوديو الفيديو" : "Video Studio"}</Text>
     <Text style={{ color: colors.textSecondary, textAlign: isArabic ? "right" : "left", lineHeight: 22 }}>{isArabic ? "من وصف إلى فيديو، أو من صورة إلى فيديو عندما يدعم النموذج ذلك. ستظهر هنا المدد والجودات المدعومة فقط." : "Turn a prompt into video, or animate an image when a model supports it. Only supported durations and qualities will appear here."}</Text>
     <View style={{ backgroundColor: colors.surface, borderRadius: 14, borderWidth: 1, borderColor: colors.divider, padding: 22, gap: 10 }}>

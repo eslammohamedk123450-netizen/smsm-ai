@@ -120,7 +120,7 @@ export default function SettingsScreen() {
           <TouchableOpacity activeOpacity={0.7} style={[styles.settingRow, { flexDirection: isArabic ? "row-reverse" : "row" }]} onPress={() => router.push("/(protected)/skills")} accessibilityRole="button">
             <View style={[styles.settingLabelWrap, { flexDirection: isArabic ? "row-reverse" : "row" }]}>
               <Ionicons name="sparkles-outline" size={19} color={colors.textPrimary} />
-              <Text style={styles.settingLabel}>{isArabic ? "مهارات SULY" : "SULY skills"}</Text>
+              <Text style={styles.settingLabel}>{isArabic ? "مهارات Solina" : "Solina skills"}</Text>
             </View>
             <View style={styles.settingValueWrap}><Text style={styles.settingHint}>{isArabic ? "مراجعة المهارات وتفعيلها" : "Review and activate skills"}</Text><Ionicons name={isArabic ? "chevron-back" : "chevron-forward"} size={18} color={colors.textSecondary} /></View>
           </TouchableOpacity>
@@ -172,7 +172,7 @@ export default function SettingsScreen() {
           <TouchableOpacity activeOpacity={0.7} style={[styles.settingRow, { flexDirection: isArabic ? "row-reverse" : "row" }]} onPress={() => router.push("/(protected)/memory")} accessibilityRole="button">
             <View style={[styles.settingLabelWrap, { flexDirection: isArabic ? "row-reverse" : "row" }]}>
               <Ionicons name="hardware-chip-outline" size={19} color={colors.textPrimary} />
-              <Text style={styles.settingLabel}>{isArabic ? "ذاكرة SULY" : "SULY memory"}</Text>
+              <Text style={styles.settingLabel}>{isArabic ? "ذاكرة Solina" : "Solina memory"}</Text>
             </View>
             <Ionicons name={isArabic ? "chevron-back" : "chevron-forward"} size={18} color={colors.textSecondary} />
           </TouchableOpacity>

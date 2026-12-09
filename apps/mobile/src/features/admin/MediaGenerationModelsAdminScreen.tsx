@@ -180,7 +180,7 @@ export function MediaGenerationModelsAdminScreen() {
         </Pressable>)}
       </View>
       {[
-        ["الاسم الظاهر في SULY", displayName, setDisplayName],
+        ["الاسم الظاهر في Solina", displayName, setDisplayName],
         ["معرّف النموذج لدى المزود", modelIdentifier, setModelIdentifier],
         ["Endpoint HTTPS", endpointUrl, setEndpointUrl],
       ].map(([label, value, setter]) => <View key={String(label)} style={{ gap: 5 }}>

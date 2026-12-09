@@ -373,7 +373,7 @@ export function ModelRegistryCatalogScreen() {
   return <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition={{ minIndexForVisible: 0 }}>
     <AdminMobileBreadcrumb />
     <View style={styles.header}>
-      <Text style={styles.eyebrow}>SULY · MODEL REGISTRY</Text>
+      <Text style={styles.eyebrow}>Solina · MODEL REGISTRY</Text>
       <Text style={styles.title}>نماذج التطبيق</Text>
       <Text style={styles.subtitle}>كل النماذج المسجلة في سجل التطبيق، بما فيها النص والصور والفيديو والصوت، مع حالة التشغيل واسم المزود/المفتاح المرتبط.</Text>
     </View>
@@ -527,7 +527,7 @@ export function ModelRegistryCatalogScreen() {
                 {(CAPABILITIES.filter(([key]) => [key, ...(CAPABILITY_ALIASES[key] ?? [])].some((candidate) => capabilitiesByModel.get(selectedModel.model_id)?.has(candidate)))).map(([key, label, icon]) => {
                   const review = capabilityReviewsByModel.get(selectedModel.model_id)?.get(key) ?? (CAPABILITY_ALIASES[key] ?? []).map((alias) => capabilityReviewsByModel.get(selectedModel.model_id)?.get(alias)).find(Boolean) ?? "legacy_unreviewed";
                   const evidence = rows.find((row) => row.model_id === selectedModel.model_id && [key, ...(CAPABILITY_ALIASES[key] ?? [])].includes(row.capability_key ?? ""));
-                  return <View key={key} style={[styles.capabilityBadge, review === "approved" ? styles.capabilityBadgeApproved : review === "rejected" ? styles.capabilityBadgeRejected : styles.capabilityBadgePending]}><Ionicons name={icon} size={13} color={colors.textSecondary}/><View style={styles.capabilityBadgeCopy}><Text style={styles.capabilityText}>{label}</Text><Text style={styles.capabilityReviewText}>{REVIEW_LABEL[review]} · دعم المزود: {evidence?.vendor_claim_status ?? "غير معروف"}</Text><Text style={styles.capabilityReviewText}>اختبار المزود: {evidence?.provider_test_status ?? "غير مختبر"} · SULY: {evidence?.suly_test_status ?? "غير مختبر"}</Text></View></View>;
+                  return <View key={key} style={[styles.capabilityBadge, review === "approved" ? styles.capabilityBadgeApproved : review === "rejected" ? styles.capabilityBadgeRejected : styles.capabilityBadgePending]}><Ionicons name={icon} size={13} color={colors.textSecondary}/><View style={styles.capabilityBadgeCopy}><Text style={styles.capabilityText}>{label}</Text><Text style={styles.capabilityReviewText}>{REVIEW_LABEL[review]} · دعم المزود: {evidence?.vendor_claim_status ?? "غير معروف"}</Text><Text style={styles.capabilityReviewText}>اختبار المزود: {evidence?.provider_test_status ?? "غير مختبر"} · Solina: {evidence?.suly_test_status ?? "غير مختبر"}</Text></View></View>;
                 })}
                 {!capabilitiesByModel.get(selectedModel.model_id)?.size ? <Text style={styles.meta}>لا توجد قدرات مسجلة لهذا النموذج.</Text> : null}
               </View>
@@ -554,7 +554,7 @@ export function ModelRegistryCatalogScreen() {
               <Text style={styles.detailSectionTitle}>سجل اختبارات الاتصال والقدرات</Text>
               {rows.filter((row) => row.model_id === selectedModel.model_id && row.capability_key).map((row) => <View key={row.capability_key} style={styles.detailMetaCell}>
                 <Text style={styles.detailMetaLabel}>{CAPABILITIES.find(([key]) => key === row.capability_key)?.[1] ?? row.capability_key}</Text>
-                <Text style={styles.detailMetaValue}>دعم المزود: {row.vendor_claim_status ?? "غير معروف"} · اختبار المزود: {row.provider_test_status ?? "غير مختبر"} · SULY: {row.suly_test_status ?? "غير مختبر"}</Text>
+                <Text style={styles.detailMetaValue}>دعم المزود: {row.vendor_claim_status ?? "غير معروف"} · اختبار المزود: {row.provider_test_status ?? "غير مختبر"} · Solina: {row.suly_test_status ?? "غير مختبر"}</Text>
               </View>)}
               {probeLogs.map((log, index) => <View key={`${log.checked_at}-${index}`} style={styles.historyRow}>
                 <Text style={styles.detailMetaLabel}>{new Date(log.checked_at).toLocaleString("ar-EG")} · {log.run_type === "manual" ? "يدوي" : "دوري"}</Text>

@@ -99,7 +99,7 @@ export default function LoginPage() {
         const hasSession = await register(cleanEmail, password, fullName);
         if (!hasSession) recordEmailAttempt();
         if (hasSession) router.replace("/home");
-        else setConfirmation("أرسلنا رسالة تأكيد إلى بريدك الإلكتروني. افتح الرسالة واضغط «تأكيد البريد» من هذا الهاتف؛ سيفتح SULY ويكمل تسجيل دخولك تلقائيًا، ولن تحتاج إلى كتابة بياناتك مرة أخرى. إذا لم تجد الرسالة، افحص مجلد Spam.");
+        else setConfirmation("أرسلنا رسالة تأكيد إلى بريدك الإلكتروني. افتح الرسالة واضغط «تأكيد البريد» من هذا الهاتف؛ سيفتح Solina ويكمل تسجيل دخولك تلقائيًا، ولن تحتاج إلى كتابة بياناتك مرة أخرى. إذا لم تجد الرسالة، افحص مجلد Spam.");
       } else if (method === "password") {
         const session = await signInWithPassword(cleanEmail, password);
         if (!session.user) throw new Error("Password authentication did not return a user session.");
@@ -197,7 +197,7 @@ export default function LoginPage() {
               <Ionicons name={isArabic ? "arrow-forward" : "arrow-back"} size={15} color={colors.textSecondary} />
               <Text style={styles.backHomeText}>الرئيسية</Text>
             </Pressable>
-            <View style={styles.brandLockup}><AppLogo size={42} /><Text style={styles.brand}>SULY</Text></View>
+            <View style={styles.brandLockup}><AppLogo size={42} /><Text style={styles.brand}>Solina</Text></View>
             <Text style={styles.tagline}>More Than AI. Your Intelligent Partner.</Text>
             <Text style={styles.heading}>{isRegister ? "إنشاء حساب" : isVerifyingCode ? "أدخل رمز التحقق" : "تسجيل الدخول"}</Text>
             {isRegister && <TextInput value={fullName} onChangeText={setFullName} placeholder="الاسم الكامل" placeholderTextColor={colors.textMuted} style={styles.input} autoComplete="name" returnKeyType="next" />}

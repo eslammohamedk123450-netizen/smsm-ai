@@ -3,7 +3,7 @@ import type { ExpoConfig } from "expo/config";
 const easProjectId = process.env.EAS_PROJECT_ID?.trim() || undefined;
 
 const config: ExpoConfig & { splash?: { image: string; resizeMode: "contain" | "cover"; backgroundColor: string } } = {
-  name: "SULY",
+  name: "Solina",
   icon: "./assets/suly-icon.jpg",
   owner: "suly-sam100",
   slug: "smsm-ai",
@@ -38,8 +38,8 @@ const config: ExpoConfig & { splash?: { image: string; resizeMode: "contain" | "
     "expo-web-browser",
     "expo-font",
     ["expo-speech-recognition", {
-      microphonePermission: "اسمح لـ SULY باستخدام الميكروفون لإملاء رسالتك الصوتية.",
-      speechRecognitionPermission: "اسمح لـ SULY بتحويل كلامك إلى نص داخل المحادثة.",
+      microphonePermission: "اسمح لـ Solina باستخدام الميكروفون لإملاء رسالتك الصوتية.",
+      speechRecognitionPermission: "اسمح لـ Solina بتحويل كلامك إلى نص داخل المحادثة.",
       androidSpeechServicePackages: ["com.google.android.googlequicksearchbox", "com.google.android.tts"],
     }],
     ["expo-splash-screen", {

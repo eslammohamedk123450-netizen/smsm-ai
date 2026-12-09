@@ -102,7 +102,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
     setIsListening(false);
     if (event.error === "aborted") return;
     setVoiceError(event.error === "not-allowed"
-      ? (isArabic ? "اسمح لـ SULY باستخدام الميكروفون والتعرّف على الكلام." : "Allow microphone and speech recognition access for SULY.")
+      ? (isArabic ? "اسمح لـ Solina باستخدام الميكروفون والتعرّف على الكلام." : "Allow microphone and speech recognition access for Solina.")
       : event.error === "service-not-allowed" || event.error === "language-not-supported"
         ? (isArabic ? "التعرّف الصوتي غير متاح لهذا الجهاز أو اللغة." : "Speech recognition is unavailable for this device or language.")
         : event.error === "no-speech"
@@ -229,7 +229,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
             scrollEnabled={inputHeight >= MAX_INPUT_HEIGHT}
             maxLength={16000}
             textAlign={isArabic ? "right" : "left"}
-            accessibilityLabel={isArabic ? "اسأل Suly" : "Ask SULY"}
+            accessibilityLabel={isArabic ? "اسأل Suly" : "Ask Solina"}
           />
 
           <View style={styles.actionsRow}>

@@ -96,12 +96,12 @@ export function ModelCapabilityEvidenceAdminCard({ models }: { models: ModelOpti
 
   const save = async () => {
     if (!modelId) return;
-    if (suly === "passed" && provider !== "passed") { setError("لا يمكن اعتماد تكامل SULY قبل نجاح اختبار المزود."); return; }
+    if (suly === "passed" && provider !== "passed") { setError("لا يمكن اعتماد تكامل Solina قبل نجاح اختبار المزود."); return; }
     const urls = [vendorUrl, providerUrl, sulyUrl];
     if (urls.some((url) => url.trim() && !/^https:\/\//i.test(url.trim()))) { setError("روابط الأدلة يجب أن تبدأ بـ https://"); return; }
     if (vendor !== "unknown" && !vendorUrl.trim()) { setError("أضف رابط الوثائق قبل اعتماد ادعاء المزود."); return; }
     if (provider !== "not_tested" && !providerUrl.trim()) { setError("أضف رابط دليل اختبار المزود قبل تسجيل النتيجة."); return; }
-    if (suly !== "not_tested" && !sulyUrl.trim()) { setError("أضف رابط تقرير اختبار SULY قبل تسجيل النتيجة."); return; }
+    if (suly !== "not_tested" && !sulyUrl.trim()) { setError("أضف رابط تقرير اختبار Solina قبل تسجيل النتيجة."); return; }
     setSaving(true); setError(null); setNotice(null);
     try {
       const { data, error: rpcError } = await supabase.rpc("suly_admin_save_model_capability_evidence", {
@@ -119,7 +119,7 @@ export function ModelCapabilityEvidenceAdminCard({ models }: { models: ModelOpti
   };
 
   return <View style={styles.card}>
-    <View style={styles.header}><View style={styles.copy}><Text style={styles.title}>توثيق قدرات النماذج</Text><Text style={styles.sub}>3 مستويات منفصلة: توثيق المزود، اختبار المزود، واختبار تكامل SULY. الحالة المجهولة لا تعني أن القدرة مدعومة.</Text></View><Pressable onPress={() => void load(modelId)}><Text style={styles.action}>تحديث</Text></Pressable></View>
+    <View style={styles.header}><View style={styles.copy}><Text style={styles.title}>توثيق قدرات النماذج</Text><Text style={styles.sub}>3 مستويات منفصلة: توثيق المزود، اختبار المزود، واختبار تكامل Solina. الحالة المجهولة لا تعني أن القدرة مدعومة.</Text></View><Pressable onPress={() => void load(modelId)}><Text style={styles.action}>تحديث</Text></Pressable></View>
     <TextInput value={search} onChangeText={setSearch} placeholder="ابحث عن نموذج بالاسم أو المعرّف" placeholderTextColor={colors.textMuted} style={styles.input} />
     <View style={styles.wrap}>{filteredModels.slice(0, 30).map((m) => <Pressable key={m.id} onPress={() => setModelId(m.id)} style={[styles.chip, modelId === m.id && styles.selected]}><Text style={styles.chipText}>{m.name} · {m.provider_name ?? "مزود"} · #{m.id}</Text></Pressable>)}</View>
     <Text style={styles.hint}>{filteredModels.length > 30 ? "اعرض أول 30 نتيجة؛ استخدم البحث لتضييق القائمة." : `${filteredModels.length} نموذج مطابق`}</Text>
@@ -136,9 +136,9 @@ export function ModelCapabilityEvidenceAdminCard({ models }: { models: ModelOpti
     <Text style={styles.label}>٢. اختبار المزود لهذه القدرة</Text>
     <View style={styles.wrap}>{TEST.map(([value, label]) => <Pressable key={value} onPress={() => setProvider(value)} style={[styles.chip, provider === value && styles.selected]}><Text style={styles.chipText}>{label}</Text></Pressable>)}</View>
     <TextInput value={providerUrl} onChangeText={setProviderUrl} placeholder="رابط/مرجع نتيجة اختبار المزود https://" placeholderTextColor={colors.textMuted} autoCapitalize="none" style={styles.input} />
-    <Text style={styles.label}>٣. اختبار تكامل SULY نفسه</Text>
+    <Text style={styles.label}>٣. اختبار تكامل Solina نفسه</Text>
     <View style={styles.wrap}>{TEST.map(([value, label]) => <Pressable key={value} onPress={() => setSuly(value)} style={[styles.chip, suly === value && styles.selected]}><Text style={styles.chipText}>{label}</Text></Pressable>)}</View>
-    <TextInput value={sulyUrl} onChangeText={setSulyUrl} placeholder="رابط تقرير/اختبار تكامل SULY https://" placeholderTextColor={colors.textMuted} autoCapitalize="none" style={styles.input} />
+    <TextInput value={sulyUrl} onChangeText={setSulyUrl} placeholder="رابط تقرير/اختبار تكامل Solina https://" placeholderTextColor={colors.textMuted} autoCapitalize="none" style={styles.input} />
     <TextInput value={notes} onChangeText={setNotes} placeholder="ملاحظات الاختبار والقيود (اختياري)" placeholderTextColor={colors.textMuted} style={styles.input} multiline />
     {error ? <Text style={styles.error}>{error}</Text> : null}{notice ? <Text style={styles.success}>{notice}</Text> : null}
     <Pressable disabled={saving || loading || !modelId} onPress={() => void save()} style={[styles.save, (saving || loading || !modelId) && styles.disabled]}><Text style={styles.saveText}>{saving ? "جارٍ الحفظ…" : "حفظ سجل القدرة"}</Text></Pressable>

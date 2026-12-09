@@ -1003,7 +1003,7 @@ export function AgentsAdminScreen() {
   return <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
     <PageHeader title="الوكيل المركزي" />
     <Card>
-      <Text style={styles.sectionTitle}>عقل تنفيذي واحد لـ SULY</Text>
+      <Text style={styles.sectionTitle}>عقل تنفيذي واحد لـ Solina</Text>
       <Text style={styles.detail}>كل الطلبات تبدأ من الوكيل المركزي. التخطيط والتنفيذ والمراجعة والتلخيص وظائف داخلية يستدعيها عند الحاجة، وليست مساعدين مستقلين أو أنظمة تتخذ قرارات متنافسة.</Text>
       <Text style={styles.detail}>النماذج هنا تُسند إلى وظائف داخلية فقط. لن تُنشأ وكلاء منفصلة أو تعليمات متعارضة.</Text>
       <Link href="/admin/models" asChild><Pressable><Text style={styles.link}>فتح كتالوج النماذج والأسعار</Text></Pressable></Link>

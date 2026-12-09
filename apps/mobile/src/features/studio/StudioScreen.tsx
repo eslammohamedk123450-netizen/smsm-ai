@@ -79,7 +79,7 @@ export function StudioScreen() {
     {
       key: "audio",
       title: isArabic ? "توليد الصوت" : "Audio generation",
-      description: isArabic ? "خدمة توليد الصوت لم يتم توصيلها أو اختبارها داخل SULY بعد." : "Audio generation has not yet been connected and tested inside SULY.",
+      description: isArabic ? "خدمة توليد الصوت لم يتم توصيلها أو اختبارها داخل Solina بعد." : "Audio generation has not yet been connected and tested inside Solina.",
       icon: "musical-notes-outline" as const,
       route: "",
       ready: false,
@@ -105,7 +105,7 @@ export function StudioScreen() {
           <View style={styles.introIcon}><Ionicons name="sparkles" size={22} color={colors.onPrimary} /></View>
           <Text style={styles.eyebrow}>{isArabic ? "مساحة الإبداع" : "CREATIVE WORKSPACE"}</Text>
         </View>
-        <Text style={[styles.title, { color: colors.textPrimary }]}>{isArabic ? "استوديو SULY" : "SULY Studio"}</Text>
+        <Text style={[styles.title, { color: colors.textPrimary }]}>{isArabic ? "استوديو Solina" : "Solina Studio"}</Text>
         <Text style={[styles.subtitle, { color: colors.textSecondary }]}>{isArabic ? "حوّل أفكارك إلى محتوى. اختر الأداة المناسبة وراجع تفاصيل الطلب قبل التنفيذ." : "Turn ideas into content. Choose a tool and review the request before anything runs."}</Text>
       </View>
       <View style={styles.sectionHeading}>

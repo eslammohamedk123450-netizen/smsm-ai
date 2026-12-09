@@ -86,7 +86,7 @@ export default function ConnectedAppsScreen() {
     if (!status.accountId) { show(isArabic ? "تعذر تحديد حساب الاتصال. حدّث الحالة وحاول مجددًا." : "Could not identify the connected account. Refresh and try again.", "error"); return; }
     Alert.alert(
       isArabic ? `قطع اتصال ${status.label}؟` : `Disconnect ${status.label}?`,
-      isArabic ? "سيُحذف الاتصال من Suly ويُطلب إلغاء صلاحية التطبيق لدى الخدمة. ستحتاج إلى ربطه مجددًا لاستخدامه لاحقًا." : "The SULY connection will be removed and the provider will be asked to revoke its access. Reconnect it to use it again.",
+      isArabic ? "سيُحذف الاتصال من Suly ويُطلب إلغاء صلاحية التطبيق لدى الخدمة. ستحتاج إلى ربطه مجددًا لاستخدامه لاحقًا." : "The Solina connection will be removed and the provider will be asked to revoke its access. Reconnect it to use it again.",
       [
         { text: isArabic ? "إلغاء" : "Cancel", style: "cancel" },
         { text: isArabic ? "قطع الاتصال" : "Disconnect", style: "destructive", onPress: () => void performDisconnect(status) },

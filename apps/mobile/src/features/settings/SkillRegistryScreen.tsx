@@ -115,7 +115,7 @@ export default function SkillRegistryScreen() {
       if (!data) throw new Error("skill_update_not_confirmed");
       setItems((current) => current.map((skill) => skill.id === item.id ? { ...skill, status } : skill));
       show(status === "active"
-        ? (isArabic ? "تم تفعيل المهارة، وسيستخدمها SULY عند صلتها بطلبك." : "Skill activated. SULY may use it when relevant.")
+        ? (isArabic ? "تم تفعيل المهارة، وسيستخدمها Solina عند صلتها بطلبك." : "Skill activated. Solina may use it when relevant.")
         : (isArabic ? "تم تحديث حالة المهارة." : "Skill status updated."), "success");
     } catch {
       show(isArabic ? "تعذر تحديث المهارة. حاول مرة أخرى." : "Could not update the skill. Try again.", "error");
@@ -161,7 +161,7 @@ export default function SkillRegistryScreen() {
         <TouchableOpacity onPress={() => router.back()} style={styles.headerButton} accessibilityRole="button" accessibilityLabel={isArabic ? "رجوع" : "Back"}>
           <Ionicons name={isArabic ? "arrow-forward" : "arrow-back"} size={22} color={colors.textPrimary} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>{isArabic ? "مهارات SULY" : "SULY skills"}</Text>
+        <Text style={styles.headerTitle}>{isArabic ? "مهارات Solina" : "Solina skills"}</Text>
         <TouchableOpacity onPress={refreshAll} style={styles.headerButton} accessibilityRole="button" accessibilityLabel={isArabic ? "تحديث" : "Refresh"} disabled={refreshing || loading || catalogLoading}>
           {refreshing || catalogLoading ? <ActivityIndicator size="small" color={colors.primary} /> : <Ionicons name="refresh" size={20} color={colors.textPrimary} />}
         </TouchableOpacity>
@@ -180,7 +180,7 @@ export default function SkillRegistryScreen() {
         {tab === "catalog" ? (
           <>
             <View style={styles.notice}>
-              <Text style={styles.noticeTitle}>{isArabic ? "ما يستطيع SULY عمله الآن" : "What SULY can do now"}</Text>
+              <Text style={styles.noticeTitle}>{isArabic ? "ما يستطيع Solina عمله الآن" : "What Solina can do now"}</Text>
               <Text style={styles.noticeBody}>{isArabic
                 ? "هذه هي المهارات المسجّلة في المنصة نفسها، مقسّمة على عائلات. المتاح منها جاهز للاستخدام، وغير المتاح مكتوب بجانبه سبب واضح."
                 : "These are the skills registered on the platform itself, grouped by family. The available ones are ready to use; each unavailable one says why."}</Text>
@@ -250,10 +250,10 @@ export default function SkillRegistryScreen() {
         ) : (
           <>
             <View style={styles.notice}>
-              <Text style={styles.noticeTitle}>{isArabic ? "كيف يتعلم SULY المهارات؟" : "How SULY learns skills"}</Text>
+              <Text style={styles.noticeTitle}>{isArabic ? "كيف يتعلم Solina المهارات؟" : "How Solina learns skills"}</Text>
               <Text style={styles.noticeBody}>{isArabic
                 ? "يتعلم من الطرق التي تعلّمه إياها صراحة في المحادثة، ويقترح مهارات من مهام الوكيل الناجحة. المهارات الجديدة تظل معلّقة حتى توافق عليها."
-                : "SULY can learn methods you explicitly teach in chat and propose skills from successful Agent tasks. New skills stay pending until you approve them."}</Text>
+                : "Solina can learn methods you explicitly teach in chat and propose skills from successful Agent tasks. New skills stay pending until you approve them."}</Text>
               <Text style={styles.noticeFoot}>{isArabic
                 ? "المهارة النشطة تساعد في تنظيم الخطوات فقط؛ لا تمنح صلاحيات أو وصولًا للتطبيقات ولا تتجاوز موافقتك على الإجراءات."
                 : "An active skill only guides the workflow. It never grants permissions, app access, or bypasses your approval for actions."}</Text>

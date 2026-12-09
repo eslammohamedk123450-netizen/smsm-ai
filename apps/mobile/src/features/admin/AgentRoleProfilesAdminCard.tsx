@@ -125,7 +125,7 @@ export function AgentRoleProfilesAdminCard() {
     <View style={styles.header}>
       <View style={styles.copy}>
         <Text style={styles.title}>ملفات أدوار الوكيل المركزي</Text>
-        <Text style={styles.description}>تفضيلات النماذج لكل دور داخل عقل SULY الواحد؛ هذه القائمة لا تمنح صلاحيات أو تتجاوز أهلية التوجيه أو حدود الرصيد.</Text>
+        <Text style={styles.description}>تفضيلات النماذج لكل دور داخل عقل Solina الواحد؛ هذه القائمة لا تمنح صلاحيات أو تتجاوز أهلية التوجيه أو حدود الرصيد.</Text>
       </View>
       <Pressable onPress={() => void load()}><Ionicons name="refresh-outline" size={19} color={colors.primary}/></Pressable>
     </View>

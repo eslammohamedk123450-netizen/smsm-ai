@@ -51,7 +51,7 @@ export function AnimatedSplash({ onFinish }: AnimatedSplashProps) {
           },
         ]}
       >
-        <AppLogo size={160} accessibilityLabel="شعار SULY" />
+        <AppLogo size={160} accessibilityLabel="شعار Solina" />
       </Animated.View>
     </View>
   );

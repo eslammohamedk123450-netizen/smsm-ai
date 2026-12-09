@@ -105,7 +105,7 @@ export function LandingScreen() {
         <View style={styles.topBar}>
           <View style={styles.brandLockup}>
             <AppLogo size={34} />
-            <Text style={styles.brand}>SULY</Text>
+            <Text style={styles.brand}>Solina</Text>
           </View>
           <View style={styles.topActions}>
             <Pressable onPress={startLogin} accessibilityRole="button" style={styles.ghostButton}>
@@ -127,8 +127,8 @@ export function LandingScreen() {
           </Text>
           <Text style={styles.heroBody}>
             {isArabic
-              ? "SULY مساعد ذكي بيتكلم معاك بالعامية اللي بتتكلمها، بيفتكر اللي إنت كتبته عنه بنفسك، وبيستخدمه من أول رسالة. من غير ما تخمّن أو تشرح نفسك كل مرة."
-              : "SULY talks in the language you actually use, remembers what you wrote about yourself, and uses it from the first message. No guessing, no repeating yourself."}
+              ? "Solina مساعد ذكي بيتكلم معاك بالعامية اللي بتتكلمها، بيفتكر اللي إنت كتبته عنه بنفسك، وبيستخدمه من أول رسالة. من غير ما تخمّن أو تشرح نفسك كل مرة."
+              : "Solina talks in the language you actually use, remembers what you wrote about yourself, and uses it from the first message. No guessing, no repeating yourself."}
           </Text>
           <View style={styles.heroActions}>
             <Pressable onPress={startSignup} accessibilityRole="button" style={styles.primaryButton}>
@@ -235,7 +235,7 @@ export function LandingScreen() {
         <View style={styles.footer}>
           <View style={styles.brandLockup}>
             <AppLogo size={24} />
-            <Text style={styles.footerBrand}>SULY</Text>
+            <Text style={styles.footerBrand}>Solina</Text>
           </View>
           <Pressable onPress={startLogin} accessibilityRole="button">
             <Text style={styles.footerLink}>{isArabic ? "تسجيل الدخول" : "Sign in"}</Text>

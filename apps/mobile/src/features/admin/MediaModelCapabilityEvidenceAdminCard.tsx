@@ -97,8 +97,8 @@ export function MediaModelCapabilityEvidenceAdminCard({ serviceType, capabilityK
     if(urls.some(url=>url.trim()&&!/^https:\/\//i.test(url.trim()))){setError("روابط الأدلة يجب أن تبدأ بـ https://");return;}
     if(vendor!=="unknown"&&!vendorUrl.trim()){setError("أضف رابط وثائق المزود قبل اعتماد الادعاء.");return;}
     if(provider!=="not_tested"&&!providerUrl.trim()){setError("أضف دليل اختبار المزود قبل تسجيل النتيجة.");return;}
-    if(suly!=="not_tested"&&!sulyUrl.trim()){setError("أضف تقرير اختبار SULY قبل تسجيل النتيجة.");return;}
-    if(suly==="passed"&&provider!=="passed"){setError("لا يمكن اعتماد تكامل SULY قبل نجاح اختبار المزود.");return;}
+    if(suly!=="not_tested"&&!sulyUrl.trim()){setError("أضف تقرير اختبار Solina قبل تسجيل النتيجة.");return;}
+    if(suly==="passed"&&provider!=="passed"){setError("لا يمكن اعتماد تكامل Solina قبل نجاح اختبار المزود.");return;}
     setSaving(true);setError(null);setNotice(null);
     try{
       const {data,error:rpcError}=await supabase.rpc("suly_admin_save_media_model_capability_evidence",{
@@ -115,7 +115,7 @@ export function MediaModelCapabilityEvidenceAdminCard({ serviceType, capabilityK
     finally{setSaving(false);}
   };
   return <View style={styles.card}>
-    <View style={styles.header}><View style={styles.copy}><Text style={styles.title}>{capabilityKey === "transcription" ? "توثيق نماذج تفريغ الصوت" : capabilityKey === "audio_output" ? "توثيق نماذج توليد الصوت" : "توثيق قدرات الصور والفيديو والصوت"}</Text><Text style={styles.sub}>سجل مستقل عن السعر والتفعيل: وثائق المزود، اختبار المزود، وتكامل SULY.</Text></View><Pressable onPress={()=>void load()}><Text style={styles.action}>تحديث</Text></Pressable></View>
+    <View style={styles.header}><View style={styles.copy}><Text style={styles.title}>{capabilityKey === "transcription" ? "توثيق نماذج تفريغ الصوت" : capabilityKey === "audio_output" ? "توثيق نماذج توليد الصوت" : "توثيق قدرات الصور والفيديو والصوت"}</Text><Text style={styles.sub}>سجل مستقل عن السعر والتفعيل: وثائق المزود، اختبار المزود، وتكامل Solina.</Text></View><Pressable onPress={()=>void load()}><Text style={styles.action}>تحديث</Text></Pressable></View>
     <TextInput value={search} onChangeText={setSearch} placeholder="ابحث باسم نموذج الوسائط أو معرّفه" placeholderTextColor={colors.textMuted} style={styles.input}/>
     <View style={styles.wrap}>{visible.map(m=><Pressable key={keyOf(m)} onPress={()=>{setSelectedKey(keyOf(m));setCapability(capabilityKey ?? OPTIONS[m.service_type][0][0]);}} style={[styles.chip,selectedKey===keyOf(m)&&styles.selected]}><Text style={styles.chipText}>{m.display_name} · {m.service_type}</Text></Pressable>)}</View>
     {loading?<ActivityIndicator color={colors.primary}/>:null}
@@ -127,9 +127,9 @@ export function MediaModelCapabilityEvidenceAdminCard({ serviceType, capabilityK
     <Text style={styles.label}>٢. اختبار المزود</Text>
     <View style={styles.wrap}>{TEST.map(([value,label])=><Pressable key={value} onPress={()=>setProvider(value)} style={[styles.chip,provider===value&&styles.selected]}><Text style={styles.chipText}>{label}</Text></Pressable>)}</View>
     <TextInput value={providerUrl} onChangeText={setProviderUrl} placeholder="رابط دليل اختبار المزود https://" placeholderTextColor={colors.textMuted} autoCapitalize="none" style={styles.input}/>
-    <Text style={styles.label}>٣. تكامل SULY</Text>
+    <Text style={styles.label}>٣. تكامل Solina</Text>
     <View style={styles.wrap}>{TEST.map(([value,label])=><Pressable key={value} onPress={()=>setSuly(value)} style={[styles.chip,suly===value&&styles.selected]}><Text style={styles.chipText}>{label}</Text></Pressable>)}</View>
-    <TextInput value={sulyUrl} onChangeText={setSulyUrl} placeholder="رابط تقرير اختبار SULY https://" placeholderTextColor={colors.textMuted} autoCapitalize="none" style={styles.input}/>
+    <TextInput value={sulyUrl} onChangeText={setSulyUrl} placeholder="رابط تقرير اختبار Solina https://" placeholderTextColor={colors.textMuted} autoCapitalize="none" style={styles.input}/>
     <TextInput value={notes} onChangeText={setNotes} placeholder="ملاحظات وقيود (اختياري)" placeholderTextColor={colors.textMuted} style={styles.input} multiline/>
     {error?<Text style={styles.error}>{error}</Text>:null}{notice?<Text style={styles.success}>{notice}</Text>:null}
     <Pressable disabled={saving||loading||!selected} onPress={()=>void save()} style={[styles.save,(saving||loading||!selected)&&styles.disabled]}><Text style={styles.saveText}>{saving?"جارٍ الحفظ…":"حفظ أدلة القدرة"}</Text></Pressable>

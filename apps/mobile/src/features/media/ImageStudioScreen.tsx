@@ -196,7 +196,7 @@ export function ImageStudioScreen() {
         id: result.id, featureKey: "chat", url: result.url,
         mimeType: typeof row.mime_type === "string" ? row.mime_type : null,
         sizeBytes: Number(row.size_bytes ?? 0),
-        filename: typeof row.original_filename === "string" ? row.original_filename : "SULY generated image",
+        filename: typeof row.original_filename === "string" ? row.original_filename : "Solina generated image",
         kind: "image", createdAt: String(row.created_at ?? new Date().toISOString()),
         width: typeof metadata.width === "number" ? metadata.width : null,
         height: typeof metadata.height === "number" ? metadata.height : null,
@@ -222,9 +222,9 @@ export function ImageStudioScreen() {
 
   return <ScrollView style={{ flex: 1, backgroundColor: colors.background }} contentContainerStyle={{ padding: 16, gap: 14, maxWidth: 1000, width: "100%", alignSelf: "center" }} keyboardShouldPersistTaps="handled">
     <View style={{ gap: 4 }}>
-      <Text style={{ color: colors.primary, textAlign, fontSize: 11, fontWeight: "800" }}>SULY CREATIVE</Text>
+      <Text style={{ color: colors.primary, textAlign, fontSize: 11, fontWeight: "800" }}>Solina CREATIVE</Text>
       <Text style={{ color: colors.textPrimary, textAlign, fontSize: 25, fontWeight: "900" }}>{isArabic ? "استوديو الصور" : "Image Studio"}</Text>
-      <Text style={{ color: colors.textSecondary, textAlign, lineHeight: 21 }}>{isArabic ? "حوّل وصفك إلى صورة. اختر نموذج SULY وجودة النتيجة قبل بدء التنفيذ." : "Turn your description into an image. Choose a SULY model and output quality before starting."}</Text>
+      <Text style={{ color: colors.textSecondary, textAlign, lineHeight: 21 }}>{isArabic ? "حوّل وصفك إلى صورة. اختر نموذج Solina وجودة النتيجة قبل بدء التنفيذ." : "Turn your description into an image. Choose a Solina model and output quality before starting."}</Text>
     </View>
 
     {error ? <View style={{ gap: 8, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.error, backgroundColor: colors.surface }}>
@@ -239,7 +239,7 @@ export function ImageStudioScreen() {
       <Text style={{ color: colors.textPrimary, textAlign, fontWeight: "800" }}>{isArabic ? "١. اختر نموذج الصور" : "1. Choose an image model"}</Text>
       {loading ? <ActivityIndicator color={colors.primary} /> : models.length === 0 ? <Text style={{ color: colors.textMuted, textAlign }}>{isArabic ? "لا يوجد نموذج صور متاح حاليًا. سيظهر النموذج هنا بعد ربطه وتفعيله من لوحة الإدارة." : "No image model is currently available. A model will appear here after it is connected and enabled in the admin panel."}</Text> : models.map((model) => <Pressable key={model.id} accessibilityRole="button" accessibilityState={{ selected: selectedModelId === model.id }} onPress={() => setSelectedModelId(model.id)} style={{ borderWidth: 1, borderColor: selectedModelId === model.id ? colors.primary : colors.divider, backgroundColor: selectedModelId === model.id ? colors.surfaceElevated : colors.cardBackground, borderRadius: 12, padding: 12, gap: 3 }}>
         <Text style={{ color: selectedModelId === model.id ? colors.primary : colors.textPrimary, textAlign, fontWeight: "800" }}>{model.display_name} {model.is_default ? (isArabic ? "· موصى به" : "· Recommended") : ""}</Text>
-        <Text style={{ color: colors.textMuted, textAlign, fontSize: 10 }}>{isArabic ? "نموذج SULY للصور" : "SULY image model"}</Text>
+        <Text style={{ color: colors.textMuted, textAlign, fontSize: 10 }}>{isArabic ? "نموذج Solina للصور" : "Solina image model"}</Text>
       </Pressable>)}
 
       <Text style={{ color: colors.textPrimary, textAlign, fontWeight: "800" }}>{isArabic ? "٢. جودة الصورة" : "2. Image quality"}</Text>
@@ -261,7 +261,7 @@ export function ImageStudioScreen() {
     {generating ? <Animated.View style={{ backgroundColor: colors.surface, borderColor: colors.primary, borderWidth: 1, borderRadius: 16, padding: 24, alignItems: "center", gap: 12, transform: [{ scale: breathingScale }] }}>
       <ActivityIndicator size="large" color={colors.primary} />
       <Text style={{ color: colors.primary, fontSize: 17, fontWeight: "900" }}>{isArabic ? "جاري التوليد" : "Generating"}</Text>
-      <Text style={{ color: colors.textSecondary, textAlign: "center", fontSize: 11 }}>{isArabic ? "نموذج SULY يعمل على إنشاء صورتك. اترك المهمة تكمل." : "SULY is creating your image. Let the task finish."}</Text>
+      <Text style={{ color: colors.textSecondary, textAlign: "center", fontSize: 11 }}>{isArabic ? "نموذج Solina يعمل على إنشاء صورتك. اترك المهمة تكمل." : "Solina is creating your image. Let the task finish."}</Text>
     </Animated.View> : null}
 
     {result ? <Animated.View style={{ backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.divider, borderRadius: 16, padding: 12, gap: 10, opacity: resultOpacity }}>

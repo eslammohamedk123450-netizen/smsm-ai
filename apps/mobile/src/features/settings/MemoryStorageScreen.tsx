@@ -110,7 +110,7 @@ export default function MemoryStorageScreen() {
 
       <ScrollView style={styles.root} contentContainerStyle={styles.content}>
         <View style={styles.notice}>
-          <Text style={styles.noticeTitle}>{isArabic ? "ما الذي يتذكره SULY؟" : "What does SULY remember?"}</Text>
+          <Text style={styles.noticeTitle}>{isArabic ? "ما الذي يتذكره Solina؟" : "What does Solina remember?"}</Text>
           <Text style={styles.noticeBody}>{isArabic
             ? "هذه قائمة بالذكريات النصية المحفوظة لحسابك لتحسين المحادثات. يتم جلب سجلات حسابك فقط، ولا تُعرض بيانات حسابات أخرى."
             : "This is the list of text memories saved for your account to improve conversations. Only your account records are requested."}</Text>

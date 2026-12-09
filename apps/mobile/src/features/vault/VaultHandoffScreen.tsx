@@ -69,7 +69,7 @@ export default function VaultHandoffScreen() {
       <View style={[styles.brandRow, { ...kit.rowStyle }]}>
         <AppLogo size={44} />
         <View style={styles.brandText}>
-          <Text style={[styles.brandName, { color: colors.textPrimary, textAlign: kit.align }]}>SULY</Text>
+          <Text style={[styles.brandName, { color: colors.textPrimary, textAlign: kit.align }]}>Solina</Text>
           <Text style={[styles.eyebrow, { color: colors.textMuted, textAlign: kit.align }]}>تسليم بيانات اعتماد</Text>
         </View>
       </View>

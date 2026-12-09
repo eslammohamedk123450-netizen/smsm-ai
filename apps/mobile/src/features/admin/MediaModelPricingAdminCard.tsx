@@ -154,7 +154,7 @@ export function MediaModelPricingAdminCard({ serviceType, capabilityKey, initial
         <Text style={styles.price}>التكلفة {money(row.provider_cost_egp_per_unit)} ج.م ← البيع {money(row.selling_price_egp_per_unit)} ج.م / {serviceLabel[row.service_type]}</Text>
         <View style={styles.statusRow}>
           <Text style={styles.statusOk}>{row.provider_tested ? "تم اختباره لدى المزود" : "غير مختبر لدى المزود"}</Text>
-          <Text style={styles.statusPending}>{row.suly_integration_verified ? "تكامل SULY متحقق" : "تكامل SULY غير متحقق"}</Text>
+          <Text style={styles.statusPending}>{row.suly_integration_verified ? "تكامل Solina متحقق" : "تكامل Solina غير متحقق"}</Text>
           <Text style={styles.version}>v{row.price_version}</Text>
         </View>
       </Pressable>)}
@@ -165,7 +165,7 @@ export function MediaModelPricingAdminCard({ serviceType, capabilityKey, initial
       <Text style={styles.selling}>سعر البيع المتوقع: {money((Number(cost) || 0) * 1.4)} ج.م / {serviceLabel[selected.service_type]}</Text>
       <Pressable disabled={saving} onPress={() => void save()} style={[styles.save, saving && styles.disabled]}><Text style={styles.saveText}>{saving ? "جارٍ الحفظ…" : "حفظ إصدار سعر جديد"}</Text></Pressable>
     </View> : <Text style={styles.hint}>اختر خدمة لتعديل تكلفتها. هذه الأسعار مرجعية ولا تفعّل نموذجًا أو تشغّل خدمة تلقائيًا.</Text>}
-    <Text style={styles.note}>كل النماذج مسجلة كمجرّبة لدى المزود بناءً على تأكيدك. تكامل SULY والتشغيل والفوترة ما زالت غير مفعّلة حتى اجتياز اختبار كل مسار مستقلًا.</Text>
+    <Text style={styles.note}>كل النماذج مسجلة كمجرّبة لدى المزود بناءً على تأكيدك. تكامل Solina والتشغيل والفوترة ما زالت غير مفعّلة حتى اجتياز اختبار كل مسار مستقلًا.</Text>
   </View>;
 }
 

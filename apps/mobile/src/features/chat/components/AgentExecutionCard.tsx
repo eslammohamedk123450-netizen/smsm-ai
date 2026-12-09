@@ -91,7 +91,7 @@ export function AgentExecutionCard({ progress, canCancel = false, cancelPending 
       >
         <View style={styles.iconWrap}><Ionicons name="git-branch-outline" size={18} color={colors.textPrimary} /></View>
         <View style={styles.headerCopy}>
-          <Text style={styles.title}>{isArabic ? "تنفيذ SULY للمهمة" : "SULY task execution"}</Text>
+          <Text style={styles.title}>{isArabic ? "تنفيذ Solina للمهمة" : "Solina task execution"}</Text>
           <Text style={styles.subtitle}>{statusLabel(progress.status, isArabic)}{totalSteps ? ` · ${completedSteps}/${totalSteps}` : ""}</Text>
         </View>
         <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={18} color={colors.textMuted} />
@@ -154,7 +154,7 @@ export function AgentExecutionCard({ progress, canCancel = false, cancelPending 
           ) : null}
 
           {progress.status === "completed" ? <Text style={styles.terminalNote}>{isArabic ? "حُفظت النتيجة في الرد التالي داخل المحادثة." : "The result is saved in the next message in this conversation."}</Text> : null}
-          {progress.status === "failed" ? <Text style={styles.terminalNote}>{isArabic ? "راجع رسالة SULY التالية لمعرفة ما أمكن إنجازه." : "See the following SULY message for what could be completed."}</Text> : null}
+          {progress.status === "failed" ? <Text style={styles.terminalNote}>{isArabic ? "راجع رسالة Solina التالية لمعرفة ما أمكن إنجازه." : "See the following Solina message for what could be completed."}</Text> : null}
           {progress.status === "cancelled" ? <Text style={styles.terminalNote}>{isArabic ? "أكد الخادم إيقاف المهمة." : "The server confirmed that the task was stopped."}</Text> : null}
         </View>
       ) : null}

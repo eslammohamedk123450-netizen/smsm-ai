@@ -24,7 +24,7 @@ export function ModelControlCenterScreen() {
   return <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
     <AdminMobileBreadcrumb />
     <View style={styles.header}>
-      <Text style={styles.eyebrow}>SULY · MODEL CONTROL CENTER</Text>
+      <Text style={styles.eyebrow}>Solina · MODEL CONTROL CENTER</Text>
       <Text style={styles.title}>مركز النماذج والقدرات</Text>
       <Text style={styles.subtitle}>مركز موحد لإدارة سجل النماذج والقدرات والأدلة والتوجيه والتكلفة والاختبارات. كل الأقسام تستخدم السجلات الحالية نفسها دون إنشاء كتالوج موازٍ.</Text>
     </View>

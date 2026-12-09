@@ -15,7 +15,7 @@ type NavItem = { path: string; label: string; labelEn: string; icon: keyof typeo
 type NavGroup = { key: string; label: string; labelEn: string; hint: string; hintEn: string; icon: keyof typeof Ionicons.glyphMap; items: readonly NavItem[] };
 
 const NAV_GROUPS: readonly NavGroup[] = [
-  { key: "overview", label: "نظرة عامة", labelEn: "Overview", hint: "حالة SULY والنشاط التشغيلي", hintEn: "SULY health and operational activity", icon: "home-outline", items: [
+  { key: "overview", label: "نظرة عامة", labelEn: "Overview", hint: "حالة Solina والنشاط التشغيلي", hintEn: "Solina health and operational activity", icon: "home-outline", items: [
     { path: "/admin", label: "لوحة المتابعة", labelEn: "Operational overview", icon: "home-outline" },
   ] },
   { key: "users", label: "المستخدمون والحسابات", labelEn: "Users & Accounts", hint: "الحسابات والاشتراكات", hintEn: "Accounts and subscriptions", icon: "people-outline", items: [
@@ -256,7 +256,7 @@ export function AdminShell() {
 
   return <View style={styles.root}>
     {wide ? <View style={[styles.rail, sidebarCollapsed && styles.railCollapsed]}>
-      <View style={[styles.brand, sidebarCollapsed && styles.brandCollapsed]}><View style={styles.brandBadge}><Text style={styles.brandMark}>S</Text></View>{!sidebarCollapsed ? <View style={styles.brandCopy}><Text style={styles.brandName}>Suly</Text><Text style={styles.brandSub}>SULY CONTROL CENTER</Text></View> : null}</View>
+      <View style={[styles.brand, sidebarCollapsed && styles.brandCollapsed]}><View style={styles.brandBadge}><Text style={styles.brandMark}>S</Text></View>{!sidebarCollapsed ? <View style={styles.brandCopy}><Text style={styles.brandName}>Suly</Text><Text style={styles.brandSub}>Solina CONTROL CENTER</Text></View> : null}</View>
       {!sidebarCollapsed ? <Text style={styles.navCaption}>{isArabic ? "مساحة الإدارة" : "Admin workspace"}</Text> : null}
       <ScrollView style={styles.nav} showsVerticalScrollIndicator={false}>
         {navGroups.map((group) => {

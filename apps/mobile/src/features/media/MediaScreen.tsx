@@ -220,7 +220,7 @@ export function MediaScreen() {
       <View style={styles.headerIdentity}>
         <View style={styles.headerIcon}><Ionicons name="albums-outline" size={23} color={colors.onPrimary} /></View>
         <View style={styles.headerCopy}>
-          <Text style={styles.eyebrow}>SULY WORKSPACE</Text>
+          <Text style={styles.eyebrow}>Solina WORKSPACE</Text>
           <Text style={styles.title}>{isArabic ? "مكتبتك" : "Your Library"}</Text>
         </View>
       </View>

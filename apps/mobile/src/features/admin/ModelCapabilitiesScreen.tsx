@@ -172,7 +172,7 @@ export function ModelCapabilitiesScreen() {
     <AdminMobileBreadcrumb />
     {!selected ? <>
       <View style={styles.header}>
-        <Text style={styles.eyebrow}>SULY · CAPABILITY DIRECTORY</Text>
+        <Text style={styles.eyebrow}>Solina · CAPABILITY DIRECTORY</Text>
         <Text style={styles.title}>قدرات النماذج</Text>
         <Text style={styles.subtitle}>اختر قدرة لفتح صفحتها ورؤية النماذج المرتبطة بها وإضافة نماذج أخرى من كتالوج التطبيق.</Text>
       </View>

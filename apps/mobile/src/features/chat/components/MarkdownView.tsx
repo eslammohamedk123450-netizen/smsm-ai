@@ -173,7 +173,7 @@ function renderBlock(block: MarkdownBlock, index: number, onCopyCode: ((code: st
     </View></ScrollView>
   </View>;
   if (block.type === "agent") return <View key={`agent-${index}`} style={styles.agentCard}>
-    <Text style={styles.agentTitle}>{block.title || "SULY AI"}</Text>
+    <Text style={styles.agentTitle}>{block.title || "Solina AI"}</Text>
     <Text style={styles.agentMessage}>{block.message}</Text>
   </View>;
   if (block.type === "chart") return <View key={`chart-${index}`} style={styles.chartContainer}>

@@ -160,10 +160,10 @@ export function UnifiedModelCapabilitiesAdminCard() {
 
   const save = async (nextReview: ReviewStatus = review) => {
     if(!selectedId) return;
-    if(suly==="passed" && provider!=="passed") { setError("لا يمكن اعتماد نجاح تكامل SULY قبل نجاح اختبار المزود."); return; }
+    if(suly==="passed" && provider!=="passed") { setError("لا يمكن اعتماد نجاح تكامل Solina قبل نجاح اختبار المزود."); return; }
     if(vendor!=="unknown" && !vendorUrl.trim()) { setError("أضف رابط الوثائق الرسمية أولًا."); return; }
     if(provider!=="not_tested" && !providerUrl.trim()) { setError("أضف رابط دليل اختبار المزود أولًا."); return; }
-    if(suly!=="not_tested" && !sulyUrl.trim()) { setError("أضف رابط تقرير اختبار SULY أولًا."); return; }
+    if(suly!=="not_tested" && !sulyUrl.trim()) { setError("أضف رابط تقرير اختبار Solina أولًا."); return; }
     const urls=[vendorUrl,providerUrl,sulyUrl];
     if(urls.some(u=>u.trim() && !/^https:\/\//i.test(u.trim()))) { setError("يجب أن تبدأ روابط الأدلة بـ https://"); return; }
     setSaving(true);setError(null);setNotice(null);
@@ -353,9 +353,9 @@ export function UnifiedModelCapabilitiesAdminCard() {
     <Text style={styles.label}>اختبار المزود</Text>
     <View style={styles.wrap}>{TEST.map(([v,l])=><Pressable key={v} onPress={()=>setProvider(v as TestStatus)} style={[styles.chip,provider===v&&styles.selected]}><Text style={styles.chipText}>{l}</Text></Pressable>)}</View>
     <TextInput value={providerUrl} onChangeText={setProviderUrl} placeholder="رابط/مرجع دليل الاختبار https://" placeholderTextColor={colors.textMuted} autoCapitalize="none" style={styles.input}/>
-    <Text style={styles.label}>اختبار تكامل SULY</Text>
+    <Text style={styles.label}>اختبار تكامل Solina</Text>
     <View style={styles.wrap}>{TEST.map(([v,l])=><Pressable key={v} onPress={()=>setSuly(v as TestStatus)} style={[styles.chip,suly===v&&styles.selected]}><Text style={styles.chipText}>{l}</Text></Pressable>)}</View>
-    <TextInput value={sulyUrl} onChangeText={setSulyUrl} placeholder="رابط تقرير تكامل SULY https://" placeholderTextColor={colors.textMuted} autoCapitalize="none" style={styles.input}/>
+    <TextInput value={sulyUrl} onChangeText={setSulyUrl} placeholder="رابط تقرير تكامل Solina https://" placeholderTextColor={colors.textMuted} autoCapitalize="none" style={styles.input}/>
     <TextInput value={notes} onChangeText={setNotes} placeholder="ملاحظات وقيود الاختبار (اختياري)" placeholderTextColor={colors.textMuted} style={styles.input} multiline/>
     {error?<Text style={styles.error}>{error}</Text>:null}{notice?<Text style={styles.success}>{notice}</Text>:null}
     <View style={styles.actions}>

@@ -50,7 +50,7 @@ export function MainNavigation({ children }: Props) {
                     </Pressable>
                   ) : <View style={styles.headerButton} />}
                   <View style={styles.brand}>
-                    <Text style={[styles.brandName, { color: colors.textPrimary }]}>SULY</Text>
+                    <Text style={[styles.brandName, { color: colors.textPrimary }]}>Solina</Text>
                   </View>
                   <Pressable
                     onPress={isHome ? () => router.push("/settings" as never) : () => { if (router.canGoBack()) router.back(); else router.replace("/home" as never); }}

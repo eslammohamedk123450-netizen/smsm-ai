@@ -185,7 +185,7 @@ export function HomeScreen() {
               <Ionicons name="chatbubble-ellipses-outline" size={25} color={colors.textPrimary} />
             </View>
             <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>{isArabic ? "لا توجد مهام بعد" : "No tasks yet"}</Text>
-            <Text style={[styles.stateText, { color: colors.textSecondary }]}>{isArabic ? "ابدأ أول مهمة مع SULY وستظهر هنا." : "Start your first task with SULY and it will appear here."}</Text>
+            <Text style={[styles.stateText, { color: colors.textSecondary }]}>{isArabic ? "ابدأ أول مهمة مع Solina وستظهر هنا." : "Start your first task with Solina and it will appear here."}</Text>
           </View>
         ) : (
           <View style={styles.taskList}>
@@ -217,7 +217,7 @@ export function HomeScreen() {
                     <Text numberOfLines={1} style={[styles.itemSubtitle, { color: colors.textSecondary }]}>
                       {isTask
                         ? (isArabic ? TASK_STATUS_AR[item.task.status] : TASK_STATUS_EN[item.task.status])
-                        : (isArabic ? "محادثة SULY" : "SULY conversation")}
+                        : (isArabic ? "محادثة Solina" : "Solina conversation")}
                     </Text>
                   </View>
                   <Text style={[styles.itemTime, { color: colors.textMuted }]}>{formatDate(item.updatedAt)}</Text>

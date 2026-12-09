@@ -39,7 +39,7 @@ export function SulyModelProfilesAdminCard() {
       adminService.getProviders(),
     ]);
     if (profileResult.error || modelResult.error || mappingResult.error) {
-      setError("تعذر تحميل إعدادات مستويات SULY. تأكد من تطبيق ترحيل المستويات وصلاحيات الأدمن.");
+      setError("تعذر تحميل إعدادات مستويات Solina. تأكد من تطبيق ترحيل المستويات وصلاحيات الأدمن.");
     } else {
       const enabledProviderIds = new Set((providerRows as Array<{ id: number; enabled: boolean }>).filter((provider) => provider.enabled === true).map((provider) => Number(provider.id)));
       setProfiles((profileResult.data ?? []) as Profile[]);
@@ -71,7 +71,7 @@ export function SulyModelProfilesAdminCard() {
       capabilities_json: profile.capabilities_json,
       updated_at: new Date().toISOString(),
     }).eq("profile_key", profile.profile_key);
-    if (writeError) setError("تعذر حفظ بيانات مستوى SULY.");
+    if (writeError) setError("تعذر حفظ بيانات مستوى Solina.");
     else setNotice(`تم حفظ ${profile.display_name}.`);
     setBusyKey(null);
   };
@@ -79,7 +79,7 @@ export function SulyModelProfilesAdminCard() {
   return <View style={{ backgroundColor: colors.surface, borderColor: colors.divider, borderWidth: 1, borderRadius: 16, padding: 14, gap: 12 }}>
     <View style={{ flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between" }}>
       <View style={{ gap: 3, flex: 1 }}>
-        <Text style={{ color: colors.textPrimary, fontSize: 15, fontWeight: "900", textAlign: "right" }}>ملفات قدرات مستويات SULY</Text>
+        <Text style={{ color: colors.textPrimary, fontSize: 15, fontWeight: "900", textAlign: "right" }}>ملفات قدرات مستويات Solina</Text>
         <Text style={{ color: colors.textMuted, fontSize: 10, textAlign: "right" }}>تحكم في اسم المستوى وقدراته. أهلية النماذج الفعلية تُدار من مركز النماذج عبر allowed_tiers وسلاسل التوجيه.</Text>
       </View>
       <Pressable onPress={() => void load()}><Text style={{ color: colors.primary, fontWeight: "800" }}>تحديث</Text></Pressable>

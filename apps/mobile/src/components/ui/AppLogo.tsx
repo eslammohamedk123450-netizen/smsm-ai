@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { Animated, Easing, Platform, StyleSheet, View } from "react-native";
 const brandImage = require("../../../assets/suly-icon.jpg");
 type Props = { size?: number; accessibilityLabel?: string; isAnimating?: boolean };
-export function AppLogo({ size = 76, accessibilityLabel = "شعار SULY", isAnimating = false }: Props) {
+export function AppLogo({ size = 76, accessibilityLabel = "شعار Solina", isAnimating = false }: Props) {
   const rotation = useRef(new Animated.Value(0)).current;
   const useNativeDriver = Platform.OS !== "web";
   useEffect(() => {

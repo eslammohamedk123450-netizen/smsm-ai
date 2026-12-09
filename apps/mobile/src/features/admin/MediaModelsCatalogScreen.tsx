@@ -144,7 +144,7 @@ export function MediaModelsCatalogScreen() {
         </View>
         <View style={styles.statusCell}>
           <Text style={row.provider_tested ? styles.good : styles.pending}>المزود: {row.provider_tested ? "اختُبر" : "غير مختبر"}</Text>
-          <Text style={row.suly_integration_verified ? styles.good : styles.pending}>SULY: {row.suly_integration_verified ? "متحقق" : "غير متحقق"}</Text>
+          <Text style={row.suly_integration_verified ? styles.good : styles.pending}>Solina: {row.suly_integration_verified ? "متحقق" : "غير متحقق"}</Text>
         </View>
       </View>;
     })}
@@ -178,7 +178,7 @@ export function MediaModelsCatalogScreen() {
           </View>
           <View style={styles.statusCell}>
             <Text style={row.provider_tested ? styles.good : styles.pending}>المزود: {row.provider_tested ? "اختُبر" : "غير مختبر"}</Text>
-            <Text style={row.suly_integration_verified ? styles.good : styles.pending}>SULY: {row.suly_integration_verified ? "متحقق" : "غير متحقق"}</Text>
+            <Text style={row.suly_integration_verified ? styles.good : styles.pending}>Solina: {row.suly_integration_verified ? "متحقق" : "غير متحقق"}</Text>
           </View>
         </View>;
       })}
@@ -188,7 +188,7 @@ export function MediaModelsCatalogScreen() {
       <View style={styles.detailHeader}><Text style={styles.detailTitle}>{LABELS[selected.capability.capability_key] ?? selected.capability.capability_key} · {selected.row.display_name}</Text><Pressable onPress={() => setSelected(null)}><Ionicons name="close-circle-outline" size={21} color={colors.textMuted} /></Pressable></View>
       <Text style={styles.meta}>ادعاء المزود: {STATUS_LABEL[selected.capability.vendor_claim_status]}</Text>
       <Text style={styles.meta}>اختبار المزود: {TEST_LABEL[selected.capability.provider_test_status]}</Text>
-      <Text style={styles.meta}>اختبار تكامل SULY: {TEST_LABEL[selected.capability.suly_test_status]}</Text>
+      <Text style={styles.meta}>اختبار تكامل Solina: {TEST_LABEL[selected.capability.suly_test_status]}</Text>
       {selected.capability.notes ? <Text style={styles.meta}>ملاحظات: {selected.capability.notes}</Text> : null}
       {selected.capability.vendor_evidence_url ? <Text selectable style={styles.meta}>وثائق: {selected.capability.vendor_evidence_url}</Text> : null}
     </View> : null}

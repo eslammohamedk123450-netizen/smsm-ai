@@ -185,7 +185,7 @@ async function handleImageGeneratorRequest(req: Request): Promise<Response> {
   const quality = typeof body.quality === "string" ? body.quality : "standard";
   const requestId = typeof body.request_id === "string" && UUID_RE.test(body.request_id) ? body.request_id : crypto.randomUUID();
   const studioRequest = body.source === "image_studio";
-  if (!studioRequest || conversationId || userMessageId) return json(400, { error: "توليد الصور متاح من استوديو SULY فقط. افتح الاستوديو وأكّد الطلب هناك." });
+  if (!studioRequest || conversationId || userMessageId) return json(400, { error: "توليد الصور متاح من استوديو Solina فقط. افتح الاستوديو وأكّد الطلب هناك." });
   if (!UUID_RE.test(requestId)) return json(400, { error: "معرّف طلب التوليد غير صالح." });
   if (!prompt || prompt.length > 2048) return json(400, { error: "اكتب وصفًا للصورة بين حرف واحد و2048 حرفًا." });
   if (!["economy","standard","high","ultra"].includes(quality)) return json(400, { error: "جودة الصورة المحددة غير مدعومة." });
