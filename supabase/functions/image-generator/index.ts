@@ -2,7 +2,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { handleCorsPreflight, withCors } from "../_shared/cors.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
-import { actualChargeCredits, actualCostUsd, providerEndpointAllowed, validateEnabledMediaPrice } from "./cost.ts";
+import { actualChargeCredits, actualCostUsd, providerEndpointAllowed } from "./cost.ts";
 
 declare const EdgeRuntime: {
   waitUntil(promise: Promise<unknown>): void;
@@ -111,24 +111,6 @@ async function getUserId(service: SupabaseClient<any, "public", any>, req: Reque
   if (error || !data.user) throw new ServiceError(401, "انتهت جلسة الدخول. سجّل الدخول مرة أخرى.");
   return data.user.id;
 }
-async function settleCredits(service: SupabaseClient<any, "public", any>, userId: string, taskId: string, actualCost: number): Promise<boolean> {
-  const { data, error } = await service.rpc("finalize_credits", {
-    p_user_id: userId, p_task_id: taskId, p_actual_cost: actualCost,
-    p_input_tokens: 0, p_output_tokens: 0, p_model_id: null, p_source: "external_image_generation",
-  });
-  if (error) {
-    console.error("Image generation credit settlement is pending.", error.code ?? "database_error");
-    return false;
-  }
-  const result = asRecord(data);
-  if (result.success !== true) return false;
-  const charged = Number(result.charged ?? 0);
-  const settledActual = Number(result.actual_cost ?? 0);
-  // An expired hold is idempotent too, but it is not a successful charge.
-  // Do not report billing as settled unless this exact amount was recorded.
-  return Number.isSafeInteger(charged) && charged === actualCost
-    && Number.isSafeInteger(settledActual) && settledActual === actualCost;
-}
 async function uploadImageToStorage(input: { bytes: Uint8Array; mimeType: string; objectKey: string; service: SupabaseClient<any, "public", any> }): Promise<void> {
   const body = new Blob([input.bytes.slice().buffer as ArrayBuffer], { type: input.mimeType });
   const { error } = await input.service.storage.from(MEDIA_BUCKET).upload(input.objectKey, body, { contentType: input.mimeType, upsert: false });
@@ -211,23 +193,14 @@ async function handleImageGeneratorRequest(req: Request): Promise<Response> {
   const { data: profile, error: profileError } = await service.from("suly_profiles").select("is_banned").eq("id", userId).maybeSingle();
   if (profileError || !profile) return json(403, { error: "تعذر التحقق من حسابك." });
   if (profile.is_banned) return json(403, { error: "هذا الحساب موقوف." });
-  const { data: effectiveTier, error: effectiveTierError } = await service.rpc("suly_effective_subscription_tier", { p_user_id: userId });
-  if (effectiveTierError || typeof effectiveTier !== "string") {
-    console.error("Effective media subscription entitlement verification failed.");
-    return json(503, { error: "تعذر التحقق من صلاحيات الباقة. حاول مرة أخرى." });
-  }
-  const userTier = ["free","lite","pro","max","ultra_team"].includes(effectiveTier) ? effectiveTier : "free";
-
   const { data: existingAsset } = await service.from("global_media_assets").select("id,message_id,metadata")
     .eq("user_id", userId).contains("metadata", { request_id: requestId }).maybeSingle();
   if (existingAsset) {
     const existingMetadata = asRecord(existingAsset.metadata);
-    const existingCharge = Number(existingMetadata.charged_credits ?? 0);
-    const billingSettled = await settleCredits(service, userId, requestId, Number.isSafeInteger(existingCharge) && existingCharge >= 0 ? existingCharge : 0);
     return json(200, {
       success: true, request_id: requestId, media_id: existingAsset.id, message_id: existingAsset.message_id ?? null,
       already_completed: true, metadata: existingMetadata,
-      billing_status: billingSettled ? "settled" : "pending_reconciliation",
+      billing_status: "disabled",
     });
   }
   const { data: existingJob } = await service.from("suly_media_generation_jobs")
@@ -249,23 +222,22 @@ async function handleImageGeneratorRequest(req: Request): Promise<Response> {
   else modelQuery = modelQuery.eq("is_default", true);
   const { data: model, error: modelError } = await modelQuery.maybeSingle();
   if (modelError || !model) return json(503, { error: "لا يوجد نموذج صور خارجي مفعّل. اطلب من المشرف ربط مزود ونموذج صور." });
-  const mediaTierRank: Record<string, number> = { free: 0, lite: 1, pro: 2, max: 3, ultra_team: 4 };
-  const mediaUserRank = mediaTierRank[userTier] ?? 0;
-  const mediaTierAllowed = (model.allowed_tiers ?? []).some((tier: string) =>
-    mediaTierRank[tier] !== undefined && mediaTierRank[tier] <= mediaUserRank);
-  if (!mediaTierAllowed) return json(403, { error: "هذا النموذج غير متاح ضمن اشتراكك الحالي." });
   if (!(model.supported_qualities ?? []).includes(quality)) return json(422, { error: "الجودة المحددة غير مدعومة لهذا النموذج." });
 
   const { data: price, error: priceError } = await service.from("suly_media_generation_prices")
     .select("id,generation_model_id,quality,price_credits,estimated_provider_cost_usd,target_margin,credit_value_egp,usd_to_egp,resolution,enabled,price_version")
     .eq("generation_model_id", model.id).eq("quality", quality).eq("enabled", true).maybeSingle();
-  if (priceError || !price) return json(503, { error: "لم يحدد المشرف سعر هذه الجودة بعد." });
+  if (priceError) return json(503, { error: "تعذر تحميل إعدادات جودة الصورة. حاول مرة أخرى." });
   const typedModel = model as MediaModel;
-  const typedPrice = price as MediaPrice;
-  const priceValidation = validateEnabledMediaPrice(typedPrice);
-  if (!priceValidation.valid) {
-    return json(503, { error: "إعدادات سعر هذه الجودة غير مكتملة أو أقل من تكلفة المزود والهامش المحدد." });
-  }
+  // Plans, credits and price gating are disabled: a missing or disabled price
+  // row must not stop generation. Pricing comes back when the owner sets it.
+  const typedPrice: MediaPrice = price
+    ? price as MediaPrice
+    : {
+      id: "", generation_model_id: model.id, quality, price_credits: 0,
+      estimated_provider_cost_usd: 0, target_margin: 0, credit_value_egp: 0,
+      usd_to_egp: 0, resolution: "1024x1024", enabled: false, price_version: 0,
+    };
 
   const { data: provider, error: providerError } = await service.from("ai_providers")
     .select("base_url,enabled").eq("id", typedModel.provider_id).maybeSingle();
@@ -276,26 +248,14 @@ async function handleImageGeneratorRequest(req: Request): Promise<Response> {
   const { data: apiKey, error: keyError } = await service.rpc("suly_service_get_provider_api_key", { p_provider_id: typedModel.provider_id });
   if (keyError || typeof apiKey !== "string" || !apiKey) return json(503, { error: "مفتاح مزود الصور غير متاح في Vault. راجع إعدادات المزود." });
 
-  const { data: reservation, error: reserveError } = await service.rpc("reserve_credits", {
-    p_user_id: userId, p_task_id: requestId, p_amount: typedPrice.price_credits, p_conversation_id: conversationId || null,
-  });
-  const reserve = asRecord(reservation);
-  if (reserveError) return json(503, { error: "تعذر حجز رصيد توليد الصورة." });
-  if (reserve.success !== true) return json(reserve.error === "insufficient_credits" ? 402 : 409, {
-    error: reserve.error === "insufficient_credits" ? "رصيدك غير كافٍ لتوليد هذه الصورة." : "تعذر حجز رصيد الطلب.",
-    required: reserve.required, balance: reserve.balance,
-  });
-  if (reserve.already_reserved === true) return json(409, { error: "هذا الطلب قيد التنفيذ بالفعل.", request_id: requestId });
-
   const { error: jobInsertError } = await service.from("suly_media_generation_jobs").insert({
     id: requestId, user_id: userId, service_type: "image", generation_model_id: typedModel.id,
     status: "running", prompt, quality, estimated_credits: typedPrice.price_credits,
-    reserved_credits: typedPrice.price_credits, started_at: new Date().toISOString(),
+    reserved_credits: 0, started_at: new Date().toISOString(),
     metadata: { source: studioRequest ? "image_studio" : "chat", price_version: typedPrice.price_version },
   });
   if (jobInsertError) {
-    await settleCredits(service, userId, requestId, 0).catch(() => undefined);
-    return json(503, { error: "تعذر تسجيل مهمة الصورة في المكتبة. تم تحرير الحجز.", request_id: requestId });
+    return json(503, { error: "تعذر تسجيل مهمة الصورة في المكتبة. حاول مرة أخرى.", request_id: requestId });
   }
 
   const runGeneration = async (): Promise<Response> => {
@@ -352,26 +312,28 @@ async function handleImageGeneratorRequest(req: Request): Promise<Response> {
     });
     if (assetError) throw new ServiceError(500, "تم إنشاء الصورة لكن تعذر حفظها في المكتبة.");
 
-    const creditsSettled = await settleCredits(service, userId, requestId, actualCredits);
-    const revenueEgp = creditsSettled ? actualCredits * typedPrice.credit_value_egp : null;
+    // Credits are disabled: nothing is charged, and the company cost ledger
+    // keeps provider cost with zero user revenue until prices return.
+    const chargedCredits = 0;
+    const revenueEgp = null;
     const providerCostEgp = generated.costUsd * typedPrice.usd_to_egp;
     const { error: ledgerError } = await service.from("suly_company_cost_ledger").insert({
       request_id: requestId, user_id: userId, service_type: "image", provider_id: typedModel.provider_id,
       generation_model_id: typedModel.id, provider_model_identifier: typedModel.model_identifier,
       provider_cost_usd: generated.costUsd, cost_status: generated.costConfirmed ? "confirmed" : "estimated",
-      user_credits_charged: creditsSettled ? actualCredits : 0, credit_value_egp: typedPrice.credit_value_egp,
+      user_credits_charged: chargedCredits, credit_value_egp: typedPrice.credit_value_egp,
       usd_to_egp: typedPrice.usd_to_egp, revenue_egp: revenueEgp, provider_cost_egp: providerCostEgp,
       other_cost_egp: 0, gross_profit_egp: revenueEgp === null ? null : revenueEgp - providerCostEgp,
       price_version: String(typedPrice.price_version),
-      metadata: { quality, resolution: typedPrice.resolution, generation_model_id: typedModel.id, provider_request_id: generated.providerRequestId, billing_status: creditsSettled ? "settled" : "pending_reconciliation", requested_credits: actualCredits },
+      metadata: { quality, resolution: typedPrice.resolution, generation_model_id: typedModel.id, provider_request_id: generated.providerRequestId, billing_status: "disabled", requested_credits: actualCredits },
     });
     if (ledgerError && ledgerError.code !== "23505") console.error("Company cost ledger insert failed.", ledgerError.code ?? "database_error");
     await service.from("suly_media_generation_jobs").update({
-      status: "completed", charged_credits: creditsSettled ? actualCredits : 0, provider_cost_usd: generated.costUsd,
+      status: "completed", charged_credits: chargedCredits, provider_cost_usd: generated.costUsd,
       provider_cost_status: generated.costConfirmed ? "confirmed" : "estimated",
       provider_request_id: generated.providerRequestId, output_asset_id: imageId,
       completed_at: new Date().toISOString(), updated_at: new Date().toISOString(),
-      metadata: { source: studioRequest ? "image_studio" : "chat", price_version: typedPrice.price_version, billing_status: creditsSettled ? "settled" : "pending_reconciliation" },
+      metadata: { source: studioRequest ? "image_studio" : "chat", price_version: typedPrice.price_version, billing_status: "disabled" },
     }).eq("id", requestId).eq("user_id", userId);
 
     if (!studioRequest) await service.from("suly_conversations").update({ updated_at: new Date().toISOString() }).eq("id", conversationId).eq("user_id", userId);
@@ -379,8 +341,8 @@ async function handleImageGeneratorRequest(req: Request): Promise<Response> {
       success: true, request_id: requestId, message_id: assistantMessageId, media_id: imageId,
       model: typedModel.display_name,
       estimated_credits: typedPrice.price_credits, requested_credits: actualCredits,
-      charged_credits: creditsSettled ? actualCredits : 0,
-      billing_status: creditsSettled ? "settled" : "pending_reconciliation",
+      charged_credits: chargedCredits,
+      billing_status: "disabled",
     });
   } catch (error) {
     await service.from("suly_media_generation_jobs").update({
@@ -391,7 +353,6 @@ async function handleImageGeneratorRequest(req: Request): Promise<Response> {
     if (assistantMessageId) await service.from("suly_messages").delete().eq("id", assistantMessageId).eq("user_id", userId);
     if (assetId) await service.from("global_media_assets").delete().eq("id", assetId).eq("user_id", userId);
     if (uploadedObjectKey) await removeStoredImage(service, uploadedObjectKey);
-    await settleCredits(service, userId, requestId, 0).catch(() => undefined);
     if (error instanceof ServiceError) return json(error.status, { error: error.message, request_id: requestId });
     console.error("External image generation failed.");
     return json(502, { error: "تعذر إكمال إنشاء الصورة. تم تحرير الحجز عند فشل التنفيذ.", request_id: requestId });

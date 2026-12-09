@@ -25,7 +25,7 @@ describe("conversation title generation", () => {
   });
 
   it("removes activation codes, links, markdown and code fences", () => {
-    const title = summarizeContent("!ACTIVATE_HIMS-ABC123 **لخص** https://example.com \x60\x60\x60js\nconst x=1\n\x60\x60\x60 الملف");
+    const title = summarizeContent("!ACTIVATE_ABC123 **لخص** https://example.com \x60\x60\x60js\nconst x=1\n\x60\x60\x60 الملف");
     expect(title).not.toContain("ACTIVATE");
     expect(title).not.toContain("http");
     expect(title).not.toContain("\x60\x60\x60");

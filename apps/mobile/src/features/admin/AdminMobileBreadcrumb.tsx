@@ -26,7 +26,6 @@ const SECTIONS = [
   { prefix: "/admin/conversations", ar: "النشاط وسجل التدقيق", en: "Activity & Audit" },
   { prefix: "/admin/support", ar: "النشاط وسجل التدقيق", en: "Activity & Audit" },
   { prefix: "/admin/friction", ar: "النشاط وسجل التدقيق", en: "Activity & Audit" },
-  { prefix: "/admin/hims", ar: "HIMS والمحتوى", en: "HIMS & Content" },
   { prefix: "/admin/circuit-breaker", ar: "النظام والأمان", en: "System & Security" },
   { prefix: "/admin/storage", ar: "النظام والأمان", en: "System & Security" },
   { prefix: "/admin/composio", ar: "النظام والأمان", en: "System & Security" },

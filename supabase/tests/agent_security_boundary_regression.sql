@@ -137,16 +137,6 @@ begin
     raise exception 'Conversation share status RPC is missing conversation ownership filtering';
   end if;
 
-  -- HIMS resource access must remain gated by the authenticated active user
-  -- and the HIMS activation flag; never weaken this to role-only access.
-  select pg_get_functiondef('public.suly_my_feature_resources(integer,integer)'::regprocedure)
-    into v_definition;
-  if position('auth.uid()' in v_definition) = 0
-     or position('suly_is_active_user()' in v_definition) = 0
-     or position('hims_activated' in v_definition) = 0 then
-    raise exception 'HIMS resource RPC is missing its active-user/activation boundary';
-  end if;
-
   -- All exposed SECURITY DEFINER functions must pin search_path explicitly.
   select count(*) into v_count
   from pg_proc p

@@ -74,12 +74,12 @@ describe("buildObjectKey", () => {
 
   it("namespaces by feature, month, and user", () => {
     expect(buildObjectKey({
-      featureKey: "hims",
+      featureKey: "library",
       userId: "22222222-2222-2222-2222-222222222222",
       filename: "lecture 1.pdf",
       uniqueId: "abc-123",
       now,
-    })).toBe("hims/2026/11/22222222-2222-2222-2222-222222222222/abc-123-lecture_1.pdf");
+    })).toBe("library/2026/11/22222222-2222-2222-2222-222222222222/abc-123-lecture_1.pdf");
   });
 
   it("sanitizes every segment", () => {
@@ -115,14 +115,14 @@ describe("isSafeObjectKey", () => {
   });
 
   it("accepts a well formed key", () => {
-    expect(isSafeObjectKey("hims/2026/11/user/abc-lecture.pdf")).toBe(true);
+    expect(isSafeObjectKey("library/2026/11/user/abc-lecture.pdf")).toBe(true);
   });
 });
 
 describe("buildPublicUrl", () => {
   it("joins without duplicate slashes", () => {
-    expect(buildPublicUrl("https://cdn.example.test/", "/hims/a.pdf")).toBe("https://cdn.example.test/hims/a.pdf");
-    expect(buildPublicUrl("https://cdn.example.test", "hims/a.pdf")).toBe("https://cdn.example.test/hims/a.pdf");
+    expect(buildPublicUrl("https://cdn.example.test/", "/library/a.pdf")).toBe("https://cdn.example.test/library/a.pdf");
+    expect(buildPublicUrl("https://cdn.example.test", "library/a.pdf")).toBe("https://cdn.example.test/library/a.pdf");
   });
 });
 

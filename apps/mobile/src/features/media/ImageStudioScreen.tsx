@@ -6,7 +6,6 @@ import { useRouter } from "expo-router";
 import { PremiumText as Text } from "../../components/ui/PremiumText";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import { supabase } from "../../lib/supabase/client";
-import { getCurrentCreditBalance } from "../credits/credit-service";
 import { getMediaDeliveryUrl, listMyGenerationJobs, type MediaAsset } from "../media/media-service";
 import { chatService } from "../chat/chat-service";
 import { useAppLocale } from "../../theme/LocaleProvider";
@@ -29,7 +28,6 @@ export function ImageStudioScreen() {
   const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
   const [quality, setQuality] = useState("standard");
   const [prompt, setPrompt] = useState("");
-  const [balance, setBalance] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [openingChat, setOpeningChat] = useState(false);
@@ -61,25 +59,19 @@ export function ImageStudioScreen() {
     setLoading(true);
     setError(null);
     try {
-      const [modelResult, balanceResult] = await Promise.all([
-        supabase.rpc("suly_list_public_image_models"),
-        getCurrentCreditBalance().catch(() => null),
-      ]);
+      const modelResult = await supabase.rpc("suly_list_public_image_models");
       if (modelResult.error) {
         setModels([]);
         setSelectedModelId(null);
-        setBalance(null);
         setError(isArabic ? "تعذر تحميل إعدادات استوديو الصور. أعد المحاولة قبل إنشاء أي صورة." : "Could not load Image Studio settings. Retry before generating an image.");
         return;
       }
       const allowed = (Array.isArray(modelResult.data) ? modelResult.data : []) as Model[];
       setModels(allowed);
       setSelectedModelId((current) => current && allowed.some((model) => model.id === current) ? current : allowed[0]?.id ?? null);
-      setBalance(typeof balanceResult === "number" ? balanceResult : null);
     } catch {
       setModels([]);
       setSelectedModelId(null);
-      setBalance(null);
       setError(isArabic ? "تعذر الاتصال باستوديو الصور. تحقق من الاتصال ثم أعد المحاولة." : "Could not connect to Image Studio. Check your connection and try again.");
     } finally {
       setLoading(false);
@@ -88,14 +80,10 @@ export function ImageStudioScreen() {
   useEffect(() => { void load(); }, [load]);
 
   const selectedModel = models.find((model) => model.id === selectedModelId) ?? null;
-  const availableQualities = selectedModel?.prices.map((price) => price.quality)
-    .filter((item) => selectedModel.supported_qualities.includes(item)) ?? [];
+  const availableQualities = selectedModel?.supported_qualities ?? [];
   const effectiveQuality = availableQualities.includes(quality) ? quality : availableQualities[0] ?? "standard";
-  const selectedPrice = selectedModel?.prices.find((price) => price.quality === effectiveQuality) ?? null;
-  const estimatedCredits = Number(selectedPrice?.price_credits ?? 0);
-  const remainingAfterReserve = balance === null ? null : balance - estimatedCredits;
-  // A missing/zero price is not a free offer: keep generation unavailable until the server publishes a verified positive credit price.
-  const canGenerate = Boolean(selectedModel && selectedPrice && estimatedCredits > 0 && prompt.trim() && !generating && balance !== null);
+  // Plans, credits and price gating are disabled: any enabled model can generate.
+  const canGenerate = Boolean(selectedModel && prompt.trim() && !generating);
 
   const waitForGenerationJob = async (jobId: string) => {
     for (let attempt = 0; attempt < 60; attempt += 1) {
@@ -117,7 +105,7 @@ export function ImageStudioScreen() {
   };
 
   const generate = async () => {
-    if (generationLock.current || !canGenerate || !selectedModel || !selectedPrice || !prompt.trim()) return;
+    if (generationLock.current || !canGenerate || !selectedModel || !prompt.trim()) return;
     generationLock.current = true;
     setGenerating(true); setError(null); setNotice(null); setResult(null);
     try {
@@ -147,7 +135,7 @@ export function ImageStudioScreen() {
         throw new Error(message);
       }
       let mediaId = typeof data.media_id === "string" ? data.media_id : "";
-      let chargedCredits = Number(data.charged_credits ?? estimatedCredits);
+      let chargedCredits = Number(data.charged_credits ?? 0);
       let billingStatus = String(data.billing_status ?? "settled");
       const pendingJobId = typeof data.job_id === "string"
         ? data.job_id
@@ -166,17 +154,14 @@ export function ImageStudioScreen() {
           throw new Error(isArabic ? "اكتملت المهمة دون العثور على ملف الصورة." : "The job completed without a resulting image file.");
         }
         mediaId = completedJob.output_asset_id;
-        chargedCredits = Number(completedJob.charged_credits ?? estimatedCredits);
+        chargedCredits = Number(completedJob.charged_credits ?? 0);
         billingStatus = String(completedJob.metadata?.billing_status ?? "settled");
       }
       if (!mediaId) throw new Error(isArabic ? "لم يرجع محرك الصور نتيجة صالحة." : "The image engine did not return a valid result.");
       const url = await getMediaDeliveryUrl(mediaId);
       setResult({ id: mediaId, url, prompt: prompt.trim(), modelName: selectedModel.display_name, quality: effectiveQuality, credits: chargedCredits, billingStatus });
       setPendingRequest(null);
-      setNotice(billingStatus === "pending_reconciliation"
-        ? (isArabic ? "تم إنشاء الصورة وحفظها. تسوية الرصيد قيد المراجعة؛ لا تعاود إرسال الطلب نفسه." : "Your image was created and saved. Credit reconciliation is under review; do not resubmit the same request.")
-        : (isArabic ? "تم إنشاء الصورة وحفظها تلقائيًا في مكتبتك." : "Your image was created and saved to your Library."));
-      setBalance(await getCurrentCreditBalance().catch(() => null));
+      setNotice(isArabic ? "تم إنشاء الصورة وحفظها تلقائيًا في مكتبتك." : "Your image was created and saved to your Library.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر إكمال توليد الصورة." : "Image generation could not be completed."));
     } finally {
@@ -252,7 +237,7 @@ export function ImageStudioScreen() {
 
     <View style={{ backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.divider, borderRadius: 16, padding: 14, gap: 10 }}>
       <Text style={{ color: colors.textPrimary, textAlign, fontWeight: "800" }}>{isArabic ? "١. اختر نموذج الصور" : "1. Choose an image model"}</Text>
-      {loading ? <ActivityIndicator color={colors.primary} /> : models.length === 0 ? <Text style={{ color: colors.textMuted, textAlign }}>{isArabic ? "لا يوجد نموذج صور متاح حاليًا لاشتراكك. سيظهر النموذج هنا بعد ربطه وتفعيله من لوحة الإدارة." : "No image model is currently available for your plan. A model will appear here after it is connected and enabled in the admin panel."}</Text> : models.map((model) => <Pressable key={model.id} accessibilityRole="button" accessibilityState={{ selected: selectedModelId === model.id }} onPress={() => setSelectedModelId(model.id)} style={{ borderWidth: 1, borderColor: selectedModelId === model.id ? colors.primary : colors.divider, backgroundColor: selectedModelId === model.id ? colors.surfaceElevated : colors.cardBackground, borderRadius: 12, padding: 12, gap: 3 }}>
+      {loading ? <ActivityIndicator color={colors.primary} /> : models.length === 0 ? <Text style={{ color: colors.textMuted, textAlign }}>{isArabic ? "لا يوجد نموذج صور متاح حاليًا. سيظهر النموذج هنا بعد ربطه وتفعيله من لوحة الإدارة." : "No image model is currently available. A model will appear here after it is connected and enabled in the admin panel."}</Text> : models.map((model) => <Pressable key={model.id} accessibilityRole="button" accessibilityState={{ selected: selectedModelId === model.id }} onPress={() => setSelectedModelId(model.id)} style={{ borderWidth: 1, borderColor: selectedModelId === model.id ? colors.primary : colors.divider, backgroundColor: selectedModelId === model.id ? colors.surfaceElevated : colors.cardBackground, borderRadius: 12, padding: 12, gap: 3 }}>
         <Text style={{ color: selectedModelId === model.id ? colors.primary : colors.textPrimary, textAlign, fontWeight: "800" }}>{model.display_name} {model.is_default ? (isArabic ? "· موصى به" : "· Recommended") : ""}</Text>
         <Text style={{ color: colors.textMuted, textAlign, fontSize: 10 }}>{isArabic ? "نموذج SULY للصور" : "SULY image model"}</Text>
       </Pressable>)}
@@ -268,15 +253,9 @@ export function ImageStudioScreen() {
       <TextInput accessibilityLabel={isArabic ? "وصف الصورة" : "Image description"} value={prompt} onChangeText={setPrompt} placeholder={isArabic ? "اكتب وصفًا واضحًا للصورة التي تريد إنشاءها..." : "Describe the image you want to create clearly…"} placeholderTextColor={colors.textMuted} multiline maxLength={2048} textAlignVertical="top" style={{ minHeight: 125, color: colors.textPrimary, backgroundColor: colors.inputBackground, borderColor: colors.inputBorder, borderWidth: 1, borderRadius: 12, padding: 12, textAlign }} />
       <Text style={{ color: colors.textMuted, textAlign, fontSize: 10, lineHeight: 17 }}>{isArabic ? "كلما كان وصفك أدق في تحديد العناصر والألوان والأسلوب والتكوين، ساعد ذلك على الوصول إلى نتيجة أفضل." : "A more precise description of the objects, colors, style, and composition can help produce a better result."}</Text>
 
-      <View style={{ borderTopWidth: 1, borderTopColor: colors.divider, paddingTop: 10, gap: 6 }}>
-        <View style={{ flexDirection: rowDirection, justifyContent: "space-between" }}><Text style={{ color: colors.textSecondary }}>{isArabic ? "السعر التقديري" : "Estimated cost"}</Text><Text style={{ color: colors.primary, fontWeight: "900" }}>{estimatedCredits.toLocaleString(locale)} Credits</Text></View>
-        <View style={{ flexDirection: rowDirection, justifyContent: "space-between" }}><Text style={{ color: colors.textSecondary }}>{isArabic ? "رصيدك الحالي" : "Current balance"}</Text><Text style={{ color: colors.textPrimary, fontWeight: "700" }}>{balance === null ? "—" : balance.toLocaleString(locale)}</Text></View>
-        <View style={{ flexDirection: rowDirection, justifyContent: "space-between" }}><Text style={{ color: colors.textSecondary }}>{isArabic ? "الرصيد بعد الحجز" : "Balance after reservation"}</Text><Text style={{ color: remainingAfterReserve !== null && remainingAfterReserve < 0 ? colors.error : colors.textPrimary, fontWeight: "700" }}>{remainingAfterReserve === null ? "—" : remainingAfterReserve.toLocaleString(locale)}</Text></View>
-      </View>
       <Pressable accessibilityRole="button" accessibilityState={{ disabled: !canGenerate }} disabled={!canGenerate} onPress={() => void generate()} style={{ backgroundColor: colors.primary, borderRadius: 12, padding: 14, opacity: canGenerate ? 1 : 0.45, alignItems: "center" }}>
         <Text style={{ color: colors.onPrimary, fontWeight: "900" }}>{generating ? (isArabic ? "جاري تجهيز طلبك…" : "Preparing your request…") : result ? (isArabic ? "إعادة توليد الصورة" : "Generate again") : (isArabic ? "تأكيد وإنشاء الصورة" : "Confirm and generate")}</Text>
       </Pressable>
-      <Text style={{ color: colors.textMuted, textAlign, fontSize: 10, lineHeight: 17 }}>{isArabic ? "قد يسمح النظام ببدء المهمة ضمن حد الرصيد السالب الذي يحدده المشرف. سيتم التحقق من الحد الفعلي عند تأكيد الطلب." : "The system may allow a task within the negative-credit limit configured by an administrator. The actual limit is checked when you confirm."}</Text>
     </View>
 
     {generating ? <Animated.View style={{ backgroundColor: colors.surface, borderColor: colors.primary, borderWidth: 1, borderRadius: 16, padding: 24, alignItems: "center", gap: 12, transform: [{ scale: breathingScale }] }}>
@@ -288,8 +267,7 @@ export function ImageStudioScreen() {
     {result ? <Animated.View style={{ backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.divider, borderRadius: 16, padding: 12, gap: 10, opacity: resultOpacity }}>
       <Text style={{ color: colors.textPrimary, textAlign, fontWeight: "900" }}>{isArabic ? "الصورة الناتجة" : "Generated image"}</Text>
       <Image source={{ uri: result.url }} resizeMode="contain" style={{ width: "100%", aspectRatio: 1, borderRadius: 12, backgroundColor: colors.surfaceElevated }} />
-      <Text style={{ color: colors.textSecondary, textAlign: "right", fontSize: 10 }}>{result.modelName} · {qualityLabel(result.quality)} · {result.credits} Credits</Text>
-      {result.billingStatus === "pending_reconciliation" ? <Text style={{ color: colors.warning, textAlign, fontSize: 10 }}>{isArabic ? "تسوية الرصيد قيد المراجعة" : "Credit reconciliation is under review"}</Text> : null}
+      <Text style={{ color: colors.textSecondary, textAlign: "right", fontSize: 10 }}>{result.modelName} · {qualityLabel(result.quality)}</Text>
       <View style={{ flexDirection: rowDirection, flexWrap: "wrap", gap: 8 }}>
         <Pressable accessibilityRole="button" accessibilityLabel={isArabic ? "فتح أو تنزيل الصورة" : "Open or download image"} onPress={() => void Linking.openURL(result.url)} style={{ borderWidth: 1, borderColor: colors.divider, borderRadius: 9, padding: 10 }}><Text style={{ color: colors.textPrimary, fontSize: 11 }}>{isArabic ? "فتح / تنزيل الصورة" : "Open / download image"}</Text></Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel={isArabic ? "نسخ رابط الصورة" : "Copy image link"} onPress={() => void copyResultLink()} style={{ borderWidth: 1, borderColor: colors.divider, borderRadius: 9, padding: 10 }}><Text style={{ color: colors.textPrimary, fontSize: 11 }}>{isArabic ? "نسخ رابط الصورة" : "Copy image link"}</Text></Pressable>

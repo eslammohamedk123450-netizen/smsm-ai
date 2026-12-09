@@ -320,12 +320,14 @@ async function main(req: Request): Promise<Response> {
     p_tokens: reserveEstimate,
   });
   const reservationError = reservationRpcError ? { message: reservationRpcError.message } : null;
-  const reservation = Array.isArray(reservationData) ? asRecord(reservationData[0]) : asRecord(reservationData);
+  let reservation = Array.isArray(reservationData) ? asRecord(reservationData[0]) : asRecord(reservationData);
   if (reservationError) {
     const message = reservationError.message.toLowerCase();
     if (message.includes("task_in_progress") || message.includes("task_id_conflict")) return json({ error: message.includes("task_id_conflict") ? "task_id_conflict" : "task_in_progress" }, 409);
-    if (message.includes("daily_")) return json({ error: "daily_limit_reached" }, 429);
-    return json({ error: "Daily brain limit could not be checked" }, 500);
+    // Plans, credits and daily allowances are disabled while the product is
+    // being built. An unavailable usage hold must not block the task; provider
+    // usage is still recorded by the worker.
+    reservation = { allowed: true };
   }
   if (reservation.already_completed === true) {
     let stored: Record<string, unknown> = {};
@@ -355,74 +357,14 @@ async function main(req: Request): Promise<Response> {
   if (reservation.allowed !== true) {
     const reservationReason = cleanText(reservation.error, 100);
     if (reservationReason === "task_in_progress" || reservationReason === "task_id_conflict") return json({ error: reservationReason }, 409);
-    return json({ error: reservationReason || "daily_limit_reached" }, 429);
+    // A daily allowance may no longer refuse work; only concurrency conflicts above do.
   }
 
   if (!internalWorker && body.mode === "enqueue") {
     const objective = cleanText(body.objective ?? body.message);
-    // Reserve the maximum credit exposure before the queue can execute any provider call.
-    // Final settlement later uses provider-reported tokens from agent_step_usage.
-    const { data: creditPricing, error: creditPricingError } = await admin
-      .from("suly_credit_pricing")
-      .select("enabled,minimum_request_credits,input_credits_per_1k_tokens,output_credits_per_1k_tokens")
-      .eq("id", 1)
-      .maybeSingle();
-    if (creditPricingError || !creditPricing || creditPricing.enabled !== true) {
-      await admin.rpc("brain_finalize_usage", { p_task_id: taskId, p_actual_tokens: 0, p_status: "failed" });
-      return json({ error: "Agent credit pricing is unavailable" }, 503);
-    }
-    const inputRate = Math.max(0, Math.floor(Number(creditPricing.input_credits_per_1k_tokens) || 0));
-    const outputRate = Math.max(0, Math.floor(Number(creditPricing.output_credits_per_1k_tokens) || 0));
-    const minimumCredits = Math.max(1, Math.floor(Number(creditPricing.minimum_request_credits) || 0));
-    const walletReservation = Math.max(minimumCredits, Math.ceil(reserveEstimate * Math.max(inputRate, outputRate) / 1000));
-    if (!Number.isSafeInteger(walletReservation) || walletReservation <= 0 || walletReservation > 1000000000) {
-      await admin.rpc("brain_finalize_usage", { p_task_id: taskId, p_actual_tokens: 0, p_status: "failed" });
-      return json({ error: "Agent credit reservation exceeds the safe limit" }, 422);
-    }
-    const { data: creditReservationData, error: creditReservationError } = await admin.rpc("reserve_credits", {
-      p_user_id: userId,
-      p_task_id: taskId,
-      p_amount: walletReservation,
-      p_conversation_id: null,
-    });
-    let creditReservation = asRecord(creditReservationData);
-    if (creditReservationError) {
-      // Resolve an ambiguous RPC response by checking the idempotent hold;
-      // never release the Brain reservation if the wallet outcome is unknown.
-      const { data: existingHold, error: holdLookupError } = await admin
-        .from("suly_credit_holds")
-        .select("reserved_amount,status")
-        .eq("task_id", taskId)
-        .eq("user_id", userId)
-        .maybeSingle();
-      if (holdLookupError) return json({ error: "Agent credit reservation outcome is unknown; retry safely" }, 503);
-      if (existingHold?.status === "held") {
-        creditReservation = { success: true, already_reserved: true, reserved_amount: existingHold.reserved_amount };
-      } else {
-        await admin.rpc("brain_finalize_usage", { p_task_id: taskId, p_actual_tokens: 0, p_status: "failed" });
-        return json({ error: "Agent credit reservation failed" }, 503);
-      }
-    }
-    if (creditReservation.success !== true) {
-      await admin.rpc("brain_finalize_usage", { p_task_id: taskId, p_actual_tokens: 0, p_status: "failed" });
-      const insufficient = creditReservation.error === "insufficient_credits";
-      return json({
-        error: insufficient ? "insufficient_credits" : "Agent credit reservation failed",
-        required: creditReservation.required ?? walletReservation,
-        balance: creditReservation.balance ?? null,
-      }, insufficient ? 402 : 503);
-    }
-
+    // Plans and credits are disabled: no wallet reservation gates a Brain task.
+    // The wallet tables and their data stay in place for when pricing returns.
     const releaseEnqueueReservations = async () => {
-      await admin.rpc("finalize_credits", {
-        p_user_id: userId,
-        p_task_id: taskId,
-        p_actual_cost: 0,
-        p_input_tokens: 0,
-        p_output_tokens: 0,
-        p_model_id: null,
-        p_source: "brain_enqueue_rollback",
-      });
       await admin.rpc("brain_finalize_usage", { p_task_id: taskId, p_actual_tokens: 0, p_status: "failed" });
     };
 

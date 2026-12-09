@@ -38,7 +38,6 @@ A table name containing `unified`, `registry`, `ledger`, or `canonical` is not p
 | Rewarded ads | Reward claims table exists, but client claiming is paused and authenticated execution of the claim RPC is revoked | No active reward credit issuance should be exposed until server-side AdMob SSV/callback verification is implemented and tested. |
 | Audit and analytics | Multiple domain event/financial/audit tables | Aggregate them into reporting views; do not replace source ledgers with a new unverified analytics table. |
 | Admin roles | One broad `suly_is_admin()` predicate in observed enforcement | The seven proposed role groups are not implemented as granular RBAC. Require owner-approved role definitions and server-side enforcement before enabling them. |
-| HIMS | Existing feature activation, resource and media contracts | Preserve HIMS as a first-class core domain. No retirement or replacement. |
 
 ## 3. Models and capability architecture
 
@@ -257,7 +256,6 @@ Observed source records are domain-specific:
 - Image generation: `image-generator` verifies user, ban state, effective subscription, model/provider/quality/price, reserves Credits, reads provider secret server-side, writes asset/job/cost records and settles credits. Admin model/price catalog remains separate from the chat model catalog.
 - Model health/circuit breaker: `model-health-check` supports admin manual probes and scheduled secret-authenticated probes; runtime health restriction state is read by `ai-router`.
 - Users/access: `suly_profiles` and `suly_credit_accounts` feed the user admin screen; ban changes use `suly_admin_set_user_banned`; subscription grants use a separate RPC. Admin accounts cannot be banned through that RPC.
-- HIMS: feature flags, activation code hashes, feature activation records, resources and private media; preserve the existing student and admin flows.
 
 ## 10. Permissions decision
 
@@ -276,7 +274,6 @@ Consequences:
 - No migration rename, delete, reorder, squash, repair or apply is authorized by this blueprint.
 - Any future schema change must be forward-only and separately reviewed after a complete local-to-remote reconciliation.
 - Keep existing compatibility triggers until all consumers and deployed state are proven migrated.
-- Do not remove HIMS, old chat/media catalog tables, wallet history, or legacy Brain structures as incidental cleanup.
 - The blueprint itself changes documentation only.
 
 ## 12. Required owner decisions before implementation
@@ -291,7 +288,6 @@ Consequences:
 8. Approve AdMob SSV integration, reward amounts/limits/campaign policy and whether rewards remain paused until then.
 9. Approve analytics retention, privacy and access policy.
 10. Approve Owner/Super Admin/AI Operations/Finance/Ads Operations/Support/Analyst role capabilities and any approval workflow for sensitive changes.
-11. Confirm HIMS ownership, retention, activation and content-management requirements; preserve current behavior by default.
 
 ## 13. Explicitly not done
 

@@ -32,8 +32,8 @@ export interface MediaAsset {
   metadata: Record<string, unknown>;
 }
 export interface PickedMedia { part: UploadFilePart; kind: MediaKind; width?: number; height?: number; sourceBytes: number; }
-function normalizeFeatureKey(value: string | undefined): "chat" | "support" | "hims" | "general" {
-  return value === "chat" || value === "support" || value === "hims" || value === "general" ? value : "general";
+function normalizeFeatureKey(value: string | undefined): "chat" | "support" | "general" {
+  return value === "chat" || value === "support" || value === "general" ? value : "general";
 }
 function filenameFromUri(uri: string, fallback: string): string {
   const clean = uri.split("?")[0];

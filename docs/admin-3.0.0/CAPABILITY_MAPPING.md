@@ -196,7 +196,6 @@
 | Image generation | `MediaGenerationModelsAdminScreen`, `image-generator` | Media models/prices, provider metadata, user tier and wallet | Admin media model/price save; server creates jobs/assets/cost records | User JWT + ban/tier checks; service role for provider key/storage; Credit reservation/finalization RPCs | Vault, provider, media prices, jobs, global assets, Storage | Keep dedicated media execution configuration linked to shared model identity | Price validation, tier access, provider endpoint allowlist, idempotency, settlement/recovery, asset privacy | Supported protocols, model activation evidence and price governance |
 | Model health/circuit breaker | `ModelControlCenterScreen`, `model-health-check` | Health, probe state/logs, attempts and router settings | Admin reset/manual test; scheduled probe writes | Manual JWT + `suly_is_admin()`; scheduled Vault secret; server-side service role | Providers, models, Vault, probe RPCs | Keep health state separate from model catalog identity | Unauthorized manual test, secret schedule auth, probe idempotency, auto-restriction recovery | Alert thresholds and who may reset restrictions |
 | Users and access | `AdminUsersCommandScreen`, admin service | `suly_profiles`, `suly_credit_accounts`, subscriptions and transactions | Ban/unban RPC, credit adjustment RPC, subscription grant RPC | Broad admin predicate; ban RPC protects admin accounts; financial RPCs require reason/idempotency | Auth, wallet, subscription history, audit | Keep user identity in profiles; role/access must be a separate RBAC system | IDOR, admin-account protection, bulk action partial failure, credit adjustment idempotency | Granular access, owner-only account changes, privacy scope |
-| HIMS | `HimsAdminScreen`, student HIMS app and feature backend | Admin code/resource RPCs; student `suly_my_feature_status` and `suly_my_feature_resources` | Activation-code create/enable and resource upsert RPCs; media upload tagged HIMS | Admin predicate for admin RPCs; activation function service-role-only; user feature checks server-side | Feature flags, profile activation fields, code hashes, usage limits, media asset storage | Preserve as a first-class system and keep current student/admin contracts | HIMS activation collision, resource isolation, media privacy, code hash-only, expiry/use limits | HIMS product owner approves content lifecycle and code policy; no silent retirement |
 
 ## 9. Permission matrix — proposed roles versus actual enforcement
 
@@ -243,7 +242,6 @@ The current repository does not implement the seven proposed role groups as dist
 | `ai_models` | Chat/Agent routing, model health, text price references | Do not retire until router, admin, tests and history no longer depend on integer model IDs |
 | `suly_model_registry` | Unified admin catalog and capability review | Treat as identity projection until runtime consumers move |
 | Wallet tables and RPCs | Chat, Agent, image generation, daily allowance, rewards (currently paused) | Every mutation must be idempotent and produce a corresponding journal record |
-| `global_media_assets` + Storage | Chat, HIMS, support, generated media | Keep private object delivery and owner/feature checks |
 | `admin_audit_logs` | Admin mutations across domains | Never store secrets or full sensitive payloads in before/after snapshots |
 | Migration history | All database-backed domains | No schema work until duplicate-version and remote/local reconciliation is approved |
 
@@ -263,7 +261,6 @@ The current repository does not implement the seven proposed role groups as dist
 | Ads & Rewards | AdMob identifiers and paused rewarded-ad flow |
 | Analytics & Reports | Request events, attempts, health/probes, finance, audit, friction and feedback aggregates |
 | Users & Access | Users, ban/unban, subscription grant, future server RBAC |
-| HIMS | Existing HIMS admin and student feature; preserve contracts |
 | System & Audit | Storage, custom page builder, audit log, maintenance/feature settings |
 
 ## 12. Migration/compatibility prerequisites
@@ -273,7 +270,6 @@ The current repository does not implement the seven proposed role groups as dist
 3. Define canonical source contracts for model identity, capabilities, routing, price books, wallet and subscriptions.
 4. Add compatibility reads/writes only where a named caller requires them; avoid creating new unbounded dual-write paths.
 5. Migrate one caller family at a time, prove parity, then retire the old path in a separate approved migration.
-6. Preserve HIMS, support privacy, private media access, and all financial history.
 
 ## 13. Required owner decisions
 
@@ -285,7 +281,6 @@ The current repository does not implement the seven proposed role groups as dist
 - Approve AdMob SSV, reward amounts, limits and campaign policy.
 - Approve granular RBAC permissions and owner-only approvals.
 - Approve retention and privacy scope for analytics, audit, support and conversation data.
-- Confirm HIMS content/code ownership and lifecycle.
 
 ## 14. Verification status and non-actions
 

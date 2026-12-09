@@ -2,7 +2,7 @@
 //
 // The backend never hard-codes a feature name. It asks the database which
 // features exist, which profile column each one maps to, and which resource
-// links belong to them. HIMS is one row in that registry; adding a second
+// links belong to them. Each feature is one row in that registry; adding a
 // feature is a data operation.
 
 import { interpretActivationResponse, type ActivationResult } from "./activation_command.ts";

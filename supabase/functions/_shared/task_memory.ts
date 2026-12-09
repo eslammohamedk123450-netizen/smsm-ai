@@ -1,7 +1,7 @@
 // Global infrastructure: vector memory for user tasks.
 //
-// Every meaningful user task (chat request, HIMS lecture request, future
-// features) is distilled into an embedding and stored once. Any agent can then
+// Every meaningful user task (chat request, media request, future features)
+// is distilled into an embedding and stored once. Any agent can then
 // retrieve it, regardless of which feature created it.
 
 import { buildContentHash, containsSensitiveText, normalizeFeatureKey } from "./prompt_keys.ts";
