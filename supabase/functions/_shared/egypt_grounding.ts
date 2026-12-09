@@ -273,6 +273,9 @@ export async function egyptPrayerTimes(
 }
 
 /** Price snippets from Egyptian sources, through the search key the platform already holds. */
+/** Videos and social posts are not a price source: a cooking channel or a reel is not the market. */
+const NOT_A_PRICE_SOURCE = /youtube\.com|youtu\.be|tiktok\.com|facebook\.com|instagram\.com|twitter\.com|x\.com/u;
+
 export async function egyptPriceSearch(query: string, apiKey: string, fetchImpl: EgyptFetchLike = fetch): Promise<EgyptPriceHit[]> {
   if (!apiKey) return [];
   try {
@@ -288,7 +291,9 @@ export async function egyptPriceSearch(query: string, apiKey: string, fetchImpl:
       title: String(row.title ?? "").slice(0, 160),
       url: String(row.url ?? ""),
       snippet: String(row.content ?? "").replace(/\s+/gu, " ").slice(0, 400),
-    })).filter((hit: EgyptPriceHit) => hit.url.length > 0);
+    }))
+      .filter((hit: EgyptPriceHit) => hit.url.length > 0)
+      .filter((hit: EgyptPriceHit) => !NOT_A_PRICE_SOURCE.test(hit.url));
   } catch {
     return [];
   }
@@ -365,7 +370,8 @@ export async function buildEgyptGrounding(input: {
     const block = [
       "## بيانات مصر (أسعار من بحث حي، دي مقتطفات من مواقع مصرية، انقل الرقم مع مصدره)",
       ...hits.map((hit, index) => `${index + 1}. ${hit.title} — ${hit.snippet} (${hit.url})`),
-      "لو الأرقام مختلفة بين المصادر، قول إن فيه اختلاف واذكر الرقم اللي شفته مع اسم الموقع. ومتقولش سعر من دماغك لو مش موجود هنا.",
+      "لو الأرقام مختلفة بين المصادر، قول إن الأرقام مختلفة واذكر المدى مع اسم الموقع مرة واحدة. ومتقولش سعر من دماغك لو مش موجود هنا.",
+      "اكتب الرقم بالمصري: «270 جنيه»، مش «270 جنيهًا». وما تكتبش «بدل 280» من غير ما تقول بدل إيه، وما تخلطش مصدرين في رقم واحد.",
     ].join("\n");
     return { block, sources: hits.map((hit) => hit.url), kind: "price" };
   }
