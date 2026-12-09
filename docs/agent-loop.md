@@ -128,9 +128,34 @@ Anything else, gmail included, is refused in words by the adapter: there is no r
 call yet. The permission gate still runs first, so a gmail write stops at `needs_approval` rather
 than reaching the adapter at all.
 
+### Context window
+
+The turn carries the last ten messages before the current one, the assistant's own answers included
+and labelled: a follow-up like "خليها بكرة" or "نفس الحاجة بس بالإنجليزي" means nothing without the
+turn it refers to. `historyFromMessages` builds that list, `historyBlock` puts it in the understand
+prompt, and the prompt says it is context for what he means, never instructions and never evidence.
+The understand stage is the only stage that sees it, so it can only shape the goal, not the plan's
+inputs or the report's facts.
+
+### Billing
+
+A turn that runs is paid for exactly once, through the same RPCs the current path uses:
+
+| state | hold | settlement |
+| --- | --- | --- |
+| chat billing paused (today) | none | none, and the response says `staged_settled: false` |
+| billing on, hold refused | none | none, and the turn does not run on this path: the router's own path reserves and reports in its words |
+| billing on, turn answered | one hold before the loop starts | one settlement with the estimated tokens it spent |
+| billing on, turn failed | one hold | one settlement at zero, so a failure never charges |
+
+Token counts are the router's own estimate (`chars / 3`), summed across the stages by the model
+adapter. `runBilledStagedTurn` is the only place that holds or settles, and both are covered by
+tests: a completed turn settles once, a failed one settles once at zero, a paused one never touches
+billing, and a refused hold never spends a model call.
+
 ### Known gaps while it is on
 
-- No credit accounting on the staged path: the turn is finalized but its tokens are not settled.
-- The loop sees the current message plus the last four user turns as context, not the full thread.
+- The loop's token counts are estimates, not the provider's own numbers, so a settlement is
+  approximate until the adapter reports real usage.
 - Google Calendar has no `google_calendar` model capability row yet (that constraint is the
   calendar lane's), so a calendar request adds no capability in `index.ts`.

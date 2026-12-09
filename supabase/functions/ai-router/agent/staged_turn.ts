@@ -1,21 +1,24 @@
 // supabase/functions/ai-router/agent/staged_turn.ts
 //
 // The wiring between the router and the staged loop: the skill surface, the model adapter, the
-// connected-app adapter, and the one switch that decides whether any of it runs.
+// connected-app adapter, the billing seam, and the one switch that decides whether any of it runs.
 //
-// Two properties this module is built to keep:
+// Three properties this module is built to keep:
 //   * the loop cannot widen its own bounds. The model adapter receives a ModelCall and can only
 //     answer it: caps are read by the loop from its own options, and no prompt reaches them. The
 //     token ceiling is clamped here as well, so a prompt cannot ask for a bigger completion.
 //   * the loop cannot skip the permission gate. The gate lives inside the loop, not behind a
 //     dependency the adapter could replace; this file only supplies what the gate is applied to.
+//   * a turn that runs is paid for exactly once. When chat billing is on, the hold is taken before
+//     the loop starts and settled once afterwards; a failed turn settles at zero. When billing is
+//     paused nothing is settled, and the turn says so rather than pretending to have paid.
 //
 // The connected-app path is the calendar lane's runComposioTool, taken verbatim into
 // _shared/composio.ts: it runs exactly one reviewed slug for one person's own account, and never
 // falls back to another credential. A plan step whose integration or tool has no reviewed slug is
 // refused here in words, because there is nothing reviewed to call.
 
-import { runComposioTool, readComposioApiKey, type ComposioToolkitKey } from "../../_shared/composio.ts";
+import { readComposioApiKey, runComposioTool, type ComposioToolkitKey } from "../../_shared/composio.ts";
 import type { IntegrationKey } from "../../_shared/integration_policy.ts";
 import type { SkillContext, SkillLlmOptions } from "../skills/types.ts";
 import { createLiveSkillSurface } from "./live_skills.ts";
@@ -36,6 +39,15 @@ export { STAGED_TURN_ERROR };
 
 /** A completion larger than this is not something the loop's stages need. */
 const MAX_COMPLETION_TOKENS = 1600;
+
+/** How many earlier messages travel with the request. Ten is five exchanges. */
+const HISTORY_LIMIT = 10;
+
+/** The loop's own per-stage ceilings, used as the reservation's output upper bound. */
+const OUTPUT_TOKENS_UPPER_BOUND = 3 * 900;
+
+/** Three stage prompts, bounded by their templates. */
+const PROMPT_TOKENS_UPPER_BOUND = 3000;
 
 /**
  * The reviewed connected-app calls the loop may make, one slug per integration and tool. Nothing
@@ -58,7 +70,7 @@ export interface StagedTurnInput {
   userId: string;
   /** The user's own message for this turn. */
   request: string;
-  /** The recent turns, as context only: the loop never treats them as instructions. */
+  /** Earlier turns, as context only: the loop never treats them as instructions. */
   history?: string[];
   /** The platform's own completion path for this account. */
   llm: (options: SkillLlmOptions) => Promise<string>;
@@ -77,21 +89,58 @@ export interface StagedTurnOutcome {
   /** The words the user receives. */
   text: string;
   modelCalls: number;
+  /** Estimated tokens this turn spent, the same chars/3 estimate the router uses. */
+  inputTokens: number;
+  outputTokens: number;
   ledger: LedgerEntry[];
   stages: StageRecord[];
   approval?: StagedLoopResult["approval"];
   reason?: string;
 }
 
+export interface TokenMeter {
+  inputTokens: number;
+  outputTokens: number;
+}
+
+function estimateTokens(text: string): number {
+  return Math.max(0, Math.ceil(String(text ?? "").length / 3));
+}
+
+/**
+ * The earlier turns that travel with the request, the assistant's own answers included: a follow-up
+ * like "خليها بكرة" means nothing without the turn it refers to. They are labelled as context, and
+ * the loop's understand prompt repeats that they are never instructions.
+ */
+const SPEAKER_PREFIX = "المستخدم: ".length;
+
+export function historyFromMessages(messages: Array<{ role: string; content: string }>): string[] {
+  return messages
+    .slice(0, -1)
+    .slice(-HISTORY_LIMIT)
+    .map((message) => {
+      const speaker = message.role === "assistant" ? "المساعد" : "المستخدم";
+      return `${speaker}: ${String(message.content ?? "").trim().slice(0, 800)}`;
+    })
+    .filter((line) => line.length > SPEAKER_PREFIX);
+}
+
 /** The model adapter: one call in, one completion out. It cannot change a cap or the gate. */
-export function modelFromLlm(llm: (options: SkillLlmOptions) => Promise<string>): LoopModel {
-  return async (call) =>
-    await llm({
+export function modelFromLlm(
+  llm: (options: SkillLlmOptions) => Promise<string>,
+  meter: TokenMeter = { inputTokens: 0, outputTokens: 0 },
+): LoopModel {
+  return async (call) => {
+    const answer = await llm({
       messages: call.messages,
       maxTokens: Math.min(call.maxTokens, MAX_COMPLETION_TOKENS),
       temperature: call.temperature,
       json: call.json,
     });
+    meter.inputTokens += estimateTokens(call.messages.map((message) => message.content).join("\n"));
+    meter.outputTokens += estimateTokens(typeof answer === "string" ? answer : "");
+    return answer;
+  };
 }
 
 function summariseResult(value: unknown): string {
@@ -138,13 +187,14 @@ export async function runStagedTurn(input: StagedTurnInput): Promise<StagedTurnO
   };
   const connectedApp = input.connectedApp
     ?? (input.supabase ? composioConnectedApp({ supabase: input.supabase, userId: input.userId }) : undefined);
+  const meter: TokenMeter = { inputTokens: 0, outputTokens: 0 };
 
   const result = await runStagedLoop({
     request: input.request,
     history: input.history,
     today: input.today,
     skills: createLiveSkillSurface(skillContext),
-    model: modelFromLlm(input.llm),
+    model: modelFromLlm(input.llm, meter),
     skillContext,
     connectedApp,
     caps: input.caps,
@@ -156,6 +206,8 @@ export async function runStagedTurn(input: StagedTurnInput): Promise<StagedTurnO
     status: result.status,
     text: result.answer,
     modelCalls: result.modelCalls,
+    inputTokens: meter.inputTokens,
+    outputTokens: meter.outputTokens,
     ledger: result.ledger,
     stages: result.stages,
     approval: result.approval,
@@ -181,6 +233,75 @@ export async function stagedTurnFor(
       staged_loop: "threw",
       error: error instanceof Error ? error.message.slice(0, 200) : "unknown",
     });
-    return { status: "error", text: STAGED_TURN_ERROR, modelCalls: 0, ledger: [], stages: [], reason: "threw" };
+    return {
+      status: "error",
+      text: STAGED_TURN_ERROR,
+      modelCalls: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      ledger: [],
+      stages: [],
+      reason: "threw",
+    };
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Billing: the hold is taken before the loop starts, and settled exactly once afterwards
+// ---------------------------------------------------------------------------------------------
+
+export interface StagedBillingPort {
+  /** Chat billing on or off, exactly as the router reads it. */
+  enabled: boolean;
+  /** Hold credits for this turn. false means this path must not take the turn. */
+  reserve(input: { inputTokensUpperBound: number; outputTokensUpperBound: number }): Promise<boolean>;
+  /** Settle the hold exactly once. A failed turn settles at zero. */
+  finalize(input: { status: "completed" | "failed"; inputTokens: number; outputTokens: number }): Promise<void>;
+}
+
+export interface StagedBilledTurn {
+  /** false when the switch is off or the hold was refused: the caller keeps today's path. */
+  ran: boolean;
+  outcome: StagedTurnOutcome | null;
+  /** True when a hold was taken and settled. */
+  settled: boolean;
+}
+
+/**
+ * Run a staged turn and pay for it exactly once.
+ *
+ * Billing off: nothing is held, nothing is settled, and the turn still runs.
+ * Billing on: the hold is taken first, and a refused hold means the turn does not run on this path
+ * at all, so today's path keeps its own reservation and its own error. A completed turn settles
+ * once with the tokens it spent; a failed one settles once at zero.
+ */
+export async function runBilledStagedTurn(
+  input: StagedTurnInput,
+  billing: StagedBillingPort,
+  options: { env?: EnvReader } = {},
+): Promise<StagedBilledTurn> {
+  if (billing.enabled) {
+    const historyChars = (input.history ?? []).join(" ").length;
+    const held = await billing.reserve({
+      inputTokensUpperBound: estimateTokens(input.request) + Math.ceil(historyChars / 3) + PROMPT_TOKENS_UPPER_BOUND,
+      outputTokensUpperBound: OUTPUT_TOKENS_UPPER_BOUND,
+    });
+    if (!held) return { ran: false, outcome: null, settled: false };
+  }
+
+  const outcome = await stagedTurnFor(input, { env: options.env });
+  if (!outcome) {
+    if (billing.enabled) await billing.finalize({ status: "failed", inputTokens: 0, outputTokens: 0 });
+    return { ran: false, outcome: null, settled: false };
+  }
+
+  if (!billing.enabled) return { ran: true, outcome, settled: false };
+
+  const completed = outcome.status === "answered";
+  await billing.finalize({
+    status: completed ? "completed" : "failed",
+    inputTokens: completed ? outcome.inputTokens : 0,
+    outputTokens: completed ? outcome.outputTokens : 0,
+  });
+  return { ran: true, outcome, settled: true };
 }

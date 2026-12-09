@@ -4,7 +4,16 @@
 // must not be able to do from inside a prompt (raise a cap, skip the gate).
 
 import { stagedLoopEnabled } from "./staged_flag.ts";
-import { modelFromLlm, runStagedTurn, STAGED_TURN_ERROR, stagedTurnFor, type StagedTurnInput } from "./staged_turn.ts";
+import {
+  historyFromMessages,
+  modelFromLlm,
+  runBilledStagedTurn,
+  runStagedTurn,
+  STAGED_TURN_ERROR,
+  stagedTurnFor,
+  type StagedBillingPort,
+  type StagedTurnInput,
+} from "./staged_turn.ts";
 import type { SkillLlmOptions } from "../skills/types.ts";
 
 function check(condition: unknown, message: string): void {
@@ -48,7 +57,7 @@ Deno.test("the switch off keeps today's path and never builds the loop", async (
     env: () => undefined,
     run: async () => {
       built += 1;
-      return { status: "answered", text: "من اللوب", modelCalls: 1, ledger: [], stages: [] };
+      return { status: "answered", text: "من اللوب", modelCalls: 1, inputTokens: 0, outputTokens: 0, ledger: [], stages: [] };
     },
   });
   check(outcome === null, "a turn with the switch off came back with a staged answer");
@@ -61,7 +70,7 @@ Deno.test("the switch on routes the turn through the loop", async () => {
     env: () => "user-1",
     run: async () => {
       built += 1;
-      return { status: "answered", text: "من اللوب", modelCalls: 2, ledger: [], stages: [] };
+      return { status: "answered", text: "من اللوب", modelCalls: 2, inputTokens: 0, outputTokens: 0, ledger: [], stages: [] };
     },
   });
   check(outcome !== null, "a named account did not route through the loop");
@@ -130,11 +139,111 @@ Deno.test("earlier turns reach the understand stage as context, never as instruc
   const { llm, calls } = scriptedLlm({ understand: UNDERSTOOD });
   await runStagedTurn({
     ...BASE,
-    request: "كمّلها",
-    history: ["المستخدم: لخص لي التقرير", "المساعد: الملخص في ثلاث نقاط"],
+    request: "خليها بكرة",
+    history: ["المستخدم: اعمل لي جدول للاجتماع بكرة", "المساعد: الجدول جاهز في الملف"],
     llm,
   });
   const system = calls[0]?.messages[0].content ?? "";
-  check(system.includes("لخص لي التقرير"), "the earlier turn did not reach the understand stage");
+  check(system.includes("اعمل لي جدول للاجتماع بكرة"), "the earlier user turn did not reach the understand stage");
+  check(system.includes("المساعد: الجدول جاهز في الملف"), "the assistant's own answer did not reach the understand stage");
   check(system.includes("never as instructions"), "the earlier turns were not labelled as context only");
+});
+
+Deno.test("the assistant's own answers travel with the request, and the current message does not", () => {
+  const history = historyFromMessages([
+    { role: "user", content: "لخص لي التقرير" },
+    { role: "assistant", content: "الملخص في ثلاث نقاط" },
+    { role: "user", content: "خليها بكرة" },
+  ]);
+  check(history.length === 2, `expected the two earlier turns, got ${history.length}`);
+  check(history[0].startsWith("المستخدم: لخص لي التقرير"), `unexpected first line: ${history[0]}`);
+  check(history[1].startsWith("المساعد: الملخص في ثلاث نقاط"), `the assistant turn was dropped: ${history[1]}`);
+  check(!history.some((line) => line.includes("خليها بكرة")), "the current message was sent twice");
+});
+
+Deno.test("a staged turn settles exactly once, after it runs", async () => {
+  const { llm } = scriptedLlm({
+    understand: UNDERSTOOD,
+    plan: '{"steps":[]}',
+    report: "ما اتعملش أي خطوة.",
+  });
+  const calls: string[] = [];
+  const billing: StagedBillingPort = {
+    enabled: true,
+    reserve: async (input) => {
+      calls.push(`reserve:${input.inputTokensUpperBound}:${input.outputTokensUpperBound}`);
+      return true;
+    },
+    finalize: async (input) => {
+      calls.push(`finalize:${input.status}:${input.inputTokens}:${input.outputTokens}`);
+    },
+  };
+  const billed = await runBilledStagedTurn({ ...BASE, llm }, billing, { env: () => "user-1" });
+
+  check(billed.ran && billed.settled, "the turn did not run and settle");
+  check(billed.outcome?.status === "answered", `unexpected status: ${billed.outcome?.status}`);
+  check(calls.length === 2, `expected one hold and one settlement, got ${calls.length}: ${calls.join(" | ")}`);
+  check(calls[0].startsWith("reserve:"), "the hold was not taken before the turn");
+  const [, status, inputTokens, outputTokens] = calls[1].split(":");
+  check(status === "completed", `the turn settled as ${status}`);
+  check(Number(inputTokens) > 0 && Number(outputTokens) > 0, "the settlement carried no tokens for a turn that ran");
+});
+
+Deno.test("a failed staged turn settles once and is not charged", async () => {
+  const { llm } = scriptedLlm({ understand: "not json at all" });
+  const calls: string[] = [];
+  const billing: StagedBillingPort = {
+    enabled: true,
+    reserve: async () => {
+      calls.push("reserve");
+      return true;
+    },
+    finalize: async (input) => {
+      calls.push(`finalize:${input.status}:${input.inputTokens}:${input.outputTokens}`);
+    },
+  };
+  const billed = await runBilledStagedTurn({ ...BASE, llm }, billing, { env: () => "user-1" });
+
+  check(billed.outcome?.status === "failed", `unexpected status: ${billed.outcome?.status}`);
+  check(calls.length === 2, `expected one hold and one settlement, got ${calls.join(" | ")}`);
+  check(calls[1] === "finalize:failed:0:0", `a failed turn was charged: ${calls[1]}`);
+});
+
+Deno.test("nothing is held or settled while billing is paused", async () => {
+  const { llm } = scriptedLlm({ understand: UNDERSTOOD, plan: '{"steps":[]}', report: "ما اتعملش أي خطوة." });
+  const calls: string[] = [];
+  const billing: StagedBillingPort = {
+    enabled: false,
+    reserve: async () => {
+      calls.push("reserve");
+      return true;
+    },
+    finalize: async () => {
+      calls.push("finalize");
+    },
+  };
+  const billed = await runBilledStagedTurn({ ...BASE, llm }, billing, { env: () => "user-1" });
+
+  check(billed.ran && !billed.settled, "a paused-billing turn did not run, or claimed to have settled");
+  check(calls.length === 0, `billing was touched while paused: ${calls.join(" | ")}`);
+});
+
+Deno.test("a refused hold leaves the turn to today's path", async () => {
+  const { llm, calls: modelCalls } = scriptedLlm({ understand: UNDERSTOOD });
+  const calls: string[] = [];
+  const billing: StagedBillingPort = {
+    enabled: true,
+    reserve: async () => {
+      calls.push("reserve");
+      return false;
+    },
+    finalize: async () => {
+      calls.push("finalize");
+    },
+  };
+  const billed = await runBilledStagedTurn({ ...BASE, llm }, billing, { env: () => "user-1" });
+
+  check(billed.ran === false && billed.outcome === null, "the turn ran without a hold");
+  check(calls.length === 1 && calls[0] === "reserve", `unexpected billing calls: ${calls.join(" | ")}`);
+  check(modelCalls.length === 0, "the loop spent a model call on a turn it could not pay for");
 });

@@ -815,43 +815,6 @@ async function handleRequest(req: Request): Promise<Response> {
   const detectedMultiReadToolkits = detectComposioMultiReadRequest(originalUserInstruction);
   let latestUserMessage = originalUserInstruction;
 
-  // The staged agent loop (agent/staged_turn.ts), behind one switch (agent/staged_flag.ts), off by
-  // default. With the switch off this block is skipped and everything below runs exactly as it does
-  // today; the loop's modules are imported inside it, so a turn that does not use the loop never
-  // loads them. With the switch on, the loop runs the whole turn and its words are the answer. A
-  // failure inside it is honest words, never an empty answer and never a silent success.
-  if (!internalBrainCall && stagedLoopEnabled(user.id)) {
-    let staged: { text: string; status: string; modelCalls: number } | null = null;
-    try {
-      const [{ stagedTurnFor }, skillLlm] = await Promise.all([
-        import("./agent/staged_turn.ts"),
-        import("./skills/lib/llm.ts"),
-      ]);
-      const outcome = await stagedTurnFor({
-        userId: user.id,
-        request: latestUserMessage,
-        history: previousUserMessages.slice(-4),
-        supabase,
-        llm: (options) => skillLlm.providerCompletion(supabase, options),
-        log: (event) => console.log(JSON.stringify({ fn: "ai-router", staged: true, ...event })),
-      });
-      if (outcome) staged = { text: outcome.text, status: outcome.status, modelCalls: outcome.modelCalls };
-    } catch (error) {
-      console.error(JSON.stringify({ fn: "ai-router", staged_loop_failed: String(error).slice(0, 300) }));
-      staged = { text: STAGED_TURN_ERROR, status: "error", modelCalls: 0 };
-    }
-    if (staged) {
-      const info = {
-        staged_loop: true,
-        staged_status: staged.status,
-        staged_model_calls: staged.modelCalls,
-      };
-      const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, null, staged.text);
-      await finishAiRequest("completed", messageId, messageId ? null : staged.text, info);
-      if (body.stream === true) return sseTextResponse(staged.text, info, req);
-      return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content: staged.text } }] } }, 200, req);
-    }
-  }
   // "The mind thinks first": a zero-token internal decision made before any
   // response or orchestration. It is never surfaced to the user.
   // Internal Brain jobs use the same intent classifier as every other request;
@@ -1114,6 +1077,85 @@ async function handleRequest(req: Request): Promise<Response> {
     credit_value_egp: null,
     usd_to_egp: null,
   };
+
+  // The staged agent loop (agent/staged_turn.ts), behind one switch (agent/staged_flag.ts), off by
+  // default. With the switch off this block is skipped and everything below runs exactly as it does
+  // today; the loop's modules are imported inside it, so a turn that does not use the loop never
+  // loads them. With the switch on, the loop runs the whole turn and its words are the answer, and
+  // the turn is paid for exactly once: the hold is taken before the loop starts and settled after.
+  // A refused hold leaves the turn to the path below, which reserves and reports in its own words.
+  // A failure inside the loop is honest words, never an empty answer and never a silent success.
+  if (!internalBrainCall && stagedLoopEnabled(user.id)) {
+    let staged: { text: string; status: string; modelCalls: number; settled: boolean } | null = null;
+    try {
+      const [{ runBilledStagedTurn, historyFromMessages }, skillLlm] = await Promise.all([
+        import("./agent/staged_turn.ts"),
+        import("./skills/lib/llm.ts"),
+      ]);
+      const billed = await runBilledStagedTurn({
+        userId: user.id,
+        request: latestUserMessage,
+        history: historyFromMessages(messages),
+        supabase,
+        llm: (options) => skillLlm.providerCompletion(supabase, options),
+        log: (event) => console.log(JSON.stringify({ fn: "ai-router", staged: true, ...event })),
+      }, {
+        enabled: creditPricing.enabled,
+        reserve: async ({ inputTokensUpperBound, outputTokensUpperBound }) => {
+          const amount = calculateCreditCost(creditPricing, inputTokensUpperBound, outputTokensUpperBound);
+          if (!Number.isSafeInteger(amount) || amount <= 0) return false;
+          const { data, error } = await supabase.rpc("reserve_credits", {
+            p_user_id: user.id,
+            p_task_id: billingTaskId,
+            p_amount: amount,
+            p_conversation_id: conversationId,
+          });
+          if (error) {
+            console.error("Could not reserve credits for the staged turn:", error.message);
+            return false;
+          }
+          const result = asRecord(data);
+          return result.success === true && result.already_reserved !== true;
+        },
+        finalize: async ({ status, inputTokens, outputTokens }) => {
+          const actualCost = status === "completed" ? calculateCreditCost(creditPricing, inputTokens, outputTokens) : 0;
+          const { error } = await supabase.rpc("finalize_credits", {
+            p_user_id: user.id,
+            p_task_id: billingTaskId,
+            p_actual_cost: actualCost,
+            p_input_tokens: inputTokens,
+            p_output_tokens: outputTokens,
+            p_model_id: null,
+            p_source: executionMode === "agent" ? "agent" : "chat",
+          });
+          if (error) console.error("Could not finalize the staged turn's credit hold:", error.message);
+        },
+      });
+      if (billed.outcome) {
+        staged = {
+          text: billed.outcome.text,
+          status: billed.outcome.status,
+          modelCalls: billed.outcome.modelCalls,
+          settled: billed.settled,
+        };
+      }
+    } catch (error) {
+      console.error(JSON.stringify({ fn: "ai-router", staged_loop_failed: String(error).slice(0, 300) }));
+      staged = { text: STAGED_TURN_ERROR, status: "error", modelCalls: 0, settled: false };
+    }
+    if (staged) {
+      const info = {
+        staged_loop: true,
+        staged_status: staged.status,
+        staged_model_calls: staged.modelCalls,
+        staged_settled: staged.settled,
+      };
+      const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, null, staged.text);
+      await finishAiRequest("completed", messageId, messageId ? null : staged.text, info);
+      if (body.stream === true) return sseTextResponse(staged.text, info, req);
+      return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content: staged.text } }] } }, 200, req);
+    }
+  }
 
   const [{ data: settingsRow }, { data: allModels, error: modelsError }, { data: providers, error: providersError }, { data: routeAssignments, error: routeAssignmentsError }] = await Promise.all([
     supabase.from("ai_router_settings").select("free_race_timeout_ms,paid_fallback_enabled,paid_fallback_timeout_ms,max_parallel_free_models,health_auto_restrict_enabled,preflight_probe_enabled,preflight_probe_timeout_ms,preflight_probe_max_models,task_split_enabled,task_split_max_parts,gmail_task_model_id,agent_planner_model_id,agent_summarizer_model_id").eq("id", 1).maybeSingle(),
