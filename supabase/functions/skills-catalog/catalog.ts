@@ -225,11 +225,14 @@ function unmetRequirement(need: string, probe: CatalogProbe): string | null {
  * A requirement as the person reads it: the words the off-reason already uses, never a variable
  * name, a table, a bucket, a path or a function. The raw string stays on the skill spec, where the
  * matching above uses it; only the copy that leaves the server is rewritten.
+ *
+ * A connected-account need comes back empty: the reason line on that same row already says it, and
+ * a screen that prints both would show one sentence twice.
  */
 function needWords(need: string): string {
   const tokens = secretTokens(need);
   if (tokens.length > 0) return [...new Set(tokens.map(secretWords))].join(" و ");
-  if (CONNECTED_ACCOUNT_NEED.test(need)) return CONNECT_ACCOUNT_REASON;
+  if (CONNECTED_ACCOUNT_NEED.test(need)) return "";
   return ADAPTATION_REASON;
 }
 
@@ -259,7 +262,7 @@ function describe(skill: SkillSpec, probe: CatalogProbe, state: CatalogState, ga
     available: reasonAr === null,
     reasonAr,
     billingMode,
-    needs: needs.map(needWords),
+    needs: needs.map(needWords).filter((words) => words.length > 0),
   };
 }
 
