@@ -11,6 +11,7 @@ import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift } from
 import { buildPersonalContextBlocks, cacheScopeForPersonalContext } from "../_shared/user_identity.ts";
 import { loadStatedFacts } from "../_shared/user_facts.ts";
 import { loadSkillCostGate } from "../_shared/skill_cost_gate.ts";
+import { buildDeliveryDirective } from "../_shared/file_and_link_intent.ts";
 import { answerVaultChatQuestion, vaultChatInstruction } from "../_shared/vault_chat_context.ts";
 import { buildLearnedSkillsContext, extractExplicitSkillLearningRequest, makeSkillTitle, searchLearnedSkills, storeLearnedSkillCandidate } from "../_shared/learned_skills.ts";
 import { normalizeFeatureKey } from "../_shared/prompt_keys.ts";
@@ -1838,9 +1839,12 @@ async function handleRequest(req: Request): Promise<Response> {
   const profileName = typeof profile.full_name === "string" && profile.full_name.trim() ? profile.full_name : null;
   const accountName = profileName ?? accountMetadataName;
   const personalContextBlocks = buildPersonalContextBlocks(accountName, statedFacts);
+  // A request for a file or about a link carries the exact tool to use, so the planner cannot answer
+  // with prose instead of a file or claim it cannot open a link the app can read.
+  const deliveryDirective = buildDeliveryDirective(latestUserMessage);
   const personalCacheScope = cacheScopeForPersonalContext(personalContextBlocks);
   const contextBlocks = (basicChatOnly
-    ? [...personalContextBlocks, featureSystemContext, vaultChatInstruction()]
+    ? [...personalContextBlocks, deliveryDirective, featureSystemContext, vaultChatInstruction()]
     : [
       ...personalContextBlocks,
       buildMemoryContext(taskMemory.memories),
@@ -1852,6 +1856,7 @@ async function handleRequest(req: Request): Promise<Response> {
         ].join("\n")
         : null,
       learnedSkillsContext,
+      deliveryDirective,
       featureSystemContext,
     ]).filter((block): block is string => typeof block === "string" && block.length > 0);
   if (contextBlocks.length > 0) {
