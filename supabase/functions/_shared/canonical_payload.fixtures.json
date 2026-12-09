@@ -1,13 +1,79 @@
 {
-  "about": "Parity fixtures for canonicalPayload() in integration_policy.ts. Any other implementation (the mobile client, an edge function, a review tool) must reproduce `canonical` byte for byte for each `input`, and the pairs in `equivalent` must canonicalize to the same string. Generated from the shipped function on 2026-12-09.",
+  "about": "The approved-payload contract: the canonical form, the shape for every toolkit, and the pairs that must match or differ. Any implementation (the mobile client, an edge function, a review tool) must reproduce `canonical` byte for byte for each `input`. Generated from the shipped function on 2026-12-09.",
+  "canonicalRules": [
+    "keys sorted at every level, including nested objects",
+    "strings trimmed",
+    "arrays whose items are all strings sorted; any other array keeps its order",
+    "undefined keys dropped, null kept as null",
+    "numbers and booleans untouched, never coerced",
+    "JSON.stringify with no spaces",
+    "anything that is not an object is canonicalised as itself"
+  ],
+  "shapes": [
+    {
+      "action": "gmail.send",
+      "required": ["to", "subject", "body"],
+      "optional": ["cc"],
+      "case": "gmail send with cc",
+      "rule": "One payload shape from card to send. The vendor's argument names are produced by the mapper at execution, after the comparison, and never appear in this payload."
+    },
+    {
+      "action": "drive.share",
+      "required": ["file_id", "email", "role"],
+      "optional": [],
+      "case": "drive share",
+      "rule": "A grant names one file, one person and one role. A public link is not this shape: it is hand back."
+    },
+    {
+      "action": "drive.delete",
+      "required": ["file_id"],
+      "optional": [],
+      "case": "drive delete",
+      "rule": "A delete names the file and nothing else. It is hand back, so this shape is here for the card, not for execution."
+    },
+    {
+      "action": "calendar.timed_event",
+      "required": ["title", "start", "end", "guests"],
+      "optional": ["all_day"],
+      "case": "calendar timed event with guests",
+      "rule": "A timed event must carry end. Guests are always guests, never attendees, and an empty list is written as []."
+    },
+    {
+      "action": "calendar.all_day_event",
+      "required": ["title", "start", "guests", "all_day"],
+      "optional": [],
+      "case": "calendar all-day event",
+      "rule": "end is not required when all_day is true."
+    },
+    {
+      "action": "github.commit",
+      "required": ["repo", "branch", "path", "content", "message"],
+      "optional": [],
+      "case": "github commit",
+      "rule": "A commit names the repo, the branch, the file, the content and the message."
+    },
+    {
+      "action": "github.issue",
+      "required": ["repo", "title", "body"],
+      "optional": [],
+      "case": "github issue",
+      "rule": "An issue names the repo, the title and the body."
+    }
+  ],
   "cases": [
     { "name": "gmail send", "input": { "to": "sara@example.com", "subject": "الاجتماع", "body": "اتأجل لبكرة" }, "canonical": "{\"body\":\"اتأجل لبكرة\",\"subject\":\"الاجتماع\",\"to\":\"sara@example.com\"}" },
     { "name": "gmail send, different field order", "input": { "body": "اتأجل لبكرة", "subject": "الاجتماع", "to": "sara@example.com" }, "canonical": "{\"body\":\"اتأجل لبكرة\",\"subject\":\"الاجتماع\",\"to\":\"sara@example.com\"}" },
     { "name": "gmail send, padded body", "input": { "to": "sara@example.com", "subject": "الاجتماع", "body": "  اتأجل لبكرة " }, "canonical": "{\"body\":\"اتأجل لبكرة\",\"subject\":\"الاجتماع\",\"to\":\"sara@example.com\"}" },
+    { "name": "gmail send with cc", "input": { "to": "sara@example.com", "cc": "mona@example.com", "subject": "الاجتماع", "body": "اتأجل لبكرة" }, "canonical": "{\"body\":\"اتأجل لبكرة\",\"cc\":\"mona@example.com\",\"subject\":\"الاجتماع\",\"to\":\"sara@example.com\"}" },
     { "name": "drive share", "input": { "file_id": "1AbC", "email": "ahmed@example.com", "role": "reader" }, "canonical": "{\"email\":\"ahmed@example.com\",\"file_id\":\"1AbC\",\"role\":\"reader\"}" },
-    { "name": "calendar invite", "input": { "title": "مراجعة", "start": "2026-12-10T17:00:00+02:00", "guests": ["a@x.com", "b@x.com"] }, "canonical": "{\"guests\":[\"a@x.com\",\"b@x.com\"],\"start\":\"2026-12-10T17:00:00+02:00\",\"title\":\"مراجعة\"}" },
-    { "name": "calendar invite, guest order swapped", "input": { "title": "مراجعة", "start": "2026-12-10T17:00:00+02:00", "guests": ["b@x.com", "a@x.com"] }, "canonical": "{\"guests\":[\"a@x.com\",\"b@x.com\"],\"start\":\"2026-12-10T17:00:00+02:00\",\"title\":\"مراجعة\"}" },
-    { "name": "calendar invite, one guest added", "input": { "title": "مراجعة", "start": "2026-12-10T17:00:00+02:00", "guests": ["a@x.com", "b@x.com", "c@x.com"] }, "canonical": "{\"guests\":[\"a@x.com\",\"b@x.com\",\"c@x.com\"],\"start\":\"2026-12-10T17:00:00+02:00\",\"title\":\"مراجعة\"}" },
+    { "name": "drive delete", "input": { "file_id": "1AbC" }, "canonical": "{\"file_id\":\"1AbC\"}" },
+    { "name": "calendar timed event with guests", "input": { "title": "مراجعة", "start": "2026-12-10T17:00:00+02:00", "end": "2026-12-10T18:00:00+02:00", "guests": ["a@x.com", "b@x.com"] }, "canonical": "{\"end\":\"2026-12-10T18:00:00+02:00\",\"guests\":[\"a@x.com\",\"b@x.com\"],\"start\":\"2026-12-10T17:00:00+02:00\",\"title\":\"مراجعة\"}" },
+    { "name": "calendar timed event, guest order swapped", "input": { "title": "مراجعة", "start": "2026-12-10T17:00:00+02:00", "end": "2026-12-10T18:00:00+02:00", "guests": ["b@x.com", "a@x.com"] }, "canonical": "{\"end\":\"2026-12-10T18:00:00+02:00\",\"guests\":[\"a@x.com\",\"b@x.com\"],\"start\":\"2026-12-10T17:00:00+02:00\",\"title\":\"مراجعة\"}" },
+    { "name": "calendar timed event, one guest added", "input": { "title": "مراجعة", "start": "2026-12-10T17:00:00+02:00", "end": "2026-12-10T18:00:00+02:00", "guests": ["a@x.com", "b@x.com", "c@x.com"] }, "canonical": "{\"end\":\"2026-12-10T18:00:00+02:00\",\"guests\":[\"a@x.com\",\"b@x.com\",\"c@x.com\"],\"start\":\"2026-12-10T17:00:00+02:00\",\"title\":\"مراجعة\"}" },
+    { "name": "calendar timed event, one hour later", "input": { "title": "مراجعة", "start": "2026-12-10T17:00:00+02:00", "end": "2026-12-10T19:00:00+02:00", "guests": ["a@x.com", "b@x.com"] }, "canonical": "{\"end\":\"2026-12-10T19:00:00+02:00\",\"guests\":[\"a@x.com\",\"b@x.com\"],\"start\":\"2026-12-10T17:00:00+02:00\",\"title\":\"مراجعة\"}" },
+    { "name": "calendar all-day event", "input": { "title": "إجازة", "start": "2026-12-11", "guests": [], "all_day": true }, "canonical": "{\"all_day\":true,\"guests\":[],\"start\":\"2026-12-11\",\"title\":\"إجازة\"}" },
+    { "name": "github commit", "input": { "repo": "eslammohamedk123450-netizen/smsm-ai", "branch": "feat/x", "path": "docs/a.md", "content": "# a", "message": "docs: a" }, "canonical": "{\"branch\":\"feat/x\",\"content\":\"# a\",\"message\":\"docs: a\",\"path\":\"docs/a.md\",\"repo\":\"eslammohamedk123450-netizen/smsm-ai\"}" },
+    { "name": "github issue", "input": { "repo": "eslammohamedk123450-netizen/smsm-ai", "title": "زر الحفظ ما بيشتغلش", "body": "لما بضغط حفظ ما بيحصلش حاجة" }, "canonical": "{\"body\":\"لما بضغط حفظ ما بيحصلش حاجة\",\"repo\":\"eslammohamedk123450-netizen/smsm-ai\",\"title\":\"زر الحفظ ما بيشتغلش\"}" },
     { "name": "payment, amount as a number", "input": { "merchant": "shop.example", "amount": 250, "currency": "EGP" }, "canonical": "{\"amount\":250,\"currency\":\"EGP\",\"merchant\":\"shop.example\"}" },
     { "name": "payment, amount as a string", "input": { "merchant": "shop.example", "amount": "250", "currency": "EGP" }, "canonical": "{\"amount\":\"250\",\"currency\":\"EGP\",\"merchant\":\"shop.example\"}" },
     { "name": "null field kept", "input": { "to": "a@x.com", "cc": null, "body": "hi" }, "canonical": "{\"body\":\"hi\",\"cc\":null,\"to\":\"a@x.com\"}" },
@@ -18,11 +84,13 @@
   "equivalent": [
     { "a": "gmail send", "b": "gmail send, different field order", "why": "field order must not matter" },
     { "a": "gmail send", "b": "gmail send, padded body", "why": "a stray space must not matter" },
-    { "a": "calendar invite", "b": "calendar invite, guest order swapped", "why": "guest order must not matter" },
+    { "a": "calendar timed event with guests", "b": "calendar timed event, guest order swapped", "why": "guest order must not matter" },
     { "a": "nested object", "b": "nested object, reversed", "why": "nested key order must not matter" }
   ],
   "different": [
-    { "a": "calendar invite", "b": "calendar invite, one guest added", "why": "one more guest is a change" },
-    { "a": "payment, amount as a number", "b": "payment, amount as a string", "why": "the type is part of the payload" }
+    { "a": "calendar timed event with guests", "b": "calendar timed event, one guest added", "why": "one more guest is a change" },
+    { "a": "calendar timed event with guests", "b": "calendar timed event, one hour later", "why": "a different end time is a change" },
+    { "a": "payment, amount as a number", "b": "payment, amount as a string", "why": "the type is part of the payload" },
+    { "a": "gmail send", "b": "gmail send with cc", "why": "an added cc is a change" }
   ]
 }

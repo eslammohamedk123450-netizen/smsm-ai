@@ -8,6 +8,7 @@ import {
   buildPlannerIntegrationPolicy,
   canonicalPayload,
   classifyIntegrationRequest,
+  compareApprovedPayload,
   DESTRUCTIVE_TOOL_FAMILIES,
   evaluateIntegrationGate,
   findIntegrationAction,
@@ -16,6 +17,13 @@ import {
   payloadUnchanged,
   type IntegrationKey,
 } from "./integration_policy.ts";
+import {
+  APPROVED_PAYLOAD_SHAPES,
+  argumentRefusalReply,
+  buildToolArguments,
+  checkApprovedPayloadShape,
+  shapeActionFor,
+} from "./approved_payload_arguments.ts";
 import { buildSulyIdentityContext } from "./identity_context.ts";
 import { getAgentToolsFromDatabase, getAgentToolRegistry } from "../ai-router/agent/tool_registry.ts";
 import { runAgentLoop, type AgentTool } from "../ai-router/agent/orchestrator.ts";
@@ -343,6 +351,39 @@ Deno.test("a guest list and an amount are part of the approved payload", () => {
   );
 });
 
+Deno.test("the card's object is compared field by field and a missing field refuses by name", () => {
+  // The card shows an object; the router sends an object. Comparing them field by field is what
+  // keeps a dropped field from turning into a half-filled request.
+  const shown = { to: "sara@example.com", subject: "الاجتماع", body: "اتأجل لبكرة" };
+  const same = compareApprovedPayload(shown, { body: "اتأجل لبكرة", subject: "الاجتماع", to: "sara@example.com" });
+  assertEqual(same.ok, true, "the same fields in a different order are the same payload");
+
+  const dropped = compareApprovedPayload(shown, { to: "sara@example.com", subject: "الاجتماع" });
+  assertEqual(dropped.ok, false, "a dropped field must refuse");
+  assertEqual(dropped.reason, "payload_field_missing", "the reason should say a field is missing");
+  assertEqual(dropped.missing.join(","), "body", "the refusal should name the field that went missing");
+
+  const swapped = compareApprovedPayload({ guests: ["a@x.com", "b@x.com"] }, { guests: ["a@x.com", "c@x.com"] });
+  assertEqual(swapped.ok, false, "a different guest must refuse");
+  assertEqual(swapped.changed.join(","), "guests", "the refusal should name the guest list");
+
+  const nothing = compareApprovedPayload(null, shown);
+  assertEqual(nothing.ok, false, "no approved payload cannot pass");
+  assertEqual(nothing.reason, "no_approved_payload", "an absent card payload is its own reason");
+
+  // A payload that never reached the card is not approved just because it arrived with one.
+  const gate = evaluateIntegrationGate({
+    text: "ابعت إيميل لسارة",
+    integration: "gmail",
+    tool: "connected_app.write",
+    approved: true,
+    approvedPayload: shown,
+    payload: { to: "sara@example.com", subject: "الاجتماع" },
+  });
+  assertEqual(gate.allowed, false, "the gate must refuse a payload missing a field the card showed");
+  assert(gate.reply?.includes("body"), "the reply should name the missing field");
+});
+
 Deno.test("money and forms ask; a sign-in as him is handed back", () => {
   assertEqual(outcomeOf("اشتري الحاجة دي من الموقع", "web"), "ask", "money always asks");
   const pay = evaluateIntegrationGate({ text: "اشتري الحاجة دي من الموقع", integration: "web", tool: "connected_app.write", approved: false });
@@ -368,6 +409,8 @@ Deno.test("the shipped canonical form matches the parity fixtures byte for byte"
   const fixtures = JSON.parse(
     await Deno.readTextFile(new URL("./canonical_payload.fixtures.json", import.meta.url)),
   ) as {
+    canonicalRules: string[];
+    shapes: Array<{ action: string; required: string[]; optional: string[]; case: string; rule: string }>;
     cases: Array<{ name: string; input: Record<string, unknown>; canonical: string }>;
     equivalent: Array<{ a: string; b: string; why: string }>;
     different: Array<{ a: string; b: string; why: string }>;
@@ -392,4 +435,155 @@ Deno.test("the shipped canonical form matches the parity fixtures byte for byte"
       `these must differ: ${pair.why}`,
     );
   }
+
+  // The stated rules are part of the contract, not commentary: each one is a property the cases
+  // above would break if it stopped being true.
+  assertEqual(fixtures.canonicalRules.length, 7, "the canonical rules are pinned one by one");
+  for (const rule of fixtures.canonicalRules) assert(rule.trim().length > 0, "an empty rule is not a rule");
+});
+
+Deno.test("every toolkit has one pinned payload shape and the fixtures carry it", async () => {
+  // There is exactly one payload shape from card to send. A shape that grows a vendor argument
+  // name, or loses a required field, is caught here rather than at the card.
+  const fixtures = JSON.parse(
+    await Deno.readTextFile(new URL("./canonical_payload.fixtures.json", import.meta.url)),
+  ) as {
+    shapes: Array<{ action: string; required: string[]; optional: string[]; case: string; rule: string }>;
+    cases: Array<{ name: string; input: Record<string, unknown> }>;
+  };
+  const byName = new Map(fixtures.cases.map((entry) => [entry.name, entry]));
+  const actions = fixtures.shapes.map((shape) => shape.action).sort();
+  assertEqual(
+    actions.join(","),
+    [
+      "calendar.all_day_event",
+      "calendar.timed_event",
+      "drive.delete",
+      "drive.share",
+      "github.commit",
+      "github.issue",
+      "gmail.send",
+    ].join(","),
+    "every action we pin a shape for is listed once",
+  );
+  for (const shape of fixtures.shapes) {
+    const sample = byName.get(shape.case);
+    assert(sample, `shape ${shape.action} points at a missing case: ${shape.case}`);
+    const allowed = new Set([...shape.required, ...shape.optional]);
+    for (const field of Object.keys(sample.input)) {
+      assert(allowed.has(field), `the ${shape.action} payload has a field outside its shape: ${field}`);
+    }
+    for (const field of shape.required) {
+      assert(field in sample.input, `${shape.action} requires ${field} and its case must show it`);
+    }
+    assert(shape.rule.trim().length > 0, `the ${shape.action} shape needs its rule stated`);
+  }
+
+  // The two calendar shapes differ on exactly one thing: a timed event carries end, an all-day
+  // event carries all_day and no end.
+  const timed = fixtures.shapes.find((shape) => shape.action === "calendar.timed_event");
+  const allDay = fixtures.shapes.find((shape) => shape.action === "calendar.all_day_event");
+  assert(timed && allDay, "both calendar shapes must be pinned");
+  assert(timed!.required.includes("end"), "a timed event requires end");
+  assert(!allDay!.required.includes("end"), "an all-day event does not require end");
+  assert(allDay!.required.includes("all_day"), "an all-day event requires all_day");
+  assert(timed!.required.includes("guests") && !timed!.required.includes("attendees"), "guests are guests");
+});
+
+// ---------------------------------------------------------------- the approved payload is the write
+
+Deno.test("the pinned shapes in the module are the shapes the fixtures carry", async () => {
+  const fixtures = JSON.parse(
+    await Deno.readTextFile(new URL("./canonical_payload.fixtures.json", import.meta.url)),
+  ) as { shapes: Array<{ action: string; required: string[]; optional: string[] }> };
+  const fromFixtures = fixtures.shapes
+    .map((shape) => `${shape.action}:${[...shape.required].sort().join("|")}:${[...shape.optional].sort().join("|")}`)
+    .sort()
+    .join(",");
+  const fromModule = Object.keys(APPROVED_PAYLOAD_SHAPES)
+    .map((action) => {
+      const shape = APPROVED_PAYLOAD_SHAPES[action];
+      return `${action}:${[...shape.required].sort().join("|")}:${[...shape.optional].sort().join("|")}`;
+    })
+    .sort()
+    .join(",");
+  assertEqual(fromModule, fromFixtures, "the module and the fixtures must pin the same shapes");
+});
+
+Deno.test("a payload outside its shape refuses by name instead of being trimmed", () => {
+  const extra = checkApprovedPayloadShape("gmail.send", { to: "a@x.com", subject: "s", body: "b", attendees: ["c@x.com"] });
+  assertEqual(extra.ok, false, "a field the shape does not declare must refuse");
+  assertEqual(extra.ok === false ? extra.field : null, "attendees", "the refusal must name the field");
+
+  const missing = checkApprovedPayloadShape("calendar.timed_event", { title: "t", start: "s", guests: [] });
+  assertEqual(missing.ok, false, "a timed event without end must refuse");
+  assertEqual(missing.ok === false ? missing.field : null, "end", "the refusal must name end");
+
+  const allDay = checkApprovedPayloadShape("calendar.all_day_event", { title: "t", start: "2026-12-11", guests: [], all_day: true });
+  assertEqual(allDay.ok, true, "an all-day event does not need end");
+
+  const unknown = checkApprovedPayloadShape("gmail.unknown", { to: "a@x.com" });
+  assertEqual(unknown.ok, false, "an action with no pinned shape must refuse");
+});
+
+Deno.test("the vendor call is built from the approved payload and the tool's own schema", () => {
+  const gmailSchema = {
+    type: "object",
+    properties: { to: {}, subject: {}, body: {}, cc: {} },
+    required: ["to", "subject", "body"],
+  };
+  const built = buildToolArguments({ to: "sara@example.com", subject: "الاجتماع", body: "اتأجل لبكرة" }, gmailSchema);
+  assert(built.ok, "a complete payload against a matching schema must build");
+  assertEqual(built.ok ? built.args.to : null, "sara@example.com", "the recipient must arrive unchanged");
+  assertEqual(built.ok ? built.args.body : null, "اتأجل لبكرة", "the body must arrive unchanged");
+
+  const calendarSchema = {
+    type: "object",
+    properties: { summary: {}, start: {}, end: {}, attendees: {} },
+    required: ["summary", "start", "end", "attendees"],
+  };
+  const event = buildToolArguments(
+    { title: "مراجعة", start: "2026-12-10T17:00:00+02:00", end: "2026-12-10T18:00:00+02:00", guests: ["a@x.com"] },
+    calendarSchema,
+  );
+  assert(event.ok, "the calendar payload must map onto the vendor's names");
+  assertEqual(event.ok ? event.mapped.guests : null, "attendees", "guests must arrive as the vendor's name");
+  assertEqual(event.ok ? event.mapped.title : null, "summary", "the title must arrive as the vendor's name");
+});
+
+Deno.test("a required argument with no approved value refuses and names the field", () => {
+  const schema = { type: "object", properties: { to: {}, subject: {}, body: {} }, required: ["to", "subject", "body"] };
+  const built = buildToolArguments({ to: "sara@example.com", subject: "الاجتماع" }, schema);
+  assertEqual(built.ok, false, "a missing approved value must refuse, not send a partial request");
+  assertEqual(built.ok === false ? built.reason : null, "missing_required_argument", "the reason must say which rule broke");
+  assertEqual(built.ok === false ? built.field : null, "body", "the refusal must name the vendor field");
+  assertEqual(built.ok === false ? built.approvedField : null, "body", "the refusal must name the card field too");
+
+  const refusal = argumentRefusalReply({ reason: "missing_required_argument", field: "body", approvedField: "body" });
+  assert(refusal.includes("body"), "the reply must name the field to the user");
+});
+
+Deno.test("no approved value is invented, defaulted or coerced on the way to the tool", () => {
+  const schema = { type: "object", properties: { amount: {}, currency: {} }, required: ["amount", "currency"] };
+  const built = buildToolArguments({ amount: 250, currency: "EGP" }, schema);
+  assert(built.ok, "an amount the card showed must build");
+  assertEqual(typeof (built.ok ? built.args.amount : null), "number", "the amount must not become a string");
+
+  const noAmount = buildToolArguments({ currency: "EGP" }, schema);
+  assertEqual(noAmount.ok, false, "an amount the card never showed cannot be defaulted");
+  assertEqual(noAmount.ok === false ? noAmount.field : null, "amount", "the refusal must name the amount");
+
+  const unreadable = buildToolArguments({ to: "a@x.com" }, { type: "object" });
+  assertEqual(unreadable.ok, false, "a schema we cannot read refuses instead of guessing names");
+  assertEqual(unreadable.ok === false ? unreadable.reason : null, "schema_unavailable", "an unreadable schema has its own reason");
+
+  const unknownField = buildToolArguments({ to: "a@x.com", signature: "x" }, schema);
+  assertEqual(unknownField.ok, false, "a field the tool does not declare refuses instead of being dropped");
+  assertEqual(unknownField.ok === false ? unknownField.approvedField : null, "signature", "the refusal must name it");
+});
+
+Deno.test("the calendar action follows all_day, and other rules keep their own action", () => {
+  assertEqual(shapeActionFor("calendar.invite", { all_day: true }), "calendar.all_day_event", "all_day picks the all-day shape");
+  assertEqual(shapeActionFor("calendar.invite", { start: "s", end: "e" }), "calendar.timed_event", "a timed event picks the timed shape");
+  assertEqual(shapeActionFor("gmail.send", {}), "gmail.send", "the other rules name their own action");
 });

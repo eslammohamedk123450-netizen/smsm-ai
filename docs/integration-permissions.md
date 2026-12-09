@@ -37,20 +37,26 @@ trimmed, string arrays sorted, so field order or a stray space can never fake a 
 `payloadUnchanged()` compares, and the gate refuses with `payload_changed_since_approval` when they
 differ. Tests cover a changed recipient, one added sentence, one more guest and a bigger amount.
 
-**Status: the primitive is ready and tested; the runtime does not yet feed it.** The mobile client
-sends only `connector_approval_request_id` and `connector_approval_original_text`
-(`apps/mobile/src/features/chat/chat-service.ts:407`), and the write path composes the message from
-natural language inside `runComposioWriteTask`, so there is no structured payload server-side to
-compare. Two changes make this live, in this order:
+**Status: wired on the server, not yet sent by the client.** The write path now has a second route,
+`runComposioApprovedWriteTask`, that takes the payload instead of the free text:
 
-1. the write path takes structured fields (to, subject, body, guests, amount) instead of one free-text
-   task, so the payload exists on the server;
-2. the client mints `canonicalPayload()` of the card and sends it as `connector_approval_payload`;
-   the gate then refuses any drift.
+1. the action comes from the classifier rule for the request, not from a search over the words;
+2. the payload must be exactly the shape pinned below, or the call refuses and names the field;
+3. the arguments are built from the payload against the tool's own published input schema
+   (`buildToolArguments`), and a required argument with no approved value refuses and names it;
+4. the one-time approval is spent only after all of that passes, so a refusal never burns an
+   approval;
+5. the tool slug is fixed per action (`APPROVED_WRITE_SLUGS`), and an action with no verified slug
+   refuses with `no_approved_write_path` rather than running from free text.
 
-Until both land, the live guarantee is narrower: the approval is bound to the exact request id and
-the exact original text (`_shared/connector_approval.ts`, migration `049`), so the words that run are
-the words he approved, but a tool that composes its own fields is not yet pinned to the card.
+Today only `gmail.send` has a verified slug (`GMAIL_SEND_MESSAGE`, the one write slug this codebase
+allowlists by exact name). The remaining gap is the client: it still sends only
+`connector_approval_request_id` and `connector_approval_original_text`
+(`apps/mobile/src/features/chat/chat-service.ts:407`), so no `connector_approval_payload` arrives and
+the free-text route still runs. Until it does, the live guarantee is narrower: the approval is bound
+to the exact request id and the exact original text (`_shared/connector_approval.ts`, migration
+`049`), so the words that run are the words he approved, but a tool that composes its own fields is
+not yet pinned to the card.
 
 ### The contract both sides build to
 
@@ -69,6 +75,38 @@ the words he approved, but a tool that composes its own fields is not yet pinned
   pairs that must match and the pairs that must differ. A test pins the shipped function to it, and
   any second implementation (the mobile client, another edge function) should be pinned to the same
   file rather than inventing a second canonical form.
+
+### The payload shapes, pinned
+
+One shape per action, the same fields on the card, in the request and in the comparison. The vendor's
+own argument names never appear in the payload: the mapper produces them at execution, from the
+tool's published schema, and only through the declared alias table in
+`_shared/approved_payload_arguments.ts`.
+
+| Action | Required | Optional |
+| --- | --- | --- |
+| `gmail.send` | `to`, `subject`, `body` | `cc` |
+| `drive.share` | `file_id`, `email`, `role` | |
+| `drive.delete` | `file_id` | |
+| `calendar.timed_event` | `title`, `start`, `end`, `guests` | `all_day` |
+| `calendar.all_day_event` | `title`, `start`, `guests`, `all_day` | |
+| `github.commit` | `repo`, `branch`, `path`, `content`, `message` | |
+| `github.issue` | `repo`, `title`, `body` | |
+
+- Calendar guests are `guests`, never `attendees`. A timed event must carry `end`; an all-day event
+  carries `all_day: true` and no `end`.
+- A field outside the shape refuses (`unknown_field`, naming it). A required field with no value
+  refuses (`missing_field`, naming it). A payload is never trimmed to fit.
+- Building the vendor call: every approved field must land on a property the tool declares, by the
+  same name or through the declared alias; a field the tool does not declare refuses
+  (`field_not_in_schema`) instead of being dropped; a required property with no approved value
+  refuses (`missing_required_argument`, naming the vendor field and the card field that would fill
+  it); a schema that cannot be read refuses (`schema_unavailable`) instead of guessing names.
+- Values are copied untouched. No trimming, no `String()`, no default: an amount the card showed as
+  `250` reaches the tool as the number `250`, and an amount the card never showed is refused, never
+  defaulted.
+- Validation happens before the stop: the card is only shown a payload that already passed the shape
+  and argument checks, so the object the user approves is one that can actually run.
 
 ### 2. A destructive verb inside a benign-looking tool is still destructive
 
@@ -288,6 +326,11 @@ suite was run, and the listed test failed. The source was restored and the suite
 | `canonicalPayload` stops sorting the guest list | a guest list and an amount are part of the approved payload |
 | An invitation is moved back to hand_back | granting access and inviting people are asks with the payload pinned |
 | A destructive family is given the ask tier | every destructive tool family is kept out of a generic write approval |
+| A field outside the shape is dropped instead of refused | a payload outside its shape refuses by name instead of being trimmed |
+| A missing required argument is filled with an empty string | a required argument with no approved value refuses and names the field; no approved value is invented, defaulted or coerced |
+| Approved values are coerced with `String()` on the way out | no approved value is invented, defaulted or coerced on the way to the tool |
+| The timed calendar shape stops requiring `end` | a payload outside its shape refuses... ; the pinned shapes in the module are the shapes the fixtures carry |
+| The gate compares the card payload with itself | the card's object is compared field by field and a missing field refuses by name |
 
 Run the suite:
 

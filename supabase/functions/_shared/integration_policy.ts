@@ -404,6 +404,58 @@ export function payloadUnchanged(approvedPayload: string | null | undefined, pay
   return approvedPayload === canonicalPayload(payload);
 }
 
+export interface ApprovedPayloadCheck {
+  ok: boolean;
+  reason: "ok" | "no_approved_payload" | "payload_field_missing" | "payload_changed_since_approval";
+  /** Fields the card showed that the router would drop. A required field with no approved value refuses. */
+  missing: string[];
+  /** Fields whose approved value is not the value about to run. */
+  changed: string[];
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * The comparison at execution: the object the card showed against the object about to run.
+ * Every field the card showed must still be there, with the same value. A field the card did not
+ * show is allowed only if the router produced it from the approved values (the vendor's argument
+ * mapper), never as a substitute for a missing approved field.
+ */
+export function compareApprovedPayload(approved: unknown, executing: unknown): ApprovedPayloadCheck {
+  if (!isPlainRecord(approved) || Object.keys(approved).length === 0) {
+    return { ok: false, reason: "no_approved_payload", missing: [], changed: [] };
+  }
+  if (!isPlainRecord(executing)) {
+    return { ok: false, reason: "payload_field_missing", missing: Object.keys(approved).sort(), changed: [] };
+  }
+  const missing: string[] = [];
+  const changed: string[] = [];
+  for (const key of Object.keys(approved).sort()) {
+    if (!(key in executing) || executing[key] === undefined) {
+      missing.push(key);
+      continue;
+    }
+    if (canonicalPayload(approved[key]) !== canonicalPayload(executing[key])) changed.push(key);
+  }
+  if (missing.length > 0) return { ok: false, reason: "payload_field_missing", missing, changed };
+  if (changed.length > 0) return { ok: false, reason: "payload_changed_since_approval", missing: [], changed };
+  return { ok: true, reason: "ok", missing: [], changed: [] };
+}
+
+/** The refusal, naming the field, so the user can see what changed or what was never approved. */
+export function payloadRefusalReply(check: ApprovedPayloadCheck): string | undefined {
+  if (check.ok) return undefined;
+  if (check.reason === "payload_field_missing") {
+    return `الموافقة ما فيهاش قيمة للحقل «${check.missing.join("، ")}»، فمش هبعت الطلب ناقص. راجع البيانات ووافق من جديد.`;
+  }
+  if (check.reason === "payload_changed_since_approval") {
+    return `النص اللي هيتنفّذ اتغير في «${check.changed.join("، ")}» عن اللي شفته في الكارت، فمش هبعته. راجع النص الجديد ووافق عليه من جديد.`;
+  }
+  return "مفيش بيانات موافقة صالحة أتنفّذ منها، فمش هبعت حاجة. راجع الطلب ووافق عليه من جديد.";
+}
+
 function normalize(text: string): string {
   return String(text ?? "").normalize("NFKC");
 }
@@ -451,8 +503,8 @@ export interface IntegrationGateInput {
   tool: "connected_app.read" | "connected_app.write" | string;
   /** A one-shot approval already bound to this exact request. */
   approved: boolean;
-  /** The payload the approval card showed, canonicalized by canonicalPayload(). */
-  approvedPayload?: string | null;
+  /** The payload the approval card showed: the card's object, or its canonical string. */
+  approvedPayload?: string | Record<string, unknown> | null;
   /** The payload about to execute. Compared when an approved payload is supplied. */
   payload?: Record<string, unknown> | null;
 }
@@ -505,19 +557,18 @@ export function evaluateIntegrationGate(input: IntegrationGateInput): Integratio
   }
 
   if (outcome === "ask") {
-    const payloadDrifted = typeof input.approvedPayload === "string"
-      && input.approvedPayload.length > 0
-      && !payloadUnchanged(input.approvedPayload, input.payload ?? null);
-    if (payloadDrifted) {
-      return {
-        outcome,
-        rule,
-        offer: true,
-        allowed: false,
-        needsApproval: true,
-        reason: "payload_changed_since_approval",
-        reply: "النص اللي هيتنفّذ اتغير عن اللي شفته في الكارت، فمش هبعته. راجع النص الجديد ووافق عليه من جديد.",
-      };
+    // The card's payload, when the client sends one, is checked field by field against the payload
+    // about to run. A string form is accepted as an already-canonical whole-object claim.
+    if (typeof input.approvedPayload === "string" && input.approvedPayload.length > 0) {
+      if (!payloadUnchanged(input.approvedPayload, input.payload ?? null)) {
+        const check: ApprovedPayloadCheck = { ok: false, reason: "payload_changed_since_approval", missing: [], changed: [] };
+        return { outcome, rule, offer: true, allowed: false, needsApproval: true, reason: check.reason, reply: payloadRefusalReply(check) };
+      }
+    } else if (isPlainRecord(input.approvedPayload)) {
+      const check = compareApprovedPayload(input.approvedPayload, input.payload ?? null);
+      if (!check.ok) {
+        return { outcome, rule, offer: true, allowed: false, needsApproval: true, reason: check.reason, reply: payloadRefusalReply(check) };
+      }
     }
     return {
       outcome,
