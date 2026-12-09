@@ -14,6 +14,9 @@
 
 const VAULT_TERMS = /(خزنة|خزنتي|خزنة\s*الأسرار|سر\b|أسرار|مفتاح\s*(api|واجهة)?|vault|secret|api[_\s-]?key)/iu;
 const FILE_TERMS = /(ملف|مستند|docx|pdf|word|excel|xlsx|pptx|powerpoint|csv|تقرير|عرض\s*تقديمي|report)/iu;
+// A pasted link is work: plain chat has no tool that can open it, so a link answered there is
+// always a refusal ("I cannot open external links") for something the platform can actually read.
+const LINK_TERMS = /https?:\/\/[^\s<>"')\]]+/iu;
 const ACTION_VERBS = /(اعمل|أعمل|اعملي|نفّذ|نفذ|جهّز|جهز|حضّر|حضر|سوّي|سوي|أنشئ|انشئ|أنشأ|طلع\s*لي|هات\s*لي|ابعت\s*لي|create|make|generate|build|draft|prepare)/iu;
 
 /** True when the message asks for work a skill, a file or a connector has to do. */
@@ -22,6 +25,7 @@ export function needsToolWork(message: string): boolean {
   if (!text) return false;
   if (VAULT_TERMS.test(text)) return true;
   if (FILE_TERMS.test(text)) return true;
+  if (LINK_TERMS.test(text)) return true;
   return ACTION_VERBS.test(text);
 }
 

@@ -13,6 +13,8 @@ const ASKS_FOR_WORK: Array<[string, string]> = [
   ["an explicit action", "جهّز لي جدول مذاكرة"],
   ["an English build request", "create a report about walking"],
   ["a vault question in English", "what is in my vault?"],
+  ["a link with a verb", "لخص لي https://example.com/article"],
+  ["a link on its own", "https://example.com/article"],
 ];
 
 const STAYS_DIRECT: Array<[string, string]> = [
@@ -21,6 +23,7 @@ const STAYS_DIRECT: Array<[string, string]> = [
   ["an opinion question", "إيه رأيك في القهوة الصبح؟"],
   ["a vague wish", "ممكن تعمل حاجة حلوة؟"],
   ["an empty message", "   "],
+  ["a question with no link and no verb", "إيه أحسن وقت للمشي؟"],
 ];
 
 Deno.test("tool_need: work requests reach the tool loop", () => {

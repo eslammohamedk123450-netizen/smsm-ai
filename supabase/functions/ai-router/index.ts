@@ -74,6 +74,7 @@ import { getAgentReservationCallCount } from "./agent/agent_budget_policy.ts";
 import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentProfile, type AgentProfile } from "./agent/agent_profiles.ts";
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput, type RegisteredTool } from "./agent/tool_registry.ts";
 import { describeRoutingConflicts, gateToolSurface } from "./agent/routing_policy.ts";
+import { plannerSkillTools, SKILL_STEP_LABELS } from "./agent/skill_tools.ts";
 
 // The skills tree (../skills) is imported on the first tool call that needs it, never at boot: the
 // PDF writer behind it needs npm pdf-lib and fontkit, and a problem there must cost one skill call
@@ -2555,13 +2556,23 @@ async function handleRequest(req: Request): Promise<Response> {
     if (connectorVerdict && !connectorVerdict.offer && connectorVerdict.reply) {
       operationalReply = connectorVerdict.reply;
     }
-    const agentTools: AgentTool[] = await getAgentToolsFromDatabase(supabase, {
+    const dbTools: AgentTool[] = await getAgentToolsFromDatabase(supabase, {
       "connected_app.status": true,
       "connected_app.read": !multiConnectorRequest && connectorRequest?.intent === "read" && connectorVerdict?.offer !== false,
       "connected_app.read_multiple": !multiConnectorRequest && Boolean(requestedMultiReadToolkits),
       "connected_app.write": !multiConnectorRequest && connectorRequest?.intent === "write" && connectorVerdict?.offer !== false,
       "web.search": shouldSearchWeb,
     });
+    // The surface the planner sees is the database rows PLUS the skills the executor can run for this
+    // message. Skills were dispatchable by id and never offered, so a request for a Word file had no
+    // tool to call: the model wrote the article in prose and the turn ended as "no tool ran" with the
+    // steps panel showing a failed step. agent/skill_tools.ts owns which skills may be offered, and
+    // it offers only free ones.
+    const plannerSkills = plannerSkillTools(latestUserMessage);
+    const agentTools: AgentTool[] = [
+      ...dbTools.filter((tool) => !plannerSkills.some((skill) => skill.name === tool.name)),
+      ...plannerSkills,
+    ];
     // Capability policy (agent/routing_policy.ts). The surface the planner sees is gated on
     // what this platform can actually do today, and every denial carries the sentence the
     // person gets instead of a silent dead end. Facts only, from the database and the
@@ -3503,7 +3514,7 @@ ${evidenceDigest}`]
           final: "إنهاء المهمة",
           error: "معالجة تعذر الخطوة",
         };
-        const task = labels[step.tool ?? step.kind] ?? "تنفيذ خطوة الوكيل";
+        const task = labels[step.tool ?? step.kind] ?? SKILL_STEP_LABELS[step.tool ?? ""] ?? "تنفيذ خطوة الوكيل";
         if (step.status === "running" || step.status === "requires_confirmation") taskUpdates.push({ task, status: "running" });
         else if (step.status === "completed") taskUpdates.push({ task, status: "completed" });
         else if (step.status === "failed") taskUpdates.push({ task, status: "failed" });
