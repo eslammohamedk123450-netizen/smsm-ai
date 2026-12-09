@@ -120,6 +120,17 @@ export async function probeCandidates<T extends ProbeTarget>(
 const NUMBERED_LINE = /^\s*(?:(\d{1,3})\s*[.)\-–:]|(?:س|q|Q)\s*\.?\s*(\d{1,3})\s*[.)\-–:])\s*/;
 const BULLET_LINE = /^\s*[•*\-–]\s+\S/;
 const DEPENDENCY_HINT = /(?:\bthen\b|\bafter\b|\bonce\b|\bfollowed by\b|\bdepends on\b|ثم|بعد ذلك|بعدها|بعد أن|بعد ما|يعتمد على|اعتمادًا على)/iu;
+// The same words, but only where they can be doing step work: opening a step. Arabic attaches و and
+// ف to the next word, so "وبعد ذلك" is the same connector with a prefix. A dependency word in the
+// middle of a step's own prose is part of that step, not a link to the one before it.
+const LEADING_DEPENDENCY = /^\s*(?:[وف])?(?:\bthen\b|\bafter that\b|\bafterwards\b|\bonce\b|ثم|بعد ذلك|بعدها|بعد كده|بعد أن|بعد ما)\s/iu;
+const LIST_MARKER = /^\s*(?:(?:\d{1,3})\s*[.)\-–:]|(?:س|q|Q)\s*\.?\s*\d{1,3}\s*[.)\-–:]|[•*\-–])\s*/;
+
+/** Whether this step begins by referring to the step before it. */
+export function opensWithDependency(block: string): boolean {
+  const body = block.split(/\r?\n/)[0].replace(LIST_MARKER, "").trimStart();
+  return LEADING_DEPENDENCY.test(body);
+}
 
 export function hasExplicitDependencyLanguage(text: string): boolean {
   return DEPENDENCY_HINT.test(text);
@@ -158,7 +169,11 @@ export function splitTask(text: string, maxParts: number): string[] {
   if (!listType || usableBlocks.length < 2) return [trimmed];
   // A dependency phrase only becomes an executable graph when the user also
   // supplied an explicit ordered list. Never infer a graph from prose alone.
-  if (DEPENDENCY_HINT.test(trimmed)) {
+  // Read it per step: a step that opens with a connector is waiting on the one
+  // before it. Scanning the whole text instead let any "ثم" inside one step's
+  // prose turn an unordered list into a chain, or collapse it into a single task.
+  const ordered = usableBlocks.some((block, index) => index > 0 && opensWithDependency(block));
+  if (ordered) {
     return usableBlocks.length <= limit ? usableBlocks : [trimmed];
   }
   return groupBySize(usableBlocks, limit);

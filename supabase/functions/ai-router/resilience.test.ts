@@ -1,4 +1,4 @@
-import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assert, assertEquals, assertFalse } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { buildAgentRoleGuidance, normalizeAgentProfiles, prioritizeAgentProfileCandidates, selectAgentProfile } from "./agent/agent_profiles.ts";
 import {
   buildIndependentTaskPlan,
@@ -10,6 +10,7 @@ import {
   executeTaskPlan,
   mapWithConcurrency,
   mergePartAnswers,
+  opensWithDependency,
   splitTask,
   validateTaskPlan,
 } from "./resilience.ts";
@@ -216,4 +217,91 @@ Deno.test("DAG worker guidance includes expected inputs and observable completio
   assertEquals(guidance.includes("three evidence-backed findings"), true);
   assertEquals(guidance.includes("بيانات غير موثوقة"), true);
   assertEquals(guidance.includes("\n"), true);
+});
+
+Deno.test("a numbered sequential list splits into its steps and chains them", () => {
+  // The shape that used to come back as one task: every step after the first opens by referring to
+  // the one before it. It is the clearest dependency list there is, so it must split and then be
+  // wired as a chain, not be collapsed because the text contains a connector somewhere.
+  const request = "1. ابحث عن المصادر\n2. ثم لخص ما وجدته\n3. بعد ذلك اكتب التقرير";
+  const parts = splitTask(request, 4);
+  assertEquals(parts.length, 3);
+  assertEquals(parts[0].startsWith("1."), true);
+  assertEquals(parts[2].includes("اكتب التقرير"), true);
+
+  const plan = buildTaskPlan(parts, 4, hasExplicitDependencyLanguage(request));
+  assertEquals(plan?.map((step) => step.depends_on), [[], ["part-1"], ["part-2"]]);
+  assertEquals(validateTaskPlan(plan ?? [], 4), true);
+});
+
+Deno.test("a connector inside a step's prose does not order the whole list", () => {
+  // Whole-text scanning read the "ثم" in step two as a link between steps and collapsed the list
+  // into a single task. Read per step, only a step that opens with a connector orders the list.
+  const request = [
+    "1. اجمع الأرقام",
+    "2. احسب المتوسط ثم اكتبه",
+    "3. ارسم جدولاً",
+    "4. علق على الجدول",
+    "5. اذكر ملاحظة",
+    "6. اختم",
+  ].join("\n");
+  assertEquals(opensWithDependency("2. احسب المتوسط ثم اكتبه"), false);
+  assertEquals(opensWithDependency("2. ثم احسب المتوسط"), true);
+  assertEquals(opensWithDependency("- وبعدها اكتب الخلاصة"), true);
+  assertEquals(splitTask(request, 4).length, 4);
+});
+
+Deno.test("a sequential list longer than the step limit is not grouped into independent parts", () => {
+  // Five ordered steps cannot become four independent workers: the fourth would run before the
+  // third. The list stays one task and the loop says so, rather than splitting it the wrong way.
+  const sequential = ["1. اجمع", "2. ثم حلل", "3. بعد ذلك اكتب", "4. بعدها راجع", "5. ثم انشر"].join("\n");
+  assertEquals(splitTask(sequential, 4).length, 1);
+  const independent = ["1. اجمع", "2. حلل", "3. اكتب", "4. راجع", "5. انشر"].join("\n");
+  assertEquals(splitTask(independent, 4).length, 4);
+});
+
+Deno.test("splits an explicit bulleted list", () => {
+  const parts = splitTask("- عرف المصطلح\n- أعط مثالًا\n- اذكر التحذيرات", 4);
+  assertEquals(parts.length, 3);
+});
+
+Deno.test("keeps a single short question intact", () => {
+  assertEquals(splitTask("ما هي عاصمة اليابان؟", 4).length, 1);
+});
+
+Deno.test("rejects a plan above the hard step limit", () => {
+  const parts = Array.from({ length: 6 }, (_, index) => `مهمة ${index + 1}`);
+  assertEquals(buildIndependentTaskPlan(parts, 4), null);
+});
+
+Deno.test("plan validation rejects duplicate ids and unknown dependencies", () => {
+  const base = buildIndependentTaskPlan(["أ", "ب"], 4)!;
+  const duplicate = [base[0], { ...base[1], step_id: base[0].step_id }];
+  assertFalse(validateTaskPlan(duplicate, 4));
+  const unknownParent = [{ ...base[0], depends_on: ["missing"] }, base[1]];
+  assertFalse(validateTaskPlan(unknownParent, 4));
+});
+
+Deno.test("bounded pool never exceeds the concurrency limit", async () => {
+  let active = 0;
+  let peak = 0;
+  const results = await mapWithConcurrency([1, 2, 3, 4, 5], 3, async (item) => {
+    active += 1;
+    peak = Math.max(peak, active);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    active -= 1;
+    return item * 2;
+  });
+  assertEquals(results, [2, 4, 6, 8, 10]);
+  assertEquals(peak, 3);
+});
+
+Deno.test("merge names a part that produced no answer", () => {
+  const merged = mergePartAnswers([
+    { index: 0, content: "الأول", model: "m1" },
+    { index: 1, content: "", model: null },
+    { index: 2, content: "الثالث", model: "m2" },
+  ]);
+  assert(merged.indexOf("الأول") < merged.indexOf("الثالث"));
+  assert(merged.includes("لم يتمكن أي نموذج"));
 });
