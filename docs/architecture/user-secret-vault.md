@@ -119,19 +119,37 @@ and `executeUserVaultTool`, which can return metadata and links and nothing else
 A value cannot reach a model through this module: no tool returns one, and
 `useUserSecret` throws a typed `VaultUseError` instead of degrading.
 
-**Not wired into `ai-router` yet.** That file (`supabase/functions/ai-router/index.ts`)
-is the collision point of the current integration branch, and enabling a built-in
-tool also needs a row in the `agent_tool_registry` table (`enabled = true`) plus an
-availability entry, because `getAgentToolsFromDatabase` treats a code-registered
-tool as unavailable until a database row enables it. That is a product decision
-about defaults, so it is left as one focused follow-up:
+## How the agent reaches it
 
-1. add the three tools from `userVaultTools` to `supabase/functions/ai-router/agent/tool_registry.ts`;
-2. insert their `agent_tool_registry` rows in a migration, defaulting to enabled
-   for `vault.list` and disabled until the owner turns them on for the two
-   link-minting tools;
-3. add one dispatch branch in `ai-router/index.ts` that calls
-   `executeUserVaultTool(supabase, user.id, tool, input, resolveVaultWebBase())`.
+The three tools are skills, not built-ins: `supabase/functions/ai-router/skills/families/vault.ts`
+declares `vault.list`, `vault.request_secret` and `vault.request_permission`, and each one runs
+through `executeUserVaultTool` in the module above. They go through the existing generic skill
+branch in `ai-router/index.ts` (the one that calls `runSkill`), so no dispatch branch was added
+for them and no other function or table changed.
+
+All three are `read`: minting a link writes one expiring row and hands back a URL the user has to
+open, and asking for permission writes one request the user has to answer. Neither changes
+anything outside the vault, and neither can return a value.
+
+Registration is the test file `skills/tests/vault.test.ts`. A skill is offered to the planner only
+when a test named `<id>: ...` passes and `skills/verify/run.ts` records its fingerprint in
+`skills/registry-gate.ts`; a family with no such test is refused by the runner. The suite also
+checks the schema this family declares against `userVaultTools`, so the two cannot drift, and
+calls the tools through `getAgentToolsFromDatabase` and `runSkill` the way the loop does.
+
+`agent_tool_registry` needs no rows: for a skill, a missing row means enabled, and a row with
+`enabled = false` is the switch that turns one off. That differs from a built-in tool, which stays
+unavailable until a row enables it.
+
+**Not applied yet.** The two migrations are not on the live project (`PGRST205` for
+`public.user_vault_entries`, `PGRST202` for the `suly_vault_*` and `suly_service_vault_*`
+functions), so every skill above answers "the vault is not switched on yet" until someone with a
+database credential applies them. That is the one step left; it is not something the code can
+route around.
+
+A link has to be absolute to be worth sending. `EXPO_PUBLIC_WEB_BASE_URL` is the Pages path
+(`/smsm-ai`), so `vault-service.ts` builds links from `EXPO_PUBLIC_VAULT_LINK_BASE` when it is set
+and the server side falls back to the Pages origin when `SULY_PUBLIC_WEB_BASE_URL` is unset.
 
 ## Interface
 
