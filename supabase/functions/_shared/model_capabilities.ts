@@ -11,6 +11,7 @@ export type ModelCapability =
   | "video"
   | "gmail"
   | "google_drive"
+  | "google_calendar"
   | "github";
 
 export interface ModelCapabilities {
@@ -26,6 +27,7 @@ export interface ModelCapabilities {
   video: boolean;
   gmail: boolean;
   google_drive: boolean;
+  google_calendar: boolean;
   github: boolean;
 }
 
@@ -42,6 +44,7 @@ const DEFAULT_CAPABILITIES: ModelCapabilities = {
   video: false,
   gmail: false,
   google_drive: false,
+  google_calendar: false,
   github: false,
 };
 
@@ -72,6 +75,7 @@ export function parseModelCapabilities(value: unknown): ModelCapabilities {
     video: parsed.video === true,
     gmail: parsed.gmail === true,
     google_drive: parsed.google_drive === true,
+    google_calendar: parsed.google_calendar === true,
     github: parsed.github === true,
   };
 }
@@ -82,6 +86,15 @@ export function supportsModelCapabilities(
 ): boolean {
   const capabilities = parseModelCapabilities(value);
   return required.every((capability) => capabilities[capability]);
+}
+
+/**
+ * Whether any model actually declares a capability. A capability no model declares must never be
+ * added to a request's required list: it would filter every candidate out and take the whole
+ * request down, so callers use this to fall back to what the models can already do.
+ */
+export function capabilityDeclaredByAnyModel(values: readonly unknown[], capability: ModelCapability): boolean {
+  return values.some((value) => parseModelCapabilities(value)[capability] === true);
 }
 
 export function capabilityForMime(mimeType: string, filename = ""): ModelCapability | null {

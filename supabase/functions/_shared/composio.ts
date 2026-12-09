@@ -295,13 +295,21 @@ export function detectComposioToolkitRequest(text: string): { toolkit: ComposioT
   const value = text.toLocaleLowerCase();
   const hasReadRequest = /\b(show|search|find|list|get|read|summari[sz]e|check|review|fetch|open|look up|what|which|who|when|latest|recent|name|size|files?|connected|status|linked)\b|ابحث|دور|هات|جيب|اعرض|اعرضلي|أظهر|اظهر|اقرأ|لخص|لخّص|راجع|افحص|تحقق|وريني|شوف|استخرج|آخر|اخر|وصلني|وصلتني|وصل|رسالة|رسائل|محتوى|مين|اسم|حجم|أسماء|اسماء|عدد|ملفات|موجودة|الموجودة|متصل|مرتبط|مربوط|حالة/iu.test(value);
   const hasWriteRequest = /\b(send|forward|reply|create|update|edit|delete|remove|write|commit|push|merge|star|unstar|invite|upload|share|move|rename|archive|label|schedule|copy|close|reopen|comment|fork|publish)\b|ابعت|ابعث|أرسل|ارسل|اكتب|انشئ|أنشئ|عدّل|عدل|احذف|امسح|ارفع|شارك|غيّر|غير|انقل|ادمج|حوّل|حول|أرشف|ارشف|انسخ|صنّف|صنف|انشر|اعمل.*(?:issue|رسالة|ملف)|(?:رسالة|بريد|إيميل).*(?:إلى|لـ|لشخص)/iu.test(value);
+  // Calendar is named with its own vocabulary: "مواعيدي بكرة" carries none of the generic read
+  // verbs, so it needs its own mention and action words. It is detected here only so such a request
+  // enters Agent mode and reaches the calendar skills; no intent-picked connector ever runs it.
+  const mentionsCalendar = /\b(google calendar|calendar|gcal|agenda)\b|جوجل كالندر|جوجل كاليندر|كالندر|كاليندر|تقويم|أجندة|اجندة|الأجندة|مواعيدي|مواعيد|موعدي|ميعادي|معادي|اجتماعاتي/iu.test(value);
+  const calendarWantsWrite = /\b(add|create|schedule|book|cancel|delete|update|move|reschedule|invite)\b|ضيف|ضيفلي|أضف|اضف|أضيف|انشئ|أنشئ|اعمل|اعملي|احجز|احجزلي|عدّل|عدل|احذف|امسح|ألغي|الغي|غيّر|غير|انقل|أجل|اجل/iu.test(value);
   const toolkitMentions = [
     /\b(gmail|google mail|inbox|email|e-mail)\b|جيميل|جى ميل|جميل|بريدي|البريد|إيميلي|ايميلي|إيميل|ايميل|الايميل|الإيميل|رسائلي/iu.test(value) ? "gmail" : null,
     /\b(google drive|googledrive|drive|my drive)\b|جوجل درايف|غوغل درايف|درايف|ملفاتي على جوجل/iu.test(value) ? "googledrive" : null,
     /\b(github|git hub|repository|repo|pull request|issue)\b|جيت هاب|مستودع(?:ي|ات)?|ريبو|طلبات السحب/iu.test(value) ? "github" : null,
+    mentionsCalendar ? "googlecalendar" : null,
   ].filter((toolkit): toolkit is ComposioToolkitKey => toolkit !== null);
   const toolkit = toolkitMentions.length === 1 ? toolkitMentions[0] : null;
-  if (!toolkit || (!hasReadRequest && !hasWriteRequest)) return null;
+  if (!toolkit) return null;
+  if (toolkit === "googlecalendar") return { toolkit, intent: calendarWantsWrite ? "write" : "read" };
+  if (!hasReadRequest && !hasWriteRequest) return null;
   return { toolkit, intent: hasWriteRequest ? "write" : "read" };
 }
 

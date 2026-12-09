@@ -76,6 +76,22 @@ async function handleCompositoIntegrationRequest(req: Request): Promise<Response
       if (!task || task.length > 50000) return jsonResponse({ error: "A task description of 1 to 50000 characters is required." }, 422);
       const request = detectComposioToolkitRequest(task);
       if (!request) return jsonResponse({ action, required: false });
+      // Calendar runs through the named calendar skills on the person's own connected account, not
+      // through the natural-language connector, so no connector approval flow applies to it. The
+      // account state is still reported so a client can prompt a connect.
+      if (request.toolkit === "googlecalendar") {
+        const calendarAccounts = await listComposioAccounts(apiKey, user.id, request.toolkit);
+        const calendarAccount = calendarAccounts
+          .sort((a, b) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")))[0] ?? null;
+        return jsonResponse({
+          action,
+          required: false,
+          toolkit: request.toolkit,
+          intent: request.intent,
+          connected: calendarAccount ? isComposioAccountActive(calendarAccount) : false,
+          skills_path: "calendar",
+        });
+      }
       const accounts = await listComposioAccounts(apiKey, user.id, request.toolkit);
       const account = accounts
         .sort((a, b) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")))[0] ?? null;

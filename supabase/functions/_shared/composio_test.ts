@@ -118,3 +118,32 @@ Deno.test("accepts an empty read list as a verified no-results response", () => 
   if (hasVerifiableComposioReadResult({ error: "read failed" })) throw new Error("Error payloads are not read data");
   if (!hasVerifiableComposioReadResult({ messages: [] })) throw new Error("A structured empty messages field is still a valid response");
 });
+
+Deno.test("detects a calendar request so it reaches the calendar skills", () => {
+  const arabic = detectComposioToolkitRequest("مواعيدي بكرة إيه؟");
+  if (arabic?.toolkit !== "googlecalendar" || arabic.intent !== "read") {
+    throw new Error(`Expected a calendar read, got ${JSON.stringify(arabic)}`);
+  }
+  const english = detectComposioToolkitRequest("What's on my Google Calendar tomorrow?");
+  if (english?.toolkit !== "googlecalendar" || english.intent !== "read") {
+    throw new Error(`Expected a calendar read, got ${JSON.stringify(english)}`);
+  }
+  const write = detectComposioToolkitRequest("انشئ اجتماع بكرة الساعة ٥ على الكالندر");
+  if (write?.toolkit !== "googlecalendar" || write.intent !== "write") {
+    throw new Error(`Expected a calendar write, got ${JSON.stringify(write)}`);
+  }
+});
+
+Deno.test("calendar slugs stay unreachable from the natural-language allowlist", () => {
+  if (isComposioToolAllowed("googlecalendar", "GOOGLECALENDAR_EVENTS_LIST", "read")) {
+    throw new Error("Calendar reads must go through the named skills, not the intent-picked connector");
+  }
+  if (isComposioToolAllowed("googlecalendar", "GOOGLECALENDAR_CREATE_EVENT", "write")) {
+    throw new Error("Calendar writes must go through the named skills, not the intent-picked connector");
+  }
+});
+
+Deno.test("a request naming calendar and another app still dispatches to no connector", () => {
+  const mixed = detectComposioToolkitRequest("شوف مواعيدي بكرة وابعت ايميل لأحمد");
+  if (mixed !== null) throw new Error(`A two-app request must not pick one connector, got ${JSON.stringify(mixed)}`);
+});
