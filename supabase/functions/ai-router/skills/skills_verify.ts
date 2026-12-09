@@ -1,0 +1,160 @@
+// End-to-end check of the skill layer, run with:
+//   deno run --allow-env --allow-net --allow-read supabase/functions/ai-router/skills/skills_verify.ts
+// It exercises the real registry, the real runner, the real file builders and the real agent loop.
+// No Supabase, no network, no keys: the model and the uploader are stubs that record what they got.
+import { CATALOG_ONLY, SKILLS, getSkill, isSkillTool, skillAgentTools, skillCatalog } from "./registry.ts";
+import { runSkill } from "./runner.ts";
+import { runAgentLoop } from "../agent/orchestrator.ts";
+import type { SkillContext } from "./types.ts";
+
+let failures = 0;
+function check(name: string, condition: boolean, detail = "") {
+  if (condition) {
+    console.log(`PASS ${name}`);
+  } else {
+    failures += 1;
+    console.log(`FAIL ${name}${detail ? ` — ${detail}` : ""}`);
+  }
+}
+
+const encoder = new TextEncoder();
+function zipHas(bytes: Uint8Array, needle: string): boolean {
+  const text = new TextDecoder("latin1").decode(bytes);
+  return text.includes(needle);
+}
+
+function fakeCtx(capture: { system?: string; user?: string; uploads: Array<{ filename: string; mime: string; bytes: number }> }): SkillContext {
+  return {
+    supabase: {} as any,
+    userId: "00000000-0000-0000-0000-000000000001",
+    llm: async (options) => {
+      capture.system = options.messages.find((m) => m.role === "system")?.content ?? "";
+      capture.user = options.messages.find((m) => m.role === "user")?.content ?? "";
+      return "نص ناتج من الموديل";
+    },
+    upload: async ({ bytes, filename, mime }) => {
+      capture.uploads.push({ filename, mime, bytes: bytes.length });
+      return { url: `https://example.invalid/${encodeURIComponent(filename)}`, path: `skills/${filename}` };
+    },
+    log: () => undefined,
+  };
+}
+
+// 1. Registry
+check("registry has callable skills", SKILLS.length >= 20, `count=${SKILLS.length}`);
+check("skill ids are unique", new Set(SKILLS.map((s) => s.id)).size === SKILLS.length);
+check("catalog lists the unported ones", CATALOG_ONLY.length >= 4, `count=${CATALOG_ONLY.length}`);
+check("catalog marks them needs_adaptation", CATALOG_ONLY.every((s) => s.status === "needs_adaptation"));
+check("planner surface excludes catalog-only", !skillAgentTools().some((t) => CATALOG_ONLY.some((s) => s.id === t.name)));
+check("isSkillTool knows a skill", isSkillTool("document.word") && !isSkillTool("web.search"));
+check("catalog rows carry provenance", skillCatalog().every((row) => typeof row.source === "string" && String(row.source).length > 0));
+
+// 2. A text skill runs its Studio instruction on the pool
+{
+  const capture: { system?: string; user?: string; uploads: Array<{ filename: string; mime: string; bytes: number }> } = { uploads: [] };
+  const result = await runSkill("writing.translate", { text: "السلام عليكم", to: "English" }, fakeCtx(capture));
+  check("writing.translate returns ok", result.ok === true);
+  check("writing.translate returns the model answer", result.text.includes("نص ناتج من الموديل"));
+  check("writing.translate carries the no-invention rule", (capture.system ?? "").includes("قاعدة ملزمة تسبق أي تعليم آخر"));
+  check("writing.translate carries the Studio instruction", (capture.system ?? "").includes("ترجم النص التالي إلى اللغة المطلوبة"));
+  check("writing.translate passes the user text", (capture.user ?? "") === "السلام عليكم");
+  const long = await runSkill("writing.proofread", { text: "ا".repeat(5000) }, fakeCtx(capture));
+  check("a text skill refuses over-long input in words", long.ok === false && long.refused === "too_long");
+}
+
+// 3. Word
+{
+  const capture: { uploads: Array<{ filename: string; mime: string; bytes: number }> } = { uploads: [] };
+  const result = await runSkill("document.word", { title: "تقرير تجريبي", content: "# عنوان\n- نقطة أولى\n- نقطة ثانية\n\nفقرة." }, fakeCtx(capture));
+  check("document.word returns ok", result.ok === true, result.text);
+  check("document.word produced one file", (result.files?.length ?? 0) === 1);
+  check("document.word uploaded a docx", capture.uploads[0]?.mime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+  check("document.word name ends with .docx", (result.files?.[0]?.name ?? "").endsWith(".docx"));
+  check("document.word link is a real url", (result.files?.[0]?.url ?? "").startsWith("https://"));
+  check("document.word file is bigger than 1KB", (capture.uploads[0]?.bytes ?? 0) > 1000, `bytes=${capture.uploads[0]?.bytes}`);
+}
+
+// 4. Excel and PowerPoint, through the same runner and the same builders
+{
+  const capture: { uploads: Array<{ filename: string; mime: string; bytes: number }> } = { uploads: [] };
+  const excel = await runSkill(
+    "document.excel",
+    { sheets: [{ name: "المبيعات", rows: [["الشهر", "القيمة"], ["يناير", 1200], ["فبراير", 980]] }] },
+    fakeCtx(capture),
+  );
+  check("document.excel returns ok", excel.ok === true, excel.text);
+  check("document.excel uploaded an xlsx", capture.uploads[0]?.mime === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+
+  const deck = await runSkill(
+    "document.presentation",
+    {
+      title: "عرض تجريبي",
+      subtitle: "اختبار المهارة",
+      slides: [
+        { title: "المشكلة", bullets: ["بطء التسليم: سببان", "تكلفة عالية: ثلاثة أضعاف"] },
+        { title: "الحل", bullets: ["أتمتة: خطوة أولى", "قياس: كل أسبوع"] },
+      ],
+    },
+    fakeCtx(capture),
+  );
+  check("document.presentation returns ok", deck.ok === true, deck.text);
+  check(
+    "document.presentation uploaded a pptx",
+    capture.uploads[1]?.mime === "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  );
+}
+
+// 5. Refusals stay in words
+{
+  const capture: { uploads: Array<{ filename: string; mime: string; bytes: number }> } = { uploads: [] };
+  const empty = await runSkill("document.word", { title: "فارغ", content: "   " }, fakeCtx(capture));
+  check("document.word refuses empty content", empty.ok === false && empty.refused === "no_content");
+  const badUrl = await runSkill("reading.link_summary", { url: "http://localhost:8080/x" }, fakeCtx(capture));
+  check("reading.link_summary refuses a private address", badUrl.ok === false && badUrl.refused === "bad_url");
+  const noKey = await runSkill("research.deep_search", { query: "أسعار الذهب" }, fakeCtx(capture));
+  check("research.deep_search refuses without a search key", noKey.ok === false);
+}
+
+// 5b. PDF, including Arabic (needs network for the Amiri font on first use)
+{
+  const capture: { uploads: Array<{ filename: string; mime: string; bytes: number }> } = { uploads: [] };
+  const result = await runSkill("document.pdf", { title: "ملف تجريبي", content: "# عنوان\n\nنص عربي للاختبار." }, fakeCtx(capture));
+  check("document.pdf returns ok", result.ok === true, result.text);
+  check("document.pdf uploaded a pdf", capture.uploads[0]?.mime === "application/pdf");
+  check("document.pdf is bigger than 100KB (embedded Arabic font)", (capture.uploads[0]?.bytes ?? 0) > 100_000, `bytes=${capture.uploads[0]?.bytes}`);
+}
+
+// 6. The real agent loop reaches a skill and keeps its result
+{
+  const capture: { uploads: Array<{ filename: string; mime: string; bytes: number }> } = { uploads: [] };
+  const ctx = fakeCtx(capture);
+  const executed: string[] = [];
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "اعمل لي ملف Word فيه ملخص المشروع" }],
+    tools: skillAgentTools(),
+    plan: async (_messages, _tools, step) =>
+      step === 0
+        ? { action: "tool", tool: "document.word", input: { title: "ملخص المشروع", content: "## الهدف\n- تسليم أسرع\n- تكلفة أقل" } }
+        : { action: "respond", answer: "جهزت لك الملف." },
+    execute: async (tool, input) => {
+      executed.push(tool);
+      return await runSkill(tool, input, ctx);
+    },
+  });
+  check("agent loop completed", result.status === "completed", JSON.stringify(result).slice(0, 200));
+  check("agent loop executed the skill once", executed.length === 1 && executed[0] === "document.word");
+  check("agent loop produced the file", capture.uploads.length === 1);
+  check("agent loop answered after the tool", result.status === "completed" && result.answer === "جهزت لك الملف.");
+}
+
+// 7. The tool surface the planner reads
+{
+  const tools = skillAgentTools();
+  const word = tools.find((t) => t.name === "document.word");
+  check("tool surface has a schema for each skill", tools.every((t) => !!t.inputSchema && (t.inputSchema as any).type === "object"));
+  check("document.word schema requires title and content", JSON.stringify((word?.inputSchema as any)?.required) === '["title","content"]');
+  check("no skill requires approval", tools.every((t) => t.requiresApproval === false));
+}
+
+console.log(failures === 0 ? "\nALL CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);
+if (failures > 0) Deno.exit(1);

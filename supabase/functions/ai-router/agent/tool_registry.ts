@@ -88,7 +88,7 @@ export async function getAgentToolsFromDatabase(
   }
   // Database rows can enable/disable known adapters, but cannot grant new
   // execution code, downgrade write effects, or bypass approval requirements.
-  return getAgentToolRegistry().map((tool) => ({
+  const builtins = getAgentToolRegistry().map((tool) => ({
     name: tool.name,
     description: tool.description,
     effect: tool.effect,
@@ -96,8 +96,26 @@ export async function getAgentToolsFromDatabase(
     inputSchema: tool.inputSchema,
     requiresApproval: tool.requiresApproval,
   }));
+  // Skills come from the code registry (../skills), not from a table: the registry is the source
+  // of truth, and a row can only switch a skill off, never invent one or change what it does.
+  // Imported here rather than at the top of this module, so a skills problem leaves Agent mode
+  // running with the built-in tools instead of failing the whole function at boot.
+  let skills: AgentTool[] = [];
+  try {
+    const { skillAgentTools } = await import("../skills/registry.ts");
+    skills = skillAgentTools(availability).map((tool) => ({
+      ...tool,
+      available: (enabledByName.has(tool.name) ? enabledByName.get(tool.name) === true : true)
+        && (availability[tool.name] ?? true),
+    }));
+  } catch (error) {
+    console.error(JSON.stringify({ fn: "ai-router", skills_load_failed: String(error) }));
+  }
+  return [...builtins, ...skills];
 }
 
+// Built-in tools only. Skill ids are resolved and validated by the router itself (../skills), so
+// this module never imports the skills code.
 export function getRegisteredTool(name: string): RegisteredTool | null {
   return getAgentToolRegistry().find((tool) => tool.name === name) ?? null;
 }
