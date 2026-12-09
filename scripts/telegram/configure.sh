@@ -123,7 +123,9 @@ token = os.environ["TELEGRAM_TOKEN"]
 body = urllib.parse.urlencode({
     "url": os.environ["FUNCTION_URL"],
     "secret_token": os.environ["TELEGRAM_SECRET"],
-    "allowed_updates": json.dumps(["message", "edited_message"]),
+    "allowed_updates": json.dumps(
+        ["message", "edited_message", "callback_query"]
+    ),
     "drop_pending_updates": "false",
 }).encode()
 request = urllib.request.Request(f"https://api.telegram.org/bot{token}/setWebhook", data=body)
