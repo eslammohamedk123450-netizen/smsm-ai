@@ -2825,7 +2825,11 @@ ${evidenceDigest}`]
             await recordAttempt(ready, "success", Date.now() - ready.startedAtMs);
             return decision;
           }
-          const proseAnswer = step > 0 ? parseAgentProseAnswer(collected.content) : null;
+          // A prose reply is a legitimate answer after a tool result, but it must not be a way to
+          // slip past the correction that asked for a tool call: once that correction is in the
+          // history, only a parsed decision is accepted.
+          const correctionPending = history.some((message) => typeof message.content === "string" && message.content.includes("You answered without calling any tool"));
+          const proseAnswer = step > 0 && !correctionPending ? parseAgentProseAnswer(collected.content) : null;
           if (proseAnswer) {
             await recordAttempt(ready, "success", Date.now() - ready.startedAtMs, "prose_answer_accepted", "Planner answered in prose after a tool result; accepted as the answer.");
             return proseAnswer;
