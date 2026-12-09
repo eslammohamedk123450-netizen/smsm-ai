@@ -1,0 +1,253 @@
+// supabase/functions/ai-router/file_delivery.ts
+//
+// One rule for every chat reply: the words may say a file exists, or hand over a link, only when a
+// real file was written to storage in this same turn and has a real https link. Nothing in this
+// module trusts the model's words about files.
+//
+//  - guardFileClaims   the last stop before a reply leaves. Removes `sandbox:` links (they are not
+//                      links, nothing serves them), removes sentences that claim a file that does not
+//                      exist, and adds either the real download link or a plain "no file" note in the
+//                      language of the reply.
+//  - requestedFileKind which file the person asked for, from their own words.
+//  - deliverFile       writes the file (pure code, no model call, no provider key) and returns the
+//                      real link, or null when it cannot. Builders and the uploader are injected.
+//
+// Dependency-free on purpose: index.ts imports it on every chat turn.
+
+export type FileKind = "docx" | "pdf" | "xlsx" | "pptx";
+
+export interface RealFile {
+  name: string;
+  url: string;
+}
+
+export interface FileGuardResult {
+  /** The full reply to store or return in one piece. */
+  text: string;
+  /** What to append to a reply that has already been streamed. Empty when nothing is added. */
+  suffix: string;
+  changed: boolean;
+  reason: "clean" | "file_attached" | "claim_without_file";
+}
+
+const ARABIC = /[\u0600-\u06FF]/u;
+
+export function isArabic(...samples: string[]): boolean {
+  return samples.some((sample) => ARABIC.test(sample ?? ""));
+}
+
+// ---------------------------------------------------------------------------------------------
+// What the person asked for
+// ---------------------------------------------------------------------------------------------
+
+const KIND_PATTERNS: Array<{ kind: FileKind; pattern: RegExp }> = [
+  { kind: "docx", pattern: /(?:\bdocx?\b|\bword\b|وورد|ورد\b|مستند)/iu },
+  { kind: "pdf", pattern: /(?:\bpdf\b|بي\s?دي\s?اف|بى\s?دى\s?اف)/iu },
+  { kind: "xlsx", pattern: /(?:\bxlsx?\b|\bexcel\b|إكسل|اكسل|جدول\s+بيانات|شيت)/iu },
+  { kind: "pptx", pattern: /(?:\bpptx?\b|power\s?point|باوربوينت|بوربوينت|بوار\s?بوينت|عرض\s+تقديمي|سلايدات)/iu },
+];
+
+const MAKE_WORDS =
+  /(?:اعمل|اعملي|اكتب|اكتبلي|أنشئ|انشئ|أنشيء|إنشاء|انشاء|جهز|جهّز|حضّر|حضر|صمم|ابني|ولّد|ولد|حوّل|حول|صدّر|صدر|ملف|\bcreate\b|\bmake\b|\bwrite\b|\bgenerate\b|\bexport\b|\bbuild\b|\bdraft\b|\bfile\b|\bdocument\b|\bsave\b|\bdownload\b)/iu;
+
+/** The file kind the person is asking for, or null when the message is not asking for a file. */
+export function requestedFileKind(userText: string): FileKind | null {
+  const text = String(userText ?? "");
+  if (!MAKE_WORDS.test(text)) return null;
+  for (const { kind, pattern } of KIND_PATTERNS) if (pattern.test(text)) return kind;
+  return null;
+}
+
+/** Kinds the chat route can write from the reply's own text, with no model and no key. */
+export function chatRouteCanWrite(kind: FileKind): boolean {
+  return kind === "docx" || kind === "pdf";
+}
+
+/** System note for a turn that asked for a file the route cannot write, or can write after the reply. */
+export function fileRouteInstruction(kind: FileKind): string {
+  if (chatRouteCanWrite(kind)) {
+    return [
+      "File request: the person asked for a downloadable file.",
+      "Write the full document content now, as plain Markdown (a # title, ## headings, - lists, paragraphs), in the language they wrote in.",
+      "The platform turns your text into the real file and attaches the real download link under your reply.",
+      "Do not write any link, path, sandbox: reference or file name, and do not say you created, saved or attached a file. Say only that the file is below.",
+    ].join(" ");
+  }
+  return [
+    "File request: the person asked for a file kind this chat route cannot write yet.",
+    "Never say you created, saved or attached a file and never write a link, path or sandbox: reference.",
+    "Say plainly, in the language they wrote in, that you cannot produce that file from this chat yet, then give the full content as text they can copy.",
+  ].join(" ");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Reading the words
+// ---------------------------------------------------------------------------------------------
+
+const NEGATION =
+  /(?:لا\s+(?:أستطيع|استطيع|أقدر|اقدر|يمكنني)|ما\s*(?:أقدر|اقدر|قدرتش|عملتش|أنشأتش|انشأتش)|مش\s+(?:قادر|هقدر)|لم\s+(?:أ|ا)|لا\s+(?:أ|ا)نشئ|لسه\s+مش|\b(?:cannot|can't|can not|unable|not able|did not|didn't|haven't|have not|no file|not yet)\b)/iu;
+
+const FILE_NOUN = String.raw`(?:ملف|مستند|وورد|ورد|word|docx?|pdf|بي\s?دي\s?اف|إكسل|اكسل|excel|xlsx?|spreadsheet|عرض\s+تقديمي|بوربوينت|powerpoint|pptx?|file|document|attachment)`;
+const CLAIM_PATTERNS: RegExp[] = [
+  new RegExp(String.raw`(?:أنشأت|انشأت|أنشات|انشات|قمت\s+ب(?:إ|ا)نشاء|تم\s+(?:إ|ا)نشاء|تم\s+(?:حفظ|تجهيز|تحضير|إعداد|اعداد)|عملت|جهّزت|جهزت|حضّرت|حضرت|حفظت|أعددت|اعددت|صنعت|كتبت)[^.!?\n]{0,60}${FILE_NOUN}`, "iu"),
+  new RegExp(String.raw`${FILE_NOUN}[^.!?\n]{0,40}(?:جاهز|اتعمل|تم\s+(?:إ|ا)نشاؤه|تم\s+حفظه|مرفق)`, "iu"),
+  /(?:رابط\s+(?:ال)?تحميل|حمّل(?:ه|ي)?\s+من\s+(?:هنا|الرابط)|تقدر\s+تحمّل|يمكنك\s+(?:تحميل|تنزيل))/iu,
+  new RegExp(String.raw`\b(?:i(?:'ve|\s+have)?\s+)?(?:created|generated|made|saved|prepared|attached|built)\b[^.!?\n]{0,60}\b${FILE_NOUN}`, "iu"),
+  /\b(?:download\s+(?:it|the\s+file|your\s+file|link)|here(?:'s|\s+is)\s+(?:the|your)\s+(?:file|link|download))\b/iu,
+];
+
+// sandbox:/name.docx, [label](sandbox:/name.docx), <sandbox:...>
+const SANDBOX_MARKDOWN = /!?\[([^\]]*)\]\(\s*sandbox:[^)\s]*\s*\)/giu;
+const SANDBOX_BARE = /<?\bsandbox:[^\s)>\]]+>?/giu;
+
+export function hasSandboxLink(text: string): boolean {
+  return /\bsandbox:/iu.test(String(text ?? ""));
+}
+
+/** Removes every sandbox: link and keeps the rest of the words. */
+export function removeSandboxLinks(text: string): string {
+  return String(text ?? "")
+    .replace(SANDBOX_MARKDOWN, (_whole, label: string) => label ?? "")
+    .replace(SANDBOX_BARE, "");
+}
+
+function sentenceClaimsFile(sentence: string): boolean {
+  if (NEGATION.test(sentence)) return false;
+  return CLAIM_PATTERNS.some((pattern) => pattern.test(sentence));
+}
+
+/** True when the words say a file was made or can be downloaded. Denials do not count. */
+export function claimsFileCreated(text: string): boolean {
+  const value = String(text ?? "");
+  if (hasSandboxLink(value)) return true;
+  return value.split(/(?<=[.!?؟\n])/u).some((sentence) => sentenceClaimsFile(sentence));
+}
+
+function baseName(ref: string): string {
+  const cleaned = ref.replace(/^<|>$/g, "").replace(/^sandbox:/i, "").split(/[?#]/)[0] ?? "";
+  try {
+    return decodeURIComponent(cleaned.split("/").pop() ?? "");
+  } catch {
+    return cleaned.split("/").pop() ?? "";
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The guard
+// ---------------------------------------------------------------------------------------------
+
+export function noFileNote(arabic: boolean): string {
+  return arabic
+    ? "ملحوظة: ما اتعملش ملف فعلي في الرد ده، ومفيش رابط تحميل حقيقي. اعتبر أي كلام فوق عن ملف أو رابط غير صحيح. النص موجود هنا في الشات وتقدر تنسخه."
+    : "Note: no real file was created in this reply and there is no real download link. Disregard anything above that mentions a file or a link. The content is in this chat, so you can copy it.";
+}
+
+export function fileLinkLine(file: RealFile, arabic: boolean): string {
+  return arabic
+    ? `الملف جاهز، حمّله من هنا (الرابط صالح لمدة ساعة):\n[${file.name}](${file.url})`
+    : `Your file is ready. Download it here (the link works for one hour):\n[${file.name}](${file.url})`;
+}
+
+function isRealUrl(url: string): boolean {
+  return /^https?:\/\/\S+$/iu.test(url);
+}
+
+/**
+ * The last stop before a reply leaves. `files` are the files written in this turn, with real links.
+ * Without a file, the reply cannot carry a claim of one: the claim sentences go, and the plain note
+ * is added. With a file, the reply carries its real link and never a sandbox: one.
+ */
+export function guardFileClaims(text: string, files: RealFile[], userText = ""): FileGuardResult {
+  const original = String(text ?? "");
+  const real = files.filter((file) => file && isRealUrl(file.url));
+  const arabic = isArabic(original, userText);
+  const claimed = claimsFileCreated(original);
+
+  if (!claimed && real.length === 0) return { text: original, suffix: "", changed: false, reason: "clean" };
+
+  let cleaned = original;
+  // 1. A sandbox: link is never kept. If its name matches a real file it becomes that file's link.
+  const byName = new Map(real.map((file) => [file.name.toLowerCase(), file]));
+  const swap = (label: string, ref: string, image = false): string => {
+    const hit = byName.get(baseName(ref).toLowerCase());
+    if (hit && !image) return `[${label || hit.name}](${hit.url})`;
+    return label && !image ? label : "";
+  };
+  cleaned = cleaned.replace(SANDBOX_MARKDOWN, (whole, label: string) => {
+    const ref = /\(\s*(sandbox:[^)\s]*)\s*\)/iu.exec(whole)?.[1] ?? "";
+    return swap(label, ref, whole.startsWith("!"));
+  });
+  cleaned = cleaned.replace(SANDBOX_BARE, (ref) => swap("", ref));
+
+  if (real.length > 0) {
+    const shown = real.filter((file) => !cleaned.includes(file.url));
+    const suffix = shown.length ? `\n\n${shown.map((file) => fileLinkLine(file, arabic)).join("\n")}` : "";
+    const next = `${cleaned.trimEnd()}${suffix}`;
+    return { text: next, suffix, changed: next !== original, reason: "file_attached" };
+  }
+
+  // 2. No real file: drop the sentences that claim one, keep everything else, say it plainly.
+  const lines = cleaned.split("\n").map((line) => {
+    if (!line.trim()) return line;
+    const parts = line.split(/(?<=[.!?؟])\s+/u).filter((part) => !sentenceClaimsFile(part));
+    return parts.join(" ");
+  });
+  cleaned = lines.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
+  const suffix = `\n\n${noFileNote(arabic)}`;
+  return { text: `${cleaned}${suffix}`.trimStart(), suffix, changed: true, reason: "claim_without_file" };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Writing the file
+// ---------------------------------------------------------------------------------------------
+
+export interface FileDeps {
+  word: (title: string, content: string) => Uint8Array;
+  pdf: (title: string, content: string) => Promise<Uint8Array>;
+  upload: (input: { bytes: Uint8Array; filename: string; mime: string }) => Promise<{ url: string; path: string }>;
+}
+
+const MIME: Record<"docx" | "pdf", string> = {
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  pdf: "application/pdf",
+};
+
+function titleOf(content: string, fallback: string): string {
+  const heading = /^\s{0,3}#{1,3}\s+(.+?)\s*#*\s*$/mu.exec(content)?.[1];
+  const first = content.split("\n").map((line) => line.trim()).find((line) => line.length > 0) ?? "";
+  const raw = (heading ?? first ?? fallback).replace(/[*_`#>]/g, "").trim();
+  return (raw || fallback).slice(0, 80);
+}
+
+function safeName(title: string, ext: string): string {
+  const base = title.replace(/[\\/:*?"<>|\n\r\t]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60) || "document";
+  return `${base}.${ext}`;
+}
+
+/**
+ * Writes the reply's own text as a real file and returns its real link. Returns null, never a fake,
+ * when the kind is not writable here, the text is empty, or anything in the write or upload fails.
+ */
+export async function deliverFile(
+  kind: FileKind,
+  content: string,
+  deps: FileDeps,
+  log: (event: Record<string, unknown>) => void = () => {},
+): Promise<RealFile | null> {
+  if (!chatRouteCanWrite(kind)) return null;
+  const body = String(content ?? "").replace(SANDBOX_MARKDOWN, "").replace(SANDBOX_BARE, "").trim();
+  if (body.length < 20) return null;
+  try {
+    const title = titleOf(body, "document");
+    const bytes = kind === "docx" ? deps.word(title, body) : await deps.pdf(title, body);
+    if (!bytes || bytes.length < 100) throw new Error("file_bytes_empty");
+    const name = safeName(title, kind);
+    const stored = await deps.upload({ bytes, filename: name, mime: MIME[kind as "docx" | "pdf"] });
+    if (!isRealUrl(stored.url)) throw new Error("file_link_missing");
+    log({ file_delivery: "ok", kind, bytes: bytes.length });
+    return { name, url: stored.url };
+  } catch (error) {
+    log({ file_delivery: "failed", kind, error: error instanceof Error ? error.message : String(error) });
+    return null;
+  }
+}
