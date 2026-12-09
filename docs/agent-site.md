@@ -9,7 +9,11 @@ agent's head rather than ported from Studio, and the first with a page allowlist
 | --- | --- | --- | --- |
 | `site.build_page` | yes | `act` | one page from a brief; a file for the person who asked, nothing outside the app changes |
 | `site.build_site` | yes | `act` | one stylesheet, then one self-contained page per call, up to four |
-| `site.publish` | no, catalogued | `hand_back` | putting a page on a public address changes something other people can reach |
+| `site.publish` | yes | `ask` | putting a page on a public address changes something other people can reach, so it previews and waits for his yes |
+| `site.unpublish` | yes | `ask` | taking the page down again, the same weight of act, and its own skill |
+
+Publishing and taking down are live as of the `feat/connect-publish` branch; the serving function,
+the table and the rewrite the deploy owner has to add are in `docs/site-publish.md`.
 
 ## A site is pages, not a build
 
@@ -27,8 +31,11 @@ reason.
 
 Publishing is not a smaller version of building. The storage a skill gets here is private and signed
 for an hour, so a published page needs a public path, a domain, and a confirmation that names the
-address. Until that exists the family hands it back rather than pretending. The family declares this
-itself; the loop reads the declaration and never widens it.
+address. That now exists: a page is published on the company's own host at `/p/<slug>`, served by a
+public function behind a locked content policy, and taken down by a skill of its own. The address
+never carries the platform's own name; when the public host is not configured the skill publishes
+nothing and says the page is saved but not yet shareable. The family declares all of this itself;
+the loop reads the declaration and never widens it.
 
 ## The page allowlist
 
@@ -64,5 +71,7 @@ family.
 ## Tests
 
 `skills/studio/site/sanitise_test.ts` holds the allowlist (12 cases, no model, no network);
-`skills/families/site_test.ts` holds the family (a scripted model, a fake upload, no bucket). Each
+`skills/families/site_test.ts` holds the family (a scripted model, a fake upload, no bucket);
+`skills/tests/site_publish.test.ts` holds publishing and the host handler (real `Request` objects,
+an in-memory table, a 200 then a 404 after the page is taken down). Each
 case was run against the code before its rule existed and failed for the reason its title names.
