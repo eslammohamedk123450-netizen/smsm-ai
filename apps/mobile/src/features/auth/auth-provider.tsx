@@ -71,9 +71,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
     let active = true;
-    void Promise.resolve(supabase.from("suly_profiles").select("full_name").eq("id", userId).maybeSingle())
+    // Read through a self-scoped function: the table's policies are closed, so a direct select
+    // returns nothing and the app would fall back to the provider's name at signup.
+    void Promise.resolve(supabase.rpc("suly_my_display_name"))
       .then(({ data }) => {
-        if (active) setProfileFullName(typeof data?.full_name === "string" ? data.full_name : null);
+        if (active) setProfileFullName(typeof data === "string" && data.trim() ? data : null);
       })
       .catch(() => undefined);
     return () => { active = false; };
