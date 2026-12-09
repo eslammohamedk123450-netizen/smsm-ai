@@ -10,6 +10,7 @@ import { buildSulyIdentityContext, getIdentityAnswer, getSulyProductAnswer, INAC
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks, cacheScopeForPersonalContext } from "../_shared/user_identity.ts";
 import { loadStatedFacts } from "../_shared/user_facts.ts";
+import { loadSkillCostGate } from "../_shared/skill_cost_gate.ts";
 import { answerVaultChatQuestion, vaultChatInstruction } from "../_shared/vault_chat_context.ts";
 import { buildLearnedSkillsContext, extractExplicitSkillLearningRequest, makeSkillTitle, searchLearnedSkills, storeLearnedSkillCandidate } from "../_shared/learned_skills.ts";
 import { normalizeFeatureKey } from "../_shared/prompt_keys.ts";
@@ -3005,6 +3006,15 @@ ${evidenceDigest}`]
           throw new Error("skill_runner_unavailable");
         }
         const [skillRunner, skillLlm, skillStorage] = skillModules;
+        // The cost gate runs before the skill does. A metered skill in the free launch is refused
+        // with the plain Arabic sentence that says it opens with the paid version, so nothing that
+        // bills per use can be spent by a free account.
+        const costGate = await loadSkillCostGate(supabase);
+        const costAnswer = costGate.answerFor(tool);
+        if (!costAnswer.allowed) {
+          console.log(JSON.stringify({ fn: "ai-router", skill_cost_gate: "refused", tool, billing: costAnswer.billingMode, product: costAnswer.productMode }));
+          return { ok: false, text: costAnswer.reasonAr ?? "", refused: "metered_in_free_plan" };
+        }
         const skillResult = await skillRunner.runSkill(tool, input, {
           supabase,
           userId: user.id,

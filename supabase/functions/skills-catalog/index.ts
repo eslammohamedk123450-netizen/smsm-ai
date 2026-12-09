@@ -9,6 +9,7 @@ import { handleCorsPreflight, withCors } from "../_shared/cors.ts";
 import { parseModelCapabilities } from "../_shared/model_capabilities.ts";
 import { buildCatalogView, requiredConnectionToolkits, type CatalogProbe, type ConnectionState } from "./catalog.ts";
 import { probeConnections, type RpcClient } from "./connections.ts";
+import { parseProductMode } from "../_shared/skill_cost_gate.ts";
 
 const ALLOWED_METHODS = "GET, POST, OPTIONS";
 const VISION_CACHE_MS = 5 * 60_000;
@@ -81,11 +82,26 @@ Deno.serve(async (req) => {
   }
 
   const [hasVisionModel, connections] = await Promise.all([probeVisionModel(), probeAccountConnections(req)]);
+  // The product mode decides whether a metered skill is locked. A failed read is "free": the
+  // stricter answer, so an unreachable database can never advertise a paid service as available.
+  let productMode: "free" | "paid" = "free";
+  try {
+    const url = Deno.env.get("SUPABASE_URL") ?? "";
+    const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+    if (url && key) {
+      const service = createClient(url, key, { auth: { persistSession: false } });
+      const { data, error } = await service.rpc("suly_product_mode");
+      if (!error) productMode = parseProductMode(Array.isArray(data) ? data[0] : data);
+    }
+  } catch {
+    productMode = "free";
+  }
   const probe: CatalogProbe = {
     // Names only. A catalog row never needs a secret's value, and it must never carry one.
     secretNames: Object.keys(Deno.env.toObject()),
     hasVisionModel,
     connections,
+    productMode,
   };
   return jsonResponse(req, buildCatalogView(probe));
 });

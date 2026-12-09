@@ -9,6 +9,7 @@
 import { BLOCKED, CATALOG_ONLY, SKILLS } from "../ai-router/skills/registry.ts";
 import type { RefusalReason } from "../ai-router/skills/gate.ts";
 import type { SkillSpec } from "../ai-router/skills/types.ts";
+import { billingModeFor, decideSkillGate } from "../_shared/skill_cost_gate.ts";
 
 /** Arabic and English names for the families, in the order the registry merges them. */
 export const FAMILY_LABELS: Array<{ key: string; labelAr: string; labelEn: string }> = [
@@ -34,6 +35,8 @@ export const FAMILY_LABELS: Array<{ key: string; labelAr: string; labelEn: strin
 export type ConnectionState = "connected" | "none" | "unknown";
 
 export interface CatalogProbe {
+  /** "free" until the paid version exists. A metered skill is locked while the product is free. */
+  productMode?: "free" | "paid";
   /** Names of the secrets this project has configured. Values are never read or returned. */
   secretNames: string[];
   /** True/false when the model pool was read; null when the check itself failed. */
@@ -60,6 +63,8 @@ export interface CatalogSkill {
   available: boolean;
   /** Plain Arabic reason when `available` is false, otherwise null. */
   reasonAr: string | null;
+  /** flat: covered by a plan or capped at no cost. metered: spends a one-time provider credit. */
+  billingMode: "flat" | "metered";
   /** The requirement text exactly as the registry records it. */
   needs: string[];
 }
@@ -172,6 +177,12 @@ function unmetRequirement(need: string, probe: CatalogProbe): string | null {
 function describe(skill: SkillSpec, probe: CatalogProbe, state: CatalogState, gateReasonAr: string | null): CatalogSkill {
   const needs = skill.needs ?? [];
   let reasonAr: string | null = gateReasonAr;
+  const billingMode = billingModeFor(skill.id);
+  // A metered skill in the free launch is shown, not dropped: it is locked with the sentence that
+  // says what the paid version adds.
+  if (reasonAr === null && billingMode === "metered" && probe.productMode !== "paid") {
+    reasonAr = decideSkillGate(probe.productMode ?? "free", skill.id).reasonAr;
+  }
   if (reasonAr === null) {
     if (state === "catalog_only") reasonAr = ADAPTATION_REASON;
     else if (skill.status === "ported_needs_key") {
@@ -188,6 +199,7 @@ function describe(skill: SkillSpec, probe: CatalogProbe, state: CatalogState, ga
     state,
     available: reasonAr === null,
     reasonAr,
+    billingMode,
     needs,
   };
 }
