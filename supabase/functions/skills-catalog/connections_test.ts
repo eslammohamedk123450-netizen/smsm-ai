@@ -56,7 +56,7 @@ Deno.test("without a signed-in caller nothing is claimed either way", async () =
 });
 
 Deno.test("the toolkits the catalog asks about come from the registry, and exclude ones it never checks", () => {
-  // Gmail rows are marked ported and never consult their needs, so probing gmail would be a call
-  // whose answer the catalog could not use.
-  assertEquals(requiredConnectionToolkits(), ["github", "googlecalendar", "googledrive"]);
+  // Gmail is on the list because its rows now carry the mailbox need: they run on the person's own
+  // connected account and refuse without one, so the catalog has to ask about gmail too.
+  assertEquals(requiredConnectionToolkits(), ["github", "gmail", "googlecalendar", "googledrive"]);
 });

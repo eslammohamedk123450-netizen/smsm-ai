@@ -23,10 +23,12 @@ function family(view: CatalogView, key: string) {
   return found;
 }
 
-/** Every row whose availability is decided by a connected-account check. */
+/** Every row whose availability is decided by a connected-account check for the three toolkits
+ *  this file connects. Gmail is on its own in catalog_gmail_needs_test.ts. */
 const CONNECTION_ROWS = rows(buildCatalogView(NOTHING_CONFIGURED))
   .filter((skill) => skill.status === "ported_needs_key")
-  .filter((skill) => (skill.needs ?? []).some((need) => /connected .*account/i.test(need)));
+  .filter((skill) => (skill.needs ?? []).some((need) => /connected .*account/i.test(need)))
+  .filter((skill) => !(skill.needs ?? []).some((need) => /gmail/i.test(need)));
 
 Deno.test("a connected account turns its family on", () => {
   const view = buildCatalogView({ ...NOTHING_CONFIGURED, connections: { github: "connected" } });

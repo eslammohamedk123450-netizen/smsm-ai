@@ -93,6 +93,18 @@ const GMAIL_HAND_BACK: SkillSpec[] = [
   },
 ];
 
+// Every skill below runs one Composio tool on the person's own mailbox, and refuses with
+// gmail_not_connected when no mailbox is linked (executor.ts). So the family has to say that: the
+// needs line is what makes the catalog read 0 of the mailbox skills until the account is connected,
+// instead of showing them available because the family needs no service key.
+//
+// The parenthetical is not decoration. The catalog decides which toolkit a need is about by matching
+// /connected .*account/i and the toolkit's own name inside the string (skills-catalog/catalog.ts),
+// and it can only do that in Latin letters. The Arabic sentence is what a person would read if a
+// need is ever printed; the parenthesis is the machine's half. Drop it once the catalog carries an
+// explicit toolkit instead of reading it out of the sentence.
+export const GMAIL_ACCOUNT_NEED = "حساب جيميل مربوط (connected gmail account)";
+
 export const GMAIL_SKILL_SPECS: SkillSpec[] = [
   ...GMAIL_SKILLS.map((skill): SkillSpec => ({
   id: skill.id,
@@ -109,7 +121,8 @@ export const GMAIL_SKILL_SPECS: SkillSpec[] = [
   props: skill.props,
   required: skill.required,
   source: "skills/gmail/skills.ts",
-  status: "ported",
+  status: "ported_needs_key",
+  needs: [GMAIL_ACCOUNT_NEED],
   run: async (input, ctx) => {
     let execute;
     try {

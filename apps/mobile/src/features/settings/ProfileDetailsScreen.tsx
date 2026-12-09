@@ -412,8 +412,8 @@ export default function ProfileDetailsScreen() {
           })}
           <Text style={styles.connectionNote}>
             {isArabic
-              ? "الرقم اللي جنب كل خدمة هو عدد المهارات اللي بترد منها دلوقتي. مهارات جيميل بتظهر في القائمة قبل الربط، لكنها بتنفّذ بعد ما تربط صندوقك: الرقم مش دليل على إنه مربوط."
-              : "The number beside each service is how many of its skills answer right now. Gmail's skills are listed before you link anything, but they only run once your mailbox is linked: the number is not evidence that it is."}
+              ? "الرقم اللي جنب كل خدمة هو عدد المهارات اللي بترد منها دلوقتي، وبيزيد لما تربط الحساب. اللي مقفول بيقول سبب قفله."
+              : "The number beside each service is how many of its skills answer right now; it goes up when you link the account. Anything locked says why."}
           </Text>
         </View>
 
