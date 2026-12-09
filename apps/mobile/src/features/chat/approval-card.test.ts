@@ -1,4 +1,4 @@
-import { approvalObject, buildApprovalFields, confirmSentence, destructiveKind, readServerApproval, serverApprovalObject } from "./approval-card";
+import { approvalObject, buildApprovalFields, confirmSentence, destructiveKind, readServerApproval, serverApprovalObject, serverObjectDisplay } from "./approval-card";
 
 const REQUEST_ID = "6f1f0a3c-6d59-4a2f-9a1b-2f0f5f6f7a11";
 
@@ -126,5 +126,28 @@ describe("the server's object string wins", () => {
     expect(serverApprovalObject({ file_id: "1AbC", approval_object: "file 1AbC" })).toBe("file 1AbC");
     expect(serverApprovalObject({ file_id: "1AbC", object_label: "file 1AbC" })).toBe("file 1AbC");
     expect(serverApprovalObject({ file_id: "1AbC", object: "   " })).toBe("");
+  });
+});
+
+describe("the sentence reads the display form, the fields carry the binding string", () => {
+  const preview = {
+    message_id: "18f",
+    subject: "الموعد",
+    object: "message 18f \"الموعد\"",
+    object_display: "الرسالة اللي بعتها لسارة يوم ٥ ديسمبر",
+  };
+
+  test("the two yeses echo the binding string, not the display form", () => {
+    expect(serverApprovalObject(preview)).toBe('message 18f "الموعد"');
+    expect(approvalObject(preview)).toBe('message 18f "الموعد"');
+  });
+
+  test("the question says the display form", () => {
+    expect(serverObjectDisplay(preview)).toBe("الرسالة اللي بعتها لسارة يوم ٥ ديسمبر");
+    expect(confirmSentence(preview, true)).toBe("متأكد إنك عايزني أمسح الرسالة اللي بعتها لسارة يوم ٥ ديسمبر؟ الإجراء ده مش ممكن يترجع.");
+  });
+
+  test("a preview with neither field still asks a correct, plainer question", () => {
+    expect(confirmSentence({ message_id: "18f", subject: "الموعد" }, true)).toContain('message 18f "الموعد"');
   });
 });

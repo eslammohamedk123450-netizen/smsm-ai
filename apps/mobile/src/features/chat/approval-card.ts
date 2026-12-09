@@ -172,6 +172,16 @@ export function destructiveKind(preview: Record<string, unknown>): DestructiveKi
  * what the user confirmed.
  */
 const SERVER_OBJECT_KEYS = ["object", "approval_object", "object_label"] as const;
+const SERVER_DISPLAY_KEYS = ["object_display", "objectDisplay"] as const;
+
+/** The sentence form the server sends, when it sends one. */
+export function serverObjectDisplay(preview: Record<string, unknown>): string {
+  for (const key of SERVER_DISPLAY_KEYS) {
+    const value = preview[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
 
 export function serverApprovalObject(preview: Record<string, unknown>): string {
   for (const key of SERVER_OBJECT_KEYS) {
@@ -202,11 +212,17 @@ export function approvalObject(preview: Record<string, unknown>): string {
   return "";
 }
 
-/** The one plain question that names the object back. */
+/**
+ * The one plain question that names the object back.
+ *
+ * The sentence uses the server's display form when it sends one, because that
+ * is written the way a person would say it; the binding string is only a
+ * fallback and is never what the question should read like.
+ */
 export function confirmSentence(preview: Record<string, unknown>, isArabic: boolean): string {
   const kind = destructiveKind(preview);
-  const object = approvalObject(preview);
   if (!kind) return "";
+  const object = serverObjectDisplay(preview) || approvalObject(preview);
   if (isArabic) {
     if (kind === "message") return `متأكد إنك عايزني أمسح ${object}؟ الإجراء ده مش ممكن يترجع.`;
     if (kind === "file") return `متأكد إنك عايزني أمسح ${object}؟ الإجراء ده مش ممكن يترجع.`;
