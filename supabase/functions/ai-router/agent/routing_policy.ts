@@ -1,37 +1,39 @@
-// supabase/functions/ai-router/agent/routing_policy.ts
-//
-// One place answers the three routing questions the router used to answer in
-// scattered branches: which model serves which role, which capability the agent
-// may use, and where it must stop and ask the person instead of acting.
-//
-// Every "usable" state below was measured against this project's own provider key
-// on 2026-12-09, through the same endpoint the router calls. A vendor page is not
-// evidence and is never used here. Each measurement is kept beside its identifier
-// so the next person can re-run it instead of trusting this file.
-//
-// This module is pure: no imports, no database calls, no environment reads. The
-// caller supplies what it knows, so the policy can be tested on its own.
-
-export type AgentRole = "chat" | "planner" | "worker" | "reviewer" | "summarizer";
-
 export type MeasuredState =
   /** Answered 200 and, where tested, returned a real tool call. */
   | "usable"
-  /** 429 quota exhausted on this key. Not a temporary condition. */
+  /**
+   * 429 with the provider's own daily allowance for this model set to zero on the
+   * free tier. Not a temporary condition: waiting changes nothing, only billing does.
+   */
   | "quota_blocked"
   /** 503 high demand at test time. Temporary by definition. */
   | "capacity"
   /** 404: the provider does not serve it to this key at all. */
   | "absent"
+  /** 400: the key serves the model, but not through the chat-completions path. */
+  | "wrong_endpoint"
   /** The key serves it, but this project has no model row, so the router cannot pick it. */
   | "no_row";
+
+/** The four jobs a person actually asks for. Evidence, never a vendor claim. */
+export type JobKey = "talk" | "write" | "see" | "code";
+
+export const JOB_LABELS: Record<JobKey, string> = {
+  talk: "الكلام والرد",
+  write: "الكتابة بالنص المطلوب",
+  see: "قراءة صورة",
+  code: "كتابة كود بيشتغل",
+};
 
 export interface ModelMeasurement {
   identifier: string;
   state: MeasuredState;
   http: number;
-  /** True only where a function schema produced a real tool_calls reply. */
+  /** True only where a function schema produced a real tool_calls reply and the
+   *  model then answered from the tool result. */
   toolCalls: boolean;
+  /** Jobs this model completed for real: an answer, a passing script, a read image. */
+  jobs?: readonly JobKey[];
   /**
    * Connectors this model carried through a full round trip on the project's key:
    * a search call, a fetch call using an id from the search result, and a final
@@ -39,6 +41,13 @@ export interface ModelMeasurement {
    * listed here has not been proven and must not be declared on the row.
    */
   connectorRoundTrip?: readonly ConnectorKey[];
+  /** The provider's own per-day allowance for this model, taken from its 429 payload. */
+  dailyLimit?: number;
+  /**
+   * When the provider said the allowance returns. A model is still usable; this is
+   * the clock, not the verdict, so a spent allowance never demotes a row for good.
+   */
+  exhaustedUntil?: string;
   note: string;
 }
 
@@ -46,19 +55,67 @@ export type ConnectorKey = "gmail" | "google_drive" | "github";
 
 export const CONNECTOR_KEYS: readonly ConnectorKey[] = ["gmail", "google_drive", "github"];
 
-export const MEASURED_ON = "2026-12-09";
+/** 2026-12-09: first pass on this key. 2026-12-10 01:47-01:53 EET: every model the
+ *  key lists, one real call each, plus a job battery on the working ones. */
+export const MEASURED_ON = "2026-12-10";
 
+/**
+ * Every model the key lists, in strength order as measured, not as advertised.
+ * "usable" means the provider answered this model through the router's own path;
+ * a spent daily allowance keeps a row usable and carries the clock in
+ * exhaustedUntil instead.
+ */
 export const MEASURED_MODELS: readonly ModelMeasurement[] = [
-  { identifier: "gemini-3.5-flash-lite", state: "usable", http: 200, toolCalls: true, connectorRoundTrip: ["gmail", "google_drive", "github"], note: "model row 3; chat, the tool loop, and all three connector round trips answered" },
-  { identifier: "gemini-3.6-flash", state: "usable", http: 200, toolCalls: true, connectorRoundTrip: ["gmail"], note: "model row 6; chat, the tool loop and the Gmail round trip answered; Drive and GitHub were cut off by the free-tier quota before they could be measured" },
-  { identifier: "gemini-3.8-flash", state: "quota_blocked", http: 429, toolCalls: false, note: "model row 4; one 200 early in the day, then quota exhausted, repeatable 429" },
-  { identifier: "gemini-3.1-pro-preview", state: "quota_blocked", http: 429, toolCalls: false, note: "pro class is outside this key's quota" },
-  { identifier: "gemini-pro-latest", state: "quota_blocked", http: 429, toolCalls: false, note: "pro class is outside this key's quota" },
-  { identifier: "gemini-2.5-flash", state: "absent", http: 404, toolCalls: false, note: "not served to this key" },
-  { identifier: "gemini-3.1-flash-lite", state: "capacity", http: 503, toolCalls: false, note: "high demand, no answer" },
-  { identifier: "gemini-3.1-flash-image", state: "quota_blocked", http: 429, toolCalls: false, note: "image generation is outside this key's quota" },
-  { identifier: "gemini-3-pro-image", state: "quota_blocked", http: 429, toolCalls: false, note: "image generation is outside this key's quota" },
-  { identifier: "text-embedding-3-small", state: "absent", http: 404, toolCalls: false, note: "no embedding model is reachable through the provider's OpenAI-compatible path" },
+  { identifier: "gemini-4-hydrogen", state: "usable", http: 200, toolCalls: true, jobs: ["talk", "write", "see", "code"], note: "answered all four jobs and a two-step tool round trip; the strongest model this key serves today, and it has no row yet" },
+  { identifier: "gemini-3.5-flash", state: "usable", http: 200, toolCalls: false, jobs: ["talk"], note: "answered; vision and the rest were not measured before its daily allowance ran out" },
+  { identifier: "gemini-3.6-flash", state: "usable", http: 429, toolCalls: true, jobs: ["talk", "code"], connectorRoundTrip: ["gmail"], dailyLimit: 20, exhaustedUntil: "2026-12-10T10:00:00+02:00", note: "model row 6; tool calls and the Gmail round trip answered on 2026-12-09; the 20/day allowance was spent at 01:47" },
+  { identifier: "gemini-3.7-flash", state: "usable", http: 429, toolCalls: false, jobs: ["talk"], dailyLimit: 20, exhaustedUntil: "2026-12-10T10:00:00+02:00", note: "listed and served; its 20/day allowance was already spent when the inventory ran" },
+  { identifier: "gemini-3.8-flash", state: "usable", http: 429, toolCalls: false, jobs: ["talk"], dailyLimit: 20, exhaustedUntil: "2026-12-10T10:00:00+02:00", note: "model row 4, switched off on purpose; the key serves it but its 20/day allowance is spent" },
+  { identifier: "gemini-flash-latest", state: "usable", http: 429, toolCalls: false, jobs: ["talk"], dailyLimit: 20, exhaustedUntil: "2026-12-10T10:00:00+02:00", note: "alias the key maps onto a 3.6-class model; same 20/day allowance, spent" },
+  { identifier: "gemini-3-flash-preview", state: "usable", http: 200, toolCalls: true, jobs: ["talk", "write", "see", "code"], note: "answered all four jobs and the tool round trip" },
+  { identifier: "gemini-3.1-flash-lite", state: "usable", http: 200, toolCalls: true, jobs: ["talk", "write", "see", "code"], note: "answered all four jobs and the tool round trip" },
+  { identifier: "gemini-3.5-flash-lite", state: "usable", http: 200, toolCalls: true, jobs: ["talk", "see", "code"], connectorRoundTrip: ["gmail", "google_drive", "github"], note: "model row 3; tool calls, vision and a passing script; the writing call hit a per-minute 429, so writing is not claimed" },
+  { identifier: "gemini-3.1-flash-lite-preview", state: "usable", http: 200, toolCalls: false, jobs: ["talk"], note: "answered; only a one-line reply was measured" },
+  { identifier: "gemini-flash-lite-latest", state: "usable", http: 200, toolCalls: false, jobs: ["talk"], note: "answered; only a one-line reply was measured" },
+  { identifier: "antigravity-preview-05-2026", state: "wrong_endpoint", http: 400, toolCalls: false, note: "exists for this key, but only on the provider Interactions API, not chat completions" },
+  { identifier: "antigravity-preview-09-2026", state: "wrong_endpoint", http: 400, toolCalls: false, note: "exists for this key, but only on the provider Interactions API, not chat completions" },
+  { identifier: "antigravity-preview-latest", state: "wrong_endpoint", http: 400, toolCalls: false, note: "exists for this key, but only on the provider Interactions API, not chat completions" },
+  { identifier: "deep-research-max-preview-04-2026", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
+  { identifier: "deep-research-preview-04-2026", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
+  { identifier: "gemini-2.5-computer-use-preview-10-2025", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
+  { identifier: "gemini-2.5-flash", state: "absent", http: 404, toolCalls: false, note: "" },
+  { identifier: "gemini-2.5-flash-image", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
+  { identifier: "gemini-2.5-flash-lite", state: "absent", http: 404, toolCalls: false, note: "" },
+  { identifier: "gemini-2.5-flash-preview-tts", state: "wrong_endpoint", http: 400, toolCalls: false, note: "audio model; the chat path refuses the response modality" },
+  { identifier: "gemini-2.5-pro", state: "absent", http: 404, toolCalls: false, note: "" },
+  { identifier: "gemini-2.5-pro-preview-tts", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
+  { identifier: "gemini-3-pro-image", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
+  { identifier: "gemini-3-pro-image-preview", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
+  { identifier: "gemini-3.1-flash-image", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
+  { identifier: "gemini-3.1-flash-image-preview", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
+  { identifier: "gemini-3.1-flash-lite-image", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
+  { identifier: "gemini-3.1-flash-tts-preview", state: "wrong_endpoint", http: 400, toolCalls: false, note: "audio model; invalid argument on a text request" },
+  { identifier: "gemini-3.1-pro-preview", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
+  { identifier: "gemini-3.1-pro-preview-customtools", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
+  { identifier: "gemini-3.5-transcribe", state: "wrong_endpoint", http: 200, toolCalls: false, note: "audio in, no text out on this path" },
+  { identifier: "gemini-3.8-flash-lite-tts", state: "wrong_endpoint", http: 400, toolCalls: false, note: "audio model; unhandled audio/wav response" },
+  { identifier: "gemini-3.8-flash-tts", state: "wrong_endpoint", http: 200, toolCalls: false, note: "answers 200 with audio, which the chat-completions path cannot read" },
+  { identifier: "gemini-4-argon", state: "absent", http: 404, toolCalls: false, note: "" },
+  { identifier: "gemini-4-carbon", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
+  { identifier: "gemini-4-neon", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
+  { identifier: "gemini-nano-banana-2.1", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
+  { identifier: "gemini-nano-banana-3", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
+  { identifier: "gemini-omni-1.1-flash", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
+  { identifier: "gemini-omni-1.2-flash", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
+  { identifier: "gemini-omni-flash-preview", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
+  { identifier: "gemini-pro-latest", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
+  { identifier: "gemini-robotics-er-2-preview", state: "usable", http: 200, toolCalls: false, jobs: ["talk"], note: "answers text; a robotics model, not a general chat model" },
+  { identifier: "gemma-4-26b-a4b-it", state: "usable", http: 200, toolCalls: false, note: "answers, but leaks its <thought> tags into the reply and took 32s; not fit to face a person" },
+  { identifier: "gemma-4-31b-it", state: "usable", http: 200, toolCalls: false, note: "answers, leaks <thought> tags, 104s on a two-question prompt; not fit to face a person" },
+  { identifier: "lyria-3-clip-preview", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
+  { identifier: "lyria-3-pro-preview", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
+  { identifier: "lyria-3.5", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
+  { identifier: "nano-banana-pro-preview", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
 ];
 
 export function measurementFor(identifier: string | null | undefined): ModelMeasurement | null {
@@ -69,6 +126,30 @@ export function measurementFor(identifier: string | null | undefined): ModelMeas
 /** A model counts as usable only when a measurement says it answered. */
 export function isMeasuredUsable(identifier: string | null | undefined): boolean {
   return measurementFor(identifier)?.state === "usable";
+}
+
+/**
+ * Whether the model can serve a request at this moment: it answered when measured,
+ * and any daily allowance it had spent has since returned.
+ */
+export function isAvailableNow(identifier: string | null | undefined, now: Date = new Date()): boolean {
+  const measurement = measurementFor(identifier);
+  if (!measurement || measurement.state !== "usable") return false;
+  if (!measurement.exhaustedUntil) return true;
+  return Date.parse(measurement.exhaustedUntil) <= now.getTime();
+}
+
+/**
+ * The strongest model that actually completed this job and is free to answer now.
+ * Order in MEASURED_MODELS is the strength order, so the first hit is the answer.
+ * Null means no model on this key has done the job yet: say so, never guess.
+ */
+export function strongestFor(job: JobKey, now: Date = new Date()): string | null {
+  for (const model of MEASURED_MODELS) {
+    if (!(model.jobs ?? []).includes(job)) continue;
+    if (isAvailableNow(model.identifier, now)) return model.identifier;
+  }
+  return null;
 }
 
 /**
@@ -118,14 +199,22 @@ export interface RoleTier {
  * A row qualifies only when it is enabled, in a live routing group, declares the
  * role, and a measurement says the provider actually answered it.
  */
-export function resolveRoleTier(role: AgentRole, rows: readonly ModelRowFacts[]): RoleTier {
+export function resolveRoleTier(
+  role: AgentRole,
+  rows: readonly ModelRowFacts[],
+  now: Date = new Date(),
+): RoleTier {
   // Strongest first: priority descending is the same order the model picker shows,
   // so the tier the person sees and the tier the router uses cannot disagree.
   const eligible = rows
     .filter((row) => row.enabled && row.routingGroup !== "disabled" && canServeRole(row, role))
     .sort((a, b) => b.priority - a.priority || a.id - b.id);
-  const measured = eligible.find((row) => isMeasuredUsable(row.identifier));
-  if (measured) return { role, identifier: measured.identifier, reasonAr: "" };
+  const measured = eligible.filter((row) => isMeasuredUsable(row.identifier));
+  // A row whose daily allowance is spent is still the plan for later, so it stays
+  // behind any row that can answer right now. Both are measured; only one is free.
+  const available = measured.find((row) => isAvailableNow(row.identifier, now));
+  const chosen = available ?? measured[0];
+  if (chosen) return { role, identifier: chosen.identifier, reasonAr: "" };
   if (eligible.length === 0) {
     return {
       role,

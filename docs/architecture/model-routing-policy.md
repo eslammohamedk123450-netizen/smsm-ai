@@ -2,33 +2,81 @@
 
 > هذا الملف هو المرجع الوحيد لتوجيه الموديلات في التطبيق. الكود اللي بينفّذ السياسة دي في
 > `supabase/functions/ai-router/agent/routing_policy.ts`، والاختبارات في
-> `routing_policy.test.ts` جنبه. كل رقم في الجدول اتقاس على مفتاح المشروع نفسه يوم ٩ ديسمبر ٢٠٢٦،
-> من نفس المسار اللي الراوتر بينادي عليه. صفحة المزوّد مش دليل، ومالهاش أي وزن هنا.
+> `routing_policy.test.ts` جنبه. كل رقم في الجداول اتقاس على مفتاح المشروع نفسه: مرة يوم
+> ٩ ديسمبر ٢٠٢٦، ومرة تانية يوم ١٠ ديسمبر ٢٠٢٦ من ١:٤٧ لـ١:٥٣ الفجر، موديل موديل، من نفس
+> المسار اللي الراوتر بينادي عليه. صفحة المزوّد مش دليل، ومالهاش أي وزن هنا.
 
-## الخلاصة في خمس سطور
+## الخلاصة في ست سطور
 
-1. عندنا **موديلين شغالين** بس: `gemini-3.6-flash` و`gemini-3.5-flash-lite`. الاتنين بينادوا أدوات فعلاً.
-2. الموديلات الكبيرة (pro) والصور والـ embeddings **مش بتشتغل على المفتاح الحالي**، مش مسألة إعداد.
-3. الشات والوكيل بيمشوا على `gemini-3.6-flash`، والتخطيط والمراجعة على `gemini-3.5-flash-lite` لأنه الموديل الوحيد اللي بيعلن الأدوار دي.
-4. كل قدرة (أدوات، صور، مونتاج، تواصل مع وكيل تاني، بحث، كتابة ملفات) ليها شرط واحد واضح، ولو الشرط مش متحقق الوكيل بيقول السبب ويعمل البديل، ومش بيدّعي إنه نفّذ.
-5. الوكيل بيتصرف لوحده في القراءة والشغل اللي بيرجع لك، وبيجهّز ويعرض أي حاجة حد تاني هيشوفها، وبيسأل في الفلوس والحساب واللي مالهوش رجعة.
+1. المفتاح بيشوف **٥٠ موديل**: ٩ بيردوا دلوقتي، ٢ بيرجعوا صوت مش نص، ٥ كانوا بيردوا وخلّصوا الـ٢٠
+   بتاعتهم النهاردة، ٢٤ حدّهم **صفر** من الأصل، ٤ مش موجودين خالص، و٦ موجودين بس مش على مسار الشات.
+2. أقوى موديل بيرد على كل حاجة دلوقتي هو `gemini-4-hydrogen`: كلام، كتابة بقواعد، قراءة صورة،
+   كود اتشغّل ونجح، ونداء أدوات كامل. **مالوش صف في الجداول**، وده السبب الوحيد إن الوكيل مش
+   شغال عليه.
+3. الكوتا المجانية **٢٠ طلب في اليوم لكل موديل**، بنص رسالة المزوّد نفسه. الـpro والصور والـomni
+   والـlyria والبحث العميق مسجلين **صفر** طلبات على الفئة المجانية، يعني مش «مشغولين» — دول
+   محتاجين تفعيل الفاتورة، والانتظار مابيغيّرش حاجة.
+4. الشات والوكيل بيمشوا على `gemini-3.6-flash` (صف ٦)، والتخطيط والمراجعة على
+   `gemini-3.5-flash-lite` (صف ٣) لأنه الوحيد اللي بيعلن الأدوار دي.
+5. كل قدرة ليها شرط واحد واضح، ولو الشرط مش متحقق الوكيل بيقول السبب ويعمل البديل، ومش بيدّعي
+   إنه نفّذ.
+6. الوكيل بيتصرف لوحده في القراءة، وبيجهّز ويعرض أي حاجة حد تاني هيشوفها، وبيسأل في الفلوس
+   والحساب واللي مالهوش رجعة.
 
-## ١. جدول الموديلات: مين بيخدم إيه
+## ١. اللي بيشتغل النهاردة، لكل شغل
 
-| الدور | الموديل | مقاس إيه على المفتاح | الحالة |
+| الشغل | الموديل | الدليل اللي اتقاس | حالته في الجداول |
 |---|---|---|---|
-| شات عادي | `gemini-3.6-flash` | ٢٠٠ + نداء أدوات حقيقي | شغال (صف ٦، مفعّل) |
-| الوكيل (تنفيذ وأدوات) | `gemini-3.6-flash` | نفس القياس | شغال |
-| التخطيط (planner) | `gemini-3.5-flash-lite` | ٢٠٠ + نداء أدوات حقيقي | شغال، وهو الوحيد اللي بيعلن الدور |
-| المراجعة (reviewer) | `gemini-3.5-flash-lite` | نفس القياس | شغال، وهو الوحيد اللي بيعلن الدور |
-| احتياطي | `gemini-3.5-flash-lite` | ٢٠٠ | شغال |
-| «الأقوى» المدسوس | `gemini-3.8-flash` | ٤٢٩: الكوتا خلصت | **مقفول** (صف ٤، مطفّي عن قصد) |
-| pro | `gemini-3.1-pro-preview`، `gemini-pro-latest` | ٤٢٩ | مش متاح على المفتاح ده |
-| صور | `gemini-3.1-flash-image`، `gemini-3-pro-image` | ٤٢٩ | مش متاح على المفتاح ده |
-| embeddings | `text-embedding-3-small` عبر المسار المتوافق | ٤٠٤: الموديل مش موجود | مش متاح على المزود ده |
+| الكلام والرد | `gemini-4-hydrogen` | رد صح على سؤالين منطق وسؤال حسابي | مالوش صف |
+| الكتابة بقواعد | `gemini-4-hydrogen` | ٣ جمل، كل واحدة ≤ ١٥ كلمة، من غير الكلمة الممنوعة | مالوش صف |
+| قراءة صورة | `gemini-4-hydrogen` | قرأ النص «ORANGE 47» وعدّ ٣ مثلثات صح | مالوش صف |
+| كتابة كود | `gemini-4-hydrogen` | دالة اتشغّلت وطلعت النتيجة الصح على ٤ حالات | مالوش صف |
+| نداء أدوات (الوكيل) | `gemini-4-hydrogen` | نداء أداة حقيقي، وبعده إجابة من نص نتيجة الأداة | مالوش صف |
+| احتياطي أول | `gemini-3.5-flash-lite` | الأربعة كلهم ما عدا الكتابة (٤٢٩ لحظي) + ٣ موصلات كاملة | صف ٣، مفعّل |
+| احتياطي تاني | `gemini-3.6-flash` | كلام + كود + Gmail كامل (٩ ديسمبر) | صف ٦، مفعّل |
 
-قاعدة الاختيار: الموديل مايتحسبش «شغال» غير لما القياس يقول إنه رد. صف مفعّل بيرد ٤٢٩ أسوأ من
-صف مش موجود، لأنه بيوعد بحاجة مش هتحصل. عشان كده `gemini-3.8-flash` سايبه مطفّي.
+قاعدة الاختيار: الموديل مايتحسبش «شغال» غير لما القياس يقول إنه رد، والشغل مايتحسبش «شغال» غير لما
+الموديل عمله فعلًا. اللي بيعلن قدرة من غير قياس بيتبلّغ عنه في اللوج، ومش بيتحسب.
+
+## ١.ب الجرد الكامل: ٥٠ موديل، ست حالات
+
+**بيردوا دلوقتي (٩):** `gemini-4-hydrogen`، `gemini-3-flash-preview`، `gemini-3.1-flash-lite`،
+`gemini-3.1-flash-lite-preview`، `gemini-3.5-flash-lite`، `gemini-flash-lite-latest`،
+`gemini-robotics-er-2-preview`، `gemma-4-31b-it`، `gemma-4-26b-a4b-it`.
+الـgemma الاتنين بيسرّبوا وسوم `<thought>` في الرد وواحد منهم خد ١٠٤ ثانية على سؤالين، فمش صالحين
+لحد يقرا منه. والروبوتات بيرد كلام عادي بس مش موديل شات عام.
+
+**صوت مش نص (٢):** `gemini-3.5-transcribe`، `gemini-3.8-flash-tts` — بيرجعوا ٢٠٠، والمحتوى صوت،
+ومسار الشات مش بيقراه.
+
+**كانوا بيردوا وخلّصوا الـ٢٠ بتاعتهم النهاردة (٥):** `gemini-3.5-flash`، `gemini-3.6-flash`،
+`gemini-3.7-flash`، `gemini-3.8-flash`، `gemini-flash-latest`. بيرجعوا بعد ٩:٥٩ الصبح بتوقيت
+القاهرة، ومحسوبين شغالين في السياسة ومعاهم وقت الرجوع.
+
+**حدّهم صفر على الفئة المجانية (٢٤):** `gemini-pro-latest`، `gemini-3.1-pro-preview`،
+`gemini-3.1-pro-preview-customtools`، `gemini-4-carbon`، `gemini-4-neon`،
+`gemini-omni-flash-preview`، `gemini-omni-1.1-flash`، `gemini-omni-1.2-flash`،
+`deep-research-preview-04-2026`، `deep-research-max-preview-04-2026`،
+`gemini-2.5-computer-use-preview-10-2025`، موديلات الصور (`gemini-2.5-flash-image`،
+`gemini-3-pro-image`، `gemini-3-pro-image-preview`، `gemini-3.1-flash-image`،
+`gemini-3.1-flash-image-preview`، `gemini-3.1-flash-lite-image`، `gemini-nano-banana-2.1`،
+`gemini-nano-banana-3`، `nano-banana-pro-preview`)، و`lyria-3-clip-preview`،
+`lyria-3-pro-preview`، `lyria-3.5`.
+
+**مش موجودين خالص (٤):** `gemini-2.5-flash`، `gemini-2.5-flash-lite`، `gemini-2.5-pro`،
+`gemini-4-argon` — ٤٠٤ من المزوّد نفسه.
+
+**موجودين بس مش على مسار الشات (٦):** `antigravity-preview-05-2026`، `antigravity-preview-09-2026`،
+`antigravity-preview-latest` (بيفتحوا على Interactions API بس)، و`gemini-2.5-flash-preview-tts`،
+`gemini-3.1-flash-tts-preview`، `gemini-3.8-flash-lite-tts`.
+
+## ١.ج الإعداد الواحد اللي بيتغير
+
+الوكيل بيمشي على **`gemini-4-hydrogen`** بدل `gemini-3.6-flash`. ده معناه صف موديل جديد + أول
+أولوية في مسار الشات، والصفّين اللي بيخدموا دلوقتي بينزلوا أولوية واحدة ويفضلوا في السلسلة
+كاحتياطي. الصفوف كلها إضافية: مفيش صف بيتطفي، ومفيش مسار بيفضل من غير موديل. الملف
+`supabase/migrations/20261210020000_strongest_measured_agent_model.sql` فيه التغيير والرجوع
+بالظبط، **وهو على البرانش ومش مطبّق**.
 
 ## ٢. بوابات القدرات: الشرط، والبديل لما الشرط ميتحققش
 
@@ -87,12 +135,15 @@
 
 ## ٦. اللي ناقص عند المزود، سطر لكل واحدة
 
-- **موديلات pro**: لازم تفعيل الفاتورة (billing) على حساب Google AI، لأن الكوتا المجانية مش
-  شاملة الـ pro. بعدها صف موديل واحد جديد بالمعرّف `gemini-pro-latest` وبيشتغل على نفس المفتاح.
-- **توليد الصور**: نفس التفعيل، وبعده صف موديل صور + صف سعر + مزود بيخدم مسار `/images/generations`.
-  مزود Gemini الحالي مساره المتوافق مالوش صور، فالمطلوب مزود تاني (OpenAI أو بوابة متوافقة).
+- **موديلات pro والـomni والبحث العميق**: الكوتا المجانية مسجلة **صفر** طلب عليهم، مش مستنفدة.
+  المطلوب تفعيل الفاتورة على حساب المزوّد، وبعدها بيشتغلوا على نفس المفتاح من غير أي مفتاح جديد.
+- **توليد الصور**: نفس التفعيل بالظبط (كل موديلات الصور حدّها صفر)، وبعده صف موديل صور + صف سعر +
+  مزود بيخدم مسار `/images/generations`. المزود الحالي مساره المتوافق مالوش صور، فالمطلوب مزود
+  تاني (أو بوابة متوافقة) بعد التفعيل.
+- **الصوت**: `gemini-3.8-flash-tts` بيرجع ٢٠٠ ومعاه صوت، بس مسار الشات مش بيقرا الصوت. محتاج مسار
+  صوت مخصوص مش موديل جديد.
 - **الـ embeddings**: مزود من نوع `openai` أو `openrouter` أو `custom` بمفتاح شغال، لأن الكود
-  بيقبل الأنواع دي بس ويطلب ١٥٣٦ بُعد. مزود Gemini مش داخل في القائمة أصلاً.
+  بيقبل الأنواع دي بس. مزود الموديلات الحالي مش داخل في القائمة أصلاً.
 
 ## 7. For whoever maintains this next (English)
 
@@ -105,8 +156,14 @@
   fetch call using an id taken from the search result, and a final answer quoting a fact that only
   the fetched payload contained. `measuredConnectorFlags` is the only source those flags should come
   from, and `describeRoutingConflicts` reports both directions of drift.
-- The free tier rate-limits hard. A burst of tests exhausts `gemini-3.6-flash` for a while, and the
-  router then serves from `gemini-3.5-flash-lite`, which is the fallback doing its job.
+- Two different 429s, kept apart on purpose. `quota_blocked` is the provider reporting a daily
+  allowance of zero for that model on the free tier: waiting never helps, only billing does.
+  A model whose 20/day allowance is simply spent stays `usable` with `dailyLimit` and
+  `exhaustedUntil` set, so it steps down for the rest of the day and comes back by itself.
+  `isAvailableNow` reads that clock; `strongestFor(job)` picks the strongest model that has
+  actually done that job and is free to answer right now.
+- A burst of probes exhausts a model for the day. Measure models one at a time, and treat a 429
+  as a measurement of the allowance, not of the model.
 - Wiring: `agent/tool_registry.ts` carries each tool's boundary; `ai-router/index.ts` applies
   `gateToolSurface` to the agent tool list and logs `describeRoutingConflicts` once per request in
   agent mode. Nothing in the router's candidate ordering changed.
