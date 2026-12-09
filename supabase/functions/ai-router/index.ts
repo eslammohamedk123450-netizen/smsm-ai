@@ -10,6 +10,7 @@ import { buildSulyIdentityContext, containsHimsReference, getIdentityAnswer, get
 import { buildLearnedSkillsContext, extractExplicitSkillLearningRequest, makeSkillTitle, searchLearnedSkills, storeLearnedSkillCandidate } from "../_shared/learned_skills.ts";
 import { normalizeFeatureKey } from "../_shared/prompt_keys.ts";
 import { capabilityForMime, supportsModelCapabilities, type ModelCapability } from "../_shared/model_capabilities.ts";
+import { collectSourceDates, extractSourceDate, newestEvidenceDateFromEvidence, type SourceDate } from "../_shared/source_dates.ts";
 import { extractDocxText, extractPdfText, fetchCloudinaryBytes, MAX_EXTRACTED_DOCUMENT_CHARS, MediaProcessingError } from "../_shared/media_content.ts";
 import { cloudinaryAuthenticatedDeliveryUrl } from "../_shared/cloudinary_delivery.ts";
 import { lookupSemanticCache, recordCacheHit, storeSemanticCache } from "../_shared/semantic_cache.ts";
@@ -2295,56 +2296,8 @@ async function handleRequest(req: Request): Promise<Response> {
     let agentEvidenceChars = 0;
     // Dates are what make a "freshest source" instruction bite, so the post-tool
     // prompt gets an explicit newest-first digest instead of a vague preference.
-    const AR_MONTHS: Record<string, string> = { "يناير": "01", "فبراير": "02", "مارس": "03", "أبريل": "04", "ابريل": "04", "مايو": "05", "يونيو": "06", "يوليو": "07", "أغسطس": "08", "اغسطس": "08", "سبتمبر": "09", "أكتوبر": "10", "اكتوبر": "10", "نوفمبر": "11", "ديسمبر": "12" };
-    const EN_MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
-    const EN_MONTH_NUMBER: Record<string, string> = { jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06", jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12" };
-    const normalizeDigits = (value: string): string => value.replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (digit) => String(digit.charCodeAt(0) & 0xf));
-    /**
-     * Every source date in the text as YYYY-MM-DD, each tagged with whether the
-     * page stated it unambiguously. A month-name date ("08 ديسمبر 2026", "08 Dec
-     * 2026") or an ISO date cannot be misread; a bare "01/12/2026" can mean 1
-     * December or 12 January, so it never outranks a clear date when the digest
-     * picks the freshest source.
-     */
-    type SourceDate = { date: string; clear: boolean };
-    const collectSourceDates = (raw: string): SourceDate[] => {
-      const hay = normalizeDigits(raw);
-      const found: SourceDate[] = [];
-      for (const match of hay.matchAll(/(20\d{2})-(\d{2})-(\d{2})/g)) found.push({ date: `${match[1]}-${match[2]}-${match[3]}`, clear: true });
-      for (const match of hay.matchAll(/(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2})/g)) found.push({ date: `${match[3]}-${match[2].padStart(2, "0")}-${match[1].padStart(2, "0")}`, clear: false });
-      for (const match of hay.matchAll(/(\d{1,2})\s*(يناير|فبراير|مارس|أبريل|ابريل|مايو|يونيو|يوليو|أغسطس|اغسطس|سبتمبر|أكتوبر|اكتوبر|نوفمبر|ديسمبر)\s*(20\d{2})/g)) found.push({ date: `${match[3]}-${AR_MONTHS[match[2]]}-${match[1].padStart(2, "0")}`, clear: true });
-      // Both orders a page may print: "08 Dec 2026" and "December 8, 2026".
-      for (const match of hay.matchAll(/(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+(20\d{2})/gi)) found.push({ date: `${match[3]}-${EN_MONTH_NUMBER[match[2].toLowerCase().slice(0, 3)]}-${match[1].padStart(2, "0")}`, clear: true });
-      for (const match of hay.matchAll(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2}),?\s+(20\d{2})/gi)) found.push({ date: `${match[3]}-${EN_MONTH_NUMBER[match[1].toLowerCase().slice(0, 3)]}-${match[2].padStart(2, "0")}`, clear: true });
-      return found;
-    };
-    /** One source date as YYYY-MM-DD, or "" when the text carries none. */
-    const extractSourceDate = (raw: string): string => collectSourceDates(raw)[0]?.date ?? "";
-    /** Newest date any evidence row carried, or null when none did. */
-    const newestEvidenceDate = (): SourceDate | null => {
-      const clear: string[] = [];
-      const ambiguous: string[] = [];
-      for (const entry of agentEvidence) {
-        let parsed: unknown = null;
-        try { parsed = JSON.parse(entry.result); } catch { parsed = null; }
-        const data = asRecord(asRecord(parsed)?.data);
-        const results = Array.isArray(data?.results) ? data!.results as Array<Record<string, unknown>> : [];
-        for (const item of results) {
-          const published = typeof item.published_date === "string" && /^20\d{2}-\d{2}-\d{2}/.test(item.published_date) ? item.published_date.slice(0, 10) : "";
-          if (published) clear.push(published);
-          for (const found of collectSourceDates(`${typeof item.title === "string" ? item.title : ""} ${typeof item.content === "string" ? item.content.slice(0, 800) : ""}`)) {
-            (found.clear ? clear : ambiguous).push(found.date);
-          }
-        }
-        const answer = typeof data?.answer === "string" ? data.answer : "";
-        for (const found of collectSourceDates(answer)) (found.clear ? clear : ambiguous).push(found.date);
-      }
-      const newestOf = (dates: string[]): string | null => dates.reduce<string | null>((best, date) => (!best || date > best ? date : best), null);
-      const clearNewest = newestOf(clear);
-      if (clearNewest) return { date: clearNewest, clear: true };
-      const ambiguousNewest = newestOf(ambiguous);
-      return ambiguousNewest ? { date: ambiguousNewest, clear: false } : null;
-    };
+    // The date reading lives in _shared/source_dates.ts so it can be tested.
+    const newestEvidenceDate = (): SourceDate | null => newestEvidenceDateFromEvidence(agentEvidence);
     const describeEvidenceSources = (): string => {
       // A search result is only useful to the planner if the planner can read it.
       // Dated rows go first, newest first, but an undated source and the search
