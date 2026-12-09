@@ -24,3 +24,36 @@ Deno.test("service keys: no user and no client means the environment only", asyn
   const resolved = await resolveServiceKey(null, "", SERVICE_SLOTS.crawl, envWith({ FIRECRAWL_API_KEY: "env-crawl" }));
   assertEquals(resolved, { key: "env-crawl", source: "env" });
 });
+
+Deno.test("service keys: the vault is asked for the bare slot name first, with the read action", async () => {
+  const calls: unknown[][] = [];
+  const client = {
+    rpc: async (_fn: string, args: Record<string, unknown>) => {
+      calls.push([args.p_slot_key, args.p_action_key]);
+      return { data: null, error: { message: "secret_missing" } };
+    },
+  };
+  await resolveServiceKey(client, "user-1", SERVICE_SLOTS.search, envWith({}));
+  assertEquals(calls[0], ["tavily", "read"]);
+  assertEquals(calls[1], ["tavily_api_key", "search.web"]);
+});
+
+Deno.test("service keys: a key stored under the env-style name is still found", async () => {
+  const client = {
+    rpc: async (_fn: string, args: Record<string, unknown>) => {
+      if (args.p_slot_key === "tavily_api_key" && args.p_action_key === "search.web") {
+        return { data: "legacy-named-key", error: null };
+      }
+      return { data: null, error: { message: "secret_missing" } };
+    },
+  };
+  assertEquals(await resolveServiceKey(client, "user-1", SERVICE_SLOTS.search, envWith({})), {
+    key: "legacy-named-key",
+    source: "vault",
+  });
+});
+
+Deno.test("service keys: every name refused means the environment, not an invented key", async () => {
+  const client = { rpc: async () => ({ data: null, error: { message: "permission_required" } }) };
+  assertEquals(await resolveServiceKey(client, "user-1", SERVICE_SLOTS.search, envWith({})), null);
+});

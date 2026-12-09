@@ -12,13 +12,45 @@ export type ServiceKeySource = "vault" | "env";
 
 export type ResolvedServiceKey = { key: string; source: ServiceKeySource };
 
-/** Slot keys as the vault stores them, one per service family. */
+/**
+ * Slot keys as the vault stores them, one per service family.
+ *
+ * The vault does not store one naming scheme. Adopted slots in the wild are the bare service name
+ * (`tavily`) granted the action `read`, while a slot created from the app's own request carries the
+ * env-style name (`tavily_api_key`) granted `search.web`. Both are real rows, so a resolver that
+ * knows only one of them silently never finds the other. Each family therefore lists its attempts in
+ * order, bare name first because that is what adoption produces, and the first row the vault returns
+ * wins. `slotKey`/`actionKey` stay as the family's primary name for callers that read it.
+ */
 export const SERVICE_SLOTS = {
-  search: { slotKey: "tavily_api_key", actionKey: "search.web", env: ["TAVILY_API_KEY"] },
-  crawl: { slotKey: "firecrawl_api_key", actionKey: "search.web", env: ["FIRECRAWL_API_KEY"] },
+  search: {
+    slotKey: "tavily",
+    actionKey: "read",
+    attempts: [
+      { slotKey: "tavily", actionKey: "read" },
+      { slotKey: "tavily_api_key", actionKey: "search.web" },
+      { slotKey: "tavily_api_key", actionKey: "read" },
+    ],
+    env: ["TAVILY_API_KEY"],
+  },
+  crawl: {
+    slotKey: "firecrawl",
+    actionKey: "read",
+    attempts: [
+      { slotKey: "firecrawl", actionKey: "read" },
+      { slotKey: "firecrawl_api_key", actionKey: "search.web" },
+      { slotKey: "firecrawl_api_key", actionKey: "read" },
+    ],
+    env: ["FIRECRAWL_API_KEY"],
+  },
 } as const;
 
-export type ServiceSlot = { slotKey: string; actionKey: string; env: readonly string[] };
+export type ServiceSlot = {
+  slotKey: string;
+  actionKey: string;
+  attempts?: readonly { slotKey: string; actionKey: string }[];
+  env: readonly string[];
+};
 
 /**
  * Resolve one service key for this user: the vault first, the environment second.
@@ -34,11 +66,15 @@ export async function resolveServiceKey(
   env: { get: (key: string) => string | undefined } = Deno.env,
 ): Promise<ResolvedServiceKey | null> {
   if (client && userId) {
-    try {
-      const key = await useUserSecret(client as never, userId, slot.slotKey, slot.actionKey);
-      if (key) return { key, source: "vault" };
-    } catch {
-      // No vault entry, no grant, or the use ceiling is spent: fall through to the environment.
+    const attempts = slot.attempts ?? [{ slotKey: slot.slotKey, actionKey: slot.actionKey }];
+    for (const attempt of attempts) {
+      try {
+        const key = await useUserSecret(client as never, userId, attempt.slotKey, attempt.actionKey);
+        if (key) return { key, source: "vault" };
+      } catch {
+        // No row under this name, no grant, or the use ceiling is spent: try the next name, then
+        // fall through to the environment.
+      }
     }
   }
   for (const name of slot.env) {
