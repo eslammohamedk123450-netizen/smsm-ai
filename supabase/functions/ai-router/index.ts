@@ -28,6 +28,7 @@ import {
 } from "../_shared/shared_task_memory.ts";
 import { CircuitBreaker } from "./circuit_breaker.ts";
 import { buildIndependentTaskPlan, buildTaskPlan, executeTaskPlan, hasExplicitDependencyLanguage, mergePartAnswers, parseModelGeneratedTaskPlan, probeCandidates, providerOutputWasTruncated, buildTaskStepExecutionGuidance, splitTask, validateTaskPlan, type TaskPlanStep } from "./resilience.ts";
+import { countsTowardModelHealth, isProtocolSlip } from "./attempt_health.ts";
 import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoopResumeStep, type AgentLoopStep, type AgentTool, type AgentDecision } from "./agent/orchestrator.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
@@ -1420,6 +1421,12 @@ async function handleRequest(req: Request): Promise<Response> {
       }
     }
     if (stage === "started") return;
+    if (status === "error" && isProtocolSlip(errorCode)) {
+      // The model answered, just not in the Agent format. Keep it visible in the
+      // logs, but never let it reach the health counter or the circuit breaker.
+      console.warn("agent_protocol_slip", JSON.stringify({ model_id: candidate.model.id, code: errorCode }));
+      return;
+    }
     const { error } = await supabase.rpc("record_ai_model_attempt", {
       p_model_id: candidate.model.id,
       p_provider_id: candidate.provider.id,
@@ -1431,7 +1438,7 @@ async function handleRequest(req: Request): Promise<Response> {
       p_error_reason: safeReason || null,
     });
     if (error) console.error("Could not persist model health attempt:", error.message);
-    if (status === "error" || status === "timeout" || status === "empty") {
+    if (countsTowardModelHealth(status, errorCode)) {
       const statusCodeMatch = errorReason?.match(/provider_http_(\d{3})/i);
       try {
         await CircuitBreaker.recordFailure(
