@@ -111,7 +111,7 @@ TELEGRAM_TOKEN_FILE=~/.vault/telegram-bot-token-xxxx/password \
 ## الاختبار
 
 ```bash
-deno test supabase/functions/telegram-webhook/          # 63 اختبار، بدون شبكة
+deno test supabase/functions/telegram-webhook/          # 68 اختبار، بدون شبكة
 deno run -A scripts/telegram/live-check.ts              # رسالة حقيقية → الوكيل الحقيقي
 ```
 
