@@ -8,9 +8,11 @@
 // Three rules, and they are the whole design:
 //   1. Collapsed by default. `forUi()` returns the short line only. The technical name of a tool, a
 //      path or an id lives in `detail`, and only inside an expanded step.
-//   2. The line is human. It says what the agent is doing ("بيدور في ملفاتك"), not which function it
-//      called. A line that carries a tool id is stripped; a line that is only a tool id is refused,
-//      so the stage has to write words a person can read.
+//   2. The line is human, and it is Egyptian Arabic. It says what the agent is doing ("بيدور في
+//      ملفاتك"), not which function it called. A line that carries a tool id is stripped, a line
+//      that is only a tool id is refused, and a line written in فصحى is refused too: this is an
+//      Egyptian product, so the words on the screen are the words people speak. A technical word an
+//      Egyptian would say in English stays in English.
 //   3. No secret ever reaches the event. Redaction happens at emit time, on the way in, never on the
 //      way out and never in the screen. A leak here is worse than showing nothing.
 //
@@ -28,7 +30,13 @@ export type StepStage =
   | "coordinating"
   | "reporting";
 
-export type StepStatus = "started" | "done" | "stopped" | "failed";
+export type StepStatus =
+  | "started"
+  | "done"
+  /** Blocked on him: a confirmation, an answer, a choice. The row says so without being opened. */
+  | "waiting"
+  | "stopped"
+  | "failed";
 
 /** Only shown when the person opens the step. Filtered before it is stored, not before it renders. */
 export interface StepDetail {
@@ -55,9 +63,18 @@ export interface StepEvent {
 /** What the collapsed list carries. No detail, by construction. */
 export type StepRow = Omit<StepEvent, "detail">;
 
+/** The collapsed view: the rows it shows, how many it folded away, and the line that says so. */
+export interface StepView {
+  rows: StepRow[];
+  hidden: number;
+  moreLine?: string;
+}
+
 export const STEP_LIMITS = {
   /** One line on screen. */
   line: 120,
+  /** Rows the collapsed view shows before it folds the rest into one line. */
+  rows: 6,
   /** A turn that needs more than this is not a turn any more. */
   events: 40,
   /** The note inside a detail. */
@@ -67,6 +84,32 @@ export const STEP_LIMITS = {
 };
 
 const MASK = "[محجوب]";
+
+/**
+ * Words that only فصحى uses. A line that carries one is refused, the same way a slug is: the screen
+ * speaks Egyptian, and a mixed line reads like a machine wrote it.
+ */
+const MSA_MARKERS: RegExp[] = [
+  /(?:^|[\s،؛:.])(?:سوف|لم|لن|هذا|هذه|ذلك|التي|الذي|يتم|سيتم|تم|تمت|جارٍ|جاري|ليس|لكن|أيضا|أيضاً|الآن|حيث|بالإضافة|يمكنك|يرجى|الرجاء|قام|يقوم|نقوم|أقوم|بشكل|كذلك|إن|أن|عليك|لديك)(?=[\s،؛:.]|$)/u,
+  /(?:من فضلك|قم ب|يجب أن|يمكن أن|سيكون|سأقوم|سنقوم)/u,
+];
+
+/** Words and verb shapes that are Egyptian. A line needs at least one of them. */
+const EGYPTIAN_MARKERS: RegExp[] = [
+  /(?:^|[\s،؛:.])(?:مش|ده|دي|دول|دلوقتي|عشان|علشان|اللي|إيه|ايه|فين|ازاي|إزاي|لسه|بقى|حاجة|مفيش|محتاج|عايز|كمان|خالص|خلاص|طيب|يعني|شوية|أوي|اوي|كده|برضه|تاني|تانية|مع بعض|قبل ما|بعد ما|على طول|في نفس الوقت)(?=[\s،؛:.]|$)/u,
+  /(?:^|[\s،؛:.])(?:ب(?:يدور|يكتب|فكر|جهّز|جهز|راجع|شغّل|شغل|بحث|دور|كتب|عمل|جرّب|جرب|ظبط|قسّم|قسم|جمع|حوّل|حول|قرأ|قرا|كمّل|كمل|سجّل|سجل|جهّز))(?:[\s،؛:.]|$)/u,
+  /(?:^|[\s،؛:.])(?:هبدأ|هكتب|هجهّز|هجرب|هحاول|هشوف|هبعت|هسأل|هستنى)(?=[\s،؛:.]|$)/u,
+  // The shape itself: an Egyptian verb carries its بـ or هـ prefix ("بستنى", "هجهّز"). Loose on
+  // purpose - the فصحى list above is what rejects, this is what accepts.
+  /(?:^|[\s،؛:.])(?:ب|هـ)[\u0621-\u064A]{3,}(?=[\s،؛:.]|$)/u,
+];
+
+/** True when the line reads as Egyptian Arabic rather than فصحى. */
+export function isEgyptian(line: string): boolean {
+  const text = String(line ?? "");
+  if (MSA_MARKERS.some((pattern) => pattern.test(text))) return false;
+  return EGYPTIAN_MARKERS.some((pattern) => pattern.test(text));
+}
 
 /**
  * Credential shapes that are removed wherever they appear. Deliberately broad: a false positive
@@ -120,7 +163,10 @@ export function sanitiseLine(text: string, secrets: string[] = []): string | nul
   for (const pattern of TECHNICAL_IN_LINE) out = out.replace(pattern, " ");
   out = clip(out, STEP_LIMITS.line);
   const words = out.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  return words.length >= 8 ? out : null;
+  if (words.length < 8) return null;
+  // فصحى reads like a machine on an Egyptian screen: refused, exactly like a slug.
+  if (!isEgyptian(out)) return null;
+  return out;
 }
 
 export interface StepInput {
@@ -186,9 +232,16 @@ export class StepStream {
     return event;
   }
 
-  /** Collapsed by default: the short lines, and nothing else. */
-  forUi(): StepRow[] {
-    return this.events.map(({ detail: _detail, ...row }) => row);
+  /**
+   * Collapsed by default: at most six short lines, then one line counting the rest. Forty rows on a
+   * phone is a wall, not a view. `all` opens the rest - that is what the counting line expands to.
+   */
+  forUi(options: { all?: boolean } = {}): StepView {
+    const rows = this.events.map(({ detail: _detail, ...row }) => row);
+    if (options.all || rows.length <= STEP_LIMITS.rows) return { rows, hidden: 0 };
+    const shown = rows.slice(0, STEP_LIMITS.rows);
+    const hidden = rows.length - shown.length;
+    return { rows: shown, hidden, moreLine: `و${hidden} خطوة تانية` };
   }
 
   /** One step opened: the detail it was allowed to keep. Undefined means there is nothing to show. */

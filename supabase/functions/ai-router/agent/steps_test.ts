@@ -3,7 +3,7 @@
 // The step stream. Three things are tested here and nothing else: a secret never becomes an event,
 // the collapsed view is a short human line, and opening a step shows its detail.
 
-import { makeStep, redact, sanitiseLine, STEP_LIMITS, StepStream } from "./steps.ts";
+import { isEgyptian, redact, sanitiseLine, STEP_LIMITS, StepStream } from "./steps.ts";
 
 function check(condition: unknown, message: string): void {
   if (!condition) throw new Error(message);
@@ -63,13 +63,13 @@ Deno.test("the collapsed view is one short line and carries no detail", () => {
     detail: { tool: "drive.search", metrics: { files: 3 }, note: "لقيت 3 ملفات" },
   });
 
-  const rows = stream.forUi();
-  check(rows.length === 2, `the collapsed view has ${rows.length} rows`);
-  check(rows.every((row) => !("detail" in row)), "the collapsed view leaked detail");
-  check(rows.every((row) => row.line.length <= STEP_LIMITS.line), "a row is longer than one line");
-  check(rows[1].line === "بيدور في ملفاتك", "the row is not the words the person should read");
+  const view = stream.forUi();
+  check(view.rows.length === 2, `the collapsed view has ${view.rows.length} rows`);
+  check(view.rows.every((row) => !("detail" in row)), "the collapsed view leaked detail");
+  check(view.rows.every((row) => row.line.length <= STEP_LIMITS.line), "a row is longer than one line");
+  check(view.rows[1].line === "بيدور في ملفاتك", "the row is not the words the person should read");
 
-  const opened = stream.expand(rows[1].id);
+  const opened = stream.expand(view.rows[1].id);
   check(opened?.detail?.tool === "drive.search", "opening the step does not show the tool");
   check(opened?.detail?.metrics?.files === 3, "opening the step does not show the numbers");
   check(stream.expand("nope") === undefined, "opening a step that does not exist returned something");
@@ -86,9 +86,49 @@ Deno.test("a long line is clipped to one line, not wrapped", () => {
 Deno.test("the stream is bounded and says when it was cut", () => {
   const stream = new StepStream();
   for (let index = 0; index < STEP_LIMITS.events + 10; index += 1) {
-    stream.push({ stage: "acting", line: `خطوة رقم ${index + 1}` });
+    stream.push({ stage: "acting", line: `بكمل خطوة رقم ${index + 1}` });
   }
   check(stream.all().length === STEP_LIMITS.events, `the stream holds ${stream.all().length} events`);
   check(stream.truncated, "the stream does not say it was cut");
-  check(stream.push({ stage: "acting", line: "خطوة زيادة" }) === null, "the stream accepted an event past its cap");
+  check(stream.push({ stage: "acting", line: "بكمل خطوة زيادة" }) === null, "the stream accepted an event past its cap");
+});
+
+Deno.test("a فصحى line is refused exactly like a slug", () => {
+  check(sanitiseLine("جارٍ تنفيذ الخطوة المطلوبة") === null, "a فصحى line was accepted");
+  check(sanitiseLine("سيتم إرسال الرد الآن") === null, "a فصحى line was accepted");
+  check(sanitiseLine("لم يتم العثور على ملفات") === null, "a فصحى line was accepted");
+  check(!isEgyptian("يتم تجهيز الملف"), "a فصحى line was read as Egyptian");
+  check(isEgyptian("بجهّز الملف"), "an Egyptian line was not read as Egyptian");
+  const line = sanitiseLine("بجهّز الملف دلوقتي");
+  check(line === "بجهّز الملف دلوقتي", "a good Egyptian line was changed");
+});
+
+Deno.test("a technical word an Egyptian would say in English stays in English", () => {
+  const line = sanitiseLine("براجع الـ dashboard قبل ما أبعته");
+  check(line, "a line with an English technical word was thrown away");
+  check(line!.includes("dashboard"), "the English technical word was removed");
+});
+
+Deno.test("a step waiting on him is visible without opening anything", () => {
+  const stream = new StepStream();
+  stream.push({ stage: "planning", line: "بستنى موافقتك على الخطوة", status: "waiting" });
+  const view = stream.forUi();
+  check(view.rows.length === 1, "the waiting step is missing from the view");
+  check(view.rows[0].status === "waiting", "the row does not say it is waiting on him");
+  check(!("detail" in view.rows[0]), "the waiting row carries detail");
+});
+
+Deno.test("the collapsed view shows six rows and folds the rest into one line", () => {
+  const stream = new StepStream();
+  for (let index = 0; index < 20; index += 1) {
+    stream.push({ stage: "acting", line: `بكمل خطوة رقم ${index + 1}` });
+  }
+  const view = stream.forUi();
+  check(view.rows.length === STEP_LIMITS.rows, `the view shows ${view.rows.length} rows`);
+  check(view.hidden === 14, `the view hides ${view.hidden} rows instead of 14`);
+  check(view.moreLine === "و14 خطوة تانية", `the counting line reads "${view.moreLine}"`);
+
+  const all = stream.forUi({ all: true });
+  check(all.rows.length === 20, "opening the rest does not show every step");
+  check(all.hidden === 0, "the opened view still reports hidden rows");
 });
