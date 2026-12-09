@@ -16,6 +16,11 @@ alter table public.invite_joins
 comment on column public.invite_joins.told_at is
   'When the assistant delivered the "somebody joined" sentence to the inviter. NULL means he has not been told yet, whatever he may have read in the app.';
 
+-- The two return shapes grow a column each, and PostgreSQL will not change a function's row type
+-- in place: they are dropped and rebuilt here. Nothing else references them yet.
+drop function if exists public.suly_invite_state_for(uuid);
+drop function if exists public.suly_invite_joins_for(uuid);
+
 /** The balance plus both counts: seen is the app, untold is the conversation. */
 create or replace function public.suly_invite_state_for(p_user_id uuid)
 returns table (
