@@ -39,6 +39,10 @@ export interface ChannelConfig {
   linkRequestWindowMinutes: number;
   /** Voice in: the language the transcriber is told to expect. */
   sttLanguage: string;
+  /** One-tap linking: how long a code lives, and how many a user may mint. */
+  handoffTtlMinutes: number;
+  maxHandoffCodesPerWindow: number;
+  handoffWindowMinutes: number;
   /** Voice out: which ElevenLabs voice the channel speaks in, and its model. */
   ttsVoiceId: string;
   ttsModel: string;
@@ -93,6 +97,18 @@ export function readConfig(env: EnvReader): ChannelConfig {
       10,
     ),
     sttLanguage: trimmed(env, "TELEGRAM_STT_LANGUAGE") || "ar",
+    handoffTtlMinutes: positiveInt(
+      trimmed(env, "TELEGRAM_HANDOFF_TTL_MINUTES"),
+      10,
+    ),
+    maxHandoffCodesPerWindow: positiveInt(
+      trimmed(env, "TELEGRAM_HANDOFF_MAX_CODES"),
+      5,
+    ),
+    handoffWindowMinutes: positiveInt(
+      trimmed(env, "TELEGRAM_HANDOFF_WINDOW_MINUTES"),
+      10,
+    ),
     ttsVoiceId: trimmed(env, "TELEGRAM_TTS_VOICE_ID") ||
       "EXAVITQu4vr4xnSDxMaL",
     ttsModel: trimmed(env, "TELEGRAM_TTS_MODEL") || "eleven_multilingual_v2",

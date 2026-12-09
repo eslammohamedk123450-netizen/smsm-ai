@@ -776,3 +776,140 @@ Deno.test("when the voice note cannot be sent, the answer still arrives as text"
   assertEquals(harness.telegram.voices.length, 0);
   assertIncludes(harness.telegram.lastText, "ده رد الوكيل");
 });
+
+function mintRequest(token: string | null): Request {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return new Request(
+    "https://project.supabase.co/functions/v1/telegram-webhook/handoff/mint",
+    { method: "POST", headers },
+  );
+}
+
+Deno.test("the app mints a code and Telegram spends it for a link", async () => {
+  const harness = makeHarness();
+  const response = await harness.handler(mintRequest(GOOD_TOKEN));
+  assertEquals(response.status, 200);
+  assertEquals(
+    response.headers.get("Access-Control-Allow-Origin"),
+    "*",
+    "the web app calls this from its own origin",
+  );
+  const body = await response.json() as {
+    ok: boolean;
+    code: string;
+    url: string;
+    expires_in_seconds: number;
+  };
+  assert(body.ok, "minting should succeed");
+  assert(body.code.length >= 32, "the code must not be guessable");
+  assertIncludes(body.url, "https://t.me/solinassistantbot?start=");
+  assertIncludes(body.url, encodeURIComponent(body.code));
+  assertEquals(body.expires_in_seconds, 600);
+
+  // Opening that link is Telegram sending /start <code>.
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 70,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      text: `/start ${body.code}`,
+    }),
+  );
+  const link = await harness.store.getLink(TELEGRAM_USER_ID);
+  assertEquals(link?.userId, USER_ID);
+  assertIncludes(harness.telegram.lastText, "تم الربط");
+});
+
+Deno.test("a handoff code works once", async () => {
+  const harness = makeHarness();
+  const minted = await (await harness.handler(mintRequest(GOOD_TOKEN)))
+    .json() as { code: string };
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 71,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      text: `/start ${minted.code}`,
+    }),
+  );
+  assertEquals((await harness.store.getLink(TELEGRAM_USER_ID))?.userId, USER_ID);
+
+  // A different chat tries the same code.
+  harness.telegram.sent.length = 0;
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 72,
+      chatId: 555002,
+      userId: 777002,
+      text: `/start ${minted.code}`,
+    }),
+  );
+  assertIncludes(harness.telegram.lastText, "اتستخدم قبل كده");
+  assertEquals(await harness.store.getLink(777002), null);
+});
+
+Deno.test("a handoff code dies after ten minutes", async () => {
+  const harness = makeHarness();
+  const minted = await (await harness.handler(mintRequest(GOOD_TOKEN)))
+    .json() as { code: string };
+  harness.clock.value += 11 * 60_000;
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 73,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      text: `/start ${minted.code}`,
+    }),
+  );
+  assertIncludes(harness.telegram.lastText, "خلص وقته");
+  assertEquals(await harness.store.getLink(TELEGRAM_USER_ID), null);
+});
+
+Deno.test("minting without a real session is refused", async () => {
+  const harness = makeHarness();
+  const missing = await harness.handler(mintRequest(null));
+  assertEquals(missing.status, 401);
+  assertEquals((await missing.json() as { error: string }).error, "missing_token");
+
+  const wrong = await harness.handler(mintRequest("not-a-token"));
+  assertEquals(wrong.status, 401);
+  assertEquals((await wrong.json() as { error: string }).error, "invalid_token");
+});
+
+Deno.test("a code minted for one account never links another", async () => {
+  const harness = makeHarness();
+  const minted = await (await harness.handler(mintRequest(GOOD_TOKEN)))
+    .json() as { code: string };
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 74,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      text: `/start ${minted.code}`,
+    }),
+  );
+  const link = await harness.store.getLink(TELEGRAM_USER_ID);
+  assertEquals(link?.userId, USER_ID);
+  assertEquals(link?.userEmail, "qa@smsm-ai.example");
+});
+
+Deno.test("a linked chat is not moved to another account by a code", async () => {
+  const harness = makeHarness();
+  await harness.linkAccount();
+  const minted = await (await harness.handler(mintRequest(GOOD_TOKEN)))
+    .json() as { code: string };
+  harness.telegram.sent.length = 0;
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 75,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      text: `/start ${minted.code}`,
+    }),
+  );
+  assertEquals((await harness.store.getLink(TELEGRAM_USER_ID))?.userId, USER_ID);
+  assertIncludes(harness.telegram.lastText, "حسابك مربوط");
+});

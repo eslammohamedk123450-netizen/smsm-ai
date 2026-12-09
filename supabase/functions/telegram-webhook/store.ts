@@ -42,6 +42,16 @@ export interface LinkRequestPeek {
   codeVerifier: string | null;
 }
 
+export interface IssuedHandoffCode {
+  /** The raw code. It only ever travels inside the t.me link the app opens. */
+  code: string;
+  expiresAt: string;
+}
+
+export type HandoffRedeemResult =
+  | { ok: true; userId: string; userEmail: string | null }
+  | { ok: false; reason: "unknown" | "expired" | "used" };
+
 export interface TelegramStore {
   getLink(telegramUserId: number): Promise<LinkRecord | null>;
   saveLink(link: LinkRecord): Promise<void>;
@@ -60,6 +70,17 @@ export interface TelegramStore {
   peekLinkRequest(secret: string): Promise<LinkRequestPeek | null>;
   /** Remembers the PKCE verifier for the sign-in this link started. */
   setLinkRequestVerifier(secret: string, verifier: string): Promise<void>;
+  /** A code the signed-in app hands to Telegram for one-tap linking. */
+  issueHandoffCode(
+    userId: string,
+    userEmail: string | null,
+    ttlMinutes: number,
+  ): Promise<IssuedHandoffCode>;
+  redeemHandoffCode(
+    code: string,
+    telegramUserId: number,
+  ): Promise<HandoffRedeemResult>;
+  countHandoffCodesSince(userId: string, sinceIso: string): Promise<number>;
   getConversationId(telegramChatId: number): Promise<string | null>;
   setConversationId(
     telegramChatId: number,
@@ -308,6 +329,77 @@ export class SupabaseStore implements TelegramStore {
     };
   }
 
+  async issueHandoffCode(
+    userId: string,
+    userEmail: string | null,
+    ttlMinutes: number,
+  ): Promise<IssuedHandoffCode> {
+    const code = randomSecret();
+    const codeHash = await sha256Hex(code);
+    const expiresAt = new Date(this.now() + ttlMinutes * 60_000).toISOString();
+    await this.request("issueHandoffCode", "/telegram_handoff_codes", {
+      method: "POST",
+      headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({
+        user_id: userId,
+        user_email: userEmail,
+        code_hash: codeHash,
+        expires_at: expiresAt,
+      }),
+    });
+    return { code, expiresAt };
+  }
+
+  async redeemHandoffCode(
+    code: string,
+    telegramUserId: number,
+  ): Promise<HandoffRedeemResult> {
+    const codeHash = await sha256Hex(code);
+    const rows = await this.request<Record<string, unknown>[]>(
+      "redeemHandoffCode",
+      `/telegram_handoff_codes?code_hash=eq.${codeHash}&select=id,user_id,user_email,expires_at,consumed_at&limit=1`,
+    );
+    const row = rows?.[0];
+    if (!row) return { ok: false, reason: "unknown" };
+    if (row.consumed_at) return { ok: false, reason: "used" };
+    if (new Date(String(row.expires_at)).getTime() <= this.now()) {
+      return { ok: false, reason: "expired" };
+    }
+
+    // Spending it is the claim: two chats racing the same code cannot both win.
+    const updated = await this.request<Record<string, unknown>[]>(
+      "redeemHandoffCode",
+      `/telegram_handoff_codes?id=eq.${String(row.id)}&consumed_at=is.null`,
+      {
+        method: "PATCH",
+        headers: { Prefer: "return=representation" },
+        body: JSON.stringify({
+          consumed_at: new Date(this.now()).toISOString(),
+          consumed_by_telegram_user_id: telegramUserId,
+        }),
+      },
+    );
+    if (!updated || updated.length === 0) return { ok: false, reason: "used" };
+    return {
+      ok: true,
+      userId: String(row.user_id),
+      userEmail: row.user_email == null ? null : String(row.user_email),
+    };
+  }
+
+  async countHandoffCodesSince(
+    userId: string,
+    sinceIso: string,
+  ): Promise<number> {
+    const rows = await this.request<{ id: string }[]>(
+      "countHandoffCodesSince",
+      `/telegram_handoff_codes?user_id=eq.${userId}&created_at=gte.${
+        encodeURIComponent(sinceIso)
+      }&select=id`,
+    );
+    return rows?.length ?? 0;
+  }
+
   async getConversationId(telegramChatId: number): Promise<string | null> {
     const rows = await this.request<Record<string, unknown>[]>(
       "getConversationId",
@@ -412,6 +504,14 @@ interface MemoryLinkRequest {
 export class MemoryStore implements TelegramStore {
   private readonly links = new Map<number, LinkRecord>();
   private readonly requests: MemoryLinkRequest[] = [];
+  private readonly handoffs: {
+    codeHash: string;
+    userId: string;
+    userEmail: string | null;
+    createdAt: number;
+    expiresAt: number;
+    consumed: boolean;
+  }[] = [];
   private readonly chats = new Map<number, string>();
   private readonly conversations: {
     id: string;
@@ -445,6 +545,48 @@ export class MemoryStore implements TelegramStore {
     const since = new Date(sinceIso).getTime();
     return this.requests.filter((request) =>
       request.telegramUserId === telegramUserId && request.createdAt >= since
+    ).length;
+  }
+
+  async issueHandoffCode(
+    userId: string,
+    userEmail: string | null,
+    ttlMinutes: number,
+  ): Promise<IssuedHandoffCode> {
+    const code = randomSecret();
+    const createdAt = this.now();
+    const expiresAt = createdAt + ttlMinutes * 60_000;
+    this.handoffs.push({
+      codeHash: await sha256Hex(code),
+      userId,
+      userEmail,
+      createdAt,
+      expiresAt,
+      consumed: false,
+    });
+    return { code, expiresAt: new Date(expiresAt).toISOString() };
+  }
+
+  async redeemHandoffCode(
+    code: string,
+    _telegramUserId: number,
+  ): Promise<HandoffRedeemResult> {
+    const codeHash = await sha256Hex(code);
+    const row = this.handoffs.find((handoff) => handoff.codeHash === codeHash);
+    if (!row) return { ok: false, reason: "unknown" };
+    if (row.consumed) return { ok: false, reason: "used" };
+    if (row.expiresAt <= this.now()) return { ok: false, reason: "expired" };
+    row.consumed = true;
+    return { ok: true, userId: row.userId, userEmail: row.userEmail };
+  }
+
+  async countHandoffCodesSince(
+    userId: string,
+    sinceIso: string,
+  ): Promise<number> {
+    const since = new Date(sinceIso).getTime();
+    return this.handoffs.filter((handoff) =>
+      handoff.userId === userId && handoff.createdAt >= since
     ).length;
   }
 

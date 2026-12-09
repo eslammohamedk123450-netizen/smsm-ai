@@ -50,6 +50,25 @@ export interface HandlerDeps {
 }
 
 const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8" };
+/**
+ * The mint endpoint is called by the web app from its own origin, so it answers
+ * with CORS headers. It authenticates with a bearer token, never a cookie, so a
+ * wildcard origin cannot be turned into a logged-in request.
+ */
+const CORS_HEADERS = {
+  ...JSON_HEADERS,
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, content-type, apikey",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Max-Age": "600",
+};
+
+function corsJson(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: CORS_HEADERS,
+  });
+}
 const MAX_HISTORY_MESSAGES = 19;
 const MAX_EXTRACTED_CHARS = 12_000;
 const TYPING_INTERVAL_MS = 4500;
@@ -426,6 +445,52 @@ export function createHandler(
     return `[محتوى الملف: ${name}]\n${text.slice(0, MAX_EXTRACTED_CHARS)}`;
   }
 
+  /**
+   * The one-tap handoff, Telegram side: /start <code> arrives from the link the
+   * app opened. The code was minted for a signed-in user, so redeeming it links
+   * the account without a second sign-in - and the code is spent on the way in.
+   */
+  async function redeemHandoff(
+    code: string,
+    update: ParsedUpdate,
+  ): Promise<void> {
+    const chatId = update.chatId as number;
+    const telegramUserId = update.telegramUserId as number;
+    const redeemed = await store.redeemHandoffCode(code, telegramUserId);
+    if (!redeemed.ok) {
+      log(
+        `telegram: handoff code refused for chat ${chatId}: ${redeemed.reason}`,
+      );
+      await telegram.sendText(
+        chatId,
+        redeemed.reason === "expired"
+          ? copy.handoff.expired()
+          : redeemed.reason === "used"
+          ? copy.handoff.used()
+          : copy.handoff.unknown(),
+        { markdown: false },
+      );
+      return;
+    }
+    await store.saveLink({
+      telegramUserId,
+      userId: redeemed.userId,
+      userEmail: redeemed.userEmail,
+      telegramUsername: update.username,
+      telegramFirstName: update.firstName,
+      linkedAt: new Date(now()).toISOString(),
+    });
+    await store.setConversationId(chatId, telegramUserId, null);
+    log(
+      `telegram: linked telegram user ${telegramUserId} to account ${redeemed.userId} through a handoff code`,
+    );
+    await telegram.sendText(
+      chatId,
+      copy.linkConfirmed(redeemed.userEmail),
+      { markdown: false },
+    );
+  }
+
   async function handleCommand(
     update: ParsedUpdate,
     link: LinkRecord | null,
@@ -436,6 +501,13 @@ export function createHandler(
 
     switch (command.name) {
       case "start": {
+        // /start <code> is the app's one-tap handoff. An already-linked account
+        // is greeted instead: a code must never silently move a chat to a
+        // different account.
+        if (command.args && !link) {
+          await redeemHandoff(command.args, update);
+          return;
+        }
         // A linked account greets by the name on the account; a stranger greets
         // by the Telegram first name, which is all Telegram gives us.
         const accountName = link && deps.directory
@@ -738,6 +810,54 @@ export function createHandler(
     return redirect(botUrl);
   }
 
+  /**
+   * POST /handoff/mint  The signed-in app asks for a code to open in Telegram.
+   *
+   * The caller authenticates with the Supabase access token it already holds,
+   * so the app needs nothing new from the user and no secret ever crosses the
+   * chat. The response carries the code, the t.me link that spends it, and when
+   * it dies.
+   */
+  async function mintHandoff(request: Request): Promise<Response> {
+    const header = request.headers.get("authorization") ?? "";
+    const token = header.toLowerCase().startsWith("bearer ")
+      ? header.slice(7).trim()
+      : "";
+    if (!token) return corsJson({ ok: false, error: "missing_token" }, 401);
+    const user = await verifySession(token);
+    if (!user) return corsJson({ ok: false, error: "invalid_token" }, 401);
+
+    const since = new Date(now() - config.handoffWindowMinutes * 60_000)
+      .toISOString();
+    const recent = await store.countHandoffCodesSince(user.userId, since);
+    if (recent >= config.maxHandoffCodesPerWindow) {
+      return corsJson(
+        {
+          ok: false,
+          error: "rate_limited",
+          retry_after_minutes: config.handoffWindowMinutes,
+        },
+        429,
+      );
+    }
+
+    const issued = await store.issueHandoffCode(
+      user.userId,
+      user.email,
+      config.handoffTtlMinutes,
+    );
+    log(`telegram: minted a handoff code for account ${user.userId}`);
+    return corsJson({
+      ok: true,
+      code: issued.code,
+      url: `${telegramBotUrl(config.botUsername)}?start=${
+        encodeURIComponent(issued.code)
+      }`,
+      expires_at: issued.expiresAt,
+      expires_in_seconds: config.handoffTtlMinutes * 60,
+    });
+  }
+
   async function handleWebhook(request: Request): Promise<Response> {
     if (!status.configured) {
       log(`telegram: update received while not configured (${status.reason})`);
@@ -777,7 +897,9 @@ export function createHandler(
     const path = routePath(url.pathname);
     const method = request.method.toUpperCase();
 
-    if (method === "OPTIONS") return new Response(null, { status: 204 });
+    if (method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
     if (method === "GET" && (path === "/" || path === "/health")) {
       return json({
         ok: true,
@@ -794,6 +916,9 @@ export function createHandler(
       });
     }
     if (method === "GET" && path === "/link") return await renderLink(request);
+    if (method === "POST" && path === "/handoff/mint") {
+      return await mintHandoff(request);
+    }
     if (method === "GET" && path === "/link/callback") {
       return await renderCallback(request);
     }
