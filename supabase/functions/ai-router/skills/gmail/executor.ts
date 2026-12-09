@@ -1,0 +1,41 @@
+// The Composio call for one Gmail tool, typed arguments, one connected account.
+import {
+  composioRequest,
+  hasExplicitComposioExecutionSuccess,
+  isComposioAccountActive,
+  listComposioAccounts,
+  readComposioApiKey,
+} from "../../../_shared/composio.ts";
+import type { GmailContext } from "./types.ts";
+
+type Execute = GmailContext["execute"];
+
+/** Runs `slug` for `userId` on their single active Gmail account. No account, or more than one,
+ *  means no call: guessing which mailbox to touch is worse than asking. */
+export function composioGmailExecutor(apiKey: string): Execute {
+  return async (userId, slug, args) => {
+    try {
+      const accounts = (await listComposioAccounts(apiKey, userId, "gmail")).filter((a) => isComposioAccountActive(a));
+      if (accounts.length === 0) return { ok: false, error: "gmail_not_connected" };
+      if (accounts.length > 1) return { ok: false, error: "more_than_one_gmail_account" };
+      const accountId = typeof accounts[0].id === "string" ? accounts[0].id : undefined;
+      const res = await composioRequest(apiKey, `/v3.1/tools/execute/${encodeURIComponent(slug)}`, {
+        method: "POST",
+        body: JSON.stringify({
+          user_id: userId,
+          ...(accountId ? { connected_account_id: accountId } : {}),
+          arguments: args,
+          toolkit_versions: "latest",
+        }),
+      });
+      if (!hasExplicitComposioExecutionSuccess(res)) return { ok: false, error: "tool_did_not_confirm_success" };
+      return { ok: true, data: res.data };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message.slice(0, 120) : "tool_failed" };
+    }
+  };
+}
+
+export async function gmailExecutorFor(supabase: { rpc: Function }): Promise<Execute> {
+  return composioGmailExecutor(await readComposioApiKey(supabase));
+}

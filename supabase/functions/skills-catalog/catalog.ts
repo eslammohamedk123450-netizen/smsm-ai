@@ -20,6 +20,7 @@ export const FAMILY_LABELS: Array<{ key: string; labelAr: string; labelEn: strin
   { key: "design", labelAr: "التصميم", labelEn: "Design" },
   { key: "montage", labelAr: "المونتاج", labelEn: "Montage" },
   { key: "github", labelAr: "GitHub", labelEn: "GitHub" },
+  { key: "gmail", labelAr: "جيميل", labelEn: "Gmail" },
 ];
 
 export interface CatalogProbe {

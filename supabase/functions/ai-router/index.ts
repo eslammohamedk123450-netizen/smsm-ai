@@ -2572,6 +2572,21 @@ ${evidenceDigest}`]
           llm: (options) => skillLlm.providerCompletion(supabase, options),
           upload: skillStorage.mediaUploader(supabase, user.id),
           log: (event) => console.log(JSON.stringify({ fn: "ai-router", skill: true, ...event })),
+          // The client's approval envelope for this request. Only a skill that sends or changes
+          // something consumes it.
+          approval: {
+            requestId: billingTaskId,
+            approvalRequestId: body.connector_approval_request_id,
+            approvalOriginalText: body.connector_approval_original_text,
+            userOperation: latestUserMessage,
+            consume: async () => {
+              const { data, error } = await supabase.rpc("suly_consume_connector_approval", {
+                p_request_id: billingTaskId,
+                p_user_id: user.id,
+              });
+              return !error && data === true;
+            },
+          },
         });
         try {
           await supabase.from("tool_execution_logs").insert({

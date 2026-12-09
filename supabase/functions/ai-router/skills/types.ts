@@ -12,8 +12,8 @@
 export type SkillRunner = "model" | "docgen" | "llm" | "job";
 
 /** `read` changes nothing outside this app and runs alone. `write` changes something in a system
- *  the person owns (their calendar, their repository): the agent loop stops at the preview and the
- *  skill only runs after that person approves the exact operation. */
+ *  the person owns (their calendar, their files, their repository): the agent loop stops at the
+ *  preview and the skill only runs after that person approves the exact operation. */
 export type SkillEffect = "read" | "write";
 
 /**
@@ -74,6 +74,18 @@ export interface SkillContext {
   upload?: (input: { bytes: Uint8Array; filename: string; mime: string }) => Promise<{ url: string; path: string }>;
   log?: (event: Record<string, unknown>) => void;
   now?: () => Date;
+  /** The user's go-ahead for this one request, when the client sent a valid envelope. Only a skill
+   *  that sends or changes something consumes it, once. */
+  approval?: SkillApproval;
+}
+
+export interface SkillApproval {
+  requestId: string;
+  approvalRequestId: unknown;
+  approvalOriginalText: unknown;
+  userOperation: string;
+  /** Burns the approval atomically (suly_consume_connector_approval); true only the first time. */
+  consume: () => Promise<boolean>;
 }
 
 export interface SkillSpec {
@@ -88,10 +100,12 @@ export interface SkillSpec {
   effect: SkillEffect;
   /** Declared for every skill that reaches an outside system or hands work back to the person. */
   tier?: SkillTier;
-  /** True for every `approve` skill, and only those: the loop refuses to run it without approval. */
+  /** True for every `approve` (write) skill, and only those: the loop refuses to run it without
+   *  approval. */
   requiresApproval?: boolean;
-  /** The exact request this skill sends, e.g. `composio:GITHUB_LIST_REPOSITORY_ISSUES`. Declared so a
-   *  reviewer can trace a skill to its one call instead of trusting a description. */
+  /** The exact request this skill sends, e.g. `composio:GITHUB_LIST_REPOSITORY_ISSUES` or
+   *  `GET https://www.googleapis.com/calendar/v3/...`. Declared so a reviewer can trace a skill to
+   *  its one call instead of trusting a description. */
   toolPath?: string;
   props: Record<string, unknown>;
   required: string[];

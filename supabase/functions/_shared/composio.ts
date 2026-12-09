@@ -144,7 +144,7 @@ function apiUrl(path: string, params?: Record<string, string>): string {
   return url.toString();
 }
 
-async function composioRequest(apiKey: string, path: string, init: RequestInit = {}, params?: Record<string, string>): Promise<JsonRecord> {
+export async function composioRequest(apiKey: string, path: string, init: RequestInit = {}, params?: Record<string, string>): Promise<JsonRecord> {
   const response = await fetch(apiUrl(path, params), {
     ...init,
     headers: {
@@ -383,7 +383,7 @@ function safeReadOnlySlug(toolkit: ComposioToolkitKey, slug: unknown): slug is s
 function safeWriteSlug(toolkit: ComposioToolkitKey, slug: unknown): slug is string {
   if (typeof slug !== "string") return false;
   const prefixes: Record<ComposioToolkitKey, RegExp> = {
-    gmail: /^GMAIL_(?:SEND|FORWARD|REPLY|CREATE|UPDATE|DELETE|TRASH|DRAFT|STAR|UNSTAR|ARCHIVE|LABEL|SCHEDULE|MARK)_/i,
+    gmail: /^GMAIL_(?:SEND|FORWARD|REPLY|CREATE|UPDATE|DELETE|TRASH|DRAFT|STAR|UNSTAR|ARCHIVE|LABEL|SCHEDULE|MARK|ADD_LABEL)_/i,
     googledrive: /^(?:GOOGLEDRIVE|GOOGLE_DRIVE)_(?:CREATE|UPDATE|DELETE|MOVE|RENAME|UPLOAD|SHARE|COPY|PERMISSION)_/i,
     github: /^GITHUB_(?:CREATE|UPDATE|DELETE|MERGE|STAR|UNSTAR|CLOSE|REOPEN|ADD|REMOVE|COMMENT|EDIT|PUSH|FORK|PUBLISH)_/i,
   };
