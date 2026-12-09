@@ -14,6 +14,8 @@
 //
 // Dependency-free on purpose: index.ts imports it on every chat turn.
 
+import { countWords, expandInstruction, lengthInstruction, needsMoreText, requestedPages } from "./page_fill.ts";
+
 export type FileKind = "docx" | "pdf" | "xlsx" | "pptx";
 
 export interface RealFile {
@@ -282,7 +284,8 @@ export const SKILL_FOR_KIND: Record<"docx" | "pdf", { id: string; label: string;
 const WRITE_SYSTEM =
   "You write the full text of one document the person asked for. Reply with the document only, as plain Markdown: a # title, ## headings, - lists and paragraphs. " +
   "No preface, no closing remarks, no instructions about Word, no links, no file names, no placeholders in square brackets. " +
-  "Write in the language the person wrote in. Do not invent names, numbers or facts they did not give.";
+  "Write in the language the person wrote in. Do not invent names, numbers or facts they did not give. " +
+  "If the person named a length, the document fills it: a requested page is a full page, with subheadings, paragraphs and lists down to the bottom, never a heading with three lines under it.";
 
 /**
  * Runs the document skill for a file request: the model writes the text, then the real skill
@@ -302,14 +305,29 @@ export async function deliverViaSkill(
   };
   const writing = arabic ? "كتابة نص المستند" : "Writing the document text";
   const building = arabic ? skill.label : skill.labelEn;
+  // A page count in the request is a length, and the writer is held to it: the first draft is
+  // expanded once when it stops short, because "one page" came back as 102 words and half a sheet.
+  const pages = requestedPages(userText);
+  const length = lengthInstruction(pages, arabic);
+  const maxTokens = pages ? Math.min(6000, 1200 + pages * 1100) : 3000;
+  const writeOnce = async (messages: Array<{ role: "system" | "user"; content: string }>) =>
+    String(await deps.llm({ messages, maxTokens, temperature: 0.4 })).trim();
   let text = "";
   step(writing, "running");
   try {
-    text = String(await deps.llm({
-      messages: [{ role: "system", content: WRITE_SYSTEM }, { role: "user", content: userText.slice(0, 4000) }],
-      maxTokens: 3000,
-      temperature: 0.4,
-    })).trim();
+    text = await writeOnce([
+      { role: "system", content: length ? `${WRITE_SYSTEM} ${length}` : WRITE_SYSTEM },
+      { role: "user", content: userText.slice(0, 4000) },
+    ]);
+    if (needsMoreText(text, pages)) {
+      const draftWords = countWords(text);
+      const expanded = await writeOnce([
+        { role: "system", content: length ? `${WRITE_SYSTEM} ${length}` : WRITE_SYSTEM },
+        { role: "user", content: `${userText.slice(0, 4000)}\n\n${expandInstruction(pages, countWords(text), arabic)}\n\n${text}` },
+      ]);
+      if (countWords(expanded) > draftWords) text = expanded;
+      deps.log?.({ file_delivery: "expanded", pages, draft_words: draftWords, final_words: countWords(text) });
+    }
   } catch (error) {
     deps.log?.({ file_delivery: "write_failed", error: error instanceof Error ? error.message.slice(0, 160) : "error" });
   }
