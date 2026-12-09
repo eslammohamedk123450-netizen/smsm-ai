@@ -2588,7 +2588,10 @@ async function handleRequest(req: Request): Promise<Response> {
       if (Deno.env.get("TAVILY_API_KEY") ?? Deno.env.get("FIRECRAWL_API_KEY")) return true;
       try {
         const entries = await listUserVaultEntries(supabase as never, user.id);
-        return entries.some((entry) => SEARCH_SLOT_KEYS.has(entry.slot_key));
+        // The vault list is mapped to camelCase (`slotKey`) by listUserVaultEntries; reading
+        // `entry.slot_key` here always yielded undefined, so the gate said "no search key" for
+        // everyone and web.search stayed switched off even with a key in the vault.
+        return entries.some((entry) => SEARCH_SLOT_KEYS.has(entry.slotKey));
       } catch {
         return false;
       }
