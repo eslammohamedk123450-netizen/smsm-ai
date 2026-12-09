@@ -22,6 +22,8 @@ export interface Product {
   source: string;
   /** How a person might name it in a question. */
   aliases: string[];
+  /** True until the owner publishes material: the card carries the name and one line, nothing else. */
+  unpublished?: boolean;
 }
 
 export interface CompanyProfile {
@@ -63,6 +65,7 @@ export const COMPANY_PROFILE: CompanyProfile = {
       what: "تطبيق لقياس سرعة الإنترنت.",
       source: "owner (لا توجد صفحة على suly.cloud ولا إدراج في المتجر بعد)",
       aliases: ["سوميجا", "somega"],
+      unpublished: true,
     },
     {
       name: "بوابة الذكاء الاصطناعي",
@@ -107,6 +110,7 @@ export function productAnswer(question: string, profile: CompanyProfile = COMPAN
   const product = profile.products.find((entry) => entry.aliases.some((alias) => comparable.includes(alias.toLocaleLowerCase("en"))));
   if (!product) return null;
   if (!product.what) return `${product.name} من منتجات ${profile.companyName}.`;
+  if (product.unpublished) return `${product.name}: ${product.what} لسه مش منشور، فمفيش تفاصيل أكتر عنه متاحة دلوقتي.`;
   if (product.name === profile.agentName) return `${product.name} هو التطبيق اللي بتكلمني منه: ${product.what}`;
   return `${product.name}: ${product.what}`;
 }
@@ -114,7 +118,9 @@ export function productAnswer(question: string, profile: CompanyProfile = COMPAN
 /** Every product with its line, for the prompt: the agent answers from these, not from guesses. */
 export function productsBlock(profile: CompanyProfile = COMPANY_PROFILE): string {
   const lines = profile.products.map((product) =>
-    product.what
+    product.unpublished
+      ? `- ${product.name}: ${product.what} مش منشور لسه. متوصفش مميزات ولا سعر ولا توفّر ولا لينك ليه، ولو حد طلب تفاصيل قول إنه لسه مش منشور. (المصدر: ${product.source})`
+      : product.what
       ? `- ${product.name}: ${product.what} (المصدر: ${product.source})`
       : `- ${product.name}: من منتجات الشركة، والتفاصيل الكاملة عنها لسه بتتجمع. (المصدر: ${product.source})`,
   );
