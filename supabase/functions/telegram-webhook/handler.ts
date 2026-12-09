@@ -20,8 +20,16 @@ import {
   ownerIdentity,
   readiness,
   TELEGRAM_MAX_INBOUND_FILE_BYTES,
+  TELEGRAM_MAX_OUTBOUND_FILE_BYTES,
 } from "./config.ts";
 import { copy } from "./copy.ts";
+import {
+  downloadFile,
+  extractFileLinks,
+  fileNameFor,
+  stripFileLink,
+  tidyText,
+} from "./files.ts";
 import { telegramBotUrl } from "./linking.ts";
 import type { SessionProvider } from "./session.ts";
 import type { Speech } from "./speech.ts";
@@ -29,6 +37,9 @@ import { wantsVoice } from "./speech.ts";
 import type { ChatMessageRow, LinkRecord, TelegramStore } from "./store.ts";
 import type { FetchLike, TelegramClient } from "./telegram_api.ts";
 import { type ParsedUpdate, parseUpdate } from "./updates.ts";
+
+/** A single answer never carries more files than this. */
+const MAX_FILES_PER_ANSWER = 3;
 
 export interface HandlerDeps {
   config: ChannelConfig;
@@ -249,6 +260,75 @@ export function createHandler(
     return created;
   }
 
+  /** The host our own storage answers on: only its links are files we send. */
+  const storageHost = (() => {
+    try {
+      return new URL(config.supabaseUrl).host;
+    } catch {
+      return "";
+    }
+  })();
+
+  /**
+   * A file the agent made arrives as a file.
+   *
+   * The router leaves a signed URL in the answer; a signed URL expires and it
+   * carries our project hostname, which the owner must never see. So the bytes
+   * are fetched and uploaded with sendDocument, and the link is taken out of
+   * the text either way. When the bytes cannot be fetched the owner is told
+   * plainly instead of being handed a link that dies in an hour.
+   */
+  async function deliverFiles(
+    chatId: number,
+    text: string,
+  ): Promise<string> {
+    const links = extractFileLinks(text, storageHost);
+    if (links.length === 0) return text;
+
+    let remaining = text;
+    let failed = false;
+    for (const file of links.slice(0, MAX_FILES_PER_ANSWER)) {
+      const name = fileNameFor(file);
+      const download = await downloadFile(file.url, {
+        fetchImpl,
+        maxBytes: TELEGRAM_MAX_OUTBOUND_FILE_BYTES,
+      });
+      if (!download.ok) {
+        log(
+          `telegram: file download failed for chat ${chatId}: ${download.error}`,
+        );
+        failed = true;
+        remaining = stripFileLink(remaining, file);
+        continue;
+      }
+      try {
+        const messageId = await telegram.sendDocument(chatId, download.bytes, {
+          filename: name,
+          mimeType: download.mimeType,
+        });
+        log(
+          `telegram: sent document ${name} (${download.bytes.byteLength} bytes, ${download.mimeType}) to chat ${chatId} as message ${messageId}`,
+        );
+      } catch (error) {
+        log(
+          `telegram: sendDocument failed for chat ${chatId}: ${
+            (error as Error).message
+          }`,
+        );
+        failed = true;
+      }
+      remaining = stripFileLink(remaining, file);
+    }
+
+    remaining = tidyText(remaining);
+    if (failed) {
+      remaining = remaining.length > 0
+        ? `${remaining}\n\n${copy.files.notSent()}`
+        : copy.files.notSent();
+    }
+    return remaining;
+  }
+
   function failureText(code: AgentFailureCode): string {
     return copy.failure[code]();
   }
@@ -322,13 +402,17 @@ export function createHandler(
       return;
     }
 
+    // A generated file goes out as the file itself, and the answer text loses
+    // the temporary link that carried it.
+    const answerText = await deliverFiles(chatId, result.text);
+
     // Voice is opt-in, never automatic: a spoken reply spends the owner's
     // ElevenLabs credits. The message itself has to ask for it, whether it
     // arrived as text or as a voice note.
     if (wantsVoice(message) && speech) {
       const spoken = await speech.speak({
         userId: link.userId,
-        text: result.text,
+        text: answerText,
       });
       if (spoken.ok) {
         try {
@@ -355,7 +439,7 @@ export function createHandler(
         }
       }
     }
-    await telegram.sendText(chatId, result.text);
+    await telegram.sendText(chatId, answerText);
   }
 
   /**

@@ -309,42 +309,6 @@ export class TelegramClient {
     });
   }
 
-  /** Telegram caps bot uploads at 50 MB; anything larger is refused here, not there. */
-  async sendDocument(
-    chatId: number,
-    filename: string,
-    bytes: Uint8Array,
-    caption?: string,
-  ): Promise<void> {
-    if (bytes.byteLength > TELEGRAM_MAX_OUTBOUND_FILE_BYTES) {
-      throw new Error("file exceeds the 50 MB bot upload limit");
-    }
-    await this.waitForChat(chatId);
-    const form = new FormData();
-    form.set("chat_id", String(chatId));
-    if (caption) form.set("caption", caption.slice(0, 1024));
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
-    form.set(
-      "document",
-      new Blob([copy], { type: "application/octet-stream" }),
-      filename,
-    );
-    const response = await this.fetchImpl(this.endpoint("sendDocument"), {
-      method: "POST",
-      body: form,
-    });
-    const envelope = (await response.json().catch(() => ({}))) as ApiEnvelope;
-    if (!response.ok || envelope.ok === false) {
-      throw new TelegramApiError(
-        "sendDocument",
-        response.status,
-        this.redact(String(envelope.description ?? response.statusText)),
-        null,
-      );
-    }
-  }
-
   /**
    * Sends a voice note. Telegram accepts OGG/Opus, MP3 or M4A here; the channel
    * sends MP3 from the speech provider as-is, so nothing is re-encoded on the
@@ -397,6 +361,64 @@ export class TelegramClient {
     if (!response.ok || envelope.ok === false) {
       throw new TelegramApiError(
         "sendVoice",
+        response.status,
+        this.redact(String(envelope.description ?? response.statusText)),
+        null,
+      );
+    }
+    const messageId = (envelope.result as { message_id?: number } | undefined)
+      ?.message_id;
+    return typeof messageId === "number" ? messageId : null;
+  }
+
+  /**
+   * Uploads a file the agent made, so it arrives in the chat itself.
+   * Returns the message id Telegram assigned, which is the only proof the
+   * upload landed.
+   */
+  async sendDocument(
+    chatId: number,
+    bytes: Uint8Array,
+    options: {
+      filename: string;
+      mimeType?: string;
+      caption?: string;
+      replyToMessageId?: number;
+    },
+  ): Promise<number | null> {
+    if (bytes.byteLength > TELEGRAM_MAX_OUTBOUND_FILE_BYTES) {
+      throw new Error("file exceeds the 50 MB bot upload limit");
+    }
+    await this.waitForChat(chatId);
+    const form = new FormData();
+    form.set("chat_id", String(chatId));
+    if (options.caption) form.set("caption", options.caption.slice(0, 1024));
+    if (options.replyToMessageId) {
+      form.set(
+        "reply_parameters",
+        JSON.stringify({
+          message_id: options.replyToMessageId,
+          allow_sending_without_reply: true,
+        }),
+      );
+    }
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    form.set(
+      "document",
+      new Blob([copy], {
+        type: options.mimeType ?? "application/octet-stream",
+      }),
+      options.filename,
+    );
+    const response = await this.fetchImpl(this.endpoint("sendDocument"), {
+      method: "POST",
+      body: form,
+    });
+    const envelope = (await response.json().catch(() => ({}))) as ApiEnvelope;
+    if (!response.ok || envelope.ok === false) {
+      throw new TelegramApiError(
+        "sendDocument",
         response.status,
         this.redact(String(envelope.description ?? response.statusText)),
         null,

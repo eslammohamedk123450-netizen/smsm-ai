@@ -35,6 +35,8 @@ function makeHarness(options: {
   transcript?: string | null;
   /** The answer the router gives, when a test cares how long it is. */
   answer?: string;
+  /** Bytes our storage returns for a signed file URL; null = the download fails. */
+  storage?: Uint8Array | null;
 } = {}) {
   const clock = { value: 1_800_000_000_000 };
   const now = options.now ?? (() => clock.value);
@@ -160,6 +162,21 @@ function makeHarness(options: {
           status: 200,
           headers: { "content-type": "audio/mpeg" },
         }),
+      );
+    }
+    if (url.includes("/storage/v1/object/sign/")) {
+      if (options.storage === null) {
+        return Promise.resolve(new Response("nope", { status: 403 }));
+      }
+      return Promise.resolve(
+        new Response(
+          (options.storage ??
+            new Uint8Array([37, 80, 68, 70])) as unknown as BodyInit,
+          {
+            status: 200,
+            headers: { "content-type": "application/pdf" },
+          },
+        ),
       );
     }
     otherCalls.push(url);
@@ -289,6 +306,69 @@ function makeHarness(options: {
     now,
   };
 }
+
+/** A plain message from the owner, answered by the router. */
+async function ask(harness: ReturnType<typeof makeHarness>, text: string) {
+  await harness.linkAccount();
+  harness.telegram.sent.length = 0;
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 300,
+      text,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+}
+
+const SIGNED =
+  "https://project.supabase.co/storage/v1/object/sign/suly-media/x/%D9%81.pdf?token=abc";
+
+Deno.test("a generated file arrives as a file, and its link does not", async () => {
+  const harness = makeHarness({
+    answer:
+      `الملف جاهز، حمّله من هنا (الرابط صالح لمدة ساعة):\n[دليل الذكاء الاصطناعي.pdf](${SIGNED})`,
+  });
+  await ask(harness, "اعمل لي pdf");
+
+  const document = harness.telegram.documents.at(-1);
+  assertEquals(document?.filename, "دليل الذكاء الاصطناعي.pdf");
+  assertEquals(document?.byteLength, 4);
+  assertEquals(document?.mimeType, "application/pdf");
+
+  const text = harness.telegram.sent.at(-1)?.text ?? "";
+  assertNotIncludes(text, "storage/v1/object", "the signed link went out");
+  assertNotIncludes(text, "project.supabase.co", "our host went out");
+  assertNotIncludes(text, "صالح لمدة", "the expiry note stayed behind");
+  assertIncludes(text, "الملف جاهز");
+  assertIncludes(text, "دليل الذكاء الاصطناعي.pdf");
+});
+
+Deno.test("a file that cannot be fetched is said plainly, never linked", async () => {
+  const harness = makeHarness({
+    answer: `الملف جاهز:\n[دليل.pdf](${SIGNED})`,
+    storage: null,
+  });
+  await ask(harness, "اعمل لي pdf");
+
+  assertEquals(harness.telegram.documents.length, 0);
+  const text = harness.telegram.sent.at(-1)?.text ?? "";
+  assertNotIncludes(text, "project.supabase.co", "our host went out");
+  assertIncludes(text, "مش قدرت أحمّله");
+});
+
+Deno.test("a link the agent found on the web is left alone", async () => {
+  const harness = makeHarness({
+    answer: "شوف ده: https://example.com/article",
+  });
+  await ask(harness, "دور لي");
+
+  assertEquals(harness.telegram.documents.length, 0);
+  assertIncludes(
+    harness.telegram.sent.at(-1)?.text ?? "",
+    "https://example.com/article",
+  );
+});
 
 Deno.test("without a bot token the endpoint still answers, and says so", async () => {
   const harness = makeHarness({ botToken: null });

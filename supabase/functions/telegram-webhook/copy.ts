@@ -187,6 +187,16 @@ export const copy = {
     }. ابعت رسالتك وأنا أرد. /help لو عايز القائمة.`;
   },
 
+  files: {
+    /**
+     * Said instead of a link. The owner asked for the file itself; a link that
+     * expires in an hour is worse than an honest "not this time".
+     */
+    notSent(): string {
+      return "الملف اتعمل، بس مش قدرت أحمّله عشان أبعتهولك هنا. جرّب تطلبه تاني بعد شوية.";
+    },
+  },
+
   handoff: {
     expired(): string {
       return "الكود ده خلص وقته. افتح التطبيق واطلب كود جديد.";
