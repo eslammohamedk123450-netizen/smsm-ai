@@ -51,7 +51,7 @@ const team: Team = {
   userId: "owner",
   name: "فريق صفحة الخدمة",
   allowedToolScopes: ["read", "web_search"],
-  budgetCalls: 12,
+  budgetCalls: 16,
   members: [
     {
       id: "mona",
@@ -91,6 +91,18 @@ const team: Team = {
       artifactKey: "page.copy",
     },
     {
+      id: "youssef",
+      name: "يوسف",
+      role: "specialist",
+      jobKey: "structure",
+      job: "اكتب عنوان الصفحة وأسئلة شائعة قصيرة",
+      jobLabel: "العنوان والأسئلة",
+      personality: "منظم، بيحب الترتيب، وبيكتب قصير على قد ما يقدر.",
+      toolScopes: ["read"],
+      skills: ["copywriting"],
+      maxCalls: 3,
+    },
+    {
       id: "hoda",
       name: "هدى",
       role: "reviewer",
@@ -108,7 +120,7 @@ const team: Team = {
 const board = createMemoryBoard({
   slotOwners: new Map(team.members.map((member) => [member.jobKey, member.id])),
 });
-const budget = new TeamBudget({ totalCalls: team.budgetCalls, memberCount: 2 });
+const budget = new TeamBudget({ totalCalls: team.budgetCalls, memberCount: 3 });
 const coordinatorCall = modelCallFor(targets.coordinator);
 const workerCall = modelCallFor(targets.worker);
 
@@ -125,7 +137,10 @@ const result = await runTeamTask({
     join: joinTeamResults,
     maxReviewRounds: 1,
     divide: async (target, work) => {
-      const slots = await divideWithCoordinator({ team: target, task: work, call: coordinatorCall });
+      const slots = await divideWithCoordinator({ team: target, task: work, call: coordinatorCall }).catch((error) => {
+        say("منى", `مش قادرة أقسم الشغل، والشغل ما بدأش: ${error instanceof Error ? error.message : error}`);
+        throw error;
+      });
       budget.trySpend("mona", 2);
       say("منى", `قسمت الشغل: ${slots.map((slot) => slot.job).join(" | ")}`.slice(0, 200));
       return slots;
@@ -182,6 +197,7 @@ await Deno.writeTextFile(new URL("result.json", dir), JSON.stringify({
   budget: result.budget,
   team: team.members.map((member) => ({ name: member.name, role: member.role, job: member.job, personality: member.personality ?? "" })),
   deliverable: result.joined.body,
+  outcomes: result.outcomes,
   reviewLine: result.joined.reviewLine ?? null,
   reviews: result.reviews,
   attribution: result.joined.attribution,

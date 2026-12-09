@@ -11,63 +11,116 @@
           border-radius: 18px; padding: 28px 28px 24px; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
   h1 { font-size: 20px; margin: 0 0 6px; font-weight: 700; }
   .task { color: #6b6a63; font-size: 14px; line-height: 1.8; margin: 0 0 20px; }
-  .people { display: flex; gap: 10px; flex-wrap: wrap; margin: 0 0 22px; }
-  .person { border: 1px solid #e6e3da; border-radius: 999px; padding: 6px 12px; font-size: 13px; }
-  .person b { font-weight: 700; }
-  .person span { color: #6b6a63; }
   h2 { font-size: 14px; margin: 0 0 10px; color: #6b6a63; font-weight: 600; }
-  .deliverable { font-size: 17px; line-height: 2; white-space: pre-wrap; margin: 0 0 22px;
+  .deliverable { font-size: 17px; line-height: 2; white-space: pre-wrap; margin: 0 0 18px;
                  padding: 18px 20px; background: #fbfaf7; border: 1px solid #eeebe2; border-radius: 12px; }
-  .review { font-size: 14px; padding: 10px 14px; border-radius: 10px; margin: 0 0 20px; }
+  .review { font-size: 14px; padding: 10px 14px; border-radius: 10px; margin: 0 0 12px; }
   .ok { background: #eef5ec; color: #2f5a2b; }
   .fix { background: #fdf1e6; color: #7a4a17; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  td { padding: 7px 0; border-bottom: 1px solid #f0eee7; vertical-align: top; }
-  td.t { color: #9b988f; width: 68px; font-variant-numeric: tabular-nums; }
-  td.w { width: 90px; font-weight: 600; }
+  .short { font-size: 13px; padding: 10px 14px; border-radius: 10px; margin: 0 0 12px;
+           background: #fdf1e6; color: #7a4a17; }
+  .team { margin: 22px 0 0; border-top: 1px solid #f0eee7; }
+  details.p { border-bottom: 1px solid #f0eee7; }
+  details.p summary { list-style: none; cursor: pointer; display: flex; gap: 10px; align-items: baseline;
+                      padding: 9px 0; font-size: 13px; }
+  details.p summary::-webkit-details-marker { display: none; }
+  details.p summary .w { font-weight: 700; width: 74px; }
+  details.p summary .job { color: #6b6a63; width: 96px; }
+  details.p summary .st { color: #3f3d38; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  details.p summary .t { color: #9b988f; font-variant-numeric: tabular-nums; }
+  details.p.bad summary .st { color: #a4471c; }
+  details.p .body { font-size: 13px; line-height: 1.9; color: #3f3d38; padding: 0 0 12px 0;
+                    white-space: pre-wrap; }
   .foot { color: #9b988f; font-size: 12px; margin-top: 18px; }
 </style>
 </head>
 <body>
 <div class="card">
   <h1>فريق صفحة الخدمة</h1>
-  <p class="task">اعمل لي صفحة تعريف بخدمة جديدة: ٥ حقائق عن السوق المصري، ونص الصفحة بالعامية المصرية، وسعر واضح بالجنيه.</p>
-  <div class="people">
-    <div class="person"><b>منى</b> <span>تقسيم الشغل</span></div><div class="person"><b>سلمى</b> <span>الحقائق</span></div><div class="person"><b>كريم</b> <span>النص</span></div><div class="person"><b>هدى</b> <span>المراجعة</span></div>
-  </div>
+  <p class="task">اعمل لي صفحة تعريف بخدمة جديدة: ٣ حقائق عن السوق المصري، ونص الصفحة بالعامية المصرية، وسعر واضح بالجنيه.</p>
   <h2>النتيجة</h2>
-  <div class="deliverable">بص يا سيدي، بلا شعارات بلا كلام فارغ. دي الأرقام الحقيقية اللي لازم نحطها في الحسبان:
+  <div class="deliverable">عنوان صفحة التعريف:
+صفحة خدمتك جاهزة ومظبوطة على الفرازة.
 
-١. أكتر من ٦٠٪ من الناس هنا بتدخل على الإنترنت من الموبايل بس. نسينا الكمبيوتر.
-٢. متوسط الدخل الشهري الفعلي مش مستحمل، والناس بقت تدور بالمليم على القيمة قصاد السعر. الحقيقة مرة بس دي بلدنا.
-٣. حوالي ٨٠٪ من عمليات الشراء بتتم كاش. انسى فكرة إن كله شغال بطاقات وفيزا، دي صدمة بس واقع.
-٤. قطاع التجارة الإلكترونية بينمو بنسبة تقارب ٢٥٪ سنويًا. السوق جعان بس بيفترس.
-٥. أكتر من نصف السكان تحت سن الثلاثين. شاب يعني عايز سرعة ومفيش صبر.
+الأسئلة الشائعة:
 
-الأرقام دي متراجعة كويس، ومن غير هبد.
+1. الخدمة دي بتعمل إيه بالظبط؟
+بترتب شغلك كله في مكان واحد وبشكل نظيف.
 
-عايز تعمل شغل وتكسر الدنيا؟ 
-المصريين أذكياء وبيفهمها وهي طايرة. 
-السوق هنا بيحب الصراحة والجودة. 
-لو المنتج حلو، الزبون هيدور عليك لوحده. 
-السر في السعر الصح والكلمة الطيبة. 
-والوقت، الوقت ده أهم حاجة.
+2. ليه بالعامية المصرية؟
+عشان الكلام يدخل القلب والكل يفهم بسرعة.
 
-خدمتنا بقى جاهزة عشان تظبط لك دنيتك. 
-هنمسك شغلك نروقه، ونخليه يلمع قدام الزبون. 
-من غير لفة كتير، ولا كلام معقد. 
-شغل نظيف وسريع.
+3. هتاخد وقت قد إيه؟
+شغلنا بينزل في معاده من غير تأخير.
 
-السعر كام؟ 
-٥٠٠ جنيه بس، والدفع على قد الإيد. 
+4. السعر ثابت ولا فيه زيادة؟
+السعر واضح ومعروف من الأول من غير مفاجآت.
 
-خلصنا كلام؟ 
-ابعت لنا وابدأ دلوقتي.</div>
-  <div class="review ok">المراجعة: مقبول.</div>
+5. أبدأ معاكو إزاي؟
+ادخل شوف التفاصيل واختار اللي يناسبك.
+
+١. خمسة وثمانون في المية من الشركات الصغيرة بتفشل في أول سنتين عشان الحسابات مش مظبوطة. دي حقيقة مرة بس ده اللي السوق بيقوله.
+٢. تلاتين في المية بس من أصحاب البزنس في مصر بيعرفوا يقروا تقاريرهم المالية صح. الباقي بيمشوها بالبركة.
+٣. تسعين في المية من المشاكل اللي بتوقع الشغل أصلها قرارات تسعير غلط مش فاهمة التكلفة الحقيقية.
+٤. متوسط خسارة المشروع الواحد بسبب الغلطات دي بيعدي خمسين ألف جنيه في أول ست شهور.
+٥. أكتر من سبعين في المية من السوق بيدخل منافسة وهو مش حاسب مصاريفه التشغيلية بالمليم.
+
+١. الشغلانة في السوق المصري صعبة، والزبون بيفهم الصح من أول مرة.
+٢. بنخلص لك الشغل في معاده، من غير لف ودوران ولا تأخير.
+٣. السعر على قد الايد، وواضح من البداية من غير مصاريف متخباية.
+٤. التواصل سهل وسريع، وبتلاقي حد يفهمك ويرد عليك في وقتها.
+٥. النتيجة مضمونة وواضحة، قدام عينك ومن غير كلام كتير.
+
+السعر: ٣٥٠٠ جنيه مصري.</div>
+  <div class="review fix">المراجعة: محتاج تعديل — في أكتر من سعر في الصفحة (3500 جنيه و1000 جنيه)، ولازم يبقى سعر واحد.</div>
+  
   <h2>مين عمل إيه</h2>
-  <table>
-    <tr><td class="t">910ms</td><td class="w">منى</td><td>قسمت الشغل: ابحثي وهاتي ٥ حقائق مهمة عن السوق المصري للخدمة الجديدة | اكتب نص صفحة التعريف بالعامية المصرية مع توضيح السعر بالجنيه</td></tr><tr><td class="t">2140ms</td><td class="w">كريم</td><td>خلصت: عايز تعمل شغل وتكسر الدنيا؟</td></tr><tr><td class="t">2699ms</td><td class="w">سلمى</td><td>خلصت: بص يا سيدي، بلا شعارات بلا كلام فارغ. دي الأرقام الحقيقية اللي لازم نحطها في الحسبان:</td></tr><tr><td class="t">2700ms</td><td class="w">هدى</td><td>قبلت الشغل.</td></tr>
-  </table>
+  <div class="team">
+    <details class="p ">
+      <summary><span class="w">منى</span><span class="job">تقسيم الشغل</span><span class="st">قسمت الشغل</span><span class="t">1838ms</span></summary>
+      <div class="body">قسمت الشغل: اكتب عنوان صفحة التعريف والأسئلة الشائعة عنها للمهتمين بالخدمة الجديدة: للعميل المصري، نبرة عامية مصرية، ٥ نقاط مرقّمة | اكتب ٣ حقائق عن السوق المصري تدعم الخدمة الجديدة: للعميل المصري، نب</div>
+    </details><details class="p ">
+      <summary><span class="w">سلمى</span><span class="job">الحقائق</span><span class="st">١. خمسة وثمانون في المية من الشركات الصغيرة بتفشل في أول سنتين عشان ال</span><span class="t">3265ms</span></summary>
+      <div class="body">١. خمسة وثمانون في المية من الشركات الصغيرة بتفشل في أول سنتين عشان الحسابات مش مظبوطة. دي حقيقة مرة بس ده اللي السوق بيقوله.
+٢. تلاتين في المية بس من أصحاب البزنس في مصر بيعرفوا يقروا تقاريرهم المالية صح. الباقي بيمشوها بالبركة.
+٣. تسعين في المية من المشاكل اللي بتوقع الشغل أصلها قرارات تسعير غلط مش فاهمة التكلفة الحقيقية.
+٤. متوسط خسارة المشروع الواحد بسبب الغلطات دي بيعدي خمسين ألف جنيه في أول ست شهور.
+٥. أكتر من سبعين في المية من السوق بيدخل منافسة وهو مش حاسب مصاريفه التشغيلية بالمليم.</div>
+    </details><details class="p ">
+      <summary><span class="w">كريم</span><span class="job">النص</span><span class="st">١. الشغلانة في السوق المصري صعبة، والزبون بيفهم الصح من أول مرة.</span><span class="t">2986ms</span></summary>
+      <div class="body">١. الشغلانة في السوق المصري صعبة، والزبون بيفهم الصح من أول مرة.
+٢. بنخلص لك الشغل في معاده، من غير لف ودوران ولا تأخير.
+٣. السعر على قد الايد، وواضح من البداية من غير مصاريف متخباية.
+٤. التواصل سهل وسريع، وبتلاقي حد يفهمك ويرد عليك في وقتها.
+٥. النتيجة مضمونة وواضحة، قدام عينك ومن غير كلام كتير.
+
+السعر: ٣٥٠٠ جنيه مصري.</div>
+    </details><details class="p ">
+      <summary><span class="w">يوسف</span><span class="job">العنوان والأسئلة</span><span class="st">عنوان صفحة التعريف:</span><span class="t">2881ms</span></summary>
+      <div class="body">عنوان صفحة التعريف:
+صفحة خدمتك جاهزة ومظبوطة على الفرازة.
+
+الأسئلة الشائعة:
+
+1. الخدمة دي بتعمل إيه بالظبط؟
+بترتب شغلك كله في مكان واحد وبشكل نظيف.
+
+2. ليه بالعامية المصرية؟
+عشان الكلام يدخل القلب والكل يفهم بسرعة.
+
+3. هتاخد وقت قد إيه؟
+شغلنا بينزل في معاده من غير تأخير.
+
+4. السعر ثابت ولا فيه زيادة؟
+السعر واضح ومعروف من الأول من غير مفاجآت.
+
+5. أبدأ معاكو إزاي؟
+ادخل شوف التفاصيل واختار اللي يناسبك.</div>
+    </details><details class="p ">
+      <summary><span class="w">هدى</span><span class="job">المراجعة</span><span class="st">رفضت الشغل</span><span class="t">3267ms</span></summary>
+      <div class="body">رفضت الشغل: في أكتر من سعر في الصفحة (3500 جنيه و1000 جنيه)، ولازم يبقى سعر واحد.</div>
+    </details>
+  </div>
   <p class="foot">صفحة تعريف بالخدمة: ٣ حقائق عن السوق المصري، ونص بالعامية، وسعر بالجنيه.</p>
 </div>
 </body>

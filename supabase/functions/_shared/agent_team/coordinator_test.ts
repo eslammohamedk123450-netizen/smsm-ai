@@ -1,7 +1,8 @@
-import { divideWithCoordinator, parsePlan, slotsFromPlan } from "./coordinator.ts";
+import { checkJobBrief, divideWithCoordinator, parsePlan, slotsFromPlan } from "./coordinator.ts";
 import { callModel, chatEndpoint, modelCallFor, type ModelCall } from "./model_gateway.ts";
 import { jobLabelOf, memberTurns, runMemberLive } from "./live_member.ts";
 import { createMemoryBoard } from "./board.ts";
+import { reviewDeliverable } from "./review.ts";
 import { TeamBudget } from "./budget.ts";
 import { divideTeamWork, joinTeamResults, runTeamTask, TeamPlanError, validateDivision } from "./team_run.ts";
 import type { MemberOutcome, Team, TeamMember } from "./types.ts";
@@ -57,8 +58,14 @@ function fourPersonTeam(): Team {
 }
 
 const goodPlan = JSON.stringify([
-  { memberId: "salma", job: "هات ٣ حقائق عن السوق" },
-  { memberId: "karim", job: "اكتب النص بالسعر" },
+  {
+    memberId: "salma",
+    job: "هات ٥ حقائق عن السوق المصري للعميل اللي بيدور على أداة شغل: نبرة جادة ومختصرة، ٥ نقاط مرقّمة، كل نقطة سطر واحد، وبأرقام حقيقية.",
+  },
+  {
+    memberId: "karim",
+    job: "اكتب نص صفحة الخدمة للعميل المصري: نبرة عامية مصرية بسيطة وجمل قصيرة، ٤ سطور بالكتير، والسعر في الآخر، ومن غير إيموجي.",
+  },
 ]);
 
 function scriptedCall(replies: string[]): ModelCall {
@@ -77,7 +84,7 @@ Deno.test("the coordinator divides the work and never keeps a part for itself", 
   assert(slots.length === 2, "two workers, two parts");
   assert(slots.every((slot) => slot.memberId !== "mona"), "the coordinator took no part");
   assert(slots.every((slot) => slot.memberId !== "hoda"), "the reviewer took no part");
-  assert(slots[0].brief.includes("هات ٣ حقائق عن السوق"), "the brief carries the coordinator's words");
+  assert(slots[0].brief.includes("هات ٥ حقائق عن السوق"), "the brief carries the coordinator's words");
 });
 
 Deno.test("a plan that hands the coordinator a part is refused", () => {
@@ -105,7 +112,7 @@ Deno.test("a plan that leaves a worker with no part is sent back once, then the 
     return Promise.resolve({ text: partial, inputTokens: 1, outputTokens: 1 });
   };
   await rejects(divideWithCoordinator({ team, task: "صفحة", call }), "التقسيم فشل");
-  assert(calls === 2, `one retry, not endless: got ${calls} calls`);
+  assert(calls === 3, `bounded retries, not endless: got ${calls} calls`);
 });
 
 Deno.test("a bad first plan is retried with the reason, and the second one is used", async () => {
@@ -377,4 +384,76 @@ Deno.test("a rejected request is not retried", async () => {
   );
   assert(calls === 1, "a bad request is not retried");
   assert(outcome.status === "failed", "and it is reported as failed");
+});
+
+Deno.test("a brief that says nothing about the reader, the tone or the shape is refused", () => {
+  const thin = checkJobBrief("اكتب النص");
+  assert(thin.length >= 3, `a shrug is not a brief: ${thin.join(", ")}`);
+
+  const specific = checkJobBrief(
+    "اكتب نص صفحة الخدمة للعميل المصري: نبرة عامية مصرية بسيطة وجمل قصيرة، ٤ سطور بالكتير، والسعر في الآخر.",
+  );
+  assert(specific.length === 0, `a real brief passes: ${specific.join(", ")}`);
+});
+
+Deno.test("the coordinator is sent back when it writes a thin brief", async () => {
+  const team = fourPersonTeam();
+  const thin = JSON.stringify([
+    { memberId: "salma", job: "هات حقائق" },
+    { memberId: "karim", job: "اكتب النص" },
+  ]);
+  let calls = 0;
+  const call: ModelCall = () => {
+    calls += 1;
+    return Promise.resolve({ text: thin, inputTokens: 1, outputTokens: 1 });
+  };
+  await rejects(divideWithCoordinator({ team, task: "صفحة", call }), "مش محدد");
+  assert(calls === 3, "retries with the reason, then it stops");
+});
+
+Deno.test("a division may not change what the person asked for", () => {
+  const task = "اعمل صفحة تعريف بالعامية المصرية عن الخدمة، والسعر بالجنيه";
+  const formalPart = checkJobBrief(
+    "اكتب نص صفحة الخدمة للعميل المصري: نبرة فصحى مهنية وجادة، ٤ سطور، والسعر في الآخر.",
+    task,
+  );
+  assert(formalPart.some((item) => item.includes("عامية")), `formal brief refused: ${formalPart.join(", ")}`);
+
+  const colloquialPart = checkJobBrief(
+    "اكتب نص صفحة الخدمة للعميل المصري: نبرة عامية مصرية بسيطة وجمل قصيرة، ٤ سطور، والسعر في الآخر.",
+    task,
+  );
+  assert(colloquialPart.length === 0, `colloquial brief passes: ${colloquialPart.join(", ")}`);
+});
+
+Deno.test("a page written in formal Arabic when colloquial was asked for is refused", () => {
+  const task = "اعمل لي صفحة تعريف بالعامية المصرية، والسعر بالجنيه";
+  const formal = reviewDeliverable({
+    task,
+    joined: {
+      title: task,
+      body: "التضخم في السوق المصري بيتحرك برقم مزدوج، والكاش اللي قاعد من غير استثمار بيخسر من قيمته. السيولة البنكية شهدت انكماشاً حقيقياً في القوة الشرائية. السعر ٥٠٠ جنيه.",
+      answer: "",
+      attribution: [],
+      caveat: null,
+    },
+  });
+  assert(formal.verdict === "revise", "formal Arabic is not what was asked for");
+  assert(formal.findings.some((f) => f.code === "not_colloquial"), "the finding names it");
+});
+
+Deno.test("two members writing two different prices is a contradiction, not a detail", () => {
+  const task = "اعمل صفحة تعريف بالعامية المصرية، والسعر بالجنيه";
+  const review = reviewDeliverable({
+    task,
+    joined: {
+      title: task,
+      body: "خدمتنا بسيطة ومريحة عشان تخلص شغلك بسرعة.\nالتكلفة ألفين جنيه مصري.\nالسعر: ٥٠٠ جنيه.",
+      answer: "",
+      attribution: [],
+      caveat: null,
+    },
+  });
+  assert(review.verdict === "revise", "two prices is not a page");
+  assert(review.findings.some((f) => f.code === "conflicting_price"), "the finding names the conflict");
 });

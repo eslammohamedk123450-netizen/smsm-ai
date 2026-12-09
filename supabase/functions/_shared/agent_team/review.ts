@@ -24,9 +24,20 @@ const PROVIDER_WORDS = [
   "نموذج لغوي", "الموديل", "الذكاء الاصطناعي المستخدم",
 ];
 
+/** Words a person actually uses when they write Egyptian colloquial. */
+const COLLOQUIAL_MARKERS = /(عشان|مش |حاجة|دلوقتي|كده|يعني|بقى|اللي|ازاي|فين|بتاع|زي |خالص|بس |عايز|بيبقى|اتعلم|عندك|معاك)/g;
+
 const FORMAL_MARKERS = ["يُعد", "يتعين", "يمكنك الاستفادة", "نحن نقدم", "بالإضافة إلى ذلك", "فيما يتعلق"];
 
 const PRICE_PATTERN = /\d+\s*(?:جنيه|ج\.م|EGP|جنية)/i;
+
+const EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}]/u;
+const SOCIAL_MARKERS: Array<{ pattern: RegExp; note: string }> = [
+  { pattern: EMOJI, note: "في إيموجي، ودي صفحة خدمة مش بوست" },
+  { pattern: /#\S+/, note: "في هاشتاج، ودي صفحة خدمة مش بوست" },
+  { pattern: /(ابعت لنا|ابعتلنا|كلمنا|تواصل معانا|اللينك في البايو|\bDM\b|واتساب)/i, note: "في نداء بوست (ابعت لنا / كلمنا)، وصفحة الخدمة مش بوست" },
+  { pattern: /(تكسر الدنيا|يلا بينا|خلاص كلام|عايز تعمل شغل)/, note: "في مبالغة أو كلام بوستات، وصفحة الخدمة عايزة كلام هادي" },
+];
 
 /** "٣ حقائق" / "3 نقاط" / "خمس أفكار" - how many things were asked for. */
 function askedCount(task: string): number | null {
@@ -80,12 +91,39 @@ export function reviewDeliverable(input: {
     checks.push({ code: "missing_price", note: "السعر مطلوب في الطلب ومش موجود في النص بالجنيه." });
   }
 
+  // Two members can each write a plausible price and the page then contradicts
+  // itself. One price is the whole point of asking for a price.
+  const prices = [...new Set([
+    ...(readable.match(/\d+\s*(?:جنيه|ج\.م|EGP|جنية)/gi) ?? [])
+      .map((hit) => `${Number(hit.match(/\d+/)![0])} جنيه`),
+    // People write "ألفين جنيه" as often as "٢٠٠٠ جنيه", and both are a price.
+    ...(readable.match(/(?:ألفين|الفين|ألف|الف|مليونين|مليون)/g) ?? [])
+      .map((word) => ({
+        "ألفين": "2000 جنيه", "الفين": "2000 جنيه",
+        "ألف": "1000 جنيه", "الف": "1000 جنيه",
+        "مليونين": "2000000 جنيه", "مليون": "1000000 جنيه",
+      } as Record<string, string>)[word]),
+  ])];
+  if (prices.length > 1) {
+    checks.push({
+      code: "conflicting_price",
+      note: `في أكتر من سعر في الصفحة (${prices.join(" و")})، ولازم يبقى سعر واحد.`,
+    });
+  }
+
   const wanted = askedCount(task);
   if (wanted !== null && countItems(body) < wanted) {
     checks.push({
       code: "missing_facts",
       note: `الطلب فيه ${wanted} نقط، والنص فيه ${countItems(body)} بس.`,
     });
+  }
+
+  if (/عامية/.test(task)) {
+    const hits = (readable.match(COLLOQUIAL_MARKERS) ?? []).length;
+    if (hits < 3) {
+      checks.push({ code: "not_colloquial", note: "النص مش بالعامية المصرية اللي الطلب طلبها." });
+    }
   }
 
   const formal = FORMAL_MARKERS.filter((marker) => readable.includes(marker));
@@ -96,6 +134,11 @@ export function reviewDeliverable(input: {
   const leaked = PROVIDER_WORDS.filter((word) => readable.toLowerCase().includes(word.toLowerCase()));
   if (leaked.length > 0) {
     checks.push({ code: "provider_name", note: `في اسم تقني مش المفروض يظهر للناس: ${leaked[0]}.` });
+  }
+
+  const social = SOCIAL_MARKERS.filter((marker) => marker.pattern.test(readable));
+  if (social.length > 0) {
+    checks.push({ code: "social_post", note: social[0].note + "." });
   }
 
   if (/TODO|XXX|\{\{|\[\[|\.\.\./.test(readable)) {

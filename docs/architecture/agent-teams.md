@@ -99,9 +99,25 @@ still refuses is not reported as finished: the run closes `partial` and the
 person is told what is wrong in one line. A team with no reviewer says nothing
 about a review it did not run.
 
-`docs/examples/agent-team-run/` holds one real run: two people working at the
-same time, a first draft refused for a missing price and formal Arabic, one
-revision, and an approval.
+**What the reviewer refuses.** Beyond a missing price or a missing point: a page
+written in formal Arabic when Egyptian was asked for; a social post where a
+service page was asked for (emoji, hashtags, "ابعت لنا"); two members writing
+two different prices in one page, which is the members contradicting each other
+in front of the person; and a part that never arrived at all. Each of these was
+a real defect in a real run, not a hypothetical.
+
+`docs/examples/agent-team-run/` and `docs/examples/agent-team-run-partial/` hold
+two real runs: one closed with a refusal the person can read, one closed
+`partial` with a member missing. Both are live model output.
+
+**What the coordinator has to write.** A brief that says nothing about the
+reader, the tone and the shape is not a brief: the member fills the gap with
+whatever it feels like and the page reads like a different brand each time. So
+every part must name who reads it, how it should sound (Egyptian colloquial or
+formal, plain or warm) and what shape it takes. These are checked, not asked
+for, and a part that also quietly changes what the person asked for (formal
+Arabic when the request said colloquial) is refused for that reason. Two runs of
+the same request, same standard, produced two different texts in the same voice.
 
 **Division by the coordinator.** The division is no longer written by hand. The
 coordinator reads the task and the people it has, and says what each of them
@@ -216,6 +232,18 @@ one owner-checked run.
 
 No message log, no streaming of internal reasoning. If the user wants detail, he
 opens the run; if he wants the answer, it is the last row.
+
+### The page, at five and at twenty
+
+The joined job is at the top, the review bar right under it, and then one folded
+line per person: name, what they were given, how it ended, when. Five people are
+five lines. Twenty are twenty lines, not twenty essays, and the result never
+moves down the page because the team got bigger. A person who wants to see what
+someone actually wrote opens that one line.
+
+When a member does not finish, the line says so in the person's words ("ما خلصش
+شغله"), the banner above says whose part is missing, and the run closes
+`partial`. The page never presents a team of five as if all five delivered.
 
 ## 8. How many agents
 
