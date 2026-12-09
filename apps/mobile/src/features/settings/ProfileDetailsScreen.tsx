@@ -14,6 +14,28 @@ import { supabase } from "../../lib/supabase/client";
 import { resolveAccountName } from "./display-name";
 import { describeProfileSaveOutcome } from "./profile-save-outcome";
 import { addUserFact, deleteUserFact, listUserFacts, MAX_USER_FACTS, USER_FACT_MAX_LENGTH, type UserFact } from "./user-facts";
+import { integrationService, type ToolkitStatus } from "../integrations/integration-service";
+
+const TOOLKIT_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
+  gmail: "mail-outline",
+  googlecalendar: "calendar-outline",
+  googledrive: "cloud-outline",
+  github: "logo-github",
+};
+
+const TOOLKIT_LABELS: Record<string, string> = {
+  gmail: "Gmail",
+  googlecalendar: "Google Calendar",
+  googledrive: "Google Drive",
+  github: "GitHub",
+};
+
+/** How many service slots this account's vault holds, or null when the count cannot be read. */
+async function listVaultSlots(): Promise<number | null> {
+  const { data, error } = await supabase.rpc("suly_vault_list_self");
+  if (error) return null;
+  return Array.isArray(data) ? data.length : null;
+}
 
 export default function ProfileDetailsScreen() {
   const { user, profileFullName, logout } = useAuth();
@@ -33,6 +55,9 @@ export default function ProfileDetailsScreen() {
   const [factsError, setFactsError] = useState<string | null>(null);
   const [factDraft, setFactDraft] = useState("");
   const [savingFact, setSavingFact] = useState(false);
+  const [connections, setConnections] = useState<ToolkitStatus[]>([]);
+  const [connectionsLoading, setConnectionsLoading] = useState(true);
+  const [vaultSlots, setVaultSlots] = useState<number | null>(null);
   const name = resolveAccountName(user?.user_metadata?.full_name, profileFullName) ?? "Suly";
   const avatarUrl = typeof user?.user_metadata?.avatar_url === "string" ? user.user_metadata.avatar_url : null;
 
@@ -56,6 +81,29 @@ export default function ProfileDetailsScreen() {
   }, [user?.id, isArabic]);
 
   useEffect(() => { void loadFacts(); }, [loadFacts]);
+
+  // The account screen shows what is actually attached to this account: the connector toolkits and
+  // how many service slots the vault holds. No placeholder rows: an unconnected service says so.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const status = await integrationService.getStatus();
+        if (!cancelled) setConnections(status.toolkits);
+      } catch {
+        if (!cancelled) setConnections([]);
+      } finally {
+        if (!cancelled) setConnectionsLoading(false);
+      }
+      try {
+        const slots = await listVaultSlots();
+        if (!cancelled) setVaultSlots(slots);
+      } catch {
+        if (!cancelled) setVaultSlots(null);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
 
   const factsErrorMessage = (cause: unknown) => {
     const message = cause instanceof Error ? cause.message : "";
@@ -177,6 +225,57 @@ export default function ProfileDetailsScreen() {
           <Text style={styles.editNameText}>{isArabic ? "تعديل الاسم" : "Edit name"}</Text>
           <Ionicons name="create-outline" size={17} color={colors.primary} />
         </Pressable>
+
+        <Text style={styles.section}>{isArabic ? "الكونتات اللي إنت عايزها" : "Accounts you want"}</Text>
+        <View style={styles.listCard}>
+          {connectionsLoading ? (
+            <View style={styles.knowledgeState}><ActivityIndicator size="small" color={colors.primary} /><Text style={styles.knowledgeStateText}>{isArabic ? "بنفحص الاتصالات…" : "Checking connections…"}</Text></View>
+          ) : null}
+          {!connectionsLoading && connections.length === 0 ? (
+            <Text style={styles.knowledgeEmpty}>{isArabic ? "مفيش اتصالات متاحة دلوقتي." : "No connectable accounts right now."}</Text>
+          ) : null}
+          {connections.map((toolkit, index) => (
+            <Pressable
+              key={toolkit.toolkit}
+              onPress={() => router.push("/integrations" as never)}
+              style={[styles.accountRow, index > 0 && styles.accountRowDivider, { flexDirection: isArabic ? "row-reverse" : "row" }]}
+              accessibilityRole="button"
+            >
+              <View style={[styles.accountIcon, { backgroundColor: toolkit.connected ? colors.primary + "22" : colors.surface }]}>
+                <Ionicons name={TOOLKIT_ICONS[toolkit.toolkit] ?? "apps-outline"} size={18} color={toolkit.connected ? colors.primary : colors.textMuted} />
+              </View>
+              <View style={[styles.accountCopy, { alignItems: isArabic ? "flex-end" : "flex-start" }]}>
+                <Text style={styles.accountName}>{TOOLKIT_LABELS[toolkit.toolkit] ?? toolkit.toolkit}</Text>
+                <Text style={styles.accountState}>{toolkit.connected ? (isArabic ? "متصل" : "Connected") : (isArabic ? "غير متصل" : "Not connected")}</Text>
+              </View>
+              <Ionicons name={isArabic ? "chevron-back" : "chevron-forward"} size={17} color={colors.textMuted} />
+            </Pressable>
+          ))}
+        </View>
+
+        <Text style={styles.section}>{isArabic ? "معلومات الحساب" : "Account details"}</Text>
+        <View style={styles.listCard}>
+          <Pressable onPress={() => { setNameDraft(name); setNameEditVisible(true); }} style={[styles.accountRow, { flexDirection: isArabic ? "row-reverse" : "row" }]} accessibilityRole="button">
+            <View style={[styles.accountCopy, { alignItems: isArabic ? "flex-end" : "flex-start" }]}>
+              <Text style={styles.accountName}>{isArabic ? "الاسم" : "Name"}</Text>
+              <Text style={styles.accountState}>{name}</Text>
+            </View>
+            <Ionicons name="create-outline" size={17} color={colors.textMuted} />
+          </Pressable>
+          <Pressable onPress={() => router.push("/vault" as never)} style={[styles.accountRow, styles.accountRowDivider, { flexDirection: isArabic ? "row-reverse" : "row" }]} accessibilityRole="button">
+            <View style={[styles.accountCopy, { alignItems: isArabic ? "flex-end" : "flex-start" }]}>
+              <Text style={styles.accountName}>{isArabic ? "تسجيلات الدخول" : "Logins"}</Text>
+              <Text style={styles.accountState}>{vaultSlots === null ? "—" : (isArabic ? `${vaultSlots} خدمة في الخزنة` : `${vaultSlots} services in the vault`)}</Text>
+            </View>
+            <Ionicons name={isArabic ? "chevron-back" : "chevron-forward"} size={17} color={colors.textMuted} />
+          </Pressable>
+          <Pressable onPress={() => router.push("/settings" as never)} style={[styles.accountRow, styles.accountRowDivider, { flexDirection: isArabic ? "row-reverse" : "row" }]} accessibilityRole="button">
+            <View style={[styles.accountCopy, { alignItems: isArabic ? "flex-end" : "flex-start" }]}>
+              <Text style={styles.accountName}>{isArabic ? "الإعدادات" : "Settings"}</Text>
+            </View>
+            <Ionicons name={isArabic ? "chevron-back" : "chevron-forward"} size={17} color={colors.textMuted} />
+          </Pressable>
+        </View>
 
         <Text style={styles.section}>{isArabic ? "اللي المساعد فاكره عنك" : "What the assistant remembers"}</Text>
         <View style={styles.knowledgeCard}>
@@ -302,6 +401,13 @@ const createStyles = (colors: ThemePalette, isArabic: boolean) => StyleSheet.cre
   profileCard: { alignItems: "center", gap: 13, padding: 16, borderWidth: 1, borderColor: colors.divider, borderRadius: 16, backgroundColor: colors.surface },
   editNameButton: { minHeight: 42, flexDirection: isArabic ? "row-reverse" : "row", alignItems: "center", justifyContent: "center", gap: 7, borderWidth: 1, borderColor: colors.divider, borderRadius: 12, backgroundColor: colors.surface },
   editNameText: { color: colors.primary, fontSize: 12, fontWeight: "700" },
+  listCard: { borderWidth: 1, borderColor: colors.divider, borderRadius: 16, backgroundColor: colors.surface, overflow: "hidden" },
+  accountRow: { minHeight: 58, alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 12 },
+  accountRowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider },
+  accountIcon: { width: 36, height: 36, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  accountCopy: { flex: 1, gap: 2 },
+  accountName: { color: colors.textPrimary, fontSize: 14, fontWeight: "700", textAlign: isArabic ? "right" : "left" },
+  accountState: { color: colors.textMuted, fontSize: 12, textAlign: isArabic ? "right" : "left" },
   nameEditSheet: { gap: 12 },
   nameInput: { minHeight: 48, borderWidth: 1, borderColor: colors.divider, borderRadius: 12, paddingHorizontal: 14, color: colors.textPrimary, backgroundColor: colors.surface, textAlign: isArabic ? "right" : "left" },
   avatar: { width: 54, height: 54, borderRadius: 27, backgroundColor: colors.surfaceElevated, alignItems: "center", justifyContent: "center", overflow: "hidden" },
