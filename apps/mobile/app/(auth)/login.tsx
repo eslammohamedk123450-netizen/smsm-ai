@@ -73,7 +73,13 @@ export default function LoginPage() {
           >
             {busy
               ? <ActivityIndicator color={colors.background} />
-              : <Text style={styles.googleButtonText}>G&nbsp;&nbsp; {isRegister ? "إنشاء حساب باستخدام Google" : "المتابعة باستخدام Google"}</Text>}
+              : (
+                // The mark reads first: in a right-to-left row the first child sits on the right.
+                <View style={styles.googleRow}>
+                  <Text style={styles.googleMark}>G</Text>
+                  <Text style={styles.googleButtonText}>{isRegister ? "إنشاء حساب باستخدام Google" : "المتابعة باستخدام Google"}</Text>
+                </View>
+              )}
           </Pressable>
 
           <Text style={styles.footNote}>مفيش كلمة مرور ولا رسالة تأكيد على البريد. الحساب اللي بتعمل حساب بيه هنا هو نفسه اللي بتدخل بيه على التطبيق.</Text>
@@ -98,6 +104,8 @@ function createStyles(colors: ThemePalette, isArabic: boolean) { return StyleShe
   error: { color: colors.error, marginBottom: 12, textAlign: "right" },
   buttonDisabled: { opacity: 0.65 },
   googleButton: { minHeight: 52, borderRadius: 14, paddingHorizontal: 20, alignItems: "center", justifyContent: "center", backgroundColor: colors.textPrimary, borderWidth: 1, borderColor: colors.divider },
+  googleRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  googleMark: { color: colors.background, fontWeight: "900", fontSize: 17 },
   googleButtonText: { color: colors.background, fontWeight: "700", fontSize: 15 },
   footNote: { color: colors.textMuted, fontSize: 12, textAlign: "right", lineHeight: 20, marginTop: 16 },
 }); }
