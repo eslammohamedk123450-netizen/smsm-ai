@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { needsToolWork } from "./tool_need.ts";
+import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "./tool_need.ts";
 
 // Each case names what the person actually typed, because the gate's job is to
 // read intent from words, not to be generous. A false "needs tools" spends a
@@ -33,4 +33,27 @@ Deno.test("tool_need: questions that need no tool stay direct", () => {
   for (const [label, message] of STAYS_DIRECT) {
     assertEquals(needsToolWork(message), false, `${label} should stay direct: ${message}`);
   }
+});
+
+Deno.test("tool_need: a no-tool completion is refused when the request needed a tool", () => {
+  assert(
+    shouldRefuseNoToolCompletion({ status: "completed", toolStepsCompleted: 0, toolWorkRequired: true }),
+    "a completed turn with no tool step must be refused",
+  );
+  assertEquals(
+    shouldRefuseNoToolCompletion({ status: "completed", toolStepsCompleted: 1, toolWorkRequired: true }),
+    false,
+    "a turn that ran a tool may report completion",
+  );
+  assertEquals(
+    shouldRefuseNoToolCompletion({ status: "completed", toolStepsCompleted: 0, toolWorkRequired: false }),
+    false,
+    "a question that needed no tool is allowed to answer directly",
+  );
+  assertEquals(
+    shouldRefuseNoToolCompletion({ status: "failed", toolStepsCompleted: 0, toolWorkRequired: true }),
+    false,
+    "a failed turn already reports failure",
+  );
+  assert(NO_TOOL_WORDS.includes("مش هأقول"), "the refusal must not claim the work was done");
 });

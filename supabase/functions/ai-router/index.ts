@@ -41,7 +41,7 @@ import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } fro
 import { resolveRoutingMode } from "./agent/routing_mode.ts";
 import { STAGED_TURN_ERROR, stagedLoopEnabled } from "./agent/staged_flag.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
-import { needsToolWork } from "../_shared/tool_need.ts";
+import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "../_shared/tool_need.ts";
 import { resolveSulyProfileKey } from "./agent/suly_profile_routing.ts";
 import { getAgentReservationCallCount } from "./agent/agent_budget_policy.ts";
 import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentProfile, type AgentProfile } from "./agent/agent_profiles.ts";
@@ -3431,6 +3431,15 @@ ${evidenceDigest}`]
             : loopResult.reason === "unknown_tool"
             ? "لم أنفذ أي إجراء: الأداة المطلوبة غير متاحة أو غير مسجلة بأمان بعد."
             : "تعذر على الوكيل الوصول إلى قرار آمن ومكتمل ضمن حدود الخطوات. لم أعد المحاولة خارج هذه الحدود.");
+    // A turn that needed a tool and ran none did not do the job, whatever the loop reported. The
+    // model can produce a friendly sentence without doing any of the work, and that sentence must
+    // never be shown as a result: it is the same broken promise as a file link that does not exist.
+    const toolStepsCompleted = loopResult.steps.filter((step) => step.kind === "tool" && step.status === "completed").length;
+    if (shouldRefuseNoToolCompletion({ status: loopResult.status, toolStepsCompleted, toolWorkRequired: needsToolWork(latestUserMessage) })) {
+      content = NO_TOOL_WORDS;
+      agentFailureReason = agentFailureReason ?? "no_tool_ran";
+      taskUpdates.push({ task: "تنفيذ خطوة الوكيل", status: "failed" });
+    }
     let summarizerCandidateUsed: ReadyCandidate | null = null;
     let summarizerInputTokens = 0;
     let summarizerOutputTokens = 0;

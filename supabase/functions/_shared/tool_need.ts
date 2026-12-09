@@ -24,3 +24,22 @@ export function needsToolWork(message: string): boolean {
   if (FILE_TERMS.test(text)) return true;
   return ACTION_VERBS.test(text);
 }
+
+/**
+ * A turn that needed a tool and completed without running one did not do the job.
+ *
+ * The loop reports "completed" when it has an answer, and a model that skipped the work can still
+ * produce a friendly sentence. That sentence must never stand as a result, so the router asks this
+ * before it shows anything: completed, tool work was required, and no tool step finished.
+ */
+export function shouldRefuseNoToolCompletion(input: {
+  status: string;
+  toolStepsCompleted: number;
+  toolWorkRequired: boolean;
+}): boolean {
+  return input.status === "completed" && input.toolWorkRequired && input.toolStepsCompleted === 0;
+}
+
+/** What the person reads when that happens: no claim, no apology theatre, and a way forward. */
+export const NO_TOOL_WORDS =
+  "مش هأقول إني عملت حاجة وأنا ما نفّذتش ولا أداة. الطلب ده محتاج أداة، والأدوات المتاحة ما نفّذتش أي خطوة عليه دلوقتي. جرب تبعته تاني، أو قول لي لو تحب نعمله بطريقة تانية.";

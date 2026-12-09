@@ -32,7 +32,10 @@ export default function VaultCaptureScreen() {
   useEffect(() => {
     let active = true;
     if (!token) {
+      // A bare /vault is the vault itself, not a broken link. Only an entry that carries a token
+      // is a capture link, so a bookmark or a fresh tab lands where the person meant to go.
       setLoading(false);
+      if (status !== "loading") router.replace(user ? "/(protected)/vault" : "/login");
       return () => { active = false; };
     }
     void (async () => {
@@ -42,7 +45,7 @@ export default function VaultCaptureScreen() {
       setLoading(false);
     })();
     return () => { active = false; };
-  }, [token]);
+  }, [token, router, status, user]);
 
   const submit = useCallback(async () => {
     if (!token || busy) return;
