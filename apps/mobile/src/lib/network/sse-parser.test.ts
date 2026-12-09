@@ -7,7 +7,7 @@ describe("SseParser", () => {
     expect(parser.push("\ndata: {\"chunk\":\" world\"}\r\n\r\ndata: {\"done\":true}\r\n\r\n")).toEqual([
       { type: "chunk", text: "Hello" },
       { type: "chunk", text: " world" },
-      { type: "done" },
+      { type: "done", info: { done: true } },
     ]);
     expect(parser.finish()).toEqual([]);
   });
@@ -51,5 +51,23 @@ describe("SseParser", () => {
   it("rejects malformed JSON instead of silently dropping it", () => {
     const parser = new SseParser();
     expect(() => parser.push("data: {bad json}\n\n")).toThrow("invalid SSE data event");
+  });
+});
+
+describe("SseParser closing payload", () => {
+  test("carries the server's own result payload on the closing event", () => {
+    const parser = new SseParser();
+    const events = parser.push('data: {"done":true,"agent_status":"needs_confirmation","approval":{"tool":"gmail_send_email","request_id":"6f1f0a3c-6d59-4a2f-9a1b-2f0f5f6f7a11","original_text":"send it","preview":{"to":"a@b.co"}}}\n\n');
+    expect(events).toHaveLength(1);
+    const event = events[0];
+    expect(event.type).toBe("done");
+    if (event.type !== "done") throw new Error("expected a done event");
+    expect(event.info?.agent_status).toBe("needs_confirmation");
+    expect(event.info?.approval).toEqual({
+      tool: "gmail_send_email",
+      request_id: "6f1f0a3c-6d59-4a2f-9a1b-2f0f5f6f7a11",
+      original_text: "send it",
+      preview: { to: "a@b.co" },
+    });
   });
 });
