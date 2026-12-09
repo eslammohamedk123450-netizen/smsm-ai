@@ -8,6 +8,8 @@ import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureConte
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
 import { buildSulyIdentityContext, containsHimsReference, getIdentityAnswer, getSulyProductAnswer, INACTIVE_UNKNOWN_ANSWER, sanitizeContextText } from "../_shared/identity_context.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift } from "../_shared/egyptian_persona.ts";
+import { buildPersonalContextBlocks, cacheScopeForPersonalContext } from "../_shared/user_identity.ts";
+import { loadStatedFacts } from "../_shared/user_facts.ts";
 import { buildLearnedSkillsContext, extractExplicitSkillLearningRequest, makeSkillTitle, searchLearnedSkills, storeLearnedSkillCandidate } from "../_shared/learned_skills.ts";
 import { normalizeFeatureKey } from "../_shared/prompt_keys.ts";
 import { capabilityDeclaredByAnyModel, capabilityForMime, supportsModelCapabilities, type ModelCapability } from "../_shared/model_capabilities.ts";
@@ -538,6 +540,9 @@ async function handleRequest(req: Request): Promise<Response> {
   const internalBrainCall = req.headers.get("x-suly-internal-brain-key") === serviceRoleKey
     && normalizeFeatureKey(body.feature_key) === "brain_system";
   let user: { id: string };
+  // The account name comes from the verified account record, never from the
+  // request body, so a caller cannot claim to be someone else.
+  let accountMetadataName: string | null = null;
   if (internalBrainCall) {
     const internalUserId = typeof body.user_id === "string" ? body.user_id : "";
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(internalUserId)) return jsonResponse({ error: "Invalid internal Brain user context." }, 400);
@@ -548,6 +553,8 @@ async function handleRequest(req: Request): Promise<Response> {
     const { data: authData, error: authError } = await supabase.auth.getUser(userJwt);
     if (authError || !authData.user) return jsonResponse({ error: "Invalid or expired user access token." }, 401);
     user = { id: authData.user.id };
+    const metadataName = authData.user.user_metadata?.full_name;
+    accountMetadataName = typeof metadataName === "string" ? metadataName : null;
   }
   const { data: maintenanceSetting, error: maintenanceError } = await supabase
     .from("system_settings").select("value").eq("key", "maintenance_mode").maybeSingle();
@@ -566,7 +573,7 @@ async function handleRequest(req: Request): Promise<Response> {
   }
   const { data: profile, error: profileError } = await supabase
     .from("suly_profiles")
-    .select("is_banned, hims_activated, hims_activated_at")
+    .select("is_banned, hims_activated, hims_activated_at, full_name")
     .eq("id", user.id)
     .maybeSingle();
   if (profileError) {
@@ -1742,9 +1749,20 @@ async function handleRequest(req: Request): Promise<Response> {
       )),
     };
   const featureSystemContext = needsFeatureResources ? buildFeatureSystemContext(safeFeatureContext) : null;
+  // Per-user identity: the name on the account and the facts this person typed
+  // on their own account page. Built from this request's verified user id only,
+  // and empty for an account that has entered nothing.
+  const statedFacts = await loadStatedFacts(supabase, user.id);
+  const accountName = accountMetadataName ?? (typeof profile.full_name === "string" ? profile.full_name : null);
+  const personalContextBlocks = buildPersonalContextBlocks(accountName, statedFacts);
+  const personalCacheScope = cacheScopeForPersonalContext(personalContextBlocks);
   const contextBlocks = (basicChatOnly
-    ? [himsContextAllowed ? featureSystemContext : null]
+    ? [
+      ...personalContextBlocks,
+      himsContextAllowed ? featureSystemContext : null,
+    ]
     : [
+      ...personalContextBlocks,
       buildMemoryContext(safeTaskMemories),
       safeAgentMemories.length > 0
         ? [
@@ -1875,6 +1893,7 @@ async function handleRequest(req: Request): Promise<Response> {
     modelId: hasExplicitModel ? modelId : null,
     temperature,
     userId: user.id,
+    scope: personalCacheScope,
     embedding: requestEmbedding,
   });
   if (cacheLookup.hit && (himsContextAllowed || !containsHimsReference(cacheLookup.hit.responseText))) {
@@ -3832,6 +3851,8 @@ ${evidenceDigest}`]
       responseText: answer,
       promptHash: cacheLookup.promptHash,
       contextHash: cacheLookup.contextHash,
+      userId: user.id,
+      scope: personalCacheScope,
       embedding: requestEmbedding,
       modelIdentifier: candidate?.model.model_identifier ?? null,
       providerType: candidate?.provider.provider_type ?? null,
