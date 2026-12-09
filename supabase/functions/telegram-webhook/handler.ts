@@ -12,6 +12,7 @@
  * agent answer must not turn into a duplicate answer.
  */
 
+import type { AccountDirectory } from "./account.ts";
 import { type AgentFailureCode, askAgent } from "./agent.ts";
 import {
   bootStatus,
@@ -31,6 +32,8 @@ export interface HandlerDeps {
   store: TelegramStore;
   telegram: TelegramClient;
   session: SessionProvider;
+  /** Optional: the name on the account, used in the greeting after linking. */
+  directory?: AccountDirectory;
   fetchImpl?: FetchLike;
   now?: () => number;
   logger?: (line: string) => void;
@@ -327,14 +330,20 @@ export function createHandler(
     const command = update.command as { name: string; args: string };
 
     switch (command.name) {
-      case "start":
+      case "start": {
+        // A linked account greets by the name on the account; a stranger greets
+        // by the Telegram first name, which is all Telegram gives us.
+        const accountName = link && deps.directory
+          ? await deps.directory.displayName(link.userId)
+          : null;
         await telegram.sendText(
           chatId,
           link
-            ? copy.startLinked(link.userEmail)
+            ? copy.startLinked(link.userEmail, accountName)
             : copy.startUnlinked(update.firstName),
         );
         return;
+      }
       case "link":
         if (link) {
           await telegram.sendText(

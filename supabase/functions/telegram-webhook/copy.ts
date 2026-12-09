@@ -20,8 +20,9 @@ export const copy = {
     ].join(LINE);
   },
 
-  startLinked(email: string | null): string {
-    return `تمام، حسابك مربوط${
+  startLinked(email: string | null, accountName: string | null = null): string {
+    const hello = accountName ? `تمام يا ${accountName}،` : "تمام،";
+    return `${hello} حسابك مربوط${
       email ? ` (${email})` : ""
     }. ابعت اللي عايزه.${LINE}/new لمحادثة جديدة، /help للقائمة، /unlink لفصل الحساب.`;
   },

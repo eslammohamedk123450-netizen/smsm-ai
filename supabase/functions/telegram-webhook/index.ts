@@ -10,6 +10,7 @@
  */
 
 import { bootStatus, readConfig } from "./config.ts";
+import { createAccountDirectory } from "./account.ts";
 import { createHandler } from "./handler.ts";
 import { resolveChannelSecrets } from "./secrets.ts";
 import { createSessionProvider } from "./session.ts";
@@ -54,10 +55,17 @@ interface EdgeRuntimeLike {
   waitUntil?: (task: Promise<unknown>) => void;
 }
 
+const directory = createAccountDirectory({
+  supabaseUrl: config.supabaseUrl,
+  serviceRoleKey: config.serviceRoleKey,
+  logger,
+});
+
 const handler = createHandler({
   config,
   store,
   session,
+  directory,
   telegram,
   logger,
   background: (task: Promise<void>) => {
