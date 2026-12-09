@@ -116,16 +116,18 @@ export type VaultChatPlan =
 export function planVaultChatQuestion(text: string): VaultChatPlan {
   const value = String(text ?? "").normalize("NFKC").trim();
   if (!value) return null;
+  // An ask to add a secret wins over the word "خزنة" in the same sentence: "ضيف مفتاح OpenAI لخزنتي"
+  // is a request for a link, not a request to read the vault.
+  if (SECRET_WORD.test(value) && (ADD_INTENT.test(value) || LINK_ASK.test(value))) {
+    const service = SERVICES.find((entry) => entry.match.test(value));
+    if (!service) return { kind: "ask_service" };
+    return { kind: "mint", slotKey: service.slotKey, label: service.label, action: service.action };
+  }
   if (VAULT_WORD.test(value)) {
     if (OPEN_INTENT.test(value) && !LIST_INTENT.test(value)) return { kind: "answer", text: WHERE_ANSWER };
     return { kind: "answer", text: "" }; // filled from the vault's metadata by the caller
   }
-  if (!SECRET_WORD.test(value)) return null;
-  const asksToAdd = ADD_INTENT.test(value) || LINK_ASK.test(value);
-  if (!asksToAdd) return null;
-  const service = SERVICES.find((entry) => entry.match.test(value));
-  if (!service) return { kind: "ask_service" };
-  return { kind: "mint", slotKey: service.slotKey, label: service.label, action: service.action };
+  return null;
 }
 
 const ASK_SERVICE_ANSWER = [
@@ -168,6 +170,10 @@ export async function answerVaultChatQuestion(input: {
   userId: string;
   text: string;
   webBaseUrl?: string;
+  /** "agent" means the tool path is live: listing the vault there is the agent's job, so this
+   *  returns null and the agent calls vault.list with its steps. A link is different: it is a
+   *  mechanical action with a fixed reply that must carry the URL, so it runs in every mode. */
+  mode?: "chat" | "agent" | "auto";
 }): Promise<string | null> {
   const plan = planVaultChatQuestion(input.text);
   if (!plan) return null;
@@ -194,6 +200,7 @@ export async function answerVaultChatQuestion(input: {
       return NOT_PROVISIONED_ANSWER;
     }
   }
+  if (input.mode === "agent") return null;
   if (plan.text) return plan.text;
   try {
     const entries = await listUserVaultEntries(input.client, input.userId);

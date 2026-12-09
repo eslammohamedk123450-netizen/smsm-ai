@@ -751,6 +751,7 @@ export function buildPlannerVaultPolicy(): string {
     "2. Fetch a secret only at the moment it is used, and ask permission at that moment with vault.request_permission. Never preload it, never hold it in the conversation, never echo it.",
     "3. A secret is used only for the action it was approved for. If the task needs a different action than the one allowed, ask again for that action; do not stretch the permission you already have.",
     "4. When a call is refused because a secret is missing, expired, out of uses, or not allowed for that action, say which one it is in plain words and offer a fresh link. Never silently retry with another secret or another route.",
+    "5. A link exists only if you called vault.request_secret in this turn. Never describe, promise or paraphrase a link you did not create, and never tell the person to use a link that is not in your reply.",
   ].join("\n");
 }
 
@@ -786,6 +787,7 @@ export function buildChatVaultPolicy(): string {
     "٢. ما تجيبش السر غير وقت استخدامه بالظبط، وتطلب إذن الاستخدام في اللحظة دي بـ vault.request_permission. ما تحمّلهوش قبل كده، وما تفضلش شايله في المحادثة، وما تعيدوش.",
     "٣. السر بيتستخدم في العمل اللي اتسمح له بيه بس. لو المهمة محتاجة عمل تاني، اطلب إذن تاني للعمل ده، وما توسّعش الإذن اللي معاك.",
     "٤. لو النداء اترفض لأن السر مش موجود أو انتهت صلاحيته أو خلصت استخداماته أو مش مسموح للعمل ده، قول أي واحد فيهم بالظبط بكلام واضح واعرض رابط جديد. وما تعملش محاولة صامتة بسر تاني أو طريق تاني.",
+    "٥. الرابط ما بيتكلمش عنه غير لما تنشئه في نفس الرد بـ vault.request_secret. ما توصفش رابط ولا توعد بيه ولا تقول «استخدم رابط الإضافة» من غير ما تحط الرابط نفسه في الرد.",
   ].join("\n");
 }
 

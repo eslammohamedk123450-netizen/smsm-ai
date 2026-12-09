@@ -902,6 +902,7 @@ Deno.test("the planner policy carries the vault rules: links, not values in a ch
   }
   assert(policy.includes("Never silently retry"), "a silent retry with another secret is the failure this prevents");
   assert(policy.includes(buildPlannerVaultPolicy()), "the vault section is carried whole, not summarised");
+  assert(policy.includes("A link exists only if you called vault.request_secret"), "a described link with no URL is the failure this prevents");
 });
 
 Deno.test("the chat vault rules are in the user's language and say the same four things", () => {

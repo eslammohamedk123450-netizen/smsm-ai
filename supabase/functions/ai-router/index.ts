@@ -1109,10 +1109,16 @@ async function handleRequest(req: Request): Promise<Response> {
   // The vault, in plain chat too. A person asking about his own vault is asking about a fact the
   // server holds, so it is answered here from metadata rather than by a model that has never heard
   // of the feature. Agent mode keeps the tool path: there the agent lists it and shows its steps.
-  if (executionMode === "chat" && !internalBrainCall && trustedAttachments.length === 0) {
-    const vaultAnswer = await answerVaultChatQuestion({ client: supabase, userId: user.id, text: latestUserMessage });
+  if (!internalBrainCall && trustedAttachments.length === 0) {
+    const vaultAnswer = await answerVaultChatQuestion({
+      client: supabase,
+      userId: user.id,
+      text: latestUserMessage,
+      mode: executionMode === "agent" ? "agent" : "chat",
+    });
     // A link for a secret is the one write this path can make: the person asked for it, it is his
-    // own account, it expires, and it reveals nothing.
+    // own account, it expires, and it reveals nothing. It is answered in every mode, because a
+    // reply that describes a link instead of carrying one is a link the person cannot use.
     if (vaultAnswer) return respondDeterministically(vaultAnswer, { billing: null }, "vault_chat");
   }
 
@@ -3397,7 +3403,7 @@ ${evidenceDigest}`]
       },
     });
     let agentCancellationObserved = loopResult.status === "cancelled";
-    const agentFailureReason = loopResult.status === "completed" ? null : (loopResult as { reason?: string }).reason ?? null;
+    let agentFailureReason = loopResult.status === "completed" ? null : (loopResult as { reason?: string }).reason ?? null;
 
     if (connectorRequest) {
       const awaitingApproval = loopResult.status === "needs_confirmation";
@@ -3435,7 +3441,8 @@ ${evidenceDigest}`]
     // model can produce a friendly sentence without doing any of the work, and that sentence must
     // never be shown as a result: it is the same broken promise as a file link that does not exist.
     const toolStepsCompleted = loopResult.steps.filter((step) => step.kind === "tool" && step.status === "completed").length;
-    if (shouldRefuseNoToolCompletion({ status: loopResult.status, toolStepsCompleted, toolWorkRequired: needsToolWork(latestUserMessage) })) {
+    const noToolCompletion = shouldRefuseNoToolCompletion({ status: loopResult.status, toolStepsCompleted, toolWorkRequired: needsToolWork(latestUserMessage) });
+    if (noToolCompletion) {
       content = NO_TOOL_WORDS;
       agentFailureReason = agentFailureReason ?? "no_tool_ran";
       taskUpdates.push({ task: "تنفيذ خطوة الوكيل", status: "failed" });
@@ -3680,6 +3687,9 @@ ${evidenceDigest}`]
       ? { ...selected, inputTokens: plannerInputTokens + summarizerInputTokens, outputTokens: plannerOutputTokens + summarizerOutputTokens }
       : null;
     content = guardFileClaims(content, producedFiles, latestUserMessage).text;
+    // The summarizer and the reviewer both rewrite `content`; a refusal must survive them, so it is
+    // re-applied last, right before the reply is stored and streamed.
+    if (noToolCompletion) content = NO_TOOL_WORDS;
     const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, selected?.model.id ?? null, content);
     const completedSkillSteps = loopResult.steps.filter((step) => step.kind === "tool" && step.status === "completed" && typeof step.tool === "string");
     if (!internalBrainCall && loopResult.status === "completed" && reviewVerdict !== "rejected" && !agentCancellationObserved) {

@@ -176,3 +176,45 @@ Deno.test("the plan for a message separates listing, minting and asking", () => 
   assertEquals(planVaultChatQuestion("عايز أضيف سر")?.kind, "ask_service");
   assertEquals(planVaultChatQuestion("عامل ايه"), null);
 });
+
+Deno.test("an add-ask that also says خزنتي mints a link, and does not fall into the list answer", async () => {
+  const db = client();
+  const answer = await answerVaultChatQuestion({
+    client: db,
+    userId: UID,
+    text: "ضيف مفتاح OpenAI لخزنتي",
+    webBaseUrl: "https://suly.example",
+  });
+  assertEquals(db.calls.filter((call) => call.name === "suly_service_vault_issue_link").length, 1);
+  assert(answer!.includes("https://suly.example/vault?token=cap_tok_9"), "the reply carries the URL");
+  assert(!answer!.includes("فاضية"), "not the list answer");
+});
+
+Deno.test("the second, plainer ask also mints: رابط + أضيف + الخدمة", async () => {
+  const db = client();
+  const answer = await answerVaultChatQuestion({
+    client: db,
+    userId: UID,
+    text: "اعمل لي رابط أضيف منه مفتاح OpenAI بنفسي، وبعتهولي هنا",
+    webBaseUrl: "https://suly.example",
+  });
+  assertEquals(db.calls.filter((call) => call.name === "suly_service_vault_issue_link").length, 1);
+  assert(answer!.includes("token=cap_tok_9"));
+});
+
+Deno.test("in agent mode the mint still answers, and the list question goes to the tool", async () => {
+  const minted = client();
+  const mintAnswer = await answerVaultChatQuestion({
+    client: minted,
+    userId: UID,
+    text: "ضيف مفتاح OpenAI لخزنتي",
+    webBaseUrl: "https://suly.example",
+    mode: "agent",
+  });
+  assert(mintAnswer!.includes("token="), "a link must reach the reply in agent mode too");
+
+  const listed = client();
+  const listAnswer = await answerVaultChatQuestion({ client: listed, userId: UID, text: "إيه اللي في خزنتي؟", mode: "agent" });
+  assertEquals(listAnswer, null, "agent mode lists the vault through vault.list");
+  assertEquals(listed.calls.length, 0, "and nothing is read on the server behind its back");
+});
