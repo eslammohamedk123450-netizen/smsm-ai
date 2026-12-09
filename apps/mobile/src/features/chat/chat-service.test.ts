@@ -92,6 +92,7 @@ describe("chatService.retryAssistant", () => {
     const request = streamMock.mock.calls[0][0] as ChatRequestBody;
     expect(request.model_profile_key).toBe("lite");
     expect(request.routing_mode).toBe("auto");
+    // An explicit mode is still honoured; the client only stops choosing one by default.
     expect(request.execution_mode).toBe("chat");
   });
 
@@ -124,7 +125,7 @@ describe("chatService.retryAssistant", () => {
     expect(fromMock).toHaveBeenCalledWith("suly_messages");
     expect(query.insert).not.toHaveBeenCalled();
     const request = streamMock.mock.calls[0][0] as ChatRequestBody;
-    expect(request.execution_mode).toBe("chat");
+    expect(request.execution_mode).toBe("auto");
     expect(request.request_id).toBe("retry-request-id");
     expect(request).not.toHaveProperty("confirmed_connector_action");
     expect(request.messages).toEqual([{ role: "user", content: "Explain this" }]);

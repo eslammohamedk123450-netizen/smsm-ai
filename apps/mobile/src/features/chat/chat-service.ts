@@ -319,9 +319,12 @@ export const chatService = {
       },
     });
     if (error || data?.success !== true || data?.conversation_id !== conversationId) {
+      const reason = typeof (data as { reason?: unknown } | null)?.reason === "string"
+        ? ` (${(data as { reason: string }).reason})`
+        : "";
       throw new Error(typeof data?.error === "string"
-        ? data.error
-        : "تعذر حفظ نتيجة المهمة بأمان داخل المحادثة. يمكنك إعادة المحاولة دون تشغيل المهمة من جديد.");
+        ? `${data.error}${reason}`
+        : `تعذر حفظ نتيجة المهمة بأمان داخل المحادثة. يمكنك إعادة المحاولة دون تشغيل المهمة من جديد.${reason}`);
     }
     return conversationId;
   },
@@ -405,7 +408,7 @@ export const chatService = {
       messages: history,
       routing_mode: "auto",
       model_profile_key: options.modelProfileKey ?? "auto",
-      execution_mode: options.executionMode ?? "chat",
+      execution_mode: options.executionMode ?? "auto",
       stream: true,
       connector_approval_request_id: options.writeApproval?.requestId,
       connector_approval_original_text: options.writeApproval?.originalText,
@@ -447,7 +450,7 @@ export const chatService = {
       messages,
       routing_mode: "auto",
       model_profile_key: options.modelProfileKey ?? "auto",
-      execution_mode: options.executionMode ?? "chat",
+      execution_mode: options.executionMode ?? "auto",
       stream: true,
     }, { onChunk: options.onChunk, onModelInfo: options.onModelInfo, onTaskUpdate: options.onTaskUpdate, onDone() {} }, options.signal);
   },

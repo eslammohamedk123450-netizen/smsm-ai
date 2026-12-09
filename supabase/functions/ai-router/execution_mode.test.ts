@@ -112,3 +112,20 @@ Deno.test("the internal Brain worker keeps its Agent path", () => {
     throw new Error("an internal Brain worker that asks for chat must stay chat");
   }
 });
+
+Deno.test("execution_mode: skill work on a public request enters the agent path", () => {
+  // Chat is the only surface, so a request that needs a skill, a file or a
+  // connector runs the tool loop even when the client sent no mode at all.
+  if (resolvePublicExecutionMode({ requestedMode: "auto", hasConnectorRequest: false, requiresLiveSearch: false, needsSkillWork: true }) !== "agent") {
+    throw new Error("skill work should enter the agent path");
+  }
+  if (resolvePublicExecutionMode({ requestedMode: undefined, hasConnectorRequest: false, requiresLiveSearch: false, needsSkillWork: true }) !== "agent") {
+    throw new Error("skill work with no mode should enter the agent path");
+  }
+  if (resolveRequestExecutionMode({ requestedMode: "auto", intent: "chat", hasConnectorRequest: false, hasAttachments: false, requiresLiveSearch: false, internalBrainCall: false, needsSkillWork: true }) !== "agent") {
+    throw new Error("resolveRequestExecutionMode should pass skill work through to the public gate");
+  }
+  if (resolvePublicExecutionMode({ requestedMode: "auto", hasConnectorRequest: false, requiresLiveSearch: false, needsSkillWork: false }) !== "chat") {
+    throw new Error("a question with no tool need should stay direct");
+  }
+});

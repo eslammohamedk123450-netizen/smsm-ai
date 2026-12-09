@@ -81,20 +81,20 @@ async function main(req: Request): Promise<Response> {
       .eq("task_id", taskId)
       .eq("user_id", userId)
       .maybeSingle();
-    if (taskError) return json({ error: "Could not verify the completed task" }, 503);
+    if (taskError) return json({ error: "Could not verify the completed task", reason: "task_lookup_failed" }, 503);
     if (!task || task.status !== "completed" || !task.final_response) {
-      return json({ error: "Task is not completed or does not belong to this account" }, 409);
+      return json({ error: "Task is not completed or does not belong to this account", reason: "task_not_completed_or_not_owned" }, 409);
     }
     if (task.objective !== objective || task.final_response !== expectedResponse) {
-      return json({ error: "Task chat sync payload does not match the saved task" }, 409);
+      return json({ error: "Task chat sync payload does not match the saved task", reason: "payload_mismatch" }, 409);
     }
     const { data: conversation, error: conversationLookupError } = await admin.from("suly_conversations")
       .select("id")
       .eq("id", conversationId)
       .eq("user_id", userId)
       .maybeSingle();
-    if (conversationLookupError) return json({ error: "Could not verify conversation ownership" }, 503);
-    if (!conversation) return json({ error: "Conversation not found for this account" }, 404);
+    if (conversationLookupError) return json({ error: "Could not verify conversation ownership", reason: "conversation_lookup_failed" }, 503);
+    if (!conversation) return json({ error: "Conversation not found for this account", reason: "conversation_not_found" }, 404);
 
     const assistantContent = `${task.final_response}\n\nمعرّف المهمة: ${taskId}\n[SULY_TASK_ID:${taskId}]`;
     const persistOnce = async (role: "user" | "assistant", content: string): Promise<boolean> => {
@@ -118,13 +118,13 @@ async function main(req: Request): Promise<Response> {
         && saved.role === role
         && saved.content === content;
     };
-    if (!await persistOnce("user", objective)) return json({ error: "Could not safely persist the task request in chat" }, 503);
-    if (!await persistOnce("assistant", assistantContent)) return json({ error: "Task request is saved, but its result could not yet be persisted in chat" }, 503);
+    if (!await persistOnce("user", objective)) return json({ error: "Could not safely persist the task request in chat", reason: "persist_user_failed" }, 503);
+    if (!await persistOnce("assistant", assistantContent)) return json({ error: "Task request is saved, but its result could not yet be persisted in chat", reason: "persist_assistant_failed" }, 503);
     const { error: updateError } = await admin.from("suly_conversations")
       .update({ updated_at: new Date().toISOString() })
       .eq("id", conversationId)
       .eq("user_id", userId);
-    if (updateError) return json({ error: "Chat messages are saved, but conversation ordering could not be refreshed" }, 503);
+    if (updateError) return json({ error: "Chat messages are saved, but conversation ordering could not be refreshed", reason: "conversation_touch_failed" }, 503);
     return json({ success: true, conversation_id: conversationId, task_id: taskId });
   }
 

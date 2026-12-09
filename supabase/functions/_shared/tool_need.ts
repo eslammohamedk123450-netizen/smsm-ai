@@ -1,0 +1,26 @@
+// Does this message need the tool loop?
+//
+// The chat is the only surface, so the router decides per message whether a
+// request is a question it can answer directly or work that needs a skill, a
+// file, a connector or more than one step. This module is that decision, kept
+// pure and cheap: no model call, no network, so a greeting still costs exactly
+// what it costs today.
+//
+// It errs towards the direct path on purpose. A wrong "needs tools" answer
+// spends a tool-loop call the person pays for; a wrong "direct" answer only
+// means the agent answers in words and the person can say "اعمل" to push it.
+// So the rules below require a concrete signal: a vault term, a file word, or
+// an explicit action verb. Vague enthusiasm ("ممكن تعمل حاجة؟") stays direct.
+
+const VAULT_TERMS = /(خزنة|خزنتي|خزنة\s*الأسرار|سر\b|أسرار|مفتاح\s*(api|واجهة)?|vault|secret|api[_\s-]?key)/iu;
+const FILE_TERMS = /(ملف|مستند|docx|pdf|word|excel|xlsx|pptx|powerpoint|csv|تقرير|عرض\s*تقديمي|report)/iu;
+const ACTION_VERBS = /(اعمل|أعمل|اعملي|نفّذ|نفذ|جهّز|جهز|حضّر|حضر|سوّي|سوي|أنشئ|انشئ|أنشأ|طلع\s*لي|هات\s*لي|ابعت\s*لي|create|make|generate|build|draft|prepare)/iu;
+
+/** True when the message asks for work a skill, a file or a connector has to do. */
+export function needsToolWork(message: string): boolean {
+  const text = typeof message === "string" ? message.trim() : "";
+  if (!text) return false;
+  if (VAULT_TERMS.test(text)) return true;
+  if (FILE_TERMS.test(text)) return true;
+  return ACTION_VERBS.test(text);
+}

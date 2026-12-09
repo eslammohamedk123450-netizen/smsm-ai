@@ -41,6 +41,7 @@ import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } fro
 import { resolveRoutingMode } from "./agent/routing_mode.ts";
 import { STAGED_TURN_ERROR, stagedLoopEnabled } from "./agent/staged_flag.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
+import { needsToolWork } from "../_shared/tool_need.ts";
 import { resolveSulyProfileKey } from "./agent/suly_profile_routing.ts";
 import { getAgentReservationCallCount } from "./agent/agent_budget_policy.ts";
 import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentProfile, type AgentProfile } from "./agent/agent_profiles.ts";
@@ -905,6 +906,9 @@ async function handleRequest(req: Request): Promise<Response> {
     hasAttachments: trustedAttachments.length > 0,
     requiresLiveSearch: shouldSearchWeb,
     internalBrainCall,
+    // Chat is the only surface now, so the router decides per message whether the
+    // tool loop is needed at all instead of the client asking for a mode.
+    needsSkillWork: needsToolWork(latestUserMessage),
   });
   // Plain chat is not the agent with fewer tools: it has none. The loop below is never entered and
   // no tool list is sent, so a feature that exists only as a tool is invisible here and the model

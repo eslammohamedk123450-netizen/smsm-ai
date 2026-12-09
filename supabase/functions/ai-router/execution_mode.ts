@@ -9,6 +9,8 @@ export interface ExecutionModeDecisionInput {
   hasAttachments: boolean;
   requiresLiveSearch: boolean;
   internalBrainCall: boolean;
+  /** The message asks for work a skill, a file or a connector has to do. */
+  needsSkillWork?: boolean;
 }
 
 /**
@@ -29,6 +31,8 @@ export interface PublicExecutionModeInput {
   requestedMode: RequestedExecutionMode;
   hasConnectorRequest: boolean;
   requiresLiveSearch: boolean;
+  /** The message asks for work a skill, a file or a connector has to do (see _shared/tool_need.ts). */
+  needsSkillWork?: boolean;
 }
 
 /**
@@ -43,7 +47,7 @@ export function resolvePublicExecutionMode(input: PublicExecutionModeInput): Exe
   // asking for the tool loop, which is how the registered skills are reachable.
   // "auto" and a missing mode keep the tool gate below unchanged.
   if (input.requestedMode === "agent") return "agent";
-  return input.hasConnectorRequest || input.requiresLiveSearch ? "agent" : "chat";
+  return input.hasConnectorRequest || input.requiresLiveSearch || input.needsSkillWork === true ? "agent" : "chat";
 }
 
 /**
@@ -57,5 +61,6 @@ export function resolveRequestExecutionMode(input: ExecutionModeDecisionInput): 
     requestedMode: input.requestedMode,
     hasConnectorRequest: input.hasConnectorRequest,
     requiresLiveSearch: input.requiresLiveSearch,
+    needsSkillWork: input.needsSkillWork,
   });
 }
