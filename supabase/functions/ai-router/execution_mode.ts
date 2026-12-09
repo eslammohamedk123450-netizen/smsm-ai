@@ -39,6 +39,10 @@ export interface PublicExecutionModeInput {
  */
 export function resolvePublicExecutionMode(input: PublicExecutionModeInput): ExecutionMode {
   if (input.requestedMode === "chat") return "chat";
+  // An explicit agent request is honoured whatever the triggers say: the caller is
+  // asking for the tool loop, which is how the registered skills are reachable.
+  // "auto" and a missing mode keep the tool gate below unchanged.
+  if (input.requestedMode === "agent") return "agent";
   return input.hasConnectorRequest || input.requiresLiveSearch ? "agent" : "chat";
 }
 

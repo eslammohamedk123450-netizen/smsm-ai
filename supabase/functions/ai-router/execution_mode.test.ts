@@ -68,12 +68,27 @@ Deno.test("a public plain chat request stays on direct chat", () => {
   }
 });
 
-Deno.test("a public client cannot force Agent mode without a tool need", () => {
-  if (resolveRequestExecutionMode({ ...base, requestedMode: "agent" }) !== "chat") {
-    throw new Error("a public client must not force Agent mode without a tool need");
+Deno.test("an explicit public Agent request is honoured without a tool need", () => {
+  if (resolveRequestExecutionMode({ ...base, requestedMode: "agent" }) !== "agent") {
+    throw new Error("an explicit Agent request must use Agent mode even without a detected tool need");
+  }
+  if (resolvePublicExecutionMode({ requestedMode: "agent", hasConnectorRequest: false, requiresLiveSearch: false }) !== "agent") {
+    throw new Error("the public decision must honour an explicit Agent request");
   }
   if (resolveRequestExecutionMode({ ...base, requestedMode: "agent", hasConnectorRequest: true }) !== "agent") {
     throw new Error("an explicit Agent request with a tool need must use Agent");
+  }
+});
+
+Deno.test("auto mode keeps the public tool gate exactly as before", () => {
+  if (resolvePublicExecutionMode({ requestedMode: "auto", hasConnectorRequest: false, requiresLiveSearch: false }) !== "chat") {
+    throw new Error("auto without a tool need must stay direct chat");
+  }
+  if (resolvePublicExecutionMode({ requestedMode: "auto", hasConnectorRequest: false, requiresLiveSearch: true }) !== "agent") {
+    throw new Error("auto with a live-search need must use Agent mode");
+  }
+  if (resolvePublicExecutionMode({ requestedMode: "auto", hasConnectorRequest: true, requiresLiveSearch: false }) !== "agent") {
+    throw new Error("auto with a connector need must use Agent mode");
   }
 });
 
