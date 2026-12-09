@@ -364,22 +364,50 @@ Deno.test("drive.download refuses in words when there is nowhere to store the fi
 
 Deno.test("every calendar and Drive skill declares a named tool slug and a tier", () => {
   const skills = [...CALENDAR_SKILLS, ...DRIVE_SKILLS];
-  assertEquals(skills.length, 10);
+  assertEquals(skills.length, 14);
+  const tiers = { act: 0, approve: 0, hand_back: 0 };
   for (const skill of skills) {
+    assert(skill.notes, `${skill.id} has no notes`);
+    assert(skill.tier, `${skill.id} has no tier`);
+    tiers[skill.tier] += 1;
+    if (skill.tier === "hand_back") {
+      // A hand_back skill runs nothing, so it must not name a tool to run.
+      assertEquals(skill.toolPath, undefined, `${skill.id} hands back and must not name a tool`);
+      assertEquals(skill.effect, "read", skill.id);
+      assertEquals(skill.requiresApproval ?? false, false, skill.id);
+      continue;
+    }
     assert(skill.toolPath, `${skill.id} has no toolPath`);
     assert(/^composio:GOOGLE(CALENDAR|DRIVE)_[A-Z_]+$/.test(skill.toolPath), `${skill.id}: ${skill.toolPath}`);
-    assert(skill.notes, `${skill.id} has no notes`);
     if (skill.effect === "write") assertEquals(skill.requiresApproval, true, `${skill.id} must be approval-gated`);
     else assertEquals(skill.requiresApproval ?? false, false, `${skill.id} must not carry an approval step`);
   }
+  assertEquals(tiers, { act: 7, approve: 3, hand_back: 4 });
   const writes = skills.filter((skill) => skill.effect === "write").map((skill) => skill.id).sort();
   assertEquals(writes, ["calendar.create_event", "calendar.delete_event", "calendar.update_event"]);
 });
 
-Deno.test("the planner surface offers the ten skills, and only the three writes are gated", () => {
+Deno.test("the four calendar and Drive hand_back skills return steps and call nothing", async () => {
+  const cases: Array<[string, Record<string, unknown>]> = [
+    ["calendar.share_calendar", { person: "sara@example.org", level: "يقرأ بس" }],
+    ["calendar.delete_calendar", { calendar_name: "تقويم العمل" }],
+    ["drive.share_file", { file_name: "خطة.docx", person: "sara@example.org", role: "يشوف بس" }],
+    ["drive.delete_file", { file_name: "خطة.docx" }],
+  ];
+  for (const [id, input] of cases) {
+    const h = harness({});
+    const result = await runSkill(id, input, h.ctx);
+    assertEquals(result.ok, true, `${id}: ${result.text}`);
+    assertEquals(h.calls.length, 0, `${id} must not reach the network`);
+    assertStringIncludes(result.text, "ما ");
+    assertEquals((result.data as { handoff: boolean }).handoff, true, id);
+  }
+});
+
+Deno.test("the planner surface offers the fourteen skills, and only the three writes are gated", () => {
   const tools = skillAgentTools();
   const mine = tools.filter((tool) => tool.name.startsWith("calendar.") || tool.name.startsWith("drive."));
-  assertEquals(mine.length, 10);
+  assertEquals(mine.length, 14);
   assertEquals(
     mine.filter((tool) => tool.requiresApproval === true).map((tool) => tool.name).sort(),
     ["calendar.create_event", "calendar.delete_event", "calendar.update_event"],

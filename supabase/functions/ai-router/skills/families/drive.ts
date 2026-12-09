@@ -1,8 +1,10 @@
 // Drive: the person's own connected Google Drive, through named Composio tool slugs.
 //
-// Every skill here is `read`: it looks at or copies something the person already owns. Nothing is
-// uploaded, shared, renamed or deleted, so nothing needs an approval step. Like calendar, these
-// run only on HIS connected account and refuse when it is not connected.
+// The three lookup skills are `read` and act alone: they look at or copy something the person
+// already owns. Nothing here is uploaded, shared, renamed or deleted, so nothing carries an
+// approval step. Sharing a file and deleting one are not skills that act at all: they are
+// `hand_back`, and only return the exact steps. Like calendar, these run only on HIS connected
+// account and refuse when it is not connected.
 import { fail, int, str, type SkillResult, type SkillSpec } from "../types.ts";
 import {
   asRecord,
@@ -121,6 +123,7 @@ export const DRIVE_SKILLS: SkillSpec[] = [
       "يبحث في ملفات جوجل درايف بالاسم أو المحتوى. استخدمها لما يسأل المستخدم عن ملف عنده، وبعدها drive.read_file أو drive.download بالمعرّف اللي ترجعه.",
     runner: "llm",
     effect: "read",
+    tier: "act",
     toolPath: "composio:GOOGLEDRIVE_FIND_FILE",
     props: {
       query: str("الكلمة أو اسم الملف"),
@@ -162,6 +165,7 @@ export const DRIVE_SKILLS: SkillSpec[] = [
       "يقرأ نص ملف من جوجل درايف (مستند جوجل أو ملف نصي). استخدمها لما يطلب المستخدم يقرأ أو يلخص أو يستخرج حاجة من ملف. الملفات اللي مش نصية بترجع رسالة توجّه لـ drive.download.",
     runner: "llm",
     effect: "read",
+    tier: "act",
     toolPath: "composio:GOOGLEDRIVE_EXPORT_GOOGLE_WORKSPACE_FILE",
     props: {
       file_id: str("معرّف الملف من drive.search"),
@@ -219,6 +223,7 @@ export const DRIVE_SKILLS: SkillSpec[] = [
       "ينزّل ملف من جوجل درايف ويرجّع رابط خاص للمستخدم. استخدمها لما يطلب الملف نفسه، أو لما drive.read_file يقول إن الملف مش نصي.",
     runner: "llm",
     effect: "read",
+    tier: "act",
     toolPath: "composio:GOOGLEDRIVE_DOWNLOAD_FILE",
     props: {
       file_id: str("معرّف الملف من drive.search"),
@@ -262,6 +267,82 @@ export const DRIVE_SKILLS: SkillSpec[] = [
         text: `تم تنزيل «${filename}» (${Math.max(1, Math.round(bytes.byteLength / 1024))} كيلو).\n${stored.url}`,
         files: [{ name: filename, url: stored.url, mime: mimeType, bytes: bytes.byteLength }],
         data: { file_id: file.id, name: filename, mime_type: mimeType, path: stored.path },
+      };
+    },
+  },
+  // -------------------------------------------------------------------------
+  // hand_back: giving someone access to a file, and deleting it, are his calls.
+  // These run nothing; they return the steps and say so.
+  // -------------------------------------------------------------------------
+  {
+    id: "drive.share_file",
+    title: "خطوات مشاركة ملف",
+    family: "drive",
+    description:
+      "يجهّز خطوات مشاركة ملف أو فولدر من جوجل درايف مع شخص أو بلينك. ما بيشاركش حاجة بنفسه. استخدمها لما يطلب إن حد يشوف ملف أو يعدّله.",
+    runner: "llm",
+    effect: "read",
+    tier: "hand_back",
+    props: {
+      file_name: str("اسم الملف أو الفولدر اللي هيتشارك"),
+      person: str("اسم أو إيميل الشخص، أو «أي حد معاه اللينك»"),
+      role: str("الصلاحية: يشوف بس، أو يعلّق، أو يعدّل"),
+    },
+    required: ["file_name", "person"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.googledrive (the sharing tools are deliberately absent)",
+    status: "ported_needs_key",
+    needs: ["a connected Google Drive account to find the file"],
+    notes:
+      "تسليم: ما بتنفذش أي أداة أصلاً. المشاركة بتفتح الملف على حد تاني، ولينك «أي حد معاه اللينك» معناه إن اللينك نفسه هو الصلاحية.",
+    run: async (input) => {
+      const fileName = String(input.file_name ?? "").trim();
+      if (!fileName) return fail("محتاج اسم الملف اللي هيتشارك.", "no_file");
+      const person = String(input.person ?? "").trim();
+      if (!person) return fail("محتاج اسم أو إيميل الشخص اللي هيشوف الملف.", "no_person");
+      const role = String(input.role ?? "").trim() || "يشوف بس";
+      return {
+        ok: true,
+        text: [
+          `ما شاركتش «${fileName}». دي الخطوات:`,
+          "1. افتح drive.google.com، ودوس كليك يمين على الملف ثم Share (أو زرار المشاركة).",
+          `2. ضيف ${person}، واختار الصلاحية: ${role}.`,
+          "3. لو «أي حد معاه اللينك»: أي حد يوصل للينك يفتح الملف، فاللينك نفسه بيمشي مقام الصلاحية.",
+          "4. لو الملف فيه بيانات حساسة، شارك مع الشخص بعينه مش بلينك.",
+        ].join("\n"),
+        data: { handoff: true, file_name: fileName, person, role },
+      };
+    },
+  },
+  {
+    id: "drive.delete_file",
+    title: "خطوات حذف ملف نهائياً",
+    family: "drive",
+    description:
+      "يجهّز خطوات حذف ملف من جوجل درايف نهائياً (مش مجرد نقله للسلة). ما بيحذفش حاجة بنفسه. استخدمها بس لما يطلب حذف نهائي صراحة.",
+    runner: "llm",
+    effect: "read",
+    tier: "hand_back",
+    props: {
+      file_name: str("اسم الملف اللي هيتحذف"),
+    },
+    required: ["file_name"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.googledrive (delete is deliberately absent)",
+    status: "ported_needs_key",
+    needs: ["a connected Google Drive account to find the file"],
+    notes: "تسليم: ما بتنفذش أي أداة أصلاً. الحذف النهائي مش بيرجع، فقراره هو.",
+    run: async (input) => {
+      const fileName = String(input.file_name ?? "").trim();
+      if (!fileName) return fail("محتاج اسم الملف اللي هيتحذف.", "no_file");
+      return {
+        ok: true,
+        text: [
+          `ما حذفتش «${fileName}». دي الخطوات:`,
+          "1. افتح drive.google.com، ودوس كليك يمين على الملف ثم Remove (نقله للسلة).",
+          "2. من السلة، اختار الملف ودوس Delete forever (أو Empty trash).",
+          "3. الملف بيفضل في السلة فترة وبيتمسح بعدها تلقائياً، وتقدر ترجعه من السلة قبل كده. بعد الحذف النهائي مفيش رجوع.",
+          "4. لو الملف مشترك مع حد، الحذف بيشيله من عندهم كمان.",
+        ].join("\n"),
+        data: { handoff: true, file_name: fileName },
       };
     },
   },

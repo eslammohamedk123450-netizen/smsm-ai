@@ -1,10 +1,14 @@
 // Calendar: the person's own connected Google Calendar, through named Composio tool slugs.
 //
-// Tiers, the same three the rest of the skill layer uses:
-//   act      a `read` skill, runs alone (list, search, availability)
-//   propose  a `read` skill that prepares an action and never performs it (propose_event)
-//   approve  a `write` skill, refused by the agent loop until the person approves the preview
-//            (create, update, delete)
+// Tiers, the same three the rest of the skill layer uses, declared on every skill so the registry
+// can refuse a family that skips one:
+//   act        a `read` skill, runs alone (list, search, availability, and propose_event, which
+//              prepares an action and never performs it)
+//   approve    a `write` skill, refused by the agent loop until the person approves the preview
+//              (create, update, delete)
+//   hand_back  runs nothing at all: it returns the exact steps for something no agent should do on
+//              his calendar, because it changes who can see it or whether it exists
+//              (share_calendar, delete_calendar)
 //
 // Every skill runs on HIS connected account, never on a shared deployment credential: with no
 // active Google Calendar connection the skill refuses and says so. Two defaults are forced on
@@ -124,6 +128,7 @@ export const CALENDAR_SKILLS: SkillSpec[] = [
       "يعرض مواعيد تقويم جوجل في فترة محددة. استخدمها لما يسأل المستخدم عن يومه أو أسبوعه أو مواعيده الجاية.",
     runner: "llm",
     effect: "read",
+    tier: "act",
     toolPath: "composio:GOOGLECALENDAR_EVENTS_LIST",
     props: {
       time_min: str("بداية الفترة بصيغة ISO، زي 2026-12-10T00:00:00+02:00"),
@@ -146,6 +151,7 @@ export const CALENDAR_SKILLS: SkillSpec[] = [
       "يبحث في تقويم جوجل بكلمة أو اسم شخص داخل فترة. استخدمها لما يسأل المستخدم عن ميعاد معين بالاسم بدل ما يعرض الفترة كلها.",
     runner: "llm",
     effect: "read",
+    tier: "act",
     toolPath: "composio:GOOGLECALENDAR_EVENTS_LIST",
     props: {
       query: str("الكلمة أو اسم الشخص اللي بيدور عليه"),
@@ -173,6 +179,7 @@ export const CALENDAR_SKILLS: SkillSpec[] = [
       "يحسب الأوقات المشغولة والفاضية في فترة من تقويم جوجل. استخدمها لما يسأل المستخدم «امتى فاضي» أو قبل ما تقترح ميعاد.",
     runner: "llm",
     effect: "read",
+    tier: "act",
     toolPath: "composio:GOOGLECALENDAR_FREE_BUSY_QUERY",
     props: {
       time_min: str("بداية الفترة بصيغة ISO"),
@@ -213,6 +220,7 @@ export const CALENDAR_SKILLS: SkillSpec[] = [
       "يجهّز اقتراح ميعاد ويعرض التعارضات مع مواعيده، من غير ما ينشئ حاجة. استخدمها قبل calendar.create_event عشان المستخدم يوافق على نص الميعاد.",
     runner: "llm",
     effect: "read",
+    tier: "act",
     toolPath: "composio:GOOGLECALENDAR_FREE_BUSY_QUERY",
     props: {
       summary: str("عنوان الميعاد"),
@@ -277,6 +285,7 @@ export const CALENDAR_SKILLS: SkillSpec[] = [
     runner: "llm",
     effect: "write",
     requiresApproval: true,
+    tier: "approve",
     toolPath: "composio:GOOGLECALENDAR_CREATE_EVENT",
     props: {
       summary: str("عنوان الميعاد"),
@@ -353,6 +362,7 @@ export const CALENDAR_SKILLS: SkillSpec[] = [
     runner: "llm",
     effect: "write",
     requiresApproval: true,
+    tier: "approve",
     toolPath: "composio:GOOGLECALENDAR_UPDATE_EVENT",
     props: {
       event_id: str("معرّف الميعاد اللي هيتعدل"),
@@ -412,6 +422,7 @@ export const CALENDAR_SKILLS: SkillSpec[] = [
     runner: "llm",
     effect: "write",
     requiresApproval: true,
+    tier: "approve",
     toolPath: "composio:GOOGLECALENDAR_DELETE_EVENT",
     props: {
       event_id: str("معرّف الميعاد اللي هيتحذف"),
@@ -439,6 +450,80 @@ export const CALENDAR_SKILLS: SkillSpec[] = [
         ok: true,
         text: "تم حذف الميعاد من تقويمك.",
         data: { event_id: eventId, deleted: true },
+      };
+    },
+  },
+  // -------------------------------------------------------------------------
+  // hand_back: who can see the calendar, and whether it exists at all, are his
+  // decisions. These two run nothing; they return the steps and say so.
+  // -------------------------------------------------------------------------
+  {
+    id: "calendar.share_calendar",
+    title: "خطوات مشاركة التقويم",
+    family: "calendar",
+    description:
+      "يجهّز خطوات مشاركة تقويم جوجل مع شخص أو تغيير صلاحيته. ما بيشاركش التقويم بنفسه. استخدمها لما يطلب إن حد يشوف مواعيده أو يعدّلها.",
+    runner: "llm",
+    effect: "read",
+    tier: "hand_back",
+    props: {
+      person: str("اسم أو إيميل الشخص اللي هيشوف التقويم"),
+      level: str("الصلاحية المطلوبة: يقرأ بس، أو يشوف التغييرات، أو يغيّر التقويم"),
+    },
+    required: ["person"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.googlecalendar (the ACL tools are deliberately absent)",
+    status: "ported_needs_key",
+    needs: ["a connected Google Calendar account to find the calendar"],
+    notes:
+      "تسليم: ما بتنفذش أي أداة أصلاً. مشاركة التقويم بتخلي حد يشوف كل مواعيده، و«يغيّر التقويم» معناها يقدر يضيف ويحذف، فالقرار له.",
+    run: async (input) => {
+      const person = String(input.person ?? "").trim();
+      if (!person) return fail("محتاج اسم أو إيميل الشخص اللي هيشوف التقويم.", "no_person");
+      const level = String(input.level ?? "").trim() || "يقرأ بس";
+      return {
+        ok: true,
+        text: [
+          "ما شاركتش التقويم. دي الخطوات:",
+          "1. افتح تقويم جوجل من calendar.google.com.",
+          "2. من إعدادات التقويم اللي عايز تشاركه، اختار «شارك مع أشخاص معيّنين».",
+          `3. ضيف ${person}، واختار الصلاحية: ${level}.`,
+          "4. لو الصلاحية «تغيير التقويم» معناها يقدر يضيف ويحذف مواعيدك، مش يقرأ بس.",
+          "(أسماء الأزرار ممكن تختلف شوية حسب نسخة الواجهة عندك.)",
+        ].join("\n"),
+        data: { handoff: true, person, level },
+      };
+    },
+  },
+  {
+    id: "calendar.delete_calendar",
+    title: "خطوات حذف تقويم",
+    family: "calendar",
+    description:
+      "يجهّز خطوات حذف تقويم جوجل بالكامل. ما بيحذفش تقويم بنفسه. استخدمها بس لما يطلب حذف تقويم صراحة.",
+    runner: "llm",
+    effect: "read",
+    tier: "hand_back",
+    props: {
+      calendar_name: str("اسم التقويم اللي هيتحذف"),
+    },
+    required: ["calendar_name"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.googlecalendar (calendar lifecycle is deliberately absent)",
+    status: "ported_needs_key",
+    needs: ["a connected Google Calendar account to find the calendar"],
+    notes: "تسليم: ما بتنفذش أي أداة أصلاً. حذف التقويم بيمسح كل مواعيده ومش بيرجع.",
+    run: async (input) => {
+      const name = String(input.calendar_name ?? "").trim();
+      if (!name) return fail("محتاج اسم التقويم اللي هيتحذف.", "no_calendar");
+      return {
+        ok: true,
+        text: [
+          `ما حذفتش «${name}». دي الخطوات:`,
+          "1. لو التقويم فيه مواعيد محتاجها، نزّلها الأول من إعدادات التقويم: Import & export ثم Export.",
+          "2. افتح calendar.google.com، ومن إعدادات التقويم انزل لآخر الصفحة.",
+          `3. اختار «حذف التقويم» جنب «${name}».`,
+          "4. الحذف بيمسح كل مواعيد التقويم، ومش بيرجع. اتأكد إن ده التقويم الصح.",
+        ].join("\n"),
+        data: { handoff: true, calendar_name: name },
       };
     },
   },
