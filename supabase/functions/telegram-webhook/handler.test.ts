@@ -444,12 +444,60 @@ Deno.test("/start on a linked account greets by the name on the account", async 
   assertEquals(harness.routerCalls.length, 0);
 });
 
+Deno.test("an invite link is recognised and handed straight back", async () => {
+  const harness = makeHarness();
+  await harness.webhook(
+    telegramUpdate({
+      text: "خد الدعوة https://solina.suly.cloud/invite/abcd2345ef?utm=x، شكراً",
+    }),
+  );
+  const text = harness.telegram.lastText;
+  assertIncludes(text, "https://solina.suly.cloud/invite/ABCD2345EF");
+  assertNotIncludes(text, "supabase.co");
+  assertNotIncludes(text, "utm=");
+  assertEquals(harness.routerCalls.length, 0);
+});
+
+Deno.test("a bare invite code is recognised only when it is the whole message", async () => {
+  const harness = makeHarness();
+  await harness.webhook(telegramUpdate({ text: " abcd2345ef " }));
+  assertIncludes(
+    harness.telegram.lastText,
+    "https://solina.suly.cloud/invite/ABCD2345EF",
+  );
+
+  const other = makeHarness();
+  await other.webhook(telegramUpdate({ text: "عايز اعرف abcd2345ef يعني ايه" }));
+  assertNotIncludes(other.telegram.lastText, "solina.suly.cloud/invite");
+});
+
+Deno.test("a broken invite link gets the invite-only line, not a dead URL", async () => {
+  const harness = makeHarness();
+  await harness.webhook(
+    telegramUpdate({ text: "https://solina.suly.cloud/invite/abc" }),
+  );
+  const text = harness.telegram.lastText;
+  assertNotIncludes(text, "solina.suly.cloud/invite");
+  assertIncludes(text, "بالدعوة");
+});
+
+Deno.test("a linked account is answered by the agent, not by the invite rule", async () => {
+  const harness = makeHarness();
+  await harness.linkAccount();
+  harness.telegram.sent.length = 0;
+  await harness.webhook(
+    telegramUpdate({ text: "https://solina.suly.cloud/invite/ABCD2345EF" }),
+  );
+  assertEquals(harness.routerCalls.length, 1);
+  assertEquals(harness.telegram.lastText, "ده رد الوكيل.");
+});
+
 Deno.test("a stranger is told signup is invite-only, and is offered no way in", async () => {
   const harness = makeHarness();
   await harness.webhook(telegramUpdate({ text: "قولي أسعار الباقات" }));
   const text = harness.telegram.lastText;
   assertIncludes(text, "بالدعوة");
-  assertIncludes(text, "كود دعوة");
+  assertIncludes(text, "لينك الدعوة");
   assertNotIncludes(text, "/link");
   assertNotIncludes(text, "http");
   assertEquals(harness.telegram.sent.at(-1)?.buttons.length, 0);

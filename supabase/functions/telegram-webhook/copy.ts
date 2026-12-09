@@ -18,8 +18,21 @@ export const copy = {
   inviteOnly(): string {
     return [
       "أنا سولينا، وبشتغل بالدعوة دلوقتي.",
-      "محتاج دعوة من حد بيستخدمها بالفعل. لو معاك كود دعوة، ابعتهولي هنا وأنا كمّلك.",
+      "محتاج دعوة من حد بيستخدمها بالفعل: لو معاك لينك الدعوة، ابعتهولي هنا.",
     ].join(LINE);
+  },
+
+  /**
+   * The invite arrived. One line on what it is, the link itself, and the honest
+   * next step: the page makes the account, the app links this chat later. The
+   * bot does not spend the code and does not pretend it can.
+   */
+  inviteReceived(url: string): string {
+    return [
+      "تمام، الدعوة دي شغالة. كمّل من هنا وأنا هستناك:",
+      url,
+      "بعد ما تخلص، تقدر تربط تليجرام من التطبيق وترجع هنا.",
+    ].join("\n");
   },
 
   /** An old link button that no longer exists, tapped by someone. */

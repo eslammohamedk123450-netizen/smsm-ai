@@ -23,6 +23,7 @@ import {
   TELEGRAM_MAX_OUTBOUND_FILE_BYTES,
 } from "./config.ts";
 import { copy } from "./copy.ts";
+import { findInvite } from "./invites.ts";
 import {
   downloadFile,
   extractFileLinks,
@@ -225,6 +226,23 @@ export function createHandler(
     );
     await store.setConversationId(chatId, link.telegramUserId, created);
     return created;
+  }
+
+  /**
+   * A stranger who arrives with an invite gets the link back, cleaned, and the
+   * next step. Nothing is spent here: the page owns that.
+   */
+  async function answerInvite(
+    chatId: number,
+    text: string,
+  ): Promise<boolean> {
+    const invite = findInvite(text);
+    if (!invite) return false;
+    log(`telegram: invite ${invite.code} arrived in chat ${chatId}`);
+    await telegram.sendText(chatId, copy.inviteReceived(invite.url), {
+      markdown: false,
+    });
+    return true;
   }
 
   /** The host our own storage answers on: only its links are files we send. */
@@ -560,6 +578,7 @@ export function createHandler(
           return;
         }
         if (!link) {
+          if (await answerInvite(chatId, update.text ?? "")) return;
           await telegram.sendText(chatId, copy.inviteOnly(), {
             markdown: false,
           });
@@ -583,6 +602,7 @@ export function createHandler(
           );
           return;
         }
+        if (await answerInvite(chatId, update.text ?? "")) return;
         await telegram.sendText(chatId, copy.inviteOnly(), {
           markdown: false,
         });
@@ -689,7 +709,9 @@ export function createHandler(
     }
     if (!link) {
       // The one thing this channel must never do: answer a stranger as if they
-      // were the account holder.
+      // were the account holder. An invite is the exception, because it is the
+      // door they were given.
+      if (await answerInvite(chatId, update.text ?? "")) return;
       await telegram.sendText(chatId, copy.refusal(), { markdown: false });
       return;
     }
