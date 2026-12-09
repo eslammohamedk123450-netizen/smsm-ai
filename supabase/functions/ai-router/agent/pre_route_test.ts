@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { classifyPreRoute, documentFailureReply, firstUrl, guardPageClaims, imageUnavailableReply, lastUrlInContext, pageMissingReply, pageReadFailedReply, refersToPage, requestedImage, wantsLinkRead } from "./pre_route.ts";
+import { asksForHeadline, classifyPreRoute, documentFailureReply, firstUrl, guardPageClaims, imageUnavailableReply, lastUrlInContext, normalizeForMatch, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, quotedSpans, refersToPage, requestedImage, ungroundedSpans, wantsLinkRead } from "./pre_route.ts";
 
 Deno.test("a file request routes straight to the document skill, before any model chooses", () => {
   const route = classifyPreRoute("اعمل لي ملف Word فيه مقال عن فوائد المشي الصباحي");
@@ -124,4 +124,46 @@ Deno.test("a file turn that produced no file says which input was missing", () =
   assert(noFile.includes("ما اتعملش"));
   assert(noFile !== noData);
   assertEquals(documentFailureReply("not_attempted", false).includes("No real file"), true);
+});
+
+Deno.test("a question about the page's own headline is recognised as one, and a summary request is not", () => {
+  assertEquals(asksForHeadline("إيه أول عنوان خبر ظاهر في الصفحة دي؟"), true);
+  assertEquals(asksForHeadline("ايه عنوان المقال؟"), true);
+  assertEquals(asksForHeadline("what is the first headline on that page?"), true);
+  assertEquals(asksForHeadline("لخصلي الصفحة دي"), false);
+  assertEquals(asksForHeadline("إيه رأيك في الاسم؟"), false);
+});
+
+Deno.test("the headline answer is the page's own words, quoted, with the URL under it", () => {
+  const reply = pageHeadlineReply({ title: "الموقع", headlines: ["الذهب يسجل أعلى مستوى في شهر", "الدولار يتراجع"] }, "https://example.com/news", true);
+  assert(reply.includes("«الذهب يسجل أعلى مستوى في شهر»"));
+  assert(reply.includes("https://example.com/news"));
+  assertEquals(reply.includes("الموقع"), false, "the site title was used as the headline");
+  const none = pageHeadlineReply({ title: "الموقع", headlines: ["الموقع"] }, "https://example.com/news", true);
+  assertEquals(none.includes("الموقع"), true);
+});
+
+Deno.test("a quoted headline that is not on the page replaces the whole answer", () => {
+  const page = "أخبار الاقتصاد\nالذهب يتراجع مع صعود الدولار\nتقرير عن الأسواق";
+  const invented = "أول عنوان في الصفحة: «الذهب يسجل أعلى مستوى في شهر»\n\nالمصدر: https://example.com/news";
+  assertEquals(ungroundedSpans(invented, page).length, 1);
+  assertEquals(guardPageClaims(invented, { url: "https://example.com/news", readOk: true, pageText: page }), pageReadFailedReply("https://example.com/news", true));
+  assertEquals(quotedSpans(invented), ["الذهب يسجل أعلى مستوى في شهر"]);
+});
+
+Deno.test("a headline that is on the page survives the guard, whatever its spelling", () => {
+  // The page writes it with a hamza and a diacritic; the answer quotes it without them.
+  const page = "أخبار الاقتصاد\nالذَّهب يسجل أعلى مستوى في شهر\nتقرير عن الأسواق";
+  const answer = "أول عنوان في الصفحة: «الذهب يسجل أعلى مستوى في شهر»\n\nالمصدر: https://example.com/news";
+  assertEquals(ungroundedSpans(answer, page), []);
+  assertEquals(guardPageClaims(answer, { url: "https://example.com/news", readOk: true, pageText: page }), answer);
+  assertEquals(normalizeForMatch("الذَّهب"), normalizeForMatch("الذهب"));
+});
+
+Deno.test("a page that opened with no headline of its own says so and names the URL", () => {
+  const words = pageNoHeadlineReply("https://example.com/empty", true);
+  assert(words.includes("https://example.com/empty"));
+  assert(words.includes("مش هأخترع"));
+  assertEquals(words.includes("مقدرتش أفتح"), false, "an opened page was reported as unreadable");
+  assert(pageNoHeadlineReply("https://example.com/empty", false).includes("will not make one up"));
 });
