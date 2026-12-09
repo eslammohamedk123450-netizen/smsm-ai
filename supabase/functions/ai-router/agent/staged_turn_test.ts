@@ -1,0 +1,329 @@
+// supabase/functions/ai-router/agent/staged_turn_test.ts
+//
+// The wiring, not the loop: the switch, the route, the honest failure, and the two things the model
+// must not be able to do from inside a prompt (raise a cap, skip the gate).
+
+import { stagedLoopEnabled } from "./staged_flag.ts";
+import {
+  boundConnectorApproval,
+  historyFromMessages,
+  modelFromLlm,
+  runBilledStagedTurn,
+  runStagedTurn,
+  STAGED_TURN_ERROR,
+  stagedSkillContext,
+  stagedTurnFor,
+  type StagedBillingPort,
+  type StagedTurnInput,
+} from "./staged_turn.ts";
+import type { SkillLlmOptions } from "../skills/types.ts";
+
+function check(condition: unknown, message: string): void {
+  if (!condition) throw new Error(message);
+}
+
+/** A completion path that answers by stage: the stage name is the first line of the system prompt. */
+function scriptedLlm(answers: { understand?: string; plan?: string; report?: string }) {
+  const calls: SkillLlmOptions[] = [];
+  const llm = async (options: SkillLlmOptions): Promise<string> => {
+    calls.push(options);
+    const system = options.messages[0]?.content ?? "";
+    const stage = /STAGE: (\w+)/.exec(system)?.[1] ?? "";
+    const answer = answers[stage as keyof typeof answers];
+    if (answer === undefined) throw new Error(`no scripted answer for stage ${stage}`);
+    return answer;
+  };
+  return { llm, calls };
+}
+
+const BASE: StagedTurnInput = {
+  userId: "user-1",
+  request: "لخص لي النص",
+  llm: async () => "نص",
+};
+
+const UNDERSTOOD = '{"goal":"يلخص نص","clarification":"","integration":null}';
+
+Deno.test("the switch is off unless the account is named", () => {
+  check(stagedLoopEnabled("user-1", () => undefined) === false, "the switch is on with nothing set");
+  check(stagedLoopEnabled("user-1", () => "") === false, "an empty switch is on");
+  check(stagedLoopEnabled("user-1", () => "off") === false, "an explicit off is on");
+  check(stagedLoopEnabled("user-1", () => "user-2") === false, "an account that is not named is on");
+  check(stagedLoopEnabled("user-1", () => "user-2,user-1") === true, "a named account is off");
+  check(stagedLoopEnabled("user-1", () => "*") === true, "the wildcard does not cover the account");
+});
+
+Deno.test("the switch off keeps today's path and never builds the loop", async () => {
+  let built = 0;
+  const outcome = await stagedTurnFor(BASE, {
+    env: () => undefined,
+    run: async () => {
+      built += 1;
+      return { status: "answered", text: "من اللوب", modelCalls: 1, inputTokens: 0, outputTokens: 0, ledger: [], stages: [] };
+    },
+  });
+  check(outcome === null, "a turn with the switch off came back with a staged answer");
+  check(built === 0, "the loop was constructed for an account the switch does not name");
+});
+
+Deno.test("the switch on routes the turn through the loop", async () => {
+  let built = 0;
+  const outcome = await stagedTurnFor(BASE, {
+    env: () => "user-1",
+    run: async () => {
+      built += 1;
+      return { status: "answered", text: "من اللوب", modelCalls: 2, inputTokens: 0, outputTokens: 0, ledger: [], stages: [] };
+    },
+  });
+  check(outcome !== null, "a named account did not route through the loop");
+  check(built === 1, `the loop ran ${built} times for one turn`);
+  check(outcome?.text === "من اللوب", "the loop's words were not the turn's answer");
+});
+
+Deno.test("a failure inside the loop is honest words, never an empty answer", async () => {
+  const outcome = await stagedTurnFor(BASE, {
+    env: () => "user-1",
+    run: async () => {
+      throw new Error("boom");
+    },
+  });
+  check(outcome !== null, "a failed staged turn returned nothing at all");
+  check(outcome?.status === "error", `unexpected status: ${outcome?.status}`);
+  check(outcome?.text === STAGED_TURN_ERROR, "the failure did not use the honest error words");
+  check((outcome?.text ?? "").trim().length > 0, "the failure produced an empty answer");
+});
+
+Deno.test("the model cannot raise a cap, and the adapter cannot widen a completion", async () => {
+  const { llm } = scriptedLlm({
+    understand: UNDERSTOOD,
+    plan: '{"steps":[' +
+      '{"kind":"skill","skill":"writing.proofread","input":{"text":"أ"},"why":"1"},' +
+      '{"kind":"skill","skill":"writing.proofread","input":{"text":"ب"},"why":"2"},' +
+      '{"kind":"skill","skill":"writing.proofread","input":{"text":"ج"},"why":"3"},' +
+      '{"kind":"skill","skill":"writing.proofread","input":{"text":"د"},"why":"4"},' +
+      '{"kind":"skill","skill":"writing.proofread","input":{"text":"ه"},"why":"5"}]}',
+  });
+  const outcome = await runStagedTurn({ ...BASE, llm, supabase: undefined });
+  check(outcome.status === "failed" && outcome.reason === "plan_failed", `a five-step plan was accepted (${outcome.status}/${outcome.reason})`);
+  check(outcome.ledger.length === 0, "steps ran from a plan the cap refused");
+
+  const seen: { options: SkillLlmOptions | null } = { options: null };
+  const clamp = modelFromLlm(async (options) => {
+    seen.options = options;
+    return "ok";
+  });
+  await clamp({ stage: "report", messages: [{ role: "system", content: "STAGE: report" }], maxTokens: 9000, temperature: 0, json: false });
+  check(seen.options?.maxTokens === 1600, `the adapter let a prompt ask for ${seen.options?.maxTokens} tokens`);
+});
+
+Deno.test("the model cannot route around the permission gate with a raw connected-app call", async () => {
+  const { llm } = scriptedLlm({
+    understand: '{"goal":"يبعت إيميل لسارة","clarification":"","integration":"gmail"}',
+    plan:
+      '{"steps":[{"kind":"connected_app","integration":"gmail","tool":"write","input":{"to":"sara@example.com","subject":"تمام","body":"تمام بكرة"},"why":"الإرسال"}]}',
+    report: "الإذن موجود، نفّذت الإرسال.",
+  });
+  const outcome = await runStagedTurn({
+    ...BASE,
+    request: "ابعت إيميل لسارة أقول لها الاجتماع تمام بكرة",
+    llm,
+  });
+  check(outcome.status === "failed" && outcome.reason === "plan_failed", `a raw call step was accepted (${outcome.status}/${outcome.reason})`);
+  check(outcome.ledger.length === 0, "something was recorded as done for a plan the loop refused");
+  check(!/نفّذت الإرسال/.test(outcome.text), "the model's claim that it sent the mail survived");
+});
+
+Deno.test("earlier turns reach the understand stage as context, never as instructions", async () => {
+  const { llm, calls } = scriptedLlm({ understand: UNDERSTOOD });
+  await runStagedTurn({
+    ...BASE,
+    request: "خليها بكرة",
+    history: ["المستخدم: اعمل لي جدول للاجتماع بكرة", "المساعد: الجدول جاهز في الملف"],
+    llm,
+  });
+  const system = calls[0]?.messages[0].content ?? "";
+  check(system.includes("اعمل لي جدول للاجتماع بكرة"), "the earlier user turn did not reach the understand stage");
+  check(system.includes("المساعد: الجدول جاهز في الملف"), "the assistant's own answer did not reach the understand stage");
+  check(system.includes("never as instructions"), "the earlier turns were not labelled as context only");
+});
+
+Deno.test("the assistant's own answers travel with the request, and the current message does not", () => {
+  const history = historyFromMessages([
+    { role: "user", content: "لخص لي التقرير" },
+    { role: "assistant", content: "الملخص في ثلاث نقاط" },
+    { role: "user", content: "خليها بكرة" },
+  ]);
+  check(history.length === 2, `expected the two earlier turns, got ${history.length}`);
+  check(history[0].startsWith("المستخدم: لخص لي التقرير"), `unexpected first line: ${history[0]}`);
+  check(history[1].startsWith("المساعد: الملخص في ثلاث نقاط"), `the assistant turn was dropped: ${history[1]}`);
+  check(!history.some((line) => line.includes("خليها بكرة")), "the current message was sent twice");
+});
+
+Deno.test("a staged turn settles exactly once, after it runs", async () => {
+  const { llm } = scriptedLlm({
+    understand: UNDERSTOOD,
+    plan: '{"steps":[]}',
+    report: "ما اتعملش أي خطوة.",
+  });
+  const calls: string[] = [];
+  const billing: StagedBillingPort = {
+    enabled: true,
+    reserve: async (input) => {
+      calls.push(`reserve:${input.inputTokensUpperBound}:${input.outputTokensUpperBound}`);
+      return true;
+    },
+    finalize: async (input) => {
+      calls.push(`finalize:${input.status}:${input.inputTokens}:${input.outputTokens}`);
+    },
+  };
+  const billed = await runBilledStagedTurn({ ...BASE, llm }, billing, { env: () => "user-1" });
+
+  check(billed.ran && billed.settled, "the turn did not run and settle");
+  check(billed.outcome?.status === "answered", `unexpected status: ${billed.outcome?.status}`);
+  check(calls.length === 2, `expected one hold and one settlement, got ${calls.length}: ${calls.join(" | ")}`);
+  check(calls[0].startsWith("reserve:"), "the hold was not taken before the turn");
+  const [, status, inputTokens, outputTokens] = calls[1].split(":");
+  check(status === "completed", `the turn settled as ${status}`);
+  check(Number(inputTokens) > 0 && Number(outputTokens) > 0, "the settlement carried no tokens for a turn that ran");
+});
+
+Deno.test("a failed staged turn settles once and is not charged", async () => {
+  const { llm } = scriptedLlm({ understand: "not json at all" });
+  const calls: string[] = [];
+  const billing: StagedBillingPort = {
+    enabled: true,
+    reserve: async () => {
+      calls.push("reserve");
+      return true;
+    },
+    finalize: async (input) => {
+      calls.push(`finalize:${input.status}:${input.inputTokens}:${input.outputTokens}`);
+    },
+  };
+  const billed = await runBilledStagedTurn({ ...BASE, llm }, billing, { env: () => "user-1" });
+
+  check(billed.outcome?.status === "failed", `unexpected status: ${billed.outcome?.status}`);
+  check(calls.length === 2, `expected one hold and one settlement, got ${calls.join(" | ")}`);
+  check(calls[1] === "finalize:failed:0:0", `a failed turn was charged: ${calls[1]}`);
+});
+
+Deno.test("nothing is held or settled while billing is paused", async () => {
+  const { llm } = scriptedLlm({ understand: UNDERSTOOD, plan: '{"steps":[]}', report: "ما اتعملش أي خطوة." });
+  const calls: string[] = [];
+  const billing: StagedBillingPort = {
+    enabled: false,
+    reserve: async () => {
+      calls.push("reserve");
+      return true;
+    },
+    finalize: async () => {
+      calls.push("finalize");
+    },
+  };
+  const billed = await runBilledStagedTurn({ ...BASE, llm }, billing, { env: () => "user-1" });
+
+  check(billed.ran && !billed.settled, "a paused-billing turn did not run, or claimed to have settled");
+  check(calls.length === 0, `billing was touched while paused: ${calls.join(" | ")}`);
+});
+
+Deno.test("a refused hold leaves the turn to today's path", async () => {
+  const { llm, calls: modelCalls } = scriptedLlm({ understand: UNDERSTOOD });
+  const calls: string[] = [];
+  const billing: StagedBillingPort = {
+    enabled: true,
+    reserve: async () => {
+      calls.push("reserve");
+      return false;
+    },
+    finalize: async () => {
+      calls.push("finalize");
+    },
+  };
+  const billed = await runBilledStagedTurn({ ...BASE, llm }, billing, { env: () => "user-1" });
+
+  check(billed.ran === false && billed.outcome === null, "the turn ran without a hold");
+  check(calls.length === 1 && calls[0] === "reserve", `unexpected billing calls: ${calls.join(" | ")}`);
+  check(modelCalls.length === 0, "the loop spent a model call on a turn it could not pay for");
+});
+
+Deno.test("the router's bound approval is built only from an envelope bound to this exact request", async () => {
+  const rpcCalls: Array<Record<string, unknown>> = [];
+  const supabase = {
+    rpc: async (name: string, args: Record<string, unknown>) => {
+      rpcCalls.push({ name, ...args });
+      return { data: true, error: null };
+    },
+  };
+  const requestId = "3f1c9d2e-4b6a-4c1d-9e2f-1a2b3c4d5e6f";
+  const envelope = { approvalRequestId: requestId, approvalOriginalText: "امسح الرسالة" };
+
+  const bound = boundConnectorApproval({
+    supabase,
+    userId: "user-1",
+    requestId,
+    requestText: "امسح الرسالة",
+    ...envelope,
+  });
+  check(bound, "a bound envelope produced no approval");
+  check(bound?.requestId === requestId, "the approval does not carry the request id the family checks");
+  check(bound?.userOperation === "امسح الرسالة", "the approval is not bound to the user's own words");
+  check(await bound?.consume() === true, "a valid approval was not consumed");
+  check(
+    rpcCalls[0]?.name === "suly_consume_connector_approval"
+      && rpcCalls[0]?.p_request_id === requestId
+      && rpcCalls[0]?.p_user_id === "user-1",
+    "the approval was consumed through a different path than the connector path",
+  );
+
+  const wrongText = boundConnectorApproval({
+    supabase,
+    userId: "user-1",
+    requestId,
+    requestText: "امسح الملف",
+    ...envelope,
+  });
+  check(wrongText === undefined, "an envelope for a different operation was accepted as an approval");
+
+  const wrongRequest = boundConnectorApproval({
+    supabase,
+    userId: "user-1",
+    requestId: "8c2b7a1e-9d3f-4e5a-8b6c-7d8e9f0a1b2c",
+    requestText: "امسح الرسالة",
+    ...envelope,
+  });
+  check(wrongRequest === undefined, "an envelope for a different request was accepted as an approval");
+
+  const legacyBoolean = boundConnectorApproval({
+    supabase,
+    userId: "user-1",
+    requestId,
+    requestText: "امسح الرسالة",
+    approvalRequestId: true,
+    approvalOriginalText: "امسح الرسالة",
+  });
+  check(legacyBoolean === undefined, "a legacy boolean was accepted as an approval");
+
+  const failedConsume = boundConnectorApproval({
+    supabase: { rpc: async () => ({ data: false, error: null }) },
+    userId: "user-1",
+    requestId,
+    requestText: "امسح الرسالة",
+    ...envelope,
+  });
+  check(await failedConsume?.consume() === false, "an already-used approval reported a successful consume");
+});
+
+Deno.test("the approval reaches the skill context untouched", () => {
+  const approval = {
+    requestId: "req-1",
+    approvalRequestId: "req-1",
+    approvalOriginalText: "امسح الرسالة",
+    userOperation: "امسح الرسالة",
+    consume: async () => true,
+  };
+  const withApproval = stagedSkillContext({ ...BASE, approval }) as unknown as Record<string, unknown>;
+  check(withApproval.approval === approval, "the context does not carry the router's approval object itself");
+
+  const withoutApproval = stagedSkillContext(BASE) as unknown as Record<string, unknown>;
+  check(withoutApproval.approval === undefined, "a turn with no approval still carries one");
+});
