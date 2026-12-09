@@ -1,0 +1,509 @@
+// One test per GitHub skill, plus the rules that hold across the family.
+//
+// The tests drive the real registry, the real runner and the real connected-account path. Only the
+// network is stubbed, so the tool slug and the exact arguments each skill sends are asserted as
+// they would leave the function.
+//
+// The Composio helpers call `fetch` themselves, so each harness installs its stub as the global
+// fetch for the duration of the test; every test builds its own harness, and nothing here needs a
+// real network. A test that reaches an unstubbed call throws instead of silently passing.
+import { assert, assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { GITHUB_SKILLS } from "./github.ts";
+import { SKILLS, skillAgentTools } from "../registry.ts";
+import { runSkill } from "../runner.ts";
+import { runAgentLoop } from "../../agent/orchestrator.ts";
+import { runGithubTool, splitRepo } from "../lib/github_api.ts";
+import type { SkillContext } from "../types.ts";
+
+const QA_UID = "d3bf43e3-2032-4b96-90cf-e5328dff58e7";
+const COMPOSIO_KEY = "qa-composio-key";
+const COMPOSIO_HOST = "https://backend.composio.dev/api";
+const REPO = { owner: "eslammohamedk123450-netizen", repo: "smsm-ai" };
+
+type Call = { url: string; method: string; body: string | null };
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+function connectedAccount(index: number) {
+  return { id: `ca-github-${index}`, toolkit: { slug: "github" }, status: "ACTIVE", is_disabled: false };
+}
+
+interface HarnessOptions {
+  /** How many active GitHub connections the person has. 0 means he never connected it. */
+  accounts?: number;
+  /** false leaves the skill context without a database handle, as a misconfigured runtime would. */
+  connectionService?: boolean;
+}
+
+type Handler = (args: Record<string, unknown>) => unknown;
+
+function harness(handlers: Record<string, Handler>, options: HarnessOptions = {}) {
+  const calls: Call[] = [];
+  const accounts = options.accounts ?? 1;
+  const httpFetch = async (input: string | URL | Request, init: RequestInit = {}) => {
+    const call: Call = {
+      url: String(input),
+      method: String(init.method ?? "GET").toUpperCase(),
+      body: typeof init.body === "string" ? init.body : null,
+    };
+    calls.push(call);
+    if (call.url.includes("/v3.1/connected_accounts")) {
+      return json({ items: Array.from({ length: accounts }, (_value, index) => connectedAccount(index)) });
+    }
+    const match = /\/v3\.1\/tools\/execute\/([A-Z_]+)$/.exec(call.url);
+    if (match) {
+      const handler = handlers[match[1]];
+      const args = call.body ? (JSON.parse(call.body).arguments ?? {}) : {};
+      if (!handler) return json({ successful: false, error: `unexpected tool ${match[1]}` });
+      return json({ successful: true, data: handler(args) });
+    }
+    return null;
+  };
+  (globalThis as unknown as { fetch: typeof fetch }).fetch = httpFetch as unknown as typeof fetch;
+  const ctx = {
+    supabase: options.connectionService === false
+      ? {}
+      : { rpc: async (name: string) => (name === "suly_service_get_composio_api_key" ? { data: COMPOSIO_KEY, error: null } : { data: null, error: { message: "unknown" } }) },
+    userId: QA_UID,
+  } as unknown as SkillContext;
+  return { ctx, calls };
+}
+
+function executeCalls(calls: Call[]): Call[] {
+  return calls.filter((call) => call.url.includes("/tools/execute/"));
+}
+
+function executeCall(calls: Call[], slug: string): Call | undefined {
+  return calls.find((call) => call.url.endsWith(`/v3.1/tools/execute/${slug}`));
+}
+
+function argsOf(call: Call): Record<string, unknown> {
+  return JSON.parse(String(call.body)).arguments ?? {};
+}
+
+const REPO_PAYLOAD = {
+  full_name: `${REPO.owner}/${REPO.repo}`,
+  description: "مساعد عربي",
+  private: true,
+  default_branch: "release/v1",
+  html_url: `https://github.com/${REPO.owner}/${REPO.repo}`,
+  stargazers_count: 3,
+};
+
+// ---------------------------------------------------------------------------
+// act: reads
+// ---------------------------------------------------------------------------
+
+Deno.test("github.search_repos sends the words and a bounded page through the named tool", async () => {
+  const h = harness({ GITHUB_SEARCH_REPOSITORIES: () => ({ items: [REPO_PAYLOAD] }) });
+  const result = await runSkill("github.search_repos", { q: "smsm-ai", per_page: 5 }, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  const call = executeCall(h.calls, "GITHUB_SEARCH_REPOSITORIES");
+  assert(call, "the search tool must be the one called");
+  const args = argsOf(call);
+  assertEquals(args.q, "smsm-ai");
+  assertEquals(args.per_page, 5);
+  const data = result.data as { repos: Array<{ fullName: string; private: boolean }> };
+  assertEquals(data.repos.length, 1);
+  assertEquals(data.repos[0].fullName, `${REPO.owner}/${REPO.repo}`);
+  assertEquals(data.repos[0].private, true);
+});
+
+Deno.test("github.search_repos refuses an empty query and calls nothing", async () => {
+  const h = harness({});
+  const result = await runSkill("github.search_repos", { q: "   " }, h.ctx);
+  assertEquals(result.ok, false);
+  assertEquals(result.refused, "no_query");
+  assertEquals(h.calls.length, 0);
+});
+
+Deno.test("github.read_file decodes the base64 GitHub answers with and returns the text", async () => {
+  const content = "export const answer = 42;\n";
+  const h = harness({
+    GITHUB_GET_REPOSITORY_CONTENT: () => ({
+      path: "src/answer.ts",
+      encoding: "base64",
+      content: btoa(content),
+      type: "file",
+    }),
+  });
+  const result = await runSkill("github.read_file", { ...REPO, path: "src/answer.ts" }, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  const args = argsOf(executeCall(h.calls, "GITHUB_GET_REPOSITORY_CONTENT")!);
+  assertEquals(args.owner, REPO.owner);
+  assertEquals(args.repo, REPO.repo);
+  assertEquals(args.path, "src/answer.ts");
+  assertEquals(args.ref, undefined, "no ref means the repository's default branch");
+  assertStringIncludes(result.text, "export const answer = 42;");
+  assertEquals((result.data as { text: string }).text, content);
+});
+
+Deno.test("github.read_file passes the branch it was asked for, and refuses a binary file", async () => {
+  const binary = String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02, 0x03);
+  const h = harness({
+    GITHUB_GET_REPOSITORY_CONTENT: () => ({ path: "logo.png", encoding: "base64", content: btoa(binary) }),
+  });
+  const result = await runSkill("github.read_file", { ...REPO, path: "logo.png", ref: "feat/x" }, h.ctx);
+  assertEquals(result.ok, false);
+  assertEquals(result.refused, "binary_file");
+  const args = argsOf(executeCall(h.calls, "GITHUB_GET_REPOSITORY_CONTENT")!);
+  assertEquals(args.ref, "feat/x");
+});
+
+Deno.test("github.list_issues drops pull requests, because GitHub returns them in the same list", async () => {
+  const h = harness({
+    GITHUB_LIST_REPOSITORY_ISSUES: () => ({
+      items: [
+        { number: 7, title: "الشاشة فاضية", state: "open", html_url: "https://github.com/o/r/issues/7", user: { login: "eslam" }, comments: 2 },
+        { number: 8, title: "PR not an issue", state: "open", pull_request: { url: "https://api.github.com/pulls/8" } },
+      ],
+    }),
+  });
+  const result = await runSkill("github.list_issues", { ...REPO }, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  const args = argsOf(executeCall(h.calls, "GITHUB_LIST_REPOSITORY_ISSUES")!);
+  assertEquals(args.state, "open");
+  const data = result.data as { issues: Array<{ number: number }> };
+  assertEquals(data.issues.length, 1);
+  assertEquals(data.issues[0].number, 7);
+  assertStringIncludes(result.text, "الشاشة فاضية");
+  assertStringIncludes(result.text, "بول ريكوست");
+});
+
+Deno.test("github.list_pull_requests asks for the state it was given", async () => {
+  const h = harness({
+    GITHUB_LIST_PULL_REQUESTS: () => ({
+      items: [{ number: 12, title: "skills: github", state: "open", draft: false, head: { ref: "feat/skills-github" }, base: { ref: "release/v1" } }],
+    }),
+  });
+  const result = await runSkill("github.list_pull_requests", { ...REPO, state: "all" }, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  const args = argsOf(executeCall(h.calls, "GITHUB_LIST_PULL_REQUESTS")!);
+  assertEquals(args.state, "all");
+  const data = result.data as { pulls: Array<{ number: number; head: string }> };
+  assertEquals(data.pulls[0].head, "feat/skills-github");
+  assertStringIncludes(result.text, "feat/skills-github → release/v1");
+});
+
+// ---------------------------------------------------------------------------
+// approve: writes
+// ---------------------------------------------------------------------------
+
+Deno.test("github.open_issue creates the issue he described and assigns it to nobody", async () => {
+  const h = harness({
+    GITHUB_CREATE_AN_ISSUE: () => ({ number: 21, html_url: "https://github.com/o/r/issues/21", state: "open" }),
+  });
+  const result = await runSkill("github.open_issue", { ...REPO, title: "الشاشة فاضية", body: "بعد آخر تحديث" }, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  const args = argsOf(executeCall(h.calls, "GITHUB_CREATE_AN_ISSUE")!);
+  assertEquals(args.title, "الشاشة فاضية");
+  assertEquals(args.body, "بعد آخر تحديث");
+  assertEquals(args.assignees, undefined, "an issue must never be handed to someone he did not name");
+  assertEquals(args.assignee, undefined);
+  assertEquals((result.data as { number: number }).number, 21);
+  assertStringIncludes(result.text, "https://github.com/o/r/issues/21");
+});
+
+Deno.test("github.open_issue refuses a title that is not there", async () => {
+  const h = harness({});
+  const result = await runSkill("github.open_issue", { ...REPO, title: "  " }, h.ctx);
+  assertEquals(result.ok, false);
+  assertEquals(result.refused, "no_title");
+  assertEquals(h.calls.length, 0);
+});
+
+Deno.test("github.comment sends the issue number and the words, and nothing else", async () => {
+  const h = harness({ GITHUB_CREATE_AN_ISSUE_COMMENT: () => ({ html_url: "https://github.com/o/r/issues/7#issuecomment-1" }) });
+  const result = await runSkill("github.comment", { ...REPO, issue_number: 7, body: "اتصلح في الفرع" }, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  const args = argsOf(executeCall(h.calls, "GITHUB_CREATE_AN_ISSUE_COMMENT")!);
+  assertEquals(args.issue_number, 7);
+  assertEquals(args.body, "اتصلح في الفرع");
+  assertEquals(args.owner, REPO.owner);
+});
+
+Deno.test("github.comment refuses without an issue number", async () => {
+  const h = harness({});
+  const result = await runSkill("github.comment", { ...REPO, body: "كلام" }, h.ctx);
+  assertEquals(result.ok, false);
+  assertEquals(result.refused, "no_issue");
+  assertEquals(h.calls.length, 0);
+});
+
+Deno.test("github.commit_file refuses a commit with no branch named, and calls nothing", async () => {
+  const h = harness({});
+  const result = await runSkill("github.commit_file", {
+    ...REPO,
+    path: "README.md",
+    content: "نص",
+    message: "docs: تحديث",
+  }, h.ctx);
+  assertEquals(result.ok, false);
+  assertEquals(result.refused, "no_branch");
+  assertEquals(h.calls.length, 0, "a commit with no branch must not reach the network");
+});
+
+Deno.test("github.commit_file refuses the repository's default branch after reading it, and writes nothing", async () => {
+  const h = harness({
+    GITHUB_GET_A_REPOSITORY: () => REPO_PAYLOAD,
+    GITHUB_CREATE_OR_UPDATE_FILE_CONTENTS: () => ({ commit: { sha: "abc", html_url: "https://github.com/o/r/commit/abc" } }),
+  });
+  const result = await runSkill("github.commit_file", {
+    ...REPO,
+    branch: "release/v1",
+    path: "README.md",
+    content: "نص",
+    message: "docs: تحديث",
+  }, h.ctx);
+  assertEquals(result.ok, false);
+  assertEquals(result.refused, "default_branch");
+  assertEquals(executeCall(h.calls, "GITHUB_GET_A_REPOSITORY") !== undefined, true, "the default branch is read, not assumed");
+  assertEquals(executeCall(h.calls, "GITHUB_CREATE_OR_UPDATE_FILE_CONTENTS"), undefined, "nothing is written to the default branch");
+});
+
+Deno.test("github.commit_file refuses when the default branch cannot be read, instead of guessing", async () => {
+  const h = harness({ GITHUB_GET_A_REPOSITORY: () => ({}) });
+  const result = await runSkill("github.commit_file", {
+    ...REPO,
+    branch: "feat/x",
+    path: "README.md",
+    content: "نص",
+    message: "docs: تحديث",
+  }, h.ctx);
+  assertEquals(result.ok, false);
+  assertEquals(result.refused, "unknown_default_branch");
+  assertEquals(executeCall(h.calls, "GITHUB_CREATE_OR_UPDATE_FILE_CONTENTS"), undefined);
+});
+
+Deno.test("github.commit_file commits to the working branch and names it in the request", async () => {
+  const h = harness({
+    GITHUB_GET_A_REPOSITORY: () => REPO_PAYLOAD,
+    GITHUB_CREATE_OR_UPDATE_FILE_CONTENTS: () => ({ commit: { sha: "abc123", html_url: "https://github.com/o/r/commit/abc123" } }),
+  });
+  const result = await runSkill("github.commit_file", {
+    ...REPO,
+    branch: "feat/skills-github",
+    path: "docs/github.md",
+    content: "# GitHub\n",
+    message: "docs: add github notes",
+  }, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  const args = argsOf(executeCall(h.calls, "GITHUB_CREATE_OR_UPDATE_FILE_CONTENTS")!);
+  assertEquals(args.branch, "feat/skills-github");
+  assertEquals(args.path, "docs/github.md");
+  assertEquals(args.content, "# GitHub\n");
+  assertEquals(args.message, "docs: add github notes");
+  assertEquals(args.author__name, undefined, "a commit must not be made to look like someone else's");
+  assertEquals(args.committer__name, undefined);
+  assertEquals((result.data as { commit_sha: string }).commit_sha, "abc123");
+});
+
+// ---------------------------------------------------------------------------
+// hand_back: steps, never actions
+// ---------------------------------------------------------------------------
+
+const HAND_BACK_INPUT: Record<string, Record<string, unknown>> = {
+  "github.merge_pr": { ...REPO, pull_number: 12 },
+  "github.create_release": { ...REPO, tag: "v1.2.0", title: "الإصدار" },
+  "github.fork_repo": { ...REPO },
+  "github.delete_branch": { ...REPO, branch: "feat/old" },
+  "github.change_repo_settings": { ...REPO, change: "يبقى خاص" },
+  "github.manage_collaborators": { ...REPO, login: "octocat", permission: "write" },
+  "github.manage_secrets": { ...REPO, secret_name: "SUPABASE_SERVICE_ROLE_KEY" },
+};
+
+Deno.test("every hand_back skill returns steps and makes no call at all", async () => {
+  for (const [id, input] of Object.entries(HAND_BACK_INPUT)) {
+    const h = harness({});
+    const result = await runSkill(id, input, h.ctx);
+    assertEquals(result.ok, true, `${id}: ${result.text}`);
+    assertEquals(h.calls.length, 0, `${id} must not reach the network`);
+    assertStringIncludes(result.text, "ما ");
+    assertEquals((result.data as { handoff: boolean }).handoff, true, id);
+  }
+});
+
+Deno.test("github.merge_pr gives the pull request page and the exact command, and merges nothing", async () => {
+  const h = harness({});
+  const result = await runSkill("github.merge_pr", { ...REPO, pull_number: 12 }, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  assertStringIncludes(result.text, `https://github.com/${REPO.owner}/${REPO.repo}/pull/12`);
+  assertStringIncludes(result.text, `gh pr merge 12 --repo ${REPO.owner}/${REPO.repo}`);
+  assertStringIncludes(result.text, "ما دمجتش");
+  assertEquals(executeCalls(h.calls).length, 0);
+});
+
+Deno.test("github.delete_branch warns that the commits do not come back", async () => {
+  const result = await runSkill("github.delete_branch", { ...REPO, branch: "feat/old" }, harness({}).ctx);
+  assertEquals(result.ok, true, result.text);
+  assertStringIncludes(result.text, "git push origin --delete feat/old");
+  assertStringIncludes(result.text, "مش بيرجع");
+});
+
+Deno.test("github.manage_secrets never asks for the secret value and refuses a name that is not one", async () => {
+  const h = harness({});
+  const result = await runSkill("github.manage_secrets", { ...REPO, secret_name: "SUPABASE_SERVICE_ROLE_KEY" }, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  assertStringIncludes(result.text, "مش محتاج أشوفها");
+  assertEquals(h.calls.length, 0);
+  const bad = await runSkill("github.manage_secrets", { ...REPO, secret_name: "my secret" }, h.ctx);
+  assertEquals(bad.ok, false);
+  assertEquals(bad.refused, "bad_secret_name");
+});
+
+// ---------------------------------------------------------------------------
+// The shape that holds across the family
+// ---------------------------------------------------------------------------
+
+Deno.test("every GitHub skill declares a tier, and the tier matches what it is allowed to do", () => {
+  assertEquals(GITHUB_SKILLS.length, 14);
+  const tiers = { act: 0, approve: 0, hand_back: 0 };
+  for (const skill of GITHUB_SKILLS) {
+    assert(skill.tier, `${skill.id} has no tier`);
+    tiers[skill.tier] += 1;
+    assert(skill.notes, `${skill.id} has no notes`);
+    if (skill.tier === "hand_back") {
+      assertEquals(skill.toolPath, undefined, `${skill.id} hands back and must not name a tool`);
+      assertEquals(skill.effect, "read");
+      assertEquals(skill.requiresApproval ?? false, false);
+    } else {
+      assert(skill.toolPath, `${skill.id} reaches a tool with no toolPath`);
+      assert(/^composio:GITHUB_[A-Z_]+$/.test(String(skill.toolPath)), `${skill.id}: ${skill.toolPath}`);
+    }
+    if (skill.tier === "approve") {
+      assertEquals(skill.effect, "write", skill.id);
+      assertEquals(skill.requiresApproval, true, `${skill.id} must be approval-gated`);
+    } else {
+      assertEquals(skill.effect, "read", skill.id);
+    }
+  }
+  assertEquals(tiers, { act: 4, approve: 3, hand_back: 7 });
+});
+
+Deno.test("the planner sees fourteen GitHub skills and only the three writes are gated", () => {
+  const tools = skillAgentTools().filter((tool) => tool.name.startsWith("github."));
+  assertEquals(tools.length, 14);
+  assertEquals(
+    tools.filter((tool) => tool.requiresApproval === true).map((tool) => tool.name).sort(),
+    ["github.comment", "github.commit_file", "github.open_issue"],
+  );
+  assertEquals(SKILLS.filter((skill) => skill.family === "github").length, 14);
+});
+
+Deno.test("the agent loop stops every GitHub write until the person approves it", async () => {
+  for (const tool of ["github.open_issue", "github.comment", "github.commit_file"]) {
+    let executions = 0;
+    const result = await runAgentLoop({
+      messages: [{ role: "user", content: "افتح إيشو في الريبو" }],
+      tools: skillAgentTools(),
+      plan: async () => ({
+        action: "tool" as const,
+        tool,
+        input: { ...REPO, title: "إيشو", body: "نص", issue_number: 7, branch: "feat/x", path: "a.md", content: "ن", message: "m" },
+      }),
+      execute: async () => {
+        executions += 1;
+        return { ok: true };
+      },
+    });
+    assertEquals(result.status, "needs_confirmation", tool);
+    assertEquals((result as { tool?: string }).tool, tool);
+    assertEquals(executions, 0, `${tool} must not run before approval`);
+  }
+});
+
+Deno.test("the agent loop runs a GitHub read skill and keeps what came back", async () => {
+  const h = harness({ GITHUB_LIST_PULL_REQUESTS: () => ({ items: [{ number: 12, title: "skills: github", state: "open" }] }) });
+  const executed: string[] = [];
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "فيه بول ريكوستات مفتوحة؟" }],
+    tools: skillAgentTools(),
+    plan: async (_messages, _tools, step) =>
+      step === 0
+        ? { action: "tool", tool: "github.list_pull_requests", input: { ...REPO } }
+        : { action: "respond", answer: "فيه بول ريكوست واحد مفتوح." },
+    execute: async (tool, input) => {
+      executed.push(tool);
+      return await runSkill(tool, input, h.ctx);
+    },
+  });
+  assertEquals(result.status, "completed", JSON.stringify(result).slice(0, 200));
+  assertEquals(executed, ["github.list_pull_requests"]);
+  assertEquals(result.status === "completed" && result.answer, "فيه بول ريكوست واحد مفتوح.");
+});
+
+Deno.test("a slug outside the reviewed list cannot be reached, so merge and release have no path", async () => {
+  const h = harness({});
+  const blocked = [
+    "GITHUB_MERGE_A_PULL_REQUEST",
+    "GITHUB_CREATE_A_RELEASE",
+    "GITHUB_CREATE_A_FORK",
+    "GITHUB_UPDATE_A_REPOSITORY",
+    "GITHUB_ADD_A_REPOSITORY_COLLABORATOR",
+    "GITHUB_CREATE_OR_UPDATE_A_REPOSITORY_SECRET",
+    "GITHUB_DELETE_BRANCH_PROTECTION",
+  ];
+  for (const slug of blocked) {
+    let failure: unknown = null;
+    try {
+      await runGithubTool(h.ctx as never, slug, { owner: REPO.owner, repo: REPO.repo });
+    } catch (error) {
+      failure = error;
+    }
+    assertEquals(failure instanceof Error, true, `${slug} must be refused`);
+    assertEquals((failure as Error).message, "tool_not_allowed", slug);
+  }
+  assertEquals(executeCalls(h.calls).length, 0, "no unreviewed tool may reach the network");
+});
+
+Deno.test("a GitHub skill refuses when his account is not connected, and calls no tool", async () => {
+  const h = harness({}, { accounts: 0 });
+  const result = await runSkill("github.list_pull_requests", { ...REPO }, h.ctx);
+  assertEquals(result.ok, false);
+  assertEquals(result.refused, "not_connected");
+  assertStringIncludes(result.text, "اربط");
+  assertEquals(executeCalls(h.calls).length, 0);
+});
+
+Deno.test("two connected accounts refuse rather than guessing which one is his", async () => {
+  const h = harness({}, { accounts: 2 });
+  const result = await runSkill("github.open_issue", { ...REPO, title: "إيشو" }, h.ctx);
+  assertEquals(result.ok, false);
+  assertEquals(result.refused, "ambiguous_account");
+  assertEquals(executeCalls(h.calls).length, 0);
+});
+
+Deno.test("a missing connection service is said in words, not as a tool failure", async () => {
+  const h = harness({}, { connectionService: false });
+  const result = await runSkill("github.list_issues", { ...REPO }, h.ctx);
+  assertEquals(result.ok, false);
+  assertEquals(result.refused, "no_connection_service");
+  assertStringIncludes(result.text, "مش مضبوطة");
+  assertEquals(h.calls.length, 0);
+});
+
+Deno.test("every GitHub call goes to the connected-account service, never a shared deployment token", async () => {
+  const h = harness({
+    GITHUB_GET_A_REPOSITORY: () => REPO_PAYLOAD,
+    GITHUB_CREATE_OR_UPDATE_FILE_CONTENTS: () => ({ commit: { sha: "abc" } }),
+  });
+  await runSkill("github.commit_file", { ...REPO, branch: "feat/x", path: "a.md", content: "ن", message: "m" }, h.ctx);
+  assert(h.calls.length > 0);
+  for (const call of h.calls) assert(call.url.startsWith(COMPOSIO_HOST), `unexpected host in ${call.url}`);
+});
+
+Deno.test("a repository name that is not a plain owner/repo is refused before any call", async () => {
+  assertEquals(splitRepo("owner/repo", ""), { owner: "owner", repo: "repo" });
+  assertEquals(splitRepo("owner", "repo"), { owner: "owner", repo: "repo" });
+  assertEquals(splitRepo("owner/repo.git", ""), { owner: "owner", repo: "repo" });
+  assertEquals(splitRepo("../etc", "passwd"), null);
+  assertEquals(splitRepo("owner", "repo?x=1"), null);
+  assertEquals(splitRepo("", "repo"), null);
+  const h = harness({});
+  const result = await runSkill("github.list_issues", { owner: "../etc", repo: "passwd" }, h.ctx);
+  assertEquals(result.ok, false);
+  assertEquals(result.refused, "bad_repo");
+  assertEquals(h.calls.length, 0);
+});

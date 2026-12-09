@@ -1,0 +1,773 @@
+// GitHub: the person's own connected GitHub account, through named Composio tool slugs.
+//
+// Three tiers, stated in each skill rather than implied by its description:
+//   act        a `read` skill, runs alone (search repositories, read a file, list issues, list PRs)
+//   approve    a `write` skill, refused by the agent loop until the person approves the preview
+//              (open an issue, comment, commit to a working branch)
+//   hand_back  runs nothing at all: it returns the exact steps for merge, release, fork, deleting a
+//              branch and anything that changes repository settings, visibility, collaborators or
+//              secrets, so those never happen because an agent decided to
+//
+// Every skill runs on HIS connected account, never on a shared deployment credential: with no
+// active GitHub connection the skill refuses and says so, and two connections refuse rather than
+// guessing which account is his.
+//
+// Two defaults are forced because the alternative would be silent damage:
+//   - a commit always names its branch, and refuses when that branch is the repository's default
+//     branch, because `GITHUB_CREATE_OR_UPDATE_FILE_CONTENTS` falls back to the default branch when
+//     `branch` is missing;
+//   - a commit never sends an author or committer override, so the commit is attributed to the
+//     account that is actually signed in and cannot be made to look like someone else's work.
+import { fail, int, str, type SkillResult, type SkillSpec } from "../types.ts";
+import {
+  clampInt,
+  commitOf,
+  defaultBranchOf,
+  fileTextOf,
+  GithubError,
+  normalizeIssue,
+  normalizePull,
+  normalizeRepo,
+  recordList,
+  repoWebUrl,
+  runGithubTool,
+  splitRepo,
+  type GithubContext,
+  type IssueSummary,
+  type PullSummary,
+  type RepoSummary,
+} from "../lib/github_api.ts";
+
+const NOT_CONNECTED =
+  "محتاج تربط حساب GitHub بتاعك الأول عشان أقدر أشتغل على الريبوهات. اربطه من شاشة التطبيقات المتصلة، وبعدها ارجع لي.";
+const AMBIGUOUS_ACCOUNT =
+  "فيه أكتر من حساب GitHub متصل، ومش عارف أشتغل على أنهي واحد. سيب حساب واحد متصل وجرب تاني.";
+const NO_SERVICE =
+  "خدمة التطبيقات المتصلة مش مضبوطة على السيرفر دلوقتي، فمش قادر أوصل لحساب GitHub بتاعك. ما عملتش حاجة.";
+const TOOL_NOT_ALLOWED = "الأداة دي مش مسموحة للوكيل، فما عملتش حاجة.";
+const TOOL_FAILED =
+  "GitHub رفض الطلب أو مش راضي يرد دلوقتي، فما اتعملش حاجة. جرّب تاني بعد شوية، ولو الحكاية كررت راجع صلاحيات الحساب المتصل.";
+const BAD_REPO = "محتاج اسم الريبو بصيغة owner/repo، زي eslammohamedk123450-netizen/smsm-ai.";
+
+/** One place that turns a connection or tool failure into the sentence the person reads. */
+function refusal(error: unknown): SkillResult {
+  if (error instanceof GithubError) {
+    if (error.failure === "not_connected") return fail(NOT_CONNECTED, "not_connected");
+    if (error.failure === "ambiguous_account") return fail(AMBIGUOUS_ACCOUNT, "ambiguous_account");
+    if (error.failure === "tool_not_allowed") return fail(TOOL_NOT_ALLOWED, "tool_not_allowed");
+    if (error.failure === "no_connection_service") return fail(NO_SERVICE, "no_connection_service");
+  }
+  return fail(TOOL_FAILED, "tool_failed");
+}
+
+function repoOf(input: Record<string, unknown>): { owner: string; repo: string } | null {
+  return splitRepo(input.owner, input.repo);
+}
+
+function repoLine(repo: RepoSummary): string {
+  const visibility = repo.private ? "خاص" : "عام";
+  const stars = repo.stars === null ? "" : ` — ${repo.stars} نجمة`;
+  const description = repo.description ? ` — ${repo.description}` : "";
+  return `- ${repo.fullName || "(بدون اسم)"} (${visibility}${stars})${description}`;
+}
+
+function issueLine(issue: IssueSummary): string {
+  const number = issue.number === null ? "#?" : `#${issue.number}`;
+  const author = issue.author ? ` — ${issue.author}` : "";
+  return `- ${number} [${issue.state}] ${issue.title}${author}`;
+}
+
+function pullLine(pull: PullSummary): string {
+  const number = pull.number === null ? "#?" : `#${pull.number}`;
+  const draft = pull.draft ? " (مسودة)" : "";
+  const branches = pull.head && pull.base ? ` — ${pull.head} → ${pull.base}` : "";
+  return `- ${number} [${pull.state}]${draft} ${pull.title}${branches}`;
+}
+
+/** The steps a person needs to do something the agent must not do, and nothing else. */
+function handoff(text: string, data: Record<string, unknown>): SkillResult {
+  return { ok: true, text, data: { handoff: true, ...data } };
+}
+
+export const GITHUB_SKILLS: SkillSpec[] = [
+  // -------------------------------------------------------------------------
+  // act: reads, alone
+  // -------------------------------------------------------------------------
+  {
+    id: "github.search_repos",
+    title: "بحث في ريبوهات GitHub",
+    family: "github",
+    description:
+      "يبحث في ريبوهات GitHub بكلمة أو بفلتر زي user:اسم أو language:typescript. استخدمها لما يسأل المستخدم عن ريبو بالاسم أو يدور على مشروع.",
+    runner: "llm",
+    effect: "read",
+    tier: "act",
+    toolPath: "composio:GITHUB_SEARCH_REPOSITORIES",
+    props: {
+      q: str("كلمة البحث بصيغة GitHub، زي smsm-ai أو user:eslammohamedk123450-netizen"),
+      per_page: int("عدد النتائج (1-30)"),
+    },
+    required: ["q"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github",
+    status: "ported_needs_key",
+    needs: ["a connected GitHub account"],
+    notes: "قراءة فقط: تعمل لوحدها. البحث على كل GitHub، ولو عايز ريبوهاته بس يضيف user:اسم الحساب.",
+    run: async (input, ctx) => {
+      const query = String(input.q ?? "").trim();
+      if (!query) return fail("محتاج الكلمة اللي أدور بيها.", "no_query");
+      let payload: unknown;
+      try {
+        payload = await runGithubTool(ctx as GithubContext, "GITHUB_SEARCH_REPOSITORIES", {
+          q: query,
+          per_page: clampInt(input.per_page, 10, 1, 30),
+        });
+      } catch (error) {
+        return refusal(error);
+      }
+      const repos = recordList(payload, ["items", "repositories", "repos", "result"]).map(normalizeRepo)
+        .filter((repo) => repo.fullName);
+      const head = repos.length === 0
+        ? `مفيش ريبو ظهر لـ «${query}».`
+        : `لقيت ${repos.length} ريبو لـ «${query}».`;
+      return {
+        ok: true,
+        text: repos.length === 0 ? head : `${head}\n${repos.map(repoLine).join("\n")}`,
+        data: { query, repos },
+      };
+    },
+  },
+  {
+    id: "github.read_file",
+    title: "قراءة ملف من ريبو",
+    family: "github",
+    description:
+      "يقرأ محتوى ملف نصي من ريبو GitHub، أو من فرع معيّن. استخدمها لما يسأل المستخدم عن كود أو محتوى ملف في ريبوهاته.",
+    runner: "llm",
+    effect: "read",
+    tier: "act",
+    toolPath: "composio:GITHUB_GET_REPOSITORY_CONTENT",
+    props: {
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
+      repo: str("اسم الريبو"),
+      path: str("مسار الملف جوه الريبو، زي README.md"),
+      ref: str("الفرع أو التاج أو الكوميت، وافتراضيه الفرع الأساسي"),
+    },
+    required: ["owner", "repo", "path"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github",
+    status: "ported_needs_key",
+    needs: ["a connected GitHub account"],
+    notes: "قراءة فقط: تعمل لوحدها. الملفات اللي مش نص بترفض بدل ما تتعرض كنص بايظ.",
+    run: async (input, ctx) => {
+      const target = repoOf(input);
+      if (!target) return fail(BAD_REPO, "bad_repo");
+      const path = String(input.path ?? "").trim().replace(/^\/+/, "");
+      if (!path) return fail("محتاج مسار الملف جوه الريبو.", "no_path");
+      const ref = String(input.ref ?? "").trim();
+      let payload: unknown;
+      try {
+        payload = await runGithubTool(ctx as GithubContext, "GITHUB_GET_REPOSITORY_CONTENT", {
+          owner: target.owner,
+          repo: target.repo,
+          path,
+          ...(ref ? { ref } : {}),
+        });
+      } catch (error) {
+        return refusal(error);
+      }
+      const file = fileTextOf(payload);
+      if (!file) {
+        return fail(
+          `الملف «${path}» مش نص (صورة أو ملف مضغوط أو باينري)، فمش هعرضه كنص. قولي إيه اللي محتاجه فيه وأنا أدور عليه بطريقة تانية.`,
+          "binary_file",
+        );
+      }
+      if (!file.text.trim()) return fail(`الملف «${path}» فاضي.`, "empty_file");
+      const truncated = file.truncated ? "\n\n(الملف أطول من كده، وعرضت أول جزء منه. قولي الجزء اللي محتاجه.)" : "";
+      return {
+        ok: true,
+        text: `محتوى «${path}» في ${target.owner}/${target.repo}${ref ? ` (${ref})` : ""}:\n\n${file.text}${truncated}`,
+        data: { owner: target.owner, repo: target.repo, path, ref: ref || null, text: file.text, truncated: file.truncated },
+      };
+    },
+  },
+  {
+    id: "github.list_issues",
+    title: "إيشوز الريبو",
+    family: "github",
+    description:
+      "يعرض إيشوز ريبو GitHub (مفتوحة أو مقفولة أو الكل). استخدمها لما يسأل المستخدم عن المشاكل أو المهام المسجلة في ريبو.",
+    runner: "llm",
+    effect: "read",
+    tier: "act",
+    toolPath: "composio:GITHUB_LIST_REPOSITORY_ISSUES",
+    props: {
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
+      repo: str("اسم الريبو"),
+      state: str("open أو closed أو all، وافتراضيه open"),
+      per_page: int("عدد النتائج (1-50)"),
+    },
+    required: ["owner", "repo"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github",
+    status: "ported_needs_key",
+    needs: ["a connected GitHub account"],
+    notes: "قراءة فقط: تعمل لوحدها. البول ريكوستات مستبعدة من القائمة لأن GitHub بيرجعها مع الإيشوز.",
+    run: async (input, ctx) => {
+      const target = repoOf(input);
+      if (!target) return fail(BAD_REPO, "bad_repo");
+      const state = ["open", "closed", "all"].includes(String(input.state ?? "").trim())
+        ? String(input.state).trim()
+        : "open";
+      let payload: unknown;
+      try {
+        payload = await runGithubTool(ctx as GithubContext, "GITHUB_LIST_REPOSITORY_ISSUES", {
+          owner: target.owner,
+          repo: target.repo,
+          state,
+          per_page: clampInt(input.per_page, 20, 1, 50),
+        });
+      } catch (error) {
+        return refusal(error);
+      }
+      const raw = recordList(payload, ["items", "issues", "result"]);
+      // GitHub's issue list includes pull requests; they are a different thing to the person asking.
+      const pulls = raw.filter((entry) => entry.pull_request !== undefined).length;
+      const issues = raw.filter((entry) => entry.pull_request === undefined).map(normalizeIssue);
+      const head = `في ${target.owner}/${target.repo} فيه ${issues.length} إيشو (${state}).`;
+      const note = pulls > 0 ? `\n(فيه ${pulls} بول ريكوست في نفس القائمة، مستبعدين. لو عايزهم قولي.)` : "";
+      return {
+        ok: true,
+        text: issues.length === 0 ? `${head}${note}` : `${head}\n${issues.map(issueLine).join("\n")}${note}`,
+        data: { owner: target.owner, repo: target.repo, state, issues },
+      };
+    },
+  },
+  {
+    id: "github.list_pull_requests",
+    title: "بول ريكوستات الريبو",
+    family: "github",
+    description:
+      "يعرض بول ريكوستات ريبو GitHub (مفتوحة أو مقفولة أو الكل). استخدمها لما يسأل المستخدم عن التغييرات اللي مستنية مراجعة أو دمج.",
+    runner: "llm",
+    effect: "read",
+    tier: "act",
+    toolPath: "composio:GITHUB_LIST_PULL_REQUESTS",
+    props: {
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
+      repo: str("اسم الريبو"),
+      state: str("open أو closed أو all، وافتراضيه open"),
+      per_page: int("عدد النتائج (1-50)"),
+    },
+    required: ["owner", "repo"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github",
+    status: "ported_needs_key",
+    needs: ["a connected GitHub account"],
+    notes: "قراءة فقط: تعمل لوحدها.",
+    run: async (input, ctx) => {
+      const target = repoOf(input);
+      if (!target) return fail(BAD_REPO, "bad_repo");
+      const state = ["open", "closed", "all"].includes(String(input.state ?? "").trim())
+        ? String(input.state).trim()
+        : "open";
+      let payload: unknown;
+      try {
+        payload = await runGithubTool(ctx as GithubContext, "GITHUB_LIST_PULL_REQUESTS", {
+          owner: target.owner,
+          repo: target.repo,
+          state,
+          per_page: clampInt(input.per_page, 20, 1, 50),
+        });
+      } catch (error) {
+        return refusal(error);
+      }
+      const pulls = recordList(payload, ["items", "pull_requests", "result"]).map(normalizePull);
+      const head = `في ${target.owner}/${target.repo} فيه ${pulls.length} بول ريكوست (${state}).`;
+      return {
+        ok: true,
+        text: pulls.length === 0 ? `${head}\nمفيش حاجة مسجلة.` : `${head}\n${pulls.map(pullLine).join("\n")}`,
+        data: { owner: target.owner, repo: target.repo, state, pulls },
+      };
+    },
+  },
+
+  // -------------------------------------------------------------------------
+  // approve: writes, only after he approves the preview
+  // -------------------------------------------------------------------------
+  {
+    id: "github.open_issue",
+    title: "فتح إيشو",
+    family: "github",
+    description:
+      "يفتح إيشو جديد في ريبو GitHub. لا تستخدمها غير لما يكون المستخدم طلب فتح الإيشو فعلاً؛ التنفيذ بيقف على موافقته الصريحة على المعاينة.",
+    runner: "llm",
+    effect: "write",
+    tier: "approve",
+    requiresApproval: true,
+    toolPath: "composio:GITHUB_CREATE_AN_ISSUE",
+    props: {
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
+      repo: str("اسم الريبو"),
+      title: str("عنوان الإيشو"),
+      body: str("نص الإيشو، اختياري"),
+      labels: { type: "array", description: "لِيبلز يذكرها المستخدم بنفسه، اختياري", items: { type: "string" } },
+    },
+    required: ["owner", "repo", "title"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github",
+    status: "ported_needs_key",
+    needs: ["a connected GitHub account"],
+    notes:
+      "كتابة: ما تنفذش غير بعد موافقة صريحة على المعاينة. ما بتسندش الإيشو لحد تاني، ومفيش مدعوين ومفيش إشعار لحد غير متابعين الريبو.",
+    run: async (input, ctx) => {
+      const target = repoOf(input);
+      if (!target) return fail(BAD_REPO, "bad_repo");
+      const title = String(input.title ?? "").trim();
+      if (!title) return fail("محتاج عنوان الإيشو.", "no_title");
+      const body = String(input.body ?? "").trim();
+      const labels = Array.isArray(input.labels)
+        ? input.labels.map((entry) => String(entry).trim()).filter((entry) => entry.length > 0)
+        : [];
+      let payload: unknown;
+      try {
+        payload = await runGithubTool(ctx as GithubContext, "GITHUB_CREATE_AN_ISSUE", {
+          owner: target.owner,
+          repo: target.repo,
+          title,
+          ...(body ? { body } : {}),
+          ...(labels.length > 0 ? { labels } : {}),
+        });
+      } catch (error) {
+        return refusal(error);
+      }
+      const issue = normalizeIssue(payload);
+      const number = issue.number === null ? "" : ` #${issue.number}`;
+      return {
+        ok: true,
+        text: `تم فتح إيشو${number} في ${target.owner}/${target.repo}: ${title}.${issue.url ? `\n${issue.url}` : ""}`,
+        data: { owner: target.owner, repo: target.repo, number: issue.number, url: issue.url, title, labels },
+      };
+    },
+  },
+  {
+    id: "github.comment",
+    title: "تعليق على إيشو",
+    family: "github",
+    description:
+      "يضيف تعليق على إيشو أو بول ريكوست. محتاج رقم الإيشو، والتنفيذ بيقف على موافقة المستخدم على المعاينة.",
+    runner: "llm",
+    effect: "write",
+    tier: "approve",
+    requiresApproval: true,
+    toolPath: "composio:GITHUB_CREATE_AN_ISSUE_COMMENT",
+    props: {
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
+      repo: str("اسم الريبو"),
+      issue_number: int("رقم الإيشو أو البول ريكوست"),
+      body: str("نص التعليق"),
+    },
+    required: ["owner", "repo", "issue_number", "body"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github",
+    status: "ported_needs_key",
+    needs: ["a connected GitHub account"],
+    notes:
+      "كتابة: ما تنفذش غير بعد موافقة صريحة. الكومنت بيوصل لكل متابعين الإيشو على GitHub، فالنص بيتعرض في المعاينة قبل ما يتبعت.",
+    run: async (input, ctx) => {
+      const target = repoOf(input);
+      if (!target) return fail(BAD_REPO, "bad_repo");
+      const number = Number(input.issue_number);
+      if (!Number.isFinite(number) || number <= 0) {
+        return fail("محتاج رقم الإيشو اللي هعلّق عليه. هاته من github.list_issues.", "no_issue");
+      }
+      const body = String(input.body ?? "").trim();
+      if (!body) return fail("محتاج نص التعليق.", "no_body");
+      let payload: unknown;
+      try {
+        payload = await runGithubTool(ctx as GithubContext, "GITHUB_CREATE_AN_ISSUE_COMMENT", {
+          owner: target.owner,
+          repo: target.repo,
+          issue_number: Math.trunc(number),
+          body,
+        });
+      } catch (error) {
+        return refusal(error);
+      }
+      const record = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
+      const url = typeof record.html_url === "string" ? record.html_url : null;
+      return {
+        ok: true,
+        text: `تم إضافة التعليق على ${target.owner}/${target.repo}#${Math.trunc(number)}.${url ? `\n${url}` : ""}`,
+        data: { owner: target.owner, repo: target.repo, issue_number: Math.trunc(number), url },
+      };
+    },
+  },
+  {
+    id: "github.commit_file",
+    title: "كوميت على فرع شغل",
+    family: "github",
+    description:
+      "يحفظ ملف أو يعدّله في فرع شغل جوه ريبو GitHub. محتاج اسم الفرع صريحاً، وما بيشتغلش على الفرع الأساسي. التنفيذ بيقف على موافقة المستخدم على المعاينة.",
+    runner: "llm",
+    effect: "write",
+    tier: "approve",
+    requiresApproval: true,
+    toolPath: "composio:GITHUB_CREATE_OR_UPDATE_FILE_CONTENTS",
+    props: {
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
+      repo: str("اسم الريبو"),
+      branch: str("اسم فرع الشغل اللي هيتكتب عليه، مطلوب صريحاً"),
+      path: str("مسار الملف جوه الريبو"),
+      content: str("محتوى الملف كامل بعد التعديل"),
+      message: str("رسالة الكوميت"),
+    },
+    required: ["owner", "repo", "branch", "path", "content", "message"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github",
+    status: "ported_needs_key",
+    needs: ["a connected GitHub account"],
+    notes:
+      "كتابة: ما تنفذش غير بعد موافقة صريحة. الفرع لازم يتقال، لأن الأداة بترجع للفرع الأساسي لو الفرع ناقص؛ والفرع الأساسي مرفوض. ما بيتبعتش author ولا committer، فالكوميت بيتنسب للحساب المتصل.",
+    run: async (input, ctx) => {
+      const target = repoOf(input);
+      if (!target) return fail(BAD_REPO, "bad_repo");
+      const branch = String(input.branch ?? "").trim();
+      if (!branch) {
+        return fail(
+          "محتاج اسم الفرع اللي أكتب عليه. مش هعمل كوميت على الفرع الأساسي ولا على فرع مش متحدد، قولي اسم فرع الشغل.",
+          "no_branch",
+        );
+      }
+      const path = String(input.path ?? "").trim().replace(/^\/+/, "");
+      if (!path) return fail("محتاج مسار الملف جوه الريبو.", "no_path");
+      const message = String(input.message ?? "").trim();
+      if (!message) return fail("محتاج رسالة الكوميت.", "no_message");
+      const content = typeof input.content === "string" ? input.content : "";
+      if (!content.trim()) return fail("محتاج محتوى الملف بعد التعديل.", "no_content");
+
+      // The default branch is read from the repository, not assumed: the tool falls back to it when
+      // `branch` is missing, so a wrong branch name must never turn into a commit on his main line.
+      let defaultBranch: string | null;
+      try {
+        const repoPayload = await runGithubTool(ctx as GithubContext, "GITHUB_GET_A_REPOSITORY", {
+          owner: target.owner,
+          repo: target.repo,
+        });
+        defaultBranch = defaultBranchOf(repoPayload);
+      } catch (error) {
+        return refusal(error);
+      }
+      if (!defaultBranch) {
+        return fail(
+          "مش عارف أتأكد إن الفرع ده مش الفرع الأساسي للريبو، فما عملتش كوميت. جرّب تاني بعد شوية.",
+          "unknown_default_branch",
+        );
+      }
+      if (branch === defaultBranch) {
+        return fail(
+          `«${branch}» هو الفرع الأساسي للريبو، ومش هعمل كوميت عليه من غير ما تقولي. قولي اسم فرع شغل وأنا أجهّز المعاينة.`,
+          "default_branch",
+        );
+      }
+
+      let payload: unknown;
+      try {
+        payload = await runGithubTool(ctx as GithubContext, "GITHUB_CREATE_OR_UPDATE_FILE_CONTENTS", {
+          owner: target.owner,
+          repo: target.repo,
+          branch,
+          path,
+          content,
+          message,
+        });
+      } catch (error) {
+        return refusal(error);
+      }
+      const commit = commitOf(payload);
+      return {
+        ok: true,
+        text: `تم حفظ «${path}» في ${target.owner}/${target.repo} على فرع ${branch}.${commit.url ? `\n${commit.url}` : ""}`,
+        data: {
+          owner: target.owner,
+          repo: target.repo,
+          branch,
+          path,
+          message,
+          commit_sha: commit.sha,
+          url: commit.url,
+        },
+      };
+    },
+  },
+
+  // -------------------------------------------------------------------------
+  // hand_back: nothing runs; he gets the exact steps
+  // -------------------------------------------------------------------------
+  {
+    id: "github.merge_pr",
+    title: "خطوات دمج بول ريكوست",
+    family: "github",
+    description:
+      "يجهّز خطوات دمج بول ريكوست للمستخدم نفسه ينفذها، وما بيدمجش حاجة بنفسه. استخدمها لما يطلب دمج بول ريكوست.",
+    runner: "llm",
+    effect: "read",
+    tier: "hand_back",
+    props: {
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
+      repo: str("اسم الريبو"),
+      pull_number: int("رقم البول ريكوست"),
+    },
+    required: ["owner", "repo", "pull_number"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (merge is deliberately absent)",
+    status: "ported_needs_key",
+    needs: ["a connected GitHub account to find the pull request"],
+    notes: "تسليم: ما بتنفذش أي أداة أصلاً. الدمج ممكن يشغّل نشر تلقائي، فهو قراره هو.",
+    run: async (input) => {
+      const target = repoOf(input);
+      if (!target) return fail(BAD_REPO, "bad_repo");
+      const number = Number(input.pull_number);
+      if (!Number.isFinite(number) || number <= 0) return fail("محتاج رقم البول ريكوست.", "no_pull");
+      const pull = Math.trunc(number);
+      const url = repoWebUrl(target.owner, target.repo, `/pull/${pull}`);
+      return handoff(
+        [
+          `ما دمجتش حاجة. دي الخطوات بالظبط على ${target.owner}/${target.repo}:`,
+          `1. افتح البول ريكوست: ${url}`,
+          "2. راجع تبويب Files changed، وتأكد إن الفحوصات (CI) خضرا.",
+          "3. اضغط Merge pull request، واختار طريقة الدمج اللي تناسبك (Merge commit أو Squash أو Rebase).",
+          `   أو من التيرمنال: gh pr merge ${pull} --repo ${target.owner}/${target.repo} --merge`,
+          "4. لو الريبو عليه نشر تلقائي، الدمج هيشغّل النشر على طول. راجع ده قبل ما تدوس.",
+        ].join("\n"),
+        { owner: target.owner, repo: target.repo, pull_number: pull, url },
+      );
+    },
+  },
+  {
+    id: "github.create_release",
+    title: "خطوات عمل إصدار",
+    family: "github",
+    description:
+      "يجهّز خطوات عمل إصدار (release) أو تاج في ريبو GitHub للمستخدم ينفذها بنفسه. استخدمها لما يطلب إصدار أو تاج.",
+    runner: "llm",
+    effect: "read",
+    tier: "hand_back",
+    props: {
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
+      repo: str("اسم الريبو"),
+      tag: str("اسم التاج، زي v1.2.0"),
+      title: str("عنوان الإصدار، اختياري"),
+    },
+    required: ["owner", "repo", "tag"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (releases are deliberately absent)",
+    status: "ported_needs_key",
+    needs: ["a connected GitHub account to find the repository"],
+    notes: "تسليم: ما بتنفذش أي أداة أصلاً. الإصدار بيعلن نسخة للناس، فالتوقيت والتاج قراره.",
+    run: async (input) => {
+      const target = repoOf(input);
+      if (!target) return fail(BAD_REPO, "bad_repo");
+      const tag = String(input.tag ?? "").trim();
+      if (!tag) return fail("محتاج اسم التاج، زي v1.2.0.", "no_tag");
+      const title = String(input.title ?? "").trim() || tag;
+      const url = repoWebUrl(target.owner, target.repo, `/releases/new?tag=${encodeURIComponent(tag)}`);
+      return handoff(
+        [
+          `ما عملتش إصدار. دي الخطوات على ${target.owner}/${target.repo}:`,
+          `1. افتح صفحة إصدار جديد: ${url}`,
+          `2. اتأكد إن التاج ${tag} على الكوميت الصح، أو خلي GitHub يعمله وقت النشر.`,
+          `3. العنوان: ${title}، واكتب ملاحظات الإصدار اللي عايز الناس تقراها.`,
+          `   أو من التيرمنال: gh release create ${tag} --repo ${target.owner}/${target.repo} --title "${title}" --notes "..."`,
+          "4. لو الإصدار هيرفع ملفات (APK مثلاً)، ارفعها في نفس الصفحة قبل ما تنشر.",
+        ].join("\n"),
+        { owner: target.owner, repo: target.repo, tag, title, url },
+      );
+    },
+  },
+  {
+    id: "github.fork_repo",
+    title: "خطوات عمل fork",
+    family: "github",
+    description:
+      "يجهّز خطوات عمل نسخة (fork) من ريبو GitHub لحسابه. ما بيعملش النسخة بنفسه. استخدمها لما يطلب fork أو نسخة من ريبو مش بتاعه.",
+    runner: "llm",
+    effect: "read",
+    tier: "hand_back",
+    props: {
+      owner: str("صاحب الريبو الأصلي، أو owner/repo كامل"),
+      repo: str("اسم الريبو"),
+    },
+    required: ["owner", "repo"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (forks are deliberately absent)",
+    status: "ported_needs_key",
+    needs: ["a connected GitHub account to find the repository"],
+    notes: "تسليم: ما بتنفذش أي أداة أصلاً. النسخة بتتحسب على حسابه، وقرارها له.",
+    run: async (input) => {
+      const target = repoOf(input);
+      if (!target) return fail(BAD_REPO, "bad_repo");
+      const url = repoWebUrl(target.owner, target.repo, "/fork");
+      return handoff(
+        [
+          `ما عملتش نسخة. دي الخطوات لريبو ${target.owner}/${target.repo}:`,
+          `1. افتح صفحة النسخ: ${url}`,
+          "2. اختار الحساب اللي النسخة تتحط عليه (حسابك أو منظمة)، واسم النسخة.",
+          `   أو من التيرمنال: gh repo fork ${target.owner}/${target.repo} --clone`,
+          "3. النسخة بتبقى ريبو جديد باسمك، والتعديلات عليها مش بترجع للأصل غير ببول ريكوست.",
+        ].join("\n"),
+        { owner: target.owner, repo: target.repo, url },
+      );
+    },
+  },
+  {
+    id: "github.delete_branch",
+    title: "خطوات حذف فرع",
+    family: "github",
+    description:
+      "يجهّز خطوات حذف فرع في ريبو GitHub للمستخدم ينفذها بنفسه. ما بيحذفش فرع بنفسه. استخدمها لما يطلب حذف فرع.",
+    runner: "llm",
+    effect: "read",
+    tier: "hand_back",
+    props: {
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
+      repo: str("اسم الريبو"),
+      branch: str("اسم الفرع اللي هيتحذف"),
+    },
+    required: ["owner", "repo", "branch"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (no branch-delete slug exists)",
+    status: "ported_needs_key",
+    needs: ["a connected GitHub account to find the repository"],
+    notes: "تسليم: ما بتنفذش أي أداة أصلاً. حذف فرع مش راجع، فقراره هو.",
+    run: async (input) => {
+      const target = repoOf(input);
+      if (!target) return fail(BAD_REPO, "bad_repo");
+      const branch = String(input.branch ?? "").trim();
+      if (!branch) return fail("محتاج اسم الفرع اللي هيتحذف.", "no_branch");
+      const branchesUrl = repoWebUrl(target.owner, target.repo, "/branches");
+      return handoff(
+        [
+          `ما حذفتش فرع. دي الخطوات في ${target.owner}/${target.repo}:`,
+          `1. افتح قائمة الفروع: ${branchesUrl}`,
+          `2. اتأكد إن شغل الفرع ${branch} متدمج أو متحفظ، لأن الحذف مش بيرجع الكوميتات اللي مش متدمجة.`,
+          `3. جنب الفرع اضغط أيقونة السلة (Delete branch).`,
+          `   أو من التيرمنال: git push origin --delete ${branch}`,
+          "4. لو الفرع عليه بول ريكوست مفتوح، اقفله الأول أو غيّر الفرع اللي بيستهدفه.",
+        ].join("\n"),
+        { owner: target.owner, repo: target.repo, branch, url: branchesUrl },
+      );
+    },
+  },
+  {
+    id: "github.change_repo_settings",
+    title: "خطوات تغيير إعدادات الريبو",
+    family: "github",
+    description:
+      "يجهّز خطوات تغيير إعدادات ريبو GitHub (الظهور عام/خاص، الأرشفة، الوصف). ما بيغيّرش إعدادات بنفسه. استخدمها لما يطلب تغيير ظهور الريبو أو إعداداته.",
+    runner: "llm",
+    effect: "read",
+    tier: "hand_back",
+    props: {
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
+      repo: str("اسم الريبو"),
+      change: str("التغيير المطلوب بكلامه، زي: يبقى خاص، أو أرشفة الريبو"),
+    },
+    required: ["owner", "repo", "change"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (repo settings are deliberately absent)",
+    status: "ported_needs_key",
+    needs: ["a connected GitHub account to find the repository"],
+    notes:
+      "تسليم: ما بتنفذش أي أداة أصلاً. تغيير الظهور لعام بيكشف كل تاريخ الريبو، والفوركات اللي اتعملت قبل كده مش بترجع.",
+    run: async (input) => {
+      const target = repoOf(input);
+      if (!target) return fail(BAD_REPO, "bad_repo");
+      const change = String(input.change ?? "").trim();
+      if (!change) return fail("محتاج التغيير المطلوب في الإعدادات.", "no_change");
+      const settingsUrl = repoWebUrl(target.owner, target.repo, "/settings");
+      return handoff(
+        [
+          `ما غيّرتش أي إعداد. المطلوب: ${change} في ${target.owner}/${target.repo}.`,
+          `1. افتح إعدادات الريبو: ${settingsUrl}`,
+          "2. غيّر اللي انت عايزه في قسم General (الاسم، الوصف، الظهور).",
+          `   أو من التيرمنال: gh repo edit ${target.owner}/${target.repo} --visibility private`,
+          "3. لو التغيير لظهور عام: أي حد هيشوف الكود وكل تاريخ الكوميتات، والفوركات اللي اتعملت قبل كده مش بترجع خاصة.",
+          "4. لو المطلوب أرشفة، الريبو بيبقى للقراءة بس ومحدش يقدر يدفع عليه تاني.",
+        ].join("\n"),
+        { owner: target.owner, repo: target.repo, change, url: settingsUrl },
+      );
+    },
+  },
+  {
+    id: "github.manage_collaborators",
+    title: "خطوات إدارة الوصول",
+    family: "github",
+    description:
+      "يجهّز خطوات إضافة حد على ريبو GitHub أو تغيير صلاحيته أو شيله. ما بيضيفش حد بنفسه. استخدمها لما يطلب مشاركة ريبو مع شخص.",
+    runner: "llm",
+    effect: "read",
+    tier: "hand_back",
+    props: {
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
+      repo: str("اسم الريبو"),
+      login: str("اسم حساب GitHub للشخص"),
+      permission: str("الصلاحية المطلوبة: read أو triage أو write أو maintain أو admin"),
+    },
+    required: ["owner", "repo", "login"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (collaborator changes are deliberately absent)",
+    status: "ported_needs_key",
+    needs: ["a connected GitHub account to find the repository"],
+    notes: "تسليم: ما بتنفذش أي أداة أصلاً. الوصول على ريبو قراره، و write و admin معناهم حد يقدر يغيّر الكود والإعدادات.",
+    run: async (input) => {
+      const target = repoOf(input);
+      if (!target) return fail(BAD_REPO, "bad_repo");
+      const login = String(input.login ?? "").trim();
+      if (!login) return fail("محتاج اسم حساب GitHub للشخص.", "no_login");
+      const permission = ["read", "triage", "write", "maintain", "admin"].includes(String(input.permission ?? "").trim())
+        ? String(input.permission).trim()
+        : "read";
+      const accessUrl = repoWebUrl(target.owner, target.repo, "/settings/access");
+      return handoff(
+        [
+          `ما ضفتش حد. دي الخطوات على ${target.owner}/${target.repo}:`,
+          `1. افتح صفحة الوصول: ${accessUrl}`,
+          "2. اضغط Add people، واكتب اسم حساب GitHub.",
+          `3. اختار الصلاحية: ${permission}.`,
+          `   أو من التيرمنال: gh api -X PUT repos/${target.owner}/${target.repo}/collaborators/${login} -f permission=${permission}`,
+          "4. write معناها يقدر يدفع كود، و admin معناها يقدر يغيّر إعدادات الريبو ويشيل حد تاني. متختارهم غير لو ده اللي انت عايزه.",
+        ].join("\n"),
+        { owner: target.owner, repo: target.repo, login, permission, url: accessUrl },
+      );
+    },
+  },
+  {
+    id: "github.manage_secrets",
+    title: "خطوات أسرار الريبو",
+    family: "github",
+    description:
+      "يجهّز خطوات إضافة أو تغيير سر (secret) في إعدادات ريبو GitHub. ما بيقراش ولا بيكتب سر بنفسه. استخدمها لما يطلب إضافة مفتاح للـ Actions.",
+    runner: "llm",
+    effect: "read",
+    tier: "hand_back",
+    props: {
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
+      repo: str("اسم الريبو"),
+      secret_name: str("اسم السر، زي SUPABASE_SERVICE_ROLE_KEY"),
+    },
+    required: ["owner", "repo", "secret_name"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (secrets are deliberately absent)",
+    status: "ported_needs_key",
+    needs: ["a connected GitHub account to find the repository"],
+    notes: "تسليم: ما بتنفذش أي أداة أصلاً، وما بتطلبش قيمة السر في المحادثة. السر بيتكتب في صفحة GitHub نفسها.",
+    run: async (input) => {
+      const target = repoOf(input);
+      if (!target) return fail(BAD_REPO, "bad_repo");
+      const secretName = String(input.secret_name ?? "").trim();
+      if (!secretName) return fail("محتاج اسم السر.", "no_secret_name");
+      if (!/^[A-Z][A-Z0-9_]*$/.test(secretName)) {
+        return fail("اسم السر لازم يكون حروف كبيرة وأرقام و_ بس، زي SUPABASE_SERVICE_ROLE_KEY.", "bad_secret_name");
+      }
+      const secretsUrl = repoWebUrl(target.owner, target.repo, "/settings/secrets/actions");
+      return handoff(
+        [
+          `ما لمستش أي سر. دي الخطوات على ${target.owner}/${target.repo}:`,
+          `1. افتح صفحة أسرار الـ Actions: ${secretsUrl}`,
+          `2. اضغط New repository secret، والاسم ${secretName}.`,
+          "3. الصق القيمة في صفحة GitHub نفسها، مش في الشات. وأنا مش محتاج أشوفها.",
+          "4. القيمة مش بتترجع للقراءة بعد الحفظ، بس تقدر تستبدلها في أي وقت.",
+        ].join("\n"),
+        { owner: target.owner, repo: target.repo, secret_name: secretName, url: secretsUrl },
+      );
+    },
+  },
+];

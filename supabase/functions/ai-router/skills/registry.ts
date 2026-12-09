@@ -11,6 +11,7 @@ import { RESEARCH_SKILLS } from "./families/research.ts";
 import { VOICE_SKILLS } from "./families/voice.ts";
 import { DESIGN_SKILLS, DESIGN_CATALOG_ONLY } from "./families/design.ts";
 import { MONTAGE_SKILLS, MONTAGE_CATALOG_ONLY } from "./families/montage.ts";
+import { GITHUB_SKILLS } from "./families/github.ts";
 
 const FAMILIES: SkillSpec[][] = [
   WRITING_SKILLS,
@@ -22,6 +23,7 @@ const FAMILIES: SkillSpec[][] = [
   VOICE_SKILLS,
   DESIGN_SKILLS,
   MONTAGE_SKILLS,
+  GITHUB_SKILLS,
 ];
 
 const byId = new Map<string, SkillSpec>();
@@ -45,15 +47,16 @@ export function isSkillTool(name: string): boolean {
   return byId.has(name);
 }
 
-/** The tool surface the planner sees. Skills only ever produce content for the person who asked,
- *  so they carry no approval step and are never `write`. */
+/** The tool surface the planner sees. A `read` skill runs alone; a `write` skill reaches a system
+ *  the person owns (their repository), so the loop stops it at a preview and it carries an approval
+ *  step that no database row can switch off. */
 export function skillAgentTools(availability: Partial<Record<string, boolean>> = {}): AgentTool[] {
   return SKILLS.map((skill) => ({
     name: skill.id,
     description: skill.description,
     effect: skill.effect,
     available: availability[skill.id] ?? true,
-    requiresApproval: false,
+    requiresApproval: skill.effect === "write",
     inputSchema: {
       type: "object",
       properties: skill.props,
@@ -70,7 +73,29 @@ export function assertSkillRegistry(): void {
     if (!skill.description || skill.description.length < 20) throw new Error(`skills: "${skill.id}" has no usable description`);
     if (skill.runner === "model" && !skill.instruction) throw new Error(`skills: "${skill.id}" is a model skill with no instruction`);
     if (skill.runner !== "model" && !skill.run) throw new Error(`skills: "${skill.id}" has no runner`);
-    if (skill.effect === "write") throw new Error(`skills: "${skill.id}" must not require an approval step`);
+    // A skill that changes something outside this app must say it is approval-gated; a read skill
+    // must not carry an approval step it does not need.
+    if (skill.effect === "write" && skill.requiresApproval !== true) {
+      throw new Error(`skills: "${skill.id}" writes and must be approval-gated`);
+    }
+    if (skill.effect === "read" && skill.requiresApproval === true) {
+      throw new Error(`skills: "${skill.id}" reads and must not require approval`);
+    }
+    // A skill that names an outside call must also say how far it may go, and a skill that hands
+    // work back must not name a call at all: there is nothing for it to run.
+    if (skill.toolPath && !skill.tier) throw new Error(`skills: "${skill.id}" reaches a tool with no tier`);
+    if (skill.tier === "hand_back" && skill.toolPath) {
+      throw new Error(`skills: "${skill.id}" hands work back and must not name a tool`);
+    }
+    if (skill.tier === "hand_back" && skill.effect !== "read") {
+      throw new Error(`skills: "${skill.id}" hands work back and must be read`);
+    }
+    if (skill.tier === "act" && skill.effect !== "read") {
+      throw new Error(`skills: "${skill.id}" acts alone and must be read`);
+    }
+    if (skill.tier === "approve" && skill.requiresApproval !== true) {
+      throw new Error(`skills: "${skill.id}" is an approve tier with no approval step`);
+    }
   }
 }
 assertSkillRegistry();

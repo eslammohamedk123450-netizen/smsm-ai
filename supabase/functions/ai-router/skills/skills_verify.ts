@@ -153,7 +153,7 @@ check("catalog rows carry provenance", skillCatalog().every((row) => typeof row.
   const word = tools.find((t) => t.name === "document.word");
   check("tool surface has a schema for each skill", tools.every((t) => !!t.inputSchema && (t.inputSchema as any).type === "object"));
   check("document.word schema requires title and content", JSON.stringify((word?.inputSchema as any)?.required) === '["title","content"]');
-  check("no skill requires approval", tools.every((t) => t.requiresApproval === false));
+  check("an approval step belongs to the write skills and only those", tools.every((t) => (t.effect === "write") === (t.requiresApproval === true)));
 }
 
 // 8. Design: infographic and logo run server-side and return real SVG files
