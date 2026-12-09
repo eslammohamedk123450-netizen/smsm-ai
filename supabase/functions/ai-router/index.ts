@@ -2297,6 +2297,14 @@ async function handleRequest(req: Request): Promise<Response> {
     // Dates are what make a "freshest source" instruction bite, so the post-tool
     // prompt gets an explicit newest-first digest instead of a vague preference.
     // The date reading lives in _shared/source_dates.ts so it can be tested.
+    /** Today's date in the user's timezone, so "today" means his today, not UTC's. */
+    const todayInCairo = (): string => {
+      try {
+        return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+      } catch {
+        return new Date().toISOString().slice(0, 10);
+      }
+    };
     const newestEvidenceDate = (): SourceDate | null => newestEvidenceDateFromEvidence(agentEvidence);
     const describeEvidenceSources = (): string => {
       // A search result is only useful to the planner if the planner can read it.
@@ -2369,8 +2377,8 @@ async function handleRequest(req: Request): Promise<Response> {
           ? [
               "A tool has already run. Answer from the tool results in the conversation, not from memory or assumption.",
               "If the sources digest says NO USABLE SOURCE, tell the user plainly that the search returned nothing usable and that you cannot confirm a live figure. Never answer a live-fact question from memory in that case.",
-              "State the date the data you used is from. When sources disagree, use the most recent one and ignore older figures.",
-              "For a live-fact question (prices, rates, availability, news), if the freshest source is more than a day or two old, say plainly that the newest figure you found is from that date instead of presenting it as today's.",
+              "When sources disagree, use the most recent one and ignore older figures.",
+              buildFreshnessInstruction(newestEvidenceDate(), todayInCairo()),
               ...(evidenceDigest
                 ? [`Sources the tool returned, newest first (date | url | excerpt). Use the newest dated figure and name its date in the answer:
 ${evidenceDigest}`]
@@ -3770,3 +3778,4 @@ import {
   runComposioWriteTask,
 } from "../_shared/composio.ts";
 import { isLiveFactQuery, isWebSearchRequest, readTavilyApiKey, runTavilySearch } from "../_shared/tavily.ts";
+import { buildFreshnessInstruction } from "../_shared/freshness.ts";
