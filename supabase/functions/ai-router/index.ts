@@ -47,8 +47,19 @@ import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "../_
 import { listUserVaultEntries } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey } from "../_shared/service_keys.ts";
 
-/** Vault slot keys that mean "this person can spend a web search". */
+/**
+ * Vault slot keys that mean "this person can spend a web search".
+ *
+ * Adoption stores the bare service name (`tavily`) with the action `read`; a slot created from the
+ * app's own request carries the env-style name (`tavily_api_key`). Both are real rows, and a set
+ * that knows only one of them silently switches web.search off for everyone who adopted a key,
+ * which is exactly how a search request ends in "the tool is not registered".
+ */
 const SEARCH_SLOT_KEYS = new Set([
+  "tavily",
+  "firecrawl",
+  "serper",
+  "exa",
   "tavily_api_key",
   "firecrawl_api_key",
   "serper_api_key",
