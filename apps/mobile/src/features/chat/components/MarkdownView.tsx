@@ -189,11 +189,15 @@ function renderBlock(block: MarkdownBlock, index: number, onCopyCode: ((code: st
   }
   if (block.type === "paragraph") return <InlineFlow key={`paragraph-${index}`} text={block.text} styles={styles} />;
   if (block.type === "quote") return <View key={`quote-${index}`} style={styles.quote}><InlineText text={block.text} baseStyle={styles.quoteText} styles={styles} /></View>;
-  if (block.type === "list") return <View key={`list-${index}`} style={styles.list}>{block.items.map((item, itemIndex) => (
-    block.ordered
-      ? <StepCard key={`item-${itemIndex}`} item={item} itemIndex={itemIndex} styles={styles} />
-      : <View key={`item-${itemIndex}`} style={styles.listItem}><View style={styles.bulletDot} /><View style={styles.listText}><InlineFlow text={item} styles={styles} /></View></View>
-  ))}</View>;
+  if (block.type === "list") {
+    const items = block.items.filter((item) => item.replace(/[\s*_`-]/g, "").length > 0);
+    if (!items.length) return null;
+    return <View key={`list-${index}`} style={styles.list}>{items.map((item, itemIndex) => (
+      block.ordered
+        ? <StepCard key={`item-${itemIndex}`} item={item} itemIndex={itemIndex} styles={styles} />
+        : <View key={`item-${itemIndex}`} style={styles.listItem}><View style={styles.bulletDot} /><View style={styles.listText}><InlineFlow text={item} styles={styles} /></View></View>
+    ))}</View>;
+  }
   if (block.type === "table") return <View key={`table-${index}`} style={styles.tableCard}>
     <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false} directionalLockEnabled bounces={false} style={styles.tableScroll} contentContainerStyle={styles.tableContent}><View>
       <View style={[styles.tableRow, styles.tableHeader]}>{block.headers.map((cell, cellIndex) => <View key={`head-${cellIndex}`} style={styles.tableCell}><InlineText text={cell} baseStyle={styles.tableHeaderText} styles={styles} /></View>)}</View>
