@@ -13,6 +13,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { PremiumText as Text } from "../../src/components/ui/PremiumText";
 import { getCreditLedger, getMonthlyCreditUsage, type CreditEntry } from "../../src/features/credits/credit-service";
+import { describeDailyGrantNotice } from "../../src/features/credits/daily-grant-notice";
 import { useAuth } from "../../src/features/auth/auth-provider";
 import { supabase } from "../../src/lib/supabase/client";
 import { useSulyTheme } from "../../src/theme/ThemeProvider";
@@ -74,6 +75,7 @@ export default function BalanceScreen() {
   const [planTier, setPlanTier] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [transactions, setTransactions] = useState<TransactionItem[]>([]);
+  const [dailyGrantNotice, setDailyGrantNotice] = useState<string | null>(null);
   const [rechargeModalVisible, setRechargeModalVisible] = useState(false);
 
   useFocusEffect(useCallback(() => {
@@ -95,7 +97,7 @@ export default function BalanceScreen() {
       supabase.rpc("suly_effective_subscription_tier", { p_user_id: user.id }),
     ])
       .then(async ([dailyGrantResult, ledger, tierResult]) => {
-        if (dailyGrantResult.error) console.warn("Daily credit grant could not be refreshed:", dailyGrantResult.error.message);
+        setDailyGrantNotice(describeDailyGrantNotice({ error: dailyGrantResult.error, isArabic }));
         if (!active) return;
         setBalance(ledger.balance);
         setTransactions(mapCreditEntries(ledger.entries, isArabic));
@@ -176,6 +178,7 @@ export default function BalanceScreen() {
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
+        {dailyGrantNotice ? <Text accessibilityRole="alert" style={styles.dailyGrantNotice}>{dailyGrantNotice}</Text> : null}
         {/* 1. الكارت العلوي: خلفية #111111 و borderRadius 16 و padding 16 */}
         <View style={styles.topCard}>
           <View style={styles.cardHeaderRow}>
@@ -370,7 +373,8 @@ function createStyles(colors: ThemePalette, isArabic: boolean) { return StyleShe
     flex: 1,
     backgroundColor: colors.background,
   },
-  content: {
+  dailyGrantNotice: { color: colors.textMuted, fontSize: 12, lineHeight: 18, marginBottom: 10, textAlign: isArabic ? "right" : "left" },
+    content: {
     padding: 16,
     paddingBottom: 40,
     gap: 16,

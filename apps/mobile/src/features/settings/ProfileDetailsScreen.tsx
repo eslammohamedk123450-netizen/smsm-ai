@@ -12,6 +12,7 @@ import { useAppLocale } from "../../theme/LocaleProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { supabase } from "../../lib/supabase/client";
 import { resolveAccountName } from "./display-name";
+import { describeProfileSaveOutcome } from "./profile-save-outcome";
 
 export default function ProfileDetailsScreen() {
   const { user, profileFullName, logout } = useAuth();
@@ -38,21 +39,18 @@ export default function ProfileDetailsScreen() {
     setSavingName(true);
     try {
       const { error: authError } = await supabase.auth.updateUser({ data: { full_name: nextName } });
-      if (authError) throw authError;
-      // The account name is saved once updateUser succeeds; the profile row is
-      // only a cache of it. A missing or refused profile upsert must not turn a
-      // saved name into a failure message, and the screens read the account
-      // name first, so the new name is already on screen.
-      const { error: profileError } = await supabase.rpc("suly_upsert_my_profile", {
-        p_email: null,
-        p_full_name: nextName,
-        p_avatar_url: null,
-      });
-      if (profileError) {
-        console.warn("Profile row sync skipped:", profileError.message);
-      }
-      setNameEditVisible(false);
-      show(isArabic ? "تم تحديث اسم الحساب." : "Account name updated.", "success");
+      // The profile-record sync only runs once the account name itself was saved,
+      // and its failure is reported as a sync problem rather than a failed rename.
+      const profileResult = authError
+        ? null
+        : await supabase.rpc("suly_upsert_my_profile", {
+          p_email: null,
+          p_full_name: nextName,
+          p_avatar_url: null,
+        });
+      const outcome = describeProfileSaveOutcome({ authError, profileError: profileResult?.error ?? null, isArabic });
+      if (outcome.tone !== "error") setNameEditVisible(false);
+      show(outcome.message, outcome.tone === "success" ? "success" : outcome.tone === "warning" ? "info" : "error");
     } catch {
       show(isArabic ? "تعذر تحديث الاسم. حاول مرة أخرى." : "Could not update your name. Try again.", "error");
     } finally {

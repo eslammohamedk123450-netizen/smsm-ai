@@ -8,10 +8,8 @@ import type { ThemePalette } from "../../theme/colors";
 import { useAppLocale } from "../../theme/LocaleProvider";
 import { supabase } from "../../lib/supabase/client";
 import { useAuth } from "../auth/auth-provider";
-import { resolvePlanLoad } from "./plan-load";
+import { resolvePlansView, type Feature, type Plan } from "./plans-view";
 
-type Plan = { id: number; name: string; tier_key?: string | null; description: string | null; price: number; currency: string; billing_period: string; monthly_credits: number; daily_credits: number; max_requests: number; sort_order: number };
-type Feature = { id: number; plan_id: number; title: string; value: string; sort_order: number };
 const PLAN_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = { free: "sparkles-outline", basic: "leaf-outline", standard: "leaf-outline", lite: "flash-outline", pro: "rocket-outline", max: "diamond-outline", ultra: "infinite-outline", ultra_team: "people-outline" };
 const planKey = (name: string) => {
   const value = name.trim().toLowerCase();
@@ -32,13 +30,15 @@ export default function UpgradeScreen() {
   const { user } = useAuth();
   const [plans, setPlans] = useState<Plan[]>([]);
   const [features, setFeatures] = useState<Feature[]>([]);
-  const [currentTier, setCurrentTier] = useState("free");
+  const [currentTier, setCurrentTier] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setNotice(null);
     try {
       const [plansInitial, featuresResult, tierResult] = await Promise.all([
         supabase.from("subscription_plans").select("id,name,tier_key,description,price,currency,billing_period,monthly_credits,daily_credits,max_requests,sort_order").eq("is_active", true).order("sort_order").limit(20),
@@ -50,18 +50,24 @@ export default function UpgradeScreen() {
         const legacyPlans = await supabase.from("subscription_plans").select("id,name,description,price,currency,billing_period,monthly_credits,daily_credits,max_requests,sort_order").eq("is_active", true).order("sort_order").limit(20);
         if (!legacyPlans.error) plansResult = { ...legacyPlans, data: (legacyPlans.data ?? []).map((plan) => ({ ...plan, tier_key: planKey(plan.name) })) } as unknown as typeof plansResult;
       }
-      // The plans are the screen; the feature list and the tier lookup are not.
-      // A database missing subscription_plan_features must still show the plans.
-      const resolved = resolvePlanLoad({ plans: plansResult, features: featuresResult, tier: tierResult });
-      setPlans(resolved.plans);
-      setFeatures(resolved.features);
-      setCurrentTier(resolved.currentTier);
-      if (resolved.plansFailed) {
-        setError(isArabic ? "تعذر تحميل الباقات. حاول مرة أخرى." : "Could not load the plans. Try again.");
-      }
+      // The plans are the screen; the feature bullets and the current-tier check
+      // are secondary reads and must not take the whole screen down.
+      const view = resolvePlansView({
+        plans: { data: (plansResult.data ?? null) as Plan[] | null, error: plansResult.error },
+        features: { data: (featuresResult.data ?? null) as Feature[] | null, error: featuresResult.error },
+        tier: { data: typeof tierResult.data === "string" ? tierResult.data : null, error: tierResult.error },
+        isArabic,
+      });
+      setPlans(view.plans);
+      setFeatures(view.features);
+      setCurrentTier(view.currentTier);
+      setError(view.error);
+      setNotice(view.notice);
     } catch {
       setPlans([]);
       setFeatures([]);
+      setCurrentTier(null);
+      setNotice(null);
       setError(isArabic ? "تعذر الاتصال بخدمة الباقات. تحقق من الاتصال ثم أعد المحاولة." : "Could not reach the plans service. Check your connection and try again.");
     } finally {
       setLoading(false);
@@ -78,7 +84,9 @@ export default function UpgradeScreen() {
         <Ionicons name="refresh-outline" size={16} color={colors.onPrimary} />
         <Text style={styles.retryText}>{isArabic ? "إعادة المحاولة" : "Try again"}</Text>
       </Pressable>
-    </View> : plans.map((plan) => {
+    </View> : <>
+      {notice ? <Text style={styles.notice} accessibilityRole="alert">{notice}</Text> : null}
+      {plans.map((plan) => {
       const key = plan.tier_key || planKey(plan.name);
       const current = currentTier === key;
       return <View key={plan.id} style={[styles.plan, current && styles.currentPlan]}>
@@ -91,10 +99,11 @@ export default function UpgradeScreen() {
         <Pressable disabled={current || plan.price === 0} style={[styles.action, (current || plan.price === 0) && styles.disabled]}><Text style={styles.actionText}>{current ? (isArabic ? "باقتك الحالية" : "Current plan") : plan.price === 0 ? (isArabic ? "الباقة المجانية" : "Free plan") : (isArabic ? "الشراء غير متاح حاليًا" : "Purchase unavailable")}</Text></Pressable>
         {plan.price > 0 && !current ? <Text style={styles.purchaseNotice}>{isArabic ? "عرض الباقة متاح للمراجعة فقط. لا توجد وسيلة دفع أو ترقية مفعّلة حاليًا، ولن يتم خصم أي مبلغ من هذا الزر." : "Plan details are shown for review only. Checkout and upgrades are not enabled; this control will not charge you."}</Text> : null}
       </View>;
-    })}
+      })}
+    </>}
   </ScrollView>;
 }
 
 const createStyles = (colors: ThemePalette, isArabic: boolean) => StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.background }, content: { padding: 18, gap: 14, paddingBottom: 40 }, errorState: { gap: 10, padding: 14, borderWidth: 1, borderColor: colors.error, borderRadius: 14, backgroundColor: colors.surface }, retryButton: { minHeight: 42, alignSelf: "flex-start", flexDirection: isArabic ? "row-reverse" : "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 14, borderRadius: 10, backgroundColor: colors.primary }, retryText: { color: colors.onPrimary, fontSize: 12, fontWeight: "700" }, header: { flexDirection: isArabic ? "row-reverse" : "row", justifyContent: "space-between", alignItems: "center" }, headerTitle: { flexDirection: isArabic ? "row-reverse" : "row", alignItems: "center", gap: 9 }, title: { color: colors.textPrimary, fontSize: 24, fontWeight: "800" }, back: { color: colors.primary, fontWeight: "700" }, subtitle: { color: colors.textSecondary, textAlign: isArabic ? "right" : "left", lineHeight: 22 }, error: { color: colors.error, textAlign: isArabic ? "right" : "left" }, purchaseNotice: { color: colors.textMuted, fontSize: 11, lineHeight: 17, textAlign: isArabic ? "right" : "left" }, plan: { backgroundColor: colors.surface, borderColor: colors.divider, borderWidth: 1, borderRadius: 16, padding: 16, gap: 10 }, currentPlan: { borderColor: colors.primary, borderWidth: 2 }, planHeader: { flexDirection: isArabic ? "row-reverse" : "row", justifyContent: "space-between", alignItems: "center" }, planIdentity: { flexDirection: isArabic ? "row-reverse" : "row", alignItems: "center", gap: 9 }, iconWrap: { width: 43, height: 43, borderRadius: 14, backgroundColor: colors.surfaceElevated, alignItems: "center", justifyContent: "center" }, planName: { color: colors.textPrimary, fontSize: 20, fontWeight: "800" }, price: { color: colors.primary, fontSize: 16, fontWeight: "800" }, currentBadge: { alignSelf: "flex-end", color: colors.primary, fontWeight: "700", fontSize: 12 }, description: { color: colors.textSecondary, textAlign: isArabic ? "right" : "left", lineHeight: 20 }, meta: { color: colors.textMuted, textAlign: isArabic ? "right" : "left", fontSize: 12, borderTopWidth: 1, borderTopColor: colors.divider, paddingTop: 9 }, features: { gap: 8 }, feature: { flexDirection: isArabic ? "row-reverse" : "row", alignItems: "flex-start", gap: 7 }, featureTitle: { color: colors.textPrimary, fontWeight: "700" }, featureValue: { color: colors.textSecondary, fontSize: 12, fontWeight: "600", flex: 1, textAlign: isArabic ? "right" : "left", lineHeight: 19 }, action: { minHeight: 44, borderRadius: 14, paddingHorizontal: 20, alignItems: "center", justifyContent: "center", backgroundColor: colors.primary, marginTop: 3 }, disabled: { opacity: 0.55 }, actionText: { color: colors.onPrimary, fontWeight: "700" },
+  screen: { flex: 1, backgroundColor: colors.background }, content: { padding: 18, gap: 14, paddingBottom: 40 }, errorState: { gap: 10, padding: 14, borderWidth: 1, borderColor: colors.error, borderRadius: 14, backgroundColor: colors.surface }, retryButton: { minHeight: 42, alignSelf: "flex-start", flexDirection: isArabic ? "row-reverse" : "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 14, borderRadius: 10, backgroundColor: colors.primary }, retryText: { color: colors.onPrimary, fontSize: 12, fontWeight: "700" }, header: { flexDirection: isArabic ? "row-reverse" : "row", justifyContent: "space-between", alignItems: "center" }, headerTitle: { flexDirection: isArabic ? "row-reverse" : "row", alignItems: "center", gap: 9 }, title: { color: colors.textPrimary, fontSize: 24, fontWeight: "800" }, back: { color: colors.primary, fontWeight: "700" }, subtitle: { color: colors.textSecondary, textAlign: isArabic ? "right" : "left", lineHeight: 22 }, error: { color: colors.error, textAlign: isArabic ? "right" : "left" }, notice: { color: colors.textMuted, fontSize: 12, lineHeight: 18, textAlign: isArabic ? "right" : "left" }, purchaseNotice: { color: colors.textMuted, fontSize: 11, lineHeight: 17, textAlign: isArabic ? "right" : "left" }, plan: { backgroundColor: colors.surface, borderColor: colors.divider, borderWidth: 1, borderRadius: 16, padding: 16, gap: 10 }, currentPlan: { borderColor: colors.primary, borderWidth: 2 }, planHeader: { flexDirection: isArabic ? "row-reverse" : "row", justifyContent: "space-between", alignItems: "center" }, planIdentity: { flexDirection: isArabic ? "row-reverse" : "row", alignItems: "center", gap: 9 }, iconWrap: { width: 43, height: 43, borderRadius: 14, backgroundColor: colors.surfaceElevated, alignItems: "center", justifyContent: "center" }, planName: { color: colors.textPrimary, fontSize: 20, fontWeight: "800" }, price: { color: colors.primary, fontSize: 16, fontWeight: "800" }, currentBadge: { alignSelf: "flex-end", color: colors.primary, fontWeight: "700", fontSize: 12 }, description: { color: colors.textSecondary, textAlign: isArabic ? "right" : "left", lineHeight: 20 }, meta: { color: colors.textMuted, textAlign: isArabic ? "right" : "left", fontSize: 12, borderTopWidth: 1, borderTopColor: colors.divider, paddingTop: 9 }, features: { gap: 8 }, feature: { flexDirection: isArabic ? "row-reverse" : "row", alignItems: "flex-start", gap: 7 }, featureTitle: { color: colors.textPrimary, fontWeight: "700" }, featureValue: { color: colors.textSecondary, fontSize: 12, fontWeight: "600", flex: 1, textAlign: isArabic ? "right" : "left", lineHeight: 19 }, action: { minHeight: 44, borderRadius: 14, paddingHorizontal: 20, alignItems: "center", justifyContent: "center", backgroundColor: colors.primary, marginTop: 3 }, disabled: { opacity: 0.55 }, actionText: { color: colors.onPrimary, fontWeight: "700" },
 });

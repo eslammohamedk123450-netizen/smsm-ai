@@ -5,6 +5,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { PremiumText as Text } from "../../components/ui/PremiumText";
 import { supabase } from "../../lib/supabase/client";
 import { adminService } from "./admin-service";
+import { describeRegistryDegradations, type RegistrySection } from "./registry-degradations";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { AdminMobileBreadcrumb } from "./AdminMobileBreadcrumb";
@@ -176,12 +177,14 @@ export function ModelRegistryCatalogScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [catalogSource, setCatalogSource] = useState<"unified" | "legacy">("unified");
+  const [degraded, setDegraded] = useState<string | null>(null);
 
   const load = useCallback(async (preserveScreen = false) => {
     if (!preserveScreen) {
       setLoading(true);
       setError(null);
     }
+    const failedSections: RegistrySection[] = [];
     try {
       const [registry, providers, chat, media, health, priceRows, chatRoutes, mediaPrices, modelOverview] = await Promise.all([
         supabase.rpc("suly_admin_list_unified_model_capabilities"),
@@ -189,15 +192,16 @@ export function ModelRegistryCatalogScreen() {
         supabase.from("ai_models").select("id,enabled,routing_group").limit(1000),
         supabase.from("suly_media_generation_models").select("id,is_active").limit(1000),
         supabase.from("ai_model_health").select("model_id,auto_restricted,last_status").limit(1000),
-        adminService.getModelPriceVersions().catch(() => []),
+        adminService.getModelPriceVersions().catch(() => { failedSections.push("prices"); return []; }),
         supabase.from("ai_route_model_assignments").select("model_id,priority").eq("route_role", "chat").eq("enabled", true).order("priority", { ascending: true }),
-        adminService.getMediaModelPriceVersions().catch(() => []),
-        adminService.getModelsOverview().catch(() => ({ models: [] })),
+        adminService.getMediaModelPriceVersions().catch(() => { failedSections.push("media_prices"); return []; }),
+        adminService.getModelsOverview().catch(() => { failedSections.push("overview"); return { models: [] }; }),
       ]);
       // The unified registry may simply not exist on this database yet.
       const unifiedMissing = isMissingFunction(registry.error);
       if (registry.error && !unifiedMissing) throw registry.error;
       if (providers.error) throw providers.error;
+      setDegraded(describeRegistryDegradations(failedSections, true));
       const providerById = new Map<number, { name: string; provider_type: string; enabled: boolean }>(
         ((providers.data ?? []) as Array<{ id: number; name: string; provider_type: string; enabled: boolean }>).map((item) => [Number(item.id), { name: String(item.name ?? "—"), provider_type: String(item.provider_type ?? "—"), enabled: item.enabled === true }])
       );
@@ -405,6 +409,7 @@ export function ModelRegistryCatalogScreen() {
     <Text style={styles.resultCount}>عرض {filtered.length} من {models.length}</Text>
     {loading ? <ActivityIndicator color={colors.primary}/> : null}
     {error ? <View style={styles.errorBox}><Text style={styles.error}>{error}</Text><Pressable onPress={() => void load(true)}><Text style={styles.link}>إعادة المحاولة</Text></Pressable></View> : null}
+    {!loading && degraded ? <View style={styles.degradedBox}><Text style={styles.degradedText}>{degraded}</Text></View> : null}
     {!loading ? <View style={styles.modelGrid}>
       {filtered.map((model) => <View key={model.model_id} style={[styles.modelTile, { width: tileWidth }]}>
         <View style={styles.modelTileTop}>
@@ -704,6 +709,7 @@ const createStyles = (c: ThemePalette) => StyleSheet.create({
   capabilityHeader: { flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between", gap: 8 },
   detailSectionTitle: { color: c.textPrimary, fontSize: 10, fontWeight: "900", textAlign: "right" }, detailNotice: { borderWidth: 1, borderColor: c.divider, borderRadius: 8, padding: 9 }, detailNoticeText: { color: c.textMuted, fontSize: 9, lineHeight: 16, textAlign: "right" }, detailLinks: { flexDirection: "row-reverse", flexWrap: "wrap", gap: 6 }, detailLink: { borderWidth: 1, borderColor: c.divider, borderRadius: 7, paddingHorizontal: 9, paddingVertical: 7 }, detailLinkText: { color: c.textSecondary, fontSize: 8, fontWeight: "800" }, detailPrimaryAction: { minHeight: 40, borderRadius: 9, backgroundColor: c.primary, alignItems: "center", justifyContent: "center", paddingHorizontal: 12 }, detailPrimaryActionText: { color: c.onPrimary, fontSize: 10, fontWeight: "900" },
   errorBox: { borderWidth: 1, borderColor: c.error, borderRadius: 9, padding: 10, gap: 6 },
+  degradedBox: { borderWidth: 1, borderColor: c.divider, borderRadius: 9, padding: 10 }, degradedText: { color: c.textMuted, fontSize: 12, lineHeight: 18, textAlign: "right" },
   success: { color: c.success, fontSize: 9, fontWeight: "800", textAlign: "right" },
   error: { color: c.error, fontSize: 9, textAlign: "right" },
   link: { color: c.primary, fontSize: 9, fontWeight: "800", textAlign: "right" },

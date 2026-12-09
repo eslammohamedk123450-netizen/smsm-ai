@@ -9,6 +9,7 @@ import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { useAppLocale } from "../../theme/LocaleProvider";
 import { listTaskHistory, type TaskHistoryItem } from "../brain/task-service";
+import { resolveTaskHistoryLoad } from "./task-history-load";
 
 type UnifiedHistoryItem =
   | { kind: "conversation"; conversation: Conversation; updatedAt: string }
@@ -27,6 +28,7 @@ export function ConversationsScreen() {
   const styles = useMemo(() => createStyles(colors, isArabic), [colors, isArabic]);
   const [items, setItems] = useState<Conversation[]>([]);
   const [tasks, setTasks] = useState<TaskHistoryItem[]>([]);
+  const [taskNotice, setTaskNotice] = useState<string | null>(null);
   const [selectedTask, setSelectedTask] = useState<TaskHistoryItem | null>(null);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
@@ -41,12 +43,21 @@ export function ConversationsScreen() {
   const load = useCallback(async () => {
     setLoading(true); setError(null);
     try {
-      const [conversations, taskRows] = await Promise.all([
+      const [conversations, taskSettled] = await Promise.all([
         filter === "archived" ? chatService.listArchivedConversations(200) : filter === "favorites" ? chatService.listFavoriteConversations(200) : chatService.listConversations(200),
-        filter === "all" ? listTaskHistory(100).catch(() => [] as TaskHistoryItem[]) : Promise.resolve([] as TaskHistoryItem[]),
+        filter === "all"
+          ? listTaskHistory(100).then(
+            (value) => ({ status: "fulfilled" as const, value }),
+            (reason) => ({ status: "rejected" as const, reason }),
+          )
+          : Promise.resolve({ status: "fulfilled" as const, value: [] as TaskHistoryItem[] }),
       ]);
+      // The conversations list is the screen; a failed task log is reported, not
+      // shown as an empty list.
+      const taskLoad = resolveTaskHistoryLoad(taskSettled, isArabic);
       setItems(conversations);
-      setTasks(taskRows);
+      setTasks(taskLoad.tasks);
+      setTaskNotice(taskLoad.notice);
     }
     catch (cause) { setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر تحميل المحادثات." : "Could not load chats.")); }
     finally { setLoading(false); }
@@ -157,6 +168,7 @@ export function ConversationsScreen() {
         {query ? <Pressable accessibilityRole="button" accessibilityLabel={isArabic ? "مسح البحث" : "Clear search"} onPress={() => setQuery("")}><Ionicons name="close-circle" size={18} color={colors.textMuted} /></Pressable> : null}
       </View>
       {error ? <Text style={[styles.error, { color: colors.error }]}>{error}</Text> : null}
+      {!error && taskNotice ? <Text style={[styles.error, { color: colors.textMuted }]}>{taskNotice}</Text> : null}
       {notice ? <Text style={[styles.notice, { color: colors.textSecondary }]}>{notice}</Text> : null}
       {loading ? <ActivityIndicator color={colors.textPrimary} /> : filtered.length === 0 ? (
         <View style={[styles.empty, { backgroundColor: colors.surface, borderColor: colors.divider }]}><Ionicons name="chatbubbles-outline" size={32} color={colors.textMuted} /><Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>{query ? (isArabic ? "لا توجد نتائج" : "No results") : (filter === "archived" ? (isArabic ? "الأرشيف فارغ" : "Archive is empty") : filter === "favorites" ? (isArabic ? "لا توجد محادثات مفضلة" : "No favorite chats") : (isArabic ? "ابدأ أول محادثة" : "Start your first chat"))}</Text><Text style={[styles.subtitle, { color: colors.textSecondary }]}>{query ? (isArabic ? "جرّب كلمة بحث مختلفة." : "Try a different search term.") : (filter === "archived" ? (isArabic ? "المحادثات التي تؤرشفها ستظهر هنا." : "Archived chats will appear here.") : filter === "favorites" ? (isArabic ? "أضف المحادثات للمفضلة من قائمة الضغط المطول." : "Favorite chats from the long-press menu.") : (isArabic ? "كل محادثة جديدة ستظهر هنا." : "New chats will appear here."))}</Text></View>
