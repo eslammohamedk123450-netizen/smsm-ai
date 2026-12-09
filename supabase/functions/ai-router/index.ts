@@ -38,6 +38,7 @@ import { countsTowardModelHealth, isProtocolSlip } from "./attempt_health.ts";
 import { advanceProviderKey, keyFailureFromError, resolveProviderKeyForModel } from "./provider_keys.ts";
 import { MAX_KEY_HOPS_PER_ATTEMPT } from "../_shared/provider_key_rotation.ts";
 import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoopResumeStep, type AgentLoopStep, type AgentTool, type AgentDecision } from "./agent/orchestrator.ts";
+import { answerDeniesSearchRan, composeSearchAnswer } from "./agent/search_answer.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
 import { resolveRoutingMode } from "./agent/routing_mode.ts";
@@ -2682,6 +2683,9 @@ async function handleRequest(req: Request): Promise<Response> {
     let plannerOutputTokens = 0;
     const plannerCandidatesUsed: ReadyCandidate[] = [];
     const agentEvidence: Array<{ tool: string; result: string }> = [];
+    // The rows of the last successful live search, kept so the reply can be rebuilt from them if the
+    // model's own text ends up denying a search that ran.
+    const searchRowsFromEvidence: Array<{ title?: unknown; url?: unknown; content?: unknown; published_date?: unknown }> = [];
     let agentEvidenceChars = 0;
     // Dates are what make a "freshest source" instruction bite, so the post-tool
     // prompt gets an explicit newest-first digest instead of a vague preference.
@@ -3457,6 +3461,12 @@ ${evidenceDigest}`]
           },
         });
         await recordToolExecution(tool, input, result, "completed");
+        if (tool === "web.search") {
+          const rows = (result as { data?: { results?: unknown } } | null)?.data?.results;
+          if (Array.isArray(rows) && rows.length > 0) {
+            searchRowsFromEvidence.splice(0, searchRowsFromEvidence.length, ...rows.slice(0, 3));
+          }
+        }
         if (!new Set(["connected_app.read", "connected_app.read_multiple", "web.search"]).has(tool)) return;
         let serialized = "null";
         try { serialized = JSON.stringify(result ?? null); } catch { serialized = "[result could not be serialized]"; }
@@ -3777,6 +3787,16 @@ ${evidenceDigest}`]
     // The summarizer and the reviewer both rewrite `content`; a refusal must survive them, so it is
     // re-applied last, right before the reply is stored and streamed.
     if (noToolCompletion) content = NO_TOOL_WORDS;
+    // A search that ran is evidence. If the text still tells the person a live search is impossible,
+    // the answer is built from the rows instead: the step row shows the search ran, so that sentence
+    // would be a false statement about our own work.
+    if (searchRowsFromEvidence.length > 0 && answerDeniesSearchRan(content)) {
+      const composed = composeSearchAnswer(searchRowsFromEvidence, /[\u0600-\u06FF]/.test(latestUserMessage));
+      if (composed) {
+        content = composed;
+        agentFailureReason = agentFailureReason ?? "search_answer_replaced";
+      }
+    }
     const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, selected?.model.id ?? null, content);
     const completedSkillSteps = loopResult.steps.filter((step) => step.kind === "tool" && step.status === "completed" && typeof step.tool === "string");
     if (!internalBrainCall && loopResult.status === "completed" && reviewVerdict !== "rejected" && !agentCancellationObserved) {
