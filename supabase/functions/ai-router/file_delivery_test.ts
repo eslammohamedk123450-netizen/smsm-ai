@@ -1,5 +1,5 @@
 import { assert, assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { chatRouteCanWrite, claimsFileCreated, deliverFile, guardFileClaims, requestedFileKind } from "./file_delivery.ts";
+import { chatRouteCanWrite, claimsFileCreated, deliveredFile, deliverFile, fileLinkLine, guardFileClaims, requestedFileKind } from "./file_delivery.ts";
 import { pdf, word } from "./skills/lib/documents.ts";
 import { unzipEntry, zipHas } from "./skills/tests/_stub.ts";
 
@@ -161,4 +161,26 @@ Deno.test("an attempted file build never returns an empty reply", () => {
   assert(guarded.text.trim().length > 0, "an attempted build must say something");
   assert(guarded.text.includes("ملف"));
   assertEquals(guarded.reason, "claim_without_file");
+});
+
+Deno.test("a delivered file is recognised by the guard's verdict, not by an https link in the words", () => {
+  // What the pre-route document branch really gets back: the file is ours, handed over as
+  // solina-file:<path>, and there is no https link anywhere in the reply.
+  const file = { name: "تقرير المبيعات.docx", url: "https://example.invalid/signed?token=abc", path: "user/skills/chat/id/report.docx" };
+  const guard = guardFileClaims("", [file], "ممكن تعملي تقرير Word عن المبيعات؟", { attempted: true });
+  assertEquals(guard.reason, "file_attached");
+  assertEquals(deliveredFile(guard), true);
+  assertStringIncludes(guard.text, "solina-file:");
+  assertStringIncludes(guard.text, "تقرير المبيعات.docx");
+  assertEquals(/https?:\/\//u.test(guard.text), false, "a file link that only a session can fetch is not an https URL");
+  assertEquals(guard.text.includes("ما اتعملش"), false, "a delivered file was described as missing");
+});
+
+Deno.test("a turn with no file is not a delivered file, whatever its words say", () => {
+  const none = guardFileClaims("ما اقدرتش أعمل الملف", [], "اعمل لي ملف Word", { attempted: true });
+  assertEquals(deliveredFile(none), false);
+  const clean = guardFileClaims("صباح الخير", [], "صباح الخير");
+  assertEquals(deliveredFile(clean), false);
+  const linkOnly = fileLinkLine({ name: "a.docx", url: "https://example.invalid/a.docx" }, true);
+  assertStringIncludes(linkOnly, "https://example.invalid/a.docx");
 });
