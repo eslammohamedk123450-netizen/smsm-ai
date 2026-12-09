@@ -3301,6 +3301,19 @@ ${evidenceDigest}`]
       route: "agent",
       agent_status: agentCancellationObserved ? "cancelled" : loopResult.status,
       agent_steps: loopResult.steps,
+      // A stopped write returns the exact payload it was about to send, bound to
+      // this request id and this user text. The app renders this preview and
+      // sends the same pair back to approve it; nothing is rebuilt client-side.
+      ...(loopResult.status === "needs_confirmation"
+        ? {
+          approval: {
+            tool: loopResult.tool,
+            preview: loopResult.preview,
+            request_id: billingTaskId,
+            original_text: latestUserMessage,
+          },
+        }
+        : {}),
       connector_status: connectorRequest
         ? operationalReply
           ? "unavailable_or_unverified"
