@@ -283,6 +283,18 @@ export function buildApprovalPreview(action: string, payload: unknown): PreviewR
   };
 }
 
+/**
+ * The envelope the client builds from: the preview plus the id the approval is bound to, so
+ * everything the client needs arrives in one object instead of being read from two places. The id
+ * is the one the client already sends; it is not a secret, it is the binding.
+ */
+export function previewEnvelope(
+  preview: ApprovalPreview,
+  requestId: string,
+): ApprovalPreview & { request_id: string } {
+  return { ...preview, request_id: requestId };
+}
+
 /** The refusal, naming the field, in the user's language. */
 export function argumentRefusalReply(
   result: { reason: string; field?: string; approvedField?: string; value?: string },

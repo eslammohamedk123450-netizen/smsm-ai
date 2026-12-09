@@ -26,6 +26,7 @@ import {
   buildApprovalPreview,
   buildToolArguments,
   objectBindingFor,
+  previewEnvelope,
   objectDisplayFor,
   checkApprovedPayloadShape,
   prepareApprovedPayload,
@@ -861,4 +862,23 @@ Deno.test("every destructive rule and its pinned shape agree on the effect and t
       `${action}: the preview's question must be the gate's question`,
     );
   }
+});
+
+Deno.test("the envelope carries the request id beside everything else the client needs", () => {
+  // A binding read from two places will one day be read from the wrong one, so the id rides with the
+  // preview it belongs to.
+  const built = buildApprovalPreview("gmail.delete", { message_id: "18c2f9", subject: "فاتورة نوفمبر" });
+  assert(built.ok, "the preview must build");
+  const envelope = previewEnvelope(built.ok ? built.preview : {
+    payload: {}, object: "", object_display: "", effect: "", question: "",
+  }, "3f1c2a9e-7b4d-4a51-9c0e-2d8b6f5a1c33");
+  assertEqual(envelope.request_id, "3f1c2a9e-7b4d-4a51-9c0e-2d8b6f5a1c33", "the request id arrives with the preview");
+  assertEqual(envelope.object, built.ok ? built.preview.object : null, "the binding string is untouched");
+  assertEqual(envelope.object_display, built.ok ? built.preview.object_display : null, "the display form is untouched");
+  assertEqual(envelope.question, built.ok ? built.preview.question : null, "the question is untouched");
+  assertEqual(
+    Object.keys(envelope).sort().join(","),
+    "effect,object,object_display,payload,question,request_id",
+    "the envelope is the preview plus the id, nothing else",
+  );
 });

@@ -45,8 +45,10 @@ this merge is the other lane's.
 - `connector_confirm_object`: the user's second yes, naming that same `object`.
 
 The preview the response carries is `connector_approval_preview`: `{ payload, object, object_display,
-effect, question }`. `object` binds and is echoed; `object_display` is the sentence the question says
-and is never compared. Render `question` as it arrives.
+effect, question, request_id }`. `object` binds and is echoed; `object_display` is the sentence the
+question says and is never compared; `request_id` is the id the approval is bound to. Render
+`question` as it arrives, and take the id from here rather than from the top-level response: a
+binding read from two places will one day be read from the wrong one.
 
 Until both fields arrive, every destructive action refuses with `destructive_confirmation_required`.
 That is correct behaviour, not a bug to work around. Do not soften it to make a delete run.

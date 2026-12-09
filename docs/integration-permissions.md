@@ -130,6 +130,7 @@ subject, and every destructive action would then refuse with nobody able to say 
 | `object_display` | the same object in the user's words, e.g. «الرسالة «فاتورة نوفمبر» (رقم 18c2f9)» | the question says it, and nothing compares it |
 | `effect` | the verb in the user's words, from the rule | the question |
 | `question` | the whole second-confirmation question, built here | shown to the user as it is |
+| `request_id` | the id the approval is bound to | the envelope the client builds, from one object |
 
 The client sends `object` back in both `connector_approval_object` and `connector_confirm_object`. A
 test proves the display form never satisfies the comparison, so the sentence a person reads can never

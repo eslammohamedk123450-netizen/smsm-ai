@@ -3260,7 +3260,9 @@ ${evidenceDigest}`]
       route: "agent",
       // The card's own payload and the exact object string it must echo back. Present only when the
       // request carried a card payload for an action with a pinned shape.
-      ...(connectorApprovalPreview ? { connector_approval_preview: connectorApprovalPreview } : {}),
+      // One object for the client's envelope: the payload, the binding string, the display form and
+      // the request id the approval is bound to, so nothing has to be read from two places.
+      ...(connectorApprovalPreview ? { connector_approval_preview: previewEnvelope(connectorApprovalPreview, billingTaskId) } : {}),
       agent_status: agentCancellationObserved ? "cancelled" : loopResult.status,
       agent_steps: loopResult.steps,
       connector_status: connectorRequest
@@ -3829,5 +3831,5 @@ import {
   runComposioReadOnlyTask,
   runComposioWriteTask,
 } from "../_shared/composio.ts";
-import { argumentRefusalReply, buildApprovalPreview, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
+import { argumentRefusalReply, buildApprovalPreview, previewEnvelope, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
 import { isWebSearchRequest, readTavilyApiKey, runTavilySearch } from "../_shared/tavily.ts";
