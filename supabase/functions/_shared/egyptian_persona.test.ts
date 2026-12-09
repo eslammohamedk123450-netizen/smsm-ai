@@ -56,6 +56,12 @@ Deno.test("persona layer: multimodal system content receives a text part, not a 
   assert(String(parts[1].text).includes(EGYPTIAN_PERSONA_MARKER), "the appended part must be the layer");
 });
 
+Deno.test("persona layer: it knows its own name and keeps it out of the way", () => {
+  assert(EGYPTIAN_PERSONA_LAYER.includes("سولينا"), "the layer must name سولينا");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("Solina"), "the Latin spelling must appear next to it");
+  assert(/ما تعرّفش بنفسك في أول كل رد/u.test(EGYPTIAN_PERSONA_LAYER), "the layer must forbid leading every reply with the name");
+});
+
 Deno.test("persona layer: it names no model and no provider", () => {
   const forbidden = /gemini|openai|anthropic|claude|gpt|flash|deepseek|mistral|groq|openrouter|cohere|xai|perplexity|together/i;
   assert(!forbidden.test(EGYPTIAN_PERSONA_LAYER), "the layer must be model- and provider-agnostic");

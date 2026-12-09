@@ -52,6 +52,14 @@ test("unrelated history is redacted unless the current request permits HIMS cont
   assert.equal(sanitizeContextText("Previous answer mentioned HIMS lectures", true), "Previous answer mentioned HIMS lectures");
 });
 
+test("the assistant knows it is سولينا", () => {
+  assert.ok(IDENTITY_ANSWER_TEXT.includes("سولينا"));
+  assert.ok(IDENTITY_ANSWER_TEXT.includes("Suly"));
+  assert.equal(IDENTITY_ANSWER_TEXT.startsWith("أنا سولينا"), true);
+  const context = buildSulyIdentityContext(false);
+  assert.ok(context.systemPrompt.includes("أنت سولينا"));
+});
+
 test("identity query and company answers are deterministic", () => {
   assert.equal(isIdentityQuestion("من أنت؟"), true);
   assert.equal(isIdentityQuestion("من انت"), true);
@@ -61,7 +69,7 @@ test("identity query and company answers are deterministic", () => {
   assert.equal(getIdentityAnswer("شركة Suly-Technologies دي بتاعة مين؟"), COMPANY_ANSWER_TEXT);
   assert.equal(getIdentityAnswer("كلمني عن Suly-Technologies"), COMPANY_ANSWER_TEXT);
   assert.equal(getIdentityAnswer("مين مؤسس الشركة؟"), COMPANY_ANSWER_TEXT);
-  assert.ok(IDENTITY_ANSWER_TEXT.includes("أنا SULY"));
+  assert.ok(IDENTITY_ANSWER_TEXT.includes("أنا سولينا"));
   assert.ok(CREATOR_ANSWER_TEXT.includes("المهندس إسلام محمد البدوي"));
   assert.equal(COMPANY_ANSWER_TEXT, "Suly-Technologies شركة تقنية تعمل على تطوير منتجات وبرمجيات وحلول ذكاء اصطناعي.");
   assert.equal(INACTIVE_UNKNOWN_ANSWER, "لا أملك معلومات حول ذلك.");
