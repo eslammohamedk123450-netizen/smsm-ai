@@ -1,3 +1,5 @@
+import { mapApprovedArgumentsToSchema, type ArgumentSchema } from "./composio_argument_mapping.ts";
+
 export const COMPOSIO_TOOLKITS = {
   gmail: { slug: "gmail", label: "Gmail", displayName: "Gmail" },
   googledrive: { slug: "googledrive", label: "Google Drive", displayName: "Google Drive" },
@@ -359,6 +361,12 @@ function hasWriteTag(item: JsonRecord): boolean {
 const GMAIL_READ_ALLOWLIST = new Set(["GMAIL_FETCH_EMAILS", "GMAIL_LIST_MESSAGES", "GMAIL_GET_MESSAGE"]);
 const GMAIL_WRITE_ALLOWLIST = new Set(["GMAIL_SEND_MESSAGE"]);
 
+// The write a structured payload is allowed to reach. Pinned per toolkit so a
+// payload with a recipient, subject and body cannot land on a different action.
+const PINNED_WRITE_SLUGS: Partial<Record<ComposioToolkitKey, string>> = {
+  gmail: "GMAIL_SEND_MESSAGE",
+};
+
 export function isComposioToolAllowed(toolkit: ComposioToolkitKey, slug: unknown, intent: "read" | "write"): boolean {
   return intent === "read" ? safeReadOnlySlug(toolkit, slug) : safeWriteSlug(toolkit, slug);
 }
@@ -494,6 +502,62 @@ export async function runComposioWriteTask(
       user_id: userId,
       ...(connectedAccountId ? { connected_account_id: connectedAccountId } : {}),
       text: naturalLanguageTask.slice(0, 1500),
+      ...(typeof selected.version === "string" ? { version: selected.version } : {}),
+    }),
+  });
+  if (!hasExplicitComposioExecutionSuccess(executed)) throw new Error("The connected-app write response did not confirm successful tool execution.");
+  return { toolSlug: selected.slug, result: executed.data ?? executed };
+}
+
+/**
+ * Execute a write from the exact fields the user approved.
+ *
+ * The free-text write above lets the vendor compose the message, which is why
+ * it could not be shown before it ran. This path sends the approved values as
+ * the tool's arguments instead, mapped onto the schema the vendor publishes.
+ * A required argument with no approved value, or an approved value the tool
+ * cannot take, is a refusal: nothing is invented and nothing is dropped.
+ */
+export async function runComposioStructuredWriteTask(
+  apiKey: string,
+  userId: string,
+  toolkit: ComposioToolkitKey,
+  approvedArguments: Record<string, unknown>,
+): Promise<
+  | { toolSlug: string; result: unknown }
+  | { unavailable: "not_connected" | "no_write_tool" | "ambiguous_account" }
+  | { refused: { missing: string[]; unmapped: string[] } }
+> {
+  const accounts = await listComposioAccounts(apiKey, userId, toolkit);
+  const activeAccounts = accounts.filter((account) => isComposioAccountActive(account));
+  if (activeAccounts.length === 0) return { unavailable: "not_connected" };
+  if (activeAccounts.length > 1) return { unavailable: "ambiguous_account" };
+
+  const query = new URLSearchParams({
+    toolkit_slug: COMPOSIO_TOOLKITS[toolkit].slug,
+    toolkit_versions: "latest",
+    limit: "20",
+  });
+  const catalog = await composioRequest(apiKey, `/v3.1/tools?${query.toString()}`);
+  const tools = Array.isArray(catalog.items) ? catalog.items.map(asRecord) : [];
+  const pinned = PINNED_WRITE_SLUGS[toolkit];
+  const selected = (pinned ? tools.find((item) => item.slug === pinned) : undefined)
+    ?? tools.find((item) => isComposioToolAllowed(toolkit, item.slug, "write")
+      && (hasWriteTag(item) || (toolkit === "gmail" && isGmailTaglessToolAllowlisted(item.slug, "write"))));
+  if (!selected || typeof selected.slug !== "string") return { unavailable: "no_write_tool" };
+
+  const schema = asRecord(selected.input_parameters ?? selected.parameters);
+  const mapping = mapApprovedArgumentsToSchema(schema as ArgumentSchema, approvedArguments);
+  if (!mapping.ok) return { refused: { missing: mapping.missing, unmapped: mapping.unmapped } };
+
+  const connectedAccountId = typeof activeAccounts[0].id === "string" ? activeAccounts[0].id : undefined;
+  const executed = await composioRequest(apiKey, `/v3.1/tools/execute/${encodeURIComponent(selected.slug)}`, {
+    method: "POST",
+    body: JSON.stringify({
+      user_id: userId,
+      ...(connectedAccountId ? { connected_account_id: connectedAccountId } : {}),
+      arguments: mapping.args,
+      toolkit_versions: "latest",
       ...(typeof selected.version === "string" ? { version: selected.version } : {}),
     }),
   });
