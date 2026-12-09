@@ -11,19 +11,20 @@ export default function ProtectedLayout() {
   const { user, status, configurationError } = useAuth();
   const { colors } = useSulyTheme();
   // Signup is invite-only: an account that signed in without an invite exists, but nothing behind
-  // this layout is open to it. `null` means the question failed, which must not lock anybody out.
-  const [admitted, setAdmitted] = useState<boolean | null>(null);
+  // this layout is open to it. `undefined` is "still asking"; a question that fails resolves to
+  // "admitted", because a network blip must never lock somebody out of their own account.
+  const [admitted, setAdmitted] = useState<boolean | undefined>(undefined);
 
   useEffect(() => {
     if (!user) {
-      setAdmitted(null);
+      setAdmitted(undefined);
       return;
     }
     let active = true;
-    setAdmitted(null);
+    setAdmitted(undefined);
     void readAdmission()
-      .then((value) => { if (active) setAdmitted(value); })
-      .catch(() => { if (active) setAdmitted(null); });
+      .then((value) => { if (active) setAdmitted(value === null ? true : value); })
+      .catch(() => { if (active) setAdmitted(true); });
     return () => { active = false; };
   }, [user]);
 
@@ -40,7 +41,7 @@ export default function ProtectedLayout() {
   }
   if (!user) return <Redirect href="/login" />;
   if (admitted === false) return <Redirect href="/invite-required" />;
-  if (admitted === null) {
+  if (admitted === undefined) {
     return <View style={[styles.center, { backgroundColor: colors.background }]}><ActivityIndicator color={colors.textPrimary} /></View>;
   }
   return <MainNavigation><Slot /></MainNavigation>;
