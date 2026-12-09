@@ -502,6 +502,10 @@ export default function VaultScreen() {
             <Chip label={grant.actionKey} mono />
             <Chip icon="time-outline" label={grant.scope === "once" ? "مرة واحدة" : "دايمًا"} />
             <Chip label={`${grant.usesCount} من ${grant.usesLimit}`} />
+            <Chip
+              icon={grant.grantedVia === "adoption" ? "shield-checkmark-outline" : "checkmark-done-outline"}
+              label={grant.grantedVia === "adoption" ? "منحتها وقت التبني" : "منحتها على طلب الوكيل"}
+            />
           </View>
         </View>
       ))}

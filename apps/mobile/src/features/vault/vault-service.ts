@@ -30,6 +30,8 @@ export type VaultGrant = {
   usesCount: number;
   usesLimit: number;
   status: "active" | "consumed" | "revoked" | "expired";
+  /** adoption: the person chose this action when they adopted the key; approval: they allowed it after the agent asked. */
+  grantedVia: "adoption" | "approval";
   createdAt: string;
   expiresAt: string | null;
   lastUsedAt: string | null;
@@ -202,6 +204,7 @@ export const vaultService = {
         status: status === "active" || status === "consumed" || status === "revoked" || status === "expired"
           ? status
           : "expired",
+        grantedVia: text(grant.granted_via) === "approval" ? "approval" : "adoption",
         createdAt: text(grant.created_at),
         expiresAt: text(grant.expires_at) || null,
         lastUsedAt: text(grant.last_used_at) || null,
