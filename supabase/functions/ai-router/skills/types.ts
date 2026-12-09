@@ -11,8 +11,9 @@
 
 export type SkillRunner = "model" | "docgen" | "llm" | "job";
 
-/** `write` would require an approval step before running. Skills only ever produce content for
- *  the person who asked, so they are `read`: nothing external is changed and nothing is spent. */
+/** `read` changes nothing outside this app and runs alone. `write` changes something in a system
+ *  the person owns (their calendar, their files): the agent loop stops at the preview and the skill
+ *  only runs after that person approves the exact operation. */
 export type SkillEffect = "read" | "write";
 
 export type SkillStatus =
@@ -64,6 +65,18 @@ export interface SkillContext {
   upload?: (input: { bytes: Uint8Array; filename: string; mime: string }) => Promise<{ url: string; path: string }>;
   log?: (event: Record<string, unknown>) => void;
   now?: () => Date;
+  /** The user's go-ahead for this one request, when the client sent a valid envelope. Only a skill
+   *  that sends or changes something consumes it, once. */
+  approval?: SkillApproval;
+}
+
+export interface SkillApproval {
+  requestId: string;
+  approvalRequestId: unknown;
+  approvalOriginalText: unknown;
+  userOperation: string;
+  /** Burns the approval atomically (suly_consume_connector_approval); true only the first time. */
+  consume: () => Promise<boolean>;
 }
 
 export interface SkillSpec {
@@ -76,6 +89,11 @@ export interface SkillSpec {
   description: string;
   runner: SkillRunner;
   effect: SkillEffect;
+  /** True for every `write` skill, and only those: the loop refuses to run it without approval. */
+  requiresApproval?: boolean;
+  /** The exact request this skill sends, e.g. `GET https://www.googleapis.com/calendar/v3/...`.
+   *  Declared so a reviewer can trace a skill to its one call instead of trusting a description. */
+  toolPath?: string;
   props: Record<string, unknown>;
   required: string[];
   /** The Studio action_prices key this skill carried, kept for parity. */

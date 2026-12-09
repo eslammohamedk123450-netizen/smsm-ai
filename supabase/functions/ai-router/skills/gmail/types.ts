@@ -4,9 +4,11 @@
 //   read   - looks at the signed-in user's own mailbox. Acts alone.
 //   draft  - writes, so it only ever leaves a DRAFT in the user's own mailbox, shows it, and asks.
 //            Nothing leaves the mailbox.
+//   modify - changes labels or read state on the user's own mail. Nothing leaves the mailbox, but it
+//            edits what he has, so it runs only after his yes, bound to this request.
 //   send   - delivers mail to someone else. Runs only for a draft the user already saw, after his
 //            explicit yes in the same conversation, bound to this request (see connector_approval.ts).
-export type GmailTier = "read" | "draft" | "send";
+export type GmailTier = "read" | "draft" | "modify" | "send";
 
 export interface GmailSkillSpec {
   /** The tool name the planner calls. */

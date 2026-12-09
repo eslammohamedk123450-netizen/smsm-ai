@@ -128,6 +128,59 @@ export const GMAIL_SKILLS: GmailSkillSpec[] = [
   },
 ];
 
+const MESSAGE_ID = { message_id: str("Gmail message id.") };
+const labelArgs = (add: unknown, remove: unknown) => {
+  const args: Record<string, unknown> = { add_label_ids: add, remove_label_ids: remove };
+  return args;
+};
+const ids = (value: unknown): string[] => (Array.isArray(value) ? value.map(clean).filter(Boolean) : []);
+
+GMAIL_SKILLS.push(
+  {
+    id: "gmail.label_message",
+    title: "تصنيف رسالة",
+    description:
+      "Add or remove labels on one message in the user's own Gmail (for example STARRED or a custom label id). Changes only labels, never the text. Runs after the user says yes. At least one label to add or remove.",
+    tier: "modify",
+    toolSlug: "GMAIL_ADD_LABEL_TO_EMAIL",
+    props: { ...MESSAGE_ID, add_label_ids: strList("Label ids to add."), remove_label_ids: strList("Label ids to remove.") },
+    required: ["message_id"],
+    toArguments: (input) => ({ message_id: clean(input.message_id), ...labelArgs(ids(input.add_label_ids), ids(input.remove_label_ids)) }),
+  },
+  {
+    id: "gmail.mark_read",
+    title: "تعليم كمقروءة",
+    description: "Mark one message in the user's own Gmail as read. Changes only the unread flag. Runs after the user says yes.",
+    tier: "modify",
+    toolSlug: "GMAIL_ADD_LABEL_TO_EMAIL",
+    props: MESSAGE_ID,
+    required: ["message_id"],
+    toArguments: (input) => ({ message_id: clean(input.message_id), ...labelArgs([], ["UNREAD"]) }),
+  },
+  {
+    id: "gmail.mark_unread",
+    title: "تعليم كغير مقروءة",
+    description: "Mark one message in the user's own Gmail as unread. Changes only the unread flag. Runs after the user says yes.",
+    tier: "modify",
+    toolSlug: "GMAIL_ADD_LABEL_TO_EMAIL",
+    props: MESSAGE_ID,
+    required: ["message_id"],
+    toArguments: (input) => ({ message_id: clean(input.message_id), ...labelArgs(["UNREAD"], []) }),
+  },
+  {
+    id: "gmail.forward_as_draft",
+    title: "تحويل رسالة كمسودة",
+    description:
+      "Prepare a forward of one existing message as a DRAFT in the user's own Gmail: reads the message, saves 'Fwd: subject' with the original text quoted. Nothing is sent and attachments are not carried over. Show the user the draft and ask whether to send it.",
+    tier: "draft",
+    toolSlug: "GMAIL_CREATE_EMAIL_DRAFT",
+    props: { ...MESSAGE_ID, to: strList("Who to forward to."), note: str("Optional line written above the forwarded text.") },
+    required: ["message_id", "to"],
+    // Built from the message in run.ts, after it is read.
+    toArguments: (input) => ({ message_id: clean(input.message_id) }),
+  },
+);
+
 export function getGmailSkill(id: string): GmailSkillSpec | null {
   return GMAIL_SKILLS.find((skill) => skill.id === id) ?? null;
 }
