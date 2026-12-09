@@ -12,6 +12,7 @@ import {
   isIdentityQuestion,
   sanitizeContextText,
 } from "./identity_context.ts";
+import { EGYPTIAN_PERSONA_LAYER, egyptianRegisterHits } from "./egyptian_persona.ts";
 
 test("SULY identity remains consistent, useful, and professional", () => {
   const context = buildSulyIdentityContext(false);
@@ -58,6 +59,15 @@ test("the assistant knows it is سولينا", () => {
   assert.equal(IDENTITY_ANSWER_TEXT.startsWith("أنا سولينا"), true);
   const context = buildSulyIdentityContext(false);
   assert.ok(context.systemPrompt.includes("أنت سولينا"));
+});
+
+test("the canned identity answer speaks in the same register as the persona layer", () => {
+  const hits = egyptianRegisterHits(IDENTITY_ANSWER_TEXT);
+  assert.equal(hits.formalStrong.length, 0, `formal words in the canned answer: ${hits.formalStrong.join(", ")}`);
+  assert.ok(hits.dialect.length >= 2, `expected dialect tokens in the canned answer, got ${hits.dialect.join(", ") || "none"}`);
+  assert.ok(IDENTITY_ANSWER_TEXT.includes("سولينا"));
+  assert.ok(EGYPTIAN_PERSONA_LAYER.includes("سولينا"));
+  assert.equal(IDENTITY_ANSWER_TEXT.startsWith("أنا سولينا"), true);
 });
 
 test("identity query and company answers are deterministic", () => {

@@ -263,6 +263,20 @@ function collectHits(text: string, markers: ReadonlyArray<[string, RegExp]>): st
  * فصحى-only function vocabulary it slipped into. Short greetings are reported
  * but not judged, because a dozen words cannot carry evidence either way.
  */
+/**
+ * The raw register signals, with no length gate and no verdict. Short strings
+ * such as the product's canned identity answer are too brief to judge, but they
+ * still have to sit in the same register as the layer, so tests compare them on
+ * these hits directly.
+ */
+export function egyptianRegisterHits(text: string): { dialect: string[]; formalStrong: string[] } {
+  const normalized = String(text ?? "").normalize("NFKC").replace(DIACRITICS, "");
+  return {
+    dialect: collectHits(normalized, DIALECT_MARKERS),
+    formalStrong: collectHits(normalized, FORMAL_STRONG),
+  };
+}
+
 export function detectEgyptianDrift(text: string): EgyptianDriftReport {
   const normalized = String(text ?? "").normalize("NFKC").replace(DIACRITICS, "");
   const arabicWords = (normalized.match(ARABIC_WORD) ?? []).length;
