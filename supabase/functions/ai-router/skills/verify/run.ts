@@ -89,6 +89,8 @@ const LANE_TEST_FILES = [
   "families/site_test.ts",
   "families/integrations_test.ts",
   "gmail/gmail.test.ts",
+  "gmail/reads.test.ts",
+  "gmail/reads2.test.ts",
   "gmail/wiring.test.ts",
 ];
 
