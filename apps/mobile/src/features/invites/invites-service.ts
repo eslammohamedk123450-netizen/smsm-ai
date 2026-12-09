@@ -89,14 +89,22 @@ export async function listMyInvites(): Promise<InviteRow[]> {
   });
 }
 
-/** Makes one link. It costs nothing until somebody accepts it. */
-export async function createInvite(note?: string): Promise<{ code: string }> {
+export type CreateInviteOutcome =
+  | { kind: "created"; code: string }
+  | { kind: "refused"; reason: "no_invites" | "all_links_open" };
+
+/**
+ * Makes one link. It costs nothing until somebody accepts it, but the balance caps how many can be
+ * open at once: a link that could never be accepted is refused here rather than on the stranger's
+ * screen.
+ */
+export async function createInvite(note?: string): Promise<CreateInviteOutcome> {
   const { data, error } = await supabase.rpc("suly_create_invite", { p_note: note?.trim() || null });
   if (error) throw new Error(error.message);
   const row = firstRow(data);
   const code = normalizeInviteCode(row?.code);
-  if (!code) throw new Error("The invite link came back without a usable code.");
-  return { code };
+  if (code) return { kind: "created", code };
+  return { kind: "refused", reason: row?.reason === "all_links_open" ? "all_links_open" : "no_invites" };
 }
 
 /** Spends one invite of the person who sent the link, and records the join for them. */
