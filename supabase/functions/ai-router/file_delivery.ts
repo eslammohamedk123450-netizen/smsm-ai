@@ -21,6 +21,9 @@ export type FileKind = "docx" | "pdf" | "xlsx" | "pptx";
 export interface RealFile {
   name: string;
   url: string;
+  /** Where the file sits in our own storage. This is the handle the app fetches with, so no URL
+   *  and no expiry ever reaches the screen. */
+  path?: string;
 }
 
 export interface FileGuardResult {
@@ -150,7 +153,17 @@ export function failedFileNote(arabic: boolean): string {
     : "Note: I tried to build the file and it failed, so there is no file and no download link. Disregard anything above that mentions a file or a link. Please try again in a moment.";
 }
 
+/**
+ * The line that hands a file over. The app turns this into a download card that fetches the file
+ * with the person's own session, so the message carries our own reference and never a provider URL
+ * with an expiry on it. Without a stored path there is nothing to fetch by, so the old link is the
+ * only way the file can still reach the person, and a working download beats a tidy message.
+ */
 export function fileLinkLine(file: RealFile, arabic: boolean): string {
+  if (file.path) {
+    const ref = `solina-file:${encodeURIComponent(file.path)}`;
+    return arabic ? `الملف جاهز: ${file.name}\n[${file.name}](${ref})` : `Your file is ready: ${file.name}\n[${file.name}](${ref})`;
+  }
   return arabic
     ? `الملف جاهز، حمّله من هنا (الرابط صالح لمدة ساعة):\n[${file.name}](${file.url})`
     : `Your file is ready. Download it here (the link works for one hour):\n[${file.name}](${file.url})`;
@@ -346,7 +359,15 @@ export async function deliverViaSkill(
       return { file: null, reason: "skill_returned_no_file" };
     }
     step(building, "completed");
-    return { file: { name: String(file.name ?? safeName(title, kind)), url: String(file.url) }, reason: "ok" };
+    const storedPath = (result as { data?: { path?: unknown } }).data?.path;
+    return {
+      file: {
+        name: String(file.name ?? safeName(title, kind)),
+        url: String(file.url),
+        path: typeof storedPath === "string" && storedPath ? storedPath : undefined,
+      },
+      reason: "ok",
+    };
   } catch (error) {
     step(building, "failed");
     deps.log?.({ file_delivery: "skill_threw", error: error instanceof Error ? error.message.slice(0, 160) : "error" });

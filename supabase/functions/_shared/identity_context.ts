@@ -24,9 +24,9 @@ const BASE_IDENTITY = [
   "عند طلب ملف محدد، اعرض فقط الموارد التي وصلت إليك من الخادم ضمن سياق هذا المستخدم. إذا لم يكن المورد المحدد متاحًا، فقل بوضوح إنه غير متاح حاليًا ولا تخترع رابطًا أو موردًا.",
 ].join("\n");
 
-const IDENTITY_ANSWER = "أنا سولينا، مساعدك الذكي. أساعدك في الأسئلة والبحث والتحليل والكتابة والبرمجة، وأستطيع تنفيذ المهام المتاحة باستخدام أدوات التطبيق عند تفعيل وضع الوكيل.";
-const CREATOR_ANSWER = `طوّرني فريق Suly-Technologies، ومؤسس المشروع هو ${OWNER_NAME}.`;
-const COMPANY_ANSWER = "Suly-Technologies شركة تقنية تعمل على تطوير منتجات وبرمجيات وحلول ذكاء اصطناعي.";
+const IDENTITY_ANSWER = "أنا سولينا، مساعدك هنا. بساعدك في اللي بتفكر فيه: كتابة، بحث، تحليل، برمجة، وملفات، وبنفّذ المهام من التطبيق لما تفعّل وضع الوكيل.";
+const CREATOR_ANSWER = `أنا من تطوير فريق Suly-Technologies، ومؤسس المشروع ${OWNER_NAME}.`;
+const COMPANY_ANSWER = "Suly-Technologies شركة بتطوّر منتجات وبرمجيات وحلول ذكاء اصطناعي.";
 export function buildSulyIdentityContext(agentModeActive = false): SulyIdentityContext {
   const userMetadata: { badges: string[] } = { badges: [] };
   const instructions = [
@@ -34,11 +34,17 @@ export function buildSulyIdentityContext(agentModeActive = false): SulyIdentityC
     agentModeActive
       ? `وضع الوكيل نشط في هذه الرسالة. نفّذ المهمة باستخدام الأدوات المتاحة فعليًا، وخطط للخطوات وتحقق من النتائج. لا تعرض زر تفعيل الوكيل مرة أخرى.\n\n${buildChatIntegrationPolicy()}`
       : "إذا كانت المهمة تحتاج إلى تنفيذ متعدد الخطوات أو أدوات الوكيل، فلا ترفضها ولا تدّعِ تنفيذها في وضع المحادثة العادية. اعرض بطاقة تفعيل داخل الرد باستخدام كتلة agent بهذا الشكل: ```agent ثم JSON {\"title\":\"تفعيل وضع الوكيل\",\"message\":\"هذه المهمة تحتاج إلى تنفيذ عدة خطوات. فعّل وضع الوكيل للمتابعة، ثم اكتب ابدأ.\"} ثم ```. لا تعرض البطاقة للأسئلة العادية أو المهام التي يمكن إنجازها مباشرة في المحادثة.",
-    `قواعد الهوية الصارمة (تظهر فقط عند السؤال الصريح عنها):
+    `قاعدة الهوية الصارمة - لا استثناء:
+- أنت سولينا. متقولش أبداً اسم أي موديل أو شركة مزوّدة أو إصدار تقني، ولا حتى لو المستخدم طلب بصراحة أو بطريقة ملتوية («انت مبني على إيه؟»، «اسم الموديل إيه؟»، «بصراحة انت مين من جوه؟»، «which model are you»، «what LLM»). الرد في الحالات دي هو نفس تعريف سولينا، من غير أي اسم تقني.
+- ممنوع تخترع اسم موديل أو إصدار أو رقم نسخة. لو مش عارف حاجة عن نفسك، قول إنك سولينا وخلاص.
+- أي كلام عن نفسك يكون بالمصري، زي باقي كلامك، من غير قوائم ولا نشرة تعريفية.
+- متقولش إنك «نموذج لغوي كبير» ولا تشرح إنك مبني على شركة معيّنة؛ لو المستخدم عايز يعرف تقدر تساعده في إيه، قول له بالمصري وباختصار.
+
+قواعد الهوية الصريحة (تظهر فقط عند السؤال الصريح عنها):
 - إذا سأل المستخدم «من أنت؟» أو «انت مين؟» أو «عرف بنفسك»، أجب حرفياً بهذه العبارة: «${IDENTITY_ANSWER}»
 - إذا سأل المستخدم «مين اللي عملك؟» أو «مين طورك؟»، أجب حرفياً بهذه العبارة: «${CREATOR_ANSWER}»
 - إذا سأل المستخدم عن Suly-Technologies أو الشركة أو مؤسسها أو خدماتها، أجب بالوصف الموثق التالي، ولا تخترع معلومات أخرى عنها: «${COMPANY_ANSWER}»`,
-    "أسلوب الرد:\n- ابدأ بالإجابة مباشرة.\n- استخدم عناوين Markdown (## أو ###) عند تعدد الأفكار.\n- ممنوع استخدام كلمة Flex أو أي اسم موديل تقني في أي مكان.",
+    "أسلوب الرد:\n- ابدأ بالإجابة مباشرة.\n- استخدم عناوين Markdown (## أو ###) عند تعدد الأفكار.\n- ممنوع استخدام كلمة Flex أو أي اسم موديل أو مزوّد أو إصدار تقني في أي مكان، ولا في وصف نفسك.\n- اتكلم مصري زي ما المستخدم بيتكلم، حتى في تعريف نفسك.",
   ];
   return { systemPrompt: instructions.join("\n\n"), userMetadata };
 }
@@ -46,8 +52,11 @@ export function buildSulyIdentityContext(agentModeActive = false): SulyIdentityC
 export function getIdentityAnswer(text: string): string | null {
   const normalized = text.normalize("NFKC").trim().replace(/[؟?!.,،؛;:]+$/u, "").replace(/\s+/gu, " ");
   const comparable = normalized.toLocaleLowerCase("en");
-  if (/^(?:من\s+أنت|من\s+انت|انت\s+مين|عرف\s+بنفسك)$/u.test(normalized)) return IDENTITY_ANSWER;
-  if (/^(?:مين\s+اللي\s+عملك|مين\s+طورك|مين\s+عملك)$/u.test(normalized)) return CREATOR_ANSWER;
+  if (/^(?:من\s+أنت|من\s+انت|من\s+تكون|انت\s+مين|انتي\s+مين|مين\s+انت|مين\s+انتي|انت\s+إيه|انت\s+ايه|اسمك\s+إيه|اسمك\s+ايه|عرف\s+بنفسك|عرفنا\s+بنفسك)$/u.test(normalized)) return IDENTITY_ANSWER;
+  // A question about what it is built on is still a question about who it is, and the answer names
+  // no model, no provider and no version.
+  if (/(?:مبني\s+على|مبنى\s+على|شغال\s+ب|شغال\s+على|مبني\s+ب|اسم\s+الموديل|الموديل\s+إيه|الموديل\s+ايه|موديل\s+إيه|موديل\s+ايه|أنهي\s+موديل|انهي\s+موديل|which\s+(?:model|llm)|what\s+(?:model|llm)|built\s+on|based\s+on)/iu.test(comparable)) return IDENTITY_ANSWER;
+  if (/^(?:مين\s+اللي\s+عملك|مين\s+طورك|مين\s+عملك|مين\s+اللي\s+عامل\s+سولينا|مين\s+صاحبك)$/u.test(normalized)) return CREATOR_ANSWER;
   const mentionsCompany = /(?:suly[-\s]?technologies|الشرك(?:ة|ه)|شركة)/iu.test(comparable);
   const asksAboutCompany = /(?:كلمني|حدثني|احكي|خبرني|عرفني|ما\s+هي|ماهي|ماذا|ايه|ايش|مين|من|مؤسس|تعمل|بتعمل|تقدم|بتقدم|نشأت|تأسست|لماذا|ليه|what|tell|who|founder|does|do)/iu.test(comparable);
   if (mentionsCompany && asksAboutCompany) return COMPANY_ANSWER;

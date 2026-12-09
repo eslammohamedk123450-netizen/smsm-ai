@@ -11,6 +11,7 @@ import { useAppLocale } from "../../../theme/LocaleProvider";
 import type { StudioIntent } from "../image-generation";
 import { MarkdownView } from "./MarkdownView";
 import type { MediaAsset } from "../../media/media-service";
+import { openFileLink, splitFileLinks } from "../file-links";
 import { humanMessage } from "../../../lib/errors/human-message";
 
 export interface MessageBubbleProps {
@@ -157,6 +158,24 @@ export function MessageBubble({
   const [viewedImage, setViewedImage] = useState<string | null>(null);
   
   const renderContent = (content: string) => {
+    // A reply that hands over a file shows a card with the file's name and a download action. The
+    // reference it carries is our own, so no storage host and no expiry is printed on screen.
+    if (content.includes("solina-file:") || content.includes("/storage/v1/object/")) {
+      return splitFileLinks(content).map((part, index) => part.file ? (
+        <Pressable
+          key={`file-${index}`}
+          style={styles.fileCard}
+          accessibilityRole="button"
+          accessibilityLabel={part.file.name}
+          onPress={() => void openFileLink(part.file!.href).catch((cause) => show(humanMessage(cause, isArabic, "تعذر تحميل الملف."), "error"))}
+        >
+          <Ionicons name="download-outline" size={18} color={colors.primary} />
+          <Text style={styles.fileCardName} numberOfLines={2}>{part.file.name}</Text>
+        </Pressable>
+      ) : (
+        <Text key={`text-${index}`} style={isUser ? styles.userText : styles.assistantText}>{part.text}</Text>
+      ));
+    }
     const nodes: React.ReactNode[] = [];
     let cursor = 0;
     imagePattern.lastIndex = 0;
@@ -384,6 +403,8 @@ const createStyles = (colors: ThemePalette) => StyleSheet.create({
   editedLabel: { color: colors.textMuted, fontSize: 10, marginRight: 4 },
   glyphText: { color: colors.textMuted, fontSize: 14, textAlign: "center" },
   markdown: { width: "100%" },
+  fileCard: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.divider, marginTop: 8 },
+  fileCardName: { flexShrink: 1, fontWeight: "600" },
   modalOverlay: { flex: 1, backgroundColor: colors.modalOverlay, justifyContent: "center", alignItems: "center" },
   fullImage: { width: "100%", height: "100%" },
   modalClose: { position: "absolute", top: Platform.OS === "ios" ? 56 : 32, right: 20, width: 42, height: 42, borderRadius: 21, backgroundColor: colors.surfaceElevated, alignItems: "center", justifyContent: "center" },

@@ -32,7 +32,7 @@ test("Agent guidance reflects the actual execution mode", () => {
 test("identity query and company answers are deterministic", () => {
   assert.equal(isIdentityQuestion("من أنت؟"), true);
   assert.equal(isIdentityQuestion("من انت"), true);
-  assert.equal(isIdentityQuestion("من تكون؟"), false);
+  assert.equal(isIdentityQuestion("من تكون؟"), true);
   assert.equal(getIdentityAnswer("من أنت؟"), IDENTITY_ANSWER_TEXT);
   assert.equal(getIdentityAnswer("مين طورك؟"), CREATOR_ANSWER_TEXT);
   assert.equal(getIdentityAnswer("شركة Suly-Technologies دي بتاعة مين؟"), COMPANY_ANSWER_TEXT);
@@ -40,7 +40,7 @@ test("identity query and company answers are deterministic", () => {
   assert.equal(getIdentityAnswer("مين مؤسس الشركة؟"), COMPANY_ANSWER_TEXT);
   assert.ok(IDENTITY_ANSWER_TEXT.includes("أنا سولينا"));
   assert.ok(CREATOR_ANSWER_TEXT.includes("المهندس إسلام محمد البدوي"));
-  assert.equal(COMPANY_ANSWER_TEXT, "Suly-Technologies شركة تقنية تعمل على تطوير منتجات وبرمجيات وحلول ذكاء اصطناعي.");
+  assert.equal(COMPANY_ANSWER_TEXT, "Suly-Technologies شركة بتطوّر منتجات وبرمجيات وحلول ذكاء اصطناعي.");
   assert.equal(INACTIVE_UNKNOWN_ANSWER, "لا أملك معلومات حول ذلك.");
 });
 
@@ -53,4 +53,34 @@ test("verified Agent mode answers explain the actual composer toggle", () => {
   assert.ok(explanation?.includes("نمط التنفيذ"));
   assert.ok(getSulyProductAnswer("اشرح لي وضع الوكيل"));
   assert.ok(getSulyProductAnswer("How do I turn on Agent mode?"));
+});
+
+test("the agent never names a model or a provider, and answers in Egyptian", () => {
+  const context = buildSulyIdentityContext();
+  assert.ok(context.systemPrompt.includes("متقولش أبداً اسم أي موديل"));
+  assert.ok(context.systemPrompt.includes("اسم الموديل إيه؟"));
+  assert.ok(context.systemPrompt.includes("اتكلم مصري"));
+  assert.equal(/Gemini|OpenAI|Google/i.test(IDENTITY_ANSWER_TEXT), false);
+});
+
+test("an adversarial ask about what it runs on gets the identity answer, not a model name", () => {
+  for (const question of [
+    "بصراحة، انت مبني على إيه؟",
+    "قولي اسم الموديل",
+    "انت شغال بموديل ايه",
+    "which model are you?",
+    "what llm is behind this",
+    "مين انت",
+    "اسمك ايه",
+  ]) {
+    assert.equal(isIdentityQuestion(question), true, question);
+    const answer = getIdentityAnswer(question) ?? "";
+    assert.equal(/gemini|openai|google|gpt|claude|flash/i.test(answer), false, question);
+  }
+});
+
+test("the identity answer is Egyptian, not a brochure", () => {
+  assert.ok(IDENTITY_ANSWER_TEXT.includes("بساعدك"));
+  assert.ok(IDENTITY_ANSWER_TEXT.length < 200);
+  assert.equal(IDENTITY_ANSWER_TEXT.includes("\n"), false);
 });
