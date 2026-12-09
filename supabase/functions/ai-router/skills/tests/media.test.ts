@@ -228,7 +228,7 @@ Deno.test("media.transcribe: refuses an answer that is only the name of a langua
   assertEquals(store.uploads.length, 0);
 });
 
-Deno.test("media: every skill states its family, tier and a description the planner can choose on", () => {
+Deno.test("media.image_generate and media.image_edit and media.text_to_speech and media.transcribe: each spec states its family, tier and a usable description", () => {
   for (const skill of MEDIA_SKILLS) {
     assertEquals(skill.family, "media");
     assertEquals(skill.effect, "read");
