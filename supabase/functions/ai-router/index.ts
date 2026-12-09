@@ -2296,11 +2296,19 @@ async function handleRequest(req: Request): Promise<Response> {
     // Dates are what make a "freshest source" instruction bite, so the post-tool
     // prompt gets an explicit newest-first digest instead of a vague preference.
     const describeEvidenceSources = (): string => {
-      const rows: string[] = [];
+      // A search result is only useful to the planner if the planner can read it.
+      // Dated rows go first, newest first, but an undated source and the search
+      // provider's own synthesized answer are still included: dropping them is
+      // what left the post-tool prompt empty for sources dated in Arabic or by
+      // month name, and the planner then answered from its own stale knowledge.
+      const dated: string[] = [];
+      const undated: string[] = [];
       for (const entry of agentEvidence.slice(-2)) {
         let parsed: unknown = null;
         try { parsed = JSON.parse(entry.result); } catch { parsed = null; }
         const data = asRecord(asRecord(parsed)?.data);
+        const answer = typeof data?.answer === "string" ? data.answer.replace(/\s+/g, " ").trim() : "";
+        if (answer) undated.push(`${entry.tool} answer | ${answer.slice(0, 400)}`);
         const results = Array.isArray(data?.results) ? data!.results as Array<Record<string, unknown>> : [];
         for (const item of results.slice(0, 8)) {
           const title = typeof item.title === "string" ? item.title : "";
@@ -2313,13 +2321,13 @@ async function handleRequest(req: Request): Promise<Response> {
             : dmy
               ? `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`
               : "";
-          if (!date) continue;
           const url = typeof item.url === "string" ? item.url : "";
           const snippet = content.replace(/\s+/g, " ").slice(0, 120);
-          rows.push(`${date} | ${url} | ${snippet}`);
+          const row = `${date || "undated"} | ${url} | ${snippet}`;
+          if (date) dated.push(row); else undated.push(row);
         }
       }
-      return [...new Set(rows)].sort().reverse().slice(0, 6).join("\n");
+      return [...new Set([...dated.sort().reverse(), ...undated])].slice(0, 6).join("\n");
     };
     const agentStartedAt = Date.now();
     const plan = async (history: Array<{ role: string; content: string }>, tools: AgentTool[], step: number) => {
