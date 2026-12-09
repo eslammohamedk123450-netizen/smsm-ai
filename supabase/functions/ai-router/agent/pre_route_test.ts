@@ -13,10 +13,19 @@ Deno.test("a link the person wants read routes to the reader, and a bare link co
   assertEquals(classifyPreRoute("summarize https://example.com/post"), { kind: "link", url: "https://example.com/post" });
 });
 
-Deno.test("a link mentioned in passing is not a read request", () => {
-  assertEquals(wantsLinkRead("ده لينك شركتي على https://example.com وكنت عايز أعرف رأيك في الاسم"), null);
+Deno.test("any link in the message is read, and a message with no link routes nowhere", () => {
+  // Keywords used to decide this, and a real ask ("what is new at OpenAI?" plus the link) matched
+  // none of them, reached plain chat and was answered from memory. Any link is read.
+  assertEquals(wantsLinkRead("ده لينك شركتي على https://example.com وكنت عايز أعرف رأيك في الاسم"), "https://example.com");
+  assertEquals(wantsLinkRead("إيه الجديد عند OpenAI؟ https://openai.com/news"), "https://openai.com/news");
+  assertEquals(wantsLinkRead("إزاي أطبخ رز؟"), null);
   assertEquals(classifyPreRoute("إزاي أطبخ رز؟"), null);
   assertEquals(classifyPreRoute("صباح الخير"), null);
+});
+
+Deno.test("a file request phrased as a question still builds the file", () => {
+  assertEquals(classifyPreRoute("ممكن تعملي تقرير Word عن المبيعات؟"), { kind: "document", fileKind: "docx" });
+  assertEquals(classifyPreRoute("ممكن تعمل تقرير PDF عن المبيعات؟"), { kind: "document", fileKind: "pdf" });
 });
 
 Deno.test("a file request that also carries a link still makes the file", () => {

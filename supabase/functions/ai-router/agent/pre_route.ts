@@ -14,9 +14,6 @@ export type PreRoute =
   | { kind: "link"; url: string };
 
 const URL_PATTERN = /https?:\/\/[^\s<>"')\]]+/iu;
-/** A message that asks about what a link contains, rather than mentioning a link in passing. */
-const LINK_ASK = /(لخص|تلخيص|ملخص|اقرا|اقرأ|اقرالي|اقرألي|شوف|راجع|ايه رايك في|إيه رأيك في|ايه اللي في|إيه اللي في|قولي عن|هات ملخص|summari[sz]e|summary|read|what does|what'?s in|explain|tl;?dr)/iu;
-
 /** The first http(s) link in the message, or null. */
 export function firstUrl(text: string): string | null {
   const match = URL_PATTERN.exec(String(text ?? ""));
@@ -24,22 +21,21 @@ export function firstUrl(text: string): string | null {
 }
 
 /**
- * The link the person wants read, or null. A bare link counts: pasting one is asking what is in it.
- * A link mentioned inside a request about something else ("ده لينك شركتي، اعمل لي ملف") does not.
+ * The link the person wants read, or null.
+ *
+ * Any http(s) link in the message counts, whatever the words around it. Trying to tell "read this"
+ * from "here is a link, by the way" by keywords is how a real ask slipped through and got answered
+ * from memory: "إيه الجديد عند OpenAI؟" plus the link matched no keyword at all. Reading a link that
+ * did not need reading costs one fetch; not reading one that did costs a fabricated answer.
  */
 export function wantsLinkRead(text: string): string | null {
-  const source = String(text ?? "");
-  const url = firstUrl(source);
-  if (!url) return null;
-  if (LINK_ASK.test(source)) return url;
-  const rest = source.replace(URL_PATTERN, "").replace(/[\s.,;:!?؟\-–—]+/gu, "");
-  return rest.length <= 12 ? url : null;
+  return firstUrl(text);
 }
 
 const WORD_WORD = /(\bdocx?\b|\bword\b|وورد|ورد\b)/iu;
 const PDF_WORD = /(\bpdf\b|بي\s?دي\s?اف|بى\s?دى\s?اف)/iu;
 /** "محتاج مستند PDF" asks for a file with no make verb, so the kind word plus a need word is the ask. */
-const NEED_WORD = /(محتاج|عايز|عاوز|مطلوب|need|want|please)/iu;
+const NEED_WORD = /(محتاج|عايز|عاوز|مطلوب|ممكن|تعملي|تعملى|need|want|please)/iu;
 
 /** The document a message asks for, when the chat route can actually build it. */
 export function requestedDocument(text: string): "docx" | "pdf" | null {
