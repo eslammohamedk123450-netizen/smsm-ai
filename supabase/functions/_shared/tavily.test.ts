@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { isWebSearchRequest } from "./tavily.ts";
+import { isWebSearchRequest, runWebSearch } from "./tavily.ts";
 
 Deno.test("study questions with an academic subject use live search", () => {
   assertEquals(isWebSearchRequest("معلومات عن بايثون للمبتدئين"), true);
@@ -42,4 +42,42 @@ Deno.test("live-fact detection leaves study questions and chat alone", () => {
   assertEquals(isWebSearchRequest("ايه الفرق بين الذكاء الاصطناعي والتعلم الآلي؟"), false);
   assertEquals(isWebSearchRequest("هات آخر ٣ رسائل في الجيميل"), false);
   assertEquals(isWebSearchRequest("اكتبلي رسالة اعتذار لمديري"), false);
+});
+
+Deno.test("a failing search provider is retried and then reported as unavailable", async () => {
+  const original = globalThis.fetch;
+  const calls: string[] = [];
+  globalThis.fetch = ((input: string | URL | Request) => {
+    calls.push(String(input));
+    return Promise.resolve(new Response("rate limited", { status: 429 }));
+  }) as typeof fetch;
+  try {
+    const result = await runWebSearch(null, "الدولار بكام النهاردة في مصر؟", "day");
+    assertEquals(result.provider, null);
+    assertEquals(result.results.length, 0);
+    // No HTML scrape lane: every attempt stays on the search API.
+    assertEquals(calls.every((url) => url.includes("api.tavily.com")), true);
+    // Initial attempt plus the two bounded retries.
+    assertEquals(calls.length, 3);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+Deno.test("a working search provider answers on the first attempt", async () => {
+  const original = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (() => {
+    calls += 1;
+    return Promise.resolve(new Response(JSON.stringify({ answer: "53.94 / 54.08", results: [{ title: "CBE", url: "https://www.cbe.org.eg/", content: "53.94", published_date: "2026-12-01" }] }), { status: 200 }));
+  }) as typeof fetch;
+  try {
+    const result = await runWebSearch(null, "الدولار بكام النهاردة في مصر؟", "day");
+    assertEquals(calls, 1);
+    assertEquals(result.provider, "tavily_keyless");
+    assertEquals(result.results.length, 1);
+    assertEquals(result.attempts, ["tavily_keyless_day:ok"]);
+  } finally {
+    globalThis.fetch = original;
+  }
 });

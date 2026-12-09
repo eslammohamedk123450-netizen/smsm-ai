@@ -86,54 +86,26 @@ async function fetchTavily(apiKey: string | null, query: string, timeRange: stri
   return await fetchTavilyOnce(apiKey, query, null);
 }
 
-function stripTags(value: string): string {
-  return value.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
-}
-
-/** Keyless second provider: no account, no key, plain HTML results. */
-async function fetchDuckDuckGo(query: string): Promise<Omit<WebSearchResult, "attempts">> {
-  const response = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query.trim().slice(0, 400))}`, {
-    headers: { "User-Agent": "Mozilla/5.0 (compatible; smsm-ai-agent/1.0)", "Accept": "text/html" },
-    redirect: "error",
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!response.ok) throw new Error(`ddg_http_${response.status}`);
-  const html = await response.text();
-  const links = [...html.matchAll(/<a[^>]+class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)].slice(0, 5);
-  const snippets = [...html.matchAll(/class="result__snippet"[^>]*>([\s\S]*?)<\/a>/g)].slice(0, 5);
-  const results = links.map((match, index) => {
-    const raw = match[1].startsWith("//duckduckgo.com/l/?uddg=")
-      ? decodeURIComponent(match[1].split("uddg=")[1]?.split("&")[0] ?? "")
-      : match[1];
-    return { title: stripTags(match[2]), url: raw, content: snippets[index] ? stripTags(snippets[index][1]).slice(0, 1800) : null, published_date: null };
-  });
-  if (!results.length) throw new Error("ddg_no_results");
-  return { provider: "duckduckgo", answer: null, results };
-}
-
 /**
- * Search with a keyless-first provider chain. A rate-limited or failing provider
- * is retried with backoff and then the next provider is tried, so one 429 no
- * longer turns into an answer written from the model's own memory.
+ * Search Tavily with bounded retries. There is deliberately no HTML-scraping
+ * second lane: DuckDuckGo's HTML endpoint answers automated clients with a bot
+ * challenge, so a scrape lane would only look like a provider while returning
+ * nothing, and dressing this bot up as a browser to get past that wall is not
+ * something this product does. A failed search is reported as a failed search.
  */
 export async function runWebSearch(apiKey: string | null, query: string, timeRange: string | null = null): Promise<WebSearchResult> {
   const attempts: string[] = [];
-  const providers: Array<{ name: string; run: () => Promise<Omit<WebSearchResult, "attempts">> }> = [
-    { name: (apiKey ? "tavily" : "tavily_keyless") + (timeRange ? `_${timeRange}` : ""), run: () => fetchTavily(apiKey, query, timeRange) },
-    { name: "duckduckgo", run: () => fetchDuckDuckGo(query) },
-  ];
-  for (const provider of providers) {
-    for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
-      try {
-        const result = await provider.run();
-        attempts.push(`${provider.name}:ok`);
-        if (result.results.length > 0 || result.answer) return { ...result, attempts };
-        attempts.push(`${provider.name}:empty`);
-      } catch (error) {
-        attempts.push(`${provider.name}:${String(error instanceof Error ? error.message : error).slice(0, 80)}`);
-      }
-      if (attempt < RETRY_DELAYS_MS.length) await sleep(RETRY_DELAYS_MS[attempt]);
+  const name = (apiKey ? "tavily" : "tavily_keyless") + (timeRange ? `_${timeRange}` : "");
+  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      const result = await fetchTavily(apiKey, query, timeRange);
+      attempts.push(`${name}:ok`);
+      if (result.results.length > 0 || result.answer) return { ...result, attempts };
+      attempts.push(`${name}:empty`);
+    } catch (error) {
+      attempts.push(`${name}:${String(error instanceof Error ? error.message : error).slice(0, 80)}`);
     }
+    if (attempt < RETRY_DELAYS_MS.length) await sleep(RETRY_DELAYS_MS[attempt]);
   }
   return { provider: null, answer: null, results: [], attempts };
 }
