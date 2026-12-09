@@ -23,19 +23,27 @@ import {
   clampInt,
   commitOf,
   defaultBranchOf,
+  diffOf,
   fileTextOf,
   GithubError,
+  normalizeBranch,
+  normalizeCodeMatch,
   normalizeIssue,
   normalizePull,
+  normalizeRelease,
   normalizeRepo,
+  normalizeWorkflowRun,
   recordList,
   repoWebUrl,
   runGithubTool,
   splitRepo,
+  type BranchSummary,
   type GithubContext,
   type IssueSummary,
   type PullSummary,
+  type ReleaseSummary,
   type RepoSummary,
+  type WorkflowRunSummary,
 } from "../lib/github_api.ts";
 
 const NOT_CONNECTED =
@@ -48,6 +56,25 @@ const TOOL_NOT_ALLOWED = "الأداة دي مش مسموحة للوكيل، ف�
 const TOOL_FAILED =
   "GitHub رفض الطلب أو مش راضي يرد دلوقتي، فما اتعملش حاجة. جرّب تاني بعد شوية، ولو الحكاية كررت راجع صلاحيات الحساب المتصل.";
 const BAD_REPO = "محتاج اسم الريبو بصيغة owner/repo، زي eslammohamedk123450-netizen/smsm-ai.";
+
+/** The status values GitHub accepts on a workflow-run filter. Anything else is refused here rather
+ *  than sent and bounced, so a typo reads as a typo and not as "the repo has no runs". */
+const WORKFLOW_STATUSES = [
+  "completed",
+  "action_required",
+  "cancelled",
+  "failure",
+  "neutral",
+  "skipped",
+  "stale",
+  "success",
+  "timed_out",
+  "in_progress",
+  "queued",
+  "requested",
+  "waiting",
+  "pending",
+];
 
 /** One place that turns a connection or tool failure into the sentence the person reads. */
 function refusal(error: unknown): SkillResult {
@@ -75,6 +102,23 @@ function issueLine(issue: IssueSummary): string {
   const number = issue.number === null ? "#?" : `#${issue.number}`;
   const author = issue.author ? ` — ${issue.author}` : "";
   return `- ${number} [${issue.state}] ${issue.title}${author}`;
+}
+
+function branchLine(branch: BranchSummary): string {
+  const lock = branch.protected ? " (محمي)" : "";
+  return `- ${branch.name || "(بدون اسم)"}${lock}`;
+}
+
+function releaseLine(release: ReleaseSummary): string {
+  const state = release.draft ? " (مسودة)" : release.prerelease ? " (تجريبي)" : "";
+  const when = release.publishedAt ? ` — ${release.publishedAt.slice(0, 10)}` : "";
+  return `- ${release.tag || "(بدون تاج)"}${state}: ${release.name}${when}`;
+}
+
+function runLine(run: WorkflowRunSummary): string {
+  const conclusion = run.conclusion ? ` → ${run.conclusion}` : "";
+  const branch = run.branch ? ` على ${run.branch}` : "";
+  return `- #${run.id ?? "?"} ${run.name} [${run.status}]${conclusion}${branch}`;
 }
 
 function pullLine(pull: PullSummary): string {
@@ -289,6 +333,271 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     },
   },
 
+  {
+    id: "github.search_code",
+    title: "بحث في كود GitHub",
+    family: "github",
+    description:
+      "يبحث عن كود في ريبوهات GitHub بكلمة وفلتر زي repo:owner/name أو language:ts. استخدمها لما يسأل المستخدم فين مكتوب حاجة معيّنة في الكود.",
+    runner: "llm",
+    effect: "read",
+    tier: "act",
+    toolPath: "composio:GITHUB_SEARCH_CODE",
+    props: {
+      q: str("كلمة البحث بصيغة GitHub، ومعاها repo:owner/name لو عايز ريبو واحد"),
+      per_page: int("عدد النتائج (1-30)"),
+    },
+    required: ["q"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github",
+    status: "ported_needs_key",
+    needs: ["a connected GitHub account"],
+    notes: "قراءة فقط: تعمل لوحدها. بترجع المسارات مش محتوى الملفات؛ لقراءة ملف استخدم github.read_file.",
+    run: async (input, ctx) => {
+      const query = String(input.q ?? "").trim();
+      if (!query) return fail("محتاج الكلمة اللي أدور بيها في الكود.", "no_query");
+      let payload: unknown;
+      try {
+        payload = await runGithubTool(ctx as GithubContext, "GITHUB_SEARCH_CODE", {
+          q: query,
+          per_page: clampInt(input.per_page, 10, 1, 30),
+        });
+      } catch (error) {
+        return refusal(error);
+      }
+      const record = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
+      const total = Number(record.total_count);
+      const matches = recordList(payload, ["items", "results"]).map(normalizeCodeMatch).filter((match) => match.path);
+      const head = matches.length === 0
+        ? `مفيش كود ظهر لـ «${query}».`
+        : `لقيت ${matches.length} نتيجة لـ «${query}»${Number.isFinite(total) ? ` من ${total}` : ""}.`;
+      return {
+        ok: true,
+        text: matches.length === 0
+          ? head
+          : `${head}\n${matches.map((match) => `- ${match.repo ? `${match.repo}: ` : ""}${match.path}`).join("\n")}`,
+        data: { query, total: Number.isFinite(total) ? total : matches.length, matches },
+      };
+    },
+  },
+  {
+    id: "github.list_branches",
+    title: "فروع الريبو",
+    family: "github",
+    description:
+      "يعرض فروع ريبو GitHub ومين فيهم محمي. استخدمها لما يسأل المستخدم عن الفروع الموجودة قبل ما نكتب على فرع.",
+    runner: "llm",
+    effect: "read",
+    tier: "act",
+    toolPath: "composio:GITHUB_LIST_BRANCHES",
+    props: {
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
+      repo: str("اسم الريبو"),
+      protected_only: { type: "boolean", description: "true لو عايز الفروع المحمية بس" },
+      per_page: int("عدد النتائج (1-100)"),
+    },
+    required: ["owner", "repo"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github",
+    status: "ported_needs_key",
+    needs: ["a connected GitHub account"],
+    notes: "قراءة فقط: تعمل لوحدها.",
+    run: async (input, ctx) => {
+      const target = repoOf(input);
+      if (!target) return fail(BAD_REPO, "bad_repo");
+      let payload: unknown;
+      try {
+        payload = await runGithubTool(ctx as GithubContext, "GITHUB_LIST_BRANCHES", {
+          owner: target.owner,
+          repo: target.repo,
+          per_page: clampInt(input.per_page, 50, 1, 100),
+          ...(typeof input.protected_only === "boolean" ? { protected: input.protected_only } : {}),
+        });
+      } catch (error) {
+        return refusal(error);
+      }
+      const branches = recordList(payload, ["items", "branches"]).map(normalizeBranch).filter((branch) => branch.name);
+      const head = `في ${target.owner}/${target.repo} فيه ${branches.length} فرع.`;
+      return {
+        ok: true,
+        text: branches.length === 0 ? `${head}\nمفيش فروع ظاهرة.` : `${head}\n${branches.map(branchLine).join("\n")}`,
+        data: { owner: target.owner, repo: target.repo, branches },
+      };
+    },
+  },
+  {
+    id: "github.list_releases",
+    title: "إصدارات الريبو",
+    family: "github",
+    description:
+      "يعرض إصدارات (releases) ريبو GitHub بتاجاتها وحالتها. استخدمها لما يسأل المستخدم عن آخر إصدار أو التاجات المنشورة.",
+    runner: "llm",
+    effect: "read",
+    tier: "act",
+    toolPath: "composio:GITHUB_LIST_RELEASES",
+    props: {
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
+      repo: str("اسم الريبو"),
+      per_page: int("عدد النتائج (1-50)"),
+    },
+    required: ["owner", "repo"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github",
+    status: "ported_needs_key",
+    needs: ["a connected GitHub account"],
+    notes: "قراءة فقط: تعمل لوحدها. عمل إصدار جديد مش هنا؛ ده github.create_release اللي بيرجع له الخطوات.",
+    run: async (input, ctx) => {
+      const target = repoOf(input);
+      if (!target) return fail(BAD_REPO, "bad_repo");
+      let payload: unknown;
+      try {
+        payload = await runGithubTool(ctx as GithubContext, "GITHUB_LIST_RELEASES", {
+          owner: target.owner,
+          repo: target.repo,
+          per_page: clampInt(input.per_page, 20, 1, 50),
+        });
+      } catch (error) {
+        return refusal(error);
+      }
+      const releases = recordList(payload, ["items", "releases"]).map(normalizeRelease).filter((release) => release.tag);
+      const head = `في ${target.owner}/${target.repo} فيه ${releases.length} إصدار.`;
+      return {
+        ok: true,
+        text: releases.length === 0 ? `${head}\nمفيش إصدارات منشورة.` : `${head}\n${releases.map(releaseLine).join("\n")}`,
+        data: { owner: target.owner, repo: target.repo, releases },
+      };
+    },
+  },
+  {
+    id: "github.list_workflow_runs",
+    title: "آخر تشغيلات الـ Actions",
+    family: "github",
+    description:
+      "يعرض آخر تشغيلات GitHub Actions في ريبو، وحالتها ونتيجتها. استخدمها لما يسأل المستخدم إذا كان البناء أو الاختبارات نجحت.",
+    runner: "llm",
+    effect: "read",
+    tier: "act",
+    toolPath: "composio:GITHUB_LIST_WORKFLOW_RUNS_FOR_A_REPOSITORY",
+    props: {
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
+      repo: str("اسم الريبو"),
+      status: str("فلتر الحالة: success أو failure أو in_progress وغيرها، اختياري"),
+      branch: str("فلتر الفرع، اختياري"),
+      per_page: int("عدد النتائج (1-50)"),
+    },
+    required: ["owner", "repo"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github",
+    status: "ported_needs_key",
+    needs: ["a connected GitHub account"],
+    notes: "قراءة فقط: تعمل لوحدها. الحالة بتترفض هنا لو مش من القيم اللي GitHub بيقبلها.",
+    run: async (input, ctx) => {
+      const target = repoOf(input);
+      if (!target) return fail(BAD_REPO, "bad_repo");
+      const status = String(input.status ?? "").trim();
+      if (status && !WORKFLOW_STATUSES.includes(status)) {
+        return fail(
+          `«${status}» مش حالة يعرفها GitHub. الحالات المقبولة: ${WORKFLOW_STATUSES.join("، ")}.`,
+          "bad_status",
+        );
+      }
+      const branch = String(input.branch ?? "").trim();
+      let payload: unknown;
+      try {
+        payload = await runGithubTool(ctx as GithubContext, "GITHUB_LIST_WORKFLOW_RUNS_FOR_A_REPOSITORY", {
+          owner: target.owner,
+          repo: target.repo,
+          per_page: clampInt(input.per_page, 20, 1, 50),
+          ...(status ? { status } : {}),
+          ...(branch ? { branch } : {}),
+        });
+      } catch (error) {
+        return refusal(error);
+      }
+      const runs = recordList(payload, ["items", "workflow_runs"]).map(normalizeWorkflowRun).filter((run) => run.name);
+      const head = `في ${target.owner}/${target.repo} فيه ${runs.length} تشغيل${status ? ` بحالة ${status}` : ""}${branch ? ` على ${branch}` : ""}.`;
+      return {
+        ok: true,
+        text: runs.length === 0 ? `${head}\nمفيش تشغيلات مطابقة.` : `${head}\n${runs.map(runLine).join("\n")}`,
+        data: { owner: target.owner, repo: target.repo, status: status || null, branch: branch || null, runs },
+      };
+    },
+  },
+  {
+    id: "github.pr_diff",
+    title: "تغييرات بول ريكوست",
+    family: "github",
+    description:
+      "يقرأ تغييرات بول ريكوست: الملفات اللي اتغيرت والباتش بتاعها. بيقرأ البول ريكوست الأول عشان يعرف الفرعين، وبعدين يقارن الأساس بالفرع. استخدمها لما يسأل المستخدم إيه اللي اتغير في بول ريكوست.",
+    runner: "llm",
+    effect: "read",
+    tier: "act",
+    toolPath: "composio:GITHUB_GET_A_PULL_REQUEST then composio:GITHUB_COMPARE_TWO_COMMITS",
+    props: {
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
+      repo: str("اسم الريبو"),
+      pull_number: int("رقم البول ريكوست"),
+    },
+    required: ["owner", "repo", "pull_number"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github",
+    status: "ported_needs_key",
+    needs: ["a connected GitHub account"],
+    notes:
+      "قراءة فقط: تعمل لوحدها، وما بتعدّلش حاجة. الباتش بيتقص عند حد معيّن والتغيير بيقول إنه مقصوص، فإجابة واحدة مش بتغرق في ميجابايتات.",
+    run: async (input, ctx) => {
+      const target = repoOf(input);
+      if (!target) return fail(BAD_REPO, "bad_repo");
+      const number = Number(input.pull_number);
+      if (!Number.isFinite(number) || number <= 0) return fail("محتاج رقم البول ريكوست.", "no_pull");
+      const pull = Math.trunc(number);
+      let pullPayload: unknown;
+      try {
+        pullPayload = await runGithubTool(ctx as GithubContext, "GITHUB_GET_A_PULL_REQUEST", {
+          owner: target.owner,
+          repo: target.repo,
+          pull_number: pull,
+        });
+      } catch (error) {
+        return refusal(error);
+      }
+      const meta = normalizePull(pullPayload);
+      if (!meta.head || !meta.base) {
+        return fail(
+          "البول ريكوست مش راجع بالفرعين اللي بيقارنهم، فمش هخمّن التغييرات. جرّب تاني بعد شوية.",
+          "unknown_refs",
+        );
+      }
+      let diffPayload: unknown;
+      try {
+        diffPayload = await runGithubTool(ctx as GithubContext, "GITHUB_COMPARE_TWO_COMMITS", {
+          owner: target.owner,
+          repo: target.repo,
+          basehead: `${meta.base}...${meta.head}`,
+          per_page: 100,
+        });
+      } catch (error) {
+        return refusal(error);
+      }
+      const diff = diffOf(diffPayload);
+      const head = `بول ريكوست #${pull} في ${target.owner}/${target.repo}: ${meta.title} (${meta.head} → ${meta.base})، فيه ${diff.files.length} ملف اتغير.`;
+      const lines = diff.files.map((file) => {
+        const counts = `${file.additions === null ? "?" : `+${file.additions}`} ${file.deletions === null ? "?" : `-${file.deletions}`}`;
+        return `- ${file.filename} [${file.status}] ${counts}${file.patch ? `\n${file.patch}` : ""}`;
+      });
+      const note = diff.truncated ? "\n\n(الباتش طويل، وعرضت أول جزء منه. قولي الملف اللي محتاجه بالظبط.)" : "";
+      return {
+        ok: true,
+        text: diff.files.length === 0 ? `${head}\nمفيش ملفات اتغيرت.` : `${head}\n${lines.join("\n")}${note}`,
+        data: {
+          owner: target.owner,
+          repo: target.repo,
+          pull_number: pull,
+          title: meta.title,
+          base: meta.base,
+          head_branch: meta.head,
+          ahead_by: diff.aheadBy,
+          files: diff.files,
+          truncated: diff.truncated,
+        },
+      };
+    },
+  },
   // -------------------------------------------------------------------------
   // approve: writes, only after he approves the preview
   // -------------------------------------------------------------------------

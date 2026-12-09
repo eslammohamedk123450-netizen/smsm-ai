@@ -295,6 +295,134 @@ export function commitOf(payload: unknown): { sha: string | null; url: string | 
   return { sha, url };
 }
 
+export interface BranchSummary {
+  name: string;
+  protected: boolean;
+  sha: string | null;
+}
+
+export function normalizeBranch(raw: unknown): BranchSummary {
+  const record = asRecord(raw);
+  const commit = asRecord(record.commit);
+  return {
+    name: typeof record.name === "string" ? record.name : "",
+    protected: record.protected === true,
+    sha: typeof commit.sha === "string" ? commit.sha : typeof record.sha === "string" ? record.sha : null,
+  };
+}
+
+export interface ReleaseSummary {
+  tag: string;
+  name: string;
+  draft: boolean;
+  prerelease: boolean;
+  publishedAt: string | null;
+  url: string | null;
+}
+
+export function normalizeRelease(raw: unknown): ReleaseSummary {
+  const record = asRecord(raw);
+  const tag = typeof record.tag_name === "string" ? record.tag_name : typeof record.tag === "string" ? record.tag : "";
+  return {
+    tag,
+    name: typeof record.name === "string" ? record.name : tag,
+    draft: record.draft === true,
+    prerelease: record.prerelease === true,
+    publishedAt: typeof record.published_at === "string" ? record.published_at : null,
+    url: typeof record.html_url === "string" ? record.html_url : null,
+  };
+}
+
+export interface WorkflowRunSummary {
+  id: number | null;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  branch: string | null;
+  event: string | null;
+  createdAt: string | null;
+  url: string | null;
+}
+
+export function normalizeWorkflowRun(raw: unknown): WorkflowRunSummary {
+  const record = asRecord(raw);
+  const id = Number(record.id);
+  return {
+    id: Number.isFinite(id) ? id : null,
+    name: typeof record.name === "string" ? record.name : typeof record.display_title === "string" ? record.display_title : "(بدون اسم)",
+    status: typeof record.status === "string" ? record.status : "",
+    conclusion: typeof record.conclusion === "string" ? record.conclusion : null,
+    branch: typeof record.head_branch === "string" ? record.head_branch : null,
+    event: typeof record.event === "string" ? record.event : null,
+    createdAt: typeof record.created_at === "string" ? record.created_at : null,
+    url: typeof record.html_url === "string" ? record.html_url : null,
+  };
+}
+
+export interface CodeMatch {
+  path: string;
+  repo: string;
+  url: string | null;
+}
+
+export function normalizeCodeMatch(raw: unknown): CodeMatch {
+  const record = asRecord(raw);
+  const repository = asRecord(record.repository);
+  return {
+    path: typeof record.path === "string" ? record.path : "",
+    repo: typeof repository.full_name === "string" ? repository.full_name : "",
+    url: typeof record.html_url === "string" ? record.html_url : null,
+  };
+}
+
+export interface DiffFile {
+  filename: string;
+  status: string;
+  additions: number | null;
+  deletions: number | null;
+  patch: string;
+}
+
+export interface DiffSummary {
+  aheadBy: number | null;
+  files: DiffFile[];
+  truncated: boolean;
+}
+
+/**
+ * A comparison's files, with the patches capped. A real pull request can carry megabytes of patch,
+ * and pasting all of it would bury the answer and the turn, so the budget is spent in order and the
+ * result says it was cut.
+ */
+export function diffOf(payload: unknown, maxPatchChars = 20_000): DiffSummary {
+  const record = unwrap(payload);
+  const aheadBy = Number(record.ahead_by);
+  const files: DiffFile[] = recordList(payload, ["files"]).map((entry) => {
+    const additions = Number(entry.additions);
+    const deletions = Number(entry.deletions);
+    return {
+      filename: typeof entry.filename === "string" ? entry.filename : "(بدون اسم)",
+      status: typeof entry.status === "string" ? entry.status : "",
+      additions: Number.isFinite(additions) ? additions : null,
+      deletions: Number.isFinite(deletions) ? deletions : null,
+      patch: typeof entry.patch === "string" ? entry.patch : "",
+    };
+  });
+  let budget = maxPatchChars;
+  let truncated = false;
+  const capped = files.map((file) => {
+    if (file.patch.length <= budget) {
+      budget -= file.patch.length;
+      return file;
+    }
+    const kept = file.patch.slice(0, Math.max(budget, 0));
+    budget = 0;
+    truncated = true;
+    return { ...file, patch: kept };
+  });
+  return { aheadBy: Number.isFinite(aheadBy) ? aheadBy : null, files: capped, truncated };
+}
+
 /** The page a person can open for this repository, built only from a validated owner and repo. */
 export function repoWebUrl(owner: string, repo: string, suffix = ""): string {
   return `https://github.com/${owner}/${repo}${suffix}`;
