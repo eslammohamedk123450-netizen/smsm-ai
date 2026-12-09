@@ -2,6 +2,8 @@
 // call (summaries, extraction, CV writing). Keys come from the Vault through the same RPC the
 // router uses; nothing is hard-coded and no provider is preferred over another.
 
+import { applyEgyptianPersona } from "../../../_shared/egyptian_persona.ts";
+
 export interface CompletionOptions {
   messages: Array<{ role: "system" | "user" | "assistant"; content: string }>;
   maxTokens?: number;
@@ -57,9 +59,11 @@ export async function providerCompletion(supabase: any, options: CompletionOptio
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
+      // Skill calls that write text the user reads go through the same persona
+      // layer as the router; structured extraction (json) stays untouched.
       const body: Record<string, unknown> = {
         model: row.model_identifier,
-        messages: options.messages,
+        messages: options.json ? options.messages : applyEgyptianPersona(options.messages),
         temperature: options.temperature ?? 0.2,
         max_tokens: options.maxTokens ?? 1200,
       };

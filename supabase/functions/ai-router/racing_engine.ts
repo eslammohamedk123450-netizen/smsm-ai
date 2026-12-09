@@ -1,5 +1,6 @@
 import { StreamResult, RacingResult, AiModel } from './types.ts';
 import { BaseProvider } from './base_provider.ts';
+import { applyEgyptianPersona } from '../_shared/egyptian_persona.ts';
 import { OpenAIAdapter } from './providers/openai_adapter.ts';
 import { GroqAdapter } from './providers/groq_adapter.ts';
 import { GoogleAIAdapter } from './providers/google_ai_adapter.ts';
@@ -92,7 +93,7 @@ export class RacingEngine {
           signal: ac.signal,
         });
 
-        const streamResult = await provider.chatStream(messages);
+        const streamResult = await provider.chatStream(applyEgyptianPersona(messages));
 
         if (!winnerLocked) {
           winnerLocked = true;
