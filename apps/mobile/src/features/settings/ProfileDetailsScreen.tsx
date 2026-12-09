@@ -24,12 +24,24 @@ const TOOLKIT_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
   github: "logo-github",
 };
 
+/** The services this app can connect. Used when the status call fails, so the screen shows what is
+ *  available to connect instead of claiming there is nothing at all. */
 const TOOLKIT_LABELS: Record<string, string> = {
   gmail: "Gmail",
   googlecalendar: "Google Calendar",
   googledrive: "Google Drive",
   github: "GitHub",
 };
+
+const KNOWN_TOOLKITS: ToolkitStatus[] = (["gmail", "googlecalendar", "googledrive", "github"] as const).map((toolkit) => ({
+  toolkit,
+  label: TOOLKIT_LABELS[toolkit] ?? toolkit,
+  accountId: null,
+  connected: false,
+  accountExists: false,
+  disabled: false,
+  updatedAt: null,
+}));
 
 /** How many service slots this account's vault holds, or null when the count cannot be read. */
 async function listVaultSlots(): Promise<number | null> {
@@ -58,6 +70,7 @@ export default function ProfileDetailsScreen() {
   const [savingFact, setSavingFact] = useState(false);
   const [connections, setConnections] = useState<ToolkitStatus[]>([]);
   const [connectionsLoading, setConnectionsLoading] = useState(true);
+  const [connectionsError, setConnectionsError] = useState(false);
   const [vaultSlots, setVaultSlots] = useState<number | null>(null);
   const [telegram, setTelegram] = useState<TelegramLinkState>({ linked: false, username: null, firstName: null, linkedAt: null });
   const [telegramLoading, setTelegramLoading] = useState(true);
@@ -93,9 +106,14 @@ export default function ProfileDetailsScreen() {
     void (async () => {
       try {
         const status = await integrationService.getStatus();
-        if (!cancelled) setConnections(status.toolkits);
+        if (!cancelled) setConnections(status.toolkits.length > 0 ? status.toolkits : KNOWN_TOOLKITS);
       } catch {
-        if (!cancelled) setConnections([]);
+        // A failed status check is not "nothing to connect": show the services this app can connect,
+        // marked not connected, and say the check failed so the person is not misled.
+        if (!cancelled) {
+          setConnections(KNOWN_TOOLKITS);
+          setConnectionsError(true);
+        }
       } finally {
         if (!cancelled) setConnectionsLoading(false);
       }
@@ -278,6 +296,11 @@ export default function ProfileDetailsScreen() {
           ) : null}
           {!connectionsLoading && connections.length === 0 ? (
             <Text style={styles.knowledgeEmpty}>{isArabic ? "مفيش اتصالات متاحة دلوقتي." : "No connectable accounts right now."}</Text>
+          ) : null}
+          {connectionsError ? (
+            <Text style={styles.knowledgeError}>
+              {isArabic ? "تعذر التحقق من حالة الاتصالات دلوقتي. اللي تحت هو اللي تقدر توصله." : "Could not check the connection status right now. What is listed below is what you can connect."}
+            </Text>
           ) : null}
           {connections.map((toolkit, index) => (
             <Pressable
