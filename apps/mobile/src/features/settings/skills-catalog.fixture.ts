@@ -176,7 +176,7 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "available": true,
           "reasonAr": null,
           "needs": [
-            "network:fonts (Amiri/Naskh fetched from google/fonts at first use)"
+            "خطوط عربية (أميري ونسخ) بتتحمّل أول استخدام"
           ]
         }
       ]
@@ -220,7 +220,7 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "available": true,
           "reasonAr": null,
           "needs": [
-            "a vision-capable model in the platform pool (image content parts)"
+            "موديل بيقرا الصور"
           ]
         },
         {
@@ -231,9 +231,9 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "runner": "llm",
           "status": "ported_needs_key",
           "available": false,
-          "reasonAr": "تحتاج مفاتيح VERYFI في أسرار المشروع، ولم يُضبط بعد.",
+          "reasonAr": "محتاجة مفاتيح خدمة تقرأ الفواتير والإيصالات، ولسه ما اتظبطش في إعدادات المشروع.",
           "needs": [
-            "VERYFI_* API keys (Studio used Veryfi OCR + the site-wide monthly cap)"
+            "مفاتيح خدمة تقرأ الفواتير والإيصالات"
           ]
         }
       ]
@@ -359,9 +359,9 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "runner": "llm",
           "status": "ported_needs_key",
           "available": false,
-          "reasonAr": "تحتاج TAVILY_API_KEY في أسرار المشروع، ولم يُضبط بعد.",
+          "reasonAr": "محتاجة مفتاح بحث على الويب، ولسه ما اتظبطش في إعدادات المشروع.",
           "needs": [
-            "TAVILY_API_KEY in the function secrets"
+            "مفتاح بحث على الويب"
           ]
         }
       ]
@@ -469,9 +469,9 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "available": false,
           "reasonAr": "تحتاج نقل جزء من ستوديو إلى هذه المنصة قبل أن تعمل.",
           "needs": [
-            "site_builder_jobs table",
-            "preview + publish storage paths",
-            "the consent-and-price gate in bridge.ts"
+            "طابور شغل لبناء الموقع",
+            "مكان لتخزين الصفحات المنشورة",
+            "موافقة صريحة على العنوان والتفاصيل قبل النشر"
           ]
         }
       ]
@@ -497,16 +497,16 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
         {
           "id": "montage.render",
           "title": "تنفيذ مونتاج",
-          "description": "ينفّذ مونتاج فيديو حقيقياً على Daytona ويعيد رابط MP4.",
+          "description": "ينفّذ مونتاج فيديو حقيقياً ويرجّع رابط MP4.",
           "family": "montage",
           "runner": "job",
           "status": "needs_adaptation",
           "available": false,
           "reasonAr": "تحتاج نقل جزء من ستوديو إلى هذه المنصة قبل أن تعمل.",
           "needs": [
-            "DAYTONA_API_KEY for the account that holds the suly-montage-v1 snapshot (Polt's account today)",
-            "a montage_jobs queue on this project's credit model (Studio used profiles.credit_balance)",
-            "the montage + montage-worker functions deployed"
+            "مفتاح خدمة تشغيل المونتاج للحساب اللي فيه نسخة المونتاج",
+            "طابور شغل للمونتاج جوه المشروع",
+            "خدمة المونتاج وخدمة التنفيذ بتاعتها متنشرين"
           ]
         }
       ]

@@ -56,11 +56,15 @@ Deno.test("a blocked skill is never offered, and says why", () => {
   assertEquals(view.counts.blocked, BLOCKED.length);
 });
 
-Deno.test("a missing key greys the skill out and names the key", () => {
+Deno.test("a missing key greys the skill out and says what it needs, never the variable name", () => {
   const view = buildCatalogView({ secretNames: [], hasVisionModel: true, ...PAID });
   const search = row(view, "research.deep_search");
   assertEquals(search.available, false);
-  assertEquals(search.reasonAr?.includes("TAVILY_API_KEY"), true);
+  assertEquals(search.reasonAr?.includes("بحث على الويب"), true);
+  assertEquals(search.reasonAr?.includes("TAVILY_API_KEY"), false);
+  const invoice = row(view, "reading.invoice_extract");
+  assertEquals(invoice.reasonAr?.includes("الفواتير"), true);
+  assertEquals(invoice.reasonAr?.includes("VERYFI"), false);
   // Registered skills that need nothing, plus the one skill whose only requirement (a vision model)
   // is met here.
   const ported = SKILLS.filter((skill) => skill.status === "ported" || skill.status === "native").length;

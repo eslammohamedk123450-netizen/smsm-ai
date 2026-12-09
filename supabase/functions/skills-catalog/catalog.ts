@@ -173,6 +173,28 @@ export function requiredConnectionToolkits(): string[] {
   return [...toolkits].sort();
 }
 
+/**
+ * What a missing credential is for, in the person's words. Keyed by the credential's own prefix, so
+ * a single name (TAVILY_API_KEY) and a wildcard set (VERYFI_*) both land on a sentence about what
+ * the skill needs. The variable name itself is plumbing and never reaches him.
+ */
+const SECRET_WORDS: Array<{ prefix: string; words: string }> = [
+  { prefix: "TAVILY", words: "مفتاح بحث على الويب" },
+  { prefix: "FIRECRAWL", words: "مفتاح قراءة صفحات الويب" },
+  { prefix: "VERYFI", words: "مفاتيح خدمة تقرأ الفواتير والإيصالات" },
+  { prefix: "DAYTONA", words: "مفتاح خدمة تشغيل المونتاج" },
+  { prefix: "OPENAI", words: "مفتاح موديل ذكاء اصطناعي" },
+  { prefix: "ANTHROPIC", words: "مفتاح موديل ذكاء اصطناعي" },
+  { prefix: "GOOGLE", words: "مفتاح خدمة من جوجل" },
+  { prefix: "STRIPE", words: "مفتاح مدفوعات" },
+];
+
+/** The words for one missing credential; an unlisted one is still a key, never its variable name. */
+function secretWords(token: string): string {
+  const name = token.toUpperCase();
+  return SECRET_WORDS.find((entry) => name.startsWith(entry.prefix))?.words ?? "مفتاح خدمة خارجية";
+}
+
 /** Returns the Arabic reason a requirement is not met, or null when it is. */
 function unmetRequirement(need: string, probe: CatalogProbe): string | null {
   if (/vision/i.test(need) && /model/i.test(need)) {
@@ -195,10 +217,20 @@ function unmetRequirement(need: string, probe: CatalogProbe): string | null {
   if (tokens.length === 0) return ADAPTATION_REASON;
   const missing = tokens.filter((token) => !secretConfigured(probe.secretNames, token) && !vaultHolds(probe, token));
   if (missing.length === 0) return null;
-  const names = missing.map((token) =>
-    token.includes("*") ? `مفاتيح ${token.slice(0, token.indexOf("*")).replace(/_$/, "")}` : token
-  );
-  return `تحتاج ${names.join(" و ")} في أسرار المشروع، ولم يُضبط بعد.`;
+  const words = [...new Set(missing.map(secretWords))];
+  return `محتاجة ${words.join(" و ")}، ولسه ما اتظبطش في إعدادات المشروع.`;
+}
+
+/**
+ * A requirement as the person reads it: the words the off-reason already uses, never a variable
+ * name, a table, a bucket, a path or a function. The raw string stays on the skill spec, where the
+ * matching above uses it; only the copy that leaves the server is rewritten.
+ */
+function needWords(need: string): string {
+  const tokens = secretTokens(need);
+  if (tokens.length > 0) return [...new Set(tokens.map(secretWords))].join(" و ");
+  if (CONNECTED_ACCOUNT_NEED.test(need)) return CONNECT_ACCOUNT_REASON;
+  return ADAPTATION_REASON;
 }
 
 function describe(skill: SkillSpec, probe: CatalogProbe, state: CatalogState, gateReasonAr: string | null): CatalogSkill {
@@ -227,7 +259,7 @@ function describe(skill: SkillSpec, probe: CatalogProbe, state: CatalogState, ga
     available: reasonAr === null,
     reasonAr,
     billingMode,
-    needs,
+    needs: needs.map(needWords),
   };
 }
 

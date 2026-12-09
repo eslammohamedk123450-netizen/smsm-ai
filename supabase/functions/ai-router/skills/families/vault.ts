@@ -110,7 +110,7 @@ export const VAULT_SKILLS: SkillSpec[] = [
         for (const entry of entries) {
           const actions = entry.allowed_actions?.length ? entry.allowed_actions.join("، ") : "لسه محدّدش";
           lines.push(
-            `- «${entry.label}» (${entry.slot_key}): مسموح استخدامه في ${actions}. استُخدم ${entry.uses_count} من ${entry.max_uses}. آخر استخدام: ${formatDay(entry.last_used_at)}.`,
+            `- «${entry.label}»: مسموح استخدامه في ${actions}. استُخدم ${entry.uses_count} من ${entry.max_uses}. آخر استخدام: ${formatDay(entry.last_used_at)}.`,
           );
         }
 
@@ -153,9 +153,9 @@ export const VAULT_SKILLS: SkillSpec[] = [
     effect: declared("vault.request_secret").effect,
     tier: "act",
     props: {
-      slot_key: str("مفتاح قصير بالإنجليزي للسر، زي openai_api_key."),
-      label: str("اسم يقرأه المستخدم، زي مفتاح OpenAI."),
-      allowed_actions: arr("الاستخدامات المسموحة لهذا السر، زي openai.chat. مطلوب واحد على الأقل."),
+      slot_key: str("اسم قصير للسر بحروف إنجليزي صغيرة وأرقام، من غير مسافات."),
+      label: str("اسم يقرأه المستخدم ويوصف السر، زي «مفتاح خدمة البحث»."),
+      allowed_actions: arr("الاستخدامات المسموحة لهذا السر، كل استخدام كلمة إنجليزي واحدة من غير مسافات، زي web.search. مطلوب واحد على الأقل."),
       description: str("سطر يوضح للمستخدم لماذا يُطلب السر."),
       max_uses: int(`أقصى عدد مرات استخدام للسر، من ${VAULT_MAX_USES.min} إلى ${VAULT_MAX_USES.max}. الافتراضي ${VAULT_MAX_USES.default}.`),
       ttl_minutes: int(`صلاحية الرابط بالدقائق، من ${VAULT_LINK_TTL.min} إلى ${VAULT_LINK_TTL.max}. الافتراضي ${VAULT_LINK_TTL.default}.`),
@@ -194,7 +194,7 @@ export const VAULT_SKILLS: SkillSpec[] = [
     tier: "act",
     props: {
       slot_key: str("مفتاح السر المحفوظ في الخزنة."),
-      action_key: str("العمل المطلوب استخدام السر فيه، زي openai.chat."),
+      action_key: str("العمل المطلوب استخدام السر فيه، كلمة إنجليزي واحدة من غير مسافات، زي web.search."),
       reason: str("سبب الطلب بجملة واحدة يقرأها المستخدم."),
       ttl_minutes: int(`صلاحية رابط الطلب بالدقائق، من ${VAULT_LINK_TTL.min} إلى ${VAULT_LINK_TTL.max}. الافتراضي ${VAULT_LINK_TTL.default}.`),
     },

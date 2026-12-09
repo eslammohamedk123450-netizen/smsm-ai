@@ -919,6 +919,34 @@ export function factsFor(ledger: LedgerEntry[]): string {
 }
 
 /**
+ * Where an integration write lands, in the person's own words. Read from the skill id or from the
+ * family's tool path, so the approval card says «ملفاتك على درايف» and never a call slug like
+ * `composio:GOOGLEDRIVE_FIND_FILE`. An id this table does not know falls back to «حسابك» rather than
+ * to the raw identifier: an unknown service is still a sentence he can read.
+ */
+const SERVICE_WORDS: Record<string, string> = {
+  gmail: "إيميلك",
+  drive: "ملفاتك على درايف",
+  googledrive: "ملفاتك على درايف",
+  calendar: "التقويم بتاعك",
+  googlecalendar: "التقويم بتاعك",
+  github: "حسابك على جيت هب",
+  web: "الويب",
+};
+
+/** The first hint that names a known service decides the words; the last resort is «حسابك». */
+function serviceWords(...hints: Array<string | undefined>): string {
+  for (const hint of hints) {
+    const value = String(hint ?? "").toLowerCase();
+    if (!value) continue;
+    for (const [key, words] of Object.entries(SERVICE_WORDS)) {
+      if (value.includes(key)) return words;
+    }
+  }
+  return "حسابك";
+}
+
+/**
  * The strict confirmation for a destructive step: the exact object from the step's own input, the
  * exact effect from the rule the request matched, and the plain fact that the loop cannot undo it.
  * The loop names only what the plan supplied; it never invents a description of the object.
@@ -932,7 +960,7 @@ function strictConfirmationWords(rule: IntegrationActionRule, step: PlannedStep,
     `الخطوة دي ${rule.label}، ومش هينفع أرجّعها بعد ما تتم.`,
     "ده اللي هيتغيّر بالظبط:",
     object || "- (الخطوة مش محددة بتفاصيل)",
-    skill?.toolPath ? `- الأداة: ${skill.toolPath}` : "",
+    skill?.toolPath ? `- المكان: ${serviceWords(rule.integration, skill.id)}` : "",
     "",
     "متأكد إنك عايزني أعملها على ده بالظبط؟ محتاج موافقة صريحة على الخطوة دي بعينها، مش موافقة عامة.",
   ].filter(Boolean).join("\n");
@@ -941,7 +969,7 @@ function strictConfirmationWords(rule: IntegrationActionRule, step: PlannedStep,
 function approvalWords(skill: string, toolPath: string | undefined, input: Record<string, unknown>): string {
   const payload = JSON.stringify(input, null, 2);
   return [
-    `الخطوة دي هتكتب في حسابك (${skill}${toolPath ? ` — ${toolPath}` : ""}):`,
+    `الخطوة دي هتكتب في ${serviceWords(skill, toolPath)}:`,
     payload.length > 1200 ? `${payload.slice(0, 1200)}…` : payload,
     "لو موافق عليها بالظبط كده، قول لي وأنا أنفّذها. موافقة قديمة ما تنفعش لعملية جديدة.",
   ].join("\n");

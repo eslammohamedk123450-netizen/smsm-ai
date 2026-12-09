@@ -106,7 +106,7 @@ export default function VaultScreen() {
       return;
     }
     if (actionList.length === 0) {
-      show("اكتب على الأقل استخدامًا واحدًا مسموحًا به، مثل openai.chat", "error");
+      show("اكتب على الأقل استخدامًا واحدًا مسموحًا به", "error");
       return;
     }
     if (!Number.isFinite(ceiling) || ceiling < 1 || ceiling > 100000) {
@@ -311,11 +311,11 @@ export default function VaultScreen() {
         <View style={kit.form}>
           <View style={kit.field}>
             <FieldLabel>اسم السر</FieldLabel>
-            <VaultInput value={label} onChangeText={setLabel} placeholder="مفتاح OpenAI" />
+            <VaultInput value={label} onChangeText={setLabel} placeholder="مفتاح خدمة البحث" />
           </View>
           <View style={kit.field}>
             <FieldLabel>مسموح يتستخدم في إيه (بينهم فاصلة)</FieldLabel>
-            <VaultInput value={actions} onChangeText={setActions} placeholder="openai.chat, openai.embeddings" mono />
+            <VaultInput value={actions} onChangeText={setActions} placeholder="web.search" mono />
           </View>
           <View style={kit.field}>
             <FieldLabel>أقصى عدد استخدامات</FieldLabel>
@@ -405,7 +405,7 @@ export default function VaultScreen() {
               </View>
               <View style={kit.field}>
                 <FieldLabel>مسموح يتستخدم في إيه (بينهم فاصلة)</FieldLabel>
-                <VaultInput value={adoptActions} onChangeText={setAdoptActions} placeholder="openai.chat" mono />
+                <VaultInput value={adoptActions} onChangeText={setAdoptActions} placeholder="web.search" mono />
               </View>
               <View style={kit.field}>
                 <FieldLabel>أقصى عدد استخدامات</FieldLabel>
