@@ -215,28 +215,82 @@ def snap_cuts(secs, T, beats, tol=0.35):
 # ----------------------------------------------------------------------------- type blocks
 
 
-def legibility_scrim(size, strength=196, ramp_top=0):
-    """A full-width foot of shade behind the caption, so the line survives whatever shot is under it.
+def _lin(v):
+    c = v / 255.0
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
 
-    Engine level, not a per-spec option: every caption the renderer draws carries it. The ramp
-    spans the whole overlay, transparent at its top and full strength at the frame's bottom edge,
-    so it has no visible border in any direction - it reads as the frame falling off into shadow,
-    which is what a reel does under its type anyway. A bright sky, a white wall or a lamp under
-    the caption no longer swallows the words.
+
+def rel_luminance(rgb):
+    r, g, b = (_lin(v) for v in rgb[:3])
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def bg_limit(text_rgb, ratio=4.5):
+    """The brightest sRGB grey the backdrop may be and still hold `ratio` against this text."""
+    lt = rel_luminance(text_rgb)
+    lb = (lt + 0.05) / ratio - 0.05
+    if lb <= 0:
+        return 0
+    s = 12.92 * lb if lb <= 0.0031308 else 1.055 * (lb ** (1 / 2.4)) - 0.055
+    return max(0, min(255, int(round(s * 255))))
+
+
+def region_level(frame, box, pct=0.85):
+    """The brightness the type will actually sit on: an upper percentile of the pixels behind it.
+
+    Sampled from the rendered shot, not reasoned about from the source image, because the shot has
+    been scaled, zoomed and graded by the time the caption lands on it.
+    """
+    x0, y0, x1, y1 = [int(v) for v in box]
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(frame.width - 1, x1), min(frame.height - 1, y1)
+    if x1 <= x0 or y1 <= y0:
+        return 255
+    crop = frame.crop((x0, y0, x1, y1)).convert("L")
+    hist = crop.histogram()
+    total = float(sum(hist))
+    acc = 0
+    for level in range(256):
+        acc += hist[level]
+        if acc >= total * pct:
+            return level
+    return 255
+
+
+def probe_frame(path, seconds):
+    """One frame of a rendered shot, for measuring what sits behind the caption."""
+    out = os.path.join(TMP, "probe_%d.png" % int(abs(hash((path, round(seconds, 2)))) % 10 ** 8))
+    r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", "%0.3f" % max(0.0, seconds), "-i", path,
+                        "-frames:v", "1", out], capture_output=True, text=True)
+    if r.returncode != 0 or not os.path.exists(out):
+        return None
+    return Image.open(out).convert("RGB")
+
+
+def legibility_scrim(size, peak, block_top=0, strength_floor=0.0):
+    """A shade behind the caption, strong enough that the type keeps a measured contrast ratio.
+
+    `peak` is the alpha the type needs, measured from the frame behind it (0 means the shot is
+    already dark enough and nothing is drawn). The ramp reaches `peak` by the top of the text block
+    and holds it to the bottom edge, so the small kicker gets the same protection as the big line -
+    small type needs more contrast, not less - and the shade has no visible border anywhere.
     """
     w, h = size
     ramp = Image.new("L", (1, h), 0)
-    span = max(1, h - ramp_top)
-    for y in range(ramp_top, h):
-        k = (y - ramp_top) / float(span)
-        ramp.putpixel((0, y), int(round(strength * (k ** 1.35))))
+    peak = max(0.0, min(0.94, peak))
+    if peak <= 0.01:
+        return Image.new("RGBA", size, (0, 0, 0, 0))
+    top = max(0, min(h - 1, int(block_top)))
+    for y in range(h):
+        k = 1.0 if y >= top else (y / float(top) if top else 1.0)
+        ramp.putpixel((0, y), int(round(255 * peak * k)))
     field = ramp.resize((w, h), Image.BICUBIC)
     scrim = Image.new("RGBA", size, (0, 0, 0, 0))
     scrim.putalpha(field)
     return scrim
 
 
-def caption_frames(text, out_dir, seconds, accent_bar=True):
+def caption_frames(text, out_dir, seconds, accent_bar=True, bg_probe=None):
     """Kinetic Arabic line, two levels: a small accent kicker, then the line rising word by word.
 
     The kicker is written before a "|" in the customer's text ("الطحن | بنطحن طازة كل صباح").
@@ -326,7 +380,25 @@ def caption_frames(text, out_dir, seconds, accent_bar=True):
     block_y = max(40, H - 140 - block_h - margin)
     top = max(0, block_y - int((block_h + 2 * margin) * 0.55))
     canvas = Image.new("RGBA", (W, H - top), (0, 0, 0, 0))
-    scrim = legibility_scrim(canvas.size)
+
+    # What the type will actually sit on, measured from the rendered shot. The small kicker needs a
+    # darker field than the big line (accent is dimmer than cream), so the peak is the worse of the
+    # two: one shade that satisfies both, rather than a mood that satisfies neither.
+    peak = 0.0
+    probe = probe_frame(bg_probe[0], bg_probe[1]) if bg_probe else None
+    if probe is not None:
+        main_box = (block_x, block_y + kick_h + gap_k, block_x + text_w, block_y + block_h)
+        level_main = region_level(probe, main_box)
+        limit_main = bg_limit(CREAM)
+        if level_main > limit_main:
+            peak = max(peak, 1.0 - limit_main / float(level_main))
+        if kick is not None:
+            kick_box = (block_x + text_w - kick.width, block_y, block_x + text_w, block_y + kick_h)
+            level_kick = region_level(probe, kick_box)
+            limit_kick = bg_limit(ACCENT)
+            if level_kick > limit_kick:
+                peak = max(peak, 1.0 - limit_kick / float(level_kick))
+    scrim = legibility_scrim(canvas.size, peak, block_top=block_y - top)
     ox, oy = block_x, block_y - top
 
     stagger, rise = 4, 11
@@ -693,7 +765,8 @@ def main():
         dur = min(max(0.8, secs[i] - T * 0.9), room)
         if dur < 0.9:
             continue
-        block = caption_frames(text[:70], os.path.join(TMP, "cap%d" % i), dur)
+        block = caption_frames(text[:70], os.path.join(TMP, "cap%d" % i), dur,
+                               bg_probe=(shots[i], 0.30 + dur / 2.0))
         if not block:
             continue
         d, n, bx, by = block

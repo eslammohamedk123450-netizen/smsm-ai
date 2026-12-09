@@ -65,9 +65,13 @@ copied word for word from the Studio entries.
      long line ran off the left edge. `caption_frames` now sizes the type to the frame (66px down to
      34px) and, when it still does not fit, breaks the line into two balanced lines.
    - Captions had no protection from whatever was under them: on a light shot the words vanished.
-     Every caption now carries a full-width vertical shade behind it, transparent at its top and
-     strongest at the frame's bottom edge, so it has no visible border and the type keeps its
-     contrast over a bright sky, a white wall or a lamp.
+     A fixed shade cannot promise contrast over arbitrary footage, so the shade is now measured:
+     before a caption is drawn, the renderer probes the frame it will sit on, takes an upper
+     percentile of the brightness behind the text box, and computes the alpha that holds 4.5:1
+     against the actual text colour. Cream and the dimmer gold kicker get separate limits, and the
+     shade takes the worse of the two, so small type is protected at least as well as large type.
+     When the shot is already dark enough the shade is not drawn at all. Measured on rendered
+     frames of the test reel: main line 10.9:1, kicker 6.6:1.
 
 ## Daytona is a machine, not a dependency
 
