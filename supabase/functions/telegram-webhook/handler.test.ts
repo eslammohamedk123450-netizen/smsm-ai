@@ -60,6 +60,21 @@ function makeHarness(options: {
 
   const fetchImpl = (url: string, init?: RequestInit): Promise<Response> => {
     const headers = (init?.headers ?? {}) as Record<string, string>;
+    if (url.includes("/auth/v1/token?grant_type=pkce")) {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        auth_code?: string;
+        code_verifier?: string;
+      };
+      const ok = body.auth_code === "good-code" &&
+        typeof body.code_verifier === "string" && body.code_verifier.length > 0;
+      return Promise.resolve(
+        ok
+          ? Response.json({ access_token: GOOD_TOKEN })
+          : new Response(JSON.stringify({ error: "invalid_grant" }), {
+            status: 400,
+          }),
+      );
+    }
     if (url.endsWith("/auth/v1/user")) {
       const authorized = headers.Authorization === `Bearer ${GOOD_TOKEN}`;
       return Promise.resolve(
@@ -144,25 +159,7 @@ function makeHarness(options: {
     return response;
   }
 
-  async function completeLink(
-    token: string,
-    secret: string,
-  ): Promise<Response> {
-    const response = await handler(
-      new Request(
-        "https://project.supabase.co/functions/v1/telegram-webhook/link/complete",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ t: secret, access_token: token }),
-        },
-      ),
-    );
-    await settle();
-    return response;
-  }
-
-  /** Runs /link and pulls the secret back out of the URL the bot sent. */
+  /** Runs /link and pulls the secret out of the button the bot sent. */
   async function startLinking(): Promise<string> {
     await webhook(
       telegramUpdate({
@@ -172,10 +169,38 @@ function makeHarness(options: {
         userId: TELEGRAM_USER_ID,
       }),
     );
-    const text = telegram.lastText;
-    const match = /[?&]t=([a-f0-9]{64})/.exec(text);
-    assert(match, `no link secret in: ${text}`);
+    const button = telegram.sent.at(-1)?.buttons[0];
+    assert(button, "no link button was sent");
+    const match = /[?&]t=([a-f0-9]{64})/.exec(button.url);
+    assert(match, `no link secret in: ${button.url}`);
     return match![1];
+  }
+
+  /** Follows the button: /link must answer with a redirect, not a page. */
+  async function openLink(secret: string): Promise<Response> {
+    return await handler(
+      new Request(
+        `https://project.supabase.co/functions/v1/telegram-webhook/link?t=${secret}`,
+      ),
+    );
+  }
+
+  /** What Google's redirect does: the callback with a one-time code. */
+  async function signIn(secret: string, code: string): Promise<Response> {
+    const response = await handler(
+      new Request(
+        `https://project.supabase.co/functions/v1/telegram-webhook/link/callback?t=${secret}&code=${code}`,
+      ),
+    );
+    await settle();
+    return response;
+  }
+
+  /** The whole flow, as the user does it: /link, tap, sign in. */
+  async function linkAccount(): Promise<void> {
+    const secret = await startLinking();
+    await openLink(secret);
+    await signIn(secret, "good-code");
   }
 
   return {
@@ -186,7 +211,9 @@ function makeHarness(options: {
     routerCalls,
     otherCalls,
     webhook,
-    completeLink,
+    openLink,
+    signIn,
+    linkAccount,
     startLinking,
     settle,
     clock,
@@ -269,45 +296,46 @@ Deno.test("a stranger's message is refused, never answered as the account holder
   assertEquals(harness.routerCalls.length, 0);
 });
 
-Deno.test("/link sends a single-use URL and a button to open it", async () => {
+Deno.test("/link sends a short message with a button, and no URL in the text", async () => {
   const harness = makeHarness();
   const secret = await harness.startLinking();
   assertEquals(secret.length, 64);
   const sent = harness.telegram.sent.at(-1)!;
-  assertIncludes(
-    sent.text,
-    `https://project.supabase.co/functions/v1/telegram-webhook/link?t=${secret}`,
-  );
+  assertNotIncludes(sent.text, "http");
+  assert(sent.text.split("\n").length <= 3, "the link message must be 3 lines");
   assertEquals(sent.buttons.length, 1);
   assertIncludes(sent.buttons[0].url, "/link?t=");
 });
 
-Deno.test("the linking page is served and carries no secrets from the bot", async () => {
+Deno.test("the button leads to the project's own sign-in, not a page of ours", async () => {
   const harness = makeHarness();
   const secret = await harness.startLinking();
-  const response = await harness.handler(
-    new Request(
-      `https://project.supabase.co/functions/v1/telegram-webhook/link?t=${secret}`,
-    ),
-  );
-  const html = await response.text();
-  assertEquals(response.status, 200);
-  assertIncludes(html, "ربط حسابك بسولينا");
-  assertIncludes(html, "/auth/v1/authorize?provider=google");
-  assertIncludes(html, "/link/complete");
-  assertNotIncludes(html, "123:token");
-  assertNotIncludes(html, "service-role-key");
+  const response = await harness.openLink(secret);
+  assertEquals(response.status, 302);
+  const location = response.headers.get("Location") ?? "";
+  assertIncludes(location, "/auth/v1/authorize?");
+  assertIncludes(location, "provider=google");
+  assertIncludes(location, "code_challenge_method=s256");
+  assertIncludes(location, "code_challenge=");
+  assertIncludes(location, encodeURIComponent("/link/callback?t="));
+  // Nothing is rendered: the functions domain serves every body as text/plain,
+  // so an HTML page here would reach the browser as source.
+  assertEquals(await response.text(), "");
+  assertNotIncludes(location, "123:token");
+  assertNotIncludes(location, "service-role-key");
 });
 
-Deno.test("a wrong password leaves the link usable", async () => {
+Deno.test("a sign-in that fails leaves the link usable", async () => {
   const harness = makeHarness();
   const secret = await harness.startLinking();
-  const rejected = await harness.completeLink("bad-token", secret);
-  assertEquals(rejected.status, 401);
+  await harness.openLink(secret);
+
+  const rejected = await harness.signIn(secret, "bad-code");
+  assertEquals(rejected.status, 302);
+  assertIncludes(harness.telegram.lastText, "الدخول مكتملش");
   assertEquals(await harness.store.getLink(TELEGRAM_USER_ID), null);
 
-  const accepted = await harness.completeLink(GOOD_TOKEN, secret);
-  assertEquals(accepted.status, 200);
+  await harness.signIn(secret, "good-code");
   const link = await harness.store.getLink(TELEGRAM_USER_ID);
   assertEquals(link?.userId, USER_ID);
   assertEquals(link?.userEmail, "qa@smsm-ai.example");
@@ -316,27 +344,31 @@ Deno.test("a wrong password leaves the link usable", async () => {
 Deno.test("a link cannot be used twice", async () => {
   const harness = makeHarness();
   const secret = await harness.startLinking();
-  assertEquals((await harness.completeLink(GOOD_TOKEN, secret)).status, 200);
-  const second = await harness.completeLink(GOOD_TOKEN, secret);
-  assertEquals(second.status, 400);
-  const body = await second.json() as Record<string, unknown>;
-  assertIncludes(String(body.message), "استخدم قبل كده");
+  await harness.openLink(secret);
+  await harness.signIn(secret, "good-code");
+  harness.telegram.sent.length = 0;
+
+  const second = await harness.signIn(secret, "good-code");
+  assertEquals(second.status, 302);
+  assertIncludes(harness.telegram.lastText, "استخدم قبل كده");
 });
 
 Deno.test("an expired link is refused with a plain reason", async () => {
   const harness = makeHarness();
   const secret = await harness.startLinking();
+  await harness.openLink(secret);
   harness.clock.value += 16 * 60_000;
-  const response = await harness.completeLink(GOOD_TOKEN, secret);
-  assertEquals(response.status, 400);
-  const body = await response.json() as Record<string, unknown>;
-  assertIncludes(String(body.message), "خلص وقته");
+  harness.telegram.sent.length = 0;
+
+  const response = await harness.signIn(secret, "good-code");
+  assertEquals(response.status, 302);
+  assertIncludes(harness.telegram.lastText, "خلص وقته");
+  assertEquals(await harness.store.getLink(TELEGRAM_USER_ID), null);
 });
 
 Deno.test("after linking, a message goes to the real agent as the linked user", async () => {
   const harness = makeHarness();
-  const secret = await harness.startLinking();
-  await harness.completeLink(GOOD_TOKEN, secret);
+  await harness.linkAccount();
   harness.telegram.sent.length = 0;
 
   await harness.webhook(
@@ -364,8 +396,7 @@ Deno.test("after linking, a message goes to the real agent as the linked user", 
 
 Deno.test("the thread continues: the second message carries the history", async () => {
   const harness = makeHarness();
-  const secret = await harness.startLinking();
-  await harness.completeLink(GOOD_TOKEN, secret);
+  await harness.linkAccount();
   await harness.webhook(
     telegramUpdate({
       updateId: 20,
@@ -402,8 +433,7 @@ Deno.test("a router failure is explained, not swallowed", async () => {
         status: 503,
       }),
   });
-  const secret = await harness.startLinking();
-  await harness.completeLink(GOOD_TOKEN, secret);
+  await harness.linkAccount();
   await harness.webhook(
     telegramUpdate({
       updateId: 30,
@@ -435,8 +465,7 @@ Deno.test("a vanished conversation is replaced instead of failing the message", 
         );
     },
   });
-  const secret = await harness.startLinking();
-  await harness.completeLink(GOOD_TOKEN, secret);
+  await harness.linkAccount();
   await harness.webhook(
     telegramUpdate({
       updateId: 40,
@@ -451,8 +480,7 @@ Deno.test("a vanished conversation is replaced instead of failing the message", 
 
 Deno.test("/unlink stops the bot answering until it is linked again", async () => {
   const harness = makeHarness();
-  const secret = await harness.startLinking();
-  await harness.completeLink(GOOD_TOKEN, secret);
+  await harness.linkAccount();
   await harness.webhook(
     telegramUpdate({
       updateId: 50,
@@ -478,8 +506,7 @@ Deno.test("/unlink stops the bot answering until it is linked again", async () =
 
 Deno.test("the same update delivered twice is answered once", async () => {
   const harness = makeHarness();
-  const secret = await harness.startLinking();
-  await harness.completeLink(GOOD_TOKEN, secret);
+  await harness.linkAccount();
   const update = telegramUpdate({
     updateId: 60,
     text: "رسالة واحدة",
@@ -493,8 +520,7 @@ Deno.test("the same update delivered twice is answered once", async () => {
 
 Deno.test("a text document is read and handed to the agent", async () => {
   const harness = makeHarness();
-  const secret = await harness.startLinking();
-  await harness.completeLink(GOOD_TOKEN, secret);
+  await harness.linkAccount();
   harness.telegram.downloads.set(
     "file-1",
     new TextEncoder().encode("سطر أول\nسطر تاني"),
@@ -522,8 +548,7 @@ Deno.test("a text document is read and handed to the agent", async () => {
 
 Deno.test("a photo is refused in plain words rather than silently dropped", async () => {
   const harness = makeHarness();
-  const secret = await harness.startLinking();
-  await harness.completeLink(GOOD_TOKEN, secret);
+  await harness.linkAccount();
   const update = telegramUpdate({
     updateId: 80,
     chatId: CHAT_ID,
@@ -540,8 +565,7 @@ Deno.test("a photo is refused in plain words rather than silently dropped", asyn
 
 Deno.test("an oversized file is refused before it is fetched", async () => {
   const harness = makeHarness();
-  const secret = await harness.startLinking();
-  await harness.completeLink(GOOD_TOKEN, secret);
+  await harness.linkAccount();
   await harness.webhook(telegramUpdate({
     updateId: 90,
     chatId: CHAT_ID,
@@ -558,8 +582,7 @@ Deno.test("an oversized file is refused before it is fetched", async () => {
 
 Deno.test("/account shows the linked address", async () => {
   const harness = makeHarness();
-  const secret = await harness.startLinking();
-  await harness.completeLink(GOOD_TOKEN, secret);
+  await harness.linkAccount();
   await harness.webhook(
     telegramUpdate({
       updateId: 95,
@@ -573,8 +596,7 @@ Deno.test("/account shows the linked address", async () => {
 
 Deno.test("one chat's messages never reach another chat's thread", async () => {
   const harness = makeHarness();
-  const secret = await harness.startLinking();
-  await harness.completeLink(GOOD_TOKEN, secret);
+  await harness.linkAccount();
   await harness.webhook(
     telegramUpdate({
       updateId: 100,

@@ -32,6 +32,8 @@ export interface ChannelConfig {
   agentUrl: string;
   publicBaseUrl: string;
   appUrl: string;
+  /** The bot's own handle, for the "back to Telegram" redirect after sign-in. */
+  botUsername: string;
   linkRequestTtlMinutes: number;
   maxLinkRequestsPerWindow: number;
   linkRequestWindowMinutes: number;
@@ -72,6 +74,7 @@ export function readConfig(env: EnvReader): ChannelConfig {
     ),
     publicBaseUrl,
     appUrl: trimmed(env, "TELEGRAM_APP_URL") || DEFAULT_APP_URL,
+    botUsername: trimmed(env, "TELEGRAM_BOT_USERNAME") || "solinassistantbot",
     linkRequestTtlMinutes: positiveInt(
       trimmed(env, "TELEGRAM_LINK_TTL_MINUTES"),
       15,

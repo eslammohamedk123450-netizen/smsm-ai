@@ -21,7 +21,12 @@ import {
   TELEGRAM_MAX_INBOUND_FILE_BYTES,
 } from "./config.ts";
 import { copy } from "./copy.ts";
-import { renderCallbackPage, renderLinkPage } from "./linking.ts";
+import {
+  authorizeUrl,
+  challengeFor,
+  randomVerifier,
+  telegramBotUrl,
+} from "./linking.ts";
 import type { SessionProvider } from "./session.ts";
 import type { ChatMessageRow, LinkRecord, TelegramStore } from "./store.ts";
 import type { FetchLike, TelegramClient } from "./telegram_api.ts";
@@ -42,10 +47,6 @@ export interface HandlerDeps {
 }
 
 const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8" };
-const HTML_HEADERS = {
-  "Content-Type": "text/html; charset=utf-8",
-  "Cache-Control": "no-store",
-};
 const MAX_HISTORY_MESSAGES = 19;
 const MAX_EXTRACTED_CHARS = 12_000;
 const TYPING_INTERVAL_MS = 4500;
@@ -202,10 +203,12 @@ export function createHandler(
       chatId,
       config.linkRequestTtlMinutes,
     );
+    // The URL rides on the button, never in the text: he asked for a short
+    // message, and a raw link in a chat is noise.
     const url = linkUrl(request.secret);
     await telegram.sendText(
       chatId,
-      copy.linkIssued(url, config.linkRequestTtlMinutes),
+      copy.linkIssued(config.linkRequestTtlMinutes),
       {
         buttons: [{ text: copy.linkButton, url }],
       },
@@ -486,38 +489,125 @@ export function createHandler(
     return { userId: payload.id, email: (payload.email ?? "").trim() || null };
   }
 
-  async function completeLink(request: Request): Promise<Response> {
-    let body: Record<string, unknown> = {};
-    try {
-      body = (await request.json()) as Record<string, unknown>;
-    } catch {
-      return json({ ok: false, message: copy.linkPage.missing() }, 400);
-    }
-    const secret = typeof body.t === "string" ? body.t.trim() : "";
-    const accessToken = typeof body.access_token === "string"
-      ? body.access_token.trim()
-      : "";
-    if (!secret || !accessToken) {
-      return json({ ok: false, message: copy.linkPage.missing() }, 400);
+  function redirect(url: string): Response {
+    return new Response(null, { status: 302, headers: { Location: url } });
+  }
+
+  /** Sends a chat message without making the caller wait on Telegram. */
+  function tellLater(chatId: number, text: string): void {
+    background(
+      telegram
+        .sendText(chatId, text, { markdown: false })
+        .then(() => {})
+        .catch((error) =>
+          log(`telegram: could not send a message: ${(error as Error).message}`)
+        ),
+    );
+  }
+
+  /**
+   * GET /link?t=...  The bot's button lands here. There is no page: this
+   * project's functions domain answers everything as text/plain, so an HTML page
+   * served from here reaches the browser as source. Instead this redirects into
+   * the project's own Google sign-in with a PKCE challenge stored against the
+   * link, and Google comes back to /link/callback.
+   */
+  async function renderLink(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const secret = (url.searchParams.get("t") ?? "").trim();
+    const botUrl = telegramBotUrl(config.botUsername);
+    if (!secret) return redirect(botUrl);
+
+    const peek = await store.peekLinkRequest(secret);
+    if (
+      !peek || peek.consumedAt ||
+      new Date(peek.expiresAt).getTime() <= now()
+    ) {
+      return redirect(botUrl);
     }
 
-    // Verify the session before spending the link: a wrong password must leave
-    // the link usable.
-    const user = await verifySession(accessToken);
-    if (!user) {
-      return json({ ok: false, message: copy.linkPage.badSession() }, 401);
+    const verifier = randomVerifier();
+    await store.setLinkRequestVerifier(secret, verifier);
+    return redirect(
+      authorizeUrl({
+        supabaseUrl: config.supabaseUrl,
+        callbackUrl: `${config.publicBaseUrl}/link/callback?t=${
+          encodeURIComponent(secret)
+        }`,
+        challenge: await challengeFor(verifier),
+      }),
+    );
+  }
+
+  /** Exchanges the one-time code from the sign-in for a session, server-side. */
+  async function exchangeCode(
+    code: string,
+    verifier: string,
+  ): Promise<string | null> {
+    const response = await fetchImpl(
+      `${config.supabaseUrl}/auth/v1/token?grant_type=pkce`,
+      {
+        method: "POST",
+        headers: {
+          apikey: config.anonKey,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ auth_code: code, code_verifier: verifier }),
+      },
+    );
+    if (!response.ok) {
+      log(`telegram: code exchange failed (${response.status})`);
+      return null;
     }
+    const payload = (await response.json().catch(() => ({}))) as {
+      access_token?: string;
+    };
+    return payload.access_token ?? null;
+  }
+
+  /**
+   * GET /link/callback?t=...&code=...  Google lands here. The link is spent only
+   * after the session behind the code is verified, so a failed sign-in leaves it
+   * usable, and the browser is sent back to the bot either way.
+   */
+  async function renderCallback(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const secret = (url.searchParams.get("t") ?? "").trim();
+    const code = (url.searchParams.get("code") ?? "").trim();
+    const botUrl = telegramBotUrl(config.botUsername);
+    const peek = secret ? await store.peekLinkRequest(secret) : null;
+    if (!peek) return redirect(botUrl);
+
+    const refuse = (message: string): Response => {
+      tellLater(peek.chatId, message);
+      return redirect(botUrl);
+    };
+
+    if (peek.consumedAt) return refuse(copy.linkPage.used());
+    if (new Date(peek.expiresAt).getTime() <= now()) {
+      return refuse(copy.linkPage.expired());
+    }
+    if (!code || !peek.codeVerifier) return refuse(copy.linkPage.badSession());
+
+    const accessToken = await exchangeCode(code, peek.codeVerifier);
+    if (!accessToken) return refuse(copy.linkPage.badSession());
+
+    // Verify before spending the link: a sign-in that cannot be confirmed must
+    // leave the link usable for one more try.
+    const user = await verifySession(accessToken);
+    if (!user) return refuse(copy.linkPage.badSession());
 
     const consumed = await store.consumeLinkRequest(secret);
     if (!consumed.ok) {
-      const message = consumed.reason === "expired"
-        ? copy.linkPage.expired()
-        : consumed.reason === "used"
-        ? copy.linkPage.used()
-        : consumed.reason === "too_many_attempts"
-        ? copy.linkPage.tooMany()
-        : copy.linkPage.unknown();
-      return json({ ok: false, message }, 400);
+      return refuse(
+        consumed.reason === "expired"
+          ? copy.linkPage.expired()
+          : consumed.reason === "used"
+          ? copy.linkPage.used()
+          : consumed.reason === "too_many_attempts"
+          ? copy.linkPage.tooMany()
+          : copy.linkPage.unknown(),
+      );
     }
 
     await store.saveLink({
@@ -535,62 +625,11 @@ export function createHandler(
       null,
     );
 
-    background(
-      telegram
-        .sendText(consumed.chatId, copy.linkConfirmed(user.email), {
-          markdown: false,
-        })
-        .then(() => {})
-        .catch((error) =>
-          log(
-            `telegram: could not confirm the link in chat: ${
-              (error as Error).message
-            }`,
-          )
-        ),
-    );
+    tellLater(consumed.chatId, copy.linkConfirmed(user.email));
     log(
       `telegram: linked telegram user ${consumed.telegramUserId} to account ${user.userId}`,
     );
-    return json({ ok: true, email: user.email });
-  }
-
-  function renderLink(request: Request): Response {
-    const url = new URL(request.url);
-    const secret = (url.searchParams.get("t") ?? "").trim();
-    if (!secret) {
-      return new Response(copy.linkPage.missing(), {
-        status: 400,
-        headers: HTML_HEADERS,
-      });
-    }
-    return new Response(
-      renderLinkPage({
-        secret,
-        firstName: null,
-        username: null,
-        supabaseUrl: config.supabaseUrl,
-        anonKey: config.anonKey,
-        completeUrl: `${config.publicBaseUrl}/link/complete`,
-        callbackUrl: `${config.publicBaseUrl}/link/callback?t=${
-          encodeURIComponent(secret)
-        }`,
-        ttlMinutes: config.linkRequestTtlMinutes,
-      }),
-      { status: 200, headers: HTML_HEADERS },
-    );
-  }
-
-  function renderCallback(request: Request): Response {
-    const url = new URL(request.url);
-    const secret = (url.searchParams.get("t") ?? "").trim();
-    return new Response(
-      renderCallbackPage({
-        secret,
-        completeUrl: `${config.publicBaseUrl}/link/complete`,
-      }),
-      { status: 200, headers: HTML_HEADERS },
-    );
+    return redirect(botUrl);
   }
 
   async function handleWebhook(request: Request): Promise<Response> {
@@ -648,12 +687,9 @@ export function createHandler(
         },
       });
     }
-    if (method === "GET" && path === "/link") return renderLink(request);
+    if (method === "GET" && path === "/link") return await renderLink(request);
     if (method === "GET" && path === "/link/callback") {
-      return renderCallback(request);
-    }
-    if (method === "POST" && path === "/link/complete") {
-      return await completeLink(request);
+      return await renderCallback(request);
     }
     if (method === "POST" && (path === "/" || path === "/webhook")) {
       return await handleWebhook(request);

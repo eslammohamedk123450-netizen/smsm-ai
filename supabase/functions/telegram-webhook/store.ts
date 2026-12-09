@@ -33,6 +33,15 @@ export interface ChatMessageRow {
   content: string;
 }
 
+export interface LinkRequestPeek {
+  telegramUserId: number;
+  chatId: number;
+  expiresAt: string;
+  consumedAt: string | null;
+  attempts: number;
+  codeVerifier: string | null;
+}
+
 export interface TelegramStore {
   getLink(telegramUserId: number): Promise<LinkRecord | null>;
   saveLink(link: LinkRecord): Promise<void>;
@@ -47,6 +56,10 @@ export interface TelegramStore {
     ttlMinutes: number,
   ): Promise<IssuedLinkRequest>;
   consumeLinkRequest(secret: string): Promise<ConsumeResult>;
+  /** The row behind a secret, without consuming it. */
+  peekLinkRequest(secret: string): Promise<LinkRequestPeek | null>;
+  /** Remembers the PKCE verifier for the sign-in this link started. */
+  setLinkRequestVerifier(secret: string, verifier: string): Promise<void>;
   getConversationId(telegramChatId: number): Promise<string | null>;
   setConversationId(
     telegramChatId: number,
@@ -226,6 +239,40 @@ export class SupabaseStore implements TelegramStore {
     return { secret, expiresAt };
   }
 
+  async peekLinkRequest(secret: string): Promise<LinkRequestPeek | null> {
+    const secretHash = await sha256Hex(secret);
+    const rows = await this.request<Record<string, unknown>[]>(
+      "peekLinkRequest",
+      `/telegram_link_requests?secret_hash=eq.${secretHash}&select=telegram_user_id,telegram_chat_id,expires_at,consumed_at,attempts,code_verifier&limit=1`,
+    );
+    const row = rows?.[0];
+    if (!row) return null;
+    return {
+      telegramUserId: Number(row.telegram_user_id),
+      chatId: Number(row.telegram_chat_id),
+      expiresAt: String(row.expires_at),
+      consumedAt: row.consumed_at ? String(row.consumed_at) : null,
+      attempts: Number(row.attempts ?? 0),
+      codeVerifier: row.code_verifier ? String(row.code_verifier) : null,
+    };
+  }
+
+  async setLinkRequestVerifier(
+    secret: string,
+    verifier: string,
+  ): Promise<void> {
+    const secretHash = await sha256Hex(secret);
+    await this.request(
+      "setLinkRequestVerifier",
+      `/telegram_link_requests?secret_hash=eq.${secretHash}`,
+      {
+        method: "PATCH",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ code_verifier: verifier }),
+      },
+    );
+  }
+
   async consumeLinkRequest(secret: string): Promise<ConsumeResult> {
     const secretHash = await sha256Hex(secret);
     const rows = await this.request<Record<string, unknown>[]>(
@@ -352,6 +399,7 @@ export class SupabaseStore implements TelegramStore {
 
 interface MemoryLinkRequest {
   secretHash: string;
+  codeVerifier: string | null;
   telegramUserId: number;
   chatId: number;
   createdAt: number;
@@ -410,6 +458,7 @@ export class MemoryStore implements TelegramStore {
     const expiresAt = createdAt + ttlMinutes * 60_000;
     this.requests.push({
       secretHash: await sha256Hex(secret),
+      codeVerifier: null,
       telegramUserId,
       chatId,
       createdAt,
@@ -418,6 +467,35 @@ export class MemoryStore implements TelegramStore {
       attempts: 0,
     });
     return { secret, expiresAt: new Date(expiresAt).toISOString() };
+  }
+
+  async peekLinkRequest(secret: string): Promise<LinkRequestPeek | null> {
+    const secretHash = await sha256Hex(secret);
+    const request = this.requests.find((candidate) =>
+      candidate.secretHash === secretHash
+    );
+    if (!request) return null;
+    return {
+      telegramUserId: request.telegramUserId,
+      chatId: request.chatId,
+      expiresAt: new Date(request.expiresAt).toISOString(),
+      consumedAt: request.consumed
+        ? new Date(request.createdAt).toISOString()
+        : null,
+      attempts: request.attempts,
+      codeVerifier: request.codeVerifier,
+    };
+  }
+
+  async setLinkRequestVerifier(
+    secret: string,
+    verifier: string,
+  ): Promise<void> {
+    const secretHash = await sha256Hex(secret);
+    const request = this.requests.find((candidate) =>
+      candidate.secretHash === secretHash
+    );
+    if (request) request.codeVerifier = verifier;
   }
 
   async consumeLinkRequest(secret: string): Promise<ConsumeResult> {
