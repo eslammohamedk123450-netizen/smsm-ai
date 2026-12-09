@@ -11,9 +11,19 @@
 
 export type SkillRunner = "model" | "docgen" | "llm" | "job";
 
-/** `write` would require an approval step before running. Skills only ever produce content for
- *  the person who asked, so they are `read`: nothing external is changed and nothing is spent. */
+/** `read` changes nothing outside this app and runs alone. `write` changes something in a system
+ *  the person owns (their calendar, their repository): the agent loop stops at the preview and the
+ *  skill only runs after that person approves the exact operation. */
 export type SkillEffect = "read" | "write";
+
+/**
+ * How far a skill may go on its own, stated rather than inferred from prose:
+ *   act        reads; runs alone.
+ *   approve    writes into a system the person owns; the loop stops at a preview first.
+ *   hand_back  runs nothing at all: it returns the exact steps so the person does it himself.
+ * A skill that reaches an outside system must declare one of these.
+ */
+export type SkillTier = "act" | "approve" | "hand_back";
 
 export type SkillStatus =
   /** Runs today with no extra credential. */
@@ -76,6 +86,13 @@ export interface SkillSpec {
   description: string;
   runner: SkillRunner;
   effect: SkillEffect;
+  /** Declared for every skill that reaches an outside system or hands work back to the person. */
+  tier?: SkillTier;
+  /** True for every `approve` skill, and only those: the loop refuses to run it without approval. */
+  requiresApproval?: boolean;
+  /** The exact request this skill sends, e.g. `composio:GITHUB_LIST_REPOSITORY_ISSUES`. Declared so a
+   *  reviewer can trace a skill to its one call instead of trusting a description. */
+  toolPath?: string;
   props: Record<string, unknown>;
   required: string[];
   /** The Studio action_prices key this skill carried, kept for parity. */

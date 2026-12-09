@@ -7,8 +7,8 @@ skills/
   types.ts        the SkillSpec contract (runner, effect, props, provenance, status)
   registry.ts     merges the families, validates at load, exposes the planner's tool surface
   runner.ts       one dispatcher; the two no-invention rules every text skill inherits
-  families/       one file per family: writing, documents, reading, cv, study, research, voice, design, montage
-  lib/            llm (this platform's model pool), storage (private bucket + signed link), documents (file builders), web (page reading, search)
+  families/       one file per family: writing, documents, reading, cv, study, research, voice, design, montage, github
+  lib/            llm (this platform's model pool), storage (private bucket + signed link), documents (file builders), web (page reading, search), github_api (his connected GitHub account)
   studio/         the Studio source, copied verbatim - see PROVENANCE.md
   CATALOG.md      every skill, its source and whether it is callable (generated)
   skills_verify.ts  end-to-end check, no keys needed
@@ -29,7 +29,11 @@ skills/
 
 Add one entry to the right family: `id`, `title`, `description` (written for disambiguation),
 `props`, `required`, `priceKey`, `runner`, `run` (or `instruction` for a text skill), and `source`
-naming the file it came from. `assertSkillRegistry()` fails the module load if the entry cannot run.
+naming the file it came from. A skill that reaches an outside system also declares its `tier`:
+`act` (reads, runs alone), `approve` (writes into something the person owns, so the loop stops at a
+preview first) or `hand_back` (runs nothing; it returns the exact steps for the person). A skill with
+a `toolPath` must declare a tier, and a `hand_back` skill must not name a tool at all.
+`assertSkillRegistry()` fails the module load if the entry cannot run.
 
 ## Verifying
 

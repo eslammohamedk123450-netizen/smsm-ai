@@ -500,3 +500,57 @@ export async function runComposioWriteTask(
   if (!hasExplicitComposioExecutionSuccess(executed)) throw new Error("The connected-app write response did not confirm successful tool execution.");
   return { toolSlug: selected.slug, result: executed.data ?? executed };
 }
+
+/**
+ * The exact tool slugs a skill may execute through `runComposioTool`. Named here so a skill cannot
+ * reach a Composio tool the platform never reviewed, and so the call a skill declares is the call
+ * that runs. Read slugs and write slugs are listed together because the skill layer owns the
+ * approval step; this list only bounds what can be reached at all.
+ *
+ * GitHub's merging, releasing, forking, branch deletion and repository settings are deliberately
+ * absent: those are handed back to the person as steps, so no slug exists for the agent to reach.
+ */
+export const COMPOSIO_EXPLICIT_TOOLS: Partial<Record<ComposioToolkitKey, RegExp>> = {
+  github:
+    /^GITHUB_(SEARCH_REPOSITORIES|GET_REPOSITORY_CONTENT|GET_A_REPOSITORY|LIST_REPOSITORY_ISSUES|LIST_PULL_REQUESTS|CREATE_AN_ISSUE|CREATE_AN_ISSUE_COMMENT|CREATE_OR_UPDATE_FILE_CONTENTS)$/,
+};
+
+export function isComposioExplicitTool(toolkit: ComposioToolkitKey, slug: string): boolean {
+  return COMPOSIO_EXPLICIT_TOOLS[toolkit]?.test(slug) === true;
+}
+
+export type ComposioToolOutcome =
+  | { ok: true; accountId: string | null; result: unknown }
+  | { ok: false; unavailable: "not_connected" | "ambiguous_account" | "tool_not_allowed" | "tool_failed" };
+
+/**
+ * Runs one named Composio tool for one person's connected account, with structured arguments.
+ * Unlike the natural-language read/write helpers above, the caller names the tool, so the exact
+ * tool path a skill declares is the tool that executes. Never falls back to another credential.
+ */
+export async function runComposioTool(
+  apiKey: string,
+  userId: string,
+  toolkit: ComposioToolkitKey,
+  slug: string,
+  args: Record<string, unknown>,
+): Promise<ComposioToolOutcome> {
+  if (!isComposioExplicitTool(toolkit, slug)) return { ok: false, unavailable: "tool_not_allowed" };
+
+  const accounts = await listComposioAccounts(apiKey, userId, toolkit);
+  const activeAccounts = accounts.filter((account) => isComposioAccountActive(account));
+  if (activeAccounts.length === 0) return { ok: false, unavailable: "not_connected" };
+  if (activeAccounts.length > 1) return { ok: false, unavailable: "ambiguous_account" };
+  const connectedAccountId = typeof activeAccounts[0].id === "string" ? activeAccounts[0].id : null;
+
+  const executed = await composioRequest(apiKey, `/v3.1/tools/execute/${encodeURIComponent(slug)}`, {
+    method: "POST",
+    body: JSON.stringify({
+      user_id: userId,
+      ...(connectedAccountId ? { connected_account_id: connectedAccountId } : {}),
+      arguments: args,
+    }),
+  });
+  if (!hasExplicitComposioExecutionSuccess(executed)) return { ok: false, unavailable: "tool_failed" };
+  return { ok: true, accountId: connectedAccountId, result: executed.data ?? executed };
+}
