@@ -19,11 +19,16 @@ const STUDY_DOMAIN = /(?:دراسة|دراسي|المنهج|المادة|ماد�
 // ordinary spoken form ("الدولار بكام النهاردة؟"), not with the word "ابحث",
 // so the keyword list above misses them. Match a live-fact noun together with
 // a freshness marker or an interrogative, and leave study questions alone.
-const LIVE_FACT_NOUN = /(?:سعر|أسعار|اسعار|السعر|بكام|صرف|تحويل العمل(?:ة|ات)|العمل(?:ة|ات)|الدولار|اليورو|الجنيه|الريال|الدرهم|الطقس|طقس|الجو|درجة الحرارة|الحرارة|توقعات|أمطار|امطار|مطر|رياح|رطوبة|أخبار|اخبار|خبر|عاجل|نتيجة|نتائج|مباراة|ماتش|الدوري|هدافين|الترتيب|بورصة|الأسهم|اسهم|سهم|بيتكوين|الذهب|الدهب|عيار|البنزين|السولار|الوقود)/iu;
+const LIVE_FACT_NOUN = /(?:سعر|أسعار|اسعار|السعر|بكام|مواعيد|ميعاد|جدول|جداول|قطارات|قطار|صرف|تحويل العمل(?:ة|ات)|العمل(?:ة|ات)|الدولار|اليورو|الجنيه|الريال|الدرهم|الطقس|طقس|الجو|درجة الحرارة|الحرارة|توقعات|أمطار|امطار|مطر|رياح|رطوبة|أخبار|اخبار|خبر|عاجل|نتيجة|نتائج|مباراة|ماتش|الدوري|هدافين|الترتيب|بورصة|الأسهم|اسهم|سهم|بيتكوين|الذهب|الدهب|عيار|البنزين|السولار|الوقود)/iu;
 const LIVE_FACT_TIME = /(?:النهاردة|النهارده|اليوم|بكرة|بكره|دلوقتي|دلوقت|حالي|الآن|الان|امبارح|أمس|الأسبوع|الاسبوع|الشهر|الساعة)/iu;
 const LIVE_FACT_QUESTION = /(?:ايه|إيه|كام|بكام|قد ايه|قد إيه|فين|امتى|إمتى|هل|مين|\?|؟)/iu;
 
+// A schedule, a price, a result or the weather is a live fact on its own: the
+// user does not have to add "today" for the answer to change overnight.
+const STRONG_LIVE_FACT_NOUN = /(?:مواعيد|ميعاد|جدول|جداول|أسعار|اسعار|نتيجة|نتائج|طقس|الطقس)/iu;
+
 function isArabicLiveFactQuery(message: string): boolean {
+  if (STRONG_LIVE_FACT_NOUN.test(message)) return true;
   if (!LIVE_FACT_NOUN.test(message)) return false;
   return LIVE_FACT_TIME.test(message) || LIVE_FACT_QUESTION.test(message);
 }

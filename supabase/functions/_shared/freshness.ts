@@ -28,3 +28,62 @@ export const buildFreshnessInstruction = (newest: SourceDate | null, today: stri
   const dayWord = age === 1 ? "day" : "days";
   return `Today is ${today}. The newest source in the tool results is dated ${newest.date}${ambiguity}, ${age} ${dayWord} before today. Name that date inside your own sentence, in the language of the answer, for example "بحسب بيانات البنك المركزي بتاريخ ${newest.date}". Do not describe the figure as today's, as the latest update, or as current. If the user asked for today's figure and the sources cannot establish it, say plainly that you could not confirm today's figure and give the dated figure you found.`;
 };
+
+// ---------------------------------------------------------------------------
+// Search coverage
+// ---------------------------------------------------------------------------
+
+// Providers answer "I found nothing about this" inside a normal 200 response.
+// That is an empty search, not evidence, and must not reach the planner as if
+// it were a source.
+const NO_COVERAGE = /(?:do not contain|does not contain|do not provide|does not provide|no information (?:about|on|regarding)|not mentioned in the (?:provided )?sources|sources do not cover|لا تتضمن|لا تحتوي|لا يحتوي|لا تقدم|لا تذكر|لا يوجد (?:أي )?معلومات|المصادر المقدمة لا)/iu;
+
+export const searchAnswerCoversNothing = (answer: string | null | undefined): boolean =>
+  typeof answer === "string" && answer.trim().length > 0 && NO_COVERAGE.test(answer);
+
+// ---------------------------------------------------------------------------
+// Which row the answer actually used
+// ---------------------------------------------------------------------------
+
+export type EvidenceRow = { text: string; date: string; clear: boolean };
+
+/** Numbers long enough to be a figure rather than a date fragment or a list index. */
+export const numbersIn = (text: string): string[] => {
+  const found = text.replace(/[,٬]/g, "").match(/\d+(?:\.\d+)?/g) ?? [];
+  return [...new Set(found.filter((value) => {
+    if (value.replace(".", "").length < 3) return false;
+    // A bare year is a date part, not a figure the answer quoted.
+    if (/^(?:19|20)\d{2}$/.test(value)) return false;
+    return true;
+  }))];
+};
+
+/**
+ * The date of the evidence row whose figures appear in the answer. Taking the
+ * newest date in the whole pile is what printed today's date next to an
+ * eight-day-old rate. When no row shares a figure with the answer, there is no
+ * honest date to state, so nothing is returned.
+ */
+export const dateOfUsedRow = (content: string, rows: EvidenceRow[]): SourceDate | null => {
+  const wanted = numbersIn(content);
+  if (wanted.length === 0) return null;
+  const matching = rows.filter((row) => wanted.some((value) => row.text.includes(value)));
+  if (matching.length === 0) return null;
+  const best = matching.reduce<EvidenceRow | null>((acc, row) => (!acc || row.date > acc.date ? row : acc), null);
+  return best ? { date: best.date, clear: best.clear } : null;
+};
+
+// ---------------------------------------------------------------------------
+// Wording that claims the figure is current
+// ---------------------------------------------------------------------------
+
+const FRESH_CLAIM = /(?:\btoday\b|\btonight\b|\bcurrent(?:ly)?\b|\blatest\b|النهاردة|النهارده|اليوم|دلوقتي|الآن|الان|حاليًا|حاليا|آخر تحديث|اخر تحديث|أحدث|احدث)/iu;
+
+export const claimsFreshWording = (content: string): boolean => FRESH_CLAIM.test(content);
+
+/** Drop the sentences that claim today, so the dated clause stands alone. */
+export const stripFreshWordingSentences = (content: string): string => {
+  const sentences = content.split(/(?<=[.!?؟])\s+|\n+/).filter((part) => part.trim().length > 0);
+  const kept = sentences.filter((sentence) => !FRESH_CLAIM.test(sentence));
+  return kept.join(" ").trim();
+};

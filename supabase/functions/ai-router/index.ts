@@ -2305,6 +2305,27 @@ async function handleRequest(req: Request): Promise<Response> {
         return new Date().toISOString().slice(0, 10);
       }
     };
+    /** Every dated evidence row, flattened for "which row did the answer use". */
+    const evidenceRows = (): EvidenceRow[] => {
+      const rows: EvidenceRow[] = [];
+      for (const entry of agentEvidence) {
+        let parsed: unknown = null;
+        try { parsed = JSON.parse(entry.result); } catch { parsed = null; }
+        const data = asRecord(asRecord(parsed)?.data);
+        const results = Array.isArray(data?.results) ? data!.results as Array<Record<string, unknown>> : [];
+        for (const item of results) {
+          const title = typeof item.title === "string" ? item.title : "";
+          const content = typeof item.content === "string" ? item.content : "";
+          const published = typeof item.published_date === "string" && /^20\d{2}-\d{2}-\d{2}/.test(item.published_date) ? item.published_date.slice(0, 10) : "";
+          const found = collectSourceDates(`${title} ${content.slice(0, 800)}`);
+          const clearDate = found.find((candidate) => candidate.clear)?.date ?? "";
+          const ambiguousDate = found.find((candidate) => !candidate.clear)?.date ?? "";
+          const date = published || clearDate || ambiguousDate;
+          if (date) rows.push({ text: `${title} ${content}`, date, clear: Boolean(published) || Boolean(clearDate) });
+        }
+      }
+      return rows;
+    };
     const newestEvidenceDate = (): SourceDate | null => newestEvidenceDateFromEvidence(agentEvidence);
     const describeEvidenceSources = (): string => {
       // A search result is only useful to the planner if the planner can read it.
@@ -2697,6 +2718,12 @@ ${evidenceDigest}`]
           // A provider that answered with nothing usable is a failed search, not a
           // silent success: the loop's failure text then reaches the planner.
           if (searchRows.length === 0 && !searchAnswer) return { status: "failed", reason: "web_search_empty" };
+          // A provider that says its own sources do not cover the question has
+          // found nothing usable, even though the HTTP call succeeded and the
+          // result list is full of unrelated pages. Treat it as an empty search
+          // so the refusal path runs instead of the planner building an answer
+          // on top of rice production and a Tunisian bank page.
+          if (searchAnswerCoversNothing(searchAnswer)) return { status: "failed", reason: "web_search_no_coverage" };
           return { status: "executed", data: searchResult };
         } catch {
           operationalReply = "تعذر البحث الحي في الويب لأن خدمة البحث غير مهيأة أو واجهت خطأ. لم أستخدم معلومات حديثة غير متحقق منها.";
@@ -3039,6 +3066,20 @@ ${evidenceDigest}`]
     let reviewerOutputTokens = 0;
     let reviewVerdict: "approved" | "retry" | "rejected" = "approved";
     let reviewFeedback = "";
+    let freshnessOutcome: string | null = null;
+    // Teeth on the wording: if the evidence is older than today and the draft
+    // still calls the figure today's or the latest, it goes back once with the
+    // date it must name, before the model reviewer even sees it.
+    let freshnessPreRetry = false;
+    if (loopResult.status === "completed" && !operationalReply && !agentCancellationObserved) {
+      const newest = newestEvidenceDate();
+      if (newest && daysBetween(newest.date, todayInCairo()) > 0 && claimsFreshWording(content)) {
+        freshnessPreRetry = true;
+        freshnessOutcome = "retry_requested";
+        reviewVerdict = "retry";
+        reviewFeedback = `The newest source is dated ${newest.date}, which is not today. Rewrite the answer so its own sentence names ${newest.date}, in the language of the answer, and does not describe the figure as today's, as the latest update, or as current. If today's figure cannot be established from the sources, say so plainly.`;
+      }
+    }
     const reviewerPools = [
       { candidates: prioritizeModelCandidate(prioritizeAgentProfileCandidates(freeReviewerPool, selectAgentProfile(agentProfiles, "reviewer")), settings.agentPlannerModelId), timeoutMs: settings.freeRaceTimeoutMs },
       { candidates: prioritizeModelCandidate(prioritizeAgentProfileCandidates(paidPlanPool.filter((candidate) => modelSupportsRole(candidate.model, "reviewer")), selectAgentProfile(agentProfiles, "reviewer")), settings.agentPlannerModelId), timeoutMs: settings.paidFallbackTimeoutMs },
@@ -3047,13 +3088,15 @@ ${evidenceDigest}`]
     if (loopResult.status === "completed" && !operationalReply && !agentCancellationObserved && !(await checkAgentCancellation())) {
       taskUpdates.push({ task: reviewTask, status: "running" });
       for (let reviewAttempt = 0; reviewAttempt < 2; reviewAttempt += 1) {
+        const skipModelReview = freshnessPreRetry;
+        freshnessPreRetry = false;
         const reviewMessages: ChatMessage[] = [
           { role: "system", content: "You are an independent quality reviewer. Return only JSON: {\"verdict\":\"approved\"|\"retry\"|\"rejected\",\"feedback\":\"short reason\"}. Approve only when the answer addresses the original request, does not invent facts, and respects tool evidence. Request retry when a bounded revision can fix a material omission. Reject unsupported or unsafe output." },
           { role: "system", content: buildAgentRoleGuidance(selectAgentProfile(agentProfiles, "reviewer")) },
           { role: "user", content: `Original request:\n${latestUserMessage}\n\nDraft answer:\n${content}\n\nTool evidence:\n${JSON.stringify(agentEvidence).slice(0, 16000)}${reviewFeedback ? `\n\nPrevious review feedback:\n${reviewFeedback}` : ""}` },
         ];
-        let reviewed = false;
-        for (const pool of reviewerPools) {
+        let reviewed = skipModelReview;
+        for (const pool of skipModelReview ? [] : reviewerPools) {
           for (const baseCandidate of pool.candidates) {
             if (agentCancellationObserved || await checkAgentCancellation()) { agentCancellationObserved = true; break; }
             const candidate: Candidate = { ...baseCandidate, requestMessages: providerMessagesForModel(reviewMessages, []), temperature: 0, maxTokens: 500, inputTokens: 0, outputTokens: 0 };
@@ -3107,6 +3150,20 @@ ${evidenceDigest}`]
           if (revised || agentCancellationObserved) break;
         }
         if (!revised) {
+          // A freshness retry that could not run must not throw away a good
+          // answer: fall back to cutting the claim and keeping the dated clause.
+          if (freshnessOutcome === "retry_requested") {
+            const stripped = stripFreshWordingSentences(content);
+            if (stripped && stripped.trim().length > 0) {
+              content = stripped;
+              freshnessOutcome = "claim_sentence_cut";
+              reviewVerdict = "approved";
+            } else {
+              freshnessOutcome = "claim_sentence_kept_no_alternative";
+              reviewVerdict = "approved";
+            }
+            break;
+          }
           reviewVerdict = "rejected";
           break;
         }
@@ -3126,12 +3183,34 @@ ${evidenceDigest}`]
         content = "تعذر اعتماد النتيجة بعد المراجعة المستقلة؛ لم أقدّم إجابة غير موثوقة. أعد المحاولة بطلب أوضح.";
       }
     }
+    if (loopResult.status === "completed" && reviewVerdict !== "rejected" && !agentCancellationObserved) {
+      const newest = newestEvidenceDate();
+      if (newest && daysBetween(newest.date, todayInCairo()) > 0) {
+        if (claimsFreshWording(content)) {
+          // The retry did not hold. The dated clause is the only claim allowed
+          // to survive, so the sentence that still calls an old figure today's
+          // is cut instead of shipped.
+          const stripped = stripFreshWordingSentences(content);
+          if (stripped && stripped.trim().length > 0) {
+            content = stripped;
+            freshnessOutcome = "claim_sentence_cut";
+          } else {
+            freshnessOutcome = "claim_sentence_kept_no_alternative";
+          }
+        } else if (freshnessOutcome !== "retry_requested") {
+          freshnessOutcome = "clean";
+        }
+      }
+    }
     if (await checkAgentCancellation()) agentCancellationObserved = true;
     if (agentCancellationObserved) content = "تم إيقاف المهمة بناءً على طلبك. احتُفظ باستهلاك الخطوات التي اكتملت قبل الإيقاف.";
     // Deterministic freshness note: only when the evidence carried a date and the
     // answer itself names none. One short clause, appended, never a rewrite.
     if (loopResult.status === "completed" && reviewVerdict !== "rejected" && !agentCancellationObserved) {
-      const sourceDate = newestEvidenceDate();
+      // The date must belong to the row the answer actually used, not the newest
+      // date anywhere in the pile: that is how a today-dated noise page ended up
+      // printed next to an eight-day-old rate. No matching row, no clause.
+      const sourceDate = dateOfUsedRow(content, evidenceRows());
       if (sourceDate && extractSourceDate(content) === "") {
         // A numeric-only date is still stated, but flagged, because 01/12/2026
         // could be 1 December or 12 January.
@@ -3209,6 +3288,8 @@ ${evidenceDigest}`]
       reviewer_model_id: reviewerCandidateUsed?.model.id ?? null,
       review_verdict: reviewVerdict,
       review_feedback: reviewFeedback || null,
+      freshness_gate: freshnessOutcome,
+      live_fact_search_skipped: shouldSearchWeb && !loopResult.steps.some((step) => step.kind === "tool" && step.tool === "web.search"),
       route: "agent",
       agent_status: agentCancellationObserved ? "cancelled" : loopResult.status,
       agent_steps: loopResult.steps,
@@ -3778,4 +3859,4 @@ import {
   runComposioWriteTask,
 } from "../_shared/composio.ts";
 import { isLiveFactQuery, isWebSearchRequest, readTavilyApiKey, runTavilySearch } from "../_shared/tavily.ts";
-import { buildFreshnessInstruction } from "../_shared/freshness.ts";
+import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
