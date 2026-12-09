@@ -338,7 +338,9 @@ Deno.test("the action cap stops the loop and names the step it did not run", asy
   check(result.status === "failed" && result.reason === "action_cap", `expected the action cap, got ${result.status}/${result.reason}`);
   check(skills.calls.length === 2, `the loop ran ${skills.calls.length} actions with a cap of 2`);
   check(result.ledger.length === 2, "the ledger does not match the actions that actually ran");
-  check(result.answer.includes("writing.proofread"), "the answer does not name the step it did not run");
+  // The step is named in his words (the plan's "why"), never by the skill id, which is ours.
+  check(result.answer.includes("اللي ما اتعملش: 3"), result.answer);
+  check(!result.answer.includes("writing.proofread"), "the skill id reached the person");
   check(result.answer.includes("الحد الأقصى"), "the answer does not say it stopped at a cap");
 });
 
@@ -465,7 +467,8 @@ Deno.test("a partial turn cannot report success and cannot omit the failure", as
   check(/(?:معلش|آسف|أسف)/u.test(result.answer), "the answer does not apologise for the failure");
   check(result.answer.includes("boom"), "the answer omits what failed and why");
   check(/اترجع/u.test(result.answer), "the answer does not say whether it was reverted");
-  check(result.answer.includes("writing.proofread"), "the answer does not say what was actually done");
+  check(result.answer.includes("اللي اتعمل فعلاً"), "the answer does not say what was actually done");
+  check(!result.answer.includes("writing.proofread"), "the skill id reached the person");
   check(result.status === "failed", `a partial turn was reported as ${result.status}`);
 });
 

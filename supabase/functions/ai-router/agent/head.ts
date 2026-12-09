@@ -32,6 +32,7 @@ import { coordinate } from "./coordinating.ts";
 import type { StepStream, StepView } from "./steps.ts";
 import { StepStream as Stream } from "./steps.ts";
 import type { SkillContext } from "../skills/types.ts";
+import type { IntegrationKey } from "../../_shared/integration_policy.ts";
 import type { StateItem, TaskState } from "./task_state.ts";
 import { completionClaims, stateCorrection, stateFrom } from "./task_state.ts";
 
@@ -74,8 +75,14 @@ export const HEAD_CAPS = {
   modelCalls: 6,
   actions: 6,
   wallClockMs: 75_000,
-  /** Rounds of parallel workers before the head stops handing out work. */
-  waves: 2,
+  /**
+   * Rounds of parallel workers before the head stops handing out work. Derived from the plan
+   * ceiling, not chosen: a plan of six tasks can be a chain, and a chain needs one wave per link.
+   * A ceiling below the organiser's own limit makes a plan the organiser is allowed to make
+   * impossible to finish. The spend caps (modelCalls, actions, wallClockMs) still bound the turn;
+   * this one only decides how many times work may be handed out.
+   */
+  waves: ORGANISE_LIMITS.maxTasks,
 } as const;
 
 export type HeadCaps = Partial<Record<keyof typeof HEAD_CAPS, number>>;
@@ -154,7 +161,8 @@ const THINKING_PROMPT = [
   '{"known": ["what the request itself establishes"],',
   ' "gaps": [{"gap": "what is missing", "kind": "read|user|assume", "probe": "a lookup that would close it"}],',
   ' "approach": "one sentence on how to go about it",',
-  ' "done": ["what a good result looks like"]}',
+  ' "done": ["what a good result looks like"],',
+  ' "integration": "gmail|googledrive|googlecalendar|github|web|null"}',
   "",
   "kind rules, and they decide whether the person gets asked:",
   '- "read": a tool could establish it; put the lookup in probe.',
@@ -162,6 +170,9 @@ const THINKING_PROMPT = [
   '- "assume": you can decide it yourself. Say it and move.',
   "A gap you can decide is not a question. Asking about something you can settle yourself wastes his",
   "attention, so put it in assume and keep going.",
+  '- "integration" is the connected account the request reaches, or null when it reaches none.',
+  "  Sending, deleting, sharing or editing something in one of those is his own act, not the loop's;",
+  "  naming the account is what makes the loop hand that back to him instead of doing it.",
   `At most ${THINKING_LIMITS.entries} known items and ${THINKING_LIMITS.entries} gaps.`,
   NO_INVENTED_FACTS,
 ].join("\n");
@@ -194,7 +205,8 @@ const PLAN_PROMPT = [
   "- skill must be exactly one of the ids listed below. Anything else is refused.",
   '- "why" is one short line in Egyptian Arabic that a person can read on a phone. No tool names,',
   "  no ids, no urls in it.",
-  "- input is what the skill's own schema asks for. Do not invent fields.",
+  "- input's keys are exactly the `fields:` listed for that skill, spelled the same. Every field",
+  "  marked required must be there and filled from what he said. Do not invent field names.",
   NO_INVENTED_FACTS,
 ].join("\n");
 
@@ -236,8 +248,19 @@ function jsonValue(raw: string): unknown {
 function liveBlock(live: LiveSkill[]): string {
   if (live.length === 0) return "(no live skills on this account)";
   return live
-    .map((skill) => `- ${skill.id} (${skill.effect}, ${skill.tier}): ${skill.description}`)
+    .map((skill) => {
+      const head = `- ${skill.id} (${skill.effect}, ${skill.tier}): ${skill.description}`;
+      const fields = (skill.fields ?? []).map((field) => `${field.name} (${field.type}${field.required ? ", required" : ""})`);
+      return fields.length > 0 ? `${head}\n  fields: ${fields.join(", ")}` : head;
+    })
     .join("\n");
+}
+
+/** The required fields of each live skill, for the plan check. */
+function requiredFields(live: LiveSkill[]): Map<string, string[]> {
+  return new Map(
+    live.map((skill) => [skill.id, (skill.fields ?? []).filter((field) => field.required).map((field) => field.name)]),
+  );
 }
 
 /** How bad each status is, so one failed worker cannot be averaged away by a worker that worked. */
@@ -413,7 +436,7 @@ export async function runHeadTurn(input: HeadInput): Promise<HeadTurn> {
   let plan: PlannedStep[];
   try {
     const raw = await callModel("planning", planning, PLAN_PROMPT, planUser(input, note, organised, live), 1400);
-    const checked = checkPlan(jsonValue(raw), liveIds, organised.tasks);
+    const checked = checkPlan(jsonValue(raw), liveIds, organised.tasks, requiredFields(live));
     if (!checked.ok) {
       end(planning, "failed", checked.error);
       return finish({
@@ -458,6 +481,9 @@ export async function runHeadTurn(input: HeadInput): Promise<HeadTurn> {
 
   const understanding: StagedLoopInput["understanding"] = {
     goal: note?.approach?.slice(0, 200) || input.request.slice(0, 200),
+    // Carried from the working note: the loop's permission gate reads it, and without it a request
+    // that reaches another person was planned as writing work and answered as if it were done.
+    ...(note?.integration ? { integration: note.integration as IntegrationKey } : {}),
   };
 
   /**
@@ -482,6 +508,9 @@ export async function runHeadTurn(input: HeadInput): Promise<HeadTurn> {
   let actionsLeft = caps.actions;
   let waves = 0;
   const finished: string[] = [];
+  /** Tasks that could not run because something they need failed. Never reported as done. */
+  const blocked: Task[] = [];
+  const failedTasks = new Set<string>();
 
   while (finished.length < planned.length && waves < caps.waves && !expired()) {
     waves += 1;
@@ -492,10 +521,26 @@ export async function runHeadTurn(input: HeadInput): Promise<HeadTurn> {
       at: now() - startedAt,
     });
 
+    // A task whose prerequisite failed has no input to work from, so it does not run at all: the
+    // alternative is a worker answering from nothing and the turn claiming the chain was done. It
+    // runs to a fixpoint, because the task after a blocked one is blocked by it in turn.
+    for (let pass = 0; pass < planned.length; pass += 1) {
+      let added = false;
+      for (const task of planned) {
+        if (finished.includes(task.id) || blocked.some((entry) => entry.id === task.id)) continue;
+        const upstream = [...failedTasks, ...blocked.map((entry) => entry.id)];
+        if (task.needs.some((need) => upstream.includes(need))) {
+          blocked.push(task);
+          added = true;
+        }
+      }
+      if (!added) break;
+    }
+
     const wave = await coordinate({
       organised,
       actions: actionsLeft,
-      finished,
+      finished: [...finished, ...blocked.map((task) => task.id)],
       log: input.log,
       runWorker: async (task: Task, budget: { actions: number }) => {
         const workerSteps = byTask.get(task.id) ?? [];
@@ -537,7 +582,10 @@ export async function runHeadTurn(input: HeadInput): Promise<HeadTurn> {
     });
 
     actionsLeft = Math.max(0, actionsLeft - wave.actions);
-    for (const result of wave.results) finished.push(result.task);
+    for (const result of wave.results) {
+      finished.push(result.task);
+      if (!result.ok) failedTasks.add(result.task);
+    }
     record.actions = wave.actions;
     end(
       record,
@@ -547,20 +595,25 @@ export async function runHeadTurn(input: HeadInput): Promise<HeadTurn> {
     if (wave.results.length === 0) break;
   }
 
-  const remaining = planned.filter((task) => !finished.includes(task.id));
+  const remaining = planned.filter(
+    (task) => !finished.includes(task.id) && !blocked.some((entry) => entry.id === task.id),
+  );
   const userTasks = organised.tasks.filter((task) => task.owner === "user");
 
   // Work that was organised but never ran is a partial turn, and a partial turn does not get to
   // report success - whatever the workers said about their own part.
-  const partial = unplanned.length > 0 || remaining.length > 0;
+  const partial = unplanned.length > 0 || remaining.length > 0 || blocked.length > 0;
   if (partial) status = worse(status, "failed");
 
   const tail: string[] = [];
   for (const task of unplanned) tail.push(`مفيش خطوة بتنفّذ: ${task.outcome}`);
   for (const task of remaining) tail.push(`ما اتعملش: ${task.outcome}`);
+  for (const task of blocked) tail.push(`ما اتعملش: ${task.outcome} (الخطوة اللي قبلها فشلت)`);
   for (const task of userTasks) tail.push(`الجزء اللي عليك إنت: ${task.outcome}`);
 
-  let answer = answers.filter(Boolean).join("\n\n");
+  // A worker that says the same sentence as another one has not added anything for him to read.
+  const unique = [...new Set(answers.map((entry) => entry.trim()).filter(Boolean))];
+  let answer = unique.join("\n\n");
   if (partial) answer = ["معلش، ما خلصتش الشغل كله.", answer].filter(Boolean).join("\n");
   if (tail.length) answer = [answer, tail.join("\n")].filter(Boolean).join("\n\n");
 

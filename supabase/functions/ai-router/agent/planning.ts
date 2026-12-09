@@ -63,7 +63,12 @@ export function stepSignature(step: Pick<PlannedStep, "skill" | "input">): strin
  * The model's plan, checked against the tasks that exist and the skills that are live. Everything
  * that can be wrong is refused here, so the act stage can run the list as given.
  */
-export function checkPlan(raw: unknown, liveIds: ReadonlySet<string>, tasks: Task[]): PlanResult {
+export function checkPlan(
+  raw: unknown,
+  liveIds: ReadonlySet<string>,
+  tasks: Task[],
+  requiredFields?: ReadonlyMap<string, readonly string[]>,
+): PlanResult {
   const list = asArray(raw);
   if (list.length === 0) return { ok: false, error: "الخطة فاضية، فمفيش حاجة هتتنفّذ." };
   if (list.length > PLANNING_LIMITS.steps) {
@@ -80,7 +85,20 @@ export function checkPlan(raw: unknown, liveIds: ReadonlySet<string>, tasks: Tas
       return { ok: false, error: `المهمة "${task}" شغلك إنت، ومش من حقي أنفّذها.` };
     }
     if (!liveIds.has(skill)) return { ok: false, error: `الخطوة ${index + 1} بتطلب "${skill}" وهي مش مهارة متاحة.` };
-    steps.push({ task, skill, input: asRecord(record.input), why: clean(record.why, 200) });
+    const input = asRecord(record.input);
+    // A step that is missing what its skill reads fails inside the skill with a message about the
+    // text, which hides the real problem: the plan never filled the field. Refuse it here instead.
+    const missing = (requiredFields?.get(skill) ?? []).filter((field) => {
+      const value = input[field];
+      return value === undefined || value === null || String(value).trim() === "";
+    });
+    if (missing.length > 0) {
+      return {
+        ok: false,
+        error: `الخطوة ${index + 1} ناقصة الحقول: ${missing.join("، ")} (المهارة ${skill}).`,
+      };
+    }
+    steps.push({ task, skill, input, why: clean(record.why, 200) });
   }
   return { ok: true, steps };
 }

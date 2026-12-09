@@ -35,7 +35,15 @@ export interface WorkingNote {
   approach: string;
   /** What a good result looks like for this request. Review reads this, nothing else writes it. */
   done: string[];
+  /**
+   * The connected account the request reaches, or nothing when it reaches none. It is here because
+   * the loop's permission gate is keyed on it: without it, "ابعت الإيميل ده لسارة" was planned onto
+   * a writing skill and answered, instead of being handed back as the person's own act.
+   */
+  integration?: string;
 }
+
+const INTEGRATIONS = new Set(["gmail", "googledrive", "googlecalendar", "github", "web"]);
 
 export const THINKING_LIMITS = {
   /** One thinking pass per turn. A second pass is a plan revision, which is planning's job. */
@@ -87,7 +95,14 @@ export function parseNote(raw: string): WorkingNote | null {
     })
     .filter((entry) => entry.gap.length > 0)
     .slice(0, THINKING_LIMITS.entries);
-  const note: WorkingNote = { known: list(record.known), gaps, approach, done: list(record.done) };
+  const integration = String(record.integration ?? "").trim().toLowerCase();
+  const note: WorkingNote = {
+    known: list(record.known),
+    gaps,
+    approach,
+    done: list(record.done),
+    ...(INTEGRATIONS.has(integration) ? { integration } : {}),
+  };
   const size = JSON.stringify(note).length;
   if (size > THINKING_LIMITS.chars) {
     // Too long to be a working note: keep the parts that change behaviour, drop the rest.

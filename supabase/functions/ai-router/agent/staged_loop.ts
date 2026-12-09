@@ -95,6 +95,12 @@ export interface LiveSkill {
   tier: SkillTier;
   /** The exact call the family's executor makes, e.g. `composio GMAIL_CREATE_EMAIL_DRAFT`. */
   toolPath?: string;
+  /**
+   * The input the skill actually takes, in its own words, from the spec the family declared. The
+   * planner is shown these so it writes the keys the skill reads instead of inventing names, and a
+   * plan that leaves a required one out is refused before it runs.
+   */
+  fields?: Array<{ name: string; type: string; required: boolean; description?: string }>;
 }
 
 /** act alone | stop for his yes | hand it back to him. The family decides, the loop applies. */
@@ -113,8 +119,13 @@ const EVIDENCE_KINDS: EvidenceKind[] = ["content", "file", "read", "sent", "crea
 export interface LedgerEntry {
   /** Index of the planned step this entry answers. */
   step: number;
-  /** Skill id, or "integration:tool". */
+  /** Skill id, or "integration:tool". Internal: never shown to the person. */
   action: string;
+  /**
+   * The step in the person's words, as the planner wrote it. What the answer says a step was, so a
+   * failure reads "ملخص الاجتماع: النص قصير" and not "study.summary: too_short".
+   */
+  label?: string;
   status: "observed" | "failed";
   /** What the result actually proves, never what the step was supposed to prove. */
   evidence: EvidenceKind[];
@@ -452,9 +463,11 @@ function ledgerLines(ledger: LedgerEntry[]): string[] {
   return ledger.map((entry) => {
     const detail = entry.words.trim().slice(0, 300);
     const refs = entry.refs.length ? ` (${entry.refs.join(", ")})` : "";
+    // What he reads names the step in his own words. A skill id is ours, not his.
+    const name = entry.label?.trim() || "خطوة";
     return entry.status === "observed"
-      ? `- ${entry.action}: ${detail}${refs}`
-      : `- ${entry.action}: فشلت — ${detail}`;
+      ? `- ${name}: ${detail}${refs}`
+      : `- ${name}: فشلت — ${detail}`;
   });
 }
 
@@ -492,13 +505,14 @@ export function ensureFailureWords(answer: string, ledger: LedgerEntry[]): strin
   const done = ledger.filter((entry) => entry.status === "observed");
   const missing: string[] = [];
   if (!/(?:معلش|آسف|أسف|sorry)/iu.test(answer)) missing.push("معلش، حصلت مشكلة في الخطوة دي.");
+  const stepName = (entry: LedgerEntry) => entry.label?.trim() || "خطوة";
   for (const entry of failed) {
-    if (!answer.includes(entry.words.trim().slice(0, 40))) missing.push(`ما تمّش: ${entry.action} — ${entry.words}`);
+    if (!answer.includes(entry.words.trim().slice(0, 40))) missing.push(`ما تمّش: ${stepName(entry)} — ${entry.words}`);
   }
   if (!/(?:اترجع|أرجّعه|ارجعه|هيرجع|reverted)/iu.test(answer)) {
     missing.push(
       done.length
-        ? `اللي اتعمل فعلاً: ${done.map((entry) => entry.action).join(", ")}.`
+        ? `اللي اتعمل فعلاً: ${done.map((entry) => stepName(entry)).join(", ")}.`
         : "ما اتعملش أي حاجة تترجع.",
     );
     missing.push("اترجع: لأ. مفيش طريقة أرجّع بيها اللي حصل من هنا، فراجعه بنفسك.");
@@ -507,7 +521,8 @@ export function ensureFailureWords(answer: string, ledger: LedgerEntry[]): strin
 }
 
 function pendingWords(steps: PlannedStep[], done: number): string {
-  const remaining = steps.slice(done).map((step) => step.skill);
+  // The step in his words. A skill id is ours and has no place in the answer he reads.
+  const remaining = steps.slice(done).map((step) => step.why?.trim() || "خطوة");
   return remaining.length ? `اللي ما اتعملش: ${remaining.join(", ")}.` : "";
 }
 
@@ -611,8 +626,15 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
   // The exception is the owner's rule change: a delete or an edit of his own object is allowed
   // behind a strict confirmation, so it goes on to the plan and stops at the act stage instead.
   let strict: IntegrationActionRule | null = null;
+  /**
+   * An action that is his to approve (sending mail, for one). It does not stop the turn - the
+   * draft is still worth making - but it must reach the answer: a turn that wrote the draft used to
+   * read "جهزت الإيميل" and never say the send had not happened.
+   */
+  let askRule: IntegrationActionRule | null = null;
   if (understanding.integration) {
     const rule = classifyIntegrationRequest(input.request, understanding.integration);
+    if (rule?.outcome === "ask") askRule = rule;
     if (rule?.outcome === "hand_back") {
       if (STRICT_ASK_RULES.has(rule.id)) {
         strict = rule;
@@ -731,7 +753,7 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
     const value = await input.skills.run(step.skill, step.input);
     actions += 1;
     actStage.actions += 1;
-    const entry = ledgerEntryFromSkill(index, step.skill, value, now() - startedStep);
+    const entry = ledgerEntryFromSkill(index, step.skill, value, now() - startedStep, step.why);
     ledger.push(entry);
     input.steps?.push({
       stage: "acting",
@@ -867,6 +889,19 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
     return result({ status: "failed", reason: "step_failed", answer, goal: understanding.goal });
   }
 
+  // The line is only owed when the action did not happen. A write the family ran under a bound
+  // approval did happen, and telling him it did not would be its own false claim.
+  const performedWrite = ledger.some(
+    (entry) => entry.status === "observed" && liveById.get(entry.action)?.effect === "write",
+  );
+  if (askRule && !performedWrite) {
+    return result({
+      status: "needs_approval",
+      answer: [answer, askWords(askRule)].filter(Boolean).join("\n\n"),
+      rule: askRule.id,
+      goal: understanding.goal,
+    });
+  }
   return result({ status: "answered", answer, goal: understanding.goal });
 }
 
@@ -874,12 +909,13 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
 // Observations
 // ---------------------------------------------------------------------------------------------
 
-function ledgerEntryFromSkill(step: number, id: string, value: SkillResult, ms: number): LedgerEntry {
+function ledgerEntryFromSkill(step: number, id: string, value: SkillResult, ms: number, why?: string): LedgerEntry {
   const files = Array.isArray(value?.files) ? value.files : [];
   const words = typeof value?.text === "string" ? value.text : "";
   const entry: LedgerEntry = {
     step,
     action: id,
+    label: typeof why === "string" && why.trim() ? why.trim().slice(0, 120) : undefined,
     status: "observed",
     evidence: [],
     words,
@@ -936,6 +972,20 @@ function strictConfirmationWords(rule: IntegrationActionRule, step: PlannedStep,
     "",
     "متأكد إنك عايزني أعملها على ده بالظبط؟ محتاج موافقة صريحة على الخطوة دي بعينها، مش موافقة عامة.",
   ].filter(Boolean).join("\n");
+}
+
+/**
+ * What the loop says when the request needed his approval and the loop only got as far as the
+ * draft. No promise of a next step: the send has not happened and it is his to do.
+ */
+function askWords(rule: IntegrationActionRule): string {
+  // The policy's own `why` is an internal note in English; what he reads is written here, in his
+  // language, and says plainly that the action itself did not happen.
+  const done = rule.id.endsWith(".send") ? "الإرسال نفسه ما اتعملش" : "العملية نفسها ما اتعملتش";
+  return [
+    `الطلب ده ${rule.label}، وأنا ما عملتوش: القرار فيه قرارك إنت.`,
+    `اللي جهزته مسودة بس، و${done}.`,
+  ].join("\n");
 }
 
 function approvalWords(skill: string, toolPath: string | undefined, input: Record<string, unknown>): string {

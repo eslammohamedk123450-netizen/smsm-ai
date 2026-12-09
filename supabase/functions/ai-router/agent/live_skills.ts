@@ -66,13 +66,27 @@ export function liveSkillFromSpec(spec: {
   requiresApproval?: boolean;
   toolPath?: string;
   tier?: string;
+  props?: Record<string, unknown>;
+  required?: string[];
 }): LiveSkill {
+  const required = new Set(Array.isArray(spec.required) ? spec.required : []);
+  const props = spec.props && typeof spec.props === "object" ? spec.props : {};
+  const fields = Object.entries(props).slice(0, 8).map(([name, value]) => {
+    const declared = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+    return {
+      name,
+      type: typeof declared.type === "string" ? declared.type : "string",
+      required: required.has(name),
+      description: typeof declared.description === "string" ? declared.description.slice(0, 120) : undefined,
+    };
+  });
   return {
     id: spec.id,
     description: spec.description,
     effect: spec.effect === "write" ? "write" : "read",
     tier: declaredTier(spec),
     toolPath: typeof spec.toolPath === "string" && spec.toolPath.length > 0 ? spec.toolPath : undefined,
+    ...(fields.length > 0 ? { fields } : {}),
   };
 }
 

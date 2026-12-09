@@ -13,6 +13,7 @@ import {
   type HeadStage,
   type HeadTurn,
 } from "./head.ts";
+import { ORGANISE_LIMITS } from "./organising.ts";
 import type { LiveSkill } from "./staged_loop.ts";
 import { StepStream, isEgyptian } from "./steps.ts";
 import type { SkillContext, SkillResult } from "../skills/types.ts";
@@ -332,7 +333,12 @@ Deno.test("the caps the head runs under are the documented ones", () => {
   // Widened on purpose: the assertion is about the value at run time, not about the literal type.
   const modelCap: number = HEAD_CAPS.modelCalls;
   check(modelCap === 6, `model cap ${modelCap}`);
-  check(HEAD_CAPS.actions === 6 && HEAD_CAPS.wallClockMs === 75_000 && HEAD_CAPS.waves === 2, JSON.stringify(HEAD_CAPS));
+  // The wave ceiling is derived from the plan ceiling: a plan of six can be a chain, and a chain
+  // needs one wave per link, so it moves with that limit instead of being a number of its own.
+  check(
+    HEAD_CAPS.actions === 6 && HEAD_CAPS.wallClockMs === 75_000 && HEAD_CAPS.waves === ORGANISE_LIMITS.maxTasks,
+    JSON.stringify(HEAD_CAPS),
+  );
 });
 
 Deno.test("no stage can ask for a bigger completion than the per-call ceiling", async () => {
