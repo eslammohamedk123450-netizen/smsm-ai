@@ -207,6 +207,25 @@ Deno.test("without a bot token the endpoint still answers, and says so", async (
   assertIncludes(String(body.reason), "TELEGRAM_BOT_TOKEN");
 });
 
+Deno.test("/health says which pieces are wired, and prints none of them", async () => {
+  const harness = makeHarness();
+  const response = await harness.handler(
+    new Request(
+      "https://project.supabase.co/functions/v1/telegram-webhook/health",
+    ),
+  );
+  const text = await response.text();
+  const body = JSON.parse(text) as {
+    checks: Record<string, boolean>;
+    reason: string;
+  };
+  assertEquals(body.checks.service_role_key, true);
+  assertEquals(body.checks.bot_token, true);
+  assertEquals(body.checks.webhook_secret, true);
+  assertEquals(text.includes("service-role-key"), false);
+  assertEquals(text.includes("123:token"), false);
+});
+
 Deno.test("an update with the wrong secret is rejected and nothing runs", async () => {
   const harness = makeHarness();
   const response = await harness.webhook(

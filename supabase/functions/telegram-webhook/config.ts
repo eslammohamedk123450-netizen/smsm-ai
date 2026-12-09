@@ -99,6 +99,32 @@ export function missingServerConfig(config: ChannelConfig): string[] {
   return missing;
 }
 
+/**
+ * What the function found in its own environment, as plain booleans.
+ *
+ * A deployed Supabase function is handed SUPABASE_URL and
+ * SUPABASE_SERVICE_ROLE_KEY by the platform, so nothing here is fetched from
+ * anywhere. It exists so one request to /health after a deploy says whether the
+ * mint has the key it needs, instead of the first linked message discovering it.
+ */
+export interface ChannelReadiness {
+  supabase_url: boolean;
+  anon_key: boolean;
+  service_role_key: boolean;
+  bot_token: boolean;
+  webhook_secret: boolean;
+}
+
+export function readiness(config: ChannelConfig): ChannelReadiness {
+  return {
+    supabase_url: config.supabaseUrl.length > 0,
+    anon_key: config.anonKey.length > 0,
+    service_role_key: config.serviceRoleKey.length > 0,
+    bot_token: config.botToken !== null,
+    webhook_secret: config.webhookSecret !== null,
+  };
+}
+
 export interface BootStatus {
   configured: boolean;
   reason: string;

@@ -16,6 +16,7 @@ import { type AgentFailureCode, askAgent } from "./agent.ts";
 import {
   bootStatus,
   type ChannelConfig,
+  readiness,
   TELEGRAM_MAX_INBOUND_FILE_BYTES,
 } from "./config.ts";
 import { copy } from "./copy.ts";
@@ -629,6 +630,7 @@ export function createHandler(
         service: "telegram-webhook",
         configured: status.configured,
         reason: status.reason,
+        checks: readiness(config),
         limits: {
           message_chars: 4096,
           chat_messages_per_second: 1,
