@@ -7,12 +7,14 @@ import {
   describeRoutingConflicts,
   gateCapability,
   gateToolSurface,
+  isAvailableNow,
   isMeasuredUsable,
   measuredConnectorFlags,
   measurementFor,
   resolveActionBoundary,
   resolveFallbackPlan,
   resolveRoleTier,
+  strongestFor,
   type ModelRowFacts,
 } from "./routing_policy.ts";
 
@@ -51,15 +53,25 @@ const rows: ModelRowFacts[] = [
 ];
 
 Deno.test("a role resolves only to a model the provider actually answered", () => {
-  assert(resolveRoleTier("chat", rows).identifier === "gemini-3.6-flash", "the strongest usable chat row wins");
-  assert(resolveRoleTier("planner", rows).identifier === "gemini-3.5-flash-lite", "only the light row declares planner");
-  assert(resolveRoleTier("reviewer", rows).identifier === "gemini-3.5-flash-lite", "only the light row declares reviewer");
+  const afterReset = new Date("2026-12-11T12:00:00+02:00");
+  assert(resolveRoleTier("chat", rows, afterReset).identifier === "gemini-3.6-flash", "the strongest usable chat row wins");
+  assert(resolveRoleTier("planner", rows, afterReset).identifier === "gemini-3.5-flash-lite", "only the light row declares planner");
+  assert(resolveRoleTier("reviewer", rows, afterReset).identifier === "gemini-3.5-flash-lite", "only the light row declares reviewer");
+});
+
+Deno.test("a spent daily allowance steps a row down without demoting it", () => {
+  const spent = new Date("2026-12-10T02:00:00+02:00");
+  assert(!isAvailableNow("gemini-3.6-flash", spent), "3.6 is measured usable but its allowance is spent at 02:00");
+  assert(isAvailableNow("gemini-3.5-flash-lite", spent), "the light row still answers");
+  assert(resolveRoleTier("chat", rows, spent).identifier === "gemini-3.5-flash-lite", "the row that can answer now wins");
+  const later = new Date("2026-12-10T10:30:00+02:00");
+  assert(resolveRoleTier("chat", rows, later).identifier === "gemini-3.6-flash", "after the reset the stronger row is back on top");
 });
 
 Deno.test("a role with no usable model refuses in words instead of borrowing one", () => {
   const blocked: ModelRowFacts[] = [{
-    id: 4,
-    identifier: "gemini-3.8-flash",
+    id: 9,
+    identifier: "gemini-pro-latest",
     enabled: true,
     routingGroup: "free_race",
     priority: 10,
@@ -80,7 +92,7 @@ Deno.test("role rules keep the router's general and worker/executor compatibilit
 
 Deno.test("tool use is gated on a measured model, not on an advertised one", () => {
   assert(gateCapability("tools", { modelIdentifier: "gemini-3.6-flash" }).allowed, "measured tool calling allows tools");
-  const blocked = gateCapability("tools", { modelIdentifier: "gemini-3.8-flash" });
+  const blocked = gateCapability("tools", { modelIdentifier: "gemini-pro-latest" });
   assert(!blocked.allowed, "a quota-blocked model must not be offered tools");
   assert(blocked.code === "model_quota_blocked", "the code names the reason");
   assert(!gateCapability("tools", { modelIdentifier: null }).allowed, "an unknown model is not trusted with tools");
@@ -162,11 +174,11 @@ Deno.test("the execution boundary follows his own order of rules", () => {
 Deno.test("the fallback chain holds only measured models and refuses honestly when empty", () => {
   const plan = resolveFallbackPlan([
     { identifier: "gemini-3.6-flash", routingGroup: "free_race", declaresRole: true },
-    { identifier: "gemini-3.8-flash", routingGroup: "paid_fallback", declaresRole: true },
+    { identifier: "gemini-pro-latest", routingGroup: "paid_fallback", declaresRole: true },
   ]);
   assert(plan.chain.length === 1 && plan.chain[0] === "gemini-3.6-flash", "the quota-blocked row never enters the chain");
   assert(plan.refusalAr === null, "a usable model means no refusal");
-  const empty = resolveFallbackPlan([{ identifier: "gemini-3.8-flash", routingGroup: "free_race", declaresRole: true }]);
+  const empty = resolveFallbackPlan([{ identifier: "gemini-pro-latest", routingGroup: "free_race", declaresRole: true }]);
   assert(empty.chain.length === 0, "an empty chain stays empty");
   assert(Boolean(empty.refusalAr), "an empty chain always carries a refusal sentence");
   const noSecondary = resolveFallbackPlan(
@@ -188,14 +200,15 @@ Deno.test("configuration drift is reported without stopping the router", () => {
   }]);
   assert(warnings.some((warning) => warning.includes("gemini-pro-latest") && warning.includes("quota_blocked")), "a switched-on but refused row is reported");
   assert(warnings.some((warning) => warning.includes("vision")), "a capability with no measurement behind it is reported");
-  assert(isMeasuredUsable("gemini-3.6-flash") && !isMeasuredUsable("gemini-3.8-flash"), "measurements are the only source of trust");
+  assert(isMeasuredUsable("gemini-3.6-flash") && !isMeasuredUsable("gemini-pro-latest"), "measurements are the only source of trust");
   assert(measurementFor("gemini-3.8-flash")?.http === 429, "the measured http code is kept beside the model");
+  assert(measurementFor("gemini-pro-latest")?.dailyLimit === 0, "a zero daily allowance is recorded as the provider stated it");
 });
 
 Deno.test("connector flags follow the measured round trip, in both directions", () => {
   assert(measuredConnectorFlags("gemini-3.5-flash-lite").length === 3, "the light row carried all three connectors");
   assert(measuredConnectorFlags("gemini-3.6-flash").join(",") === "gmail", "only Gmail was measured on the 3.6 row");
-  assert(measuredConnectorFlags("gemini-3.8-flash").length === 0, "a quota-blocked row proves nothing");
+  assert(measuredConnectorFlags("gemini-pro-latest").length === 0, "a row the key refuses proves nothing");
 });
 
 Deno.test("a connector measured but not declared is reported as refused work", () => {
@@ -230,4 +243,21 @@ Deno.test("a connector flag with no round trip behind it is reported as a promis
     warnings.some((warning) => warning.includes("google_drive") && warning.includes("no measurement")),
     "a declared connector with no round trip is reported",
   );
+});
+
+Deno.test("the strongest working model is named per job from the measurements", () => {
+  const now = new Date("2026-12-10T02:00:00+02:00");
+  assert(strongestFor("talk", now) === "gemini-4-hydrogen", "the model that answered every job leads");
+  assert(strongestFor("see", now) === "gemini-4-hydrogen", "reading a picture is measured, not assumed");
+  assert(strongestFor("code", now) === "gemini-4-hydrogen", "a script that ran and passed is the evidence");
+  assert(strongestFor("write", now) === "gemini-4-hydrogen", "constrained writing that met every rule is the evidence");
+  const later = new Date("2026-12-11T12:00:00+02:00");
+  assert(strongestFor("talk", later) === "gemini-4-hydrogen", "the ranking holds after the daily reset");
+});
+
+Deno.test("a model with zero allowance is never offered, however it is labelled", () => {
+  assert(measurementFor("gemini-3.1-pro-preview")?.state === "quota_blocked", "pro is a zero-allowance row, not a busy one");
+  assert(!isAvailableNow("gemini-3.1-pro-preview", new Date("2030-01-01T00:00:00+02:00")), "waiting never turns it on");
+  assert(measurementFor("gemini-2.5-flash")?.state === "absent", "a 404 is dead, not blocked");
+  assert(measurementFor("antigravity-preview-latest")?.state === "wrong_endpoint", "a 400 is a different path, not a broken model");
 });
