@@ -1,19 +1,36 @@
 // Design and generation. Studio's infographic and logo tools were client-side renderers: the model
 // wrote JSON or SVG and the browser drew it. Here the model call is kept and the drawing is done on
-// the server (studio/design/*.ts), so each returns a real .svg file. The website builder is a
-// 975-line staged pipeline with its own job table and a consent-and-price gate, so it stays
-// catalogued. The prompt writer is text and runs here.
-import { str, fail, type SkillSpec } from "../types.ts";
-import { normalizeInfographic, renderInfographic } from "../studio/design/infographic.ts";
+// the server (studio/design/*.ts), so each returns a real .svg file. The prompt writer is text and
+// runs here.
+//
+// The website builder is the one skill in this family that changes something outside the app: it
+// builds a page and puts it on a public address, so it is a `write` that previews and waits for the
+// person's own yes. Studio served it behind a quoted price and a consent gate; the gate is kept and
+// the price is not, because he does not want prices on screen. The build itself is one model call
+// with no abort in the middle: nothing is written until a whole page comes back and passes the
+// sanitiser, so a slow model produces nothing rather than half a page.
+import { fail, type SkillSpec, str } from "../types.ts";
+import {
+  normalizeInfographic,
+  renderInfographic,
+} from "../studio/design/infographic.ts";
 import { extractSvg, sanitizeSvg } from "../studio/design/logo.ts";
+import { buildPageFromBrief, safeFileName } from "../studio/site/build.ts";
+import { publishPage } from "../studio/site/publish.ts";
 
 // The bucket's mime allow-list has no image/svg+xml, so a vector file travels as octet-stream with
 // a .svg name. It downloads and opens in any editor or browser; it just does not preview inline.
 const SVG_UPLOAD_MIME = "application/octet-stream";
 const SVG_MIME = "image/svg+xml";
-const safeName = (s: string, fallback: string) => (s.replace(/[\\/:*?"<>|\n\r\t]/g, " ").trim().slice(0, 60) || fallback);
 
-
+// The bucket's mime allow-list has no text/html either, so a page travels the same way: octet-stream
+// with an .html name.
+const HTML_UPLOAD_MIME = "application/octet-stream";
+const HTML_MIME = "text/html";
+const safeName = (
+  s: string,
+  fallback: string,
+) => (s.replace(/[\\/:*?"<>|\n\r\t]/g, " ").trim().slice(0, 60) || fallback);
 
 const INFOGRAPHIC_PROMPT = (text: string) =>
   "أنت مصمم إنفوجرافيك. حوّل طلب المستخدم التالي إلى JSON داخل كتلة ```json واحدة فقط وبلا أي شرح خارجها.\n" +
@@ -57,12 +74,15 @@ export const DESIGN_SKILLS: SkillSpec[] = [
     },
     required: ["text"],
     priceKey: "image_prompt",
-    source: "supabase/functions/image-prompt/index.ts + services/tools/image-prompt.js",
+    source:
+      "supabase/functions/image-prompt/index.ts + services/tools/image-prompt.js",
     status: "ported",
     run: async (input, ctx) => {
       if (!ctx.llm) throw new Error("llm_unavailable");
       const text = String(input.text ?? "").trim();
-      if (text.length < 5) return fail("لا يوجد وصف لصياغة برومبت منه.", "no_description");
+      if (text.length < 5) {
+        return fail("لا يوجد وصف لصياغة برومبت منه.", "no_description");
+      }
       const style = String(input.style ?? "").trim();
       const answer = await ctx.llm({
         messages: [
@@ -71,7 +91,10 @@ export const DESIGN_SKILLS: SkillSpec[] = [
             content:
               "أنت مصمم برومبتات صور. أعد: سطر «البرومبت (إنجليزي):» ثم برومبت واحد تفصيلي بالإنجليزية (موضوع، تكوين، إضاءة، كاميرا/عدسة، أسلوب، جودة)، ثم سطر «نسخة قصيرة:» ببرومبت من 15 كلمة، ثم «ملاحظات:» سطرين بالعربية. لا تضع تفاصيل لم يطلبها المستخدم.",
           },
-          { role: "user", content: `${text}${style ? `\nالأسلوب: ${style}` : ""}` },
+          {
+            role: "user",
+            content: `${text}${style ? `\nالأسلوب: ${style}` : ""}`,
+          },
         ],
         maxTokens: 700,
         temperature: 0.4,
@@ -90,27 +113,50 @@ export const DESIGN_SKILLS: SkillSpec[] = [
     props: { text: str("البيانات أو الفكرة كما كتبها المستخدم، بأرقامه هو") },
     required: ["text"],
     priceKey: "infographic",
-    source: "services/tools/infographic.js (JSON contract and validator) + studio/design/infographic.ts (server renderer, written for this project)",
+    source:
+      "services/tools/infographic.js (JSON contract and validator) + studio/design/infographic.ts (server renderer, written for this project)",
     status: "ported",
     run: async (input, ctx) => {
       if (!ctx.llm) throw new Error("llm_unavailable");
       if (!ctx.upload) throw new Error("skill_upload_unavailable");
       const text = String(input.text ?? "").trim();
-      if (text.length < 8) return fail("لا توجد بيانات لرسمها. اطلب من المستخدم أرقامه أو مراحله.", "no_data");
-      const reply = await ctx.llm({ messages: [{ role: "user", content: INFOGRAPHIC_PROMPT(text) }], maxTokens: 900, temperature: 0.2 });
+      if (text.length < 8) {
+        return fail(
+          "لا توجد بيانات لرسمها. اطلب من المستخدم أرقامه أو مراحله.",
+          "no_data",
+        );
+      }
+      const reply = await ctx.llm({
+        messages: [{ role: "user", content: INFOGRAPHIC_PROMPT(text) }],
+        maxTokens: 900,
+        temperature: 0.2,
+      });
       let spec;
       try {
         spec = normalizeInfographic(jsonBlock(reply));
       } catch {
-        return fail("تعذر تحويل الطلب إلى إنفوجرافيك. اطلب من المستخدم بيانات أوضح (أرقام وعناوين).", "bad_data");
+        return fail(
+          "تعذر تحويل الطلب إلى إنفوجرافيك. اطلب من المستخدم بيانات أوضح (أرقام وعناوين).",
+          "bad_data",
+        );
       }
       const svg = renderInfographic(spec);
       const bytes = new TextEncoder().encode(svg);
       const name = `${safeName(spec.title, "إنفوجرافيك")}.svg`;
-      const file = await ctx.upload({ bytes, filename: name, mime: SVG_UPLOAD_MIME });
+      const file = await ctx.upload({
+        bytes,
+        filename: name,
+        mime: SVG_UPLOAD_MIME,
+      });
       return {
         ok: true,
-        text: `تم رسم الإنفوجرافيك «${spec.title || "بدون عنوان"}» (${spec.kind === "chart" ? "رسم بياني" : spec.kind === "stats" ? "بطاقات أرقام" : "خطوات"}). الرابط صالح لمدة ساعة.`,
+        text: `تم رسم الإنفوجرافيك «${spec.title || "بدون عنوان"}» (${
+          spec.kind === "chart"
+            ? "رسم بياني"
+            : spec.kind === "stats"
+            ? "بطاقات أرقام"
+            : "خطوات"
+        }). الرابط صالح لمدة ساعة.`,
         files: [{ name, url: file.url, mime: SVG_MIME, bytes: bytes.length }],
         data: { path: file.path, kind: spec.kind },
       };
@@ -127,19 +173,40 @@ export const DESIGN_SKILLS: SkillSpec[] = [
     props: { text: str("اسم العلامة ووصفها وألوانها كما ذكرها المستخدم") },
     required: ["text"],
     priceKey: "logo_svg",
-    source: "services/tools/logo_svg.js (prompt) + studio/design/logo.ts (server-side sanitiser, written for this project)",
+    source:
+      "services/tools/logo_svg.js (prompt) + studio/design/logo.ts (server-side sanitiser, written for this project)",
     status: "ported",
     run: async (input, ctx) => {
       if (!ctx.llm) throw new Error("llm_unavailable");
       if (!ctx.upload) throw new Error("skill_upload_unavailable");
       const text = String(input.text ?? "").trim();
-      if (text.length < 3) return fail("لا يوجد وصف للشعار. اطلب من المستخدم اسم المشروع ومجاله.", "no_description");
-      const reply = await ctx.llm({ messages: [{ role: "user", content: LOGO_PROMPT(text) }], maxTokens: 2200, temperature: 0.6 });
+      if (text.length < 3) {
+        return fail(
+          "لا يوجد وصف للشعار. اطلب من المستخدم اسم المشروع ومجاله.",
+          "no_description",
+        );
+      }
+      const reply = await ctx.llm({
+        messages: [{ role: "user", content: LOGO_PROMPT(text) }],
+        maxTokens: 2200,
+        temperature: 0.6,
+      });
       const svg = sanitizeSvg(extractSvg(reply) ? reply : "");
-      if (!svg) return fail("لم يخرج من الموديل شعار صالح. أعد المحاولة بوصف أوضح.", "no_svg");
+      if (!svg) {
+        return fail(
+          "لم يخرج من الموديل شعار صالح. أعد المحاولة بوصف أوضح.",
+          "no_svg",
+        );
+      }
       const bytes = new TextEncoder().encode(svg);
-      const name = `${safeName(text.split(/[\n.،,]/)[0] ?? "", "logo")}-شعار.svg`;
-      const file = await ctx.upload({ bytes, filename: name, mime: SVG_UPLOAD_MIME });
+      const name = `${
+        safeName(text.split(/[\n.،,]/)[0] ?? "", "logo")
+      }-شعار.svg`;
+      const file = await ctx.upload({
+        bytes,
+        filename: name,
+        mime: SVG_UPLOAD_MIME,
+      });
       return {
         ok: true,
         text: "تم تصميم الشعار كملف SVG. الرابط صالح لمدة ساعة.",
@@ -148,23 +215,95 @@ export const DESIGN_SKILLS: SkillSpec[] = [
       };
     },
   },
-];
-
-/** Catalogued but not registered: the website builder is a staged job behind a consent-and-price gate. */
-export const DESIGN_CATALOG_ONLY: SkillSpec[] = [
   {
     id: "design.website",
-    title: "بناء موقع",
+    title: "بناء موقع ونشره",
     family: "design",
-    description: "يبني صفحة موقع من وصف المستخدم.",
-    runner: "job",
-    effect: "read",
-    props: { text: str("وصف الموقع") },
+    description:
+      "يبني صفحة موقع كاملة من وصف المستخدم وينشرها على عنوان عام يفتحه أي حد، ويرجّع العنوان. بيقف على موافقة المستخدم الصريحة على المعاينة قبل التنفيذ.",
+    runner: "docgen",
+    effect: "write",
+    tier: "approve",
+    requiresApproval: true,
+    props: {
+      text: str(
+        "وصف الموقع: اسمه، نشاطه، الأقسام المطلوبة، وأي معلومة حقيقية يريد ظهورها",
+      ),
+      audience: str("الجمهور المستهدف إن ذكره المستخدم"),
+    },
     required: ["text"],
     priceKey: "website",
-    source: "supabase/functions/site-builder/index.ts (975 lines) + agent/bridge.ts#build_website",
-    status: "needs_adaptation",
-    needs: ["site_builder_jobs table", "preview + publish storage paths", "the consent-and-price gate in bridge.ts"],
-    notes: "Studio served this inside the chat with a quoted price, a consent gate and a 100s abort. Porting it without that gate would charge and publish unasked.",
+    source:
+      "skills/studio/site/build.ts + skills/studio/site/publish.ts + supabase/functions/site-host (serves it)",
+    status: "native",
+    notes:
+      "بناء صفحة واحدة بمكالمة واحدة، والصفحة بتتنقّى قبل النشر وبتتحفظ كملف في حساب المستخدم كمان، فإعادة النشر مش محتاجة بناء تاني. مفيش قطع للتنفيذ في نص الطريق: مفيش أي كتابة قبل ما الموديل يرجّع صفحة كاملة وتعدّي التنقية. لو العنوان العام مش متظبط على السيرفر، الصفحة بتتحفظ كملف والرد بيقول إنها لسه مش على الإنترنت.",
+    run: async (input, ctx) => {
+      if (!ctx.upload) throw new Error("skill_upload_unavailable");
+
+      const brief = String(input.text ?? "").trim();
+      if (brief.length < 10) {
+        return fail(
+          "مفيش وصف كافي للموقع. اطلب من المستخدم اسم الموقع ونشاطه والأقسام اللي عايزها.",
+          "no_brief",
+        );
+      }
+
+      const built = await buildPageFromBrief(
+        brief,
+        String(input.audience ?? "").trim(),
+        ctx,
+      );
+      if (!built.ok) return fail(built.text, built.reason);
+
+      const bytes = new TextEncoder().encode(built.html);
+      const name = `${safeFileName(built.title, "page")}.html`;
+      const file = await ctx.upload({
+        bytes,
+        filename: name,
+        mime: HTML_UPLOAD_MIME,
+      });
+
+      const published = await publishPage(ctx, built.html, built.title);
+      const lines: string[] = [];
+      if (published.ok) {
+        lines.push(`الصفحة بقت على الإنترنت: ${published.url}`);
+        lines.push("أي حد عنده العنوان ده يقدر يفتحها.");
+        lines.push("لو عايز تشيلها، قولّي «شيل الصفحة» وأنا أشيلها في أي وقت.");
+      } else {
+        lines.push(published.message);
+        lines.push("الصفحة محفوظة كملف في حسابك، والرابط صالح لمدة ساعة.");
+      }
+      if (built.headings.length) {
+        lines.push(`الأقسام: ${built.headings.join("، ")}.`);
+      }
+      if (built.removed.length) {
+        lines.push(`شلت من الصفحة: ${[...new Set(built.removed)].join("، ")}.`);
+      }
+
+      return {
+        ok: true,
+        text: lines.join("\n"),
+        files: [{
+          name,
+          url: published.ok ? String(published.url) : file.url,
+          mime: HTML_MIME,
+          bytes: bytes.length,
+        }],
+        data: {
+          path: file.path,
+          url: published.url ?? null,
+          slug: published.slug ?? null,
+          published: published.ok,
+          title: built.title,
+          sections: built.headings,
+          removed: built.removed,
+          bytes: bytes.length,
+        },
+      };
+    },
   },
 ];
+
+/** Nothing in this family is catalogued-but-unbuilt any more: the website builder has its own route. */
+export const DESIGN_CATALOG_ONLY: SkillSpec[] = [];

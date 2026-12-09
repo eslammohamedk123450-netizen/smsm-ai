@@ -73,5 +73,6 @@ family.
 `skills/studio/site/sanitise_test.ts` holds the allowlist (12 cases, no model, no network);
 `skills/families/site_test.ts` holds the family (a scripted model, a fake upload, no bucket);
 `skills/tests/site_publish.test.ts` holds publishing and the host handler (real `Request` objects,
-an in-memory table, a 200 then a 404 after the page is taken down). Each
+an in-memory table, a 200 then a 404 after the page is taken down);
+`skills/tests/design_website.test.ts` holds the same act from the design family's end. Each
 case was run against the code before its rule existed and failed for the reason its title names.

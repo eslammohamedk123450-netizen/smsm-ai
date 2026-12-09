@@ -20,23 +20,14 @@ import {
   isOwnedMediaPath,
   PUBLISHED_PAGE_MAX_BYTES,
   PUBLISHED_SITES_TABLE,
-  publishedSiteUrl,
-  slugCandidates,
   slugFromAddress,
 } from "../../../_shared/published_sites.ts";
-
-/**
- * Where a published page is served from: the company's own public host, configured on the server.
- * There is deliberately no fallback to the project's own address: a published link is something a
- * person sends to other people, so it must carry the company's name and nothing else. When the
- * host is not configured, publishing says so and publishes nothing.
- */
-function publishedBaseUrl(): string {
-  return (Deno.env.get("PUBLISHED_SITE_BASE_URL") ?? "").trim().replace(
-    /\/+$/,
-    "",
-  );
-}
+import {
+  buildPageFromBrief,
+  PAGE_MAX_TOKENS,
+  safeFileName,
+} from "../studio/site/build.ts";
+import { publishPage } from "../studio/site/publish.ts";
 
 const SITE_BUCKET = "suly-media";
 
@@ -45,37 +36,12 @@ const SITE_BUCKET = "suly-media";
 const HTML_UPLOAD_MIME = "application/octet-stream";
 const HTML_MIME = "text/html";
 
-/** One page in one completion. A site is several pages, and each is its own call. */
-const PAGE_MAX_TOKENS = 2600;
-
 /**
  * A site is a small number of pages, each self-contained. No shared stylesheet file and no build
  * step: every page has to stand on its own when it is moved, downloaded or handed to someone, and a
  * page that depends on a second artifact breaks the moment it travels.
  */
 export const SITE_LIMITS = { pages: 4, css: 20_000 } as const;
-
-const safeName = (value: string, fallback: string) =>
-  value.replace(/[\\/:*?"<>|\n\r\t]/g, " ").trim().slice(0, 60) || fallback;
-
-const PAGE_PROMPT = [
-  "You build one web page from a brief. Return one complete HTML document inside a single ```html",
-  "block, with no explanation outside it.",
-  "",
-  "Hard rules, and the page is refused if any is broken:",
-  "- No <script>, no event handlers (onclick and the like), no javascript: urls.",
-  "- No external anything: no <link>, no remote fonts, no remote images, no iframes, no forms.",
-  "  Style with one <style> block in the head. Decorate with inline <svg> if a shape helps.",
-  "- Mobile first: the page must read well at 360px wide. No fixed pixel widths on containers.",
-  "- Semantic sections with a real <h1> and <h2>s, and a <title> that names the page.",
-  "- Arabic pages are RTL. Write the copy in the language of the brief.",
-  "",
-  "What you may say:",
-  "- Only facts the brief gives. Never invent a phone number, an address, a price, a discount, a",
-  "  date, a testimonial, a client name or a link. If the brief has no contact details, the page has",
-  "  no contact section.",
-  "- No bracketed placeholders and no lorem ipsum. If something is missing, leave it out.",
-].join("\n");
 
 const SITE_PLAN_PROMPT = [
   "You plan a small site from a brief. Return one JSON object and nothing else:",
@@ -140,7 +106,6 @@ export const SITE_SKILLS: SkillSpec[] = [
       "supabase/functions/ai-router/skills/families/site.ts (new) + studio/site/sanitise.ts (new)",
     status: "ported",
     run: async (input, ctx) => {
-      if (!ctx.llm) throw new Error("llm_unavailable");
       if (!ctx.upload) throw new Error("skill_upload_unavailable");
 
       const brief = String(input.text ?? "").trim();
@@ -150,52 +115,29 @@ export const SITE_SKILLS: SkillSpec[] = [
           "no_brief",
         );
       }
-      const audience = String(input.audience ?? "").trim();
+      const built = await buildPageFromBrief(
+        brief,
+        String(input.audience ?? "").trim(),
+        ctx,
+      );
+      if (!built.ok) return fail(built.text, built.reason);
 
-      const reply = await ctx.llm({
-        messages: [
-          { role: "system", content: PAGE_PROMPT },
-          {
-            role: "user",
-            content: audience
-              ? `${brief}\n\nالجمهور: ${audience}`
-              : brief.slice(0, 6000),
-          },
-        ],
-        maxTokens: PAGE_MAX_TOKENS,
-        temperature: 0.4,
-      });
-
-      const html = extractHtml(reply);
-      if (!html) {
-        return fail(
-          "الموديل مردّش بصفحة HTML كاملة، فما اتحفظش أي ملف. جرّب وصف أوضح للموقع.",
-          "no_page",
-        );
-      }
-      const page = sanitisePage(html);
-      if (!page.ok) return fail(page.text, page.reason);
-
-      const summary = pageSummary(page.html);
-      const bytes = new TextEncoder().encode(page.html);
-      const name = `${safeName(summary.title, "page")}.html`;
+      const bytes = new TextEncoder().encode(built.html);
+      const name = `${safeFileName(built.title, "page")}.html`;
       const file = await ctx.upload({
         bytes,
         filename: name,
         mime: HTML_UPLOAD_MIME,
       });
 
-      // What was taken out is said out loud, because a page that quietly lost a section is a page
-      // the person will find broken later.
-      const taken = page.removed.filter((item) => !item.startsWith("added "));
       const lines = [
         "الصفحة جاهزة كملف HTML يفتح في أي متصفح. الرابط صالح لمدة ساعة.",
       ];
-      if (summary.headings.length) {
-        lines.push(`الأقسام: ${summary.headings.join("، ")}.`);
+      if (built.headings.length) {
+        lines.push(`الأقسام: ${built.headings.join("، ")}.`);
       }
-      if (taken.length) {
-        lines.push(`شلت من الصفحة: ${[...new Set(taken)].join("، ")}.`);
+      if (built.removed.length) {
+        lines.push(`شلت من الصفحة: ${[...new Set(built.removed)].join("، ")}.`);
       }
 
       return {
@@ -204,9 +146,9 @@ export const SITE_SKILLS: SkillSpec[] = [
         files: [{ name, url: file.url, mime: HTML_MIME, bytes: bytes.length }],
         data: {
           path: file.path,
-          title: summary.title,
-          sections: summary.headings,
-          removed: taken,
+          title: built.title,
+          sections: built.headings,
+          removed: built.removed,
           bytes: bytes.length,
         },
       };
@@ -425,57 +367,25 @@ export const SITE_SKILLS: SkillSpec[] = [
       if (!cleaned.ok) return fail(cleaned.text, cleaned.reason);
       const summary = pageSummary(cleaned.html);
       const title = summary.title || "صفحة";
-      const base = publishedBaseUrl();
-      if (!base) {
-        return fail(
-          "الصفحة محفوظة عندك، بس لسه مفيش عنوان عام أنشر عليه. العنوان ده بيتظبط مرة واحدة على السيرفر، وبعدها النشر بيشتغل من غير أي خطوة زيادة.",
-          "no_public_base",
-        );
+      const published = await publishPage(ctx, cleaned.html, title);
+      if (!published.ok) {
+        return fail(published.message, published.reason ?? "publish_failed");
       }
-
-      const bytes = new TextEncoder().encode(cleaned.html);
-      for (const slug of slugCandidates(title)) {
-        const inserted = await ctx.supabase
-          .from(PUBLISHED_SITES_TABLE)
-          .insert({
-            slug,
-            user_id: ctx.userId,
-            title,
-            html: cleaned.html,
-            bytes: bytes.byteLength,
-          })
-          .select("slug")
-          .single();
-        if (!inserted.error && inserted.data?.slug) {
-          const url = publishedSiteUrl(base, String(inserted.data.slug));
-          return {
-            ok: true,
-            text: [
-              `الصفحة بقت على الإنترنت: ${url}`,
-              "أي حد عنده العنوان ده يقدر يفتحها.",
-              "لو عايز تشيلها، قولّي «شيل الصفحة» وأنا أشيلها في أي وقت.",
-            ].join("\n"),
-            files: [{
-              name: `${slug}.html`,
-              url,
-              mime: HTML_MIME,
-              bytes: bytes.byteLength,
-            }],
-            data: { slug: String(inserted.data.slug), url, title },
-          };
-        }
-        const message = String(inserted.error?.message ?? "");
-        if (!/duplicate|23505|already exists/i.test(message)) {
-          return fail(
-            "النشر ما تمش على السيرفر. جرّب تاني، ولو اتكرر قولّي.",
-            "publish_failed",
-          );
-        }
-      }
-      return fail(
-        "مفيش عنوان فاضي للصفحة دي. غيّر عنوانها شوية وجرّب تاني.",
-        "slug_taken",
-      );
+      return {
+        ok: true,
+        text: [
+          `الصفحة بقت على الإنترنت: ${published.url}`,
+          "أي حد عنده العنوان ده يقدر يفتحها.",
+          "لو عايز تشيلها، قولّي «شيل الصفحة» وأنا أشيلها في أي وقت.",
+        ].join("\n"),
+        files: [{
+          name: `${published.slug}.html`,
+          url: String(published.url),
+          mime: HTML_MIME,
+          bytes: new TextEncoder().encode(cleaned.html).byteLength,
+        }],
+        data: { slug: published.slug, url: published.url, title },
+      };
     },
   },
   {

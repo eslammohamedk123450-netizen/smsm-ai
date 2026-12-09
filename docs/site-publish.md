@@ -104,3 +104,30 @@ oversized page, the bytes that are served being the bytes that were checked, 200
 200 → unpublish → 404 in one run, another person's page, a bare name, the wrong method, a path with
 no page, and a database that is not answering. `skills/families/site_test.ts` holds the declaration:
 building acts, publishing and taking down are `write`, tier `ask`, and both require his yes.
+
+## design.website: build it and publish it in one yes
+
+`design.website` is the same act from the other end: a person describes a site, the page is built,
+and it is published at `/p/<slug>`. One skill, one preview, one yes.
+
+- **Before the yes:** the loop shows the preview for a write skill: what it is about to do. Nothing
+  has been built or written at that point.
+- **After the yes:** one model call builds the page (`skills/studio/site/build.ts`, shared with
+  `site.build_page`), the sanitiser runs on the bytes that would ship, the page is stored as a file
+  in his account, and then `skills/studio/site/publish.ts` writes the row that the host serves.
+- **What he reads:** «الصفحة بقت على الإنترنت: <العنوان>» / «أي حد عنده العنوان ده يقدر يفتحها.» /
+  «لو عايز تشيلها، قولّي «شيل الصفحة» وأنا أشيلها في أي وقت.» then the sections it built and
+  anything the sanitiser took out.
+- **No price, no credit, no number on screen.** Studio's builder quoted a price and held a consent
+  gate; the gate is kept, the price is not.
+- **No abort in the middle.** The old build path aborted at 100 seconds. Here there is no abort: one
+  model call, and nothing is written until a whole page comes back and passes the sanitiser. A slow
+  or failed model produces a sentence, not half a page. The function's own timeout is the only
+  limit, and it fails the call before anything is stored.
+- **With no public host configured,** the page is still built and saved as a file, and the answer
+  says it is not on the internet yet. The build is never thrown away because publishing is
+  unconfigured.
+
+Tests: `skills/tests/design_website.test.ts` (7 cases) covers the declaration and the gate, a build
+that publishes and answers 200, no number anywhere on screen, the no-host state, a thin brief with
+no model call, a reply that is not a page, and the brief and audience reaching the model.

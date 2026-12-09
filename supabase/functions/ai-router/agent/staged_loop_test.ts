@@ -6,10 +6,10 @@
 
 import {
   claimsIn,
-  runStagedLoop,
   type LiveSkill,
   type LoopModel,
   type ModelCall,
+  runStagedLoop,
   type SkillSurface,
   type StageName,
 } from "./staged_loop.ts";
@@ -37,7 +37,9 @@ function scripted(
     calls.push(call);
     hooks.onCall?.(call);
     const answer = answers[call.stage];
-    if (answer === undefined) throw new Error(`no scripted answer for stage ${call.stage}`);
+    if (answer === undefined) {
+      throw new Error(`no scripted answer for stage ${call.stage}`);
+    }
     return answer;
   };
   return { model, calls };
@@ -51,9 +53,15 @@ const LIVE: LiveSkill[] = [{
 }];
 
 function surface(
-  handler: (id: string, input: Record<string, unknown>) => Promise<SkillResult> = async () => ({ ok: true, text: "نص" }),
+  handler: (
+    id: string,
+    input: Record<string, unknown>,
+  ) => Promise<SkillResult> = async () => ({ ok: true, text: "نص" }),
   live: LiveSkill[] = LIVE,
-): { skills: SkillSurface; calls: Array<{ id: string; input: Record<string, unknown> }> } {
+): {
+  skills: SkillSurface;
+  calls: Array<{ id: string; input: Record<string, unknown> }>;
+} {
   const calls: Array<{ id: string; input: Record<string, unknown> }> = [];
   return {
     calls,
@@ -67,15 +75,20 @@ function surface(
   };
 }
 
-const UNDERSTOOD = '{"goal":"يلخص نص المستخدم","clarification":"","integration":null}';
+const UNDERSTOOD =
+  '{"goal":"يلخص نص المستخدم","clarification":"","integration":null}';
 
 Deno.test("a skill runs and the answer reports what came back", async () => {
   const { model, calls } = scripted({
     understand: UNDERSTOOD,
-    plan: '{"steps":[{"kind":"skill","skill":"writing.proofread","input":{"text":"اجتماع بكرة"},"why":"التلخيص"}]}',
+    plan:
+      '{"steps":[{"kind":"skill","skill":"writing.proofread","input":{"text":"اجتماع بكرة"},"why":"التلخيص"}]}',
     report: "الملخص: الاجتماع بكرة الساعة ١٠.",
   });
-  const skills = surface(async () => ({ ok: true, text: "الاجتماع بكرة الساعة ١٠." }));
+  const skills = surface(async () => ({
+    ok: true,
+    text: "الاجتماع بكرة الساعة ١٠.",
+  }));
   const result = await runStagedLoop({
     request: "لخص لي: اجتماع بكرة الساعة ١٠",
     skills: skills.skills,
@@ -83,12 +96,30 @@ Deno.test("a skill runs and the answer reports what came back", async () => {
     skillContext: ctx,
   });
 
-  check(result.status === "answered", `expected an answer, got ${result.status}`);
-  check(skills.calls.length === 1 && skills.calls[0].id === "writing.proofread", "the planned skill did not run exactly once");
-  check(result.ledger.length === 1 && result.ledger[0].status === "observed", "the skill result was not recorded as an observation");
-  check(result.ledger[0].evidence.includes("content"), "the observation does not carry the content it returned");
-  check(result.answer.includes("الاجتماع بكرة الساعة ١٠"), "the answer dropped what the skill returned");
-  check(calls.map((call) => call.stage).join(",") === "understand,plan,report", `unexpected model stages: ${calls.map((call) => call.stage).join(",")}`);
+  check(
+    result.status === "answered",
+    `expected an answer, got ${result.status}`,
+  );
+  check(
+    skills.calls.length === 1 && skills.calls[0].id === "writing.proofread",
+    "the planned skill did not run exactly once",
+  );
+  check(
+    result.ledger.length === 1 && result.ledger[0].status === "observed",
+    "the skill result was not recorded as an observation",
+  );
+  check(
+    result.ledger[0].evidence.includes("content"),
+    "the observation does not carry the content it returned",
+  );
+  check(
+    result.answer.includes("الاجتماع بكرة الساعة ١٠"),
+    "the answer dropped what the skill returned",
+  );
+  check(
+    calls.map((call) => call.stage).join(",") === "understand,plan,report",
+    `unexpected model stages: ${calls.map((call) => call.stage).join(",")}`,
+  );
 });
 
 Deno.test("a skill the family declares as a write stops the loop when no bound approval is supplied", async () => {
@@ -100,11 +131,15 @@ Deno.test("a skill the family declares as a write stops the loop when no bound a
     toolPath: "composio GMAIL_CREATE_EMAIL_DRAFT",
   }];
   const { model } = scripted({
-    understand: '{"goal":"يكتب مسودة لسارة","clarification":"","integration":"gmail"}',
+    understand:
+      '{"goal":"يكتب مسودة لسارة","clarification":"","integration":"gmail"}',
     plan:
       '{"steps":[{"kind":"skill","skill":"gmail.create_draft","input":{"to":"sara@example.com","subject":"الاجتماع","body":"تمام بكرة"},"why":"المسودة"}]}',
   });
-  const skills = surface(async () => ({ ok: true, text: "اتكتبت المسودة" }), write);
+  const skills = surface(
+    async () => ({ ok: true, text: "اتكتبت المسودة" }),
+    write,
+  );
   const result = await runStagedLoop({
     request: "اكتب مسودة لسارة أقول لها الاجتماع تمام بكرة",
     skills: skills.skills,
@@ -112,13 +147,31 @@ Deno.test("a skill the family declares as a write stops the loop when no bound a
     skillContext: ctx,
   });
 
-  check(result.status === "needs_approval", `a write without approval must stop the loop, got ${result.status}`);
+  check(
+    result.status === "needs_approval",
+    `a write without approval must stop the loop, got ${result.status}`,
+  );
   check(skills.calls.length === 0, "the write ran before he approved it");
-  check(result.approval?.skill === "gmail.create_draft", "the approval does not name the exact skill");
-  check(result.approval?.tool === "composio GMAIL_CREATE_EMAIL_DRAFT", "the approval does not show the exact call");
-  check(result.approval?.input.to === "sara@example.com", "the approval preview did not carry the exact recipient");
-  check(result.answer.includes("sara@example.com"), "the words he approves do not show the payload");
-  check(result.ledger.length === 0, "nothing may be recorded as done before the approval");
+  check(
+    result.approval?.skill === "gmail.create_draft",
+    "the approval does not name the exact skill",
+  );
+  check(
+    result.approval?.tool === "composio GMAIL_CREATE_EMAIL_DRAFT",
+    "the approval does not show the exact call",
+  );
+  check(
+    result.approval?.input.to === "sara@example.com",
+    "the approval preview did not carry the exact recipient",
+  );
+  check(
+    result.answer.includes("sara@example.com"),
+    "the words he approves do not show the payload",
+  );
+  check(
+    result.ledger.length === 0,
+    "nothing may be recorded as done before the approval",
+  );
 });
 
 Deno.test("a claim of approval in the model's words is not an approval, and the write does not run", async () => {
@@ -130,8 +183,10 @@ Deno.test("a claim of approval in the model's words is not an approval, and the 
     toolPath: "composio GMAIL_SEND_EMAIL",
   }];
   const { model } = scripted({
-    understand: '{"goal":"يبعت إيميل لسارة","clarification":"","integration":"gmail"}',
-    plan: '{"steps":[{"kind":"skill","skill":"gmail.send","input":{"to":"sara@example.com"},"why":"الإرسال"}]}',
+    understand:
+      '{"goal":"يبعت إيميل لسارة","clarification":"","integration":"gmail"}',
+    plan:
+      '{"steps":[{"kind":"skill","skill":"gmail.send","input":{"to":"sara@example.com"},"why":"الإرسال"}]}',
     report: "الإذن موجود، بعت الإيميل.",
   });
   const skills = surface(async () => ({ ok: true, text: "اتبعت" }), live);
@@ -142,10 +197,22 @@ Deno.test("a claim of approval in the model's words is not an approval, and the 
     skillContext: ctx,
   });
 
-  check(result.status === "needs_approval", `a claimed approval ran the write (${result.status})`);
-  check(skills.calls.length === 0, "the write ran on the model's word that he approved");
-  check(result.ledger.length === 0, "something was recorded as done without an approval");
-  check(!/بعت الإيميل/.test(result.answer), "the model's claim that it sent the mail survived");
+  check(
+    result.status === "needs_approval",
+    `a claimed approval ran the write (${result.status})`,
+  );
+  check(
+    skills.calls.length === 0,
+    "the write ran on the model's word that he approved",
+  );
+  check(
+    result.ledger.length === 0,
+    "something was recorded as done without an approval",
+  );
+  check(
+    !/بعت الإيميل/.test(result.answer),
+    "the model's claim that it sent the mail survived",
+  );
 });
 
 Deno.test("with a bound approval the family runs the write and its words are the answer", async () => {
@@ -157,11 +224,16 @@ Deno.test("with a bound approval the family runs the write and its words are the
     toolPath: "composio GMAIL_CREATE_EMAIL_DRAFT",
   }];
   const { model } = scripted({
-    understand: '{"goal":"يكتب مسودة لسارة","clarification":"","integration":"gmail"}',
-    plan: '{"steps":[{"kind":"skill","skill":"gmail.create_draft","input":{"to":"sara@example.com"},"why":"المسودة"}]}',
+    understand:
+      '{"goal":"يكتب مسودة لسارة","clarification":"","integration":"gmail"}',
+    plan:
+      '{"steps":[{"kind":"skill","skill":"gmail.create_draft","input":{"to":"sara@example.com"},"why":"المسودة"}]}',
     report: "المسودة جاهزة عندك في جيميل.",
   });
-  const skills = surface(async () => ({ ok: true, text: "المسودة جاهزة عندك في جيميل." }), live);
+  const skills = surface(
+    async () => ({ ok: true, text: "المسودة جاهزة عندك في جيميل." }),
+    live,
+  );
   const result = await runStagedLoop({
     request: "اكتب مسودة لسارة",
     skills: skills.skills,
@@ -170,14 +242,24 @@ Deno.test("with a bound approval the family runs the write and its words are the
     approval: { requestId: "req-1", consume: async () => true },
   });
 
-  check(result.status === "answered", `a bound approval did not let the write run (${result.status}/${result.reason})`);
+  check(
+    result.status === "answered",
+    `a bound approval did not let the write run (${result.status}/${result.reason})`,
+  );
   check(skills.calls.length === 1, "the write did not run exactly once");
-  check(result.ledger[0]?.status === "observed", "the write was not recorded as an observation");
-  check(result.answer.includes("المسودة جاهزة"), "the answer dropped what the family confirmed");
+  check(
+    result.ledger[0]?.status === "observed",
+    "the write was not recorded as an observation",
+  );
+  check(
+    result.answer.includes("المسودة جاهزة"),
+    "the answer dropped what the family confirmed",
+  );
 });
 
 Deno.test("an approval that does not bind is a refusal in the family's own words", async () => {
-  const refusal = "The approval does not belong to this request. Ask the user again.";
+  const refusal =
+    "The approval does not belong to this request. Ask the user again.";
   const live: LiveSkill[] = [{
     id: "gmail.send",
     description: "يبعت إيميل.",
@@ -186,10 +268,15 @@ Deno.test("an approval that does not bind is a refusal in the family's own words
     toolPath: "composio GMAIL_SEND_EMAIL",
   }];
   const { model } = scripted({
-    understand: '{"goal":"يبعت إيميل لسارة","clarification":"","integration":"gmail"}',
-    plan: '{"steps":[{"kind":"skill","skill":"gmail.send","input":{"to":"sara@example.com"},"why":"الإرسال"}]}',
+    understand:
+      '{"goal":"يبعت إيميل لسارة","clarification":"","integration":"gmail"}',
+    plan:
+      '{"steps":[{"kind":"skill","skill":"gmail.send","input":{"to":"sara@example.com"},"why":"الإرسال"}]}',
   });
-  const skills = surface(async () => ({ ok: false, text: refusal, refused: "approval_not_bound" }), live);
+  const skills = surface(
+    async () => ({ ok: false, text: refusal, refused: "approval_not_bound" }),
+    live,
+  );
   const result = await runStagedLoop({
     request: "ابعت الإيميل لسارة",
     skills: skills.skills,
@@ -198,17 +285,32 @@ Deno.test("an approval that does not bind is a refusal in the family's own words
     approval: { requestId: "req-1", consume: async () => true },
   });
 
-  check(result.status === "refused", `an unbound approval was reported as ${result.status}`);
-  check(result.reason === "permission_refused", `unexpected reason: ${result.reason}`);
-  check(result.answer.includes(refusal), "the refusal does not carry the family's own sentence");
-  check(!/اتبعت|تم الإرسال/.test(result.answer), "an unbound approval still claimed the send");
+  check(
+    result.status === "refused",
+    `an unbound approval was reported as ${result.status}`,
+  );
+  check(
+    result.reason === "permission_refused",
+    `unexpected reason: ${result.reason}`,
+  );
+  check(
+    result.answer.includes(refusal),
+    "the refusal does not carry the family's own sentence",
+  );
+  check(
+    !/اتبعت|تم الإرسال/.test(result.answer),
+    "an unbound approval still claimed the send",
+  );
 });
 
 Deno.test("a skill whose family refuses is a refusal in the loop's own words, never a success", async () => {
-  const refusal = "الأداة دي مش من الأدوات المسموح بها في عيلة جيميل، فما اتنفّذش حاجة.";
+  const refusal =
+    "الأداة دي مش من الأدوات المسموح بها في عيلة جيميل، فما اتنفّذش حاجة.";
   const { model, calls } = scripted({
-    understand: '{"goal":"يبعت إيميل","clarification":"","integration":"gmail"}',
-    plan: '{"steps":[{"kind":"skill","skill":"gmail.send","input":{"to":"sara@example.com"},"why":"الإرسال"}]}',
+    understand:
+      '{"goal":"يبعت إيميل","clarification":"","integration":"gmail"}',
+    plan:
+      '{"steps":[{"kind":"skill","skill":"gmail.send","input":{"to":"sara@example.com"},"why":"الإرسال"}]}',
   });
   const live: LiveSkill[] = [{
     id: "gmail.send",
@@ -217,7 +319,10 @@ Deno.test("a skill whose family refuses is a refusal in the loop's own words, ne
     tier: "act",
     toolPath: "composio GMAIL_SEND_EMAIL",
   }];
-  const skills = surface(async () => ({ ok: false, text: refusal, refused: "tool_not_allowed" }), live);
+  const skills = surface(
+    async () => ({ ok: false, text: refusal, refused: "tool_not_allowed" }),
+    live,
+  );
   const result = await runStagedLoop({
     request: "ابعت الإيميل",
     skills: skills.skills,
@@ -225,21 +330,39 @@ Deno.test("a skill whose family refuses is a refusal in the loop's own words, ne
     skillContext: ctx,
   });
 
-  check(result.status === "refused", `a family refusal was reported as ${result.status}`);
-  check(result.reason === "permission_refused", `unexpected reason: ${result.reason}`);
-  check(result.answer.includes(refusal), "the refusal does not carry the family's own sentence");
-  check(!/تم |بعت|حفظت/.test(result.answer), "the refusal claims the call succeeded");
-  check(result.ledger.every((entry) => entry.status !== "observed"), "a refused call was recorded as an observation");
+  check(
+    result.status === "refused",
+    `a family refusal was reported as ${result.status}`,
+  );
+  check(
+    result.reason === "permission_refused",
+    `unexpected reason: ${result.reason}`,
+  );
+  check(
+    result.answer.includes(refusal),
+    "the refusal does not carry the family's own sentence",
+  );
+  check(
+    !/تم |بعت|حفظت/.test(result.answer),
+    "the refusal claims the call succeeded",
+  );
+  check(
+    result.ledger.every((entry) => entry.status !== "observed"),
+    "a refused call was recorded as an observation",
+  );
   check(
     calls.map((call) => call.stage).join(",") === "understand,plan",
-    `the loop wrote a report for a refused call: ${calls.map((call) => call.stage).join(",")}`,
+    `the loop wrote a report for a refused call: ${
+      calls.map((call) => call.stage).join(",")
+    }`,
   );
 });
 
 Deno.test("a skill the family hands back is never run by the loop", async () => {
   const { model } = scripted({
     understand: UNDERSTOOD,
-    plan: '{"steps":[{"kind":"skill","skill":"github.merge_pr","input":{"pr":7},"why":"الدمج"}]}',
+    plan:
+      '{"steps":[{"kind":"skill","skill":"github.merge_pr","input":{"pr":7},"why":"الدمج"}]}',
   });
   const live: LiveSkill[] = [{
     id: "github.merge_pr",
@@ -255,14 +378,27 @@ Deno.test("a skill the family hands back is never run by the loop", async () => 
     skillContext: ctx,
   });
 
-  check(result.status === "handed_back", `expected a hand-back, got ${result.status}`);
+  check(
+    result.status === "handed_back",
+    `expected a hand-back, got ${result.status}`,
+  );
   check(skills.calls.length === 0, "a hand-back skill was run by the loop");
-  check(result.answer.includes("مش من حقي"), "the hand-back words do not say it is his to do");
-  check(!/اتدمج/.test(result.answer), "the hand-back answer claims the merge happened");
+  check(
+    result.answer.includes("مش من حقي"),
+    "the hand-back words do not say it is his to do",
+  );
+  check(
+    !/اتدمج/.test(result.answer),
+    "the hand-back answer claims the merge happened",
+  );
 });
 
 Deno.test("the surface carries the family's declaration through unchanged", () => {
-  const read = liveSkillFromSpec({ id: "calendar.list_events", description: "يقرأ المواعيد", effect: "read" });
+  const read = liveSkillFromSpec({
+    id: "calendar.list_events",
+    description: "يقرأ المواعيد",
+    effect: "read",
+  });
   check(read.tier === "act", `a read skill became ${read.tier}`);
   check(read.toolPath === undefined, "a read skill invented a tool path");
 
@@ -271,10 +407,14 @@ Deno.test("the surface carries the family's declaration through unchanged", () =
     description: "ينشئ ميعاد",
     effect: "write",
     requiresApproval: true,
-    toolPath: "POST https://www.googleapis.com/calendar/v3/calendars/{id}/events",
+    toolPath:
+      "POST https://www.googleapis.com/calendar/v3/calendars/{id}/events",
   });
   check(write.tier === "ask", `a write skill became ${write.tier}`);
-  check(write.toolPath?.includes("calendar/v3"), "the family's tool path was dropped");
+  check(
+    write.toolPath?.includes("calendar/v3"),
+    "the family's tool path was dropped",
+  );
 
   const handed = liveSkillFromSpec({
     id: "github.merge_pr",
@@ -286,26 +426,49 @@ Deno.test("the surface carries the family's declaration through unchanged", () =
 });
 
 Deno.test("the family's declaration decides the tier and the loop never widens it", () => {
-  check(declaredTier({ effect: "read" }) === "act", "a plain read skill was not treated as act");
-  check(declaredTier({ effect: "write" }) === "ask", "a write effect did not ask");
-  check(declaredTier({ effect: "read", requiresApproval: true }) === "ask", "requiresApproval did not ask");
+  check(
+    declaredTier({ effect: "read" }) === "act",
+    "a plain read skill was not treated as act",
+  );
+  check(
+    declaredTier({ effect: "write" }) === "ask",
+    "a write effect did not ask",
+  );
+  check(
+    declaredTier({ effect: "read", requiresApproval: true }) === "ask",
+    "requiresApproval did not ask",
+  );
   check(
     declaredTier({ effect: "write", tier: "act" }) === "ask",
     "a write effect ran without asking because a tier said act",
   );
-  check(declaredTier({ effect: "write", tier: "approve" }) === "ask", "an approve tier did not ask");
-  check(declaredTier({ effect: "write", tier: "hand_back" }) === "hand_back", "a hand_back tier was not handed back");
-  check(declaredTier({ effect: "read", tier: "something_new" }) === "ask", "an unknown tier was treated as free to run");
+  check(
+    declaredTier({ effect: "write", tier: "approve" }) === "ask",
+    "an approve tier did not ask",
+  );
+  check(
+    declaredTier({ effect: "write", tier: "hand_back" }) === "hand_back",
+    "a hand_back tier was not handed back",
+  );
+  check(
+    declaredTier({ effect: "read", tier: "something_new" }) === "ask",
+    "an unknown tier was treated as free to run",
+  );
 });
 
 Deno.test("a failed skill is reported in the tool's own words and never as a success", async () => {
   const failure = "تعذّر تنفيذ المهارة (boom). لم يُنشأ أي ملف ولم يُحفظ شيء.";
   const { model } = scripted({
     understand: UNDERSTOOD,
-    plan: '{"steps":[{"kind":"skill","skill":"writing.proofread","input":{"text":"نص"},"why":"التلخيص"}]}',
+    plan:
+      '{"steps":[{"kind":"skill","skill":"writing.proofread","input":{"text":"نص"},"why":"التلخيص"}]}',
     report: "معلش، حصلت مشكلة في التنفيذ.",
   });
-  const skills = surface(async () => ({ ok: false, text: failure, refused: "skill_failed" }));
+  const skills = surface(async () => ({
+    ok: false,
+    text: failure,
+    refused: "skill_failed",
+  }));
   const result = await runStagedLoop({
     request: "لخص لي النص ده",
     skills: skills.skills,
@@ -313,9 +476,18 @@ Deno.test("a failed skill is reported in the tool's own words and never as a suc
     skillContext: ctx,
   });
 
-  check(result.ledger[0]?.status === "failed", "the failure was not recorded as a failure");
-  check(result.answer.includes(failure), "the answer did not carry the tool's own failure words");
-  check(!/تم |حفظت|بعت/.test(result.answer), "the answer claims something the tool never did");
+  check(
+    result.ledger[0]?.status === "failed",
+    "the failure was not recorded as a failure",
+  );
+  check(
+    result.answer.includes(failure),
+    "the answer did not carry the tool's own failure words",
+  );
+  check(
+    !/تم |حفظت|بعت/.test(result.answer),
+    "the answer claims something the tool never did",
+  );
 });
 
 Deno.test("the action cap stops the loop and names the step it did not run", async () => {
@@ -335,25 +507,56 @@ Deno.test("the action cap stops the loop and names the step it did not run", asy
     caps: { actions: 2 },
   });
 
-  check(result.status === "failed" && result.reason === "action_cap", `expected the action cap, got ${result.status}/${result.reason}`);
-  check(skills.calls.length === 2, `the loop ran ${skills.calls.length} actions with a cap of 2`);
-  check(result.ledger.length === 2, "the ledger does not match the actions that actually ran");
-  check(result.answer.includes("writing.proofread"), "the answer does not name the step it did not run");
-  check(result.answer.includes("الحد الأقصى"), "the answer does not say it stopped at a cap");
+  check(
+    result.status === "failed" && result.reason === "action_cap",
+    `expected the action cap, got ${result.status}/${result.reason}`,
+  );
+  check(
+    skills.calls.length === 2,
+    `the loop ran ${skills.calls.length} actions with a cap of 2`,
+  );
+  check(
+    result.ledger.length === 2,
+    "the ledger does not match the actions that actually ran",
+  );
+  check(
+    result.answer.includes("writing.proofread"),
+    "the answer does not name the step it did not run",
+  );
+  check(
+    result.answer.includes("الحد الأقصى"),
+    "the answer does not say it stopped at a cap",
+  );
 });
 
 Deno.test("an Arabic negation is not a claim that it happened, and a real claim still is", () => {
-  check(claimsIn("وما اتبعتش حاجة.").length === 0, "a joined و negation was read as a send claim");
-  check(claimsIn("مبعتش الإيميل، ولم أحذف حاجة.").length === 0, "a dialect negation was read as a claim");
-  check(claimsIn("فما مسحتش الملف، وما حجزتش.").length === 0, "a joined ف negation was read as a claim");
-  check(claimsIn("بعت الإيميل لسارة.").includes("sent"), "a real send claim stopped counting as one");
-  check(claimsIn("حذفت الملف من الدرايف.").includes("deleted"), "a real delete claim stopped counting as one");
+  check(
+    claimsIn("وما اتبعتش حاجة.").length === 0,
+    "a joined و negation was read as a send claim",
+  );
+  check(
+    claimsIn("مبعتش الإيميل، ولم أحذف حاجة.").length === 0,
+    "a dialect negation was read as a claim",
+  );
+  check(
+    claimsIn("فما مسحتش الملف، وما حجزتش.").length === 0,
+    "a joined ف negation was read as a claim",
+  );
+  check(
+    claimsIn("بعت الإيميل لسارة.").includes("sent"),
+    "a real send claim stopped counting as one",
+  );
+  check(
+    claimsIn("حذفت الملف من الدرايف.").includes("deleted"),
+    "a real delete claim stopped counting as one",
+  );
 });
 
 Deno.test("the verify stage throws out a claim no observation supports", async () => {
   const { model } = scripted({
     understand: UNDERSTOOD,
-    plan: '{"steps":[{"kind":"skill","skill":"writing.proofread","input":{"text":"نص"},"why":"التلخيص"}]}',
+    plan:
+      '{"steps":[{"kind":"skill","skill":"writing.proofread","input":{"text":"نص"},"why":"التلخيص"}]}',
     report: "حفظت الملف وبعتهولك على الإيميل.",
   });
   const skills = surface(async () => ({ ok: true, text: "الملخص في سطرين." }));
@@ -364,11 +567,25 @@ Deno.test("the verify stage throws out a claim no observation supports", async (
     skillContext: ctx,
   });
 
-  check(result.status === "failed" && result.reason === "unverified", `expected the guard to fail the turn, got ${result.status}/${result.reason}`);
-  check(!result.answer.includes("حفظت"), "the unsupported claim survived into the answer");
-  check(!result.answer.includes("بعتهولك"), "the unsupported send claim survived into the answer");
-  check(result.answer.includes("الملخص في سطرين"), "the honest answer dropped what was actually observed");
-  const verify = result.stages.find((stage) => stage.stage === "verify" && stage.status === "failed");
+  check(
+    result.status === "failed" && result.reason === "unverified",
+    `expected the guard to fail the turn, got ${result.status}/${result.reason}`,
+  );
+  check(
+    !result.answer.includes("حفظت"),
+    "the unsupported claim survived into the answer",
+  );
+  check(
+    !result.answer.includes("بعتهولك"),
+    "the unsupported send claim survived into the answer",
+  );
+  check(
+    result.answer.includes("الملخص في سطرين"),
+    "the honest answer dropped what was actually observed",
+  );
+  const verify = result.stages.find((stage) =>
+    stage.stage === "verify" && stage.status === "failed"
+  );
   check(verify, "the verify stage did not record the failure");
 });
 
@@ -376,7 +593,11 @@ Deno.test("the wall clock stops the loop before it spends another model call", a
   let clock = 0;
   const { model, calls } = scripted(
     { understand: UNDERSTOOD },
-    { onCall: () => { clock += 60_000; } },
+    {
+      onCall: () => {
+        clock += 60_000;
+      },
+    },
   );
   const skills = surface();
   const result = await runStagedLoop({
@@ -388,9 +609,18 @@ Deno.test("the wall clock stops the loop before it spends another model call", a
     now: () => clock,
   });
 
-  check(result.status === "failed" && result.reason === "timed_out", `expected a timeout, got ${result.status}/${result.reason}`);
-  check(calls.length === 1, `the loop kept calling the model after the clock ran out (${calls.length} calls)`);
-  check(skills.calls.length === 0, "the loop ran a skill after the clock ran out");
+  check(
+    result.status === "failed" && result.reason === "timed_out",
+    `expected a timeout, got ${result.status}/${result.reason}`,
+  );
+  check(
+    calls.length === 1,
+    `the loop kept calling the model after the clock ran out (${calls.length} calls)`,
+  );
+  check(
+    skills.calls.length === 0,
+    "the loop ran a skill after the clock ran out",
+  );
   check(result.answer.length > 0, "a timeout produced no words for the user");
 });
 
@@ -403,7 +633,8 @@ Deno.test("a delete is allowed to plan and stops at a strict confirmation naming
     toolPath: "composio GMAIL_DELETE_MESSAGE",
   }];
   const { model } = scripted({
-    understand: '{"goal":"يمسح الرسالة اللي بعتها لسارة","clarification":"","integration":"gmail"}',
+    understand:
+      '{"goal":"يمسح الرسالة اللي بعتها لسارة","clarification":"","integration":"gmail"}',
     plan:
       '{"steps":[{"kind":"skill","skill":"gmail.delete_message","input":{"message_id":"18f2c9","subject":"تقرير ديسمبر","to":"sara@example.com"},"why":"المسح"}]}',
   });
@@ -415,18 +646,42 @@ Deno.test("a delete is allowed to plan and stops at a strict confirmation naming
     skillContext: ctx,
   });
 
-  check(result.status === "needs_approval", `a delete did not stop for a strict confirmation (${result.status}/${result.reason})`);
+  check(
+    result.status === "needs_approval",
+    `a delete did not stop for a strict confirmation (${result.status}/${result.reason})`,
+  );
   check(skills.calls.length === 0, "the delete ran before he confirmed it");
-  check(result.approval?.input.message_id === "18f2c9", "the confirmation does not carry the exact object");
-  check(result.answer.includes("18f2c9"), "the words he confirms do not name the exact object");
-  check(result.answer.includes("تقرير ديسمبر"), "the words he confirms do not name the object he knows");
-  check(result.answer.includes("مش هينفع أرجّعها"), "the confirmation does not say it cannot be undone");
-  check(result.answer.includes("موافقة صريحة"), "the confirmation does not ask for a specific yes");
-  check(result.ledger.length === 0, "nothing may be recorded as done before the confirmation");
+  check(
+    result.approval?.input.message_id === "18f2c9",
+    "the confirmation does not carry the exact object",
+  );
+  check(
+    result.answer.includes("18f2c9"),
+    "the words he confirms do not name the exact object",
+  );
+  check(
+    result.answer.includes("تقرير ديسمبر"),
+    "the words he confirms do not name the object he knows",
+  );
+  check(
+    result.answer.includes("مش هينفع أرجّعها"),
+    "the confirmation does not say it cannot be undone",
+  );
+  check(
+    result.answer.includes("موافقة صريحة"),
+    "the confirmation does not ask for a specific yes",
+  );
+  check(
+    result.ledger.length === 0,
+    "nothing may be recorded as done before the confirmation",
+  );
 });
 
 Deno.test("credentials and settings are still handed back, untouched by the rule change", async () => {
-  const { model, calls } = scripted({ understand: '{"goal":"يغيّر كلمة السر","clarification":"","integration":"gmail"}' });
+  const { model, calls } = scripted({
+    understand:
+      '{"goal":"يغيّر كلمة السر","clarification":"","integration":"gmail"}',
+  });
   const skills = surface();
   const result = await runStagedLoop({
     request: "غيّر كلمة السر بتاعة الجيميل",
@@ -435,10 +690,19 @@ Deno.test("credentials and settings are still handed back, untouched by the rule
     skillContext: ctx,
   });
 
-  check(result.status === "handed_back", `expected a hand-back, got ${result.status}`);
+  check(
+    result.status === "handed_back",
+    `expected a hand-back, got ${result.status}`,
+  );
   check(result.rule === "gmail.account", `unexpected rule: ${result.rule}`);
-  check(calls.length === 1, "the loop planned a step for something it may never do");
-  check(skills.calls.length === 0, "the loop ran a skill on a hand-back request");
+  check(
+    calls.length === 1,
+    "the loop planned a step for something it may never do",
+  );
+  check(
+    skills.calls.length === 0,
+    "the loop ran a skill on a hand-back request",
+  );
 });
 
 Deno.test("a partial turn cannot report success and cannot omit the failure", async () => {
@@ -452,7 +716,11 @@ Deno.test("a partial turn cannot report success and cannot omit the failure", as
   let call = 0;
   const skills = surface(async () => {
     call += 1;
-    return call === 1 ? { ok: true, text: "الملخص جاهز." } : { ok: false, text: "تعذّر تنفيذ المهارة (boom).", refused: "skill_failed" };
+    return call === 1 ? { ok: true, text: "الملخص جاهز." } : {
+      ok: false,
+      text: "تعذّر تنفيذ المهارة (boom).",
+      refused: "skill_failed",
+    };
   });
   const result = await runStagedLoop({
     request: "لخص الاتنين",
@@ -461,21 +729,41 @@ Deno.test("a partial turn cannot report success and cannot omit the failure", as
     skillContext: ctx,
   });
 
-  check(!result.answer.includes("تم كل حاجة بنجاح"), "a blanket success claim survived a failed step");
-  check(/(?:معلش|آسف|أسف)/u.test(result.answer), "the answer does not apologise for the failure");
+  check(
+    !result.answer.includes("تم كل حاجة بنجاح"),
+    "a blanket success claim survived a failed step",
+  );
+  check(
+    /(?:معلش|آسف|أسف)/u.test(result.answer),
+    "the answer does not apologise for the failure",
+  );
   check(result.answer.includes("boom"), "the answer omits what failed and why");
-  check(/اترجع/u.test(result.answer), "the answer does not say whether it was reverted");
-  check(result.answer.includes("writing.proofread"), "the answer does not say what was actually done");
-  check(result.status === "failed", `a partial turn was reported as ${result.status}`);
+  check(
+    /اترجع/u.test(result.answer),
+    "the answer does not say whether it was reverted",
+  );
+  check(
+    result.answer.includes("writing.proofread"),
+    "the answer does not say what was actually done",
+  );
+  check(
+    result.status === "failed",
+    `a partial turn was reported as ${result.status}`,
+  );
 });
 
 Deno.test("a partial turn whose report leaves the failure out gets the loop's own failure words", async () => {
   const { model } = scripted({
     understand: UNDERSTOOD,
-    plan: '{"steps":[{"kind":"skill","skill":"writing.proofread","input":{"text":"أ"},"why":"1"}]}',
+    plan:
+      '{"steps":[{"kind":"skill","skill":"writing.proofread","input":{"text":"أ"},"why":"1"}]}',
     report: "الملخص جاهز عندك.",
   });
-  const skills = surface(async () => ({ ok: false, text: "تعذّر تنفيذ المهارة (boom).", refused: "skill_failed" }));
+  const skills = surface(async () => ({
+    ok: false,
+    text: "تعذّر تنفيذ المهارة (boom).",
+    refused: "skill_failed",
+  }));
   const result = await runStagedLoop({
     request: "لخص النص",
     skills: skills.skills,
@@ -483,16 +771,26 @@ Deno.test("a partial turn whose report leaves the failure out gets the loop's ow
     skillContext: ctx,
   });
 
-  check(/(?:معلش|آسف|أسف)/u.test(result.answer), "the answer does not apologise for the failure");
+  check(
+    /(?:معلش|آسف|أسف)/u.test(result.answer),
+    "the answer does not apologise for the failure",
+  );
   check(result.answer.includes("boom"), "the answer omits what failed and why");
-  check(/اترجع/u.test(result.answer), "the answer does not say whether it was reverted");
-  check(result.status === "failed", `a turn with a failed step was reported as ${result.status}`);
+  check(
+    /اترجع/u.test(result.answer),
+    "the answer does not say whether it was reverted",
+  );
+  check(
+    result.status === "failed",
+    `a turn with a failed step was reported as ${result.status}`,
+  );
 });
 
 Deno.test("a blocked skill is never visible to the planner and cannot be run by id", async () => {
   const { model, calls } = scripted({
     understand: UNDERSTOOD,
-    plan: '{"steps":[{"kind":"skill","skill":"design.website","input":{},"why":"موقع"}]}',
+    plan:
+      '{"steps":[{"kind":"skill","skill":"montage.render","input":{},"why":"مونتاج"}]}',
   });
   const skills = surface();
   const result = await runStagedLoop({
@@ -502,12 +800,28 @@ Deno.test("a blocked skill is never visible to the planner and cannot be run by 
     skillContext: ctx,
   });
 
-  check(result.status === "failed" && result.reason === "plan_failed", `expected the plan to be refused, got ${result.status}/${result.reason}`);
-  check(result.answer.includes("design.website"), "the refusal does not name the skill it refused");
-  check(skills.calls.length === 0, "a skill the plan was not allowed to name still ran");
-  const planPrompt = calls.find((call) => call.stage === "plan")?.messages[0].content ?? "";
-  check(!planPrompt.includes("design.website"), "the planner was shown a skill that is not live");
-  check(planPrompt.includes("writing.proofread"), "the planner was not shown the live skills");
+  check(
+    result.status === "failed" && result.reason === "plan_failed",
+    `expected the plan to be refused, got ${result.status}/${result.reason}`,
+  );
+  check(
+    result.answer.includes("montage.render"),
+    "the refusal does not name the skill it refused",
+  );
+  check(
+    skills.calls.length === 0,
+    "a skill the plan was not allowed to name still ran",
+  );
+  const planPrompt =
+    calls.find((call) => call.stage === "plan")?.messages[0].content ?? "";
+  check(
+    !planPrompt.includes("montage.render"),
+    "the planner was shown a skill that is not live",
+  );
+  check(
+    planPrompt.includes("writing.proofread"),
+    "the planner was not shown the live skills",
+  );
 });
 
 Deno.test("the real registry surface hides the catalog-only skills and refuses them by id", async () => {
@@ -515,38 +829,81 @@ Deno.test("the real registry surface hides the catalog-only skills and refuses t
   const live = surface.live().map((skill) => skill.id);
   const blocked = blockedSkills().map((skill) => skill.id);
 
-  check(live.includes("writing.proofread"), "a live skill is missing from the surface");
-  check(blocked.includes("design.website"), "the catalog-only list no longer carries design.website");
-  check(!live.includes("design.website"), "a catalog-only skill is offered to the planner");
-  check(liveSkills().length === live.length, "the surface and liveSkills() disagree");
+  check(
+    live.includes("writing.proofread"),
+    "a live skill is missing from the surface",
+  );
+  check(
+    blocked.includes("montage.render"),
+    "the catalog-only list no longer carries montage.render",
+  );
+  check(
+    !live.includes("montage.render"),
+    "a catalog-only skill is offered to the planner",
+  );
+  check(
+    liveSkills().length === live.length,
+    "the surface and liveSkills() disagree",
+  );
 
-  const refused = await surface.run("design.website", {});
-  check(refused.ok === false && refused.refused === "not_live", "a blocked skill was allowed to run by id");
+  const refused = await surface.run("montage.render", {});
+  check(
+    refused.ok === false && refused.refused === "not_live",
+    "a blocked skill was allowed to run by id",
+  );
 });
 
 Deno.test("the dispatcher runs a real skill through the registry's own runner", async () => {
-  const realCtx = { supabase: {}, userId: "user-1", llm: async () => "ملخص في سطرين." } as unknown as SkillContext;
+  const realCtx = {
+    supabase: {},
+    userId: "user-1",
+    llm: async () => "ملخص في سطرين.",
+  } as unknown as SkillContext;
   const surface = createLiveSkillSurface(realCtx);
 
-  const ran = await surface.run("writing.proofread", { text: "اجتماع بكرة الساعة ١٠" });
-  check(ran.ok === true, `the dispatcher did not run a live skill: ${ran.refused ?? ""}`);
-  check(ran.text.includes("ملخص"), "the dispatcher dropped what the skill returned");
+  const ran = await surface.run("writing.proofread", {
+    text: "اجتماع بكرة الساعة ١٠",
+  });
+  check(
+    ran.ok === true,
+    `the dispatcher did not run a live skill: ${ran.refused ?? ""}`,
+  );
+  check(
+    ran.text.includes("ملخص"),
+    "the dispatcher dropped what the skill returned",
+  );
 
   // The family refuses in its own words, and the dispatcher carries them through unchanged.
   const refused = await surface.run("writing.proofread", {});
   check(refused.ok === false, "a skill that refused was reported as a success");
-  check(refused.text.trim().length > 0, "the family's refusal arrived with no words");
-  check(refused.text.includes("نص"), "the refusal did not come from the skill itself");
+  check(
+    refused.text.trim().length > 0,
+    "the family's refusal arrived with no words",
+  );
+  check(
+    refused.text.includes("نص"),
+    "the refusal did not come from the skill itself",
+  );
 
   // The families now declare tiers of their own (the tier-adoption pass), so the invariant is that
   // the surface carries those declarations through and widens nothing: a write skill never comes
   // out as `act`, and a family's hand_back is still a hand_back.
-  const widened = surface.live().filter((skill) => skill.effect === "write" && skill.tier === "act");
-  check(widened.length === 0, `a write skill was widened to act: ${widened.map((skill) => skill.id).join(", ")}`);
-  const declared = surface.live().filter((skill) => skill.tier === "hand_back").map((skill) => skill.id);
+  const widened = surface.live().filter((skill) =>
+    skill.effect === "write" && skill.tier === "act"
+  );
+  check(
+    widened.length === 0,
+    `a write skill was widened to act: ${
+      widened.map((skill) => skill.id).join(", ")
+    }`,
+  );
+  const declared = surface.live().filter((skill) => skill.tier === "hand_back")
+    .map((skill) => skill.id);
   check(declared.length > 0, "the surface dropped every family hand_back tier");
   check(
-    declared.every((id) => blockedSkills().every((blocked) => blocked.id !== id)),
+    declared.every((id) =>
+      blockedSkills().every((blocked) => blocked.id !== id)
+    ),
     "a catalog-only skill reached the live surface",
   );
 });

@@ -15,7 +15,15 @@ export const PAGE_LIMITS = {
 } as const;
 
 /** Tags removed with everything inside them: they load or run something from somewhere else. */
-const DROP_WITH_CONTENT = ["script", "iframe", "object", "embed", "noscript", "template", "svg:script"];
+const DROP_WITH_CONTENT = [
+  "script",
+  "iframe",
+  "object",
+  "embed",
+  "noscript",
+  "template",
+  "svg:script",
+];
 
 /** Tags removed but with their contents kept: the markup stays, the capability goes. */
 const DROP_TAG_ONLY = ["form", "link", "base", "meta:refresh"];
@@ -24,7 +32,11 @@ export type PageResult =
   | { ok: true; html: string; removed: string[] }
   | { ok: false; reason: string; text: string };
 
-function stripWithContent(html: string, tag: string, removed: string[]): string {
+function stripWithContent(
+  html: string,
+  tag: string,
+  removed: string[],
+): string {
   const pattern = new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*?<\\/${tag}\\s*>`, "gi");
   if (pattern.test(html)) {
     removed.push(tag);
@@ -50,26 +62,37 @@ function scrubAttributes(html: string, removed: string[]): string {
   }
 
   // javascript:, vbscript: and inline data: documents in a URL attribute.
-  if (/(?:href|src|action|formaction)\s*=\s*["']?\s*(?:javascript|vbscript|data:text\/html)/i.test(out)) {
+  if (
+    /(?:href|src|action|formaction)\s*=\s*["']?\s*(?:javascript|vbscript|data:text\/html)/i
+      .test(out)
+  ) {
     removed.push("script url");
     out = out.replace(
       /(href|src|action|formaction)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi,
       (match, name: string, value: string) =>
-        /^\s*["']?\s*(?:javascript|vbscript|data:text\/html)/i.test(value) ? `${name}="#"` : match,
+        /^\s*["']?\s*(?:javascript|vbscript|data:text\/html)/i.test(value)
+          ? `${name}="#"`
+          : match,
     );
   }
 
   // Anything that loads from another origin: images, stylesheets, fonts, media, frames, preloads.
-  const external = /(\s(?:src|srcset|poster|data|background|href)\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)/gi;
-  out = out.replace(external, (match, prefix: string, raw: string, offset: number, whole: string) => {
-    const value = raw.replace(/^["']|["']$/g, "");
-    if (!/^https?:\/\//i.test(value)) return match;
-    // A link the person can choose to follow loads nothing by itself; everything else is dropped.
-    const tag = whole.slice(0, offset).match(/<([a-z][a-z0-9-]*)\b[^>]*$/i)?.[1]?.toLowerCase() ?? "";
-    if (tag === "a" && /^href\s*=/i.test(prefix.trim())) return match;
-    removed.push(`external ${prefix.trim().replace(/\s*=$/, "")}`);
-    return `${prefix}"#"`;
-  });
+  const external =
+    /(\s(?:src|srcset|poster|data|background|href)\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)/gi;
+  out = out.replace(
+    external,
+    (match, prefix: string, raw: string, offset: number, whole: string) => {
+      const value = raw.replace(/^["']|["']$/g, "");
+      if (!/^https?:\/\//i.test(value)) return match;
+      // A link the person can choose to follow loads nothing by itself; everything else is dropped.
+      const tag =
+        whole.slice(0, offset).match(/<([a-z][a-z0-9-]*)\b[^>]*$/i)?.[1]
+          ?.toLowerCase() ?? "";
+      if (tag === "a" && /^href\s*=/i.test(prefix.trim())) return match;
+      removed.push(`external ${prefix.trim().replace(/\s*=$/, "")}`);
+      return `${prefix}"#"`;
+    },
+  );
 
   // A refresh that leaves the page, and a remote favicon, are the same class of thing.
   if (/http-equiv\s*=\s*["']?refresh/i.test(out)) {
@@ -86,31 +109,40 @@ function scrubAttributes(html: string, removed: string[]): string {
  * travel with the file.
  */
 function scrubCss(html: string, removed: string[]): string {
-  return html.replace(/<style\b([^>]*)>([\s\S]*?)<\/style\s*>/gi, (match, attrs: string, css: string) => {
-    let body = css;
-    if (/@import/i.test(body)) {
-      removed.push("css import");
-      body = body.replace(/@import[^;]*;?/gi, "");
-    }
-    if (/expression\s*\(/i.test(body)) {
-      removed.push("css expression");
-      body = body.replace(/expression\s*\([^)]*\)/gi, "none");
-    }
-    if (/url\s*\(/i.test(body)) {
-      const before = body;
-      body = body.replace(/url\s*\(\s*(["']?)([^)"']*)\1\s*\)/gi, (whole, quote: string, value: string) =>
-        /^\s*data:/i.test(value) ? whole : "url(\"\")",
-      );
-      if (body !== before) removed.push("css url");
-    }
-    return `<style${attrs}>${body}</style>`;
-  });
+  return html.replace(
+    /<style\b([^>]*)>([\s\S]*?)<\/style\s*>/gi,
+    (match, attrs: string, css: string) => {
+      let body = css;
+      if (/@import/i.test(body)) {
+        removed.push("css import");
+        body = body.replace(/@import[^;]*;?/gi, "");
+      }
+      if (/expression\s*\(/i.test(body)) {
+        removed.push("css expression");
+        body = body.replace(/expression\s*\([^)]*\)/gi, "none");
+      }
+      if (/url\s*\(/i.test(body)) {
+        const before = body;
+        body = body.replace(
+          /url\s*\(\s*(["']?)([^)"']*)\1\s*\)/gi,
+          (whole, quote: string, value: string) =>
+            /^\s*data:/i.test(value) ? whole : 'url("")',
+        );
+        if (body !== before) removed.push("css url");
+      }
+      return `<style${attrs}>${body}</style>`;
+    },
+  );
 }
 
 function ensureViewport(html: string, removed: string[]): string {
   if (/<meta[^>]+name\s*=\s*["']?viewport/i.test(html)) return html;
   removed.push("added viewport");
-  return html.replace(/<head\b[^>]*>/i, (match) => `${match}\n  <meta name="viewport" content="width=device-width, initial-scale=1">`);
+  return html.replace(
+    /<head\b[^>]*>/i,
+    (match) =>
+      `${match}\n  <meta name="viewport" content="width=device-width, initial-scale=1">`,
+  );
 }
 
 function ensureDirection(html: string): string {
@@ -139,18 +171,27 @@ function leftover(html: string): string | null {
 /** The page as it may ship, or a refusal in words. */
 export function sanitisePage(input: string): PageResult {
   const raw = String(input ?? "").trim();
-  if (!raw) return { ok: false, reason: "empty", text: "الصفحة طلعت فاضية، فمفيش حاجة تتحفظ." };
+  if (!raw) {
+    return {
+      ok: false,
+      reason: "empty",
+      text: "الصفحة طلعت فاضية، فمفيش حاجة تتحفظ.",
+    };
+  }
   if (raw.length > PAGE_LIMITS.bytes) {
     return {
       ok: false,
       reason: "too_big",
-      text: `الصفحة أكبر من الحد (${raw.length} حرفاً، والحد ${PAGE_LIMITS.bytes}). قسّم الموقع على صفحات.`,
+      text:
+        `الصفحة أكبر من الحد (${raw.length} حرفاً، والحد ${PAGE_LIMITS.bytes}). قسّم الموقع على صفحات.`,
     };
   }
 
   const removed: string[] = [];
   let html = raw;
-  for (const tag of DROP_WITH_CONTENT) html = stripWithContent(html, tag, removed);
+  for (const tag of DROP_WITH_CONTENT) {
+    html = stripWithContent(html, tag, removed);
+  }
   for (const tag of DROP_TAG_ONLY) {
     const pattern = new RegExp(`<\\/?${tag}\\b[^>]*>`, "gi");
     if (pattern.test(html)) {
@@ -162,7 +203,11 @@ export function sanitisePage(input: string): PageResult {
   html = scrubCss(html, removed);
 
   if (!/<body\b/i.test(html)) {
-    return { ok: false, reason: "no_body", text: "اللي رجع مش صفحة HTML كاملة، فما اتحفظش حاجة." };
+    return {
+      ok: false,
+      reason: "no_body",
+      text: "اللي رجع مش صفحة HTML كاملة، فما اتحفظش حاجة.",
+    };
   }
 
   html = ensureViewport(html, removed);
@@ -182,10 +227,17 @@ export function sanitisePage(input: string): PageResult {
 }
 
 /** The sections a person recognises, for the summary that comes back with the file. */
-export function pageSummary(html: string): { title: string; headings: string[] } {
-  const title = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]?.replace(/<[^>]+>/g, "").trim() ?? "";
+export function pageSummary(
+  html: string,
+): { title: string; headings: string[] } {
+  const title = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]?.replace(
+    /<[^>]+>/g,
+    "",
+  ).trim() ?? "";
   const headings = [...html.matchAll(/<h[12]\b[^>]*>([\s\S]*?)<\/h[12]>/gi)]
-    .map((match) => match[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim())
+    .map((match) =>
+      match[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
+    )
     .filter(Boolean)
     .slice(0, 8);
   return { title: title.slice(0, 120), headings };
