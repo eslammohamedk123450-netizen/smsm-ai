@@ -1006,10 +1006,14 @@ export function deckProblems(deck: RichDeck): { slide: number; problem: string }
       });
     const norm = (x: string) => x.replace(/[\s\u0640\u060C.,:;·\-–—«»"']/g, '');
     const parts = body.split(' · ').map(norm).filter(Boolean);
+    // Port note: DeckSlide's QuoteSlide carries no title, and Studio's file read s.title on the union
+    // (type-checked only under the Studio app's looser config). Reading it through `in` keeps the
+    // message identical for every slide that has one.
+    const slideTitle = "title" in s ? s.title : "";
     if (parts.length > 1 && parts[1] && parts[0] && (parts[1] === parts[0] || parts[1].startsWith(parts[0])))
       out.push({
         slide: i,
-        problem: `The body restates the slide title («${s.title}»). The title already says that; the body must say something the title does not.`,
+        problem: `The body restates the slide title («${slideTitle}»). The title already says that; the body must say something the title does not.`,
       });
     if (n < MIN_WORDS[s.layout])
       out.push({

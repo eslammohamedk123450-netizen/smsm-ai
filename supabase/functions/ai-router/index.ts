@@ -36,11 +36,20 @@ import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mod
 import { resolveSulyProfileKey } from "./agent/suly_profile_routing.ts";
 import { getAgentReservationCallCount } from "./agent/agent_budget_policy.ts";
 import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentProfile, type AgentProfile } from "./agent/agent_profiles.ts";
-import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput } from "./agent/tool_registry.ts";
-import { isSkillTool } from "./skills/registry.ts";
-import { runSkill } from "./skills/runner.ts";
-import { providerCompletion } from "./skills/lib/llm.ts";
-import { mediaUploader } from "./skills/lib/storage.ts";
+import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput, type RegisteredTool } from "./agent/tool_registry.ts";
+
+// The skills tree (../skills) is imported on the first tool call that needs it, never at boot: the
+// PDF writer behind it needs npm pdf-lib and fontkit, and a problem there must cost one skill call
+// instead of taking plain chat and web.search down with the whole function. A failed load is
+// remembered as null, so a broken skills bundle degrades to "skills unavailable" for that instance.
+let skillRegistryPromise: Promise<typeof import("./skills/registry.ts") | null> | null = null;
+function loadSkillRegistry(): Promise<typeof import("./skills/registry.ts") | null> {
+  skillRegistryPromise ??= import("./skills/registry.ts").catch((error) => {
+    console.error(JSON.stringify({ fn: "ai-router", skills_load_failed: String(error) }));
+    return null;
+  });
+  return skillRegistryPromise;
+}
 
 // Native clients do not require CORS. Browser access is restricted to the
 // exact GitHub Pages origin, explicitly configured origins, and localhost.
@@ -2347,22 +2356,53 @@ async function handleRequest(req: Request): Promise<Response> {
 
     const executeToolImplementation = async (tool: string, input: Record<string, unknown>): Promise<unknown> => {
       const registeredTool = getRegisteredTool(tool);
-      if (!registeredTool || !validateToolInput(registeredTool, input)) {
-        throw new Error("tool_not_registered_or_invalid_input");
-      }
-      if (registeredTool.effect === "write" && registeredTool.requiresApproval && !confirmedWrite) {
-        throw new Error("tool_approval_required");
+      if (registeredTool) {
+        if (!validateToolInput(registeredTool, input)) {
+          throw new Error("tool_not_registered_or_invalid_input");
+        }
+        if (registeredTool.effect === "write" && registeredTool.requiresApproval && !confirmedWrite) {
+          throw new Error("tool_approval_required");
+        }
       }
       // Skills (../skills): documents, files, PDF, reading, CV, study, voice and montage planning.
       // They produce content for the person who asked, change nothing external and spend nothing,
       // so they carry no approval step. Every call is logged beside the built-in tools.
-      if (isSkillTool(tool)) {
+      // The modules are imported here, on the first skill call: if that import fails the call falls
+      // through to the built-in registry below, and chat, web.search and the connectors keep working.
+      const skillRegistry = await loadSkillRegistry();
+      const skill = skillRegistry && skillRegistry.isSkillTool(tool) ? skillRegistry.getSkill(tool) : null;
+      if (skill) {
         const startedAt = Date.now();
-        const skillResult = await runSkill(tool, input, {
+        const skillTool: RegisteredTool = {
+          name: skill.id,
+          description: skill.description,
+          provider: "internal",
+          effect: skill.effect,
+          inputSchema: { type: "object", properties: skill.props, required: skill.required, additionalProperties: false },
+          requiredCapabilities: [],
+          requiresApproval: false,
+          available: true,
+        };
+        if (!validateToolInput(skillTool, input)) {
+          throw new Error("tool_not_registered_or_invalid_input");
+        }
+        let skillModules: [typeof import("./skills/runner.ts"), typeof import("./skills/lib/llm.ts"), typeof import("./skills/lib/storage.ts")];
+        try {
+          skillModules = await Promise.all([
+            import("./skills/runner.ts"),
+            import("./skills/lib/llm.ts"),
+            import("./skills/lib/storage.ts"),
+          ]);
+        } catch (error) {
+          console.error(JSON.stringify({ fn: "ai-router", skill_modules_load_failed: tool, error: String(error) }));
+          throw new Error("skill_runner_unavailable");
+        }
+        const [skillRunner, skillLlm, skillStorage] = skillModules;
+        const skillResult = await skillRunner.runSkill(tool, input, {
           supabase,
           userId: user.id,
-          llm: (options) => providerCompletion(supabase, options),
-          upload: mediaUploader(supabase, user.id),
+          llm: (options) => skillLlm.providerCompletion(supabase, options),
+          upload: skillStorage.mediaUploader(supabase, user.id),
           log: (event) => console.log(JSON.stringify({ fn: "ai-router", skill: true, ...event })),
         });
         try {
@@ -2383,6 +2423,9 @@ async function handleRequest(req: Request): Promise<Response> {
           // A logging failure must never turn a produced document into a failed turn.
         }
         return skillResult;
+      }
+      if (!registeredTool) {
+        throw new Error("tool_not_registered_or_invalid_input");
       }
       if (tool === "connected_app.status") {
         try {

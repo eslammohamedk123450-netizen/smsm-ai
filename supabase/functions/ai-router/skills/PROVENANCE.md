@@ -50,6 +50,15 @@ copied word for word from the Studio entries.
    still has no credit row.
 4. **Approval semantics.** Skills are `effect: "read"`: they produce content for the person who asked,
    change nothing external and spend nothing, so they never trip the write-approval gate.
+5. **`studio/documents/deck.ts` type guard.** The file reads `s.title` on the `DeckSlide` union, which
+   has no `title` on `QuoteSlide`. Studio's app type-checks it under a looser config; this repo's CI
+   runs `deno check` on `ai-router/index.ts`, where it fails. The port reads the title through
+   `"title" in s`, so the message is unchanged for every slide that has one. No behaviour change.
+6. **Loaded on demand, never at boot.** The skills tree is imported inside the router's tool dispatcher
+   (`loadSkillRegistry()` in `index.ts`, and inside `getAgentToolsFromDatabase`), and the PDF writer —
+   the only npm edge in the tree — is imported on the first PDF a skill builds. Proof: with
+   `npm:pdf-lib` made unresolvable, the registry still loads (33 skills), `document.word` still builds
+   a docx, and only `document.pdf` fails. A broken skills bundle costs one skill call, not the function.
 
 ## Not ported, and why
 

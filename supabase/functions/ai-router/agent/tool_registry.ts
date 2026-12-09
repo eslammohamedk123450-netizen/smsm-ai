@@ -1,5 +1,4 @@
 import type { AgentTool, AgentToolEffect } from "./orchestrator.ts";
-import { getSkill, skillAgentTools } from "../skills/registry.ts";
 
 export type RegisteredTool = AgentTool & {
   provider: "composio" | "tavily" | "internal";
@@ -99,34 +98,26 @@ export async function getAgentToolsFromDatabase(
   }));
   // Skills come from the code registry (../skills), not from a table: the registry is the source
   // of truth, and a row can only switch a skill off, never invent one or change what it does.
-  const skills = skillAgentTools(availability).map((tool) => ({
-    ...tool,
-    available: (enabledByName.has(tool.name) ? enabledByName.get(tool.name) === true : true)
-      && (availability[tool.name] ?? true),
-  }));
+  // Imported here rather than at the top of this module, so a skills problem leaves Agent mode
+  // running with the built-in tools instead of failing the whole function at boot.
+  let skills: AgentTool[] = [];
+  try {
+    const { skillAgentTools } = await import("../skills/registry.ts");
+    skills = skillAgentTools(availability).map((tool) => ({
+      ...tool,
+      available: (enabledByName.has(tool.name) ? enabledByName.get(tool.name) === true : true)
+        && (availability[tool.name] ?? true),
+    }));
+  } catch (error) {
+    console.error(JSON.stringify({ fn: "ai-router", skills_load_failed: String(error) }));
+  }
   return [...builtins, ...skills];
 }
 
+// Built-in tools only. Skill ids are resolved and validated by the router itself (../skills), so
+// this module never imports the skills code.
 export function getRegisteredTool(name: string): RegisteredTool | null {
-  const builtin = getAgentToolRegistry().find((tool) => tool.name === name) ?? null;
-  if (builtin) return builtin;
-  const skill = getSkill(name);
-  if (!skill) return null;
-  return {
-    name: skill.id,
-    description: skill.description,
-    provider: "internal",
-    effect: skill.effect,
-    inputSchema: {
-      type: "object",
-      properties: skill.props,
-      required: skill.required,
-      additionalProperties: false,
-    },
-    requiredCapabilities: [],
-    requiresApproval: false,
-    available: true,
-  };
+  return getAgentToolRegistry().find((tool) => tool.name === name) ?? null;
 }
 
 function validateSchemaValue(value: unknown, schemaValue: unknown, depth = 0): boolean {

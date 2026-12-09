@@ -6,7 +6,8 @@
 import { buildDocx } from "../studio/agent/docx.ts";
 import { buildXlsx, type Sheet } from "../studio/research/xlsx.ts";
 import { buildRichPptx, coerceSlide, type DeckSlide, type SlideLayout } from "../studio/documents/deck.ts";
-import { buildPdf, DEFAULT_FORMAT } from "../studio/documents/pdf.ts";
+// The PDF writer is the only module in the skills tree that needs npm packages (pdf-lib and
+// fontkit), so it is imported on the first PDF a skill builds, not when the router boots.
 
 export const WORD_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 export const EXCEL_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -59,6 +60,7 @@ export function slides(input: { title: string; subtitle?: string; slides: Simple
 }
 
 export async function pdf(title: string, content: string, options: { toc?: boolean } = {}): Promise<Uint8Array> {
+  const { buildPdf, DEFAULT_FORMAT } = await import("../studio/documents/pdf.ts");
   return await buildPdf(title, content, DEFAULT_FORMAT, { toc: options.toc === true });
 }
 
