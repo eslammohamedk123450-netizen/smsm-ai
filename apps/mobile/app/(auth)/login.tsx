@@ -1,12 +1,14 @@
 import { useEffect, useState, useMemo } from "react";
-import { Redirect, useRouter } from "expo-router";
+import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { PremiumText as Text } from "../../src/components/ui/PremiumText";
 import { AppLogo } from "../../src/components/ui/AppLogo";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuth } from "../../src/features/auth/auth-provider";
 import { mapAuthError } from "../../src/features/auth/auth-errors";
 import { useSulyTheme } from "../../src/theme/ThemeProvider";
+import { useAppLocale } from "../../src/theme/LocaleProvider";
 import type { ThemePalette } from "../../src/theme/colors";
 
 type LoginMethod = "password" | "otp" | "link";
@@ -15,10 +17,13 @@ const EMAIL_COOLDOWN_SECONDS = 60;
 
 export default function LoginPage() {
   const { colors } = useSulyTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const { isArabic } = useAppLocale();
+  const styles = useMemo(() => createStyles(colors, isArabic), [colors, isArabic]);
   const router = useRouter();
+  // The public page links straight into signup, so the route can open on it.
+  const params = useLocalSearchParams<{ mode?: string }>();
   const { sendEmailOtp, verifyEmailOtp, sendEmailLink, signInWithPassword, signInWithGoogle, register, status, user } = useAuth();
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [mode, setMode] = useState<"login" | "register">(params.mode === "register" ? "register" : "login");
   const [method, setMethod] = useState<LoginMethod>("password");
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -119,7 +124,7 @@ export default function LoginPage() {
         setConfirmation("أرسلنا رابط تسجيل الدخول إلى بريدك الإلكتروني. افتحه على هذا الجهاز للمتابعة.");
       }
     } catch (cause) {
-      setError(mapAuthError(cause));
+      setError(mapAuthError(cause, mode === "register" ? "signup" : "signin"));
     } finally {
       setBusy(false);
     }
@@ -188,6 +193,10 @@ export default function LoginPage() {
       <KeyboardAvoidingView style={styles.safe} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <ScrollView style={styles.scrollView} contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           <View style={styles.card}>
+            <Pressable onPress={() => router.replace("/")} style={styles.backHome} accessibilityRole="button" accessibilityLabel={isRegister ? "رجوع للصفحة الرئيسية" : "رجوع للصفحة الرئيسية"}>
+              <Ionicons name={isArabic ? "arrow-forward" : "arrow-back"} size={15} color={colors.textSecondary} />
+              <Text style={styles.backHomeText}>الرئيسية</Text>
+            </Pressable>
             <View style={styles.brandLockup}><AppLogo size={42} /><Text style={styles.brand}>SULY</Text></View>
             <Text style={styles.tagline}>More Than AI. Your Intelligent Partner.</Text>
             <Text style={styles.heading}>{isRegister ? "إنشاء حساب" : isVerifyingCode ? "أدخل رمز التحقق" : "تسجيل الدخول"}</Text>
@@ -244,11 +253,13 @@ export default function LoginPage() {
   );
 }
 
-function createStyles(colors: ThemePalette) { return StyleSheet.create({
+function createStyles(colors: ThemePalette, isArabic: boolean) { return StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
   scrollView: { flex: 1, width: "100%" },
   scroll: { flexGrow: 1, width: "100%", justifyContent: "center", alignItems: "stretch", padding: 20 },
   card: { width: "100%", maxWidth: 560, alignSelf: "center", padding: 28, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.divider },
+  backHome: { flexDirection: isArabic ? "row-reverse" : "row", alignItems: "center", gap: 5, alignSelf: isArabic ? "flex-end" : "flex-start", marginBottom: 10, paddingVertical: 2 },
+  backHomeText: { color: colors.textSecondary, fontSize: 12, fontWeight: "700" },
   brandLockup: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, marginBottom: 4 },
   brandMark: { width: 42, height: 42, borderRadius: 13, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center" },
   brandMarkText: { color: colors.onPrimary, fontSize: 25, fontWeight: "900" },

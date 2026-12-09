@@ -1,4 +1,6 @@
-export function mapAuthError(error: unknown): string {
+export type AuthAttempt = "signin" | "signup";
+
+export function mapAuthError(error: unknown, attempt: AuthAttempt = "signin"): string {
   const message = error instanceof Error ? error.message : String(error ?? "");
   const normalized = message.toLowerCase();
 
@@ -36,6 +38,14 @@ export function mapAuthError(error: unknown): string {
   }
   if (normalized.includes("user not found") || normalized.includes("no user found")) {
     return "لا يوجد حساب بهذا البريد الإلكتروني. أنشئ حسابًا أولًا ثم سجّل الدخول.";
+  }
+  // The account is created by the auth service before its confirmation email is
+  // sent, so this failure is about delivery, not about what the person typed.
+  if (normalized.includes("confirmation email") || normalized.includes("error sending") || normalized.includes("smtp")) {
+    return "تعذّر إرسال رسالة تأكيد الحساب الآن. جرّب مرة أخرى بعد قليل، أو أنشئ الحساب بحساب Google.";
+  }
+  if (attempt === "signup") {
+    return "تعذّر إنشاء الحساب. تحقّق من البيانات والاتصال ثم حاول مجددًا.";
   }
   return "تعذّر إكمال تسجيل الدخول. تحقّق من البيانات والاتصال ثم حاول مجددًا.";
 }

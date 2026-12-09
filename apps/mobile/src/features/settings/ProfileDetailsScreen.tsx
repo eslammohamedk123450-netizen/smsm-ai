@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Image, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import { useRouter } from "expo-router";
@@ -12,6 +12,7 @@ import { useAppLocale } from "../../theme/LocaleProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { supabase } from "../../lib/supabase/client";
 import { resolveAccountName } from "./display-name";
+import { addUserFact, deleteUserFact, listUserFacts, MAX_USER_FACTS, USER_FACT_MAX_LENGTH, type UserFact } from "./user-facts";
 
 export default function ProfileDetailsScreen() {
   const { user, profileFullName, logout } = useAuth();
@@ -26,8 +27,75 @@ export default function ProfileDetailsScreen() {
   const [logoutVisible, setLogoutVisible] = useState(false);
   const [deleteRequestVisible, setDeleteRequestVisible] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [facts, setFacts] = useState<UserFact[]>([]);
+  const [factsLoading, setFactsLoading] = useState(true);
+  const [factsError, setFactsError] = useState<string | null>(null);
+  const [factDraft, setFactDraft] = useState("");
+  const [savingFact, setSavingFact] = useState(false);
   const name = resolveAccountName(user?.user_metadata?.full_name, profileFullName) ?? "Suly";
   const avatarUrl = typeof user?.user_metadata?.avatar_url === "string" ? user.user_metadata.avatar_url : null;
+
+  // What the assistant remembers is exactly this list plus the account name, so
+  // this screen is the place to see it and take any of it back.
+  const loadFacts = useCallback(async () => {
+    if (!user?.id) {
+      setFacts([]);
+      setFactsLoading(false);
+      return;
+    }
+    setFactsLoading(true);
+    try {
+      setFacts(await listUserFacts(user.id));
+      setFactsError(null);
+    } catch {
+      setFactsError(isArabic ? "تعذر تحميل اللي المساعد فاكره دلوقتي." : "Could not load what the assistant remembers right now.");
+    } finally {
+      setFactsLoading(false);
+    }
+  }, [user?.id, isArabic]);
+
+  useEffect(() => { void loadFacts(); }, [loadFacts]);
+
+  const factsErrorMessage = (cause: unknown) => {
+    const message = cause instanceof Error ? cause.message : "";
+    if (/does not exist|schema cache|relation|permission denied|row-level security|not found/i.test(message)) {
+      return isArabic
+        ? "تخزين اللي المساعد فاكره لسه مش مفعّل على السيرفر. جرّب تاني بعد ما يتفعّل."
+        : "Assistant memory storage is not enabled on the server yet. Try again once it is.";
+    }
+    return isArabic ? "تعذر الحفظ. حاول مرة أخرى." : "Could not save that. Try again.";
+  };
+
+  const saveFact = async () => {
+    if (!user?.id || savingFact) return;
+    const draft = factDraft.trim();
+    if (!draft) return;
+    setSavingFact(true);
+    try {
+      const saved = await addUserFact(user.id, draft);
+      setFacts((current) => [...current, saved]);
+      setFactDraft("");
+      setFactsError(null);
+      show(isArabic ? "المساعد هيفتكرها من دلوقتي." : "The assistant will remember that.", "success");
+    } catch (cause) {
+      setFactsError(factsErrorMessage(cause));
+    } finally {
+      setSavingFact(false);
+    }
+  };
+
+  const removeFact = async (factId: string) => {
+    if (!user?.id) return;
+    const previous = facts;
+    setFacts((current) => current.filter((fact) => fact.id !== factId));
+    try {
+      await deleteUserFact(user.id, factId);
+      setFactsError(null);
+    } catch (cause) {
+      setFacts(previous);
+      setFactsError(factsErrorMessage(cause));
+    }
+  };
 
   const saveProfileName = async () => {
     const nextName = nameDraft.trim();
@@ -111,6 +179,54 @@ export default function ProfileDetailsScreen() {
           <Text style={styles.editNameText}>{isArabic ? "تعديل الاسم" : "Edit name"}</Text>
           <Ionicons name="create-outline" size={17} color={colors.primary} />
         </Pressable>
+
+        <Text style={styles.section}>{isArabic ? "اللي المساعد فاكره عنك" : "What the assistant remembers"}</Text>
+        <View style={styles.knowledgeCard}>
+          <View style={[styles.knowledgeRow, { flexDirection: isArabic ? "row-reverse" : "row" }]}>
+            <Text style={styles.knowledgeLabel}>{isArabic ? "الاسم اللي بينادي بيه" : "The name it calls you"}</Text>
+            <Text style={styles.knowledgeValue}>{name}</Text>
+          </View>
+          <Text style={styles.knowledgeHint}>
+            {isArabic
+              ? "المساعد بيستخدم الاسم ده والحقائق اللي تحت بس. مش بيستنتج حاجة من إيميلك ولا من كلامك، وكل حساب بيشوف بياناته لوحده."
+              : "The assistant uses this name and the facts below, nothing else. It does not infer anything from your email address or your messages, and every account sees only its own details."}
+          </Text>
+
+          {factsLoading ? (
+            <View style={styles.knowledgeState}><ActivityIndicator size="small" color={colors.primary} /><Text style={styles.knowledgeStateText}>{isArabic ? "جارٍ التحميل…" : "Loading…"}</Text></View>
+          ) : null}
+          {!factsLoading && facts.length === 0 ? (
+            <Text style={styles.knowledgeEmpty}>
+              {isArabic ? "لسه مفيش حقائق. أي حاجة تكتبها هنا هي اللي المساعد هيفتكرها عنك." : "No facts yet. Whatever you write here is what the assistant will remember about you."}
+            </Text>
+          ) : null}
+          {!factsLoading ? facts.map((fact) => (
+            <View key={fact.id} style={[styles.factRow, { flexDirection: isArabic ? "row-reverse" : "row" }]}>
+              <Text style={styles.factText}>{fact.fact}</Text>
+              <Pressable onPress={() => void removeFact(fact.id)} style={styles.factDelete} accessibilityRole="button" accessibilityLabel={isArabic ? "امسح الحقيقة" : "Delete this fact"}>
+                <Ionicons name="trash-outline" size={16} color={colors.textMuted} />
+              </Pressable>
+            </View>
+          )) : null}
+
+          <View style={[styles.factAddRow, { flexDirection: isArabic ? "row-reverse" : "row" }]}>
+            <TextInput
+              value={factDraft}
+              onChangeText={setFactDraft}
+              maxLength={USER_FACT_MAX_LENGTH}
+              placeholder={isArabic ? "اكتب حاجة تحب المساعد يفتكرها" : "Write something you want it to remember"}
+              placeholderTextColor={colors.textMuted}
+              style={styles.factInput}
+              onSubmitEditing={() => void saveFact()}
+              returnKeyType="done"
+            />
+            <Pressable onPress={() => void saveFact()} disabled={savingFact || !factDraft.trim()} style={[styles.factAddButton, (savingFact || !factDraft.trim()) && styles.factAddDisabled]} accessibilityRole="button">
+              <Text style={styles.factAddText}>{savingFact ? "…" : (isArabic ? "أضف" : "Add")}</Text>
+            </Pressable>
+          </View>
+          {facts.length >= MAX_USER_FACTS ? <Text style={styles.knowledgeHint}>{isArabic ? "وصلت للحد الأقصى للحقائق المحفوظة." : "You have reached the saved-facts limit."}</Text> : null}
+          {factsError ? <Text style={styles.knowledgeError}>{factsError}</Text> : null}
+        </View>
 
         <Text style={styles.section}>{isArabic ? "معرف المستخدم" : "User ID"}</Text>
         <Pressable onPress={() => void copyUserId()} style={[styles.infoRow, { flexDirection: isArabic ? "row-reverse" : "row" }]} accessibilityRole="button">
@@ -197,6 +313,23 @@ const createStyles = (colors: ThemePalette, isArabic: boolean) => StyleSheet.cre
   name: { color: colors.textPrimary, fontSize: 16, fontWeight: "800" },
   email: { color: colors.textSecondary, fontSize: 12 },
   section: { color: colors.textSecondary, fontSize: 13, fontWeight: "800", marginTop: 14, textAlign: isArabic ? "right" : "left" },
+  knowledgeCard: { gap: 10, padding: 14, borderWidth: 1, borderColor: colors.divider, borderRadius: 14, backgroundColor: colors.surface },
+  knowledgeRow: { alignItems: "center", justifyContent: "space-between", gap: 10 },
+  knowledgeLabel: { color: colors.textSecondary, fontSize: 12, fontWeight: "700" },
+  knowledgeValue: { color: colors.textPrimary, fontSize: 14, fontWeight: "800" },
+  knowledgeHint: { color: colors.textMuted, fontSize: 11, lineHeight: 18, textAlign: isArabic ? "right" : "left" },
+  knowledgeEmpty: { color: colors.textSecondary, fontSize: 12, lineHeight: 20, textAlign: isArabic ? "right" : "left" },
+  knowledgeState: { flexDirection: "row", alignItems: "center", gap: 8 },
+  knowledgeStateText: { color: colors.textSecondary, fontSize: 12 },
+  knowledgeError: { color: colors.error, fontSize: 11, lineHeight: 18, textAlign: isArabic ? "right" : "left" },
+  factRow: { alignItems: "center", gap: 8, paddingVertical: 9, borderTopWidth: 1, borderTopColor: colors.divider },
+  factText: { flex: 1, color: colors.textPrimary, fontSize: 13, lineHeight: 21, textAlign: isArabic ? "right" : "left" },
+  factDelete: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
+  factAddRow: { alignItems: "center", gap: 8 },
+  factInput: { flex: 1, minHeight: 44, borderWidth: 1, borderColor: colors.inputBorder, borderRadius: 11, paddingHorizontal: 12, color: colors.textPrimary, backgroundColor: colors.inputBackground, textAlign: isArabic ? "right" : "left" },
+  factAddButton: { minHeight: 44, paddingHorizontal: 16, borderRadius: 11, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center" },
+  factAddDisabled: { opacity: 0.45 },
+  factAddText: { color: colors.onPrimary, fontSize: 12, fontWeight: "800" },
   infoRow: { minHeight: 64, alignItems: "center", justifyContent: "space-between", gap: 12, padding: 14, borderWidth: 1, borderColor: colors.divider, borderRadius: 14, backgroundColor: colors.surface },
   infoCopy: { flex: 1, gap: 4 },
   infoValue: { color: colors.textPrimary, fontSize: 12, fontWeight: "700", textAlign: isArabic ? "right" : "left" },
