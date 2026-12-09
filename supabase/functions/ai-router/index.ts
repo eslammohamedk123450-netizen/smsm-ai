@@ -1091,14 +1091,34 @@ async function handleRequest(req: Request): Promise<Response> {
       steps?: unknown;
     } | null = null;
     try {
-      const [{ runBilledStagedTurn, historyFromMessages, boundConnectorApproval }, skillLlm] = await Promise.all([
+      const [
+        { runBilledStagedTurn, historyFromMessages, boundConnectorApproval },
+        skillLlm,
+        { supabaseMemoryPort, supabaseTaskStatePort },
+        { classifyTurn, memoryBlock, readForTurn, writeTurn },
+      ] = await Promise.all([
         import("./agent/staged_turn.ts"),
         import("./skills/lib/llm.ts"),
+        import("./agent/memory_store.ts"),
+        import("./agent/memory_tiers.ts"),
+      ]);
+      // The user's own store, read before the turn: what he already told us, and what is still
+      // open. Nothing here is invented, and a store that cannot be read degrades to no memory
+      // rather than to a made-up one.
+      const storeLog = (event: Record<string, unknown>) =>
+        console.log(JSON.stringify({ fn: "ai-router", store: true, ...event }));
+      const memoryPort = supabaseMemoryPort({ supabase, userId: user.id, log: storeLog });
+      const taskPort = supabaseTaskStatePort({ supabase, userId: user.id, log: storeLog });
+      const [memoryRead, priorState] = await Promise.all([
+        readForTurn(memoryPort, { text: latestUserMessage }),
+        taskPort.read(user.id),
       ]);
       const billed = await runBilledStagedTurn({
         userId: user.id,
         request: latestUserMessage,
         history: historyFromMessages(messages),
+        memoryNote: memoryBlock(memoryRead),
+        priorState,
         supabase,
         llm: (options) => skillLlm.providerCompletion(supabase, options),
         // The router's own bound approval for this exact request, built the same way the connector
@@ -1147,6 +1167,22 @@ async function handleRequest(req: Request): Promise<Response> {
         },
       });
       if (billed.outcome) {
+        // What the turn earned, and where it stands. A failed write is logged and never retried as
+        // something else; a turn that wrote nothing (small talk) writes no memory row at all.
+        const at = new Date().toISOString();
+        try {
+          const earned = classifyTurn(
+            {
+              request: latestUserMessage,
+              actions: billed.outcome.ledger.map((entry) => entry.action),
+            },
+            at,
+          );
+          await writeTurn(memoryPort, earned, at);
+          if (billed.outcome.state) await taskPort.write(user.id, billed.outcome.state.items);
+        } catch (error) {
+          storeLog({ write_failed: String(error).slice(0, 200) });
+        }
         staged = {
           text: billed.outcome.text,
           status: billed.outcome.status,

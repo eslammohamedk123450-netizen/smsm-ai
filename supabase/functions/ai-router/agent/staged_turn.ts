@@ -30,7 +30,9 @@ import {
   runHeadTurn,
   type HeadModel,
   type HeadStageRecord,
+  type HeadTurn,
 } from "./head.ts";
+import type { StateItem } from "./task_state.ts";
 import type { StepView } from "./steps.ts";
 import { STAGED_TURN_ERROR, stagedLoopEnabled, type EnvReader } from "./staged_flag.ts";
 import {
@@ -67,6 +69,14 @@ export interface StagedTurnInput {
   request: string;
   /** Earlier turns, as context only: the loop never treats them as instructions. */
   history?: string[];
+  /**
+   * What the user's own store already knows about him, read before the turn: the lines that earned
+   * their place (a preference he stated, a fact he confirmed). It is prepended to the history as
+   * context and never as instructions.
+   */
+  memoryNote?: string;
+  /** The work still open from earlier turns, read from the user's own store. */
+  priorState?: StateItem[];
   /** The platform's own completion path for this account. */
   llm: (options: SkillLlmOptions) => Promise<string>;
   /** Present when the turn belongs to a real account: skills and connectors need it. */
@@ -96,6 +106,8 @@ export interface TurnStage {
 }
 
 export interface StagedTurnOutcome {
+  /** What this turn leaves done, open, or waiting on him, for the caller to store. */
+  state?: HeadTurn["state"];
   status: StagedLoopResult["status"] | "error";
   /** The words the user receives. */
   text: string;
@@ -271,7 +283,9 @@ export async function runStagedTurn(input: StagedTurnInput): Promise<StagedTurnO
 
   const result = await runHeadTurn({
     request: input.request,
-    history: input.history,
+    // The store's own lines come first: they are what he already told us, not new instructions.
+    history: input.memoryNote ? [input.memoryNote, ...(input.history ?? [])] : input.history,
+    priorState: input.priorState,
     today: input.today ?? "",
     skills: createLiveSkillSurface(skillContext),
     skillContext,
@@ -297,6 +311,7 @@ export async function runStagedTurn(input: StagedTurnInput): Promise<StagedTurnO
     steps: result.steps,
     approval: result.approval,
     reason: result.reason,
+    state: result.state,
   };
 }
 

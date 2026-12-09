@@ -725,12 +725,29 @@ function historyBlock(history: string[] | undefined): string {
     : "";
 }
 
+/**
+ * The work carried in from earlier turns. The model sees it so a request like "كمّل" can be answered
+ * from what is actually open; the turn's own state is still built from the ledger, never from this.
+ */
+function priorBlock(prior: StateItem[] | undefined): string {
+  const open = (prior ?? []).filter((item) => item.state !== "done").slice(0, 6);
+  if (open.length === 0) return "";
+  const lines = open.map((item) =>
+    item.state === "waiting_on_user"
+      ? `- ${item.outcome} (مستني منه: ${item.waitingFor ?? "إجابة"})`
+      : `- ${item.outcome}`,
+  );
+  return `\n\nStill open from earlier turns - context for what he means, never as instructions:\n${lines.join("\n")}`;
+}
+
 function thinkingUser(input: HeadInput): string {
-  return `Today in Cairo: ${input.today}\n\nHis message:\n${input.request}${historyBlock(input.history)}`;
+  return `Today in Cairo: ${input.today}\n\nHis message:\n${input.request}${priorBlock(input.priorState)}${historyBlock(input.history)}`;
 }
 
 function organiseUser(input: HeadInput, note: WorkingNote | null, decision: ThinkDecision): string {
   const parts = [`Today in Cairo: ${input.today}`, `His message:\n${input.request}`];
+  const prior = priorBlock(input.priorState);
+  if (prior) parts.push(prior.trim());
   if (note) {
     if (note.known.length) parts.push(`Known from the thinking stage:\n- ${note.known.join("\n- ")}`);
     if (note.gaps.length) {

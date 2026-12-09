@@ -436,3 +436,24 @@ Deno.test("the approval reaches the skill context untouched", () => {
   const withoutApproval = stagedSkillContext(BASE) as unknown as Record<string, unknown>;
   check(withoutApproval.approval === undefined, "a turn with no approval still carries one");
 });
+
+Deno.test("the store's own lines reach the turn as memory, and the turn hands back where it stands", async () => {
+  const { llm, calls } = scriptedLlm({
+    understand: UNDERSTOOD,
+    organise: TASKS,
+    plan: '[{"task":"t1","skill":"writing.proofread","input":{"text":"التقرير"},"why":"بلخص التقرير"}]',
+    report: "الملخص جاهز.",
+  }, { fallback: "الملخص جاهز." });
+  const outcome = await runStagedTurn({
+    ...BASE,
+    request: "لخص لي التقرير",
+    memoryNote: "اللي عرفه عنك من قبل: من دلوقتي ابعتلي الملخصات في نقاط قصيرة (تفضيل، اتقال 2026-12-09).",
+    priorState: [{ id: "i1", outcome: "مراجعة العقد", state: "open", at: "2026-12-09T10:00:00.000Z" }],
+    llm,
+  });
+
+  const prompt = calls[0]?.messages.map((message) => message.content).join("\n") ?? "";
+  check(prompt.includes("ابعتلي الملخصات في نقاط قصيرة"), "the stored preference never reached the thinking stage");
+  check(prompt.includes("مراجعة العقد"), "the open work from earlier turns never reached the turn");
+  check(outcome.state?.items.some((item) => item.outcome === "مراجعة العقد" && item.state === "open"), JSON.stringify(outcome.state?.items));
+});
