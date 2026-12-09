@@ -45,6 +45,7 @@ import { STAGED_TURN_ERROR, stagedLoopEnabled } from "./agent/staged_flag.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
 import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "../_shared/tool_need.ts";
 import { listUserVaultEntries } from "../_shared/user_vault.ts";
+import { SERVICE_SLOTS, resolveServiceKey } from "../_shared/service_keys.ts";
 
 /** Vault slot keys that mean "this person can spend a web search". */
 const SEARCH_SLOT_KEYS = new Set([
@@ -3190,7 +3191,10 @@ ${evidenceDigest}`]
       if (tool === "web.search") {
         if (!shouldSearchWeb) throw new Error("Live web search was not requested by the user.");
         try {
-          const apiKey = await readTavilyApiKey(supabase);
+          // The person's own key first: a search they granted in their vault is the one to spend,
+          // with its action and its use ceiling. The platform key is the fallback, not the default.
+          const vaultSearchKey = await resolveServiceKey(supabase, user.id, SERVICE_SLOTS.search);
+          const apiKey = vaultSearchKey?.key ?? await readTavilyApiKey(supabase);
           // A live-fact question ("الدولار بكام النهاردة؟") must not be answered
           // from pages published months ago: ask the provider for recent pages.
           const searchResult = await runTavilySearch(apiKey, latestUserMessage, isLiveFactQuery(latestUserMessage) ? "day" : null);
