@@ -7,6 +7,7 @@ import { adminService } from "./admin-service";
 
 export type ModelChoice = {
   id: number;
+  provider_id?: number;
   name: string;
   model_identifier: string;
   provider_name: string;
@@ -17,8 +18,12 @@ export type ModelChoice = {
   capabilities_json?: string | Record<string, unknown> | null;
   health?: { auto_restricted?: boolean } | null;
 };
-type Role = "chat";
-const ROLES: Array<[Role, string, string]> = [["chat", "الدردشة", "الردود اليومية"]];
+type Role = "chat" | "planner";
+const ROLES: Array<[Role, string, string]> = [
+  ["chat", "الدردشة", "الردود اليومية"],
+  ["planner", "المخطط", "وكيل المهام"],
+];
+const EMPTY_CHAINS: Record<Role, number[]> = { chat: [], planner: [] };
 
 function modelSupportsRoute(model: ModelChoice, role: Role): boolean {
   const roles = model.task_roles?.length ? model.task_roles : ["general"];
@@ -34,7 +39,8 @@ function modelSupportsRoute(model: ModelChoice, role: Role): boolean {
     return capabilities.chat !== false
       && !/(embed|embedding|whisper|tts|speech|audio|image|imagen|dall-e|flux|stable-diffusion|kling|seedance|seedream|ideogram|nano-banana|minimax|lyria|transcrib|robotics|deep-research|computer-use|guard|moderation|rerank)/i.test(model.model_identifier);
   }
-  return roles.includes("general") || roles.includes(role) || (role === "worker" && roles.includes("executor"));
+  if (role === "planner") return roles.includes("general") || roles.includes("planner");
+  return roles.includes("general") || roles.includes(role);
 }
 
 function typeLabel(model: ModelChoice): string {
@@ -44,8 +50,8 @@ function typeLabel(model: ModelChoice): string {
 export function RouteModelChainsCard({ models }: { models: ModelChoice[] }) {
   const { colors } = useSulyTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const role: Role = "chat";
-  const [chains, setChains] = useState<Record<Role, number[]>>({ chat: [] });
+  const [role, setRole] = useState<Role>("chat");
+  const [chains, setChains] = useState<Record<Role, number[]>>({ ...EMPTY_CHAINS });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -62,8 +68,11 @@ export function RouteModelChainsCard({ models }: { models: ModelChoice[] }) {
     setLoading(true); setError(null);
     try {
       const rows = await adminService.getRouteModelAssignments();
-      const next: Record<Role, number[]> = { chat: [] };
-      for (const row of rows) if (row.route_role === "chat" && row.enabled) next.chat.push(Number(row.model_id));
+      const next: Record<Role, number[]> = { chat: [], planner: [] };
+      for (const row of rows) {
+        const key = row.route_role as Role;
+        if (key in next && row.enabled) next[key].push(Number(row.model_id));
+      }
       setChains(next);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "تعذر تحميل سلاسل التوجيه. طبّق migration 063 أولاً.");
@@ -73,9 +82,10 @@ export function RouteModelChainsCard({ models }: { models: ModelChoice[] }) {
 
   const save = async (nextIds: number[]) => {
     setSaving(true); setError(null); setNotice(null);
+    const target = role;
     try {
-      await adminService.saveRouteModelAssignments(role, nextIds);
-      setChains((current) => ({ ...current, [role]: nextIds }));
+      await adminService.saveRouteModelAssignments(target, nextIds);
+      setChains((current) => ({ ...current, [target]: nextIds }));
       setNotice("تم حفظ ترتيب هذه السلسلة.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر حفظ ترتيب السلسلة."); }
     finally { setSaving(false); }
@@ -91,15 +101,16 @@ export function RouteModelChainsCard({ models }: { models: ModelChoice[] }) {
   const remove = (modelId: number) => { if (currentIds.length > 1) void save(currentIds.filter((id) => id !== modelId)); };
 
   return <View style={styles.card}>
-    <View style={styles.heading}><View style={styles.headingCopy}><Text style={styles.title}>أولوية نماذج الشات</Text><Text style={styles.help}>كل رسالة تبدأ بالنموذج الأول فورًا. عند فشله ينتقل النظام للنموذج التالي بالترتيب، ويتوقف عند أول رد صالح. يمكنك ترتيب حتى 5 نماذج.</Text></View><Text style={styles.badge}>متسلسل</Text></View>
+    <View style={styles.heading}><View style={styles.headingCopy}><Text style={styles.title}>أولوية النماذج لكل دور</Text><Text style={styles.help}>كل رسالة تبدأ بالنموذج الأول فورًا. عند فشله ينتقل النظام للنموذج التالي بالترتيب، ويتوقف عند أول رد صالح. يمكنك ترتيب حتى 5 نماذج لكل دور.</Text></View><Text style={styles.badge}>متسلسل</Text></View>
+    <View style={styles.roleRow}>{ROLES.map(([value, label, hint]) => <Pressable key={value} onPress={() => setRole(value)} style={[styles.roleChip, role === value && styles.roleChipActive]}><Text style={[styles.roleLabel, role === value && styles.roleLabelActive]}>{label}</Text><Text style={styles.roleHint}>{hint}</Text></Pressable>)}</View>
     {loading ? <ActivityIndicator color={colors.primary} /> : <>
       <View style={styles.chainHeader}><Text style={styles.sectionTitle}>{ROLES.find(([value]) => value === role)?.[1]} · ترتيب الأولوية</Text><Text style={styles.chainMeta}>{currentModels.length} نموذج</Text></View>
       {currentModels.length === 0 ? <Text style={styles.empty}>لا توجد سلسلة محفوظة لهذا الدور بعد.</Text> : currentModels.map((model, index) => <View key={model.id} style={styles.chainRow}><View style={styles.priority}><Text style={styles.priorityText}>{index + 1}</Text></View><View style={styles.modelCopy}><Text style={styles.modelName}>{model.name}</Text><Text style={styles.modelMeta}>{model.provider_name} · {typeLabel(model)} · {model.model_identifier}</Text></View><Pressable onPress={() => move(index, 1)} disabled={saving || index === currentModels.length - 1} style={styles.iconButton}><Text style={styles.iconText}>↓</Text></Pressable><Pressable onPress={() => move(index, -1)} disabled={saving || index === 0} style={styles.iconButton}><Text style={styles.iconText}>↑</Text></Pressable><Pressable onPress={() => remove(model.id)} disabled={saving || currentIds.length <= 1} style={styles.removeButton}><Text style={styles.removeText}>إزالة</Text></Pressable></View>)}
       {currentIds.length < 5 ? <>
         <Text style={styles.addTitle}>{currentIds.length === 0 ? "إضافة أول نموذج" : "إضافة نموذج آخر"}</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.addRow}>{availableToAdd.map((model) => <Pressable key={model.id} onPress={() => add(model.id)} disabled={saving} style={styles.addChip}><Text style={styles.addText}>+ {model.name}</Text><Text style={styles.addMeta}>{model.provider_name} · {typeLabel(model)}</Text></Pressable>)}</ScrollView>
-        {availableToAdd.length === 0 ? <Text style={styles.empty}>لا توجد نماذج شات مؤهلة أخرى.</Text> : null}
-      </> : <Text style={styles.empty}>تم الوصول إلى الحد الأقصى: 5 نماذج في ترتيب الشات.</Text>}
+        {availableToAdd.length === 0 ? <Text style={styles.empty}>لا توجد نماذج مؤهلة أخرى لهذا الدور.</Text> : null}
+      </> : <Text style={styles.empty}>تم الوصول إلى الحد الأقصى: 5 نماذج في السلسلة.</Text>}
     </>}
     {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
     {notice ? <Text style={styles.notice}>{notice}</Text> : null}

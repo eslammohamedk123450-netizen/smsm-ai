@@ -88,6 +88,53 @@ function modelTestMessage(result: { status: "success" | "error"; duration_ms: nu
   }
 }
 
+/** A PostgREST 404 for a missing function, which is the one failure the catalogue can work around. */
+function isMissingFunction(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === "PGRST202" || code === "42883";
+}
+
+/**
+ * The unified registry wants UUID ids from a table this database does not have.
+ * Rather than fail the whole screen, build the same list from ai_models, which
+ * is where the router actually reads its models from. Marked as legacy in the
+ * UI so nobody mistakes it for the capability registry.
+ */
+function legacyRegistryRows(
+  models: ModelChoice[],
+  providerById: Map<number, { name: string; provider_type: string; enabled: boolean }>,
+  healthByModel: Map<number, { restricted: boolean; lastStatus: string | null }>,
+): RegistryModel[] {
+  return models.map((model) => {
+    const provider = providerById.get(Number(model.provider_id));
+    const health = healthByModel.get(Number(model.id));
+    const operational_state: OperationalState = !model.enabled || provider?.enabled === false
+      ? "disabled"
+      : health?.restricted
+        ? "restricted"
+        : "active";
+    return {
+      model_id: `legacy-chat-${model.id}`,
+      provider_id: Number(model.provider_id),
+      provider_name: provider?.name ?? model.provider_name ?? null,
+      provider_type: provider?.provider_type ?? null,
+      provider_enabled: provider?.enabled === true,
+      service_type: "chat",
+      model_identifier: String(model.model_identifier ?? ""),
+      display_name: String(model.name ?? model.model_identifier ?? ""),
+      lifecycle_state: "active",
+      legacy_chat_model_id: Number(model.id),
+      legacy_media_model_id: null,
+      capability_key: null,
+      review_status: null,
+      vendor_claim_status: null,
+      provider_test_status: null,
+      suly_test_status: null,
+      operational_state,
+    };
+  });
+}
+
 function capabilityKeys(rows: RegistryModel[]): Map<string, Set<string>> {
   const result = new Map<string, Set<string>>();
   for (const row of rows) {
@@ -128,6 +175,7 @@ export function ModelRegistryCatalogScreen() {
   const [capability, setCapability] = useState("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [catalogSource, setCatalogSource] = useState<"unified" | "legacy">("unified");
 
   const load = useCallback(async (preserveScreen = false) => {
     if (!preserveScreen) {
@@ -146,7 +194,9 @@ export function ModelRegistryCatalogScreen() {
         adminService.getMediaModelPriceVersions().catch(() => []),
         adminService.getModelsOverview().catch(() => ({ models: [] })),
       ]);
-      if (registry.error) throw registry.error;
+      // The unified registry may simply not exist on this database yet.
+      const unifiedMissing = isMissingFunction(registry.error);
+      if (registry.error && !unifiedMissing) throw registry.error;
       if (providers.error) throw providers.error;
       const providerById = new Map<number, { name: string; provider_type: string; enabled: boolean }>(
         ((providers.data ?? []) as Array<{ id: number; name: string; provider_type: string; enabled: boolean }>).map((item) => [Number(item.id), { name: String(item.name ?? "—"), provider_type: String(item.provider_type ?? "—"), enabled: item.enabled === true }])
@@ -182,7 +232,11 @@ export function ModelRegistryCatalogScreen() {
       });
       // Disabled provider keys are absent from every registry view and filter.
       const visibleRows = normalizedRows.filter((model) => providerById.get(Number(model.provider_id))?.enabled === true);
-      setRows(visibleRows.sort((a, b) => a.display_name.localeCompare(b.display_name)));
+      const catalogRows = unifiedMissing
+        ? legacyRegistryRows((modelOverview.models ?? []) as ModelChoice[], providerById, healthByModel)
+        : visibleRows;
+      setRows(catalogRows.sort((a, b) => a.display_name.localeCompare(b.display_name)));
+      setCatalogSource(unifiedMissing ? "legacy" : "unified");
       setRoutingModels((modelOverview.models ?? []) as ModelChoice[]);
       const priceMap = new Map<number, { input: number; output: number }>();
       for (const price of (priceRows ?? []) as Array<{ model_id: number; provider_input_cost_egp_per_million: number; provider_output_cost_egp_per_million: number }>) priceMap.set(Number(price.model_id), { input: Number(price.provider_input_cost_egp_per_million), output: Number(price.provider_output_cost_egp_per_million) });
@@ -318,6 +372,11 @@ export function ModelRegistryCatalogScreen() {
       <Text style={styles.title}>نماذج التطبيق</Text>
       <Text style={styles.subtitle}>كل النماذج المسجلة في سجل التطبيق، بما فيها النص والصور والفيديو والصوت، مع حالة التشغيل واسم المزود/المفتاح المرتبط.</Text>
     </View>
+
+    {catalogSource === "legacy" ? <View style={styles.legacyNotice}>
+      <Text style={styles.legacyNoticeTitle}>الكتالوج المبسّط</Text>
+      <Text style={styles.legacyNoticeText}>سجل القدرات الموحّد غير متاح على قاعدة البيانات هذه، فالقائمة مبنية مباشرة على جدول النماذج: الاسم والمعرّف والحالة والأدوار والمستويات. القدرات التفصيلية وتقييمات المراجعة غير متاحة هنا، أما اختيار النماذج لكل دور فيعمل كما هو.</Text>
+    </View> : null}
 
     <RouteModelChainsCard models={routingModels} />
     <View style={styles.modelPageActions}><Pressable accessibilityRole="button" onPress={() => setMediaEditorOpen(true)} style={styles.detailLink}><Ionicons name="add-circle-outline" size={15} color={colors.primary}/><Text style={styles.detailLinkText}>إضافة / تعديل نموذج صور</Text></Pressable></View>
@@ -550,6 +609,7 @@ export function ModelRegistryCatalogScreen() {
 }
 
 const createStyles = (c: ThemePalette) => StyleSheet.create({
+  legacyNotice: { borderWidth: 1, borderColor: c.primary, borderRadius: 12, padding: 12, gap: 4, backgroundColor: c.surface }, legacyNoticeTitle: { color: c.primary, fontWeight: "900", fontSize: 12, textAlign: "right" }, legacyNoticeText: { color: c.textSecondary, fontSize: 10, lineHeight: 16, textAlign: "right" },
   screen: { flex: 1, backgroundColor: c.background },
   fullPageDetail: { flex: 1, backgroundColor: c.background, padding: 14, paddingTop: 28 },
   content: { padding: 14, gap: 12, paddingBottom: 36 },
