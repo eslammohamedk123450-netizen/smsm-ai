@@ -553,6 +553,12 @@ export default function VaultScreen() {
             <StatTile icon="arrow-down-circle-outline" value={String(pendingDeposits)} label="مستني قرارك" />
           </View>
 
+          <SecondaryButton
+            label="صحة المفاتيح"
+            icon="pulse-outline"
+            onPress={() => router.push("/key-health" as never)}
+          />
+
           <SearchField value={query} onChangeText={setQuery} placeholder="دوّر على سر أو جهة" />
 
           {error ? <Text style={[kit.errorText, { color: colors.error }]}>{error}</Text> : null}
