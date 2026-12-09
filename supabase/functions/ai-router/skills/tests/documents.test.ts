@@ -75,21 +75,30 @@ Deno.test("document.presentation: every slide the user gave is in the deck", asy
   }
 });
 
-Deno.test("document.presentation: a slide with a single point still reaches the deck", async () => {
+Deno.test("document.presentation: a single point becomes a statement slide, not a dropped one", async () => {
   const { ctx, capture } = stubCtx();
   const result = await runSkill(
     "document.presentation",
-    { title: "عرض تجريبي", slides: [{ title: "المشكلة", bullets: ["بطء التسليم: سببان"] }, { title: "الحل", bullets: ["أتمتة"] }] },
+    {
+      title: "عرض تجريبي",
+      slides: [
+        { title: "المشكلة", bullets: ["بطء التسليم: سببان"] },
+        { title: "الحل", bullets: ["أتمتة"] },
+        { title: "الخلاصة" },
+      ],
+    },
     ctx,
   );
   assertEquals(result.ok, true, result.text);
   const parts = zipNames(capture.uploads[0].bytes).filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name));
+  // A cover, one slide for each of the three the user gave, and a closing slide.
+  assertEquals(parts.length, 5, `the deck has ${parts.length} slides`);
   let deck = "";
   for (const part of parts) deck += await unzipEntry(capture.uploads[0].bytes, part);
-  assert(deck.includes("المشكلة"), `a slide with one point vanished (${parts.length} slides in the file)`);
-  assert(deck.includes("الحل"), `a slide with one point vanished (${parts.length} slides in the file)`);
+  for (const text of ["المشكلة", "بطء التسليم", "الحل", "أتمتة", "الخلاصة"]) {
+    assert(deck.includes(text), `the deck dropped «${text}»`);
+  }
 });
-
 Deno.test("document.presentation: no slides is refused", async () => {
   const { ctx } = stubCtx();
   const result = await runSkill("document.presentation", { title: "بلا شرائح", slides: [] }, ctx);

@@ -49,9 +49,14 @@ export function slides(input: { title: string; subtitle?: string; slides: Simple
       if (cardSlide) built.push(cardSlide);
       continue;
     }
+    // A slide with one point gets the statement layout: large type and the accent rule under it.
+    // It used to go to the grid layout with a single item, which grid refuses (it needs two), so
+    // every thin slide vanished from the deck while the skill still reported success.
     const text = (points[0] ?? slide.body ?? "").trim();
-    const gridSlide = coerceSlide({ title, items: [{ title: title || "ملاحظة", body: text || title }] }, "grid");
-    if (gridSlide) built.push(gridSlide);
+    const statement = text
+      ? coerceSlide({ kicker: title, statement: text }, "statement")
+      : coerceSlide({ statement: title }, "statement");
+    if (statement) built.push(statement);
   }
   const closing = coerceSlide({ title: "شكراً" }, "closing");
   if (closing) built.push(closing);
@@ -65,5 +70,5 @@ export async function pdf(title: string, content: string, options: { toc?: boole
 }
 
 export function slideLayouts(): SlideLayout[] {
-  return ["hero", "agenda", "cards", "stat", "columns", "timeline", "compare", "quote", "grid", "closing"];
+  return ["hero", "agenda", "cards", "stat", "columns", "timeline", "compare", "quote", "grid", "statement", "closing"];
 }

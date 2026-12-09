@@ -7,8 +7,8 @@ import type { GateFile } from "./gate.ts";
 
 export const SKILL_GATE: GateFile = {
   "version": 1,
-  "generatedAt": "2026-12-09T13:35:54.533Z",
-  "runMs": 4912,
+  "generatedAt": "2026-12-09T13:38:02.399Z",
+  "runMs": 5152,
   "deno": "2.9.8",
   "verified": [
     {
@@ -22,7 +22,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "writing.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "writing.proofread",
@@ -35,7 +35,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "writing.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "writing.tashkeel",
@@ -47,7 +47,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "writing.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "writing.formal_email",
@@ -59,7 +59,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "writing.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "writing.social_post",
@@ -71,7 +71,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "writing.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "writing.ad_copy",
@@ -83,7 +83,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "writing.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "writing.cover_letter",
@@ -95,7 +95,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "writing.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "writing.official_request",
@@ -107,7 +107,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "writing.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "writing.application",
@@ -119,7 +119,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "writing.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "writing.content_ideas",
@@ -131,11 +131,11 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "writing.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "document.word",
-      "fingerprint": "c1c4a1bebe2861b5c013b34e9d455762f32be9679aea246a0dff18f34ed5b5b0",
+      "fingerprint": "cdfb1d82c496a743e4262e1f23ab1251bf087bda28c3b18b230e630f48c4d220",
       "tests": [
         "document.word: builds a real docx and returns one link",
         "document.word: empty content is refused, not built"
@@ -143,11 +143,11 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "documents.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "document.excel",
-      "fingerprint": "e6dc5a103900287d4d854a695e2f6dcb7aad26d1c12c51deff8124e2ad26e73c",
+      "fingerprint": "860562ddf2959e49710c8fea83ed6c173f75a245978fc323d9cb148dbec7cca2",
       "tests": [
         "document.excel: builds a real xlsx with the user's rows",
         "document.excel: a sheet with no rows is refused"
@@ -155,18 +155,31 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "documents.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
+    },
+    {
+      "id": "document.presentation",
+      "fingerprint": "fef928e1ec2d3231ad55ee5050fd84c7bea51114da3312695643caaf633e54e5",
+      "tests": [
+        "document.presentation: every slide the user gave is in the deck",
+        "document.presentation: a single point becomes a statement slide, not a dropped one",
+        "document.presentation: no slides is refused"
+      ],
+      "files": [
+        "documents.test.ts"
+      ],
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "document.pdf",
-      "fingerprint": "3049b3b2ca07f0dccd23fdaa2d2466719870aaefded59b9e7fb06c992a4f4f9b",
+      "fingerprint": "adf12ede68a45c769680ab25f7fced60eb06b055e48ecf5f7e685017d7788a09",
       "tests": [
         "document.pdf: builds a real PDF with the Arabic font embedded"
       ],
       "files": [
         "documents.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "reading.link_summary",
@@ -177,7 +190,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "reading.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "reading.pdf_text",
@@ -188,7 +201,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "reading.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "reading.ocr",
@@ -199,7 +212,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "reading.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "reading.invoice_extract",
@@ -210,7 +223,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "reading.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "cv.write",
@@ -222,7 +235,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "cv.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "cv.match",
@@ -233,7 +246,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "cv.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "cv.tailor",
@@ -244,7 +257,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "cv.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "study.summary",
@@ -255,7 +268,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "study.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "study.flashcards",
@@ -266,7 +279,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "study.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "study.quiz",
@@ -277,7 +290,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "study.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "study.explain",
@@ -288,7 +301,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "study.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "study.plan",
@@ -299,7 +312,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "study.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "research.deep_search",
@@ -311,7 +324,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "research.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "voice.meeting_notes",
@@ -322,7 +335,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "voice.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "voice.voice_summary",
@@ -333,7 +346,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "voice.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "voice.notes",
@@ -344,7 +357,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "voice.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "voice.interview",
@@ -355,7 +368,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "voice.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "design.image_prompt",
@@ -366,7 +379,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "design.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "design.infographic",
@@ -378,7 +391,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "design.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "design.logo_svg",
@@ -390,7 +403,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "design.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     },
     {
       "id": "montage.plan",
@@ -403,19 +416,8 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "montage.test.ts"
       ],
-      "at": "2026-12-09T13:35:54.533Z"
+      "at": "2026-12-09T13:38:02.399Z"
     }
   ],
-  "refused": [
-    {
-      "id": "document.presentation",
-      "reason": "test_failed",
-      "tests": [
-        "document.presentation: every slide the user gave is in the deck",
-        "document.presentation: a slide with a single point still reaches the deck",
-        "document.presentation: no slides is refused"
-      ],
-      "detail": "Uncaught AssertionError: a slide with one point vanished (2 slides in the file)"
-    }
-  ]
+  "refused": []
 };
