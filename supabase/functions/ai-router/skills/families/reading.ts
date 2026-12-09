@@ -215,9 +215,66 @@ const INVOICE_ACCOUNT_SLOT: ServiceSlot = {
 const INVOICE_KEY_SLOT: ServiceSlot = {
   slotKey: "veryfi_api_key",
   actionKey: "read",
-  attempts: [{ slotKey: "veryfi_api_key", actionKey: "read" }, { slotKey: "veryfi", actionKey: "read" }],
+  attempts: [{ slotKey: "veryfi_api_key", actionKey: "read" }],
   env: ["VERYFI_API_KEY"],
 };
+/**
+ * The document service authenticates as `apikey USERNAME:API_KEY`, and the username is not the
+ * client id. A person's vault can hold that username in a slot of its own, or inside the one entry
+ * that carries the whole credential; both shapes are read, and neither is rewritten.
+ */
+const INVOICE_USERNAME_SLOT: ServiceSlot = {
+  slotKey: "veryfi_username",
+  actionKey: "read",
+  attempts: [{ slotKey: "veryfi_username", actionKey: "read" }],
+  env: ["VERYFI_USERNAME"],
+};
+
+export type InvoiceCredential = { clientId: string; username: string; apiKey: string };
+
+/** A single vault entry that carries the whole credential as JSON, which is how the vault's
+ *  deposits arrive. Anything that is not that shape comes back as null and is read as a plain
+ *  value instead. */
+export function credentialFromJson(raw: string): Partial<InvoiceCredential> | null {
+  const text = String(raw ?? "").trim();
+  if (!text.startsWith("{")) return null;
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const pick = (...names: string[]) => {
+    for (const name of names) {
+      const value = parsed[name];
+      if (typeof value === "string" && value.trim()) return value.trim();
+    }
+    return "";
+  };
+  return {
+    clientId: pick("client_id", "clientId", "CLIENT_ID"),
+    username: pick("username", "user", "USERNAME"),
+    apiKey: pick("api_key", "apiKey", "API_KEY"),
+  };
+}
+
+/** The three parts the document service wants, from either vault shape: one JSON entry, or the
+ *  separate slots. Never throws, and never returns a half credential it cannot use. */
+export async function resolveInvoiceCredential(ctx: SkillContext): Promise<InvoiceCredential | null> {
+  const account = await resolveServiceKey(ctx.supabase, ctx.userId, INVOICE_ACCOUNT_SLOT);
+  const secret = await resolveServiceKey(ctx.supabase, ctx.userId, INVOICE_KEY_SLOT);
+  const bundled = account?.key ? credentialFromJson(account.key) : null;
+  const clientId = bundled ? bundled.clientId ?? "" : account?.key ?? "";
+  const apiKey = bundled ? bundled.apiKey ?? "" : secret?.key ?? "";
+  let username = bundled?.username ?? "";
+  if (!username) {
+    const usernameSlot = await resolveServiceKey(ctx.supabase, ctx.userId, INVOICE_USERNAME_SLOT);
+    username = usernameSlot?.key?.trim() ?? "";
+  }
+  if (!clientId.trim() || !apiKey.trim()) return null;
+  return { clientId: clientId.trim(), username: username.trim(), apiKey: apiKey.trim() };
+}
 
 /** The five things the person asked for, in the order they read them. */
 export function invoiceLines(data: any): string[] {
@@ -400,12 +457,17 @@ export const READING_SKILLS: SkillSpec[] = [
     run: async (input, ctx) => {
       const url = safeHttpUrl(input.url);
       if (!url) return fail("الرابط غير صالح أو ليس رابطاً عاماً.", "bad_url");
-      const account = await resolveServiceKey(ctx.supabase, ctx.userId, INVOICE_ACCOUNT_SLOT);
-      const secret = await resolveServiceKey(ctx.supabase, ctx.userId, INVOICE_KEY_SLOT);
-      if (!account?.key || !secret?.key) {
+      const credential = await resolveInvoiceCredential(ctx);
+      if (!credential) {
         return fail(
           "استخراج الفواتير مش متظبّط: مفيش مفتاح لخدمة قراءة المستندات عندي. ضيفه من صفحة المفاتيح وأنا أستخرج البيانات. مش هأقرا أرقام من الصورة بالتخمين.",
           "provider_not_configured",
+        );
+      }
+      if (!credential.username) {
+        return fail(
+          "المفتاح اللي في الخزنة ناقصه جزء: الخدمة عايزة اسم المستخدم بتاعها كمان، مش المفتاح بس. ضيفه من صفحة المفاتيح وأنا أعيد القراءة.",
+          "provider_username_missing",
         );
       }
       const fetchImpl = ctx.httpFetch ?? fetch;
@@ -415,8 +477,8 @@ export const READING_SKILLS: SkillSpec[] = [
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            "CLIENT-ID": account.key,
-            Authorization: `apikey ${account.key}:${secret.key}`,
+            "CLIENT-ID": credential.clientId,
+            Authorization: `apikey ${credential.username}:${credential.apiKey}`,
           },
           body: JSON.stringify({ file_url: url.toString(), auto_delete: true }),
         });

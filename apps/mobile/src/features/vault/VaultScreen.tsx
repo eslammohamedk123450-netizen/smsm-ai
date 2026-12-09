@@ -8,6 +8,7 @@ import { AppLogo } from "../../components/ui/AppLogo";
 import { useAuth } from "../auth/auth-provider";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import { useToast } from "../../components/ui/Toast";
+import { liveGrants, personFacingNote, plainAction, splitDeposits } from "./vault-copy";
 import { slugifySlotKey, vaultService, type VaultDeposit, type VaultDepositPartyRow, type VaultEntry, type VaultGrant, type VaultPermissionRequest } from "./vault-service";
 import {
   Chip,
@@ -264,7 +265,12 @@ export default function VaultScreen() {
   };
 
   const activeGrants = grants.filter((grant) => grant.status === "active");
-  const pendingDeposits = deposits.filter((deposit) => deposit.state === "pending").length;
+  const entrySlots = useMemo(() => new Set(entries.map((entry) => entry.slotKey)), [entries]);
+  const depositSplit = splitDeposits(deposits, entrySlots);
+  const workingGrants = liveGrants(activeGrants, entrySlots);
+  // What is waiting for him is a decision he can actually make: a deposit for a service he already
+  // has a key for cannot be adopted under that name, so it is history, not a question.
+  const pendingDeposits = depositSplit.pendingWaiting;
   const searching = query.trim().length > 0;
   const needle = query.trim().toLowerCase();
 
@@ -280,7 +286,7 @@ export default function VaultScreen() {
     : entries;
   const visibleDeposits = searching
     ? deposits.filter((deposit) => matches(deposit.service, deposit.account, deposit.partyLabel, deposit.note))
-    : deposits;
+    : [...depositSplit.waiting, ...depositSplit.duplicates];
   const visibleParties = searching ? parties.filter((party) => matches(party.label)) : parties;
   const visibleGrants = searching ? grants.filter((grant) => matches(grant.label, grant.actionKey)) : grants;
   const visibleRequests = searching ? requests.filter((request) => matches(request.label, request.actionKey)) : requests;
@@ -355,13 +361,12 @@ export default function VaultScreen() {
             </View>
             <View style={[kit.entryTitleBlock, { ...kit.rowStyle }]}>
               <Text style={[kit.rowTitle, { color: colors.textPrimary, textAlign: kit.align }]} numberOfLines={1}>{entry.label}</Text>
-              <Text style={[kit.rowCode, { color: colors.textMuted }]} numberOfLines={1}>{entry.slotKey}</Text>
             </View>
             <IconButton icon="trash-outline" accessibilityLabel={`حذف ${entry.label}`} onPress={() => removeEntry(entry)} disabled={busy === entry.slotKey} />
           </View>
           <View style={[kit.chipRow, { ...kit.rowStyle }]}>
             <Chip icon="repeat-outline" label={`${entry.usesCount} من ${entry.maxUses} استخدام`} />
-            {entry.allowedActions.map((action) => <Chip key={action} label={action} mono />)}
+            {entry.allowedActions.map((action) => <Chip key={action} label={plainAction(action)} />)}
           </View>
         </View>
       ))}
@@ -371,7 +376,7 @@ export default function VaultScreen() {
   const depositsCard = (
     <SectionCard icon="arrow-down-circle-outline" title="إيداعات من برّه" count={pendingDeposits}>
       <Hint>
-        جهة برّه تودع سر في خزنتك وما تقراش حاجة منها. اللي يوصل يفضل مستني لحد ما تقبله أنت وتحدد يتستخدم في إيه.
+        جهة برّه تودع سر في خزنتك وما تقراش حاجة منها. اللي يوصل يفضل مستني لحد ما تقبله أنت وتحدد يتستخدم في إيه. اللي جه لخدمة عندك مفتاح لها بيتحط تحت «مكرر» ومش مستني منك حاجة.
       </Hint>
 
       {!loading && visibleDeposits.length === 0 ? (
@@ -382,20 +387,22 @@ export default function VaultScreen() {
         )
       ) : null}
 
-      {visibleDeposits.map((deposit, index) => (
+      {visibleDeposits.map((deposit, index) => {
+        const duplicate = deposit.state === "pending" && entrySlots.has(deposit.service);
+        return (
         <View key={deposit.depositId} style={[kit.rowStack, index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider }]}>
           <View style={[kit.rowTitleLine, { ...kit.rowStyle }]}>
             <Text style={[kit.rowTitle, { color: colors.textPrimary, textAlign: kit.align }]} numberOfLines={1}>
               {deposit.service} — {deposit.account}
             </Text>
             {deposit.state === "pending"
-              ? <Chip label="مستني قرارك" tone="pending" />
+              ? (duplicate ? <Chip label="مكرر" tone="muted" /> : <Chip label="مستني قرارك" tone="pending" />)
               : <Chip label={deposit.state === "adopted" ? "مقبول" : "محذوف"} />}
           </View>
           <Text style={[kit.rowMeta, { color: colors.textMuted, textAlign: kit.align }]}>
             من {deposit.partyLabel} · {formatShortDate(deposit.createdAt)} · {deposit.valueLength} حرف
           </Text>
-          {deposit.note ? <Text style={[kit.rowMeta, { color: colors.textSecondary, textAlign: kit.align }]}>{deposit.note}</Text> : null}
+          {personFacingNote(deposit.note) ? <Text style={[kit.rowMeta, { color: colors.textSecondary, textAlign: kit.align }]}>{personFacingNote(deposit.note)}</Text> : null}
 
           {adoptFor === deposit.depositId ? (
             <View style={kit.form}>
@@ -416,14 +423,15 @@ export default function VaultScreen() {
                 <SecondaryButton label="إلغاء" onPress={() => setAdoptFor(null)} />
               </View>
             </View>
-          ) : deposit.state === "pending" ? (
+          ) : deposit.state === "pending" && !duplicate ? (
             <View style={[kit.actionRow, { ...kit.rowStyle }]}>
               <SecondaryButton label="اقبله في الخزنة" icon="checkmark-circle-outline" onPress={() => startAdopt(deposit)} />
               <SecondaryButton label="امسح" icon="trash-outline" onPress={() => void discard(deposit)} disabled={busy === deposit.depositId} />
             </View>
           ) : null}
         </View>
-      ))}
+        );
+      })}
 
       <View style={[kit.subSection, { borderTopColor: colors.divider }]}>
         <View style={[kit.rowTitleLine, { ...kit.rowStyle }]}>
@@ -480,7 +488,7 @@ export default function VaultScreen() {
   );
 
   const grantsCard = (
-    <SectionCard icon="finger-print-outline" title="الأذونات" count={activeGrants.length}>
+    <SectionCard icon="finger-print-outline" title="الأذونات" count={workingGrants.length}>
       {!loading && visibleGrants.length === 0 ? (
         <EmptyState
           icon="finger-print-outline"
@@ -494,13 +502,16 @@ export default function VaultScreen() {
             <View style={[kit.entryTitleBlock, { ...kit.rowStyle }]}>
               <Text style={[kit.rowTitle, { color: colors.textPrimary, textAlign: kit.align }]} numberOfLines={1}>{grant.label}</Text>
               <Chip label={STATUS_LABEL[grant.status]} tone={grant.status === "active" ? "strong" : "muted"} />
+              {grant.status === "active" && !entrySlots.has(grant.slotKey)
+                ? <Chip label="السر مش موجود" tone="muted" />
+                : null}
             </View>
             {grant.status === "active" ? (
               <IconButton icon="close-circle-outline" accessibilityLabel={`الغِ إذن ${grant.actionKey}`} onPress={() => revoke(grant)} disabled={busy === grant.grantId} />
             ) : null}
           </View>
           <View style={[kit.chipRow, { ...kit.rowStyle }]}>
-            <Chip label={grant.actionKey} mono />
+            <Chip label={plainAction(grant.actionKey)} />
             <Chip icon="time-outline" label={grant.scope === "once" ? "مرة واحدة" : "دايمًا"} />
             <Chip label={`${grant.usesCount} من ${grant.usesLimit}`} />
             <Chip
@@ -526,7 +537,7 @@ export default function VaultScreen() {
               <Chip label={REQUEST_STATE_LABEL[request.state] ?? "منتهي"} />
             </View>
             <View style={[kit.chipRow, { ...kit.rowStyle }]}>
-              <Chip label={request.actionKey} mono />
+              <Chip label={plainAction(request.actionKey)} />
               <Chip label={formatShortDate(request.createdAt)} />
             </View>
             {request.reason ? <Text style={[kit.rowMeta, { color: colors.textMuted, textAlign: kit.align }]}>{request.reason}</Text> : null}
@@ -550,7 +561,7 @@ export default function VaultScreen() {
 
           <View style={[kit.statsRow, kit.rowStyle, wide && kit.statsRowWide]}>
             <StatTile icon="key-outline" value={String(entries.length)} label="سر محفوظ" />
-            <StatTile icon="finger-print-outline" value={String(activeGrants.length)} label="إذن شغال" />
+            <StatTile icon="finger-print-outline" value={String(workingGrants.length)} label="إذن شغال" />
             <StatTile icon="arrow-down-circle-outline" value={String(pendingDeposits)} label="مستني قرارك" />
           </View>
 

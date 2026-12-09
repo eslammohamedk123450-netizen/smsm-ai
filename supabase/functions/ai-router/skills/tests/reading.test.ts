@@ -142,7 +142,7 @@ const INVOICE = {
 };
 
 Deno.test("reading.invoice_extract: the vault key is used, and the five fields come back for an image and for a PDF", async () => {
-  const secrets = { veryfi: "client-123", veryfi_api_key: "secret-456" };
+  const secrets = { veryfi: "client-123", veryfi_api_key: "secret-456", veryfi_username: "videocband" };
   const bodies: any[] = [];
   const headers: any[] = [];
   for (const url of ["https://example.com/receipt.jpg", "https://example.com/invoice.pdf"]) {
@@ -166,6 +166,11 @@ Deno.test("reading.invoice_extract: the vault key is used, and the five fields c
     assertEquals(/veryfi/i.test(result.text), false, "a vendor name reached the person");
     assertEquals(bodies[bodies.length - 1].file_url, url);
     assertEquals(headers[headers.length - 1]["CLIENT-ID"], "client-123");
+    assertEquals(
+      headers[headers.length - 1]["Authorization"],
+      "apikey videocband:secret-456",
+      "the service wants the username before the key, not the client id",
+    );
   }
 });
 
@@ -196,11 +201,50 @@ Deno.test("reading.invoice_extract: without a key it refuses rather than reading
   }
 });
 
+Deno.test("reading.invoice_extract: one vault entry holding the whole credential is read as it is", async () => {
+  // The shape a deposit leaves behind: a single slot whose value is the credential as JSON. The
+  // header below is the one the live service accepted, with the client id kept apart from the
+  // username - sending the client id as the username is what returned 401 Not Authorized.
+  const bundled = JSON.stringify({ client_id: "vrfCclientid", username: "videocband", api_key: "5582apikey" });
+  const headers: any[] = [];
+  const { ctx } = stubCtx();
+  const result = await runSkill("reading.invoice_extract", { url: "https://example.com/receipt.jpg" }, {
+    ...ctx,
+    supabase: fakeBackend({ secrets: { veryfi: bundled } }) as never,
+    httpFetch: (async (_input: any, init: any) => {
+      headers.push(init?.headers ?? {});
+      return new Response(JSON.stringify(INVOICE), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch,
+  });
+  assertEquals(result.ok, true, result.text);
+  assertEquals(headers[0]["CLIENT-ID"], "vrfCclientid");
+  assertEquals(headers[0]["Authorization"], "apikey videocband:5582apikey");
+});
+
+Deno.test("reading.invoice_extract: a credential with no username refuses and says which part is missing", async () => {
+  const bundled = JSON.stringify({ client_id: "vrfCclientid", api_key: "5582apikey" });
+  let fetched = 0;
+  const { ctx } = stubCtx();
+  const result = await runSkill("reading.invoice_extract", { url: "https://example.com/receipt.jpg" }, {
+    ...ctx,
+    supabase: fakeBackend({ secrets: { veryfi: bundled } }) as never,
+    httpFetch: (async () => {
+      fetched += 1;
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch,
+  });
+  assertEquals(result.ok, false);
+  assertEquals(result.refused, "provider_username_missing");
+  assertEquals(fetched, 0, "a call was made with a credential that cannot work");
+  assert(result.text.includes("اسم المستخدم"), result.text);
+  assertEquals(/veryfi/i.test(result.text), false, "a vendor name reached the person");
+});
+
 Deno.test("reading.invoice_extract: a document with no figures comes back as a refusal, not as empty fields", async () => {
   const { ctx } = stubCtx();
   const result = await runSkill("reading.invoice_extract", { url: "https://example.com/blank.jpg" }, {
     ...ctx,
-    supabase: fakeBackend({ secrets: { veryfi: "client-123", veryfi_api_key: "secret-456" } }) as never,
+    supabase: fakeBackend({ secrets: { veryfi: "client-123", veryfi_api_key: "secret-456", veryfi_username: "videocband" } }) as never,
     httpFetch: (async () => new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch,
   });
   assertEquals(result.ok, false);
