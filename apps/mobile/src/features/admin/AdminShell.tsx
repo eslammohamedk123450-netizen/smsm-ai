@@ -9,6 +9,7 @@ import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { useAppLocale } from "../../theme/LocaleProvider";
 import { adminService } from "./admin-service";
+import { resolveCustomPagesNav } from "./custom-pages-nav";
 
 type NavItem = { path: string; label: string; labelEn: string; icon: keyof typeof Ionicons.glyphMap };
 type NavGroup = { key: string; label: string; labelEn: string; hint: string; hintEn: string; icon: keyof typeof Ionicons.glyphMap; items: readonly NavItem[] };
@@ -83,6 +84,7 @@ export function AdminShell() {
   const [hoveredNavItem, setHoveredNavItem] = useState<string | null>(null);
   const searchInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const [customPages, setCustomPages] = useState<Array<{ page_key: string; title: string }>>([]);
+  const [customPagesNotice, setCustomPagesNotice] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -130,12 +132,21 @@ export function AdminShell() {
   useEffect(() => {
     let active = true;
     void supabase.rpc("suly_admin_list_custom_pages").then(({ data, error }) => {
-      if (!active || error || !Array.isArray(data)) return;
-      setCustomPages(data.filter((page: any) => page?.status === "published" && typeof page.page_key === "string" && typeof page.title === "string")
-        .slice(0, 30).map((page: any) => ({ page_key: page.page_key, title: page.title })));
-    }, () => { if (active) setCustomPages([]); });
+      if (!active) return;
+      const nav = resolveCustomPagesNav(
+        error ? { status: "rejected", reason: error } : { status: "fulfilled", value: data },
+        isArabic,
+      );
+      setCustomPages(nav.pages);
+      setCustomPagesNotice(nav.notice);
+    }, (reason) => {
+      if (!active) return;
+      const nav = resolveCustomPagesNav({ status: "rejected", reason }, isArabic);
+      setCustomPages([]);
+      setCustomPagesNotice(nav.notice);
+    });
     return () => { active = false; };
-  }, []);
+  }, [isArabic]);
 
   const navGroups = useMemo<readonly NavGroup[]>(() => NAV_GROUPS.filter((group) => group.key === "ai").map((group) => {
     if (group.key !== "system" || customPages.length === 0) return group;
@@ -277,6 +288,7 @@ export function AdminShell() {
             {expanded ? <View style={[styles.groupItems, sidebarCollapsed && styles.groupItemsCollapsed]}>{group.items.map((item) => renderNavItem(item))}</View> : null}
           </View>;
         })}
+        {!sidebarCollapsed && customPagesNotice ? <Text style={styles.customPagesNotice}>{customPagesNotice}</Text> : null}
       </ScrollView>
       <View style={[styles.railFooter, sidebarCollapsed && styles.railFooterCollapsed]}>
         <View style={styles.secureDot} />
@@ -365,7 +377,8 @@ const createStyles = (colors: ThemePalette, isArabic: boolean) => StyleSheet.cre
   brandCollapsed: { justifyContent: "center", paddingHorizontal: 0 },
   brandBadge: { width: 34, height: 34, borderRadius: 10, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center" },
   brandMark: { color: colors.onPrimary, fontSize: 20, fontWeight: "900" }, brandCopy: { flex: 1, alignItems: isArabic ? "flex-end" : "flex-start", gap: 2 }, brandName: { color: colors.textPrimary, fontSize: 16, fontWeight: "800" }, brandSub: { color: colors.textMuted, fontSize: 8, letterSpacing: 1.1 },
-  navCaption: { color: colors.textMuted, fontSize: 10, textAlign: isArabic ? "right" : "left", paddingHorizontal: 11, paddingBottom: 8, letterSpacing: 0.6 }, nav: { flex: 1 },
+  customPagesNotice: { color: colors.textMuted, fontSize: 11, lineHeight: 16, paddingHorizontal: 12, paddingTop: 10 },
+    navCaption: { color: colors.textMuted, fontSize: 10, textAlign: isArabic ? "right" : "left", paddingHorizontal: 11, paddingBottom: 8, letterSpacing: 0.6 }, nav: { flex: 1 },
   group: { marginBottom: 7, position: "relative" }, groupHeader: { minHeight: 49, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 7, flexDirection: isArabic ? "row-reverse" : "row", alignItems: "center", gap: 8 }, groupHeaderCollapsed: { minHeight: 44, paddingHorizontal: 0, justifyContent: "center" }, groupHeaderActive: { backgroundColor: colors.background }, groupCopy: { flex: 1, alignItems: isArabic ? "flex-end" : "flex-start", gap: 2 }, groupLabel: { color: colors.textSecondary, fontSize: 12, fontWeight: "800", textAlign: isArabic ? "right" : "left" }, groupLabelActive: { color: colors.primary }, groupHint: { color: colors.textMuted, fontSize: 9, textAlign: isArabic ? "right" : "left" }, groupItems: { paddingTop: 3, paddingRight: isArabic ? 7 : 0, paddingLeft: isArabic ? 0 : 7 }, groupItemsCollapsed: { paddingHorizontal: 0 },
   collapsedNavItemWrap: { position: "relative", alignItems: "center", zIndex: 3 },
   navItem: { minHeight: 37, borderRadius: 8, paddingHorizontal: 10, justifyContent: "center", marginBottom: 2 }, navItemCollapsed: { minHeight: 38, paddingHorizontal: 0, alignItems: "center" }, navItemActive: { backgroundColor: colors.surfaceElevated, borderRightWidth: isArabic ? 3 : 0, borderLeftWidth: isArabic ? 0 : 3, borderLeftColor: colors.primary, borderRightColor: colors.primary }, navContent: { flexDirection: isArabic ? "row-reverse" : "row", alignItems: "center", gap: 10 }, navContentCollapsed: { justifyContent: "center" }, navLabel: { color: colors.textSecondary, fontSize: 11, textAlign: isArabic ? "right" : "left" }, navLabelActive: { color: colors.textPrimary, fontWeight: "700" },
