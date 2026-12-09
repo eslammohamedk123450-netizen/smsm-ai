@@ -26,8 +26,8 @@ interface StepEvent {
 
 1. **Collapsed by default.** `StepStream.forUi()` returns `{id, stage, line, status, at}` and no
    detail at all - the type has no detail field, so a detail cannot leak into the collapsed view by
-   accident. At most six rows, then one line counting the rest: `و14 خطوة تانية`, which expands to
-   the full list. Forty rows on a phone is a wall, not a view.
+   accident. At most six rows, then one line counting the rest: `و١٤ خطوة تانية`, which expands to
+   the full list - in his own numerals, not `14`. Forty rows on a phone is a wall, not a view.
    The line is Egyptian Arabic, not فصحى and not English: "بيدور في ملفاتك", not "calling
    repo_search" and not "جارٍ البحث في الملفات". A technical word an Egyptian would say in English
    stays in English ("براجع الـ dashboard"). `waiting` is its own status, so a step blocked on him
@@ -54,6 +54,9 @@ interface StepEvent {
   technical token is refused, so a stage has to write words a person can read;
 - فصحى: a line carrying a word only فصحى uses (جارٍ، سيتم، لم، يتم، يمكنك...) is refused exactly like
   a slug, and a line with no Egyptian marker at all is refused too. `isEgyptian` holds the rule.
+  A harakah inside a verb is part of the word: `برتّب` is `برتب` with a shadda, and both read as
+  Egyptian. Before that fix one diacritic dropped the row, which cost the person a step they had
+  asked to see.
 
 ## Bounds
 

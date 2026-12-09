@@ -29,6 +29,7 @@
 // call. Nothing in this file imports a provider SDK, a connector or the quarantined executor.
 
 import type { SkillContext, SkillFile, SkillResult } from "../skills/types.ts";
+import type { StepStream } from "./steps.ts";
 import {
   buildPlannerIntegrationPolicy,
   classifyIntegrationRequest,
@@ -191,6 +192,12 @@ export interface StagedLoopInput {
   model: LoopModel;
   /** The context a skill runs with: supabase client, user id, llm, upload, log. */
   skillContext: SkillContext;
+  /** A goal the thinking stage already established, so the loop does not spend a call on it. */
+  understanding?: Understanding;
+  /** Steps the planning stage already chose and checked. The loop runs them as given. */
+  plan?: Array<{ skill: string; input: Record<string, unknown>; why?: string }>;
+  /** The turn's step stream, when the person is watching. The loop emits, never renders. */
+  steps?: StepStream;
   /**
    * The caller's own approval, already bound to this exact request, when it holds one. The loop
    * reads its presence and nothing else: it never mints one, the model can never reach it, and
@@ -566,10 +573,12 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
     end(understandStage, "stopped", "timed_out");
     return result({ status: "failed", reason: "timed_out", answer: "الوقت خلص قبل ما أبدأ. ما اتعملش أي حاجة." });
   }
-  let understanding: Understanding | null = null;
+  let understanding: Understanding | null = input.understanding ?? null;
   try {
-    const raw = await ask("understand", understandStage, understandPrompt(today, input.history), input.request, 400);
-    understanding = parseUnderstanding(raw);
+    if (!understanding) {
+      const raw = await ask("understand", understandStage, understandPrompt(today, input.history), input.request, 400);
+      understanding = parseUnderstanding(raw);
+    }
   } catch (error) {
     const reason = error instanceof Error ? error.message : "understand_failed";
     end(understandStage, "failed", reason);
@@ -587,7 +596,7 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
       answer: "مش قادر أحدد إنت عايز إيه بالظبط. ما اتعملش أي حاجة. اكتب لي الطلب في سطر واحد.",
     });
   }
-  end(understandStage, "ok", understanding.goal);
+  end(understandStage, "ok", input.understanding ? `from_thinking:${understanding.goal}` : understanding.goal);
 
   if (understanding.clarification) {
     return result({
@@ -632,8 +641,12 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
       goal: understanding.goal,
     });
   }
-  let plan: PlannedStep[] = [];
-  try {
+  let plan: PlannedStep[] = input.plan?.length
+    ? input.plan.map((step) => ({ kind: "skill" as const, skill: step.skill, input: step.input, why: step.why ?? "" }))
+    : [];
+  if (plan.length) {
+    end(planStage, "ok", `from_planning:${plan.length}`);
+  } else try {
     const raw = await ask("plan", planStage, planPrompt(live, today), input.request, 1200);
     const parsed = parsePlan(raw, liveIds);
     if ("error" in parsed) {
@@ -720,6 +733,13 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
     actStage.actions += 1;
     const entry = ledgerEntryFromSkill(index, step.skill, value, now() - startedStep);
     ledger.push(entry);
+    input.steps?.push({
+      stage: "acting",
+      line: step.why || "بنفّذ خطوة من الخطة",
+      status: entry.status === "failed" ? "failed" : "done",
+      at: now() - startedAt,
+      detail: skill?.toolPath ? { tool: skill.toolPath, metrics: { ms: entry.ms } } : { metrics: { ms: entry.ms } },
+    });
 
     // A family can refuse, and its sentence is the answer. The loop never turns a refusal into a
     // success, and never dresses a plain tool failure up as one either.
@@ -783,6 +803,7 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
 
   // ---- report -------------------------------------------------------------------------------
   const reportStage = begin("report");
+  input.steps?.push({ stage: "reporting", line: "بكتب الرد", at: now() - startedAt });
   const facts = factsFor(ledger);
   let answer = "";
   let reportFailed = false;
@@ -881,7 +902,7 @@ function ledgerEntryFromSkill(step: number, id: string, value: SkillResult, ms: 
   return entry;
 }
 
-function factsFor(ledger: LedgerEntry[]): string {
+export function factsFor(ledger: LedgerEntry[]): string {
   if (ledger.length === 0) return "(nothing ran: no tool was called in this turn)";
   return ledger.map((entry) => {
     const head = entry.status === "observed" ? "[observed]" : "[failed]";

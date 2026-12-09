@@ -100,8 +100,10 @@ const EGYPTIAN_MARKERS: RegExp[] = [
   /(?:^|[\s،؛:.])(?:ب(?:يدور|يكتب|فكر|جهّز|جهز|راجع|شغّل|شغل|بحث|دور|كتب|عمل|جرّب|جرب|ظبط|قسّم|قسم|جمع|حوّل|حول|قرأ|قرا|كمّل|كمل|سجّل|سجل|جهّز))(?:[\s،؛:.]|$)/u,
   /(?:^|[\s،؛:.])(?:هبدأ|هكتب|هجهّز|هجرب|هحاول|هشوف|هبعت|هسأل|هستنى)(?=[\s،؛:.]|$)/u,
   // The shape itself: an Egyptian verb carries its بـ or هـ prefix ("بستنى", "هجهّز"). Loose on
-  // purpose - the فصحى list above is what rejects, this is what accepts.
-  /(?:^|[\s،؛:.])(?:ب|هـ)[\u0621-\u064A]{3,}(?=[\s،؛:.]|$)/u,
+  // purpose - the فصحى list above is what rejects, this is what accepts. Diacritics count as part of
+  // the word: "برتّب" with a shadda is the same verb as "برتب", and a detector that dropped the row
+  // over one harakah would lose a step the person asked to see.
+  /(?:^|[\s،؛:.])(?:ب|هـ)[\u0621-\u064A\u064B-\u0652]{3,}(?=[\s،؛:.]|$)/u,
 ];
 
 /** True when the line reads as Egyptian Arabic rather than فصحى. */
@@ -210,6 +212,13 @@ export function makeStep(input: StepInput, id: string): StepEvent | null {
   return event;
 }
 
+const ARABIC_DIGITS = "٠١٢٣٤٥٦٧٨٩";
+
+/** A count the person reads in his own numerals: ١٤, not 14. */
+function arabicDigits(value: number): string {
+  return String(Math.max(0, Math.round(value))).replace(/\d/gu, (digit) => ARABIC_DIGITS[Number(digit)]);
+}
+
 /**
  * The turn's stream. Bounded, filtered on the way in, and with two views: the collapsed rows the
  * screen shows by default, and one step expanded when the person opens it.
@@ -241,7 +250,7 @@ export class StepStream {
     if (options.all || rows.length <= STEP_LIMITS.rows) return { rows, hidden: 0 };
     const shown = rows.slice(0, STEP_LIMITS.rows);
     const hidden = rows.length - shown.length;
-    return { rows: shown, hidden, moreLine: `و${hidden} خطوة تانية` };
+    return { rows: shown, hidden, moreLine: `و${arabicDigits(hidden)} خطوة تانية` };
   }
 
   /** One step opened: the detail it was allowed to keep. Undefined means there is nothing to show. */

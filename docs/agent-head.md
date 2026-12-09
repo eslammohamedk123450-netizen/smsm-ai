@@ -12,10 +12,13 @@ held to its own contract by its own test, with a scripted model and no provider.
 | --- | --- | --- | --- | --- | --- |
 | Thinking | `agent/thinking.ts` | the request, the history | a working note: what is known, what is missing, what a read would settle, what a good result looks like | 1 | "بفكر في الطلب" then "محتاج أعرف منك كذا" or "هبدأ" |
 | Organising | `agent/organising.ts` | the request, the note | tasks with what depends on what, in order, and what may run in parallel | 1 (in the composer) | "قسّمت الشغل لـ 4 خطوات، أولها كذا" |
-| Planning | next | the tasks, the live skills | steps with a tool per task, and a revision when a step fails | 1 + 1 revision | "هبدأ بكذا، وبعده كذا" |
-| Acting | `agent/staged_loop.ts` (built) | the steps | a ledger of observations, behind the boundary | 0 | "بيدور في ملفاتك" |
-| Review | next | the answer, the note's `done`, the ledger | pass, or what is wrong with it, before anyone sees it | 1 | "براجع الرد قبل ما أبعته" |
-| Coordinating | next | the organised tasks, what may run together | worker results merged into one ledger | 0 to 1 | "بشغّل 3 شغلات مع بعض" |
+| Planning | `agent/planning.ts` | the tasks, the live skills | steps with a live skill per task, and one revision when a step fails | 1 (+1 in the loop) | "بختار الخطوات اللي هتنفّذ" |
+| Acting | `agent/staged_loop.ts` | the steps | a ledger of observations, behind the boundary | 0 | "ببدأ أنفّذ" then one line per step |
+| Review | `agent/review.ts` | the answer, the note's `done`, the ledger | pass, or what is wrong with it, and one rewrite | 1 (+1 rewrite) | "براجع الرد قبل ما أبعته" |
+| Coordinating | `agent/coordinating.ts` | the organised tasks, what may run together | worker results merged in the plan's order | 0 | "بشغّل المهام اللي ينفع مع بعض" |
+
+Every stage is also usable alone: each module takes a typed input and returns a typed result, and
+none of them imports another stage. `head.ts` is the only file that knows the order.
 
 ## The boundary, in code
 
@@ -35,11 +38,51 @@ send in the turn that prepared it.
 Fail closed everywhere: an unknown audience is another person, a missing declaration needs
 permission, and a missing path is a hand-back.
 
+## The composer
+
+`agent/head.ts` runs the five stages in one turn. It owns the order, one budget shared by every
+stage, and one step stream; it owns no prompt of its own beyond what each stage needs, and it never
+calls a skill itself - the loop does, behind the boundary and the permission gate.
+
+| Bound | Value | What happens when it is reached |
+| --- | --- | --- |
+| `modelCalls` | 10 | the stage that needed the call fails in words; nothing further is planned or run |
+| `actions` | 6 | shared across workers, each worker gets its share and the loop's own cap still applies |
+| `wallClockMs` | 75s | the turn stops where it is and says what was not done |
+| `waves` | 2 | workers run two rounds at most; anything left is named in the answer as not done |
+
+Four rules the composer enforces in code rather than in a prompt:
+
+1. **A question is asked before anything runs.** The thinking stage's note decides it: a gap only he
+   can close stops the turn with his question and no skill call. A gap the agent can decide is not a
+   question - it is stated and the turn goes on.
+2. **A failed stage is a failed turn.** Organising or planning that breaks or produces something
+   invalid ends the turn with its own words and nothing run. No stage falls back to a looser path.
+3. **A partial turn cannot report success.** Work that was organised and then never planned, or left
+   over after the waves, makes the status `failed` whatever the workers said about their own part,
+   and the answer names the work that did not happen.
+4. **Review may rewrite once, and only on an answered turn.** A failed turn is never rewritten into a
+   success; the facts come first and are fixed from the ledger, and the model's judgement is only
+   asked when the note has `done` criteria to judge against.
+
+`head_demo.ts` prints what a turn looks like to the person - the collapsed rows, the same stream
+opened, the answer, and the stage table - from a scripted model with no provider:
+
+```
+deno run --no-lock --node-modules-dir=none --allow-all head_demo.ts
+```
+
 ## Status
 
-Built and tested now: the boundary, organising, thinking, and the step stream (`agent/steps.ts`,
-`docs/agent-steps.md`). Next: planning with one revision, review against the note's `done`, then
-coordinating, then the composer that runs the stages in order inside `staged_loop.ts`.
+Built and tested: the boundary, thinking, organising, planning, review, coordinating, the step
+stream (`agent/steps.ts`, `docs/agent-steps.md`), and the composer that runs them in order
+(`agent/head.ts`). `agent/head_test.ts` holds each stage's contract and the composer's four rules to
+a scripted model; `agent/head_demo.ts` is the same path with a person-readable output.
+
+Not wired into the router yet, on purpose: the head makes more model calls than the staged turn's
+billing reservation assumes, so turning it on needs a wider output reservation and one settlement
+per turn - the same seam `staged_turn.ts` already has, with different numbers. That is a change to
+how a turn is paid for, so it waits for a decision rather than being made quietly here.
 
 ## Where the site builder sits
 
@@ -48,4 +91,5 @@ and metering) is not mapped on this platform yet, so the loop cannot call it. Th
 this head first, because building a site is a multi-step job with dependencies - content, layout,
 build, deploy - which is exactly what organising and planning are for. When the site builder lands as
 a family skill with its own allowlist, the head plans it and the boundary still stops at the
-confirmation. Nothing about the site builder is faked to get there.
+confirmation. Nothing about the site builder is faked to get there, and it comes after the composer
+so the composer is not shaped around one family.

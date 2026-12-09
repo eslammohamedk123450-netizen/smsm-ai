@@ -103,6 +103,13 @@ Deno.test("a فصحى line is refused exactly like a slug", () => {
   check(line === "بجهّز الملف دلوقتي", "a good Egyptian line was changed");
 });
 
+Deno.test("one harakah inside a verb does not cost the person the step", () => {
+  // "برتّب" is "برتب" with a shadda. Before the diacritics were part of the word, the detector
+  // read this as non-Egyptian and the row was dropped: the person lost a step they asked to see.
+  check(isEgyptian("برتّب الشغل على مهام"), "a verb with a shadda was not read as Egyptian");
+  check(sanitiseLine("برتّب الشغل على مهام") === "برتّب الشغل على مهام", "the row was dropped");
+});
+
 Deno.test("a technical word an Egyptian would say in English stays in English", () => {
   const line = sanitiseLine("براجع الـ dashboard قبل ما أبعته");
   check(line, "a line with an English technical word was thrown away");
@@ -126,7 +133,7 @@ Deno.test("the collapsed view shows six rows and folds the rest into one line", 
   const view = stream.forUi();
   check(view.rows.length === STEP_LIMITS.rows, `the view shows ${view.rows.length} rows`);
   check(view.hidden === 14, `the view hides ${view.hidden} rows instead of 14`);
-  check(view.moreLine === "و14 خطوة تانية", `the counting line reads "${view.moreLine}"`);
+  check(view.moreLine === "و١٤ خطوة تانية", `the counting line reads "${view.moreLine}"`);
 
   const all = stream.forUi({ all: true });
   check(all.rows.length === 20, "opening the rest does not show every step");
