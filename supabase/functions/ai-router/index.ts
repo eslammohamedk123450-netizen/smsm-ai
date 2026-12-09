@@ -75,7 +75,7 @@ import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentPr
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput, type RegisteredTool } from "./agent/tool_registry.ts";
 import { describeRoutingConflicts, gateToolSurface } from "./agent/routing_policy.ts";
 import { plannerSkillTools, SKILL_STEP_LABELS } from "./agent/skill_tools.ts";
-import { classifyPreRoute, guardPageClaims, wantsLinkRead } from "./agent/pre_route.ts";
+import { classifyPreRoute, guardPageClaims, imageUnavailableReply, wantsLinkRead } from "./agent/pre_route.ts";
 
 // The skills tree (../skills) is imported on the first tool call that needs it, never at boot: the
 // PDF writer behind it needs npm pdf-lib and fontkit, and a problem there must cost one skill call
@@ -1196,7 +1196,19 @@ async function handleRequest(req: Request): Promise<Response> {
   // formatting advice, so it no longer gets the choice. No model decides here; a model only writes
   // the document text or the summary, and the link path refuses to summarise a page it did not read.
   const preRoute = internalBrainCall ? null : classifyPreRoute(latestUserMessage);
-  if (preRoute) {
+  // An image request only pre-routes while no image model is switched on. With one active, the
+  // normal path makes the picture and this block stays out of the way.
+  let imageModelActive = false;
+  if (preRoute?.kind === "image") {
+    try {
+      const { data: activeImageModel } = await supabase.from("suly_media_generation_models")
+        .select("id").eq("service_type", "image").eq("is_active", true).limit(1).maybeSingle();
+      imageModelActive = Boolean(activeImageModel?.id);
+    } catch {
+      imageModelActive = false;
+    }
+  }
+  if (preRoute && !(preRoute.kind === "image" && imageModelActive)) {
     const steps: Array<{ task: string; status: "running" | "completed" | "failed" }> = [];
     const onPreRouteStep = (step: string, status: "running" | "completed" | "failed") => {
       steps.push({ task: step, status });
@@ -1212,6 +1224,17 @@ async function handleRequest(req: Request): Promise<Response> {
         { billing: null, pre_route: "document" },
         made ? "pre_route:document" : "pre_route:document_failed",
         made ? "success" : "error",
+        steps,
+      );
+    }
+    if (preRoute.kind === "image") {
+      const arabicImage = isArabic(latestUserMessage);
+      steps.push({ task: arabicImage ? "توليد الصورة" : "Generating the image", status: "failed" });
+      return respondDeterministically(
+        imageUnavailableReply(arabicImage),
+        { billing: null, pre_route: "image" },
+        "pre_route:image_unavailable",
+        "success",
         steps,
       );
     }

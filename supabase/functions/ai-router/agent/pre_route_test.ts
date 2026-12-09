@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { classifyPreRoute, firstUrl, guardPageClaims, pageReadFailedReply, wantsLinkRead } from "./pre_route.ts";
+import { classifyPreRoute, imageUnavailableReply, requestedImage, firstUrl, guardPageClaims, pageReadFailedReply, wantsLinkRead } from "./pre_route.ts";
 
 Deno.test("a file request routes straight to the document skill, before any model chooses", () => {
   const route = classifyPreRoute("اعمل لي ملف Word فيه مقال عن فوائد المشي الصباحي");
@@ -71,4 +71,24 @@ Deno.test("the English failure sentence exists for a turn written in English", (
 Deno.test("a read that claims success but came back empty is treated as a failed read", () => {
   const guarded = guardPageClaims("", { url: "https://example.com/x", readOk: true, arabic: true });
   assertEquals(guarded, pageReadFailedReply("https://example.com/x", true));
+});
+
+Deno.test("an image request is pre-routed to the honest sentence, not to a planner", () => {
+  assertEquals(requestedImage("اعمل لي صورة لقطة بتشرب قهوة"), true);
+  assertEquals(requestedImage("ممكن تعملي صورة عن البحر؟"), true);
+  assertEquals(requestedImage("عدّل الصورة دي وخليها أفتح"), true);
+  assertEquals(classifyPreRoute("اعمل لي صورة لقطة")?.kind, "image");
+});
+
+Deno.test("a passing mention of a picture is not an image request", () => {
+  assertEquals(requestedImage("بعتلك الصورة امبارح"), false);
+  assertEquals(requestedImage("الصورة دي حلوة"), false);
+  assertEquals(classifyPreRoute("الصورة دي حلوة"), null);
+});
+
+Deno.test("the image sentence says it is off, names no failure and promises the switch", () => {
+  const reply = imageUnavailableReply(true);
+  assertEquals(reply.includes("مش متفعّل"), true);
+  assertEquals(reply.includes("نموذج الصور"), true);
+  assertEquals(/error|فشل/.test(reply), false);
 });

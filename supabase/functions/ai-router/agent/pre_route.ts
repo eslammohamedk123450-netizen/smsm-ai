@@ -11,6 +11,7 @@ import { chatRouteCanWrite, requestedFileKind, type FileKind } from "../file_del
 
 export type PreRoute =
   | { kind: "document"; fileKind: "docx" | "pdf" }
+  | { kind: "image" }
   | { kind: "link"; url: string };
 
 const URL_PATTERN = /https?:\/\/[^\s<>"')\]]+/iu;
@@ -48,13 +49,38 @@ export function requestedDocument(text: string): "docx" | "pdf" | null {
   return null;
 }
 
+const IMAGE_WORD = /(صورة|صوره|صور|رسمة|ارسم|ارسمي|\bimage\b|\bpicture\b|\bphoto\b|\bdraw\b)/iu;
+/** A verb that means "make or change one". Without it, a passing mention of a picture is not an ask. */
+const IMAGE_VERB = /(اعمل|أعمل|اعملي|أعملي|تعمل|تعملي|ارسم|ارسمي|عدّل|عدل|غيّر|غير|سوي|انشئ|أنشئ|generate|create|make|draw|edit|render)/iu;
+
 /**
- * What to do with this message before the planner sees it. A file request wins over a link, because
- * the file is the thing the person asked to receive.
+ * A request to make or edit a picture.
+ *
+ * Nothing can produce one today: no image model is switched on, so the honest answer is a sentence
+ * rather than a planner turn. The planner used to take this request and fail at planning with a
+ * message that hid the truth; this route says the truth instead.
+ */
+export function requestedImage(text: string): boolean {
+  const source = String(text ?? "");
+  return IMAGE_WORD.test(source) && IMAGE_VERB.test(source);
+}
+
+/** The honest sentence for an image request while no image model is switched on. */
+export function imageUnavailableReply(arabic = true): string {
+  if (!arabic) {
+    return "Image generation is not switched on yet, so I will not make one. It opens as soon as an image model is switched on, and the same request comes back as a picture.";
+  }
+  return "توليد الصور مش متفعّل دلوقتي، فمش هأعمل صورة. هيفتح أول ما يتشغّل نموذج الصور، وساعتها نفس الطلب هيرجعلك صورة.";
+}
+
+/**
+ * What to do with this message before the planner sees it. A file request wins over a picture, and
+ * a picture wins over a link, because each earlier one is the thing the person asked to receive.
  */
 export function classifyPreRoute(text: string): PreRoute | null {
   const document = requestedDocument(text);
   if (document) return { kind: "document", fileKind: document };
+  if (requestedImage(text)) return { kind: "image" };
   const link = wantsLinkRead(text);
   if (link) return { kind: "link", url: link };
   return null;
