@@ -2,7 +2,9 @@
 //   deno run --allow-env --allow-net --allow-read supabase/functions/ai-router/skills/skills_verify.ts
 // It exercises the real registry, the real runner, the real file builders and the real agent loop.
 // No Supabase, no network, no keys: the model and the uploader are stubs that record what they got.
-import { CATALOG_ONLY, SKILLS, getSkill, isSkillTool, skillAgentTools, skillCatalog } from "./registry.ts";
+import { BLOCKED, CATALOG_ONLY, SKILLS, getSkill, isSkillTool, skillAgentTools, skillCatalog } from "./registry.ts";
+import { SKILL_GATE } from "./registry-gate.ts";
+import { specFingerprint } from "./gate.ts";
 import { runSkill } from "./runner.ts";
 import { runAgentLoop } from "../agent/orchestrator.ts";
 import type { SkillContext } from "./types.ts";
@@ -40,14 +42,32 @@ function fakeCtx(capture: { system?: string; user?: string; uploads: Array<{ fil
   };
 }
 
-// 1. Registry
+// 1. Registry and the gate behind it
 check("registry has callable skills", SKILLS.length >= 20, `count=${SKILLS.length}`);
 check("skill ids are unique", new Set(SKILLS.map((s) => s.id)).size === SKILLS.length);
 check("catalog lists the unported ones", CATALOG_ONLY.length >= 2, `count=${CATALOG_ONLY.length}`);
 check("catalog marks them needs_adaptation", CATALOG_ONLY.every((s) => s.status === "needs_adaptation"));
 check("planner surface excludes catalog-only", !skillAgentTools().some((t) => CATALOG_ONLY.some((s) => s.id === t.name)));
-check("isSkillTool knows a skill", isSkillTool("document.word") && !isSkillTool("web.search"));
+check("planner surface excludes blocked skills", BLOCKED.every((entry) => !skillAgentTools().some((t) => t.name === entry.skill.id)));
+check("getSkill refuses a blocked skill", BLOCKED.every((entry) => getSkill(entry.skill.id) === null));
+check("every registered skill is on the planner surface", SKILLS.every((s) => isSkillTool(s.id)));
+check("isSkillTool knows a registered skill and not a stranger", SKILLS.length > 0 && isSkillTool(SKILLS[0].id) && !isSkillTool("web.search"));
 check("catalog rows carry provenance", skillCatalog().every((row) => typeof row.source === "string" && String(row.source).length > 0));
+
+// 1b. The gate is fresh: what is registered is still the code that was tested.
+{
+  const dir = new URL("./tests/", import.meta.url);
+  const stale = SKILLS.filter((skill) => {
+    const entry = SKILL_GATE.verified.find((item) => item.id === skill.id);
+    if (!entry) return true;
+    const sources = entry.files.map((name) => Deno.readTextFileSync(new URL(name, dir)));
+    return entry.fingerprint !== specFingerprint(skill, sources);
+  });
+  check("every registered skill is still the code that was tested", stale.length === 0, stale.map((s) => s.id).join(", "));
+  const known = new Set([...SKILLS, ...BLOCKED.map((entry) => entry.skill)].map((s) => s.id));
+  check("the gate names no skill the families do not define", SKILL_GATE.verified.every((e) => known.has(e.id)) && SKILL_GATE.refused.every((e) => known.has(e.id)));
+  check("every skill is either registered or refused with a reason", SKILLS.length + BLOCKED.length === known.size);
+}
 
 // 2. A text skill runs its Studio instruction on the pool
 {

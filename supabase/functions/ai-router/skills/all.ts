@@ -1,0 +1,52 @@
+// Every skill the port defines, before the gate is applied.
+//
+// `registry.ts` applies the gate to this list; the runner in `verify/run.ts` reads it ungated,
+// because a test that decides whether a skill may be registered has to be able to run that skill
+// while it is still unregistered. Nothing else should import this module.
+import type { SkillSpec } from "./types.ts";
+import { WRITING_SKILLS } from "./families/writing.ts";
+import { DOCUMENT_SKILLS } from "./families/documents.ts";
+import { READING_SKILLS } from "./families/reading.ts";
+import { CV_SKILLS } from "./families/cv.ts";
+import { STUDY_SKILLS } from "./families/study.ts";
+import { RESEARCH_SKILLS } from "./families/research.ts";
+import { VOICE_SKILLS } from "./families/voice.ts";
+import { DESIGN_SKILLS, DESIGN_CATALOG_ONLY } from "./families/design.ts";
+import { MONTAGE_SKILLS, MONTAGE_CATALOG_ONLY } from "./families/montage.ts";
+
+const FAMILIES: SkillSpec[][] = [
+  WRITING_SKILLS,
+  DOCUMENT_SKILLS,
+  READING_SKILLS,
+  CV_SKILLS,
+  STUDY_SKILLS,
+  RESEARCH_SKILLS,
+  VOICE_SKILLS,
+  DESIGN_SKILLS,
+  MONTAGE_SKILLS,
+];
+
+const byId = new Map<string, SkillSpec>();
+for (const family of FAMILIES) {
+  for (const skill of family) {
+    if (byId.has(skill.id)) throw new Error(`skills: "${skill.id}" is defined twice`);
+    byId.set(skill.id, skill);
+  }
+}
+
+/** Skills that claim to be runnable here. Each one has to pass its tests before the planner sees it. */
+export const ALL_SKILLS: SkillSpec[] = [...byId.values()];
+
+/** Skills whose Studio dependency is not mapped yet: they cannot run at all, tested or not. */
+export const ALL_CATALOG_ONLY: SkillSpec[] = [...DESIGN_CATALOG_ONLY, ...MONTAGE_CATALOG_ONLY];
+
+/** Every skill the port defines, callable or not. */
+export const ALL_SPECS: SkillSpec[] = [...ALL_SKILLS, ...ALL_CATALOG_ONLY];
+
+export function getSpec(id: string): SkillSpec | null {
+  return byId.get(id) ?? null;
+}
+
+export function catalogOnlySpec(id: string): SkillSpec | null {
+  return ALL_CATALOG_ONLY.find((skill) => skill.id === id) ?? null;
+}

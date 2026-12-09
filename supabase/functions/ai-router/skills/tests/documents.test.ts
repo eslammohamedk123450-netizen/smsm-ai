@@ -1,0 +1,108 @@
+// Documents family: pure code, no model, no key. A skill passes only when a real, openable Office
+// file comes out with the right parts inside it, and when bad input is refused instead of producing
+// an empty document.
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { runSkill } from "../runner.ts";
+import { stubCtx, text, unzipEntry, zipHas, zipNames } from "./_stub.ts";
+
+const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+
+Deno.test("document.word: builds a real docx and returns one link", async () => {
+  const { ctx, capture } = stubCtx();
+  const result = await runSkill("document.word", { title: "تقرير تجريبي", content: "# عنوان\n- نقطة أولى\n- نقطة ثانية\n\nفقرة." }, ctx);
+  assertEquals(result.ok, true, result.text);
+  assertEquals(capture.uploads.length, 1);
+  assertEquals(capture.uploads[0].mime, DOCX);
+  assert(capture.uploads[0].filename.endsWith(".docx"), capture.uploads[0].filename);
+  assert(zipHas(capture.uploads[0].bytes, "word/document.xml"), "the archive has no word/document.xml");
+  const body = await unzipEntry(capture.uploads[0].bytes, "word/document.xml");
+  assert(body.includes("تقرير تجريبي"), "the title is not in the document body");
+  assert(body.includes("نقطة أولى"), "the bullet the user wrote is not in the document body");
+  assertEquals(result.files?.length, 1);
+  assert((result.files?.[0]?.url ?? "").startsWith("https://"));
+});
+
+Deno.test("document.word: empty content is refused, not built", async () => {
+  const { ctx, capture } = stubCtx();
+  const result = await runSkill("document.word", { title: "فارغ", content: "   " }, ctx);
+  assertEquals(result.ok, false);
+  assertEquals(result.refused, "no_content");
+  assertEquals(capture.uploads.length, 0);
+});
+
+Deno.test("document.excel: builds a real xlsx with the user's rows", async () => {
+  const { ctx, capture } = stubCtx();
+  const result = await runSkill(
+    "document.excel",
+    { sheets: [{ name: "المبيعات", rows: [["الشهر", "القيمة"], ["يناير", 1200], ["فبراير", 980]] }] },
+    ctx,
+  );
+  assertEquals(result.ok, true, result.text);
+  assertEquals(capture.uploads[0].mime, XLSX);
+  assert(zipHas(capture.uploads[0].bytes, "xl/workbook.xml"), "the archive has no xl/workbook.xml");
+  const workbook = await unzipEntry(capture.uploads[0].bytes, "xl/workbook.xml");
+  assert(workbook.includes("المبيعات"), "the sheet name is not in the workbook");
+});
+
+Deno.test("document.excel: a sheet with no rows is refused", async () => {
+  const { ctx } = stubCtx();
+  const result = await runSkill("document.excel", { sheets: [{ name: "فارغ", rows: [] }] }, ctx);
+  assertEquals(result.ok, false);
+  assertEquals(result.refused, "no_rows");
+});
+
+Deno.test("document.presentation: every slide the user gave is in the deck", async () => {
+  const { ctx, capture } = stubCtx();
+  const slides = [
+    { title: "المشكلة", bullets: ["بطء: سببان", "تكلفة: ثلاثة أضعاف"] },
+    { title: "الحل", bullets: ["أتمتة: خطوة أولى", "قياس: كل أسبوع"] },
+  ];
+  const result = await runSkill("document.presentation", { title: "عرض تجريبي", subtitle: "اختبار", slides }, ctx);
+  assertEquals(result.ok, true, result.text);
+  assertEquals(capture.uploads[0].mime, PPTX);
+  assert(zipHas(capture.uploads[0].bytes, "ppt/presentation.xml"), "the archive has no ppt/presentation.xml");
+
+  const parts = zipNames(capture.uploads[0].bytes).filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name));
+  let deck = "";
+  for (const part of parts) deck += await unzipEntry(capture.uploads[0].bytes, part);
+  for (const slide of slides) {
+    assert(deck.includes(slide.title), `the deck dropped the slide «${slide.title}» (${parts.length} slides in the file)`);
+    for (const bullet of slide.bullets) {
+      assert(deck.includes(bullet.split(":")[0]), `the deck dropped «${bullet}» from «${slide.title}»`);
+    }
+  }
+});
+
+Deno.test("document.presentation: a slide with a single point still reaches the deck", async () => {
+  const { ctx, capture } = stubCtx();
+  const result = await runSkill(
+    "document.presentation",
+    { title: "عرض تجريبي", slides: [{ title: "المشكلة", bullets: ["بطء التسليم: سببان"] }, { title: "الحل", bullets: ["أتمتة"] }] },
+    ctx,
+  );
+  assertEquals(result.ok, true, result.text);
+  const parts = zipNames(capture.uploads[0].bytes).filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name));
+  let deck = "";
+  for (const part of parts) deck += await unzipEntry(capture.uploads[0].bytes, part);
+  assert(deck.includes("المشكلة"), `a slide with one point vanished (${parts.length} slides in the file)`);
+  assert(deck.includes("الحل"), `a slide with one point vanished (${parts.length} slides in the file)`);
+});
+
+Deno.test("document.presentation: no slides is refused", async () => {
+  const { ctx } = stubCtx();
+  const result = await runSkill("document.presentation", { title: "بلا شرائح", slides: [] }, ctx);
+  assertEquals(result.ok, false);
+  assertEquals(result.refused, "no_slides");
+});
+
+Deno.test("document.pdf: builds a real PDF with the Arabic font embedded", async () => {
+  const { ctx, capture } = stubCtx();
+  const result = await runSkill("document.pdf", { title: "ملف تجريبي", content: "# عنوان\n\nنص عربي للاختبار." }, ctx);
+  assertEquals(result.ok, true, result.text);
+  assertEquals(capture.uploads[0].mime, "application/pdf");
+  assertEquals(text(capture.uploads[0].bytes.slice(0, 5)), "%PDF-");
+  // The Amiri face is embedded, which is why a one-page Arabic PDF is not a few kilobytes.
+  assert(capture.uploads[0].bytes.length > 100_000, `bytes=${capture.uploads[0].bytes.length}`);
+});
