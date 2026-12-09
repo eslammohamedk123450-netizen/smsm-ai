@@ -151,3 +151,50 @@ describe("the sentence reads the display form, the fields carry the binding stri
     expect(confirmSentence({ message_id: "18f", subject: "الموعد" }, true)).toContain('message 18f "الموعد"');
   });
 });
+
+describe("the settled connector_approval_preview shape", () => {
+  const info = {
+    agent_status: "needs_confirmation",
+    connector_approval_preview: {
+      request_id: "6f1f0a3c-6d59-4a2f-9a1b-2f0f5f6f7a11",
+      original_text: "امسح رسالة فاتورة نوفمبر",
+      payload: { message_id: "18c2f9", subject: "فاتورة نوفمبر" },
+      object: "gmail.delete:18c2f9",
+      object_display: "الرسالة «فاتورة نوفمبر» (رقم 18c2f9)",
+      effect: "مسح",
+      question: "متأكد إنك عايزني أمسح الرسالة «فاتورة نوفمبر» (رقم 18c2f9)؟ الإجراء ده مش ممكن يترجع، ومحتاج تأكيد تاني.",
+    },
+  };
+
+  test("reads the payload, the binding string, the display form and the question", () => {
+    const card = readServerApproval(info);
+    expect(card).not.toBeNull();
+    expect(card!.preview).toEqual({ message_id: "18c2f9", subject: "فاتورة نوفمبر" });
+    expect(card!.object).toBe("gmail.delete:18c2f9");
+    expect(card!.objectDisplay).toBe("الرسالة «فاتورة نوفمبر» (رقم 18c2f9)");
+    expect(card!.question).toContain("تأكيد تاني");
+    expect(card!.effect).toBe("مسح");
+    expect(card!.requiresSecondConfirmation).toBe(true);
+    expect(card!.requestId).toBe("6f1f0a3c-6d59-4a2f-9a1b-2f0f5f6f7a11");
+  });
+
+  test("the binding string is what goes back twice, never the display form", () => {
+    const card = readServerApproval(info)!;
+    const echoed = card.object || approvalObject(card.preview);
+    expect(echoed).toBe("gmail.delete:18c2f9");
+    expect(echoed).not.toBe(card.objectDisplay);
+  });
+
+  test("a plain send needs no second yes even on the new shape", () => {
+    const card = readServerApproval({
+      connector_approval_preview: {
+        request_id: "6f1f0a3c-6d59-4a2f-9a1b-2f0f5f6f7a11",
+        original_text: "ابعت",
+        payload: { to: "a@b.co", subject: "s", body: "b" },
+        object: "gmail.send",
+      },
+    });
+    expect(card!.requiresSecondConfirmation).toBe(false);
+    expect(card!.object).toBe("gmail.send");
+  });
+});

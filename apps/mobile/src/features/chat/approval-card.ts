@@ -22,6 +22,16 @@ export type ServerApproval = {
   missingFields: string[];
   /** The server's preview exactly as it arrived. Approving sends this back unchanged. */
   preview: Record<string, unknown>;
+  /** The binding string the gate compares. Echoed in both confirmation fields. */
+  object: string;
+  /** The object in the user's words. Used in the question only; never compared. */
+  objectDisplay: string;
+  /** The whole question, already assembled by the server, when it sends one. */
+  question: string;
+  /** The verb in the user's words, when the server sends it. */
+  effect: string;
+  /** True when a second, separate yes is required before anything runs. */
+  requiresSecondConfirmation: boolean;
 };
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -117,14 +127,28 @@ export function buildApprovalFields(preview: unknown): { fields: ApprovalField[]
 
 export function readServerApproval(info: unknown): ServerApproval | null {
   if (!info || typeof info !== "object") return null;
-  const approval = (info as Record<string, unknown>).approval;
-  if (!approval || typeof approval !== "object" || Array.isArray(approval)) return null;
-  const record = approval as Record<string, unknown>;
-  const requestId = typeof record.request_id === "string" ? record.request_id.trim() : "";
-  const originalText = typeof record.original_text === "string" ? record.original_text.trim() : "";
+  const envelope = info as Record<string, unknown>;
+  // connector_approval_preview is the settled shape; approval is the shape
+  // shipped just before it, kept so an older function still renders a card.
+  const candidates = [envelope.connector_approval_preview, envelope.approval];
+  const record = candidates.find((candidate) =>
+    candidate && typeof candidate === "object" && !Array.isArray(candidate)
+  ) as Record<string, unknown> | undefined;
+  if (!record) return null;
+  const requestId = typeof record.request_id === "string"
+    ? record.request_id.trim()
+    : typeof envelope.request_id === "string" ? envelope.request_id.trim() : "";
+  const originalText = typeof record.original_text === "string"
+    ? record.original_text.trim()
+    : typeof envelope.connector_approval_original_text === "string"
+      ? envelope.connector_approval_original_text.trim()
+      : "";
   if (!UUID_PATTERN.test(requestId) || !originalText) return null;
   const tool = typeof record.tool === "string" && record.tool.trim() ? record.tool.trim() : "connector_write";
-  const { fields, hasComposedMessage, missingFields } = buildApprovalFields(record.preview);
+  const payload = record.payload && typeof record.payload === "object" && !Array.isArray(record.payload)
+    ? record.payload as Record<string, unknown>
+    : record.preview;
+  const { fields, hasComposedMessage, missingFields } = buildApprovalFields(payload);
   return {
     tool,
     toolLabel: humanizeTool(tool),
@@ -133,9 +157,15 @@ export function readServerApproval(info: unknown): ServerApproval | null {
     fields,
     hasComposedMessage,
     missingFields,
-    preview: (record.preview && typeof record.preview === "object" && !Array.isArray(record.preview))
-      ? record.preview as Record<string, unknown>
+    preview: (payload && typeof payload === "object" && !Array.isArray(payload))
+      ? payload as Record<string, unknown>
       : {},
+    object: typeof record.object === "string" ? record.object.trim() : "",
+    objectDisplay: typeof record.object_display === "string" ? record.object_display.trim() : "",
+    question: typeof record.question === "string" ? record.question.trim() : "",
+    effect: typeof record.effect === "string" ? record.effect.trim() : "",
+    requiresSecondConfirmation: (typeof record.question === "string" && record.question.trim().length > 0)
+      || destructiveKind(payload as Record<string, unknown>) !== null,
   };
 }
 

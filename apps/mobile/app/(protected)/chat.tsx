@@ -12,7 +12,7 @@ import type { ThemePalette } from "../../src/theme/colors";
 import { chatService, type ChatMessage } from "../../src/features/chat/chat-service";
 import { getStudioIntent } from "../../src/features/chat/image-generation";
 import { chatStreamManager } from "../../src/features/chat/chat-stream-manager";
-import { approvalObject, confirmSentence, destructiveKind, readServerApproval, type ServerApproval } from "../../src/features/chat/approval-card";
+import { approvalObject, confirmSentence, readServerApproval, type ServerApproval } from "../../src/features/chat/approval-card";
 import { runOnce } from "../../src/features/chat/submission-guard";
 import { ChatComposer, type ChatAttachment, type ChatComposerHandle } from "../../src/features/chat/components/ChatComposer";
 import { MessageBubble, type MessageFeedback } from "../../src/features/chat/components/MessageBubble";
@@ -545,7 +545,7 @@ export default function ChatPage() {
     const pending = serverApproval;
     if (!pending) return;
     setServerApproval(null);
-    if (destructiveKind(pending.card.preview)) {
+    if (pending.card.requiresSecondConfirmation) {
       // The write card is not a yes for a destructive action: ask separately,
       // naming the object back, before anything is sent.
       setDestructiveConfirm(pending);
@@ -558,7 +558,9 @@ export default function ChatPage() {
     const pending = destructiveConfirm;
     if (!pending) return;
     setDestructiveConfirm(null);
-    void runApprovedWrite(pending, approvalObject(pending.card.preview));
+    // The gate compares the binding string, never the display form: send the
+    // server's own object when it sent one.
+    void runApprovedWrite(pending, pending.card.object || approvalObject(pending.card.preview));
   };
 
   const runApprovedWrite = async (pending: { card: ServerApproval; userMessageId: string | null }, confirmObject?: string) => {
@@ -859,7 +861,8 @@ export default function ChatPage() {
       >
         {destructiveConfirm ? (
           <View style={styles.connectorApproval}>
-            <Text style={styles.connectorApprovalText}>{confirmSentence(destructiveConfirm.card.preview, isArabic)}</Text>
+            <Text style={styles.connectorApprovalText}>{destructiveConfirm.card.question
+              || confirmSentence(destructiveConfirm.card.preview, isArabic)}</Text>
             <View style={styles.connectorActions}>
               <Pressable style={styles.connectorCancel} onPress={() => setDestructiveConfirm(null)} accessibilityRole="button"><Text style={styles.connectorCancelText}>{isArabic ? "لا، بلاش" : "No, cancel"}</Text></Pressable>
               <Pressable style={styles.connectorContinue} onPress={confirmDestructiveWrite} accessibilityRole="button">
