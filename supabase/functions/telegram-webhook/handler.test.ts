@@ -39,6 +39,14 @@ function makeHarness(options: {
   storage?: Uint8Array | null;
   /** Status of the invites lane's page; null = it times out. */
   invitePage?: number | null;
+  /** What the invite database says; null = the RPC fails. */
+  inviteState?: {
+    invites_left: number;
+    granted_total: number;
+    accepted_total: number;
+    unseen_total: number;
+    untold_total: number;
+  } | null;
 } = {}) {
   const clock = { value: 1_800_000_000_000 };
   const now = options.now ?? (() => clock.value);
@@ -61,6 +69,7 @@ function makeHarness(options: {
   const routerCalls: RouterCall[] = [];
   const otherCalls: string[] = [];
   const invitePageChecks: string[] = [];
+  const inviteRpcCalls: string[] = [];
   /** Mutable, so a test can make the lane's page appear mid-flight. */
   const inviteState: { status: number | null } = {
     status: options.invitePage === undefined ? 200 : options.invitePage,
@@ -170,6 +179,25 @@ function makeHarness(options: {
           headers: { "content-type": "audio/mpeg" },
         }),
       );
+    }
+    if (url.includes("/rest/v1/rpc/suly_invite_state_for")) {
+      inviteRpcCalls.push("state");
+      if (options.inviteState === null) {
+        return Promise.resolve(new Response("boom", { status: 500 }));
+      }
+      return Promise.resolve(
+        Response.json([options.inviteState ?? {
+          invites_left: 3,
+          granted_total: 5,
+          accepted_total: 2,
+          unseen_total: 0,
+          untold_total: 0,
+        }]),
+      );
+    }
+    if (url.includes("/rest/v1/rpc/suly_create_invite_for")) {
+      inviteRpcCalls.push("create");
+      return Promise.resolve(Response.json([{ code: "W277ZQSC7D" }]));
     }
     if (url.includes("solina.suly.cloud/invite")) {
       invitePageChecks.push(`${init?.method ?? "GET"} ${url}`);
@@ -322,6 +350,7 @@ function makeHarness(options: {
     routerCalls,
     otherCalls,
     invitePageChecks,
+    inviteRpcCalls,
     inviteState,
     webhook,
     openLink,
@@ -562,6 +591,96 @@ Deno.test("a page that comes up starts working without a redeploy", async () => 
   );
   assertIncludes(harness.telegram.lastText, "solina.suly.cloud/invite");
   assertEquals(harness.invitePageChecks.length, 2);
+});
+
+Deno.test("a linked account asking for his balance gets the real numbers", async () => {
+  const harness = makeHarness({
+    inviteState: {
+      invites_left: 3,
+      granted_total: 5,
+      accepted_total: 2,
+      unseen_total: 0,
+      untold_total: 0,
+    },
+  });
+  await harness.linkAccount();
+  harness.telegram.sent.length = 0;
+  await harness.webhook(telegramUpdate({ updateId: 420, text: "عندي كام دعوة؟" }));
+
+  const text = harness.telegram.lastText;
+  assertIncludes(text, "فاضلك 3 دعوة من 5");
+  assertIncludes(text, "2 سجلوا");
+  assertEquals(harness.routerCalls.length, 0, "the agent is not asked");
+  assertEquals(harness.inviteRpcCalls, ["state"]);
+});
+
+Deno.test("asking for an invite link mints one and shows the canonical link", async () => {
+  const harness = makeHarness({ invitePage: 200 });
+  await harness.linkAccount();
+  harness.telegram.sent.length = 0;
+  await harness.webhook(
+    telegramUpdate({ updateId: 421, text: "ابعتلي لينك دعوة" }),
+  );
+
+  assertIncludes(
+    harness.telegram.lastText,
+    "https://solina.suly.cloud/invite?code=W277ZQSC7D",
+  );
+  assertEquals(harness.inviteRpcCalls, ["state", "create"]);
+  assertEquals(harness.routerCalls.length, 0);
+});
+
+Deno.test("with nothing left, no code is minted and the balance is the answer", async () => {
+  const harness = makeHarness({
+    inviteState: {
+      invites_left: 0,
+      granted_total: 5,
+      accepted_total: 5,
+      unseen_total: 0,
+      untold_total: 0,
+    },
+  });
+  await harness.linkAccount();
+  harness.telegram.sent.length = 0;
+  await harness.webhook(
+    telegramUpdate({ updateId: 422, text: "ابعتلي لينك دعوة" }),
+  );
+
+  assertIncludes(harness.telegram.lastText, "مفيش دعوات فاضلة");
+  assertEquals(harness.inviteRpcCalls, ["state"]);
+});
+
+Deno.test("a code is not offered while the invite page does not answer", async () => {
+  const harness = makeHarness({ invitePage: 404 });
+  await harness.linkAccount();
+  harness.telegram.sent.length = 0;
+  await harness.webhook(
+    telegramUpdate({ updateId: 423, text: "ابعتلي لينك دعوة" }),
+  );
+
+  assertNotIncludes(harness.telegram.lastText, "solina.suly.cloud/invite");
+  assertIncludes(harness.telegram.lastText, "مش شغال دلوقتي");
+});
+
+Deno.test("a database that will not answer is said plainly, not guessed", async () => {
+  const harness = makeHarness({ inviteState: null });
+  await harness.linkAccount();
+  harness.telegram.sent.length = 0;
+  await harness.webhook(telegramUpdate({ updateId: 424, text: "كام دعوة عندي" }));
+
+  assertIncludes(harness.telegram.lastText, "مش قادر أشوف الدعوات");
+  assertEquals(harness.routerCalls.length, 0);
+});
+
+Deno.test("an ordinary use of the word does not hijack the agent", async () => {
+  const harness = makeHarness({ invitePage: 200 });
+  await harness.linkAccount();
+  harness.telegram.sent.length = 0;
+  await harness.webhook(
+    telegramUpdate({ updateId: 425, text: "اعمل لي دعوة عشاء في مطعم حلو" }),
+  );
+  assertEquals(harness.inviteRpcCalls, []);
+  assertEquals(harness.routerCalls.length, 1);
 });
 
 Deno.test("a linked account is answered by the agent, not by the invite rule", async () => {

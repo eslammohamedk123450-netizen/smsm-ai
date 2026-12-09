@@ -35,6 +35,35 @@ export const copy = {
     ].join("\n");
   },
 
+  inviteBalance(
+    state: { left: number; granted: number; accepted: number },
+  ): string {
+    if (state.granted === 0) {
+      return "مفيش دعوات على حسابك لسه. لما يبقى معاك دعوة، ابعتلي وأنا أطلعلك اللينك.";
+    }
+    if (state.left === 0) {
+      return `مفيش دعوات فاضلة: ${state.granted} اتاخدوا، و${
+        state.accepted
+      } سجلوا بالدعوة بتاعتك.`;
+    }
+    return `فاضلك ${state.left} دعوة من ${state.granted}، و${state.accepted} سجلوا بالدعوة بتاعتك.`;
+  },
+
+  inviteLink(url: string, state: { left: number }): string {
+    return [
+      "ده لينك دعوة واحدة:",
+      url,
+      state.left > 1
+        ? `اللينك بيتصرف لما حد يسجل بيه، وفاضلك ${state.left} دعوة.`
+        : "اللينك بيتصرف لما حد يسجل بيه، ومفيش دعوات تانية بعد كده.",
+    ].join("\n");
+  },
+
+  /** The database would not say. Say that, rather than a made-up number. */
+  inviteUnknown(): string {
+    return "مش قادر أشوف الدعوات دلوقتي. جرّب تاني بعد شوية.";
+  },
+
   /**
    * The person brought a real invite, but the page is not answering. Do not
    * send them a dead link: say what is happening and leave the door open.

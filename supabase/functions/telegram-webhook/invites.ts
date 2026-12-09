@@ -133,3 +133,26 @@ export function createInviteGate(options: InviteGateOptions = {}): InviteGate {
     },
   };
 }
+
+export type InviteIntent = "balance" | "link";
+
+/**
+ * What he is asking for, when he is asking about his own invites.
+ *
+ * Deliberately narrow: a message has to be about invites, and a plain "send me
+ * a link" is not, because it could mean anything. Everything else still goes to
+ * the agent.
+ */
+const LINK_INTENT =
+  /((لينك|رابط|كود)\s*(ال)?دعو|دعو(ة|ه)\s*جد(ي|ي)دة|invite\s*(link|code)|(ابعت|هات|عايز|عاوز|ممكن|اديني|اعمل|جيب)[^\n]{0,25}(لينك|رابط)[^\n]{0,25}دعو)/i;
+
+const BALANCE_INTENT =
+  /(كام\s*دعو|دعواتي|رصيد\s*(ال)?دعوات|فاضل[^\n]{0,10}دعو|باقي[^\n]{0,10}دعو|invites?\s+(left|remaining)\b)/i;
+
+export function inviteIntent(text: string): InviteIntent | null {
+  const value = text.trim();
+  if (value.length === 0) return null;
+  if (LINK_INTENT.test(value)) return "link";
+  if (BALANCE_INTENT.test(value)) return "balance";
+  return null;
+}

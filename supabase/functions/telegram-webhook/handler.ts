@@ -23,7 +23,13 @@ import {
   TELEGRAM_MAX_OUTBOUND_FILE_BYTES,
 } from "./config.ts";
 import { copy } from "./copy.ts";
-import { createInviteGate, findInvite } from "./invites.ts";
+import {
+  createInviteGate,
+  findInvite,
+  inviteIntent,
+  inviteUrl,
+} from "./invites.ts";
+import { createInviteTools } from "./invite_tools.ts";
 import {
   downloadFile,
   extractFileLinks,
@@ -229,6 +235,58 @@ export function createHandler(
   }
 
   const inviteGate = createInviteGate({ fetchImpl, now });
+  const invites = createInviteTools({
+    supabaseUrl: config.supabaseUrl,
+    serviceRoleKey: config.serviceRoleKey,
+    fetchImpl,
+    logger: log,
+  });
+
+  /**
+   * His own invite balance, and a link when he asks for one.
+   *
+   * The numbers come from the database that owns them, never from a guess, and
+   * a link is minted by the lane's function, not here. If the page is not
+   * answering the code is not offered; if the database will not answer, he is
+   * told that instead of a number.
+   */
+  async function answerInviteQuestion(
+    chatId: number,
+    link: LinkRecord,
+    intent: "balance" | "link",
+  ): Promise<boolean> {
+    const state = await invites.state(link.userId);
+    if (!state) {
+      await telegram.sendText(chatId, copy.inviteUnknown(), {
+        markdown: false,
+      });
+      return true;
+    }
+    if (intent === "balance" || state.left <= 0) {
+      await telegram.sendText(chatId, copy.inviteBalance(state), {
+        markdown: false,
+      });
+      return true;
+    }
+    const code = await invites.create(link.userId);
+    if (!code) {
+      await telegram.sendText(chatId, copy.inviteUnknown(), {
+        markdown: false,
+      });
+      return true;
+    }
+    if (!(await inviteGate.isLive(code))) {
+      log(`telegram: invite ${code} minted, but the page does not answer`);
+      await telegram.sendText(chatId, copy.inviteUnavailable(), {
+        markdown: false,
+      });
+      return true;
+    }
+    await telegram.sendText(chatId, copy.inviteLink(inviteUrl(code), state), {
+      markdown: false,
+    });
+    return true;
+  }
 
   /**
    * A stranger who arrives with an invite gets the link back, cleaned, and the
@@ -725,6 +783,10 @@ export function createHandler(
       if (await answerInvite(chatId, update.text ?? "")) return;
       await telegram.sendText(chatId, copy.refusal(), { markdown: false });
       return;
+    }
+    if (!update.attachment) {
+      const intent = inviteIntent(update.text ?? "");
+      if (intent && await answerInviteQuestion(chatId, link, intent)) return;
     }
     if (update.attachment) {
       await handleAttachment(update, link);
