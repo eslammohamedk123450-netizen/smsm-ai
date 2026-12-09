@@ -64,3 +64,9 @@ verify_jwt = true
 
 [functions.admin-storage]
 verify_jwt = false
+
+# Telegram channel. Telegram cannot send a Supabase JWT, so the platform's own
+# check is off and the function verifies Telegram's X-Telegram-Bot-Api-Secret-Token
+# header instead (see supabase/functions/telegram-webhook/handler.ts).
+[functions.telegram-webhook]
+verify_jwt = false

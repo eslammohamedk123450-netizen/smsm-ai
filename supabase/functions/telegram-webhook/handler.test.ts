@@ -1,0 +1,576 @@
+import { readConfig } from "./config.ts";
+import { createHandler, secretsMatch } from "./handler.ts";
+import { MemoryStore } from "./store.ts";
+import type { SessionProvider } from "./session.ts";
+import type { TelegramClient } from "./telegram_api.ts";
+import {
+  assert,
+  assertEquals,
+  assertIncludes,
+  assertNotIncludes,
+  FakeTelegram,
+  telegramUpdate,
+} from "./test_support.ts";
+
+const USER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const GOOD_TOKEN = "good-user-token";
+const SECRET = "webhook-secret";
+const CHAT_ID = 555001;
+const TELEGRAM_USER_ID = 777001;
+
+interface RouterCall {
+  authorization: string | null;
+  apikey: string | null;
+  body: Record<string, unknown>;
+}
+
+function makeHarness(options: {
+  botToken?: string | null;
+  router?: (call: RouterCall) => Response;
+  now?: () => number;
+} = {}) {
+  const clock = { value: 1_800_000_000_000 };
+  const now = options.now ?? (() => clock.value);
+  const env: Record<string, string> = {
+    SUPABASE_URL: "https://project.supabase.co",
+    SUPABASE_ANON_KEY: "anon-key",
+    SUPABASE_SERVICE_ROLE_KEY: "service-role-key",
+    TELEGRAM_WEBHOOK_SECRET: SECRET,
+    TELEGRAM_PUBLIC_BASE_URL:
+      "https://project.supabase.co/functions/v1/telegram-webhook",
+  };
+  if (options.botToken !== null) {
+    env.TELEGRAM_BOT_TOKEN = options.botToken ?? "123:token";
+  }
+  const config = readConfig((key) => env[key]);
+
+  const store = new MemoryStore(now);
+  const telegram = new FakeTelegram();
+  const routerCalls: RouterCall[] = [];
+  const otherCalls: string[] = [];
+  const pending: Promise<void>[] = [];
+
+  const session: SessionProvider = {
+    forUser: () =>
+      Promise.resolve({
+        accessToken: GOOD_TOKEN,
+        expiresAt: now() + 3_600_000,
+      }),
+  };
+
+  const fetchImpl = (url: string, init?: RequestInit): Promise<Response> => {
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    if (url.endsWith("/auth/v1/user")) {
+      const authorized = headers.Authorization === `Bearer ${GOOD_TOKEN}`;
+      return Promise.resolve(
+        new Response(
+          JSON.stringify(
+            authorized
+              ? { id: USER_ID, email: "qa@smsm-ai.example" }
+              : { error: "invalid token" },
+          ),
+          { status: authorized ? 200 : 401 },
+        ),
+      );
+    }
+    if (url.endsWith("/functions/v1/ai-router")) {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<
+        string,
+        unknown
+      >;
+      const call = {
+        authorization: headers.Authorization ?? null,
+        apikey: headers.apikey ?? null,
+        body,
+      };
+      routerCalls.push(call);
+      const custom = options.router?.(call);
+      if (custom) return Promise.resolve(custom);
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            response: {
+              choices: [{
+                message: { role: "assistant", content: "ده رد الوكيل." },
+              }],
+            },
+          }),
+          { status: 200 },
+        ),
+      );
+    }
+    otherCalls.push(url);
+    return Promise.resolve(
+      new Response(JSON.stringify({ ok: false }), { status: 404 }),
+    );
+  };
+
+  const handler = createHandler({
+    config,
+    store,
+    telegram: telegram as unknown as TelegramClient,
+    session,
+    fetchImpl,
+    now,
+    logger: () => {},
+    background: (task) => {
+      pending.push(task);
+    },
+  });
+
+  async function settle(): Promise<void> {
+    while (pending.length > 0) {
+      const batch = pending.splice(0, pending.length);
+      await Promise.all(batch);
+    }
+  }
+
+  async function webhook(
+    update: Record<string, unknown>,
+    secret: string | null = SECRET,
+  ): Promise<Response> {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (secret !== null) headers["X-Telegram-Bot-Api-Secret-Token"] = secret;
+    const response = await handler(
+      new Request("https://project.supabase.co/functions/v1/telegram-webhook", {
+        method: "POST",
+        headers,
+        body: JSON.stringify(update),
+      }),
+    );
+    await settle();
+    return response;
+  }
+
+  async function completeLink(
+    token: string,
+    secret: string,
+  ): Promise<Response> {
+    const response = await handler(
+      new Request(
+        "https://project.supabase.co/functions/v1/telegram-webhook/link/complete",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ t: secret, access_token: token }),
+        },
+      ),
+    );
+    await settle();
+    return response;
+  }
+
+  /** Runs /link and pulls the secret back out of the URL the bot sent. */
+  async function startLinking(): Promise<string> {
+    await webhook(
+      telegramUpdate({
+        updateId: 10,
+        text: "/link",
+        chatId: CHAT_ID,
+        userId: TELEGRAM_USER_ID,
+      }),
+    );
+    const text = telegram.lastText;
+    const match = /[?&]t=([a-f0-9]{64})/.exec(text);
+    assert(match, `no link secret in: ${text}`);
+    return match![1];
+  }
+
+  return {
+    handler,
+    config,
+    store,
+    telegram,
+    routerCalls,
+    otherCalls,
+    webhook,
+    completeLink,
+    startLinking,
+    settle,
+    clock,
+    now,
+  };
+}
+
+Deno.test("without a bot token the endpoint still answers, and says so", async () => {
+  const harness = makeHarness({ botToken: null });
+  const response = await harness.handler(
+    new Request(
+      "https://project.supabase.co/functions/v1/telegram-webhook/health",
+    ),
+  );
+  const body = await response.json() as Record<string, unknown>;
+  assertEquals(response.status, 200);
+  assertEquals(body.configured, false);
+  assertIncludes(String(body.reason), "TELEGRAM_BOT_TOKEN");
+});
+
+Deno.test("an update with the wrong secret is rejected and nothing runs", async () => {
+  const harness = makeHarness();
+  const response = await harness.webhook(
+    telegramUpdate({ text: "ازيك" }),
+    "wrong",
+  );
+  assertEquals(response.status, 401);
+  assertEquals(harness.routerCalls.length, 0);
+  assertEquals(harness.telegram.sent.length, 0);
+});
+
+Deno.test("secrets are compared exactly, including length", () => {
+  assertEquals(secretsMatch("abc123", "abc123"), true);
+  assertEquals(secretsMatch("abc123", "abc124"), false);
+  assertEquals(secretsMatch("abc123", "abc12"), false);
+  assertEquals(secretsMatch("abc123", null), false);
+});
+
+Deno.test("/start greets, says what this is in one line, and offers the linking step", async () => {
+  const harness = makeHarness();
+  await harness.webhook(
+    telegramUpdate({ text: "/start", firstName: "Samsam" }),
+  );
+  const text = harness.telegram.lastText;
+  assertIncludes(text, "Samsam");
+  assertIncludes(text, "نفس الوكيل اللي في التطبيق");
+  assertIncludes(text, "/link");
+  assertEquals(harness.routerCalls.length, 0);
+});
+
+Deno.test("a stranger's message is refused, never answered as the account holder", async () => {
+  const harness = makeHarness();
+  await harness.webhook(telegramUpdate({ text: "قولي أسعار الباقات" }));
+  assertIncludes(
+    harness.telegram.lastText,
+    "مش هقدر أرد على الرسالة دي قبل ما أعرف مين حضرتك",
+  );
+  assertEquals(harness.routerCalls.length, 0);
+});
+
+Deno.test("/link sends a single-use URL and a button to open it", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  assertEquals(secret.length, 64);
+  const sent = harness.telegram.sent.at(-1)!;
+  assertIncludes(
+    sent.text,
+    `https://project.supabase.co/functions/v1/telegram-webhook/link?t=${secret}`,
+  );
+  assertEquals(sent.buttons.length, 1);
+  assertIncludes(sent.buttons[0].url, "/link?t=");
+});
+
+Deno.test("the linking page is served and carries no secrets from the bot", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  const response = await harness.handler(
+    new Request(
+      `https://project.supabase.co/functions/v1/telegram-webhook/link?t=${secret}`,
+    ),
+  );
+  const html = await response.text();
+  assertEquals(response.status, 200);
+  assertIncludes(html, "ربط حساب smsm-ai");
+  assertIncludes(html, "/auth/v1/authorize?provider=google");
+  assertIncludes(html, "/link/complete");
+  assertNotIncludes(html, "123:token");
+  assertNotIncludes(html, "service-role-key");
+});
+
+Deno.test("a wrong password leaves the link usable", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  const rejected = await harness.completeLink("bad-token", secret);
+  assertEquals(rejected.status, 401);
+  assertEquals(await harness.store.getLink(TELEGRAM_USER_ID), null);
+
+  const accepted = await harness.completeLink(GOOD_TOKEN, secret);
+  assertEquals(accepted.status, 200);
+  const link = await harness.store.getLink(TELEGRAM_USER_ID);
+  assertEquals(link?.userId, USER_ID);
+  assertEquals(link?.userEmail, "qa@smsm-ai.example");
+});
+
+Deno.test("a link cannot be used twice", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  assertEquals((await harness.completeLink(GOOD_TOKEN, secret)).status, 200);
+  const second = await harness.completeLink(GOOD_TOKEN, secret);
+  assertEquals(second.status, 400);
+  const body = await second.json() as Record<string, unknown>;
+  assertIncludes(String(body.message), "استخدم قبل كده");
+});
+
+Deno.test("an expired link is refused with a plain reason", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  harness.clock.value += 16 * 60_000;
+  const response = await harness.completeLink(GOOD_TOKEN, secret);
+  assertEquals(response.status, 400);
+  const body = await response.json() as Record<string, unknown>;
+  assertIncludes(String(body.message), "خلص وقته");
+});
+
+Deno.test("after linking, a message goes to the real agent as the linked user", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.sent.length = 0;
+
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 11,
+      text: "لخص لي آخر شغل النهاردة",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+
+  assertEquals(harness.routerCalls.length, 1);
+  const call = harness.routerCalls[0];
+  assertEquals(call.authorization, `Bearer ${GOOD_TOKEN}`);
+  assertEquals(call.apikey, "anon-key");
+  assertEquals(call.body.execution_mode, "auto");
+  assertEquals(call.body.stream, false);
+  const messages = call.body.messages as { role: string; content: string }[];
+  assertEquals(messages.at(-1), {
+    role: "user",
+    content: "لخص لي آخر شغل النهاردة",
+  });
+  assertEquals(harness.telegram.lastText, "ده رد الوكيل.");
+});
+
+Deno.test("the thread continues: the second message carries the history", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 20,
+      text: "أول سؤال",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 21,
+      text: "سؤال تاني",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+
+  const second = harness.routerCalls.at(-1)!;
+  const messages = second.body.messages as { role: string; content: string }[];
+  assertEquals(messages.map((message) => message.content), [
+    "أول سؤال",
+    "سؤال تاني",
+  ]);
+  assertEquals(
+    second.body.conversation_id,
+    harness.routerCalls[0].body.conversation_id,
+  );
+});
+
+Deno.test("a router failure is explained, not swallowed", async () => {
+  const harness = makeHarness({
+    router: () =>
+      new Response(JSON.stringify({ error: "الخدمة تحت الصيانة حاليًا." }), {
+        status: 503,
+      }),
+  });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 30,
+      text: "أي سؤال",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+  assertIncludes(harness.telegram.lastText, "تحت الصيانة");
+});
+
+Deno.test("a vanished conversation is replaced instead of failing the message", async () => {
+  let attempt = 0;
+  const harness = makeHarness({
+    router: () => {
+      attempt += 1;
+      return attempt === 1
+        ? new Response(
+          JSON.stringify({ error: "Conversation not found or access denied." }),
+          { status: 404 },
+        )
+        : new Response(
+          JSON.stringify({
+            response: {
+              choices: [{ message: { content: "رد بعد المحادثة الجديدة" } }],
+            },
+          }),
+          { status: 200 },
+        );
+    },
+  });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 40,
+      text: "كمّل",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+  assertEquals(harness.routerCalls.length, 2);
+  assertEquals(harness.telegram.lastText, "رد بعد المحادثة الجديدة");
+});
+
+Deno.test("/unlink stops the bot answering until it is linked again", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 50,
+      text: "/unlink",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+  assertIncludes(harness.telegram.lastText, "تم فصل الحساب");
+
+  const before = harness.routerCalls.length;
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 51,
+      text: "لسه هناك؟",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+  assertEquals(harness.routerCalls.length, before);
+  assertIncludes(harness.telegram.lastText, "مش هقدر أرد");
+});
+
+Deno.test("the same update delivered twice is answered once", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  const update = telegramUpdate({
+    updateId: 60,
+    text: "رسالة واحدة",
+    chatId: CHAT_ID,
+    userId: TELEGRAM_USER_ID,
+  });
+  await harness.webhook(update);
+  await harness.webhook(update);
+  assertEquals(harness.routerCalls.length, 1);
+});
+
+Deno.test("a text document is read and handed to the agent", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.downloads.set(
+    "file-1",
+    new TextEncoder().encode("سطر أول\nسطر تاني"),
+  );
+
+  await harness.webhook(telegramUpdate({
+    updateId: 70,
+    chatId: CHAT_ID,
+    userId: TELEGRAM_USER_ID,
+    document: {
+      fileId: "file-1",
+      fileName: "notes.md",
+      mimeType: "text/markdown",
+      fileSize: 200,
+    },
+  }));
+
+  const messages = harness.routerCalls.at(-1)!.body.messages as {
+    role: string;
+    content: string;
+  }[];
+  assertIncludes(messages.at(-1)!.content, "[محتوى الملف: notes.md]");
+  assertIncludes(messages.at(-1)!.content, "سطر تاني");
+});
+
+Deno.test("a photo is refused in plain words rather than silently dropped", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  const update = telegramUpdate({
+    updateId: 80,
+    chatId: CHAT_ID,
+    userId: TELEGRAM_USER_ID,
+  });
+  (update.message as Record<string, unknown>).photo = [{
+    file_id: "p1",
+    file_size: 5000,
+  }];
+  await harness.webhook(update);
+  assertIncludes(harness.telegram.lastText, "الصور مش مدعومة");
+  assertEquals(harness.routerCalls.length, 0);
+});
+
+Deno.test("an oversized file is refused before it is fetched", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  await harness.webhook(telegramUpdate({
+    updateId: 90,
+    chatId: CHAT_ID,
+    userId: TELEGRAM_USER_ID,
+    document: {
+      fileId: "big",
+      fileName: "huge.pdf",
+      mimeType: "application/pdf",
+      fileSize: 21 * 1024 * 1024,
+    },
+  }));
+  assertIncludes(harness.telegram.lastText, "أكبر من 20 ميجا");
+});
+
+Deno.test("/account shows the linked address", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 95,
+      text: "/account",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+  assertIncludes(harness.telegram.lastText, "qa@smsm-ai.example");
+});
+
+Deno.test("one chat's messages never reach another chat's thread", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 100,
+      text: "شات أول",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+
+  // A second Telegram account is not linked, so it must be refused outright.
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 101,
+      text: "شات تاني",
+      chatId: 999002,
+      userId: 888002,
+    }),
+  );
+  assertIncludes(harness.telegram.lastText, "مش هقدر أرد");
+  assertEquals(harness.routerCalls.length, 1);
+});
