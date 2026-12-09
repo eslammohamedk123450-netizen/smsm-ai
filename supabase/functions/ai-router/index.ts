@@ -2407,7 +2407,7 @@ async function handleRequest(req: Request): Promise<Response> {
         return {
           action: "tool" as const,
           tool: "connected_app.write",
-          input: { toolkit: approvedWritePayload.payload.toolkit, ...approvedWritePayload.payload.arguments },
+          input: { toolkit: approvedWritePayload.payload.toolkit, ...approvedWritePayload.payload.canonical },
         };
       }
       if (step === 0 && shouldSearchWeb) {
@@ -2967,7 +2967,7 @@ ${evidenceDigest}`]
         const toolkit = typeof input.toolkit === "string" ? input.toolkit : connectorRequest?.toolkit;
         const validation = validateConnectorWritePayload(toolkit, input);
         if (!validation.ok) return { ok: false, reason: describeConnectorWriteRefusal(validation) };
-        return { ok: true, input: { toolkit: validation.payload.toolkit, ...validation.payload.arguments } };
+        return { ok: true, input: { toolkit: validation.payload.toolkit, ...validation.payload.canonical } };
       },
       async onToolStart(tool, input) {
         if (getRegisteredTool(tool)?.effect === "write") {
