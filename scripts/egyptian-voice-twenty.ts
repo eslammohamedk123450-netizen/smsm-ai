@@ -12,6 +12,8 @@ const ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/chat/c
 const MODELS = (process.env.PERSONA_MODELS ?? "gemini-3.5-flash-lite").split(",").map((v) => v.trim()).filter(Boolean);
 const OUT = process.env.PERSONA_OUT ?? "/tmp/twenty.json";
 const MAX_CALLS = Number(process.env.PERSONA_MAX_CALLS ?? 0);
+// Run only the questions whose text matches one of these substrings, to retest a fix on the worst ones.
+const ONLY = (process.env.PERSONA_ONLY ?? "").split(",").map((v) => v.trim()).filter(Boolean);
 
 export const QUESTIONS = [
   "ازيك، عامل ايه النهاردة؟",
@@ -80,6 +82,7 @@ let spent = false;
 
 for (const model of MODELS) {
   for (const question of QUESTIONS) {
+    if (ONLY.length && !ONLY.some((needle) => question.includes(needle))) continue;
     if (rows.some((row) => row.model === model && row.question === question && row.ok)) continue;
     if (MAX_CALLS > 0 && calls >= MAX_CALLS) { spent = true; break; }
     const grounding = await buildEgyptGrounding({ text: question, tavilyKey }).catch(() => null);
