@@ -4244,7 +4244,11 @@ ${evidenceDigest}`]
   // Send immediately to the administrator-selected primary model, then try
   // backups one at a time. Each attempt gets its own bounded timeout; the old
   // shared deadline incorrectly divided the primary's time budget.
-  const boundedFreeCandidates = raceCandidates.slice(0, 5);
+  // The whole free chain, in route order. It used to stop at five, which left any
+  // model past the fifth unreachable however much allowance it still had. The pool
+  // is already the route allowlist, so its length is the right bound; an exhausted
+  // model costs one fast 429 (70-90ms measured) before the next candidate is tried.
+  const boundedFreeCandidates = raceCandidates;
   for (const candidate of boundedFreeCandidates) {
     if (req.signal.aborted) break;
     const providerTimeout = Math.max(1000, Math.min(120000, (Number(candidate.provider.timeout_seconds) || 30) * 1000));
