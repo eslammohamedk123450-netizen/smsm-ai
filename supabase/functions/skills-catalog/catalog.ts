@@ -21,6 +21,8 @@ export const FAMILY_LABELS: Array<{ key: string; labelAr: string; labelEn: strin
   { key: "montage", labelAr: "المونتاج", labelEn: "Montage" },
   { key: "github", labelAr: "GitHub", labelEn: "GitHub" },
   { key: "gmail", labelAr: "جيميل", labelEn: "Gmail" },
+  { key: "calendar", labelAr: "التقويم", labelEn: "Calendar" },
+  { key: "drive", labelAr: "الملفات", labelEn: "Drive" },
 ];
 
 export interface CatalogProbe {
@@ -84,6 +86,11 @@ function unmetRequirement(need: string, probe: CatalogProbe): string | null {
     if (probe.hasVisionModel === true) return null;
     if (probe.hasVisionModel === null) return "تعذر التحقق من موديل يقرأ الصور الآن.";
     return "لا يوجد موديل يقرأ الصور في المنصة الآن.";
+  }
+  // A skill that runs on the person's own connected account has no key to configure: what it needs
+  // is the connection itself, and the reason says where to make it.
+  if (/connected .*account/i.test(need)) {
+    return "محتاجة حساب مربوط من شاشة التطبيقات المتصلة قبل ما تشتغل.";
   }
   const tokens = secretTokens(need);
   if (tokens.length === 0) return ADAPTATION_REASON;

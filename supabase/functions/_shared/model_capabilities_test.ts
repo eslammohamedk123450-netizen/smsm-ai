@@ -1,4 +1,4 @@
-import { capabilityForMime, parseModelCapabilities, supportsModelCapabilities } from "./model_capabilities.ts";
+import { capabilityDeclaredByAnyModel, capabilityForMime, parseModelCapabilities, supportsModelCapabilities } from "./model_capabilities.ts";
 
 Deno.test("legacy model capabilities remain text-chat capable by default", () => {
   const capabilities = parseModelCapabilities('{"streaming":true}');
@@ -31,5 +31,18 @@ Deno.test("file MIME/name identifies its routing capability", () => {
   ];
   for (const [mime, name, expected] of cases) {
     if (capabilityForMime(mime, name) !== expected) throw new Error(`Unexpected capability for ${mime} ${name}.`);
+  }
+});
+
+Deno.test("a capability no model declares is never required", () => {
+  if (capabilityDeclaredByAnyModel([], "google_calendar")) throw new Error("No models must declare nothing");
+  if (capabilityDeclaredByAnyModel(['{"chat":true,"gmail":true}'], "google_calendar")) {
+    throw new Error("A model without the calendar capability must not make it required");
+  }
+  if (!capabilityDeclaredByAnyModel(['{"chat":true}', null, '{"chat":true,"google_calendar":true}'], "google_calendar")) {
+    throw new Error("One declaring model is enough to make the capability usable");
+  }
+  if (!parseModelCapabilities('{"google_calendar":true}').google_calendar) {
+    throw new Error("The calendar capability must parse from capabilities_json");
   }
 });

@@ -9,7 +9,7 @@ import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebFor
 import { buildSulyIdentityContext, containsHimsReference, getIdentityAnswer, getSulyProductAnswer, INACTIVE_UNKNOWN_ANSWER, sanitizeContextText } from "../_shared/identity_context.ts";
 import { buildLearnedSkillsContext, extractExplicitSkillLearningRequest, makeSkillTitle, searchLearnedSkills, storeLearnedSkillCandidate } from "../_shared/learned_skills.ts";
 import { normalizeFeatureKey } from "../_shared/prompt_keys.ts";
-import { capabilityForMime, supportsModelCapabilities, type ModelCapability } from "../_shared/model_capabilities.ts";
+import { capabilityDeclaredByAnyModel, capabilityForMime, supportsModelCapabilities, type ModelCapability } from "../_shared/model_capabilities.ts";
 import { collectSourceDates, extractSourceDate, newestEvidenceDateFromEvidence, type SourceDate } from "../_shared/source_dates.ts";
 import { extractDocxText, extractPdfText, fetchCloudinaryBytes, MAX_EXTRACTED_DOCUMENT_CHARS, MediaProcessingError } from "../_shared/media_content.ts";
 import { cloudinaryAuthenticatedDeliveryUrl } from "../_shared/cloudinary_delivery.ts";
@@ -243,7 +243,7 @@ function providerMessagesForModel(messages: ChatMessage[], attachments: TrustedC
 }
 
 function capabilityLabel(capability: ModelCapability): string {
-  return capability === "vision" ? "قراءة الصور" : capability === "pdf" ? "قراءة PDF" : capability === "word" ? "قراءة Word" : capability === "video" ? "تحليل الفيديو" : capability === "gmail" ? "تحليل Gmail" : capability === "google_drive" ? "تحليل Google Drive" : capability === "github" ? "تحليل GitHub" : "النص";
+  return capability === "vision" ? "قراءة الصور" : capability === "pdf" ? "قراءة PDF" : capability === "word" ? "قراءة Word" : capability === "video" ? "تحليل الفيديو" : capability === "gmail" ? "تحليل Gmail" : capability === "google_drive" ? "تحليل Google Drive" : capability === "github" ? "تحليل GitHub" : capability === "google_calendar" ? "قراءة Google Calendar" : "النص";
 }
 
 async function openCandidate(candidate: Candidate, controller: AbortController): Promise<ReadyCandidate> {
@@ -810,7 +810,14 @@ async function handleRequest(req: Request): Promise<Response> {
   // Tool need is detected before the execution path is chosen, so a public
   // request that needs a connected app can enter Agent mode instead of being
   // forced onto the direct chat path.
-  const detectedConnectorRequest = detectComposioToolkitRequestFromConversation(originalUserInstruction, previousUserMessages);
+  const detectedToolkitRequest = detectComposioToolkitRequestFromConversation(originalUserInstruction, previousUserMessages);
+  // Google Calendar is reached only through its named skills (skills/families/calendar.ts), whose
+  // slugs are the reviewed list in COMPOSIO_EXPLICIT_TOOLS. Detection is still needed so a plain
+  // "مواعيدي بكرة" enters Agent mode, but it must never become a natural-language connector
+  // request: that path lets a model pick its own tool from the request, which is exactly what
+  // calendar refuses to do.
+  const detectedCalendarRequest = detectedToolkitRequest?.toolkit === "googlecalendar" ? detectedToolkitRequest : null;
+  const detectedConnectorRequest = detectedToolkitRequest && detectedToolkitRequest.toolkit !== "googlecalendar" ? detectedToolkitRequest : null;
   const detectedMultiReadToolkits = detectComposioMultiReadRequest(originalUserInstruction);
   let latestUserMessage = originalUserInstruction;
   // "The mind thinks first": a zero-token internal decision made before any
@@ -827,7 +834,7 @@ async function handleRequest(req: Request): Promise<Response> {
       ? body.execution_mode
       : undefined,
     intent: mind.intent,
-    hasConnectorRequest: Boolean(detectedConnectorRequest || detectedMultiReadToolkits),
+    hasConnectorRequest: Boolean(detectedConnectorRequest || detectedCalendarRequest || detectedMultiReadToolkits),
     hasAttachments: trustedAttachments.length > 0,
     requiresLiveSearch: shouldSearchWeb,
     internalBrainCall,
@@ -835,16 +842,21 @@ async function handleRequest(req: Request): Promise<Response> {
   const basicChatOnly = !internalBrainCall && executionMode === "chat";
   const requestedConnector = executionMode === "agent" && !internalBrainCall ? detectedConnectorRequest : null;
   const requestedMultiReadToolkits = executionMode === "agent" && !internalBrainCall ? detectedMultiReadToolkits : null;
-  const connectorCapabilities: ModelCapability[] = (requestedMultiReadToolkits ?? (requestedConnector ? [requestedConnector.toolkit] : []))
+  // Calendar is reached through its named skills, never through the natural-language connector
+  // path, so it is excluded from the connector capabilities here. Its own capability is added
+  // below only when a model actually declares one.
+  const connectorToolkits = (requestedMultiReadToolkits ?? (requestedConnector ? [requestedConnector.toolkit] : []))
+    .filter((toolkit): toolkit is "gmail" | "googledrive" | "github" => toolkit !== "googlecalendar");
+  const connectorCapabilities: ModelCapability[] = connectorToolkits
     .map((toolkit) => toolkit === "googledrive" ? "google_drive" : toolkit);
   const requiredCapabilities: ModelCapability[] = [
     "chat",
     ...connectorCapabilities,
     ...trustedAttachments.map((asset) => asset.capability),
   ];
-  const uniqueRequiredCapabilities = [...new Set(requiredCapabilities)];
+  let uniqueRequiredCapabilities = [...new Set(requiredCapabilities)];
   const profileIntent = mind.intent === "complex_task" || shouldSearchWeb
-    || Boolean(requestedConnector || requestedMultiReadToolkits || internalBrainCall)
+    || Boolean(requestedConnector || detectedCalendarRequest || requestedMultiReadToolkits || internalBrainCall)
     ? "complex_task"
     : mind.intent;
   // No plan/profile is resolved during the temporary basic-chat phase.
@@ -1111,6 +1123,14 @@ async function handleRequest(req: Request): Promise<Response> {
     }
   }
 
+  // A calendar request contributes a model capability only when a model actually declares one.
+  // Requiring a capability that no model has would filter every candidate out and fail the whole
+  // request, so an absent capability row means the calendar skills run on the models we have.
+  if (detectedCalendarRequest
+    && capabilityDeclaredByAnyModel((allModels ?? []).map((model: ModelRow) => model.capabilities_json), "google_calendar")) {
+    uniqueRequiredCapabilities = [...uniqueRequiredCapabilities, "google_calendar"];
+  }
+
   const settings = {
     freeRaceTimeoutMs: Math.max(1000, Math.min(30000, Number(settingsRow?.free_race_timeout_ms) || 5000)),
     paidFallbackEnabled: settingsRow?.paid_fallback_enabled !== false,
@@ -1315,6 +1335,7 @@ async function handleRequest(req: Request): Promise<Response> {
     && mind.intent === "complex_task"
     && trustedAttachments.length === 0
     && !requestedConnector
+    && !detectedCalendarRequest
     && !requestedMultiReadToolkits?.length
     && !shouldSearchWeb
     ? restrictModelsToAssignedRoute(
@@ -1495,6 +1516,7 @@ async function handleRequest(req: Request): Promise<Response> {
       && settings.taskSplitEnabled
       && trustedAttachments.length === 0
       && !requestedConnector
+      && !detectedCalendarRequest
       && !requestedMultiReadToolkits?.length
       && !shouldSearchWeb
       && mind.intent === "complex_task";
@@ -2223,14 +2245,18 @@ async function handleRequest(req: Request): Promise<Response> {
     const multiConnectorRequest = isMultiToolkitComposioRequest(latestUserMessage) && !requestedMultiReadToolkits;
     // Bind the explicit user confirmation to this exact immutable request. A
     // separate atomic database claim consumes the approval before any write.
+    // A connector write needs both the approval envelope and the connector's own write intent. A
+    // skill that writes (calendar.create_event) has no connector in the request, so there the
+    // envelope alone is the approval: the client re-sends the identical text only after the person
+    // has seen the preview and approved it.
+    const approvalEnvelopeBound = isConnectorApprovalBoundToRequest(
+      body.connector_approval_request_id,
+      body.connector_approval_original_text,
+      billingTaskId,
+      latestUserMessage,
+    );
     const confirmedWrite = Boolean(
-      connectorRequest?.intent === "write"
-      && isConnectorApprovalBoundToRequest(
-        body.connector_approval_request_id,
-        body.connector_approval_original_text,
-        billingTaskId,
-        latestUserMessage,
-      )
+      approvalEnvelopeBound && (connectorRequest ? connectorRequest.intent === "write" : true)
     );
     let operationalReply: string | null = multiConnectorRequest
       ? "لم أنفذ الطلب المختلط بين الخدمات؛ القراءة من عدة خدمات مدعومة فقط إذا كان الطلب قراءةً بحتة، أما الإرسال أو التعديل فيجب أن يكون طلبًا منفصلًا مع موافقة صريحة."

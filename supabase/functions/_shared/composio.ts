@@ -1,5 +1,6 @@
 export const COMPOSIO_TOOLKITS = {
   gmail: { slug: "gmail", label: "Gmail", displayName: "Gmail" },
+  googlecalendar: { slug: "googlecalendar", label: "Google Calendar", displayName: "Google Calendar" },
   googledrive: { slug: "googledrive", label: "Google Drive", displayName: "Google Drive" },
   github: { slug: "github", label: "GitHub", displayName: "GitHub" },
 } as const;
@@ -294,13 +295,21 @@ export function detectComposioToolkitRequest(text: string): { toolkit: ComposioT
   const value = text.toLocaleLowerCase();
   const hasReadRequest = /\b(show|search|find|list|get|read|summari[sz]e|check|review|fetch|open|look up|what|which|who|when|latest|recent|name|size|files?|connected|status|linked)\b|ابحث|دور|هات|جيب|اعرض|اعرضلي|أظهر|اظهر|اقرأ|لخص|لخّص|راجع|افحص|تحقق|وريني|شوف|استخرج|آخر|اخر|وصلني|وصلتني|وصل|رسالة|رسائل|محتوى|مين|اسم|حجم|أسماء|اسماء|عدد|ملفات|موجودة|الموجودة|متصل|مرتبط|مربوط|حالة/iu.test(value);
   const hasWriteRequest = /\b(send|forward|reply|create|update|edit|delete|remove|write|commit|push|merge|star|unstar|invite|upload|share|move|rename|archive|label|schedule|copy|close|reopen|comment|fork|publish)\b|ابعت|ابعث|أرسل|ارسل|اكتب|انشئ|أنشئ|عدّل|عدل|احذف|امسح|ارفع|شارك|غيّر|غير|انقل|ادمج|حوّل|حول|أرشف|ارشف|انسخ|صنّف|صنف|انشر|اعمل.*(?:issue|رسالة|ملف)|(?:رسالة|بريد|إيميل).*(?:إلى|لـ|لشخص)/iu.test(value);
+  // Calendar is named with its own vocabulary: "مواعيدي بكرة" carries none of the generic read
+  // verbs, so it needs its own mention and action words. It is detected here only so such a request
+  // enters Agent mode and reaches the calendar skills; no intent-picked connector ever runs it.
+  const mentionsCalendar = /\b(google calendar|calendar|gcal|agenda)\b|جوجل كالندر|جوجل كاليندر|كالندر|كاليندر|تقويم|أجندة|اجندة|الأجندة|مواعيدي|مواعيد|موعدي|ميعادي|معادي|اجتماعاتي/iu.test(value);
+  const calendarWantsWrite = /\b(add|create|schedule|book|cancel|delete|update|move|reschedule|invite)\b|ضيف|ضيفلي|أضف|اضف|أضيف|انشئ|أنشئ|اعمل|اعملي|احجز|احجزلي|عدّل|عدل|احذف|امسح|ألغي|الغي|غيّر|غير|انقل|أجل|اجل/iu.test(value);
   const toolkitMentions = [
     /\b(gmail|google mail|inbox|email|e-mail)\b|جيميل|جى ميل|جميل|بريدي|البريد|إيميلي|ايميلي|إيميل|ايميل|الايميل|الإيميل|رسائلي/iu.test(value) ? "gmail" : null,
     /\b(google drive|googledrive|drive|my drive)\b|جوجل درايف|غوغل درايف|درايف|ملفاتي على جوجل/iu.test(value) ? "googledrive" : null,
     /\b(github|git hub|repository|repo|pull request|issue)\b|جيت هاب|مستودع(?:ي|ات)?|ريبو|طلبات السحب/iu.test(value) ? "github" : null,
+    mentionsCalendar ? "googlecalendar" : null,
   ].filter((toolkit): toolkit is ComposioToolkitKey => toolkit !== null);
   const toolkit = toolkitMentions.length === 1 ? toolkitMentions[0] : null;
-  if (!toolkit || (!hasReadRequest && !hasWriteRequest)) return null;
+  if (!toolkit) return null;
+  if (toolkit === "googlecalendar") return { toolkit, intent: calendarWantsWrite ? "write" : "read" };
+  if (!hasReadRequest && !hasWriteRequest) return null;
   return { toolkit, intent: hasWriteRequest ? "write" : "read" };
 }
 
@@ -372,22 +381,24 @@ export function isGmailTaglessToolAllowlisted(slug: unknown, intent: "read" | "w
 
 function safeReadOnlySlug(toolkit: ComposioToolkitKey, slug: unknown): slug is string {
   if (typeof slug !== "string") return false;
-  const prefixes: Record<ComposioToolkitKey, RegExp> = {
+  // Toolkits absent here have no natural-language path at all: Google Calendar is reached only
+  // through the named slugs in COMPOSIO_EXPLICIT_TOOLS, never by guessing from a request.
+  const prefixes: Partial<Record<ComposioToolkitKey, RegExp>> = {
     gmail: /^GMAIL_(?:GET|LIST|SEARCH|FETCH|FIND|READ|DOWNLOAD)_/i,
     googledrive: /^(?:GOOGLEDRIVE|GOOGLE_DRIVE)_(?:GET|LIST|SEARCH|FETCH|FIND|READ|DOWNLOAD|EXPORT)_/i,
     github: /^GITHUB_(?:GET|LIST|SEARCH|FETCH|FIND|READ|DOWNLOAD)_/i,
   };
-  return prefixes[toolkit].test(slug);
+  return prefixes[toolkit]?.test(slug) === true;
 }
 
 function safeWriteSlug(toolkit: ComposioToolkitKey, slug: unknown): slug is string {
   if (typeof slug !== "string") return false;
-  const prefixes: Record<ComposioToolkitKey, RegExp> = {
+  const prefixes: Partial<Record<ComposioToolkitKey, RegExp>> = {
     gmail: /^GMAIL_(?:SEND|FORWARD|REPLY|CREATE|UPDATE|DELETE|TRASH|DRAFT|STAR|UNSTAR|ARCHIVE|LABEL|SCHEDULE|MARK|ADD_LABEL)_/i,
     googledrive: /^(?:GOOGLEDRIVE|GOOGLE_DRIVE)_(?:CREATE|UPDATE|DELETE|MOVE|RENAME|UPLOAD|SHARE|COPY|PERMISSION)_/i,
     github: /^GITHUB_(?:CREATE|UPDATE|DELETE|MERGE|STAR|UNSTAR|CLOSE|REOPEN|ADD|REMOVE|COMMENT|EDIT|PUSH|FORK|PUBLISH)_/i,
   };
-  return prefixes[toolkit].test(slug);
+  return prefixes[toolkit]?.test(slug) === true;
 }
 
 export function connectorSearchQuery(toolkit: ComposioToolkitKey, request: string): string {
@@ -513,6 +524,10 @@ export async function runComposioWriteTask(
 export const COMPOSIO_EXPLICIT_TOOLS: Partial<Record<ComposioToolkitKey, RegExp>> = {
   github:
     /^GITHUB_(SEARCH_REPOSITORIES|GET_REPOSITORY_CONTENT|GET_A_REPOSITORY|LIST_REPOSITORY_ISSUES|LIST_PULL_REQUESTS|CREATE_AN_ISSUE|CREATE_AN_ISSUE_COMMENT|CREATE_OR_UPDATE_FILE_CONTENTS)$/,
+  googlecalendar:
+    /^GOOGLECALENDAR_(EVENTS_LIST|EVENTS_GET|FREE_BUSY_QUERY|FIND_FREE_SLOTS|CREATE_EVENT|UPDATE_EVENT|DELETE_EVENT)$/,
+  googledrive:
+    /^GOOGLEDRIVE_(FIND_FILE|GET_FILE_METADATA|EXPORT_GOOGLE_WORKSPACE_FILE|DOWNLOAD_FILE)$/,
 };
 
 export function isComposioExplicitTool(toolkit: ComposioToolkitKey, slug: string): boolean {

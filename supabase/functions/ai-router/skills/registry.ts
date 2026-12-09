@@ -13,6 +13,8 @@ import { DESIGN_SKILLS, DESIGN_CATALOG_ONLY } from "./families/design.ts";
 import { GMAIL_SKILL_SPECS } from "./gmail/family.ts";
 import { MONTAGE_SKILLS, MONTAGE_CATALOG_ONLY } from "./families/montage.ts";
 import { GITHUB_SKILLS } from "./families/github.ts";
+import { CALENDAR_SKILLS } from "./families/calendar.ts";
+import { DRIVE_SKILLS } from "./families/drive.ts";
 
 const FAMILIES: SkillSpec[][] = [
   WRITING_SKILLS,
@@ -26,6 +28,8 @@ const FAMILIES: SkillSpec[][] = [
   MONTAGE_SKILLS,
   GITHUB_SKILLS,
   GMAIL_SKILL_SPECS,
+  CALENDAR_SKILLS,
+  DRIVE_SKILLS,
 ];
 
 const byId = new Map<string, SkillSpec>();
@@ -50,8 +54,8 @@ export function isSkillTool(name: string): boolean {
 }
 
 /** The tool surface the planner sees. A `read` skill runs alone; a `write` skill reaches a system
- *  the person owns (their repository, their calendar), so the loop stops it at a preview and it
- *  carries an approval step that no database row can switch off. */
+ *  the person owns (their repository, their calendar, their files), so the loop stops it at a
+ *  preview and it carries an approval step that no database row can switch off. */
 export function skillAgentTools(availability: Partial<Record<string, boolean>> = {}): AgentTool[] {
   return SKILLS.map((skill) => ({
     name: skill.id,

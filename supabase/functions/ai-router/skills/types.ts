@@ -77,6 +77,12 @@ export interface SkillContext {
   /** The user's go-ahead for this one request, when the client sent a valid envelope. Only a skill
    *  that sends or changes something consumes it, once. */
   approval?: SkillApproval;
+  /** A per-user Google access token, resolved by the caller when this person has connected the
+   *  account. The skill falls back to the function's own secret, and refuses when it has neither. */
+  googleAccessToken?: Partial<Record<"calendar" | "drive", string>>;
+  /** The fetch a Google skill calls. Left out in production; a test passes its own so the exact
+   *  URL and body a skill sends can be asserted without touching a real account. */
+  httpFetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 }
 
 export interface SkillApproval {
