@@ -18,6 +18,8 @@ export type ServerApproval = {
   fields: ApprovalField[];
   /** True when the server sent the recipient or body it would actually send. */
   hasComposedMessage: boolean;
+  /** The parts of a composed message the server did not send, named so the card can say what is missing. */
+  missingFields: string[];
 };
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -71,8 +73,12 @@ function humanizeTool(tool: string): string {
   return tail.replace(/_/g, " ");
 }
 
-export function buildApprovalFields(preview: unknown): { fields: ApprovalField[]; hasComposedMessage: boolean } {
-  if (!preview || typeof preview !== "object" || Array.isArray(preview)) return { fields: [], hasComposedMessage: false };
+const COMPOSED_PARTS = ["recipient", "subject", "body"] as const;
+
+export function buildApprovalFields(preview: unknown): { fields: ApprovalField[]; hasComposedMessage: boolean; missingFields: string[] } {
+  if (!preview || typeof preview !== "object" || Array.isArray(preview)) {
+    return { fields: [], hasComposedMessage: false, missingFields: [...COMPOSED_PARTS] };
+  }
   const source = preview as Record<string, unknown>;
   const used = new Set<string>();
   const fields: ApprovalField[] = [];
@@ -102,7 +108,9 @@ export function buildApprovalFields(preview: unknown): { fields: ApprovalField[]
     extra += 1;
   }
 
-  return { fields, hasComposedMessage: hasRecipient || hasBody };
+  const present = new Set(fields.map((field) => field.label));
+  const missingFields = COMPOSED_PARTS.filter((part) => !present.has(part));
+  return { fields, hasComposedMessage: hasRecipient || hasBody, missingFields };
 }
 
 export function readServerApproval(info: unknown): ServerApproval | null {
@@ -114,7 +122,7 @@ export function readServerApproval(info: unknown): ServerApproval | null {
   const originalText = typeof record.original_text === "string" ? record.original_text.trim() : "";
   if (!UUID_PATTERN.test(requestId) || !originalText) return null;
   const tool = typeof record.tool === "string" && record.tool.trim() ? record.tool.trim() : "connector_write";
-  const { fields, hasComposedMessage } = buildApprovalFields(record.preview);
+  const { fields, hasComposedMessage, missingFields } = buildApprovalFields(record.preview);
   return {
     tool,
     toolLabel: humanizeTool(tool),
@@ -122,5 +130,6 @@ export function readServerApproval(info: unknown): ServerApproval | null {
     originalText,
     fields,
     hasComposedMessage,
+    missingFields,
   };
 }

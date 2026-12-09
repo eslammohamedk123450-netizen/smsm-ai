@@ -809,13 +809,13 @@ export default function ChatPage() {
               </View>
             )) : (
               <Text style={styles.connectorApprovalText}>{isArabic
-                ? "الخادم لم يرسل نصًا مُركّبًا لهذا الإجراء، لذلك لا توجد رسالة جاهزة للمراجعة هنا."
-                : "The server sent no composed text for this action, so there is no message to review here."}</Text>
+                ? `الخادم لم يرسل نصًا مُركّبًا لهذا الإجراء. الحقول غير المتاحة: ${card.missingFields.join("، ")}. لا يمكن الموافقة على رسالة لم تُكتب بعد.`
+                : `The server sent no composed text for this action. Missing: ${card.missingFields.join(", ")}. There is no message to approve yet.`}</Text>
             )}
             {card.fields.length > 0 && !card.hasComposedMessage ? (
               <Text style={styles.connectorApprovalText}>{isArabic
-                ? "هذه الحقول كما أرسلها الخادم فقط. راجعها قبل التأكيد."
-                : "These are only the fields the server sent. Review them before confirming."}</Text>
+                ? `هذه الحقول كما أرسلها الخادم فقط، ولا تتضمن: ${card.missingFields.join("، ")}.`
+                : `These are only the fields the server sent; they do not include: ${card.missingFields.join(", ")}.`}</Text>
             ) : null}
             <View style={styles.connectorRequest}><Text style={styles.connectorRequestText}>{card.originalText}</Text></View>
             <View style={styles.connectorActions}>

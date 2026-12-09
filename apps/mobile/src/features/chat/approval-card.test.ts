@@ -18,6 +18,7 @@ describe("readServerApproval", () => {
     expect(card!.originalText).toBe("ابعت للدكتور أحمد إيميل تأكيد بكرة");
     expect(card!.toolLabel).toBe("Gmail");
     expect(card!.hasComposedMessage).toBe(true);
+    expect(card!.missingFields).toEqual([]);
     expect(card!.fields).toEqual([
       { key: "to", label: "recipient", value: "ahmed@clinic.example" },
       { key: "subject", label: "subject", value: "تأكيد الموعد" },
@@ -32,6 +33,7 @@ describe("readServerApproval", () => {
     expect(card).not.toBeNull();
     expect(card!.hasComposedMessage).toBe(false);
     expect(card!.fields).toEqual([{ key: "toolkit", label: "toolkit", value: "googlecalendar" }]);
+    expect(card!.missingFields).toEqual(["recipient", "subject", "body"]);
   });
 
   test("refuses a payload it cannot bind to a request", () => {
@@ -44,7 +46,7 @@ describe("readServerApproval", () => {
 
 describe("buildApprovalFields", () => {
   test("renders a calendar write from the server's own fields", () => {
-    const { fields, hasComposedMessage } = buildApprovalFields({
+    const { fields, hasComposedMessage, missingFields } = buildApprovalFields({
       summary: "مراجعة أسبوعية",
       start: "2026-12-10T10:00:00+02:00",
       end: "2026-12-10T10:30:00+02:00",
@@ -52,6 +54,7 @@ describe("buildApprovalFields", () => {
       description: "أجندة الأسبوع",
     });
     expect(hasComposedMessage).toBe(false);
+    expect(missingFields).toEqual(["recipient", "subject", "body"]);
     expect(fields.map((field) => field.label)).toEqual(["title", "start", "end", "attendees", "description"]);
     expect(fields[3].value).toBe("a@example.com, b@example.com");
   });
