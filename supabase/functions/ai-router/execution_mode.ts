@@ -28,6 +28,7 @@ export function resolveExecutionMode(input: ExecutionModeDecisionInput): Executi
 export interface PublicExecutionModeInput {
   requestedMode: RequestedExecutionMode;
   hasConnectorRequest: boolean;
+  requiresLiveSearch: boolean;
 }
 
 /**
@@ -38,7 +39,7 @@ export interface PublicExecutionModeInput {
  */
 export function resolvePublicExecutionMode(input: PublicExecutionModeInput): ExecutionMode {
   if (input.requestedMode === "chat") return "chat";
-  return input.hasConnectorRequest ? "agent" : "chat";
+  return input.hasConnectorRequest || input.requiresLiveSearch ? "agent" : "chat";
 }
 
 /**
@@ -51,5 +52,6 @@ export function resolveRequestExecutionMode(input: ExecutionModeDecisionInput): 
   return resolvePublicExecutionMode({
     requestedMode: input.requestedMode,
     hasConnectorRequest: input.hasConnectorRequest,
+    requiresLiveSearch: input.requiresLiveSearch,
   });
 }
