@@ -1,4 +1,4 @@
-// Rich .pptx deck engine: ten real slide layouts drawn as native shapes, in four
+// Rich .pptx deck engine: eleven real slide layouts drawn as native shapes, in four
 // selectable styles, RTL-first for Arabic. Every slide is a different layout, so a
 // deck never looks like one page divided into sections.
 // The layout sequence, the content rules and the validator live here too, so the
@@ -15,6 +15,7 @@ export type SlideLayout =
   | 'compare'
   | 'quote'
   | 'grid'
+  | 'statement'
   | 'closing';
 
 export interface HeroSlide { layout: 'hero'; kicker?: string; title: string; subtitle?: string; meta?: string[] }
@@ -26,11 +27,14 @@ export interface TimelineSlide { layout: 'timeline'; title: string; steps: { lab
 export interface CompareSlide { layout: 'compare'; title: string; leftTitle: string; rightTitle: string; rows: { a: string; b: string }[] }
 export interface QuoteSlide { layout: 'quote'; quote: string; author?: string; role?: string }
 export interface GridSlide { layout: 'grid'; title: string; items: { title: string; body: string }[] }
+/** One point, set large. Added on top of the Studio source: a slide with a single point had no
+ *  layout that takes one block of text, so it used to vanish from the deck. */
+export interface StatementSlide { layout: 'statement'; kicker?: string; statement: string; note?: string }
 export interface ClosingSlide { layout: 'closing'; title: string; body?: string; points?: string[]; contact?: string }
 
 export type DeckSlide =
   | HeroSlide | AgendaSlide | CardsSlide | StatSlide | ColumnsSlide
-  | TimelineSlide | CompareSlide | QuoteSlide | GridSlide | ClosingSlide;
+  | TimelineSlide | CompareSlide | QuoteSlide | GridSlide | StatementSlide | ClosingSlide;
 
 export interface RichDeck { title: string; subtitle?: string; slides: DeckSlide[] }
 
@@ -604,6 +608,38 @@ function quoteSlide(s: QuoteSlide, st: DeckStyle, rtl: boolean): string[] {
   return out;
 }
 
+/**
+ * One point, filling the frame: a kicker at the top, the point set as large as the line allows,
+ * and the accent rule under it. This is what a slide with a single point gets, instead of a grid
+ * box that would look like a card that failed to load.
+ */
+function statementSlide(s: StatementSlide, st: DeckStyle, rtl: boolean): string[] {
+  const acc = st.accents[0];
+  const out: string[] = [];
+  if (s.kicker)
+    out.push(
+      textBox({ x: M, y: 0.4, w: CW, h: 0.3, paras: [{ runs: [{ text: s.kicker, size: 11, color: acc, bold: true }] }] })
+    );
+  // The type sits on the rule, not floating above it: the box is anchored at its bottom, so one
+  // line and two lines both end the same distance above the accent rule.
+  out.push(
+    textBox({
+      x: M, y: 1.45, w: CW * 0.92, h: 3.15,
+      paras: [{ runs: [{ text: s.statement, size: fit(s.statement, 40, 24, 70), color: st.ink, bold: true }], line: 1.3 }],
+      anchor: 'b',
+    }),
+    shape({ kind: 'rect', x: X(rtl, M, 1.35), y: 4.95, w: 1.35, h: 0.06, fill: acc })
+  );
+  if (s.note)
+    out.push(
+      textBox({
+        x: M, y: 5.15, w: CW * 0.8, h: 0.85,
+        paras: [{ runs: [{ text: s.note, size: 14, color: st.muted }], line: 1.35 }],
+      })
+    );
+  return out;
+}
+
 function gridSlide(s: GridSlide, st: DeckStyle, rtl: boolean, ar: boolean): string[] {
   const acc = st.accents[0];
   const out: string[] = [
@@ -687,6 +723,7 @@ function renderSlide(s: DeckSlide, st: DeckStyle, rtl: boolean, ar: boolean): st
     case 'compare': return slideXml(compareSlide(s, st, rtl, ar), st.bg);
     case 'quote': return slideXml(quoteSlide(s, st, rtl), st.bg);
     case 'grid': return slideXml(gridSlide(s, st, rtl, ar), st.bg);
+    case 'statement': return slideXml(statementSlide(s, st, rtl), st.bg);
     case 'closing': return slideXml(closingSlide(s, st, rtl), st.darkBg);
     default: return slideXml([], st.bg);
   }
@@ -872,7 +909,7 @@ export const BODY_LAYOUTS: SlideLayout[] = ['cards', 'stat', 'columns', 'timelin
 
 /** Minimum words of real content on each slide type. A slide under its floor is thin. */
 export const MIN_WORDS: Record<SlideLayout, number> = {
-  hero: 6, agenda: 26, cards: 52, stat: 34, columns: 62, timeline: 44, compare: 46, quote: 22, grid: 50, closing: 14,
+  hero: 6, agenda: 26, cards: 52, stat: 34, columns: 62, timeline: 44, compare: 46, quote: 22, grid: 50, statement: 4, closing: 14,
 };
 
 /** Character budgets that keep every box inside its frame at the sizes above. */
@@ -915,6 +952,7 @@ export function slideText(s: DeckSlide): string {
     case 'compare': return [s.title, s.leftTitle, s.rightTitle, ...s.rows.map((r) => `${r.a} / ${r.b}`)].join(' · ');
     case 'quote': return [s.quote, s.author, s.role].filter(Boolean).join(' · ');
     case 'grid': return [s.title, ...s.items.map((i) => `${i.title}: ${i.body}`)].join(' · ');
+    case 'statement': return [s.kicker, s.statement, s.note].filter(Boolean).join(' · ');
     case 'closing': return [s.title, s.body, ...(s.points ?? []), s.contact].filter(Boolean).join(' · ');
     default: return '';
   }
@@ -1368,6 +1406,15 @@ export function coerceSlide(raw: any, layout: SlideLayout): DeckSlide | null {
         .filter((i) => i.title && i.body).slice(0, 4);
       if (items.length < 2) return null;
       return { layout: 'grid', title: str(r.title, L.title) || '', items };
+    }
+    case 'statement': {
+      const statement = str(r.statement ?? r.text ?? r.quote, 180);
+      if (!statement) return null;
+      return {
+        layout: 'statement', statement,
+        kicker: str(r.kicker ?? r.title, L.kicker) || undefined,
+        note: str(r.note ?? r.body, 160) || undefined,
+      };
     }
     case 'closing': {
       const title = str(r.title, L.title);

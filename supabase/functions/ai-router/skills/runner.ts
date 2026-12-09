@@ -1,6 +1,11 @@
 // One dispatcher. Every skill runs by name, with its own runner and one failure shape.
+//
+// Registration is checked at the surface (`isSkillTool` / `getSkill` in registry.ts), not here: the
+// tests that decide whether a skill may be registered have to be able to run it while it is still
+// unregistered, otherwise nothing could ever pass for the first time. The planner reaches this
+// function only through that surface.
 import { fail, type SkillContext, type SkillResult, type SkillSpec } from "./types.ts";
-import { getSkill } from "./registry.ts";
+import { getSpec } from "./all.ts";
 
 /**
  * The two rules every text skill inherits, ported verbatim from Studio's chat_tools.ts. They were
@@ -64,7 +69,7 @@ async function runInstruction(spec: SkillSpec, input: Record<string, unknown>, c
 }
 
 export async function runSkill(id: string, input: Record<string, unknown>, ctx: SkillContext): Promise<SkillResult> {
-  const spec = getSkill(id);
+  const spec = getSpec(id);
   if (!spec) return fail("أداة غير معروفة.", "unknown_skill");
   try {
     if (spec.runner === "model") return await runInstruction(spec, input, ctx);

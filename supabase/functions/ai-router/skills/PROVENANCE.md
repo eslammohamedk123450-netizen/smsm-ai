@@ -25,7 +25,7 @@ Studio's agent had two layers, and both are the source here:
 | `studio/agent/docx.ts`, `xlsx.ts`, `arabic.ts`, `tool_select.ts` | Word builder, spreadsheet helper, Arabic shaping, tool selection |
 | `studio/_shared/markdown.ts`, `_shared/docx_blocks.ts` | markdown → Word blocks |
 | `studio/research/docx.ts`, `research/xlsx.ts`, `research/arabic.ts` | the second Word builder, the real .xlsx writer, Arabic shaping for PDF |
-| `studio/documents/docx.ts`, `documents/pdf.ts`, `documents/deck.ts` | the rich Word builder, the PDF writer, the ten-layout .pptx engine |
+| `studio/documents/docx.ts`, `documents/pdf.ts`, `documents/deck.ts` | the rich Word builder, the PDF writer, the .pptx engine (its ten layouts, plus one added in change 10) |
 | `studio/montage/daytona_render.ts`, `motion_render.ts`, `render_py.ts`, `render.py`, `motion/` | the montage renderer, the ffmpeg script and the Remotion templates |
 
 The writing skills (`families/writing.ts`) and the OCR system prompt (`families/reading.ts`) are
@@ -96,6 +96,16 @@ copied word for word from the Studio entries.
    with a `.svg` name: it downloads and opens everywhere but does not preview inline. Adding the
    type to the bucket is a one-line migration, left for the owner. Neither skill writes anywhere
    but the user's own private folder, spends money, or publishes.
+
+10. **`studio/documents/deck.ts` statement layout.** Studio's slide adapter sent a slide with a
+    single point to `coerceSlide({title, items:[one item]}, "grid")`, and the grid layout refuses
+    fewer than two items: it returned null, the slide was dropped, and the skill still reported
+    success. A two-slide request came back as a cover and a closing slide with none of the content.
+    The engine now has an eleventh layout, `statement` - a kicker at the top, the point set as large
+    as the line allows, and the accent rule under it - and a single point goes there instead of into
+    a grid box that would read as a card that failed to load. The other ten layouts are untouched.
+    Caught by `document.presentation`'s test in `skills/tests/documents.test.ts`, which unzips the
+    deck and asserts every slide the user gave is inside it.
 
 ## Daytona is a machine, not a dependency
 

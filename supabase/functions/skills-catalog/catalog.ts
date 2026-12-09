@@ -1,11 +1,13 @@
 // The skills catalog the app shows.
 //
 // The list is never written here. Every row comes from ../ai-router/skills/registry.ts, so a skill
-// added to the router shows up in the app without a second edit. Availability is worked out at
-// request time from the same facts the runner checks: a secret that is not configured, or a model
-// the platform does not have. A skill that cannot run is returned as unavailable with the plain
-// Arabic reason, so the screen greys it out instead of offering something that would fail.
-import { CATALOG_ONLY, SKILLS } from "../ai-router/skills/registry.ts";
+// added to the router shows up in the app without a second edit. Two things decide whether a row is
+// available: the gate (a skill whose test has not passed is blocked and says so), and what this
+// project actually has configured (a secret that is missing, a model the platform does not have).
+// A skill that cannot run is returned as unavailable with the plain Arabic reason, so the screen
+// greys it out instead of offering something that would fail.
+import { BLOCKED, CATALOG_ONLY, SKILLS } from "../ai-router/skills/registry.ts";
+import type { RefusalReason } from "../ai-router/skills/gate.ts";
 import type { SkillSpec } from "../ai-router/skills/types.ts";
 
 /** Arabic and English names for the families, in the order the registry merges them. */
@@ -32,6 +34,8 @@ export interface CatalogProbe {
   hasVisionModel: boolean | null;
 }
 
+export type CatalogState = "live" | "blocked" | "catalog_only";
+
 export interface CatalogSkill {
   id: string;
   title: string;
@@ -39,6 +43,8 @@ export interface CatalogSkill {
   family: string;
   runner: string;
   status: string;
+  /** live: registered and callable. blocked: its test has not passed. catalog_only: not runnable here. */
+  state: CatalogState;
   available: boolean;
   /** Plain Arabic reason when `available` is false, otherwise null. */
   reasonAr: string | null;
@@ -57,7 +63,7 @@ export interface CatalogFamily {
 
 export interface CatalogView {
   families: CatalogFamily[];
-  counts: { total: number; available: number };
+  counts: { total: number; available: number; blocked: number };
   generatedAt: string;
 }
 
@@ -79,6 +85,13 @@ function secretConfigured(secretNames: string[], token: string): boolean {
 }
 
 const ADAPTATION_REASON = "تحتاج نقل جزء من ستوديو إلى هذه المنصة قبل أن تعمل.";
+
+/** What the gate says, in the words the screen shows. */
+const GATE_REASONS: Record<RefusalReason, string> = {
+  no_test: "لم تُختبر بعد، فلم تُسجَّل. تحتاج اختباراً ينجح قبل أن تُتاح.",
+  test_failed: "اختبارها فشل، فهي موقوفة حتى تُصلَح. لن يعرضها المساعد عليك قبل ذلك.",
+  infra_failed: "فحص المهارات نفسه فشل في هذه النسخة، فوقفت كل المهارات.",
+};
 
 /** Returns the Arabic reason a requirement is not met, or null when it is. */
 function unmetRequirement(need: string, probe: CatalogProbe): string | null {
@@ -102,13 +115,14 @@ function unmetRequirement(need: string, probe: CatalogProbe): string | null {
   return `تحتاج ${names.join(" و ")} في أسرار المشروع، ولم يُضبط بعد.`;
 }
 
-function describe(skill: SkillSpec, probe: CatalogProbe): CatalogSkill {
+function describe(skill: SkillSpec, probe: CatalogProbe, state: CatalogState, gateReasonAr: string | null): CatalogSkill {
   const needs = skill.needs ?? [];
-  let reasonAr: string | null = null;
-  if (skill.status === "needs_adaptation") {
-    reasonAr = ADAPTATION_REASON;
-  } else if (skill.status === "ported_needs_key") {
-    reasonAr = needs.map((need) => unmetRequirement(need, probe)).find((reason) => reason !== null) ?? null;
+  let reasonAr: string | null = gateReasonAr;
+  if (reasonAr === null) {
+    if (state === "catalog_only") reasonAr = ADAPTATION_REASON;
+    else if (skill.status === "ported_needs_key") {
+      reasonAr = needs.map((need) => unmetRequirement(need, probe)).find((reason) => reason !== null) ?? null;
+    }
   }
   return {
     id: skill.id,
@@ -117,6 +131,7 @@ function describe(skill: SkillSpec, probe: CatalogProbe): CatalogSkill {
     family: skill.family,
     runner: skill.runner,
     status: skill.status,
+    state,
     available: reasonAr === null,
     reasonAr,
     needs,
@@ -124,7 +139,11 @@ function describe(skill: SkillSpec, probe: CatalogProbe): CatalogSkill {
 }
 
 export function buildCatalogView(probe: CatalogProbe, now: Date = new Date()): CatalogView {
-  const rows = [...SKILLS, ...CATALOG_ONLY].map((skill) => describe(skill, probe));
+  const rows: CatalogSkill[] = [
+    ...SKILLS.map((skill) => describe(skill, probe, "live", null)),
+    ...BLOCKED.map((entry) => describe(entry.skill, probe, "blocked", GATE_REASONS[entry.reason])),
+    ...CATALOG_ONLY.map((skill) => describe(skill, probe, "catalog_only", null)),
+  ];
   const families: CatalogFamily[] = FAMILY_LABELS.map((label) => {
     const skills = rows.filter((row) => row.family === label.key);
     return {
@@ -155,6 +174,7 @@ export function buildCatalogView(probe: CatalogProbe, now: Date = new Date()): C
     counts: {
       total: rows.length,
       available: rows.filter((row) => row.available).length,
+      blocked: rows.filter((row) => row.state === "blocked").length,
     },
     generatedAt: now.toISOString(),
   };
