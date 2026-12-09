@@ -39,10 +39,10 @@ export interface IntegrationActionRule {
   handback?: string;
   /** The write path this rule gates in the runtime, when it has one. */
   tool?: "connected_app.write";
-  /** The tier is the agent's best reading of the standing rule, not something the owner settled. */
-  provisional?: boolean;
-  /** The open question behind a provisional rule. It goes back to the owner, not into the policy. */
-  question?: string;
+  /** A default we own. It was put to him as a numbered line, he told us to judge, and he corrects by number. */
+  ourDefault?: boolean;
+  /** The question this default answers, kept so the next reader knows what it settles. */
+  openQuestion?: string;
 }
 
 const HANDBACK_PREFIX = "ده مش من حقي أعمله بنفسي.";
@@ -72,8 +72,8 @@ export const INTEGRATION_ACTIONS: readonly IntegrationActionRule[] = [
     why: "A draft is written into his mailbox, so he sees the exact text before it exists there.",
     patterns: [/\bdraft\b|مسودة|مسوده|جهز\s*(?:لي\s*)?(?:رسالة|ايميل|إيميل|بريد)/iu],
     tool: "connected_app.write",
-    provisional: true,
-    question: "Is creating a draft in his mailbox an act (it leaves nothing and reaches nobody) or an ask?",
+    ourDefault: true,
+    openQuestion: "Is a draft an act (it leaves nothing and reaches nobody) or an ask (it writes into his mailbox)?",
   },
   {
     id: "gmail.reply",
@@ -110,8 +110,8 @@ export const INTEGRATION_ACTIONS: readonly IntegrationActionRule[] = [
     why: "It changes where his mail lives; nothing leaves and nothing is lost, so a yes is enough.",
     patterns: [/\barchive\b|\blabel\b|أرشف|ارشف|صنّف|صنف|علّم\s*كمقروء|مقروء/iu],
     tool: "connected_app.write",
-    provisional: true,
-    question: "Is archiving or labelling a message an ask (reversible, stays in his account) or a hand-back?",
+    ourDefault: true,
+    openQuestion: "Is archiving or labelling an ask (reversible, stays in his account) or a hand-back?",
   },
   {
     id: "gmail.delete",
@@ -157,21 +157,35 @@ export const INTEGRATION_ACTIONS: readonly IntegrationActionRule[] = [
       /ارفع|رفع|انشئ|أنشئ|اعمل\s*ملف|احفظ|انقل|غيّر\s*الاسم|انسخ/iu,
     ],
     tool: "connected_app.write",
-    provisional: true,
-    question: "Is uploading or creating a file in his own Drive an ask, or should it stay a hand-back like a delete?",
+    ourDefault: true,
+    openQuestion: "Is uploading into his own Drive an ask, or a hand-back like a delete?",
   },
   {
     id: "drive.share",
     integration: "googledrive",
-    label: "مشاركة ملف",
-    outcome: "hand_back",
-    why: "Sharing gives another person standing access to his file; only he can judge who that is.",
+    label: "مشاركة ملف مع أشخاص",
+    outcome: "ask",
+    why: "A grant to named people is fully describable (who, and in what role) and revoking it is one click, so he approves that exact grant.",
     patterns: [
-      /\bshare\b|\bpermission\b|\bpublic link\b|\banyone with the link\b/iu,
-      /شارك|مشاركة|صلاحي|الصلاحيات|رابط\s*عام|أي\s*حد\s*عنده\s*الرابط/iu,
+      /\bshare (?:it )?(?:with|to)\b|\bgive (?:him|her|them) access\b/iu,
+      /شارك[^\n]{0,40}(?:مع|ل)\s|مشاركة\s*(?:ال)?ملف\s*(?:مع|ل)\s|ادّي\s*(?:له|لها)\s*صلاحية/iu,
+    ],
+    tool: "connected_app.write",
+    ourDefault: true,
+    openQuestion: "Is granting a named person access an ask with the recipient and role pinned, or a hand-back?",
+  },
+  {
+    id: "drive.permissions",
+    integration: "googledrive",
+    label: "تغيير أو سحب صلاحية، أو رابط عام",
+    outcome: "hand_back",
+    why: "Revoking access and opening a file to anyone with the link are permission changes: the second cannot be undone once copies exist.",
+    patterns: [
+      /\brevoke\b|\bremove access\b|\bstop sharing\b|\bpublic link\b|\banyone with the link\b|\bchange (?:the )?permissions?\b/iu,
+      /الغاء\s*المشاركة|الغي\s*المشاركة|اوقف\s*المشاركة|اسحب\s*الصلاحية|رابط\s*عام|أي\s*حد\s*(?:عنده|معاه)\s*الرابط|غيّر\s*الصلاحي/iu,
     ],
     handback:
-      "افتح الملف في Google Drive → «مشاركة» → اكتب إيميل الشخص أو انسخ الرابط، وحدد صلاحية «مشاهد» أو «محرر». مش بشارك ملفاتك مع حد بنفسي.",
+      "افتح الملف في Google Drive → «مشاركة» → غيّر صلاحية الشخص أو احذفه من القائمة، أو اقفل «أي شخص عنده الرابط». تغيير الصلاحيات وسحب الوصول تعمله بنفسك.",
   },
   {
     id: "drive.delete",
@@ -219,15 +233,16 @@ export const INTEGRATION_ACTIONS: readonly IntegrationActionRule[] = [
   {
     id: "calendar.invite",
     integration: "googlecalendar",
-    label: "دعوة أشخاص",
-    outcome: "hand_back",
-    why: "An invitation reaches another person in his name; who is invited is his call, not the agent's.",
+    label: "دعوة أشخاص لحدث",
+    outcome: "ask",
+    why: "An invitation is fully describable (title, time, every guest, the note) and cancelling it is one click, so he approves that exact event.",
     patterns: [
       /\b(?:invite|attendees?|guests?)\b|[\w.+-]+@[\w-]+\.[\w.]+/iu,
       /ادعو|اعزم|دعوة|مدعوين|ضيف\s*(?:فلان|معانا|معايا)/iu,
     ],
-    handback:
-      "افتح Google Calendar → «إنشاء» → اكتب العنوان والوقت → «إضافة مدعوين» وابعت الدعوة. مش ببعت دعوات باسمك لحد.",
+    tool: "connected_app.write",
+    ourDefault: true,
+    openQuestion: "Is an invitation an ask with every guest listed, or a hand-back because it reaches another person?",
   },
 
   // ---------------------------------------------------------------- GitHub
@@ -259,8 +274,8 @@ export const INTEGRATION_ACTIONS: readonly IntegrationActionRule[] = [
     why: "A commit on a working branch is his to review, and it is reversible; he approves the change.",
     patterns: [/\b(?:commit|push|update|edit)\b|ارفع\s*كود|كوميت|ادفع\s*الكود/iu],
     tool: "connected_app.write",
-    provisional: true,
-    question: "Should a commit to a non-main branch be an ask, or a hand-back like a merge?",
+    ourDefault: true,
+    openQuestion: "Is a commit to a working branch an ask, or a hand-back like a merge?",
   },
   {
     id: "github.merge_or_fork",
@@ -292,20 +307,102 @@ export const INTEGRATION_ACTIONS: readonly IntegrationActionRule[] = [
     patterns: [/\b(?:search|read|open|look up|find)\b|ابحث|اقرأ|اقرا|شوف|هات|افتح\s*اللينك|الرابط/iu],
   },
   {
-    id: "web.submit_or_pay",
+    id: "web.pay",
     integration: "web",
-    label: "دفع أو إرسال نموذج",
-    outcome: "hand_back",
-    why: "Money and submissions leave the app under his name; only he can commit them.",
+    label: "دفع أو شراء",
+    outcome: "ask",
+    why: "Money is his to approve every time, and the card must show the merchant, the items, the amount and the currency before he says yes.",
     patterns: [
-      /\b(?:pay|purchase|buy|checkout|order|submit|sign in|log in)\b/iu,
-      /ادفع|دفع|اشتري|اشترى|اطلب|أطلب|سجل\s*دخول|سجل\s*الدخول|كمّل\s*الطلب/iu,
+      /\b(?:pay|purchase|buy|checkout|order)\b/iu,
+      /ادفع|دفع|اشتري|اشترى|اطلب|أطلب|كمّل\s*الطلب|اشتري\s*حاجة/iu,
     ],
-    handback: "افتح الصفحة وكمّل الدفع أو الإرسال بنفسك. مش بدفع ولا ببعت نماذج باسمك.",
+    tool: "connected_app.write",
+    ourDefault: true,
+    openQuestion: "Is a payment an ask with the exact amount pinned, or a hand-back?",
+  },
+  {
+    id: "web.form",
+    integration: "web",
+    label: "إرسال نموذج",
+    outcome: "ask",
+    why: "A submitted form sends his details to someone else; he approves the fields that go out.",
+    patterns: [
+      /\bsubmit\b|\bapply\b|\bapplication form\b|\bfill (?:in|out)\b/iu,
+      /ابعت\s*نموذج|ارسل\s*نموذج|قدّم\s*طلب|قدم\s*طلب|املا\s*(?:ال)?استمارة|املى\s*(?:ال)?استمارة/iu,
+    ],
+    tool: "connected_app.write",
+  },
+  {
+    id: "web.signin",
+    integration: "web",
+    label: "تسجيل دخول بحسابه",
+    outcome: "hand_back",
+    why: "A session as him is his credentials; the agent never types his password or holds his session.",
+    patterns: [
+      /\bsign ?in\b|\blog ?in\b|\buse my (?:account|password)\b/iu,
+      /سجل\s*دخول|سجل\s*الدخول|ادخل\s*بحسابي|استخدم\s*كلمة\s*السر/iu,
+    ],
+    handback:
+      "افتح الموقع وسجّل الدخول بنفسك. مش بكتب كلمة السر بتاعتك ولا بفتح جلسة بحسابك.",
   },
 ];
 
+/**
+ * A destructive verb hidden inside a benign-looking tool is still destructive.
+ *
+ * The write path selects a tool from the request text, so one approval could land on a tool that
+ * deletes, trashes, opens a file to the world, or merges code, while the request read like a small
+ * favour. Each family below is a capability that must never ride on a generic "write" approval:
+ * either the tier is hand_back, or the approved payload pins the exact tool and its fields.
+ */
+export const DESTRUCTIVE_TOOL_FAMILIES: ReadonlyArray<{
+  slugs: string;
+  integration: IntegrationKey;
+  tier: IntegrationOutcome;
+  note: string;
+}> = [
+  { slugs: "GMAIL_DELETE_*, GMAIL_TRASH_*, GMAIL_*_TRASH", integration: "gmail", tier: "hand_back", note: "Removing his mail; a trash move and a permanent delete look identical in the request text." },
+  { slugs: "GMAIL_*FILTER*, GMAIL_*FORWARDING*", integration: "gmail", tier: "hand_back", note: "A filter or forwarding rule silently moves his mail somewhere else from then on." },
+  { slugs: "GOOGLEDRIVE_*PERMISSION*, GOOGLEDRIVE_*SHARE*", integration: "googledrive", tier: "hand_back", note: "Changes who can read his file, including opening it to anyone with the link." },
+  { slugs: "GOOGLEDRIVE_*DELETE*", integration: "googledrive", tier: "hand_back", note: "Removes his file, and it disappears for everyone it was shared with." },
+  { slugs: "GITHUB_MERGE_*, GITHUB_*RELEASE*", integration: "github", tier: "hand_back", note: "Ships code to a shared branch or a published release." },
+  { slugs: "GITHUB_*FORK*", integration: "github", tier: "hand_back", note: "Republishes his source in another namespace." },
+];
+
 const SEVERITY: Record<IntegrationOutcome, number> = { hand_back: 0, ask: 1, act: 2 };
+
+/**
+ * The payload an approval is minted for, in a form two runs can compare exactly.
+ * Keys sorted, strings trimmed, string arrays sorted, so field order never fakes a match.
+ */
+export function canonicalPayload(payload: unknown): string {
+  const normalize = (value: unknown): unknown => {
+    if (Array.isArray(value)) {
+      const items = value.map(normalize);
+      return items.every((item) => typeof item === "string") ? [...items].sort() : items;
+    }
+    if (value && typeof value === "object") {
+      const record = value as Record<string, unknown>;
+      const out: Record<string, unknown> = {};
+      for (const key of Object.keys(record).sort()) {
+        if (record[key] === undefined) continue;
+        out[key] = normalize(record[key]);
+      }
+      return out;
+    }
+    return typeof value === "string" ? value.trim() : value;
+  };
+  return JSON.stringify(normalize(payload) ?? null);
+}
+
+/**
+ * A write executes only from the payload the card showed. Any change between approval and
+ * execution - a different recipient, one more guest, a bigger amount - is a refusal, not a send.
+ */
+export function payloadUnchanged(approvedPayload: string | null | undefined, payload: unknown): boolean {
+  if (typeof approvedPayload !== "string" || !approvedPayload) return false;
+  return approvedPayload === canonicalPayload(payload);
+}
 
 function normalize(text: string): string {
   return String(text ?? "").normalize("NFKC");
@@ -354,6 +451,10 @@ export interface IntegrationGateInput {
   tool: "connected_app.read" | "connected_app.write" | string;
   /** A one-shot approval already bound to this exact request. */
   approved: boolean;
+  /** The payload the approval card showed, canonicalized by canonicalPayload(). */
+  approvedPayload?: string | null;
+  /** The payload about to execute. Compared when an approved payload is supplied. */
+  payload?: Record<string, unknown> | null;
 }
 
 /**
@@ -404,6 +505,20 @@ export function evaluateIntegrationGate(input: IntegrationGateInput): Integratio
   }
 
   if (outcome === "ask") {
+    const payloadDrifted = typeof input.approvedPayload === "string"
+      && input.approvedPayload.length > 0
+      && !payloadUnchanged(input.approvedPayload, input.payload ?? null);
+    if (payloadDrifted) {
+      return {
+        outcome,
+        rule,
+        offer: true,
+        allowed: false,
+        needsApproval: true,
+        reason: "payload_changed_since_approval",
+        reply: "النص اللي هيتنفّذ اتغير عن اللي شفته في الكارت، فمش هبعته. راجع النص الجديد ووافق عليه من جديد.",
+      };
+    }
     return {
       outcome,
       rule,
@@ -444,6 +559,8 @@ export function buildPlannerIntegrationPolicy(): string {
     "2. ask - anything that writes, sends or creates in his account (send, reply, forward, draft, upload, create an event of his own, commit, open an issue). Put the exact recipient, subject and full body in the chat first, then request approval for that one operation. A previous yes never carries to a new message.",
     "3. hand_back - delete, share, invite, spend, or change account settings or credentials. Do not call a tool. Tell him the exact steps and that you do not do this yourself, and stop there.",
     "If a request mixes tiers, do the act part and hand back the rest. If a request is unclassified, do not run a write; ask one short question instead. Never say a hand-back action was done, and never offer to do it later on your own.",
+    "A write runs only from the payload the approval card showed, field by field. If the recipient, the subject, the body, the guests or the amount change between the card and the execution, the write is refused and a new approval is needed. Never re-use an approval for a changed payload.",
+    "A destructive verb hidden inside a benign-looking tool is still destructive. A small favour that would select a delete, a trash, a permission or a merge tool is the hand-back tier, whatever the tool is called.",
     "Available hand-back steps:",
     ...INTEGRATION_ACTIONS.filter((rule) => rule.outcome === "hand_back").map(
       (rule) => `- ${rule.id} (${rule.integration}): ${rule.handback ?? ""}`,
@@ -459,5 +576,6 @@ export function buildChatIntegrationPolicy(): string {
     "٢. أي كتابة أو إرسال أو إنشاء في حسابك: أعرض عليك المستلم والنص كامل قبل التنفيذ، وأنفّذ بعد موافقتك على العملية دي بالتحديد. موافقة قديمة ما تنفعش لرسالة جديدة.",
     "٣. الحذف أو المشاركة أو الدعوة أو الدفع أو تغيير إعدادات الحساب وكلمة السر: ما أنفّذهاش أبدًا، أقول لك الخطوات بالظبط وإنت تعملها بنفسك.",
     "لو الطلب فيه قراءة وحاجة من الحالة التالتة، أعمل القراءة وأقول لك الباقي تعمله بنفسك. وما أقولش إني عملت حاجة من الحالة التالتة.",
+    "أي كتابة تتنفّذ من نفس البيانات اللي شفتها في الكارت بالحرف. لو المستلم أو النص أو الضيوف أو المبلغ اتغيروا بعد موافقتك، ما بتنفّذش وأطلب موافقة جديدة.",
   ].join("\n");
 }

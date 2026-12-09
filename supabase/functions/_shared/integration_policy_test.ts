@@ -6,11 +6,14 @@
 import {
   buildChatIntegrationPolicy,
   buildPlannerIntegrationPolicy,
+  canonicalPayload,
   classifyIntegrationRequest,
+  DESTRUCTIVE_TOOL_FAMILIES,
   evaluateIntegrationGate,
   findIntegrationAction,
   INTEGRATION_ACTIONS,
   handbackReply,
+  payloadUnchanged,
   type IntegrationKey,
 } from "./integration_policy.ts";
 import { buildSulyIdentityContext } from "./identity_context.ts";
@@ -91,14 +94,26 @@ Deno.test("a delete never executes, even with an approval in hand", () => {
   assert(verdict.reply.includes("سلة المهملات"), "the steps should name the trash, where undo lives");
 });
 
-Deno.test("sharing a file and inviting people are handed back with the exact steps", () => {
+Deno.test("granting access and inviting people are asks with the payload pinned", () => {
   const share = classifyIntegrationRequest("شارك الملف ده مع أحمد", "googledrive");
-  assertEqual(share?.outcome, "hand_back", "sharing gives someone standing access");
-  assert(handbackReply(share!).includes("مشاركة"), "the share steps should name the Drive share control");
+  assertEqual(share?.outcome, "ask", "a grant to a named person is fully describable and revocable");
+  assertEqual(share?.id, "drive.share", "the share rule should own it");
+  const shareVerdict = evaluateIntegrationGate({ text: "شارك الملف ده مع أحمد", integration: "googledrive", tool: "connected_app.write", approved: false });
+  assertEqual(shareVerdict.needsApproval, true, "a share must ask for that one grant");
 
   const invite = classifyIntegrationRequest("اعمل اجتماع مع الفريق وادعو سارة", "googlecalendar");
-  assertEqual(invite?.outcome, "hand_back", "an invitation reaches another person in his name");
-  assert(handbackReply(invite!).includes("مدعوين"), "the invite steps should name the guest list");
+  assertEqual(invite?.outcome, "ask", "an invitation is describable and cancellable");
+  assertEqual(invite?.id, "calendar.invite", "the invite rule should own it");
+});
+
+Deno.test("revoking access and opening a file to the world are handed back", () => {
+  const revoke = classifyIntegrationRequest("الغي المشاركة بتاعة الملف ده", "googledrive");
+  assertEqual(revoke?.outcome, "hand_back", "revoking access is his to do");
+  assertEqual(revoke?.id, "drive.permissions", "the permission rule should own it");
+  assert(handbackReply(revoke!).includes("مشاركة"), "the steps should name the Drive share control");
+
+  const openToAll = classifyIntegrationRequest("خلي الملف متاح لأي حد عنده الرابط", "googledrive");
+  assertEqual(openToAll?.outcome, "hand_back", "a public link cannot be un-copied once people have it");
 });
 
 Deno.test("an account change is his, not the agent's", () => {
@@ -258,13 +273,91 @@ Deno.test("every rule carries what its tier requires", () => {
     } else {
       assert(rule.handback === undefined, `${rule.id} is not handed back, so it must not carry hand-back steps`);
     }
-    if (rule.provisional) assert(typeof rule.question === "string", `${rule.id} is provisional, so the open question must be recorded`);
+    if (rule.ourDefault) assert(typeof rule.openQuestion === "string", `${rule.id} is our default, so the question it answers must be recorded`);
   }
 });
 
-Deno.test("the rule the parent flagged as unclear is recorded, not guessed silently", () => {
+Deno.test("the defaults we own are recorded with the question each one answers", () => {
   const draft = findIntegrationAction("gmail.draft");
   assert(draft !== null, "the draft rule should exist");
-  assertEqual(draft.provisional, true, "a draft is provisional until the owner settles it");
-  assert(draft.question?.includes("draft") === true, "the open question should be written down");
+  assertEqual(draft.ourDefault, true, "a draft is our default, not his ruling");
+  assert(draft.openQuestion?.includes("draft") === true, "the question the default answers should be written down");
+});
+
+Deno.test("a write executes only from the payload the card showed", () => {
+  const approved = canonicalPayload({ to: "sara@example.com", subject: "الاجتماع", body: "اتأجل لبكرة" });
+  assertEqual(
+    payloadUnchanged(approved, { body: "  اتأجل لبكرة ", subject: "الاجتماع", to: "sara@example.com" }),
+    true,
+    "field order and stray spaces must not fake a change",
+  );
+  assertEqual(
+    payloadUnchanged(approved, { to: "mona@example.com", subject: "الاجتماع", body: "اتأجل لبكرة" }),
+    false,
+    "a different recipient is a different payload",
+  );
+  assertEqual(
+    payloadUnchanged(approved, { to: "sara@example.com", subject: "الاجتماع", body: "اتأجل لبكرة. وينفع نجيب معانا منى؟" }),
+    false,
+    "one added sentence is a change",
+  );
+
+  const drifted = evaluateIntegrationGate({
+    text: "ابعت إيميل لسارة",
+    integration: "gmail",
+    tool: "connected_app.write",
+    approved: true,
+    approvedPayload: approved,
+    payload: { to: "mona@example.com", subject: "الاجتماع", body: "اتأجل لبكرة" },
+  });
+  assertEqual(drifted.allowed, false, "a drifted payload must not send even with an approval in hand");
+  assertEqual(drifted.reason, "payload_changed_since_approval", "the reason should name the drift");
+
+  const unchanged = evaluateIntegrationGate({
+    text: "ابعت إيميل لسارة",
+    integration: "gmail",
+    tool: "connected_app.write",
+    approved: true,
+    approvedPayload: approved,
+    payload: { to: "sara@example.com", subject: "الاجتماع", body: "اتأجل لبكرة" },
+  });
+  assertEqual(unchanged.allowed, true, "the unchanged payload may send");
+});
+
+Deno.test("a guest list and an amount are part of the approved payload", () => {
+  const approved = canonicalPayload({ title: "مراجعة", guests: ["a@x.com", "b@x.com"], amount: 250 });
+  assertEqual(
+    payloadUnchanged(approved, { amount: 250, guests: ["b@x.com", "a@x.com"], title: "مراجعة" }),
+    true,
+    "guest order must not matter",
+  );
+  assertEqual(
+    payloadUnchanged(approved, { title: "مراجعة", guests: ["a@x.com", "b@x.com", "c@x.com"], amount: 250 }),
+    false,
+    "one more guest is a change",
+  );
+  assertEqual(
+    payloadUnchanged(approved, { title: "مراجعة", guests: ["a@x.com", "b@x.com"], amount: 500 }),
+    false,
+    "a bigger amount is a change",
+  );
+});
+
+Deno.test("money and forms ask; a sign-in as him is handed back", () => {
+  assertEqual(outcomeOf("اشتري الحاجة دي من الموقع", "web"), "ask", "money always asks");
+  const pay = evaluateIntegrationGate({ text: "اشتري الحاجة دي من الموقع", integration: "web", tool: "connected_app.write", approved: false });
+  assertEqual(pay.needsApproval, true, "a payment must ask, whatever the amount");
+
+  assertEqual(outcomeOf("املا الاستمارة وابعت نموذج للتقديم", "web"), "ask", "a form sends his details to someone else");
+  assertEqual(outcomeOf("سجل دخول بحسابي على الموقع", "web"), "hand_back", "a session as him is his credentials");
+});
+
+Deno.test("every destructive tool family is kept out of a generic write approval", () => {
+  assert(DESTRUCTIVE_TOOL_FAMILIES.length >= 5, "the families we found must be named");
+  for (const family of DESTRUCTIVE_TOOL_FAMILIES) {
+    assertEqual(family.tier, "hand_back", `${family.slugs} must not ride on a generic write`);
+    assert(family.note.length > 20, `${family.slugs} needs the reason it is dangerous`);
+    const owned = INTEGRATION_ACTIONS.some((rule) => rule.integration === family.integration && rule.outcome === "hand_back");
+    assert(owned, `${family.integration} needs a hand-back rule that covers ${family.slugs}`);
+  }
 });
