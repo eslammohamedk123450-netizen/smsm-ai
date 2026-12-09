@@ -73,6 +73,22 @@ export type VaultPermissionPreview = {
 export type VaultLink = { url: string; expiresAt: string };
 
 const WEB_BASE = (process.env.EXPO_PUBLIC_WEB_BASE_URL ?? "").replace(/\/+$/, "");
+/**
+ * Where a link handed to the person has to point.
+ *
+ * `EXPO_PUBLIC_WEB_BASE_URL` is a path on the Pages build (`/smsm-ai`), which is right for
+ * routing inside the app and useless in a link someone is sent. A link needs an absolute
+ * origin, so the explicit base wins, then an absolute web base, then the origin this page
+ * was served from.
+ */
+const LINK_BASE = (() => {
+  const explicit = (process.env.EXPO_PUBLIC_VAULT_LINK_BASE ?? "").replace(/\/+$/, "");
+  if (explicit) return explicit;
+  if (/^https?:\/\//i.test(WEB_BASE)) return WEB_BASE;
+  const origin = typeof globalThis.location?.origin === "string" ? globalThis.location.origin : "";
+  if (origin && WEB_BASE) return `${origin}${WEB_BASE}`;
+  return WEB_BASE;
+})();
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -87,7 +103,7 @@ function strings(value: unknown): string[] {
 }
 
 function buildLink(path: string, token: string): string {
-  return WEB_BASE ? `${WEB_BASE}${path}?token=${encodeURIComponent(token)}` : `${path}?token=${encodeURIComponent(token)}`;
+  return LINK_BASE ? `${LINK_BASE}${path}?token=${encodeURIComponent(token)}` : `${path}?token=${encodeURIComponent(token)}`;
 }
 
 export function buildCaptureLink(token: string): string {

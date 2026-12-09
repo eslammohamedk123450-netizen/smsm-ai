@@ -19,7 +19,7 @@
  */
 
 type RpcResult = { data: unknown; error: { message?: string } | null };
-export type VaultClient = { rpc: (fn: string, args?: Record<string, unknown>) => Promise<RpcResult> };
+export type VaultClient = { rpc: (fn: string, args?: Record<string, unknown>) => PromiseLike<RpcResult> };
 
 export type VaultEntry = {
   slotKey: string;
@@ -85,6 +85,14 @@ function text(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+/** An RPC failure keeps its stable code as the message and the server's own words after it, so a
+ *  caller can tell "not provisioned yet" from "refused" without parsing a sentence. Nothing in a
+ *  vault RPC error carries a stored value. */
+function rpcFailure(code: string, error: { message?: string } | null): Error {
+  const detail = text(error?.message).replace(/\s+/g, " ").trim().slice(0, 200);
+  return new Error(detail ? `${code}: ${detail}` : code);
+}
+
 function stringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.map((item) => text(item)).filter((item) => item.length > 0) : [];
 }
@@ -146,7 +154,7 @@ export function resolveVaultWebBase(env: { get: (key: string) => string | undefi
  */
 export async function listUserVaultEntries(client: VaultClient, userId: string): Promise<VaultEntry[]> {
   const { data, error } = await client.rpc("suly_service_vault_list", { p_user_id: userId });
-  if (error) throw new Error("vault_list_failed");
+  if (error) throw rpcFailure("vault_list_failed", error);
   const rows = Array.isArray(data) ? data : [];
   return rows.map((row) => {
     const entry = asRecord(row);
@@ -167,7 +175,7 @@ export async function listUserVaultEntries(client: VaultClient, userId: string):
 
 export async function listUserVaultGrants(client: VaultClient, userId: string): Promise<VaultGrant[]> {
   const { data, error } = await client.rpc("suly_service_vault_list_grants", { p_user_id: userId });
-  if (error) throw new Error("vault_grants_failed");
+  if (error) throw rpcFailure("vault_grants_failed", error);
   const rows = Array.isArray(data) ? data : [];
   return rows.map((row) => {
     const grant = asRecord(row);
@@ -235,7 +243,7 @@ export async function issueVaultCaptureLink(
     p_max_uses: maxUses,
     p_ttl_minutes: ttl,
   });
-  if (error) throw new Error("vault_link_failed");
+  if (error) throw rpcFailure("vault_link_failed", error);
 
   const row = asRecord(Array.isArray(data) ? data[0] : data);
   const token = text(row.link_token);
@@ -278,7 +286,7 @@ export async function requestVaultPermission(
     p_reason: reason || null,
     p_ttl_minutes: ttl,
   });
-  if (error) throw new Error("vault_permission_request_failed");
+  if (error) throw rpcFailure("vault_permission_request_failed", error);
 
   const row = asRecord(Array.isArray(data) ? data[0] : data);
   const token = text(row.request_token);

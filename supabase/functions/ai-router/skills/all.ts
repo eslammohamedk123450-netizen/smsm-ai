@@ -19,6 +19,7 @@ import { GITHUB_SKILLS } from "./families/github.ts";
 import { GMAIL_SKILL_SPECS } from "./gmail/family.ts";
 import { CALENDAR_SKILLS } from "./families/calendar.ts";
 import { DRIVE_SKILLS } from "./families/drive.ts";
+import { VAULT_SKILLS } from "./families/vault.ts";
 
 const FAMILIES: SkillSpec[][] = [
   WRITING_SKILLS,
@@ -36,6 +37,7 @@ const FAMILIES: SkillSpec[][] = [
   GMAIL_SKILL_SPECS,
   CALENDAR_SKILLS,
   DRIVE_SKILLS,
+  VAULT_SKILLS,
 ];
 
 const byId = new Map<string, SkillSpec>();
