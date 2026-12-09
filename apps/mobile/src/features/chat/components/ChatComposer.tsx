@@ -229,7 +229,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
             scrollEnabled={inputHeight >= MAX_INPUT_HEIGHT}
             maxLength={16000}
             textAlign={isArabic ? "right" : "left"}
-            accessibilityLabel={isArabic ? "اسأل Suly" : "Ask Solina"}
+            accessibilityLabel={isArabic ? "اسأل Solina" : "Ask Solina"}
           />
 
           <View style={styles.actionsRow}>
