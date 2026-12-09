@@ -32,7 +32,7 @@ import { parseAgentDecision, runAgentLoop, type AgentLoopResumeStep, type AgentL
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
 import { resolveRoutingMode } from "./agent/routing_mode.ts";
-import { resolveExecutionMode } from "./execution_mode.ts";
+import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
 import { resolveSulyProfileKey } from "./agent/suly_profile_routing.ts";
 import { getAgentReservationCallCount } from "./agent/agent_budget_policy.ts";
 import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentProfile, type AgentProfile } from "./agent/agent_profiles.ts";
@@ -697,12 +697,6 @@ async function handleRequest(req: Request): Promise<Response> {
   const routingMode = internalBrainCall
     ? resolveRoutingMode({ requestedMode: body.routing_mode, hasExplicitModel })
     : "auto";
-  // New clients select Chat or Agent explicitly. Legacy clients remain Agent
-  // compatible so existing connected-app requests do not silently lose tools.
-  // Public chat requests run as direct chat only. Internal Brain workers retain
-  // their separately authenticated Agent execution path.
-  let executionMode: "chat" | "agent" = internalBrainCall && body.execution_mode !== "chat" ? "agent" : "chat";
-  const basicChatOnly = !internalBrainCall && executionMode === "chat";
   const temperatureInput = typeof body.temperature === "number" ? body.temperature : 0.7;
   const temperature = Math.min(2, Math.max(0, temperatureInput));
   const codeGenerationRequest = isCodeGenerationRequest(messages.filter((message) => message.role === "user").at(-1)?.content ?? "");
@@ -798,12 +792,34 @@ async function handleRequest(req: Request): Promise<Response> {
     return response;
   };
   const previousUserMessages = messages.filter((message) => message.role === "user").slice(0, -1).map((message) => message.content);
-  const requestedConnector = executionMode === "agent" && !internalBrainCall
-    ? detectComposioToolkitRequestFromConversation(originalUserInstruction, previousUserMessages)
-    : null;
-  const requestedMultiReadToolkits = executionMode === "agent" && !internalBrainCall
-    ? detectComposioMultiReadRequest(originalUserInstruction)
-    : null;
+  // Tool need is detected before the execution path is chosen, so a public
+  // request that needs a connected app can enter Agent mode instead of being
+  // forced onto the direct chat path.
+  const detectedConnectorRequest = detectComposioToolkitRequestFromConversation(originalUserInstruction, previousUserMessages);
+  const detectedMultiReadToolkits = detectComposioMultiReadRequest(originalUserInstruction);
+  let latestUserMessage = originalUserInstruction;
+  // "The mind thinks first": a zero-token internal decision made before any
+  // response or orchestration. It is never surfaced to the user.
+  // Internal Brain jobs use the same intent classifier as every other request;
+  // forcing them to simple_task would disable the central Agent's compound plan.
+  const mind = classifyIntent(latestUserMessage);
+  const shouldSearchWeb = shouldSearchWebForMessage(latestUserMessage, isWebSearchRequest);
+  // New clients select Chat or Agent explicitly. Internal Brain workers keep
+  // their separately authenticated Agent execution path; a public request runs
+  // on Agent only when it actually needs a tool, and stays direct chat otherwise.
+  const executionMode: ExecutionMode = resolveRequestExecutionMode({
+    requestedMode: body.execution_mode === "chat" || body.execution_mode === "agent" || body.execution_mode === "auto"
+      ? body.execution_mode
+      : undefined,
+    intent: mind.intent,
+    hasConnectorRequest: Boolean(detectedConnectorRequest || detectedMultiReadToolkits),
+    hasAttachments: trustedAttachments.length > 0,
+    requiresLiveSearch: shouldSearchWeb,
+    internalBrainCall,
+  });
+  const basicChatOnly = !internalBrainCall && executionMode === "chat";
+  const requestedConnector = executionMode === "agent" && !internalBrainCall ? detectedConnectorRequest : null;
+  const requestedMultiReadToolkits = executionMode === "agent" && !internalBrainCall ? detectedMultiReadToolkits : null;
   const connectorCapabilities: ModelCapability[] = (requestedMultiReadToolkits ?? (requestedConnector ? [requestedConnector.toolkit] : []))
     .map((toolkit) => toolkit === "googledrive" ? "google_drive" : toolkit);
   const requiredCapabilities: ModelCapability[] = [
@@ -812,23 +828,6 @@ async function handleRequest(req: Request): Promise<Response> {
     ...trustedAttachments.map((asset) => asset.capability),
   ];
   const uniqueRequiredCapabilities = [...new Set(requiredCapabilities)];
-  let latestUserMessage = originalUserInstruction;
-  // "The mind thinks first": a zero-token internal decision made before any
-  // response or orchestration. It is never surfaced to the user.
-  // Internal Brain jobs use the same intent classifier as every other request;
-  // forcing them to simple_task would disable the central Agent's compound plan.
-  const mind = classifyIntent(latestUserMessage);
-  const shouldSearchWeb = shouldSearchWebForMessage(latestUserMessage, isWebSearchRequest);
-  executionMode = internalBrainCall ? resolveExecutionMode({
-    requestedMode: body.execution_mode === "chat" || body.execution_mode === "agent" || body.execution_mode === "auto"
-      ? body.execution_mode
-      : undefined,
-    intent: mind.intent,
-    hasConnectorRequest: Boolean(requestedConnector || requestedMultiReadToolkits),
-    hasAttachments: trustedAttachments.length > 0,
-    requiresLiveSearch: shouldSearchWeb,
-    internalBrainCall,
-  }) : "chat";
   const profileIntent = mind.intent === "complex_task" || shouldSearchWeb
     || Boolean(requestedConnector || requestedMultiReadToolkits || internalBrainCall)
     ? "complex_task"
