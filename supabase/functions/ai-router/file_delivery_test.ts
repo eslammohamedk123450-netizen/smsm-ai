@@ -152,3 +152,13 @@ Deno.test("deliverViaSkill: a model that returns nothing builds nothing", async 
   assertEquals(out.file, null);
   assertEquals(out.reason, "no_document_text");
 });
+
+Deno.test("an attempted file build never returns an empty reply", () => {
+  // The bare sentence with no steps came from this: a pre-route decided "docx", the delivery re-read
+  // the wording and decided nothing, so the guard was never marked attempted and returned the empty
+  // string untouched. Attempted means the person always gets the note that no file exists.
+  const guarded = guardFileClaims("", [], "ممكن تعملي تقرير Word عن المبيعات", { attempted: true });
+  assert(guarded.text.trim().length > 0, "an attempted build must say something");
+  assert(guarded.text.includes("ملف"));
+  assertEquals(guarded.reason, "claim_without_file");
+});

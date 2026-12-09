@@ -75,7 +75,7 @@ import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentPr
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput, type RegisteredTool } from "./agent/tool_registry.ts";
 import { describeRoutingConflicts, gateToolSurface } from "./agent/routing_policy.ts";
 import { plannerSkillTools, SKILL_STEP_LABELS } from "./agent/skill_tools.ts";
-import { classifyPreRoute, guardPageClaims, imageUnavailableReply, wantsLinkRead } from "./agent/pre_route.ts";
+import { classifyPreRoute, documentFailureReply, guardPageClaims, imageUnavailableReply, pageMissingReply, wantsLinkRead } from "./agent/pre_route.ts";
 
 // The skills tree (../skills) is imported on the first tool call that needs it, never at boot: the
 // PDF writer behind it needs npm pdf-lib and fontkit, and a problem there must cost one skill call
@@ -92,9 +92,15 @@ async function finalizeFileReply(
   supabase: any,
   userId: string,
   onStep?: (step: string, status: "running" | "completed" | "failed") => void,
+  options: { kind?: "docx" | "pdf" } = {},
 ) {
   const files: RealFile[] = [];
-  const kind = requestedFileKind(userText);
+  // The caller may have already decided the kind (the deterministic pre-route does). Re-deriving it
+  // here read the wording a second time with a different rule, so "ممكن تعملي تقرير Word" decided
+  // "docx" upstream and "nothing" here: no skill ran, the guard had nothing to append, and the
+  // person got a bare sentence with no step. One decision, carried through.
+  const kind = options.kind ?? requestedFileKind(userText);
+  let delivery = "not_attempted";
   let attempted = false;
   if (kind && chatRouteCanWrite(kind)) {
     attempted = true;
@@ -119,12 +125,13 @@ async function finalizeFileReply(
         log,
       });
       log({ file_delivery: done.reason, kind });
+      delivery = done.reason;
       if (done.file) files.push(done.file);
     } catch (error) {
       console.error(JSON.stringify({ fn: "ai-router", file_delivery_import_failed: String(error).slice(0, 200) }));
     }
   }
-  return guardFileClaims(content, files, userText, { attempted });
+  return { ...guardFileClaims(content, files, userText, { attempted }), delivery };
 }
 
 /**
@@ -1195,7 +1202,10 @@ async function handleRequest(req: Request): Promise<Response> {
   // read goes to the reader. The planner was given both skills and still answered in prose with
   // formatting advice, so it no longer gets the choice. No model decides here; a model only writes
   // the document text or the summary, and the link path refuses to summarise a page it did not read.
-  const preRoute = internalBrainCall ? null : classifyPreRoute(latestUserMessage);
+  // The conversation's own recent turns, so "الصفحة دي" can find the link the person sent a turn ago.
+  // A page reference with no link in either place answers that there is no page, never content.
+  const recentTurns = messages.slice(-8).map((message) => message.content).join("\n");
+  const preRoute = internalBrainCall ? null : classifyPreRoute(latestUserMessage, recentTurns);
   // An image request only pre-routes while no image model is switched on. With one active, the
   // normal path makes the picture and this block stays out of the way.
   let imageModelActive = false;
@@ -1214,11 +1224,13 @@ async function handleRequest(req: Request): Promise<Response> {
       steps.push({ task: step, status });
     };
     if (preRoute.kind === "document") {
-      const guarded = await finalizeFileReply("", latestUserMessage, supabase, user.id, onPreRouteStep);
-      const text = guarded.text.trim() || (isArabic(latestUserMessage)
-        ? "مقدرتش أجهّز الملف، ومش هأقول إنه اتعمل."
-        : "I could not build the file, and I will not claim it exists.");
-      const made = /https?:\/\//iu.test(text);
+      // The kind is passed in: this turn already decided it, and re-deriving it from the wording was
+      // how a real file request ended as a bare sentence with no steps.
+      const guarded = await finalizeFileReply("", latestUserMessage, supabase, user.id, onPreRouteStep, { kind: preRoute.fileKind });
+      const made = /https?:\/\//iu.test(guarded.text);
+      const text = made
+        ? guarded.text.trim()
+        : documentFailureReply(guarded.delivery, isArabic(latestUserMessage));
       return respondDeterministically(
         text,
         { billing: null, pre_route: "document" },
@@ -1239,6 +1251,10 @@ async function handleRequest(req: Request): Promise<Response> {
       );
     }
     const arabic = isArabic(latestUserMessage);
+    if (preRoute.kind === "no_page") {
+      // No link in the message and none in the recent turns. Saying so is the whole answer.
+      return respondDeterministically(pageMissingReply(arabic), { billing: null, pre_route: "no_page" }, "pre_route:no_page", "error");
+    }
     const read = await runLinkRead(preRoute.url, supabase, user.id);
     const source = arabic ? `المصدر: ${preRoute.url}` : `Source: ${preRoute.url}`;
     const text = guardPageClaims(read.ok ? `${read.text}\n\n${source}` : "", { url: preRoute.url, readOk: read.ok, arabic });

@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { classifyPreRoute, imageUnavailableReply, requestedImage, firstUrl, guardPageClaims, pageReadFailedReply, wantsLinkRead } from "./pre_route.ts";
+import { classifyPreRoute, documentFailureReply, firstUrl, guardPageClaims, imageUnavailableReply, lastUrlInContext, pageMissingReply, pageReadFailedReply, refersToPage, requestedImage, wantsLinkRead } from "./pre_route.ts";
 
 Deno.test("a file request routes straight to the document skill, before any model chooses", () => {
   const route = classifyPreRoute("اعمل لي ملف Word فيه مقال عن فوائد المشي الصباحي");
@@ -91,4 +91,37 @@ Deno.test("the image sentence says it is off, names no failure and promises the 
   assertEquals(reply.includes("مش متفعّل"), true);
   assertEquals(reply.includes("نموذج الصور"), true);
   assertEquals(/error|فشل/.test(reply), false);
+});
+
+Deno.test("a page reference with no link in the message resolves the link from the recent turns", () => {
+  const context = "المصدر: https://openai.com/news\nشكراً";
+  const route = classifyPreRoute("إيه أول عنوان خبر ظاهر في الصفحة دي؟", context);
+  assertEquals(route, { kind: "link", url: "https://openai.com/news" });
+  assertEquals(refersToPage("إيه أول عنوان خبر ظاهر في الصفحة دي؟"), true);
+  assertEquals(refersToPage("كمل اللي فوق"), true);
+  assertEquals(refersToPage("إزاي أطبخ رز؟"), false);
+});
+
+Deno.test("a page reference with no link anywhere is answered as no page, never with content", () => {
+  assertEquals(classifyPreRoute("إيه أول عنوان خبر في الصفحة دي؟", "مفيش روابط هنا"), { kind: "no_page" });
+  assertEquals(classifyPreRoute("إيه أول عنوان خبر في الصفحة دي؟"), { kind: "no_page" });
+  const words = pageMissingReply(true);
+  assert(words.includes("مفيش عندي صفحة"));
+  assert(words.includes("ابعتلي الرابط"));
+  assert(words.includes("ذاكرتي"));
+});
+
+Deno.test("the newest link in the conversation wins", () => {
+  assertEquals(lastUrlInContext("https://a.example/1 ثم https://b.example/2."), "https://b.example/2");
+  assertEquals(lastUrlInContext("no links"), null);
+});
+
+Deno.test("a file turn that produced no file says which input was missing", () => {
+  const noData = documentFailureReply("no_document_text", true);
+  assert(noData.includes("البيانات"));
+  assert(noData.includes("Word"));
+  const noFile = documentFailureReply("skill_returned_no_file", true);
+  assert(noFile.includes("ما اتعملش"));
+  assert(noFile !== noData);
+  assertEquals(documentFailureReply("not_attempted", false).includes("No real file"), true);
 });

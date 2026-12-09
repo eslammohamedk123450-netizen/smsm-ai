@@ -12,7 +12,9 @@ import { chatRouteCanWrite, requestedFileKind, type FileKind } from "../file_del
 export type PreRoute =
   | { kind: "document"; fileKind: "docx" | "pdf" }
   | { kind: "image" }
-  | { kind: "link"; url: string };
+  | { kind: "link"; url: string }
+  /** The message points at a page ("الصفحة دي", "الرابط ده") and the conversation holds no link. */
+  | { kind: "no_page" };
 
 const URL_PATTERN = /https?:\/\/[^\s<>"')\]]+/iu;
 /** The first http(s) link in the message, or null. */
@@ -76,14 +78,76 @@ export function imageUnavailableReply(arabic = true): string {
 /**
  * What to do with this message before the planner sees it. A file request wins over a picture, and
  * a picture wins over a link, because each earlier one is the thing the person asked to receive.
+ *
+ * A message that points at a page without carrying its link: "الصفحة دي", "الرابط ده", "اللي فوق".
+ * This is how the fabricated headline got through the guard: no URL in the message meant no read was
+ * attempted, so nothing could fail, and the model answered from memory about a page it never saw.
+
+ * A message that points at a page without carrying its link: "الصفحة دي", "الرابط ده", "اللي فوق".
+ * This is how the fabricated headline got through the guard: no URL in the message meant no read was
+ * attempted, so nothing could fail, and the model answered from memory about a page it never saw.
  */
-export function classifyPreRoute(text: string): PreRoute | null {
+const PAGE_REFERENCE = /(الصفح[ةه]\s*(دي|ده|دى|ديه)|الرابط\s*(ده|دي|دى|ديه)|اللينك\s*(ده|دي)|اللي\s*فوق|اللى\s*فوق|نفس\s*الصفح[ةه]|المقال\s*(ده|دي)|الخبر\s*(ده|دي)|في\s*الصفح[ةه]\s*دي|من\s*الصفح[ةه]|اللي\s*بعته|اللى\s*بعته|that\s+(page|link|article)|the\s+(page|link|article)\s+(above|i\s+sent)|this\s+(page|link|article))/iu;
+
+export function refersToPage(text: string): boolean {
+  return PAGE_REFERENCE.test(String(text ?? ""));
+}
+
+/** The most recent http(s) link in the conversation, newest first, or null. */
+export function lastUrlInContext(context: string): string | null {
+  const matches = String(context ?? "").match(new RegExp(URL_PATTERN.source, "giu")) ?? [];
+  for (let i = matches.length - 1; i >= 0; i -= 1) {
+    const url = matches[i].replace(/[.,;:!?]+$/u, "");
+    if (/^https?:\/\//iu.test(url)) return url;
+  }
+  return null;
+}
+
+/**
+ * What to do with this message before the planner sees it. A file request wins over a link, because
+ * the file is the thing the person asked to receive. A page reference with no link resolves against
+ * the conversation's own recent turns; if there is no link there either, the answer is that there is
+ * no page to read, never content.
+ */
+export function classifyPreRoute(text: string, context = ""): PreRoute | null {
   const document = requestedDocument(text);
   if (document) return { kind: "document", fileKind: document };
   if (requestedImage(text)) return { kind: "image" };
   const link = wantsLinkRead(text);
   if (link) return { kind: "link", url: link };
+  if (refersToPage(text)) {
+    const fromContext = lastUrlInContext(context);
+    return fromContext ? { kind: "link", url: fromContext } : { kind: "no_page" };
+  }
   return null;
+}
+
+/** The words for a page reference with no link anywhere in the conversation. */
+export function pageMissingReply(arabic = true): string {
+  if (!arabic) {
+    return "I do not have a page to read: your message has no link and neither do the recent turns. Send the link and I will read it. I will not answer from memory about a page I have not opened.";
+  }
+  return "مفيش عندي صفحة أقراها: رسالتك مفيهاش رابط، والرسايل اللي قبلها مفيهاش رابط كمان. ابعتلي الرابط وأنا أقراه. مش هأجاوب من ذاكرتي عن صفحة ما فتحتهاش.";
+}
+
+/**
+ * The words for a file turn that produced no file. A report with no data is not a broken skill, it
+ * is a missing input, and the sentence has to say which one so the person can supply it.
+ */
+export function documentFailureReply(reason: string, arabic = true): string {
+  if (reason === "no_document_text") {
+    return arabic
+      ? "مفيش عندي البيانات اللي التقرير محتاجها (زي أرقام المبيعات)، ومش هأخترعها. ابعتلي الأرقام أو الملف اللي فيه البيانات وأنا أعملك ملف Word بيهم."
+      : "I do not have the data this report needs, and I will not invent it. Send me the numbers or the file and I will build the Word file from them.";
+  }
+  if (reason === "skill_returned_no_file" || reason === "skill_threw") {
+    return arabic
+      ? "اتكتب المحتوى لكن الملف نفسه ما اتعملش، فمفيش ملف ولا رابط تحميل. جرّب تاني بعد شوية."
+      : "The content was written but the file itself was not built, so there is no file and no download link. Try again in a moment.";
+  }
+  return arabic
+    ? "ما اتعملش ملف فعلي في الرد ده، ومفيش رابط تحميل حقيقي. جرّب تاني بعد شوية."
+    : "No real file was created in this reply and there is no real download link. Try again in a moment.";
 }
 
 /** The words for a page that could not be read. Names what failed, promises nothing, invents nothing. */
