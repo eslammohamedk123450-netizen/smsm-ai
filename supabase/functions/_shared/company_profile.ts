@@ -105,7 +105,8 @@ export function creatorAnswer(profile: CompanyProfile = COMPANY_PROFILE): string
 /** The company, from the card. */
 export function companyAnswer(profile: CompanyProfile = COMPANY_PROFILE): string {
   const names = profile.products.map((product) => product.name).join("، ");
-  return `${profile.companyName} شركة تأسست سنة ${profile.founded}، ومؤسسها ${profile.founderName}. بتقدّم ${profile.services.join("، ")}. ومنتجاتها ${names}. الموقع ${profile.site}.`;
+  return `${profile.companyName} شركة تأسست سنة ${profile.founded}، ومؤسسها ${profile.founderName}. بتقدّم ${profile.services.join("، ")}. ومنتجاتها ${names}.
+الموقع: ${profile.site}`;
 }
 
 /** The site link, when it is asked for. */
