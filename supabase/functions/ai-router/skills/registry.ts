@@ -11,6 +11,7 @@ import { RESEARCH_SKILLS } from "./families/research.ts";
 import { VOICE_SKILLS } from "./families/voice.ts";
 import { DESIGN_SKILLS, DESIGN_CATALOG_ONLY } from "./families/design.ts";
 import { MONTAGE_SKILLS, MONTAGE_CATALOG_ONLY } from "./families/montage.ts";
+import { SITE_SKILLS, SITE_CATALOG_ONLY } from "./families/site.ts";
 
 const FAMILIES: SkillSpec[][] = [
   WRITING_SKILLS,
@@ -22,6 +23,7 @@ const FAMILIES: SkillSpec[][] = [
   VOICE_SKILLS,
   DESIGN_SKILLS,
   MONTAGE_SKILLS,
+  SITE_SKILLS,
 ];
 
 const byId = new Map<string, SkillSpec>();
@@ -35,7 +37,7 @@ for (const family of FAMILIES) {
 /** Ported, and every one of them callable. Skills whose Studio dependency is not mapped yet stay
  *  in CATALOG_ONLY so the planner is never offered something that cannot run. */
 export const SKILLS: SkillSpec[] = [...byId.values()];
-export const CATALOG_ONLY: SkillSpec[] = [...DESIGN_CATALOG_ONLY, ...MONTAGE_CATALOG_ONLY];
+export const CATALOG_ONLY: SkillSpec[] = [...DESIGN_CATALOG_ONLY, ...MONTAGE_CATALOG_ONLY, ...SITE_CATALOG_ONLY];
 
 export function getSkill(id: string): SkillSpec | null {
   return byId.get(id) ?? null;
