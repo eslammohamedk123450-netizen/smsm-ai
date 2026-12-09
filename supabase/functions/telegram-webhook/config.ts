@@ -39,6 +39,13 @@ export interface ChannelConfig {
   linkRequestWindowMinutes: number;
   /** Voice in: the language the transcriber is told to expect. */
   sttLanguage: string;
+  /**
+   * The account a Telegram chat binds to: "<user uuid>|<email>", read from the
+   * vault at boot. The channel serves one account, and naming it here is what
+   * makes a button tap enough to bind - the chat proves itself, the account is
+   * configuration, not a guess.
+   */
+  ownerAccount: string | null;
   /** One-tap linking: how long a code lives, and how many a user may mint. */
   handoffTtlMinutes: number;
   maxHandoffCodesPerWindow: number;
@@ -97,6 +104,7 @@ export function readConfig(env: EnvReader): ChannelConfig {
       10,
     ),
     sttLanguage: trimmed(env, "TELEGRAM_STT_LANGUAGE") || "ar",
+    ownerAccount: trimmed(env, "TELEGRAM_OWNER_ACCOUNT") || null,
     handoffTtlMinutes: positiveInt(
       trimmed(env, "TELEGRAM_HANDOFF_TTL_MINUTES"),
       10,
@@ -113,6 +121,24 @@ export function readConfig(env: EnvReader): ChannelConfig {
       "EXAVITQu4vr4xnSDxMaL",
     ttsModel: trimmed(env, "TELEGRAM_TTS_MODEL") || "eleven_multilingual_v2",
   };
+}
+
+export interface OwnerIdentity {
+  userId: string;
+  email: string | null;
+}
+
+/** Parses "<uuid>|<email>"; anything else is no account at all. */
+export function ownerIdentity(config: ChannelConfig): OwnerIdentity | null {
+  const raw = (config.ownerAccount ?? "").trim();
+  if (!raw) return null;
+  const [id, ...rest] = raw.split("|");
+  const userId = id.trim();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) {
+    return null;
+  }
+  const email = rest.join("|").trim();
+  return { userId, email: email.length > 0 ? email : null };
 }
 
 /**

@@ -29,13 +29,13 @@ export const copy = {
 
   linkIssued(ttlMinutes: number): string {
     return [
-      "لينك ربط الحساب جاهز، افتحه من الزرار تحت.",
-      `بينفع مرة واحدة، وبيخلص بعد ${ttlMinutes} دقيقة.`,
-      "اللي بتكتبه في الصفحة هو اللي بيتحفظ.",
+      "اضغط الزرار تحت، وده كل حاجة: مفيش صفحة ولا تسجيل دخول.",
+      `الزرار بيشتغل مرة واحدة، وبيخلص بعد ${ttlMinutes} دقيقة.`,
+      "لو خلص وقته، ابعت /link تاني.",
     ].join("\n");
   },
 
-  linkButton: "افتح صفحة الربط",
+  linkButton: "اربط حسابي",
 
   linkAlreadyLinked(email: string | null): string {
     return `حسابك مربوط بالفعل${

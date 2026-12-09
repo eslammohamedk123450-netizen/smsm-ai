@@ -45,7 +45,7 @@ export interface SentMessage {
   chatId: number;
   text: string;
   markdown: boolean;
-  buttons: { text: string; url: string }[];
+  buttons: { text: string; url?: string; callbackData?: string }[];
   replyToMessageId: number | null;
 }
 
@@ -69,7 +69,7 @@ export class FakeTelegram {
     text: string,
     options: {
       markdown?: boolean;
-      buttons?: { text: string; url: string }[];
+      buttons?: { text: string; url?: string; callbackData?: string }[];
       replyToMessageId?: number;
     } = {},
   ): Promise<number[]> {
@@ -102,6 +102,24 @@ export class FakeTelegram {
     this.actions.push({ chatId, action });
   }
 
+  readonly answered: { id: string; text: string | null }[] = [];
+  readonly edits: { chatId: number; messageId: number; text: string }[] = [];
+
+  async answerCallbackQuery(
+    callbackQueryId: string,
+    text?: string,
+  ): Promise<void> {
+    this.answered.push({ id: callbackQueryId, text: text ?? null });
+  }
+
+  async editMessageText(
+    chatId: number,
+    messageId: number,
+    text: string,
+  ): Promise<void> {
+    this.edits.push({ chatId, messageId, text });
+  }
+
   async downloadFile(
     fileId: string,
   ): Promise<
@@ -121,6 +139,38 @@ export class FakeTelegram {
   get lastText(): string {
     return this.sent.at(-1)?.text ?? "";
   }
+}
+
+export function telegramCallback(options: {
+  updateId?: number;
+  chatId?: number;
+  userId?: number;
+  messageId?: number;
+  data: string;
+  firstName?: string;
+}): Record<string, unknown> {
+  return {
+    update_id: options.updateId ?? 1,
+    callback_query: {
+      id: `cbq-${options.updateId ?? 1}`,
+      from: {
+        id: options.userId ?? 777001,
+        is_bot: false,
+        first_name: options.firstName ?? "Samsam",
+      },
+      chat_instance: "1",
+      data: options.data,
+      message: {
+        message_id: options.messageId ?? 500,
+        date: Math.floor(Date.now() / 1000),
+        chat: {
+          id: options.chatId ?? 555001,
+          type: "private",
+          first_name: options.firstName ?? "Samsam",
+        },
+      },
+    },
+  };
 }
 
 export function telegramUpdate(options: {

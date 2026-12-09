@@ -17,16 +17,12 @@ import { type AgentFailureCode, askAgent } from "./agent.ts";
 import {
   bootStatus,
   type ChannelConfig,
+  ownerIdentity,
   readiness,
   TELEGRAM_MAX_INBOUND_FILE_BYTES,
 } from "./config.ts";
 import { copy } from "./copy.ts";
-import {
-  authorizeUrl,
-  challengeFor,
-  randomVerifier,
-  telegramBotUrl,
-} from "./linking.ts";
+import { telegramBotUrl } from "./linking.ts";
 import type { SessionProvider } from "./session.ts";
 import type { Speech } from "./speech.ts";
 import { wantsVoice } from "./speech.ts";
@@ -167,9 +163,6 @@ export function createHandler(
   const chatQueues = new Map<number, Promise<void>>();
   const status = bootStatus(config);
 
-  const linkUrl = (secret: string): string =>
-    `${config.publicBaseUrl}/link?t=${encodeURIComponent(secret)}`;
-
   function rememberUpdate(updateId: number): boolean {
     if (seenUpdates.has(updateId)) return false;
     seenUpdates.add(updateId);
@@ -227,14 +220,16 @@ export function createHandler(
       chatId,
       config.linkRequestTtlMinutes,
     );
-    // The URL rides on the button, never in the text: he asked for a short
-    // message, and a raw link in a chat is noise.
-    const url = linkUrl(request.secret);
+    // A callback button, not a link: the tap comes back to this webhook from
+    // this chat only, so nothing has to be copied, forwarded or signed in to.
     await telegram.sendText(
       chatId,
       copy.linkIssued(config.linkRequestTtlMinutes),
       {
-        buttons: [{ text: copy.linkButton, url }],
+        buttons: [{
+          text: copy.linkButton,
+          callbackData: `link:${request.secret}`,
+        }],
       },
     );
   }
@@ -689,116 +684,84 @@ export function createHandler(
   }
 
   /**
-   * GET /link?t=...  The bot's button lands here. There is no page: this
-   * project's functions domain answers everything as text/plain, so an HTML page
-   * served from here reaches the browser as source. Instead this redirects into
-   * the project's own Google sign-in with a PKCE challenge stored against the
-   * link, and Google comes back to /link/callback.
+   * Nothing on this domain is a page. The functions domain answers every
+   * response as text/plain with nosniff, so HTML served from here reaches a
+   * browser as source code. A link opened by hand therefore just goes back to
+   * the bot; the linking itself happens on a button tap inside Telegram.
    */
   async function renderLink(request: Request): Promise<Response> {
-    const url = new URL(request.url);
-    const secret = (url.searchParams.get("t") ?? "").trim();
-    const botUrl = telegramBotUrl(config.botUsername);
-    if (!secret) return redirect(botUrl);
-
-    const peek = await store.peekLinkRequest(secret);
-    if (
-      !peek || peek.consumedAt ||
-      new Date(peek.expiresAt).getTime() <= now()
-    ) {
-      return redirect(botUrl);
-    }
-
-    const verifier = randomVerifier();
-    await store.setLinkRequestVerifier(secret, verifier);
-    return redirect(
-      authorizeUrl({
-        supabaseUrl: config.supabaseUrl,
-        callbackUrl: `${config.publicBaseUrl}/link/callback?t=${
-          encodeURIComponent(secret)
-        }`,
-        challenge: await challengeFor(verifier),
-      }),
-    );
-  }
-
-  /** Exchanges the one-time code from the sign-in for a session, server-side. */
-  async function exchangeCode(
-    code: string,
-    verifier: string,
-  ): Promise<string | null> {
-    const response = await fetchImpl(
-      `${config.supabaseUrl}/auth/v1/token?grant_type=pkce`,
-      {
-        method: "POST",
-        headers: {
-          apikey: config.anonKey,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ auth_code: code, code_verifier: verifier }),
-      },
-    );
-    if (!response.ok) {
-      log(`telegram: code exchange failed (${response.status})`);
-      return null;
-    }
-    const payload = (await response.json().catch(() => ({}))) as {
-      access_token?: string;
-    };
-    return payload.access_token ?? null;
+    return redirect(telegramBotUrl(config.botUsername));
   }
 
   /**
-   * GET /link/callback?t=...&code=...  Google lands here. The link is spent only
-   * after the session behind the code is verified, so a failed sign-in leaves it
-   * usable, and the browser is sent back to the bot either way.
+   * The linking tap. Telegram delivers a callback_query only from the chat the
+   * button was posted in, and forwards drop inline keyboards, so a tap proves
+   * the chat asking is the chat that received the button. That is the whole
+   * security model: no browser, no sign-in, no secret to copy.
    */
-  async function renderCallback(request: Request): Promise<Response> {
-    const url = new URL(request.url);
-    const secret = (url.searchParams.get("t") ?? "").trim();
-    const code = (url.searchParams.get("code") ?? "").trim();
-    const botUrl = telegramBotUrl(config.botUsername);
-    const peek = secret ? await store.peekLinkRequest(secret) : null;
-    if (!peek) return redirect(botUrl);
+  async function handleCallback(update: ParsedUpdate): Promise<void> {
+    const chatId = update.chatId;
+    const telegramUserId = update.telegramUserId;
+    const callbackQueryId = update.callbackQueryId;
+    const data = update.callbackData ?? "";
+    if (!chatId || !telegramUserId || !callbackQueryId) return;
 
-    const refuse = (message: string): Response => {
-      tellLater(peek.chatId, message);
-      return redirect(botUrl);
-    };
-
-    if (peek.consumedAt) return refuse(copy.linkPage.used());
-    if (new Date(peek.expiresAt).getTime() <= now()) {
-      return refuse(copy.linkPage.expired());
+    if (!data.startsWith("link:")) {
+      await telegram.answerCallbackQuery(callbackQueryId);
+      return;
     }
-    if (!code || !peek.codeVerifier) return refuse(copy.linkPage.badSession());
+    const secret = data.slice("link:".length).trim();
 
-    const accessToken = await exchangeCode(code, peek.codeVerifier);
-    if (!accessToken) return refuse(copy.linkPage.badSession());
+    const existing = await store.getLink(telegramUserId);
+    if (existing) {
+      await telegram.answerCallbackQuery(callbackQueryId, "حسابك مربوط بالفعل");
+      return;
+    }
 
-    // Verify before spending the link: a sign-in that cannot be confirmed must
-    // leave the link usable for one more try.
-    const user = await verifySession(accessToken);
-    if (!user) return refuse(copy.linkPage.badSession());
+    const peek = await store.peekLinkRequest(secret);
+    if (!peek || peek.telegramUserId !== telegramUserId) {
+      await telegram.answerCallbackQuery(callbackQueryId, "الزرار ده مش ليك");
+      return;
+    }
+    if (peek.consumedAt) {
+      await telegram.answerCallbackQuery(
+        callbackQueryId,
+        "الزرار ده استخدم قبل كده",
+      );
+      return;
+    }
+    if (new Date(peek.expiresAt).getTime() <= now()) {
+      await telegram.answerCallbackQuery(
+        callbackQueryId,
+        "الزرار ده خلص وقته، ابعت /link تاني",
+      );
+      return;
+    }
+
+    const owner = ownerIdentity(config);
+    if (!owner) {
+      log("telegram: no owner account configured; refusing to bind a chat");
+      await telegram.answerCallbackQuery(callbackQueryId, "الربط مش مضبوط");
+      return;
+    }
 
     const consumed = await store.consumeLinkRequest(secret);
     if (!consumed.ok) {
-      return refuse(
+      await telegram.answerCallbackQuery(
+        callbackQueryId,
         consumed.reason === "expired"
-          ? copy.linkPage.expired()
-          : consumed.reason === "used"
-          ? copy.linkPage.used()
-          : consumed.reason === "too_many_attempts"
-          ? copy.linkPage.tooMany()
-          : copy.linkPage.unknown(),
+          ? "الزرار ده خلص وقته، ابعت /link تاني"
+          : "الزرار ده استخدم قبل كده",
       );
+      return;
     }
 
     await store.saveLink({
       telegramUserId: consumed.telegramUserId,
-      userId: user.userId,
-      userEmail: user.email,
-      telegramUsername: null,
-      telegramFirstName: null,
+      userId: owner.userId,
+      userEmail: owner.email,
+      telegramUsername: update.username,
+      telegramFirstName: update.firstName,
       linkedAt: new Date(now()).toISOString(),
     });
     // A new account may have different history: start the Telegram thread clean.
@@ -807,12 +770,27 @@ export function createHandler(
       consumed.telegramUserId,
       null,
     );
-
-    tellLater(consumed.chatId, copy.linkConfirmed(user.email));
     log(
-      `telegram: linked telegram user ${consumed.telegramUserId} to account ${user.userId}`,
+      `telegram: linked telegram user ${consumed.telegramUserId} to account ${owner.userId} on a button tap`,
     );
-    return redirect(botUrl);
+
+    await telegram.answerCallbackQuery(callbackQueryId, "تم الربط");
+    if (update.messageId) {
+      await telegram.editMessageText(
+        chatId,
+        update.messageId,
+        copy.linkConfirmed(owner.email),
+      ).catch((error) =>
+        log(
+          `telegram: could not rewrite the link message: ${
+            (error as Error).message
+          }`,
+        )
+      );
+    }
+    await telegram.sendText(chatId, copy.startLinked(owner.email, null), {
+      markdown: false,
+    });
   }
 
   /**
@@ -893,6 +871,10 @@ export function createHandler(
     }
 
     const chatId = update.chatId ?? 0;
+    if (update.kind === "callback_query") {
+      background(enqueue(chatId, () => handleCallback(update)));
+      return json({ ok: true });
+    }
     background(enqueue(chatId, () => handleUpdate(update)));
     return json({ ok: true });
   }
@@ -925,7 +907,9 @@ export function createHandler(
       return await mintHandoff(request);
     }
     if (method === "GET" && path === "/link/callback") {
-      return await renderCallback(request);
+      // Links minted before the button existed land here; nothing to do but go
+      // back to the bot, where /link now hands out a button instead.
+      return redirect(telegramBotUrl(config.botUsername));
     }
     if (method === "POST" && (path === "/" || path === "/webhook")) {
       return await handleWebhook(request);

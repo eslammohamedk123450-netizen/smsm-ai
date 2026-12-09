@@ -36,6 +36,9 @@ export interface ParsedUpdate {
   text: string | null;
   command: { name: string; args: string } | null;
   attachment: ParsedAttachment | null;
+  /** Set on a callback_query: the id to answer, and what the button carried. */
+  callbackQueryId: string | null;
+  callbackData: string | null;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -115,6 +118,8 @@ const EMPTY: Omit<ParsedUpdate, "updateId" | "kind" | "reason"> = {
   text: null,
   command: null,
   attachment: null,
+  callbackQueryId: null,
+  callbackData: null,
 };
 
 export function parseUpdate(raw: unknown): ParsedUpdate {
@@ -123,11 +128,25 @@ export function parseUpdate(raw: unknown): ParsedUpdate {
 
   const callback = asRecord(update.callback_query);
   if (asString(callback.id)) {
+    // A button tap. Telegram only delivers these from the chat the button was
+    // posted in, and forwards drop inline keyboards, so a tap is proof that the
+    // chat that owns the button is the chat asking.
+    const callbackMessage = asRecord(callback.message);
+    const callbackChat = asRecord(callbackMessage.chat);
+    const callbackFrom = asRecord(callback.from);
     return {
       ...EMPTY,
       updateId,
       kind: "callback_query",
-      reason: "callback queries are not used by this channel yet",
+      reason: null,
+      chatId: asNumber(callbackChat.id),
+      chatType: String(callbackChat.type ?? ""),
+      telegramUserId: asNumber(callbackFrom.id),
+      username: asString(callbackFrom.username),
+      firstName: asString(callbackFrom.first_name),
+      messageId: asNumber(callbackMessage.message_id),
+      callbackQueryId: String(callback.id),
+      callbackData: asString(callback.data),
     };
   }
 

@@ -54,7 +54,10 @@ export interface TelegramClientOptions {
 
 export interface InlineButton {
   text: string;
-  url: string;
+  /** A link button: opens a URL. */
+  url?: string;
+  /** A callback button: sends a callback_query back to this webhook. */
+  callbackData?: string;
 }
 
 export interface DownloadedFile {
@@ -221,10 +224,11 @@ export class TelegramClient {
             ? {
               reply_markup: {
                 inline_keyboard: [
-                  options.buttons.map((button) => ({
-                    text: button.text,
-                    url: button.url,
-                  })),
+                  options.buttons.map((button) =>
+                      button.callbackData
+                        ? { text: button.text, callback_data: button.callbackData }
+                        : { text: button.text, url: button.url ?? "" }
+                    ),
                 ],
               },
             }
@@ -246,10 +250,11 @@ export class TelegramClient {
               ? {
                 reply_markup: {
                   inline_keyboard: [
-                    options.buttons.map((button) => ({
-                      text: button.text,
-                      url: button.url,
-                    })),
+                    options.buttons.map((button) =>
+                      button.callbackData
+                        ? { text: button.text, callback_data: button.callbackData }
+                        : { text: button.text, url: button.url ?? "" }
+                    ),
                   ],
                 },
               }
@@ -264,6 +269,44 @@ export class TelegramClient {
       if (typeof messageId === "number") sent.push(messageId);
     }
     return sent;
+  }
+
+  /**
+   * Stops the spinner on a tapped inline button. Telegram keeps it spinning for
+   * a few seconds otherwise, which reads as "the bot is stuck".
+   */
+  async answerCallbackQuery(
+    callbackQueryId: string,
+    text?: string,
+  ): Promise<void> {
+    try {
+      await this.call("answerCallbackQuery", {
+        callback_query_id: callbackQueryId,
+        ...(text ? { text: text.slice(0, 200) } : {}),
+      });
+    } catch (error) {
+      this.logger(
+        `telegram: answerCallbackQuery failed: ${(error as Error).message}`,
+      );
+    }
+  }
+
+  /** Rewrites a message in place, and drops its keyboard unless told to keep it. */
+  async editMessageText(
+    chatId: number,
+    messageId: number,
+    text: string,
+    options: { keepKeyboard?: boolean } = {},
+  ): Promise<void> {
+    await this.call("editMessageText", {
+      chat_id: chatId,
+      message_id: messageId,
+      text,
+      link_preview_options: { is_disabled: true },
+      ...(options.keepKeyboard
+        ? {}
+        : { reply_markup: { inline_keyboard: [] } }),
+    });
   }
 
   /** Telegram caps bot uploads at 50 MB; anything larger is refused here, not there. */

@@ -116,6 +116,13 @@ export async function sha256Hex(value: string): Promise<string> {
   ).join("");
 }
 
+/** 16 random bytes as hex: short enough to ride in a button's callback_data. */
+export function randomLinkSecret(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export function randomSecret(): string {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
@@ -244,7 +251,9 @@ export class SupabaseStore implements TelegramStore {
     chatId: number,
     ttlMinutes: number,
   ): Promise<IssuedLinkRequest> {
-    const secret = randomSecret();
+    // Short on purpose: this secret rides inside a button's callback_data,
+    // which Telegram caps at 64 bytes.
+    const secret = randomLinkSecret();
     const secretHash = await sha256Hex(secret);
     const expiresAt = new Date(this.now() + ttlMinutes * 60_000).toISOString();
     await this.request("issueLinkRequest", "/telegram_link_requests", {
@@ -595,7 +604,9 @@ export class MemoryStore implements TelegramStore {
     chatId: number,
     ttlMinutes: number,
   ): Promise<IssuedLinkRequest> {
-    const secret = randomSecret();
+    // Short on purpose: this secret rides inside a button's callback_data,
+    // which Telegram caps at 64 bytes.
+    const secret = randomLinkSecret();
     const createdAt = this.now();
     const expiresAt = createdAt + ttlMinutes * 60_000;
     this.requests.push({

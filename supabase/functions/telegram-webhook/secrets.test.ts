@@ -27,6 +27,8 @@ Deno.test("both secrets are read from the vault when no env var is set", async (
   const { calls, fetchImpl } = recorder({
     "telegram-bot-token": "111:from-vault",
     "telegram-webhook-secret": "hook-from-vault",
+    "telegram-owner-account":
+      "f980820b-f59d-453c-9df8-2b9afc695c74|owner@example.com",
   });
   const { config, sources } = await resolveChannelSecrets(
     readConfig((key) => baseEnv[key as keyof typeof baseEnv]),
@@ -34,8 +36,12 @@ Deno.test("both secrets are read from the vault when no env var is set", async (
   );
   assertEquals(config.botToken, "111:from-vault");
   assertEquals(config.webhookSecret, "hook-from-vault");
-  assertEquals(sources, { botToken: "vault", webhookSecret: "vault" });
-  assertEquals(calls.length, 2);
+  assertEquals(sources, {
+    botToken: "vault",
+    webhookSecret: "vault",
+    ownerAccount: "vault",
+  });
+  assertEquals(calls.length, 3);
   assert(
     calls[0].url.endsWith("/rest/v1/rpc/telegram_channel_secret"),
     `unexpected url ${calls[0].url}`,
@@ -47,6 +53,8 @@ Deno.test("an environment variable wins and the vault is not called for it", asy
   const { calls, fetchImpl } = recorder({
     "telegram-bot-token": "111:from-vault",
     "telegram-webhook-secret": "hook-from-vault",
+    "telegram-owner-account":
+      "f980820b-f59d-453c-9df8-2b9afc695c74|owner@example.com",
   });
   const { config, sources } = await resolveChannelSecrets(
     readConfig((key) =>
@@ -60,7 +68,7 @@ Deno.test("an environment variable wins and the vault is not called for it", asy
   assertEquals(config.botToken, "111:from-env");
   assertEquals(sources.botToken, "environment");
   assertEquals(sources.webhookSecret, "vault");
-  assertEquals(calls.length, 1);
+  assertEquals(calls.length, 2);
 });
 
 Deno.test("a vault that cannot be read leaves the channel unconfigured, not crashed", async () => {
@@ -74,7 +82,11 @@ Deno.test("a vault that cannot be read leaves the channel unconfigured, not cras
   );
   assertEquals(config.botToken, null);
   assertEquals(config.webhookSecret, null);
-  assertEquals(sources, { botToken: "missing", webhookSecret: "missing" });
-  assertEquals(lines.length, 2);
+  assertEquals(sources, {
+    botToken: "missing",
+    webhookSecret: "missing",
+    ownerAccount: "missing",
+  });
+  assertEquals(lines.length, 3);
   assertEquals(lines[0].includes("boom"), true);
 });

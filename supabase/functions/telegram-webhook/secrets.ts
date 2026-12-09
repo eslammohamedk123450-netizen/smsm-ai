@@ -14,13 +14,18 @@ import type { FetchLike } from "./telegram_api.ts";
 export const VAULT_SECRET_NAMES = {
   botToken: "telegram-bot-token",
   webhookSecret: "telegram-webhook-secret",
+  ownerAccount: "telegram-owner-account",
 } as const;
 
 export type SecretSource = "environment" | "vault" | "missing";
 
 export interface ResolvedSecrets {
   config: ChannelConfig;
-  sources: { botToken: SecretSource; webhookSecret: SecretSource };
+  sources: {
+    botToken: SecretSource;
+    webhookSecret: SecretSource;
+    ownerAccount: SecretSource;
+  };
 }
 
 interface ResolveOptions {
@@ -85,9 +90,22 @@ export async function resolveChannelSecrets(
     config.webhookSecret,
     VAULT_SECRET_NAMES.webhookSecret,
   );
+  const owner = await resolve(
+    config.ownerAccount,
+    VAULT_SECRET_NAMES.ownerAccount,
+  );
 
   return {
-    config: { ...config, botToken: bot.value, webhookSecret: hook.value },
-    sources: { botToken: bot.source, webhookSecret: hook.source },
+    config: {
+      ...config,
+      botToken: bot.value,
+      webhookSecret: hook.value,
+      ownerAccount: owner.value,
+    },
+    sources: {
+      botToken: bot.source,
+      webhookSecret: hook.source,
+      ownerAccount: owner.source,
+    },
   };
 }

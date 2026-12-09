@@ -10,6 +10,7 @@ import {
   assertIncludes,
   assertNotIncludes,
   FakeTelegram,
+  telegramCallback,
   telegramUpdate,
 } from "./test_support.ts";
 
@@ -43,6 +44,7 @@ function makeHarness(options: {
     TELEGRAM_WEBHOOK_SECRET: SECRET,
     TELEGRAM_PUBLIC_BASE_URL:
       "https://project.supabase.co/functions/v1/telegram-webhook",
+    TELEGRAM_OWNER_ACCOUNT: `${USER_ID}|qa@smsm-ai.example`,
   };
   if (options.botToken !== null) {
     env.TELEGRAM_BOT_TOKEN = options.botToken ?? "123:token";
@@ -222,8 +224,9 @@ function makeHarness(options: {
     );
     const button = telegram.sent.at(-1)?.buttons[0];
     assert(button, "no link button was sent");
-    const match = /[?&]t=([a-f0-9]{64})/.exec(button.url);
-    assert(match, `no link secret in: ${button.url}`);
+    const data = button.callbackData ?? "";
+    const match = /^link:([a-f0-9]{32})$/.exec(data);
+    assert(match, `no link secret in the button: ${data}`);
     return match![1];
   }
 
@@ -236,22 +239,26 @@ function makeHarness(options: {
     );
   }
 
-  /** What Google's redirect does: the callback with a one-time code. */
-  async function signIn(secret: string, code: string): Promise<Response> {
-    const response = await handler(
-      new Request(
-        `https://project.supabase.co/functions/v1/telegram-webhook/link/callback?t=${secret}&code=${code}`,
-      ),
+  /** The tap: Telegram delivers a callback_query from the chat the button is in. */
+  async function tap(
+    secret: string,
+    options: { chatId?: number; userId?: number; messageId?: number } = {},
+  ): Promise<Response> {
+    return await webhook(
+      telegramCallback({
+        updateId: 200 + Math.floor(Math.random() * 1000),
+        chatId: options.chatId ?? CHAT_ID,
+        userId: options.userId ?? TELEGRAM_USER_ID,
+        messageId: options.messageId ?? 500,
+        data: `link:${secret}`,
+      }),
     );
-    await settle();
-    return response;
   }
 
-  /** The whole flow, as the user does it: /link, tap, sign in. */
+  /** The whole flow, as the user does it: /link, then one tap. */
   async function linkAccount(): Promise<void> {
     const secret = await startLinking();
-    await openLink(secret);
-    await signIn(secret, "good-code");
+    await tap(secret);
   }
 
   return {
@@ -263,7 +270,7 @@ function makeHarness(options: {
     otherCalls,
     webhook,
     openLink,
-    signIn,
+    tap,
     linkAccount,
     startLinking,
     settle,
@@ -350,71 +357,85 @@ Deno.test("a stranger's message is refused, never answered as the account holder
 Deno.test("/link sends a short message with a button, and no URL in the text", async () => {
   const harness = makeHarness();
   const secret = await harness.startLinking();
-  assertEquals(secret.length, 64);
+  assertEquals(secret.length, 32);
   const sent = harness.telegram.sent.at(-1)!;
   assertNotIncludes(sent.text, "http");
   assert(sent.text.split("\n").length <= 3, "the link message must be 3 lines");
   assertEquals(sent.buttons.length, 1);
-  assertIncludes(sent.buttons[0].url, "/link?t=");
+  assertEquals(sent.buttons[0].url, undefined, "the button is a tap, not a URL");
+  assertEquals(sent.buttons[0].callbackData, `link:${secret}`);
+  assert(
+    `link:${secret}`.length <= 64,
+    "Telegram caps callback_data at 64 bytes",
+  );
 });
 
-Deno.test("the button leads to the project's own sign-in, not a page of ours", async () => {
+Deno.test("the /link button binds the chat on a tap, with no browser", async () => {
   const harness = makeHarness();
   const secret = await harness.startLinking();
-  const response = await harness.openLink(secret);
-  assertEquals(response.status, 302);
-  const location = response.headers.get("Location") ?? "";
-  assertIncludes(location, "/auth/v1/authorize?");
-  assertIncludes(location, "provider=google");
-  assertIncludes(location, "code_challenge_method=s256");
-  assertIncludes(location, "code_challenge=");
-  assertIncludes(location, encodeURIComponent("/link/callback?t="));
-  // Nothing is rendered: the functions domain serves every body as text/plain,
-  // so an HTML page here would reach the browser as source.
-  assertEquals(await response.text(), "");
-  assertNotIncludes(location, "123:token");
-  assertNotIncludes(location, "service-role-key");
-});
+  const button = harness.telegram.sent.at(-1)!.buttons[0];
+  assertEquals(button.callbackData, `link:${secret}`);
+  assertEquals(button.url, undefined, "no URL may be shown or opened");
 
-Deno.test("a sign-in that fails leaves the link usable", async () => {
-  const harness = makeHarness();
-  const secret = await harness.startLinking();
-  await harness.openLink(secret);
+  await harness.tap(secret);
 
-  const rejected = await harness.signIn(secret, "bad-code");
-  assertEquals(rejected.status, 302);
-  assertIncludes(harness.telegram.lastText, "الدخول مكتملش");
-  assertEquals(await harness.store.getLink(TELEGRAM_USER_ID), null);
-
-  await harness.signIn(secret, "good-code");
   const link = await harness.store.getLink(TELEGRAM_USER_ID);
   assertEquals(link?.userId, USER_ID);
   assertEquals(link?.userEmail, "qa@smsm-ai.example");
+  assertEquals(harness.telegram.answered.at(-1)?.text, "تم الربط");
+  assertIncludes(harness.telegram.lastText, "حسابك مربوط");
 });
 
-Deno.test("a link cannot be used twice", async () => {
+Deno.test("a tap from another chat cannot spend someone else's link", async () => {
   const harness = makeHarness();
   const secret = await harness.startLinking();
-  await harness.openLink(secret);
-  await harness.signIn(secret, "good-code");
+  await harness.tap(secret, { chatId: 555009, userId: 777009 });
+  assertEquals(await harness.store.getLink(777009), null);
+  assertEquals(harness.telegram.answered.at(-1)?.text, "الزرار ده مش ليك");
+
+  // The real chat can still use it.
+  await harness.tap(secret);
+  assertEquals((await harness.store.getLink(TELEGRAM_USER_ID))?.userId, USER_ID);
+});
+
+Deno.test("a link button works once", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.tap(secret);
   harness.telegram.sent.length = 0;
 
-  const second = await harness.signIn(secret, "good-code");
-  assertEquals(second.status, 302);
-  assertIncludes(harness.telegram.lastText, "استخدم قبل كده");
+  await harness.tap(secret, { chatId: 555002, userId: 777002 });
+  assertEquals(await harness.store.getLink(777002), null);
+  assertEquals(harness.telegram.answered.at(-1)?.text, "الزرار ده مش ليك");
 });
 
-Deno.test("an expired link is refused with a plain reason", async () => {
+Deno.test("an expired button is refused with a plain reason", async () => {
   const harness = makeHarness();
   const secret = await harness.startLinking();
-  await harness.openLink(secret);
   harness.clock.value += 16 * 60_000;
   harness.telegram.sent.length = 0;
 
-  const response = await harness.signIn(secret, "good-code");
-  assertEquals(response.status, 302);
-  assertIncludes(harness.telegram.lastText, "خلص وقته");
+  await harness.tap(secret);
+  assertIncludes(
+    harness.telegram.answered.at(-1)?.text ?? "",
+    "خلص وقته",
+  );
   assertEquals(await harness.store.getLink(TELEGRAM_USER_ID), null);
+});
+
+Deno.test("a chat that is already linked is not bound twice", async () => {
+  const harness = makeHarness();
+  await harness.linkAccount();
+  // /link refuses to hand out a second button to a linked chat, so the secret
+  // comes straight from the store: the tap itself must still refuse.
+  const request = await harness.store.issueLinkRequest(
+    TELEGRAM_USER_ID,
+    CHAT_ID,
+    15,
+  );
+  await harness.tap(request.secret);
+  assertEquals(harness.telegram.answered.at(-1)?.text, "حسابك مربوط بالفعل");
+  assertEquals((await harness.store.getLink(TELEGRAM_USER_ID))?.userId, USER_ID);
 });
 
 Deno.test("after linking, a message goes to the real agent as the linked user", async () => {
