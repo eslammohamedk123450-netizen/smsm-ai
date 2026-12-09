@@ -2,6 +2,34 @@ import { randomUUID } from "expo-crypto";
 import { supabase } from "../../lib/supabase/client";
 import { getMediaDeliveryUrl } from "../media/media-service";
 
+export interface ProviderKeyRow {
+  provider_id: number;
+  provider_name: string;
+  provider_type: string;
+  key_id: string;
+  label: string;
+  account_hint: string | null;
+  status: string;
+  priority: number;
+  models: string[] | null;
+  live_for_models: string[] | null;
+  last_probe_at: string | null;
+  last_probe_status: string | null;
+  last_probe_latency_ms: number | null;
+  last_probe_model_count: number | null;
+  last_error_code: string | null;
+  cooldown_until: string | null;
+}
+export interface ProviderKeySwitchRow {
+  id: number;
+  created_at: string;
+  provider_name: string;
+  model_identifier: string | null;
+  event: string;
+  reason_code: string | null;
+  from_label: string | null;
+  to_label: string | null;
+}
 export interface ProviderInput {
   name: string;
   provider_type: string;
@@ -458,6 +486,28 @@ export const adminService = {
       p_summarizer_model_id: summarizerModelId,
     });
     if (error) throw error;
+  },
+
+  async getProviderKeyStatus(): Promise<{ keys: ProviderKeyRow[]; switches: ProviderKeySwitchRow[] }> {
+    await requireAdmin();
+    const [keys, switches] = await Promise.all([
+      supabase
+        .from("suly_provider_key_status")
+        .select("provider_id,provider_name,provider_type,key_id,label,account_hint,status,priority,models,live_for_models,last_probe_at,last_probe_status,last_probe_latency_ms,last_probe_model_count,last_error_code,cooldown_until")
+        .order("provider_name")
+        .limit(200),
+      supabase
+        .from("suly_provider_key_switch_log")
+        .select("id,created_at,provider_name,model_identifier,event,reason_code,from_label,to_label")
+        .order("created_at", { ascending: false })
+        .limit(20),
+    ]);
+    if (keys.error) throw keys.error;
+    if (switches.error) throw switches.error;
+    return {
+      keys: (keys.data ?? []) as ProviderKeyRow[],
+      switches: (switches.data ?? []) as ProviderKeySwitchRow[],
+    };
   },
 
   async getRouteModelAssignments(): Promise<Array<{ route_role: string; model_id: number; priority: number; enabled: boolean }>> {

@@ -13,6 +13,7 @@ import { MediaModelPricingAdminCard } from "./MediaModelPricingAdminCard";
 import { MediaGenerationModelsAdminScreen } from "./MediaGenerationModelsAdminScreen";
 import { ModelsAdminScreen } from "./AdminScreens";
 import { RouteModelChainsCard, type ModelChoice } from "./RouteModelChainsCard";
+import { ProviderKeyRotationCard } from "./ProviderKeyRotationCard";
 
 type ServiceType = "chat" | "image" | "video" | "audio";
 type OperationalState = "active" | "available" | "disabled" | "restricted" | "candidate" | "archived" | "unknown";
@@ -383,6 +384,7 @@ export function ModelRegistryCatalogScreen() {
     </View> : null}
 
     <RouteModelChainsCard models={routingModels} />
+    <ProviderKeyRotationCard />
     <View style={styles.modelPageActions}><Pressable accessibilityRole="button" onPress={() => setMediaEditorOpen(true)} style={styles.detailLink}><Ionicons name="add-circle-outline" size={15} color={colors.primary}/><Text style={styles.detailLinkText}>إضافة / تعديل نموذج صور</Text></Pressable></View>
     <View style={styles.metrics}>
       <Text style={styles.metric}>الكل: {models.length}</Text>

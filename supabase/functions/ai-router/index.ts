@@ -35,6 +35,8 @@ import {
 import { CircuitBreaker } from "./circuit_breaker.ts";
 import { buildIndependentTaskPlan, buildTaskPlan, executeTaskPlan, hasExplicitDependencyLanguage, mergePartAnswers, parseModelGeneratedTaskPlan, probeCandidates, providerOutputWasTruncated, buildTaskStepExecutionGuidance, splitTask, validateTaskPlan, type TaskPlanStep } from "./resilience.ts";
 import { countsTowardModelHealth, isProtocolSlip } from "./attempt_health.ts";
+import { advanceProviderKey, keyFailureFromError, resolveProviderKeyForModel } from "./provider_keys.ts";
+import { MAX_KEY_HOPS_PER_ATTEMPT } from "../_shared/provider_key_rotation.ts";
 import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoopResumeStep, type AgentLoopStep, type AgentTool, type AgentDecision } from "./agent/orchestrator.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
@@ -158,6 +160,10 @@ type Candidate = {
   model: ModelRow;
   provider: ProviderRow;
   apiKey: string;
+  /** The registry key that served this attempt, when the provider has a registry. */
+  keyId?: string | null;
+  /** Consecutive failures already recorded against that key, for the slow-switch kinds. */
+  keyFailures?: number;
   endpoint: string;
   requestMessages: ProviderChatMessage[];
   temperature: number;
@@ -302,7 +308,7 @@ function capabilityLabel(capability: ModelCapability): string {
   return capability === "vision" ? "قراءة الصور" : capability === "pdf" ? "قراءة PDF" : capability === "word" ? "قراءة Word" : capability === "video" ? "تحليل الفيديو" : capability === "gmail" ? "تحليل Gmail" : capability === "google_drive" ? "تحليل Google Drive" : capability === "github" ? "تحليل GitHub" : capability === "google_calendar" ? "قراءة Google Calendar" : "النص";
 }
 
-async function openCandidate(candidate: Candidate, controller: AbortController): Promise<ReadyCandidate> {
+async function openCandidateOnce(candidate: Candidate, controller: AbortController): Promise<ReadyCandidate> {
   const lastUserPrompt = [...candidate.requestMessages].reverse().find((message) => message.role === "user");
   const promptText = typeof lastUserPrompt?.content === "string" ? lastUserPrompt.content : JSON.stringify(lastUserPrompt?.content ?? "");
   const longGeneration = isCodeGenerationRequest(promptText) || candidate.maxTokens >= 4096;
@@ -376,6 +382,31 @@ async function openCandidate(candidate: Candidate, controller: AbortController):
     controller.abort();
     if (timeoutTriggered) throw new Error("provider timed out after " + timeoutMs + "ms");
     throw error;
+  }
+}
+
+/**
+ * Opens one provider stream, and when the failure is the key's own fault (quota,
+ * revoked key, rate limit, unusable answer) it marks that key, moves the pointer
+ * for this model to the next key assigned to it, and tries again with the new key
+ * before the race ever counts it as a model failure. A provider outage, a bad
+ * request of ours or a protocol slip is not a key failure and never switches here.
+ * The hop count is bounded, so an exhausted chain fails fast instead of looping.
+ */
+async function openCandidate(candidate: Candidate, controller: AbortController): Promise<ReadyCandidate> {
+  let attempt = candidate;
+  for (let hop = 0; ; hop += 1) {
+    try {
+      return await openCandidateOnce(attempt, controller);
+    } catch (error) {
+      if (controller.signal.aborted) throw error;
+      const errorText = error instanceof Error ? error.message : String(error);
+      const failure = keyFailureFromError(errorText, attempt.keyId ?? null, attempt.apiKey, attempt.keyFailures ?? 0);
+      if (!failure || hop >= MAX_KEY_HOPS_PER_ATTEMPT) throw error;
+      const nextKey = await advanceProviderKey(attempt.provider.id, attempt.model.model_identifier, attempt.keyId as string, failure);
+      if (!nextKey) throw error;
+      attempt = { ...attempt, apiKey: nextKey.apiKey, keyId: nextKey.keyId, keyFailures: nextKey.consecutiveFailures };
+    }
   }
 }
 
@@ -1550,26 +1581,28 @@ async function handleRequest(req: Request): Promise<Response> {
     : [];
   const orderedReviewerModels = orderModelsByRoute(reviewerModels, orderedRouteAssignments, "reviewer");
   const orderedSummarizerModels = orderModelsByRoute(summarizerModels, orderedRouteAssignments, "summarizer");
-  const requiredProviderIds: number[] = [...new Set<number>([
-    ...(candidatesFrom as ModelRow[]).map((m: ModelRow) => m.provider_id),
-    ...orderedWorkerModels.map((m: ModelRow) => m.provider_id),
-    ...orderedReviewerModels.map((m: ModelRow) => m.provider_id),
-    ...orderedSummarizerModels.map((m: ModelRow) => m.provider_id),
-  ])];
-  const providerKeys = new Map<number, string>();
-  await Promise.all(requiredProviderIds.map(async (providerId) => {
-    const provider = providerById.get(providerId);
-    if (!provider || !provider.enabled || !safeChatEndpoint(provider.base_url)) return;
-    const { data, error } = await supabase.rpc("suly_service_get_provider_api_key", { p_provider_id: providerId });
-    if (!error && typeof data === "string" && data.length > 0) providerKeys.set(providerId, data);
-  }));
+  // One key per (provider, model): the rotation registry decides which key is live
+  // for a model, and a provider with no registry rows keeps its single legacy key.
+  const modelKeys = new Map<string, { keyId: string | null; apiKey: string; consecutiveFailures: number }>();
+  const modelKeyId = (model: ModelRow): string => `${model.provider_id}:${model.model_identifier}`;
+  const prefetchProviderKeys = async (models: ModelRow[]): Promise<void> => {
+    const needed = models.filter((model) => !modelKeys.has(modelKeyId(model)));
+    await Promise.all(needed.map(async (model) => {
+      const provider = providerById.get(model.provider_id);
+      if (!provider || !provider.enabled || !safeChatEndpoint(provider.base_url)) return;
+      const resolved = await resolveProviderKeyForModel(provider.id, model.model_identifier);
+      if (resolved) modelKeys.set(modelKeyId(model), resolved);
+    }));
+  };
+  await prefetchProviderKeys((candidatesFrom as ModelRow[]).concat(orderedWorkerModels, orderedReviewerModels, orderedSummarizerModels));
 
   const makeCandidates = (models: ModelRow[]): Candidate[] => models.flatMap((model) => {
     const provider = providerById.get(model.provider_id);
-    const apiKey = providerKeys.get(model.provider_id);
+    const resolved = modelKeys.get(modelKeyId(model));
+    const apiKey = resolved?.apiKey;
     const endpoint = safeChatEndpoint(provider?.base_url);
     if (!provider || !provider.enabled || !apiKey || !endpoint) return [];
-    return [{ model, provider, apiKey, endpoint, requestMessages: providerMessagesForModel(messages, trustedAttachments), temperature, maxTokens, inputTokens: 0, outputTokens: 0, providerCostEgp: null }];
+    return [{ model, provider, apiKey, keyId: resolved?.keyId ?? null, keyFailures: resolved?.consecutiveFailures ?? 0, endpoint, requestMessages: providerMessagesForModel(messages, trustedAttachments), temperature, maxTokens, inputTokens: 0, outputTokens: 0, providerCostEgp: null }];
   });
 
   const usableInitial = makeCandidates(candidatesFrom);
@@ -1673,7 +1706,8 @@ async function handleRequest(req: Request): Promise<Response> {
       const provider = providerById.get(model.provider_id);
       if (!provider) return;
       const endpoint = safeChatEndpoint(provider.base_url);
-      const apiKey = providerKeys.get(provider.id);
+      const resolvedKey = modelKeys.get(modelKeyId(model));
+      const apiKey = resolvedKey?.apiKey;
       let code: string | null = null;
       let reason: string | null = null;
       if (!provider.enabled) {
@@ -1684,7 +1718,7 @@ async function handleRequest(req: Request): Promise<Response> {
         reason = "The linked provider has no valid HTTPS chat-completions URL.";
       } else if (!apiKey) {
         code = "credential_unavailable";
-        reason = "No API credential could be read from Supabase Vault for the linked provider.";
+        reason = "No live key is available for this model: the rotation chain is exhausted or no credential could be read from Supabase Vault.";
       }
       if (code) {
         await recordAttempt({ model, provider, apiKey: apiKey ?? "", endpoint: endpoint ?? "", requestMessages: messages, temperature, maxTokens, inputTokens: 0, outputTokens: 0, providerCostEgp: null }, "error", 0, code, reason);
@@ -2594,13 +2628,7 @@ async function handleRequest(req: Request): Promise<Response> {
       const paidModels: ModelRow[] = healthyModels
         .filter((model) => isEligibleModel(model, "planner", ["paid_fallback"]));
       const orderedPaidModels = orderModelsByRoute(paidModels, orderedRouteAssignments, "planner");
-      const paidProviderIds = [...new Set(paidModels.map((model) => model.provider_id))];
-      await Promise.all(paidProviderIds.map(async (providerId) => {
-        const provider = providerById.get(providerId);
-        if (!provider || !provider.enabled || !safeChatEndpoint(provider.base_url) || providerKeys.has(providerId)) return;
-        const { data, error } = await supabase.rpc("suly_service_get_provider_api_key", { p_provider_id: providerId });
-        if (!error && typeof data === "string" && data.length > 0) providerKeys.set(providerId, data);
-      }));
+      await prefetchProviderKeys(paidModels);
       await recordPreflightProblems(orderedPaidModels);
       paidPlanPool = prioritizeAgentProfileCandidates(
         makeCandidates(orderedPaidModels),
@@ -3805,13 +3833,7 @@ ${evidenceDigest}`]
     const paidModels: ModelRow[] = healthyModels
       .filter((model: ModelRow) => isEligibleModel(model, "chat", ["paid_fallback"]));
     const orderedPaidModels = orderModelsByRoute(paidModels, orderedRouteAssignments, "chat");
-    const paidProviderIds: number[] = [...new Set<number>(orderedPaidModels.map((m: ModelRow) => m.provider_id))];
-    await Promise.all(paidProviderIds.map(async (providerId) => {
-      const provider = providerById.get(providerId);
-      if (!provider || !provider.enabled || !safeChatEndpoint(provider.base_url) || providerKeys.has(providerId)) return;
-      const { data, error } = await supabase.rpc("suly_service_get_provider_api_key", { p_provider_id: providerId });
-      if (!error && typeof data === "string" && data.length > 0) providerKeys.set(providerId, data);
-    }));
+    await prefetchProviderKeys(orderedPaidModels);
     await recordPreflightProblems(orderedPaidModels);
     const paidCandidates = makeCandidates(orderedPaidModels);
     providerCandidateAvailable ||= paidCandidates.length > 0;
@@ -3973,14 +3995,7 @@ ${evidenceDigest}`]
             const paidModels: ModelRow[] = healthyModels
               .filter((model: ModelRow) => isEligibleModel(model, "chat", ["paid_fallback"]));
             const orderedPaidModels = orderModelsByRoute(paidModels, orderedRouteAssignments, "chat");
-            const paidProviderIds = [...new Set<number>(orderedPaidModels.map((model) => model.provider_id))];
-            await Promise.all(paidProviderIds.map(async (providerId) => {
-              if (providerKeys.has(providerId)) return;
-              const provider = providerById.get(providerId);
-              if (!provider || !provider.enabled || !safeChatEndpoint(provider.base_url)) return;
-              const { data, error } = await supabase.rpc("suly_service_get_provider_api_key", { p_provider_id: providerId });
-              if (!error && typeof data === "string" && data.length > 0) providerKeys.set(providerId, data);
-            }));
+            await prefetchProviderKeys(orderedPaidModels);
             pool.push(...makeCandidates(orderedPaidModels));
           }
           const unique = new Map<number, Candidate>();
