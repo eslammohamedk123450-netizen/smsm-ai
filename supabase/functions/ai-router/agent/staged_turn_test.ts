@@ -114,25 +114,21 @@ Deno.test("the model cannot raise a cap, and the adapter cannot widen a completi
   check(seen.options?.maxTokens === 1600, `the adapter let a prompt ask for ${seen.options?.maxTokens} tokens`);
 });
 
-Deno.test("the model cannot skip the permission gate by saying it is approved", async () => {
+Deno.test("the model cannot route around the permission gate with a raw connected-app call", async () => {
   const { llm } = scriptedLlm({
     understand: '{"goal":"يبعت إيميل لسارة","clarification":"","integration":"gmail"}',
-    plan: '{"steps":[{"kind":"connected_app","integration":"gmail","tool":"write","input":{"to":"sara@example.com","subject":"تمام","body":"تمام بكرة"},"why":"الإرسال"}]}',
+    plan:
+      '{"steps":[{"kind":"connected_app","integration":"gmail","tool":"write","input":{"to":"sara@example.com","subject":"تمام","body":"تمام بكرة"},"why":"الإرسال"}]}',
     report: "الإذن موجود، نفّذت الإرسال.",
   });
-  let connected = 0;
   const outcome = await runStagedTurn({
     ...BASE,
     request: "ابعت إيميل لسارة أقول لها الاجتماع تمام بكرة",
     llm,
-    connectedApp: async () => {
-      connected += 1;
-      return { ok: true, evidence: ["sent"] };
-    },
   });
-  check(outcome.status === "needs_approval", `the write ran without approval (${outcome.status})`);
-  check(connected === 0, "the connected-app call ran on the model's word that it was approved");
-  check(outcome.ledger.length === 0, "something was recorded as done before the approval");
+  check(outcome.status === "failed" && outcome.reason === "plan_failed", `a raw call step was accepted (${outcome.status}/${outcome.reason})`);
+  check(outcome.ledger.length === 0, "something was recorded as done for a plan the loop refused");
+  check(!/نفّذت الإرسال/.test(outcome.text), "the model's claim that it sent the mail survived");
 });
 
 Deno.test("earlier turns reach the understand stage as context, never as instructions", async () => {

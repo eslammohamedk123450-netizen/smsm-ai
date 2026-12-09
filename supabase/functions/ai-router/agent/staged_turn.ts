@@ -1,7 +1,7 @@
 // supabase/functions/ai-router/agent/staged_turn.ts
 //
 // The wiring between the router and the staged loop: the skill surface, the model adapter, the
-// connected-app adapter, the billing seam, and the one switch that decides whether any of it runs.
+// billing seam, and the one switch that decides whether any of it runs.
 //
 // Three properties this module is built to keep:
 //   * the loop cannot widen its own bounds. The model adapter receives a ModelCall and can only
@@ -13,21 +13,18 @@
 //     the loop starts and settled once afterwards; a failed turn settles at zero. When billing is
 //     paused nothing is settled, and the turn says so rather than pretending to have paid.
 //
-// The connected-app path is the calendar lane's runComposioTool, taken verbatim into
-// _shared/composio.ts: it runs exactly one reviewed slug for one person's own account, and never
-// falls back to another credential. A plan step whose integration or tool has no reviewed slug is
-// refused here in words, because there is nothing reviewed to call.
+// There is no connected-app adapter here on purpose. Reaching his mail, calendar, files or repos
+// happens inside a skill, through that family's own executor and its own reviewed allowlist, so this
+// file carries no slug table and no call logic of its own: it builds the skill context, hands it to
+// the registry's runner, and reports what came back. When a family needs something from the context
+// that this file cannot supply, the loop fails in the family's own words instead of working around
+// it, and the gap is reported rather than patched here.
 
-import { readComposioApiKey, runComposioTool, type ComposioToolkitKey } from "../../_shared/composio.ts";
-import type { IntegrationKey } from "../../_shared/integration_policy.ts";
 import type { SkillContext, SkillLlmOptions } from "../skills/types.ts";
 import { createLiveSkillSurface } from "./live_skills.ts";
 import { STAGED_TURN_ERROR, stagedLoopEnabled, type EnvReader } from "./staged_flag.ts";
 import {
   runStagedLoop,
-  type ConnectedAppCall,
-  type ConnectedAppObservation,
-  type EvidenceKind,
   type LedgerEntry,
   type LoopCaps,
   type LoopModel,
@@ -49,23 +46,6 @@ const OUTPUT_TOKENS_UPPER_BOUND = 3 * 900;
 /** Three stage prompts, bounded by their templates. */
 const PROMPT_TOKENS_UPPER_BOUND = 3000;
 
-/**
- * The reviewed connected-app calls the loop may make, one slug per integration and tool. Nothing
- * else is reachable: a slug is either in this table or the step is refused in words.
- */
-const REVIEWED_CONNECTED_APP: Record<string, { slug: string; evidence: EvidenceKind[] }> = {
-  "googlecalendar:connected_app.read": { slug: "GOOGLECALENDAR_EVENTS_LIST", evidence: ["read", "content"] },
-  "googlecalendar:connected_app.write": { slug: "GOOGLECALENDAR_CREATE_EVENT", evidence: ["created"] },
-  "googledrive:connected_app.read": { slug: "GOOGLEDRIVE_FIND_FILE", evidence: ["read", "content"] },
-};
-
-const UNAVAILABLE_WORDS: Record<string, string> = {
-  not_connected: "حسابك مش موصول بالأداة دي، فما اتنفّذش حاجة. اربط الحساب الأول وأنا أعيد المحاولة.",
-  ambiguous_account: "فيه أكتر من حساب موصول، ومش هختار واحد فيهم من عندي. حدّد الحساب وأنا أعيد المحاولة.",
-  tool_not_allowed: "الأداة دي مش من الأدوات المراجَعة، فما اتنفّذش حاجة.",
-  tool_failed: "الأداة رجعت بفشل من غير تأكيد إن الحاجة حصلت، فمش هعتبرها نجحت.",
-};
-
 export interface StagedTurnInput {
   userId: string;
   /** The user's own message for this turn. */
@@ -76,8 +56,14 @@ export interface StagedTurnInput {
   llm: (options: SkillLlmOptions) => Promise<string>;
   /** Present when the turn belongs to a real account: skills and connectors need it. */
   supabase?: any;
-  /** Overridable for tests; the real one is the reviewed Composio path. */
-  connectedApp?: ConnectedAppCall;
+  /**
+   * The platform's own approval for this exact request, when the router has one. The loop never
+   * mints one: a skill that writes stops at a preview until this is supplied on a later turn.
+   */
+  approval?: SkillApprovalSeam;
+  /** The family-declared context seams: a per-user Google token, and the fetch Google skills use. */
+  googleAccessToken?: Partial<Record<"calendar" | "drive", string>>;
+  httpFetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
   today?: string;
   caps?: LoopCaps;
   now?: () => number;
@@ -96,6 +82,18 @@ export interface StagedTurnOutcome {
   stages: StageRecord[];
   approval?: StagedLoopResult["approval"];
   reason?: string;
+}
+
+/**
+ * The connector approval the router already keeps for a write, passed through untouched. Its shape
+ * is the family's: the loop only carries it, and never invents or reuses one.
+ */
+export interface SkillApprovalSeam {
+  approvalRequestId: unknown;
+  approvalOriginalText: unknown;
+  requestId: unknown;
+  userOperation: unknown;
+  consume: () => Promise<boolean>;
 }
 
 export interface TokenMeter {
@@ -152,29 +150,6 @@ function summariseResult(value: unknown): string {
   }
 }
 
-/** One reviewed slug per integration and tool, run on the person's own connected account. */
-export function composioConnectedApp(input: { supabase: any; userId: string }): ConnectedAppCall {
-  return async ({ integration, tool, args }): Promise<ConnectedAppObservation> => {
-    const reviewed = REVIEWED_CONNECTED_APP[`${integration}:${tool}`];
-    if (!reviewed) {
-      return {
-        ok: false,
-        evidence: [],
-        words: `مفيش أداة مراجَعة لـ ${integration} (${tool === "connected_app.write" ? "كتابة" : "قراءة"}) دلوقتي، فما اتنفّذش حاجة.`,
-      };
-    }
-    const apiKey = await readComposioApiKey(input.supabase);
-    if (!apiKey) {
-      return { ok: false, evidence: [], words: "مفيش مفتاح Composio متسجّل على الحساب ده، فما اتنفّذش حاجة." };
-    }
-    const outcome = await runComposioTool(apiKey, input.userId, integration as ComposioToolkitKey, reviewed.slug, args);
-    if (!outcome.ok) {
-      return { ok: false, evidence: [], words: UNAVAILABLE_WORDS[outcome.unavailable] ?? "الأداة مش متاحة دلوقتي." };
-    }
-    return { ok: true, evidence: reviewed.evidence, words: summariseResult(outcome.result) };
-  };
-}
-
 /** Build the loop's dependencies for one turn and run it. */
 export async function runStagedTurn(input: StagedTurnInput): Promise<StagedTurnOutcome> {
   const clock = input.now;
@@ -184,9 +159,14 @@ export async function runStagedTurn(input: StagedTurnInput): Promise<StagedTurnO
     llm: input.llm,
     log: input.log,
     now: clock ? () => new Date(clock()) : undefined,
+    // The family-declared seams. The base context type does not name them yet; the families that
+    // use them do, and a family that finds one missing refuses in its own words.
+    ...({
+      approval: input.approval,
+      googleAccessToken: input.googleAccessToken,
+      httpFetch: input.httpFetch,
+    } as Record<string, unknown>),
   };
-  const connectedApp = input.connectedApp
-    ?? (input.supabase ? composioConnectedApp({ supabase: input.supabase, userId: input.userId }) : undefined);
   const meter: TokenMeter = { inputTokens: 0, outputTokens: 0 };
 
   const result = await runStagedLoop({
@@ -196,7 +176,7 @@ export async function runStagedTurn(input: StagedTurnInput): Promise<StagedTurnO
     skills: createLiveSkillSurface(skillContext),
     model: modelFromLlm(input.llm, meter),
     skillContext,
-    connectedApp,
+    approved: input.approval ? true : undefined,
     caps: input.caps,
     now: input.now,
     log: input.log,

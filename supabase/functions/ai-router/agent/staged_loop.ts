@@ -78,34 +78,31 @@ export interface ModelCall {
 /** The model, injected. The loop never picks a provider, a route or a key. */
 export type LoopModel = (call: ModelCall) => Promise<string>;
 
-/** A skill the loop is allowed to see and call. Only live skills are ever in this list. */
+/**
+ * A skill the loop is allowed to see and call. Only live skills are ever in this list, and the
+ * fields the family declares travel with them: the family decides act, ask or hand back, and the
+ * loop applies that decision instead of keeping its own table of what a call is allowed to do.
+ */
 export interface LiveSkill {
   id: string;
   description: string;
+  /** `read` changes nothing outside the app; `write` changes something the person owns. */
+  effect: "read" | "write";
+  /** The family's own decision, mapped onto the loop's three outcomes. The loop applies it as
+   *  given and never widens it: `ask` stops at a preview, `hand_back` never runs here at all. */
+  tier: SkillTier;
+  /** The exact call the family's executor makes, e.g. `composio GMAIL_CREATE_EMAIL_DRAFT`. */
+  toolPath?: string;
 }
+
+/** act alone | stop for his yes | hand it back to him. The family decides, the loop applies. */
+export type SkillTier = "act" | "ask" | "hand_back";
 
 export interface SkillSurface {
   /** The live skills, and only those. A blocked skill is not in this list. */
   live(): LiveSkill[];
   run(id: string, input: Record<string, unknown>): Promise<SkillResult>;
 }
-
-/**
- * What a connected-app call proved, read from the provider's own response by the caller. The loop
- * does not guess evidence from a payload: an unrecognised shape is a failure, not a success.
- */
-export interface ConnectedAppObservation {
-  ok: boolean;
-  evidence: EvidenceKind[];
-  words?: string;
-  refs?: string[];
-}
-
-export type ConnectedAppCall = (input: {
-  integration: IntegrationKey;
-  tool: "connected_app.read" | "connected_app.write";
-  args: Record<string, unknown>;
-}) => Promise<unknown>;
 
 export type EvidenceKind = "content" | "file" | "read" | "sent" | "created" | "updated" | "deleted";
 
@@ -144,16 +141,17 @@ export type FailureReason =
   | "report_failed"
   | "unverified"
   | "permission_refused"
-  | "no_channel";
+  | "no_channel"
+  | "hand_back";
 
 export interface StagedLoopResult {
   status: "answered" | "needs_approval" | "handed_back" | "needs_clarification" | "refused" | "failed";
   /** Words for the user. Always present: a failure is words, never silence. */
   answer: string;
-  /** What he is approving, when status is "needs_approval". */
+  /** What he is approving, when status is "needs_approval": the exact skill and input. */
   approval?: {
-    integration: IntegrationKey;
-    tool: string;
+    skill: string;
+    tool?: string;
     input: Record<string, unknown>;
     words: string;
   };
@@ -177,8 +175,6 @@ export interface StagedLoopInput {
   model: LoopModel;
   /** The context a skill runs with: supabase client, user id, llm, upload, log. */
   skillContext: SkillContext;
-  /** The reviewed, slug-scoped connected-app call. Absent means the loop says so instead of pretending. */
-  connectedApp?: ConnectedAppCall;
   /** A one-shot approval already bound to this exact request. A previous yes never carries. */
   approved?: boolean;
   caps?: LoopCaps;
@@ -192,15 +188,12 @@ interface Understanding {
   integration?: IntegrationKey;
 }
 
-type PlannedStep =
-  | { kind: "skill"; skill: string; input: Record<string, unknown>; why: string }
-  | {
-    kind: "connected_app";
-    integration: IntegrationKey;
-    tool: "connected_app.read" | "connected_app.write";
-    input: Record<string, unknown>;
-    why: string;
-  };
+/**
+ * A planned step is a live skill and nothing else. Reaching the person's mail, calendar, files or
+ * repositories happens inside a skill, through that family's own executor and its own allowlist, so
+ * the loop never carries a table of calls it is allowed to make.
+ */
+type PlannedStep = { kind: "skill"; skill: string; input: Record<string, unknown>; why: string };
 
 // ---------------------------------------------------------------------------------------------
 // Prompts
@@ -247,9 +240,8 @@ function planPrompt(live: LiveSkill[], today: string): string {
     "- Use only skill ids from the list below. Any other id makes the plan invalid.",
     `- At most ${LOOP_CAPS.planSteps} steps. One step per distinct piece of work; never plan the same call twice.`,
     '- A skill step: {"kind":"skill","skill":"<id>","input":{...},"why":"one line"}',
-    '- A connected-app step: {"kind":"connected_app","integration":"gmail","tool":"read"|"write","input":{...},"why":"one line"}',
-    "  Use one only when the goal needs his mail, calendar, drive or repos, and only the integration",
-    "  the goal named.",
+    "- A skill that reaches his mail, calendar, files or repositories carries that connection itself:",
+    "  plan the skill, never a raw call. A skill that writes stops for his approval before it runs.",
     "- Never plan a delete, a share, an invite, a payment or a settings change: those are his to do.",
     "- Inputs carry only what the user gave. Never invent a recipient, a name, a date or a subject.",
     '- If the goal needs no tool at all, return {"steps":[]}.',
@@ -257,7 +249,15 @@ function planPrompt(live: LiveSkill[], today: string): string {
     `Today in Cairo: ${today}.`,
     "",
     "Skills that can run right now:",
-    ...live.map((skill) => `- ${skill.id}: ${skill.description}`),
+    ...live.map((skill) =>
+      `- ${skill.id}: ${skill.description}${
+        skill.tier === "ask"
+          ? " [stops for his approval before it runs]"
+          : skill.tier === "hand_back"
+          ? " [his to do himself: planning it will not run it]"
+          : ""
+      }`
+    ),
     "",
     buildPlannerIntegrationPolicy(),
     "",
@@ -341,34 +341,14 @@ export function parsePlan(raw: string, liveIds: ReadonlySet<string>): PlanParse 
       steps.push({ kind: "skill", skill: id, input, why });
       continue;
     }
-    if (kind === "connected_app") {
-      const integration = typeof step.integration === "string" ? step.integration.trim().toLowerCase() : "";
-      if (!INTEGRATIONS.includes(integration as IntegrationKey)) {
-        return { error: `step ${index + 1} names integration "${integration}", which is not connected` };
-      }
-      const tool = step.tool === "write" ? "connected_app.write" : step.tool === "read" ? "connected_app.read" : "";
-      if (!tool) return { error: `step ${index + 1} has no read or write tool` };
-      steps.push({ kind: "connected_app", integration: integration as IntegrationKey, tool, input, why });
-      continue;
+    if (kind === "connected_app" || kind === "integration") {
+      return {
+        error: `step ${index + 1} plans a raw connected-app call; a skill that reaches the connection must be planned instead`,
+      };
     }
     return { error: `step ${index + 1} has an unknown kind "${kind}"` };
   }
   return { steps };
-}
-
-function asConnectedObservation(value: unknown): ConnectedAppObservation | null {
-  const record = asRecord(value);
-  if (!record || typeof record.ok !== "boolean") return null;
-  const evidence = Array.isArray(record.evidence)
-    ? record.evidence.filter((item): item is EvidenceKind => typeof item === "string" && EVIDENCE_KINDS.includes(item as EvidenceKind))
-    : [];
-  const refs = Array.isArray(record.refs) ? record.refs.filter((item): item is string => typeof item === "string") : [];
-  return {
-    ok: record.ok,
-    evidence,
-    words: typeof record.words === "string" ? record.words : undefined,
-    refs,
-  };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -460,7 +440,7 @@ export function honestAnswer(ledger: LedgerEntry[], unsupported: EvidenceKind[] 
 }
 
 function pendingWords(steps: PlannedStep[], done: number): string {
-  const remaining = steps.slice(done).map((step) => (step.kind === "skill" ? step.skill : `${step.integration}:${step.tool}`));
+  const remaining = steps.slice(done).map((step) => step.skill);
   return remaining.length ? `اللي ما اتعملش: ${remaining.join(", ")}.` : "";
 }
 
@@ -569,6 +549,7 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
   // ---- plan ---------------------------------------------------------------------------------
   const live = input.skills.live();
   const liveIds = new Set(live.map((skill) => skill.id));
+  const liveById = new Map(live.map((skill) => [skill.id, skill]));
   const planStage = begin("plan");
   if (expired()) {
     end(planStage, "stopped", "timed_out");
@@ -627,69 +608,85 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
       });
     }
 
-    if (step.kind === "skill") {
-      const startedStep = now();
-      const value = await input.skills.run(step.skill, step.input);
-      actions += 1;
-      actStage.actions += 1;
-      ledger.push(ledgerEntryFromSkill(index, step.skill, value, now() - startedStep));
-      continue;
-    }
+    const skill = liveById.get(step.skill);
 
-    const verdict = evaluateIntegrationGate({
-      text: input.request,
-      integration: step.integration,
-      tool: step.tool,
-      approved: input.approved === true,
-    });
-
-    if (verdict.outcome === "hand_back" && verdict.rule) {
-      end(actStage, "stopped", `hand_back:${verdict.rule.id}`);
+    // The family declares how far this skill may go; the loop applies it and never widens it.
+    if (skill?.tier === "hand_back") {
+      end(actStage, "stopped", "hand_back:skill");
       return result({
         status: "handed_back",
-        answer: verdict.reply ?? handbackReply(verdict.rule),
-        rule: verdict.rule.id,
+        reason: "hand_back",
+        answer: handBackWords(step.skill, plan, index, ledger),
         goal: understanding.goal,
       });
     }
-    if (verdict.needsApproval) {
+
+    // A skill that writes stops here, before it runs, until the person approves this exact step.
+    if (skill?.tier === "ask" && input.approved !== true) {
       end(actStage, "stopped", "approval_required");
       return result({
         status: "needs_approval",
-        answer: approvalWords(step.integration, step.tool, step.input),
+        answer: approvalWords(step.skill, skill.toolPath, step.input),
         approval: {
-          integration: step.integration,
-          tool: step.tool,
+          skill: step.skill,
+          tool: skill.toolPath,
           input: step.input,
-          words: approvalWords(step.integration, step.tool, step.input),
+          words: approvalWords(step.skill, skill.toolPath, step.input),
         },
-        goal: understanding.goal,
-      });
-    }
-    if (!verdict.allowed) {
-      end(actStage, "stopped", `refused:${verdict.reason}`);
-      return result({
-        status: "refused",
-        reason: "permission_refused",
-        answer: verdict.reply ?? "الإجراء ده مش هعمله من غير ما يكون واضح ومصرّح بيه. ما اتعملش أي حاجة.",
-        goal: understanding.goal,
-      });
-    }
-    if (!input.connectedApp) {
-      end(actStage, "stopped", "no_channel");
-      return result({
-        status: "failed",
-        reason: "no_channel",
-        answer: "مفيش قناة موصولة تنفّذ الإجراء ده على حسابك دلوقتي، فما عملتش حاجة. محتاج أربط الحساب الأول.",
         goal: understanding.goal,
       });
     }
 
     const startedStep = now();
-    const observed = await input.connectedApp({ integration: step.integration, tool: step.tool, args: step.input });
+    const value = await input.skills.run(step.skill, step.input);
     actions += 1;
     actStage.actions += 1;
-    ledger.push(ledgerEntryFromConnectedApp(index, `${step.integration}:${step.tool}`, observed, now() - startedStep));
+    const entry = ledgerEntryFromSkill(index, step.skill, value, now() - startedStep);
+    ledger.push(entry);
+
+    // A family can refuse, and its sentence is the answer. The loop never turns a refusal into a
+    // success, and never dresses a plain tool failure up as one either.
+    const refusal = value && value.ok === false ? classifyRefusal(value.refused) : null;
+    if (refusal === "permission") {
+      end(actStage, "stopped", `refused:${String(value?.refused)}`);
+      return result({
+        status: "refused",
+        reason: "permission_refused",
+        answer: refusedWords(entry, String(value?.refused)),
+        goal: understanding.goal,
+      });
+    }
+    if (refusal === "channel") {
+      end(actStage, "stopped", `no_channel:${String(value?.refused)}`);
+      return result({
+        status: "failed",
+        reason: "no_channel",
+        answer: `${entry.words.trim()}\n\nما اتنفّذش حاجة، ومش هعتبرها نجحت.`,
+        goal: understanding.goal,
+      });
+    }
+    if (refusal === "clarify") {
+      end(actStage, "stopped", `needs_clarification:${String(value?.refused)}`);
+      return result({
+        status: "needs_clarification",
+        answer: entry.words.trim(),
+        goal: understanding.goal,
+      });
+    }
+
+    // The family prepared something that needs the person's yes: a draft, a message to send.
+    const needsUser = asRecord(asRecord(value?.data)?.needsUser);
+    const needsUserReason = typeof asRecord(value?.data)?.needsUser === "string" ? String(asRecord(value?.data)?.needsUser) : "";
+    if (needsUserReason || needsUser) {
+      end(actStage, "stopped", `needs_user:${needsUserReason || "approve"}`);
+      const words = `${entry.words.trim()}\n\nلو موافق على ده بالظبط، قول لي وأنا أكمّل.`;
+      return result({
+        status: "needs_approval",
+        answer: words,
+        approval: { skill: step.skill, tool: skill?.toolPath, input: step.input, words },
+        goal: understanding.goal,
+      });
+    }
   }
   end(actStage, "ok", `${ledger.length} observation(s)`);
 
@@ -792,44 +789,6 @@ function ledgerEntryFromSkill(step: number, id: string, value: SkillResult, ms: 
   return entry;
 }
 
-function ledgerEntryFromConnectedApp(step: number, action: string, value: unknown, ms: number): LedgerEntry {
-  const observation = asConnectedObservation(value);
-  if (!observation) {
-    return {
-      step,
-      action,
-      status: "failed",
-      evidence: [],
-      words: "الأداة رجعت رد مش مفهوم، فمش هعتبره نجاح.",
-      files: [],
-      refs: [],
-      ms,
-    };
-  }
-  if (!observation.ok) {
-    return {
-      step,
-      action,
-      status: "failed",
-      evidence: [],
-      words: observation.words?.trim() || "الأداة رجعت بفشل من غير سبب مكتوب.",
-      files: [],
-      refs: observation.refs ?? [],
-      ms,
-    };
-  }
-  return {
-    step,
-    action,
-    status: "observed",
-    evidence: observation.evidence,
-    words: observation.words?.trim() ?? "",
-    files: [],
-    refs: observation.refs ?? [],
-    ms,
-  };
-}
-
 function factsFor(ledger: LedgerEntry[]): string {
   if (ledger.length === 0) return "(nothing ran: no tool was called in this turn)";
   return ledger.map((entry) => {
@@ -846,11 +805,56 @@ function factsFor(ledger: LedgerEntry[]): string {
   }).join("\n");
 }
 
-function approvalWords(integration: IntegrationKey, tool: string, input: Record<string, unknown>): string {
+function approvalWords(skill: string, toolPath: string | undefined, input: Record<string, unknown>): string {
   const payload = JSON.stringify(input, null, 2);
   return [
-    `الخطوة دي هتكتب في حسابك (${integration}, ${tool === "connected_app.write" ? "كتابة" : "قراءة"}):`,
+    `الخطوة دي هتكتب في حسابك (${skill}${toolPath ? ` — ${toolPath}` : ""}):`,
     payload.length > 1200 ? `${payload.slice(0, 1200)}…` : payload,
     "لو موافق عليها بالظبط كده، قول لي وأنا أنفّذها. موافقة قديمة ما تنفعش لعملية جديدة.",
   ].join("\n");
+}
+
+/**
+ * Which of the family's own stop reasons the loop reports as what. A permission refusal is a
+ * refusal; a missing connection is a failure; two possible accounts is a question for him. Anything
+ * else stays an ordinary tool failure, so a crash is never dressed up as a refusal or a success.
+ */
+const PERMISSION_REFUSALS = new Set([
+  "not_live",
+  "tool_not_allowed",
+  "approval_required",
+  "approval_not_bound",
+  "approval_consumed",
+]);
+const CHANNEL_REFUSALS = new Set([
+  "not_connected",
+  "composio_unavailable",
+  "llm_unavailable",
+  "not_wired",
+]);
+const CLARIFY_REFUSALS = new Set(["ambiguous_account"]);
+
+export function classifyRefusal(reason: unknown): "permission" | "channel" | "clarify" | null {
+  const code = typeof reason === "string" ? reason.trim() : "";
+  if (!code) return null;
+  if (PERMISSION_REFUSALS.has(code)) return "permission";
+  if (CHANNEL_REFUSALS.has(code)) return "channel";
+  if (CLARIFY_REFUSALS.has(code)) return "clarify";
+  return null;
+}
+
+/** A hand-back is his to do: the loop says so in its own words and does not run the step. */
+function handBackWords(skill: string, plan: PlannedStep[], index: number, ledger: LedgerEntry[]): string {
+  const rest = plan.slice(index).map((step) => step.skill);
+  return [
+    `${skill} مش من حقي أنفّذها؛ دي خطوة بتتسلّم لك أنت.`,
+    rest.length > 1 ? `الخطوات اللي بعدها وما اتنفّذتش: ${rest.slice(1).join(", ")}.` : "",
+    honestAnswer(ledger),
+  ].filter(Boolean).join("\n");
+}
+
+/** A refusal is the family's own sentence, never a success and never invented by the loop. */
+function refusedWords(entry: LedgerEntry, reason: string): string {
+  const words = entry.words.trim() || "المهارة رفضت تنفيذ الطلب من غير سبب مكتوب.";
+  return `${words}\n\n(الرفض: ${reason})`;
 }

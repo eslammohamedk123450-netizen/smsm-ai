@@ -1,6 +1,5 @@
 export const COMPOSIO_TOOLKITS = {
   gmail: { slug: "gmail", label: "Gmail", displayName: "Gmail" },
-  googlecalendar: { slug: "googlecalendar", label: "Google Calendar", displayName: "Google Calendar" },
   googledrive: { slug: "googledrive", label: "Google Drive", displayName: "Google Drive" },
   github: { slug: "github", label: "GitHub", displayName: "GitHub" },
 } as const;
@@ -373,24 +372,22 @@ export function isGmailTaglessToolAllowlisted(slug: unknown, intent: "read" | "w
 
 function safeReadOnlySlug(toolkit: ComposioToolkitKey, slug: unknown): slug is string {
   if (typeof slug !== "string") return false;
-  // Toolkits absent here have no natural-language path at all: Google Calendar is reached only
-  // through the named slugs in COMPOSIO_EXPLICIT_TOOLS, never by guessing from a request.
-  const prefixes: Partial<Record<ComposioToolkitKey, RegExp>> = {
+  const prefixes: Record<ComposioToolkitKey, RegExp> = {
     gmail: /^GMAIL_(?:GET|LIST|SEARCH|FETCH|FIND|READ|DOWNLOAD)_/i,
     googledrive: /^(?:GOOGLEDRIVE|GOOGLE_DRIVE)_(?:GET|LIST|SEARCH|FETCH|FIND|READ|DOWNLOAD|EXPORT)_/i,
     github: /^GITHUB_(?:GET|LIST|SEARCH|FETCH|FIND|READ|DOWNLOAD)_/i,
   };
-  return prefixes[toolkit]?.test(slug) === true;
+  return prefixes[toolkit].test(slug);
 }
 
 function safeWriteSlug(toolkit: ComposioToolkitKey, slug: unknown): slug is string {
   if (typeof slug !== "string") return false;
-  const prefixes: Partial<Record<ComposioToolkitKey, RegExp>> = {
+  const prefixes: Record<ComposioToolkitKey, RegExp> = {
     gmail: /^GMAIL_(?:SEND|FORWARD|REPLY|CREATE|UPDATE|DELETE|TRASH|DRAFT|STAR|UNSTAR|ARCHIVE|LABEL|SCHEDULE|MARK)_/i,
     googledrive: /^(?:GOOGLEDRIVE|GOOGLE_DRIVE)_(?:CREATE|UPDATE|DELETE|MOVE|RENAME|UPLOAD|SHARE|COPY|PERMISSION)_/i,
     github: /^GITHUB_(?:CREATE|UPDATE|DELETE|MERGE|STAR|UNSTAR|CLOSE|REOPEN|ADD|REMOVE|COMMENT|EDIT|PUSH|FORK|PUBLISH)_/i,
   };
-  return prefixes[toolkit]?.test(slug) === true;
+  return prefixes[toolkit].test(slug);
 }
 
 export function connectorSearchQuery(toolkit: ComposioToolkitKey, request: string): string {
@@ -502,57 +499,4 @@ export async function runComposioWriteTask(
   });
   if (!hasExplicitComposioExecutionSuccess(executed)) throw new Error("The connected-app write response did not confirm successful tool execution.");
   return { toolSlug: selected.slug, result: executed.data ?? executed };
-}
-
-/**
- * The exact tool slugs a skill may execute through `runComposioTool`. Named here so a skill cannot
- * reach a Composio tool the platform never reviewed, and so the call a skill declares is the call
- * that runs. Read slugs and write slugs are listed together because the skill layer owns the
- * approval step; this list only bounds what can be reached at all.
- */
-export const COMPOSIO_EXPLICIT_TOOLS: Partial<Record<ComposioToolkitKey, RegExp>> = {
-  googlecalendar:
-    /^GOOGLECALENDAR_(EVENTS_LIST|EVENTS_GET|FREE_BUSY_QUERY|FIND_FREE_SLOTS|CREATE_EVENT|UPDATE_EVENT|DELETE_EVENT)$/,
-  googledrive:
-    /^GOOGLEDRIVE_(FIND_FILE|GET_FILE_METADATA|EXPORT_GOOGLE_WORKSPACE_FILE|DOWNLOAD_FILE)$/,
-};
-
-export function isComposioExplicitTool(toolkit: ComposioToolkitKey, slug: string): boolean {
-  return COMPOSIO_EXPLICIT_TOOLS[toolkit]?.test(slug) === true;
-}
-
-export type ComposioToolOutcome =
-  | { ok: true; accountId: string | null; result: unknown }
-  | { ok: false; unavailable: "not_connected" | "ambiguous_account" | "tool_not_allowed" | "tool_failed" };
-
-/**
- * Runs one named Composio tool for one person's connected account, with structured arguments.
- * Unlike the natural-language read/write helpers above, the caller names the tool, so the exact
- * tool path a skill declares is the tool that executes. Never falls back to another credential.
- */
-export async function runComposioTool(
-  apiKey: string,
-  userId: string,
-  toolkit: ComposioToolkitKey,
-  slug: string,
-  args: Record<string, unknown>,
-): Promise<ComposioToolOutcome> {
-  if (!isComposioExplicitTool(toolkit, slug)) return { ok: false, unavailable: "tool_not_allowed" };
-
-  const accounts = await listComposioAccounts(apiKey, userId, toolkit);
-  const activeAccounts = accounts.filter((account) => isComposioAccountActive(account));
-  if (activeAccounts.length === 0) return { ok: false, unavailable: "not_connected" };
-  if (activeAccounts.length > 1) return { ok: false, unavailable: "ambiguous_account" };
-  const connectedAccountId = typeof activeAccounts[0].id === "string" ? activeAccounts[0].id : null;
-
-  const executed = await composioRequest(apiKey, `/v3.1/tools/execute/${encodeURIComponent(slug)}`, {
-    method: "POST",
-    body: JSON.stringify({
-      user_id: userId,
-      ...(connectedAccountId ? { connected_account_id: connectedAccountId } : {}),
-      arguments: args,
-    }),
-  });
-  if (!hasExplicitComposioExecutionSuccess(executed)) return { ok: false, unavailable: "tool_failed" };
-  return { ok: true, accountId: connectedAccountId, result: executed.data ?? executed };
 }

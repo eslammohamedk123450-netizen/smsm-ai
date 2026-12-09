@@ -12,7 +12,13 @@ import {
   type SkillSurface,
   type StageName,
 } from "./staged_loop.ts";
-import { blockedSkills, createLiveSkillSurface, liveSkills } from "./live_skills.ts";
+import {
+  blockedSkills,
+  createLiveSkillSurface,
+  declaredTier,
+  liveSkillFromSpec,
+  liveSkills,
+} from "./live_skills.ts";
 import type { SkillContext, SkillResult } from "../skills/types.ts";
 
 const ctx = { supabase: {}, userId: "user-1" } as unknown as SkillContext;
@@ -36,7 +42,12 @@ function scripted(
   return { model, calls };
 }
 
-const LIVE: LiveSkill[] = [{ id: "writing.proofread", description: "يلخص نصاً كتبه المستخدم في نقاط قصيرة." }];
+const LIVE: LiveSkill[] = [{
+  id: "writing.proofread",
+  description: "يلخص نصاً كتبه المستخدم في نقاط قصيرة.",
+  effect: "read",
+  tier: "act",
+}];
 
 function surface(
   handler: (id: string, input: Record<string, unknown>) => Promise<SkillResult> = async () => ({ ok: true, text: "نص" }),
@@ -79,29 +90,128 @@ Deno.test("a skill runs and the answer reports what came back", async () => {
   check(calls.map((call) => call.stage).join(",") === "understand,plan,report", `unexpected model stages: ${calls.map((call) => call.stage).join(",")}`);
 });
 
-Deno.test("a write stops the loop and asks for his approval with the exact payload", async () => {
+Deno.test("a skill the family declares as a write stops the loop before it runs", async () => {
+  const write: LiveSkill[] = [{
+    id: "gmail.create_draft",
+    description: "يكتب مسودة إيميل.",
+    effect: "write",
+    tier: "ask",
+    toolPath: "composio GMAIL_CREATE_EMAIL_DRAFT",
+  }];
   const { model } = scripted({
-    understand: '{"goal":"يبعت إيميل لسارة","clarification":"","integration":"gmail"}',
-    plan: '{"steps":[{"kind":"connected_app","integration":"gmail","tool":"write","input":{"to":"sara@example.com","subject":"الاجتماع","body":"تمام بكرة"},"why":"الإرسال"}]}',
+    understand: '{"goal":"يكتب مسودة لسارة","clarification":"","integration":"gmail"}',
+    plan:
+      '{"steps":[{"kind":"skill","skill":"gmail.create_draft","input":{"to":"sara@example.com","subject":"الاجتماع","body":"تمام بكرة"},"why":"المسودة"}]}',
   });
-  const skills = surface();
-  let connected = 0;
+  const skills = surface(async () => ({ ok: true, text: "اتكتبت المسودة" }), write);
   const result = await runStagedLoop({
-    request: "ابعت إيميل لسارة أقول لها الاجتماع تمام بكرة",
+    request: "اكتب مسودة لسارة أقول لها الاجتماع تمام بكرة",
     skills: skills.skills,
     model,
     skillContext: ctx,
-    connectedApp: async () => {
-      connected += 1;
-      return { ok: true, evidence: ["sent"] };
-    },
   });
 
   check(result.status === "needs_approval", `a write without approval must stop the loop, got ${result.status}`);
-  check(connected === 0, "the connected-app write ran before he approved it");
+  check(skills.calls.length === 0, "the write ran before he approved it");
+  check(result.approval?.skill === "gmail.create_draft", "the approval does not name the exact skill");
+  check(result.approval?.tool === "composio GMAIL_CREATE_EMAIL_DRAFT", "the approval does not show the exact call");
   check(result.approval?.input.to === "sara@example.com", "the approval preview did not carry the exact recipient");
   check(result.answer.includes("sara@example.com"), "the words he approves do not show the payload");
   check(result.ledger.length === 0, "nothing may be recorded as done before the approval");
+});
+
+Deno.test("a skill whose family refuses is a refusal in the loop's own words, never a success", async () => {
+  const refusal = "الأداة دي مش من الأدوات المسموح بها في عيلة جيميل، فما اتنفّذش حاجة.";
+  const { model, calls } = scripted({
+    understand: '{"goal":"يبعت إيميل","clarification":"","integration":"gmail"}',
+    plan: '{"steps":[{"kind":"skill","skill":"gmail.send","input":{"to":"sara@example.com"},"why":"الإرسال"}]}',
+  });
+  const live: LiveSkill[] = [{
+    id: "gmail.send",
+    description: "يبعت إيميل.",
+    effect: "write",
+    tier: "act",
+    toolPath: "composio GMAIL_SEND_EMAIL",
+  }];
+  const skills = surface(async () => ({ ok: false, text: refusal, refused: "tool_not_allowed" }), live);
+  const result = await runStagedLoop({
+    request: "ابعت الإيميل",
+    skills: skills.skills,
+    model,
+    skillContext: ctx,
+  });
+
+  check(result.status === "refused", `a family refusal was reported as ${result.status}`);
+  check(result.reason === "permission_refused", `unexpected reason: ${result.reason}`);
+  check(result.answer.includes(refusal), "the refusal does not carry the family's own sentence");
+  check(!/تم |بعت|حفظت/.test(result.answer), "the refusal claims the call succeeded");
+  check(result.ledger.every((entry) => entry.status !== "observed"), "a refused call was recorded as an observation");
+  check(
+    calls.map((call) => call.stage).join(",") === "understand,plan",
+    `the loop wrote a report for a refused call: ${calls.map((call) => call.stage).join(",")}`,
+  );
+});
+
+Deno.test("a skill the family hands back is never run by the loop", async () => {
+  const { model } = scripted({
+    understand: UNDERSTOOD,
+    plan: '{"steps":[{"kind":"skill","skill":"github.merge_pr","input":{"pr":7},"why":"الدمج"}]}',
+  });
+  const live: LiveSkill[] = [{
+    id: "github.merge_pr",
+    description: "يدمج طلب تعديل.",
+    effect: "write",
+    tier: "hand_back",
+  }];
+  const skills = surface(async () => ({ ok: true, text: "اتدمج" }), live);
+  const result = await runStagedLoop({
+    request: "ادمج الـ PR",
+    skills: skills.skills,
+    model,
+    skillContext: ctx,
+  });
+
+  check(result.status === "handed_back", `expected a hand-back, got ${result.status}`);
+  check(skills.calls.length === 0, "a hand-back skill was run by the loop");
+  check(result.answer.includes("مش من حقي"), "the hand-back words do not say it is his to do");
+  check(!/اتدمج/.test(result.answer), "the hand-back answer claims the merge happened");
+});
+
+Deno.test("the surface carries the family's declaration through unchanged", () => {
+  const read = liveSkillFromSpec({ id: "calendar.list_events", description: "يقرأ المواعيد", effect: "read" });
+  check(read.tier === "act", `a read skill became ${read.tier}`);
+  check(read.toolPath === undefined, "a read skill invented a tool path");
+
+  const write = liveSkillFromSpec({
+    id: "calendar.create_event",
+    description: "ينشئ ميعاد",
+    effect: "write",
+    requiresApproval: true,
+    toolPath: "POST https://www.googleapis.com/calendar/v3/calendars/{id}/events",
+  });
+  check(write.tier === "ask", `a write skill became ${write.tier}`);
+  check(write.toolPath?.includes("calendar/v3"), "the family's tool path was dropped");
+
+  const handed = liveSkillFromSpec({
+    id: "github.merge_pr",
+    description: "يدمج",
+    effect: "write",
+    tier: "hand_back",
+  });
+  check(handed.tier === "hand_back", `a hand_back skill became ${handed.tier}`);
+});
+
+Deno.test("the family's declaration decides the tier and the loop never widens it", () => {
+  check(declaredTier({ effect: "read" }) === "act", "a plain read skill was not treated as act");
+  check(declaredTier({ effect: "write" }) === "ask", "a write effect did not ask");
+  check(declaredTier({ effect: "read", requiresApproval: true }) === "ask", "requiresApproval did not ask");
+  check(
+    declaredTier({ effect: "write", tier: "act" }) === "ask",
+    "a write effect ran without asking because a tier said act",
+  );
+  check(declaredTier({ effect: "write", tier: "approve" }) === "ask", "an approve tier did not ask");
+  check(declaredTier({ effect: "write", tier: "hand_back" }) === "hand_back", "a hand_back tier was not handed back");
+  check(declaredTier({ effect: "read", tier: "something_new" }) === "ask", "an unknown tier was treated as free to run");
 });
 
 Deno.test("a failed skill is reported in the tool's own words and never as a success", async () => {
@@ -200,9 +310,6 @@ Deno.test("a delete is handed back before anything is planned", async () => {
     skills: skills.skills,
     model,
     skillContext: ctx,
-    connectedApp: async () => {
-      throw new Error("a hand-back must never reach the connector");
-    },
   });
 
   check(result.status === "handed_back", `expected a hand-back, got ${result.status}`);
@@ -245,4 +352,23 @@ Deno.test("the real registry surface hides the catalog-only skills and refuses t
 
   const refused = await surface.run("design.website", {});
   check(refused.ok === false && refused.refused === "not_live", "a blocked skill was allowed to run by id");
+});
+
+Deno.test("the dispatcher runs a real skill through the registry's own runner", async () => {
+  const realCtx = { supabase: {}, userId: "user-1", llm: async () => "ملخص في سطرين." } as unknown as SkillContext;
+  const surface = createLiveSkillSurface(realCtx);
+
+  const ran = await surface.run("writing.proofread", { text: "اجتماع بكرة الساعة ١٠" });
+  check(ran.ok === true, `the dispatcher did not run a live skill: ${ran.refused ?? ""}`);
+  check(ran.text.includes("ملخص"), "the dispatcher dropped what the skill returned");
+
+  // The family refuses in its own words, and the dispatcher carries them through unchanged.
+  const refused = await surface.run("writing.proofread", {});
+  check(refused.ok === false, "a skill that refused was reported as a success");
+  check(refused.text.trim().length > 0, "the family's refusal arrived with no words");
+  check(refused.text.includes("نص"), "the refusal did not come from the skill itself");
+
+  // Base skills declare no tier, so every live one is an act-only read. Nothing was widened here.
+  const tiers = new Set(surface.live().map((skill) => `${skill.effect}:${skill.tier}`));
+  check([...tiers].join(",") === "read:act", `unexpected live surface tiers: ${[...tiers].join(",")}`);
 });

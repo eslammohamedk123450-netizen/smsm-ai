@@ -837,12 +837,8 @@ async function handleRequest(req: Request): Promise<Response> {
   const basicChatOnly = !internalBrainCall && executionMode === "chat";
   const requestedConnector = executionMode === "agent" && !internalBrainCall ? detectedConnectorRequest : null;
   const requestedMultiReadToolkits = executionMode === "agent" && !internalBrainCall ? detectedMultiReadToolkits : null;
-  // Google Calendar is a connectable toolkit, but model capability selection has no google_calendar
-  // row yet (that constraint is the calendar lane's). Until it lands, a calendar request adds no
-  // capability, so it falls back to the skills path instead of filtering every model out.
   const connectorCapabilities: ModelCapability[] = (requestedMultiReadToolkits ?? (requestedConnector ? [requestedConnector.toolkit] : []))
-    .flatMap((toolkit): ModelCapability[] =>
-      toolkit === "googledrive" ? ["google_drive"] : toolkit === "googlecalendar" ? [] : [toolkit]);
+    .map((toolkit) => toolkit === "googledrive" ? "google_drive" : toolkit);
   const requiredCapabilities: ModelCapability[] = [
     "chat",
     ...connectorCapabilities,

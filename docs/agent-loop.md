@@ -9,35 +9,57 @@ loop never imports them, never holds a key, and never reaches a connector by its
 can touch is injected by the caller:
 
 - the **skill surface** (`live_skills.ts`): the live skills, and `runSkill`;
-- the **model** (`LoopModel`): one function, called three times at most;
-- the **connected-app call**: the reviewed, slug-scoped path, when it exists.
+- the **model** (`LoopModel`): one function, called three times at most.
+
+There is no connected-app adapter and no slug table of its own. Reaching his mail, calendar, files
+or repositories happens inside a skill, through the family that owns it: the registry's runner calls
+that family's own executor, with that family's own tool allowlist. The loop carries no call logic and
+no list of calls it is allowed to make, so there is nothing here to drift out of date or to widen.
 
 ## The stages
 
 | Stage | Model calls | What it decides | What it is not allowed to do |
 | --- | --- | --- | --- |
 | understand | 1 | What the request is asking for, in one line, and whether it is too vague to act on. | Answer the request, call a tool, promise anything for later, name a skill. |
-| plan | 1 | The ordered steps that reach the goal, from the live skill ids and the connected-app integrations the request named. | Run anything, name a skill that is not live, name an integration that is not connected, plan more than 4 steps, invent a recipient, a name, a date or a subject. |
+| plan | 1 | The ordered steps that reach the goal, from the live skill ids only. A connection is reached by planning the skill that carries it, never by naming a raw call. | Run anything, name a skill that is not live, plan a raw connected-app call, plan more than 4 steps, invent a recipient, a name, a date or a subject. |
 | act | 0 | Nothing. It runs the planned steps in order, behind the permission gate. | Retry a failed call, run a step the plan did not name, run a write without approval, run a hand-back at all. |
 | verify | 0 | Whether the ledger supports what is about to be said. | Be satisfied by the model's word. Ask a model anything. Treat a tool's failure as a success. |
 | report | 1 | The words the user reads, from the ledger only. | Add a fact, a name, a number, a link or a claim that is not in the ledger. Its output is checked again before it is returned. |
 
 The gate runs **twice**: once on the understanding, before anything is planned (so a delete, share,
 invite, payment or credential change is handed back without spending a plan step), and once per
-connected-app step in the act stage, where the approval state is read.
+skill step in the act stage, where the family's own declaration is applied.
 
 ## The three permission outcomes
 
-Every connected-app step goes through `_shared/integration_policy.ts`:
+The loop does not keep its own table of what a skill may do. Each family declares it on the spec it
+registers, and `live_skills.ts` maps that declaration onto the loop's three outcomes without widening
+it:
 
-- `act` — a read of his own data. It runs.
-- `ask` — anything that writes, sends or creates. The loop **stops** and returns
-  `status: "needs_approval"` with the exact integration, tool and input payload, and the words he is
-  approving. Nothing is executed, and the ledger stays empty for that step.
-- `hand_back` — delete, share, invite, spend, or a settings or credential change. The loop returns
-  `status: "handed_back"` with the policy's own steps for him, and never calls a tool.
+| Family declaration | Loop outcome |
+| --- | --- |
+| `effect: "read"` and nothing else | `act` — it runs. |
+| `requiresApproval: true`, or `effect: "write"`, or an unknown tier | `ask` — the loop **stops** with `status: "needs_approval"`, the exact skill, its `toolPath` and its input payload, and the words he is approving. Nothing runs and the ledger stays empty for that step. |
+| `tier: "hand_back"` | `hand_back` — the loop returns `status: "handed_back"` and never runs the step. |
 
-A write the policy cannot classify never runs: it comes back as `status: "refused"`.
+What each family declares today:
+
+| Family | Declaration | Where it lives |
+| --- | --- | --- |
+| gmail | `read` / `draft` / `modify` / `send` tiers; everything but `read` sets `requiresApproval: true` | `skills/gmail/family.ts` |
+| calendar, drive | `effect: "write"` + `requiresApproval: true` on create, update and delete; reads are plain | `skills/families/calendar.ts`, `drive.ts` |
+| github | `tier: act` ×4, `approve` ×3, `hand_back` ×7 | `skills/families/github.ts` |
+| base skills (writing, documents, reading, cv, study, research, voice) | `effect: "read"`, no tier: they only produce content for him | `skills/families/*.ts` |
+
+A family can also refuse a call it was asked for. The loop reads the refusal and reports it as what
+it is, never as a success:
+
+| The family's `refused` | Loop status |
+| --- | --- |
+| `not_live`, `tool_not_allowed`, `approval_required`, `approval_not_bound`, `approval_consumed` | `refused` with `permission_refused`, in the family's own words. |
+| `not_connected`, `composio_unavailable`, `llm_unavailable`, `not_wired` | `failed` with `no_channel`: there was nothing to run it with, and the answer says so. |
+| `ambiguous_account` | `needs_clarification`: two accounts, and the loop does not pick one. |
+| anything else with `ok: false` | An ordinary failed step: kept in the ledger as `failed`, reported in the tool's own words. A crash is never dressed up as a refusal. |
 
 ## The bounds
 
@@ -64,8 +86,8 @@ The loop does not stop because the model says it is done. It stops when:
 
 - A skill that returns `ok: false` is recorded as `failed` and its own words are kept verbatim.
 - A skill that returns nothing usable (`ok: true`, no text, no file) is `failed`, not empty success.
-- A connected-app reply that does not carry a recognised `{ok, evidence}` shape is a failure, not a
-  success: the loop never guesses evidence from a payload.
+- A family that refuses is reported as a refusal with its own sentence; a family that fails is a
+  failure. The loop never turns either into a success, and never guesses evidence from a payload.
 - The report is appended with `ما تمّش: <tool> — <its own words>` for any failure the model did not
   mention.
 - If the words claim a file, an email, an event, an update or a delete that no observation proves,
@@ -80,9 +102,12 @@ gate lands, `live()` reads the gate's live set and nothing else in the loop chan
 
 ## Tests
 
-`staged_loop_test.ts`: nine scenarios, a scripted fake model and a fake surface, no key and no
+`staged_loop_test.ts`: fourteen scenarios, a scripted fake model and a fake surface, no key and no
 network. Each one was checked by mutation: removing the behaviour it asserts makes that test fail
-(see the mutation table in the lane report).
+(see the mutation table in the lane report). The ones that cover the dispatcher are: a live skill
+whose family refuses is a refusal in the loop's own words; a skill the family hands back is never
+run; a write-tier skill stops before it runs; the surface carries the family's declaration through
+unchanged; and the family's declaration decides the tier and the loop never widens it.
 
 ## Wiring and the switch
 
@@ -112,21 +137,13 @@ Internal Brain worker calls are excluded from the switch: they keep their own pa
 
 | Dependency | Where it comes from |
 | --- | --- |
-| skills | `live_skills.ts` over the registry: live only, blocked ids refused by id |
+| skills | `live_skills.ts` over the registry: live only, blocked ids refused by id, and every call goes through `runSkill` to the family's own executor |
 | model | `modelFromLlm`: one `providerCompletion` per stage, completion capped at 1600 tokens here as well as in the loop |
-| connected app | `composioConnectedApp` over `runComposioTool`, one reviewed slug per integration and tool |
+| approval | `SkillApprovalSeam`, the router's own bound connector approval for this exact request, passed through untouched. The loop never mints one |
+| google token, fetch | `googleAccessToken` and `httpFetch`, the two context seams the calendar and drive families declare |
 
-The reviewed connected-app table today:
-
-| integration:tool | slug | evidence it may claim |
-| --- | --- | --- |
-| googlecalendar:read | GOOGLECALENDAR_EVENTS_LIST | read, content |
-| googlecalendar:write | GOOGLECALENDAR_CREATE_EVENT | created |
-| googledrive:read | GOOGLEDRIVE_FIND_FILE | read, content |
-
-Anything else, gmail included, is refused in words by the adapter: there is no reviewed slug to
-call yet. The permission gate still runs first, so a gmail write stops at `needs_approval` rather
-than reaching the adapter at all.
+The loop supplies the context and nothing else: which slug a skill calls, and whether that slug is
+in its family's allowlist, is decided inside the family.
 
 ### Context window
 
@@ -155,7 +172,20 @@ billing, and a refused hold never spends a model call.
 
 ### Known gaps while it is on
 
-- The loop's token counts are estimates, not the provider's own numbers, so a settlement is
-  approximate until the adapter reports real usage.
+- **Plumb the provider's real usage before billing is ever switched on, not before the pilot.** The
+  loop's token counts are the router's own `chars / 3` estimate, summed across the stages, so a
+  settlement today is approximate. This is deliberate for the pilot and it must not survive the
+  pilot: `providerCompletion` already sees the provider's own usage numbers, and the adapter
+  (`modelFromLlm`) has to carry them into `StagedTurnOutcome` before any real charge depends on them.
+- The write path needs the router to hand in its own bound connector approval: the loop stops at
+  `needs_approval`, and on the follow-up turn the caller supplies `approval`, which the loop passes
+  to the family unchanged. Until that wiring exists on the staged path, a gmail or calendar write
+  stops at the preview and does not run.
+- `googleAccessToken` and `httpFetch` are passed through but not yet resolved on this path: the
+  calendar and drive families fall back to the function's own secret and refuse in their own words
+  when it is missing.
+- The family branches (`feat/skills-gmail`, `feat/skills-calendar-drive`, `feat/skills-github`) are
+  not merged into this one. Until they are, the live surface is the base families only, and every one
+  of them is an `act`-tier read.
 - Google Calendar has no `google_calendar` model capability row yet (that constraint is the
   calendar lane's), so a calendar request adds no capability in `index.ts`.
