@@ -200,6 +200,21 @@ adapter. `runBilledStagedTurn` is the only place that holds or settles, and both
 tests: a completed turn settles once, a failed one settles once at zero, a paused one never touches
 billing, and a refused hold never spends a model call.
 
+### The evidence-kind contract (follow-up, not built yet)
+
+A skill result carries what it returned, and the loop records it as `content`. It cannot tell a
+message that was sent from a file that was read, so the report stage may not say "بعتّ" or "أنشأت":
+the claim guard throws those words away and the answer falls back to the family's own sentence. That
+is why a write's answer reads flat today, and it is on purpose - the loop will not infer an effect
+from a payload.
+
+The follow-up that makes a real write read naturally: each family's skill result declares the kind of
+thing it did - `sent`, `created`, `updated`, `deleted`, `read` - alongside its text, and the loop puts
+that kind in the ledger's evidence instead of assuming `content`. The report stage may then state it
+in its own words, still checked against the ledger, and a family that declares nothing keeps today's
+behaviour. It is a family-side addition (`SkillResult`), not a loop inference, and it is deliberately
+not implemented here.
+
 ### Known gaps while it is on
 
 - **Plumb the provider's real usage before billing is ever switched on, not before the pilot.** The
@@ -217,6 +232,8 @@ billing, and a refused hold never spends a model call.
 - The strict confirmation names the object from the fields the plan supplied. If a family's skill
   takes an id but no human description of the object, the confirmation shows the id and nothing
   more: the loop will not describe an object it has not read.
+- A write's answer is flat until the evidence-kind contract above exists: the family's own sentence
+  stands and the model may not restate it as its own claim.
 - The family branches (`feat/skills-gmail`, `feat/skills-calendar-drive`, `feat/skills-github`) are
   not merged into this one. Until they are, the live surface is the base families only, and every one
   of them is an `act`-tier read.

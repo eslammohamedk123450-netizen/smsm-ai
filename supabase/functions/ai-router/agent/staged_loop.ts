@@ -382,8 +382,11 @@ export function parsePlan(raw: string, liveIds: ReadonlySet<string>): PlanParse 
 /**
  * A sentence that says something did not happen is not a claim that it did. Matched on whole words:
  * "لم" also sits inside "الملف", and a substring test would throw away every sentence about a file.
+ * The negation word can carry a joined و or ف ("وما اتبعتش حاجة"), which is how people actually
+ * write it, so the prefix is optional rather than required to be separated by a space.
  */
-const NEGATION = /(?:^|[\s،؛:])(?:لم|لن|ما|مش|مفيش|مقدرت|ماعرفش|محدش)(?=[\s،؛:.]|$)|\b(?:not|didn't|did not|never|no)\b/iu;
+const NEGATION =
+  /(?:^|[\s،؛:])(?:[وف])?(?:لم|لن|ما|مش|مفيش|مقدرت|ماعرفش|محدش)(?=[\s،؛:.]|$)|(?:^|[\s،؛:])(?:[وف])?م[^\s،؛:.]{2,}ش(?=[\s،؛:.]|$)|\b(?:not|didn't|did not|never|no)\b/iu;
 
 const CLAIM_PATTERNS: Array<{ kind: EvidenceKind; pattern: RegExp }> = [
   { kind: "file", pattern: /https?:\/\/|\.(?:docx|xlsx|pptx|pdf|csv)\b|الملف|ملف\b|\b(?:saved|uploaded|attached|file)\b/iu },

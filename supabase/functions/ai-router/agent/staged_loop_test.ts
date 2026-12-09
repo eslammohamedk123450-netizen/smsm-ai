@@ -5,6 +5,7 @@
 // failed for the reason named in its title.
 
 import {
+  claimsIn,
   runStagedLoop,
   type LiveSkill,
   type LoopModel,
@@ -339,6 +340,14 @@ Deno.test("the action cap stops the loop and names the step it did not run", asy
   check(result.ledger.length === 2, "the ledger does not match the actions that actually ran");
   check(result.answer.includes("writing.proofread"), "the answer does not name the step it did not run");
   check(result.answer.includes("الحد الأقصى"), "the answer does not say it stopped at a cap");
+});
+
+Deno.test("an Arabic negation is not a claim that it happened, and a real claim still is", () => {
+  check(claimsIn("وما اتبعتش حاجة.").length === 0, "a joined و negation was read as a send claim");
+  check(claimsIn("مبعتش الإيميل، ولم أحذف حاجة.").length === 0, "a dialect negation was read as a claim");
+  check(claimsIn("فما مسحتش الملف، وما حجزتش.").length === 0, "a joined ف negation was read as a claim");
+  check(claimsIn("بعت الإيميل لسارة.").includes("sent"), "a real send claim stopped counting as one");
+  check(claimsIn("حذفت الملف من الدرايف.").includes("deleted"), "a real delete claim stopped counting as one");
 });
 
 Deno.test("the verify stage throws out a claim no observation supports", async () => {
