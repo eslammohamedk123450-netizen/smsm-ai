@@ -94,7 +94,8 @@ export const toolCorrectionNote = (tools: AgentTool[]): string => {
   return [
     "You answered without calling any tool, and this request needs one. That answer is not accepted.",
     `Call the tool from this list that fits the request, copying its name exactly: ${shown}.`,
-    "Only if no tool in that list can do what was asked, answer again with action \"respond\" and say plainly that no available tool can do it. Do not claim any work was done, prepared, saved or sent.",
+    "Your next action may only be a tool call, or a clarifying question if something essential is missing.",
+    "Answering with action \"respond\" again is rejected unless no tool in that list can do what was asked, in which case say plainly that no available tool can do it, without claiming any work was done, prepared, saved or sent.",
   ].join(" ");
 };
 
