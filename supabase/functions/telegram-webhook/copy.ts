@@ -4,7 +4,8 @@
  * The agent's answers come from the router; these are only the channel's own
  * lines: greeting, the linking step, the refusal for an unlinked stranger, and
  * the plain-language failures. Egyptian Arabic, because that is how this account
- * talks to سولينا (Solina), the assistant the account is built around.
+ * talks to سولينا (Solina), the assistant. The product is سولينا; the company
+ * behind it is Suly, so that is the name the copy uses for the account side.
  */
 
 const LINE = "\n\n";
@@ -14,7 +15,7 @@ export const copy = {
     const hello = firstName ? `أهلاً ${firstName}.` : "أهلاً.";
     return [
       hello,
-      "أنا سولينا، مساعد smsm-ai: بفهم طلبك وأرد عليه بنفس ذاكرة حسابك ومهاراته، من غير ما تفتح التطبيق.",
+      "أنا سولينا، مساعد Suly: بساعدك في شغلك وبجاوبك على أسئلتك بنفس ذاكرة حسابك ومهاراته، من غير ما تفتح التطبيق.",
       "محتاج تربط حسابك مرة واحدة قبل ما أقدر أرد عليك. ابعت /link وهبعتلك لينك آمن تفتحه وتسجّل دخول بحسابك.",
     ].join(LINE);
   },

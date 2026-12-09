@@ -49,6 +49,12 @@ if [[ ! "$TOKEN" =~ ^[0-9]{6,}:[A-Za-z0-9_-]{30,}$ ]]; then
   exit 1
 fi
 
+if [[ "${TELEGRAM_DRY_RUN:-}" == "1" ]]; then
+  echo "dry run: token looks right; would set secrets, deploy telegram-webhook,"
+  echo "set the bot profile (name, description, commands) and register the webhook."
+  exit 0
+fi
+
 SECRET="$(printf '%s' "$TOKEN" | sha256sum | awk '{print $1}')"
 
 umask 077
@@ -72,9 +78,9 @@ import json, os, urllib.parse, urllib.request
 
 token = os.environ["TELEGRAM_TOKEN"]
 NAME = "سولينا"
-SHORT = "سولينا، مساعد smsm-ai على تليجرام."
+SHORT = "سولينا، مساعد Suly على تليجرام."
 DESCRIPTION = (
-    "سولينا، مساعدك في smsm-ai: اسأل وأنا أرد عليك بنفس ذاكرة حسابك ومهاراته. "
+    "سولينا، مساعدك في Suly: اسأل وأنا أرد عليك بنفس ذاكرة حسابك ومهاراته. "
     "اضغط Start واربط حسابك مرة واحدة، وبعدها كل حاجة من هنا."
 )
 COMMANDS = [
@@ -86,12 +92,15 @@ COMMANDS = [
 ]
 
 
+BASE = os.environ.get("TELEGRAM_API_BASE", "https://api.telegram.org")
+
+
 def call(method, **fields):
     data = {}
     for key, value in fields.items():
         data[key] = json.dumps(value, ensure_ascii=False) if isinstance(value, (list, dict)) else value
     body = urllib.parse.urlencode(data).encode()
-    request = urllib.request.Request(f"https://api.telegram.org/bot{token}/{method}", data=body)
+    request = urllib.request.Request(f"{BASE}/bot{token}/{method}", data=body)
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
             payload = json.load(response)

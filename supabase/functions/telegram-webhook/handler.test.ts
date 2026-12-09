@@ -233,7 +233,7 @@ Deno.test("/start greets, says what this is in one line, and offers the linking 
   const text = harness.telegram.lastText;
   assertIncludes(text, "Samsam");
   assertIncludes(text, "سولينا");
-  assertIncludes(text, "مساعد smsm-ai");
+  assertIncludes(text, "مساعد Suly");
   assertIncludes(text, "/link");
   // Greeting, one line on what it is, one line on linking - no wall of text.
   assertEquals(text.split("\n\n").length, 3);

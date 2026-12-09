@@ -159,7 +159,7 @@ export function renderLinkPage(options: LinkPageOptions): string {
     <button id="submit" type="submit">اربط الحساب</button>
   </form>
   <div id="status" class="status"></div>
-  <p class="note">اللينك ده بينفع مرة واحدة، وبيخلص بعد ${options.ttlMinutes} دقيقة. الباسورد بيتبعت لسيرفر smsm-ai نفسه ومش بيوصل للبوت.</p>
+  <p class="note">اللينك ده بينفع مرة واحدة، وبيخلص بعد ${options.ttlMinutes} دقيقة. الباسورد بيتحقق منه على سيرفر Suly نفسه ومش بيوصل للبوت.</p>
 </main>
 <script>
 ${
