@@ -11,25 +11,25 @@ Deno.test("a page count in the request is read in Arabic and English", () => {
 });
 
 Deno.test("the target for one page is a full page, not a heading", () => {
-  assertEquals(wordsTarget(1), 480);
+  assertEquals(wordsTarget(1), 400);
   assertEquals(wordsTarget(null), null);
 });
 
 Deno.test("a 102-word answer does not fill one requested page", () => {
-  const thin = "القراءة مهمة جدا. ".repeat(6);
+  const thin = "القراءة مهمة جدا. ".repeat(4);
   assertEquals(countWords(thin) < 480, true);
   assertEquals(needsMoreText(thin, 1), true);
 });
 
 Deno.test("a full page of text needs no expansion", () => {
-  const full = "كلمة ".repeat(500);
+  const full = "كلمة ".repeat(420);
   assertEquals(needsMoreText(full, 1), false);
   assertEquals(needsMoreText(full, null), false);
 });
 
 Deno.test("the length instruction names the words and forbids padding", () => {
   const arabic = lengthInstruction(1, true);
-  assertEquals(arabic.includes("480"), true);
+  assertEquals(arabic.includes("400"), true);
   assertEquals(arabic.includes("حشو"), true);
   assertEquals(lengthInstruction(null, true), "");
 });

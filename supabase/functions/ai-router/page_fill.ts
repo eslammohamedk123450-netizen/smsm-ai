@@ -35,7 +35,7 @@ export function requestedPages(text: string): number | null {
 }
 
 /** Words that fill a page at this document's type size, with room for headings and lists. */
-export const WORDS_PER_PAGE = 480;
+export const WORDS_PER_PAGE = 400;
 
 /** The word count a document of this length should reach, or null when no length was asked for. */
 export function wordsTarget(pages: number | null): number | null {
@@ -44,7 +44,7 @@ export function wordsTarget(pages: number | null): number | null {
 }
 
 /** How far below the target counts as not filling the page (a little short is still full). */
-const TOLERANCE = 0.8;
+const TOLERANCE = 0.9;
 
 /** True when the text is too short for the length the person asked for. */
 export function needsMoreText(text: string, pages: number | null): boolean {
