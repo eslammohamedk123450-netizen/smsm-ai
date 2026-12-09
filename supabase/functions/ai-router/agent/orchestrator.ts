@@ -74,6 +74,20 @@ function boundedText(value: unknown): string | null {
   return text.length > 0 && text.length <= MAX_DECISION_CHARS ? text : null;
 }
 
+/**
+ * A planner that has already used a tool sometimes replies in prose instead of
+ * the JSON protocol. That prose is a legitimate answer, so it is accepted as one
+ * after a tool result - never at step 0, where prose means the model answered
+ * without looking.
+ */
+export function parseAgentProseAnswer(raw: string): AgentDecision | null {
+  const text = typeof raw === "string" ? raw.trim() : "";
+  if (!text || text.length > MAX_DECISION_CHARS) return null;
+  if (/^[{[]/.test(text)) return null;
+  if (/"(?:tool|action)"\s*:/.test(text)) return null;
+  return { action: "respond", answer: text };
+}
+
 /** Parse and validate the model's provider-neutral JSON decision. */
 export function parseAgentDecision(raw: string): AgentDecision | null {
   const text = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
