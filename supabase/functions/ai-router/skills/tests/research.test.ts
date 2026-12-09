@@ -18,7 +18,11 @@ Deno.test("research.deep_search: without a search key it refuses and says no sou
     const { ctx, capture } = stubCtx();
     const result = await runSkill("research.deep_search", { query: "أسعار الذهب اليوم في مصر" }, ctx);
     assertEquals(result.ok, false);
-    assertEquals(result.refused, "search_unavailable");
+    // A missing key is its own case now, named: the person is told which provider and which of the
+    // three things happened, instead of one catch-all sentence.
+    assertEquals(result.refused, "provider_key_missing");
+    assertEquals(result.text.includes("Tavily"), true);
+    assertEquals(result.text.includes("مفتاح"), true);
     assertEquals(capture.calls, 0, "the model answered a research question with no sources");
   } finally {
     if (hadKey !== undefined) Deno.env.set("TAVILY_API_KEY", hadKey);

@@ -104,6 +104,7 @@ export async function tavilySearch(query: string, maxResults = 5, providedKey?: 
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ api_key: key, query, max_results: maxResults, search_depth: "basic" }),
+    signal: AbortSignal.timeout(20000),
   });
   if (!response.ok) throw new Error(`tavily_http_${response.status}`);
   const payload = await response.json().catch(() => null);

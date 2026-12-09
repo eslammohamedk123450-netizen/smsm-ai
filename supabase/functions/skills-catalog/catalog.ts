@@ -10,6 +10,7 @@ import { BLOCKED, CATALOG_ONLY, SKILLS } from "../ai-router/skills/registry.ts";
 import type { RefusalReason } from "../ai-router/skills/gate.ts";
 import type { SkillSpec } from "../ai-router/skills/types.ts";
 import { billingModeFor, decideSkillGate } from "../_shared/skill_cost_gate.ts";
+import { SERVICE_SLOTS } from "../_shared/service_keys.ts";
 
 /** Arabic and English names for the families, in the order the registry merges them. */
 export const FAMILY_LABELS: Array<{ key: string; labelAr: string; labelEn: string }> = [
@@ -47,6 +48,12 @@ export interface CatalogProbe {
    * here: a catalog row only needs the yes, the no, or the admission that it could not tell.
    */
   connections?: Record<string, ConnectionState>;
+  /**
+   * The vault entries the caller holds, as slot and allowed actions only (never a value). A skill
+   * whose runner resolves its key through the vault (research, page reading) is runnable on a key
+   * held there, so a missing environment name alone must not mark it unavailable.
+   */
+  vaultEntries?: Array<{ slotKey: string; allowedActions: string[] }>;
 }
 
 export type CatalogState = "live" | "blocked" | "catalog_only";
@@ -89,6 +96,26 @@ const SECRET_TOKEN = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9*]+)+(?![A-Z0-9_])/g;
 
 function secretTokens(need: string): string[] {
   return [...new Set(need.match(SECRET_TOKEN) ?? [])];
+}
+
+/**
+ * Environment names whose runner also resolves through the vault (resolveServiceKey), mapped to the
+ * slot and action pairs it tries. Derived from the same table the runner uses, so the two cannot
+ * drift. A name the runner reads only from the environment (VERYFI_*) is not here on purpose.
+ */
+function vaultAttemptsFor(token: string): ReadonlyArray<{ slotKey: string; actionKey: string }> {
+  for (const slot of Object.values(SERVICE_SLOTS)) {
+    if ((slot.env as readonly string[]).includes(token)) return slot.attempts ?? [{ slotKey: slot.slotKey, actionKey: slot.actionKey }];
+  }
+  return [];
+}
+
+function vaultHolds(probe: CatalogProbe, token: string): boolean {
+  const attempts = vaultAttemptsFor(token);
+  if (attempts.length === 0) return false;
+  return (probe.vaultEntries ?? []).some((entry) =>
+    attempts.some((attempt) => entry.slotKey === attempt.slotKey && entry.allowedActions.includes(attempt.actionKey))
+  );
 }
 
 function secretConfigured(secretNames: string[], token: string): boolean {
@@ -166,7 +193,7 @@ function unmetRequirement(need: string, probe: CatalogProbe): string | null {
   }
   const tokens = secretTokens(need);
   if (tokens.length === 0) return ADAPTATION_REASON;
-  const missing = tokens.filter((token) => !secretConfigured(probe.secretNames, token));
+  const missing = tokens.filter((token) => !secretConfigured(probe.secretNames, token) && !vaultHolds(probe, token));
   if (missing.length === 0) return null;
   const names = missing.map((token) =>
     token.includes("*") ? `مفاتيح ${token.slice(0, token.indexOf("*")).replace(/_$/, "")}` : token

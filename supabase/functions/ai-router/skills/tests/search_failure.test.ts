@@ -1,0 +1,33 @@
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { describeSearchFailure } from "../families/research.ts";
+import { runSkill } from "../runner.ts";
+import { stubCtx } from "./_stub.ts";
+
+Deno.test("deep search failure: missing key, refused key and unreachable are three different sentences that name Tavily", () => {
+  const missing = describeSearchFailure(new Error("tavily_key_missing"));
+  const refused = describeSearchFailure(new Error("tavily_http_401"));
+  const limited = describeSearchFailure(new Error("tavily_http_429"));
+  const down = describeSearchFailure(new TypeError("fetch failed"));
+  assertEquals([missing.code, refused.code, limited.code, down.code], ["provider_key_missing", "provider_refused", "provider_refused", "provider_unreachable"]);
+  for (const item of [missing, refused, limited, down]) assert(item.words.includes("Tavily"), item.words);
+  assert(refused.words.includes("401"));
+  assert(limited.words.includes("429"));
+  assertEquals(new Set([missing.words, refused.words, limited.words, down.words]).size, 4);
+});
+
+Deno.test("deep search through the dispatcher: a refused key is reported as refused, not as a missing key", async () => {
+  const { ctx } = stubCtx();
+  const original = globalThis.fetch;
+  globalThis.fetch = (() => Promise.resolve(new Response("{}", { status: 401 }))) as typeof fetch;
+  const previous = Deno.env.get("TAVILY_API_KEY");
+  Deno.env.set("TAVILY_API_KEY", "test-only-not-a-real-key");
+  try {
+    const result = await runSkill("research.deep_search", { query: "فوائد المشي الصباحي للقلب" }, ctx);
+    assertEquals(result.ok, false);
+    assertEquals(result.refused, "provider_refused");
+    assert(!result.text.includes("test-only-not-a-real-key"));
+  } finally {
+    globalThis.fetch = original;
+    if (previous === undefined) Deno.env.delete("TAVILY_API_KEY"); else Deno.env.set("TAVILY_API_KEY", previous);
+  }
+});

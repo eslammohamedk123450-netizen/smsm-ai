@@ -10,6 +10,7 @@ import { parseModelCapabilities } from "../_shared/model_capabilities.ts";
 import { buildCatalogView, requiredConnectionToolkits, type CatalogProbe, type ConnectionState } from "./catalog.ts";
 import { probeConnections, type RpcClient } from "./connections.ts";
 import { parseProductMode } from "../_shared/skill_cost_gate.ts";
+import { listUserVaultEntries } from "../_shared/user_vault.ts";
 
 const ALLOWED_METHODS = "GET, POST, OPTIONS";
 const VISION_CACHE_MS = 5 * 60_000;
@@ -57,20 +58,39 @@ async function probeVisionModel(): Promise<boolean | null> {
  * his account, so the answer depends on who is asking. Any failure here is "could not tell", never a
  * thrown request, because a page that does not render is worse than one that admits the gap.
  */
-async function probeAccountConnections(req: Request): Promise<Record<string, ConnectionState>> {
+async function callerId(req: Request): Promise<{ service: any; userId: string } | null> {
   const url = Deno.env.get("SUPABASE_URL") ?? "";
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-  if (!url || !key) return {};
+  if (!url || !key) return null;
   const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
-  if (!token) return {};
+  if (!token) return null;
   try {
     const service = createClient(url, key, { auth: { persistSession: false } });
     const { data } = await service.auth.getUser(token);
     const userId = data?.user?.id ?? null;
-    if (!userId) return {};
-    return await probeConnections(service as unknown as RpcClient, userId, requiredConnectionToolkits());
+    return userId ? { service, userId } : null;
+  } catch {
+    return null;
+  }
+}
+
+async function probeAccountConnections(caller: { service: any; userId: string } | null): Promise<Record<string, ConnectionState>> {
+  if (!caller) return {};
+  try {
+    return await probeConnections(caller.service as unknown as RpcClient, caller.userId, requiredConnectionToolkits());
   } catch {
     return {};
+  }
+}
+
+/** Which service slots the caller's vault holds, with the actions each allows. Never a value. */
+async function probeVaultEntries(caller: { service: any; userId: string } | null): Promise<Array<{ slotKey: string; allowedActions: string[] }>> {
+  if (!caller) return [];
+  try {
+    const entries = await listUserVaultEntries(caller.service, caller.userId);
+    return entries.filter((entry) => entry.hasValue).map((entry) => ({ slotKey: entry.slotKey, allowedActions: entry.allowedActions }));
+  } catch {
+    return [];
   }
 }
 
@@ -81,7 +101,8 @@ Deno.serve(async (req) => {
     return jsonResponse(req, { error: "method_not_allowed" }, 405);
   }
 
-  const [hasVisionModel, connections] = await Promise.all([probeVisionModel(), probeAccountConnections(req)]);
+  const caller = await callerId(req);
+  const [hasVisionModel, connections, vaultEntries] = await Promise.all([probeVisionModel(), probeAccountConnections(caller), probeVaultEntries(caller)]);
   // The product mode decides whether a metered skill is locked. A failed read is "free": the
   // stricter answer, so an unreachable database can never advertise a paid service as available.
   let productMode: "free" | "paid" = "free";
@@ -101,6 +122,7 @@ Deno.serve(async (req) => {
     secretNames: Object.keys(Deno.env.toObject()),
     hasVisionModel,
     connections,
+    vaultEntries,
     productMode,
   };
   return jsonResponse(req, buildCatalogView(probe));

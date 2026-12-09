@@ -5,6 +5,33 @@ import { str, fail, type SkillSpec } from "../types.ts";
 import { readPage, safeHttpUrl, tavilySearch } from "../lib/web.ts";
 import { SERVICE_SLOTS, resolveServiceKey } from "../../../_shared/service_keys.ts";
 
+/**
+ * Why a Tavily search failed, in the words the person reads. Three different things, three
+ * different sentences, each naming the provider: no key to use, the key refused, or the service
+ * not reachable. Nothing from the provider's reply body is echoed.
+ */
+export function describeSearchFailure(error: unknown): { words: string; code: string } {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  if (message === "tavily_key_missing") {
+    return {
+      code: "provider_key_missing",
+      words: "البحث العميق محتاج مفتاح Tavily ومفيش مفتاح مسجّل عندي (لا في الخزنة ولا في أسرار المشروع). ما بحثتش ولا اخترعت مصادر.",
+    };
+  }
+  const http = /^tavily_http_(\d{3})$/.exec(message);
+  if (http) {
+    const status = Number(http[1]);
+    if (status === 401 || status === 403) {
+      return { code: "provider_refused", words: `Tavily رفض المفتاح (HTTP ${status}): المفتاح غلط أو منتهي أو متوقف. ما بحثتش ولا اخترعت مصادر.` };
+    }
+    if (status === 429) {
+      return { code: "provider_refused", words: "Tavily رفض الطلب لأن الحد المسموح للمفتاح خلص (HTTP 429). جرّب بعد شوية. ما اخترعتش مصادر." };
+    }
+    return { code: "provider_refused", words: `Tavily رد بخطأ (HTTP ${status}) ومرجّعش نتائج. ما اخترعتش مصادر.` };
+  }
+  return { code: "provider_unreachable", words: "مقدرتش أوصل لـ Tavily (الاتصال فشل أو خلّص وقته). مفيش مشكلة في المفتاح على حد علمي. جرّب تاني بعد شوية، وما اخترعتش مصادر." };
+}
+
 export const RESEARCH_SKILLS: SkillSpec[] = [
   {
     id: "research.deep_search",
@@ -33,7 +60,8 @@ export const RESEARCH_SKILLS: SkillSpec[] = [
         const searchKey = await resolveServiceKey(ctx.supabase, ctx.userId, SERVICE_SLOTS.search);
         hits = await tavilySearch(query, 6, searchKey?.key);
       } catch (error) {
-        return fail("البحث الحي غير متاح الآن (مفتاح البحث غير مضبوط). لم أخترع مصادر.", "search_unavailable");
+        const failure = describeSearchFailure(error);
+        return fail(failure.words, failure.code);
       }
       if (hits.length === 0) return fail("لم أجد نتائج لهذا السؤال.", "no_results");
       const wanted = Math.min(5, Math.max(1, Number(input.pages) || 3));
