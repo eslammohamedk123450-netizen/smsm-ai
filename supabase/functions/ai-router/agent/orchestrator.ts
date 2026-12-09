@@ -38,6 +38,13 @@ export interface AgentLoopOptions {
   maxSteps?: number;
   confirmedWrite?: boolean;
   plan(messages: AgentMessage[], tools: AgentTool[], step: number): Promise<AgentDecision>;
+  /**
+   * True when the person's request needs a tool to be true. Used for one thing only: a planner that
+   * answers without calling anything on such a request is asked again, once, instead of being
+   * believed. A refusal that survives that second pass is accepted, because a request no offered
+   * tool can serve must still be allowed to fail honestly.
+   */
+  toolWorkRequired?(): boolean;
   resumeSteps?: ReadonlyMap<number, AgentLoopResumeStep>;
   onDecision?(decision: AgentDecision, step: number): void | Promise<void>;
   execute(tool: string, input: Record<string, unknown>): Promise<unknown>;
@@ -76,6 +83,20 @@ export const toolFailureNote = (toolName: string, reason: string): string =>
   toolName === "web.search"
     ? `Agent tool web.search found no usable source for this question (${reason}). The platform has internet access; the search itself returned nothing usable. Tell the user that plainly and do not mention connectivity or live access. Do not claim the action succeeded.`
     : `Agent tool ${toolName} failed with an operational error: ${reason}. Do not claim the action succeeded.`;
+
+/**
+ * What the planner is told when it answers a tool-shaped request without calling a tool. It names
+ * the shape of the mistake rather than a specific tool, so it stays true for every family.
+ */
+export const toolCorrectionNote = (tools: AgentTool[]): string => {
+  const usable = tools.filter((tool) => tool.available !== false).map((tool) => tool.name);
+  const shown = usable.slice(0, 60).join(", ");
+  return [
+    "You answered without calling any tool, and this request needs one. That answer is not accepted.",
+    `Call the tool from this list that fits the request, copying its name exactly: ${shown}.`,
+    "Only if no tool in that list can do what was asked, answer again with action \"respond\" and say plainly that no available tool can do it. Do not claim any work was done, prepared, saved or sent.",
+  ].join(" ");
+};
 
 const MAX_DECISION_CHARS = 6000;
 const MAX_TOOL_INPUT_CHARS = 12000;
@@ -176,6 +197,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   const toolByName = new Map(options.tools.map((tool) => [tool.name, tool]));
   const executed = new Set<string>();
   let writeAttempted = false;
+  let toolCorrectionUsed = false;
 
   for (let index = 0; index < maxSteps; index += 1) {
     if (await options.isCancelled?.()) return { status: "cancelled", steps };
@@ -206,6 +228,14 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     if (await options.isCancelled?.()) return { status: "cancelled", steps };
 
     if (decision.action === "respond") {
+      const toolRan = steps.some((item) => item.kind === "tool");
+      if (!toolRan && !toolCorrectionUsed && options.toolWorkRequired?.() === true) {
+        toolCorrectionUsed = true;
+        messages.push({ role: "system", content: toolCorrectionNote(options.tools) });
+        console.log(JSON.stringify({ fn: "agent-loop", planner_corrected: "answered_without_tool" }));
+        if (await options.isCancelled?.()) return { status: "cancelled", steps };
+        continue;
+      }
       const step: AgentLoopStep = { index, kind: "final", status: "completed" };
       steps.push(step);
       await options.onStep?.(step);

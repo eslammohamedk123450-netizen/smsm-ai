@@ -3365,6 +3365,7 @@ ${evidenceDigest}`]
         });
       },
       confirmedWrite,
+      toolWorkRequired: () => needsToolWork(latestUserMessage),
       plan,
       execute,
       validateWrite(tool, input) {
