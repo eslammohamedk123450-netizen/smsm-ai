@@ -9,6 +9,7 @@ import {
   parseComposioToolkit,
   publicAccountSummary,
   readComposioApiKey,
+  resolveConnectCallback,
   runComposioReadOnlyTask,
   detectComposioToolkitRequest,
 } from "../_shared/composio.ts";
@@ -113,8 +114,11 @@ async function handleCompositoIntegrationRequest(req: Request): Promise<Response
     if (action === "connect") {
       const toolkit = parseComposioToolkit(body.toolkit);
       if (!toolkit) return jsonResponse({ error: "Unsupported toolkit." }, 422);
-      const link = await createComposioConnectLink(apiKey, toolkit, user.id);
-      return jsonResponse({ action, toolkit, redirect_url: link.redirectUrl, connected_account_id: link.connectedAccountId });
+      // Where the person lands after approving. A callback the caller did not ask for, or one we
+      // will not send, is dropped rather than refused: the connection itself is still legitimate.
+      const callback = resolveConnectCallback(body.callback_url, Deno.env.get("WEB_CORS_ORIGIN"));
+      const link = await createComposioConnectLink(apiKey, toolkit, user.id, callback);
+      return jsonResponse({ action, toolkit, redirect_url: link.redirectUrl, connected_account_id: link.connectedAccountId, callback_url: link.callbackUrl });
     }
 
     if (action === "disconnect") {

@@ -223,11 +223,78 @@ export async function getOrCreateManagedAuthConfig(apiKey: string, toolkit: Comp
   throw new Error(`Composio did not return a connection configuration for ${COMPOSIO_TOOLKITS[toolkit].displayName}.`);
 }
 
-export async function createComposioConnectLink(apiKey: string, toolkit: ComposioToolkitKey, userId: string): Promise<{ redirectUrl: string; connectedAccountId: string | null }> {
+/**
+ * Where the person lands after approving a connection.
+ *
+ * Without a callback, Composio finishes on its own page and the app never learns the flow ended:
+ * the in-app browser session closes as dismissed, and a row can look untouched while the account
+ * is in fact linked. Only two shapes are accepted, so the connect action cannot be turned into an
+ * open redirect: the app's own deep link, and a page on an origin this deployment already trusts.
+ */
+export const APP_CONNECT_CALLBACK = "suly-agent-ai://integrations";
+const CONNECT_CALLBACK_TOOLKITS = /^(?:gmail|googlecalendar|googledrive|github)$/;
+
+/** The origins a web callback may point at, from the same list the CORS layer trusts. */
+export function connectCallbackOrigins(configured: string | null | undefined): string[] {
+  return String(configured ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .map((value) => {
+      try {
+        return new URL(value).origin;
+      } catch {
+        return "";
+      }
+    })
+    .filter(Boolean);
+}
+
+/**
+ * The callback to send to Composio, or null when the caller asked for something we will not send.
+ * `connected=<toolkit>` is the only query the callback may carry, so the app knows which row to
+ * check when it comes back; Composio appends its own `status` and `connected_account_id` after it.
+ */
+export function resolveConnectCallback(value: unknown, configuredOrigins: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const raw = value.trim();
+  if (!raw || raw.length > 300) return null;
+
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+
+  const params = [...url.searchParams.entries()];
+  if (params.length > 1) return null;
+  const connected = url.searchParams.get("connected");
+  if (params.length === 1 && (params[0][0] !== "connected" || !CONNECT_CALLBACK_TOOLKITS.test(connected ?? ""))) return null;
+  const query = connected ? `?connected=${connected}` : "";
+
+  if (url.protocol === "suly-agent-ai:") {
+    // A custom scheme has a host but no path: suly-agent-ai://integrations
+    if (url.host !== "integrations" || (url.pathname !== "" && url.pathname !== "/")) return null;
+    return `${APP_CONNECT_CALLBACK}${query}`;
+  }
+
+  if (url.protocol !== "https:") return null;
+  if (!/\/integrations\/?$/.test(url.pathname)) return null;
+  if (!connectCallbackOrigins(configuredOrigins).includes(url.origin)) return null;
+  return `${url.origin}${url.pathname.replace(/\/$/, "")}${query}`;
+}
+
+export async function createComposioConnectLink(
+  apiKey: string,
+  toolkit: ComposioToolkitKey,
+  userId: string,
+  callbackUrl: string | null = null,
+): Promise<{ redirectUrl: string; connectedAccountId: string | null; callbackUrl: string | null }> {
   const authConfigId = await getOrCreateManagedAuthConfig(apiKey, toolkit);
   const body = await composioRequest(apiKey, "/v3.1/connected_accounts/link", {
     method: "POST",
-    body: JSON.stringify({ auth_config_id: authConfigId, user_id: userId }),
+    body: JSON.stringify({ auth_config_id: authConfigId, user_id: userId, ...(callbackUrl ? { callback_url: callbackUrl } : {}) }),
   });
   const redirectUrl = typeof body.redirect_url === "string" ? body.redirect_url : "";
   let parsed: URL;
@@ -238,6 +305,7 @@ export async function createComposioConnectLink(apiKey: string, toolkit: Composi
   return {
     redirectUrl: parsed.toString(),
     connectedAccountId: typeof body.connected_account_id === "string" ? body.connected_account_id : null,
+    callbackUrl,
   };
 }
 

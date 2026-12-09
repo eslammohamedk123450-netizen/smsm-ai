@@ -1,4 +1,4 @@
-import { composioToolCatalogParams, connectorSearchQuery, detectComposioMultiReadRequest, detectComposioToolkitRequest, detectComposioToolkitRequestFromConversation, hasExplicitComposioExecutionSuccess, hasVerifiableComposioReadResult, isComposioToolAllowed, isGmailTaglessToolAllowlisted, isMultiToolkitComposioRequest, shapeComposioReadResult } from "./composio.ts";
+import { composioToolCatalogParams, connectCallbackOrigins, connectorSearchQuery, detectComposioMultiReadRequest, detectComposioToolkitRequest, detectComposioToolkitRequestFromConversation, hasExplicitComposioExecutionSuccess, hasVerifiableComposioReadResult, isComposioToolAllowed, isGmailTaglessToolAllowlisted, isMultiToolkitComposioRequest, resolveConnectCallback, shapeComposioReadResult } from "./composio.ts";
 
 Deno.test("allows only the exact Gmail fallback tool names without Composio tags", () => {
   if (!isGmailTaglessToolAllowlisted("GMAIL_GET_MESSAGE", "read")) throw new Error("GMAIL_GET_MESSAGE should be allowed as a tagless read");
@@ -146,4 +146,51 @@ Deno.test("calendar slugs stay unreachable from the natural-language allowlist",
 Deno.test("a request naming calendar and another app still dispatches to no connector", () => {
   const mixed = detectComposioToolkitRequest("شوف مواعيدي بكرة وابعت ايميل لأحمد");
   if (mixed !== null) throw new Error(`A two-app request must not pick one connector, got ${JSON.stringify(mixed)}`);
+});
+
+// ---------------------------------------------------------------- connect callback
+
+Deno.test("the app's own deep link is a connect callback we send back", () => {
+  const plain = resolveConnectCallback("suly-agent-ai://integrations", "https://suly.cloud");
+  if (plain !== "suly-agent-ai://integrations") throw new Error(`Expected the bare deep link, got ${String(plain)}`);
+  const named = resolveConnectCallback("suly-agent-ai://integrations?connected=github", "https://suly.cloud");
+  if (named !== "suly-agent-ai://integrations?connected=github") throw new Error(`Expected the deep link with its row, got ${String(named)}`);
+});
+
+Deno.test("a web callback is only accepted on an origin this deployment already trusts", () => {
+  const configured = "https://suly.cloud, https://eslammohamedk123450-netizen.github.io";
+  const same = resolveConnectCallback("https://suly.cloud/integrations?connected=googlecalendar", configured);
+  if (same !== "https://suly.cloud/integrations?connected=googlecalendar") throw new Error(`Expected the trusted page, got ${String(same)}`);
+  const foreign = resolveConnectCallback("https://evil.example/integrations?connected=github", configured);
+  if (foreign !== null) throw new Error(`An untrusted origin must be refused, got ${String(foreign)}`);
+  const lookalike = resolveConnectCallback("https://suly.cloud.evil.example/integrations", configured);
+  if (lookalike !== null) throw new Error(`A lookalike host must be refused, got ${String(lookalike)}`);
+  const insecure = resolveConnectCallback("http://suly.cloud/integrations", configured);
+  if (insecure !== null) throw new Error(`Plain http must be refused, got ${String(insecure)}`);
+});
+
+Deno.test("a callback cannot point at a page other than the integrations screen", () => {
+  const configured = "https://suly.cloud";
+  for (const value of [
+    "https://suly.cloud/admin",
+    "https://suly.cloud/integrations/../../admin",
+    "suly-agent-ai://chat",
+    "https://suly.cloud/integrations?next=https://evil.example",
+    "https://suly.cloud/integrations?connected=unknown-toolkit",
+    "javascript:alert(1)",
+  ]) {
+    const resolved = resolveConnectCallback(value, configured);
+    if (resolved !== null) throw new Error(`${value} must be refused, got ${String(resolved)}`);
+  }
+});
+
+Deno.test("an empty or missing callback is simply not sent", () => {
+  for (const value of [null, undefined, "", "   ", 42, {}, "suly-agent-ai://integrations?connected=github&x=1"]) {
+    if (resolveConnectCallback(value as unknown, "https://suly.cloud") !== null) {
+      throw new Error(`${JSON.stringify(value)} must resolve to no callback`);
+    }
+  }
+  const origins = connectCallbackOrigins(" https://suly.cloud , not-a-url , https://a.example/path ");
+  if (origins.join("|") !== "https://suly.cloud|https://a.example") throw new Error(`Unexpected origins: ${origins.join("|")}`);
+  if (connectCallbackOrigins(null).length !== 0) throw new Error("No configured origins means no web callback");
 });

@@ -1,4 +1,6 @@
 import { supabase } from "../../lib/supabase/client";
+import { Platform } from "react-native";
+import { connectCallbackUrl, type ConnectAttempt } from "./connect-flow";
 
 export interface ToolkitStatus {
   toolkit: "gmail" | "googledrive" | "github" | "googlecalendar";
@@ -129,13 +131,30 @@ export const integrationService = {
     };
   },
 
-  async openConnectFlow(toolkit: ToolkitStatus["toolkit"]): Promise<boolean> {
-    const payload = await callIntegration({ action: "connect", toolkit });
-    if (!payload.redirect_url) return false;
+  async openConnectFlow(toolkit: ToolkitStatus["toolkit"]): Promise<ConnectAttempt> {
+    // The callback is what makes the flow come back to us instead of ending on the provider's page.
+    const callback = connectCallbackUrl(
+      toolkit,
+      Platform.OS,
+      typeof window !== "undefined" ? window.location?.origin : null,
+      process.env.EXPO_PUBLIC_WEB_BASE_URL ?? "",
+    );
+    const payload = await callIntegration({ action: "connect", toolkit, callback_url: callback });
+    if (!payload.redirect_url) throw new Error("لم يرجّع الخادم رابط ربط.");
+
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      // A full navigation, not a popup: the provider redirects back to /integrations and the app
+      // boots there with the account already linked.
+      window.location.assign(payload.redirect_url);
+      return { kind: "redirecting" };
+    }
+
     const WebBrowser = await import("expo-web-browser");
-    const result = await WebBrowser.openAuthSessionAsync(payload.redirect_url, "suly-agent-ai://auth/callback");
+    await WebBrowser.openAuthSessionAsync(payload.redirect_url, callback);
     await WebBrowser.dismissBrowser();
-    return result.type === "success" || result.type === "locked";
+    // Whatever the browser reported, the account status is the answer.
+    const status = await integrationService.getStatus();
+    return { kind: "verified", connected: status.toolkits.find((item) => item.toolkit === toolkit)?.connected === true };
   },
 
   async disconnect(toolkit: ToolkitStatus["toolkit"], accountId: string): Promise<void> {

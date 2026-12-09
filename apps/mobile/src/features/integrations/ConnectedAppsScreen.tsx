@@ -1,9 +1,10 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Modal, ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
 import { PremiumText as Text } from "../../components/ui/PremiumText";
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { integrationService, type ToolkitStatus } from "./integration-service";
+import { connectResultMessage, FAMILY_FOR_TOOLKIT } from "./connect-flow";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { useAppLocale } from "../../theme/LocaleProvider";
@@ -17,6 +18,17 @@ const TOOLKIT_ICONS: Record<ToolkitStatus["toolkit"], keyof typeof Ionicons.glyp
   github: "logo-github",
 };
 
+const TOOLKIT_LABELS: Record<ToolkitStatus["toolkit"], { ar: string; en: string }> = {
+  gmail: { ar: "جيميل", en: "Gmail" },
+  googlecalendar: { ar: "التقويم", en: "Calendar" },
+  googledrive: { ar: "الملفات", en: "Drive" },
+  github: { ar: "GitHub", en: "GitHub" },
+};
+
+function isToolkit(value: unknown): value is ToolkitStatus["toolkit"] {
+  return typeof value === "string" && Object.hasOwn(TOOLKIT_ICONS, value);
+}
+
 export default function ConnectedAppsScreen() {
   const { colors } = useSulyTheme();
   const { isArabic } = useAppLocale();
@@ -29,6 +41,9 @@ export default function ConnectedAppsScreen() {
   const [connecting, setConnecting] = useState<ToolkitStatus["toolkit"] | null>(null);
   const [addSheetVisible, setAddSheetVisible] = useState(false);
   const connectionLock = useRef(false);
+  const params = useLocalSearchParams<{ connected?: string }>();
+  const returnedToolkit = isToolkit(params.connected) ? params.connected : null;
+  const handledReturn = useRef<ToolkitStatus["toolkit"] | null>(null);
 
   const load = useCallback(async (showSuccess = false) => {
     setRefreshing(true);
@@ -52,27 +67,40 @@ export default function ConnectedAppsScreen() {
     return undefined;
   }, [load]));
 
+  // Back from the provider's page. The query only says which row to look at; the account status is
+  // what decides the sentence, so a dismissed browser and a finished link are told apart by fact.
+  useEffect(() => {
+    if (!returnedToolkit || handledReturn.current === returnedToolkit) return;
+    handledReturn.current = returnedToolkit;
+    void (async () => {
+      try {
+        const result = await integrationService.getStatus();
+        setStatuses(result.toolkits);
+        setServiceReady(result.serviceReady);
+        const connected = result.toolkits.find((item) => item.toolkit === returnedToolkit)?.connected === true;
+        const label = TOOLKIT_LABELS[returnedToolkit][isArabic ? "ar" : "en"];
+        const outcome = connectResultMessage(connected, label, isArabic);
+        show(outcome.message, outcome.tone);
+      } catch {
+        show(isArabic ? "رجعنا من صفحة الربط، لكن تعذّر فحص حالة الحساب. اضغط تحديث فوق." : "Back from the connection page, but the account check failed. Tap refresh above.", "info");
+      }
+    })();
+  }, [returnedToolkit, isArabic, show]);
+
   const connect = async (toolkit: ToolkitStatus["toolkit"]) => {
     if (connectionLock.current) return;
     connectionLock.current = true;
     setAddSheetVisible(false);
     setConnecting(toolkit);
     try {
-      const completed = await integrationService.openConnectFlow(toolkit);
-      if (completed) {
-        const result = await integrationService.getStatus();
-        setStatuses(result.toolkits);
-        setServiceReady(result.serviceReady);
-        const account = result.toolkits.find((item) => item.toolkit === toolkit);
-        if (result.serviceReady && account?.connected) {
-          show(isArabic ? `تم ربط ${account.label} والتحقق من نشاط الحساب.` : `${account.label} connected and verified active.`, "success");
-        } else {
-          show(isArabic ? "عادت صفحة التفويض، لكن لم يؤكد الخادم اتصال الحساب بعد. راجع الحالة قبل استخدام الموصل." : "Authorization returned, but the server has not confirmed an active connection yet. Check the status before using this connector.", "info");
-        }
-      } else {
-        await load();
-        show(isArabic ? "لم يكتمل ربط التطبيق. يمكنك المحاولة مرة أخرى." : "The app connection was not completed. You can try again.", "info");
-      }
+      const attempt = await integrationService.openConnectFlow(toolkit);
+      if (attempt.kind === "redirecting") return;
+      const result = await integrationService.getStatus();
+      setStatuses(result.toolkits);
+      setServiceReady(result.serviceReady);
+      const label = TOOLKIT_LABELS[toolkit][isArabic ? "ar" : "en"];
+      const outcome = connectResultMessage(attempt.connected, label, isArabic);
+      show(outcome.message, outcome.tone);
     } catch (cause) {
       setStatuses([]);
       setServiceReady(false);
@@ -114,10 +142,10 @@ export default function ConnectedAppsScreen() {
   };
 
   const labels: Record<ToolkitStatus["toolkit"], string> = {
-    gmail: "Gmail",
-    googlecalendar: isArabic ? "جوجل كالندر" : "Google Calendar",
-    googledrive: "Google Drive",
-    github: "GitHub",
+    gmail: TOOLKIT_LABELS.gmail[isArabic ? "ar" : "en"],
+    googlecalendar: TOOLKIT_LABELS.googlecalendar[isArabic ? "ar" : "en"],
+    googledrive: TOOLKIT_LABELS.googledrive[isArabic ? "ar" : "en"],
+    github: TOOLKIT_LABELS.github[isArabic ? "ar" : "en"],
   };
 
   return (

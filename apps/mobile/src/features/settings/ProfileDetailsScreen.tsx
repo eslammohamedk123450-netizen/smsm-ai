@@ -15,6 +15,8 @@ import { resolveAccountName } from "./display-name";
 import { describeProfileSaveOutcome } from "./profile-save-outcome";
 import { addUserFact, deleteUserFact, listUserFacts, MAX_USER_FACTS, USER_FACT_MAX_LENGTH, type UserFact } from "./user-facts";
 import { integrationService, type ToolkitStatus } from "../integrations/integration-service";
+import { connectResultMessage, connectRowAction, connectRowStateLabel, FAMILY_FOR_TOOLKIT, familyCountLabel } from "../integrations/connect-flow";
+import { loadSkillsCatalog } from "./skills-catalog";
 import { ServiceIcon } from "../../components/ui/ServiceIcon";
 import { mintTelegramHandoff, openTelegramChat, readTelegramLink, unlinkTelegram, type TelegramLinkState } from "./telegram-link";
 import { describeConnectionsFailure } from "./connections-status";
@@ -37,6 +39,19 @@ const TOOLKIT_LABELS: Record<string, string> = {
   googledrive: "Google Drive",
   github: "GitHub",
 };
+
+/** The row names what the person is connecting, in the language the screen is in. */
+const TOOLKIT_NAMES: Record<string, { ar: string; en: string }> = {
+  gmail: { ar: "جيميل", en: "Gmail" },
+  googlecalendar: { ar: "التقويم", en: "Calendar" },
+  googledrive: { ar: "الملفات", en: "Drive" },
+  github: { ar: "GitHub", en: "GitHub" },
+};
+
+function toolkitName(toolkit: string, isArabic: boolean): string {
+  const names = TOOLKIT_NAMES[toolkit];
+  return names ? names[isArabic ? "ar" : "en"] : toolkit;
+}
 
 const KNOWN_TOOLKITS: ToolkitStatus[] = (["gmail", "googlecalendar", "googledrive", "github"] as const).map((toolkit) => ({
   toolkit,
@@ -79,6 +94,8 @@ export default function ProfileDetailsScreen() {
   const [connections, setConnections] = useState<ToolkitStatus[]>([]);
   const [connectionsLoading, setConnectionsLoading] = useState(true);
   const [connectionsFailure, setConnectionsFailure] = useState<{ cause: unknown } | null>(null);
+  const [connectingToolkit, setConnectingToolkit] = useState<ToolkitStatus["toolkit"] | null>(null);
+  const [familyCounts, setFamilyCounts] = useState<Record<string, { available: number; total: number }>>({});
   const [vaultEntries, setVaultEntries] = useState<VaultEntry[] | null>(null);
   const [telegram, setTelegram] = useState<TelegramLinkState>({ linked: false, username: null, firstName: null, linkedAt: null });
   const [telegramLoading, setTelegramLoading] = useState(true);
@@ -107,6 +124,43 @@ export default function ProfileDetailsScreen() {
   }, [user?.id, isArabic]);
 
   useEffect(() => { void loadFacts(); }, [loadFacts]);
+
+  // How many of each family's skills answer right now. Best effort and never blocking: a row still
+  // says connected or not without it, and the count is what shows the connection doing something.
+  const loadFamilyCounts = useCallback(async () => {
+    try {
+      const view = await loadSkillsCatalog();
+      const next: Record<string, { available: number; total: number }> = {};
+      for (const family of view.families) next[family.key] = { available: family.available, total: family.total };
+      setFamilyCounts(next);
+    } catch {
+      setFamilyCounts({});
+    }
+  }, []);
+
+  useEffect(() => { void loadFamilyCounts(); }, [loadFamilyCounts]);
+
+  // One tap on a row starts that service's own connection flow. The sentence afterwards comes from
+  // the account status, not from the browser: a closed window and a finished link are told apart by
+  // fact, and nothing is claimed connected until the server says it is.
+  const connectToolkit = async (toolkit: ToolkitStatus["toolkit"]) => {
+    if (connectingToolkit) return;
+    setConnectingToolkit(toolkit);
+    try {
+      const attempt = await integrationService.openConnectFlow(toolkit);
+      if (attempt.kind === "redirecting") return;
+      const status = await integrationService.getStatus();
+      setConnections(status.toolkits.length > 0 ? status.toolkits : KNOWN_TOOLKITS);
+      setConnectionsFailure(null);
+      const outcome = connectResultMessage(attempt.connected, toolkitName(toolkit, isArabic), isArabic);
+      show(outcome.message, outcome.tone);
+      void loadFamilyCounts();
+    } catch (cause) {
+      show(humanMessage(cause, isArabic, isArabic ? "تعذّر بدء الربط دلوقتي." : "Could not start the connection right now."), "error");
+    } finally {
+      setConnectingToolkit(null);
+    }
+  };
 
   // The account screen shows what is actually attached to this account: the connector toolkits and
   // how many service slots the vault holds. No placeholder rows: an unconnected service says so.
@@ -326,21 +380,41 @@ export default function ProfileDetailsScreen() {
           {connectionsError ? (
             <Text style={styles.knowledgeError}>{connectionsError}</Text>
           ) : null}
-          {connections.map((toolkit, index) => (
+          {connections.map((toolkit, index) => {
+            const count = familyCounts[FAMILY_FOR_TOOLKIT[toolkit.toolkit] ?? ""];
+            const busy = connectingToolkit === toolkit.toolkit;
+            return (
             <Pressable
               key={toolkit.toolkit}
-              onPress={() => router.push("/integrations" as never)}
+              // A row that is not connected connects on the tap itself; a connected row opens the
+              // screen where it can be disconnected.
+              onPress={() => { if (connectRowAction(toolkit.connected) === "manage") router.push("/integrations" as never); else void connectToolkit(toolkit.toolkit); }}
+              disabled={connectingToolkit !== null}
               style={[styles.accountRow, index > 0 && styles.accountRowDivider, { flexDirection: isArabic ? "row-reverse" : "row" }]}
               accessibilityRole="button"
+              accessibilityLabel={`${toolkitName(toolkit.toolkit, isArabic)} ${toolkit.connected ? (isArabic ? "متصل" : "connected") : (isArabic ? "غير متصل، اضغط للربط" : "not connected, tap to connect")}`}
             >
               <ServiceIcon brand={toolkit.toolkit} />
               <View style={[styles.accountCopy, { alignItems: isArabic ? "flex-end" : "flex-start" }]}>
-                <Text style={styles.accountName}>{TOOLKIT_LABELS[toolkit.toolkit] ?? toolkit.toolkit}</Text>
-                <Text style={styles.accountState}>{toolkit.connected ? (isArabic ? "متصل" : "Connected") : (isArabic ? "غير متصل" : "Not connected")}</Text>
+                <Text style={styles.accountName}>{toolkitName(toolkit.toolkit, isArabic)}</Text>
+                <Text style={styles.accountState}>
+                  {connectRowStateLabel({ connected: toolkit.connected, busy, isArabic })}
+                </Text>
               </View>
-              <Ionicons name={isArabic ? "chevron-back" : "chevron-forward"} size={17} color={colors.textMuted} />
+              {count ? (
+                <Text style={styles.accountCount}>{familyCountLabel(count.available, count.total)}</Text>
+              ) : null}
+              {busy
+                ? <ActivityIndicator size="small" color={colors.primary} />
+                : <Ionicons name={isArabic ? "chevron-back" : "chevron-forward"} size={17} color={colors.textMuted} />}
             </Pressable>
-          ))}
+            );
+          })}
+          <Text style={styles.connectionNote}>
+            {isArabic
+              ? "الرقم اللي جنب كل خدمة هو عدد المهارات اللي بترد منها دلوقتي. مهارات جيميل بتظهر في القائمة قبل الربط، لكنها بتنفّذ بعد ما تربط صندوقك: الرقم مش دليل على إنه مربوط."
+              : "The number beside each service is how many of its skills answer right now. Gmail's skills are listed before you link anything, but they only run once your mailbox is linked: the number is not evidence that it is."}
+          </Text>
         </View>
 
         <Text style={styles.section}>{isArabic ? "تواصل مع البوت" : "Talk to the bot"}</Text>
@@ -558,6 +632,8 @@ const createStyles = (colors: ThemePalette, isArabic: boolean) => StyleSheet.cre
   accountCopy: { flex: 1, gap: 2 },
   accountName: { color: colors.textPrimary, fontSize: 14, fontWeight: "700", textAlign: isArabic ? "right" : "left" },
   accountState: { color: colors.textMuted, fontSize: 12, textAlign: isArabic ? "right" : "left" },
+  accountCount: { color: colors.textSecondary, fontSize: 11, fontWeight: "700" },
+  connectionNote: { color: colors.textMuted, fontSize: 10, lineHeight: 16, marginTop: 10, textAlign: isArabic ? "right" : "left" },
   nameEditSheet: { gap: 12 },
   nameInput: { minHeight: 48, borderWidth: 1, borderColor: colors.divider, borderRadius: 12, paddingHorizontal: 14, color: colors.textPrimary, backgroundColor: colors.surface, textAlign: isArabic ? "right" : "left" },
   avatar: { width: 58, height: 58, borderRadius: 29, backgroundColor: colors.surfaceElevated, alignItems: "center", justifyContent: "center", overflow: "hidden" },

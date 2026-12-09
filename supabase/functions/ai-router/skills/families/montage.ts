@@ -65,7 +65,7 @@ export const MONTAGE_SKILLS: SkillSpec[] = [
       }
       return {
         ok: true,
-        text: `الخطة سليمة: ${plan.shots} مقطع، المدة النهائية ${plan.seconds} ثانية. التنفيذ نفسه (Render) يحتاج محرك Daytona وهو غير موصول بعد على هذا الحساب.`,
+        text: `الخطة سليمة: ${plan.shots} مقطع، المدة النهائية ${plan.seconds} ثانية. تنفيذ المونتاج نفسه لسه مش موصول على الحساب ده، فمش هقدر أطلع الفيديو دلوقتي. لو عايز، جهّز الخطة وأنا أقولك أول ما التنفيذ يشتغل.`,
         data: plan,
       };
     },
@@ -78,7 +78,7 @@ export const MONTAGE_CATALOG_ONLY: SkillSpec[] = [
     id: "montage.render",
     title: "تنفيذ مونتاج",
     family: "montage",
-    description: "ينفّذ مونتاج فيديو حقيقياً على Daytona ويعيد رابط MP4.",
+    description: "ينفّذ مونتاج فيديو حقيقياً من المقاطع ويعيد ملف فيديو جاهز للمشاهدة.",
     runner: "job",
     effect: "read",
     props: {
@@ -90,8 +90,8 @@ export const MONTAGE_CATALOG_ONLY: SkillSpec[] = [
     source: "supabase/functions/montage/index.ts + montage-worker/index.ts + _shared/montage/*",
     status: "needs_adaptation",
     needs: [
-      "DAYTONA_API_KEY for the account that holds the suly-montage-v1 snapshot (Polt's account today)",
-      "a montage_jobs queue on this project's credit model (Studio used profiles.credit_balance)",
+      "the rendering engine connected to this account (it runs the montage snapshot today on another account)",
+      "a render queue on this project's credit model (Studio used profiles.credit_balance)",
       "the montage + montage-worker functions deployed",
     ],
     notes: "Renderer code is ported verbatim and type-checked; only the queue and the charge are missing. A render is minutes long, so it must not run inside a request.",
