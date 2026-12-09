@@ -110,3 +110,45 @@ Deno.test("end to end: the link in the guarded reply downloads a real docx; xlsx
     await server.shutdown();
   }
 });
+
+// The document skill itself, through the dispatcher the agent loop uses, with a stub model.
+import { runSkill } from "./skills/runner.ts";
+import { stubCtx } from "./skills/tests/_stub.ts";
+import { deliverViaSkill } from "./file_delivery.ts";
+
+Deno.test("deliverViaSkill: the real document.word skill runs, steps are reported, the link is real", async () => {
+  const { ctx, capture } = stubCtx("# فوائد المشي الصباحي\n\n- يقوي القلب\n- يحسن المزاج\n\nالمشي كل صباح عادة بسيطة.");
+  const steps: string[] = [];
+  const out = await deliverViaSkill("docx", "اعمل لي ملف Word عن فوائد المشي الصباحي", {
+    llm: (o) => ctx.llm!(o as never),
+    run: (id, input) => runSkill(id, input, ctx),
+    onStep: (name, status) => steps.push(`${name}:${status}`),
+  });
+  assertEquals(out.reason, "ok");
+  assert(out.file?.url.startsWith("https://"));
+  assertEquals(capture.uploads.length, 1);
+  assert(capture.uploads[0].filename.endsWith(".docx"));
+  assertStringIncludes(await unzipEntry(capture.uploads[0].bytes, "word/document.xml"), "يحسن المزاج");
+  assertEquals(steps, ["كتابة نص المستند:running", "كتابة نص المستند:completed", "بناء ملف Word:running", "بناء ملف Word:completed"]);
+  for (const s of steps) assert(!/https?:|sandbox|key/i.test(s));
+});
+
+Deno.test("deliverViaSkill failure keeps the honesty rule: no file, and the guard says the build failed", async () => {
+  const { ctx } = stubCtx("# عنوان\n\nنص طويل كفاية لبناء ملف وورد حقيقي هنا.");
+  ctx.upload = async () => { throw new Error("storage down"); };
+  const out = await deliverViaSkill("docx", "اعمل ملف وورد", {
+    llm: (o) => ctx.llm!(o as never),
+    run: (id, input) => runSkill(id, input, ctx),
+  });
+  assertEquals(out.file, null);
+  const reply = guardFileClaims("تمام، الملف جاهز. [a.docx](sandbox:/a.docx)", [], "اعمل ملف وورد", { attempted: true });
+  assert(!/sandbox:/.test(reply.text));
+  assertStringIncludes(reply.text, "حاولت أبني الملف وما نجحش");
+});
+
+Deno.test("deliverViaSkill: a model that returns nothing builds nothing", async () => {
+  const { ctx } = stubCtx("");
+  const out = await deliverViaSkill("pdf", "make a pdf", { llm: (o) => ctx.llm!(o as never), run: (id, i) => runSkill(id, i, ctx) });
+  assertEquals(out.file, null);
+  assertEquals(out.reason, "no_document_text");
+});

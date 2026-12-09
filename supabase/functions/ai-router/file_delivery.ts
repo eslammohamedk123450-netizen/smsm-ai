@@ -68,9 +68,9 @@ export function fileRouteInstruction(kind: FileKind): string {
   if (chatRouteCanWrite(kind)) {
     return [
       "File request: the person asked for a downloadable file.",
-      "Write the full document content now, as plain Markdown (a # title, ## headings, - lists, paragraphs), in the language they wrote in.",
-      "The platform turns your text into the real file and attaches the real download link under your reply.",
-      "Do not write any link, path, sandbox: reference or file name, and do not say you created, saved or attached a file. Say only that the file is below.",
+      "The platform builds the real file in a separate step and adds its download link under your reply.",
+      "Reply with one or two short sentences in the language they wrote in saying what the file will contain. Do not paste the document, and do not tell them to copy it into Word.",
+      "Do not write any link, path, sandbox: reference or file name, and do not claim the file is ready: the platform adds the link only when the file exists.",
     ].join(" ");
   }
   return [
@@ -142,6 +142,12 @@ export function noFileNote(arabic: boolean): string {
     : "Note: no real file was created in this reply and there is no real download link. Disregard anything above that mentions a file or a link. The content is in this chat, so you can copy it.";
 }
 
+export function failedFileNote(arabic: boolean): string {
+  return arabic
+    ? "ملحوظة: حاولت أبني الملف وما نجحش، فمفيش ملف ولا رابط تحميل. اعتبر أي كلام فوق عن ملف أو رابط غير صحيح. جرّب تاني بعد شوية."
+    : "Note: I tried to build the file and it failed, so there is no file and no download link. Disregard anything above that mentions a file or a link. Please try again in a moment.";
+}
+
 export function fileLinkLine(file: RealFile, arabic: boolean): string {
   return arabic
     ? `الملف جاهز، حمّله من هنا (الرابط صالح لمدة ساعة):\n[${file.name}](${file.url})`
@@ -157,13 +163,13 @@ function isRealUrl(url: string): boolean {
  * Without a file, the reply cannot carry a claim of one: the claim sentences go, and the plain note
  * is added. With a file, the reply carries its real link and never a sandbox: one.
  */
-export function guardFileClaims(text: string, files: RealFile[], userText = ""): FileGuardResult {
+export function guardFileClaims(text: string, files: RealFile[], userText = "", options: { attempted?: boolean } = {}): FileGuardResult {
   const original = String(text ?? "");
   const real = files.filter((file) => file && isRealUrl(file.url));
   const arabic = isArabic(original, userText);
   const claimed = claimsFileCreated(original);
 
-  if (!claimed && real.length === 0) return { text: original, suffix: "", changed: false, reason: "clean" };
+  if (!claimed && real.length === 0 && !options.attempted) return { text: original, suffix: "", changed: false, reason: "clean" };
 
   let cleaned = original;
   // 1. A sandbox: link is never kept. If its name matches a real file it becomes that file's link.
@@ -193,7 +199,7 @@ export function guardFileClaims(text: string, files: RealFile[], userText = ""):
     return parts.join(" ");
   });
   cleaned = lines.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
-  const suffix = `\n\n${noFileNote(arabic)}`;
+  const suffix = `\n\n${options.attempted ? failedFileNote(arabic) : noFileNote(arabic)}`;
   return { text: `${cleaned}${suffix}`.trimStart(), suffix, changed: true, reason: "claim_without_file" };
 }
 
@@ -249,5 +255,83 @@ export async function deliverFile(
   } catch (error) {
     log({ file_delivery: "failed", kind, error: error instanceof Error ? error.message : String(error) });
     return null;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The document skill, run from the chat route
+// ---------------------------------------------------------------------------------------------
+
+export type StepStatus = "running" | "completed" | "failed";
+
+export interface SkillDeps {
+  /** Server-side completion that writes the document text. */
+  llm: (options: { messages: Array<{ role: "system" | "user"; content: string }>; maxTokens?: number; temperature?: number }) => Promise<string>;
+  /** The skill dispatcher: runSkill from skills/runner.ts, given the context it needs. */
+  run: (id: string, input: Record<string, unknown>) => Promise<{ ok: boolean; text?: string; files?: Array<{ name?: string; url?: string }> }>;
+  /** One line per real step, for the steps list. Names only: never a link, path or key. */
+  onStep?: (step: string, status: StepStatus) => void;
+  log?: (event: Record<string, unknown>) => void;
+}
+
+export const SKILL_FOR_KIND: Record<"docx" | "pdf", { id: string; label: string; labelEn: string }> = {
+  docx: { id: "document.word", label: "بناء ملف Word", labelEn: "Building the Word file" },
+  pdf: { id: "document.pdf", label: "بناء ملف PDF", labelEn: "Building the PDF file" },
+};
+
+const WRITE_SYSTEM =
+  "You write the full text of one document the person asked for. Reply with the document only, as plain Markdown: a # title, ## headings, - lists and paragraphs. " +
+  "No preface, no closing remarks, no instructions about Word, no links, no file names, no placeholders in square brackets. " +
+  "Write in the language the person wrote in. Do not invent names, numbers or facts they did not give.";
+
+/**
+ * Runs the document skill for a file request: the model writes the text, then the real skill
+ * (document.word or document.pdf) builds the file and stores it. Returns the real file, or null
+ * with a short reason. A skill result with no https link is a failure, whatever its words say.
+ */
+export async function deliverViaSkill(
+  kind: FileKind,
+  userText: string,
+  deps: SkillDeps,
+): Promise<{ file: RealFile | null; reason: string }> {
+  if (!chatRouteCanWrite(kind)) return { file: null, reason: "kind_not_supported" };
+  const arabic = isArabic(userText);
+  const skill = SKILL_FOR_KIND[kind as "docx" | "pdf"];
+  const step = (name: string, status: StepStatus) => {
+    try { deps.onStep?.(name, status); } catch { /* a step line must never break the turn */ }
+  };
+  const writing = arabic ? "كتابة نص المستند" : "Writing the document text";
+  const building = arabic ? skill.label : skill.labelEn;
+  let text = "";
+  step(writing, "running");
+  try {
+    text = String(await deps.llm({
+      messages: [{ role: "system", content: WRITE_SYSTEM }, { role: "user", content: userText.slice(0, 4000) }],
+      maxTokens: 3000,
+      temperature: 0.4,
+    })).trim();
+  } catch (error) {
+    deps.log?.({ file_delivery: "write_failed", error: error instanceof Error ? error.message.slice(0, 160) : "error" });
+  }
+  if (text.length < 40) {
+    step(writing, "failed");
+    return { file: null, reason: "no_document_text" };
+  }
+  step(writing, "completed");
+  step(building, "running");
+  const title = titleOf(text, "document");
+  try {
+    const result = await deps.run(skill.id, { title, content: text });
+    const file = (result.files ?? []).find((item) => item && typeof item.url === "string" && isRealUrl(item.url));
+    if (!result.ok || !file) {
+      step(building, "failed");
+      return { file: null, reason: "skill_returned_no_file" };
+    }
+    step(building, "completed");
+    return { file: { name: String(file.name ?? safeName(title, kind)), url: String(file.url) }, reason: "ok" };
+  } catch (error) {
+    step(building, "failed");
+    deps.log?.({ file_delivery: "skill_threw", error: error instanceof Error ? error.message.slice(0, 160) : "error" });
+    return { file: null, reason: "skill_threw" };
   }
 }

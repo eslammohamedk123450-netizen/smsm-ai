@@ -16,6 +16,8 @@ import { approvalObject, confirmSentence, readServerApproval, type ServerApprova
 import { runOnce } from "../../src/features/chat/submission-guard";
 import { ChatComposer, type ChatAttachment, type ChatComposerHandle } from "../../src/features/chat/components/ChatComposer";
 import { MessageBubble, type MessageFeedback } from "../../src/features/chat/components/MessageBubble";
+import { StepsPanel } from "../../src/features/chat/components/StepsPanel";
+import { noteStep, type StepLine } from "../../src/features/chat/step-list";
 import { StreamingStatus } from "../../src/features/chat/components/StreamingStatus";
 import { uploadMediaFile } from "../../src/features/media/media-service";
 import { logFrictionEvent } from "../../src/features/telemetry/friction";
@@ -113,6 +115,7 @@ export default function ChatPage() {
   const [conversationId, setConversationId] = useState<string | null>(routeConversationId || null);
   const [isSending, setIsSending] = useState(false);
   const [activeTaskLabel, setActiveTaskLabel] = useState<string | null>(null);
+  const [steps, setSteps] = useState<StepLine[]>([]);
   const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
   const [isLoading, setIsLoading] = useState(Boolean(routeConversationId));
   const [error, setError] = useState<string | null>(null);
@@ -276,7 +279,7 @@ export default function ChatPage() {
       
       setActiveTaskMessageId(null);
       setCancelPendingMessageId(null);
-      setIsSending(true);
+      setIsSending(true); setSteps([]);
       setActiveTaskLabel(studioIntent ? isArabic ? "تجهيز بطاقة الاستوديو…" : "Preparing Studio card…" : isArabic ? "جارٍ الرد على رسالتك…" : "Responding to your message…");
       void logFrictionEvent({ eventKind: "task_start", screenKey: "chat", featureKey: "chat", stepKey: "send_message", conversationId });
       const controller = new AbortController();
@@ -334,6 +337,7 @@ export default function ChatPage() {
             });
           },
           onTaskUpdate(task) {
+            setSteps((current) => noteStep(current, task));
             if (task.status === "running") setActiveTaskLabel(isArabic ? `جاري ${task.task}…` : `${task.task}…`);
             else if (task.status === "completed") setActiveTaskLabel(isArabic ? `تم ${task.task}` : `${task.task} completed`);
             else if (task.status === "failed") setActiveTaskLabel(isArabic ? `تعذر ${task.task}` : `${task.task} failed`);
@@ -441,7 +445,7 @@ export default function ChatPage() {
       setError(null);
       setRetryFailure(null);
       
-      setIsSending(true);
+      setIsSending(true); setSteps([]);
       setActiveTaskLabel(isArabic ? "جاري إعادة تنفيذ المهمة…" : "Retrying task…");
       const controller = new AbortController();
       abortRef.current = controller;
@@ -463,6 +467,7 @@ export default function ChatPage() {
             });
           },
           onTaskUpdate(task) {
+            setSteps((current) => noteStep(current, task));
             if (task.status === "running") setActiveTaskLabel(isArabic ? `جاري ${task.task}…` : `${task.task}…`);
             else if (task.status === "completed") setActiveTaskLabel(isArabic ? `تم ${task.task}` : `${task.task} completed`);
           },
@@ -511,7 +516,7 @@ export default function ChatPage() {
     const approval = connectorApproval;
     if (!approval) return;
     setConnectorApproval(null);
-    setIsSending(true);
+    setIsSending(true); setSteps([]);
     setActiveTaskLabel(approval.connected ? isArabic ? "جارٍ تجهيز الإجراء الموافق عليه…" : "Preparing the approved action…" : isArabic ? "جارٍ الاتصال بالتطبيق…" : "Connecting to the app…");
     let keepApprovalOpen = false;
     try {
@@ -570,7 +575,7 @@ export default function ChatPage() {
       const controller = new AbortController();
       abortRef.current = controller;
       streamedTextRef.current = "";
-      setIsSending(true);
+      setIsSending(true); setSteps([]);
       setError(null);
       setActiveTaskLabel(isArabic ? "جارٍ تنفيذ الإجراء الموافق عليه…" : "Running the approved action…");
       setMessages((current) => [...current, {
@@ -606,6 +611,7 @@ export default function ChatPage() {
             });
           },
           onTaskUpdate(task) {
+            setSteps((current) => noteStep(current, task));
             if (task.status === "running") setActiveTaskLabel(isArabic ? `جاري ${task.task}…` : `${task.task}…`);
             else if (task.status === "completed") setActiveTaskLabel(isArabic ? `تم ${task.task}` : `${task.task} completed`);
             else if (task.status === "failed") setActiveTaskLabel(isArabic ? `تعذر ${task.task}` : `${task.task} failed`);
@@ -657,7 +663,7 @@ export default function ChatPage() {
     setMessages((current) => current.map((message) => message.id === messageId ? updatedUser : message));
     setResponseIndexByUser((current) => { const next = { ...current }; delete next[messageId]; return next; });
     setError(null);
-    setIsSending(true);
+    setIsSending(true); setSteps([]);
     setActiveTaskLabel(isArabic ? "جارٍ إعادة الرد على الرسالة المعدلة…" : "Regenerating the edited message response…");
     const controller = new AbortController();
     abortRef.current = controller;
@@ -704,7 +710,7 @@ export default function ChatPage() {
     setCancelPendingMessageId(null);
     const history = messages.slice(0, userIndex + 1);
     setMessages(history);
-    setIsSending(true);
+    setIsSending(true); setSteps([]);
     const controller = new AbortController();
     abortRef.current = controller;
     try {
@@ -733,6 +739,7 @@ export default function ChatPage() {
     }
   };
 
+  const lastAssistantId = useMemo(() => [...messages].reverse().find((message) => message.role === "assistant")?.id ?? null, [messages]);
   const renderMessage = ({ item }: { item: DisplayMessage }) => {
     const execution = BASIC_CHAT_ONLY ? undefined : item.role === "user" ? agentProgress.find((progress) => progress.userMessageId === item.id) : undefined;
     return (
@@ -754,6 +761,7 @@ export default function ChatPage() {
       onEditSave={item.role === "user" ? (content) => editMessageAndRegenerate(item.id, content) : undefined}
       onFeedback={item.role === "assistant" && item.status !== "streaming" ? (value) => updateFeedback(item.id, value) : undefined}
     />
+    {item.role === "assistant" && item.id === lastAssistantId && steps.length > 0 ? <StepsPanel steps={steps} /> : null}
     {execution ? <AgentExecutionCard progress={execution} canCancel={isSending && activeTaskMessageId === execution.userMessageId && Boolean(abortRef.current)} cancelPending={cancelPendingMessageId === execution.userMessageId} onCancel={() => cancelAgentExecution(execution.userMessageId)} /> : null}
       </View>
     );

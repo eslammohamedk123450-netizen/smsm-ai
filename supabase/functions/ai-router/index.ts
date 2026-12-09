@@ -55,24 +55,45 @@ import { describeRoutingConflicts, gateToolSurface } from "./agent/routing_polic
 // provider key, same private storage and one-hour link the document skills use). Whatever happens,
 // the reply then goes through guardFileClaims, so it never carries a sandbox: link or a claim of a
 // file that is not there.
-async function finalizeFileReply(content: string, userText: string, supabase: any, userId: string) {
+async function finalizeFileReply(
+  content: string,
+  userText: string,
+  supabase: any,
+  userId: string,
+  onStep?: (step: string, status: "running" | "completed" | "failed") => void,
+) {
   const files: RealFile[] = [];
   const kind = requestedFileKind(userText);
-  if (kind && chatRouteCanWrite(kind) && content.trim().length >= 120) {
+  let attempted = false;
+  if (kind && chatRouteCanWrite(kind)) {
+    attempted = true;
     try {
-      const [documents, storage] = await Promise.all([import("./skills/lib/documents.ts"), import("./skills/lib/storage.ts")]);
-      const file = await deliverFile(
-        kind,
-        content,
-        { word: documents.word, pdf: documents.pdf, upload: storage.mediaUploader(supabase, userId, "chat") },
-        (event) => console.log(JSON.stringify({ fn: "ai-router", ...event })),
-      );
-      if (file) files.push(file);
+      const [runner, llm, storage] = await Promise.all([
+        import("./skills/runner.ts"),
+        import("./skills/lib/llm.ts"),
+        import("./skills/lib/storage.ts"),
+      ]);
+      const log = (event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "ai-router", skill: true, ...event }));
+      const ctx = {
+        supabase,
+        userId,
+        llm: (options: any) => llm.providerCompletion(supabase, options),
+        upload: storage.mediaUploader(supabase, userId, "chat"),
+        log,
+      };
+      const done = await deliverViaSkill(kind, userText, {
+        llm: ctx.llm,
+        run: (id, input) => runner.runSkill(id, input, ctx),
+        onStep,
+        log,
+      });
+      log({ file_delivery: done.reason, kind });
+      if (done.file) files.push(done.file);
     } catch (error) {
       console.error(JSON.stringify({ fn: "ai-router", file_delivery_import_failed: String(error).slice(0, 200) }));
     }
   }
-  return guardFileClaims(content, files, userText);
+  return guardFileClaims(content, files, userText, { attempted });
 }
 
 let skillRegistryPromise: Promise<typeof import("./skills/registry.ts") | null> | null = null;
@@ -1726,7 +1747,13 @@ async function handleRequest(req: Request): Promise<Response> {
   // on their own account page. Built from this request's verified user id only,
   // and empty for an account that has entered nothing.
   const statedFacts = await loadStatedFacts(supabase, user.id);
-  const accountName = accountMetadataName ?? (typeof profile.full_name === "string" ? profile.full_name : null);
+  // The profile row is the name this person set inside this app and the only
+  // one they can edit from it. The auth metadata is copied once at signup from
+  // whatever the identity provider held (Google, in practice) and no screen in
+  // this app can correct it, so a junk provider name would otherwise follow the
+  // person into every reply. Profile first, metadata only as the fallback.
+  const profileName = typeof profile.full_name === "string" && profile.full_name.trim() ? profile.full_name : null;
+  const accountName = profileName ?? accountMetadataName;
   const personalContextBlocks = buildPersonalContextBlocks(accountName, statedFacts);
   const personalCacheScope = cacheScopeForPersonalContext(personalContextBlocks);
   const contextBlocks = (basicChatOnly
@@ -4079,7 +4106,7 @@ ${evidenceDigest}`]
           // The reply is already on screen, so the guard can only add: the real file link, or the
           // plain note that no file exists. What is stored is the guarded version, never a fake link.
           if (streamComplete && !clientCancelled) {
-            const fileGuard = await finalizeFileReply(fullContent, latestUserMessage, supabase, user.id);
+            const fileGuard = await finalizeFileReply(fullContent, latestUserMessage, supabase, user.id, (step, status) => emit({ task: step, status }));
             if (fileGuard.changed) {
               if (fileGuard.suffix) emit({ chunk: fileGuard.suffix, done: false });
               fullContent = fileGuard.text;
@@ -4283,5 +4310,5 @@ import {
 } from "../_shared/composio.ts";
 import { argumentRefusalReply, buildApprovalPreview, prepareApprovedPayload, previewEnvelope, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
 import { isLiveFactQuery, isWebSearchRequest, readTavilyApiKey, runTavilySearch } from "../_shared/tavily.ts";
-import { chatRouteCanWrite, deliverFile, fileRouteInstruction, guardFileClaims, hasSandboxLink, removeSandboxLinks, requestedFileKind, type RealFile } from "./file_delivery.ts";
+import { chatRouteCanWrite, deliverViaSkill, fileRouteInstruction, guardFileClaims, hasSandboxLink, removeSandboxLinks, requestedFileKind, type RealFile } from "./file_delivery.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";

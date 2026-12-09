@@ -1,13 +1,14 @@
 import { resolveAccountName } from "./display-name";
 
 describe("resolveAccountName", () => {
-  test("prefers the account name the person set", () => {
-    expect(resolveAccountName("سامي", "Old Name")).toBe("سامي");
+  test("prefers the name the person set in this app over the provider's", () => {
+    expect(resolveAccountName("Provider Name", "سامي")).toBe("سامي");
   });
 
-  test("falls back to the profile row when metadata has no name", () => {
-    expect(resolveAccountName(undefined, "Row Name")).toBe("Row Name");
-    expect(resolveAccountName("   ", "Row Name")).toBe("Row Name");
+  test("falls back to the provider name when the profile row has none", () => {
+    expect(resolveAccountName("Provider Name", undefined)).toBe("Provider Name");
+    expect(resolveAccountName("Provider Name", "   ")).toBe("Provider Name");
+    expect(resolveAccountName("Provider Name", "")).toBe("Provider Name");
   });
 
   test("returns null when neither source has a name", () => {
@@ -18,5 +19,6 @@ describe("resolveAccountName", () => {
   test("trims both sources", () => {
     expect(resolveAccountName("  Trimmed  ", null)).toBe("Trimmed");
     expect(resolveAccountName(null, "  Row  ")).toBe("Row");
+    expect(resolveAccountName("  Provider  ", "  Row  ")).toBe("Row");
   });
 });
