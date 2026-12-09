@@ -24,6 +24,8 @@ export interface ChatRequestBody {
   stream: true;
   connector_approval_request_id?: string;
   connector_approval_original_text?: string;
+  /** The exact fields the card showed. The server executes these, not a fresh composition. */
+  connector_approval_payload?: Record<string, unknown>;
 }
 
 export type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;

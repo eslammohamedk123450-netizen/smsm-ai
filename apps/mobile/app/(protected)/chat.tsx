@@ -566,7 +566,7 @@ export default function ChatPage() {
           content: pending.card.originalText,
           modelProfileKey: "auto",
           executionMode: "auto",
-          writeApproval: { requestId: pending.card.requestId, originalText: pending.card.originalText },
+          writeApproval: { requestId: pending.card.requestId, originalText: pending.card.originalText, payload: pending.card.preview },
           reuseUserMessageId: pending.userMessageId ?? undefined,
           signal: controller.signal,
           onUserSaved() { /* the approved request reuses the message already in the thread */ },

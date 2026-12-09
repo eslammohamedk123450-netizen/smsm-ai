@@ -20,6 +20,8 @@ export type ServerApproval = {
   hasComposedMessage: boolean;
   /** The parts of a composed message the server did not send, named so the card can say what is missing. */
   missingFields: string[];
+  /** The server's preview exactly as it arrived. Approving sends this back unchanged. */
+  preview: Record<string, unknown>;
 };
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -131,5 +133,8 @@ export function readServerApproval(info: unknown): ServerApproval | null {
     fields,
     hasComposedMessage,
     missingFields,
+    preview: (record.preview && typeof record.preview === "object" && !Array.isArray(record.preview))
+      ? record.preview as Record<string, unknown>
+      : {},
   };
 }

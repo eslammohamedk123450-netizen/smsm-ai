@@ -19,6 +19,7 @@ describe("readServerApproval", () => {
     expect(card!.toolLabel).toBe("Gmail");
     expect(card!.hasComposedMessage).toBe(true);
     expect(card!.missingFields).toEqual([]);
+    expect(card!.preview).toEqual({ to: "ahmed@clinic.example", subject: "تأكيد الموعد", body: "أهلاً دكتور أحمد،\nتأكيد لموعد بكرة الساعة ٥." });
     expect(card!.fields).toEqual([
       { key: "to", label: "recipient", value: "ahmed@clinic.example" },
       { key: "subject", label: "subject", value: "تأكيد الموعد" },
