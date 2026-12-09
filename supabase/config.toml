@@ -59,5 +59,8 @@ verify_jwt = false
 [functions.agent-task-scheduler]
 verify_jwt = false
 
+[functions.skills-catalog]
+verify_jwt = true
+
 [functions.admin-storage]
 verify_jwt = false
