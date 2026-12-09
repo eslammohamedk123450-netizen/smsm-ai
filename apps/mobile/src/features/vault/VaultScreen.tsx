@@ -1,16 +1,30 @@
 import { useCallback, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, TextInput, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
-import * as Clipboard from "expo-clipboard";
 import { Ionicons } from "@expo/vector-icons";
 import { PremiumText as Text } from "../../components/ui/PremiumText";
+import { AppLogo } from "../../components/ui/AppLogo";
 import { useAuth } from "../auth/auth-provider";
 import { useSulyTheme } from "../../theme/ThemeProvider";
-import type { ThemePalette } from "../../theme/colors";
-import { useAppLocale } from "../../theme/LocaleProvider";
 import { useToast } from "../../components/ui/Toast";
 import { slugifySlotKey, vaultService, type VaultDeposit, type VaultDepositPartyRow, type VaultEntry, type VaultGrant, type VaultPermissionRequest } from "./vault-service";
+import {
+  Chip,
+  CopyControl,
+  EmptyState,
+  FieldLabel,
+  Hint,
+  IconButton,
+  PrimaryButton,
+  SearchField,
+  SecondaryButton,
+  SectionCard,
+  StatTile,
+  VaultHeader,
+  VaultInput,
+  useVaultKit,
+} from "./vault-ui";
 
 const STATUS_LABEL: Record<VaultGrant["status"], string> = {
   active: "ساري",
@@ -19,13 +33,21 @@ const STATUS_LABEL: Record<VaultGrant["status"], string> = {
   expired: "منتهي",
 };
 
+const REQUEST_STATE_LABEL: Record<string, string> = {
+  once: "اتسمح مرة",
+  always: "اتسمح دايمًا",
+  denied: "اترفض",
+  open: "مستني ردك",
+};
+
 export default function VaultScreen() {
   const router = useRouter();
   const { user } = useAuth();
   const { colors } = useSulyTheme();
-  const { isArabic } = useAppLocale();
+  const kit = useVaultScreenStyles();
   const { show } = useToast();
-  const styles = useMemo(() => createStyles(colors, isArabic), [colors, isArabic]);
+  const { width } = useWindowDimensions();
+  const wide = width >= 980;
 
   const [entries, setEntries] = useState<VaultEntry[]>([]);
   const [grants, setGrants] = useState<VaultGrant[]>([]);
@@ -45,6 +67,7 @@ export default function VaultScreen() {
   const [adoptActions, setAdoptActions] = useState("");
   const [adoptUses, setAdoptUses] = useState("100");
   const [parties, setParties] = useState<VaultDepositPartyRow[]>([]);
+  const [query, setQuery] = useState("");
 
   const load = useCallback(async () => {
     setError("");
@@ -159,25 +182,6 @@ export default function VaultScreen() {
     })();
   };
 
-  if (!user) {
-    return (
-      <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
-        <View style={styles.center}>
-          <Text style={[styles.title, { color: colors.textPrimary }]}>سجّل الدخول لعرض خزنتك</Text>
-          <TouchableOpacity style={[styles.primaryButton, { backgroundColor: colors.primary }]} onPress={() => router.push("/login" as never)}>
-            <Text style={[styles.primaryButtonText, { color: colors.onPrimary }]}>تسجيل الدخول</Text>
-          </TouchableOpacity>
-        </View>
-      </SafeAreaView>
-    );
-  }
-
-
-  const copyLink = async (url: string) => {
-    await Clipboard.setStringAsync(url);
-    show("تم نسخ الرابط.", "success");
-  };
-
   const createDepositParty = async () => {
     const clean = partyLabel.trim();
     if (clean.length < 2) {
@@ -260,259 +264,310 @@ export default function VaultScreen() {
 
   const activeGrants = grants.filter((grant) => grant.status === "active");
   const pendingDeposits = deposits.filter((deposit) => deposit.state === "pending").length;
+  const searching = query.trim().length > 0;
+  const needle = query.trim().toLowerCase();
+
+  const matches = (...values: Array<string | string[] | null | undefined>) =>
+    values.some((value) => {
+      if (!value) return false;
+      const haystack = Array.isArray(value) ? value.join(" ") : value;
+      return haystack.toLowerCase().includes(needle);
+    });
+
+  const visibleEntries = searching
+    ? entries.filter((entry) => matches(entry.label, entry.slotKey, entry.allowedActions, entry.description))
+    : entries;
+  const visibleDeposits = searching
+    ? deposits.filter((deposit) => matches(deposit.service, deposit.account, deposit.partyLabel, deposit.note))
+    : deposits;
+  const visibleParties = searching ? parties.filter((party) => matches(party.label)) : parties;
+  const visibleGrants = searching ? grants.filter((grant) => matches(grant.label, grant.actionKey)) : grants;
+  const visibleRequests = searching ? requests.filter((request) => matches(request.label, request.actionKey)) : requests;
+
+  if (!user) {
+    return (
+      <SafeAreaView style={[kit.screen, { backgroundColor: colors.background }]}>
+        <View style={kit.centered}>
+          <AppLogo size={64} />
+          <Text style={[kit.centerTitle, { color: colors.textPrimary }]}>سجّل الدخول تشوف خزنتك</Text>
+          <Text style={[kit.centerBody, { color: colors.textSecondary }]}>
+            الخزنة مربوطة بحسابك، ومحتواها مايتفتحش من غير تسجيل الدخول.
+          </Text>
+          <PrimaryButton label="تسجيل الدخول" onPress={() => router.push("/login" as never)} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const secretsCard = (
+    <SectionCard
+      icon="key-outline"
+      title="الأسرار"
+      count={visibleEntries.length}
+      action={{ label: showAdd ? "إلغاء" : "ضيف سر", icon: showAdd ? "close" : "add", onPress: () => setShowAdd((value) => !value), active: showAdd }}
+    >
+      {showAdd ? (
+        <View style={kit.form}>
+          <View style={kit.field}>
+            <FieldLabel>اسم السر</FieldLabel>
+            <VaultInput value={label} onChangeText={setLabel} placeholder="مفتاح OpenAI" />
+          </View>
+          <View style={kit.field}>
+            <FieldLabel>مسموح يتستخدم في إيه (بينهم فاصلة)</FieldLabel>
+            <VaultInput value={actions} onChangeText={setActions} placeholder="openai.chat, openai.embeddings" mono />
+          </View>
+          <View style={kit.field}>
+            <FieldLabel>أقصى عدد استخدامات</FieldLabel>
+            <VaultInput value={maxUses} onChangeText={setMaxUses} placeholder="100" />
+          </View>
+          <Hint>هنعملك رابط لمرة واحدة صالح ٣٠ دقيقة. القيمة بتتكتب في صفحة الرابط، مش في الشات.</Hint>
+          <PrimaryButton label="اعمل رابط الإضافة" onPress={() => void addSecret()} loading={busy === "create"} />
+        </View>
+      ) : null}
+
+      {loading && entries.length === 0 ? (
+        <View style={kit.loadingBlock}>
+          <ActivityIndicator color={colors.primary} />
+          <Text style={[kit.centerBody, { color: colors.textMuted }]}>بنجيب خزنتك…</Text>
+        </View>
+      ) : null}
+
+      {!loading && visibleEntries.length === 0 ? (
+        searching ? (
+          <EmptyState icon="search-outline" title="مفيش حاجة بالاسم ده" body="جرّب اسم تاني، أو امسح البحث تشوف كل حاجة." />
+        ) : (
+          <EmptyState
+            icon="shield-checkmark-outline"
+            title="الخزنة فاضية"
+            body="ضيف أول سر، وهيوصلك رابط تكتب فيه القيمة بره الشات. بعد كده مفيش حد يقراها — لا أنت ولا الوكيل."
+            actionLabel="ضيف أول سر"
+            onAction={() => setShowAdd(true)}
+          />
+        )
+      ) : null}
+
+      {visibleEntries.map((entry, index) => (
+        <View key={entry.slotKey} style={[kit.entryRow, index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider }]}>
+          <View style={[kit.entryHead, { ...kit.rowStyle }]}>
+            <View style={[kit.monogram, { backgroundColor: colors.surfaceElevated }]}>
+              <Text style={[kit.monogramText, { color: colors.textPrimary }]}>{entry.label.trim().charAt(0) || "•"}</Text>
+            </View>
+            <View style={[kit.entryTitleBlock, { ...kit.rowStyle }]}>
+              <Text style={[kit.rowTitle, { color: colors.textPrimary, textAlign: kit.align }]} numberOfLines={1}>{entry.label}</Text>
+              <Text style={[kit.rowCode, { color: colors.textMuted }]} numberOfLines={1}>{entry.slotKey}</Text>
+            </View>
+            <IconButton icon="trash-outline" accessibilityLabel={`حذف ${entry.label}`} onPress={() => removeEntry(entry)} disabled={busy === entry.slotKey} />
+          </View>
+          <View style={[kit.chipRow, { ...kit.rowStyle }]}>
+            <Chip icon="repeat-outline" label={`${entry.usesCount} من ${entry.maxUses} استخدام`} />
+            {entry.allowedActions.map((action) => <Chip key={action} label={action} mono />)}
+          </View>
+        </View>
+      ))}
+    </SectionCard>
+  );
+
+  const depositsCard = (
+    <SectionCard icon="arrow-down-circle-outline" title="إيداعات من برّه" count={pendingDeposits}>
+      <Hint>
+        جهة برّه تودع سر في خزنتك وما تقراش حاجة منها. اللي يوصل يفضل مستني لحد ما تقبله أنت وتحدد يتستخدم في إيه.
+      </Hint>
+
+      {!loading && visibleDeposits.length === 0 ? (
+        searching ? (
+          <EmptyState icon="search-outline" title="مفيش إيداعات بالاسم ده" body="جرّب كلمة تانية أو امسح البحث." />
+        ) : (
+          <EmptyState icon="arrow-down-circle-outline" title="لسه مفيش إيداعات" body="لما جهة تودع مفتاح، هيظهر هنا وانت اللي تقرر تبعته فين." />
+        )
+      ) : null}
+
+      {visibleDeposits.map((deposit, index) => (
+        <View key={deposit.depositId} style={[kit.rowStack, index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider }]}>
+          <View style={[kit.rowTitleLine, { ...kit.rowStyle }]}>
+            <Text style={[kit.rowTitle, { color: colors.textPrimary, textAlign: kit.align }]} numberOfLines={1}>
+              {deposit.service} — {deposit.account}
+            </Text>
+            {deposit.state === "pending"
+              ? <Chip label="مستني قرارك" tone="pending" />
+              : <Chip label={deposit.state === "adopted" ? "مقبول" : "محذوف"} />}
+          </View>
+          <Text style={[kit.rowMeta, { color: colors.textMuted, textAlign: kit.align }]}>
+            من {deposit.partyLabel} · {formatShortDate(deposit.createdAt)} · {deposit.valueLength} حرف
+          </Text>
+          {deposit.note ? <Text style={[kit.rowMeta, { color: colors.textSecondary, textAlign: kit.align }]}>{deposit.note}</Text> : null}
+
+          {adoptFor === deposit.depositId ? (
+            <View style={kit.form}>
+              <View style={kit.field}>
+                <FieldLabel>اسمه في خزنتك</FieldLabel>
+                <VaultInput value={adoptSlot} onChangeText={setAdoptSlot} mono />
+              </View>
+              <View style={kit.field}>
+                <FieldLabel>مسموح يتستخدم في إيه (بينهم فاصلة)</FieldLabel>
+                <VaultInput value={adoptActions} onChangeText={setAdoptActions} placeholder="openai.chat" mono />
+              </View>
+              <View style={kit.field}>
+                <FieldLabel>أقصى عدد استخدامات</FieldLabel>
+                <VaultInput value={adoptUses} onChangeText={setAdoptUses} placeholder="100" />
+              </View>
+              <View style={[kit.actionRow, { ...kit.rowStyle }]}>
+                <PrimaryButton label="اقبله في الخزنة" onPress={() => void adopt(deposit)} loading={busy === deposit.depositId} />
+                <SecondaryButton label="إلغاء" onPress={() => setAdoptFor(null)} />
+              </View>
+            </View>
+          ) : deposit.state === "pending" ? (
+            <View style={[kit.actionRow, { ...kit.rowStyle }]}>
+              <SecondaryButton label="اقبله في الخزنة" icon="checkmark-circle-outline" onPress={() => startAdopt(deposit)} />
+              <SecondaryButton label="امسح" icon="trash-outline" onPress={() => void discard(deposit)} disabled={busy === deposit.depositId} />
+            </View>
+          ) : null}
+        </View>
+      ))}
+
+      <View style={[kit.subSection, { borderTopColor: colors.divider }]}>
+        <View style={[kit.rowTitleLine, { ...kit.rowStyle }]}>
+          <Text style={[kit.subTitle, { color: colors.textPrimary, textAlign: kit.align }]}>مفاتيح الإيداع</Text>
+          <Text style={[kit.rowMeta, { color: colors.textMuted }]}>{visibleParties.length}</Text>
+        </View>
+        <Hint>المفتاح بيدي الجهة إذن تودع بس. مايقراش سر موجود، ومايشوفش خزنتك.</Hint>
+
+        {partyLink ? (
+          <View style={[kit.linkBox, { borderColor: colors.divider, backgroundColor: colors.background }]}>
+            <Text style={[kit.linkLabel, { color: colors.textSecondary, textAlign: kit.align }]}>رابط التسليم</Text>
+            <Text selectable style={[kit.linkText, { color: colors.textPrimary }]} numberOfLines={2}>{partyLink.url}</Text>
+            <View style={[kit.actionRow, { ...kit.rowStyle }]}>
+              <CopyControl value={partyLink.url} />
+              <Text style={[kit.rowMeta, { color: colors.textMuted }]}>ينتهي {formatShortDate(partyLink.expiresAt)}</Text>
+            </View>
+          </View>
+        ) : null}
+
+        <View style={kit.field}>
+          <FieldLabel>اسم الجهة</FieldLabel>
+          <View style={[kit.inlineForm, { ...kit.rowStyle }]}>
+            <View style={kit.inlineInput}>
+              <VaultInput value={partyLabel} onChangeText={setPartyLabel} placeholder="Polt" />
+            </View>
+            <SecondaryButton label="اعمل مفتاح" icon="add" onPress={() => void createDepositParty()} disabled={busy === "party"} />
+          </View>
+        </View>
+
+        {visibleParties.map((party, index) => (
+          <View key={party.partyId} style={[kit.row, index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider }]}>
+            <View style={kit.rowMain}>
+              <View style={[kit.rowTitleLine, { ...kit.rowStyle }]}>
+                <Text style={[kit.rowTitle, { color: colors.textPrimary, textAlign: kit.align }]} numberOfLines={1}>{party.label}</Text>
+                <Chip label={party.revokedAt ? "ملغي" : "ساري"} tone={party.revokedAt ? "muted" : "strong"} />
+              </View>
+              <Text style={[kit.rowMeta, { color: colors.textMuted, textAlign: kit.align }]}>
+                أودع {party.depositCount} من {party.maxDeposits}
+                {party.revokedAt ? ` · اتلغى ${formatShortDate(party.revokedAt)}` : ""}
+              </Text>
+            </View>
+            {party.revokedAt ? null : (
+              <IconButton
+                icon="close-circle-outline"
+                accessibilityLabel={`الغِ مفتاح ${party.label}`}
+                onPress={() => void revokeParty(party)}
+                disabled={busy === party.partyId}
+              />
+            )}
+          </View>
+        ))}
+      </View>
+    </SectionCard>
+  );
+
+  const grantsCard = (
+    <SectionCard icon="finger-print-outline" title="الأذونات" count={activeGrants.length}>
+      {!loading && visibleGrants.length === 0 ? (
+        <EmptyState
+          icon="finger-print-outline"
+          title={searching ? "مفيش أذونات بالاسم ده" : "لسه مفيش أذونات"}
+          body={searching ? "جرّب كلمة تانية أو امسح البحث." : "أول ما تسمح باستخدام سر، الإذن يظهر هنا وتقدر تلغيه في أي وقت."}
+        />
+      ) : null}
+      {visibleGrants.map((grant, index) => (
+        <View key={grant.grantId} style={[kit.entryRow, index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider }]}>
+          <View style={[kit.entryHead, { ...kit.rowStyle }]}>
+            <View style={[kit.entryTitleBlock, { ...kit.rowStyle }]}>
+              <Text style={[kit.rowTitle, { color: colors.textPrimary, textAlign: kit.align }]} numberOfLines={1}>{grant.label}</Text>
+              <Chip label={STATUS_LABEL[grant.status]} tone={grant.status === "active" ? "strong" : "muted"} />
+            </View>
+            {grant.status === "active" ? (
+              <IconButton icon="close-circle-outline" accessibilityLabel={`الغِ إذن ${grant.actionKey}`} onPress={() => revoke(grant)} disabled={busy === grant.grantId} />
+            ) : null}
+          </View>
+          <View style={[kit.chipRow, { ...kit.rowStyle }]}>
+            <Chip label={grant.actionKey} mono />
+            <Chip icon="time-outline" label={grant.scope === "once" ? "مرة واحدة" : "دايمًا"} />
+            <Chip label={`${grant.usesCount} من ${grant.usesLimit}`} />
+          </View>
+        </View>
+      ))}
+    </SectionCard>
+  );
+
+  const requestsCard = (
+    <SectionCard icon="time-outline" title="سجل الطلبات" count={visibleRequests.length}>
+      {!loading && visibleRequests.length === 0 ? (
+        <EmptyState icon="time-outline" title="مفيش طلبات" body="لما الوكيل يطلب يستخدم سر، الطلب يبان هنا مع قرارك." />
+      ) : null}
+      {visibleRequests.map((request, index) => (
+        <View key={request.requestId} style={[kit.row, index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider }]}>
+          <View style={kit.rowMain}>
+            <View style={[kit.rowTitleLine, { ...kit.rowStyle }]}>
+              <Text style={[kit.rowTitle, { color: colors.textPrimary, textAlign: kit.align }]} numberOfLines={1}>{request.label}</Text>
+              <Chip label={REQUEST_STATE_LABEL[request.state] ?? "منتهي"} />
+            </View>
+            <View style={[kit.chipRow, { ...kit.rowStyle }]}>
+              <Chip label={request.actionKey} mono />
+              <Chip label={formatShortDate(request.createdAt)} />
+            </View>
+            {request.reason ? <Text style={[kit.rowMeta, { color: colors.textMuted, textAlign: kit.align }]}>{request.reason}</Text> : null}
+          </View>
+        </View>
+      ))}
+    </SectionCard>
+  );
 
   return (
-    <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
-      <ScrollView contentContainerStyle={styles.content}>
-        <View style={[styles.header, { borderBottomColor: colors.divider }]}>
-          <Text style={[styles.title, { color: colors.textPrimary }]}>خزنة الأسرار</Text>
-          <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-            الأسرار هنا للاستخدام فقط: بعد الحفظ لا تقرأها أنت ولا يقرأها الوكيل. لا يوجد زر لإظهارها أو نسخها، وهذا مقصود.
-          </Text>
-        </View>
-
-        {loading ? <ActivityIndicator style={styles.spinner} color={colors.primary} /> : null}
-        {error ? <Text style={[styles.error, { color: colors.error }]}>{error}</Text> : null}
-
-        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
-          <View style={styles.cardHeader}>
-            <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>الأسرار المحفوظة</Text>
-            <TouchableOpacity onPress={() => setShowAdd((value) => !value)} style={styles.inlineAction}>
-              <Ionicons name={showAdd ? "close" : "add"} size={18} color={colors.primary} />
-              <Text style={[styles.inlineActionText, { color: colors.primary }]}>{showAdd ? "إغلاق" : "إضافة"}</Text>
-            </TouchableOpacity>
-          </View>
-
-          {showAdd ? (
-            <View style={styles.form}>
-              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>اسم السر</Text>
-              <TextInput
-                value={label}
-                onChangeText={setLabel}
-                placeholder="مفتاح OpenAI"
-                placeholderTextColor={colors.textMuted}
-                style={[styles.input, { backgroundColor: colors.inputBackground, borderColor: colors.inputBorder, color: colors.textPrimary }]}
-              />
-              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>ما يُسمح باستخدامه فيه (مفصول بفواصل)</Text>
-              <TextInput
-                value={actions}
-                onChangeText={setActions}
-                placeholder="openai.chat, openai.embeddings"
-                placeholderTextColor={colors.textMuted}
-                autoCapitalize="none"
-                style={[styles.input, { backgroundColor: colors.inputBackground, borderColor: colors.inputBorder, color: colors.textPrimary }]}
-              />
-              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>أقصى عدد مرات استخدام</Text>
-              <TextInput
-                value={maxUses}
-                onChangeText={setMaxUses}
-                keyboardType="number-pad"
-                style={[styles.input, { backgroundColor: colors.inputBackground, borderColor: colors.inputBorder, color: colors.textPrimary }]}
-              />
-              <Text style={[styles.hint, { color: colors.textMuted }]}>
-                الرابط يصلح لمرة واحدة ولمدة ٣٠ دقيقة، ويفتح صفحة تُلصق فيها القيمة مباشرة في الخزنة.
-              </Text>
-              <TouchableOpacity
-                disabled={busy === "create"}
-                onPress={() => void addSecret()}
-                style={[styles.primaryButton, { backgroundColor: colors.primary, opacity: busy === "create" ? 0.6 : 1 }]}
-              >
-                <Text style={[styles.primaryButtonText, { color: colors.onPrimary }]}>
-                  {busy === "create" ? "جارٍ الإنشاء…" : "إنشاء رابط الإضافة"}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          ) : null}
-
-          {!loading && entries.length === 0 ? (
-            <Text style={[styles.empty, { color: colors.textMuted }]}>لا توجد أسرار محفوظة بعد.</Text>
-          ) : null}
-
-          {entries.map((entry) => (
-            <View key={entry.slotKey} style={[styles.row, { borderTopColor: colors.divider }]}>
-              <View style={styles.rowMain}>
-                <Text style={[styles.rowTitle, { color: colors.textPrimary }]}>{entry.label}</Text>
-                <Text style={[styles.rowMeta, { color: colors.textMuted }]}>{entry.slotKey}</Text>
-                <Text style={[styles.rowMeta, { color: colors.textSecondary }]}>
-                  الاستخدام: {entry.usesCount} من {entry.maxUses}
-                </Text>
-                <Text style={[styles.rowMeta, { color: colors.textMuted }]}>
-                  يُسمح بـ: {entry.allowedActions.join(", ") || "لا شيء"}
-                </Text>
-              </View>
-              <TouchableOpacity onPress={() => removeEntry(entry)} disabled={busy === entry.slotKey} style={styles.rowAction}>
-                <Ionicons name="trash-outline" size={18} color={colors.error} />
-              </TouchableOpacity>
-            </View>
-          ))}
-        </View>
-
-
-        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
-          <View style={styles.cardHeader}>
-            <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>الإيداعات من الخارج</Text>
-            <Text style={[styles.rowMeta, { color: colors.textMuted }]}>{pendingDeposits} بانتظار قرارك</Text>
-          </View>
-          <Text style={[styles.hint, { color: colors.textMuted }]}>
-            جهة خارجية تودع سرًا في خزنتك ولا تقرأ شيئًا منها: لا ترى ما لديك، ولا تستطيع تعديل سر موجود. ما يصل يبقى هنا حتى تقبله أنت وتحدد ما يُسمح باستخدامه فيه.
-          </Text>
-          <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>اسم الجهة (لإنشاء مفتاح إيداع)</Text>
-          <TextInput
-            value={partyLabel}
-            onChangeText={setPartyLabel}
-            placeholder="Polt"
-            placeholderTextColor={colors.textMuted}
-            style={[styles.input, { backgroundColor: colors.inputBackground, borderColor: colors.inputBorder, color: colors.textPrimary }]}
+    <SafeAreaView style={[kit.screen, { backgroundColor: colors.background }]}>
+      <ScrollView contentContainerStyle={kit.content} keyboardShouldPersistTaps="handled">
+        <View style={kit.shell}>
+          <VaultHeader
+            title="الخزنة"
+            subtitle="مفاتيحك محفوظة هنا للاستخدام بس. مفيش زرار يعرضها أو ينسخها — لا لك ولا للوكيل، وده مقصود."
+            actionLabel="الحساب"
+            onAction={() => router.push("/settings" as never)}
+            compact={width < 700}
           />
-          <TouchableOpacity
-            disabled={busy === "party"}
-            onPress={() => void createDepositParty()}
-            style={[styles.primaryButton, { backgroundColor: colors.primary, opacity: busy === "party" ? 0.6 : 1 }]}
-          >
-            <Text style={[styles.primaryButtonText, { color: colors.onPrimary }]}>
-              {busy === "party" ? "جارٍ الإنشاء…" : "إنشاء رابط تسليم مفتاح الإيداع"}
+
+          <View style={[kit.statsRow, kit.rowStyle, wide && kit.statsRowWide]}>
+            <StatTile icon="key-outline" value={String(entries.length)} label="سر محفوظ" />
+            <StatTile icon="finger-print-outline" value={String(activeGrants.length)} label="إذن شغال" />
+            <StatTile icon="arrow-down-circle-outline" value={String(pendingDeposits)} label="مستني قرارك" />
+          </View>
+
+          <SearchField value={query} onChangeText={setQuery} placeholder="دوّر على سر أو جهة" />
+
+          {error ? <Text style={[kit.errorText, { color: colors.error }]}>{error}</Text> : null}
+
+          {wide ? (
+            <View style={[kit.columns, { ...kit.rowStyle }]}>
+              <View style={kit.columnMain}>{secretsCard}{grantsCard}{requestsCard}</View>
+              <View style={kit.columnSide}>{depositsCard}</View>
+            </View>
+          ) : (
+            <View style={kit.stack}>{secretsCard}{depositsCard}{grantsCard}{requestsCard}</View>
+          )}
+
+          <View style={[kit.footer, { ...kit.rowStyle }]}>
+            <Ionicons name="lock-closed-outline" size={13} color={colors.textMuted} />
+            <Text style={[kit.footerText, { color: colors.textMuted, textAlign: kit.align }]}>
+              القيم نفسها مش موجودة في التطبيق. الخزنة بتحفظها في السيرفر، والتطبيق بيشوف الأسماء والعدّادات بس.
             </Text>
-          </TouchableOpacity>
-          {partyLink ? (
-            <View style={[styles.linkBox, { borderColor: colors.divider, backgroundColor: colors.background }]}>
-              <Text selectable style={[styles.linkText, { color: colors.textPrimary }]}>{partyLink.url}</Text>
-              <TouchableOpacity style={styles.inlineAction} onPress={() => void copyLink(partyLink.url)}>
-                <Ionicons name="copy-outline" size={16} color={colors.primary} />
-                <Text style={[styles.inlineActionText, { color: colors.primary }]}>نسخ رابط التسليم</Text>
-              </TouchableOpacity>
-              <Text style={[styles.hint, { color: colors.textMuted }]}>
-                أرسل هذا الرابط للجهة: تفتحه مرة واحدة وتنسخ المفتاح منه. ينتهي في {formatShortDate(partyLink.expiresAt)}، والمفتاح نفسه لا يظهر هنا أبدًا.
-              </Text>
-            </View>
-          ) : null}
-
-          {parties.length > 0 ? (
-            <View style={styles.form}>
-              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>مفاتيح الإيداع الصادرة</Text>
-              {parties.map((party) => (
-                <View key={party.partyId} style={[styles.row, { borderTopColor: colors.divider }]}>
-                  <View style={styles.rowMain}>
-                    <Text style={[styles.rowTitle, { color: colors.textPrimary }]}>{party.label}</Text>
-                    <Text style={[styles.rowMeta, { color: colors.textMuted }]}>
-                      أودع {party.depositCount} من {party.maxDeposits} ·{" "}
-                      {party.revokedAt ? `ملغي (${formatShortDate(party.revokedAt)})` : "ساري"}
-                    </Text>
-                  </View>
-                  {party.revokedAt ? null : (
-                    <TouchableOpacity onPress={() => void revokeParty(party)} disabled={busy === party.partyId} style={styles.rowAction}>
-                      <Ionicons name="close-circle-outline" size={18} color={colors.error} />
-                    </TouchableOpacity>
-                  )}
-                </View>
-              ))}
-            </View>
-          ) : null}
-
-          {!loading && deposits.length === 0 ? (
-            <Text style={[styles.empty, { color: colors.textMuted }]}>لم يصل أي إيداع بعد.</Text>
-          ) : null}
-          {deposits.map((deposit) => (
-            <View key={deposit.depositId} style={[styles.row, { borderTopColor: colors.divider }]}>
-              <View style={styles.rowMain}>
-                <Text style={[styles.rowTitle, { color: colors.textPrimary }]}>{deposit.service} — {deposit.account}</Text>
-                <Text style={[styles.rowMeta, { color: colors.textMuted }]}>
-                  من {deposit.partyLabel} · {formatShortDate(deposit.createdAt)} · {deposit.valueLength} حرفًا ·{" "}
-                  {deposit.state === "pending" ? "بانتظار قرارك" : deposit.state === "adopted" ? "مقبول" : "محذوف"}
-                </Text>
-                {deposit.note ? <Text style={[styles.rowMeta, { color: colors.textMuted }]}>{deposit.note}</Text> : null}
-                {adoptFor === deposit.depositId ? (
-                  <View style={styles.form}>
-                    <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>اسمه في خزنتك</Text>
-                    <TextInput
-                      value={adoptSlot}
-                      onChangeText={setAdoptSlot}
-                      autoCapitalize="none"
-                      style={[styles.input, { backgroundColor: colors.inputBackground, borderColor: colors.inputBorder, color: colors.textPrimary }]}
-                    />
-                    <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>ما يُسمح باستخدامه فيه (مفصول بفواصل)</Text>
-                    <TextInput
-                      value={adoptActions}
-                      onChangeText={setAdoptActions}
-                      placeholder="openai.chat"
-                      placeholderTextColor={colors.textMuted}
-                      autoCapitalize="none"
-                      style={[styles.input, { backgroundColor: colors.inputBackground, borderColor: colors.inputBorder, color: colors.textPrimary }]}
-                    />
-                    <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>أقصى عدد مرات استخدام</Text>
-                    <TextInput
-                      value={adoptUses}
-                      onChangeText={setAdoptUses}
-                      keyboardType="number-pad"
-                      style={[styles.input, { backgroundColor: colors.inputBackground, borderColor: colors.inputBorder, color: colors.textPrimary }]}
-                    />
-                    <TouchableOpacity
-                      disabled={busy === deposit.depositId}
-                      onPress={() => void adopt(deposit)}
-                      style={[styles.primaryButton, { backgroundColor: colors.primary, opacity: busy === deposit.depositId ? 0.6 : 1 }]}
-                    >
-                      <Text style={[styles.primaryButtonText, { color: colors.onPrimary }]}>قبول في خزنتي</Text>
-                    </TouchableOpacity>
-                  </View>
-                ) : null}
-              </View>
-              {deposit.state === "pending" ? (
-                <View>
-                  <TouchableOpacity onPress={() => startAdopt(deposit)} style={styles.rowAction}>
-                    <Ionicons name="checkmark-circle-outline" size={18} color={colors.primary} />
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={() => void discard(deposit)} disabled={busy === deposit.depositId} style={styles.rowAction}>
-                    <Ionicons name="trash-outline" size={18} color={colors.error} />
-                  </TouchableOpacity>
-                </View>
-              ) : null}
-            </View>
-          ))}
-        </View>
-        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
-          <View style={styles.cardHeader}>
-            <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>الأذونات ({activeGrants.length} سارية)</Text>
           </View>
-          {!loading && grants.length === 0 ? (
-            <Text style={[styles.empty, { color: colors.textMuted }]}>لم يُمنح أي إذن استخدام بعد.</Text>
-          ) : null}
-          {grants.map((grant) => (
-            <View key={grant.grantId} style={[styles.row, { borderTopColor: colors.divider }]}>
-              <View style={styles.rowMain}>
-                <Text style={[styles.rowTitle, { color: colors.textPrimary }]}>
-                  {grant.label} — {grant.actionKey}
-                </Text>
-                <Text style={[styles.rowMeta, { color: colors.textSecondary }]}>
-                  {grant.scope === "once" ? "مرة واحدة" : "دائمًا"} · استُخدم {grant.usesCount} من {grant.usesLimit} · {STATUS_LABEL[grant.status]}
-                </Text>
-              </View>
-              {grant.status === "active" ? (
-                <TouchableOpacity onPress={() => revoke(grant)} disabled={busy === grant.grantId} style={styles.rowAction}>
-                  <Ionicons name="close-circle-outline" size={18} color={colors.error} />
-                </TouchableOpacity>
-              ) : null}
-            </View>
-          ))}
-        </View>
-
-        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
-          <View style={styles.cardHeader}>
-            <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>سجل الطلبات</Text>
-          </View>
-          {!loading && requests.length === 0 ? (
-            <Text style={[styles.empty, { color: colors.textMuted }]}>لا توجد طلبات إذن.</Text>
-          ) : null}
-          {requests.map((request) => (
-            <View key={request.requestId} style={[styles.row, { borderTopColor: colors.divider }]}>
-              <View style={styles.rowMain}>
-                <Text style={[styles.rowTitle, { color: colors.textPrimary }]}>
-                  {request.label} — {request.actionKey}
-                </Text>
-                <Text style={[styles.rowMeta, { color: colors.textMuted }]}>
-                  {request.state === "once" ? "سُمح مرة واحدة" : request.state === "always" ? "سُمح دائمًا" : request.state === "denied" ? "رُفض" : request.state === "open" ? "بانتظار ردك" : "منتهي"}
-                </Text>
-              </View>
-            </View>
-          ))}
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -525,34 +580,54 @@ function formatShortDate(value: string): string {
   return date.toLocaleDateString("ar-EG", { day: "numeric", month: "long" });
 }
 
-function createStyles(colors: ThemePalette, isArabic: boolean) {
-  return StyleSheet.create({
-    screen: { flex: 1 },
-    content: { padding: 16, gap: 14, paddingBottom: 40 },
-    center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 14, padding: 24 },
-    header: { borderBottomWidth: StyleSheet.hairlineWidth, paddingBottom: 12, gap: 6 },
-    title: { fontSize: 22, fontWeight: "800", textAlign: isArabic ? "right" : "left" },
-    subtitle: { fontSize: 13, lineHeight: 20, textAlign: isArabic ? "right" : "left" },
-    spinner: { marginTop: 8 },
-    error: { textAlign: "center" },
-    card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 14, padding: 14, gap: 10 },
-    cardHeader: { flexDirection: isArabic ? "row-reverse" : "row", alignItems: "center", justifyContent: "space-between" },
-    cardTitle: { fontSize: 16, fontWeight: "700" },
-    inlineAction: { flexDirection: "row", alignItems: "center", gap: 4 },
-    inlineActionText: { fontSize: 13, fontWeight: "700" },
-    form: { gap: 8 },
-    fieldLabel: { fontSize: 12, fontWeight: "600" },
-    input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
-    hint: { fontSize: 11, lineHeight: 17 },
-    empty: { fontSize: 13, textAlign: isArabic ? "right" : "left" },
-    row: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 10, flexDirection: isArabic ? "row-reverse" : "row", alignItems: "flex-start", gap: 10 },
-    rowMain: { flex: 1, gap: 2 },
-    rowTitle: { fontSize: 14, fontWeight: "700", textAlign: isArabic ? "right" : "left" },
-    rowMeta: { fontSize: 12, textAlign: isArabic ? "right" : "left" },
-    rowAction: { padding: 6 },
-    linkBox: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, padding: 10, gap: 8 },
-    linkText: { fontSize: 12, fontFamily: "monospace", textAlign: "left" },
-    primaryButton: { borderRadius: 12, paddingVertical: 12, alignItems: "center", marginTop: 4 },
-    primaryButtonText: { fontSize: 14, fontWeight: "800" },
-  });
+const kitStyles = StyleSheet.create({
+  screen: { flex: 1 },
+  centered: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12, padding: 24 },
+  centerTitle: { fontSize: 19, fontWeight: "800", textAlign: "center" },
+  centerBody: { fontSize: 12.5, lineHeight: 19, textAlign: "center", maxWidth: 360 },
+  errorText: { fontSize: 12.5, textAlign: "center" },
+  loadingBlock: { alignItems: "center", gap: 8, paddingVertical: 20 },
+  form: { gap: 10, paddingTop: 4 },
+  field: { gap: 6 },
+  inlineForm: { alignItems: "center", gap: 8 },
+  inlineInput: { flex: 1, minWidth: 0 },
+  actionRow: { alignItems: "center", gap: 8, flexWrap: "wrap", paddingTop: 2 },
+  row: { alignItems: "center", gap: 12, paddingVertical: 13, flexDirection: "row-reverse" },
+  entryRow: { gap: 8, paddingVertical: 13 },
+  entryHead: { alignItems: "center", gap: 12 },
+  entryTitleBlock: { flex: 1, alignItems: "center", gap: 8, minWidth: 0 },
+  statsRowWide: { maxWidth: 720 },
+  rowStack: { gap: 6, paddingVertical: 13 },
+  rowMain: { flex: 1, gap: 6, minWidth: 0 },
+  rowTitleLine: { alignItems: "center", gap: 8, flexWrap: "wrap" },
+  rowTitle: { fontSize: 14.5, fontWeight: "800", flexShrink: 1 },
+  rowCode: { fontSize: 11, fontFamily: "monospace" },
+  rowMeta: { fontSize: 11.5, lineHeight: 17 },
+  monogram: { width: 38, height: 38, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  monogramText: { fontSize: 15, fontWeight: "800" },
+  meterWrap: { paddingHorizontal: 1 },
+  chipRow: { alignItems: "center", gap: 6, flexWrap: "wrap" },
+  subSection: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 12, gap: 10, marginTop: 2 },
+  subTitle: { fontSize: 13, fontWeight: "800" },
+  linkBox: { borderWidth: 1, borderRadius: 12, padding: 12, gap: 8 },
+  linkLabel: { fontSize: 11, fontWeight: "700" },
+  linkText: { fontSize: 11.5, fontFamily: "monospace", textAlign: "left" },
+  statsRow: { gap: 10 },
+  columns: { alignItems: "flex-start", gap: 14 },
+  columnMain: { flex: 1.65, gap: 14, minWidth: 0 },
+  columnSide: { flex: 1, gap: 14, minWidth: 0 },
+  stack: { gap: 14 },
+  footer: { alignItems: "center", gap: 8, paddingTop: 6, paddingHorizontal: 4 },
+  footerText: { fontSize: 11, lineHeight: 17, flex: 1 },
+});
+
+function useVaultScreenStyles() {
+  const { styles, align, rowStyle } = useVaultKit();
+  return useMemo(() => ({
+    ...styles,
+    ...kitStyles,
+    row: { ...kitStyles.row, ...rowStyle },
+    align,
+    rowStyle,
+  }), [styles, align, rowStyle]);
 }

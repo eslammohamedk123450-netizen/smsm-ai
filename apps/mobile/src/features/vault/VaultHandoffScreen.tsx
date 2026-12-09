@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSearchParams } from "expo-router";
-import * as Clipboard from "expo-clipboard";
 import { Ionicons } from "@expo/vector-icons";
 import { PremiumText as Text } from "../../components/ui/PremiumText";
+import { AppLogo } from "../../components/ui/AppLogo";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { useAppLocale } from "../../theme/LocaleProvider";
-import { useToast } from "../../components/ui/Toast";
+import { CopyControl, PrimaryButton, useVaultKit } from "./vault-ui";
 import { vaultService, type VaultHandoffPreview } from "./vault-service";
 
 /**
@@ -19,7 +19,7 @@ export default function VaultHandoffScreen() {
   const { token } = useLocalSearchParams<{ token: string }>();
   const { colors } = useSulyTheme();
   const { isArabic } = useAppLocale();
-  const { show } = useToast();
+  const kit = useVaultKit();
   const styles = useMemo(() => createStyles(colors, isArabic), [colors, isArabic]);
 
   const [preview, setPreview] = useState<VaultHandoffPreview | null>(null);
@@ -56,37 +56,66 @@ export default function VaultHandoffScreen() {
     }
   }, [busy, token]);
 
+  const shell = (children: React.ReactNode) => (
+    <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <View style={styles.shell}>{children}</View>
+      </ScrollView>
+    </SafeAreaView>
+  );
+
+  const card = (children: React.ReactNode, accent?: "ok" | "warn") => (
+    <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
+      <View style={[styles.brandRow, { ...kit.rowStyle }]}>
+        <AppLogo size={44} />
+        <View style={styles.brandText}>
+          <Text style={[styles.brandName, { color: colors.textPrimary, textAlign: kit.align }]}>SULY</Text>
+          <Text style={[styles.eyebrow, { color: colors.textMuted, textAlign: kit.align }]}>تسليم بيانات اعتماد</Text>
+        </View>
+      </View>
+      {accent ? (
+        <View style={[styles.statusPill, { ...kit.rowStyle, backgroundColor: colors.surfaceElevated }]}>
+          <Ionicons name={accent === "ok" ? "lock-open-outline" : "lock-closed-outline"} size={12} color={colors.textSecondary} />
+          <Text style={[styles.statusPillText, { color: colors.textSecondary }]}>{accent === "ok" ? "رابط لمرة واحدة" : "الرابط مقفول"}</Text>
+        </View>
+      ) : null}
+      {children}
+    </View>
+  );
+
   if (loading) {
-    return (
-      <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
-        <ActivityIndicator style={styles.spinner} color={colors.primary} />
-      </SafeAreaView>
+    return shell(
+      <View style={styles.centerBlock}>
+        <ActivityIndicator color={colors.primary} />
+        <Text style={[styles.body, { color: colors.textMuted, textAlign: "center" }]}>بنجهّز الرابط…</Text>
+      </View>,
     );
   }
 
   if (opened) {
-    return (
-      <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
-        <ScrollView contentContainerStyle={styles.content}>
-          <Text style={[styles.title, { color: colors.textPrimary }]}>{opened.label || "بيانات الاعتماد"}</Text>
-          <Text style={[styles.body, { color: colors.textSecondary }]}>
-            انسخ القيمة الآن. هذا الرابط انتهى بعد العرض، ولا يمكن فتحه مرة أخرى.
-          </Text>
-          <View style={[styles.valueBox, { borderColor: colors.divider, backgroundColor: colors.surface }]}>
-            <Text selectable style={[styles.value, { color: colors.textPrimary }]}>{opened.value}</Text>
-            <TouchableOpacity
-              style={styles.inlineAction}
-              onPress={() => { void Clipboard.setStringAsync(opened.value); show("تم النسخ.", "success"); }}
-            >
-              <Ionicons name="copy-outline" size={16} color={colors.primary} />
-              <Text style={[styles.inlineActionText, { color: colors.primary }]}>نسخ</Text>
-            </TouchableOpacity>
+    return shell(
+      card(
+        <>
+          <View style={[styles.iconTile, { backgroundColor: colors.surfaceElevated }]}>
+            <Ionicons name="checkmark-circle-outline" size={24} color={colors.textPrimary} />
           </View>
-          <Text style={[styles.hint, { color: colors.textMuted }]}>
-            احفظها في مكان آمن. لا تضعها في محادثة، ولا ترسلها مرة أخرى عبر هذه الصفحة.
+          <Text style={[styles.title, { color: colors.textPrimary, textAlign: kit.align }]}>{opened.label || "بيانات الاعتماد"}</Text>
+          <Text style={[styles.body, { color: colors.textSecondary, textAlign: kit.align }]}>
+            انسخ القيمة دلوقتي. الرابط خلص بعد العرض ده ومش هيفتح تاني.
           </Text>
-        </ScrollView>
-      </SafeAreaView>
+          <View style={[styles.valueBox, { borderColor: colors.divider, backgroundColor: colors.background }]}>
+            <Text selectable style={[styles.value, { color: colors.textPrimary }]}>{opened.value}</Text>
+          </View>
+          <CopyControl value={opened.value} label="انسخ القيمة" />
+          <View style={[styles.noteRow, { ...kit.rowStyle, backgroundColor: colors.surfaceElevated }]}>
+            <Ionicons name="alert-circle-outline" size={14} color={colors.textSecondary} />
+            <Text style={[styles.noteText, { color: colors.textSecondary, textAlign: kit.align }]}>
+              متحطهاش في شات، ومتبعتهاش تاني من الصفحة دي.
+            </Text>
+          </View>
+        </>,
+        "ok",
+      ),
     );
   }
 
@@ -96,54 +125,65 @@ export default function VaultHandoffScreen() {
       : preview.state === "opened"
         ? "هذا الرابط استُخدم من قبل ولا يفتح مرة أخرى."
         : "انتهت صلاحية هذا الرابط. اطلب رابطًا جديدًا.";
-    return (
-      <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
-        <View style={styles.center}>
-          <Ionicons name="lock-closed-outline" size={34} color={colors.textMuted} />
-          <Text style={[styles.title, { color: colors.textPrimary }]}>الرابط لا يعمل</Text>
-          <Text style={[styles.body, { color: colors.textSecondary }]}>{reason}</Text>
-        </View>
-      </SafeAreaView>
+    return shell(
+      card(
+        <>
+          <View style={[styles.iconTile, { backgroundColor: colors.surfaceElevated }]}>
+            <Ionicons name="lock-closed-outline" size={24} color={colors.textSecondary} />
+          </View>
+          <Text style={[styles.title, { color: colors.textPrimary, textAlign: kit.align }]}>الرابط مش شغال</Text>
+          <Text style={[styles.body, { color: colors.textSecondary, textAlign: kit.align }]}>{reason}</Text>
+          <Text style={[styles.hint, { color: colors.textMuted, textAlign: kit.align }]}>
+            لو محتاج القيمة، اطلب من صاحب الخزنة رابط جديد.
+          </Text>
+        </>,
+        "warn",
+      ),
     );
   }
 
-  return (
-    <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
-      <ScrollView contentContainerStyle={styles.content}>
-        <Text style={[styles.title, { color: colors.textPrimary }]}>تسليم بيانات اعتماد</Text>
-        <Text style={[styles.body, { color: colors.textSecondary }]}>
-          {preview.label ? `الرابط يسلّم: ${preview.label}.` : "الرابط يسلّم بيانات اعتماد."} يُفتح مرة واحدة فقط، وبعد العرض ينتهي.
+  return shell(
+    card(
+      <>
+        <Text style={[styles.title, { color: colors.textPrimary, textAlign: kit.align }]}>
+          {preview.label ? `الرابط يسلّم: ${preview.label}` : "الرابط يسلّم بيانات اعتماد"}
         </Text>
-        {error ? <Text style={[styles.error, { color: colors.error }]}>{error}</Text> : null}
-        <TouchableOpacity
-          disabled={busy}
-          onPress={() => void open()}
-          style={[styles.primaryButton, { backgroundColor: colors.primary, opacity: busy ? 0.6 : 1 }]}
-        >
-          <Text style={[styles.primaryButtonText, { color: colors.onPrimary }]}>
-            {busy ? "جارٍ الفتح…" : "إظهار القيمة"}
-          </Text>
-        </TouchableOpacity>
-      </ScrollView>
-    </SafeAreaView>
+        <Text style={[styles.body, { color: colors.textSecondary, textAlign: kit.align }]}>
+          الرابط يفتح مرة واحدة بس. أول ما تدوس، القيمة تظهرلك وتنسخها، وبعدها الرابط ينتهي للأبد.
+        </Text>
+        {error ? <Text style={[styles.error, { color: colors.error, textAlign: kit.align }]}>{error}</Text> : null}
+        <PrimaryButton label="إظهار القيمة" onPress={() => void open()} loading={busy} />
+        <Text style={[styles.hint, { color: colors.textMuted, textAlign: kit.align }]}>
+          لو مش متأكد إن الرابط ده جاي من صاحب الخزنة، اقفله ومتدوسش.
+        </Text>
+      </>,
+      "ok",
+    ),
   );
 }
 
 function createStyles(colors: ThemePalette, isArabic: boolean) {
+  const align = isArabic ? "right" as const : "left" as const;
   return StyleSheet.create({
     screen: { flex: 1 },
-    content: { padding: 16, gap: 14, paddingBottom: 40 },
-    center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 14, padding: 24 },
-    title: { fontSize: 22, fontWeight: "800", textAlign: isArabic ? "right" : "left" },
-    body: { fontSize: 13, lineHeight: 20, textAlign: isArabic ? "right" : "left" },
-    hint: { fontSize: 11, lineHeight: 17, textAlign: isArabic ? "right" : "left" },
-    spinner: { marginTop: 8 },
-    error: { textAlign: "center" },
-    valueBox: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, padding: 12, gap: 8 },
-    value: { fontSize: 13, fontFamily: "monospace", textAlign: "left" },
-    inlineAction: { flexDirection: "row", alignItems: "center", gap: 4 },
-    inlineActionText: { fontSize: 13, fontWeight: "700" },
-    primaryButton: { borderRadius: 12, paddingVertical: 12, alignItems: "center", marginTop: 4 },
-    primaryButtonText: { fontSize: 14, fontWeight: "800" },
+    content: { flexGrow: 1, justifyContent: "center", paddingHorizontal: 16, paddingVertical: 32 },
+    shell: { width: "100%", maxWidth: 520, alignSelf: "center" },
+    centerBlock: { alignItems: "center", gap: 10, paddingVertical: 40 },
+    card: { borderWidth: 1, borderRadius: 20, padding: 20, gap: 12 },
+    brandRow: { alignItems: "center", gap: 12, paddingBottom: 2 },
+    brandText: { gap: 2, flex: 1, minWidth: 0 },
+    brandName: { fontSize: 16, fontWeight: "900", letterSpacing: 1.5 },
+    eyebrow: { fontSize: 11, fontWeight: "600" },
+    statusPill: { alignSelf: "flex-start", alignItems: "center", gap: 5, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4 },
+    statusPillText: { fontSize: 10.5, fontWeight: "700" },
+    iconTile: { width: 46, height: 46, borderRadius: 15, alignItems: "center", justifyContent: "center" },
+    title: { fontSize: 19, fontWeight: "800", lineHeight: 27 },
+    body: { fontSize: 13, lineHeight: 21 },
+    hint: { fontSize: 11.5, lineHeight: 18 },
+    error: { fontSize: 12.5 },
+    valueBox: { borderWidth: 1, borderRadius: 12, padding: 12 },
+    value: { fontSize: 12.5, fontFamily: "monospace", textAlign: align },
+    noteRow: { alignItems: "center", gap: 8, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10 },
+    noteText: { fontSize: 11.5, lineHeight: 17, flex: 1 },
   });
 }
