@@ -631,6 +631,8 @@ def normalise_shot(item, idx, seconds):
     carries an audio track - the clip's own sound trimmed to its window, or silence for a still -
     so the timeline always has something to join.
     """
+    if item.get("shape") == "compare":
+        return compare_shot(item, idx, seconds)
     src = os.path.join(WORK, os.path.basename(item["file"]))
     dst = os.path.join(TMP, "s%02d.mp4" % idx)
     frames = max(2, int(round(seconds * FPS)))
@@ -678,6 +680,182 @@ def normalise_shot(item, idx, seconds):
     cmd += ["-c:v", "libx264", "-crf", "16", "-preset", "veryfast", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "192k", "-ar", "48000", dst]
     run(cmd, "shot_failed")
+    return dst
+
+
+# ----------------------------------------------------------------------------- shot shapes
+#
+# A timeline item may carry "shape". Without one it is the plain shot it always was. Two shapes
+# add things a plain shot with a caption cannot do:
+#   "stat":    a figure that counts up over the shot ("320+ عميل راضي"). The shot keeps its slow zoom,
+#              the number is drawn over it, and the shade behind it is measured like a caption's.
+#   "compare": before / after on one frame. "before_file" is revealed on the right (Arabic reads
+#              right to left), "file" on the left, and a divider sweeps across.
+
+ARABIC_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+
+
+def format_figure(n, arabic=True):
+    s = "{:,}".format(int(round(n))).replace(",", "،" if arabic else ",")
+    return s.translate(ARABIC_DIGITS) if arabic else s
+
+
+def stat_frames(item, out_dir, seconds, bg_probe=None):
+    """A count-up figure with a label under it, centred on the shot. Returns (dir, n, x, y)."""
+    try:
+        value = float(item.get("value"))
+    except (TypeError, ValueError):
+        return None
+    if not 0 <= value <= 10 ** 12:
+        return None
+    arabic = str(item.get("digits") or "arabic").lower() != "latin"
+    suffix = str(item.get("suffix") or "").strip()[:6]
+    label = str(item.get("label") or "").strip()[:60]
+    margin = 60
+
+    def fig_tile(text, size):
+        return word_bitmap(text, font("bold", size), CREAM, pad=26, blur=16, shadow_alpha=190, shadow_dy=10)
+
+    final = format_figure(value, arabic) + suffix
+    size = 240
+    while size > 80:
+        probe_t = fig_tile(final, size)
+        if probe_t.width <= W - 2 * margin:
+            break
+        size -= 12
+    lab = None
+    if label:
+        ls = 64
+        while ls > 34:
+            lab = word_bitmap(label, font("medium", ls), CREAM, pad=20, blur=12, shadow_alpha=180)
+            if lab.width <= W - 2 * margin:
+                break
+            ls -= 4
+    fig_h = fig_tile(final, size).height
+    rule_h = 8 if lab else 0
+    gap = 26
+    block_h = fig_h + ((gap + rule_h + gap + lab.height) if lab else 0)
+    block_w = max(fig_tile(final, size).width, lab.width if lab else 0)
+    cx = W // 2
+    top_y = int(H * 0.42 - block_h / 2)
+
+    peak = 0.0
+    probe = probe_frame(bg_probe[0], bg_probe[1]) if bg_probe else None
+    if probe is not None:
+        box = (cx - block_w // 2, top_y, cx + block_w // 2, top_y + block_h)
+        level = region_level(probe, box)
+        limit = bg_limit(CREAM)
+        if level > limit:
+            peak = 1.0 - limit / float(level)
+    # one even shade over the whole frame (a block-sized one would show its edge), feathered
+    # towards the corners so it reads as a vignette rather than a veil
+    shade = Image.new("L", (W, H), 255)
+    if peak > 0.01:
+        yy = Image.radial_gradient("L").resize((W, H), Image.BICUBIC)  # 0 centre -> 255 edge
+        shade = yy.point(lambda v: int(255 * peak * (0.82 + 0.18 * v / 255.0)))
+    scrim = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    if peak > 0.01:
+        scrim.putalpha(shade)
+
+    total = max(1, int(round(seconds * FPS)))
+    out_fade = 12
+    count_frames = int(1.6 * FPS)
+    os.makedirs(out_dir, exist_ok=True)
+    cache = {}
+    for f in range(total):
+        fade = 1.0 - ease_out((f - (total - out_fade)) / float(out_fade))
+        presence = min(1.0, ease_out((f - 2) / 8.0)) * fade
+        frame = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        if presence > 0.01 and peak > 0.01:
+            frame.alpha_composite(alpha_scale(scrim, presence))
+        k = ease_out((f - 6) / float(count_frames))
+        shown = value * k
+        text = format_figure(shown, arabic) + suffix
+        if text not in cache:
+            cache.clear()
+            cache[text] = fig_tile(text, size)
+        tile = cache[text]
+        rise = int(round((1.0 - min(1.0, ease_out((f - 4) / 12.0))) * 30))
+        if presence > 0.01:
+            frame.alpha_composite(alpha_scale(tile, presence),
+                                  (cx - tile.width // 2, top_y + rise))
+            if lab:
+                ry = top_y + fig_h + gap
+                grow = ease_out((f - 14) / 14.0)
+                rw = int(min(block_w, 360) * grow)
+                if rw > 0:
+                    frame.alpha_composite(Image.new("RGBA", (rw, rule_h), ACCENT + (int(235 * presence),)),
+                                          (cx - rw // 2, ry))
+                la = ease_out((f - 18) / 12.0) * presence
+                if la > 0.01:
+                    frame.alpha_composite(alpha_scale(lab, la),
+                                          (cx - lab.width // 2, ry + rule_h + gap + int((1 - la) * 14)))
+        frame.save(os.path.join(out_dir, "f%04d.png" % f))
+    return (out_dir, total, 0, 0)
+
+
+def _cover_image(path):
+    im = Image.open(path).convert("RGB")
+    s = max(W / float(im.width), H / float(im.height))
+    im = im.resize((int(math.ceil(im.width * s)), int(math.ceil(im.height * s))), Image.LANCZOS)
+    x, y = (im.width - W) // 2, (im.height - H) // 2
+    return im.crop((x, y, x + W, y + H))
+
+
+def _pill(text, size=46):
+    t = word_bitmap(text, font("bold", size), CREAM, pad=0, blur=1, shadow_alpha=0, shadow_dy=0)
+    pw, ph = t.width + 56, t.height + 30
+    pill = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+    ImageDraw.Draw(pill).rounded_rectangle((0, 0, pw - 1, ph - 1), radius=ph // 2, fill=INK + (210,))
+    pill.alpha_composite(t, ((pw - t.width) // 2, (ph - t.height) // 2))
+    return pill
+
+
+def compare_shot(item, idx, seconds):
+    """Before / after, built frame by frame and piped to ffmpeg. Same output contract as normalise_shot."""
+    after = os.path.join(WORK, os.path.basename(item["file"]))
+    before = os.path.join(WORK, os.path.basename(item.get("before_file") or ""))
+    if not os.path.isfile(before) or not os.path.isfile(after):
+        fail("compare_needs_two_images")
+    a, b = _cover_image(after), _cover_image(before)
+    dst = os.path.join(TMP, "s%02d.mp4" % idx)
+    frames = max(2, int(round(seconds * FPS)))
+    lab_before = _pill(str(item.get("before_label") or "قبل")[:14])
+    lab_after = _pill(str(item.get("after_label") or "بعد")[:14])
+    hold_in, hold_out = int(0.9 * FPS), int(0.9 * FPS)
+    sweep = max(1, frames - hold_in - hold_out)
+    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+           "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx%d" % (W, H), "-r", str(FPS), "-i", "-",
+           "-f", "lavfi", "-t", "%0.3f" % seconds, "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
+           "-map", "0:v", "-map", "1:a", "-frames:v", str(frames),
+           "-c:v", "libx264", "-crf", "16", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+           "-c:a", "aac", "-b:a", "192k", "-ar", "48000", dst]
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    margin = 54
+    for f in range(frames):
+        k = min(1.0, max(0.0, (f - hold_in) / float(sweep)))
+        k = k * k * (3 - 2 * k)  # smoothstep: slow at both ends
+        dx = int(round(k * W))  # after (left of the divider) grows from nothing to the full frame
+        frame = b.copy()
+        if dx > 0:
+            frame.paste(a.crop((0, 0, dx, H)), (0, 0))
+        im = frame.convert("RGBA")
+        if 0 < dx < W:
+            d = ImageDraw.Draw(im)
+            d.rectangle((dx - 3, 0, dx + 3, H), fill=CREAM + (255,))
+            cy, r = H // 2, 34
+            d.ellipse((dx - r, cy - r, dx + r, cy + r), fill=CREAM + (255,), outline=INK + (255,), width=4)
+            d.polygon([(dx - 8, cy), (dx + 4, cy - 12), (dx + 4, cy + 12)], fill=INK + (255,))
+        # each label shows while its side still has room for it
+        if (W - dx) > lab_before.width + 2 * margin:
+            im.alpha_composite(lab_before, (W - margin - lab_before.width, margin + 120))
+        if dx > lab_after.width + 2 * margin:
+            im.alpha_composite(lab_after, (margin, margin + 120))
+        p.stdin.write(im.convert("RGB").tobytes())
+    p.stdin.close()
+    err = p.stderr.read().decode("utf-8", "ignore")
+    if p.wait() != 0:
+        fail("shot_failed " + err[-400:])
     return dst
 
 
@@ -756,8 +934,11 @@ def main():
     # captions live inside their own shot's window
     endcard_start = max(0.0, total - 3.0) if str(spec.get("brand") or "").strip() else total
     for i, it in enumerate(tl):
+        shape = it.get("shape")
         text = str(it.get("caption") or "").strip()
-        if not text:
+        if shape == "compare":
+            continue  # the comparison draws its own labels
+        if not text and shape != "stat":
             continue
         if i == 0 and str(spec.get("title") or "").strip():
             continue  # the opening headline owns the first shot
@@ -765,8 +946,12 @@ def main():
         dur = min(max(0.8, secs[i] - T * 0.9), room)
         if dur < 0.9:
             continue
-        block = caption_frames(text[:70], os.path.join(TMP, "cap%d" % i), dur,
-                               bg_probe=(shots[i], 0.30 + dur / 2.0))
+        if shape == "stat":
+            block = stat_frames(it, os.path.join(TMP, "cap%d" % i), dur,
+                                bg_probe=(shots[i], 0.30 + min(dur, 1.8)))
+        else:
+            block = caption_frames(text[:70], os.path.join(TMP, "cap%d" % i), dur,
+                                   bg_probe=(shots[i], 0.30 + dur / 2.0))
         if not block:
             continue
         d, n, bx, by = block

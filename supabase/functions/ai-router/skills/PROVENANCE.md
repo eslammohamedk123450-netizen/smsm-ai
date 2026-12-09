@@ -73,6 +73,16 @@ copied word for word from the Studio entries.
      When the shot is already dark enough the shade is not drawn at all. Measured on rendered
      frames of the test reel: main line 10.9:1, kicker 6.6:1.
 
+8. **`studio/montage/render.py` shot shapes.** A timeline item may carry `shape`. `stat` counts a
+   figure up over the shot (Arabic-Indic digits by default, `digits: "latin"` to switch) with a label
+   under it; the shade behind it is measured from the rendered frame like a caption's, so the figure
+   holds 4.5:1 on a bright shot. `compare` puts `before_file` (right, Arabic reads right to left) and
+   `file` (left) on one frame with a divider that sweeps across. Its labels sit on opaque ink pills,
+   so their contrast does not depend on the footage. No new dependency: Pillow and ffmpeg only.
+   The thousands separator is the Arabic comma, because Tajawal has no glyph for U+066C and drew a box.
+   `render.py` is Python run at render time, not part of the ai-router bundle, so a change to it
+   leaves `deploy-artifacts/ai-router.bundle.js` byte-identical and needs no function deploy.
+
 ## Daytona is a machine, not a dependency
 
 `daytona_render.ts` and `motion_render.ts` only create a sandbox from a snapshot, upload the inputs,
