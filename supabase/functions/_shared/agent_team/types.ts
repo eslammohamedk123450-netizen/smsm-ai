@@ -8,7 +8,7 @@
  * one budget for the whole run.
  */
 
-export type TeamMemberRole = "coordinator" | "specialist";
+export type TeamMemberRole = "coordinator" | "specialist" | "reviewer";
 
 export type TeamMember = {
   id: string;
@@ -21,6 +21,8 @@ export type TeamMember = {
   jobKey: string;
   /** What the member is asked to do, in the user's language. */
   job: string;
+  /** Who this member is: voice, habits, what it cares about. Injected into its brief. */
+  personality?: string;
   /** Narrowed view of the team's tools. A member can never exceed the team. */
   toolScopes: string[];
   skills: string[];
@@ -118,11 +120,26 @@ export type JoinedResult = {
   attribution: Array<{ memberId: string; memberName: string; slotKey: string; status: MemberOutcomeStatus; note: string }>;
   /** Plain-language note about work that did not finish, or null. */
   caveat: string | null;
+  /** The reviewer's line, when the team has a reviewer. */
+  reviewLine?: string;
+};
+
+export type ReviewVerdict = "approve" | "revise";
+
+export type ReviewFinding = { code: string; note: string };
+
+export type ReviewResult = {
+  verdict: ReviewVerdict;
+  findings: ReviewFinding[];
+  reviewedBody: string;
 };
 
 export type TeamRunResult = {
   runId: string;
   status: TeamRunStatus;
+  /** Every review round, in order, so the person can see the work was checked. */
+  reviews: ReviewResult[];
+  rounds: number;
   outcomes: MemberOutcome[];
   conflicts: Conflict[];
   budget: { total: number; spent: number; remaining: number };

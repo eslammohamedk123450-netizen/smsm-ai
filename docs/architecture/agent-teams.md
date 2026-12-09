@@ -83,6 +83,26 @@ either way, because they are what makes the result auditable.
 What the user sees is only the joined result. The parts stay on the board for
 when he asks "who did what".
 
+**Review.** A team member with the reviewer role reads the joined deliverable
+before anyone sees it, and refuses it if it does not meet the standard. The
+checks are real and each one is something a person would send back: a price
+asked for and missing, fewer points than requested, formal Arabic when the
+person asked for Egyptian, a placeholder left in, a technical name leaking into
+the text, a document that is simply too long. The reviewer never sees the chat,
+only the request and the deliverable, and it is never given a part of the work,
+so it is never checking its own output.
+
+When the reviewer refuses, only the members who wrote the refused artifact
+revise it — the researcher does not re-run because the copy had a problem — and
+the revision is bounded (`maxReviewRounds`, default one). Work the reviewer
+still refuses is not reported as finished: the run closes `partial` and the
+person is told what is wrong in one line. A team with no reviewer says nothing
+about a review it did not run.
+
+`docs/examples/agent-team-run/` holds one real run: two people working at the
+same time, a first draft refused for a missing price and formal Arabic, one
+revision, and an approval.
+
 ## 4. How they talk: a task board, not a transcript and not mailboxes
 
 One shared, append-only board (`agent_team_board`), plus a claim table
@@ -275,7 +295,7 @@ they come after the single-user team works.
 
 ## 10. What the slice proves
 
-`supabase/functions/_shared/agent_team/team_run_test.ts`, 14 tests, all green:
+31 tests across three files, all green. `team_run_test.ts`, 14:
 
 - two members with different parts are in flight at the same moment (a barrier
   that only releases when both have started, so a sequential run fails);
@@ -298,6 +318,12 @@ they come after the single-user team works.
 
 `scripts/agent-team-demo.ts` runs the same mechanism end to end with no keys and
 no database: division, interleaved work, board, joined deliverable, budget.
+
+`review_round_test.ts`, 7 tests, prove the review gate: a real defect refused
+and fixed in one revision, the reviewer owning no part of the work, only the
+member who wrote the refused artifact revising, a still-refused run not reported
+as finished, bounded revision passes, the checks themselves, and a team with no
+reviewer claiming no review.
 
 `peer_approvals_test.ts`, 10 more tests, prove the cross-user approval model:
 nothing delivered without approval, work prepared but not sent, a standing

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>فريق صفحة الخدمة</title>
+<style>
+  :root { color-scheme: light; }
+  body { margin: 0; padding: 32px 24px 48px; background: #f6f5f1; color: #1b1b18;
+         font-family: "Noto Naskh Arabic", "Amiri", "Segoe UI", Tahoma, sans-serif; }
+  .card { max-width: 720px; margin: 0 auto; background: #fff; border: 1px solid #e6e3da;
+          border-radius: 18px; padding: 28px 28px 24px; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+  h1 { font-size: 20px; margin: 0 0 6px; font-weight: 700; }
+  .task { color: #6b6a63; font-size: 14px; line-height: 1.8; margin: 0 0 20px; }
+  .people { display: flex; gap: 10px; flex-wrap: wrap; margin: 0 0 22px; }
+  .person { border: 1px solid #e6e3da; border-radius: 999px; padding: 6px 12px; font-size: 13px; }
+  .person b { font-weight: 700; }
+  .person span { color: #6b6a63; }
+  h2 { font-size: 14px; margin: 0 0 10px; color: #6b6a63; font-weight: 600; }
+  .deliverable { font-size: 17px; line-height: 2; white-space: pre-wrap; margin: 0 0 22px;
+                 padding: 18px 20px; background: #fbfaf7; border: 1px solid #eeebe2; border-radius: 12px; }
+  .review { font-size: 14px; padding: 10px 14px; border-radius: 10px; margin: 0 0 20px; }
+  .ok { background: #eef5ec; color: #2f5a2b; }
+  .fix { background: #fdf1e6; color: #7a4a17; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  td { padding: 7px 0; border-bottom: 1px solid #f0eee7; vertical-align: top; }
+  td.t { color: #9b988f; width: 68px; font-variant-numeric: tabular-nums; }
+  td.w { width: 90px; font-weight: 600; }
+  .foot { color: #9b988f; font-size: 12px; margin-top: 18px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>فريق صفحة الخدمة</h1>
+  <p class="task">اعمل لي صفحة تعريف بخدمة جديدة: ٣ حقائق عن السوق المصري، ونص الصفحة، وسعر واضح بالجنيه.</p>
+  <div class="people">
+    <div class="person"><b>سلمى</b> <span>اجمع ٣ حقائق عن السوق المصري للوكلاء</span></div><div class="person"><b>كريم</b> <span>اكتب نص صفحة التعريف بالعامية المصرية، وحط السعر</span></div><div class="person"><b>هدى</b> <span>راجع النص قبل ما يوصل لصاحب الشغل</span></div>
+  </div>
+  <h2>النتيجة</h2>
+  <div class="deliverable">١. أغلب اللي بيبيعوا أدوات شغل في مصر بيبيعوا حاجة واحدة، ومحدش بيجمعهم في مكان واحد.
+٢. الطلب الأكبر على المحتوى والسوشيال ميديا، مش على الأدوات التقيلة.
+٣. الدفع بالدولار مشكلة حقيقية، والسعر بالجنيه بيزود الاشتراك.
+
+كل أدواتك في مكان واحد، وبتكلمك مصري زي صاحبك.
+من غير ما تسيب الشات: تكتب، تجهز صورة، ترد على الناس.
+السعر: ٤٩٩ جنيه في الشهر، وبتدفع بالجنيه مش بالدولار.</div>
+  <div class="review ok">المراجعة: مقبول.</div>
+  <h2>مين عمل إيه</h2>
+  <table>
+    <tr><td class="t">100ms</td><td class="w">سلمى</td><td>خلصت الحقائق التلاتة.</td></tr><tr><td class="t">149ms</td><td class="w">كريم</td><td>كتبت مسودة أولى.</td></tr><tr><td class="t">151ms</td><td class="w">هدى</td><td>رفضت الشغل: السعر مطلوب في الطلب ومش موجود في النص بالجنيه. الكلام رسمي (نحن نقدم)، والمطلوب عامية مصرية.</td></tr><tr><td class="t">292ms</td><td class="w">كريم</td><td>عدّلت النص حسب ملاحظات 2 من المراجعة.</td></tr><tr><td class="t">293ms</td><td class="w">هدى</td><td>قبلت الشغل.</td></tr>
+  </table>
+  <p class="foot">الشغل اتقسم على 2 واشتغلوا في نفس الوقت، والمراجعة رجّعت المسودة مرة قبل ما تتقبل.</p>
+</div>
+</body>
+</html>

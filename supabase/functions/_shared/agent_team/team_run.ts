@@ -1,9 +1,11 @@
 import type { TeamBoard } from "./board.ts";
 import { TeamBudget, getTeamReservationCallCount, type SpendOutcome } from "./budget.ts";
+import { reviewDeliverable, reviewLine } from "./review.ts";
 import type {
   Conflict,
   JoinedResult,
   MemberOutcome,
+  ReviewResult,
   Slot,
   Team,
   TeamMember,
@@ -44,11 +46,20 @@ export type JoinInput = {
   budget: { total: number; spent: number; remaining: number };
 };
 
+export type ReviewStepInput = {
+  team: Team;
+  task: string;
+  joined: JoinedResult;
+  round: number;
+};
+
 export type MemberRunInput = {
   team: Team;
   member: TeamMember;
   slot: Slot;
   task: string;
+  /** Set on a revision pass: what the reviewer refused and what it said. */
+  revision?: { notes: string[]; previous: string };
   /**
    * The member's only way to spend. Call it before every model call; a refusal
    * means the call must not happen.
@@ -68,6 +79,10 @@ export type TeamRunDeps = {
   runMember(input: MemberRunInput): Promise<MemberOutcome>;
   /** The join step, and the only speaker. One deliverable, not one section per member. */
   join(input: JoinInput): JoinedResult | Promise<JoinedResult>;
+  /** The reviewer's read of the joined job. Defaults to the real checks. */
+  review?(input: ReviewStepInput): ReviewResult | Promise<ReviewResult>;
+  /** How many revision passes the reviewer may ask for. Bounded on purpose. */
+  maxReviewRounds?: number;
 };
 
 /**
@@ -85,7 +100,12 @@ export function divideTeamWork(team: Team, task: string, limit: number = MAX_TEA
   assertTeamSize(team.members.length, limit);
   if (!task.trim()) throw new TeamPlanError("a team run needs a task");
 
-  const slots = team.members.map((member) => ({
+  // The reviewer reads the finished job; it does not own a part of it, or it
+  // would be checking its own work.
+  const workers = team.members.filter((member) => member.role !== "reviewer");
+  if (!workers.length) throw new TeamPlanError("a team needs at least one member doing the work");
+
+  const slots = workers.map((member) => ({
     slotKey: member.jobKey.trim(),
     memberId: member.id,
     job: member.job,
@@ -106,7 +126,8 @@ export function validateDivision(team: Team, slots: Slot[]): void {
   const memberIds = new Set<string>();
   const jobKeys = new Set<string>();
 
-  for (const member of team.members) {
+  const workers = team.members.filter((member) => member.role !== "reviewer");
+  for (const member of workers) {
     if (memberIds.has(member.id)) throw new TeamPlanError(`duplicate member id: ${member.id}`);
     memberIds.add(member.id);
     if (!member.job.trim()) throw new TeamPlanError(`member ${member.name} has no job`);
@@ -122,7 +143,7 @@ export function validateDivision(team: Team, slots: Slot[]): void {
     if (!key) throw new TeamPlanError("a part has no key");
     if (jobKeys.has(key)) throw new TeamPlanError(`two members own the same job: ${key}`);
     jobKeys.add(key);
-    const member = team.members.find((candidate) => candidate.id === slot.memberId);
+    const member = workers.find((candidate) => candidate.id === slot.memberId);
     if (!member) throw new TeamPlanError(`part ${key} names a member outside the team`);
     if (member.jobKey.trim() !== key) {
       throw new TeamPlanError(`part ${key} does not belong to ${member.name}`);
@@ -146,8 +167,9 @@ function buildMemberBrief(team: Team, task: string, member: TeamMember): string 
     `الفريق: ${team.name}`,
     `المهمة: ${task}`,
     `شغلك إنت: ${member.job}`,
+    member.personality?.trim() ? `شخصيتك: ${member.personality.trim()}` : "",
     "اشتغل على شغلك إنت بس. متكتبش عن شغل حد تاني، ومتقولش إن المهمة كلها خلصت.",
-  ].join("\n");
+  ].filter(Boolean).join("\n");
 }
 
 /** FNV-1a: a cheap content fingerprint, enough to notice two writers disagreeing. */
@@ -205,6 +227,9 @@ export async function runTeamTask(input: {
   const slots = (deps.divide ?? ((target, work) => divideTeamWork(target, work, input.memberLimit)))(team, task);
   validateDivision(team, slots);
   const membersById = new Map(team.members.map((member) => [member.id, member]));
+  const reviewer = team.members.find((member) => member.role === "reviewer") ?? null;
+  const maxReviewRounds = Math.max(0, Math.min(deps.maxReviewRounds ?? 1, 3));
+  const latest = new Map<string, MemberOutcome>();
 
   await deps.board.openRun({
     runId,
@@ -214,93 +239,170 @@ export async function runTeamTask(input: {
     budgetCalls: deps.budget.total,
   });
 
-  // Members run at the same time. Each one owns a part, so no two of them can
-  // ever be working the same job.
-  const outcomes = await Promise.all(slots.map(async (slot): Promise<MemberOutcome> => {
-    const member = membersById.get(slot.memberId) as TeamMember;
-    const claim = await deps.board.claim({
+  // One pass of the work. A revision pass is the same pass with the reviewer's
+  // notes attached, so nothing about claiming or spending changes on a retry.
+  const workRound = async (revision: ReviewResult | null, targets: Slot[] = slots): Promise<void> => {
+    await Promise.all(targets.map(async (slot): Promise<void> => {
+      const member = membersById.get(slot.memberId) as TeamMember;
+      const claim = await deps.board.claim({
+        runId,
+        userId: team.userId,
+        teamId: team.id,
+        slotKey: slot.slotKey,
+        memberId: member.id,
+      });
+
+      if (!claim.claimed) {
+        await deps.board.append({
+          runId,
+          userId: team.userId,
+          kind: "failed",
+          slotKey: slot.slotKey,
+          memberId: member.id,
+          summary: `تعذر بدء الشغل: ${claim.reason}`,
+          payload: { reason: claim.reason },
+        });
+        latest.set(member.id, {
+          memberId: member.id,
+          memberName: member.name,
+          slotKey: slot.slotKey,
+          status: "skipped",
+          content: "",
+          calls: 0,
+          error: claim.reason,
+        });
+        return;
+      }
+
+      try {
+        const outcome = await deps.runMember({
+          team,
+          member,
+          slot,
+          task,
+          spendOneCall: () => deps.budget.trySpend(member.id, member.maxCalls),
+          ...(revision
+            ? {
+              revision: {
+                notes: revision.findings.map((finding) => finding.note),
+                previous: latest.get(member.id)?.content ?? "",
+              },
+            }
+            : {}),
+        });
+        await deps.board.release({
+          runId,
+          claimId: claim.claimId,
+          status: outcome.status === "failed" ? "failed" : "completed",
+        });
+        await deps.board.append({
+          runId,
+          userId: team.userId,
+          kind: outcome.status === "failed" ? "failed" : "result",
+          slotKey: slot.slotKey,
+          memberId: member.id,
+          summary: summarize(outcome),
+          payload: {
+            status: outcome.status,
+            calls: outcome.calls,
+            round: revision ? "revision" : "first",
+            artifact_key: outcome.artifactKey ?? null,
+            artifact_hash: outcome.artifactHash ?? null,
+            ...(outcome.error ? { error: outcome.error } : {}),
+          },
+        });
+        latest.set(member.id, outcome);
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        await deps.board.release({ runId, claimId: claim.claimId, status: "failed" });
+        await deps.board.append({
+          runId,
+          userId: team.userId,
+          kind: "failed",
+          slotKey: slot.slotKey,
+          memberId: member.id,
+          summary: `${member.name}: ${reason}`.slice(0, 400),
+          payload: { error: reason },
+        });
+        latest.set(member.id, {
+          memberId: member.id,
+          memberName: member.name,
+          slotKey: slot.slotKey,
+          status: "failed",
+          content: "",
+          calls: deps.budget.spentBy(member.id),
+          error: reason,
+        });
+      }
+    }));
+  };
+
+  const collect = (): MemberOutcome[] =>
+    slots.map((slot) => latest.get(slot.memberId)).filter((outcome): outcome is MemberOutcome => Boolean(outcome));
+
+  const budgetNow = () => ({
+    total: deps.budget.total,
+    spent: deps.budget.spentCalls,
+    remaining: deps.budget.remainingCalls,
+  });
+
+  await workRound(null);
+  let outcomes = collect();
+  let conflicts = detectConflicts(outcomes);
+  let joined = await deps.join({ team, task, outcomes, conflicts, budget: budgetNow() });
+
+  const reviews: ReviewResult[] = [];
+  let rounds = 0;
+
+  if (reviewer) {
+    const reviewStep = deps.review ?? reviewDeliverable;
+    let review = await reviewStep({ team, task, joined, round: 0 });
+    reviews.push(review);
+    await deps.board.append({
       runId,
       userId: team.userId,
-      teamId: team.id,
-      slotKey: slot.slotKey,
-      memberId: member.id,
+      kind: review.verdict === "approve" ? "result" : "note",
+      slotKey: null,
+      memberId: reviewer.id,
+      summary: reviewLine(review).slice(0, 400),
+      payload: { verdict: review.verdict, findings: review.findings, round: 0 },
     });
 
-    if (!claim.claimed) {
+    while (review.verdict === "revise" && rounds < maxReviewRounds) {
+      rounds += 1;
       await deps.board.append({
         runId,
         userId: team.userId,
-        kind: "failed",
-        slotKey: slot.slotKey,
-        memberId: member.id,
-        summary: `تعذر بدء الشغل: ${claim.reason}`,
-        payload: { reason: claim.reason },
+        kind: "note",
+        slotKey: null,
+        memberId: reviewer.id,
+        summary: `المراجعة رجّعت الشغل: ${review.findings.map((finding) => finding.note).join(" ")}`.slice(0, 400),
+        payload: { round: rounds },
       });
-      return {
-        memberId: member.id,
-        memberName: member.name,
-        slotKey: slot.slotKey,
-        status: "skipped",
-        content: "",
-        calls: 0,
-        error: claim.reason,
-      };
+      // Only the members who wrote the thing that was refused revise it. The
+      // researcher does not re-run because the copy had a problem.
+      const revisers = slots.filter((slot) => latest.get(slot.memberId)?.artifactKey);
+      await workRound(review, revisers.length ? revisers : slots);
+      outcomes = collect();
+      conflicts = detectConflicts(outcomes);
+      joined = await deps.join({ team, task, outcomes, conflicts, budget: budgetNow() });
+      review = await reviewStep({ team, task, joined, round: rounds });
+      reviews.push(review);
+      await deps.board.append({
+        runId,
+        userId: team.userId,
+        kind: review.verdict === "approve" ? "result" : "note",
+        slotKey: null,
+        memberId: reviewer.id,
+        summary: reviewLine(review).slice(0, 400),
+        payload: { verdict: review.verdict, findings: review.findings, round: rounds },
+      });
     }
 
-    try {
-      const outcome = await deps.runMember({
-        team,
-        member,
-        slot,
-        task,
-        spendOneCall: () => deps.budget.trySpend(member.id, member.maxCalls),
-      });
-      await deps.board.release({
-        runId,
-        claimId: claim.claimId,
-        status: outcome.status === "failed" ? "failed" : "completed",
-      });
-      await deps.board.append({
-        runId,
-        userId: team.userId,
-        kind: outcome.status === "failed" ? "failed" : "result",
-        slotKey: slot.slotKey,
-        memberId: member.id,
-        summary: summarize(outcome),
-        payload: {
-          status: outcome.status,
-          calls: outcome.calls,
-          artifact_key: outcome.artifactKey ?? null,
-          artifact_hash: outcome.artifactHash ?? null,
-          ...(outcome.error ? { error: outcome.error } : {}),
-        },
-      });
-      return outcome;
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      await deps.board.release({ runId, claimId: claim.claimId, status: "failed" });
-      await deps.board.append({
-        runId,
-        userId: team.userId,
-        kind: "failed",
-        slotKey: slot.slotKey,
-        memberId: member.id,
-        summary: `${member.name}: ${reason}`.slice(0, 400),
-        payload: { error: reason },
-      });
-      return {
-        memberId: member.id,
-        memberName: member.name,
-        slotKey: slot.slotKey,
-        status: "failed",
-        content: "",
-        calls: deps.budget.spentBy(member.id),
-        error: reason,
-      };
-    }
-  }));
+    const line = reviewLine(review);
+    joined = { ...joined, answer: `${joined.answer}\n\n${line}`, reviewLine: line };
+  }
 
-  const conflicts = detectConflicts(outcomes);
   for (const conflict of conflicts) {
     await deps.board.append({
       runId,
@@ -316,20 +418,16 @@ export async function runTeamTask(input: {
   const completed = outcomes.filter((outcome) => outcome.status === "completed").length;
   const partial = outcomes.filter((outcome) => outcome.status === "partial").length;
   const unfinished = outcomes.filter((outcome) => outcome.status === "failed" || outcome.status === "skipped").length;
+  // Work that the reviewer still refuses is not a clean run, whatever the
+  // members think of their own output.
+  const reviewUnmet = reviewer !== null && reviews.at(-1)?.verdict === "revise";
   const status: TeamRunStatus = completed === 0 && partial === 0
     ? "failed"
-    : (unfinished > 0 || partial > 0 || conflicts.length > 0 ? "partial" : "completed");
-
-  const budget = {
-    total: deps.budget.total,
-    spent: deps.budget.spentCalls,
-    remaining: deps.budget.remainingCalls,
-  };
+    : (unfinished > 0 || partial > 0 || conflicts.length > 0 || reviewUnmet ? "partial" : "completed");
 
   // One speaker, one deliverable. Members never reach the user directly, so
   // they cannot contradict each other in front of him, and the user gets the
   // joined job rather than one section per agent.
-  const joined = await deps.join({ team, task, outcomes, conflicts, budget });
   await deps.board.append({
     runId,
     userId: team.userId,
@@ -343,13 +441,24 @@ export async function runTeamTask(input: {
       title: joined.title,
       attribution: joined.attribution,
       caveat: joined.caveat,
+      review: joined.reviewLine ?? null,
     },
   });
 
   await deps.board.closeRun({ runId, userId: team.userId, status });
   const rows = await deps.board.rows({ runId, userId: team.userId });
 
-  return { runId, status, outcomes, conflicts, budget, joined, rows };
+  return {
+    runId,
+    status,
+    reviews,
+    rounds,
+    outcomes,
+    conflicts,
+    budget: budgetNow(),
+    joined,
+    rows,
+  };
 }
 
 function firstLine(text: string): string {
