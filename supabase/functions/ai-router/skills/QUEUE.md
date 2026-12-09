@@ -8,6 +8,6 @@ write the test  ->  run skills/verify/run.ts  ->  passing: registered, the plann
                                               ->  failing or missing: refused, with the reason
 ```
 
-Registered today: **110** of 110.
+Registered today: **114** of 114.
 
 Nothing is waiting: every skill that claims to run here is tested and registered.

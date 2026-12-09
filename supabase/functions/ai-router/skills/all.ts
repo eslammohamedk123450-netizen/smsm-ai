@@ -20,6 +20,7 @@ import { GMAIL_SKILL_SPECS } from "./gmail/family.ts";
 import { CALENDAR_SKILLS } from "./families/calendar.ts";
 import { DRIVE_SKILLS } from "./families/drive.ts";
 import { VAULT_SKILLS } from "./families/vault.ts";
+import { MEDIA_SKILLS, MEDIA_CATALOG_ONLY } from "./families/media.ts";
 
 const FAMILIES: SkillSpec[][] = [
   WRITING_SKILLS,
@@ -38,6 +39,7 @@ const FAMILIES: SkillSpec[][] = [
   CALENDAR_SKILLS,
   DRIVE_SKILLS,
   VAULT_SKILLS,
+  MEDIA_SKILLS,
 ];
 
 const byId = new Map<string, SkillSpec>();
@@ -52,7 +54,12 @@ for (const family of FAMILIES) {
 export const ALL_SKILLS: SkillSpec[] = [...byId.values()];
 
 /** Skills whose Studio dependency is not mapped yet: they cannot run at all, tested or not. */
-export const ALL_CATALOG_ONLY: SkillSpec[] = [...DESIGN_CATALOG_ONLY, ...MONTAGE_CATALOG_ONLY, ...SITE_CATALOG_ONLY];
+export const ALL_CATALOG_ONLY: SkillSpec[] = [
+  ...DESIGN_CATALOG_ONLY,
+  ...MONTAGE_CATALOG_ONLY,
+  ...SITE_CATALOG_ONLY,
+  ...MEDIA_CATALOG_ONLY,
+];
 
 /** Every skill the port defines, callable or not. */
 export const ALL_SPECS: SkillSpec[] = [...ALL_SKILLS, ...ALL_CATALOG_ONLY];
