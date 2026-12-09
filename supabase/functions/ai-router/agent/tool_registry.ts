@@ -1,4 +1,5 @@
 import type { AgentTool, AgentToolEffect } from "./orchestrator.ts";
+import { getSkill, skillAgentTools } from "../skills/registry.ts";
 
 export type RegisteredTool = AgentTool & {
   provider: "composio" | "tavily" | "internal";
@@ -88,7 +89,7 @@ export async function getAgentToolsFromDatabase(
   }
   // Database rows can enable/disable known adapters, but cannot grant new
   // execution code, downgrade write effects, or bypass approval requirements.
-  return getAgentToolRegistry().map((tool) => ({
+  const builtins = getAgentToolRegistry().map((tool) => ({
     name: tool.name,
     description: tool.description,
     effect: tool.effect,
@@ -96,10 +97,36 @@ export async function getAgentToolsFromDatabase(
     inputSchema: tool.inputSchema,
     requiresApproval: tool.requiresApproval,
   }));
+  // Skills come from the code registry (../skills), not from a table: the registry is the source
+  // of truth, and a row can only switch a skill off, never invent one or change what it does.
+  const skills = skillAgentTools(availability).map((tool) => ({
+    ...tool,
+    available: (enabledByName.has(tool.name) ? enabledByName.get(tool.name) === true : true)
+      && (availability[tool.name] ?? true),
+  }));
+  return [...builtins, ...skills];
 }
 
 export function getRegisteredTool(name: string): RegisteredTool | null {
-  return getAgentToolRegistry().find((tool) => tool.name === name) ?? null;
+  const builtin = getAgentToolRegistry().find((tool) => tool.name === name) ?? null;
+  if (builtin) return builtin;
+  const skill = getSkill(name);
+  if (!skill) return null;
+  return {
+    name: skill.id,
+    description: skill.description,
+    provider: "internal",
+    effect: skill.effect,
+    inputSchema: {
+      type: "object",
+      properties: skill.props,
+      required: skill.required,
+      additionalProperties: false,
+    },
+    requiredCapabilities: [],
+    requiresApproval: false,
+    available: true,
+  };
 }
 
 function validateSchemaValue(value: unknown, schemaValue: unknown, depth = 0): boolean {

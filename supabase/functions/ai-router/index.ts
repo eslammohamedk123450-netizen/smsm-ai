@@ -37,6 +37,10 @@ import { resolveSulyProfileKey } from "./agent/suly_profile_routing.ts";
 import { getAgentReservationCallCount } from "./agent/agent_budget_policy.ts";
 import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentProfile, type AgentProfile } from "./agent/agent_profiles.ts";
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput } from "./agent/tool_registry.ts";
+import { isSkillTool } from "./skills/registry.ts";
+import { runSkill } from "./skills/runner.ts";
+import { providerCompletion } from "./skills/lib/llm.ts";
+import { mediaUploader } from "./skills/lib/storage.ts";
 
 // Native clients do not require CORS. Browser access is restricted to the
 // exact GitHub Pages origin, explicitly configured origins, and localhost.
@@ -2348,6 +2352,37 @@ async function handleRequest(req: Request): Promise<Response> {
       }
       if (registeredTool.effect === "write" && registeredTool.requiresApproval && !confirmedWrite) {
         throw new Error("tool_approval_required");
+      }
+      // Skills (../skills): documents, files, PDF, reading, CV, study, voice and montage planning.
+      // They produce content for the person who asked, change nothing external and spend nothing,
+      // so they carry no approval step. Every call is logged beside the built-in tools.
+      if (isSkillTool(tool)) {
+        const startedAt = Date.now();
+        const skillResult = await runSkill(tool, input, {
+          supabase,
+          userId: user.id,
+          llm: (options) => providerCompletion(supabase, options),
+          upload: mediaUploader(supabase, user.id),
+          log: (event) => console.log(JSON.stringify({ fn: "ai-router", skill: true, ...event })),
+        });
+        try {
+          await supabase.from("tool_execution_logs").insert({
+            tool_name: tool,
+            args: JSON.stringify(input).slice(0, 8000),
+            result: JSON.stringify({
+              ok: skillResult.ok,
+              refused: skillResult.refused ?? null,
+              files: skillResult.files?.length ?? 0,
+            }).slice(0, 8000),
+            status: skillResult.ok ? "success" : "error",
+            latency_ms: Date.now() - startedAt,
+            user_id: user.id,
+            created_at: new Date().toISOString(),
+          });
+        } catch {
+          // A logging failure must never turn a produced document into a failed turn.
+        }
+        return skillResult;
       }
       if (tool === "connected_app.status") {
         try {
