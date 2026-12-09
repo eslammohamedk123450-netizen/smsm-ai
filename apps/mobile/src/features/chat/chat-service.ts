@@ -146,9 +146,11 @@ export const chatService = {
       .eq("feature_key", "chat")
       .in("message_id", messageIds)
       .limit(500);
-    if (assetError) throw new Error("تعذر تحميل مرفقات المحادثة.");
+    // Attachments are optional: a failure here must not hide the conversation text.
+    if (assetError) return messages;
     if (!assetRows?.length) return messages;
-    const urls = await getMediaDeliveryUrls(assetRows.map((asset) => String(asset.id)));
+    let urls: Awaited<ReturnType<typeof getMediaDeliveryUrls>>;
+    try { urls = await getMediaDeliveryUrls(assetRows.map((asset) => String(asset.id))); } catch { return messages; }
     const attachmentsByMessage = new Map<string, MediaAsset[]>();
     for (const row of assetRows) {
       const messageId = String(row.message_id ?? "");
