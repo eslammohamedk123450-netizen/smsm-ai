@@ -37,6 +37,8 @@ function makeHarness(options: {
   answer?: string;
   /** Bytes our storage returns for a signed file URL; null = the download fails. */
   storage?: Uint8Array | null;
+  /** Status of the invites lane's page; null = it times out. */
+  invitePage?: number | null;
 } = {}) {
   const clock = { value: 1_800_000_000_000 };
   const now = options.now ?? (() => clock.value);
@@ -58,6 +60,11 @@ function makeHarness(options: {
   const telegram = new FakeTelegram();
   const routerCalls: RouterCall[] = [];
   const otherCalls: string[] = [];
+  const invitePageChecks: string[] = [];
+  /** Mutable, so a test can make the lane's page appear mid-flight. */
+  const inviteState: { status: number | null } = {
+    status: options.invitePage === undefined ? 200 : options.invitePage,
+  };
   const pending: Promise<void>[] = [];
 
   const session: SessionProvider = {
@@ -163,6 +170,13 @@ function makeHarness(options: {
           headers: { "content-type": "audio/mpeg" },
         }),
       );
+    }
+    if (url.includes("solina.suly.cloud/invite/")) {
+      invitePageChecks.push(`${init?.method ?? "GET"} ${url}`);
+      if (inviteState.status === null) {
+        return Promise.reject(new Error("timeout"));
+      }
+      return Promise.resolve(new Response(null, { status: inviteState.status }));
     }
     if (url.includes("/storage/v1/object/sign/")) {
       if (options.storage === null) {
@@ -307,6 +321,8 @@ function makeHarness(options: {
     telegram,
     routerCalls,
     otherCalls,
+    invitePageChecks,
+    inviteState,
     webhook,
     openLink,
     tap,
@@ -445,7 +461,7 @@ Deno.test("/start on a linked account greets by the name on the account", async 
 });
 
 Deno.test("an invite link is recognised and handed straight back", async () => {
-  const harness = makeHarness();
+  const harness = makeHarness({ invitePage: 200 });
   await harness.webhook(
     telegramUpdate({
       text: "خد الدعوة https://solina.suly.cloud/invite/abcd2345ef?utm=x، شكراً",
@@ -459,14 +475,14 @@ Deno.test("an invite link is recognised and handed straight back", async () => {
 });
 
 Deno.test("a bare invite code is recognised only when it is the whole message", async () => {
-  const harness = makeHarness();
+  const harness = makeHarness({ invitePage: 200 });
   await harness.webhook(telegramUpdate({ text: " abcd2345ef " }));
   assertIncludes(
     harness.telegram.lastText,
     "https://solina.suly.cloud/invite/ABCD2345EF",
   );
 
-  const other = makeHarness();
+  const other = makeHarness({ invitePage: 200 });
   await other.webhook(telegramUpdate({ text: "عايز اعرف abcd2345ef يعني ايه" }));
   assertNotIncludes(other.telegram.lastText, "solina.suly.cloud/invite");
 });
@@ -479,6 +495,62 @@ Deno.test("a broken invite link gets the invite-only line, not a dead URL", asyn
   const text = harness.telegram.lastText;
   assertNotIncludes(text, "solina.suly.cloud/invite");
   assertIncludes(text, "بالدعوة");
+});
+
+Deno.test("the invite link is withheld while the page does not answer", async () => {
+  const harness = makeHarness({ invitePage: 404 });
+  await harness.webhook(
+    telegramUpdate({ text: "https://solina.suly.cloud/invite/ABCD2345EF" }),
+  );
+  const text = harness.telegram.lastText;
+  assertNotIncludes(text, "solina.suly.cloud/invite", "a dead link went out");
+  assertIncludes(text, "بالدعوة");
+  assertIncludes(text, "مش شغال دلوقتي");
+  // The probe is a HEAD, because a GET may be what spends the code.
+  assertEquals(harness.invitePageChecks[0].startsWith("HEAD "), true);
+});
+
+Deno.test("a page that times out is treated as not answering", async () => {
+  const harness = makeHarness({ invitePage: null });
+  await harness.webhook(
+    telegramUpdate({ text: "https://solina.suly.cloud/invite/ABCD2345EF" }),
+  );
+  assertNotIncludes(harness.telegram.lastText, "solina.suly.cloud/invite");
+  assertIncludes(harness.telegram.lastText, "مش شغال دلوقتي");
+});
+
+Deno.test("the answer is cached, so messages do not probe every time", async () => {
+  const harness = makeHarness({ invitePage: 200 });
+  for (let index = 0; index < 3; index += 1) {
+    await harness.webhook(
+      telegramUpdate({
+        updateId: 400 + index,
+        text: "https://solina.suly.cloud/invite/ABCD2345EF",
+      }),
+    );
+  }
+  assertEquals(harness.invitePageChecks.length, 1);
+  assertIncludes(harness.telegram.lastText, "solina.suly.cloud/invite");
+});
+
+Deno.test("a page that comes up starts working without a redeploy", async () => {
+  const harness = makeHarness({ invitePage: 404 });
+  await harness.webhook(
+    telegramUpdate({ text: "https://solina.suly.cloud/invite/ABCD2345EF" }),
+  );
+  assertNotIncludes(harness.telegram.lastText, "solina.suly.cloud/invite");
+
+  // The lane ships the page. Five minutes later the bot must offer it.
+  harness.inviteState.status = 200;
+  harness.clock.value += 6 * 60_000;
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 410,
+      text: "https://solina.suly.cloud/invite/ABCD2345EF",
+    }),
+  );
+  assertIncludes(harness.telegram.lastText, "solina.suly.cloud/invite");
+  assertEquals(harness.invitePageChecks.length, 2);
 });
 
 Deno.test("a linked account is answered by the agent, not by the invite rule", async () => {

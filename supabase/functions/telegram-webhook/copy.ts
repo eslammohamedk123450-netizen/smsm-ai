@@ -35,6 +35,17 @@ export const copy = {
     ].join("\n");
   },
 
+  /**
+   * The person brought a real invite, but the page is not answering. Do not
+   * send them a dead link: say what is happening and leave the door open.
+   */
+  inviteUnavailable(): string {
+    return [
+      copy.inviteOnly(),
+      "لينك الدعوة مش شغال دلوقتي، جرّب تاني بعد شوية.",
+    ].join(LINE);
+  },
+
   /** An old link button that no longer exists, tapped by someone. */
   staleButton(): string {
     return "الزرار ده مش شغال دلوقتي.";

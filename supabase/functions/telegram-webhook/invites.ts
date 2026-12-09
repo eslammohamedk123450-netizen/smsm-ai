@@ -48,3 +48,64 @@ function inviteFor(raw: string): Invite | null {
   }
   return { code, url: `https://${INVITE_HOST}/invite/${code}` };
 }
+
+export interface InviteGateOptions {
+  /** HEAD first: a probe must never be the thing that spends a code. */
+  fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>;
+  now?: () => number;
+  /** How long a "the page answers" result is trusted. */
+  liveTtlMs?: number;
+  /** How long a "not yet" result is trusted. Short: the page must heal itself. */
+  downTtlMs?: number;
+  timeoutMs?: number;
+}
+
+export interface InviteGate {
+  isLive(code: string): Promise<boolean>;
+}
+
+/**
+ * Is the invites lane's page answering for this code?
+ *
+ * The bot must not hand anyone a dead link, and it must not need a redeploy
+ * when the page ships. So the answer is cached for minutes, not for the life of
+ * the process: a 404 that turns into a working page starts working on its own.
+ * HEAD, not GET, because a GET may be what spends the code.
+ */
+export function createInviteGate(options: InviteGateOptions = {}): InviteGate {
+  const doFetch = options.fetchImpl ??
+    ((input: string, init?: RequestInit) => fetch(input, init));
+  const now = options.now ?? (() => Date.now());
+  const liveTtlMs = options.liveTtlMs ?? 30 * 60_000;
+  const downTtlMs = options.downTtlMs ?? 5 * 60_000;
+  const timeoutMs = options.timeoutMs ?? 2_500;
+  const cache = new Map<string, { live: boolean; checkedAt: number }>();
+
+  return {
+    async isLive(code: string): Promise<boolean> {
+      const cached = cache.get(code);
+      if (cached) {
+        const ttl = cached.live ? liveTtlMs : downTtlMs;
+        if (now() - cached.checkedAt < ttl) return cached.live;
+      }
+      const url = `https://${INVITE_HOST}/invite/${code}`;
+      let live = false;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const response = await doFetch(url, {
+          method: "HEAD",
+          redirect: "follow",
+          signal: controller.signal,
+        });
+        live = response.status === 200;
+      } catch {
+        live = false;
+      } finally {
+        clearTimeout(timer);
+      }
+      cache.set(code, { live, checkedAt: now() });
+      return live;
+    },
+  };
+}

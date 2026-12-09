@@ -23,7 +23,7 @@ import {
   TELEGRAM_MAX_OUTBOUND_FILE_BYTES,
 } from "./config.ts";
 import { copy } from "./copy.ts";
-import { findInvite } from "./invites.ts";
+import { createInviteGate, findInvite } from "./invites.ts";
 import {
   downloadFile,
   extractFileLinks,
@@ -228,9 +228,13 @@ export function createHandler(
     return created;
   }
 
+  const inviteGate = createInviteGate({ fetchImpl, now });
+
   /**
    * A stranger who arrives with an invite gets the link back, cleaned, and the
-   * next step. Nothing is spent here: the page owns that.
+   * next step. Nothing is spent here: the page owns that. The link is only
+   * offered when the page actually answers, so the lane shipping their page
+   * turns this on by itself, and nobody is handed a dead URL in the meantime.
    */
   async function answerInvite(
     chatId: number,
@@ -238,10 +242,17 @@ export function createHandler(
   ): Promise<boolean> {
     const invite = findInvite(text);
     if (!invite) return false;
-    log(`telegram: invite ${invite.code} arrived in chat ${chatId}`);
-    await telegram.sendText(chatId, copy.inviteReceived(invite.url), {
-      markdown: false,
-    });
+    const live = await inviteGate.isLive(invite.code);
+    log(
+      `telegram: invite ${invite.code} in chat ${chatId}, page ${
+        live ? "answers" : "does not answer"
+      }`,
+    );
+    await telegram.sendText(
+      chatId,
+      live ? copy.inviteReceived(invite.url) : copy.inviteUnavailable(),
+      { markdown: false },
+    );
     return true;
   }
 
