@@ -184,3 +184,14 @@ SMSM_LIVE_USER_TOKEN=... SMSM_LIVE_USER_ID=... SMSM_LIVE_USER_EMAIL=... \
 
 ده الاختبار الوحيد اللي بيثبت الـ mint. أي حاجة قبله بتثبت إن الطلب نفسه مظبوط،
 مش إن Supabase قبله.
+
+## التوكن والسر: في الـ Vault مش في متغيرات بيئة
+
+التوكن وسر الويب هوك متخزنين في Supabase Vault (`vault.secrets`) زي أي مفتاح سيرفر
+تاني في المشروع، والدالة بتقراهم وقت التشغيل عن طريق
+`public.telegram_channel_secret(name)` وهي `security definer` ومسموحة للـ service role
+بس. مفيش نسخة منهم في `.env` ولا في مخرجات ولا في `/health`، والـ `/health` بيقول
+بس وصلوا ولا لأ.
+
+لو حبيت تعمل override مؤقت، حط `TELEGRAM_BOT_TOKEN` أو `TELEGRAM_WEBHOOK_SECRET` في
+بيئة الدالة؛ المتغير بيكسب على الـ Vault.

@@ -11,19 +11,26 @@
 
 import { bootStatus, readConfig } from "./config.ts";
 import { createHandler } from "./handler.ts";
+import { resolveChannelSecrets } from "./secrets.ts";
 import { createSessionProvider } from "./session.ts";
 import { SupabaseStore } from "./store.ts";
 import { TelegramClient } from "./telegram_api.ts";
 
-const config = readConfig((key) => Deno.env.get(key));
+const logger = (line: string) => console.log(line);
+
+// The bot token and the webhook secret are read from Supabase Vault at boot; an
+// environment variable overrides either one if it is ever set.
+const resolved = await resolveChannelSecrets(
+  readConfig((key) => Deno.env.get(key)),
+  { log: logger },
+);
+const config = resolved.config;
 const status = bootStatus(config);
 console.log(
   `telegram-webhook: ${
     status.configured ? "ready" : `not configured - ${status.reason}`
-  }`,
+  } (bot token: ${resolved.sources.botToken}, webhook secret: ${resolved.sources.webhookSecret})`,
 );
-
-const logger = (line: string) => console.log(line);
 
 const store = new SupabaseStore({
   url: config.supabaseUrl,
