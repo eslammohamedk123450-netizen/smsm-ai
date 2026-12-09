@@ -4,15 +4,30 @@
 // counts once it has been seen to fail against a broken rule (see docs/integration-permissions.md,
 // "How these tests were proved").
 import {
+  APOLOGY_RULE_AR,
+  APOLOGY_RULE_EN,
   buildChatIntegrationPolicy,
   buildPlannerIntegrationPolicy,
+  canonicalPayload,
   classifyIntegrationRequest,
+  compareApprovedPayload,
+  DESTRUCTIVE_TOOL_FAMILIES,
   evaluateIntegrationGate,
   findIntegrationAction,
   INTEGRATION_ACTIONS,
   handbackReply,
+  payloadUnchanged,
   type IntegrationKey,
 } from "./integration_policy.ts";
+import {
+  APPROVED_PAYLOAD_SHAPES,
+  argumentRefusalReply,
+  buildToolArguments,
+  checkApprovedPayloadShape,
+  prepareApprovedPayload,
+  shapeActionFor,
+} from "./approved_payload_arguments.ts";
+import { FAMILY_FIELD_MAPPINGS, fieldMappingForSlug } from "./connector_families/index.ts";
 import { buildSulyIdentityContext } from "./identity_context.ts";
 import { getAgentToolsFromDatabase, getAgentToolRegistry } from "../ai-router/agent/tool_registry.ts";
 import { runAgentLoop, type AgentTool } from "../ai-router/agent/orchestrator.ts";
@@ -75,30 +90,77 @@ Deno.test("a read request cannot open the write path", () => {
   assertEqual(verdict.offer, false, "the write tool must not be offered for a read request");
 });
 
-// ---------------------------------------------------------------- hand_back: his to do
+// ---------------------------------------------------------------- destructive asks: the second yes
 
-Deno.test("a delete never executes, even with an approval in hand", () => {
+Deno.test("a delete is allowed, and only after a second confirmation names the exact message", () => {
   const text = "امسح الرسالة دي";
   const rule = classifyIntegrationRequest(text, "gmail");
   assert(rule !== null, "a delete request must classify");
-  assertEqual(rule.outcome, "hand_back", "deleting his data is his to do");
+  assertEqual(rule.outcome, "ask", "a delete is allowed with explicit confirmation, not handed back");
+  assertEqual(rule.id, "gmail.delete", "the delete rule should own it");
+  assertEqual(rule.destructive, true, "a delete is destructive and needs the second step");
+  assertEqual(rule.handback, undefined, "a destructive ask carries no hand-back steps");
 
-  const verdict = evaluateIntegrationGate({ text, integration: "gmail", tool: "connected_app.write", approved: true });
-  assertEqual(verdict.allowed, false, "an approval must not unlock a hand-back action");
-  assertEqual(verdict.offer, false, "a hand-back action must never be offered to the planner");
-  assertEqual(verdict.reason, "hand_back", "the reason should name the tier");
-  assert(typeof verdict.reply === "string" && verdict.reply.length > 40, "the user needs the exact steps");
-  assert(verdict.reply.includes("سلة المهملات"), "the steps should name the trash, where undo lives");
+  const objectRef = "الرسالة اللي بعتها لسارة يوم ٥ ديسمبر";
+  const unapproved = evaluateIntegrationGate({ text, integration: "gmail", tool: "connected_app.write", approved: false, objectRef });
+  assertEqual(unapproved.allowed, false, "nothing runs before the first approval");
+  assertEqual(unapproved.needsApproval, true, "the card comes first");
+  assertEqual(unapproved.needsDestructiveConfirmation, true, "the second step is announced with the first");
+
+  const firstYesOnly = evaluateIntegrationGate({ text, integration: "gmail", tool: "connected_app.write", approved: true, objectRef });
+  assertEqual(firstYesOnly.allowed, false, "one approval must not unlock a delete");
+  assertEqual(firstYesOnly.reason, "destructive_confirmation_required", "the reason should name the missing second yes");
+  assertEqual(firstYesOnly.needsDestructiveConfirmation, true, "the second step must be asked for");
+  assert(firstYesOnly.reply?.includes(objectRef) === true, "the question must name the exact message");
+  assert(firstYesOnly.reply?.includes("متأكد إنك عايزني أمسح") === true, "the question must be plain and name the effect");
+
+  const otherObject = evaluateIntegrationGate({
+    text, integration: "gmail", tool: "connected_app.write", approved: true, objectRef,
+    confirmedObjectRef: "الرسالة اللي بعتها لأحمد",
+  });
+  assertEqual(otherObject.allowed, false, "a second yes on a different object must not run");
+  assertEqual(otherObject.reason, "destructive_confirmation_mismatch", "the reason should name the mismatch");
+
+  const unnamed = evaluateIntegrationGate({ text, integration: "gmail", tool: "connected_app.write", approved: true });
+  assertEqual(unnamed.allowed, false, "a card that never named the object cannot be confirmed");
+  assertEqual(unnamed.reason, "destructive_object_unnamed", "the reason should say the object was never named");
+
+  const confirmed = evaluateIntegrationGate({
+    text, integration: "gmail", tool: "connected_app.write", approved: true, objectRef, confirmedObjectRef: objectRef,
+  });
+  assertEqual(confirmed.allowed, true, "the approval and the second yes on that exact object allow the delete");
+  assertEqual(confirmed.reason, "destructive_confirmed", "the reason should record both steps");
 });
 
-Deno.test("sharing a file and inviting people are handed back with the exact steps", () => {
+Deno.test("granting access and inviting people are asks with the payload pinned", () => {
   const share = classifyIntegrationRequest("شارك الملف ده مع أحمد", "googledrive");
-  assertEqual(share?.outcome, "hand_back", "sharing gives someone standing access");
-  assert(handbackReply(share!).includes("مشاركة"), "the share steps should name the Drive share control");
+  assertEqual(share?.outcome, "ask", "a grant to a named person is fully describable and revocable");
+  assertEqual(share?.id, "drive.share", "the share rule should own it");
+  const shareVerdict = evaluateIntegrationGate({ text: "شارك الملف ده مع أحمد", integration: "googledrive", tool: "connected_app.write", approved: false });
+  assertEqual(shareVerdict.needsApproval, true, "a share must ask for that one grant");
 
   const invite = classifyIntegrationRequest("اعمل اجتماع مع الفريق وادعو سارة", "googlecalendar");
-  assertEqual(invite?.outcome, "hand_back", "an invitation reaches another person in his name");
-  assert(handbackReply(invite!).includes("مدعوين"), "the invite steps should name the guest list");
+  assertEqual(invite?.outcome, "ask", "an invitation is describable and cancellable");
+  assertEqual(invite?.id, "calendar.invite", "the invite rule should own it");
+});
+
+Deno.test("revoking access and opening a file to the world are destructive asks", () => {
+  const revoke = classifyIntegrationRequest("الغي المشاركة بتاعة الملف ده", "googledrive");
+  assertEqual(revoke?.outcome, "ask", "a permission change is allowed with explicit confirmation");
+  assertEqual(revoke?.id, "drive.permissions", "the permission rule should own it");
+  assertEqual(revoke?.destructive, true, "a revoked grant is not undoable, so it takes the second step");
+
+  const openToAll = classifyIntegrationRequest("خلي الملف متاح لأي حد عنده الرابط", "googledrive");
+  assertEqual(openToAll?.id, "drive.permissions", "a public link is the same rule");
+  assertEqual(openToAll?.destructive, true, "a public link cannot be un-copied once people have it");
+
+  const gate = evaluateIntegrationGate({
+    text: "الغي المشاركة بتاعة الملف ده", integration: "googledrive", tool: "connected_app.write",
+    approved: true, objectRef: "الملف «تقرير نوفمبر»",
+  });
+  assertEqual(gate.allowed, false, "one approval must not change a permission");
+  assertEqual(gate.reason, "destructive_confirmation_required", "the second yes is missing");
+  assert(gate.reply?.includes("تقرير نوفمبر") === true, "the question must name the exact file");
 });
 
 Deno.test("an account change is his, not the agent's", () => {
@@ -112,8 +174,14 @@ Deno.test("a mixed request takes the most restrictive tier", () => {
   const text = "هات آخر رسالة من سارة وامسحها";
   const rule = classifyIntegrationRequest(text, "gmail");
   assert(rule !== null, "a mixed request must classify");
-  assertEqual(rule.outcome, "hand_back", "the delete half must dominate the read half");
+  assertEqual(rule.outcome, "ask", "the delete half dominates the read half");
   assertEqual(rule.id, "gmail.delete", "the delete rule should own the mixed request");
+  assertEqual(rule.destructive, true, "and it needs the second confirmation, so the easy half cannot ride along");
+
+  // A destructive ask outranks a plain ask: a send plus a delete is a delete.
+  const sendAndDelete = classifyIntegrationRequest("ابعت إيميل لسارة وامسح الرسالة القديمة", "gmail");
+  assertEqual(sendAndDelete?.id, "gmail.delete", "the destructive half must win over the plain write");
+  assertEqual(sendAndDelete?.destructive, true, "the mixed request takes the second confirmation too");
 });
 
 // ---------------------------------------------------------------- fail closed
@@ -153,11 +221,23 @@ function availabilityFor(text: string, integration: IntegrationKey, intent: "rea
 }
 
 Deno.test("a hand-back request leaves the write tool unavailable to the planner", async () => {
-  const { availability } = availabilityFor("امسح الرسالة دي", "gmail", "write", true);
+  const { availability } = availabilityFor("غيّر إعدادات الحساب وكلمة السر", "gmail", "write", true);
   const tools = await getAgentToolsFromDatabase(registryStub({ "connected_app.write": true }), availability);
   const write = tools.find((tool) => tool.name === "connected_app.write");
   assert(write !== undefined, "the write tool should still be registered");
   assertEqual(write.available, false, "a hand-back action must not be selectable by the planner");
+});
+
+Deno.test("a destructive ask is offered so the card can be shown, and still cannot run on one yes", async () => {
+  const { availability } = availabilityFor("امسح الرسالة دي", "gmail", "write", true);
+  const tools = await getAgentToolsFromDatabase(registryStub({ "connected_app.write": true }), availability);
+  const write = tools.find((tool) => tool.name === "connected_app.write");
+  assertEqual(write?.available, true, "the planner needs the tool to produce the card");
+  const verdict = evaluateIntegrationGate({
+    text: "امسح الرسالة دي", integration: "gmail", tool: "connected_app.write", approved: true,
+    objectRef: "الرسالة اللي بعتها لسارة يوم ٥ ديسمبر",
+  });
+  assertEqual(verdict.allowed, false, "being offered is not permission to run");
 });
 
 Deno.test("the agent loop stops an unapproved write before it executes", async () => {
@@ -237,8 +317,19 @@ Deno.test("the planner policy states all three outcomes and every hand-back step
 Deno.test("the chat policy is in the user's language and names the three cases", () => {
   const policy = buildChatIntegrationPolicy();
   assert(policy.includes("قراءة بياناتك"), "the act tier should be stated plainly");
-  assert(policy.includes("الحذف"), "the hand-back tier should be stated plainly");
+  assert(policy.includes("حذف"), "deleting should be named as an allowed action with confirmation");
   assert(policy.includes("بنفسك"), "the user should be told he does the hand-back action himself");
+  assert(policy.includes("سؤال تاني"), "the second, separate confirmation must be stated");
+  assert(policy.includes("متأكد إنك عايزني"), "the policy must show the shape of that question");
+  assert(policy.includes(APOLOGY_RULE_AR), "the apology and revert line must be carried");
+});
+
+Deno.test("the planner policy carries the second confirmation and the apology line", () => {
+  const policy = buildPlannerIntegrationPolicy();
+  assert(policy.includes("second, separate confirmation"), "the destructive step must be stated for the planner");
+  assert(policy.includes("متأكد إنك عايزني"), "the planner must see the shape of the question");
+  assert(policy.includes(APOLOGY_RULE_EN), "the apology and revert line must be carried");
+  assert(policy.includes("destructive verb hidden inside"), "the hidden-destructive rule must stay");
 });
 
 Deno.test("the identity prompt carries the rules in agent mode only", () => {
@@ -263,13 +354,415 @@ Deno.test("every rule carries what its tier requires", () => {
     } else {
       assert(rule.handback === undefined, `${rule.id} is not handed back, so it must not carry hand-back steps`);
     }
-    if (rule.provisional) assert(typeof rule.question === "string", `${rule.id} is provisional, so the open question must be recorded`);
+    if (rule.ourDefault) assert(typeof rule.openQuestion === "string", `${rule.id} is our default, so the question it answers must be recorded`);
   }
 });
 
-Deno.test("the rule the parent flagged as unclear is recorded, not guessed silently", () => {
+Deno.test("the defaults we own are recorded with the question each one answers", () => {
   const draft = findIntegrationAction("gmail.draft");
   assert(draft !== null, "the draft rule should exist");
-  assertEqual(draft.provisional, true, "a draft is provisional until the owner settles it");
-  assert(draft.question?.includes("draft") === true, "the open question should be written down");
+  assertEqual(draft.ourDefault, true, "a draft is our default, not his ruling");
+  assert(draft.openQuestion?.includes("draft") === true, "the question the default answers should be written down");
+});
+
+Deno.test("a write executes only from the payload the card showed", () => {
+  const approved = canonicalPayload({ to: "sara@example.com", subject: "الاجتماع", body: "اتأجل لبكرة" });
+  assertEqual(
+    payloadUnchanged(approved, { body: "  اتأجل لبكرة ", subject: "الاجتماع", to: "sara@example.com" }),
+    true,
+    "field order and stray spaces must not fake a change",
+  );
+  assertEqual(
+    payloadUnchanged(approved, { to: "mona@example.com", subject: "الاجتماع", body: "اتأجل لبكرة" }),
+    false,
+    "a different recipient is a different payload",
+  );
+  assertEqual(
+    payloadUnchanged(approved, { to: "sara@example.com", subject: "الاجتماع", body: "اتأجل لبكرة. وينفع نجيب معانا منى؟" }),
+    false,
+    "one added sentence is a change",
+  );
+
+  const drifted = evaluateIntegrationGate({
+    text: "ابعت إيميل لسارة",
+    integration: "gmail",
+    tool: "connected_app.write",
+    approved: true,
+    approvedPayload: approved,
+    payload: { to: "mona@example.com", subject: "الاجتماع", body: "اتأجل لبكرة" },
+  });
+  assertEqual(drifted.allowed, false, "a drifted payload must not send even with an approval in hand");
+  assertEqual(drifted.reason, "payload_changed_since_approval", "the reason should name the drift");
+
+  const unchanged = evaluateIntegrationGate({
+    text: "ابعت إيميل لسارة",
+    integration: "gmail",
+    tool: "connected_app.write",
+    approved: true,
+    approvedPayload: approved,
+    payload: { to: "sara@example.com", subject: "الاجتماع", body: "اتأجل لبكرة" },
+  });
+  assertEqual(unchanged.allowed, true, "the unchanged payload may send");
+});
+
+Deno.test("a guest list and an amount are part of the approved payload", () => {
+  const approved = canonicalPayload({ title: "مراجعة", guests: ["a@x.com", "b@x.com"], amount: 250 });
+  assertEqual(
+    payloadUnchanged(approved, { amount: 250, guests: ["b@x.com", "a@x.com"], title: "مراجعة" }),
+    true,
+    "guest order must not matter",
+  );
+  assertEqual(
+    payloadUnchanged(approved, { title: "مراجعة", guests: ["a@x.com", "b@x.com", "c@x.com"], amount: 250 }),
+    false,
+    "one more guest is a change",
+  );
+  assertEqual(
+    payloadUnchanged(approved, { title: "مراجعة", guests: ["a@x.com", "b@x.com"], amount: 500 }),
+    false,
+    "a bigger amount is a change",
+  );
+});
+
+Deno.test("the card's object is compared field by field and a missing field refuses by name", () => {
+  // The card shows an object; the router sends an object. Comparing them field by field is what
+  // keeps a dropped field from turning into a half-filled request.
+  const shown = { to: "sara@example.com", subject: "الاجتماع", body: "اتأجل لبكرة" };
+  const same = compareApprovedPayload(shown, { body: "اتأجل لبكرة", subject: "الاجتماع", to: "sara@example.com" });
+  assertEqual(same.ok, true, "the same fields in a different order are the same payload");
+
+  const dropped = compareApprovedPayload(shown, { to: "sara@example.com", subject: "الاجتماع" });
+  assertEqual(dropped.ok, false, "a dropped field must refuse");
+  assertEqual(dropped.reason, "payload_field_missing", "the reason should say a field is missing");
+  assertEqual(dropped.missing.join(","), "body", "the refusal should name the field that went missing");
+
+  const swapped = compareApprovedPayload({ guests: ["a@x.com", "b@x.com"] }, { guests: ["a@x.com", "c@x.com"] });
+  assertEqual(swapped.ok, false, "a different guest must refuse");
+  assertEqual(swapped.changed.join(","), "guests", "the refusal should name the guest list");
+
+  const nothing = compareApprovedPayload(null, shown);
+  assertEqual(nothing.ok, false, "no approved payload cannot pass");
+  assertEqual(nothing.reason, "no_approved_payload", "an absent card payload is its own reason");
+
+  // A payload that never reached the card is not approved just because it arrived with one.
+  const gate = evaluateIntegrationGate({
+    text: "ابعت إيميل لسارة",
+    integration: "gmail",
+    tool: "connected_app.write",
+    approved: true,
+    approvedPayload: shown,
+    payload: { to: "sara@example.com", subject: "الاجتماع" },
+  });
+  assertEqual(gate.allowed, false, "the gate must refuse a payload missing a field the card showed");
+  assert(gate.reply?.includes("body"), "the reply should name the missing field");
+});
+
+Deno.test("money and forms ask; a sign-in as him is handed back", () => {
+  assertEqual(outcomeOf("اشتري الحاجة دي من الموقع", "web"), "ask", "money always asks");
+  const pay = evaluateIntegrationGate({ text: "اشتري الحاجة دي من الموقع", integration: "web", tool: "connected_app.write", approved: false });
+  assertEqual(pay.needsApproval, true, "a payment must ask, whatever the amount");
+
+  assertEqual(outcomeOf("املا الاستمارة وابعت نموذج للتقديم", "web"), "ask", "a form sends his details to someone else");
+  assertEqual(outcomeOf("سجل دخول بحسابي على الموقع", "web"), "hand_back", "a session as him is his credentials");
+});
+
+Deno.test("every destructive tool family is kept out of a generic write approval", () => {
+  assert(DESTRUCTIVE_TOOL_FAMILIES.length >= 5, "the families we found must be named");
+  for (const family of DESTRUCTIVE_TOOL_FAMILIES) {
+    assertEqual(family.tier, "ask", `${family.slugs} is allowed only as an ask`);
+    assertEqual(family.destructive, true, `${family.slugs} must never ride on a plain write approval`);
+    assert(family.note.length > 20, `${family.slugs} needs the reason it is dangerous`);
+    const owned = INTEGRATION_ACTIONS.some((rule) => rule.integration === family.integration && rule.destructive === true);
+    assert(owned, `${family.integration} needs a destructive rule that covers ${family.slugs}`);
+  }
+});
+
+Deno.test("every destructive rule can name its exact effect in the question", () => {
+  for (const rule of INTEGRATION_ACTIONS.filter((entry) => entry.destructive)) {
+    assert(rule.outcome === "ask", `${rule.id} is a destructive ask`);
+    assert(typeof rule.effect === "string" && rule.effect.trim().length > 0, `${rule.id} needs its effect for the question`);
+    assert(rule.handback === undefined, `${rule.id} is not handed back, so it carries no steps`);
+  }
+});
+
+Deno.test("the shipped canonical form matches the parity fixtures byte for byte", async () => {
+  // The mobile client and any other implementation must reproduce these strings exactly; the file
+  // is the contract both sides build to, so a second canonical form cannot quietly appear.
+  const fixtures = JSON.parse(
+    await Deno.readTextFile(new URL("./canonical_payload.fixtures.json", import.meta.url)),
+  ) as {
+    canonicalRules: string[];
+    shapes: Array<{ action: string; required: string[]; optional: string[]; case: string; rule: string }>;
+    cases: Array<{ name: string; input: Record<string, unknown>; canonical: string }>;
+    equivalent: Array<{ a: string; b: string; why: string }>;
+    different: Array<{ a: string; b: string; why: string }>;
+  };
+  const byName = new Map(fixtures.cases.map((entry) => [entry.name, entry]));
+  assert(fixtures.cases.length >= 10, "the fixture file should cover the shapes we rely on");
+  for (const entry of fixtures.cases) {
+    assertEqual(canonicalPayload(entry.input), entry.canonical, `canonical form drifted for "${entry.name}"`);
+  }
+  for (const pair of fixtures.equivalent) {
+    const left = byName.get(pair.a);
+    const right = byName.get(pair.b);
+    assert(left && right, `missing fixture for ${pair.a} / ${pair.b}`);
+    assertEqual(canonicalPayload(left.input), canonicalPayload(right.input), `these must match: ${pair.why}`);
+  }
+  for (const pair of fixtures.different) {
+    const left = byName.get(pair.a);
+    const right = byName.get(pair.b);
+    assert(left && right, `missing fixture for ${pair.a} / ${pair.b}`);
+    assert(
+      canonicalPayload(left.input) !== canonicalPayload(right.input),
+      `these must differ: ${pair.why}`,
+    );
+  }
+
+  // The stated rules are part of the contract, not commentary: each one is a property the cases
+  // above would break if it stopped being true.
+  assertEqual(fixtures.canonicalRules.length, 7, "the canonical rules are pinned one by one");
+  for (const rule of fixtures.canonicalRules) assert(rule.trim().length > 0, "an empty rule is not a rule");
+});
+
+Deno.test("every toolkit has one pinned payload shape and the fixtures carry it", async () => {
+  // There is exactly one payload shape from card to send. A shape that grows a vendor argument
+  // name, or loses a required field, is caught here rather than at the card.
+  const fixtures = JSON.parse(
+    await Deno.readTextFile(new URL("./canonical_payload.fixtures.json", import.meta.url)),
+  ) as {
+    shapes: Array<{ action: string; required: string[]; optional: string[]; case: string; rule: string }>;
+    cases: Array<{ name: string; input: Record<string, unknown> }>;
+  };
+  const byName = new Map(fixtures.cases.map((entry) => [entry.name, entry]));
+  const actions = fixtures.shapes.map((shape) => shape.action).sort();
+  assertEqual(
+    actions.join(","),
+    [
+      "calendar.all_day_event",
+      "calendar.timed_event",
+      "drive.delete",
+      "drive.permissions",
+      "drive.share",
+      "github.commit",
+      "github.fork",
+      "github.issue",
+      "github.merge",
+      "gmail.delete",
+      "gmail.send",
+    ].join(","),
+    "every action we pin a shape for is listed once",
+  );
+  for (const shape of fixtures.shapes) {
+    const sample = byName.get(shape.case);
+    assert(sample, `shape ${shape.action} points at a missing case: ${shape.case}`);
+    const allowed = new Set([...shape.required, ...shape.optional]);
+    for (const field of Object.keys(sample.input)) {
+      assert(allowed.has(field), `the ${shape.action} payload has a field outside its shape: ${field}`);
+    }
+    for (const field of shape.required) {
+      assert(field in sample.input, `${shape.action} requires ${field} and its case must show it`);
+    }
+    assert(shape.rule.trim().length > 0, `the ${shape.action} shape needs its rule stated`);
+  }
+
+  // The two calendar shapes differ on exactly one thing: a timed event carries end, an all-day
+  // event carries all_day and no end.
+  const timed = fixtures.shapes.find((shape) => shape.action === "calendar.timed_event");
+  const allDay = fixtures.shapes.find((shape) => shape.action === "calendar.all_day_event");
+  assert(timed && allDay, "both calendar shapes must be pinned");
+  assert(timed!.required.includes("end"), "a timed event requires end");
+  assert(!allDay!.required.includes("end"), "an all-day event does not require end");
+  assert(allDay!.required.includes("all_day"), "an all-day event requires all_day");
+  assert(timed!.required.includes("guests") && !timed!.required.includes("attendees"), "guests are guests");
+});
+
+// ---------------------------------------------------------------- the approved payload is the write
+
+Deno.test("the pinned shapes in the module are the shapes the fixtures carry", async () => {
+  const fixtures = JSON.parse(
+    await Deno.readTextFile(new URL("./canonical_payload.fixtures.json", import.meta.url)),
+  ) as { shapes: Array<{ action: string; required: string[]; optional: string[] }> };
+  const fromFixtures = fixtures.shapes
+    .map((shape) => `${shape.action}:${[...shape.required].sort().join("|")}:${[...shape.optional].sort().join("|")}`)
+    .sort()
+    .join(",");
+  const fromModule = Object.keys(APPROVED_PAYLOAD_SHAPES)
+    .map((action) => {
+      const shape = APPROVED_PAYLOAD_SHAPES[action];
+      return `${action}:${[...shape.required].sort().join("|")}:${[...shape.optional].sort().join("|")}`;
+    })
+    .sort()
+    .join(",");
+  assertEqual(fromModule, fromFixtures, "the module and the fixtures must pin the same shapes");
+});
+
+Deno.test("a payload outside its shape refuses by name instead of being trimmed", () => {
+  const extra = checkApprovedPayloadShape("gmail.send", { to: "a@x.com", subject: "s", body: "b", attendees: ["c@x.com"] });
+  assertEqual(extra.ok, false, "a field the shape does not declare must refuse");
+  assertEqual(extra.ok === false ? extra.field : null, "attendees", "the refusal must name the field");
+
+  const missing = checkApprovedPayloadShape("calendar.timed_event", { title: "t", start: "s", guests: [] });
+  assertEqual(missing.ok, false, "a timed event without end must refuse");
+  assertEqual(missing.ok === false ? missing.field : null, "end", "the refusal must name end");
+
+  const allDay = checkApprovedPayloadShape("calendar.all_day_event", { title: "t", start: "2026-12-11", guests: [], all_day: true });
+  assertEqual(allDay.ok, true, "an all-day event does not need end");
+
+  const unknown = checkApprovedPayloadShape("gmail.unknown", { to: "a@x.com" });
+  assertEqual(unknown.ok, false, "an action with no pinned shape must refuse");
+});
+
+Deno.test("the vendor call is built from the approved payload and the tool's own schema", () => {
+  const gmailSchema = {
+    type: "object",
+    properties: { to: {}, subject: {}, body: {}, cc: {} },
+    required: ["to", "subject", "body"],
+  };
+  const built = buildToolArguments({ to: "sara@example.com", subject: "الاجتماع", body: "اتأجل لبكرة" }, gmailSchema);
+  assert(built.ok, "a complete payload against a matching schema must build");
+  assertEqual(built.ok ? built.args.to : null, "sara@example.com", "the recipient must arrive unchanged");
+  assertEqual(built.ok ? built.args.body : null, "اتأجل لبكرة", "the body must arrive unchanged");
+
+  // The schema is the only source of property names. A property the schema does not declare is
+  // never filled under a name of our choosing.
+  const calendarSchema = {
+    type: "object",
+    properties: { title: {}, start: {}, end: {}, guests: {} },
+    required: ["title", "start", "end", "guests"],
+  };
+  const event = buildToolArguments(
+    { title: "مراجعة", start: "2026-12-10T17:00:00+02:00", end: "2026-12-10T18:00:00+02:00", guests: ["a@x.com"] },
+    calendarSchema,
+  );
+  assert(event.ok, "a payload whose names the schema declares must build");
+  assertEqual(JSON.stringify(event.ok ? event.args.guests : null), JSON.stringify(["a@x.com"]), "the guest list arrives as it was approved");
+
+  // A vendor that calls the same thing attendees is not guessed at: the approved field has no
+  // declared property, so the call refuses instead of inventing the name.
+  const renamed = buildToolArguments(
+    { title: "مراجعة", start: "2026-12-10T17:00:00+02:00", end: "2026-12-10T18:00:00+02:00", guests: ["a@x.com"] },
+    { type: "object", properties: { title: {}, start: {}, end: {}, attendees: {} }, required: ["title", "start", "end", "attendees"] },
+  );
+  assertEqual(renamed.ok, false, "an approved field the schema does not declare must refuse");
+  assertEqual(renamed.ok === false ? renamed.reason : null, "field_not_in_schema", "the reason must say the name is undeclared");
+  assertEqual(renamed.ok === false ? renamed.approvedField : null, "guests", "the refusal must name the approved field");
+});
+
+Deno.test("a required argument with no approved value refuses and names the field", () => {
+  const schema = { type: "object", properties: { to: {}, subject: {}, body: {} }, required: ["to", "subject", "body"] };
+  const built = buildToolArguments({ to: "sara@example.com", subject: "الاجتماع" }, schema);
+  assertEqual(built.ok, false, "a missing approved value must refuse, not send a partial request");
+  assertEqual(built.ok === false ? built.reason : null, "missing_required_argument", "the reason must say which rule broke");
+  assertEqual(built.ok === false ? built.field : null, "body", "the refusal must name the vendor field");
+
+  const refusal = argumentRefusalReply({ reason: "missing_required_argument", field: "body", approvedField: "body" });
+  assert(refusal.includes("body"), "the reply must name the field to the user");
+});
+
+Deno.test("no approved value is invented, defaulted or coerced on the way to the tool", () => {
+  const schema = { type: "object", properties: { amount: {}, currency: {} }, required: ["amount", "currency"] };
+  const built = buildToolArguments({ amount: 250, currency: "EGP" }, schema);
+  assert(built.ok, "an amount the card showed must build");
+  assertEqual(typeof (built.ok ? built.args.amount : null), "number", "the amount must not become a string");
+
+  const noAmount = buildToolArguments({ currency: "EGP" }, schema);
+  assertEqual(noAmount.ok, false, "an amount the card never showed cannot be defaulted");
+  assertEqual(noAmount.ok === false ? noAmount.field : null, "amount", "the refusal must name the amount");
+
+  const unreadable = buildToolArguments({ to: "a@x.com" }, { type: "object" });
+  assertEqual(unreadable.ok, false, "a schema we cannot read refuses instead of guessing names");
+  assertEqual(unreadable.ok === false ? unreadable.reason : null, "schema_unavailable", "an unreadable schema has its own reason");
+
+  const unknownField = buildToolArguments({ to: "a@x.com", signature: "x" }, schema);
+  assertEqual(unknownField.ok, false, "a field the tool does not declare refuses instead of being dropped");
+  assertEqual(unknownField.ok === false ? unknownField.approvedField : null, "signature", "the refusal must name it");
+});
+
+Deno.test("the calendar action follows all_day, and other rules keep their own action", () => {
+  assertEqual(shapeActionFor("calendar.invite", { all_day: true }), "calendar.all_day_event", "all_day picks the all-day shape");
+  assertEqual(shapeActionFor("calendar.invite", { start: "s", end: "e" }), "calendar.timed_event", "a timed event picks the timed shape");
+  assertEqual(shapeActionFor("gmail.send", {}), "gmail.send", "the other rules name their own action");
+});
+
+// ---------------------------------------------------------------- destructive shapes and the bridge
+
+Deno.test("a destructive action names its exact object, and a card-only field never blocks it", () => {
+  // The object is what executes; the words the card adds are for the user, and an empty one is
+  // dropped rather than sent.
+  const withSubject = prepareApprovedPayload("gmail.delete", { message_id: "18c2f9", subject: "فاتورة نوفمبر" });
+  assert(withSubject.ok, "a delete with the message id and its subject is a valid card payload");
+  assertEqual(withSubject.ok ? Object.keys(withSubject.payload).sort().join(",") : "", "message_id,subject", "both fields execute when both are named");
+
+  const withoutSubject = prepareApprovedPayload("gmail.delete", { message_id: "18c2f9", subject: "  " });
+  assert(withoutSubject.ok, "an empty card-only field must not block the action");
+  assertEqual(withoutSubject.ok ? Object.keys(withoutSubject.payload).join(",") : "", "message_id", "the empty subject is dropped, not sent");
+
+  const noObject = prepareApprovedPayload("gmail.delete", { subject: "فاتورة نوفمبر" });
+  assertEqual(noObject.ok, false, "a delete without the message id must refuse");
+  assertEqual(noObject.ok === false ? noObject.field : null, "message_id", "the refusal must name the object field");
+
+  const fork = prepareApprovedPayload("github.fork", { repo: "org/repo", organization: "" });
+  assert(fork.ok, "an empty organization is fine");
+  assertEqual(fork.ok ? Object.keys(fork.payload).join(",") : "", "repo", "the empty organization is dropped");
+});
+
+Deno.test("a declared value set refuses anything outside it, naming the field", () => {
+  const ok = prepareApprovedPayload("drive.permissions", { file_id: "1AbC", email: "a@x.com", role: "remove" });
+  assert(ok.ok, "remove is one of the declared roles");
+
+  const bad = prepareApprovedPayload("drive.permissions", { file_id: "1AbC", email: "a@x.com", role: "owner" });
+  assertEqual(bad.ok, false, "a role outside the declared set must refuse");
+  assertEqual(bad.ok === false ? bad.reason : null, "unknown_field_value", "the reason must say the value is not allowed");
+  assertEqual(bad.ok === false ? bad.field : null, "role", "the refusal must name the field");
+
+  const merge = prepareApprovedPayload("github.merge", { repo: "org/repo", pull_number: 12, method: "squash" });
+  assert(merge.ok, "squash is a declared merge method");
+  const badMerge = prepareApprovedPayload("github.merge", { repo: "org/repo", pull_number: 12, method: "fast-forward" });
+  assertEqual(badMerge.ok, false, "an undeclared merge method must refuse");
+});
+
+Deno.test("a per-slug declared mapping bridges the card to the vendor, and only for that slug", () => {
+  const schema = {
+    type: "object",
+    properties: { summary: {}, start: {}, end: {}, attendees: {} },
+    required: ["summary", "start", "end", "attendees"],
+  };
+  const card = {
+    title: "مراجعة",
+    start: "2026-12-10T17:00:00+02:00",
+    end: "2026-12-10T18:00:00+02:00",
+    guests: ["a@x.com"],
+  };
+  const bridged = buildToolArguments(card, schema, fieldMappingForSlug("googlecalendar", "GOOGLECALENDAR_CREATE_EVENT"));
+  assert(bridged.ok, "the calendar family declares the bridge for this slug");
+  assertEqual(bridged.ok ? bridged.args.summary : null, "مراجعة", "title must arrive as the vendor's summary");
+  assertEqual(JSON.stringify(bridged.ok ? bridged.args.attendees : null), JSON.stringify(["a@x.com"]), "guests must arrive as the vendor's attendees");
+
+  // The same family, a different slug: no declaration, so nothing is mapped and the call refuses.
+  const otherSlug = buildToolArguments(card, schema, fieldMappingForSlug("googlecalendar", "GOOGLECALENDAR_PATCH_EVENT"));
+  assertEqual(otherSlug.ok, false, "a mapping declared for one slug must not apply to another");
+  assertEqual(otherSlug.ok === false ? otherSlug.reason : null, "field_not_in_schema", "an unmapped shape field refuses");
+
+  // Another family does not inherit the calendar bridge either.
+  const otherFamily = buildToolArguments(card, schema, fieldMappingForSlug("googledrive", "GOOGLECALENDAR_CREATE_EVENT"));
+  assertEqual(otherFamily.ok, false, "a mapping is scoped to its family as well as its slug");
+
+  // No family at all: nothing is mapped.
+  const noFamily = buildToolArguments(card, schema, fieldMappingForSlug("", "GOOGLECALENDAR_CREATE_EVENT"));
+  assertEqual(noFamily.ok, false, "an unknown family maps nothing");
+});
+
+Deno.test("every declared mapping belongs to a family that declares it, per slug", () => {
+  const families = Object.keys(FAMILY_FIELD_MAPPINGS);
+  assert(families.length >= 4, "each connected family has its own module");
+  for (const [family, bySlug] of Object.entries(FAMILY_FIELD_MAPPINGS)) {
+    for (const [slug, mapping] of Object.entries(bySlug)) {
+      assertEqual(slug, slug.toUpperCase(), `${family}: a slug is declared in the vendor's upper-case form`);
+      for (const [cardField, vendorField] of Object.entries(mapping)) {
+        assert(cardField.trim().length > 0 && vendorField.trim().length > 0, `${family}/${slug}: a mapping needs both sides`);
+        assert(cardField !== vendorField, `${family}/${slug}: a mapping that maps a name to itself is not a mapping`);
+      }
+    }
+  }
+  assertEqual(Object.keys(FAMILY_FIELD_MAPPINGS.googlecalendar?.GOOGLECALENDAR_CREATE_EVENT ?? {}).sort().join(","), "guests,title", "the calendar bridge is exactly the two reviewed fields");
 });

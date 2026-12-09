@@ -1,3 +1,6 @@
+import { buildToolArguments, prepareApprovedPayload } from "./approved_payload_arguments.ts";
+import { fieldMappingForSlug } from "./connector_families/index.ts";
+
 export const COMPOSIO_TOOLKITS = {
   gmail: { slug: "gmail", label: "Gmail", displayName: "Gmail" },
   googlecalendar: { slug: "googlecalendar", label: "Google Calendar", displayName: "Google Calendar" },
@@ -568,4 +571,106 @@ export async function runComposioTool(
   });
   if (!hasExplicitComposioExecutionSuccess(executed)) return { ok: false, unavailable: "tool_failed" };
   return { ok: true, accountId: connectedAccountId, result: executed.data ?? executed };
+}
+
+// ---------------------------------------------------------------- approved-payload write path
+
+/**
+ * The write actions the router can execute from an approved payload today. A slug appears here
+ * only after it has been read from the toolkit catalog and allowlisted by name; an action that is
+ * not here has no approved write path and is refused rather than run from free text.
+ */
+export const APPROVED_WRITE_SLUGS: Record<string, string> = {
+  "gmail.send": "GMAIL_SEND_MESSAGE",
+};
+
+export type ApprovedWriteOutcome =
+  | { toolSlug: string; result: unknown; args: Record<string, unknown> }
+  | { unavailable: "not_connected" | "ambiguous_account" | "no_approved_write_path" | "no_write_tool" }
+  | {
+    refused:
+      | "shape"
+      | "schema_unavailable"
+      | "missing_required_argument"
+      | "field_not_in_schema"
+      | "unknown_field"
+      | "missing_field"
+      | "unknown_field_value";
+    field?: string;
+    approvedField?: string;
+    value?: string;
+  }
+  | { blocked: { reason: string; reply: string } };
+
+/**
+ * Execute a write from the payload the card showed. The tool is picked by action, not by searching
+ * free text, and the arguments are built from the approved payload against the tool's own published
+ * input schema. A required argument with no approved value refuses and names the field.
+ */
+export async function runComposioApprovedWriteTask(
+  apiKey: string,
+  userId: string,
+  toolkit: ComposioToolkitKey,
+  action: string,
+  approvedPayload: Record<string, unknown>,
+  beforeExecute?: () => Promise<{ ok: true } | { ok: false; reason: string; reply: string }>,
+): Promise<ApprovedWriteOutcome> {
+  const prepared = prepareApprovedPayload(action, approvedPayload);
+  if (!prepared.ok) {
+    const refused = prepared.reason === "unknown_field"
+      ? "unknown_field"
+      : prepared.reason === "missing_field"
+        ? "missing_field"
+        : prepared.reason === "unknown_field_value"
+          ? "unknown_field_value"
+          : "shape";
+    return { refused, field: prepared.field, value: prepared.value };
+  }
+  const wantedSlug = APPROVED_WRITE_SLUGS[action];
+  if (!wantedSlug || !isComposioToolAllowed(toolkit, wantedSlug, "write")) {
+    return { unavailable: "no_approved_write_path" };
+  }
+
+  const accounts = await listComposioAccounts(apiKey, userId, toolkit);
+  const activeAccounts = accounts.filter((account) => isComposioAccountActive(account));
+  if (activeAccounts.length === 0) return { unavailable: "not_connected" };
+  if (activeAccounts.length > 1) return { unavailable: "ambiguous_account" };
+
+  const query = new URLSearchParams({
+    toolkit_slug: COMPOSIO_TOOLKITS[toolkit].slug,
+    tool_slugs: wantedSlug,
+    toolkit_versions: "latest",
+    limit: "5",
+  });
+  const catalog = await composioRequest(apiKey, `/v3.1/tools?${query.toString()}`);
+  const tools = Array.isArray(catalog.items) ? catalog.items.map(asRecord) : [];
+  const selected = tools.find((item) => typeof item.slug === "string" && item.slug.toUpperCase() === wantedSlug.toUpperCase());
+  if (!selected || typeof selected.slug !== "string") return { unavailable: "no_write_tool" };
+
+  const built = buildToolArguments(prepared.payload, selected.input_parameters, fieldMappingForSlug(toolkit, selected.slug));
+  if (!built.ok) {
+    return { refused: built.reason, field: built.field, approvedField: built.approvedField };
+  }
+
+  // The one-time approval is spent here, after the payload has been shown to be complete and
+  // mapped. A request we are going to refuse must never consume the approval it was given.
+  if (beforeExecute) {
+    const gate = await beforeExecute();
+    if (!gate.ok) return { blocked: { reason: gate.reason, reply: gate.reply } };
+  }
+
+  const connectedAccountId = typeof activeAccounts[0].id === "string" ? activeAccounts[0].id : undefined;
+  const executed = await composioRequest(apiKey, `/v3.1/tools/execute/${encodeURIComponent(selected.slug)}`, {
+    method: "POST",
+    body: JSON.stringify({
+      user_id: userId,
+      ...(connectedAccountId ? { connected_account_id: connectedAccountId } : {}),
+      arguments: built.args,
+      ...(typeof selected.version === "string" ? { version: selected.version } : {}),
+    }),
+  });
+  if (!hasExplicitComposioExecutionSuccess(executed)) {
+    throw new Error("The connected-app write response did not confirm successful tool execution.");
+  }
+  return { toolSlug: selected.slug, result: executed.data ?? executed, args: built.args };
 }

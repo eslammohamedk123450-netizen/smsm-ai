@@ -20,7 +20,7 @@ import { OutputGuard } from "../_shared/output_guard.ts";
 import { InternalMarkerSanitizer } from "../_shared/internal_marker_sanitizer.ts";
 import { fingerprintAiRequest, isCompletedAiRequestClaim, requestClaimHttpStatus } from "../_shared/ai_request_idempotency.ts";
 import { isConnectorApprovalBoundToRequest } from "../_shared/connector_approval.ts";
-import { buildPlannerIntegrationPolicy, evaluateIntegrationGate } from "../_shared/integration_policy.ts";
+import { buildPlannerIntegrationPolicy, classifyIntegrationRequest, evaluateIntegrationGate } from "../_shared/integration_policy.ts";
 import { lookupQuickReply, storeQuickReply } from "../_shared/quick_replies_cache.ts";
 import {
   buildWorkerBrief,
@@ -2273,6 +2273,10 @@ async function handleRequest(req: Request): Promise<Response> {
         integration: connectorRequest.toolkit,
         tool: connectorRequest.intent === "write" ? "connected_app.write" : "connected_app.read",
         approved: confirmedWrite,
+        // The card's exact object, and the user's second yes on it. Both absent until the client
+        // sends them, and a destructive action refuses rather than running on one approval.
+        objectRef: typeof body.connector_approval_object === "string" ? body.connector_approval_object : null,
+        confirmedObjectRef: typeof body.connector_confirm_object === "string" ? body.connector_confirm_object : null,
       })
       : null;
     if (connectorVerdict && !connectorVerdict.offer && connectorVerdict.reply) {
@@ -2579,7 +2583,21 @@ ${evidenceDigest}`]
       if (tool === "connected_app.write") {
         const toolkit = parseComposioToolkit(input.toolkit);
         if (toolkit) {
-          const verdict = evaluateIntegrationGate({ text: latestUserMessage, integration: toolkit, tool, approved: confirmedWrite });
+          // When the client sends both what the card showed and what it now proposes to send, the
+          // two are compared field by field: a changed recipient, guest or amount refuses by name.
+          const cardPayload = asRecord(body.connector_approval_payload);
+          const proposedPayload = asRecord(input.payload);
+          const comparePayloads = Object.keys(cardPayload).length > 0 && Object.keys(proposedPayload).length > 0;
+          const verdict = evaluateIntegrationGate({
+            text: latestUserMessage,
+            integration: toolkit,
+            tool,
+            approved: confirmedWrite,
+            approvedPayload: comparePayloads ? cardPayload : null,
+            payload: comparePayloads ? proposedPayload : null,
+            objectRef: typeof body.connector_approval_object === "string" ? body.connector_approval_object : null,
+            confirmedObjectRef: typeof body.connector_confirm_object === "string" ? body.connector_confirm_object : null,
+          });
           if (!verdict.allowed) throw new Error(`integration_policy_${verdict.reason}`);
         }
       }
@@ -2734,25 +2752,62 @@ ${evidenceDigest}`]
         }
         try {
           const apiKey = await readComposioApiKey(supabase);
-          if (expectedIntent === "write") {
+          const consumeApproval = async (): Promise<{ ok: true } | { ok: false; reason: string; reply: string }> => {
             const { data: approvalConsumed, error: approvalError } = await supabase.rpc("suly_consume_connector_approval", {
               p_request_id: billingTaskId,
               p_user_id: user.id,
             });
             if (approvalError || approvalConsumed !== true) {
-              operationalReply = "لم أنفذ الإجراء: تعذّر استهلاك موافقة صالحة لمرة واحدة لهذا الطلب. أرسل طلبًا جديدًا ووافق على معاينة العملية قبل المحاولة.";
-              return { status: "rejected", reason: "connector_approval_unavailable_or_consumed" };
+              return {
+                ok: false,
+                reason: "connector_approval_unavailable_or_consumed",
+                reply: "لم أنفذ الإجراء: تعذّر استهلاك موافقة صالحة لمرة واحدة لهذا الطلب. أرسل طلبًا جديدًا ووافق على معاينة العملية قبل المحاولة.",
+              };
+            }
+            return { ok: true };
+          };
+          const approvedWritePayload = asRecord(body.connector_approval_payload);
+          const useApprovedWrite = expectedIntent === "write" && Object.keys(approvedWritePayload).length > 0;
+          if (expectedIntent === "write" && !useApprovedWrite) {
+            const consumed = await consumeApproval();
+            if (!consumed.ok) {
+              operationalReply = consumed.reply;
+              return { status: "rejected", reason: consumed.reason };
             }
           }
           const outcome = expectedIntent === "read"
             ? await runComposioReadOnlyTask(apiKey, user.id, toolkit, latestUserMessage)
-            : await runComposioWriteTask(apiKey, user.id, toolkit, latestUserMessage);
+            : useApprovedWrite
+              ? await runComposioApprovedWriteTask(
+                apiKey,
+                user.id,
+                toolkit,
+                shapeActionFor(classifyIntegrationRequest(latestUserMessage, toolkit)?.id ?? "", approvedWritePayload),
+                approvedWritePayload,
+                consumeApproval,
+              )
+              : await runComposioWriteTask(apiKey, user.id, toolkit, latestUserMessage);
+          if ("blocked" in outcome) {
+            operationalReply = outcome.blocked.reply;
+            return { status: "rejected", reason: outcome.blocked.reason };
+          }
+          if ("refused" in outcome) {
+            operationalReply = argumentRefusalReply({
+              reason: outcome.refused,
+              field: outcome.field,
+              approvedField: outcome.approvedField,
+              value: outcome.value,
+            });
+            return { status: "rejected", reason: `approved_payload_${outcome.refused}`, field: outcome.field ?? null };
+          }
           if ("unavailable" in outcome) {
             operationalReply = outcome.unavailable === "not_connected"
               ? `لم أتمكن من تنفيذ طلب ${toolkit}: لا يوجد حساب نشط مرتبط. اربط الحساب من صفحة التكاملات ثم أعد المحاولة.`
               : outcome.unavailable === "ambiguous_account"
                 ? `لم أنفذ الإجراء في ${toolkit}: يوجد أكثر من حساب نشط ولم تحدد أيها تستخدم.`
-                : `الحساب متصل، لكن لا توجد أداة آمنة تدعم هذا الإجراء في ${toolkit}. لم أنفذ الطلب.`;
+                : outcome.unavailable === "no_approved_write_path"
+                  ? `مفيش مسار تنفيذ موافق عليه للإجراء ده في ${toolkit}، ومش هنفّذه من نص حر بعد الموافقة. محتاج نبني المسار الموافق عليه الأول.`
+                  : `الحساب متصل، لكن لا توجد أداة آمنة تدعم هذا الإجراء في ${toolkit}. لم أنفذ الطلب.`;
             return { status: "unavailable", reason: outcome.unavailable };
           }
           const result = outcome.result ?? null;
@@ -3942,8 +3997,10 @@ import {
   isMultiToolkitComposioRequest,
   parseComposioToolkit,
   readComposioApiKey,
+  runComposioApprovedWriteTask,
   runComposioReadOnlyTask,
   runComposioWriteTask,
 } from "../_shared/composio.ts";
+import { argumentRefusalReply, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
 import { isLiveFactQuery, isWebSearchRequest, readTavilyApiKey, runTavilySearch } from "../_shared/tavily.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
