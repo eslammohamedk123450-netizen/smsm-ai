@@ -10,6 +10,7 @@ import { buildSulyIdentityContext, getIdentityAnswer, getSulyProductAnswer, INAC
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks, cacheScopeForPersonalContext } from "../_shared/user_identity.ts";
 import { loadStatedFacts } from "../_shared/user_facts.ts";
+import { answerVaultChatQuestion, vaultChatInstruction } from "../_shared/vault_chat_context.ts";
 import { buildLearnedSkillsContext, extractExplicitSkillLearningRequest, makeSkillTitle, searchLearnedSkills, storeLearnedSkillCandidate } from "../_shared/learned_skills.ts";
 import { normalizeFeatureKey } from "../_shared/prompt_keys.ts";
 import { capabilityDeclaredByAnyModel, capabilityForMime, supportsModelCapabilities, type ModelCapability } from "../_shared/model_capabilities.ts";
@@ -905,6 +906,10 @@ async function handleRequest(req: Request): Promise<Response> {
     requiresLiveSearch: shouldSearchWeb,
     internalBrainCall,
   });
+  // Plain chat is not the agent with fewer tools: it has none. The loop below is never entered and
+  // no tool list is sent, so a feature that exists only as a tool is invisible here and the model
+  // will say it does not exist. Answer those questions on the server, or say the feature exists and
+  // hand off to Agent mode. See docs/architecture/plain-chat-has-no-tools.md.
   const basicChatOnly = !internalBrainCall && executionMode === "chat";
   const requestedConnector = executionMode === "agent" && !internalBrainCall ? detectedConnectorRequest : null;
   const requestedMultiReadToolkits = executionMode === "agent" && !internalBrainCall ? detectedMultiReadToolkits : null;
@@ -1095,6 +1100,16 @@ async function handleRequest(req: Request): Promise<Response> {
   const identityAnswer = !basicChatOnly && !internalBrainCall && trustedAttachments.length === 0 ? getIdentityAnswer(latestUserMessage) : null;
   if (identityAnswer) {
     return respondDeterministically(identityAnswer, { billing: null }, "identity_question");
+  }
+
+  // The vault, in plain chat too. A person asking about his own vault is asking about a fact the
+  // server holds, so it is answered here from metadata rather than by a model that has never heard
+  // of the feature. Agent mode keeps the tool path: there the agent lists it and shows its steps.
+  if (executionMode === "chat" && !internalBrainCall && trustedAttachments.length === 0) {
+    const vaultAnswer = await answerVaultChatQuestion({ client: supabase, userId: user.id, text: latestUserMessage });
+    // A link for a secret is the one write this path can make: the person asked for it, it is his
+    // own account, it expires, and it reveals nothing.
+    if (vaultAnswer) return respondDeterministically(vaultAnswer, { billing: null }, "vault_chat");
   }
 
   // quick-replies-cache: repeated chit-chat and previously answered exact
@@ -1757,7 +1772,7 @@ async function handleRequest(req: Request): Promise<Response> {
   const personalContextBlocks = buildPersonalContextBlocks(accountName, statedFacts);
   const personalCacheScope = cacheScopeForPersonalContext(personalContextBlocks);
   const contextBlocks = (basicChatOnly
-    ? [...personalContextBlocks, featureSystemContext]
+    ? [...personalContextBlocks, featureSystemContext, vaultChatInstruction()]
     : [
       ...personalContextBlocks,
       buildMemoryContext(taskMemory.memories),
