@@ -139,3 +139,34 @@ Deno.test("the collapsed view shows six rows and folds the rest into one line", 
   check(all.rows.length === 20, "opening the rest does not show every step");
   check(all.hidden === 0, "the opened view still reports hidden rows");
 });
+
+Deno.test("the fold never hides a step that ended badly", () => {
+  const stream = new StepStream();
+  const line = "بجهز الحاجة اللي طلبتها مني";
+  for (let index = 0; index < 7; index += 1) stream.push({ stage: "acting", line, status: "done" });
+  stream.push({ stage: "acting", line: "الخطوة دي وقفت", status: "failed" });
+  for (let index = 0; index < 4; index += 1) stream.push({ stage: "acting", line, status: "done" });
+
+  const view = stream.forUi();
+  check(view.rows.length === 6, `rows: ${view.rows.length}`);
+  check(view.rows.some((row) => row.status === "failed"), "the failed row is behind the fold");
+  check(view.hidden === 12 - 6, `hidden: ${view.hidden}`);
+});
+
+Deno.test("the fold always keeps the last row", () => {
+  const stream = new StepStream();
+  const line = "بجهز الحاجة اللي طلبتها مني";
+  for (let index = 0; index < 9; index += 1) stream.push({ stage: "acting", line, status: "done" });
+  const last = stream.push({ stage: "reporting", line: "بكتب الرد النهائي لك", status: "done" })!;
+  const view = stream.forUi();
+  check(view.rows.some((row) => row.id === last.id), "the last row is behind the fold");
+});
+
+Deno.test("a turn that ends waiting on him shows the waiting row", () => {
+  const stream = new StepStream();
+  const line = "بجهز الحاجة اللي طلبتها مني";
+  for (let index = 0; index < 8; index += 1) stream.push({ stage: "acting", line, status: "done" });
+  stream.push({ stage: "acting", line: "محتاج موافقتك على الخطوة دي", status: "waiting" });
+  const view = stream.forUi();
+  check(view.rows.some((row) => row.status === "waiting"), "the row waiting on him is behind the fold");
+});

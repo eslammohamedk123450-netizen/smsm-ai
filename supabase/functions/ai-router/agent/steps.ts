@@ -248,7 +248,19 @@ export class StepStream {
   forUi(options: { all?: boolean } = {}): StepView {
     const rows = this.events.map(({ detail: _detail, ...row }) => row);
     if (options.all || rows.length <= STEP_LIMITS.rows) return { rows, hidden: 0 };
-    const shown = rows.slice(0, STEP_LIMITS.rows);
+
+    // The fold never hides a step that ended badly, and never hides the last one. A turn that
+    // failed at row eight used to look like six quiet rows and a count: the one row that mattered
+    // was the one behind the fold. At most two rows are pinned, so the collapsed view stays short.
+    const pinned = rows.filter(
+      (row, index) => index >= STEP_LIMITS.rows - 2 && row.status !== "started" && row.status !== "done",
+    );
+    const last = rows[rows.length - 1];
+    if (!pinned.some((row) => row.id === last.id)) pinned.push(last);
+    const kept = pinned.slice(-2);
+    const keptIds = new Set(kept.map((row) => row.id));
+    const head = rows.filter((row) => !keptIds.has(row.id)).slice(0, STEP_LIMITS.rows - keptIds.size);
+    const shown = rows.filter((row) => keptIds.has(row.id) || head.includes(row));
     const hidden = rows.length - shown.length;
     return { rows: shown, hidden, moreLine: `و${arabicDigits(hidden)} خطوة تانية` };
   }

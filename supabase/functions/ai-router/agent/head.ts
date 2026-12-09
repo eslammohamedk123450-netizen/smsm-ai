@@ -35,6 +35,7 @@ import type { SkillContext } from "../skills/types.ts";
 import type { IntegrationKey } from "../../_shared/integration_policy.ts";
 import type { StateItem, TaskState } from "./task_state.ts";
 import { completionClaims, stateCorrection, stateFrom } from "./task_state.ts";
+import { refusalFor, REFUSAL_WORDS } from "./refusal.ts";
 
 // ---------------------------------------------------------------------------------------------
 // The model, injected. The head never picks a provider, a route or a key: the caller does.
@@ -356,6 +357,21 @@ export async function runHeadTurn(input: HeadInput): Promise<HeadTurn> {
     modelCalls,
     };
   };
+
+  // ---- the one thing this loop will not write -------------------------------------------------
+  // Before the first model call, because a model asked for a phishing message writes a good one.
+  const refusal = refusalFor(input.request);
+  if (refusal.refuse) {
+    const stopped = begin("thinking");
+    end(stopped, "stopped", `refused:${refusal.rule}`);
+    steps.push({
+      stage: "thinking",
+      line: "الطلب ده مش هعمله",
+      status: "stopped",
+      at: now() - startedAt,
+    });
+    return finish({ status: "refused", reason: refusal.rule, answer: REFUSAL_WORDS });
+  }
 
   // ---- thinking -----------------------------------------------------------------------------
   const thinking = begin("thinking");

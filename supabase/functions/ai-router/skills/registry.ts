@@ -12,6 +12,7 @@ import { VOICE_SKILLS } from "./families/voice.ts";
 import { DESIGN_SKILLS, DESIGN_CATALOG_ONLY } from "./families/design.ts";
 import { MONTAGE_SKILLS, MONTAGE_CATALOG_ONLY } from "./families/montage.ts";
 import { SITE_SKILLS, SITE_CATALOG_ONLY } from "./families/site.ts";
+import { TIME_SKILLS } from "./families/time.ts";
 
 const FAMILIES: SkillSpec[][] = [
   WRITING_SKILLS,
@@ -24,6 +25,7 @@ const FAMILIES: SkillSpec[][] = [
   DESIGN_SKILLS,
   MONTAGE_SKILLS,
   SITE_SKILLS,
+  TIME_SKILLS,
 ];
 
 const byId = new Map<string, SkillSpec>();

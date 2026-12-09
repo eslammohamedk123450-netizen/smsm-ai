@@ -2,6 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { finishAgentTask } from "../_shared/agent_task_queue.ts";
 import { readBrainTaskPayload } from "../_shared/brain_task_payload.ts";
+import { readReminderJob } from "../_shared/reminder_delivery.ts";
 import { settleTerminalAgentTaskUsage, type AgentSettlementClient, type TerminalAgentTaskStatus } from "../_shared/agent_usage_settlement.ts";
 
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
@@ -47,6 +48,21 @@ async function processJob(
   admin: any,
   workerId: string,
 ): Promise<void> {
+  // A reminder is its own job type: no model, no plan, no billing. It fires as the sentence he
+  // asked to be reminded of, and the job row records whether it did.
+  if (job.job_type === "reminder") {
+    const delivery = readReminderJob({ id: job.id, user_id: job.user_id, payload: job.payload });
+    if (!delivery.ok) {
+      await finishAndSettle(admin, job, workerId, job.task_id ?? null, "failed", {
+        errorCode: delivery.errorCode,
+        errorMessage: delivery.errorMessage,
+      });
+      return;
+    }
+    await finishAndSettle(admin, job, workerId, job.task_id ?? null, "completed", { result: delivery.result });
+    return;
+  }
+
   if (job.job_type !== "brain_task") {
     await finishAndSettle(admin, job, workerId, job.task_id ?? null, "failed", {
       errorCode: "unsupported_job_type",

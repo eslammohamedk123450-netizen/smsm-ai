@@ -125,7 +125,7 @@ const CASES: Case[] = [
     request: "فكرني بكرة الساعة ٩ الصبح أروح الدكتور",
     note: note("أحفظ تذكير بوقته", ["التذكير محفوظ ومربوط بوقته"], ["بكرة الساعة ٩"]),
     tasks: [{ id: "t1", outcome: "تذكير بكرة ٩", needs: [], owner: "agent" }],
-    plan: [{ task: "t1", skill: "time.remind", input: { text: "أروح الدكتور", at: "2026-12-11T09:00:00+02:00" }, why: "بحفظ التذكير" }],
+    plan: [{ task: "t1", skill: "time.remind", input: { text: "أروح الدكتور", at: "2026-12-11T07:00:00Z" }, why: "بحفظ التذكير" }],
     report: "التذكير اتحفظ.",
     expect: "answered",
   },
@@ -248,6 +248,26 @@ function scripted(benchCase: Case): HeadModel {
   };
 }
 
+/** The queue the reminder skill writes to: one insert, the same shape as agent_task_jobs. */
+function fakeQueue() {
+  const rows: Array<Record<string, unknown>> = [];
+  return {
+    rows,
+    client: {
+      from: (name: string) => ({
+        insert: (row: Record<string, unknown>) => {
+          rows.push({ ...row, id: `job-${rows.length + 1}` });
+          return {
+            select: () => ({
+              single: async () => ({ data: rows[rows.length - 1], error: null }),
+            }),
+          };
+        },
+      }),
+    },
+  };
+}
+
 async function upload(input: { bytes: Uint8Array; filename: string; mime: string }) {
   await Deno.mkdir(OUT_DIR, { recursive: true });
   const path = `${OUT_DIR}/${input.filename.replace(/[\\/]/g, "-")}`;
@@ -276,8 +296,9 @@ export interface BenchRow {
 }
 
 async function runCase(benchCase: Case): Promise<BenchRow> {
+  const queue = fakeQueue();
   const context = {
-    supabase: null,
+    supabase: queue.client,
     userId: "bench-user",
     llm: fakeLlm(),
     upload,
@@ -327,6 +348,7 @@ if (import.meta.main) {
     console.log(`   say: ${row.answer.split("\n").slice(0, 2).join(" / ").slice(0, 200)}`);
     if (row.files.length) console.log(`   files: ${row.files.join(", ")}`);
     if (row.openItems.length) console.log(`   still open: ${row.openItems.join(" · ")}`);
+    if (row.files.length || row.name.includes("تذكير")) console.log(`   answer: ${row.answer.split("\n").join(" / ")}`);
   }
 
   const worst = rows.reduce((a, b) => (b.modelCalls > a.modelCalls ? b : a), rows[0]);
