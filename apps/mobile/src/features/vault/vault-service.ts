@@ -72,6 +72,39 @@ export type VaultPermissionPreview = {
 
 export type VaultLink = { url: string; expiresAt: string };
 
+export type VaultDeposit = {
+  depositId: string;
+  partyLabel: string;
+  service: string;
+  account: string;
+  note: string | null;
+  valueLength: number;
+  createdAt: string;
+  state: "pending" | "adopted" | "discarded";
+};
+
+export type VaultDepositParty = {
+  partyId: string;
+  url: string;
+  expiresAt: string;
+  maxDeposits: number;
+};
+
+export type VaultDepositPartyRow = {
+  partyId: string;
+  label: string;
+  createdAt: string;
+  depositCount: number;
+  maxDeposits: number;
+  revokedAt: string | null;
+};
+
+export type VaultHandoffPreview = {
+  label: string | null;
+  expiresAt: string | null;
+  state: "open" | "opened" | "expired" | "invalid";
+};
+
 const WEB_BASE = (process.env.EXPO_PUBLIC_WEB_BASE_URL ?? "").replace(/\/+$/, "");
 /**
  * Where a link handed to the person has to point.
@@ -112,6 +145,11 @@ export function buildCaptureLink(token: string): string {
 
 export function buildPermissionLink(token: string): string {
   return buildLink("/vault-permission", token);
+}
+
+/** The one-time link a deposit credential is handed over with. */
+export function buildHandoffLink(token: string): string {
+  return buildLink("/vault-handoff", token);
 }
 
 export function slugifySlotKey(label: string): string {
@@ -286,5 +324,127 @@ export const vaultService = {
       usesLimit: row.uses_limit === null || row.uses_limit === undefined ? null : Number(row.uses_limit),
       expiresAt: text(row.expires_at) || null,
     };
+  },
+
+  /**
+   * Issues a deposit credential for an outside party and returns the one-time link it travels on.
+   * The key itself never comes back here: it is written to the vault and leaves only through the
+   * link, so it is never in the app, a chat, or a log.
+   */
+  async createDepositParty(label: string, maxDeposits: number): Promise<VaultDepositParty> {
+    const { data, error } = await supabase.rpc("suly_vault_issue_deposit_party", {
+      p_label: label,
+      p_max_deposits: maxDeposits,
+    });
+    if (error) throw new Error("تعذّر إنشاء مفتاح الإيداع.");
+    const row = asRecord(Array.isArray(data) ? data[0] : data);
+    const token = text(row.handoff_token);
+    if (!token) throw new Error("تعذّر إنشاء رابط تسليم المفتاح.");
+    return {
+      partyId: text(row.party_id),
+      url: buildHandoffLink(token),
+      expiresAt: text(row.handoff_expires_at),
+      maxDeposits: Number(row.max_deposits ?? 0),
+    };
+  },
+
+  async listDeposits(): Promise<VaultDeposit[]> {
+    const { data, error } = await supabase.rpc("suly_vault_list_deposits_self");
+    if (error) throw new Error("تعذّر تحميل الإيداعات.");
+    const rows = Array.isArray(data) ? data : [];
+    return rows.map((row) => {
+      const deposit = asRecord(row);
+      const state = text(deposit.state);
+      return {
+        depositId: text(deposit.deposit_id),
+        partyLabel: text(deposit.party_label),
+        service: text(deposit.service),
+        account: text(deposit.account),
+        note: text(deposit.note) || null,
+        valueLength: Number(deposit.value_length ?? 0),
+        createdAt: text(deposit.created_at),
+        state: state === "adopted" || state === "discarded" ? state : "pending",
+      };
+    });
+  },
+
+  /** Adopting is what makes a deposit usable: the owner picks the slot and the actions it may serve. */
+  async adoptDeposit(input: {
+    depositId: string;
+    slotKey: string;
+    allowedActions: string[];
+    maxUses: number;
+  }): Promise<string> {
+    const { data, error } = await supabase.rpc("suly_vault_adopt_deposit", {
+      p_deposit_id: input.depositId,
+      p_slot_key: input.slotKey,
+      p_allowed_actions: input.allowedActions,
+      p_max_uses: input.maxUses,
+    });
+    if (error) {
+      const message = String(error.message ?? "");
+      if (message.includes("slot_key_taken")) throw new Error("هذا الاسم مستخدم بالفعل في خزنتك.");
+      if (message.includes("deposit_already_handled")) throw new Error("تم التعامل مع هذا الإيداع بالفعل.");
+      throw new Error("تعذّر قبول الإيداع.");
+    }
+    return text(data);
+  },
+
+  async discardDeposit(depositId: string): Promise<boolean> {
+    const { data, error } = await supabase.rpc("suly_vault_discard_deposit", { p_deposit_id: depositId });
+    if (error) throw new Error("تعذّر حذف الإيداع.");
+    return data === true;
+  },
+
+  async listDepositParties(): Promise<VaultDepositPartyRow[]> {
+    const { data, error } = await supabase.rpc("suly_vault_list_deposit_parties_self");
+    if (error) throw new Error("تعذّر تحميل الجهات.");
+    const rows = Array.isArray(data) ? data : [];
+    return rows.map((row) => {
+      const party = asRecord(row);
+      return {
+        partyId: text(party.party_id),
+        label: text(party.label),
+        createdAt: text(party.created_at),
+        depositCount: Number(party.deposit_count ?? 0),
+        maxDeposits: Number(party.max_deposits ?? 0),
+        revokedAt: text(party.revoked_at) || null,
+      };
+    });
+  },
+
+  /** Revoking stops a party depositing at once. The key it holds is dead from that moment. */
+  async revokeDepositParty(partyId: string): Promise<boolean> {
+    const { data, error } = await supabase.rpc("suly_vault_revoke_deposit_party", { p_party_id: partyId });
+    if (error) throw new Error("تعذّر إلغاء مفتاح الإيداع.");
+    return data === true;
+  },
+
+  /** Anyone holding the hand-off link can preview it; no session needed. */
+  async previewHandoff(token: string): Promise<VaultHandoffPreview> {
+    const { data, error } = await supabase.rpc("suly_vault_preview_handoff", { p_token: token });
+    if (error) return { label: null, expiresAt: null, state: "invalid" };
+    const row = asRecord(Array.isArray(data) ? data[0] : data);
+    const state = text(row.state);
+    return {
+      label: text(row.label) || null,
+      expiresAt: text(row.expires_at) || null,
+      state: state === "open" || state === "opened" || state === "expired" ? state : "invalid",
+    };
+  },
+
+  /** Opens the hand-off once and returns the value. It cannot be opened again. */
+  async openHandoff(token: string): Promise<{ label: string; value: string }> {
+    const { data, error } = await supabase.rpc("suly_vault_open_handoff", { p_token: token });
+    if (error) {
+      const message = String(error.message ?? "");
+      if (message.includes("handoff_already_opened")) throw new Error("هذا الرابط استُخدم من قبل ولا يفتح مرة أخرى.");
+      if (message.includes("handoff_expired")) throw new Error("انتهت صلاحية هذا الرابط. اطلب رابطًا جديدًا.");
+      throw new Error("الرابط غير صالح.");
+    }
+    const row = asRecord(Array.isArray(data) ? data[0] : data);
+    const value = text(row.secret_value);
+    if (!value) throw new Error("تعذّر قراءة القيمة.");
+    return { label: text(row.label), value };
   },
 };

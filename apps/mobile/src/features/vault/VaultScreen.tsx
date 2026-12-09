@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, TextInput, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
+import * as Clipboard from "expo-clipboard";
 import { Ionicons } from "@expo/vector-icons";
 import { PremiumText as Text } from "../../components/ui/PremiumText";
 import { useAuth } from "../auth/auth-provider";
@@ -9,7 +10,7 @@ import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { useAppLocale } from "../../theme/LocaleProvider";
 import { useToast } from "../../components/ui/Toast";
-import { slugifySlotKey, vaultService, type VaultEntry, type VaultGrant, type VaultPermissionRequest } from "./vault-service";
+import { slugifySlotKey, vaultService, type VaultDeposit, type VaultDepositPartyRow, type VaultEntry, type VaultGrant, type VaultPermissionRequest } from "./vault-service";
 
 const STATUS_LABEL: Record<VaultGrant["status"], string> = {
   active: "ساري",
@@ -36,18 +37,30 @@ export default function VaultScreen() {
   const [label, setLabel] = useState("");
   const [actions, setActions] = useState("");
   const [maxUses, setMaxUses] = useState("100");
+  const [deposits, setDeposits] = useState<VaultDeposit[]>([]);
+  const [partyLabel, setPartyLabel] = useState("");
+  const [partyLink, setPartyLink] = useState<{ url: string; expiresAt: string } | null>(null);
+  const [adoptFor, setAdoptFor] = useState<string | null>(null);
+  const [adoptSlot, setAdoptSlot] = useState("");
+  const [adoptActions, setAdoptActions] = useState("");
+  const [adoptUses, setAdoptUses] = useState("100");
+  const [parties, setParties] = useState<VaultDepositPartyRow[]>([]);
 
   const load = useCallback(async () => {
     setError("");
     try {
-      const [nextEntries, nextGrants, nextRequests] = await Promise.all([
+      const [nextEntries, nextGrants, nextRequests, nextDeposits, nextParties] = await Promise.all([
         vaultService.list(),
         vaultService.listGrants(),
         vaultService.listRequests(),
+        vaultService.listDeposits().catch(() => [] as VaultDeposit[]),
+        vaultService.listDepositParties().catch(() => [] as VaultDepositPartyRow[]),
       ]);
+      setParties(nextParties);
       setEntries(nextEntries);
       setGrants(nextGrants);
       setRequests(nextRequests);
+      setDeposits(nextDeposits);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "تعذّر تحميل الخزنة.");
     } finally {
@@ -159,7 +172,94 @@ export default function VaultScreen() {
     );
   }
 
+
+  const copyLink = async (url: string) => {
+    await Clipboard.setStringAsync(url);
+    show("تم نسخ الرابط.", "success");
+  };
+
+  const createDepositParty = async () => {
+    const clean = partyLabel.trim();
+    if (clean.length < 2) {
+      show("اكتب اسم الجهة التي ستودع.", "error");
+      return;
+    }
+    setBusy("party");
+    try {
+      const party = await vaultService.createDepositParty(clean, 100);
+      setPartyLink({ url: party.url, expiresAt: party.expiresAt });
+      setPartyLabel("");
+    } catch (cause) {
+      show(cause instanceof Error ? cause.message : "تعذّر إنشاء مفتاح الإيداع.", "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const revokeParty = async (party: VaultDepositPartyRow) => {
+    setBusy(party.partyId);
+    try {
+      await vaultService.revokeDepositParty(party.partyId);
+      await load();
+      show("أُلغي مفتاح الإيداع.", "success");
+    } catch (cause) {
+      show(cause instanceof Error ? cause.message : "تعذّر إلغاء مفتاح الإيداع.", "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const startAdopt = (deposit: VaultDeposit) => {
+    setAdoptFor(deposit.depositId);
+    setAdoptSlot(slugifySlotKey(deposit.service) || "");
+    setAdoptActions("");
+    setAdoptUses("100");
+  };
+
+  const adopt = async (deposit: VaultDeposit) => {
+    const actionList = adoptActions.split(",").map((item) => item.trim().toLowerCase()).filter(Boolean);
+    const uses = Number.parseInt(adoptUses, 10);
+    if (!adoptSlot.trim()) {
+      show("اختر اسمًا للسر داخل خزنتك.", "error");
+      return;
+    }
+    if (actionList.length === 0) {
+      show("حدّد ما يُسمح باستخدام هذا السر فيه.", "error");
+      return;
+    }
+    setBusy(deposit.depositId);
+    try {
+      await vaultService.adoptDeposit({
+        depositId: deposit.depositId,
+        slotKey: adoptSlot.trim().toLowerCase(),
+        allowedActions: actionList,
+        maxUses: Number.isFinite(uses) ? uses : 100,
+      });
+      setAdoptFor(null);
+      await load();
+      show("تم قبول الإيداع في خزنتك.", "success");
+    } catch (cause) {
+      show(cause instanceof Error ? cause.message : "تعذّر قبول الإيداع.", "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const discard = async (deposit: VaultDeposit) => {
+    setBusy(deposit.depositId);
+    try {
+      await vaultService.discardDeposit(deposit.depositId);
+      await load();
+      show("حُذف الإيداع.", "success");
+    } catch (cause) {
+      show(cause instanceof Error ? cause.message : "تعذّر حذف الإيداع.", "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const activeGrants = grants.filter((grant) => grant.status === "active");
+  const pendingDeposits = deposits.filter((deposit) => deposit.state === "pending").length;
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
@@ -247,6 +347,127 @@ export default function VaultScreen() {
           ))}
         </View>
 
+
+        <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
+          <View style={styles.cardHeader}>
+            <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>الإيداعات من الخارج</Text>
+            <Text style={[styles.rowMeta, { color: colors.textMuted }]}>{pendingDeposits} بانتظار قرارك</Text>
+          </View>
+          <Text style={[styles.hint, { color: colors.textMuted }]}>
+            جهة خارجية تودع سرًا في خزنتك ولا تقرأ شيئًا منها: لا ترى ما لديك، ولا تستطيع تعديل سر موجود. ما يصل يبقى هنا حتى تقبله أنت وتحدد ما يُسمح باستخدامه فيه.
+          </Text>
+          <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>اسم الجهة (لإنشاء مفتاح إيداع)</Text>
+          <TextInput
+            value={partyLabel}
+            onChangeText={setPartyLabel}
+            placeholder="Polt"
+            placeholderTextColor={colors.textMuted}
+            style={[styles.input, { backgroundColor: colors.inputBackground, borderColor: colors.inputBorder, color: colors.textPrimary }]}
+          />
+          <TouchableOpacity
+            disabled={busy === "party"}
+            onPress={() => void createDepositParty()}
+            style={[styles.primaryButton, { backgroundColor: colors.primary, opacity: busy === "party" ? 0.6 : 1 }]}
+          >
+            <Text style={[styles.primaryButtonText, { color: colors.onPrimary }]}>
+              {busy === "party" ? "جارٍ الإنشاء…" : "إنشاء رابط تسليم مفتاح الإيداع"}
+            </Text>
+          </TouchableOpacity>
+          {partyLink ? (
+            <View style={[styles.linkBox, { borderColor: colors.divider, backgroundColor: colors.background }]}>
+              <Text selectable style={[styles.linkText, { color: colors.textPrimary }]}>{partyLink.url}</Text>
+              <TouchableOpacity style={styles.inlineAction} onPress={() => void copyLink(partyLink.url)}>
+                <Ionicons name="copy-outline" size={16} color={colors.primary} />
+                <Text style={[styles.inlineActionText, { color: colors.primary }]}>نسخ رابط التسليم</Text>
+              </TouchableOpacity>
+              <Text style={[styles.hint, { color: colors.textMuted }]}>
+                أرسل هذا الرابط للجهة: تفتحه مرة واحدة وتنسخ المفتاح منه. ينتهي في {formatShortDate(partyLink.expiresAt)}، والمفتاح نفسه لا يظهر هنا أبدًا.
+              </Text>
+            </View>
+          ) : null}
+
+          {parties.length > 0 ? (
+            <View style={styles.form}>
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>مفاتيح الإيداع الصادرة</Text>
+              {parties.map((party) => (
+                <View key={party.partyId} style={[styles.row, { borderTopColor: colors.divider }]}>
+                  <View style={styles.rowMain}>
+                    <Text style={[styles.rowTitle, { color: colors.textPrimary }]}>{party.label}</Text>
+                    <Text style={[styles.rowMeta, { color: colors.textMuted }]}>
+                      أودع {party.depositCount} من {party.maxDeposits} ·{" "}
+                      {party.revokedAt ? `ملغي (${formatShortDate(party.revokedAt)})` : "ساري"}
+                    </Text>
+                  </View>
+                  {party.revokedAt ? null : (
+                    <TouchableOpacity onPress={() => void revokeParty(party)} disabled={busy === party.partyId} style={styles.rowAction}>
+                      <Ionicons name="close-circle-outline" size={18} color={colors.error} />
+                    </TouchableOpacity>
+                  )}
+                </View>
+              ))}
+            </View>
+          ) : null}
+
+          {!loading && deposits.length === 0 ? (
+            <Text style={[styles.empty, { color: colors.textMuted }]}>لم يصل أي إيداع بعد.</Text>
+          ) : null}
+          {deposits.map((deposit) => (
+            <View key={deposit.depositId} style={[styles.row, { borderTopColor: colors.divider }]}>
+              <View style={styles.rowMain}>
+                <Text style={[styles.rowTitle, { color: colors.textPrimary }]}>{deposit.service} — {deposit.account}</Text>
+                <Text style={[styles.rowMeta, { color: colors.textMuted }]}>
+                  من {deposit.partyLabel} · {formatShortDate(deposit.createdAt)} · {deposit.valueLength} حرفًا ·{" "}
+                  {deposit.state === "pending" ? "بانتظار قرارك" : deposit.state === "adopted" ? "مقبول" : "محذوف"}
+                </Text>
+                {deposit.note ? <Text style={[styles.rowMeta, { color: colors.textMuted }]}>{deposit.note}</Text> : null}
+                {adoptFor === deposit.depositId ? (
+                  <View style={styles.form}>
+                    <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>اسمه في خزنتك</Text>
+                    <TextInput
+                      value={adoptSlot}
+                      onChangeText={setAdoptSlot}
+                      autoCapitalize="none"
+                      style={[styles.input, { backgroundColor: colors.inputBackground, borderColor: colors.inputBorder, color: colors.textPrimary }]}
+                    />
+                    <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>ما يُسمح باستخدامه فيه (مفصول بفواصل)</Text>
+                    <TextInput
+                      value={adoptActions}
+                      onChangeText={setAdoptActions}
+                      placeholder="openai.chat"
+                      placeholderTextColor={colors.textMuted}
+                      autoCapitalize="none"
+                      style={[styles.input, { backgroundColor: colors.inputBackground, borderColor: colors.inputBorder, color: colors.textPrimary }]}
+                    />
+                    <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>أقصى عدد مرات استخدام</Text>
+                    <TextInput
+                      value={adoptUses}
+                      onChangeText={setAdoptUses}
+                      keyboardType="number-pad"
+                      style={[styles.input, { backgroundColor: colors.inputBackground, borderColor: colors.inputBorder, color: colors.textPrimary }]}
+                    />
+                    <TouchableOpacity
+                      disabled={busy === deposit.depositId}
+                      onPress={() => void adopt(deposit)}
+                      style={[styles.primaryButton, { backgroundColor: colors.primary, opacity: busy === deposit.depositId ? 0.6 : 1 }]}
+                    >
+                      <Text style={[styles.primaryButtonText, { color: colors.onPrimary }]}>قبول في خزنتي</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
+              </View>
+              {deposit.state === "pending" ? (
+                <View>
+                  <TouchableOpacity onPress={() => startAdopt(deposit)} style={styles.rowAction}>
+                    <Ionicons name="checkmark-circle-outline" size={18} color={colors.primary} />
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => void discard(deposit)} disabled={busy === deposit.depositId} style={styles.rowAction}>
+                    <Ionicons name="trash-outline" size={18} color={colors.error} />
+                  </TouchableOpacity>
+                </View>
+              ) : null}
+            </View>
+          ))}
+        </View>
         <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.divider }]}>
           <View style={styles.cardHeader}>
             <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>الأذونات ({activeGrants.length} سارية)</Text>
@@ -298,6 +519,12 @@ export default function VaultScreen() {
   );
 }
 
+function formatShortDate(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "7 أيام";
+  return date.toLocaleDateString("ar-EG", { day: "numeric", month: "long" });
+}
+
 function createStyles(colors: ThemePalette, isArabic: boolean) {
   return StyleSheet.create({
     screen: { flex: 1 },
@@ -323,6 +550,8 @@ function createStyles(colors: ThemePalette, isArabic: boolean) {
     rowTitle: { fontSize: 14, fontWeight: "700", textAlign: isArabic ? "right" : "left" },
     rowMeta: { fontSize: 12, textAlign: isArabic ? "right" : "left" },
     rowAction: { padding: 6 },
+    linkBox: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, padding: 10, gap: 8 },
+    linkText: { fontSize: 12, fontFamily: "monospace", textAlign: "left" },
     primaryButton: { borderRadius: 12, paddingVertical: 12, alignItems: "center", marginTop: 4 },
     primaryButtonText: { fontSize: 14, fontWeight: "800" },
   });
