@@ -132,6 +132,25 @@ with urllib.request.urlopen(request, timeout=20) as response:
 print("webhook:", "registered" if payload.get("ok") else payload.get("description"))
 PY
 
+echo "5/5  checking /health (no value is printed)"
+FUNCTION_URL="$FUNCTION_URL" python3 - <<'PY_HEALTH'
+import json, os, urllib.request
+
+with urllib.request.urlopen(os.environ["FUNCTION_URL"] + "/health", timeout=20) as response:
+    body = json.load(response)
+checks = body.get("checks") or {}
+print("configured:", body.get("configured"), "-", body.get("reason"))
+for name, ok in checks.items():
+    print(f"  {name}: {'ok' if ok else 'MISSING'}")
+if not checks.get("service_role_key"):
+    print()
+    print("STOP: SUPABASE_SERVICE_ROLE_KEY is not in the function's environment.")
+    print("Linked messages cannot be answered until it is. Nothing else was changed.")
+    raise SystemExit(1)
+if not body.get("configured"):
+    raise SystemExit(1)
+PY_HEALTH
+
 echo
 echo "Done. Open the bot in Telegram and press Start."
 echo "Check it any time with: TELEGRAM_TOKEN_FILE=... scripts/telegram/configure.sh --status"
