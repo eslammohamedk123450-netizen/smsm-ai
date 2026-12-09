@@ -125,7 +125,6 @@ async function callImageProvider(input: {
   const endpoint = new URL(input.model.endpoint_url);
   if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password) throw new ServiceError(503, "عنوان مزود الصور غير صالح. راجع إعدادات المشرف.");
   if (input.model.protocol !== "openai_images") throw new ServiceError(501, "بروتوكول نموذج الصور غير مدعوم حاليًا.");
-  const providerQuality = input.quality === "economy" ? "low" : input.quality === "standard" ? "medium" : input.quality === "ultra" ? "high" : input.quality;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 90_000);
   let response: Response;
@@ -133,11 +132,12 @@ async function callImageProvider(input: {
     response = await fetch(endpoint.toString(), {
       method: "POST",
       headers: { Authorization: `Bearer ${input.apiKey}`, "Content-Type": "application/json", Accept: "application/json" },
+      // No quality field: some OpenAI-compatible image endpoints reject it outright with a 400
+      // ("quality is not supported"), and the resolution already carries what the person chose.
       body: JSON.stringify({
         model: input.model.model_identifier,
         prompt: input.prompt,
         size: input.price.resolution,
-        quality: providerQuality,
         n: 1,
       }),
       signal: controller.signal,
@@ -154,7 +154,23 @@ async function callImageProvider(input: {
   }
   const payload = asRecord(await response.json().catch(() => null));
   const data = Array.isArray(payload.data) ? asRecord(payload.data[0]) : {};
-  if (typeof data.b64_json !== "string") throw new ServiceError(502, "لم يرجع مزود الصور صورة بصيغة base64 المدعومة.");
+  // Two shapes are in the wild for the same endpoint: base64 in the body, or a URL to the finished
+  // image. Both are the image; a provider that answers with a link is not a failure.
+  if (typeof data.b64_json !== "string" || data.b64_json.length === 0) {
+    const imageUrl = typeof data.url === "string" ? data.url : "";
+    if (!imageUrl) throw new ServiceError(502, "لم يرجع مزود الصور صورة.");
+    const fetched = await fetch(imageUrl, { redirect: "error" });
+    if (!fetched.ok) throw new ServiceError(502, `تعذر تنزيل الصورة من مزود الصور (HTTP ${fetched.status}).`);
+    const downloaded = new Uint8Array(await fetched.arrayBuffer());
+    const downloadedFormat = imageFormat(downloaded);
+    if (!downloadedFormat) throw new ServiceError(502, "صيغة الصورة التي رجعها المزود غير مدعومة.");
+    return {
+      bytes: downloaded,
+      costUsd: 0,
+      costConfirmed: false,
+      providerRequestId: typeof payload.task_id === "string" ? payload.task_id : null,
+    };
+  }
   const bytes = decodeBase64Image(data.b64_json);
   const format = imageFormat(bytes);
   if (!format) throw new ServiceError(502, "صيغة الصورة التي رجعها المزود غير مدعومة.");
