@@ -2295,6 +2295,42 @@ async function handleRequest(req: Request): Promise<Response> {
     let agentEvidenceChars = 0;
     // Dates are what make a "freshest source" instruction bite, so the post-tool
     // prompt gets an explicit newest-first digest instead of a vague preference.
+    const AR_MONTHS: Record<string, string> = { "يناير": "01", "فبراير": "02", "مارس": "03", "أبريل": "04", "ابريل": "04", "مايو": "05", "يونيو": "06", "يوليو": "07", "أغسطس": "08", "اغسطس": "08", "سبتمبر": "09", "أكتوبر": "10", "اكتوبر": "10", "نوفمبر": "11", "ديسمبر": "12" };
+    const EN_MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+    const normalizeDigits = (value: string): string => value.replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (digit) => String(digit.charCodeAt(0) & 0xf));
+    /** Every source date in the text as YYYY-MM-DD. */
+    const collectSourceDates = (raw: string): string[] => {
+      const hay = normalizeDigits(raw);
+      const found: string[] = [];
+      for (const match of hay.matchAll(/(20\d{2})-(\d{2})-(\d{2})/g)) found.push(`${match[1]}-${match[2]}-${match[3]}`);
+      for (const match of hay.matchAll(/(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2})/g)) found.push(`${match[3]}-${match[2].padStart(2, "0")}-${match[1].padStart(2, "0")}`);
+      for (const match of hay.matchAll(/(\d{1,2})\s*(يناير|فبراير|مارس|أبريل|ابريل|مايو|يونيو|يوليو|أغسطس|اغسطس|سبتمبر|أكتوبر|اكتوبر|نوفمبر|ديسمبر)\s*(20\d{2})/g)) found.push(`${match[3]}-${AR_MONTHS[match[2]]}-${match[1].padStart(2, "0")}`);
+      for (const match of hay.matchAll(/(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{1,2}),?\s+(20\d{2})/gi)) found.push(`${match[3]}-${String(EN_MONTHS.indexOf(match[1].toLowerCase()) + 1).padStart(2, "0")}-${match[2].padStart(2, "0")}`);
+      return found;
+    };
+    /** One source date as YYYY-MM-DD, or "" when the text carries none. */
+    const extractSourceDate = (raw: string): string => collectSourceDates(raw)[0] ?? "";
+    /** Newest date any evidence row carried, or null when none did. */
+    const newestEvidenceDate = (): string | null => {
+      let newest: string | null = null;
+      for (const entry of agentEvidence) {
+        let parsed: unknown = null;
+        try { parsed = JSON.parse(entry.result); } catch { parsed = null; }
+        const data = asRecord(asRecord(parsed)?.data);
+        const results = Array.isArray(data?.results) ? data!.results as Array<Record<string, unknown>> : [];
+        for (const item of results) {
+          const published = typeof item.published_date === "string" && /^20\d{2}-\d{2}-\d{2}/.test(item.published_date) ? item.published_date.slice(0, 10) : "";
+          const candidates = [
+            ...(published ? [published] : []),
+            ...collectSourceDates(`${typeof item.title === "string" ? item.title : ""} ${typeof item.content === "string" ? item.content.slice(0, 800) : ""}`),
+          ];
+          for (const date of candidates) if (!newest || date > newest) newest = date;
+        }
+        const answer = typeof data?.answer === "string" ? data.answer : "";
+        for (const date of collectSourceDates(answer)) if (!newest || date > newest) newest = date;
+      }
+      return newest;
+    };
     const describeEvidenceSources = (): string => {
       // A search result is only useful to the planner if the planner can read it.
       // Dated rows go first, newest first, but an undated source and the search
@@ -2314,13 +2350,8 @@ async function handleRequest(req: Request): Promise<Response> {
           const title = typeof item.title === "string" ? item.title : "";
           const content = typeof item.content === "string" ? item.content : "";
           const hay = `${title} ${content.slice(0, 500)}`;
-          const iso = /(20\d{2})-(\d{2})-(\d{2})/.exec(hay);
-          const dmy = /(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2})/.exec(hay);
-          const date = iso
-            ? `${iso[1]}-${iso[2]}-${iso[3]}`
-            : dmy
-              ? `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`
-              : (typeof item.published_date === "string" ? item.published_date.slice(0, 10) : "");
+          const published = typeof item.published_date === "string" && /^20\d{2}-\d{2}-\d{2}/.test(item.published_date) ? item.published_date.slice(0, 10) : "";
+          const date = published || extractSourceDate(hay);
           const url = typeof item.url === "string" ? item.url : "";
           const snippet = content.replace(/\s+/g, " ").slice(0, 120);
           const row = `${date || "undated"} | ${url} | ${snippet}`;
@@ -3114,6 +3145,14 @@ ${evidenceDigest}`]
     }
     if (await checkAgentCancellation()) agentCancellationObserved = true;
     if (agentCancellationObserved) content = "تم إيقاف المهمة بناءً على طلبك. احتُفظ باستهلاك الخطوات التي اكتملت قبل الإيقاف.";
+    // Deterministic freshness note: only when the evidence carried a date and the
+    // answer itself names none. One short clause, appended, never a rewrite.
+    if (loopResult.status === "completed" && reviewVerdict !== "rejected" && !agentCancellationObserved) {
+      const sourceDate = newestEvidenceDate();
+      if (sourceDate && extractSourceDate(content) === "") {
+        content = `${content.trimEnd()}\n\n${/[\u0600-\u06FF]/.test(content) ? `(تاريخ أحدث مصدر: ${sourceDate})` : `(Newest source dated ${sourceDate})`}`;
+      }
+    }
     content = applyFinalOutputLimit(content, maxOutputChars).content;
     const agentWorkspaceStatus = agentCancellationObserved || loopResult.status === "cancelled"
       ? "cancelled"
