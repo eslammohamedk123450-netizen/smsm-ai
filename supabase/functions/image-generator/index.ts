@@ -318,8 +318,11 @@ async function handleImageGeneratorRequest(req: Request): Promise<Response> {
       bucket: MEDIA_BUCKET, object_key: objectKey, public_url: null, mime_type: format.mimeType,
       size_bytes: generated.bytes.byteLength, original_filename: `suly-image.${format.extension}`,
       metadata: {
+        // No model or vendor name is written here. The row is the person's own library record, and
+        // the engine that drew the picture is not something they should read back in it. Rows
+        // written before this change keep whatever they already hold; nothing is rewritten.
         kind: "image", format: format.format, generated: true, prompt,
-        public_model_name: typedModel.display_name, quality, resolution: typedPrice.resolution,
+        quality, resolution: typedPrice.resolution,
         estimated_credits: typedPrice.price_credits, requested_credits: actualCredits,
         width: dimensions?.width ?? null, height: dimensions?.height ?? null,
         request_id: requestId, source: studioRequest ? "image_studio" : "chat",
@@ -355,7 +358,6 @@ async function handleImageGeneratorRequest(req: Request): Promise<Response> {
     if (!studioRequest) await service.from("suly_conversations").update({ updated_at: new Date().toISOString() }).eq("id", conversationId).eq("user_id", userId);
     return json(200, {
       success: true, request_id: requestId, message_id: assistantMessageId, media_id: imageId,
-      model: typedModel.display_name,
       estimated_credits: typedPrice.price_credits, requested_credits: actualCredits,
       charged_credits: chargedCredits,
       billing_status: "disabled",
