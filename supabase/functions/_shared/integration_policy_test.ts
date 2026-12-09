@@ -12,6 +12,7 @@ import {
   classifyIntegrationRequest,
   compareApprovedPayload,
   DESTRUCTIVE_TOOL_FAMILIES,
+  destructiveConfirmationQuestion,
   evaluateIntegrationGate,
   findIntegrationAction,
   INTEGRATION_ACTIONS,
@@ -22,7 +23,10 @@ import {
 import {
   APPROVED_PAYLOAD_SHAPES,
   argumentRefusalReply,
+  buildApprovalPreview,
   buildToolArguments,
+  objectBindingFor,
+  objectDisplayFor,
   checkApprovedPayloadShape,
   prepareApprovedPayload,
   shapeActionFor,
@@ -760,4 +764,101 @@ Deno.test("every declared mapping belongs to a family that declares it, per slug
     }
   }
   assertEqual(Object.keys(FAMILY_FIELD_MAPPINGS.googlecalendar?.GOOGLECALENDAR_CREATE_EVENT ?? {}).sort().join(","), "guests,title", "the calendar bridge is exactly the two reviewed fields");
+});
+
+// ---------------------------------------------------------------- the object string is the server's
+
+Deno.test("the server builds one binding string and one display form per destructive shape", () => {
+  const gmailCard = { message_id: "18c2f9", subject: "فاتورة نوفمبر" };
+  assertEqual(objectBindingFor("gmail.delete", gmailCard), "gmail.delete:18c2f9", "the binding names the action and the object id");
+  assertEqual(objectDisplayFor("gmail.delete", gmailCard), "الرسالة «فاتورة نوفمبر» (رقم 18c2f9)", "the display is what a person would say");
+  assertEqual(objectDisplayFor("gmail.delete", { message_id: "18c2f9" }), "الرسالة رقم 18c2f9", "with no subject the id is the name");
+  assertEqual(objectBindingFor("drive.delete", { file_id: "1AbC", name: "تقرير نوفمبر" }), "drive.delete:1AbC", "a file delete binds the file");
+  assertEqual(objectDisplayFor("drive.delete", { file_id: "1AbC", name: "تقرير نوفمبر" }), "الملف «تقرير نوفمبر» (رقم 1AbC)", "and shows the file's name");
+  assertEqual(objectBindingFor("drive.permissions", { file_id: "1AbC", email: "a@x.com", role: "remove" }), "drive.permissions:1AbC:a@x.com:remove", "a permission change binds file, person and role");
+  assertEqual(objectDisplayFor("drive.permissions", { file_id: "1AbC", email: "a@x.com", role: "remove" }), "«a@x.com» على الملف رقم 1AbC", "and shows the person and the file");
+  assertEqual(objectBindingFor("github.merge", { repo: "org/repo", pull_number: 12 }), "github.merge:org/repo#12", "a merge binds the pull request");
+  assertEqual(objectDisplayFor("github.merge", { repo: "org/repo", pull_number: 12 }), "طلب السحب رقم 12 في org/repo", "and shows it in words");
+  assertEqual(objectBindingFor("github.fork", { repo: "org/repo" }), "github.fork:org/repo", "a fork binds the repo");
+  assertEqual(objectBindingFor("gmail.send", { to: "a@x.com", subject: "s", body: "b" }), "", "a plain send has no destructive object");
+});
+
+Deno.test("the preview carries the binding string and the display form, and only one of them binds", () => {
+  const card = { message_id: "18c2f9", subject: "فاتورة نوفمبر" };
+  const built = buildApprovalPreview("gmail.delete", card);
+  assert(built.ok, "the preview must build from a valid card payload");
+  const preview = built.ok ? built.preview : null;
+  assert(preview !== null, "a valid payload yields a preview");
+  assertEqual(preview!.object, objectBindingFor("gmail.delete", card), "the preview's object is the server's binding string");
+  assertEqual(preview!.object_display, objectDisplayFor("gmail.delete", card), "the preview carries the display form too");
+  assert(preview!.question.includes(preview!.object_display), "the question says the display form");
+  assert(!preview!.question.includes(preview!.object), "the question never says the binding string");
+
+  const text = "امسح الرسالة دي";
+  const accepted = evaluateIntegrationGate({
+    text, integration: "gmail", tool: "connected_app.write", approved: true,
+    objectRef: preview!.object, objectDisplay: preview!.object_display, confirmedObjectRef: preview!.object,
+  });
+  assertEqual(accepted.allowed, true, "the binding string the preview carries is what the gate accepts back");
+
+  // The display form is a sentence, not a key: echoing it must not satisfy the comparison.
+  const displayEchoed = evaluateIntegrationGate({
+    text, integration: "gmail", tool: "connected_app.write", approved: true,
+    objectRef: preview!.object, objectDisplay: preview!.object_display, confirmedObjectRef: preview!.object_display,
+  });
+  assertEqual(displayEchoed.allowed, false, "the display form must never leak into the comparison");
+  assertEqual(displayEchoed.reason, "destructive_confirmation_mismatch", "the reason must name the mismatch");
+  assert(displayEchoed.reply?.includes(preview!.object_display) === true, "and the reply still speaks in the display form");
+
+  // A client-built variant of the same object refuses, which is why the server owns the binding.
+  const clientBuilt = evaluateIntegrationGate({
+    text, integration: "gmail", tool: "connected_app.write", approved: true,
+    objectRef: preview!.object, confirmedObjectRef: "الرسالة فاتورة نوفمبر رقم 18c2f9",
+  });
+  assertEqual(clientBuilt.allowed, false, "a client-built variant of the same object must not pass");
+
+  // Padding on a card-only field cannot move the binding string.
+  const padded = buildApprovalPreview("gmail.delete", { message_id: "18c2f9", subject: "  فاتورة نوفمبر " });
+  assert(padded.ok, "a padded subject is still a valid payload");
+  assertEqual(padded.ok ? padded.preview.object : null, preview!.object, "the binding does not move with padding");
+
+  // The preview carries the prepared payload, the one that will execute: an empty card-only field is
+  // already gone from it, so the card and the call cannot disagree about what is being sent.
+  const emptySubject = buildApprovalPreview("gmail.delete", { message_id: "18c2f9", subject: "" });
+  assert(emptySubject.ok, "an empty subject is a valid card payload");
+  assertEqual(emptySubject.ok ? Object.keys(emptySubject.preview.payload).join(",") : "", "message_id", "the preview carries the prepared payload, not the raw one");
+  assertEqual(emptySubject.ok ? emptySubject.preview.object_display : null, "الرسالة رقم 18c2f9", "and the display form follows what will actually be sent");
+});
+
+Deno.test("every destructive rule and its pinned shape agree on the effect and the question", () => {
+  const samples: Record<string, Record<string, unknown>> = {
+    "gmail.delete": { message_id: "18c2f9", subject: "فاتورة نوفمبر" },
+    "drive.delete": { file_id: "1AbC", name: "تقرير" },
+    "drive.permissions": { file_id: "1AbC", email: "a@x.com", role: "remove" },
+    "github.merge": { repo: "org/repo", pull_number: 12 },
+    "github.fork": { repo: "org/repo" },
+  };
+  for (const rule of INTEGRATION_ACTIONS.filter((entry) => entry.destructive)) {
+    const action = shapeActionFor(rule.id, {});
+    if (!APPROVED_PAYLOAD_SHAPES[action]) {
+      // A destructive rule with no pinned shape cannot produce a card payload at all, so it fails
+      // closed instead of inventing an object to confirm.
+      const refused = buildApprovalPreview(action, {});
+      assertEqual(refused.ok, false, `${rule.id} has no pinned shape, so it must not build a preview`);
+      assertEqual(refused.ok === false ? refused.reason : null, "unknown_action", `${rule.id} refuses as an unknown action`);
+      continue;
+    }
+    const sample = samples[action];
+    assert(sample, `${rule.id} needs a sample payload here`);
+    const built = buildApprovalPreview(action, sample);
+    assert(built.ok, `${action} must build a preview`);
+    assertEqual(built.ok ? built.preview.effect : null, rule.effect, `${action}: the shape's effect must be the rule's effect`);
+    assert((built.ok ? built.preview.object : "").length > 0, `${action} must produce a non-empty binding string`);
+    assert((built.ok ? built.preview.object_display : "").length > 0, `${action} must produce a display form`);
+    assertEqual(
+      built.ok ? built.preview.question : "",
+      destructiveConfirmationQuestion(rule, built.ok ? built.preview.object_display : ""),
+      `${action}: the preview's question must be the gate's question`,
+    );
+  }
 });

@@ -2240,15 +2240,31 @@ async function handleRequest(req: Request): Promise<Response> {
     // The tier decides what may even be offered to the planner. A hand-back action (delete, share,
     // invite, spend, account settings) is never offered, whatever the approval state says, and an
     // unclassified write is not offered either: the gate fails closed.
+    // The object string comes from the server, not from the client's own rendering of the preview.
+    // The client echoes this exact string back in connector_approval_object and connector_confirm_object;
+    // its own construction is only the fallback for a request that carries no payload at all.
+    const cardPayloadForPreview = asRecord(body.connector_approval_payload);
+    const previewAction = connectorRequest
+      ? shapeActionFor(classifyIntegrationRequest(latestUserMessage, connectorRequest.toolkit)?.id ?? "", cardPayloadForPreview)
+      : "";
+    const builtPreview = Object.keys(cardPayloadForPreview).length > 0 && previewAction
+      ? buildApprovalPreview(previewAction, cardPayloadForPreview)
+      : null;
+    const connectorApprovalPreview = builtPreview && builtPreview.ok ? builtPreview.preview : null;
+    const connectorObjectRef = (connectorApprovalPreview?.object ?? "")
+      || (typeof body.connector_approval_object === "string" ? body.connector_approval_object : null);
+    const connectorObjectDisplay = connectorApprovalPreview?.object_display ?? null;
+
     const connectorVerdict = connectorRequest
       ? evaluateIntegrationGate({
         text: latestUserMessage,
         integration: connectorRequest.toolkit,
         tool: connectorRequest.intent === "write" ? "connected_app.write" : "connected_app.read",
         approved: confirmedWrite,
-        // The card's exact object, and the user's second yes on it. Both absent until the client
-        // sends them, and a destructive action refuses rather than running on one approval.
-        objectRef: typeof body.connector_approval_object === "string" ? body.connector_approval_object : null,
+        // The server-built object string, and the user's second yes on it. Both absent until the
+        // client sends them, and a destructive action refuses rather than running on one approval.
+        objectRef: connectorObjectRef,
+        objectDisplay: connectorObjectDisplay,
         confirmedObjectRef: typeof body.connector_confirm_object === "string" ? body.connector_confirm_object : null,
       })
       : null;
@@ -2518,7 +2534,8 @@ ${evidenceDigest}`]
             approved: confirmedWrite,
             approvedPayload: comparePayloads ? cardPayload : null,
             payload: comparePayloads ? proposedPayload : null,
-            objectRef: typeof body.connector_approval_object === "string" ? body.connector_approval_object : null,
+            objectRef: connectorObjectRef,
+            objectDisplay: connectorObjectDisplay,
             confirmedObjectRef: typeof body.connector_confirm_object === "string" ? body.connector_confirm_object : null,
           });
           if (!verdict.allowed) throw new Error(`integration_policy_${verdict.reason}`);
@@ -3241,6 +3258,9 @@ ${evidenceDigest}`]
       review_verdict: reviewVerdict,
       review_feedback: reviewFeedback || null,
       route: "agent",
+      // The card's own payload and the exact object string it must echo back. Present only when the
+      // request carried a card payload for an action with a pinned shape.
+      ...(connectorApprovalPreview ? { connector_approval_preview: connectorApprovalPreview } : {}),
       agent_status: agentCancellationObserved ? "cancelled" : loopResult.status,
       agent_steps: loopResult.steps,
       connector_status: connectorRequest
@@ -3809,5 +3829,5 @@ import {
   runComposioReadOnlyTask,
   runComposioWriteTask,
 } from "../_shared/composio.ts";
-import { argumentRefusalReply, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
+import { argumentRefusalReply, buildApprovalPreview, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
 import { isWebSearchRequest, readTavilyApiKey, runTavilySearch } from "../_shared/tavily.ts";
