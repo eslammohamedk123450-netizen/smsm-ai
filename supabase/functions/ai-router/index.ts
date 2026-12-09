@@ -40,6 +40,7 @@ import { resolveSulyProfileKey } from "./agent/suly_profile_routing.ts";
 import { getAgentReservationCallCount } from "./agent/agent_budget_policy.ts";
 import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentProfile, type AgentProfile } from "./agent/agent_profiles.ts";
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput, type RegisteredTool } from "./agent/tool_registry.ts";
+import { describeRoutingConflicts, gateToolSurface } from "./agent/routing_policy.ts";
 
 // The skills tree (../skills) is imported on the first tool call that needs it, never at boot: the
 // PDF writer behind it needs npm pdf-lib and fontkit, and a problem there must cost one skill call
@@ -2262,6 +2263,75 @@ async function handleRequest(req: Request): Promise<Response> {
       "connected_app.write": !multiConnectorRequest && connectorRequest?.intent === "write",
       "web.search": shouldSearchWeb,
     });
+    // Capability policy (agent/routing_policy.ts). The surface the planner sees is gated on
+    // what this platform can actually do today, and every denial carries the sentence the
+    // person gets instead of a silent dead end. Facts only, from the database and the
+    // measurements in that module; nothing here trusts a model row's own claims.
+    const parsePolicyCapabilities = (value: unknown): Record<string, unknown> => {
+      if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+      try {
+        const parsed = JSON.parse(String(value ?? "{}"));
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+      } catch {
+        return {};
+      }
+    };
+    let imageModelRows = 0;
+    let imagePriceRows = 0;
+    if (executionMode === "agent") {
+      const mediaModels = await supabase
+        .from("suly_media_generation_models")
+        .select("id", { count: "exact", head: true })
+        .eq("is_active", true);
+      imageModelRows = mediaModels.count ?? 0;
+      if (imageModelRows > 0) {
+        const mediaPrices = await supabase
+          .from("suly_media_generation_prices")
+          .select("id", { count: "exact", head: true })
+          .eq("enabled", true);
+        imagePriceRows = mediaPrices.count ?? 0;
+      }
+    }
+    const policyFacts = {
+      modelIdentifier: raceCandidates[0]?.model?.model_identifier ?? null,
+      providerServesImages: imageModelRows > 0,
+      imageModelRows,
+      imagePriceRows,
+      // montage.render is still catalog-only in the skill registry, and this app has no
+      // transport for peer-agent messaging. Both stay off until the code exists.
+      montageRenderWired: false,
+      peerTransportReady: false,
+      searchKeyConfigured: Boolean(Deno.env.get("TAVILY_API_KEY") ?? Deno.env.get("FIRECRAWL_API_KEY")),
+      writesIntoOwnScope: true,
+    };
+    const gatedSurface = gateToolSurface(agentTools, policyFacts);
+    const gatedByName = new Map(gatedSurface.tools.map((tool) => [tool.name, tool]));
+    const policyTools: AgentTool[] = agentTools.map((tool) => {
+      const gate = gatedByName.get(tool.name);
+      return gate && !gate.available ? { ...tool, available: false } : tool;
+    });
+    if (gatedSurface.blocked.length > 0) {
+      console.log(JSON.stringify({
+        fn: "ai-router",
+        capability_gates: gatedSurface.blocked.map((tool) => ({ tool: tool.name, code: tool.code })),
+      }));
+    }
+    // Drift is logged, never fatal: a row switched on that the provider refuses, a role
+    // nobody can serve, or a capability flag with no measurement behind it.
+    const routingConflicts = describeRoutingConflicts(
+      ((allModels ?? []) as ModelRow[]).map((model) => ({
+        id: Number(model.id),
+        identifier: String(model.model_identifier ?? ""),
+        enabled: model.enabled === true,
+        routingGroup: String(model.routing_group ?? "free_race"),
+        priority: Number(model.priority ?? 0),
+        taskRoles: Array.isArray(model.task_roles) ? model.task_roles : [],
+        capabilities: parsePolicyCapabilities(model.capabilities_json),
+      })),
+    );
+    if (routingConflicts.length > 0) {
+      console.log(JSON.stringify({ fn: "ai-router", routing_conflicts: routingConflicts }));
+    }
     const taskUpdates: Array<{ task: string; status: "pending" | "running" | "completed" | "failed" }> = [];
     const freePlanPool = prioritizeAgentProfileCandidates(
       orderCandidatesByRoute(raceCandidates.filter((candidate) => modelSupportsRole(candidate.model, "planner")), orderedRouteAssignments, "planner"),
@@ -2952,7 +3022,7 @@ ${evidenceDigest}`]
 
     const loopResult = await runAgentLoop({
       messages,
-      tools: agentTools,
+      tools: policyTools,
       maxSteps: 5,
       resumeSteps: agentLoopResumeSteps,
       async onDecision(decision, index) {
