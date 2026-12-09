@@ -45,7 +45,15 @@ export type WebSearchResult = {
 const RETRY_DELAYS_MS = [500, 1500];
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function fetchTavily(apiKey: string | null, query: string): Promise<Omit<WebSearchResult, "attempts">> {
+/** True for questions whose answer changes day to day, where stale pages are wrong answers. */
+export function isLiveFactQuery(text: string): boolean {
+  const message = text.normalize("NFKC");
+  if (isArabicLiveFactQuery(message)) return true;
+  return /\b(today|tonight|right now|current(ly)?|latest|this (week|month)|price of|exchange rate|how much is)\b/iu.test(message)
+    && /\b(price|rate|cost|worth|weather|score|news|bitcoin|btc|eth|gold|dollar|euro|usd|egp)\b/iu.test(message);
+}
+
+async function fetchTavilyOnce(apiKey: string | null, query: string, timeRange: string | null): Promise<Omit<WebSearchResult, "attempts">> {
   const response = await fetch("https://api.tavily.com/search", {
     method: "POST",
     headers: {
@@ -55,7 +63,7 @@ async function fetchTavily(apiKey: string | null, query: string): Promise<Omit<W
       // with no account or credential.
       ...(apiKey ? { "Authorization": `Bearer ${apiKey}` } : { "X-Tavily-Access-Mode": "keyless" }),
     },
-    body: JSON.stringify({ query: query.trim().slice(0, 1000), search_depth: "basic", topic: "general", max_results: 5, include_answer: "advanced", include_raw_content: false }),
+    body: JSON.stringify({ query: query.trim().slice(0, 1000), search_depth: "basic", topic: "general", max_results: 5, include_answer: "advanced", include_raw_content: false, ...(timeRange ? { time_range: timeRange } : {}) }),
     redirect: "error",
     signal: AbortSignal.timeout(20000),
   });
@@ -69,6 +77,13 @@ async function fetchTavily(apiKey: string | null, query: string): Promise<Omit<W
       return { title: row.title, url: row.url, content: typeof row.content === "string" ? row.content.slice(0, 1800) : null, published_date: row.published_date ?? null };
     }) : [],
   };
+}
+
+async function fetchTavily(apiKey: string | null, query: string, timeRange: string | null): Promise<Omit<WebSearchResult, "attempts">> {
+  const fresh = await fetchTavilyOnce(apiKey, query, timeRange);
+  if (!timeRange || fresh.results.length > 0 || fresh.answer) return fresh;
+  // A freshness filter that starves the search is worse than an old page.
+  return await fetchTavilyOnce(apiKey, query, null);
 }
 
 function stripTags(value: string): string {
@@ -101,10 +116,10 @@ async function fetchDuckDuckGo(query: string): Promise<Omit<WebSearchResult, "at
  * is retried with backoff and then the next provider is tried, so one 429 no
  * longer turns into an answer written from the model's own memory.
  */
-export async function runWebSearch(apiKey: string | null, query: string): Promise<WebSearchResult> {
+export async function runWebSearch(apiKey: string | null, query: string, timeRange: string | null = null): Promise<WebSearchResult> {
   const attempts: string[] = [];
   const providers: Array<{ name: string; run: () => Promise<Omit<WebSearchResult, "attempts">> }> = [
-    { name: apiKey ? "tavily" : "tavily_keyless", run: () => fetchTavily(apiKey, query) },
+    { name: (apiKey ? "tavily" : "tavily_keyless") + (timeRange ? `_${timeRange}` : ""), run: () => fetchTavily(apiKey, query, timeRange) },
     { name: "duckduckgo", run: () => fetchDuckDuckGo(query) },
   ];
   for (const provider of providers) {
@@ -123,8 +138,8 @@ export async function runWebSearch(apiKey: string | null, query: string): Promis
   return { provider: null, answer: null, results: [], attempts };
 }
 
-export async function runTavilySearch(apiKey: string | null, query: string): Promise<JsonRecord> {
-  const result = await runWebSearch(apiKey, query);
+export async function runTavilySearch(apiKey: string | null, query: string, timeRange: string | null = null): Promise<JsonRecord> {
+  const result = await runWebSearch(apiKey, query, timeRange);
   if (!result.provider) throw new Error("Web search unavailable on every provider.");
   return { answer: result.answer, results: result.results, provider: result.provider, attempts: result.attempts };
 }

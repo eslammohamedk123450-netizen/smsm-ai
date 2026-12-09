@@ -2675,7 +2675,9 @@ ${evidenceDigest}`]
         if (!shouldSearchWeb) throw new Error("Live web search was not requested by the user.");
         try {
           const apiKey = await readTavilyApiKey(supabase);
-          const searchResult = await runTavilySearch(apiKey, latestUserMessage);
+          // A live-fact question ("الدولار بكام النهاردة؟") must not be answered
+          // from pages published months ago: ask the provider for recent pages.
+          const searchResult = await runTavilySearch(apiKey, latestUserMessage, isLiveFactQuery(latestUserMessage) ? "day" : null);
           const searchRows = Array.isArray(searchResult.results) ? searchResult.results : [];
           const searchAnswer = typeof searchResult.answer === "string" ? searchResult.answer : "";
           // A provider that answered with nothing usable is a failed search, not a
@@ -3747,4 +3749,4 @@ import {
   runComposioReadOnlyTask,
   runComposioWriteTask,
 } from "../_shared/composio.ts";
-import { isWebSearchRequest, readTavilyApiKey, runTavilySearch } from "../_shared/tavily.ts";
+import { isLiveFactQuery, isWebSearchRequest, readTavilyApiKey, runTavilySearch } from "../_shared/tavily.ts";
