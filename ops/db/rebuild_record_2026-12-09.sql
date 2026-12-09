@@ -2757,3 +2757,26 @@ commit;
 -- [ok] ledger row
 insert into supabase_migrations.schema_migrations(version, name, created_by) values ('20261115275000','legacy_model_health_rpc_compat','manual repair 2026-12-09 (instinct task agent)') on conflict (version) do nothing;
 -- revert: delete from supabase_migrations.schema_migrations where version='20261115275000';
+
+-- ---------------------------------------------------------------------------
+-- 2026-12-09 03:12 EET - task agent "first real tool call" (agent-01M9C4F314CKMXB1S7XSQGCFSV)
+-- ai-router agent loop 500: persistAgentLoopStep writes agent_workspace_steps.current_step/.tool
+-- and updateTaskLedger writes task_ledger.kind/.tool, but no migration ever created those columns.
+-- The checkpoint UPDATE failed, so the loop threw before its first tool call (edge log:
+-- "Durable Agent loop checkpoint could not be saved."). Two additive, nullable columns sets:
+alter table public.agent_workspace_steps add column if not exists current_step text, add column if not exists tool text;
+alter table public.task_ledger add column if not exists kind text, add column if not exists tool text;
+-- revert:
+-- alter table public.agent_workspace_steps drop column if exists current_step, drop column if exists tool;
+-- alter table public.task_ledger drop column if exists kind, drop column if exists tool;
+
+-- Temporary probe switch, applied and reverted the same night: ai_models id 3 (gemini-3.5-flash-lite)
+-- gained a gmail capability for one agent-mode probe, then it was removed. End state is the original four keys.
+-- update public.ai_models set capabilities_json = capabilities_json || '{"gmail":true}'::jsonb where id = 3;
+-- update public.ai_models set capabilities_json = capabilities_json - 'gmail' where id = 3;
+
+-- Composio Platform API key stored in Vault only (value not recorded here):
+-- insert into public.composio_integration_settings (id, api_key_vault_id, updated_at)
+--   values (true, vault.create_secret('<key>', 'suly-composio-api-key', 'Composio API key'), now());
+-- revert: delete from public.composio_integration_settings where id = true;
+--         delete the vault secret named 'suly-composio-api-key'.
