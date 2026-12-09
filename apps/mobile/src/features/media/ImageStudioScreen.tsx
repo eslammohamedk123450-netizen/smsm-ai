@@ -13,7 +13,9 @@ import { humanMessage } from "../../lib/errors/human-message";
 
 type Price = { quality: string; price_credits: number; resolution: string };
 type Model = { id: string; display_name: string; supported_qualities: string[]; is_default: boolean; prices: Price[] };
-type GeneratedImage = { id: string; url: string; prompt: string; modelName: string; quality: string; credits: number; billingStatus: string };
+// No model or vendor name is carried here on purpose: this screen shows the person the picture they
+// asked for, and the name of the engine that drew it is not theirs to read.
+type GeneratedImage = { id: string; url: string; prompt: string; quality: string; credits: number; billingStatus: string };
 const QUALITY_LABELS: Record<string, string> = { economy: "اقتصادية", standard: "متوسطة", high: "عالية", ultra: "فائقة" };
 const QUALITY_LABELS_EN: Record<string, string> = { economy: "Economy", standard: "Standard", high: "High", ultra: "Ultra" };
 
@@ -160,7 +162,7 @@ export function ImageStudioScreen() {
       }
       if (!mediaId) throw new Error(isArabic ? "لم يرجع محرك الصور نتيجة صالحة." : "The image engine did not return a valid result.");
       const url = await getMediaDeliveryUrl(mediaId);
-      setResult({ id: mediaId, url, prompt: prompt.trim(), modelName: selectedModel.display_name, quality: effectiveQuality, credits: chargedCredits, billingStatus });
+      setResult({ id: mediaId, url, prompt: prompt.trim(), quality: effectiveQuality, credits: chargedCredits, billingStatus });
       setPendingRequest(null);
       setNotice(isArabic ? "تم إنشاء الصورة وحفظها تلقائيًا في مكتبتك." : "Your image was created and saved to your Library.");
     } catch (cause) {
@@ -268,7 +270,7 @@ export function ImageStudioScreen() {
     {result ? <Animated.View style={{ backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.divider, borderRadius: 16, padding: 12, gap: 10, opacity: resultOpacity }}>
       <Text style={{ color: colors.textPrimary, textAlign, fontWeight: "900" }}>{isArabic ? "الصورة الناتجة" : "Generated image"}</Text>
       <Image source={{ uri: result.url }} resizeMode="contain" style={{ width: "100%", aspectRatio: 1, borderRadius: 12, backgroundColor: colors.surfaceElevated }} />
-      <Text style={{ color: colors.textSecondary, textAlign: "right", fontSize: 10 }}>{result.modelName} · {qualityLabel(result.quality)}</Text>
+      <Text style={{ color: colors.textSecondary, textAlign: "right", fontSize: 10 }}>{qualityLabel(result.quality)}</Text>
       <View style={{ flexDirection: rowDirection, flexWrap: "wrap", gap: 8 }}>
         <Pressable accessibilityRole="button" accessibilityLabel={isArabic ? "فتح أو تنزيل الصورة" : "Open or download image"} onPress={() => void Linking.openURL(result.url)} style={{ borderWidth: 1, borderColor: colors.divider, borderRadius: 9, padding: 10 }}><Text style={{ color: colors.textPrimary, fontSize: 11 }}>{isArabic ? "فتح / تنزيل الصورة" : "Open / download image"}</Text></Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel={isArabic ? "نسخ رابط الصورة" : "Copy image link"} onPress={() => void copyResultLink()} style={{ borderWidth: 1, borderColor: colors.divider, borderRadius: 9, padding: 10 }}><Text style={{ color: colors.textPrimary, fontSize: 11 }}>{isArabic ? "نسخ رابط الصورة" : "Copy image link"}</Text></Pressable>

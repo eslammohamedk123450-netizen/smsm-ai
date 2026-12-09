@@ -289,7 +289,6 @@ export function MediaScreen() {
         {asset.durationSeconds ? <Text style={styles.meta}>{isArabic ? `المدة: ${asset.durationSeconds} ثانية` : `Duration: ${asset.durationSeconds} seconds`}</Text> : null}
         {asset.createdAt ? <Text style={styles.meta}>{new Date(asset.createdAt).toLocaleString(isArabic ? "ar-EG" : "en-US")}</Text> : null}
         {typeof asset.metadata.prompt === "string" ? <Text numberOfLines={2} style={styles.promptMeta}>{asset.metadata.prompt}</Text> : null}
-        {typeof asset.metadata.public_model_name === "string" ? <Text style={styles.meta}>{asset.metadata.public_model_name} · {String(asset.metadata.quality ?? "")}</Text> : null}
         <View style={styles.assetActions}>
           <Pressable onPress={() => void Linking.openURL(asset.url)}><Text style={styles.link}>{isArabic ? "فتح / تنزيل" : "Open / Download"}</Text></Pressable>
           <Pressable onPress={() => void copy(asset.url)}><Text style={styles.link}>{isArabic ? "نسخ الرابط" : "Copy link"}</Text></Pressable>

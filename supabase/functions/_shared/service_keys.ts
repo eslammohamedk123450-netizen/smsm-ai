@@ -43,6 +43,37 @@ export const SERVICE_SLOTS = {
     ],
     env: ["FIRECRAWL_API_KEY"],
   },
+  // The media four. Listed here as well as read by media_generation.ts, because the skills catalog
+  // decides whether a row is available from this table: a slot that exists only in the media module
+  // would resolve a key fine in the chat and still be greyed out on the screen, which is the one
+  // contradiction the catalog exists to prevent.
+  image: {
+    slotKey: "agnes",
+    actionKey: "read",
+    attempts: [
+      { slotKey: "agnes", actionKey: "read" },
+      { slotKey: "agnes_api_key", actionKey: "read" },
+    ],
+    env: ["AGNES_API_KEY"],
+  },
+  speechOut: {
+    slotKey: "speechify",
+    actionKey: "read",
+    attempts: [
+      { slotKey: "speechify", actionKey: "read" },
+      { slotKey: "speechify_api_key", actionKey: "read" },
+    ],
+    env: ["SPEECHIFY_API_KEY"],
+  },
+  speechIn: {
+    slotKey: "groq",
+    actionKey: "read",
+    attempts: [
+      { slotKey: "groq", actionKey: "read" },
+      { slotKey: "groq_api_key", actionKey: "read" },
+    ],
+    env: ["GROQ_API_KEY"],
+  },
 } as const;
 
 export type ServiceSlot = {
