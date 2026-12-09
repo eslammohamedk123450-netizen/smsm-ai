@@ -8,6 +8,7 @@ import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureConte
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
 import { buildSulyIdentityContext, containsHimsReference, getIdentityAnswer, getSulyProductAnswer, INACTIVE_UNKNOWN_ANSWER, sanitizeContextText } from "../_shared/identity_context.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift } from "../_shared/egyptian_persona.ts";
+import { buildEgyptGrounding, detectEgyptIntent, type EgyptGrounding } from "../_shared/egypt_grounding.ts";
 import { buildLearnedSkillsContext, extractExplicitSkillLearningRequest, makeSkillTitle, searchLearnedSkills, storeLearnedSkillCandidate } from "../_shared/learned_skills.ts";
 import { normalizeFeatureKey } from "../_shared/prompt_keys.ts";
 import { capabilityForMime, supportsModelCapabilities, type ModelCapability } from "../_shared/model_capabilities.ts";
@@ -1582,8 +1583,21 @@ async function handleRequest(req: Request): Promise<Response> {
       )),
     };
   const featureSystemContext = needsFeatureResources ? buildFeatureSystemContext(safeFeatureContext) : null;
+  // Egypt facts are fetched in the same turn as the question, so a price, a
+  // prayer time or a place name in the answer comes from a live source rather
+  // than the model's memory. Only a message that asks for one pays for it.
+  const egyptIntent = internalBrainCall ? null : detectEgyptIntent(latestUserMessage);
+  let egyptGrounding: EgyptGrounding | null = null;
+  if (egyptIntent) {
+    let tavilyKey = "";
+    if (egyptIntent.kind === "price") {
+      const { data: tavilySecret } = await supabase.rpc("suly_service_get_tavily_api_key");
+      if (typeof tavilySecret === "string") tavilyKey = tavilySecret;
+    }
+    egyptGrounding = await buildEgyptGrounding({ text: latestUserMessage, tavilyKey }).catch(() => null);
+  }
   const contextBlocks = (basicChatOnly
-    ? [himsContextAllowed ? featureSystemContext : null]
+    ? [himsContextAllowed ? featureSystemContext : null, egyptGrounding?.block ?? null]
     : [
       buildMemoryContext(safeTaskMemories),
       safeAgentMemories.length > 0
@@ -1594,6 +1608,7 @@ async function handleRequest(req: Request): Promise<Response> {
         ].join("\n")
         : null,
       learnedSkillsContext,
+      egyptGrounding?.block ?? null,
       !himsContextAllowed && featureSystemContext && containsHimsReference(featureSystemContext) ? null : featureSystemContext,
     ]).filter((block): block is string => typeof block === "string" && block.length > 0);
   if (contextBlocks.length > 0) {
