@@ -427,3 +427,145 @@ export function diffOf(payload: unknown, maxPatchChars = 20_000): DiffSummary {
 export function repoWebUrl(owner: string, repo: string, suffix = ""): string {
   return `https://github.com/${owner}/${repo}${suffix}`;
 }
+
+/**
+ * A body cut to a readable size. An issue body, a comment or a commit message was typed by whoever
+ * wrote it, so its length is not ours to trust: the answer says it was cut instead of spending the
+ * whole turn on one paste.
+ */
+export function capText(value: unknown, max: number): { text: string; truncated: boolean } {
+  const text = typeof value === "string" ? value : "";
+  if (text.length <= max) return { text, truncated: false };
+  return { text: text.slice(0, Math.max(max, 0)), truncated: true };
+}
+
+/** One issue as a person reads it: the text, the labels, who is on it, and whether it is a PR. */
+export interface IssueDetail extends IssueSummary {
+  assignee: string | null;
+  labels: string[];
+  body: string;
+  truncated: boolean;
+  isPullRequest: boolean;
+}
+
+export function issueDetailOf(payload: unknown, maxBodyChars = 20_000): IssueDetail {
+  const record = unwrap(payload);
+  const assignee = asRecord(record.assignee);
+  const labels = Array.isArray(record.labels)
+    ? record.labels
+      .map((label) => (typeof label === "string" ? label : String(asRecord(label).name ?? "")))
+      .filter((label) => label.length > 0)
+    : [];
+  const body = capText(record.body, maxBodyChars);
+  return {
+    ...normalizeIssue(record),
+    assignee: typeof assignee.login === "string" ? assignee.login : null,
+    labels,
+    body: body.text,
+    truncated: body.truncated,
+    // GitHub answers a pull request's number from the issue endpoint too, and marks it this way.
+    isPullRequest: record.pull_request !== undefined && record.pull_request !== null,
+  };
+}
+
+export interface CommitSummary {
+  sha: string;
+  shortSha: string;
+  message: string;
+  author: string | null;
+  date: string | null;
+  url: string | null;
+}
+
+/**
+ * One commit the way it reads in an answer: the short SHA, the first line of the message, who wrote
+ * it and when. A commit message is free text that can run to pages (a merge, a squash), so only its
+ * first line is kept.
+ */
+export function normalizeCommit(raw: unknown): CommitSummary {
+  const record = asRecord(raw);
+  const commit = asRecord(record.commit);
+  const author = asRecord(commit.author);
+  const sha = typeof record.sha === "string" ? record.sha : "";
+  const message = typeof commit.message === "string" ? commit.message : "";
+  return {
+    sha,
+    shortSha: sha.slice(0, 7),
+    message: message.split("\n")[0].trim(),
+    author: typeof author.name === "string" ? author.name : typeof author.email === "string" ? author.email : null,
+    date: typeof author.date === "string" ? author.date : null,
+    url: typeof record.html_url === "string" ? record.html_url : null,
+  };
+}
+
+export interface CommentSummary {
+  author: string | null;
+  body: string;
+  truncated: boolean;
+  createdAt: string | null;
+  url: string | null;
+}
+
+export function normalizeComment(raw: unknown): CommentSummary {
+  const record = asRecord(raw);
+  const user = asRecord(record.user);
+  const body = typeof record.body === "string" ? record.body : "";
+  return {
+    author: typeof user.login === "string" ? user.login : typeof record.user === "string" ? record.user : null,
+    body,
+    truncated: false,
+    createdAt: typeof record.created_at === "string" ? record.created_at : null,
+    url: typeof record.html_url === "string" ? record.html_url : null,
+  };
+}
+
+/**
+ * A thread of comments, spending one budget across the whole thread in order. A thread can be long
+ * enough to bury the answer, so what fits is kept, the last one is cut mid-sentence and marked, and
+ * the count says how many there were in total.
+ */
+export function commentsOf(
+  payload: unknown,
+  maxChars = 20_000,
+): { comments: CommentSummary[]; truncated: boolean; total: number } {
+  const all = recordList(payload, ["items", "comments", "result"]).map(normalizeComment);
+  const kept: CommentSummary[] = [];
+  let budget = maxChars;
+  let truncated = false;
+  for (const comment of all) {
+    if (budget <= 0) {
+      truncated = true;
+      break;
+    }
+    if (comment.body.length <= budget) {
+      budget -= comment.body.length;
+      kept.push(comment);
+      continue;
+    }
+    kept.push({ ...comment, body: comment.body.slice(0, budget), truncated: true });
+    budget = 0;
+    truncated = true;
+  }
+  return { comments: kept, truncated, total: all.length };
+}
+
+/** The signed-in account: enough to answer "which one", and nothing else it happens to carry. */
+export interface GithubIdentity {
+  login: string | null;
+  name: string | null;
+  url: string | null;
+}
+
+/**
+ * Who the connected account is. Deliberately only the login, the display name and the profile page:
+ * the profile can also carry a private email address, and "which account am I on" does not ask for
+ * that, so it never reaches the answer.
+ */
+export function identityOf(payload: unknown): GithubIdentity {
+  const record = unwrap(payload);
+  return {
+    login: typeof record.login === "string" ? record.login : null,
+    name: typeof record.name === "string" ? record.name : null,
+    url: typeof record.html_url === "string" ? record.html_url : null,
+  };
+}

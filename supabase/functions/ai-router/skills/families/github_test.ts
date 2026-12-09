@@ -521,11 +521,291 @@ Deno.test("github.pr_diff caps a huge patch instead of pasting all of it", async
 });
 
 // ---------------------------------------------------------------------------
+// act: the account, one issue, its comments, and the commits behind a branch
+// ---------------------------------------------------------------------------
+
+Deno.test("github.whoami names the account that is signed in, and needs no repository", async () => {
+  const h = harness({
+    GITHUB_GET_THE_AUTHENTICATED_USER: () => ({
+      login: "eslammohamedk123450-netizen",
+      name: "Eslam",
+      html_url: "https://github.com/eslammohamedk123450-netizen",
+      email: "private@example.com",
+    }),
+  });
+  const result = await runSkill("github.whoami", {}, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  const call = executeCall(h.calls, "GITHUB_GET_THE_AUTHENTICATED_USER");
+  assert(call, "the identity tool must be the one called");
+  assertEquals(argsOf(call), {});
+  const data = result.data as { login: string | null; url: string | null };
+  assertEquals(data.login, "eslammohamedk123450-netizen");
+  assertStringIncludes(result.text, "eslammohamedk123450-netizen");
+  assert(
+    !result.text.includes("private@example.com"),
+    "the question is which account is connected, so the profile's private email stays out of the answer",
+  );
+});
+
+Deno.test("github.get_issue reads one issue in full, with its labels and its state", async () => {
+  const h = harness({
+    GITHUB_GET_AN_ISSUE: () => ({
+      number: 7,
+      title: "الرد بيقطع في المحادثة الطويلة",
+      state: "open",
+      body: "لما المحادثة تطول، الرد بيقطع في النص.",
+      user: { login: "eslammohamedk123450-netizen" },
+      labels: [{ name: "bug" }, { name: "chat" }],
+      assignee: { login: "eslammohamedk123450-netizen" },
+      comments: 3,
+      html_url: `https://github.com/${REPO.owner}/${REPO.repo}/issues/7`,
+    }),
+  });
+  const result = await runSkill("github.get_issue", { ...REPO, issue_number: 7 }, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  const call = executeCall(h.calls, "GITHUB_GET_AN_ISSUE");
+  assert(call, "the single-issue tool must be the one called");
+  assertEquals(argsOf(call), { owner: REPO.owner, repo: REPO.repo, issue_number: 7 });
+  assertStringIncludes(result.text, "الرد بيقطع");
+  assertStringIncludes(result.text, "bug");
+  const data = result.data as { labels: string[]; body: string; comments: number | null; state: string };
+  assertEquals(data.labels, ["bug", "chat"]);
+  assertEquals(data.comments, 3);
+  assertEquals(data.state, "open");
+});
+
+Deno.test("github.get_issue says when the number is a pull request, and points at the diff", async () => {
+  const h = harness({
+    GITHUB_GET_AN_ISSUE: () => ({
+      number: 12,
+      title: "skills: github",
+      state: "open",
+      body: "خمس مهارات",
+      pull_request: { url: "https://api.github.com/repos/x/y/pulls/12" },
+    }),
+  });
+  const result = await runSkill("github.get_issue", { ...REPO, issue_number: 12 }, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  const data = result.data as { is_pull_request: boolean };
+  assertEquals(data.is_pull_request, true);
+  assertStringIncludes(result.text, "بول ريكوست");
+  assertStringIncludes(result.text, "github.pr_diff");
+});
+
+Deno.test("github.get_issue caps a huge issue body and says it was cut", async () => {
+  const huge = "س".repeat(80_000);
+  const h = harness({
+    GITHUB_GET_AN_ISSUE: () => ({ number: 9, title: "طويل", state: "open", body: huge }),
+  });
+  const result = await runSkill("github.get_issue", { ...REPO, issue_number: 9 }, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  const data = result.data as { truncated: boolean; body: string };
+  assertEquals(data.truncated, true);
+  assert(data.body.length < huge.length, "the body kept must be shorter than the one returned");
+  assert(result.text.length < 40_000, `the answer must stay readable, was ${result.text.length} chars`);
+  assertStringIncludes(result.text, "أول جزء");
+});
+
+Deno.test("github.get_issue refuses a number that is not one, and calls nothing", async () => {
+  const h = harness({});
+  for (const value of [undefined, "سبعة", 0, -3, null]) {
+    const result = await runSkill("github.get_issue", { ...REPO, issue_number: value }, h.ctx);
+    assertEquals(result.ok, false, String(value));
+    assertEquals(result.refused, "no_issue", String(value));
+  }
+  assertEquals(executeCalls(h.calls).length, 0);
+});
+
+Deno.test("github.list_commits asks for a page and filters by branch and file", async () => {
+  const h = harness({
+    GITHUB_LIST_COMMITS: () => ([
+      {
+        sha: "abcdef1234567890fedcba",
+        commit: {
+          message: "feat(ai-router): skills\n\nجسم طويل في الرسالة",
+          author: { name: "Eslam", date: "2026-12-09T10:00:00Z" },
+        },
+        html_url: `https://github.com/${REPO.owner}/${REPO.repo}/commit/abcdef1`,
+      },
+    ]),
+  });
+  const result = await runSkill("github.list_commits", { ...REPO, branch: "feat/x", path: "a.md" }, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  const call = executeCall(h.calls, "GITHUB_LIST_COMMITS");
+  assert(call, "the commit tool must be the one called");
+  const args = argsOf(call);
+  assertEquals(args.sha, "feat/x");
+  assertEquals(args.path, "a.md");
+  // GitHub's own default page is a single commit, so the page size is always sent.
+  assertEquals(args.per_page, 20);
+  const data = result.data as { commits: Array<{ sha: string; message: string }> };
+  assertEquals(data.commits.length, 1);
+  assertEquals(data.commits[0].message, "feat(ai-router): skills");
+  assertStringIncludes(result.text, "abcdef1");
+  assert(!result.text.includes("جسم طويل"), "the first line is the answer, not the rest of a merge body");
+});
+
+Deno.test("github.list_commits sends no filter he did not give, and reads the default branch", async () => {
+  const h = harness({ GITHUB_LIST_COMMITS: () => ({ commits: [] }) });
+  const result = await runSkill("github.list_commits", { ...REPO }, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  const args = argsOf(executeCall(h.calls, "GITHUB_LIST_COMMITS")!);
+  assertEquals(Object.keys(args).sort(), ["owner", "per_page", "repo"]);
+  assertStringIncludes(result.text, "الفرع الأساسي");
+});
+
+Deno.test("github.issue_comments lists what people said, and says whose words they are", async () => {
+  const h = harness({
+    GITHUB_LIST_ISSUE_COMMENTS: () => ([
+      {
+        user: { login: "octocat" },
+        body: "أنا شايف نفس المشكلة.",
+        created_at: "2026-12-08T09:00:00Z",
+        html_url: `https://github.com/${REPO.owner}/${REPO.repo}/issues/7#issuecomment-1`,
+      },
+    ]),
+  });
+  const result = await runSkill("github.issue_comments", { ...REPO, issue_number: 7 }, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  const call = executeCall(h.calls, "GITHUB_LIST_ISSUE_COMMENTS");
+  assert(call, "the comments tool must be the one called");
+  assertEquals(argsOf(call), { owner: REPO.owner, repo: REPO.repo, issue_number: 7, per_page: 30 });
+  assertStringIncludes(result.text, "octocat");
+  assertStringIncludes(result.text, "أنا شايف نفس المشكلة");
+  assertStringIncludes(result.text, "كلام ناس تانية");
+});
+
+Deno.test("github.issue_comments caps a long thread instead of pasting all of it", async () => {
+  const huge = "ك".repeat(60_000);
+  const h = harness({
+    GITHUB_LIST_ISSUE_COMMENTS: () => ([
+      { user: { login: "a" }, body: huge },
+      { user: { login: "b" }, body: "آخر كومنت" },
+    ]),
+  });
+  const result = await runSkill("github.issue_comments", { ...REPO, issue_number: 7 }, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  const data = result.data as { truncated: boolean; total: number; comments: Array<{ body: string }> };
+  assertEquals(data.truncated, true);
+  assertEquals(data.total, 2);
+  assert(data.comments[0].body.length < huge.length);
+  assert(result.text.length < 40_000, `the answer must stay readable, was ${result.text.length} chars`);
+  assertStringIncludes(result.text, "أول جزء");
+});
+
+Deno.test("github.issue_comments refuses without an issue number, and calls nothing", async () => {
+  const h = harness({});
+  for (const value of [undefined, "تلاتة", 0]) {
+    const result = await runSkill("github.issue_comments", { ...REPO, issue_number: value }, h.ctx);
+    assertEquals(result.ok, false, String(value));
+    assertEquals(result.refused, "no_issue", String(value));
+  }
+  assertEquals(executeCalls(h.calls).length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// approve: opening the pull request that the commit started
+// ---------------------------------------------------------------------------
+
+Deno.test("github.open_pull_request opens it between the two branches he named, and sends nothing else", async () => {
+  const h = harness({
+    GITHUB_CREATE_A_PULL_REQUEST: () => ({
+      number: 20,
+      title: "skills: github",
+      state: "open",
+      html_url: `https://github.com/${REPO.owner}/${REPO.repo}/pull/20`,
+      head: { ref: "feat/x" },
+      base: { ref: "release/v1" },
+    }),
+  });
+  const result = await runSkill(
+    "github.open_pull_request",
+    { ...REPO, base: "release/v1", head: "feat/x", title: "skills: github", body: "خمس مهارات" },
+    h.ctx,
+  );
+  assertEquals(result.ok, true, result.text);
+  const call = executeCall(h.calls, "GITHUB_CREATE_A_PULL_REQUEST");
+  assert(call, "the create-pull-request tool must be the one called");
+  const args = argsOf(call);
+  // Exactly these: no draft flag he did not ask for, no maintainer_can_modify, no guessed head_repo.
+  assertEquals(Object.keys(args).sort(), ["base", "body", "head", "owner", "repo", "title"]);
+  assertEquals(args.base, "release/v1");
+  assertEquals(args.head, "feat/x");
+  const data = result.data as { pull_number: number | null; base: string | null; head_branch: string | null };
+  assertEquals(data.pull_number, 20);
+  assertEquals(data.base, "release/v1");
+  assertEquals(data.head_branch, "feat/x");
+  assertStringIncludes(result.text, "pull/20");
+});
+
+Deno.test("github.open_pull_request sends the draft flag only when he asked for a draft", async () => {
+  const h = harness({
+    GITHUB_CREATE_A_PULL_REQUEST: () => ({ number: 22, title: "t", head: { ref: "feat/x" }, base: { ref: "release/v1" } }),
+  });
+  const result = await runSkill(
+    "github.open_pull_request",
+    { ...REPO, base: "release/v1", head: "feat/x", title: "t", draft: true },
+    h.ctx,
+  );
+  assertEquals(result.ok, true, result.text);
+  assertEquals(argsOf(executeCall(h.calls, "GITHUB_CREATE_A_PULL_REQUEST")!).draft, true);
+});
+
+Deno.test("github.open_pull_request refuses a missing base, a missing head, the same branch twice, or no title, and calls nothing", async () => {
+  const h = harness({});
+  const cases: Array<[Record<string, unknown>, string]> = [
+    [{ ...REPO, head: "feat/x", title: "t" }, "no_base"],
+    [{ ...REPO, base: "release/v1", title: "t" }, "no_head"],
+    [{ ...REPO, base: "feat/x", head: "feat/x", title: "t" }, "same_branch"],
+    [{ ...REPO, base: "release/v1", head: "feat/x" }, "no_title"],
+  ];
+  for (const [input, expected] of cases) {
+    const result = await runSkill("github.open_pull_request", input, h.ctx);
+    assertEquals(result.ok, false, JSON.stringify(input));
+    assertEquals(result.refused, expected, JSON.stringify(input));
+  }
+  assertEquals(executeCalls(h.calls).length, 0);
+});
+
+Deno.test("github.open_pull_request reads it back and never calls it done on branches he did not ask for", async () => {
+  // GitHub opened it against a different base than the one asked for.
+  const mismatch = harness({
+    GITHUB_CREATE_A_PULL_REQUEST: () => ({
+      number: 21,
+      title: "t",
+      html_url: `https://github.com/${REPO.owner}/${REPO.repo}/pull/21`,
+      head: { ref: "feat/x" },
+      base: { ref: "main" },
+    }),
+  });
+  const first = await runSkill(
+    "github.open_pull_request",
+    { ...REPO, base: "release/v1", head: "feat/x", title: "t" },
+    mismatch.ctx,
+  );
+  assertEquals(first.ok, false);
+  assertEquals(first.refused, "unexpected_branches");
+  assertStringIncludes(first.text, "pull/21");
+  assertStringIncludes(first.text, "main");
+
+  // And when the answer carries no refs at all, it is not confirmed either.
+  const silent = harness({ GITHUB_CREATE_A_PULL_REQUEST: () => ({ number: 23, title: "t" }) });
+  const second = await runSkill(
+    "github.open_pull_request",
+    { ...REPO, base: "release/v1", head: "feat/x", title: "t" },
+    silent.ctx,
+  );
+  assertEquals(second.ok, false);
+  assertEquals(second.refused, "unconfirmed_branches");
+  assertStringIncludes(second.text, "#23");
+});
+
+// ---------------------------------------------------------------------------
 // The shape that holds across the family
 // ---------------------------------------------------------------------------
 
 Deno.test("every GitHub skill declares a tier, and the tier matches what it is allowed to do", () => {
-  assertEquals(GITHUB_SKILLS.length, 19);
+  assertEquals(GITHUB_SKILLS.length, 24);
   const tiers = { act: 0, approve: 0, hand_back: 0 };
   for (const skill of GITHUB_SKILLS) {
     assert(skill.tier, `${skill.id} has no tier`);
@@ -552,21 +832,21 @@ Deno.test("every GitHub skill declares a tier, and the tier matches what it is a
       assertEquals(skill.effect, "read", skill.id);
     }
   }
-  assertEquals(tiers, { act: 9, approve: 3, hand_back: 7 });
+  assertEquals(tiers, { act: 13, approve: 4, hand_back: 7 });
 });
 
-Deno.test("the planner sees nineteen GitHub skills and only the three writes are gated", () => {
+Deno.test("the planner sees twenty-four GitHub skills and only the four writes are gated", () => {
   const tools = skillAgentTools().filter((tool) => tool.name.startsWith("github."));
-  assertEquals(tools.length, 19);
+  assertEquals(tools.length, 24);
   assertEquals(
     tools.filter((tool) => tool.requiresApproval === true).map((tool) => tool.name).sort(),
-    ["github.comment", "github.commit_file", "github.open_issue"],
+    ["github.comment", "github.commit_file", "github.open_issue", "github.open_pull_request"],
   );
-  assertEquals(SKILLS.filter((skill) => skill.family === "github").length, 19);
+  assertEquals(SKILLS.filter((skill) => skill.family === "github").length, 24);
 });
 
 Deno.test("the agent loop stops every GitHub write until the person approves it", async () => {
-  for (const tool of ["github.open_issue", "github.comment", "github.commit_file"]) {
+  for (const tool of ["github.open_issue", "github.comment", "github.commit_file", "github.open_pull_request"]) {
     let executions = 0;
     const result = await runAgentLoop({
       messages: [{ role: "user", content: "افتح إيشو في الريبو" }],
