@@ -9,6 +9,7 @@ import { supabase } from "../../lib/supabase/client";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { useAppLocale } from "../../theme/LocaleProvider";
+import { resolveMediaLibraryLoad } from "./library-load";
 import { createMediaFolder, deleteMediaAsset, deleteMediaFolder, formatBytes, listMyMedia, listMyGenerationJobs, listMyMediaAssetFolders, listMyMediaFavorites, listMyMediaFolders, pickMedia, renameMediaFolder, setMediaAssetFolder, setMediaFavorite, uploadMediaFile, type MediaAsset, type MediaFolder, type MediaGenerationJob, type PickKind } from "./media-service";
 
 export function MediaScreen() {
@@ -41,16 +42,22 @@ export function MediaScreen() {
   const [search, setSearch] = useState("");
 
   const load = useCallback(async () => {
-    setLoading(true); setError(null);
+    setLoading(true); setError(null); setNotice(null);
     try {
-      const [nextAssets, nextJobs, nextFolders, nextFavorites, nextAssetFolders] = await Promise.all([
+      const [nextAssets, nextJobs, nextFolders, nextFavorites, nextAssetFolders] = await Promise.allSettled([
         listMyMedia(), listMyGenerationJobs(), listMyMediaFolders(), listMyMediaFavorites(), listMyMediaAssetFolders(),
       ]);
-      setAssets(nextAssets);
-      setJobs(nextJobs);
-      setFolders(nextFolders);
-      setFavoriteIds(nextFavorites);
-      setAssetFolderIds(nextAssetFolders);
+      const state = resolveMediaLibraryLoad({
+        assets: nextAssets, jobs: nextJobs, folders: nextFolders, favorites: nextFavorites, assetFolders: nextAssetFolders, isArabic,
+      });
+      setAssets(state.assets);
+      setJobs(state.jobs);
+      setFolders(state.folders);
+      setFavoriteIds(state.favoriteIds);
+      setAssetFolderIds(state.assetFolderIds);
+      if (state.folders.length === 0) setSelectedFolderId(null);
+      setError(state.error);
+      setNotice(state.notice);
     }
     catch (cause) {
       setError(cause instanceof Error ? cause.message : (isArabic ? "تعذر تحميل المكتبة." : "Could not load the library."));
