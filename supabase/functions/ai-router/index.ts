@@ -2286,6 +2286,34 @@ async function handleRequest(req: Request): Promise<Response> {
     const plannerCandidatesUsed: ReadyCandidate[] = [];
     const agentEvidence: Array<{ tool: string; result: string }> = [];
     let agentEvidenceChars = 0;
+    // Dates are what make a "freshest source" instruction bite, so the post-tool
+    // prompt gets an explicit newest-first digest instead of a vague preference.
+    const describeEvidenceSources = (): string => {
+      const rows: string[] = [];
+      for (const entry of agentEvidence.slice(-2)) {
+        let parsed: unknown = null;
+        try { parsed = JSON.parse(entry.result); } catch { parsed = null; }
+        const data = asRecord(asRecord(parsed)?.data);
+        const results = Array.isArray(data?.results) ? data!.results as Array<Record<string, unknown>> : [];
+        for (const item of results.slice(0, 8)) {
+          const title = typeof item.title === "string" ? item.title : "";
+          const content = typeof item.content === "string" ? item.content : "";
+          const hay = `${title} ${content.slice(0, 500)}`;
+          const iso = /(20\d{2})-(\d{2})-(\d{2})/.exec(hay);
+          const dmy = /(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2})/.exec(hay);
+          const date = iso
+            ? `${iso[1]}-${iso[2]}-${iso[3]}`
+            : dmy
+              ? `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`
+              : "";
+          if (!date) continue;
+          const url = typeof item.url === "string" ? item.url : "";
+          const snippet = content.replace(/\s+/g, " ").slice(0, 120);
+          rows.push(`${date} | ${url} | ${snippet}`);
+        }
+      }
+      return [...new Set(rows)].sort().reverse().slice(0, 6).join("\n");
+    };
     const agentStartedAt = Date.now();
     const plan = async (history: Array<{ role: string; content: string }>, tools: AgentTool[], step: number) => {
       let plannerAttemptCount = 0;
@@ -2305,6 +2333,7 @@ async function handleRequest(req: Request): Promise<Response> {
       if (step === 0 && shouldSearchWeb) {
         return { action: "tool" as const, tool: "web.search", input: { query: latestUserMessage } };
       }
+      const evidenceDigest = step > 0 ? describeEvidenceSources() : "";
       const plannerPolicy = [
         "You are the planning-and-response component of a bounded general AI Agent.",
         "Return exactly one JSON object and no markdown: {\"action\":\"respond\",\"answer\":\"...\"}, {\"action\":\"clarify\",\"question\":\"...\"}, or {\"action\":\"tool\",\"tool\":\"registered.name\",\"input\":{}}.",
@@ -2316,6 +2345,10 @@ async function handleRequest(req: Request): Promise<Response> {
               "A tool has already run. Answer from the tool results in the conversation, not from memory or assumption.",
               "State the date the data you used is from. When sources disagree, use the most recent one and ignore older figures.",
               "For a live-fact question (prices, rates, availability, news), if the freshest source is more than a day or two old, say plainly that the newest figure you found is from that date instead of presenting it as today's.",
+              ...(evidenceDigest
+                ? [`Sources the tool returned, newest first (date | url | excerpt). Use the newest dated figure and name its date in the answer:
+${evidenceDigest}`]
+                : []),
             ]
           : []),
         `Loop step ${step + 1}. Available tools: ${JSON.stringify(tools)}.`,
@@ -2378,6 +2411,53 @@ async function handleRequest(req: Request): Promise<Response> {
           }
           plannerFailureDetail = `invalid_agent_decision: ${safeOperationalSummary(collected.content, 400)}`;
           await recordAttempt(ready, "error", Date.now() - ready.startedAtMs, "invalid_agent_decision", "Planner response was not a valid bounded Agent JSON decision.");
+          // One bounded format-repair retry. A small model can follow the task and
+          // still drift on format; a protocol slip should not cost the whole turn.
+          // The step-0 guardrail stays: a prose answer at step 0 is not an answer,
+          // it only earns this repair request.
+          if (plannerAttemptCount < 3 && !(await checkAgentCancellation())) {
+            plannerAttemptCount += 1;
+            const repairMessages = providerMessagesForModel([
+              ...planningMessages,
+              { role: "assistant" as ChatRole, content: collected.content.slice(0, 4000) },
+              {
+                role: "user" as ChatRole,
+                content: 'Your reply was not the required JSON object. Return ONLY one JSON object and nothing else, in exactly this shape: {"action":"respond","answer":"..."} or {"action":"clarify","question":"..."} or {"action":"tool","tool":"<one registered tool name>","input":{}}. No markdown and no prose outside the JSON.',
+              },
+            ], trustedAttachments);
+            const repairReady = await firstReady(
+              [{
+                ...baseCandidate,
+                usageStepKey: `agent-loop-planner-${step}`,
+                usageAttemptNo: Math.max(1, plannerAttemptCount),
+                requestMessages: repairMessages,
+                temperature: 0.1,
+                maxTokens: agentPlannerMaxTokens,
+                inputTokens: 0,
+                outputTokens: 0,
+              }],
+              pool.timeoutMs,
+              recordAttempt,
+              countModelStarts,
+              req.signal,
+            );
+            if (repairReady) {
+              const repairCollected = await collectCandidate(repairReady, 8000, req.signal);
+              plannerCandidatesUsed.push(repairReady);
+              plannerInputTokens += repairReady.inputTokens > 0 ? repairReady.inputTokens : estimateTokens(repairMessages.map((message) => typeof message.content === "string" ? message.content : JSON.stringify(message.content)).join("\n"));
+              plannerOutputTokens += repairReady.outputTokens > 0 ? repairReady.outputTokens : estimateTokens(repairCollected.content);
+              const repaired = parseAgentDecision(repairCollected.content)
+                ?? (step > 0 ? parseAgentProseAnswer(repairCollected.content) : null);
+              if (repaired) {
+                await recordAttempt(repairReady, "success", Date.now() - repairReady.startedAtMs, "format_repair_accepted", "The planner's first reply failed to parse; the repair reply was accepted.");
+                return repaired;
+              }
+              plannerFailureDetail = `invalid_agent_decision_after_repair: ${safeOperationalSummary(repairCollected.content, 400)}`;
+              await recordAttempt(repairReady, "error", Date.now() - repairReady.startedAtMs, "invalid_agent_decision_after_repair", "The repair reply was not a valid bounded Agent JSON decision.");
+            } else {
+              plannerFailureDetail = `repair_no_ready_candidate_within_${pool.timeoutMs}ms`;
+            }
+          }
         }
         if (plannerAttemptCount >= 3) break;
       }
