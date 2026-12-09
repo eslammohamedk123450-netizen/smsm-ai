@@ -1,6 +1,6 @@
 # Gmail skills
 
-Twenty skills, four tiers (read, draft, modify, send). Every write skill is `requiresApproval`. Definitions in `skills.ts`, the runner in `run.ts`, tests in `gmail.test.ts`.
+Twenty skills, four tiers (read, draft, modify, send). Every write skill is `requiresApproval`. Definitions in `skills.ts`, the runner in `run.ts`, the readers for what the tools return in `shapes.ts`, tests in `gmail.test.ts` and `shapes.test.ts`.
 
 | skill | tier | Composio tool | what it may do |
 |---|---|---|---|
@@ -36,4 +36,11 @@ account (none or two means no call), `run.ts` enforces the tier. send and modify
 
 Not built: one-shot send of text that was never a draft the user saw (GMAIL_SEND_EMAIL, GMAIL_REPLY_TO_THREAD send immediately).
 
-Tool slugs come from Composio's public docs; argument names are unchecked against a live call.
+Tool slugs and argument names come from Composio's public docs; no argument has been checked against a live call yet.
+
+Response shapes are read from Gmail's own message resource, not from a guessed field name: with `format: "full"` the
+headers are in `payload.headers`, bodies are base64url in `payload.parts[*].body.data`, and an attachment is a part with a
+filename and `body.attachmentId` (Composio's docs say a lighter read may leave the attachment list out entirely, and its
+download tool takes the id from that part). The flattened fields the lighter formats return (`attachmentList`,
+`messageText`, `sender`, `subject`) are accepted too. When an answer comes back in neither form, the skill says it could not
+read it instead of reporting "no attachments" or "no labels", because those are claims about the mailbox.
