@@ -4,7 +4,7 @@ Every skill that came out of the Studio source, with where it came from and whet
 call it today. Generated from `registry.ts` (`skillCatalog()`), so this table cannot drift from the
 code: re-run `deno run --allow-read --allow-write --allow-env --node-modules-dir=auto _gen_catalog.ts`.
 
-Registered (test passed): **107**. Blocked by the gate: **0**. Catalogued but not wired: **3**.
+Registered (test passed): **114**. Blocked by the gate: **0**. Catalogued but not wired: **4**.
 
 | # | skill | family | runner | status | state | Studio source | needs |
 |---|-------|--------|--------|--------|-------|----------------|-------|
@@ -74,28 +74,28 @@ Registered (test passed): **107**. Blocked by the gate: **0**. Catalogued but no
 | 64 | `github.change_repo_settings` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (repo settings are deliberately absent)` | a connected GitHub account to find the repository |
 | 65 | `github.manage_collaborators` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (collaborator changes are deliberately absent)` | a connected GitHub account to find the repository |
 | 66 | `github.manage_secrets` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (secrets are deliberately absent)` | a connected GitHub account to find the repository |
-| 67 | `gmail.search` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 68 | `gmail.read_thread` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 69 | `gmail.list_attachments` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 70 | `gmail.download_attachment` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 71 | `gmail.create_draft` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 72 | `gmail.reply_in_thread` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 73 | `gmail.send_message` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 74 | `gmail.label_message` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 75 | `gmail.mark_read` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 76 | `gmail.mark_unread` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 77 | `gmail.forward_as_draft` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 78 | `gmail.unread` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 79 | `gmail.from_sender` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 80 | `gmail.with_attachments` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 81 | `gmail.find` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 82 | `gmail.read_message` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 83 | `gmail.list_labels` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 84 | `gmail.list_threads` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 85 | `gmail.get_draft` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 86 | `gmail.list_drafts` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 87 | `gmail.forward_and_delegate` | gmail | llm | ported | live | `skills/gmail/family.ts (forwarding, filters and delegates have no skill and no slug here)` | a connected Gmail account to find the mailbox |
-| 88 | `gmail.delete_permanently` | gmail | llm | ported | live | `skills/gmail/family.ts (permanent delete has no skill and no slug here)` | a connected Gmail account to find the mailbox |
+| 67 | `gmail.search` | gmail | job | ported_needs_key | live | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 68 | `gmail.read_thread` | gmail | job | ported_needs_key | live | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 69 | `gmail.list_attachments` | gmail | job | ported_needs_key | live | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 70 | `gmail.download_attachment` | gmail | job | ported_needs_key | live | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 71 | `gmail.create_draft` | gmail | job | ported_needs_key | live | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 72 | `gmail.reply_in_thread` | gmail | job | ported_needs_key | live | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 73 | `gmail.send_message` | gmail | job | ported_needs_key | live | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 74 | `gmail.label_message` | gmail | job | ported_needs_key | live | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 75 | `gmail.mark_read` | gmail | job | ported_needs_key | live | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 76 | `gmail.mark_unread` | gmail | job | ported_needs_key | live | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 77 | `gmail.forward_as_draft` | gmail | job | ported_needs_key | live | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 78 | `gmail.unread` | gmail | job | ported_needs_key | live | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 79 | `gmail.from_sender` | gmail | job | ported_needs_key | live | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 80 | `gmail.with_attachments` | gmail | job | ported_needs_key | live | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 81 | `gmail.find` | gmail | job | ported_needs_key | live | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 82 | `gmail.read_message` | gmail | job | ported_needs_key | live | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 83 | `gmail.list_labels` | gmail | job | ported_needs_key | live | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 84 | `gmail.list_threads` | gmail | job | ported_needs_key | live | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 85 | `gmail.get_draft` | gmail | job | ported_needs_key | live | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 86 | `gmail.list_drafts` | gmail | job | ported_needs_key | live | `skills/gmail/skills.ts` | a connected Gmail account to find the mailbox |
+| 87 | `gmail.forward_and_delegate` | gmail | llm | ported_needs_key | live | `skills/gmail/family.ts (forwarding, filters and delegates have no skill and no slug here)` | a connected Gmail account to find the mailbox |
+| 88 | `gmail.delete_permanently` | gmail | llm | ported_needs_key | live | `skills/gmail/family.ts (permanent delete has no skill and no slug here)` | a connected Gmail account to find the mailbox |
 | 89 | `calendar.list_events` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
 | 90 | `calendar.search_events` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
 | 91 | `calendar.availability` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
@@ -115,6 +115,14 @@ Registered (test passed): **107**. Blocked by the gate: **0**. Catalogued but no
 | 105 | `drive.delete_file` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.googledrive (delete is deliberately absent)` | a connected Google Drive account to find the file |
 | 106 | `drive.folder_tree` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive` | a connected Google Drive account |
 | 107 | `drive.file_metadata` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive` | a connected Google Drive account |
-| 108 | `design.website` | design | job | needs_adaptation | catalog_only | `supabase/functions/site-builder/index.ts (975 lines) + agent/bridge.ts#build_website` | site_builder_jobs table; preview + publish storage paths; the consent-and-price gate in bridge.ts |
-| 109 | `montage.render` | montage | job | needs_adaptation | catalog_only | `supabase/functions/montage/index.ts + montage-worker/index.ts + _shared/montage/*` | DAYTONA_API_KEY for the account that holds the suly-montage-v1 snapshot (Polt's account today); a montage_jobs queue on this project's credit model (Studio used profiles.credit_balance); the montage + montage-worker functions deployed |
-| 110 | `site.publish` | site | job | needs_adaptation | catalog_only | `not built: needs a public storage path, a domain and a confirmation naming the address` | public bucket path for published pages; domain or subdomain mapping; an approval that names the exact address |
+| 108 | `vault.list` | vault | llm | native | live | `native: supabase/migrations/20261209170000_user_secret_vault.sql` | vault migrations applied |
+| 109 | `vault.request_secret` | vault | llm | native | live | `native: supabase/migrations/20261209170000_user_secret_vault.sql` | vault migrations applied |
+| 110 | `vault.request_permission` | vault | llm | native | live | `native: supabase/migrations/20261209173000_user_vault_permissions.sql` | vault migrations applied |
+| 111 | `media.image_generate` | media | docgen | native | live | `supabase/functions/image-generator/index.ts + services/image-edit.js (Studio) — provider call rebuilt in _shared/media_generation.ts` | AGNES_API_KEY |
+| 112 | `media.image_edit` | media | docgen | native | live | `supabase/functions/image-generator/index.ts + services/image-edit.js (Studio)` | AGNES_API_KEY |
+| 113 | `media.text_to_speech` | media | docgen | native | live | `supabase/functions/voice/index.ts (action=tts) — provider call rebuilt in _shared/media_generation.ts` | SPEECHIFY_API_KEY |
+| 114 | `media.transcribe` | media | docgen | native | live | `supabase/functions/voice/index.ts (action=stt) — provider call rebuilt in _shared/media_generation.ts` | GROQ_API_KEY |
+| 115 | `design.website` | design | job | needs_adaptation | catalog_only | `supabase/functions/site-builder/index.ts (975 lines) + agent/bridge.ts#build_website` | site_builder_jobs table; preview + publish storage paths; the consent-and-price gate in bridge.ts |
+| 116 | `montage.render` | montage | job | needs_adaptation | catalog_only | `supabase/functions/montage/index.ts + montage-worker/index.ts + _shared/montage/*` | DAYTONA_API_KEY for the account that holds the suly-montage-v1 snapshot (Polt's account today); a montage_jobs queue on this project's credit model (Studio used profiles.credit_balance); the montage + montage-worker functions deployed |
+| 117 | `site.publish` | site | job | needs_adaptation | catalog_only | `not built: needs a public storage path, a domain and a confirmation naming the address` | public bucket path for published pages; domain or subdomain mapping; an approval that names the exact address |
+| 118 | `media.video_generate` | media | job | needs_adaptation | catalog_only | `supabase/functions/generation-worker/index.ts (Studio video path)` | a video provider account and a budget per render, chosen by the owner; a queue for renders of a minute or more, so a chat turn never waits on one |

@@ -169,3 +169,15 @@ Deno.test("gmail.create_draft: hands back the draft id the send skill needs", as
   const alt = await runGmailSkill("gmail.create_draft", { to: ["sara@example.org"], subject: "Hi", body: "Hello" }, nested.ctx);
   assert(alt.text.includes("r555"), alt.text);
 });
+
+Deno.test("the catalog can tell that every Gmail skill needs a connected mailbox", async () => {
+  // The catalog only evaluates a skill's needs when its status is ported_needs_key, and it reads a
+  // connection need from the words "connected ... account". Without both, a Gmail row is listed as
+  // available while the skill itself would refuse for want of a mailbox.
+  const { GMAIL_SKILL_SPECS } = await import("./family.ts");
+  assertEquals(GMAIL_SKILL_SPECS.length >= 20, true);
+  for (const spec of GMAIL_SKILL_SPECS) {
+    assertEquals(spec.status, "ported_needs_key", spec.id);
+    assert((spec.needs ?? []).some((need) => /connected .*account/i.test(need)), `${spec.id} names no connected account`);
+  }
+});
