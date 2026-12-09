@@ -331,7 +331,7 @@ export const chatService = {
     content: string;
     modelProfileKey?: ChatRequestBody["model_profile_key"];
     executionMode?: ChatRequestBody["execution_mode"];
-    writeApproval?: { requestId: string; originalText: string };
+    writeApproval?: { requestId: string; originalText: string; payload?: Record<string, unknown>; object?: string; confirmObject?: string };
     /** An approval re-sends the request the server already stopped, so it must not persist the user text twice. */
     reuseUserMessageId?: string;
     mediaAsset?: MediaAsset;
@@ -409,6 +409,9 @@ export const chatService = {
       stream: true,
       connector_approval_request_id: options.writeApproval?.requestId,
       connector_approval_original_text: options.writeApproval?.originalText,
+      connector_approval_payload: options.writeApproval?.payload,
+      connector_approval_object: options.writeApproval?.object,
+      connector_confirm_object: options.writeApproval?.confirmObject,
     };
     options.onRequestId?.(requestBody.request_id!);
     await chatStreamManager.start(requestBody, { onChunk: options.onChunk, onModelInfo: options.onModelInfo, onTaskUpdate: options.onTaskUpdate, onDone() {} }, options.signal);

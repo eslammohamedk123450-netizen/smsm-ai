@@ -20,7 +20,7 @@ import { OutputGuard } from "../_shared/output_guard.ts";
 import { InternalMarkerSanitizer } from "../_shared/internal_marker_sanitizer.ts";
 import { fingerprintAiRequest, isCompletedAiRequestClaim, requestClaimHttpStatus } from "../_shared/ai_request_idempotency.ts";
 import { isConnectorApprovalBoundToRequest } from "../_shared/connector_approval.ts";
-import { buildPlannerIntegrationPolicy, classifyIntegrationRequest, evaluateIntegrationGate } from "../_shared/integration_policy.ts";
+import { buildPlannerIntegrationPolicy, classifyIntegrationRequest, evaluateIntegrationGate, type IntegrationKey } from "../_shared/integration_policy.ts";
 import { lookupQuickReply, storeQuickReply } from "../_shared/quick_replies_cache.ts";
 import {
   buildWorkerBrief,
@@ -2352,6 +2352,10 @@ async function handleRequest(req: Request): Promise<Response> {
     const confirmedWrite = Boolean(
       approvalEnvelopeBound && (connectorRequest ? connectorRequest.intent === "write" : true)
     );
+    // The fields the user actually saw and approved. When a write is confirmed
+    // this payload is what runs, not a fresh composition: the approval covers
+    // these values and nothing else. The payload is the one the preview above shaped, so the card,
+    // the gate and the write all read the same object.
     let operationalReply: string | null = multiConnectorRequest
       ? "لم أنفذ الطلب المختلط بين الخدمات؛ القراءة من عدة خدمات مدعومة فقط إذا كان الطلب قراءةً بحتة، أما الإرسال أو التعديل فيجب أن يكون طلبًا منفصلًا مع موافقة صريحة."
       : null;
@@ -2532,11 +2536,18 @@ async function handleRequest(req: Request): Promise<Response> {
       if (step === 0 && requestedMultiReadToolkits) {
         return { action: "tool" as const, tool: "connected_app.read_multiple", input: { toolkits: requestedMultiReadToolkits } };
       }
-      if (step === 0 && connectorRequest) {
+      if (step === 0 && connectorRequest?.intent === "read") {
+        return { action: "tool" as const, tool: "connected_app.read", input: { toolkit: connectorRequest.toolkit } };
+      }
+      if (step === 0 && connectorRequest?.intent === "write" && !connectorApprovalPreview) {
+        return { action: "tool" as const, tool: "connected_app.write", input: { toolkit: connectorRequest.toolkit } };
+      }
+      if (step === 0 && connectorRequest?.intent === "write" && connectorApprovalPreview) {
+        // Execute exactly the payload the preview showed; the gate and the write path re-check it.
         return {
           action: "tool" as const,
-          tool: connectorRequest.intent === "read" ? "connected_app.read" : "connected_app.write",
-          input: { toolkit: connectorRequest.toolkit },
+          tool: "connected_app.write",
+          input: { toolkit: connectorRequest.toolkit, ...connectorApprovalPreview.payload },
         };
       }
       if (step === 0 && shouldSearchWeb) {
@@ -2885,6 +2896,9 @@ ${evidenceDigest}`]
               return { status: "rejected", reason: consumed.reason };
             }
           }
+          // A write sends the approved fields, not a sentence the vendor would compose itself:
+          // runComposioApprovedWriteTask re-checks the shape and refuses by field name, so what
+          // the user approved is what is executed.
           const outcome = expectedIntent === "read"
             ? await runComposioReadOnlyTask(apiKey, user.id, toolkit, latestUserMessage)
             : useApprovedWrite
@@ -3138,6 +3152,17 @@ ${evidenceDigest}`]
       confirmedWrite,
       plan,
       execute,
+      validateWrite(tool, input) {
+        if (tool !== "connected_app.write") return { ok: true, input };
+        const toolkit = typeof input.toolkit === "string" ? input.toolkit : connectorRequest?.toolkit;
+        // A free-text write carries no fields; it has no shape to check here.
+        const fields = Object.fromEntries(Object.entries(input).filter(([key]) => key !== "toolkit"));
+        if (!toolkit || Object.keys(fields).length === 0) return { ok: true, input };
+        const action = shapeActionFor(classifyIntegrationRequest(latestUserMessage, toolkit as IntegrationKey)?.id ?? "", fields);
+        const prepared = prepareApprovedPayload(action, fields);
+        if (!prepared.ok) return { ok: false, reason: argumentRefusalReply(prepared) };
+        return { ok: true, input: { toolkit, ...prepared.payload } };
+      },
       async onToolStart(tool, input) {
         if (getRegisteredTool(tool)?.effect === "write") {
           await recordToolExecution(tool, input, { status: "approved" }, "approved");
@@ -4116,6 +4141,6 @@ import {
   runComposioReadOnlyTask,
   runComposioWriteTask,
 } from "../_shared/composio.ts";
-import { argumentRefusalReply, buildApprovalPreview, previewEnvelope, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
+import { argumentRefusalReply, buildApprovalPreview, prepareApprovedPayload, previewEnvelope, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
 import { isLiveFactQuery, isWebSearchRequest, readTavilyApiKey, runTavilySearch } from "../_shared/tavily.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";

@@ -20,6 +20,18 @@ export type ServerApproval = {
   hasComposedMessage: boolean;
   /** The parts of a composed message the server did not send, named so the card can say what is missing. */
   missingFields: string[];
+  /** The server's preview exactly as it arrived. Approving sends this back unchanged. */
+  preview: Record<string, unknown>;
+  /** The binding string the gate compares. Echoed in both confirmation fields. */
+  object: string;
+  /** The object in the user's words. Used in the question only; never compared. */
+  objectDisplay: string;
+  /** The whole question, already assembled by the server, when it sends one. */
+  question: string;
+  /** The verb in the user's words, when the server sends it. */
+  effect: string;
+  /** True when a second, separate yes is required before anything runs. */
+  requiresSecondConfirmation: boolean;
 };
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -115,14 +127,28 @@ export function buildApprovalFields(preview: unknown): { fields: ApprovalField[]
 
 export function readServerApproval(info: unknown): ServerApproval | null {
   if (!info || typeof info !== "object") return null;
-  const approval = (info as Record<string, unknown>).approval;
-  if (!approval || typeof approval !== "object" || Array.isArray(approval)) return null;
-  const record = approval as Record<string, unknown>;
-  const requestId = typeof record.request_id === "string" ? record.request_id.trim() : "";
-  const originalText = typeof record.original_text === "string" ? record.original_text.trim() : "";
+  const envelope = info as Record<string, unknown>;
+  // connector_approval_preview is the settled shape; approval is the shape
+  // shipped just before it, kept so an older function still renders a card.
+  const candidates = [envelope.connector_approval_preview, envelope.approval];
+  const record = candidates.find((candidate) =>
+    candidate && typeof candidate === "object" && !Array.isArray(candidate)
+  ) as Record<string, unknown> | undefined;
+  if (!record) return null;
+  const requestId = typeof record.request_id === "string"
+    ? record.request_id.trim()
+    : typeof envelope.request_id === "string" ? envelope.request_id.trim() : "";
+  const originalText = typeof record.original_text === "string"
+    ? record.original_text.trim()
+    : typeof envelope.connector_approval_original_text === "string"
+      ? envelope.connector_approval_original_text.trim()
+      : "";
   if (!UUID_PATTERN.test(requestId) || !originalText) return null;
   const tool = typeof record.tool === "string" && record.tool.trim() ? record.tool.trim() : "connector_write";
-  const { fields, hasComposedMessage, missingFields } = buildApprovalFields(record.preview);
+  const payload = record.payload && typeof record.payload === "object" && !Array.isArray(record.payload)
+    ? record.payload as Record<string, unknown>
+    : record.preview;
+  const { fields, hasComposedMessage, missingFields } = buildApprovalFields(payload);
   return {
     tool,
     toolLabel: humanizeTool(tool),
@@ -131,5 +157,110 @@ export function readServerApproval(info: unknown): ServerApproval | null {
     fields,
     hasComposedMessage,
     missingFields,
+    preview: (payload && typeof payload === "object" && !Array.isArray(payload))
+      ? payload as Record<string, unknown>
+      : {},
+    object: typeof record.object === "string" ? record.object.trim() : "",
+    objectDisplay: typeof record.object_display === "string" ? record.object_display.trim() : "",
+    question: typeof record.question === "string" ? record.question.trim() : "",
+    effect: typeof record.effect === "string" ? record.effect.trim() : "",
+    requiresSecondConfirmation: (typeof record.question === "string" && record.question.trim().length > 0)
+      || destructiveKind(payload as Record<string, unknown>) !== null,
   };
+}
+
+/**
+ * A destructive action needs a second, separate yes that names the object back.
+ * These helpers read that object out of the server's own preview: the client
+ * never invents what is about to be deleted, merged or unshared.
+ */
+export type DestructiveKind = "message" | "file" | "permissions" | "merge";
+
+function text(value: unknown): string | null {
+  if (typeof value === "string" && value.trim()) return value.trim();
+  if (typeof value === "number") return String(value);
+  return null;
+}
+
+export function destructiveKind(preview: Record<string, unknown>): DestructiveKind | null {
+  const messageId = text(preview.message_id);
+  if (messageId && !text(preview.to) && !text(preview.body)) return "message";
+  const pullNumber = text(preview.pull_number);
+  if (pullNumber) return "merge";
+  const role = text(preview.role);
+  if (text(preview.file_id) && role === "remove") return "permissions";
+  if (text(preview.file_id) && !text(preview.email) && !role) return "file";
+  return null;
+}
+
+/**
+ * The object string the server binds both yeses to.
+ *
+ * The server builds it, from the same function the gate compares against, and
+ * the client echoes it back verbatim. The construction below only runs when a
+ * preview carries no object field, so the two sides can never disagree about
+ * what the user confirmed.
+ */
+const SERVER_OBJECT_KEYS = ["object", "approval_object", "object_label"] as const;
+const SERVER_DISPLAY_KEYS = ["object_display", "objectDisplay"] as const;
+
+/** The sentence form the server sends, when it sends one. */
+export function serverObjectDisplay(preview: Record<string, unknown>): string {
+  for (const key of SERVER_DISPLAY_KEYS) {
+    const value = preview[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
+export function serverApprovalObject(preview: Record<string, unknown>): string {
+  for (const key of SERVER_OBJECT_KEYS) {
+    const value = preview[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
+export function approvalObject(preview: Record<string, unknown>): string {
+  const fromServer = serverApprovalObject(preview);
+  if (fromServer) return fromServer;
+  const kind = destructiveKind(preview);
+  if (kind === "message") {
+    const subject = text(preview.subject);
+    return `message ${text(preview.message_id)}${subject ? ` "${subject}"` : ""}`;
+  }
+  if (kind === "file") {
+    const name = text(preview.name);
+    return `file ${text(preview.file_id)}${name ? ` "${name}"` : ""}`;
+  }
+  if (kind === "permissions") {
+    return `permissions ${text(preview.file_id)} for ${text(preview.email)}`;
+  }
+  if (kind === "merge") {
+    return `pull request ${text(preview.repo)}#${text(preview.pull_number)}`;
+  }
+  return "";
+}
+
+/**
+ * The one plain question that names the object back.
+ *
+ * The sentence uses the server's display form when it sends one, because that
+ * is written the way a person would say it; the binding string is only a
+ * fallback and is never what the question should read like.
+ */
+export function confirmSentence(preview: Record<string, unknown>, isArabic: boolean): string {
+  const kind = destructiveKind(preview);
+  if (!kind) return "";
+  const object = serverObjectDisplay(preview) || approvalObject(preview);
+  if (isArabic) {
+    if (kind === "message") return `متأكد إنك عايزني أمسح ${object}؟ الإجراء ده مش ممكن يترجع.`;
+    if (kind === "file") return `متأكد إنك عايزني أمسح ${object}؟ الإجراء ده مش ممكن يترجع.`;
+    if (kind === "permissions") return `متأكد إنك عايزني أشيل صلاحية الوصول لـ ${object}؟`;
+    return `متأكد إنك عايز تدمج ${object}؟`;
+  }
+  if (kind === "message") return `Delete ${object}? This cannot be undone.`;
+  if (kind === "file") return `Delete ${object}? This cannot be undone.`;
+  if (kind === "permissions") return `Remove access for ${object}?`;
+  return `Merge ${object}?`;
 }

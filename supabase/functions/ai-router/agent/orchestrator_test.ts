@@ -115,3 +115,48 @@ Deno.test("returns a bounded failure when planning itself fails", async () => {
   });
   if (result.status !== "failed" || result.reason !== "invalid_decision" || executions !== 0) throw new Error("Planning failure was not safely bounded");
 });
+
+Deno.test("never stops for approval on a write whose fields do not validate", async () => {
+  const rejections: string[] = [];
+  const reasons: string[] = [];
+  let plans = 0;
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "Send it" }],
+    tools: [{ name: "connected_app.write", description: "Write", effect: "write" }],
+    async plan(): Promise<AgentDecision> {
+      plans += 1;
+      return plans === 1
+        ? { action: "tool", tool: "connected_app.write", input: { toolkit: "gmail", subject: "s" } }
+        : { action: "respond", answer: "أي عنوان بريد تريد الإرسال إليه؟" };
+    },
+    async execute() { throw new Error("an invalid write must never reach execution"); },
+    validateWrite(_tool, input) {
+      const recipient = (input as { to?: string }).to;
+      if (!recipient) return { ok: false, reason: "بيانات الكتابة ناقصة: recipient." };
+      return { ok: true, input: { toolkit: "gmail", to: recipient, subject: "s", body: "b" } };
+    },
+    onToolRejected(_tool, _input, reason) { rejections.push(reason); },
+    onStep(step) { if (step.error) reasons.push(step.error); },
+  });
+  if (result.status !== "completed") throw new Error(`an invalid payload must not stop for approval, got ${result.status}`);
+  if (plans !== 2) throw new Error("the model should get the refusal and answer again");
+  if (!rejections.includes("invalid_write_payload")) throw new Error(`expected the rejection reason, got ${rejections.join(",")}`);
+  if (!reasons.some((reason) => reason.includes("recipient"))) throw new Error("the refusal must name the missing field");
+});
+
+Deno.test("stops with the validated payload, not the raw input", async () => {
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "Send it" }],
+    tools: [{ name: "connected_app.write", description: "Write", effect: "write" }],
+    async plan(): Promise<AgentDecision> {
+      return { action: "tool", tool: "connected_app.write", input: { toolkit: "gmail", to: " a@b.co ", subject: "s", body: "b" } };
+    },
+    async execute() { throw new Error("an unconfirmed write must not execute"); },
+    validateWrite() { return { ok: true, input: { toolkit: "gmail", recipient_email: "a@b.co", subject: "s", body: "b" } }; },
+  });
+  if (result.status !== "needs_confirmation") throw new Error(`expected a stop for approval, got ${result.status}`);
+  if (result.status === "needs_confirmation") {
+    const preview = result.preview as { recipient_email?: string; to?: string };
+    if (preview.recipient_email !== "a@b.co" || preview.to !== undefined) throw new Error("the card must show the validated payload, not the raw input");
+  }
+});

@@ -371,6 +371,7 @@ function hasWriteTag(item: JsonRecord): boolean {
 const GMAIL_READ_ALLOWLIST = new Set(["GMAIL_FETCH_EMAILS", "GMAIL_LIST_MESSAGES", "GMAIL_GET_MESSAGE"]);
 const GMAIL_WRITE_ALLOWLIST = new Set(["GMAIL_SEND_MESSAGE"]);
 
+
 export function isComposioToolAllowed(toolkit: ComposioToolkitKey, slug: unknown, intent: "read" | "write"): boolean {
   return intent === "read" ? safeReadOnlySlug(toolkit, slug) : safeWriteSlug(toolkit, slug);
 }
@@ -595,7 +596,8 @@ export type ApprovedWriteOutcome =
       | "field_not_in_schema"
       | "unknown_field"
       | "missing_field"
-      | "unknown_field_value";
+      | "unknown_field_value"
+      | "invalid_field_value";
     field?: string;
     approvedField?: string;
     value?: string;
@@ -623,7 +625,9 @@ export async function runComposioApprovedWriteTask(
         ? "missing_field"
         : prepared.reason === "unknown_field_value"
           ? "unknown_field_value"
-          : "shape";
+          : prepared.reason === "invalid_field_value"
+            ? "invalid_field_value"
+            : "shape";
     return { refused, field: prepared.field, value: prepared.value };
   }
   const wantedSlug = APPROVED_WRITE_SLUGS[action];

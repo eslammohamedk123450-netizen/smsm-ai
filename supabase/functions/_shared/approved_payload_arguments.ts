@@ -60,10 +60,82 @@ export type ShapeCheck =
   | { ok: true }
   | {
     ok: false;
-    reason: "unknown_action" | "unknown_field" | "missing_field" | "unknown_field_value";
+    reason: "unknown_action" | "unknown_field" | "missing_field" | "unknown_field_value" | "invalid_field_value";
     field?: string;
     value?: string;
   };
+
+// ---------------------------------------------------------------------------------------------
+// Value checks, folded in from the module this one replaced.
+//
+// A shape says which fields exist; it does not say whether a value is usable. These are the checks
+// the deleted connector_write_payload.ts was added for, kept here so one module owns the payload:
+// an address that cannot receive, a subject or body past the vendor's limit, more guests than a
+// calendar event takes, an end that is not after its start. Each refusal names the field.
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/;
+const MAX_SUBJECT = 400;
+const MAX_BODY = 20_000;
+const MAX_ATTENDEES = 50;
+
+function textOf(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+/** A single address, or a comma-separated list of them; empty entries are a refusal, not a skip. */
+function isAddressList(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const parts = value.split(",").map((part) => part.trim()).filter((part) => part.length > 0);
+  return parts.length > 0 && parts.every((part) => EMAIL_PATTERN.test(part));
+}
+
+function addressListOf(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map((entry) => textOf(entry)).filter((entry) => entry.length > 0);
+  return textOf(value).split(",").map((part) => part.trim()).filter((part) => part.length > 0);
+}
+
+function invalidValue(field: string, value: unknown): ShapeCheck {
+  return { ok: false, reason: "invalid_field_value", field, value: String(value).slice(0, 200) };
+}
+
+function checkApprovedPayloadValues(action: string, payload: Record<string, unknown>): ShapeCheck {
+  if (action === "gmail.send") {
+    if (!isAddressList(payload.to)) return invalidValue("to", payload.to);
+    if (payload.cc !== undefined && !isAddressList(payload.cc)) return invalidValue("cc", payload.cc);
+    const subject = textOf(payload.subject);
+    if (!subject) return invalidValue("subject", payload.subject);
+    if (subject.length > MAX_SUBJECT) return invalidValue("subject", subject);
+    const body = textOf(payload.body);
+    if (!body) return invalidValue("body", payload.body);
+    if (body.length > MAX_BODY) return invalidValue("body", body);
+    return { ok: true };
+  }
+
+  if (action === "calendar.timed_event" || action === "calendar.all_day_event") {
+    const allDay = payload.all_day;
+    if (allDay !== undefined && typeof allDay !== "boolean") return invalidValue("all_day", allDay);
+    // No guests is an ordinary event, not an incomplete payload: only the addresses and the count
+    // are checked.
+    const guests = addressListOf(payload.guests);
+    if (guests.length > MAX_ATTENDEES) return invalidValue("guests", `${guests.length} guests`);
+    if (!guests.every((guest) => EMAIL_PATTERN.test(guest))) return invalidValue("guests", payload.guests);
+    const start = Date.parse(textOf(payload.start));
+    if (!Number.isFinite(start)) return invalidValue("start", payload.start);
+    if (allDay === true) return { ok: true };
+    // A timed event with no end is an incomplete payload, not a smaller one.
+    const end = Date.parse(textOf(payload.end));
+    if (!Number.isFinite(end)) return invalidValue("end", payload.end);
+    if (end <= start) return invalidValue("end", payload.end);
+    return { ok: true };
+  }
+
+  if (action === "drive.share" || action === "drive.permissions") {
+    if (!EMAIL_PATTERN.test(textOf(payload.email))) return invalidValue("email", payload.email);
+    return { ok: true };
+  }
+
+  return { ok: true };
+}
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -90,7 +162,7 @@ export function checkApprovedPayloadShape(action: string, payload: unknown): Sha
       return { ok: false, reason: "unknown_field_value", field, value: String(value) };
     }
   }
-  return { ok: true };
+  return checkApprovedPayloadValues(action, payload);
 }
 
 /** A card-only field with nothing in it is dropped, never sent as an empty value. */
@@ -105,7 +177,7 @@ export type PreparedPayload =
   | { ok: true; payload: Record<string, unknown>; dropped: string[] }
   | {
     ok: false;
-    reason: "unknown_action" | "unknown_field" | "missing_field" | "unknown_field_value";
+    reason: "unknown_action" | "unknown_field" | "missing_field" | "unknown_field_value" | "invalid_field_value";
     field?: string;
     value?: string;
   };
@@ -310,6 +382,9 @@ export function argumentRefusalReply(
   }
   if (result.reason === "field_not_in_schema") {
     return `الحقل «${result.approvedField ?? ""}» اللي في الكارت مش موجود في أداة الخدمة، فمش هنفّذ الطلب بدل ما أرميه.`;
+  }
+  if (result.reason === "invalid_field_value") {
+    return `القيمة اللي في الحقل «${result.field ?? ""}» مش صالحة للاستخدام، فمش هبعت طلب زي ده. صحّحها ووافق من جديد.`;
   }
   if (result.reason === "unknown_field_value") {
     return `القيمة «${result.value ?? ""}» مش من القيم المسموحة للحقل «${result.field ?? ""}»، فمش هنفّذ الطلب. اختر قيمة من المسموح ووافق من جديد.`;

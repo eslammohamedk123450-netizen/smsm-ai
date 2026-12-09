@@ -47,7 +47,18 @@ export interface AgentLoopOptions {
   onToolResult?(tool: string, input: Record<string, unknown>, result: unknown, step: number): void | Promise<void>;
   onStep?(step: AgentLoopStep): void | Promise<void>;
   isCancelled?(): Promise<boolean>;
+  /**
+   * Check a write's payload before the loop stops for approval. A write whose
+   * fields are incomplete or unusable is a failed step that names what is
+   * missing, so the model can ask or retry; the approval card only ever shows
+   * a payload that passed this check.
+   */
+  validateWrite?(tool: string, input: Record<string, unknown>): WriteValidation;
 }
+
+export type WriteValidation =
+  | { ok: true; input: Record<string, unknown> }
+  | { ok: false; reason: string };
 
 export type AgentLoopResult =
   | { status: "completed"; answer: string; steps: AgentLoopStep[] }
@@ -222,11 +233,26 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     }
 
     if (tool.effect === "write" && options.confirmedWrite !== true) {
+      const validation = options.validateWrite?.(tool.name, decision.input);
+      if (validation && !validation.ok) {
+        const safeReason = validation.reason.slice(0, 300);
+        await options.onToolRejected?.(tool.name, decision.input, "invalid_write_payload");
+        const step: AgentLoopStep = { index, kind: "tool", tool: tool.name, status: "failed", error: safeReason };
+        steps.push(step);
+        await options.onStep?.(step);
+        messages.push({
+          role: "system",
+          content: `Agent tool ${tool.name} was not run because its fields are incomplete or unusable: ${safeReason} Derive each field from the user's own request, or answer asking for the missing detail. Never invent a value and never send an empty one.`,
+        });
+        if (await options.isCancelled?.()) return { status: "cancelled", steps };
+        continue;
+      }
       await options.onToolRejected?.(tool.name, decision.input, "approval_required");
       const step: AgentLoopStep = { index, kind: "confirmation", tool: tool.name, status: "requires_confirmation" };
       steps.push(step);
       await options.onStep?.(step);
-      return { status: "needs_confirmation", tool: tool.name, preview: decision.input, steps };
+      const preview = validation && validation.ok ? validation.input : decision.input;
+      return { status: "needs_confirmation", tool: tool.name, preview, steps };
     }
     if (tool.effect === "write" && writeAttempted) {
       await options.onToolRejected?.(tool.name, decision.input, "repeated_write");

@@ -12,7 +12,7 @@ import type { ThemePalette } from "../../src/theme/colors";
 import { chatService, type ChatMessage } from "../../src/features/chat/chat-service";
 import { getStudioIntent } from "../../src/features/chat/image-generation";
 import { chatStreamManager } from "../../src/features/chat/chat-stream-manager";
-import { readServerApproval, type ServerApproval } from "../../src/features/chat/approval-card";
+import { approvalObject, confirmSentence, readServerApproval, type ServerApproval } from "../../src/features/chat/approval-card";
 import { runOnce } from "../../src/features/chat/submission-guard";
 import { ChatComposer, type ChatAttachment, type ChatComposerHandle } from "../../src/features/chat/components/ChatComposer";
 import { MessageBubble, type MessageFeedback } from "../../src/features/chat/components/MessageBubble";
@@ -123,6 +123,9 @@ export default function ChatPage() {
   // this card is rebuilt on the client: every row is the payload the server
   // said it was about to send.
   const [serverApproval, setServerApproval] = useState<{ card: ServerApproval; userMessageId: string | null } | null>(null);
+  // A destructive action gets its own step, naming the object back, rather than
+  // a checkbox on the write card.
+  const [destructiveConfirm, setDestructiveConfirm] = useState<{ card: ServerApproval; userMessageId: string | null } | null>(null);
   const lastUserMessageIdRef = useRef<string | null>(null);
   const composerRef = useRef<ChatComposerHandle>(null);
   const listRef = useRef<FlatList<ChatMessage>>(null);
@@ -538,10 +541,29 @@ export default function ChatPage() {
 
   const dismissServerApproval = () => setServerApproval(null);
 
-  const approveServerWrite = async () => {
+  const approveServerWrite = () => {
     const pending = serverApproval;
     if (!pending) return;
     setServerApproval(null);
+    if (pending.card.requiresSecondConfirmation) {
+      // The write card is not a yes for a destructive action: ask separately,
+      // naming the object back, before anything is sent.
+      setDestructiveConfirm(pending);
+      return;
+    }
+    void runApprovedWrite(pending);
+  };
+
+  const confirmDestructiveWrite = () => {
+    const pending = destructiveConfirm;
+    if (!pending) return;
+    setDestructiveConfirm(null);
+    // The gate compares the binding string, never the display form: send the
+    // server's own object when it sent one.
+    void runApprovedWrite(pending, pending.card.object || approvalObject(pending.card.preview));
+  };
+
+  const runApprovedWrite = async (pending: { card: ServerApproval; userMessageId: string | null }, confirmObject?: string) => {
     await runOnce(lock, async () => {
       const conversationKey = conversationId;
       if (!conversationKey) return;
@@ -566,7 +588,12 @@ export default function ChatPage() {
           content: pending.card.originalText,
           modelProfileKey: "auto",
           executionMode: "auto",
-          writeApproval: { requestId: pending.card.requestId, originalText: pending.card.originalText },
+          writeApproval: {
+            requestId: pending.card.requestId,
+            originalText: pending.card.originalText,
+            payload: pending.card.preview,
+            ...(confirmObject ? { object: confirmObject, confirmObject } : {}),
+          },
           reuseUserMessageId: pending.userMessageId ?? undefined,
           signal: controller.signal,
           onUserSaved() { /* the approved request reuses the message already in the thread */ },
@@ -786,7 +813,7 @@ export default function ChatPage() {
           ref={composerRef}
           basicMode={BASIC_CHAT_ONLY}
           onSend={handleSend}
-          disabled={isSending || Boolean(connectorApproval) || Boolean(serverApproval)}
+          disabled={isSending || Boolean(connectorApproval) || Boolean(serverApproval) || Boolean(destructiveConfirm)}
           isStreaming={isSending}
           onCancel={() => abortRef.current?.abort()}
         />
@@ -826,6 +853,24 @@ export default function ChatPage() {
             </View>
           </View>;
         })() : null}
+      </BottomSheet>
+      <BottomSheet
+        visible={Boolean(destructiveConfirm)}
+        title={isArabic ? "تأكيد أخير" : "Final confirmation"}
+        onClose={() => setDestructiveConfirm(null)}
+      >
+        {destructiveConfirm ? (
+          <View style={styles.connectorApproval}>
+            <Text style={styles.connectorApprovalText}>{destructiveConfirm.card.question
+              || confirmSentence(destructiveConfirm.card.preview, isArabic)}</Text>
+            <View style={styles.connectorActions}>
+              <Pressable style={styles.connectorCancel} onPress={() => setDestructiveConfirm(null)} accessibilityRole="button"><Text style={styles.connectorCancelText}>{isArabic ? "لا، بلاش" : "No, cancel"}</Text></Pressable>
+              <Pressable style={styles.connectorContinue} onPress={confirmDestructiveWrite} accessibilityRole="button">
+                <Text style={styles.connectorContinueText}>{isArabic ? "أيوه، نفّذ" : "Yes, do it"}</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
       </BottomSheet>
       <BottomSheet
         visible={Boolean(connectorApproval)}

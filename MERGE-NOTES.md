@@ -38,6 +38,40 @@ slug. A mapping outside these files must not survive the merge.
 **`apps/mobile/src/features/chat/chat-service.ts`**: not touched on this branch. The client side of
 this merge is the other lane's.
 
+## 1b. The canonical payload: one module, and which one
+
+`_shared/approved_payload_arguments.ts` is the one module. It survived the merge with `release/v1`
+and `_shared/connector_write_payload.ts`, `_shared/composio_argument_mapping.ts` and their two test
+files were deleted. Two modules that both claim to build the payload for one approval is the shape
+that produces two different payloads for one approval.
+
+Why this one:
+- It is the only one keyed by the policy's own action ids, so the shape the gate classifies, the
+  shape the preview names and the shape that executes are the same declaration.
+- It owns the binding string and the display form (`objectBindingFor`, `objectDisplayFor`,
+  `buildApprovalPreview`, `previewEnvelope`). The second confirmation cannot work without them.
+- It carries no table of vendor argument names: the vendor's published schema is read at execution,
+  and the bridge from an approved name to a vendor name is the per-slug mapping the owning family
+  declares in `_shared/connector_families/`. The deleted module had a hardcoded name table, and its
+  `cc` entry listed `bcc` as an acceptable target, which is an audience change nobody approved.
+
+What it took from the deleted modules, so nothing dropped:
+- The value checks from `connector_write_payload.ts`: an address that cannot receive (to, cc, a
+  guest, a share target), a subject past 400 characters, a body past 20,000, more than 50 guests, a
+  start or end that does not parse, and an end that is not after its start. An all-day event still
+  needs no end, and an empty guest list is still an ordinary event. A bad value refuses as
+  `invalid_field_value` and names the field, with its own Arabic line.
+- The schema-mapping behaviour of `composio_argument_mapping.ts`: a vendor that names the recipient
+  differently is reached through the family's declared mapping, a required vendor property with no
+  approved value refuses, an approved field the vendor cannot take refuses instead of being
+  dropped, and a vendor that publishes no schema refuses. Those four cases are tests in
+  `_shared/approved_payload_arguments_test.ts`.
+
+What did not survive, deliberately: the deleted modules' free-text aliases (`summary`, `attendees`,
+`message`) and the card `fields` array. The client renders its card from
+`connector_approval_preview.payload`, so the server does not need to ship a second rendering of the
+same values, and the planner is told the exact field names by `buildPlannerIntegrationPolicy()`.
+
 ## 2. Two request fields the client must send
 
 - `connector_approval_object`: the preview's `object`, echoed byte for byte. Not a string the client
