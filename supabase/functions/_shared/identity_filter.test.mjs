@@ -36,7 +36,7 @@ test("a product question is answered from the site's own line, never invented", 
   const rafeeq = productAnswer("رفيق بيعمل ايه؟");
   assert.ok(rafeeq?.includes("واتساب"));
   const sumega = productAnswer("ايه هي سوميجا؟");
-  assert.equal(sumega, "سوميجا: تطبيق لقياس سرعة الإنترنت.");
+  assert.equal(sumega, "Somega: تطبيق لقياس سرعة الإنترنت.");
   // The studio is Solina itself, not a separate product any more.
   assert.ok(!COMPANY_PROFILE.products.some((product) => product.name === "الاستوديو"));
   assert.ok(productAnswer("الاستوديو بيعمل ايه؟")?.includes("سولينا"));

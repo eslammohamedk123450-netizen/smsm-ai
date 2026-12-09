@@ -57,10 +57,12 @@ export const COMPANY_PROFILE: CompanyProfile = {
       aliases: ["سولينا", "solina", "souly", "سولي", "الاستوديو", "studio"],
     },
     {
-      name: "سوميجا",
+      // The owner writes it "So mega"; no page and no store listing exists yet, so the card carries
+      // only what he confirmed, and the rest waits for the material he is sending.
+      name: "Somega",
       what: "تطبيق لقياس سرعة الإنترنت.",
-      source: "owner",
-      aliases: ["سوميجا", "sumega", "sumiga"],
+      source: "owner (لا توجد صفحة على suly.cloud ولا إدراج في المتجر بعد)",
+      aliases: ["سوميجا", "somega"],
     },
     {
       name: "بوابة الذكاء الاصطناعي",

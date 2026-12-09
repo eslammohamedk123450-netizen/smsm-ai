@@ -611,6 +611,9 @@ async function persistAssistantText(
   content: string,
 ) {
   if (!conversationId || !content) return null;
+  // The last gate before anything is stored: a reply that names a model or the company behind it
+  // never reaches the conversation.
+  content = filterModelMentions(content, IDENTITY_ANSWER_TEXT).text;
   const { data, error } = await supabase.from("suly_messages").upsert({
     request_id: requestId,
     conversation_id: conversationId,
@@ -1034,7 +1037,7 @@ async function handleRequest(req: Request): Promise<Response> {
   const streamRequested = body.stream === true;
   const identityContext = buildSulyIdentityContext(executionMode === "agent", { isOwner: speakerIsOwner, name: profile.full_name ?? null });
   const userMetadata = identityContext.userMetadata;
-  let systemPrompt = basicChatOnly ? "" : identityContext.systemPrompt;
+  let systemPrompt = identityContext.systemPrompt;
   let workspaceId: string | null = null;
   const updateWorkspace = async (status: "planning" | "executing" | "reviewing" | "waiting_approval" | "retrying" | "completed" | "failed" | "cancelled", finalResult?: Record<string, unknown>) => {
     if (!workspaceId) return;
@@ -1147,6 +1150,7 @@ async function handleRequest(req: Request): Promise<Response> {
     status: "success" | "error" = "success",
     steps: Array<{ task: string; status: "pending" | "running" | "completed" | "failed" }> = [],
   ): Promise<Response> => {
+    text = filterModelMentions(text, IDENTITY_ANSWER_TEXT).text;
     const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, null, text);
     await recordEvent(null, status, eventSummary);
     const responseInfo = { ...info, user_metadata: userMetadata };
@@ -1191,12 +1195,12 @@ async function handleRequest(req: Request): Promise<Response> {
   // Feature questions remain ordinary SULY conversations. Access to private
   // resources is still enforced server-side: getFeatureContext only returns
   // resources for features activated by this authenticated user.
-  const productAnswer = !basicChatOnly && !internalBrainCall && trustedAttachments.length === 0 ? getSulyProductAnswer(latestUserMessage) : null;
+  const productAnswer = !internalBrainCall && trustedAttachments.length === 0 ? getSulyProductAnswer(latestUserMessage) : null;
   if (productAnswer) {
     return respondDeterministically(productAnswer, { billing: null }, "verified_product_knowledge");
   }
 
-  const identityAnswer = !basicChatOnly && !internalBrainCall && trustedAttachments.length === 0 ? getIdentityAnswer(latestUserMessage) : null;
+  const identityAnswer = !internalBrainCall && trustedAttachments.length === 0 ? getIdentityAnswer(latestUserMessage) : null;
   if (identityAnswer) {
     return respondDeterministically(identityAnswer, { billing: null }, "identity_question");
   }
