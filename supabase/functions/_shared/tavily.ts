@@ -4,10 +4,10 @@ function asRecord(value: unknown): JsonRecord {
   return value && typeof value === "object" && !Array.isArray(value) ? value as JsonRecord : {};
 }
 
-export async function readTavilyApiKey(supabase: { rpc: Function }): Promise<string> {
+export async function readTavilyApiKey(supabase: { rpc: Function }): Promise<string | null> {
   const { data, error } = await supabase.rpc("suly_service_get_tavily_api_key");
-  if (error || typeof data !== "string" || data.trim().length === 0) throw new Error("Tavily is not configured on the server.");
-  return data.trim();
+  if (error) throw new Error("Tavily key lookup failed.");
+  return typeof data === "string" && data.trim().length > 0 ? data.trim() : null;
 }
 
 const EXPLICIT_SEARCH_REQUEST = /\b(search|browse|news|latest|recent|today|right now|look up|research|find out)\b|ابحث|دور على|على النت|على الإنترنت|أخبار|آخر الأخبار|الأخبار|اليوم|حاليًا|الآن|مصادر متعددة|في جوجل|على جوجل/iu;
@@ -20,10 +20,16 @@ export function isWebSearchRequest(text: string): boolean {
   return STUDY_INTENT.test(message) && STUDY_DOMAIN.test(message);
 }
 
-export async function runTavilySearch(apiKey: string, query: string): Promise<JsonRecord> {
+export async function runTavilySearch(apiKey: string | null, query: string): Promise<JsonRecord> {
   const response = await fetch("https://api.tavily.com/search", {
     method: "POST",
-    headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      // A Vault key keeps the keyed path unchanged. Without one, Tavily's
+      // documented keyless mode answers the same request shape, rate limited,
+      // with no account or credential.
+      ...(apiKey ? { "Authorization": `Bearer ${apiKey}` } : { "X-Tavily-Access-Mode": "keyless" }),
+    },
     body: JSON.stringify({ query: query.trim().slice(0, 1000), search_depth: "basic", topic: "general", max_results: 5, include_answer: "advanced", include_raw_content: false }),
     redirect: "error",
     signal: AbortSignal.timeout(20000),
