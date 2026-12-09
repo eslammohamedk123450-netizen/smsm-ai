@@ -788,9 +788,17 @@ export function createHandler(
         )
       );
     }
-    await telegram.sendText(chatId, copy.startLinked(owner.email, null), {
-      markdown: false,
-    });
+    // Same name source as /start: the name on the account, never the Telegram
+    // display name. One person must not be greeted by two different names in
+    // the same chat.
+    const accountName = deps.directory
+      ? await deps.directory.displayName(owner.userId)
+      : null;
+    await telegram.sendText(
+      chatId,
+      copy.startLinked(owner.email, accountName),
+      { markdown: false },
+    );
   }
 
   /**

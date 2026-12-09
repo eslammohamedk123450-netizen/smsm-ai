@@ -15,6 +15,7 @@ import {
 } from "./test_support.ts";
 
 const USER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const ACCOUNT_NAME = "سمسم";
 const GOOD_TOKEN = "good-user-token";
 const SECRET = "webhook-secret";
 const CHAT_ID = 555001;
@@ -180,6 +181,10 @@ function makeHarness(options: {
     }),
     fetchImpl,
     now,
+    directory: {
+      displayName: (userId: string) =>
+        Promise.resolve(userId === USER_ID ? ACCOUNT_NAME : null),
+    },
     logger: () => {},
     background: (task) => {
       pending.push(task);
@@ -242,7 +247,12 @@ function makeHarness(options: {
   /** The tap: Telegram delivers a callback_query from the chat the button is in. */
   async function tap(
     secret: string,
-    options: { chatId?: number; userId?: number; messageId?: number } = {},
+    options: {
+      chatId?: number;
+      userId?: number;
+      messageId?: number;
+      firstName?: string;
+    } = {},
   ): Promise<Response> {
     return await webhook(
       telegramCallback({
@@ -250,6 +260,7 @@ function makeHarness(options: {
         chatId: options.chatId ?? CHAT_ID,
         userId: options.userId ?? TELEGRAM_USER_ID,
         messageId: options.messageId ?? 500,
+        firstName: options.firstName,
         data: `link:${secret}`,
       }),
     );
@@ -396,6 +407,15 @@ Deno.test("a tap from another chat cannot spend someone else's link", async () =
   // The real chat can still use it.
   await harness.tap(secret);
   assertEquals((await harness.store.getLink(TELEGRAM_USER_ID))?.userId, USER_ID);
+});
+
+Deno.test("the tap greets by the account name, not the Telegram name", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.tap(secret, { firstName: "Swaf" });
+  const greeting = harness.telegram.sent.at(-1)?.text ?? "";
+  assertEquals(greeting.includes("تمام يا سمسم"), true);
+  assertEquals(greeting.includes("Swaf"), false);
 });
 
 Deno.test("a link button works once", async () => {
