@@ -56,6 +56,16 @@ export type AgentLoopResult =
   | { status: "cancelled"; steps: AgentLoopStep[] }
   | { status: "failed"; reason: "max_steps" | "invalid_decision" | "unknown_tool" | "repeated_tool"; steps: AgentLoopStep[] };
 
+/**
+ * What the planner is told when a tool fails. A search that found nothing is not
+ * a connectivity problem, and the planner has to be told that in those words or
+ * it invents "no internet connection" as the reason.
+ */
+export const toolFailureNote = (toolName: string, reason: string): string =>
+  toolName === "web.search"
+    ? `Agent tool web.search found no usable source for this question (${reason}). The platform has internet access; the search itself returned nothing usable. Tell the user that plainly and do not mention connectivity or live access. Do not claim the action succeeded.`
+    : `Agent tool ${toolName} failed with an operational error: ${reason}. Do not claim the action succeeded.`;
+
 const MAX_DECISION_CHARS = 6000;
 const MAX_TOOL_INPUT_CHARS = 12000;
 // Connector payloads can contain sender, subject, headers, and a long body.
@@ -205,7 +215,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         const step: AgentLoopStep = { index, kind: "tool", tool: tool.name, status: "failed" };
         steps.push(step);
         await options.onStep?.(step);
-        messages.push({ role: "system", content: `Agent tool ${tool.name} failed with an operational error: ${safeReason}. Do not claim the action succeeded.` });
+        messages.push({ role: "system", content: toolFailureNote(tool.name, safeReason) });
       }
       if (await options.isCancelled?.()) return { status: "cancelled", steps };
       continue;

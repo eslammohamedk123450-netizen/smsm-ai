@@ -2340,7 +2340,7 @@ async function handleRequest(req: Request): Promise<Response> {
         try { parsed = JSON.parse(entry.result); } catch { parsed = null; }
         const data = asRecord(asRecord(parsed)?.data);
         const answer = typeof data?.answer === "string" ? data.answer.replace(/\s+/g, " ").trim() : "";
-        if (answer) undated.push(`${entry.tool} answer | ${answer.slice(0, 400)}`);
+        if (answer && !searchAnswerCoversNothing(answer)) undated.push(`${entry.tool} answer | ${answer.slice(0, 400)}`);
         const results = Array.isArray(data?.results) ? data!.results as Array<Record<string, unknown>> : [];
         for (const item of results.slice(0, 8)) {
           const title = typeof item.title === "string" ? item.title : "";
@@ -2369,6 +2369,7 @@ async function handleRequest(req: Request): Promise<Response> {
       return [...new Set([...orderedDated, ...undated])].slice(0, 6).join("\n");
     };
     const agentStartedAt = Date.now();
+    let lastPlannerFailureDetail: string | null = null;
     const plan = async (history: Array<{ role: string; content: string }>, tools: AgentTool[], step: number) => {
       let plannerAttemptCount = 0;
       let plannerFailureDetail: string | null = null;
@@ -2397,7 +2398,8 @@ async function handleRequest(req: Request): Promise<Response> {
         ...(step > 0
           ? [
               "A tool has already run. Answer from the tool results in the conversation, not from memory or assumption.",
-              "If the sources digest says NO USABLE SOURCE, tell the user plainly that the search returned nothing usable and that you cannot confirm a live figure. Never answer a live-fact question from memory in that case.",
+              "If the sources digest says NO USABLE SOURCE, tell the user plainly that the search returned nothing usable for this question and that you cannot confirm a live figure. Never answer a live-fact question from memory in that case.",
+              "Never tell the user the platform has no internet connection or no live access. It has both; the search simply returned nothing usable for this question. That is the only permitted framing of a failed search.",
               "When sources disagree, use the most recent one and ignore older figures.",
               buildFreshnessInstruction(newestEvidenceDate(), todayInCairo()),
               ...(evidenceDigest
@@ -2516,6 +2518,7 @@ ${evidenceDigest}`]
         }
         if (plannerAttemptCount >= 3) break;
       }
+      lastPlannerFailureDetail = plannerFailureDetail ?? "no_eligible_model";
       throw new Error(`No eligible model returned a valid Agent decision. attempts=${plannerAttemptCount} last=${plannerFailureDetail ?? "none"}`);
     };
 
@@ -2717,14 +2720,14 @@ ${evidenceDigest}`]
           const searchAnswer = typeof searchResult.answer === "string" ? searchResult.answer : "";
           // A provider that answered with nothing usable is a failed search, not a
           // silent success: the loop's failure text then reaches the planner.
-          if (searchRows.length === 0 && !searchAnswer) return { status: "failed", reason: "web_search_empty" };
-          // A provider that says its own sources do not cover the question has
-          // found nothing usable, even though the HTTP call succeeded and the
-          // result list is full of unrelated pages. Treat it as an empty search
-          // so the refusal path runs instead of the planner building an answer
-          // on top of rice production and a Tunisian bank page.
-          if (searchAnswerCoversNothing(searchAnswer)) return { status: "failed", reason: "web_search_no_coverage" };
-          return { status: "executed", data: searchResult };
+          // The provider's summary line is not evidence. When it says the sources
+          // do not cover the question it is dropped and the rows are kept: on the
+          // live runs that line was wrong while the result set still held the
+          // Central Bank page with a dated table. The search is empty only when
+          // there is no usable row at all.
+          const usableAnswer = searchAnswerCoversNothing(searchAnswer) ? "" : searchAnswer;
+          if (searchRows.length === 0 && !usableAnswer) return { status: "failed", reason: "web_search_empty" };
+          return { status: "executed", data: { ...searchResult, answer: usableAnswer } };
         } catch {
           operationalReply = "تعذر البحث الحي في الويب لأن خدمة البحث غير مهيأة أو واجهت خطأ. لم أستخدم معلومات حديثة غير متحقق منها.";
           return { status: "failed", reason: "web_search_unavailable" };
@@ -2968,6 +2971,7 @@ ${evidenceDigest}`]
       },
     });
     let agentCancellationObserved = loopResult.status === "cancelled";
+    const agentFailureReason = loopResult.status === "completed" ? null : (loopResult as { reason?: string }).reason ?? null;
 
     if (connectorRequest) {
       const awaitingApproval = loopResult.status === "needs_confirmation";
@@ -2996,6 +3000,8 @@ ${evidenceDigest}`]
             ? `تم تنفيذ قراءة ${connectorRequest?.toolkit ?? "التطبيق المتصل"}، لكن تعذر على النماذج المتاحة تلخيص النتيجة بصورة موثوقة. لم أختلق محتوى.`
             : connectorWriteCompleted
               ? `أكد موصل ${connectorRequest?.toolkit ?? "التطبيق المتصل"} تنفيذ العملية، لكن تعذر على النماذج المتاحة صياغة رد موثوق بعد التنفيذ.`
+            : lastPlannerFailureDetail
+            ? "تعذر الحصول على قرار تخطيط صالح من النماذج المتاحة بعد محاولتين، فلم أنفذ أي إجراء غير مؤكد. السبب التشغيلي مسجل مع هذه المحاولة."
             : loopResult.reason === "unknown_tool"
             ? "لم أنفذ أي إجراء: الأداة المطلوبة غير متاحة أو غير مسجلة بأمان بعد."
             : "تعذر على الوكيل الوصول إلى قرار آمن ومكتمل ضمن حدود الخطوات. لم أعد المحاولة خارج هذه الحدود.");
@@ -3289,6 +3295,8 @@ ${evidenceDigest}`]
       review_verdict: reviewVerdict,
       review_feedback: reviewFeedback || null,
       freshness_gate: freshnessOutcome,
+      agent_failure_reason: agentFailureReason,
+      planner_failure_detail: lastPlannerFailureDetail,
       live_fact_search_skipped: shouldSearchWeb && !loopResult.steps.some((step) => step.kind === "tool" && step.tool === "web.search"),
       route: "agent",
       agent_status: agentCancellationObserved ? "cancelled" : loopResult.status,
