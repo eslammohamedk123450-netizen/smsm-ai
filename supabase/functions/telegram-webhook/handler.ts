@@ -212,39 +212,6 @@ export function createHandler(
     }
   }
 
-  async function issueLink(
-    chatId: number,
-    telegramUserId: number,
-  ): Promise<void> {
-    const since = new Date(now() - config.linkRequestWindowMinutes * 60_000)
-      .toISOString();
-    const recent = await store.countLinkRequestsSince(telegramUserId, since);
-    if (recent >= config.maxLinkRequestsPerWindow) {
-      await telegram.sendText(
-        chatId,
-        copy.linkRateLimited(config.linkRequestWindowMinutes),
-      );
-      return;
-    }
-    const request = await store.issueLinkRequest(
-      telegramUserId,
-      chatId,
-      config.linkRequestTtlMinutes,
-    );
-    // A callback button, not a link: the tap comes back to this webhook from
-    // this chat only, so nothing has to be copied, forwarded or signed in to.
-    await telegram.sendText(
-      chatId,
-      copy.linkIssued(config.linkRequestTtlMinutes),
-      {
-        buttons: [{
-          text: copy.linkButton,
-          callbackData: `link:${request.secret}`,
-        }],
-      },
-    );
-  }
-
   async function ensureConversation(
     link: LinkRecord,
     chatId: number,
@@ -592,16 +559,19 @@ export function createHandler(
           await redeemHandoff(command.args, update);
           return;
         }
-        // A linked account greets by the name on the account; a stranger greets
-        // by the Telegram first name, which is all Telegram gives us.
-        const accountName = link && deps.directory
+        if (!link) {
+          await telegram.sendText(chatId, copy.inviteOnly(), {
+            markdown: false,
+          });
+          return;
+        }
+        // A linked account greets by the name on the account.
+        const accountName = deps.directory
           ? await deps.directory.displayName(link.userId)
           : null;
         await telegram.sendText(
           chatId,
-          link
-            ? copy.startLinked(link.userEmail, accountName)
-            : copy.startUnlinked(update.firstName),
+          copy.startLinked(link.userEmail, accountName),
         );
         return;
       }
@@ -613,7 +583,9 @@ export function createHandler(
           );
           return;
         }
-        await issueLink(chatId, telegramUserId);
+        await telegram.sendText(chatId, copy.inviteOnly(), {
+          markdown: false,
+        });
         return;
       case "unlink":
         if (!link) {
@@ -783,106 +755,22 @@ export function createHandler(
    * the chat asking is the chat that received the button. That is the whole
    * security model: no browser, no sign-in, no secret to copy.
    */
+  /**
+   * A callback_query, which is all that is left of the old one-tap link button.
+   *
+   * That button bound the account in the owner's vault to whichever chat tapped
+   * it, which made it an account-takeover path once signup became invite-only:
+   * a stranger could send /link, tap, and be the account holder. So the button
+   * is gone and the tap binds nothing. Telegram gets an answer so the spinner
+   * stops, and that is the whole response.
+   */
   async function handleCallback(update: ParsedUpdate): Promise<void> {
-    const chatId = update.chatId;
-    const telegramUserId = update.telegramUserId;
     const callbackQueryId = update.callbackQueryId;
-    const data = update.callbackData ?? "";
-    if (!chatId || !telegramUserId || !callbackQueryId) return;
-
-    if (!data.startsWith("link:")) {
-      await telegram.answerCallbackQuery(callbackQueryId);
-      return;
-    }
-    const secret = data.slice("link:".length).trim();
-
-    const existing = await store.getLink(telegramUserId);
-    if (existing) {
-      await telegram.answerCallbackQuery(callbackQueryId, "حسابك مربوط بالفعل");
-      return;
-    }
-
-    const peek = await store.peekLinkRequest(secret);
-    if (!peek || peek.telegramUserId !== telegramUserId) {
-      await telegram.answerCallbackQuery(callbackQueryId, "الزرار ده مش ليك");
-      return;
-    }
-    if (peek.consumedAt) {
-      await telegram.answerCallbackQuery(
-        callbackQueryId,
-        "الزرار ده استخدم قبل كده",
-      );
-      return;
-    }
-    if (new Date(peek.expiresAt).getTime() <= now()) {
-      await telegram.answerCallbackQuery(
-        callbackQueryId,
-        "الزرار ده خلص وقته، ابعت /link تاني",
-      );
-      return;
-    }
-
-    const owner = ownerIdentity(config);
-    if (!owner) {
-      log("telegram: no owner account configured; refusing to bind a chat");
-      await telegram.answerCallbackQuery(callbackQueryId, "الربط مش مضبوط");
-      return;
-    }
-
-    const consumed = await store.consumeLinkRequest(secret);
-    if (!consumed.ok) {
-      await telegram.answerCallbackQuery(
-        callbackQueryId,
-        consumed.reason === "expired"
-          ? "الزرار ده خلص وقته، ابعت /link تاني"
-          : "الزرار ده استخدم قبل كده",
-      );
-      return;
-    }
-
-    await store.saveLink({
-      telegramUserId: consumed.telegramUserId,
-      userId: owner.userId,
-      userEmail: owner.email,
-      telegramUsername: update.username,
-      telegramFirstName: update.firstName,
-      linkedAt: new Date(now()).toISOString(),
-    });
-    // A new account may have different history: start the Telegram thread clean.
-    await store.setConversationId(
-      consumed.chatId,
-      consumed.telegramUserId,
-      null,
-    );
+    if (!callbackQueryId) return;
     log(
-      `telegram: linked telegram user ${consumed.telegramUserId} to account ${owner.userId} on a button tap`,
+      `telegram: ignored a callback_query from chat ${update.chatId}: the link button no longer exists`,
     );
-
-    await telegram.answerCallbackQuery(callbackQueryId, "تم الربط");
-    if (update.messageId) {
-      await telegram.editMessageText(
-        chatId,
-        update.messageId,
-        copy.linkConfirmed(owner.email),
-      ).catch((error) =>
-        log(
-          `telegram: could not rewrite the link message: ${
-            (error as Error).message
-          }`,
-        )
-      );
-    }
-    // Same name source as /start: the name on the account, never the Telegram
-    // display name. One person must not be greeted by two different names in
-    // the same chat.
-    const accountName = deps.directory
-      ? await deps.directory.displayName(owner.userId)
-      : null;
-    await telegram.sendText(
-      chatId,
-      copy.startLinked(owner.email, accountName),
-      { markdown: false },
-    );
+    await telegram.answerCallbackQuery(callbackQueryId, copy.staleButton());
   }
 
   /**

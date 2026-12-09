@@ -11,13 +11,20 @@
 const LINE = "\n\n";
 
 export const copy = {
-  startUnlinked(firstName: string | null): string {
-    const hello = firstName ? `أهلاً ${firstName}.` : "أهلاً.";
+  /**
+   * Signup is invite-only. A stranger gets one short human sentence and no way
+   * to sign themselves up, because there is no door for them to open.
+   */
+  inviteOnly(): string {
     return [
-      hello,
-      "أنا سولينا، مساعد Suly: بجاوبك بنفس ذاكرة حسابك، من غير ما تفتح التطبيق.",
-      "اربط حسابك مرة واحدة عشان أبدأ: ابعت /link.",
+      "أنا سولينا، وبشتغل بالدعوة دلوقتي.",
+      "محتاج دعوة من حد بيستخدمها بالفعل. لو معاك كود دعوة، ابعتهولي هنا وأنا كمّلك.",
     ].join(LINE);
+  },
+
+  /** An old link button that no longer exists, tapped by someone. */
+  staleButton(): string {
+    return "الزرار ده مش شغال دلوقتي.";
   },
 
   startLinked(email: string | null, accountName: string | null = null): string {
@@ -27,39 +34,22 @@ export const copy = {
     }. ابعت اللي عايزه.${LINE}/new لمحادثة جديدة، /help للقائمة، /unlink لفصل الحساب.`;
   },
 
-  linkIssued(ttlMinutes: number): string {
-    return [
-      "اضغط الزرار تحت، وده كل حاجة: مفيش صفحة ولا تسجيل دخول.",
-      `الزرار بيشتغل مرة واحدة، وبيخلص بعد ${ttlMinutes} دقيقة.`,
-      "لو خلص وقته، ابعت /link تاني.",
-    ].join("\n");
-  },
-
-  linkButton: "اربط حسابي",
-
   linkAlreadyLinked(email: string | null): string {
     return `حسابك مربوط بالفعل${
       email ? ` بـ ${email}` : ""
     }. لو عايز تربط حساب تاني، ابعت /unlink الأول.`;
   },
 
-  linkRateLimited(windowMinutes: number): string {
-    return `بعتلك لينك قريب. استنى ${windowMinutes} دقيقة وابعت /link تاني.`;
-  },
-
   refusal(): string {
-    return [
-      "مش هقدر أرد على الرسالة دي قبل ما أعرف مين حضرتك.",
-      "أنا بشتغل على حساب واحد بس. ابعت /link وهبعتلك لينك تربط بيه حسابك.",
-    ].join(LINE);
+    return copy.inviteOnly();
   },
 
   unlinked(): string {
-    return "تم فصل الحساب. مش هرد على رسايلك لحد ما تربط من جديد بـ /link.";
+    return "تم فصل الحساب. لو عايز ترجع، ابعت كود الدعوة اللي معاك.";
   },
 
   notLinked(): string {
-    return "مفيش حساب مربوط أصلاً. ابعت /link لو عايز تربط.";
+    return copy.inviteOnly();
   },
 
   newConversation(): string {
