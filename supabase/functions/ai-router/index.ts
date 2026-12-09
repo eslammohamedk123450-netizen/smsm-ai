@@ -2770,6 +2770,8 @@ ${evidenceDigest}`]
           : []),
         `Loop step ${step + 1}. Available tools: ${JSON.stringify(tools)}.`,
         "Copy a tool name exactly as it appears above. A name you build yourself, such as a real id with a verb glued onto it, is rejected and the step fails.",
+        "Decide from that list, not from what you assume you are allowed to do. If a listed tool covers the request, the action is \"tool\" and you call it. Refusing on security grounds, or saying you are preparing, saving, generating or will send something, is only honest when no listed tool covers the request: saying it while a tool exists is a false claim and the step is thrown away.",
+        "The vault is not an exception. Listing it (vault.list) returns entry names, their allowed actions and usage counts, never a stored value, so it is a permitted read: call it instead of telling the person the vault cannot be inspected.",
         buildAgentRoleGuidance(selectAgentProfile(agentProfiles, "planner", step)),
         buildAgentRoleGuidance(selectAgentProfile(agentProfiles, "coordinator", step)),
       ].join("\n");
