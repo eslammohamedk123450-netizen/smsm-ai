@@ -7,7 +7,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { handleCorsPreflight, withCors } from "../_shared/cors.ts";
 import { parseModelCapabilities } from "../_shared/model_capabilities.ts";
-import { buildCatalogView, type CatalogProbe } from "./catalog.ts";
+import { buildCatalogView, requiredConnectionToolkits, type CatalogProbe, type ConnectionState } from "./catalog.ts";
+import { probeConnections, type RpcClient } from "./connections.ts";
 
 const ALLOWED_METHODS = "GET, POST, OPTIONS";
 const VISION_CACHE_MS = 5 * 60_000;
@@ -50,6 +51,28 @@ async function probeVisionModel(): Promise<boolean | null> {
   }
 }
 
+/**
+ * The caller's own connected accounts. The catalog is per person: GitHub, calendar and Drive run on
+ * his account, so the answer depends on who is asking. Any failure here is "could not tell", never a
+ * thrown request, because a page that does not render is worse than one that admits the gap.
+ */
+async function probeAccountConnections(req: Request): Promise<Record<string, ConnectionState>> {
+  const url = Deno.env.get("SUPABASE_URL") ?? "";
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  if (!url || !key) return {};
+  const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
+  if (!token) return {};
+  try {
+    const service = createClient(url, key, { auth: { persistSession: false } });
+    const { data } = await service.auth.getUser(token);
+    const userId = data?.user?.id ?? null;
+    if (!userId) return {};
+    return await probeConnections(service as unknown as RpcClient, userId, requiredConnectionToolkits());
+  } catch {
+    return {};
+  }
+}
+
 Deno.serve(async (req) => {
   const preflight = handleCorsPreflight(req, Deno.env.get("WEB_CORS_ORIGIN") ?? "", ALLOWED_METHODS);
   if (preflight) return preflight;
@@ -57,10 +80,12 @@ Deno.serve(async (req) => {
     return jsonResponse(req, { error: "method_not_allowed" }, 405);
   }
 
+  const [hasVisionModel, connections] = await Promise.all([probeVisionModel(), probeAccountConnections(req)]);
   const probe: CatalogProbe = {
     // Names only. A catalog row never needs a secret's value, and it must never carry one.
     secretNames: Object.keys(Deno.env.toObject()),
-    hasVisionModel: await probeVisionModel(),
+    hasVisionModel,
+    connections,
   };
   return jsonResponse(req, buildCatalogView(probe));
 });

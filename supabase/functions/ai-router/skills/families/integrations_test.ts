@@ -14,77 +14,7 @@ import { SKILLS, skillAgentTools } from "../registry.ts";
 import { runSkill } from "../runner.ts";
 import { runAgentLoop } from "../../agent/orchestrator.ts";
 import { runWorkspaceTool } from "../lib/google_workspace.ts";
-import type { SkillContext } from "../types.ts";
-
-const QA_UID = "d3bf43e3-2032-4b96-90cf-e5328dff58e7";
-const QA_EMAIL = "qa-test@smsm-ai.example";
-const COMPOSIO_KEY = "qa-composio-key";
-const COMPOSIO_HOST = "https://backend.composio.dev/api";
-
-type Call = { url: string; method: string; body: string | null };
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-}
-
-function connectedAccount(slug: string, index: number) {
-  return { id: `ca-${slug}-${index}`, toolkit: { slug }, status: "ACTIVE", is_disabled: false };
-}
-
-interface HarnessOptions {
-  /** How many active accounts the toolkit has. 0 means the person never connected it. */
-  accounts?: number;
-  storage?: boolean;
-  /** false leaves the skill context without a database handle, as a misconfigured runtime would. */
-  connectionService?: boolean;
-}
-
-type Handler = (args: Record<string, unknown>, call: Call) => unknown;
-
-function harness(handlers: Record<string, Handler>, options: HarnessOptions = {}) {
-  const calls: Call[] = [];
-  const uploads: Array<{ filename: string; mime: string; bytes: number }> = [];
-  const accounts = options.accounts ?? 1;
-  const httpFetch = async (input: string | URL | Request, init: RequestInit = {}) => {
-    const call: Call = {
-      url: String(input),
-      method: String(init.method ?? "GET").toUpperCase(),
-      body: typeof init.body === "string" ? init.body : null,
-    };
-    calls.push(call);
-    if (call.url.includes("/v3.1/connected_accounts")) {
-      const slug = new URL(call.url).searchParams.get("toolkit_slugs") ?? "";
-      return json({ items: Array.from({ length: accounts }, (_value, index) => connectedAccount(slug, index)) });
-    }
-    const match = /\/v3\.1\/tools\/execute\/([A-Z_]+)$/.exec(call.url);
-    if (match) {
-      const handler = handlers[match[1]];
-      const args = call.body ? (JSON.parse(call.body).arguments ?? {}) : {};
-      if (!handler) return json({ successful: false, error: `unexpected tool ${match[1]}` });
-      return json({ successful: true, data: handler(args, call) });
-    }
-    return null;
-  };
-  // The connected-account helpers use the global fetch; this test file is its own process, and
-  // each harness replaces the stub before the skill runs.
-  (globalThis as unknown as { fetch: typeof fetch }).fetch = httpFetch as unknown as typeof fetch;
-  const ctx = {
-    supabase: options.connectionService === false
-      ? {}
-      : { rpc: async (name: string) => (name === "suly_service_get_composio_api_key" ? { data: COMPOSIO_KEY, error: null } : { data: null, error: { message: "unknown" } }) },
-    userId: QA_UID,
-    httpFetch,
-    ...(options.storage === false
-      ? {}
-      : {
-        upload: async ({ bytes, filename, mime }: { bytes: Uint8Array; filename: string; mime: string }) => {
-          uploads.push({ filename, mime, bytes: bytes.byteLength });
-          return { url: `https://files.example/${encodeURIComponent(filename)}`, path: `skills/${filename}` };
-        },
-      }),
-  } as unknown as SkillContext;
-  return { ctx, calls, uploads };
-}
+import { COMPOSIO_HOST, harness, QA_EMAIL, type Call } from "./composio_harness.ts";
 
 const WINDOW = { time_min: "2026-12-10T00:00:00+02:00", time_max: "2026-12-11T00:00:00+02:00" };
 

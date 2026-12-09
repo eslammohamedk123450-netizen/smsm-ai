@@ -30,11 +30,20 @@ export const FAMILY_LABELS: Array<{ key: string; labelAr: string; labelEn: strin
   { key: "vault", labelAr: "خزنة الأسرار", labelEn: "Vault" },
 ];
 
+/** What a connected-account check found for one toolkit. */
+export type ConnectionState = "connected" | "none" | "unknown";
+
 export interface CatalogProbe {
   /** Names of the secrets this project has configured. Values are never read or returned. */
   secretNames: string[];
   /** True/false when the model pool was read; null when the check itself failed. */
   hasVisionModel: boolean | null;
+  /**
+   * Per-toolkit connection state, keyed by Composio toolkit slug. A toolkit that is absent was never
+   * checked, and "unknown" means the check ran and failed. No account id, address or name is kept
+   * here: a catalog row only needs the yes, the no, or the admission that it could not tell.
+   */
+  connections?: Record<string, ConnectionState>;
 }
 
 export type CatalogState = "live" | "blocked" | "catalog_only";
@@ -96,6 +105,42 @@ const GATE_REASONS: Record<RefusalReason, string> = {
   infra_failed: "فحص المهارات نفسه فشل في هذه النسخة، فوقفت كل المهارات.",
 };
 
+const CONNECTED_ACCOUNT_NEED = /connected .*account/i;
+
+const CONNECT_ACCOUNT_REASON = "محتاجة حساب مربوط من شاشة التطبيقات المتصلة قبل ما تشتغل.";
+const UNVERIFIED_CONNECTION_REASON = "تعذر التحقق من الحساب المربوط الآن، فمش متأكد إنها شغالة. جرّب تحديث الصفحة.";
+
+/** The toolkits a need can name, in the order a need is matched. */
+const TOOLKIT_BY_ACCOUNT: Array<{ toolkit: string; pattern: RegExp }> = [
+  { toolkit: "github", pattern: /github/i },
+  { toolkit: "googlecalendar", pattern: /calendar/i },
+  { toolkit: "googledrive", pattern: /drive/i },
+  { toolkit: "gmail", pattern: /gmail/i },
+];
+
+/** The Composio toolkit a "connected ... account" need names, or null when it names none. */
+export function toolkitForNeed(need: string): string | null {
+  if (!CONNECTED_ACCOUNT_NEED.test(need)) return null;
+  return TOOLKIT_BY_ACCOUNT.find((entry) => entry.pattern.test(need))?.toolkit ?? null;
+}
+
+/**
+ * The toolkits whose connection state decides a row, read from the registry rather than listed here:
+ * only a row that consults its needs can be turned on by an answer, so only those toolkits are worth
+ * one network call each. One call per toolkit, never one per skill.
+ */
+export function requiredConnectionToolkits(): string[] {
+  const toolkits = new Set<string>();
+  for (const skill of [...SKILLS, ...BLOCKED.map((entry) => entry.skill), ...CATALOG_ONLY]) {
+    if (skill.status !== "ported_needs_key") continue;
+    for (const need of skill.needs ?? []) {
+      const toolkit = toolkitForNeed(need);
+      if (toolkit) toolkits.add(toolkit);
+    }
+  }
+  return [...toolkits].sort();
+}
+
 /** Returns the Arabic reason a requirement is not met, or null when it is. */
 function unmetRequirement(need: string, probe: CatalogProbe): string | null {
   if (/vision/i.test(need) && /model/i.test(need)) {
@@ -104,9 +149,15 @@ function unmetRequirement(need: string, probe: CatalogProbe): string | null {
     return "لا يوجد موديل يقرأ الصور في المنصة الآن.";
   }
   // A skill that runs on the person's own connected account has no key to configure: what it needs
-  // is the connection itself, and the reason says where to make it.
-  if (/connected .*account/i.test(need)) {
-    return "محتاجة حساب مربوط من شاشة التطبيقات المتصلة قبل ما تشتغل.";
+  // is the connection itself. The probe answers per toolkit, so a connected account turns the family
+  // on, a missing one says where to make it, and a failed check says it could not tell instead of
+  // claiming either.
+  if (CONNECTED_ACCOUNT_NEED.test(need)) {
+    const toolkit = toolkitForNeed(need);
+    const state = toolkit ? probe.connections?.[toolkit] : undefined;
+    if (state === "connected") return null;
+    if (state === "unknown") return UNVERIFIED_CONNECTION_REASON;
+    return CONNECT_ACCOUNT_REASON;
   }
   const tokens = secretTokens(need);
   if (tokens.length === 0) return ADAPTATION_REASON;
