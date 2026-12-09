@@ -2,11 +2,9 @@
 
 Every skill that came out of the Studio source, with where it came from and whether the agent can
 call it today. Generated from `registry.ts` (`skillCatalog()`), so this table cannot drift from the
-code: re-run `deno run --allow-read --node-modules-dir=auto _gen_catalog.ts`.
+code: re-run `deno run --allow-read --allow-write --allow-env --node-modules-dir=auto _gen_catalog.ts`.
 
-Warning: Cannot load "@napi-rs/canvas" package: "NotCapable: Requires env access to "NAPI_RS_NATIVE_LIBRARY_PATH", run again with the --allow-env flag".
-Warning: Cannot polyfill `Path2D`, rendering may be broken.
-Callable today: **33**. Catalogued but not wired: **4**.
+Callable today: **35**. Catalogued but not wired: **2**.
 
 | # | skill | family | runner | status | Studio source | needs |
 |---|-------|--------|--------|--------|----------------|-------|
@@ -42,8 +40,8 @@ Callable today: **33**. Catalogued but not wired: **4**.
 | 30 | `voice.notes` | voice | llm | ported | `supabase/functions/voice/index.ts (action=notes)` | — |
 | 31 | `voice.interview` | voice | llm | ported | `supabase/functions/voice/index.ts (action=interview)` | — |
 | 32 | `design.image_prompt` | design | llm | ported | `supabase/functions/image-prompt/index.ts + services/tools/image-prompt.js` | — |
-| 33 | `montage.plan` | montage | docgen | ported | `supabase/functions/montage/index.ts (quote validation)` | — |
-| 34 | `design.infographic` | design | job | needs_adaptation | `services/tools/infographic.js (253 lines, browser renderer) + supabase/functions/agent/infographic path` | the chart renderer that Studio ran in the browser (decorate()) ported to a server-side renderer |
-| 35 | `design.logo_svg` | design | job | needs_adaptation | `services/tools/logo_svg.js (99 lines, browser renderer)` | the SVG composer is client-side; a server version has to be written |
+| 33 | `design.infographic` | design | llm | ported | `services/tools/infographic.js (JSON contract and validator) + studio/design/infographic.ts (server renderer, written for this project)` | — |
+| 34 | `design.logo_svg` | design | llm | ported | `services/tools/logo_svg.js (prompt) + studio/design/logo.ts (server-side sanitiser, written for this project)` | — |
+| 35 | `montage.plan` | montage | docgen | ported | `supabase/functions/montage/index.ts (quote validation)` | — |
 | 36 | `design.website` | design | job | needs_adaptation | `supabase/functions/site-builder/index.ts (975 lines) + agent/bridge.ts#build_website` | site_builder_jobs table; preview + publish storage paths; the consent-and-price gate in bridge.ts |
 | 37 | `montage.render` | montage | job | needs_adaptation | `supabase/functions/montage/index.ts + montage-worker/index.ts + _shared/montage/*` | DAYTONA_API_KEY for the account that holds the suly-montage-v1 snapshot (Polt's account today); a montage_jobs queue on this project's credit model (Studio used profiles.credit_balance); the montage + montage-worker functions deployed |
