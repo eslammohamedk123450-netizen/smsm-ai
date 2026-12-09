@@ -1,0 +1,213 @@
+// Tests for the routing policy. They pin the decisions that cost money or trust:
+// which model serves a role, which capability is refused and why, and where the
+// agent stops instead of acting.
+import {
+  canServeRole,
+  describeRoutingConflicts,
+  gateCapability,
+  gateToolSurface,
+  isMeasuredUsable,
+  measuredConnectorFlags,
+  measurementFor,
+  resolveActionBoundary,
+  resolveFallbackPlan,
+  resolveRoleTier,
+  type ModelRowFacts,
+} from "./routing_policy.ts";
+
+function assert(value: unknown, message: string): asserts value {
+  if (!value) throw new Error(message);
+}
+
+const rows: ModelRowFacts[] = [
+  {
+    id: 3,
+    identifier: "gemini-3.5-flash-lite",
+    enabled: true,
+    routingGroup: "free_race",
+    priority: 20,
+    taskRoles: ["chat", "planner", "worker", "reviewer", "summarizer"],
+    capabilities: { chat: true, vision: true, multi_step_agent: true, advanced_reasoning: true },
+  },
+  {
+    id: 4,
+    identifier: "gemini-3.8-flash",
+    enabled: false,
+    routingGroup: "free_race",
+    priority: 10,
+    taskRoles: ["chat", "worker", "summarizer"],
+    capabilities: { chat: true, vision: true, multi_step_agent: true },
+  },
+  {
+    id: 6,
+    identifier: "gemini-3.6-flash",
+    enabled: true,
+    routingGroup: "free_race",
+    priority: 30,
+    taskRoles: ["chat", "worker"],
+    capabilities: { chat: true, read: true, tools: true },
+  },
+];
+
+Deno.test("a role resolves only to a model the provider actually answered", () => {
+  assert(resolveRoleTier("chat", rows).identifier === "gemini-3.6-flash", "the strongest usable chat row wins");
+  assert(resolveRoleTier("planner", rows).identifier === "gemini-3.5-flash-lite", "only the light row declares planner");
+  assert(resolveRoleTier("reviewer", rows).identifier === "gemini-3.5-flash-lite", "only the light row declares reviewer");
+});
+
+Deno.test("a role with no usable model refuses in words instead of borrowing one", () => {
+  const blocked: ModelRowFacts[] = [{
+    id: 4,
+    identifier: "gemini-3.8-flash",
+    enabled: true,
+    routingGroup: "free_race",
+    priority: 10,
+    taskRoles: ["chat"],
+    capabilities: { chat: true },
+  }];
+  const tier = resolveRoleTier("chat", blocked);
+  assert(tier.identifier === null, "a quota-blocked row must not be selected");
+  assert(tier.reasonAr.length > 0, "the refusal must carry a sentence for the person");
+  assert(tier.reasonAr.includes("quota_blocked"), "the refusal names the measured state");
+});
+
+Deno.test("role rules keep the router's general and worker/executor compatibility", () => {
+  assert(canServeRole({ ...rows[0], taskRoles: [] }, "reviewer"), "empty roles keep legacy general behaviour");
+  assert(canServeRole({ ...rows[0], taskRoles: ["executor"] }, "worker"), "executor is worker-compatible");
+  assert(!canServeRole({ ...rows[0], taskRoles: ["planner"] }, "worker"), "planner alone cannot act as worker");
+});
+
+Deno.test("tool use is gated on a measured model, not on an advertised one", () => {
+  assert(gateCapability("tools", { modelIdentifier: "gemini-3.6-flash" }).allowed, "measured tool calling allows tools");
+  const blocked = gateCapability("tools", { modelIdentifier: "gemini-3.8-flash" });
+  assert(!blocked.allowed, "a quota-blocked model must not be offered tools");
+  assert(blocked.code === "model_quota_blocked", "the code names the reason");
+  assert(!gateCapability("tools", { modelIdentifier: null }).allowed, "an unknown model is not trusted with tools");
+});
+
+Deno.test("image generation needs a provider, a model row and a price row", () => {
+  assert(gateCapability("image_generation", {}).code === "no_image_provider", "no provider is the first refusal");
+  assert(
+    gateCapability("image_generation", { providerServesImages: true, imageModelRows: 0, imagePriceRows: 0 }).code
+      === "image_model_not_configured",
+    "a provider without a model or price row still refuses",
+  );
+  assert(
+    gateCapability("image_generation", { providerServesImages: true, imageModelRows: 1, imagePriceRows: 1 }).allowed,
+    "a fully configured image path is allowed",
+  );
+});
+
+Deno.test("montage, peer messaging and search refuse with the missing piece named", () => {
+  assert(gateCapability("montage", {}).code === "montage_render_not_wired", "montage render is not wired today");
+  assert(gateCapability("montage", { montageRenderWired: true }).allowed, "a wired queue allows montage");
+  assert(gateCapability("peer_agent", {}).code === "no_peer_transport", "no peer transport today");
+  assert(gateCapability("web_search", {}).code === "no_search_key", "no search key configured");
+  assert(gateCapability("web_search", { searchKeyConfigured: true }).allowed, "a configured key allows search");
+});
+
+Deno.test("file writes are allowed only inside the asker's own space", () => {
+  assert(gateCapability("file_write", { writesIntoOwnScope: true }).allowed, "own-scope file writes proceed");
+  assert(gateCapability("file_write", {}).code === "outside_own_scope", "writing into someone else's space is refused");
+});
+
+Deno.test("the gated tool surface never offers a tool the platform cannot run", () => {
+  const { blocked } = gateToolSurface(
+    [{ name: "web.search" }, { name: "montage.render" }, { name: "writing.social_post" }],
+    { modelIdentifier: "gemini-3.6-flash" },
+  );
+  const names = blocked.map((tool) => tool.name);
+  assert(names.includes("web.search"), "search is blocked without a key");
+  assert(names.includes("montage.render"), "montage render is blocked without a queue");
+  assert(!names.includes("writing.social_post"), "a writing skill runs on a usable model");
+});
+
+Deno.test("the execution boundary follows his own order of rules", () => {
+  const base = { effect: "read" as const, reachesOtherPeople: false, spendsMoney: false, changesAccount: false, reversible: true, fieldsComplete: true };
+  assert(resolveActionBoundary(base).boundary === "proceed", "a read proceeds");
+  assert(
+    resolveActionBoundary({ ...base, effect: "write", reachesOtherPeople: true }).boundary === "prepare_and_show",
+    "a cross-user write is prepared and shown",
+  );
+  assert(resolveActionBoundary({ ...base, effect: "write", reversible: false }).boundary === "ask", "an irreversible write asks");
+  assert(resolveActionBoundary({ ...base, spendsMoney: true }).boundary === "ask", "money asks");
+  assert(resolveActionBoundary({ ...base, changesAccount: true }).boundary === "ask", "account changes ask");
+  assert(resolveActionBoundary({ ...base, fieldsComplete: false }).boundary === "ask", "a missing field asks instead of guessing");
+  assert(
+    resolveActionBoundary({ ...base, effect: "write", reachesOtherPeople: true, spendsMoney: true }).boundary === "ask",
+    "money outranks prepare-and-show",
+  );
+});
+
+Deno.test("the fallback chain holds only measured models and refuses honestly when empty", () => {
+  const plan = resolveFallbackPlan([
+    { identifier: "gemini-3.6-flash", routingGroup: "free_race", declaresRole: true },
+    { identifier: "gemini-3.8-flash", routingGroup: "paid_fallback", declaresRole: true },
+  ]);
+  assert(plan.chain.length === 1 && plan.chain[0] === "gemini-3.6-flash", "the quota-blocked row never enters the chain");
+  assert(plan.refusalAr === null, "a usable model means no refusal");
+  const empty = resolveFallbackPlan([{ identifier: "gemini-3.8-flash", routingGroup: "free_race", declaresRole: true }]);
+  assert(empty.chain.length === 0, "an empty chain stays empty");
+  assert(Boolean(empty.refusalAr), "an empty chain always carries a refusal sentence");
+  const noSecondary = resolveFallbackPlan(
+    [{ identifier: "gemini-3.6-flash", routingGroup: "paid_fallback", declaresRole: true }],
+    { paidFallbackEnabled: false },
+  );
+  assert(noSecondary.chain.length === 0, "the fallback group is ignored when it is switched off");
+});
+
+Deno.test("configuration drift is reported without stopping the router", () => {
+  const warnings = describeRoutingConflicts([...rows, {
+    id: 7,
+    identifier: "gemini-pro-latest",
+    enabled: true,
+    routingGroup: "free_race",
+    priority: 5,
+    taskRoles: ["chat"],
+    capabilities: { chat: true },
+  }]);
+  assert(warnings.some((warning) => warning.includes("gemini-pro-latest") && warning.includes("quota_blocked")), "a switched-on but refused row is reported");
+  assert(warnings.some((warning) => warning.includes("vision")), "a capability with no measurement behind it is reported");
+  assert(isMeasuredUsable("gemini-3.6-flash") && !isMeasuredUsable("gemini-3.8-flash"), "measurements are the only source of trust");
+  assert(measurementFor("gemini-3.8-flash")?.http === 429, "the measured http code is kept beside the model");
+});
+
+Deno.test("connector flags follow the measured round trip, in both directions", () => {
+  assert(measuredConnectorFlags("gemini-3.5-flash-lite").length === 3, "the light row carried all three connectors");
+  assert(measuredConnectorFlags("gemini-3.6-flash").join(",") === "gmail", "only Gmail was measured on the 3.6 row");
+  assert(measuredConnectorFlags("gemini-3.8-flash").length === 0, "a quota-blocked row proves nothing");
+});
+
+Deno.test("a connector measured but not declared is reported as refused work", () => {
+  const undeclared: ModelRowFacts[] = [{
+    id: 6,
+    identifier: "gemini-3.6-flash",
+    enabled: true,
+    routingGroup: "free_race",
+    priority: 30,
+    taskRoles: ["chat", "worker"],
+    capabilities: { chat: true, read: true, tools: true },
+  }];
+  const warnings = describeRoutingConflicts(undeclared);
+  assert(
+    warnings.some((warning) => warning.includes("gmail") && warning.includes("does not declare")),
+    "a measured connector with no flag is reported",
+  );
+});
+
+Deno.test("a connector flag with no round trip behind it is reported as a promise", () => {
+  const overclaimed: ModelRowFacts[] = [{
+    id: 6,
+    identifier: "gemini-3.6-flash",
+    enabled: true,
+    routingGroup: "free_race",
+    priority: 30,
+    taskRoles: ["chat", "worker"],
+    capabilities: { chat: true, read: true, tools: true, gmail: true, google_drive: true },
+  }];
+  const warnings = describeRoutingConflicts(overclaimed);
+  assert(
+    warnings.some((warning) => warning.includes("google_drive") && warning.includes("no measurement")),
+    "a declared connector with no round trip is reported",
+  );
+});
