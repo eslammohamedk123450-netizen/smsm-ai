@@ -83,6 +83,20 @@ copied word for word from the Studio entries.
    `render.py` is Python run at render time, not part of the ai-router bundle, so a change to it
    leaves `deploy-artifacts/ai-router.bundle.js` byte-identical and needs no function deploy.
 
+9. **`design.infographic` and `design.logo_svg` are now skills.** Studio's pages only asked the model
+   for JSON or SVG and let the browser draw it, so there was no server renderer to copy. The model
+   call and the JSON contract are kept; the drawing is new code written for this project
+   (`studio/design/infographic.ts`, `studio/design/logo.ts`), pure TypeScript with no library and
+   no network. The infographic draws bar, line, doughnut and pie charts, stat cards and step
+   timelines, right to left, with Arabic-Indic digits on chart values. Radar is not drawn (it falls
+   back to bars, noted on the image). The logo path is an allow-list sanitiser: any element or
+   attribute not named is dropped, scripts, handlers, iframes, images, filters, external links and
+   style URLs go, and the model's own text is kept. Both return a `.svg` file. The `suly-media`
+   bucket's mime allow-list has no `image/svg+xml`, so the file is stored as `application/octet-stream`
+   with a `.svg` name: it downloads and opens everywhere but does not preview inline. Adding the
+   type to the bucket is a one-line migration, left for the owner. Neither skill writes anywhere
+   but the user's own private folder, spends money, or publishes.
+
 ## Daytona is a machine, not a dependency
 
 `daytona_render.ts` and `motion_render.ts` only create a sandbox from a snapshot, upload the inputs,
@@ -98,8 +112,6 @@ Polt's key is therefore a convenience for scale and isolation, not a dependency 
 
 | Studio skill | state | why |
 |---|---|---|
-| `design.infographic` | catalogued | the chart was drawn in the browser by the tool page (`services/tools/infographic.js`, `decorate()`); there is no server renderer to copy |
-| `design.logo_svg` | catalogued | same: the SVG composer is client-side |
 | `design.website` | catalogued | `site-builder` (975 lines) plus the consent-and-price gate in `agent/bridge.ts`; porting it without the gate would publish a site nobody approved |
 | `montage.render` | catalogued | the renderer **is** ported and type-checked; missing are the queue (`montage_jobs`, which in Studio moves `profiles.credit_balance`), the two deployed functions, and `DAYTONA_API_KEY` for the account holding the `suly-montage-v1` snapshot |
 
