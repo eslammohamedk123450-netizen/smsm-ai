@@ -8,7 +8,6 @@ write the test  ->  run skills/verify/run.ts  ->  passing: registered, the plann
                                               ->  failing or missing: refused, with the reason
 ```
 
-Registered today: **105** of 107.
+Registered today: **107** of 107.
 
-1. `site.build_page` - site (refused: no_test)
-2. `site.build_site` - site (refused: no_test)
+Nothing is waiting: every skill that claims to run here is tested and registered.

@@ -4,7 +4,7 @@ Every skill that came out of the Studio source, with where it came from and whet
 call it today. Generated from `registry.ts` (`skillCatalog()`), so this table cannot drift from the
 code: re-run `deno run --allow-read --allow-write --allow-env --node-modules-dir=auto _gen_catalog.ts`.
 
-Registered (test passed): **105**. Blocked by the gate: **2**. Catalogued but not wired: **3**.
+Registered (test passed): **107**. Blocked by the gate: **0**. Catalogued but not wired: **3**.
 
 | # | skill | family | runner | status | state | Studio source | needs |
 |---|-------|--------|--------|--------|-------|----------------|-------|
@@ -48,73 +48,73 @@ Registered (test passed): **105**. Blocked by the gate: **2**. Catalogued but no
 | 38 | `content.hashtags` | content | llm | native | live | `written for this platform: supabase/functions/ai-router/skills/families/content.ts` | — |
 | 39 | `content.image_brief` | content | llm | native | live | `written for this platform: supabase/functions/ai-router/skills/families/content.ts` | — |
 | 40 | `content.carousel_outline` | content | llm | native | live | `written for this platform: supabase/functions/ai-router/skills/families/content.ts` | — |
-| 41 | `github.search_repos` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 42 | `github.read_file` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 43 | `github.list_issues` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 44 | `github.list_pull_requests` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 45 | `github.search_code` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 46 | `github.list_branches` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 47 | `github.list_releases` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 48 | `github.list_workflow_runs` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 49 | `github.pr_diff` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 50 | `github.whoami` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 51 | `github.get_issue` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 52 | `github.list_commits` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 53 | `github.issue_comments` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 54 | `github.open_issue` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 55 | `github.comment` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 56 | `github.commit_file` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 57 | `github.open_pull_request` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 58 | `github.merge_pr` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (merge is deliberately absent)` | a connected GitHub account to find the pull request |
-| 59 | `github.create_release` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (releases are deliberately absent)` | a connected GitHub account to find the repository |
-| 60 | `github.fork_repo` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (forks are deliberately absent)` | a connected GitHub account to find the repository |
-| 61 | `github.delete_branch` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (no branch-delete slug exists)` | a connected GitHub account to find the repository |
-| 62 | `github.change_repo_settings` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (repo settings are deliberately absent)` | a connected GitHub account to find the repository |
-| 63 | `github.manage_collaborators` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (collaborator changes are deliberately absent)` | a connected GitHub account to find the repository |
-| 64 | `github.manage_secrets` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (secrets are deliberately absent)` | a connected GitHub account to find the repository |
-| 65 | `gmail.search` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 66 | `gmail.read_thread` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 67 | `gmail.list_attachments` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 68 | `gmail.download_attachment` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 69 | `gmail.create_draft` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 70 | `gmail.reply_in_thread` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 71 | `gmail.send_message` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 72 | `gmail.label_message` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 73 | `gmail.mark_read` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 74 | `gmail.mark_unread` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 75 | `gmail.forward_as_draft` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 76 | `gmail.unread` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 77 | `gmail.from_sender` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 78 | `gmail.with_attachments` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 79 | `gmail.find` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 80 | `gmail.read_message` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 81 | `gmail.list_labels` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 82 | `gmail.list_threads` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 83 | `gmail.get_draft` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 84 | `gmail.list_drafts` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
-| 85 | `gmail.forward_and_delegate` | gmail | llm | ported | live | `skills/gmail/family.ts (forwarding, filters and delegates have no skill and no slug here)` | a connected Gmail account to find the mailbox |
-| 86 | `gmail.delete_permanently` | gmail | llm | ported | live | `skills/gmail/family.ts (permanent delete has no skill and no slug here)` | a connected Gmail account to find the mailbox |
-| 87 | `calendar.list_events` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
-| 88 | `calendar.search_events` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
-| 89 | `calendar.availability` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
-| 90 | `calendar.propose_event` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
-| 91 | `calendar.create_event` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
-| 92 | `calendar.update_event` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
-| 93 | `calendar.delete_event` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
-| 94 | `calendar.share_calendar` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.googlecalendar (the ACL tools are deliberately absent)` | a connected Google Calendar account to find the calendar |
-| 95 | `calendar.recurring_events` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
-| 96 | `calendar.delete_calendar` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.googlecalendar (calendar lifecycle is deliberately absent)` | a connected Google Calendar account to find the calendar |
-| 97 | `calendar.free_busy` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
-| 98 | `drive.search` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive` | a connected Google Drive account |
-| 99 | `drive.read_file` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive` | a connected Google Drive account |
-| 100 | `drive.download` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive` | a connected Google Drive account |
-| 101 | `drive.share_file` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.googledrive (the sharing tools are deliberately absent)` | a connected Google Drive account to find the file |
-| 102 | `drive.search_content` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive` | a connected Google Drive account |
-| 103 | `drive.delete_file` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.googledrive (delete is deliberately absent)` | a connected Google Drive account to find the file |
-| 104 | `drive.folder_tree` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive` | a connected Google Drive account |
-| 105 | `drive.file_metadata` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive` | a connected Google Drive account |
-| 106 | `site.build_page` | site | llm | ported | blocked | `supabase/functions/ai-router/skills/families/site.ts (new) + studio/site/sanitise.ts (new)` | — |
-| 107 | `site.build_site` | site | llm | ported | blocked | `supabase/functions/ai-router/skills/families/site.ts (new) + studio/site/sanitise.ts (new)` | — |
+| 41 | `site.build_page` | site | llm | ported | live | `supabase/functions/ai-router/skills/families/site.ts (new) + studio/site/sanitise.ts (new)` | — |
+| 42 | `site.build_site` | site | llm | ported | live | `supabase/functions/ai-router/skills/families/site.ts (new) + studio/site/sanitise.ts (new)` | — |
+| 43 | `github.search_repos` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 44 | `github.read_file` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 45 | `github.list_issues` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 46 | `github.list_pull_requests` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 47 | `github.search_code` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 48 | `github.list_branches` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 49 | `github.list_releases` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 50 | `github.list_workflow_runs` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 51 | `github.pr_diff` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 52 | `github.whoami` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 53 | `github.get_issue` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 54 | `github.list_commits` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 55 | `github.issue_comments` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 56 | `github.open_issue` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 57 | `github.comment` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 58 | `github.commit_file` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 59 | `github.open_pull_request` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 60 | `github.merge_pr` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (merge is deliberately absent)` | a connected GitHub account to find the pull request |
+| 61 | `github.create_release` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (releases are deliberately absent)` | a connected GitHub account to find the repository |
+| 62 | `github.fork_repo` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (forks are deliberately absent)` | a connected GitHub account to find the repository |
+| 63 | `github.delete_branch` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (no branch-delete slug exists)` | a connected GitHub account to find the repository |
+| 64 | `github.change_repo_settings` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (repo settings are deliberately absent)` | a connected GitHub account to find the repository |
+| 65 | `github.manage_collaborators` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (collaborator changes are deliberately absent)` | a connected GitHub account to find the repository |
+| 66 | `github.manage_secrets` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (secrets are deliberately absent)` | a connected GitHub account to find the repository |
+| 67 | `gmail.search` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 68 | `gmail.read_thread` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 69 | `gmail.list_attachments` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 70 | `gmail.download_attachment` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 71 | `gmail.create_draft` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 72 | `gmail.reply_in_thread` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 73 | `gmail.send_message` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 74 | `gmail.label_message` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 75 | `gmail.mark_read` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 76 | `gmail.mark_unread` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 77 | `gmail.forward_as_draft` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 78 | `gmail.unread` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 79 | `gmail.from_sender` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 80 | `gmail.with_attachments` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 81 | `gmail.find` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 82 | `gmail.read_message` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 83 | `gmail.list_labels` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 84 | `gmail.list_threads` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 85 | `gmail.get_draft` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 86 | `gmail.list_drafts` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 87 | `gmail.forward_and_delegate` | gmail | llm | ported | live | `skills/gmail/family.ts (forwarding, filters and delegates have no skill and no slug here)` | a connected Gmail account to find the mailbox |
+| 88 | `gmail.delete_permanently` | gmail | llm | ported | live | `skills/gmail/family.ts (permanent delete has no skill and no slug here)` | a connected Gmail account to find the mailbox |
+| 89 | `calendar.list_events` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
+| 90 | `calendar.search_events` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
+| 91 | `calendar.availability` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
+| 92 | `calendar.propose_event` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
+| 93 | `calendar.create_event` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
+| 94 | `calendar.update_event` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
+| 95 | `calendar.delete_event` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
+| 96 | `calendar.share_calendar` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.googlecalendar (the ACL tools are deliberately absent)` | a connected Google Calendar account to find the calendar |
+| 97 | `calendar.recurring_events` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
+| 98 | `calendar.delete_calendar` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.googlecalendar (calendar lifecycle is deliberately absent)` | a connected Google Calendar account to find the calendar |
+| 99 | `calendar.free_busy` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
+| 100 | `drive.search` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive` | a connected Google Drive account |
+| 101 | `drive.read_file` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive` | a connected Google Drive account |
+| 102 | `drive.download` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive` | a connected Google Drive account |
+| 103 | `drive.share_file` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.googledrive (the sharing tools are deliberately absent)` | a connected Google Drive account to find the file |
+| 104 | `drive.search_content` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive` | a connected Google Drive account |
+| 105 | `drive.delete_file` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.googledrive (delete is deliberately absent)` | a connected Google Drive account to find the file |
+| 106 | `drive.folder_tree` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive` | a connected Google Drive account |
+| 107 | `drive.file_metadata` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive` | a connected Google Drive account |
 | 108 | `design.website` | design | job | needs_adaptation | catalog_only | `supabase/functions/site-builder/index.ts (975 lines) + agent/bridge.ts#build_website` | site_builder_jobs table; preview + publish storage paths; the consent-and-price gate in bridge.ts |
 | 109 | `montage.render` | montage | job | needs_adaptation | catalog_only | `supabase/functions/montage/index.ts + montage-worker/index.ts + _shared/montage/*` | DAYTONA_API_KEY for the account that holds the suly-montage-v1 snapshot (Polt's account today); a montage_jobs queue on this project's credit model (Studio used profiles.credit_balance); the montage + montage-worker functions deployed |
 | 110 | `site.publish` | site | job | needs_adaptation | catalog_only | `not built: needs a public storage path, a domain and a confirmation naming the address` | public bucket path for published pages; domain or subdomain mapping; an approval that names the exact address |

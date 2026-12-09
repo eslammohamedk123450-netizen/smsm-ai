@@ -40,7 +40,7 @@ const PAGE = `<!DOCTYPE html><html><head><title>مخبز النور</title>
 <img src="https://tracker.example/p.gif" alt="فرن">
 </body></html>`;
 
-Deno.test("a built page is stored clean, and the words say what was taken out", async () => {
+Deno.test("site.build_page: a built page is stored clean, and the words say what was taken out", async () => {
   const { ctx, uploaded } = context("```html\n" + PAGE + "\n```");
   const result = await spec.run!({ text: "موقع لمخبز بلدي اسمه مخبز النور، قسم الخبز" }, ctx);
 
@@ -57,7 +57,7 @@ Deno.test("a built page is stored clean, and the words say what was taken out", 
   check((result.data as Record<string, unknown>).sections instanceof Array, "the sections were not reported");
 });
 
-Deno.test("a brief too thin to build from is refused before any model call", async () => {
+Deno.test("site.build_page: a brief too thin to build from is refused before any model call", async () => {
   let calls = 0;
   const { ctx } = context("");
   const counted = { ...ctx, llm: async () => (calls++, "") } as unknown as SkillContext;
@@ -67,7 +67,7 @@ Deno.test("a brief too thin to build from is refused before any model call", asy
   check(calls === 0, "the model was called for a brief that cannot be built from");
 });
 
-Deno.test("a reply that is not a page is a refusal, and nothing is stored", async () => {
+Deno.test("site.build_page: a reply that is not a page is a refusal, and nothing is stored", async () => {
   const { ctx, uploaded } = context("ممكن أبني لك الموقع ده، قولي الأقسام.");
   const result = await spec.run!({ text: "موقع لمخبز بلدي اسمه مخبز النور" }, ctx);
 
@@ -124,7 +124,7 @@ function siteContext(bodies: string[]) {
   return { ctx, uploaded };
 }
 
-Deno.test("a site is one file per page, and every page carries the same stylesheet", async () => {
+Deno.test("site.build_site: a site is one file per page, and every page carries the same stylesheet", async () => {
   const { ctx, uploaded } = siteContext([
     "```html\n<h1>مخبز النور</h1><h2>عننا</h2><p>خبز بلدي كل يوم.</p>\n```",
     "```html\n<h1>الخبز</h1><h2>الأنواع</h2><p>بلدي وفينو.</p><script>alert(1)</script>\n```",
@@ -145,7 +145,7 @@ Deno.test("a site is one file per page, and every page carries the same styleshe
   check(result.text.includes("شلت من الصفحات"), result.text);
 });
 
-Deno.test("one page failing is named, and the pages that worked are still stored", async () => {
+Deno.test("site.build_site: one page failing is named, and the pages that worked are still stored", async () => {
   const { ctx, uploaded } = siteContext([
     "```html\n<h1>مخبز النور</h1>\n```",
     "معلش، محتاج أعرف أنواع الخبز الأول.",
@@ -158,7 +158,7 @@ Deno.test("one page failing is named, and the pages that worked are still stored
   check(result.text.includes("bread"), result.text);
 });
 
-Deno.test("a site where no page could be built is a refusal", async () => {
+Deno.test("site.build_site: a site where no page could be built is a refusal", async () => {
   const { ctx, uploaded } = siteContext(["مش قادر", "مش قادر"]);
   const result = await spec_run("site.build_site", { text: "موقع لمخبز بلدي اسمه مخبز النور" }, ctx);
 
@@ -166,7 +166,7 @@ Deno.test("a site where no page could be built is a refusal", async () => {
   check(uploaded.length === 0, "a refused site still stored a page");
 });
 
-Deno.test("a plan that breaks the family's limits is refused, not trimmed", () => {
+Deno.test("site.build_site: a plan that breaks the family's limits is refused, not trimmed", () => {
   const ok = planOf(PLAN);
   check(ok && ok.pages.length === 2, "a valid plan was refused");
   check(planOf(JSON.stringify({ title: "x", css: "a{}", pages: Array.from({ length: SITE_LIMITS.pages + 1 }, (_, i) => ({ slug: `p${i}`, title: "t", outline: "o" })) })) === null, "too many pages was accepted");
