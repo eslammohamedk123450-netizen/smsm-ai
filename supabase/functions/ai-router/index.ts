@@ -2320,12 +2320,16 @@ async function handleRequest(req: Request): Promise<Response> {
             ? `${iso[1]}-${iso[2]}-${iso[3]}`
             : dmy
               ? `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`
-              : "";
+              : (typeof item.published_date === "string" ? item.published_date.slice(0, 10) : "");
           const url = typeof item.url === "string" ? item.url : "";
           const snippet = content.replace(/\s+/g, " ").slice(0, 120);
           const row = `${date || "undated"} | ${url} | ${snippet}`;
           if (date) dated.push(row); else undated.push(row);
         }
+      }
+      if (dated.length === 0 && undated.length === 0) {
+        // Say it out loud instead of letting the planner answer from memory.
+        return "NO USABLE SOURCE: the search tool returned nothing usable for this question.";
       }
       return [...new Set([...dated.sort().reverse(), ...undated])].slice(0, 6).join("\n");
     };
@@ -2358,6 +2362,7 @@ async function handleRequest(req: Request): Promise<Response> {
         ...(step > 0
           ? [
               "A tool has already run. Answer from the tool results in the conversation, not from memory or assumption.",
+              "If the sources digest says NO USABLE SOURCE, tell the user plainly that the search returned nothing usable and that you cannot confirm a live figure. Never answer a live-fact question from memory in that case.",
               "State the date the data you used is from. When sources disagree, use the most recent one and ignore older figures.",
               "For a live-fact question (prices, rates, availability, news), if the freshest source is more than a day or two old, say plainly that the newest figure you found is from that date instead of presenting it as today's.",
               ...(evidenceDigest
@@ -2670,7 +2675,13 @@ ${evidenceDigest}`]
         if (!shouldSearchWeb) throw new Error("Live web search was not requested by the user.");
         try {
           const apiKey = await readTavilyApiKey(supabase);
-          return { status: "executed", data: await runTavilySearch(apiKey, latestUserMessage) };
+          const searchResult = await runTavilySearch(apiKey, latestUserMessage);
+          const searchRows = Array.isArray(searchResult.results) ? searchResult.results : [];
+          const searchAnswer = typeof searchResult.answer === "string" ? searchResult.answer : "";
+          // A provider that answered with nothing usable is a failed search, not a
+          // silent success: the loop's failure text then reaches the planner.
+          if (searchRows.length === 0 && !searchAnswer) return { status: "failed", reason: "web_search_empty" };
+          return { status: "executed", data: searchResult };
         } catch {
           operationalReply = "تعذر البحث الحي في الويب لأن خدمة البحث غير مهيأة أو واجهت خطأ. لم أستخدم معلومات حديثة غير متحقق منها.";
           return { status: "failed", reason: "web_search_unavailable" };
