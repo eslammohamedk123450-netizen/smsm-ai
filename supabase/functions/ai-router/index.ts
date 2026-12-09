@@ -3211,7 +3211,10 @@ ${evidenceDigest}`]
           const apiKey = vaultSearchKey?.key ?? await readTavilyApiKey(supabase);
           // A live-fact question ("الدولار بكام النهاردة؟") must not be answered
           // from pages published months ago: ask the provider for recent pages.
-          const searchResult = await runTavilySearch(apiKey, latestUserMessage, isLiveFactQuery(latestUserMessage) ? "day" : null);
+          // The provider is given the subject, not the instruction: the whole sentence as a query
+          // returns whatever the filler words match, which is how a bitcoin price came back as a hymn.
+          const searchQuery = searchQueryFromMessage(latestUserMessage);
+          const searchResult = await runTavilySearch(apiKey, searchQuery, isLiveFactQuery(latestUserMessage) ? "day" : null);
           const searchRows = Array.isArray(searchResult.results) ? searchResult.results : [];
           const searchAnswer = typeof searchResult.answer === "string" ? searchResult.answer : "";
           // A provider that answered with nothing usable is a failed search, not a
@@ -4418,6 +4421,6 @@ import {
   runComposioWriteTask,
 } from "../_shared/composio.ts";
 import { argumentRefusalReply, buildApprovalPreview, prepareApprovedPayload, previewEnvelope, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
-import { isLiveFactQuery, isWebSearchRequest, readTavilyApiKey, runTavilySearch } from "../_shared/tavily.ts";
+import { isLiveFactQuery, isWebSearchRequest, readTavilyApiKey, runTavilySearch, searchQueryFromMessage } from "../_shared/tavily.ts";
 import { chatRouteCanWrite, deliverViaSkill, fileRouteInstruction, guardFileClaims, hasSandboxLink, removeSandboxLinks, requestedFileKind, type RealFile } from "./file_delivery.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";

@@ -194,3 +194,30 @@ export async function runTavilySearch(apiKey: string | null, query: string, time
   if (!result.provider) throw new Error("Web search unavailable on every provider.");
   return { answer: result.answer, results: result.results, provider: result.provider, attempts: result.attempts };
 }
+
+/**
+ * The query to send a search provider, derived from what the person actually typed.
+ *
+ * The planner hands over the whole sentence, and a provider given "search the web right now for the
+ * bitcoin price in dollars and tell me the exact current number" returns whatever the noise matches
+ * (a hymn video, once). The instruction words carry no meaning for the index, so they are stripped
+ * from both ends and what remains is the thing to search for. If stripping leaves nothing, the
+ * original sentence is the safer query.
+ */
+export function searchQueryFromMessage(text: string): string {
+  const original = text.normalize("NFKC").trim().replace(/\s+/gu, " ");
+  if (!original) return original;
+  // Cut the sentence at the point where the person stops asking for a search and starts asking for
+  // something else ("... and tell me the number"). Everything after that is not a query.
+  const head = original.split(/\s+(?:و)?(?:قول|قل|قولي|قلّي)\s+لي(?=\s|$)|\s+and\s+(?:tell|give|show)\s+me(?=\s|$)/iu)[0] ?? original;
+  const LEAD = /^(?:(?:please|pls|hey)\s+)?(?:(?:can|could|would)\s+you\s+)?(?:search|look\s+up|find\s+out(?:\s+about)?|browse|google|ابحث|دور\s+على|هات\s+لي)(?=\s|$)/iu;
+  const TAIL_WORDS = /^(?:\s+(?:the\s+web|the\s+internet|the\s+net|في\s+الويب|على\s+الويب|في\s+الإنترنت|على\s+الإنترنت|في\s+النت|على\s+النت|في\s+جوجل|على\s+جوجل|الآن|دلوقتي|حالًا|حاليا|right\s+now|now|for|about|عن|على|لي))+\s*/iu;
+  let query = head;
+  for (let i = 0; i < 6; i += 1) {
+    const before = query;
+    query = query.replace(LEAD, "").replace(TAIL_WORDS, "");
+    if (query === before) break;
+  }
+  query = query.replace(/^[\s,،.:;-]+|[\s,،.:;-]+$/gu, "").replace(/\s+/gu, " ");
+  return query.length >= 2 ? query.slice(0, 400) : original.slice(0, 400);
+}
