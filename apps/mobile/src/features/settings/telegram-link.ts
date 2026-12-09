@@ -67,6 +67,11 @@ export async function mintTelegramHandoff(): Promise<HandoffOutcome> {
   return { kind: "opened", url };
 }
 
+/** The bot's own chat, for a person who is already linked: no new code, just the conversation. */
+export async function openTelegramChat(): Promise<void> {
+  await Linking.openURL(`https://t.me/${TELEGRAM_BOT_HANDLE}`);
+}
+
 /** Revokes this account's link. The bot stops recognising the person on its next message. */
 export async function unlinkTelegram(): Promise<boolean> {
   const { data, error } = await supabase.rpc("suly_telegram_unlink_self");

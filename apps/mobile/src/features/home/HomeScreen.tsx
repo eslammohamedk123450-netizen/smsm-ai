@@ -10,6 +10,7 @@ import { useAppLocale } from "../../theme/LocaleProvider";
 import { chatService, type Conversation } from "../chat/chat-service";
 import { listTaskHistory, type TaskHistoryItem } from "../brain/task-service";
 import { humanMessage } from "../../lib/errors/human-message";
+import { TalkToBotCard } from "./TalkToBotCard";
 
 type HomeItem =
   | { kind: "conversation"; id: string; title: string; updatedAt: string; conversation: Conversation }
@@ -155,6 +156,8 @@ export function HomeScreen() {
             </Pressable>
           ))}
         </View>
+
+        <TalkToBotCard />
 
         <View style={styles.heading}>
           <Text style={[styles.title, { color: colors.textPrimary }]}>{isArabic ? "مهامي" : "My tasks"}</Text>

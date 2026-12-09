@@ -16,7 +16,7 @@ import { describeProfileSaveOutcome } from "./profile-save-outcome";
 import { addUserFact, deleteUserFact, listUserFacts, MAX_USER_FACTS, USER_FACT_MAX_LENGTH, type UserFact } from "./user-facts";
 import { integrationService, type ToolkitStatus } from "../integrations/integration-service";
 import { ServiceIcon } from "../../components/ui/ServiceIcon";
-import { mintTelegramHandoff, readTelegramLink, unlinkTelegram, type TelegramLinkState } from "./telegram-link";
+import { mintTelegramHandoff, openTelegramChat, readTelegramLink, unlinkTelegram, type TelegramLinkState } from "./telegram-link";
 import { describeConnectionsFailure } from "./connections-status";
 import { vaultServiceRow } from "./vault-rows";
 import { vaultService, type VaultEntry } from "../vault/vault-service";
@@ -156,9 +156,8 @@ export default function ProfileDetailsScreen() {
     setTelegramBusy(true);
     try {
       if (telegram.linked) {
-        await unlinkTelegram();
-        setTelegram({ linked: false, username: null, firstName: null, linkedAt: null });
-        show(isArabic ? "فكينا ربط تليجرام." : "Telegram is unlinked.", "success");
+        // Already bound: the tap takes the person to the conversation, it does not mint another code.
+        await openTelegramChat();
         return;
       }
       const outcome = await mintTelegramHandoff();
@@ -176,6 +175,20 @@ export default function ProfileDetailsScreen() {
       }
     } catch {
       show(isArabic ? "تعذر الاتصال بالبوت دلوقتي. جرّب تاني." : "Could not reach the bot right now. Try again.", "error");
+    } finally {
+      setTelegramBusy(false);
+    }
+  };
+
+  const handleTelegramUnlink = async () => {
+    if (telegramBusy || telegramLoading || !telegram.linked) return;
+    setTelegramBusy(true);
+    try {
+      await unlinkTelegram();
+      setTelegram({ linked: false, username: null, firstName: null, linkedAt: null });
+      show(isArabic ? "فكينا ربط تليجرام." : "Telegram is unlinked.", "success");
+    } catch {
+      show(isArabic ? "تعذر فك الربط دلوقتي." : "Could not unlink right now.", "error");
     } finally {
       setTelegramBusy(false);
     }
@@ -336,8 +349,8 @@ export default function ProfileDetailsScreen() {
           <View style={[styles.infoCopy, { alignItems: isArabic ? "flex-end" : "flex-start" }]}> 
             <Text style={styles.infoValue}>
               {telegram.linked
-                ? (isArabic ? "تليجرام مربوط" : "Telegram connected")
-                : (isArabic ? "اربط تليجرام" : "Connect Telegram")}
+                ? (isArabic ? "تليجرام مربوط — افتح الشات" : "Telegram connected — open the chat")
+                : (isArabic ? "اتكلم مع البوت" : "Talk to the bot")}
             </Text>
             <Text style={styles.infoHint}>
               {telegramLoading
