@@ -15,7 +15,14 @@ export type SkillRunner = "model" | "docgen" | "llm" | "job";
  *  the person who asked, so they are `read`: nothing external is changed and nothing is spent. */
 export type SkillEffect = "read" | "write";
 
+/** What a skill is allowed to do, as the permission gate reads it. `act` does the work the request
+ *  asked for inside the turn, which for a content skill means writing text for the person who asked
+ *  and reaching no account; `approve` and `hand_back` are the other two routes a skill can take. */
+export type SkillTier = "act" | "approve" | "hand_back";
+
 export type SkillStatus =
+  /** Written for this platform, and runs today with no extra credential. */
+  | "native"
   /** Runs today with no extra credential. */
   | "ported"
   /** Code is complete; needs one named key or account before it can run. */
@@ -76,6 +83,12 @@ export interface SkillSpec {
   description: string;
   runner: SkillRunner;
   effect: SkillEffect;
+  /** The route the skill takes through the permission gate. `act` does the work in this turn. */
+  tier?: SkillTier;
+  /** A connector or tool path the skill would call, e.g. `composio.gmail.send_email`. A skill in
+   *  the content family must leave this empty: producing text for the person who asked reaches no
+   *  account. */
+  toolPath?: string;
   props: Record<string, unknown>;
   required: string[];
   /** The Studio action_prices key this skill carried, kept for parity. */

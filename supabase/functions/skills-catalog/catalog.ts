@@ -11,6 +11,7 @@ import type { SkillSpec } from "../ai-router/skills/types.ts";
 /** Arabic and English names for the families, in the order the registry merges them. */
 export const FAMILY_LABELS: Array<{ key: string; labelAr: string; labelEn: string }> = [
   { key: "writing", labelAr: "الكتابة", labelEn: "Writing" },
+  { key: "content", labelAr: "المحتوى", labelEn: "Content" },
   { key: "documents", labelAr: "المستندات", labelEn: "Documents" },
   { key: "reading", labelAr: "القراءة", labelEn: "Reading" },
   { key: "cv", labelAr: "السيرة الذاتية", labelEn: "CV" },

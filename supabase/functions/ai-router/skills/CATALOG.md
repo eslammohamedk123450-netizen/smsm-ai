@@ -4,7 +4,7 @@ Every skill that came out of the Studio source, with where it came from and whet
 call it today. Generated from `registry.ts` (`skillCatalog()`), so this table cannot drift from the
 code: re-run `deno run --allow-read --allow-write --allow-env --node-modules-dir=auto _gen_catalog.ts`.
 
-Callable today: **35**. Catalogued but not wired: **2**.
+Callable today: **40**. Catalogued but not wired: **2**.
 
 | # | skill | family | runner | status | Studio source | needs |
 |---|-------|--------|--------|--------|----------------|-------|
@@ -43,5 +43,10 @@ Callable today: **35**. Catalogued but not wired: **2**.
 | 33 | `design.infographic` | design | llm | ported | `services/tools/infographic.js (JSON contract and validator) + studio/design/infographic.ts (server renderer, written for this project)` | — |
 | 34 | `design.logo_svg` | design | llm | ported | `services/tools/logo_svg.js (prompt) + studio/design/logo.ts (server-side sanitiser, written for this project)` | — |
 | 35 | `montage.plan` | montage | docgen | ported | `supabase/functions/montage/index.ts (quote validation)` | — |
-| 36 | `design.website` | design | job | needs_adaptation | `supabase/functions/site-builder/index.ts (975 lines) + agent/bridge.ts#build_website` | site_builder_jobs table; preview + publish storage paths; the consent-and-price gate in bridge.ts |
-| 37 | `montage.render` | montage | job | needs_adaptation | `supabase/functions/montage/index.ts + montage-worker/index.ts + _shared/montage/*` | DAYTONA_API_KEY for the account that holds the suly-montage-v1 snapshot (Polt's account today); a montage_jobs queue on this project's credit model (Studio used profiles.credit_balance); the montage + montage-worker functions deployed |
+| 36 | `content.write_post` | content | llm | native | `written for this platform: supabase/functions/ai-router/skills/families/content.ts` | — |
+| 37 | `content.post_variants` | content | llm | native | `written for this platform: supabase/functions/ai-router/skills/families/content.ts` | — |
+| 38 | `content.hashtags` | content | llm | native | `written for this platform: supabase/functions/ai-router/skills/families/content.ts` | — |
+| 39 | `content.image_brief` | content | llm | native | `written for this platform: supabase/functions/ai-router/skills/families/content.ts` | — |
+| 40 | `content.carousel_outline` | content | llm | native | `written for this platform: supabase/functions/ai-router/skills/families/content.ts` | — |
+| 41 | `design.website` | design | job | needs_adaptation | `supabase/functions/site-builder/index.ts (975 lines) + agent/bridge.ts#build_website` | site_builder_jobs table; preview + publish storage paths; the consent-and-price gate in bridge.ts |
+| 42 | `montage.render` | montage | job | needs_adaptation | `supabase/functions/montage/index.ts + montage-worker/index.ts + _shared/montage/*` | DAYTONA_API_KEY for the account that holds the suly-montage-v1 snapshot (Polt's account today); a montage_jobs queue on this project's credit model (Studio used profiles.credit_balance); the montage + montage-worker functions deployed |

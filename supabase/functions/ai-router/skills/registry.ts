@@ -11,6 +11,7 @@ import { RESEARCH_SKILLS } from "./families/research.ts";
 import { VOICE_SKILLS } from "./families/voice.ts";
 import { DESIGN_SKILLS, DESIGN_CATALOG_ONLY } from "./families/design.ts";
 import { MONTAGE_SKILLS, MONTAGE_CATALOG_ONLY } from "./families/montage.ts";
+import { CONTENT_FAMILY, CONTENT_SKILLS } from "./families/content.ts";
 
 const FAMILIES: SkillSpec[][] = [
   WRITING_SKILLS,
@@ -22,6 +23,7 @@ const FAMILIES: SkillSpec[][] = [
   VOICE_SKILLS,
   DESIGN_SKILLS,
   MONTAGE_SKILLS,
+  CONTENT_SKILLS,
 ];
 
 const byId = new Map<string, SkillSpec>();
@@ -64,14 +66,22 @@ export function skillAgentTools(availability: Partial<Record<string, boolean>> =
 }
 
 /** Load-time checks: a skill that cannot be called is worse than no skill. */
-export function assertSkillRegistry(): void {
-  for (const skill of SKILLS) {
-    if (!/^[a-z][a-z0-9_.-]{1,79}$/.test(skill.id)) throw new Error(`skills: bad id "${skill.id}"`);
-    if (!skill.description || skill.description.length < 20) throw new Error(`skills: "${skill.id}" has no usable description`);
-    if (skill.runner === "model" && !skill.instruction) throw new Error(`skills: "${skill.id}" is a model skill with no instruction`);
-    if (skill.runner !== "model" && !skill.run) throw new Error(`skills: "${skill.id}" has no runner`);
-    if (skill.effect === "write") throw new Error(`skills: "${skill.id}" must not require an approval step`);
+export function assertSkillSpec(skill: SkillSpec): void {
+  if (!/^[a-z][a-z0-9_.-]{1,79}$/.test(skill.id)) throw new Error(`skills: bad id "${skill.id}"`);
+  if (!skill.description || skill.description.length < 20) throw new Error(`skills: "${skill.id}" has no usable description`);
+  if (skill.runner === "model" && !skill.instruction) throw new Error(`skills: "${skill.id}" is a model skill with no instruction`);
+  if (skill.runner !== "model" && !skill.run) throw new Error(`skills: "${skill.id}" has no runner`);
+  if (skill.effect === "write") throw new Error(`skills: "${skill.id}" must not require an approval step`);
+  // A content skill writes text for the person who asked. Reaching an account is not part of that,
+  // so a declared tool path means the entry was copied from somewhere it does not belong. The rule
+  // is keyed off the family and not off the tier: a tier change must not open the door.
+  if (skill.family === CONTENT_FAMILY && skill.toolPath) {
+    throw new Error(`skills: "${skill.id}" is in the content family and must not declare a tool path ("${skill.toolPath}")`);
   }
+}
+
+export function assertSkillRegistry(): void {
+  for (const skill of SKILLS) assertSkillSpec(skill);
 }
 assertSkillRegistry();
 

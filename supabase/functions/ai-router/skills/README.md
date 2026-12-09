@@ -7,7 +7,7 @@ skills/
   types.ts        the SkillSpec contract (runner, effect, props, provenance, status)
   registry.ts     merges the families, validates at load, exposes the planner's tool surface
   runner.ts       one dispatcher; the two no-invention rules every text skill inherits
-  families/       one file per family: writing, documents, reading, cv, study, research, voice, design, montage
+  families/       one file per family: writing, content, documents, reading, cv, study, research, voice, design, montage
   lib/            llm (this platform's model pool), storage (private bucket + signed link), documents (file builders), web (page reading, search)
   studio/         the Studio source, copied verbatim - see PROVENANCE.md
   CATALOG.md      every skill, its source and whether it is callable (generated)
