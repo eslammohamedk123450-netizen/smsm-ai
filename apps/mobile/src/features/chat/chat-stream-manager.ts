@@ -85,8 +85,8 @@ export const chatStreamManager = {
         callbacks.onTaskUpdate?.(task);
         notify(job);
       },
-      onDone() {
-        callbacks.onDone();
+      onDone(info) {
+        callbacks.onDone(info);
       },
     }).then(
       () => {

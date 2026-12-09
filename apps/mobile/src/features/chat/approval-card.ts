@@ -1,0 +1,126 @@
+/**
+ * The approval card for a stopped write.
+ *
+ * The server stops an agent write before it runs and returns the exact payload
+ * it was about to send, bound to the request id and the user text of that run.
+ * This module turns that payload into the rows the card shows. Nothing here
+ * composes or guesses content: every row comes from the server's own preview,
+ * and a field the server did not send is simply absent.
+ */
+
+export type ApprovalField = { key: string; label: string; value: string };
+
+export type ServerApproval = {
+  tool: string;
+  toolLabel: string;
+  requestId: string;
+  originalText: string;
+  fields: ApprovalField[];
+  /** True when the server sent the recipient or body it would actually send. */
+  hasComposedMessage: boolean;
+};
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_VALUE = 2_000;
+const MAX_EXTRA_FIELDS = 12;
+
+const KNOWN_FIELDS: Array<{ keys: string[]; label: string; composed?: boolean }> = [
+  { keys: ["to", "recipient", "recipients", "to_emails", "to_email", "recipient_email"], label: "recipient", composed: true },
+  { keys: ["cc", "bcc"], label: "cc" },
+  { keys: ["subject"], label: "subject", composed: true },
+  { keys: ["body", "body_text", "message", "text", "content", "html"], label: "body", composed: true },
+  { keys: ["summary", "title", "event_title"], label: "title" },
+  { keys: ["start", "start_time", "start_datetime", "startTime"], label: "start" },
+  { keys: ["end", "end_time", "end_datetime", "endTime"], label: "end" },
+  { keys: ["attendees", "participants", "invitees"], label: "attendees" },
+  { keys: ["location", "venue"], label: "location" },
+  { keys: ["description", "notes", "details"], label: "description" },
+  { keys: ["query", "q", "search_query"], label: "query" },
+  { keys: ["toolkit", "toolkit_slug", "app"], label: "toolkit" },
+  { keys: ["action", "tool_slug", "operation"], label: "action" },
+  { keys: ["channel", "target", "path", "file_name", "filename", "url"], label: "target" },
+];
+
+function renderValue(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  let text: string;
+  if (typeof value === "string") text = value.trim();
+  else if (typeof value === "number" || typeof value === "boolean") text = String(value);
+  else if (Array.isArray(value)) {
+    const parts = value.map((item) => renderValue(item)).filter((item): item is string => Boolean(item));
+    text = parts.join(", ");
+  } else {
+    try {
+      text = JSON.stringify(value);
+    } catch {
+      return null;
+    }
+  }
+  if (!text) return null;
+  return text.length > MAX_VALUE ? `${text.slice(0, MAX_VALUE)}…` : text;
+}
+
+function humanizeTool(tool: string): string {
+  const name = tool.toLowerCase();
+  if (name.includes("gmail")) return "Gmail";
+  if (name.includes("calendar")) return "Google Calendar";
+  if (name.includes("drive")) return "Google Drive";
+  if (name.includes("github")) return "GitHub";
+  if (name.includes("slack")) return "Slack";
+  const tail = tool.split(/[._/]/).filter(Boolean).pop() ?? tool;
+  return tail.replace(/_/g, " ");
+}
+
+export function buildApprovalFields(preview: unknown): { fields: ApprovalField[]; hasComposedMessage: boolean } {
+  if (!preview || typeof preview !== "object" || Array.isArray(preview)) return { fields: [], hasComposedMessage: false };
+  const source = preview as Record<string, unknown>;
+  const used = new Set<string>();
+  const fields: ApprovalField[] = [];
+  let hasRecipient = false;
+  let hasBody = false;
+
+  for (const known of KNOWN_FIELDS) {
+    for (const key of known.keys) {
+      if (!(key in source) || used.has(key)) continue;
+      const value = renderValue(source[key]);
+      used.add(key);
+      if (!value) continue;
+      fields.push({ key, label: known.label, value });
+      if (known.composed && known.label === "recipient") hasRecipient = true;
+      if (known.composed && known.label === "body") hasBody = true;
+      break;
+    }
+  }
+
+  // Anything else the server sent stays visible instead of being dropped.
+  let extra = 0;
+  for (const [key, value] of Object.entries(source)) {
+    if (used.has(key) || extra >= MAX_EXTRA_FIELDS) continue;
+    const rendered = renderValue(value);
+    if (!rendered) continue;
+    fields.push({ key, label: key.replace(/_/g, " "), value: rendered });
+    extra += 1;
+  }
+
+  return { fields, hasComposedMessage: hasRecipient || hasBody };
+}
+
+export function readServerApproval(info: unknown): ServerApproval | null {
+  if (!info || typeof info !== "object") return null;
+  const approval = (info as Record<string, unknown>).approval;
+  if (!approval || typeof approval !== "object" || Array.isArray(approval)) return null;
+  const record = approval as Record<string, unknown>;
+  const requestId = typeof record.request_id === "string" ? record.request_id.trim() : "";
+  const originalText = typeof record.original_text === "string" ? record.original_text.trim() : "";
+  if (!UUID_PATTERN.test(requestId) || !originalText) return null;
+  const tool = typeof record.tool === "string" && record.tool.trim() ? record.tool.trim() : "connector_write";
+  const { fields, hasComposedMessage } = buildApprovalFields(record.preview);
+  return {
+    tool,
+    toolLabel: humanizeTool(tool),
+    requestId,
+    originalText,
+    fields,
+    hasComposedMessage,
+  };
+}

@@ -332,6 +332,8 @@ export const chatService = {
     modelProfileKey?: ChatRequestBody["model_profile_key"];
     executionMode?: ChatRequestBody["execution_mode"];
     writeApproval?: { requestId: string; originalText: string };
+    /** An approval re-sends the request the server already stopped, so it must not persist the user text twice. */
+    reuseUserMessageId?: string;
     mediaAsset?: MediaAsset;
     signal: AbortSignal;
     onUserSaved(message: ChatMessage): void | Promise<void>;
@@ -339,6 +341,7 @@ export const chatService = {
     onChunk(text: string): void;
     onModelInfo?(identifier: string): void;
     onTaskUpdate?(task: { task: string; status: "pending" | "running" | "completed" | "failed" }): void;
+    onDone?(info?: Record<string, unknown>): void;
   }): Promise<void> {
     const content = options.content.trim() || (options.mediaAsset?.kind === "image" ? "حلّل الصورة المرفقة من فضلك." : options.mediaAsset ? "اقرأ المرفق وأجب عنه من فضلك." : "");
     if (!content) return;

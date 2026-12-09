@@ -6,7 +6,8 @@ import { Utf8Decoder } from "./utf8-decoder";
 export interface StreamCallbacks {
   onChunk(text: string): void;
   onModelInfo?(identifier: string): void;
-  onDone(): void;
+  /** The closing event carries the server's own result payload (agent status, approval preview). */
+  onDone(info?: Record<string, unknown>): void;
   onTaskUpdate?(task: { task: string; status: "pending" | "running" | "completed" | "failed" }): void;
 }
 
@@ -53,7 +54,7 @@ function dispatch(event: RouterSseEvent, callbacks: StreamCallbacks): boolean {
   if (event.type === "error") throw new Error(event.message);
   if (event.type === "task") { callbacks.onTaskUpdate?.({ task: event.task, status: event.status }); return false; }
   if (event.modelIdentifier) callbacks.onModelInfo?.(event.modelIdentifier);
-  callbacks.onDone();
+  callbacks.onDone(event.info);
   return true;
 }
 

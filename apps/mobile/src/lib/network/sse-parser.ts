@@ -1,7 +1,7 @@
 export type RouterSseEvent =
   | { type: "chunk"; text: string; modelIdentifier?: string }
   | { type: "model"; identifier: string }
-  | { type: "done"; modelIdentifier?: string }
+  | { type: "done"; modelIdentifier?: string; info?: Record<string, unknown> }
   | { type: "task"; task: string; status: "pending" | "running" | "completed" | "failed" }
   | { type: "error"; message: string };
 
@@ -38,7 +38,7 @@ function parseBlock(block: string): RouterSseEvent | null {
   }
   const modelIdentifier = typeof value.model === "string" && value.model.length > 0 && value.model.length <= 160 && value.model.toLowerCase() !== "agent" ? value.model : undefined;
   if (typeof value.chunk === "string") return { type: "chunk", text: value.chunk, ...(modelIdentifier ? { modelIdentifier } : {}) };
-  if (value.done === true) return { type: "done", ...(modelIdentifier ? { modelIdentifier } : {}) };
+  if (value.done === true) return { type: "done", ...(modelIdentifier ? { modelIdentifier } : {}), info: value };
   if (modelIdentifier) return { type: "model", identifier: modelIdentifier };
   throw new Error("The chat service returned an unrecognized SSE event.");
 }

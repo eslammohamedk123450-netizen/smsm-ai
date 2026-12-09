@@ -12,6 +12,7 @@ import type { ThemePalette } from "../../src/theme/colors";
 import { chatService, type ChatMessage } from "../../src/features/chat/chat-service";
 import { getStudioIntent } from "../../src/features/chat/image-generation";
 import { chatStreamManager } from "../../src/features/chat/chat-stream-manager";
+import { readServerApproval, type ServerApproval } from "../../src/features/chat/approval-card";
 import { runOnce } from "../../src/features/chat/submission-guard";
 import { ChatComposer, type ChatAttachment, type ChatComposerHandle } from "../../src/features/chat/components/ChatComposer";
 import { MessageBubble, type MessageFeedback } from "../../src/features/chat/components/MessageBubble";
@@ -118,6 +119,11 @@ export default function ChatPage() {
   const [retryFailure, setRetryFailure] = useState<{ conversationId: string; userMessageId: string } | null>(null);
   const [feedbackByMessage, setFeedbackByMessage] = useState<Record<string, MessageFeedback>>({});
   const [connectorApproval, setConnectorApproval] = useState<{ content: string; toolkit: ToolkitStatus["toolkit"]; intent: "read" | "write"; connected: boolean; accountExists: boolean; disabled: boolean; writeApproval: ConnectorWriteApproval | null } | null>(null);
+  // The server's own preview of a write it stopped before running. Nothing on
+  // this card is rebuilt on the client: every row is the payload the server
+  // said it was about to send.
+  const [serverApproval, setServerApproval] = useState<{ card: ServerApproval; userMessageId: string | null } | null>(null);
+  const lastUserMessageIdRef = useRef<string | null>(null);
   const composerRef = useRef<ChatComposerHandle>(null);
   const listRef = useRef<FlatList<ChatMessage>>(null);
   const isNearBottomRef = useRef(true);
@@ -312,6 +318,7 @@ export default function ChatPage() {
             setActiveTaskMessageId(message.id);
             savedUserMessage = true;
             savedUserMessageId = message.id;
+            lastUserMessageIdRef.current = message.id;
             setMessages((current) => [...current.filter((item) => item.id !== STREAMING_ID && item.id !== optimisticMessageId), message]);
           },
           onChunk(text) {
@@ -327,6 +334,10 @@ export default function ChatPage() {
             if (task.status === "running") setActiveTaskLabel(isArabic ? `جاري ${task.task}…` : `${task.task}…`);
             else if (task.status === "completed") setActiveTaskLabel(isArabic ? `تم ${task.task}` : `${task.task} completed`);
             else if (task.status === "failed") setActiveTaskLabel(isArabic ? `تعذر ${task.task}` : `${task.task} failed`);
+          },
+          onDone(info) {
+            const stopped = readServerApproval(info);
+            if (stopped) setServerApproval({ card: stopped, userMessageId: lastUserMessageIdRef.current });
           },
         });
         streamCompleted = true;
@@ -525,6 +536,71 @@ export default function ChatPage() {
     }
   };
 
+  const dismissServerApproval = () => setServerApproval(null);
+
+  const approveServerWrite = async () => {
+    const pending = serverApproval;
+    if (!pending) return;
+    setServerApproval(null);
+    await runOnce(lock, async () => {
+      const conversationKey = conversationId;
+      if (!conversationKey) return;
+      const controller = new AbortController();
+      abortRef.current = controller;
+      streamedTextRef.current = "";
+      setIsSending(true);
+      setError(null);
+      setActiveTaskLabel(isArabic ? "جارٍ تنفيذ الإجراء الموافق عليه…" : "Running the approved action…");
+      setMessages((current) => [...current, {
+        id: STREAMING_ID,
+        conversationId: conversationKey,
+        role: "assistant",
+        content: "",
+        createdAt: new Date().toISOString(),
+        modelId: null,
+        status: "streaming",
+      }]);
+      try {
+        await chatService.sendMessage({
+          conversationId: conversationKey,
+          content: pending.card.originalText,
+          modelProfileKey: "auto",
+          executionMode: "auto",
+          writeApproval: { requestId: pending.card.requestId, originalText: pending.card.originalText },
+          reuseUserMessageId: pending.userMessageId ?? undefined,
+          signal: controller.signal,
+          onUserSaved() { /* the approved request reuses the message already in the thread */ },
+          onChunk(text) {
+            streamedTextRef.current += text;
+            setMessages((current) => {
+              const existing = current.find((item) => item.id === STREAMING_ID);
+              if (existing) return current.map((item) => item.id === STREAMING_ID ? { ...item, content: item.content + text } : item);
+              return [...current, { id: STREAMING_ID, conversationId: conversationKey, role: "assistant", content: text, createdAt: new Date().toISOString(), modelId: null, status: "streaming" }];
+            });
+          },
+          onTaskUpdate(task) {
+            if (task.status === "running") setActiveTaskLabel(isArabic ? `جاري ${task.task}…` : `${task.task}…`);
+            else if (task.status === "completed") setActiveTaskLabel(isArabic ? `تم ${task.task}` : `${task.task} completed`);
+            else if (task.status === "failed") setActiveTaskLabel(isArabic ? `تعذر ${task.task}` : `${task.task} failed`);
+          },
+          onDone(info) {
+            const stoppedAgain = readServerApproval(info);
+            if (stoppedAgain) setServerApproval({ card: stoppedAgain, userMessageId: pending.userMessageId });
+          },
+        });
+        await reloadMessages(conversationKey);
+      } catch (cause) {
+        setMessages((current) => current.filter((item) => item.id !== STREAMING_ID));
+        setError(cause instanceof Error && cause.message.trim()
+          ? cause.message
+          : isArabic ? "تعذر تنفيذ الإجراء الموافق عليه. لم يتم تأكيد أي إرسال." : "Could not run the approved action. Nothing was confirmed as sent.");
+      } finally {
+        setIsSending(false);
+        setActiveTaskLabel(null);
+      }
+    });
+  };
+
   const handleSend = (content: string, attachment?: ChatAttachment) => {
     void sendText(content, attachment);
   };
@@ -710,12 +786,48 @@ export default function ChatPage() {
           ref={composerRef}
           basicMode={BASIC_CHAT_ONLY}
           onSend={handleSend}
-          disabled={isSending || Boolean(connectorApproval)}
+          disabled={isSending || Boolean(connectorApproval) || Boolean(serverApproval)}
           isStreaming={isSending}
           onCancel={() => abortRef.current?.abort()}
         />
       </KeyboardAvoidingView>
             <BottomSheet
+        visible={Boolean(serverApproval)}
+        title={isArabic ? "تأكيد الإجراء" : "Confirm this action"}
+        onClose={dismissServerApproval}
+      >
+        {serverApproval ? (() => {
+          const { card } = serverApproval;
+          return <View style={styles.connectorApproval}>
+            <Text style={styles.connectorApprovalText}>{isArabic
+              ? `النموذج توقف قبل تنفيذ إجراء كتابة على ${card.toolLabel}. هذه هي البيانات التي كان سيرسلها بالضبط؛ لا شيء نُفّذ بعد.`
+              : `The model stopped before running a write on ${card.toolLabel}. This is exactly what it was about to send; nothing has run yet.`}</Text>
+            {card.fields.length > 0 ? card.fields.map((field) => (
+              <View key={field.key} style={styles.approvalField}>
+                <Text style={styles.approvalFieldLabel}>{field.label}</Text>
+                <Text style={styles.approvalFieldValue}>{field.value}</Text>
+              </View>
+            )) : (
+              <Text style={styles.connectorApprovalText}>{isArabic
+                ? "الخادم لم يرسل نصًا مُركّبًا لهذا الإجراء، لذلك لا توجد رسالة جاهزة للمراجعة هنا."
+                : "The server sent no composed text for this action, so there is no message to review here."}</Text>
+            )}
+            {card.fields.length > 0 && !card.hasComposedMessage ? (
+              <Text style={styles.connectorApprovalText}>{isArabic
+                ? "هذه الحقول كما أرسلها الخادم فقط. راجعها قبل التأكيد."
+                : "These are only the fields the server sent. Review them before confirming."}</Text>
+            ) : null}
+            <View style={styles.connectorRequest}><Text style={styles.connectorRequestText}>{card.originalText}</Text></View>
+            <View style={styles.connectorActions}>
+              <Pressable style={styles.connectorCancel} onPress={dismissServerApproval} accessibilityRole="button"><Text style={styles.connectorCancelText}>{isArabic ? "إلغاء" : "Cancel"}</Text></Pressable>
+              <Pressable style={styles.connectorContinue} onPress={() => void approveServerWrite()} accessibilityRole="button">
+                <Text style={styles.connectorContinueText}>{isArabic ? "تأكيد وتنفيذ" : "Confirm and run"}</Text>
+              </Pressable>
+            </View>
+          </View>;
+        })() : null}
+      </BottomSheet>
+      <BottomSheet
         visible={Boolean(connectorApproval)}
         title={connectorApproval?.connected ? (isArabic ? "مراجعة الإجراء" : "Review action") : (isArabic ? "يلزم الاتصال قبل تنفيذ الطلب" : "Connect before running this request")}
         onClose={cancelConnectorApproval}
@@ -764,6 +876,9 @@ const createStyles = (colors: ThemePalette, isArabic: boolean) => {
   empty: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 12, paddingVertical: 16, width: "100%", maxWidth: 1440, alignSelf: "center" },
   reviewDisclaimer: { color: colors.textMuted, fontSize: 10, lineHeight: 16, textAlign: "center", paddingHorizontal: 16, paddingBottom: 7 },
   connectorApproval: { gap: 14, paddingBottom: 8 },
+  approvalField: { gap: 4, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 12, backgroundColor: colors.surface },
+  approvalFieldLabel: { color: colors.textSecondary, fontSize: 12, textTransform: "uppercase", letterSpacing: 0.6, textAlign: isArabic ? "right" : "left" },
+  approvalFieldValue: { color: colors.textPrimary, fontSize: 14, lineHeight: 22, textAlign: isArabic ? "right" : "left" },
   connectorApprovalText: { color: colors.textSecondary, textAlign: isArabic ? "right" : "left", fontSize: 13, lineHeight: 21 },
   connectorRequest: { padding: 12, borderRadius: 12, backgroundColor: colors.inputBackground, borderWidth: 1, borderColor: colors.divider, maxHeight: 180 },
   connectorRequestText: { color: colors.textPrimary, textAlign: isArabic ? "right" : "left", fontSize: 12, lineHeight: 19 },
