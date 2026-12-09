@@ -25,6 +25,13 @@ export default function Root({ children }: { children: ReactNode }) {
         <link rel="icon" type="image/jpeg" sizes="128x128" href={faviconJpgHref} />
         <link rel="apple-touch-icon" href={faviconJpgHref} />
         {headNodes}
+        {/* The full app stays out of search results; only the public page and the sign-in screen
+            may be indexed. The route is only known in the browser, so the tag is added there. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var p=(location.pathname||"/").replace(/\/+$/,"")||"/";if(p!=="/"&&p!=="/login"){var m=document.createElement("meta");m.setAttribute("name","robots");m.setAttribute("content","noindex,nofollow");document.head.appendChild(m);}}catch(e){}})();`,
+          }}
+        />
         <style>{`
           html, body, #root { width: 100%; min-width: 320px; min-height: 100%; margin: 0; background: #080808; }
           html, body { height: 100%; overscroll-behavior-y: auto; }
