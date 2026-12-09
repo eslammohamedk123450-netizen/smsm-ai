@@ -5,8 +5,24 @@
  * because nothing else in the router writes these facts down. The answers are built from the values
  * rather than typed out again, so a correction can never leave two versions of the same fact.
  *
- * Provisional until the owner corrects it: he was shown this list in conversation.
+ * Product text is the company site's own wording, read from suly.cloud (souly.html for the app,
+ * about.html for the company) and rafeeq.cloud for Rafeeq. `source` records where each line came
+ * from so a stale line can be re-read instead of guessed at. Owner corrections override the site:
+ * the studio is not a separate product any more, it is Solina itself.
+ *
+ * Provisional until the owner finishes correcting it: he is still sending material for سوميجا.
  */
+
+export interface Product {
+  /** The name as the owner writes it. */
+  name: string;
+  /** One line on what it actually does, in Egyptian Arabic, taken from the site. */
+  what: string;
+  /** Where the line came from. */
+  source: string;
+  /** How a person might name it in a question. */
+  aliases: string[];
+}
 
 export interface CompanyProfile {
   agentName: string;
@@ -16,7 +32,7 @@ export interface CompanyProfile {
   founderName: string;
   /** What the company does, in the order the site lists it. */
   services: string[];
-  products: string[];
+  products: Product[];
   emails: { info: string; sales: string; support: string };
 }
 
@@ -25,9 +41,34 @@ export const COMPANY_PROFILE: CompanyProfile = {
   companyName: "Suly Technologies",
   site: "https://suly.cloud",
   founded: 2025,
-  founderName: "إسلام محمد",
+  founderName: "إسلام محمد البدوي",
   services: ["تطوير المواقع", "تطبيقات الموبايل", "الذكاء الاصطناعي", "الحلول البرمجية", "التصميم", "الاستشارات التقنية"],
-  products: ["رفيق", "الاستوديو"],
+  products: [
+    {
+      name: "رفيق",
+      what: "وكيل واتساب ذكي بالعربي للأعمال: يرد على رسائل العملاء بلهجة العميل نفسه، ويفهم طلبه، ويحجز له الموعد ويتابع معاه، على رقم واتساب بتاعك عن طريق WhatsApp Cloud API. مناسب للعيادات ومراكز التجميل والصالونات وتأجير السيارات والعقارات والمطاعم والنوادي، وبيبدأ التشغيل خلال 48 ساعة.",
+      source: "rafeeq.cloud",
+      aliases: ["رفيق", "rafeeq"],
+    },
+    {
+      name: "سولينا",
+      what: "تطبيق «رفيقك نحو الالتزام»: مواقيت الصلاة، تلاوات وإذاعات قرآنية من مصر والسعودية، المصحف الشريف كامل مع الاستماع أثناء القراءة، قسم للأسرة المسلمة والتربية، حكايات وقصص للأطفال، وتذكيرات ومتابعة للأهداف.",
+      source: "suly.cloud/souly.html",
+      aliases: ["سولينا", "solina", "souly", "سولي", "الاستوديو", "studio"],
+    },
+    {
+      name: "سوميجا",
+      what: "تطبيق لقياس سرعة الإنترنت.",
+      source: "owner",
+      aliases: ["سوميجا", "sumega", "sumiga"],
+    },
+    {
+      name: "بوابة الذكاء الاصطناعي",
+      what: "",
+      source: "owner",
+      aliases: ["بوابة الذكاء الاصطناعي", "البوابة", "ai gateway", "gateway"],
+    },
+  ],
   emails: { info: "info@suly.cloud", sales: "sales@suly.cloud", support: "support@suly.cloud" },
 };
 
@@ -49,12 +90,33 @@ export function creatorAnswer(profile: CompanyProfile = COMPANY_PROFILE): string
 
 /** The company, from the card. */
 export function companyAnswer(profile: CompanyProfile = COMPANY_PROFILE): string {
-  return `${profile.companyName} شركة تأسست سنة ${profile.founded}، ومؤسسها ${profile.founderName}. بتقدّم ${profile.services.join("، ")}. ومنتجاتها ${profile.products.join(" و")}. الموقع ${profile.site}.`;
+  const names = profile.products.map((product) => product.name).join("، ");
+  return `${profile.companyName} شركة تأسست سنة ${profile.founded}، ومؤسسها ${profile.founderName}. بتقدّم ${profile.services.join("، ")}. ومنتجاتها ${names}. الموقع ${profile.site}.`;
 }
 
 /** The site link, when it is asked for. */
 export function siteAnswer(profile: CompanyProfile = COMPANY_PROFILE): string {
   return `الموقع: ${profile.site}`;
+}
+
+/** One product, from the site's own words. */
+export function productAnswer(question: string, profile: CompanyProfile = COMPANY_PROFILE): string | null {
+  const comparable = question.normalize("NFKC").toLocaleLowerCase("en");
+  const product = profile.products.find((entry) => entry.aliases.some((alias) => comparable.includes(alias.toLocaleLowerCase("en"))));
+  if (!product) return null;
+  if (!product.what) return `${product.name} من منتجات ${profile.companyName}.`;
+  if (product.name === profile.agentName) return `${product.name} هو التطبيق اللي بتكلمني منه: ${product.what}`;
+  return `${product.name}: ${product.what}`;
+}
+
+/** Every product with its line, for the prompt: the agent answers from these, not from guesses. */
+export function productsBlock(profile: CompanyProfile = COMPANY_PROFILE): string {
+  const lines = profile.products.map((product) =>
+    product.what
+      ? `- ${product.name}: ${product.what} (المصدر: ${product.source})`
+      : `- ${product.name}: من منتجات الشركة، والتفاصيل الكاملة عنها لسه بتتجمع. (المصدر: ${product.source})`,
+  );
+  return `منتجات ${profile.companyName} ووظيفة كل واحد، من كلام الشركة نفسها. جاوب من السطور دي بس، ولو التفاصيل مش موجودة قول إنها لسه بتتجمع ومتخترعش:\n${lines.join("\n")}`;
 }
 
 /** The owner, when he asks about himself in his own account. */

@@ -44,6 +44,11 @@ test("identity query and company answers are deterministic", () => {
   assert.ok(COMPANY_ANSWER_TEXT.includes("2025"));
   assert.ok(COMPANY_ANSWER_TEXT.includes("إسلام محمد"));
   assert.ok(COMPANY_ANSWER_TEXT.includes("suly.cloud"));
+  assert.ok(!COMPANY_ANSWER_TEXT.includes("الاستوديو"));
+  assert.ok(getIdentityAnswer("رفيق بيعمل ايه؟")?.includes("واتساب"));
+  assert.equal(getIdentityAnswer("ايه هي سوميجا؟"), "سوميجا: تطبيق لقياس سرعة الإنترنت.");
+  // The agent-mode route keeps its own answer even though the app's name is in the question.
+  assert.equal(getIdentityAnswer("إزاي أفعل وضع الوكيل في سولينا؟"), null);
   assert.equal(INACTIVE_UNKNOWN_ANSWER, "لا أملك معلومات حول ذلك.");
 });
 

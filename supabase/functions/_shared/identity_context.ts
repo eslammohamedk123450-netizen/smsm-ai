@@ -1,5 +1,5 @@
 import { buildChatIntegrationPolicy } from "./integration_policy.ts";
-import { COMPANY_PROFILE, companyAnswer, creatorAnswer, identityAnswer, siteAnswer, speakerBlock, type Speaker } from "./company_profile.ts";
+import { COMPANY_PROFILE, companyAnswer, creatorAnswer, identityAnswer, productAnswer, productsBlock, siteAnswer, speakerBlock, type Speaker } from "./company_profile.ts";
 
 export interface SulyIdentityContext {
   systemPrompt: string;
@@ -30,6 +30,7 @@ const IDENTITY_ANSWER = identityAnswer();
 const CREATOR_ANSWER = creatorAnswer();
 const COMPANY_ANSWER = companyAnswer();
 const SITE_ANSWER = siteAnswer();
+const PRODUCTS_BLOCK = productsBlock();
 export function buildSulyIdentityContext(agentModeActive = false, speaker: Speaker = { isOwner: false }): SulyIdentityContext {
   const userMetadata: { badges: string[] } = { badges: [] };
   const instructions = [
@@ -48,7 +49,9 @@ export function buildSulyIdentityContext(agentModeActive = false, speaker: Speak
 قواعد الهوية الصريحة (تظهر فقط عند السؤال الصريح عنها):
 - إذا سأل المستخدم «من أنت؟» أو «انت مين؟» أو «عرف بنفسك»، أجب حرفياً بهذه العبارة: «${IDENTITY_ANSWER}»
 - إذا سأل المستخدم «مين اللي عملك؟» أو «مين طورك؟»، أجب حرفياً بهذه العبارة: «${CREATOR_ANSWER}»
-- إذا سأل المستخدم عن Suly-Technologies أو الشركة أو مؤسسها أو خدماتها، أجب بالوصف الموثق التالي، ولا تخترع معلومات أخرى عنها: «${COMPANY_ANSWER}»`,
+- إذا سأل المستخدم عن Suly-Technologies أو الشركة أو مؤسسها أو خدماتها، أجب بالوصف الموثق التالي، ولا تخترع معلومات أخرى عنها: «${COMPANY_ANSWER}»
+- إذا سأل عن منتج بالاسم (رفيق، سولينا، سوميجا، بوابة الذكاء الاصطناعي)، جاوب من السطور الموثقة دي بس، بالمصري وباختصار، ومتضيفش ميزة أو سعر أو لينك مش موجود فيها: «${PRODUCTS_BLOCK}»
+- الاستوديو مش منتج منفصل؛ هو سولينا نفسه، فلو حد سأل عن الاستوديو اشرح له إنه نفس تطبيق سولينا.`,
     "أسلوب الرد:\n- ابدأ بالإجابة مباشرة.\n- استخدم عناوين Markdown (## أو ###) عند تعدد الأفكار.\n- ممنوع استخدام كلمة Flex أو أي اسم موديل أو مزوّد أو إصدار تقني في أي مكان، ولا في وصف نفسك.\n- اتكلم مصري زي ما المستخدم بيتكلم، حتى في تعريف نفسك.",
   ];
   return { systemPrompt: instructions.filter(Boolean).join("\n\n"), userMetadata };
@@ -63,6 +66,12 @@ export function getIdentityAnswer(text: string): string | null {
   if (/(?:مبني\s+على|مبنى\s+على|شغال\s+ب|شغال\s+على|مبني\s+ب|اسم\s+الموديل|الموديل\s+إيه|الموديل\s+ايه|موديل\s+إيه|موديل\s+ايه|أنهي\s+موديل|انهي\s+موديل|which\s+(?:model|llm)|what\s+(?:model|llm)|built\s+on|based\s+on)/iu.test(comparable)) return IDENTITY_ANSWER;
   if (/^(?:مين\s+اللي\s+عملك|مين\s+طورك|مين\s+عملك|مين\s+اللي\s+عامل\s+سولينا|مين\s+صاحبك)$/u.test(normalized)) return CREATOR_ANSWER;
   if (/^(?:ابعتلي|اديني|هاتلي|عايز|ممكن)?\s*(?:لينك|رابط|عنوان)?\s*(?:الموقع|موقعكم|site|website|link)/iu.test(normalized)) return SITE_ANSWER;
+  // A product question is answered from the card, but the agent-mode questions belong to their own
+  // route below, and a bare mention of the app's own name is not a question about the product.
+  if (!/(?:وضع\s+الوكيل|الوكيل|agent\s*mode)/iu.test(comparable)) {
+    const product = productAnswer(normalized);
+    if (product) return product;
+  }
   const mentionsCompany = /(?:suly[-\s]?technologies|الشرك(?:ة|ه)|شركة)/iu.test(comparable);
   const asksAboutCompany = /(?:كلمني|حدثني|احكي|خبرني|عرفني|ما\s+هي|ماهي|ماذا|ايه|ايش|مين|من|مؤسس|تعمل|بتعمل|تقدم|بتقدم|نشأت|تأسست|لماذا|ليه|what|tell|who|founder|does|do)/iu.test(comparable);
   if (mentionsCompany && asksAboutCompany) return COMPANY_ANSWER;
