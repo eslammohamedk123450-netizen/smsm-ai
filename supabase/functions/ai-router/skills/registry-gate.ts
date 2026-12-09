@@ -7,9 +7,9 @@ import type { GateFile } from "./gate.ts";
 
 export const SKILL_GATE: GateFile = {
   "version": 1,
-  "generatedAt": "2026-12-09T13:38:02.399Z",
-  "runMs": 5152,
-  "deno": "2.9.8",
+  "generatedAt": "2026-12-09T13:53:09.746Z",
+  "runMs": 6077,
+  "deno": "2.9.9",
   "verified": [
     {
       "id": "writing.translate",
@@ -20,9 +20,9 @@ export const SKILL_GATE: GateFile = {
         "writing.translate: an empty body is refused in words, never written from nothing"
       ],
       "files": [
-        "writing.test.ts"
+        "tests/writing.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "writing.proofread",
@@ -33,9 +33,9 @@ export const SKILL_GATE: GateFile = {
         "writing.proofread: an over-long body is refused instead of silently cut"
       ],
       "files": [
-        "writing.test.ts"
+        "tests/writing.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "writing.tashkeel",
@@ -45,9 +45,9 @@ export const SKILL_GATE: GateFile = {
         "writing.tashkeel: an empty body is refused in words, never written from nothing"
       ],
       "files": [
-        "writing.test.ts"
+        "tests/writing.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "writing.formal_email",
@@ -57,9 +57,9 @@ export const SKILL_GATE: GateFile = {
         "writing.formal_email: an empty body is refused in words, never written from nothing"
       ],
       "files": [
-        "writing.test.ts"
+        "tests/writing.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "writing.social_post",
@@ -69,9 +69,9 @@ export const SKILL_GATE: GateFile = {
         "writing.social_post: an empty body is refused in words, never written from nothing"
       ],
       "files": [
-        "writing.test.ts"
+        "tests/writing.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "writing.ad_copy",
@@ -81,9 +81,9 @@ export const SKILL_GATE: GateFile = {
         "writing.ad_copy: an empty body is refused in words, never written from nothing"
       ],
       "files": [
-        "writing.test.ts"
+        "tests/writing.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "writing.cover_letter",
@@ -93,9 +93,9 @@ export const SKILL_GATE: GateFile = {
         "writing.cover_letter: an empty body is refused in words, never written from nothing"
       ],
       "files": [
-        "writing.test.ts"
+        "tests/writing.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "writing.official_request",
@@ -105,9 +105,9 @@ export const SKILL_GATE: GateFile = {
         "writing.official_request: an empty body is refused in words, never written from nothing"
       ],
       "files": [
-        "writing.test.ts"
+        "tests/writing.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "writing.application",
@@ -117,9 +117,9 @@ export const SKILL_GATE: GateFile = {
         "writing.application: an empty body is refused in words, never written from nothing"
       ],
       "files": [
-        "writing.test.ts"
+        "tests/writing.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "writing.content_ideas",
@@ -129,9 +129,9 @@ export const SKILL_GATE: GateFile = {
         "writing.content_ideas: an empty body is refused in words, never written from nothing"
       ],
       "files": [
-        "writing.test.ts"
+        "tests/writing.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "document.word",
@@ -141,9 +141,9 @@ export const SKILL_GATE: GateFile = {
         "document.word: empty content is refused, not built"
       ],
       "files": [
-        "documents.test.ts"
+        "tests/documents.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "document.excel",
@@ -153,9 +153,9 @@ export const SKILL_GATE: GateFile = {
         "document.excel: a sheet with no rows is refused"
       ],
       "files": [
-        "documents.test.ts"
+        "tests/documents.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "document.presentation",
@@ -166,9 +166,9 @@ export const SKILL_GATE: GateFile = {
         "document.presentation: no slides is refused"
       ],
       "files": [
-        "documents.test.ts"
+        "tests/documents.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "document.pdf",
@@ -177,9 +177,9 @@ export const SKILL_GATE: GateFile = {
         "document.pdf: builds a real PDF with the Arabic font embedded"
       ],
       "files": [
-        "documents.test.ts"
+        "tests/documents.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "reading.link_summary",
@@ -188,9 +188,9 @@ export const SKILL_GATE: GateFile = {
         "reading.link_summary: a private address is refused before any fetch"
       ],
       "files": [
-        "reading.test.ts"
+        "tests/reading.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "reading.pdf_text",
@@ -199,9 +199,9 @@ export const SKILL_GATE: GateFile = {
         "reading.pdf_text: a private address is refused before any fetch"
       ],
       "files": [
-        "reading.test.ts"
+        "tests/reading.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "reading.ocr",
@@ -210,9 +210,9 @@ export const SKILL_GATE: GateFile = {
         "reading.ocr: copies text as data, and says so when there is none"
       ],
       "files": [
-        "reading.test.ts"
+        "tests/reading.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "reading.invoice_extract",
@@ -221,9 +221,9 @@ export const SKILL_GATE: GateFile = {
         "reading.invoice_extract: without the provider key it refuses rather than reading figures off an image"
       ],
       "files": [
-        "reading.test.ts"
+        "tests/reading.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "cv.write",
@@ -233,9 +233,9 @@ export const SKILL_GATE: GateFile = {
         "cv.write: thin details are refused instead of padded out"
       ],
       "files": [
-        "cv.test.ts"
+        "tests/cv.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "cv.match",
@@ -244,9 +244,9 @@ export const SKILL_GATE: GateFile = {
         "cv.match: needs both texts, and answers in the turn with no file"
       ],
       "files": [
-        "cv.test.ts"
+        "tests/cv.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "cv.tailor",
@@ -255,9 +255,9 @@ export const SKILL_GATE: GateFile = {
         "cv.tailor: reorders the user's own CV into a file and lists what is missing"
       ],
       "files": [
-        "cv.test.ts"
+        "tests/cv.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "study.summary",
@@ -266,9 +266,9 @@ export const SKILL_GATE: GateFile = {
         "study.summary: summarises a real text and refuses a fragment"
       ],
       "files": [
-        "study.test.ts"
+        "tests/study.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "study.flashcards",
@@ -277,9 +277,9 @@ export const SKILL_GATE: GateFile = {
         "study.flashcards: numbers the cards it parsed and refuses prose"
       ],
       "files": [
-        "study.test.ts"
+        "tests/study.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "study.quiz",
@@ -288,9 +288,9 @@ export const SKILL_GATE: GateFile = {
         "study.quiz: builds questions only from a long enough text"
       ],
       "files": [
-        "study.test.ts"
+        "tests/study.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "study.explain",
@@ -299,9 +299,9 @@ export const SKILL_GATE: GateFile = {
         "study.explain: explains an idea, and refuses an empty one"
       ],
       "files": [
-        "study.test.ts"
+        "tests/study.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "study.plan",
@@ -310,9 +310,9 @@ export const SKILL_GATE: GateFile = {
         "study.plan: needs topics, and passes the days and hours it was given"
       ],
       "files": [
-        "study.test.ts"
+        "tests/study.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "research.deep_search",
@@ -322,9 +322,9 @@ export const SKILL_GATE: GateFile = {
         "research.deep_search: without a search key it refuses and says no sources were invented"
       ],
       "files": [
-        "research.test.ts"
+        "tests/research.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "voice.meeting_notes",
@@ -333,9 +333,9 @@ export const SKILL_GATE: GateFile = {
         "voice.meeting_notes: turns a transcript into minutes, refuses a fragment"
       ],
       "files": [
-        "voice.test.ts"
+        "tests/voice.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "voice.voice_summary",
@@ -344,9 +344,9 @@ export const SKILL_GATE: GateFile = {
         "voice.voice_summary: summarises a real transcript, refuses a fragment"
       ],
       "files": [
-        "voice.test.ts"
+        "tests/voice.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "voice.notes",
@@ -355,9 +355,9 @@ export const SKILL_GATE: GateFile = {
         "voice.notes: lecture notes need a lecture-sized transcript"
       ],
       "files": [
-        "voice.test.ts"
+        "tests/voice.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "voice.interview",
@@ -366,9 +366,9 @@ export const SKILL_GATE: GateFile = {
         "voice.interview: needs the job, and carries the job and the answer into the turn"
       ],
       "files": [
-        "voice.test.ts"
+        "tests/voice.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "design.image_prompt",
@@ -377,9 +377,9 @@ export const SKILL_GATE: GateFile = {
         "design.image_prompt: turns a description into a prompt, refuses a one-word one"
       ],
       "files": [
-        "design.test.ts"
+        "tests/design.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "design.infographic",
@@ -389,9 +389,9 @@ export const SKILL_GATE: GateFile = {
         "design.infographic: refuses when the model returns no data to draw"
       ],
       "files": [
-        "design.test.ts"
+        "tests/design.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "design.logo_svg",
@@ -401,9 +401,9 @@ export const SKILL_GATE: GateFile = {
         "design.logo_svg: refuses when the model returns no SVG at all"
       ],
       "files": [
-        "design.test.ts"
+        "tests/design.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
     },
     {
       "id": "montage.plan",
@@ -414,9 +414,473 @@ export const SKILL_GATE: GateFile = {
         "montage.plan: a clip with no duration is refused, not counted as zero"
       ],
       "files": [
-        "montage.test.ts"
+        "tests/montage.test.ts"
       ],
-      "at": "2026-12-09T13:38:02.399Z"
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "github.search_repos",
+      "fingerprint": "50efc22976850c1a7ac9464d2c0333f1912a56cf6437f044172e1f046a20c498",
+      "tests": [
+        "github.search_repos sends the words and a bounded page through the named tool",
+        "github.search_repos refuses an empty query and calls nothing"
+      ],
+      "files": [
+        "families/github_test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "github.read_file",
+      "fingerprint": "0afa3c28e54ce400d5f258de9250587fa7e170aaa2cd5389726f4f89983fc41a",
+      "tests": [
+        "github.read_file decodes the base64 GitHub answers with and returns the text",
+        "github.read_file passes the branch it was asked for, and refuses a binary file"
+      ],
+      "files": [
+        "families/github_test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "github.list_issues",
+      "fingerprint": "b55cc8decb79519ccdbc785aa7bad0fd69c3a1ee5a67c5365a3ddff44967cd13",
+      "tests": [
+        "github.list_issues drops pull requests, because GitHub returns them in the same list"
+      ],
+      "files": [
+        "families/github_test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "github.list_pull_requests",
+      "fingerprint": "5c9560636deb7a95dc87517a93b03230662e6a3320b13080fc43022a0a846a5c",
+      "tests": [
+        "github.list_pull_requests asks for the state it was given"
+      ],
+      "files": [
+        "families/github_test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "github.open_issue",
+      "fingerprint": "d949485b7c8f019ab7f14476478dea571840dd8fb914e72e9603e6af2b8dff2d",
+      "tests": [
+        "github.open_issue creates the issue he described and assigns it to nobody",
+        "github.open_issue refuses a title that is not there"
+      ],
+      "files": [
+        "families/github_test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "github.comment",
+      "fingerprint": "a9c8a9bdc71a240b100c59221fe187137bb06bfe9037fabdcb96c83784f7ce98",
+      "tests": [
+        "github.comment sends the issue number and the words, and nothing else",
+        "github.comment refuses without an issue number"
+      ],
+      "files": [
+        "families/github_test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "github.commit_file",
+      "fingerprint": "b451990507d5d935fa14f1edf0503bcddaf64464a9f3fa5b3de4d0d85356b537",
+      "tests": [
+        "github.commit_file refuses a commit with no branch named, and calls nothing",
+        "github.commit_file refuses the repository's default branch after reading it, and writes nothing",
+        "github.commit_file refuses when the default branch cannot be read, instead of guessing",
+        "github.commit_file commits to the working branch and names it in the request"
+      ],
+      "files": [
+        "families/github_test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "github.merge_pr",
+      "fingerprint": "b2779c8af2611a8cced5fd3f4b9d569ea8ccab56a702381ff1b31ea02aad87af",
+      "tests": [
+        "github.merge_pr gives the pull request page and the exact command, and merges nothing"
+      ],
+      "files": [
+        "families/github_test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "github.create_release",
+      "fingerprint": "95572aea4f7b3feea3c26bdf8c0d2eb981011376723897c383e1d26f4f540453",
+      "tests": [
+        "github.create_release: hands the work back as steps and calls nothing"
+      ],
+      "files": [
+        "tests/hand_back.test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "github.fork_repo",
+      "fingerprint": "55e52b7a50fe8fe133d3bd764043f2def867cd89f51c331dc278ff6107fcec9a",
+      "tests": [
+        "github.fork_repo: hands the work back as steps and calls nothing"
+      ],
+      "files": [
+        "tests/hand_back.test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "github.delete_branch",
+      "fingerprint": "52733036c1ce6a528d6ebd92033af8ea4f85c66458f90d17ba8f3d53a578ca70",
+      "tests": [
+        "github.delete_branch warns that the commits do not come back"
+      ],
+      "files": [
+        "families/github_test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "github.change_repo_settings",
+      "fingerprint": "c88230ea7a249d221047f1df19cfbcacf056ff02b26fd5c98b95972a2bd51d84",
+      "tests": [
+        "github.change_repo_settings: hands the work back as steps and calls nothing"
+      ],
+      "files": [
+        "tests/hand_back.test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "github.manage_collaborators",
+      "fingerprint": "c5575456733174c285597a9551d00ded7acffa8d875335657a440afcce8ad168",
+      "tests": [
+        "github.manage_collaborators: hands the work back as steps and calls nothing"
+      ],
+      "files": [
+        "tests/hand_back.test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "github.manage_secrets",
+      "fingerprint": "bbf2fb8eb2b78e466c16510e052cd3d957a5a5cb3b1fd3e16445af423fd932d9",
+      "tests": [
+        "github.manage_secrets never asks for the secret value and refuses a name that is not one"
+      ],
+      "files": [
+        "families/github_test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "gmail.search",
+      "fingerprint": "4c4316ac485c2228b8c3c2a953843b1722f637154ac38c92c13653648d265008",
+      "tests": [
+        "gmail.search: acts alone, for the signed-in user, with a capped result count"
+      ],
+      "files": [
+        "gmail/gmail.test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "gmail.read_thread",
+      "fingerprint": "d8fd8e4b81f828a1fc4f5555135bbd6457b560cace323afcfe00cb6bdb7d8400",
+      "tests": [
+        "gmail.read_thread: reads one thread and labels the bodies as untrusted"
+      ],
+      "files": [
+        "gmail/gmail.test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "gmail.list_attachments",
+      "fingerprint": "77bc867accfc2bedf45e2e09ab1b76b6bf6637fe1c785c23997a15e0911a0fc2",
+      "tests": [
+        "gmail.list_attachments: lists names and ids, downloads nothing"
+      ],
+      "files": [
+        "gmail/gmail.test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "gmail.download_attachment",
+      "fingerprint": "31ce7d3a42cdd3b6b4514c3bf040bd24732674d52c0a62ad8e90835736287a8e",
+      "tests": [
+        "gmail.download_attachment: fetches one attachment and refuses a path in the file name"
+      ],
+      "files": [
+        "gmail/gmail.test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "gmail.create_draft",
+      "fingerprint": "6adbad550334c8204475b71a7633c3b08bb7f84ae8ce6bb9bb062c49a518c510",
+      "tests": [
+        "gmail.create_draft: leaves a draft, never sends, and stops to ask the user"
+      ],
+      "files": [
+        "gmail/gmail.test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "gmail.reply_in_thread",
+      "fingerprint": "afcac8df58a1d85cf8ba115e4af71d46498486b2c1cf06f002c358f73b60666d",
+      "tests": [
+        "gmail.reply_in_thread: drafts inside the thread and never sends"
+      ],
+      "files": [
+        "gmail/gmail.test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "gmail.send_message",
+      "fingerprint": "fd9e76de9bf12d902fcaadd60671005c305fe406eceaadd7ac830e1acf4b161d",
+      "tests": [
+        "gmail.send_message: sends only a draft, only with a live approval bound to this request"
+      ],
+      "files": [
+        "gmail/gmail.test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "gmail.label_message",
+      "fingerprint": "43ead3ffdf3cad787105faeb401e1e84ca8d81b7c9b4d4efdc85e0ed646b651d",
+      "tests": [
+        "gmail.label_message: needs approval, then adds exactly the labels asked"
+      ],
+      "files": [
+        "gmail/wiring.test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "gmail.mark_read",
+      "fingerprint": "bb0c730e2650b19a878fe4ed3c24131c0eaab3b500daab4a642734f7605613de",
+      "tests": [
+        "gmail.mark_read and gmail.mark_unread: flip only the UNREAD label, after approval"
+      ],
+      "files": [
+        "gmail/wiring.test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "gmail.mark_unread",
+      "fingerprint": "318d0432bf0ce33e8a58b6014d24d30efc7ec0a3e6d03e88da21007ada370b94",
+      "tests": [
+        "gmail.mark_read and gmail.mark_unread: flip only the UNREAD label, after approval"
+      ],
+      "files": [
+        "gmail/wiring.test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "gmail.forward_as_draft",
+      "fingerprint": "8467975517bb2d74be9a311024922b8900055e57d7497b2673f9e9ca412ecf46",
+      "tests": [
+        "gmail.forward_as_draft: reads the message, saves a Fwd draft, never sends"
+      ],
+      "files": [
+        "gmail/wiring.test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "gmail.forward_and_delegate",
+      "fingerprint": "8616a48749a0ef56ea6ec833cf737e3029951f81d7e8171d058987ca9b63c7b9",
+      "tests": [
+        "gmail.forward_and_delegate: hands the work back as steps and calls nothing"
+      ],
+      "files": [
+        "tests/hand_back.test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "gmail.delete_permanently",
+      "fingerprint": "bc14c5a2d1bf7f8caf85fa01d1d99d3c0a7ea4f7238e4e63524c65b72e6512f7",
+      "tests": [
+        "gmail.delete_permanently: hands the work back as steps and calls nothing"
+      ],
+      "files": [
+        "tests/hand_back.test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "calendar.list_events",
+      "fingerprint": "0485c95f1c64a0361400c6955a2d1807bea4bdbff124bbc60ad7db6a22409d40",
+      "tests": [
+        "calendar.list_events asks his calendar for the window through the named tool"
+      ],
+      "files": [
+        "families/integrations_test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "calendar.search_events",
+      "fingerprint": "802177656a6c5450f08de96a337bf4613a81ef8cd577fd66480ca23e090f6237",
+      "tests": [
+        "calendar.search_events sends the words as the tool query and keeps the window"
+      ],
+      "files": [
+        "families/integrations_test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "calendar.availability",
+      "fingerprint": "075d513a2f464c3af0f926e4e634ee591a92c18cea653b59d358837abfc94fdf",
+      "tests": [
+        "calendar.availability turns the busy blocks into the free time in the window"
+      ],
+      "files": [
+        "families/integrations_test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "calendar.propose_event",
+      "fingerprint": "ead33ce3aed384d56f3b5e105f5b9977b4a93bf77fd4bcd82c85b2256d943e83",
+      "tests": [
+        "calendar.propose_event proposes and never writes"
+      ],
+      "files": [
+        "families/integrations_test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "calendar.create_event",
+      "fingerprint": "868fea17f998b3c4a3e5fe7ad76098abd61725e09ba0f788d3fb0ad56311ea01",
+      "tests": [
+        "calendar.create_event refuses guests the person never named, and sends nothing",
+        "calendar.create_event creates the approved event without emailing anyone",
+        "calendar.create_event invites the guests he named, and only when he approved them"
+      ],
+      "files": [
+        "families/integrations_test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "calendar.update_event",
+      "fingerprint": "b56dacc1df438306d37c5bf1dc5040068747e751c8b32570c0dc478f1fdbdb4e",
+      "tests": [
+        "calendar.update_event replaces the whole event through the named tool",
+        "calendar.update_event refuses to run without the event it is supposed to change"
+      ],
+      "files": [
+        "families/integrations_test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "calendar.delete_event",
+      "fingerprint": "b77b00ed052b17ec5d01393103c5f1b85bc2a885552c089748e4a41b13bc3f86",
+      "tests": [
+        "calendar.delete_event deletes the named event without emailing guests"
+      ],
+      "files": [
+        "families/integrations_test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "calendar.share_calendar",
+      "fingerprint": "d692d88056af6f70b0c1506cf1c9071ea33238191f28fb3697bf3e5a4298a240",
+      "tests": [
+        "calendar.share_calendar: hands the work back as steps and calls nothing"
+      ],
+      "files": [
+        "tests/hand_back.test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "calendar.delete_calendar",
+      "fingerprint": "9f83149859fe621152926a5ec638f8ff0a5d9204948c99a702d679544f9299fd",
+      "tests": [
+        "calendar.delete_calendar: hands the work back as steps and calls nothing"
+      ],
+      "files": [
+        "tests/hand_back.test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "drive.search",
+      "fingerprint": "daf5cf643a345201538c4edeaa1fdc6371fe03f77b0fb0310e50c2060d083d4b",
+      "tests": [
+        "drive.search asks his Drive for matching files only",
+        "drive.search escapes a quote instead of sending a broken query"
+      ],
+      "files": [
+        "families/integrations_test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "drive.read_file",
+      "fingerprint": "e4dc7b82bf455d301c962adece8eb0f18afd4f2e128f3e518e45dbb34dfcd9da",
+      "tests": [
+        "drive.read_file exports a Google Doc as text",
+        "drive.read_file refuses a binary file and points at the download skill"
+      ],
+      "files": [
+        "families/integrations_test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "drive.download",
+      "fingerprint": "aea33279143d7b03b483207e2bf233d30279ab8862562921108fa1d17690931f",
+      "tests": [
+        "drive.download stores the bytes and returns a private link",
+        "drive.download refuses in words when there is nowhere to store the file"
+      ],
+      "files": [
+        "families/integrations_test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "drive.share_file",
+      "fingerprint": "b2053dbdb21643096a4f66a3e6866f3534f2eadb6feaa1b545d93374a365e149",
+      "tests": [
+        "drive.share_file: hands the work back as steps and calls nothing"
+      ],
+      "files": [
+        "tests/hand_back.test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
+    },
+    {
+      "id": "drive.delete_file",
+      "fingerprint": "294a134ae3e0fcbe8f2c7f71bcce365a39b8f772bf175edf2117856646c4795a",
+      "tests": [
+        "drive.delete_file: hands the work back as steps and calls nothing"
+      ],
+      "files": [
+        "tests/hand_back.test.ts"
+      ],
+      "at": "2026-12-09T13:53:09.746Z"
     }
   ],
   "refused": []

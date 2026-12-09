@@ -4,58 +4,85 @@ Every skill that came out of the Studio source, with where it came from and whet
 call it today. Generated from `registry.ts` (`skillCatalog()`), so this table cannot drift from the
 code: re-run `deno run --allow-read --allow-write --allow-env --node-modules-dir=auto _gen_catalog.ts`.
 
-Callable today: **49**. Catalogued but not wired: **2**.
+Registered (test passed): **76**. Blocked by the gate: **0**. Catalogued but not wired: **2**.
 
-| # | skill | family | runner | status | Studio source | needs |
-|---|-------|--------|--------|--------|----------------|-------|
-| 1 | `writing.translate` | writing | model | ported | `supabase/functions/agent/chat_tools_core.ts#translate` | — |
-| 2 | `writing.proofread` | writing | model | ported | `supabase/functions/agent/chat_tools_core.ts#proofread` | — |
-| 3 | `writing.tashkeel` | writing | model | ported | `supabase/functions/agent/chat_tools_core.ts#tashkeel` | — |
-| 4 | `writing.formal_email` | writing | model | ported | `supabase/functions/agent/chat_tools_core.ts#formal_email` | — |
-| 5 | `writing.social_post` | writing | model | ported | `supabase/functions/agent/chat_tools_core.ts#social_post` | — |
-| 6 | `writing.ad_copy` | writing | model | ported | `supabase/functions/agent/chat_tools_core.ts#ad_copy` | — |
-| 7 | `writing.cover_letter` | writing | model | ported | `supabase/functions/agent/chat_tools_core.ts#cover_letter` | — |
-| 8 | `writing.official_request` | writing | model | ported | `supabase/functions/agent/chat_tools_core.ts#official_request` | — |
-| 9 | `writing.application` | writing | model | ported | `supabase/functions/agent/chat_tools_writing.ts#application` | — |
-| 10 | `writing.content_ideas` | writing | model | ported | `supabase/functions/agent/chat_tools_writing.ts#content_ideas` | — |
-| 11 | `document.word` | documents | docgen | ported | `supabase/functions/agent/docx.ts#buildDocx + services/tools/word.js` | — |
-| 12 | `document.excel` | documents | docgen | ported | `supabase/functions/research/xlsx.ts#buildXlsx + services/tools/excel.js` | — |
-| 13 | `document.presentation` | documents | docgen | ported | `supabase/functions/documents/deck.ts#buildRichPptx + services/tools/presentation.js` | — |
-| 14 | `document.pdf` | documents | docgen | ported | `supabase/functions/documents/pdf.ts#buildPdf + services/tools/pdf.js` | network:fonts (Amiri/Naskh fetched from google/fonts at first use) |
-| 15 | `reading.link_summary` | reading | llm | ported | `supabase/functions/link-summary/index.ts` | — |
-| 16 | `reading.pdf_text` | reading | llm | ported | `supabase/functions/pdf-chat/index.ts (text path only)` | — |
-| 17 | `reading.ocr` | reading | llm | ported_needs_key | `supabase/functions/ocr/index.ts` | a vision-capable model in the platform pool (image content parts) |
-| 18 | `reading.invoice_extract` | reading | llm | ported_needs_key | `supabase/functions/invoice-extract/index.ts` | VERYFI_* API keys (Studio used Veryfi OCR + the site-wide monthly cap) |
-| 19 | `cv.write` | cv | llm | ported | `supabase/functions/creative-docs/index.ts#cv_write` | — |
-| 20 | `cv.match` | cv | llm | ported | `supabase/functions/creative-docs/index.ts#cv_match` | — |
-| 21 | `cv.tailor` | cv | llm | ported | `supabase/functions/creative-docs/index.ts#cv_tailor` | — |
-| 22 | `study.summary` | study | llm | ported | `supabase/functions/study/index.ts (summary mode)` | — |
-| 23 | `study.flashcards` | study | llm | ported | `supabase/functions/study/index.ts (flashcards mode)` | — |
-| 24 | `study.quiz` | study | llm | ported | `supabase/functions/study/index.ts (quiz mode)` | — |
-| 25 | `study.explain` | study | llm | ported | `supabase/functions/study/index.ts (explain mode)` | — |
-| 26 | `study.plan` | study | llm | ported | `supabase/functions/study/index.ts (plan mode)` | — |
-| 27 | `research.deep_search` | research | llm | ported_needs_key | `supabase/functions/deep-search/index.ts + research/index.ts` | TAVILY_API_KEY in the function secrets |
-| 28 | `voice.meeting_notes` | voice | llm | ported | `supabase/functions/voice/index.ts (action=meeting) + chat_tools_study_voice.ts` | — |
-| 29 | `voice.voice_summary` | voice | llm | ported | `supabase/functions/voice/index.ts (action=summarize) + chat_tools_study_voice.ts` | — |
-| 30 | `voice.notes` | voice | llm | ported | `supabase/functions/voice/index.ts (action=notes)` | — |
-| 31 | `voice.interview` | voice | llm | ported | `supabase/functions/voice/index.ts (action=interview)` | — |
-| 32 | `design.image_prompt` | design | llm | ported | `supabase/functions/image-prompt/index.ts + services/tools/image-prompt.js` | — |
-| 33 | `design.infographic` | design | llm | ported | `services/tools/infographic.js (JSON contract and validator) + studio/design/infographic.ts (server renderer, written for this project)` | — |
-| 34 | `design.logo_svg` | design | llm | ported | `services/tools/logo_svg.js (prompt) + studio/design/logo.ts (server-side sanitiser, written for this project)` | — |
-| 35 | `montage.plan` | montage | docgen | ported | `supabase/functions/montage/index.ts (quote validation)` | — |
-| 36 | `github.search_repos` | github | llm | ported_needs_key | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 37 | `github.read_file` | github | llm | ported_needs_key | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 38 | `github.list_issues` | github | llm | ported_needs_key | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 39 | `github.list_pull_requests` | github | llm | ported_needs_key | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 40 | `github.open_issue` | github | llm | ported_needs_key | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 41 | `github.comment` | github | llm | ported_needs_key | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 42 | `github.commit_file` | github | llm | ported_needs_key | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
-| 43 | `github.merge_pr` | github | llm | ported_needs_key | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (merge is deliberately absent)` | a connected GitHub account to find the pull request |
-| 44 | `github.create_release` | github | llm | ported_needs_key | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (releases are deliberately absent)` | a connected GitHub account to find the repository |
-| 45 | `github.fork_repo` | github | llm | ported_needs_key | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (forks are deliberately absent)` | a connected GitHub account to find the repository |
-| 46 | `github.delete_branch` | github | llm | ported_needs_key | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (no branch-delete slug exists)` | a connected GitHub account to find the repository |
-| 47 | `github.change_repo_settings` | github | llm | ported_needs_key | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (repo settings are deliberately absent)` | a connected GitHub account to find the repository |
-| 48 | `github.manage_collaborators` | github | llm | ported_needs_key | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (collaborator changes are deliberately absent)` | a connected GitHub account to find the repository |
-| 49 | `github.manage_secrets` | github | llm | ported_needs_key | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (secrets are deliberately absent)` | a connected GitHub account to find the repository |
-| 50 | `design.website` | design | job | needs_adaptation | `supabase/functions/site-builder/index.ts (975 lines) + agent/bridge.ts#build_website` | site_builder_jobs table; preview + publish storage paths; the consent-and-price gate in bridge.ts |
-| 51 | `montage.render` | montage | job | needs_adaptation | `supabase/functions/montage/index.ts + montage-worker/index.ts + _shared/montage/*` | DAYTONA_API_KEY for the account that holds the suly-montage-v1 snapshot (Polt's account today); a montage_jobs queue on this project's credit model (Studio used profiles.credit_balance); the montage + montage-worker functions deployed |
+| # | skill | family | runner | status | state | Studio source | needs |
+|---|-------|--------|--------|--------|-------|----------------|-------|
+| 1 | `writing.translate` | writing | model | ported | live | `supabase/functions/agent/chat_tools_core.ts#translate` | — |
+| 2 | `writing.proofread` | writing | model | ported | live | `supabase/functions/agent/chat_tools_core.ts#proofread` | — |
+| 3 | `writing.tashkeel` | writing | model | ported | live | `supabase/functions/agent/chat_tools_core.ts#tashkeel` | — |
+| 4 | `writing.formal_email` | writing | model | ported | live | `supabase/functions/agent/chat_tools_core.ts#formal_email` | — |
+| 5 | `writing.social_post` | writing | model | ported | live | `supabase/functions/agent/chat_tools_core.ts#social_post` | — |
+| 6 | `writing.ad_copy` | writing | model | ported | live | `supabase/functions/agent/chat_tools_core.ts#ad_copy` | — |
+| 7 | `writing.cover_letter` | writing | model | ported | live | `supabase/functions/agent/chat_tools_core.ts#cover_letter` | — |
+| 8 | `writing.official_request` | writing | model | ported | live | `supabase/functions/agent/chat_tools_core.ts#official_request` | — |
+| 9 | `writing.application` | writing | model | ported | live | `supabase/functions/agent/chat_tools_writing.ts#application` | — |
+| 10 | `writing.content_ideas` | writing | model | ported | live | `supabase/functions/agent/chat_tools_writing.ts#content_ideas` | — |
+| 11 | `document.word` | documents | docgen | ported | live | `supabase/functions/agent/docx.ts#buildDocx + services/tools/word.js` | — |
+| 12 | `document.excel` | documents | docgen | ported | live | `supabase/functions/research/xlsx.ts#buildXlsx + services/tools/excel.js` | — |
+| 13 | `document.presentation` | documents | docgen | ported | live | `supabase/functions/documents/deck.ts#buildRichPptx + services/tools/presentation.js` | — |
+| 14 | `document.pdf` | documents | docgen | ported | live | `supabase/functions/documents/pdf.ts#buildPdf + services/tools/pdf.js` | network:fonts (Amiri/Naskh fetched from google/fonts at first use) |
+| 15 | `reading.link_summary` | reading | llm | ported | live | `supabase/functions/link-summary/index.ts` | — |
+| 16 | `reading.pdf_text` | reading | llm | ported | live | `supabase/functions/pdf-chat/index.ts (text path only)` | — |
+| 17 | `reading.ocr` | reading | llm | ported_needs_key | live | `supabase/functions/ocr/index.ts` | a vision-capable model in the platform pool (image content parts) |
+| 18 | `reading.invoice_extract` | reading | llm | ported_needs_key | live | `supabase/functions/invoice-extract/index.ts` | VERYFI_* API keys (Studio used Veryfi OCR + the site-wide monthly cap) |
+| 19 | `cv.write` | cv | llm | ported | live | `supabase/functions/creative-docs/index.ts#cv_write` | — |
+| 20 | `cv.match` | cv | llm | ported | live | `supabase/functions/creative-docs/index.ts#cv_match` | — |
+| 21 | `cv.tailor` | cv | llm | ported | live | `supabase/functions/creative-docs/index.ts#cv_tailor` | — |
+| 22 | `study.summary` | study | llm | ported | live | `supabase/functions/study/index.ts (summary mode)` | — |
+| 23 | `study.flashcards` | study | llm | ported | live | `supabase/functions/study/index.ts (flashcards mode)` | — |
+| 24 | `study.quiz` | study | llm | ported | live | `supabase/functions/study/index.ts (quiz mode)` | — |
+| 25 | `study.explain` | study | llm | ported | live | `supabase/functions/study/index.ts (explain mode)` | — |
+| 26 | `study.plan` | study | llm | ported | live | `supabase/functions/study/index.ts (plan mode)` | — |
+| 27 | `research.deep_search` | research | llm | ported_needs_key | live | `supabase/functions/deep-search/index.ts + research/index.ts` | TAVILY_API_KEY in the function secrets |
+| 28 | `voice.meeting_notes` | voice | llm | ported | live | `supabase/functions/voice/index.ts (action=meeting) + chat_tools_study_voice.ts` | — |
+| 29 | `voice.voice_summary` | voice | llm | ported | live | `supabase/functions/voice/index.ts (action=summarize) + chat_tools_study_voice.ts` | — |
+| 30 | `voice.notes` | voice | llm | ported | live | `supabase/functions/voice/index.ts (action=notes)` | — |
+| 31 | `voice.interview` | voice | llm | ported | live | `supabase/functions/voice/index.ts (action=interview)` | — |
+| 32 | `design.image_prompt` | design | llm | ported | live | `supabase/functions/image-prompt/index.ts + services/tools/image-prompt.js` | — |
+| 33 | `design.infographic` | design | llm | ported | live | `services/tools/infographic.js (JSON contract and validator) + studio/design/infographic.ts (server renderer, written for this project)` | — |
+| 34 | `design.logo_svg` | design | llm | ported | live | `services/tools/logo_svg.js (prompt) + studio/design/logo.ts (server-side sanitiser, written for this project)` | — |
+| 35 | `montage.plan` | montage | docgen | ported | live | `supabase/functions/montage/index.ts (quote validation)` | — |
+| 36 | `github.search_repos` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 37 | `github.read_file` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 38 | `github.list_issues` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 39 | `github.list_pull_requests` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 40 | `github.open_issue` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 41 | `github.comment` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 42 | `github.commit_file` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github` | a connected GitHub account |
+| 43 | `github.merge_pr` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (merge is deliberately absent)` | a connected GitHub account to find the pull request |
+| 44 | `github.create_release` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (releases are deliberately absent)` | a connected GitHub account to find the repository |
+| 45 | `github.fork_repo` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (forks are deliberately absent)` | a connected GitHub account to find the repository |
+| 46 | `github.delete_branch` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (no branch-delete slug exists)` | a connected GitHub account to find the repository |
+| 47 | `github.change_repo_settings` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (repo settings are deliberately absent)` | a connected GitHub account to find the repository |
+| 48 | `github.manage_collaborators` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (collaborator changes are deliberately absent)` | a connected GitHub account to find the repository |
+| 49 | `github.manage_secrets` | github | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (secrets are deliberately absent)` | a connected GitHub account to find the repository |
+| 50 | `gmail.search` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 51 | `gmail.read_thread` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 52 | `gmail.list_attachments` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 53 | `gmail.download_attachment` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 54 | `gmail.create_draft` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 55 | `gmail.reply_in_thread` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 56 | `gmail.send_message` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 57 | `gmail.label_message` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 58 | `gmail.mark_read` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 59 | `gmail.mark_unread` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 60 | `gmail.forward_as_draft` | gmail | job | ported | live | `skills/gmail/skills.ts` | — |
+| 61 | `gmail.forward_and_delegate` | gmail | llm | ported | live | `skills/gmail/family.ts (forwarding, filters and delegates have no skill and no slug here)` | a connected Gmail account to find the mailbox |
+| 62 | `gmail.delete_permanently` | gmail | llm | ported | live | `skills/gmail/family.ts (permanent delete has no skill and no slug here)` | a connected Gmail account to find the mailbox |
+| 63 | `calendar.list_events` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
+| 64 | `calendar.search_events` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
+| 65 | `calendar.availability` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
+| 66 | `calendar.propose_event` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
+| 67 | `calendar.create_event` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
+| 68 | `calendar.update_event` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
+| 69 | `calendar.delete_event` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar` | a connected Google Calendar account |
+| 70 | `calendar.share_calendar` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.googlecalendar (the ACL tools are deliberately absent)` | a connected Google Calendar account to find the calendar |
+| 71 | `calendar.delete_calendar` | calendar | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.googlecalendar (calendar lifecycle is deliberately absent)` | a connected Google Calendar account to find the calendar |
+| 72 | `drive.search` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive` | a connected Google Drive account |
+| 73 | `drive.read_file` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive` | a connected Google Drive account |
+| 74 | `drive.download` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive` | a connected Google Drive account |
+| 75 | `drive.share_file` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.googledrive (the sharing tools are deliberately absent)` | a connected Google Drive account to find the file |
+| 76 | `drive.delete_file` | drive | llm | ported_needs_key | live | `supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.googledrive (delete is deliberately absent)` | a connected Google Drive account to find the file |
+| 77 | `design.website` | design | job | needs_adaptation | catalog_only | `supabase/functions/site-builder/index.ts (975 lines) + agent/bridge.ts#build_website` | site_builder_jobs table; preview + publish storage paths; the consent-and-price gate in bridge.ts |
+| 78 | `montage.render` | montage | job | needs_adaptation | catalog_only | `supabase/functions/montage/index.ts + montage-worker/index.ts + _shared/montage/*` | DAYTONA_API_KEY for the account that holds the suly-montage-v1 snapshot (Polt's account today); a montage_jobs queue on this project's credit model (Studio used profiles.credit_balance); the montage + montage-worker functions deployed |

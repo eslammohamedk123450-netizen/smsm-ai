@@ -4,10 +4,14 @@
 //     supabase/functions/ai-router/skills/verify/run.ts
 //
 // What it does, in order:
-//   1. finds every `skills/tests/*.test.ts` and runs them in one `deno test` pass, with a JUnit
-//      report so each test's name, file and result can be read back;
+//   1. finds every `skills/tests/*.test.ts`, plus the test files the family lanes keep beside their
+//      own family, and runs them in one `deno test` pass, with a JUnit report so each test's name,
+//      file and result can be read back;
 //   2. attributes each test to a skill by name ("document.word: ..."), and refuses to guess: a test
-//      that names no skill and is not a `gate:` self-test fails the run;
+//      in `tests/` that names no skill and is not a `gate:` self-test fails the run. A family
+//      lane's own test file may also carry family-level tests (a family that refuses with no
+//      connection, the planner's split of reads and writes); they register nothing, and a failure
+//      in one of them means nothing in the run is proven;
 //   3. writes `registry-gate.ts`, which is what `registry.ts` reads. A skill with no test, or with a
 //      failing test, is written as refused and is not offered to the planner;
 //   4. writes `VERIFY.md` (what ran, what passed, what is blocked and why) and `QUEUE.md` (the loop:
@@ -15,11 +19,16 @@
 //
 // `--check` runs everything but writes nothing, and exits non-zero when the committed gate does not
 // match what a fresh run would produce. That is the pre-merge check.
+//
+// While the tests run, the gate is held open: a test that inspects the planner surface (a family
+// lane's "the planner sees these skills, and only the writes are gated") has to see the family it
+// is proving, and that family is not registered yet on the run that first proves it. The real gate
+// is written before this process exits; if the run throws instead, the gate it found is put back.
 import { ALL_CATALOG_ONLY, ALL_SKILLS } from "../all.ts";
 import {
   GATE_VERSION,
   INFRA_TEST_PREFIX,
-  skillIdOfName,
+  skillIdsNamedBy,
   specFingerprint,
   type GateEntry,
   type GateFile,
@@ -27,6 +36,7 @@ import {
 } from "../gate.ts";
 
 const TESTS_DIR = new URL("../tests/", import.meta.url);
+const SKILLS_DIR = new URL("../", import.meta.url);
 const REPO_ROOT = new URL("../../../../../", import.meta.url).pathname.replace(/\/$/, "");
 const GATE_FILE = new URL("../registry-gate.ts", import.meta.url);
 const REPORT_FILE = new URL("../VERIFY.md", import.meta.url);
@@ -71,12 +81,29 @@ function parseJunit(xml: string): Case[] {
   return cases;
 }
 
+/** The family lanes keep their tests beside the family they prove, not in `tests/`. They count for
+ *  the gate exactly like `tests/` does: a test named `<id>: ...` registers that skill. */
+const LANE_TEST_FILES = [
+  "families/github_test.ts",
+  "families/integrations_test.ts",
+  "gmail/gmail.test.ts",
+  "gmail/wiring.test.ts",
+];
+
 function testFiles(): string[] {
-  return [...Deno.readDirSync(TESTS_DIR)]
+  const canonical = [...Deno.readDirSync(TESTS_DIR)]
     .filter((entry) => entry.isFile && entry.name.endsWith(".test.ts"))
-    .map((entry) => new URL(entry.name, TESTS_DIR))
-    .sort((a, b) => a.pathname.localeCompare(b.pathname))
-    .map((url) => url.pathname);
+    .map((entry) => new URL(entry.name, TESTS_DIR).pathname);
+  const lanes = LANE_TEST_FILES.map((name) => new URL(name, SKILLS_DIR).pathname);
+  return [...canonical, ...lanes].sort((a, b) => a.localeCompare(b));
+}
+
+/** The path a test file is recorded under: relative to the skills directory, so the gate can read
+ *  the exact source its fingerprint was taken from wherever that file lives. */
+function skillRelative(file: string): string {
+  const marker = "/skills/";
+  const at = file.indexOf(marker);
+  return at === -1 ? (file.split("/").pop() ?? file) : file.slice(at + marker.length);
 }
 
 async function runTests(files: string[]): Promise<{ cases: Case[]; output: string; code: number; ms: number }> {
@@ -88,6 +115,8 @@ async function runTests(files: string[]): Promise<{ cases: Case[]; output: strin
       "test",
       // The repo's deno.lock covers the app's npm graph too; a test run must not rewrite it.
       "--no-lock",
+      // No deno.json here, so the npm graph has to resolve the same way CI resolves it.
+      "--node-modules-dir=auto",
       "--allow-read",
       "--allow-write",
       "--allow-env",
@@ -138,7 +167,34 @@ if (files.length === 0) {
 }
 
 const ids = ALL_SKILLS.map((skill) => skill.id);
-const { cases, output, code, ms } = await runTests(files);
+
+/** Every skill registered, for the length of one test run. Never committed: the runner replaces it
+ *  with the real gate before it exits, and puts the previous gate back if the run throws. */
+function openGateSource(): string {
+  const now = new Date().toISOString();
+  const open: GateFile = {
+    version: GATE_VERSION,
+    generatedAt: now,
+    runMs: 0,
+    deno: Deno.version.deno,
+    verified: ALL_SKILLS.map((skill) => ({ id: skill.id, fingerprint: "bootstrap", tests: [], files: [], at: now })),
+    refused: [],
+  };
+  return gateSource(open);
+}
+
+const previousGate = Deno.readTextFileSync(GATE_FILE);
+let cases: Case[] = [];
+let output = "";
+let code = 0;
+let ms = 0;
+try {
+  Deno.writeTextFileSync(GATE_FILE, openGateSource());
+  ({ cases, output, code, ms } = await runTests(files));
+} catch (error) {
+  Deno.writeTextFileSync(GATE_FILE, previousGate);
+  throw error;
+}
 
 const infra = cases.filter((item) => item.name.startsWith(INFRA_TEST_PREFIX));
 const infraFailures = infra.filter((item) => item.failure !== null);
@@ -151,18 +207,30 @@ if (cases.length === 0) {
 }
 const skillCases = cases.filter((item) => !item.name.startsWith(INFRA_TEST_PREFIX));
 
-const unattributed = skillCases.filter((item) => skillIdOfName(item.name, ids) === null);
-if (unattributed.length > 0) {
+const unattributed = skillCases.filter((item) => skillIdsNamedBy(item.name, ids).length === 0);
+
+// A test in `tests/` must name the skill it proves: there is no other reason for it to exist.
+const anonymous = unattributed.filter((item) => skillRelative(item.file).startsWith("tests/"));
+if (anonymous.length > 0) {
   console.error("these tests name no skill, so they prove nothing about one:");
-  for (const item of unattributed) console.error(`  - ${item.name}`);
+  for (const item of anonymous) console.error(`  - ${item.name}`);
   console.error('name a test after the skill it proves: "<skill.id>: <what it proves>"');
   Deno.exit(2);
 }
 
+// A lane's own test file may also carry family-level tests. They register no skill, but they are
+// still proof: if one fails, the run proved nothing and every skill is refused as infra_failed.
+const familyCases = unattributed.filter((item) => !skillRelative(item.file).startsWith("tests/"));
+for (const item of familyCases) {
+  if (item.failure !== null) infraFailures.push(item);
+}
+
 const bySkill = new Map<string, Case[]>();
 for (const item of skillCases) {
-  const id = skillIdOfName(item.name, ids)!;
-  bySkill.set(id, [...(bySkill.get(id) ?? []), item]);
+  // A test may prove more than one skill: it counts for each one it names.
+  for (const id of skillIdsNamedBy(item.name, ids)) {
+    bySkill.set(id, [...(bySkill.get(id) ?? []), item]);
+  }
 }
 
 const verified: GateEntry[] = [];
@@ -188,8 +256,8 @@ for (const skill of ALL_SKILLS) {
   }
   // Which files proved it, by basename: the gate records them so a later freshness check reads
   // exactly the sources this fingerprint was taken from, instead of guessing from the test names.
-  const files = [...new Set(own.map((item) => item.file.split("/").pop() ?? item.file))].sort();
-  const sources = files.map((name) => Deno.readTextFileSync(new URL(name, TESTS_DIR)));
+  const files = [...new Set(own.map((item) => skillRelative(item.file)))].sort();
+  const sources = files.map((name) => Deno.readTextFileSync(new URL(name, SKILLS_DIR)));
   verified.push({ id: skill.id, fingerprint: specFingerprint(skill, sources), tests, files, at });
 }
 
@@ -213,6 +281,7 @@ const report: string[] = [
   `- run at: ${gate.generatedAt}`,
   `- deno: ${gate.deno}`,
   `- tests: ${totalTests} (${failedTests.length} failed) in ${gate.runMs} ms`,
+  `- family-level tests, which prove a family and register no skill: ${familyCases.length}`,
   `- skills defined: ${ALL_SKILLS.length} callable candidates + ${ALL_CATALOG_ONLY.length} catalogued only`,
   `- registered (tests passed): **${verified.length}**`,
   `- refused: **${refused.length}**`,
@@ -251,6 +320,8 @@ report.push(
 const queue = [...ALL_SKILLS.filter((skill) => !verified.some((entry) => entry.id === skill.id))];
 
 if (checkOnly) {
+  // --check writes nothing: put the gate it found back before it answers.
+  Deno.writeTextFileSync(GATE_FILE, previousGate);
   const committed = committedGate();
   const same = committed !== null &&
     JSON.stringify(committed.verified.map((entry) => [entry.id, entry.fingerprint])) ===
@@ -279,7 +350,6 @@ if (checkOnly) {
   Deno.exit(0);
 }
 
-Deno.writeTextFileSync(GATE_FILE, gateSource(gate));
 Deno.writeTextFileSync(REPORT_FILE, report.join("\n") + "\n");
 Deno.writeTextFileSync(
   QUEUE_FILE,
@@ -304,6 +374,11 @@ Deno.writeTextFileSync(
       return `${index + 1}. \`${skill.id}\` - ${skill.family} (${state})`;
     }).join("\n") + "\n"),
 );
+
+// The gate is written last, so the file on disk stays the bootstrap gate for as short a time as
+// possible. A hard kill between the bootstrap write and this line leaves it behind; `--check` and
+// skills_verify.ts both flag such a gate, and `git status` shows the generated file modified.
+Deno.writeTextFileSync(GATE_FILE, gateSource(gate));
 
 console.log(output.trimEnd());
 console.log("");

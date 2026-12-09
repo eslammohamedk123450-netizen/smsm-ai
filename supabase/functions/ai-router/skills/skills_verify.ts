@@ -56,7 +56,7 @@ check("catalog rows carry provenance", skillCatalog().every((row) => typeof row.
 
 // 1b. The gate is fresh: what is registered is still the code that was tested.
 {
-  const dir = new URL("./tests/", import.meta.url);
+  const dir = new URL("./", import.meta.url);
   const stale = SKILLS.filter((skill) => {
     const entry = SKILL_GATE.verified.find((item) => item.id === skill.id);
     if (!entry) return true;

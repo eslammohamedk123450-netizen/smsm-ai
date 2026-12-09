@@ -50,18 +50,39 @@ export interface GateFile {
 
 export const GATE_VERSION = 1;
 
-/** A test proves a skill by naming it: "document.word: builds a real docx". */
+/** A test proves a skill by naming it: "document.word: builds a real docx". Two of the family lanes
+ *  wrote "<id> <what it proves>" without the colon, so the id may be followed by a colon or a space,
+ *  and a name may prove more than one skill: "gmail.mark_read and gmail.mark_unread: flip only the
+ *  UNREAD label" proves both. */
 export const SKILL_TEST_SEPARATOR = ": ";
 
 /** Tests named with this prefix prove the gate itself, not a skill. */
 export const INFRA_TEST_PREFIX = "gate: ";
 
-/** The skill a test name belongs to, or null when it names none. */
-export function skillIdOfName(name: string, ids: Iterable<string>): string | null {
-  for (const id of ids) {
-    if (name.startsWith(id + SKILL_TEST_SEPARATOR)) return id;
+/**
+ * The skills a test name proves. A name proves a skill when the id starts the name or follows
+ * " and ", and is followed by a colon or a space. The longest ids are tried first, so a shorter id
+ * never claims a name a longer one already covers, and an id that is only a prefix of a longer word
+ * ("document.words") proves nothing.
+ */
+export function skillIdsNamedBy(name: string, ids: Iterable<string>): string[] {
+  const found: string[] = [];
+  for (const id of [...ids].sort((a, b) => b.length - a.length)) {
+    const at = name.indexOf(id);
+    if (at === -1) continue;
+    const before = name.slice(0, at);
+    if (before !== "" && !before.endsWith(" and ")) continue;
+    const next = name.slice(at + id.length, at + id.length + 1);
+    if (next !== ":" && next !== " ") continue;
+    if (found.some((taken) => taken.startsWith(id))) continue;
+    found.push(id);
   }
-  return null;
+  return found;
+}
+
+/** The one skill a test name belongs to, or null when it names none. */
+export function skillIdOfName(name: string, ids: Iterable<string>): string | null {
+  return skillIdsNamedBy(name, ids)[0] ?? null;
 }
 
 /**
