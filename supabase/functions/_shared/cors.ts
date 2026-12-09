@@ -1,5 +1,7 @@
 const DEFAULT_WEB_ORIGIN = "https://eslammohamedk123450-netizen.github.io";
-const DEFAULT_PRODUCTION_ORIGINS = ["https://suly.cloud", "https://ai.suly.cloud"];
+// The app now serves from its own custom domain; every edge function call from it was blocked by
+// CORS until this origin was listed, which is what made the skills list (and everything else) fail.
+const DEFAULT_PRODUCTION_ORIGINS = ["https://suly.cloud", "https://ai.suly.cloud", "https://solina.suly.cloud"];
 const DEFAULT_ALLOWED_HEADERS = "authorization, x-client-info, apikey, content-type, cache-control, x-supabase-api-version, x-requested-with, x-suly-health-check-secret";
 const DEFAULT_ALLOWED_METHODS = "POST, OPTIONS";
 
