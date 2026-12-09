@@ -83,3 +83,54 @@ gate lands, `live()` reads the gate's live set and nothing else in the loop chan
 `staged_loop_test.ts`: nine scenarios, a scripted fake model and a fake surface, no key and no
 network. Each one was checked by mutation: removing the behaviour it asserts makes that test fail
 (see the mutation table in the lane report).
+
+## Wiring and the switch
+
+The loop is reachable only through one switch, `agent/staged_flag.ts`:
+
+- `STAGED_LOOP_USERS` holds a comma-separated list of user ids, or `*`. Absent, empty, `off`, `0`,
+  `false` or `no` means off, and that is the default in every environment.
+- `stagedLoopEnabled(userId)` is the only thing `index.ts` reads to decide. Flipping it for one
+  account is adding that id; rolling back is removing it. Nothing else has to change either way.
+
+`index.ts` asks the switch right after the user message is known and before intent detection:
+
+- **off** — the block is skipped. The only new work is one environment read, and the loop's modules
+  are never imported (they are dynamic imports inside the block), so nothing loads and today's path
+  runs exactly as it does now.
+- **on** — `stagedTurnFor` runs the whole turn. Its words are persisted with `persistAssistantText`
+  and finalized with `finishAiRequest`, and the response carries `staged_loop: true`,
+  `staged_status` and `staged_model_calls`. Streaming requests get the same text through
+  `sseTextResponse`.
+- **a failure inside the loop** — `stagedTurnFor` never throws: it returns
+  `STAGED_TURN_ERROR` (honest words, no claim) and the turn ends with `staged_status: "error"`.
+  An empty answer is never sent, and the old path is not silently retried behind the user's back.
+
+Internal Brain worker calls are excluded from the switch: they keep their own path.
+
+### What the loop is given
+
+| Dependency | Where it comes from |
+| --- | --- |
+| skills | `live_skills.ts` over the registry: live only, blocked ids refused by id |
+| model | `modelFromLlm`: one `providerCompletion` per stage, completion capped at 1600 tokens here as well as in the loop |
+| connected app | `composioConnectedApp` over `runComposioTool`, one reviewed slug per integration and tool |
+
+The reviewed connected-app table today:
+
+| integration:tool | slug | evidence it may claim |
+| --- | --- | --- |
+| googlecalendar:read | GOOGLECALENDAR_EVENTS_LIST | read, content |
+| googlecalendar:write | GOOGLECALENDAR_CREATE_EVENT | created |
+| googledrive:read | GOOGLEDRIVE_FIND_FILE | read, content |
+
+Anything else, gmail included, is refused in words by the adapter: there is no reviewed slug to
+call yet. The permission gate still runs first, so a gmail write stops at `needs_approval` rather
+than reaching the adapter at all.
+
+### Known gaps while it is on
+
+- No credit accounting on the staged path: the turn is finalized but its tokens are not settled.
+- The loop sees the current message plus the last four user turns as context, not the full thread.
+- Google Calendar has no `google_calendar` model capability row yet (that constraint is the
+  calendar lane's), so a calendar request adds no capability in `index.ts`.

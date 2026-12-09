@@ -34,6 +34,7 @@ import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoop
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
 import { resolveRoutingMode } from "./agent/routing_mode.ts";
+import { STAGED_TURN_ERROR, stagedLoopEnabled } from "./agent/staged_flag.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
 import { resolveSulyProfileKey } from "./agent/suly_profile_routing.ts";
 import { getAgentReservationCallCount } from "./agent/agent_budget_policy.ts";
@@ -813,6 +814,44 @@ async function handleRequest(req: Request): Promise<Response> {
   const detectedConnectorRequest = detectComposioToolkitRequestFromConversation(originalUserInstruction, previousUserMessages);
   const detectedMultiReadToolkits = detectComposioMultiReadRequest(originalUserInstruction);
   let latestUserMessage = originalUserInstruction;
+
+  // The staged agent loop (agent/staged_turn.ts), behind one switch (agent/staged_flag.ts), off by
+  // default. With the switch off this block is skipped and everything below runs exactly as it does
+  // today; the loop's modules are imported inside it, so a turn that does not use the loop never
+  // loads them. With the switch on, the loop runs the whole turn and its words are the answer. A
+  // failure inside it is honest words, never an empty answer and never a silent success.
+  if (!internalBrainCall && stagedLoopEnabled(user.id)) {
+    let staged: { text: string; status: string; modelCalls: number } | null = null;
+    try {
+      const [{ stagedTurnFor }, skillLlm] = await Promise.all([
+        import("./agent/staged_turn.ts"),
+        import("./skills/lib/llm.ts"),
+      ]);
+      const outcome = await stagedTurnFor({
+        userId: user.id,
+        request: latestUserMessage,
+        history: previousUserMessages.slice(-4),
+        supabase,
+        llm: (options) => skillLlm.providerCompletion(supabase, options),
+        log: (event) => console.log(JSON.stringify({ fn: "ai-router", staged: true, ...event })),
+      });
+      if (outcome) staged = { text: outcome.text, status: outcome.status, modelCalls: outcome.modelCalls };
+    } catch (error) {
+      console.error(JSON.stringify({ fn: "ai-router", staged_loop_failed: String(error).slice(0, 300) }));
+      staged = { text: STAGED_TURN_ERROR, status: "error", modelCalls: 0 };
+    }
+    if (staged) {
+      const info = {
+        staged_loop: true,
+        staged_status: staged.status,
+        staged_model_calls: staged.modelCalls,
+      };
+      const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, null, staged.text);
+      await finishAiRequest("completed", messageId, messageId ? null : staged.text, info);
+      if (body.stream === true) return sseTextResponse(staged.text, info, req);
+      return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content: staged.text } }] } }, 200, req);
+    }
+  }
   // "The mind thinks first": a zero-token internal decision made before any
   // response or orchestration. It is never surfaced to the user.
   // Internal Brain jobs use the same intent classifier as every other request;
@@ -835,8 +874,12 @@ async function handleRequest(req: Request): Promise<Response> {
   const basicChatOnly = !internalBrainCall && executionMode === "chat";
   const requestedConnector = executionMode === "agent" && !internalBrainCall ? detectedConnectorRequest : null;
   const requestedMultiReadToolkits = executionMode === "agent" && !internalBrainCall ? detectedMultiReadToolkits : null;
+  // Google Calendar is a connectable toolkit, but model capability selection has no google_calendar
+  // row yet (that constraint is the calendar lane's). Until it lands, a calendar request adds no
+  // capability, so it falls back to the skills path instead of filtering every model out.
   const connectorCapabilities: ModelCapability[] = (requestedMultiReadToolkits ?? (requestedConnector ? [requestedConnector.toolkit] : []))
-    .map((toolkit) => toolkit === "googledrive" ? "google_drive" : toolkit);
+    .flatMap((toolkit): ModelCapability[] =>
+      toolkit === "googledrive" ? ["google_drive"] : toolkit === "googlecalendar" ? [] : [toolkit]);
   const requiredCapabilities: ModelCapability[] = [
     "chat",
     ...connectorCapabilities,
