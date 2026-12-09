@@ -7,6 +7,7 @@ import { activationOutcomeMessage, parseActivationCommand, shouldReportActivatio
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "../_shared/feature_flags.ts";
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
 import { buildSulyIdentityContext, containsHimsReference, getIdentityAnswer, getSulyProductAnswer, INACTIVE_UNKNOWN_ANSWER, sanitizeContextText } from "../_shared/identity_context.ts";
+import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift } from "../_shared/egyptian_persona.ts";
 import { buildLearnedSkillsContext, extractExplicitSkillLearningRequest, makeSkillTitle, searchLearnedSkills, storeLearnedSkillCandidate } from "../_shared/learned_skills.ts";
 import { normalizeFeatureKey } from "../_shared/prompt_keys.ts";
 import { capabilityDeclaredByAnyModel, capabilityForMime, supportsModelCapabilities, type ModelCapability } from "../_shared/model_capabilities.ts";
@@ -144,6 +145,8 @@ type Candidate = {
   usageCallKey?: string;
   usageReported?: boolean;
   finishReason?: string | null;
+  /** Machine-parsed calls (planner, reviewer, plan repair) opt out of the persona layer. */
+  personaEnabled?: boolean;
 };
 type ReadyCandidate = Candidate & {
   controller: AbortController;
@@ -282,6 +285,13 @@ async function openCandidate(candidate: Candidate, controller: AbortController):
   const modelTimeout = Number(candidate.model.response_timeout_ms) || 15000;
   const timeoutMs = providerStreamTimeoutMs(providerTimeout, modelTimeout, longGeneration);
   const startedAtMs = Date.now();
+  // The Egyptian persona layer is attached here and nowhere else: every model,
+  // provider, tier, fallback and continuation reaches the provider through this
+  // call, so a model added to the registry tomorrow inherits the layer without
+  // touching this file. Only calls whose output is parsed as JSON opt out.
+  const outgoingMessages = candidate.personaEnabled === false
+    ? candidate.requestMessages
+    : applyEgyptianPersona(candidate.requestMessages);
   let timeoutTriggered = false;
   const timeoutId = setTimeout(() => {
     timeoutTriggered = true;
@@ -293,7 +303,7 @@ async function openCandidate(candidate: Candidate, controller: AbortController):
       headers: { "Authorization": `Bearer ${candidate.apiKey}`, "Content-Type": "application/json", "Accept": "text/event-stream, application/json" },
       body: JSON.stringify({
         model: candidate.model.model_identifier,
-        messages: candidate.requestMessages,
+        messages: outgoingMessages,
         temperature: candidate.temperature,
         max_tokens: candidate.maxTokens,
         stream: true,
@@ -1991,7 +2001,7 @@ async function handleRequest(req: Request): Promise<Response> {
     ];
     const dagRequestMessages = providerMessagesForModel(dagMessages, []);
     for (const baseCandidate of dagPlannerCandidates) {
-      const candidate: Candidate = { ...baseCandidate, requestMessages: dagRequestMessages, temperature: 0, maxTokens: 1200, inputTokens: 0, outputTokens: 0, usageStepKey: "dag-planner", usageAttemptNo: 1 };
+      const candidate: Candidate = { ...baseCandidate, requestMessages: dagRequestMessages, temperature: 0, maxTokens: 1200, inputTokens: 0, outputTokens: 0, usageStepKey: "dag-planner", usageAttemptNo: 1, personaEnabled: false };
       const ready = await firstReady([candidate], settings.freeRaceTimeoutMs, recordAttempt, countModelStarts, req.signal);
       if (!ready) continue;
       const planned = await collectCandidate(ready, 12000, req.signal);
@@ -2692,6 +2702,7 @@ ${evidenceDigest}`]
         usageStepKey: `agent-loop-planner-${step}`,
         usageAttemptNo: Math.max(1, plannerAttemptCount),
         requestMessages,
+        personaEnabled: false,
         temperature: 0.1,
         maxTokens: agentPlannerMaxTokens,
         inputTokens: 0,
@@ -2758,6 +2769,7 @@ ${evidenceDigest}`]
                 usageStepKey: `agent-loop-planner-${step}`,
                 usageAttemptNo: Math.max(1, plannerAttemptCount),
                 requestMessages: repairMessages,
+                personaEnabled: false,
                 temperature: 0.1,
                 maxTokens: agentPlannerMaxTokens,
                 inputTokens: 0,
@@ -3470,7 +3482,7 @@ ${evidenceDigest}`]
         for (const pool of skipModelReview ? [] : reviewerPools) {
           for (const baseCandidate of pool.candidates) {
             if (agentCancellationObserved || await checkAgentCancellation()) { agentCancellationObserved = true; break; }
-            const candidate: Candidate = { ...baseCandidate, requestMessages: providerMessagesForModel(reviewMessages, []), temperature: 0, maxTokens: 500, inputTokens: 0, outputTokens: 0 };
+            const candidate: Candidate = { ...baseCandidate, requestMessages: providerMessagesForModel(reviewMessages, []), temperature: 0, maxTokens: 500, inputTokens: 0, outputTokens: 0, personaEnabled: false };
             const ready = await firstReady([candidate], pool.timeoutMs, recordAttempt, countModelStarts, req.signal);
             if (!ready) continue;
             const collected = await collectCandidate(ready, 2000, req.signal);
@@ -3696,6 +3708,7 @@ ${evidenceDigest}`]
         : null,
       model_calls: modelInvocationCount,
       total_ms: Date.now() - startedAt,
+      persona: describeEgyptianDrift(detectEgyptianDrift(content)),
       ...(internalBrainCall ? { usage: { input_tokens: plannerInputTokens + summarizerInputTokens + reviewerInputTokens, output_tokens: plannerOutputTokens + summarizerOutputTokens + reviewerOutputTokens } } : {}),
       billing,
       user_metadata: userMetadata,
@@ -4102,6 +4115,7 @@ ${evidenceDigest}`]
               billing_estimated: !allUsageReported,
             },
             provider_finish_reason: activeCandidate.finishReason ?? null,
+            persona: describeEgyptianDrift(detectEgyptianDrift(fullContent)),
             model_calls: modelInvocationCount,
             continuation: {
               attempts: continuationCount,
@@ -4184,6 +4198,7 @@ ${evidenceDigest}`]
       },
       output_guard: collected.reason,
       provider_finish_reason: winner.finishReason ?? null,
+      persona: describeEgyptianDrift(detectEgyptianDrift(content)),
       model_calls: modelInvocationCount,
       first_chunk_ms: Date.now() - startedAt,
       total_ms: Date.now() - startedAt,
