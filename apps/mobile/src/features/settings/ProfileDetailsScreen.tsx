@@ -15,6 +15,7 @@ import { resolveAccountName } from "./display-name";
 import { describeProfileSaveOutcome } from "./profile-save-outcome";
 import { addUserFact, deleteUserFact, listUserFacts, MAX_USER_FACTS, USER_FACT_MAX_LENGTH, type UserFact } from "./user-facts";
 import { integrationService, type ToolkitStatus } from "../integrations/integration-service";
+import { mintTelegramHandoff, readTelegramLink, unlinkTelegram, type TelegramLinkState } from "./telegram-link";
 
 const TOOLKIT_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
   gmail: "mail-outline",
@@ -58,6 +59,9 @@ export default function ProfileDetailsScreen() {
   const [connections, setConnections] = useState<ToolkitStatus[]>([]);
   const [connectionsLoading, setConnectionsLoading] = useState(true);
   const [vaultSlots, setVaultSlots] = useState<number | null>(null);
+  const [telegram, setTelegram] = useState<TelegramLinkState>({ linked: false, username: null, firstName: null, linkedAt: null });
+  const [telegramLoading, setTelegramLoading] = useState(true);
+  const [telegramBusy, setTelegramBusy] = useState(false);
   const name = resolveAccountName(user?.user_metadata?.full_name, profileFullName) ?? "Suly";
   const avatarUrl = typeof user?.user_metadata?.avatar_url === "string" ? user.user_metadata.avatar_url : null;
 
@@ -101,9 +105,50 @@ export default function ProfileDetailsScreen() {
       } catch {
         if (!cancelled) setVaultSlots(null);
       }
+      try {
+        const link = await readTelegramLink();
+        if (!cancelled) setTelegram(link);
+      } catch {
+        if (!cancelled) setTelegram({ linked: false, username: null, firstName: null, linkedAt: null });
+      } finally {
+        if (!cancelled) setTelegramLoading(false);
+      }
     })();
     return () => { cancelled = true; };
   }, []);
+
+  // One tap: the app asks the bot function for a single-use code and opens Telegram on it, so the
+  // person types nothing and the bot binds the account itself. When the account is already bound,
+  // the same row offers to unlink instead of minting another code.
+  const handleTelegramRow = async () => {
+    if (telegramBusy || telegramLoading) return;
+    setTelegramBusy(true);
+    try {
+      if (telegram.linked) {
+        await unlinkTelegram();
+        setTelegram({ linked: false, username: null, firstName: null, linkedAt: null });
+        show(isArabic ? "فكينا ربط تليجرام." : "Telegram is unlinked.", "success");
+        return;
+      }
+      const outcome = await mintTelegramHandoff();
+      if (outcome.kind === "opened") {
+        show(isArabic ? "فتحنا تليجرام. اضغط ابدأ والبوت هيربط الحساب." : "Telegram is open. Tap Start and the bot links the account.", "success");
+      } else if (outcome.kind === "rate_limited") {
+        show(
+          outcome.retryAfterMinutes
+            ? (isArabic ? `محاولات كتير في وقت قصير. جرّب تاني بعد ${outcome.retryAfterMinutes} دقيقة.` : `Too many attempts. Try again in ${outcome.retryAfterMinutes} minutes.`)
+            : (isArabic ? "محاولات كتير في وقت قصير. جرّب تاني بعد شوية." : "Too many attempts in a short time. Try again shortly."),
+          "error",
+        );
+      } else {
+        show(isArabic ? "تعذر فتح البوت دلوقتي. جرّب تاني." : "Could not open the bot right now. Try again.", "error");
+      }
+    } catch {
+      show(isArabic ? "تعذر الاتصال بالبوت دلوقتي. جرّب تاني." : "Could not reach the bot right now. Try again.", "error");
+    } finally {
+      setTelegramBusy(false);
+    }
+  };
 
   const factsErrorMessage = (cause: unknown) => {
     const message = cause instanceof Error ? cause.message : "";
@@ -252,6 +297,30 @@ export default function ProfileDetailsScreen() {
             </Pressable>
           ))}
         </View>
+
+        <Text style={styles.section}>{isArabic ? "تواصل مع البوت" : "Talk to the bot"}</Text>
+        <Pressable onPress={() => void handleTelegramRow()} disabled={telegramBusy || telegramLoading} style={[styles.infoRow, { flexDirection: isArabic ? "row-reverse" : "row" }]} accessibilityRole="button" accessibilityLabel={isArabic ? "ربط تليجرام" : "Telegram link"}>
+          <View style={styles.botIcon}>
+            <Ionicons name="paper-plane" size={17} color={colors.primary} />
+          </View>
+          <View style={[styles.infoCopy, { alignItems: isArabic ? "flex-end" : "flex-start" }]}> 
+            <Text style={styles.infoValue}>
+              {telegram.linked
+                ? (isArabic ? "تليجرام مربوط" : "Telegram connected")
+                : (isArabic ? "اربط تليجرام" : "Connect Telegram")}
+            </Text>
+            <Text style={styles.infoHint}>
+              {telegramLoading
+                ? (isArabic ? "بنشوف حالة الربط…" : "Checking the link…")
+                : telegram.linked
+                  ? (isArabic ? "اضغط لفك الربط. البوت مش هيعرفك بعدها." : "Tap to unlink. The bot stops recognising you after that.")
+                  : (isArabic ? "بضغطة واحدة: بنفتح البوت، وهو يربط الحساب لوحده." : "One tap: we open the bot and it binds the account itself.")}
+            </Text>
+          </View>
+          {telegramBusy || telegramLoading
+            ? <ActivityIndicator size="small" color={colors.primary} />
+            : <Ionicons name={telegram.linked ? "close-circle-outline" : (isArabic ? "chevron-back" : "chevron-forward")} size={19} color={colors.textMuted} />}
+        </Pressable>
 
         <Text style={styles.section}>{isArabic ? "معلومات الحساب" : "Account details"}</Text>
         <View style={styles.listCard}>
@@ -405,6 +474,7 @@ const createStyles = (colors: ThemePalette, isArabic: boolean) => StyleSheet.cre
   accountRow: { minHeight: 58, alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 12 },
   accountRowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider },
   accountIcon: { width: 36, height: 36, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  botIcon: { width: 34, height: 34, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceElevated },
   accountCopy: { flex: 1, gap: 2 },
   accountName: { color: colors.textPrimary, fontSize: 14, fontWeight: "700", textAlign: isArabic ? "right" : "left" },
   accountState: { color: colors.textMuted, fontSize: 12, textAlign: isArabic ? "right" : "left" },
