@@ -153,6 +153,22 @@ Deno.test("the fold never hides a step that ended badly", () => {
   check(view.hidden === 12 - 6, `hidden: ${view.hidden}`);
 });
 
+Deno.test("a long errand shows its latest work, not only its first step", () => {
+  const stream = new StepStream();
+  stream.push({ stage: "thinking", line: "بفكر في الطلب الأول", status: "done" });
+  stream.push({ stage: "planning", line: "بختار الخطوات اللي هتنفّذ", status: "done" });
+  for (let index = 0; index < 6; index += 1) {
+    stream.push({ stage: "acting", line: `بخلص الخطوة رقم ${index + 1}`, status: "done" });
+  }
+  stream.push({ stage: "reviewing", line: "براجع الرد قبل ما أبعته", status: "done" });
+  const view = stream.forUi();
+  check(view.rows.length === STEP_LIMITS.rows, `rows: ${view.rows.length}`);
+  check(view.rows.some((row) => row.line === "بخلص الخطوة رقم 6"), "the newest work step is behind the fold");
+  check(view.rows.some((row) => row.line === "براجع الرد قبل ما أبعته"), "the last row is behind the fold");
+  check(view.rows[0].line === "بفكر في الطلب الأول", "the view no longer says where the turn started");
+  check(view.hidden === 9 - 6, `hidden: ${view.hidden}`);
+});
+
 Deno.test("the fold always keeps the last row", () => {
   const stream = new StepStream();
   const line = "بجهز الحاجة اللي طلبتها مني";
