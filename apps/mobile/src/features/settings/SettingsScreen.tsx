@@ -15,6 +15,7 @@ import { chatService, type Conversation } from "../chat/chat-service";
 import { useSulyTheme, type ThemeMode } from "../../theme/ThemeProvider";
 import { supabase } from "../../lib/supabase/client";
 import { useAppLocale, type AppLanguage } from "../../theme/LocaleProvider";
+import { resolveAccountName } from "./display-name";
 
 export default function SettingsScreen() {
   const { user, profileFullName } = useAuth();
@@ -140,7 +141,7 @@ export default function SettingsScreen() {
     return entry.source || (isArabic ? "معاملة رصيد" : "Credit transaction");
   };
 
-  const name = profileFullName?.trim() || "Suly";
+  const name = resolveAccountName(user?.user_metadata?.full_name, profileFullName) ?? "Suly";
   const avatarUrl = typeof user?.user_metadata?.avatar_url === "string" ? user.user_metadata.avatar_url : null;
   const back = () => { if (router.canGoBack()) router.back(); else router.replace("/home"); };
 

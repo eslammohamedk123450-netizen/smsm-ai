@@ -11,6 +11,7 @@ import { useSulyTheme } from "../../theme/ThemeProvider";
 import { useAppLocale } from "../../theme/LocaleProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { supabase } from "../../lib/supabase/client";
+import { resolveAccountName } from "./display-name";
 
 export default function ProfileDetailsScreen() {
   const { user, profileFullName, logout } = useAuth();
@@ -25,9 +26,7 @@ export default function ProfileDetailsScreen() {
   const [logoutVisible, setLogoutVisible] = useState(false);
   const [deleteRequestVisible, setDeleteRequestVisible] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
-  const name = profileFullName?.trim()
-    || (typeof user?.user_metadata?.full_name === "string" ? user.user_metadata.full_name.trim() : "")
-    || "Suly";
+  const name = resolveAccountName(user?.user_metadata?.full_name, profileFullName) ?? "Suly";
   const avatarUrl = typeof user?.user_metadata?.avatar_url === "string" ? user.user_metadata.avatar_url : null;
 
   const saveProfileName = async () => {
@@ -40,12 +39,18 @@ export default function ProfileDetailsScreen() {
     try {
       const { error: authError } = await supabase.auth.updateUser({ data: { full_name: nextName } });
       if (authError) throw authError;
+      // The account name is saved once updateUser succeeds; the profile row is
+      // only a cache of it. A missing or refused profile upsert must not turn a
+      // saved name into a failure message, and the screens read the account
+      // name first, so the new name is already on screen.
       const { error: profileError } = await supabase.rpc("suly_upsert_my_profile", {
         p_email: null,
         p_full_name: nextName,
         p_avatar_url: null,
       });
-      if (profileError) throw profileError;
+      if (profileError) {
+        console.warn("Profile row sync skipped:", profileError.message);
+      }
       setNameEditVisible(false);
       show(isArabic ? "تم تحديث اسم الحساب." : "Account name updated.", "success");
     } catch {
