@@ -60,13 +60,54 @@ trap 'rm -f "$ENV_FILE"' EXIT
   printf 'TELEGRAM_APP_URL=%s\n' "$APP_URL"
 } > "$ENV_FILE"
 
-echo "1/3  setting function secrets (values are not printed)"
+echo "1/4  setting function secrets (values are not printed)"
 supabase secrets set --env-file "$ENV_FILE" --project-ref "$PROJECT_REF"
 
-echo "2/3  deploying the function"
+echo "2/4  deploying the function"
 supabase functions deploy telegram-webhook --project-ref "$PROJECT_REF" --no-verify-jwt
 
-echo "3/3  registering the webhook with Telegram"
+echo "3/4  setting the bot profile: name, description, commands"
+TELEGRAM_TOKEN="$TOKEN" python3 - <<'PY_PROFILE'
+import json, os, urllib.parse, urllib.request
+
+token = os.environ["TELEGRAM_TOKEN"]
+NAME = "سولينا"
+SHORT = "سولينا، مساعد smsm-ai على تليجرام."
+DESCRIPTION = (
+    "سولينا، مساعدك في smsm-ai: اسأل وأنا أرد عليك بنفس ذاكرة حسابك ومهاراته. "
+    "اضغط Start واربط حسابك مرة واحدة، وبعدها كل حاجة من هنا."
+)
+COMMANDS = [
+    {"command": "new", "description": "محادثة جديدة"},
+    {"command": "link", "description": "ربط حسابك"},
+    {"command": "account", "description": "الحساب المربوط"},
+    {"command": "unlink", "description": "فصل الحساب"},
+    {"command": "help", "description": "اللي أقدر أعمله"},
+]
+
+
+def call(method, **fields):
+    data = {}
+    for key, value in fields.items():
+        data[key] = json.dumps(value, ensure_ascii=False) if isinstance(value, (list, dict)) else value
+    body = urllib.parse.urlencode(data).encode()
+    request = urllib.request.Request(f"https://api.telegram.org/bot{token}/{method}", data=body)
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            payload = json.load(response)
+    except Exception as error:  # noqa: BLE001 - report, never abort the deploy
+        print(f"{method}: {error}")
+        return
+    print(f"{method}:", "ok" if payload.get("ok") else payload.get("description"))
+
+
+call("setMyName", name=NAME)
+call("setMyShortDescription", short_description=SHORT)
+call("setMyDescription", description=DESCRIPTION)
+call("setMyCommands", commands=COMMANDS)
+PY_PROFILE
+
+echo "4/4  registering the webhook with Telegram"
 TELEGRAM_TOKEN="$TOKEN" TELEGRAM_SECRET="$SECRET" FUNCTION_URL="$FUNCTION_URL" python3 - <<'PY'
 import json, os, urllib.parse, urllib.request
 token = os.environ["TELEGRAM_TOKEN"]

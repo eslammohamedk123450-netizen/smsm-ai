@@ -139,20 +139,20 @@ export function renderLinkPage(options: LinkPageOptions): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>ربط حساب smsm-ai</title>
+<title>ربط حسابك بسولينا</title>
 <style>${STYLE}</style>
 </head>
 <body>
 <main>
-  <h1>ربط حساب smsm-ai</h1>
-  <p>هتربط حسابك في smsm-ai بحساب تليجرام ده. بعد كده البوت يرد عليك بنفس الوكيل وبنفس بيانات حسابك.</p>
+  <h1>ربط حسابك بسولينا</h1>
+  <p>هتربط حسابك بسولينا بحساب تليجرام ده. بعد كده البوت يرد عليك بنفس الوكيل وبنفس بيانات حسابك.</p>
   <div class="who">${escapeHtml(who || "Telegram")}</div>
   <a id="google" class="google" href="${
     escapeHtml(googleUrl)
   }">المتابعة بحساب Google</a>
   <div class="sep">أو</div>
   <form id="form" novalidate>
-    <label for="email">إيميل حساب smsm-ai</label>
+    <label for="email">إيميل حسابك</label>
     <input id="email" type="email" autocomplete="username" inputmode="email" required>
     <label for="password">الباسورد</label>
     <input id="password" type="password" autocomplete="current-password" required>
@@ -187,7 +187,7 @@ export function renderCallbackPage(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>ربط حساب smsm-ai</title>
+<title>ربط حسابك بسولينا</title>
 <style>${STYLE}</style>
 </head>
 <body>

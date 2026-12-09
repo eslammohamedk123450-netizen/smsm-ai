@@ -4,7 +4,7 @@
  * The agent's answers come from the router; these are only the channel's own
  * lines: greeting, the linking step, the refusal for an unlinked stranger, and
  * the plain-language failures. Egyptian Arabic, because that is how this account
- * talks to smsm-ai.
+ * talks to سولينا (Solina), the assistant the account is built around.
  */
 
 const LINE = "\n\n";
@@ -14,8 +14,8 @@ export const copy = {
     const hello = firstName ? `أهلاً ${firstName}.` : "أهلاً.";
     return [
       hello,
-      "البوت ده هو smsm-ai على تليجرام: نفس الوكيل اللي في التطبيق، بنفس ذاكرة حسابك ومهاراته، من غير ما تفتح التطبيق.",
-      "محتاج تربط حسابك مرة واحدة قبل ما أقدر أرد عليك. ابعت /link وهبعتلك لينك آمن تفتحه وتسجّل دخول بحساب smsm-ai.",
+      "أنا سولينا، مساعد smsm-ai: بفهم طلبك وأرد عليه بنفس ذاكرة حسابك ومهاراته، من غير ما تفتح التطبيق.",
+      "محتاج تربط حسابك مرة واحدة قبل ما أقدر أرد عليك. ابعت /link وهبعتلك لينك آمن تفتحه وتسجّل دخول بحسابك.",
     ].join(LINE);
   },
 
@@ -44,7 +44,7 @@ export const copy = {
   refusal(): string {
     return [
       "مش هقدر أرد على الرسالة دي قبل ما أعرف مين حضرتك.",
-      "البوت ده بيشتغل على حساب smsm-ai واحد بس. ابعت /link وهبعتلك لينك تربط بيه حسابك.",
+      "أنا بشتغل على حساب واحد بس. ابعت /link وهبعتلك لينك تربط بيه حسابك.",
     ].join(LINE);
   },
 

@@ -8,7 +8,14 @@ interface Recorded {
   body: Record<string, unknown>;
 }
 
-function makeProvider(options: { email?: string | null; expiresIn?: number; verifyStatus?: number; linkStatus?: number } = {}) {
+function makeProvider(
+  options: {
+    email?: string | null;
+    expiresIn?: number;
+    verifyStatus?: number;
+    linkStatus?: number;
+  } = {},
+) {
   const calls: Recorded[] = [];
   let clock = 1_800_000_000_000;
   const provider = createSessionProvider({
@@ -20,15 +27,24 @@ function makeProvider(options: { email?: string | null; expiresIn?: number; veri
         url,
         method: String(init?.method ?? "GET"),
         headers: (init?.headers ?? {}) as Record<string, string>,
-        body: init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {},
+        body: init?.body
+          ? JSON.parse(String(init.body)) as Record<string, unknown>
+          : {},
       });
       if (url.includes("/admin/users/")) {
-        return Promise.resolve(Response.json({ id: "user-1", email: "person@example.com" }));
+        return Promise.resolve(
+          Response.json({ id: "user-1", email: "person@example.com" }),
+        );
       }
       if (url.endsWith("/auth/v1/admin/generate_link")) {
         const status = options.linkStatus ?? 200;
         return Promise.resolve(
-          Response.json(status === 200 ? { hashed_token: "hash-123" } : { msg: "Email address is invalid" }, { status }),
+          Response.json(
+            status === 200
+              ? { hashed_token: "hash-123" }
+              : { msg: "Email address is invalid" },
+            { status },
+          ),
         );
       }
       if (url.endsWith("/auth/v1/verify")) {
@@ -36,7 +52,10 @@ function makeProvider(options: { email?: string | null; expiresIn?: number; veri
         return Promise.resolve(
           Response.json(
             status === 200
-              ? { access_token: "minted-token", expires_in: options.expiresIn ?? 3600 }
+              ? {
+                access_token: "minted-token",
+                expires_in: options.expiresIn ?? 3600,
+              }
               : { msg: "Token has expired or is invalid" },
             { status },
           ),
@@ -45,7 +64,13 @@ function makeProvider(options: { email?: string | null; expiresIn?: number; veri
       return Promise.resolve(Response.json({}, { status: 404 }));
     },
   });
-  return { provider, calls, advance: (ms: number) => { clock += ms; } };
+  return {
+    provider,
+    calls,
+    advance: (ms: number) => {
+      clock += ms;
+    },
+  };
 }
 
 Deno.test("a session is minted with the two admin calls, in order", async () => {
@@ -54,10 +79,20 @@ Deno.test("a session is minted with the two admin calls, in order", async () => 
 
   assertEquals(session.accessToken, "minted-token");
   assertEquals(calls.length, 2);
-  assertEquals(calls[0].url, "https://project.supabase.co/auth/v1/admin/generate_link");
-  assertEquals(calls[0].body, { type: "magiclink", email: "person@example.com" });
+  assertEquals(
+    calls[0].url,
+    "https://project.supabase.co/auth/v1/admin/generate_link",
+  );
+  assertEquals(calls[0].body, {
+    type: "magiclink",
+    email: "person@example.com",
+  });
   assertEquals(calls[1].url, "https://project.supabase.co/auth/v1/verify");
-  assertEquals(calls[1].body, { type: "magiclink", token_hash: "hash-123", gotrue_meta_security: {} });
+  assertEquals(calls[1].body, {
+    type: "magiclink",
+    token_hash: "hash-123",
+    gotrue_meta_security: {},
+  });
   for (const call of calls) {
     assertEquals(call.headers.apikey, "service-role-key");
     assertEquals(call.headers.Authorization, "Bearer service-role-key");
@@ -78,8 +113,14 @@ Deno.test("the minted session is cached until shortly before it expires", async 
 Deno.test("a missing email is looked up from the admin API", async () => {
   const { provider, calls } = makeProvider();
   await provider.forUser("user-1", null);
-  assertEquals(calls[0].url, "https://project.supabase.co/auth/v1/admin/users/user-1");
-  assertEquals(calls[1].body, { type: "magiclink", email: "person@example.com" });
+  assertEquals(
+    calls[0].url,
+    "https://project.supabase.co/auth/v1/admin/users/user-1",
+  );
+  assertEquals(calls[1].body, {
+    type: "magiclink",
+    email: "person@example.com",
+  });
 });
 
 Deno.test("a failed generate_link surfaces as a SessionError the bot can explain", async () => {

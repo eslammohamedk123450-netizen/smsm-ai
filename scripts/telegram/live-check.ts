@@ -104,8 +104,11 @@ const link: LinkRecord = {
   linkedAt: new Date().toISOString(),
 };
 
+/** SMSM_LIVE_UNLINKED=1 shows the greeting a stranger sees, with no router call. */
+const unlinked = (Deno.env.get("SMSM_LIVE_UNLINKED") ?? "") === "1";
+
 const store = {
-  getLink: () => Promise.resolve(link),
+  getLink: () => Promise.resolve(unlinked ? null : link),
   saveLink: () => Promise.resolve(),
   deleteLink: () => Promise.resolve(),
   countLinkRequestsSince: () => Promise.resolve(0),

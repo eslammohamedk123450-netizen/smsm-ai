@@ -232,8 +232,11 @@ Deno.test("/start greets, says what this is in one line, and offers the linking 
   );
   const text = harness.telegram.lastText;
   assertIncludes(text, "Samsam");
-  assertIncludes(text, "نفس الوكيل اللي في التطبيق");
+  assertIncludes(text, "سولينا");
+  assertIncludes(text, "مساعد smsm-ai");
   assertIncludes(text, "/link");
+  // Greeting, one line on what it is, one line on linking - no wall of text.
+  assertEquals(text.split("\n\n").length, 3);
   assertEquals(harness.routerCalls.length, 0);
 });
 
@@ -270,7 +273,7 @@ Deno.test("the linking page is served and carries no secrets from the bot", asyn
   );
   const html = await response.text();
   assertEquals(response.status, 200);
-  assertIncludes(html, "ربط حساب smsm-ai");
+  assertIncludes(html, "ربط حسابك بسولينا");
   assertIncludes(html, "/auth/v1/authorize?provider=google");
   assertIncludes(html, "/link/complete");
   assertNotIncludes(html, "123:token");
