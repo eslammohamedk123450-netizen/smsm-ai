@@ -1,4 +1,5 @@
-import { buildToolArguments, checkApprovedPayloadShape } from "./approved_payload_arguments.ts";
+import { buildToolArguments, prepareApprovedPayload } from "./approved_payload_arguments.ts";
+import { fieldMappingForSlug } from "./connector_families/index.ts";
 
 export const COMPOSIO_TOOLKITS = {
   gmail: { slug: "gmail", label: "Gmail", displayName: "Gmail" },
@@ -518,9 +519,17 @@ export type ApprovedWriteOutcome =
   | { toolSlug: string; result: unknown; args: Record<string, unknown> }
   | { unavailable: "not_connected" | "ambiguous_account" | "no_approved_write_path" | "no_write_tool" }
   | {
-    refused: "shape" | "schema_unavailable" | "missing_required_argument" | "field_not_in_schema" | "unknown_field" | "missing_field";
+    refused:
+      | "shape"
+      | "schema_unavailable"
+      | "missing_required_argument"
+      | "field_not_in_schema"
+      | "unknown_field"
+      | "missing_field"
+      | "unknown_field_value";
     field?: string;
     approvedField?: string;
+    value?: string;
   }
   | { blocked: { reason: string; reply: string } };
 
@@ -537,9 +546,16 @@ export async function runComposioApprovedWriteTask(
   approvedPayload: Record<string, unknown>,
   beforeExecute?: () => Promise<{ ok: true } | { ok: false; reason: string; reply: string }>,
 ): Promise<ApprovedWriteOutcome> {
-  const shape = checkApprovedPayloadShape(action, approvedPayload);
-  if (!shape.ok) {
-    return { refused: shape.reason === "unknown_field" ? "unknown_field" : shape.reason === "missing_field" ? "missing_field" : "shape", field: shape.field };
+  const prepared = prepareApprovedPayload(action, approvedPayload);
+  if (!prepared.ok) {
+    const refused = prepared.reason === "unknown_field"
+      ? "unknown_field"
+      : prepared.reason === "missing_field"
+        ? "missing_field"
+        : prepared.reason === "unknown_field_value"
+          ? "unknown_field_value"
+          : "shape";
+    return { refused, field: prepared.field, value: prepared.value };
   }
   const wantedSlug = APPROVED_WRITE_SLUGS[action];
   if (!wantedSlug || !isComposioToolAllowed(toolkit, wantedSlug, "write")) {
@@ -562,7 +578,7 @@ export async function runComposioApprovedWriteTask(
   const selected = tools.find((item) => typeof item.slug === "string" && item.slug.toUpperCase() === wantedSlug.toUpperCase());
   if (!selected || typeof selected.slug !== "string") return { unavailable: "no_write_tool" };
 
-  const built = buildToolArguments(approvedPayload, selected.input_parameters);
+  const built = buildToolArguments(prepared.payload, selected.input_parameters, fieldMappingForSlug(toolkit, selected.slug));
   if (!built.ok) {
     return { refused: built.reason, field: built.field, approvedField: built.approvedField };
   }

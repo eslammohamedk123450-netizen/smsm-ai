@@ -84,30 +84,57 @@ own argument names never appear in the payload: the mapper produces them at exec
 tool's published schema, and only through the declared alias table in
 `_shared/approved_payload_arguments.ts`.
 
-| Action | Required | Optional |
-| --- | --- | --- |
-| `gmail.send` | `to`, `subject`, `body` | `cc` |
-| `drive.share` | `file_id`, `email`, `role` | |
-| `drive.delete` | `file_id` | |
-| `calendar.timed_event` | `title`, `start`, `end`, `guests` | `all_day` |
-| `calendar.all_day_event` | `title`, `start`, `guests`, `all_day` | |
-| `github.commit` | `repo`, `branch`, `path`, `content`, `message` | |
-| `github.issue` | `repo`, `title`, `body` | |
+| Action | Required | Optional (card-only) | Declared values |
+| --- | --- | --- | --- |
+| `gmail.send` | `to`, `subject`, `body` | `cc` | |
+| `gmail.delete` | `message_id` | `subject` | |
+| `drive.share` | `file_id`, `email`, `role` | | |
+| `drive.delete` | `file_id` | `name` | |
+| `drive.permissions` | `file_id`, `email`, `role` | | `role`: reader, commenter, writer, remove |
+| `calendar.timed_event` | `title`, `start`, `end`, `guests` | `all_day` | |
+| `calendar.all_day_event` | `title`, `start`, `guests`, `all_day` | | |
+| `github.commit` | `repo`, `branch`, `path`, `content`, `message` | | |
+| `github.issue` | `repo`, `title`, `body` | | |
+| `github.merge` | `repo`, `pull_number` | `method` | `method`: merge, squash, rebase |
+| `github.fork` | `repo` | `organization` | |
 
 - Calendar guests are `guests`, never `attendees`. A timed event must carry `end`; an all-day event
   carries `all_day: true` and no `end`.
+- An optional field is for the card to name the object, not for execution. A missing one never
+  blocks the action, and an empty one (`""`, `null`, `[]`) is dropped rather than sent.
+- A declared value set refuses anything outside it: `unknown_field_value`, naming the field and the
+  value.
 - A field outside the shape refuses (`unknown_field`, naming it). A required field with no value
   refuses (`missing_field`, naming it). A payload is never trimmed to fit.
 - Building the vendor call: every approved field must land on a property the tool declares, by the
-  same name or through the declared alias; a field the tool does not declare refuses
+  same name or through a declared per-slug mapping; a field the tool does not declare refuses
   (`field_not_in_schema`) instead of being dropped; a required property with no approved value
-  refuses (`missing_required_argument`, naming the vendor field and the card field that would fill
-  it); a schema that cannot be read refuses (`schema_unavailable`) instead of guessing names.
+  refuses (`missing_required_argument`, naming the vendor field); a schema that cannot be read
+  refuses (`schema_unavailable`) instead of guessing names.
 - Values are copied untouched. No trimming, no `String()`, no default: an amount the card showed as
   `250` reaches the tool as the number `250`, and an amount the card never showed is refused, never
   defaulted.
 - Validation happens before the stop: the card is only shown a payload that already passed the shape
   and argument checks, so the object the user approves is one that can actually run.
+
+### The bridge: declared per-slug mappings
+
+The card shape is ours. The vendor schema is theirs. The bridge between them is declared, per family
+and per slug, in `_shared/connector_families/`: `gmail.ts`, `googledrive.ts`, `googlecalendar.ts`,
+`github.ts`. It is reviewed and tested, never inferred from a name or a value, and never global: a
+mapping declared for one slug does not apply to another slug, and a family that declares nothing
+maps nothing.
+
+| Family | Slug | Mapping |
+| --- | --- | --- |
+| `googlecalendar` | `GOOGLECALENDAR_CREATE_EVENT` | `guests` → `attendees`, `title` → `summary` |
+| `gmail` | `GMAIL_SEND_MESSAGE` | none: the card's names are already the vendor's names |
+| `googledrive` | none declared | no Drive write slug is allowlisted by exact name yet |
+| `github` | none declared | no GitHub write slug is allowlisted by exact name yet |
+
+A card field with no declared mapping, in a schema that does not use that name, still refuses with
+`field_not_in_schema`. That keeps the no-guessing rule while letting a real vendor schema differ from
+a human-readable card.
 
 ### 2. A destructive verb inside a benign-looking tool is still destructive
 
@@ -361,6 +388,11 @@ suite was run, and the listed test failed. The source was restored and the suite
 | Approved values are coerced with `String()` on the way out | no approved value is invented, defaulted or coerced on the way to the tool |
 | The timed calendar shape stops requiring `end` | a payload outside its shape refuses... ; the pinned shapes in the module are the shapes the fixtures carry |
 | The gate compares the card payload with itself | the card's object is compared field by field and a missing field refuses by name |
+| An empty card-only field is sent instead of dropped | a destructive action names its exact object, and a card-only field never blocks it |
+| A declared value set stops refusing values outside it | a declared value set refuses anything outside it, naming the field |
+| A mapping declared for one slug is applied to every slug in the family | a per-slug declared mapping bridges the card to the vendor, and only for that slug |
+| A mapping leaks across families | a per-slug declared mapping bridges the card to the vendor, and only for that slug |
+| The message id stops being required for a delete | a destructive action names its exact object, and a card-only field never blocks it |
 
 Run the suite:
 

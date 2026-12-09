@@ -2704,6 +2704,7 @@ ${evidenceDigest}`]
               reason: outcome.refused,
               field: outcome.field,
               approvedField: outcome.approvedField,
+              value: outcome.value,
             });
             return { status: "rejected", reason: `approved_payload_${outcome.refused}`, field: outcome.field ?? null };
           }

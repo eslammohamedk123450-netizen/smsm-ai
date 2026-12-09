@@ -24,8 +24,10 @@ import {
   argumentRefusalReply,
   buildToolArguments,
   checkApprovedPayloadShape,
+  prepareApprovedPayload,
   shapeActionFor,
 } from "./approved_payload_arguments.ts";
+import { FAMILY_FIELD_MAPPINGS, fieldMappingForSlug } from "./connector_families/index.ts";
 import { buildSulyIdentityContext } from "./identity_context.ts";
 import { getAgentToolsFromDatabase, getAgentToolRegistry } from "../ai-router/agent/tool_registry.ts";
 import { runAgentLoop, type AgentTool } from "../ai-router/agent/orchestrator.ts";
@@ -534,9 +536,13 @@ Deno.test("every toolkit has one pinned payload shape and the fixtures carry it"
       "calendar.all_day_event",
       "calendar.timed_event",
       "drive.delete",
+      "drive.permissions",
       "drive.share",
       "github.commit",
+      "github.fork",
       "github.issue",
+      "github.merge",
+      "gmail.delete",
       "gmail.send",
     ].join(","),
     "every action we pin a shape for is listed once",
@@ -671,4 +677,87 @@ Deno.test("the calendar action follows all_day, and other rules keep their own a
   assertEqual(shapeActionFor("calendar.invite", { all_day: true }), "calendar.all_day_event", "all_day picks the all-day shape");
   assertEqual(shapeActionFor("calendar.invite", { start: "s", end: "e" }), "calendar.timed_event", "a timed event picks the timed shape");
   assertEqual(shapeActionFor("gmail.send", {}), "gmail.send", "the other rules name their own action");
+});
+
+// ---------------------------------------------------------------- destructive shapes and the bridge
+
+Deno.test("a destructive action names its exact object, and a card-only field never blocks it", () => {
+  // The object is what executes; the words the card adds are for the user, and an empty one is
+  // dropped rather than sent.
+  const withSubject = prepareApprovedPayload("gmail.delete", { message_id: "18c2f9", subject: "فاتورة نوفمبر" });
+  assert(withSubject.ok, "a delete with the message id and its subject is a valid card payload");
+  assertEqual(withSubject.ok ? Object.keys(withSubject.payload).sort().join(",") : "", "message_id,subject", "both fields execute when both are named");
+
+  const withoutSubject = prepareApprovedPayload("gmail.delete", { message_id: "18c2f9", subject: "  " });
+  assert(withoutSubject.ok, "an empty card-only field must not block the action");
+  assertEqual(withoutSubject.ok ? Object.keys(withoutSubject.payload).join(",") : "", "message_id", "the empty subject is dropped, not sent");
+
+  const noObject = prepareApprovedPayload("gmail.delete", { subject: "فاتورة نوفمبر" });
+  assertEqual(noObject.ok, false, "a delete without the message id must refuse");
+  assertEqual(noObject.ok === false ? noObject.field : null, "message_id", "the refusal must name the object field");
+
+  const fork = prepareApprovedPayload("github.fork", { repo: "org/repo", organization: "" });
+  assert(fork.ok, "an empty organization is fine");
+  assertEqual(fork.ok ? Object.keys(fork.payload).join(",") : "", "repo", "the empty organization is dropped");
+});
+
+Deno.test("a declared value set refuses anything outside it, naming the field", () => {
+  const ok = prepareApprovedPayload("drive.permissions", { file_id: "1AbC", email: "a@x.com", role: "remove" });
+  assert(ok.ok, "remove is one of the declared roles");
+
+  const bad = prepareApprovedPayload("drive.permissions", { file_id: "1AbC", email: "a@x.com", role: "owner" });
+  assertEqual(bad.ok, false, "a role outside the declared set must refuse");
+  assertEqual(bad.ok === false ? bad.reason : null, "unknown_field_value", "the reason must say the value is not allowed");
+  assertEqual(bad.ok === false ? bad.field : null, "role", "the refusal must name the field");
+
+  const merge = prepareApprovedPayload("github.merge", { repo: "org/repo", pull_number: 12, method: "squash" });
+  assert(merge.ok, "squash is a declared merge method");
+  const badMerge = prepareApprovedPayload("github.merge", { repo: "org/repo", pull_number: 12, method: "fast-forward" });
+  assertEqual(badMerge.ok, false, "an undeclared merge method must refuse");
+});
+
+Deno.test("a per-slug declared mapping bridges the card to the vendor, and only for that slug", () => {
+  const schema = {
+    type: "object",
+    properties: { summary: {}, start: {}, end: {}, attendees: {} },
+    required: ["summary", "start", "end", "attendees"],
+  };
+  const card = {
+    title: "مراجعة",
+    start: "2026-12-10T17:00:00+02:00",
+    end: "2026-12-10T18:00:00+02:00",
+    guests: ["a@x.com"],
+  };
+  const bridged = buildToolArguments(card, schema, fieldMappingForSlug("googlecalendar", "GOOGLECALENDAR_CREATE_EVENT"));
+  assert(bridged.ok, "the calendar family declares the bridge for this slug");
+  assertEqual(bridged.ok ? bridged.args.summary : null, "مراجعة", "title must arrive as the vendor's summary");
+  assertEqual(JSON.stringify(bridged.ok ? bridged.args.attendees : null), JSON.stringify(["a@x.com"]), "guests must arrive as the vendor's attendees");
+
+  // The same family, a different slug: no declaration, so nothing is mapped and the call refuses.
+  const otherSlug = buildToolArguments(card, schema, fieldMappingForSlug("googlecalendar", "GOOGLECALENDAR_PATCH_EVENT"));
+  assertEqual(otherSlug.ok, false, "a mapping declared for one slug must not apply to another");
+  assertEqual(otherSlug.ok === false ? otherSlug.reason : null, "field_not_in_schema", "an unmapped shape field refuses");
+
+  // Another family does not inherit the calendar bridge either.
+  const otherFamily = buildToolArguments(card, schema, fieldMappingForSlug("googledrive", "GOOGLECALENDAR_CREATE_EVENT"));
+  assertEqual(otherFamily.ok, false, "a mapping is scoped to its family as well as its slug");
+
+  // No family at all: nothing is mapped.
+  const noFamily = buildToolArguments(card, schema, fieldMappingForSlug("", "GOOGLECALENDAR_CREATE_EVENT"));
+  assertEqual(noFamily.ok, false, "an unknown family maps nothing");
+});
+
+Deno.test("every declared mapping belongs to a family that declares it, per slug", () => {
+  const families = Object.keys(FAMILY_FIELD_MAPPINGS);
+  assert(families.length >= 4, "each connected family has its own module");
+  for (const [family, bySlug] of Object.entries(FAMILY_FIELD_MAPPINGS)) {
+    for (const [slug, mapping] of Object.entries(bySlug)) {
+      assertEqual(slug, slug.toUpperCase(), `${family}: a slug is declared in the vendor's upper-case form`);
+      for (const [cardField, vendorField] of Object.entries(mapping)) {
+        assert(cardField.trim().length > 0 && vendorField.trim().length > 0, `${family}/${slug}: a mapping needs both sides`);
+        assert(cardField !== vendorField, `${family}/${slug}: a mapping that maps a name to itself is not a mapping`);
+      }
+    }
+  }
+  assertEqual(Object.keys(FAMILY_FIELD_MAPPINGS.googlecalendar?.GOOGLECALENDAR_CREATE_EVENT ?? {}).sort().join(","), "guests,title", "the calendar bridge is exactly the two reviewed fields");
 });
