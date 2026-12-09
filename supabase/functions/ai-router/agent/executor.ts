@@ -1,4 +1,10 @@
 // supabase/functions/ai-router/agent/executor.ts
+//
+// QUARANTINED. Nothing imports this file or agent/loop.ts, which imports it, so it is unreachable.
+// It can send Gmail, reply and create calendar events with guests using raw environment tokens,
+// with no approval and no permission tier. Do not import it, do not register its tools, and do not
+// route a request through it: read docs/integration-permissions.md and route the capability through
+// _shared/integration_policy.ts first. A test fails if any file starts importing it.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { normalizeFeatureKey } from "../../_shared/prompt_keys.ts";
 import { searchTaskMemories, storeTaskMemory } from "../../_shared/task_memory.ts";

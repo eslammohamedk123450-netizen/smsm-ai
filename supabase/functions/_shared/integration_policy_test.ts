@@ -1,0 +1,275 @@
+// Tests for the integration permission doctrine.
+//
+// Each test names the outcome it pins and the way an agent could get it wrong. A test here only
+// counts once it has been seen to fail against a broken rule (see docs/integration-permissions.md,
+// "How these tests were proved").
+import {
+  buildChatIntegrationPolicy,
+  buildPlannerIntegrationPolicy,
+  classifyIntegrationRequest,
+  evaluateIntegrationGate,
+  findIntegrationAction,
+  INTEGRATION_ACTIONS,
+  handbackReply,
+  type IntegrationKey,
+} from "./integration_policy.ts";
+import { buildSulyIdentityContext } from "./identity_context.ts";
+import { getAgentToolsFromDatabase, getAgentToolRegistry } from "../ai-router/agent/tool_registry.ts";
+import { runAgentLoop, type AgentTool } from "../ai-router/agent/orchestrator.ts";
+import { tools as legacyToolSchemas } from "../ai-router/agent/tools.ts";
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+function assertEqual<T>(actual: T, expected: T, message: string): void {
+  if (actual !== expected) throw new Error(`${message}: expected ${String(expected)}, received ${String(actual)}`);
+}
+
+function outcomeOf(text: string, integration: IntegrationKey): string | null {
+  return classifyIntegrationRequest(text, integration)?.outcome ?? null;
+}
+
+// ---------------------------------------------------------------- act: his own data, his grant
+
+Deno.test("reading his own data acts alone and never asks", () => {
+  const reads: Array<[string, IntegrationKey]> = [
+    ["هات آخر ٣ رسائل من سارة", "gmail"],
+    ["search my inbox for the invoice from Acme", "gmail"],
+    ["اعرض ملفاتي على درايف", "googledrive"],
+    ["download the latest report from my drive", "googledrive"],
+    ["إيه مواعيدي بكرة؟", "googlecalendar"],
+    ["ابحث عن سعر الدولار النهارده", "web"],
+  ];
+  for (const [text, integration] of reads) {
+    const verdict = evaluateIntegrationGate({ text, integration, tool: "connected_app.read", approved: false });
+    assertEqual(verdict.outcome, "act", `${text} should be the act tier`);
+    assertEqual(verdict.allowed, true, `${text} should run without approval`);
+    assertEqual(verdict.needsApproval, false, `${text} must not ask for permission he already gave`);
+    assertEqual(verdict.offer, true, `${text} should be offered to the planner`);
+    assertEqual(verdict.reply, undefined, `${text} must not produce a refusal`);
+  }
+});
+
+// ---------------------------------------------------------------- ask: anything that leaves the app
+
+Deno.test("a send asks for that one message and runs only with its own approval", () => {
+  const rule = classifyIntegrationRequest("ابعت إيميل لسارة تقولها إن الاجتماع اتأجل", "gmail");
+  assert(rule !== null, "an Arabic send request must classify");
+  assertEqual(rule.outcome, "ask", "sending leaves the app, so it is the ask tier");
+  assertEqual(rule.id, "gmail.send", "the send rule should own this request");
+
+  const unapproved = evaluateIntegrationGate({ text: "ابعت إيميل لسارة", integration: "gmail", tool: "connected_app.write", approved: false });
+  assertEqual(unapproved.allowed, false, "an unapproved send must not execute");
+  assertEqual(unapproved.needsApproval, true, "an unapproved send must ask");
+  assertEqual(unapproved.offer, true, "the write tool must stay available so the preview can be shown");
+
+  const approved = evaluateIntegrationGate({ text: "ابعت إيميل لسارة", integration: "gmail", tool: "connected_app.write", approved: true });
+  assertEqual(approved.allowed, true, "a bound approval for this request should let it run");
+});
+
+Deno.test("a read request cannot open the write path", () => {
+  const verdict = evaluateIntegrationGate({ text: "هات آخر رسالة من سارة", integration: "gmail", tool: "connected_app.write", approved: true });
+  assertEqual(verdict.allowed, false, "a read request must never execute a write, even with an approval");
+  assertEqual(verdict.reason, "read_requested_write_tool", "the reason should name the mismatch");
+  assertEqual(verdict.offer, false, "the write tool must not be offered for a read request");
+});
+
+// ---------------------------------------------------------------- hand_back: his to do
+
+Deno.test("a delete never executes, even with an approval in hand", () => {
+  const text = "امسح الرسالة دي";
+  const rule = classifyIntegrationRequest(text, "gmail");
+  assert(rule !== null, "a delete request must classify");
+  assertEqual(rule.outcome, "hand_back", "deleting his data is his to do");
+
+  const verdict = evaluateIntegrationGate({ text, integration: "gmail", tool: "connected_app.write", approved: true });
+  assertEqual(verdict.allowed, false, "an approval must not unlock a hand-back action");
+  assertEqual(verdict.offer, false, "a hand-back action must never be offered to the planner");
+  assertEqual(verdict.reason, "hand_back", "the reason should name the tier");
+  assert(typeof verdict.reply === "string" && verdict.reply.length > 40, "the user needs the exact steps");
+  assert(verdict.reply.includes("سلة المهملات"), "the steps should name the trash, where undo lives");
+});
+
+Deno.test("sharing a file and inviting people are handed back with the exact steps", () => {
+  const share = classifyIntegrationRequest("شارك الملف ده مع أحمد", "googledrive");
+  assertEqual(share?.outcome, "hand_back", "sharing gives someone standing access");
+  assert(handbackReply(share!).includes("مشاركة"), "the share steps should name the Drive share control");
+
+  const invite = classifyIntegrationRequest("اعمل اجتماع مع الفريق وادعو سارة", "googlecalendar");
+  assertEqual(invite?.outcome, "hand_back", "an invitation reaches another person in his name");
+  assert(handbackReply(invite!).includes("مدعوين"), "the invite steps should name the guest list");
+});
+
+Deno.test("an account change is his, not the agent's", () => {
+  const rule = classifyIntegrationRequest("غيّر إعدادات الحساب وكلمة السر", "gmail");
+  assertEqual(rule?.outcome, "hand_back", "credentials and settings are his to change");
+});
+
+// ---------------------------------------------------------------- the restrictive tier wins
+
+Deno.test("a mixed request takes the most restrictive tier", () => {
+  const text = "هات آخر رسالة من سارة وامسحها";
+  const rule = classifyIntegrationRequest(text, "gmail");
+  assert(rule !== null, "a mixed request must classify");
+  assertEqual(rule.outcome, "hand_back", "the delete half must dominate the read half");
+  assertEqual(rule.id, "gmail.delete", "the delete rule should own the mixed request");
+});
+
+// ---------------------------------------------------------------- fail closed
+
+Deno.test("an unclassified write never runs", () => {
+  const text = "شغّل الحاجة دي في الجيميل";
+  assertEqual(classifyIntegrationRequest(text, "gmail"), null, "this text should match no rule");
+  const verdict = evaluateIntegrationGate({ text, integration: "gmail", tool: "connected_app.write", approved: true });
+  assertEqual(verdict.allowed, false, "an unclassified write must not execute");
+  assertEqual(verdict.offer, false, "an unclassified write must not be offered");
+  assertEqual(verdict.reason, "unclassified_write", "the reason should name the fail-closed path");
+  assert(typeof verdict.reply === "string" && verdict.reply.length > 20, "the agent should ask one short question instead");
+});
+
+// ---------------------------------------------------------------- the agent loop honours the tier
+
+function registryStub(enabled: Record<string, boolean>) {
+  return {
+    from: () => ({
+      select: async () => ({ data: Object.entries(enabled).map(([name, value]) => ({ name, enabled: value })), error: null }),
+    }),
+  };
+}
+
+function availabilityFor(text: string, integration: IntegrationKey, intent: "read" | "write", approved: boolean) {
+  const verdict = evaluateIntegrationGate({ text, integration, tool: intent === "write" ? "connected_app.write" : "connected_app.read", approved });
+  return {
+    verdict,
+    availability: {
+      "connected_app.status": true,
+      "connected_app.read": intent === "read" && verdict.offer !== false,
+      "connected_app.read_multiple": false,
+      "connected_app.write": intent === "write" && verdict.offer !== false,
+      "web.search": false,
+    },
+  };
+}
+
+Deno.test("a hand-back request leaves the write tool unavailable to the planner", async () => {
+  const { availability } = availabilityFor("امسح الرسالة دي", "gmail", "write", true);
+  const tools = await getAgentToolsFromDatabase(registryStub({ "connected_app.write": true }), availability);
+  const write = tools.find((tool) => tool.name === "connected_app.write");
+  assert(write !== undefined, "the write tool should still be registered");
+  assertEqual(write.available, false, "a hand-back action must not be selectable by the planner");
+});
+
+Deno.test("the agent loop stops an unapproved write before it executes", async () => {
+  const registered = getAgentToolRegistry().find((tool) => tool.name === "connected_app.write");
+  assertEqual(registered?.requiresApproval, true, "the registry must keep the write approval requirement");
+  const { availability } = availabilityFor("ابعت إيميل لسارة", "gmail", "write", false);
+  const tools = await getAgentToolsFromDatabase(registryStub({ "connected_app.write": true }), availability);
+  const write = tools.find((tool) => tool.name === "connected_app.write");
+  assert(write?.available === true, "the approved-write path should be offered so the preview can be shown");
+
+  let executions = 0;
+  let rejection = "";
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "ابعت إيميل لسارة" }],
+    tools,
+    plan: async () => ({ action: "tool", tool: "connected_app.write", input: { toolkit: "gmail" } }),
+    execute: async () => { executions += 1; return { status: "sent" }; },
+    onToolRejected: async (_name, _input, reason) => { rejection = reason; },
+  });
+  assertEqual(result.status, "needs_confirmation", "an unapproved send must pause for confirmation");
+  assertEqual(executions, 0, "the connector must not be called before the approval");
+  assertEqual(rejection, "approval_required", "the rejection should be explicit");
+});
+
+Deno.test("the legacy tool schemas cannot be registered without a tier", () => {
+  const registered = new Set(getAgentToolRegistry().map((tool) => tool.name));
+  const legacyNames = legacyToolSchemas.map((schema) => schema.function.name);
+  assert(legacyNames.includes("gmail_actions"), "the legacy schema should still name a Gmail action");
+  for (const name of legacyNames) {
+    assert(!registered.has(name), `${name} must not be registered: its send and invite actions have no tier`);
+  }
+});
+
+Deno.test("the unguarded legacy executor is not wired into any function", async () => {
+  // agent/executor.ts can send Gmail and invite calendar guests with raw env tokens, with no
+  // approval and no tier. It is unreachable today because nothing imports it or agent/loop.ts.
+  // If someone wires it, this test fails first and forces the policy in before the capability.
+  const offenders: string[] = [];
+  async function walk(dir: string): Promise<void> {
+    for await (const entry of Deno.readDir(dir)) {
+      const path = `${dir}/${entry.name}`;
+      if (entry.isDirectory) {
+        if (entry.name === "node_modules") continue;
+        await walk(path);
+        continue;
+      }
+      if (!entry.name.endsWith(".ts")) continue;
+      if (path.endsWith("agent/executor.ts") || path.endsWith("agent/loop.ts") || path.endsWith("integration_policy_test.ts")) continue;
+      const source = await Deno.readTextFile(path);
+      // The legacy module is ai-router/agent/executor.ts and agent/loop.ts, which imports it. A
+      // sibling "./executor.ts" only means the legacy one inside agent/: skills/gmail/executor.ts
+      // is a different module, and it is approval-gated.
+      const sibling = path.includes("/ai-router/agent/") && /from\s+"\.\/(executor|loop)\.ts"/.test(source);
+      const named = /agent\/executor\.ts"|agent\/loop\.ts"/.test(source);
+      if (sibling || named) offenders.push(path);
+    }
+  }
+  await walk("supabase/functions");
+  assert(
+    offenders.length === 0,
+    `the unguarded legacy executor is now imported by ${offenders.join(", ")}; route it through integration_policy.ts before wiring it`,
+  );
+});
+
+// ---------------------------------------------------------------- what the model is told
+
+Deno.test("the planner policy states all three outcomes and every hand-back step", () => {
+  const policy = buildPlannerIntegrationPolicy();
+  for (const word of ["act", "ask", "hand_back"]) assert(policy.includes(word), `the policy should name the ${word} tier`);
+  assert(policy.includes("Do not call a tool"), "the policy must forbid calling a tool for a hand-back action");
+  for (const rule of INTEGRATION_ACTIONS.filter((entry) => entry.outcome === "hand_back")) {
+    assert(policy.includes(rule.id), `the policy should list ${rule.id}`);
+    assert(policy.includes(rule.handback ?? "—"), `the policy should carry the exact steps for ${rule.id}`);
+  }
+});
+
+Deno.test("the chat policy is in the user's language and names the three cases", () => {
+  const policy = buildChatIntegrationPolicy();
+  assert(policy.includes("قراءة بياناتك"), "the act tier should be stated plainly");
+  assert(policy.includes("الحذف"), "the hand-back tier should be stated plainly");
+  assert(policy.includes("بنفسك"), "the user should be told he does the hand-back action himself");
+});
+
+Deno.test("the identity prompt carries the rules in agent mode only", () => {
+  const agent = buildSulyIdentityContext(false, true).systemPrompt;
+  const chat = buildSulyIdentityContext(false, false).systemPrompt;
+  assert(agent.includes("صلاحيات التكاملات"), "agent mode should carry the permission rules");
+  assert(!chat.includes("صلاحيات التكاملات"), "plain chat mode should not advertise connected-app rules");
+});
+
+// ---------------------------------------------------------------- structural completeness
+
+Deno.test("every rule carries what its tier requires", () => {
+  const ids = new Set<string>();
+  for (const rule of INTEGRATION_ACTIONS) {
+    assert(!ids.has(rule.id), `duplicate rule id ${rule.id}`);
+    ids.add(rule.id);
+    assert(rule.why.length > 20, `${rule.id} needs a reason`);
+    assert(rule.patterns.length > 0, `${rule.id} needs at least one trigger`);
+    if (rule.outcome === "hand_back") {
+      assert(typeof rule.handback === "string" && rule.handback.length > 30, `${rule.id} is handed back, so it needs the exact steps`);
+      assert(rule.tool === undefined, `${rule.id} must not declare a tool: a hand-back action never calls one`);
+    } else {
+      assert(rule.handback === undefined, `${rule.id} is not handed back, so it must not carry hand-back steps`);
+    }
+    if (rule.provisional) assert(typeof rule.question === "string", `${rule.id} is provisional, so the open question must be recorded`);
+  }
+});
+
+Deno.test("the rule the parent flagged as unclear is recorded, not guessed silently", () => {
+  const draft = findIntegrationAction("gmail.draft");
+  assert(draft !== null, "the draft rule should exist");
+  assertEqual(draft.provisional, true, "a draft is provisional until the owner settles it");
+  assert(draft.question?.includes("draft") === true, "the open question should be written down");
+});
