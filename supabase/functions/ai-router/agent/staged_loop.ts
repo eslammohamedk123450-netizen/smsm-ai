@@ -710,10 +710,17 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
     // A destructive step gets the strict preview: the exact object, the exact effect, and the plain
     // statement that it cannot be undone from here, so his yes names what it is a yes to.
     if (skill?.tier === "ask" && input.approval === undefined) {
+      const strictWords = strict ? strictConfirmationWords(strict, step, skill) : null;
+      if (strict && strictWords === null) {
+        end(actStage, "stopped", `strict_confirmation_unnameable:${strict.id}`);
+        return result({
+          status: "needs_clarification",
+          answer: unnameableStepWords(strict),
+          goal: understanding.goal,
+        });
+      }
+      const words = strictWords ?? approvalWords(step.skill, skill.toolPath, step.input);
       end(actStage, "stopped", strict ? `strict_confirmation:${strict.id}` : "approval_required");
-      const words = strict
-        ? strictConfirmationWords(strict, step, skill)
-        : approvalWords(step.skill, skill.toolPath, step.input);
       return result({
         status: "needs_approval",
         answer: words,
@@ -947,23 +954,167 @@ function serviceWords(...hints: Array<string | undefined>): string {
 }
 
 /**
+ * What a field of the step's input holds, in the person's words. The card names the thing he is
+ * confirming, never the key the plan happens to use: «الكلام اللي بتدوّر عليه», not «query». A key
+ * this table does not know falls back to «التفاصيل», so a raw field name never reaches him, and the
+ * line above the list still says what the step will do.
+ */
+const FIELD_WORDS: Record<string, string> = {
+  from: "من",
+  sender: "من",
+  query: "الكلام اللي بتدوّر عليه",
+  q: "الكلام اللي بتدوّر عليه",
+  search_query: "الكلام اللي بتدوّر عليه",
+  file_id: "الملف",
+  file_name: "الملف",
+  folder_id: "المجلد",
+  name: "الاسم",
+  title: "العنوان",
+  summary: "العنوان",
+  subject: "الموضوع",
+  body: "النص",
+  text: "النص",
+  content: "المحتوى",
+  description: "التفاصيل",
+  start: "البداية",
+  end: "النهاية",
+  time_min: "من",
+  time_max: "لحد",
+  location: "المكان",
+  attendees: "المدعوين",
+  to: "المرسل له",
+  cc: "نسخة لـ",
+  bcc: "نسخة مخفية لـ",
+  message_id: "الرسالة",
+  messages: "الرسائل",
+  calendar_id: "التقويم",
+  owner: "الحساب",
+  repo: "المشروع",
+  repository: "المشروع",
+  branch: "الفرع",
+  path: "المكان في المشروع",
+  issue_number: "رقم المشكلة",
+  pull_number: "رقم طلب الدمج",
+  role: "الصلاحية",
+  person: "الشخص",
+  state: "الحالة",
+  level: "المستوى",
+  instruction: "التعليمات",
+  brief: "المطلوب",
+  slides: "الشرائح",
+  ttl_minutes: "مدة الصلاحية",
+  notify_attendees: "إشعار المدعوين",
+  job_ad: "إعلان الوظيفة",
+  max_results: "أقصى عدد نتائج",
+  per_page: "أقصى عدد نتائج",
+  id: "المعرّف",
+};
+
+function fieldWords(key: string): string {
+  return FIELD_WORDS[key.trim().toLowerCase()] ?? "التفاصيل";
+}
+
+/**
+ * The noun for an identifier field, and the fields that name the same thing in words a person can
+ * check: a message is its subject and who it is from, a file is its name. The card prints those
+ * words and never the identifier, because an id he cannot read is an approval he cannot give.
+ */
+const ID_FIELDS: Record<string, { noun: string; namedBy: string[] }> = {
+  message_id: { noun: "الرسالة", namedBy: ["subject", "title"] },
+  thread_id: { noun: "الرسالة", namedBy: ["subject", "title"] },
+  file_id: { noun: "الملف", namedBy: ["name", "file_name", "title"] },
+  folder_id: { noun: "المجلد", namedBy: ["folder_name", "name", "title"] },
+  calendar_id: { noun: "التقويم", namedBy: ["calendar_name", "summary", "title"] },
+  event_id: { noun: "الميعاد", namedBy: ["summary", "title"] },
+  issue_number: { noun: "المشكلة", namedBy: ["title"] },
+  pull_number: { noun: "طلب الدمج", namedBy: ["title"] },
+  id: { noun: "الحاجة", namedBy: ["name", "title", "summary"] },
+};
+
+function idFieldOf(key: string): { noun: string; namedBy: string[] } | null {
+  const clean = key.trim().toLowerCase();
+  if (ID_FIELDS[clean]) return ID_FIELDS[clean];
+  if (/(^|_)id$/.test(clean)) return { noun: "الحاجة", namedBy: ["name", "title", "summary"] };
+  return null;
+}
+
+/** A value shaped like an identifier: one token, no spaces, at least one digit. «تقرير ديسمبر» is not. */
+function looksLikeId(value: unknown): boolean {
+  return typeof value === "string" && /^(?=.*\d)[A-Za-z0-9_-]{6,}$/.test(value.trim());
+}
+
+/**
+ * The lines that say what this step changes, in the words he can check. An identifier is replaced by
+ * the name of the thing it points at; one that nothing in the plan names is left out rather than
+ * printed. An empty result means the step cannot be described at all, and the loop asks instead of
+ * offering an approval he could not check.
+ */
+function describeInput(input: Record<string, unknown>): string {
+  const entries = Object.entries(input)
+    .filter(([, value]) => value !== null && value !== undefined && String(value).trim() !== "");
+  const byKey = new Map(entries.map(([key, value]) => [key.trim().toLowerCase(), value] as const));
+  const used = new Set<string>();
+  const lines: string[] = [];
+
+  for (const [key] of entries) {
+    const id = idFieldOf(key);
+    if (!id) continue;
+    used.add(key.trim().toLowerCase());
+    const named = id.namedBy
+      .map((name) => [name, byKey.get(name)] as const)
+      .find(([name, candidate]) => candidate !== undefined && String(candidate).trim() !== "" && !used.has(name));
+    if (!named) continue;
+    used.add(named[0]);
+    const senderKey = byKey.has("from") ? "from" : byKey.has("sender") ? "sender" : "";
+    const sender = senderKey && !used.has(senderKey) ? String(byKey.get(senderKey)).trim() : "";
+    if (sender) used.add(senderKey);
+    lines.push(`- ${id.noun}: ${valueWords(named[1])}${sender ? `، من ${sender}` : ""}`);
+  }
+
+  for (const [key, value] of entries) {
+    if (used.has(key.trim().toLowerCase()) || idFieldOf(key) || looksLikeId(value)) continue;
+    lines.push(`- ${fieldWords(key)}: ${valueWords(value)}`);
+  }
+
+  return lines.join("\n");
+}
+
+/** A value as he reads it: a yes or a no, never the words `true` and `false`. */
+function valueWords(value: unknown): string {
+  if (typeof value === "boolean") return value ? "أيوه" : "لأ";
+  return String(value).slice(0, 300);
+}
+
+/**
  * The strict confirmation for a destructive step: the exact object from the step's own input, the
  * exact effect from the rule the request matched, and the plain fact that the loop cannot undo it.
  * The loop names only what the plan supplied; it never invents a description of the object.
  */
-function strictConfirmationWords(rule: IntegrationActionRule, step: PlannedStep, skill: LiveSkill | undefined): string {
-  const object = Object.entries(step.input)
-    .filter(([, value]) => value !== null && value !== undefined && String(value).trim() !== "")
-    .map(([key, value]) => `- ${key}: ${String(value).slice(0, 300)}`)
-    .join("\n");
+function strictConfirmationWords(rule: IntegrationActionRule, step: PlannedStep, skill: LiveSkill | undefined): string | null {
+  const object = describeInput(step.input);
+  // Nothing in the plan names the thing this step would change, so there is nothing he could check.
+  // The loop asks which object he means instead of offering an approval on an identifier.
+  if (!object) return null;
   return [
     `الخطوة دي ${rule.label}، ومش هينفع أرجّعها بعد ما تتم.`,
     "ده اللي هيتغيّر بالظبط:",
-    object || "- (الخطوة مش محددة بتفاصيل)",
+    object,
     skill?.toolPath ? `- المكان: ${serviceWords(rule.integration, skill.id)}` : "",
     "",
     "متأكد إنك عايزني أعملها على ده بالظبط؟ محتاج موافقة صريحة على الخطوة دي بعينها، مش موافقة عامة.",
   ].filter(Boolean).join("\n");
+}
+
+/**
+ * What the loop says when a destructive step names its object only by an identifier: it asks for the
+ * thing he knows, and offers no card, so a yes can never land on an id he could not read.
+ */
+function unnameableStepWords(rule: IntegrationActionRule): string {
+  return [
+    `الخطوة دي ${rule.label}، بس الخطة معاها رقم الحاجة من غير ما تقول لي هي إيه.`,
+    "مش هطلب منك توافق على حاجة مش قادر تشوفها.",
+    "قول لي هي إيه (الاسم أو الموضوع، أو اللي بعتها) وأنا أجهّزلك الموافقة على الحاجة نفسها.",
+  ].join("\n");
 }
 
 function approvalWords(skill: string, toolPath: string | undefined, input: Record<string, unknown>): string {

@@ -24,6 +24,7 @@ export const FAMILY_LABELS: Array<{ key: string; labelAr: string; labelEn: strin
   { key: "voice", labelAr: "الصوت", labelEn: "Voice" },
   { key: "design", labelAr: "التصميم", labelEn: "Design" },
   { key: "montage", labelAr: "المونتاج", labelEn: "Montage" },
+  { key: "media", labelAr: "الصور والصوت", labelEn: "Media" },
   { key: "github", labelAr: "GitHub", labelEn: "GitHub" },
   { key: "gmail", labelAr: "جيميل", labelEn: "Gmail" },
   { key: "calendar", labelAr: "التقويم", labelEn: "Calendar" },
@@ -72,7 +73,12 @@ export interface CatalogSkill {
   reasonAr: string | null;
   /** flat: covered by a plan or capped at no cost. metered: spends a one-time provider credit. */
   billingMode: "flat" | "metered";
-  /** The requirement text exactly as the registry records it. */
+  /**
+   * True when a connected account decides this row, whatever that account's state is today. Set by
+   * the same call that writes `reasonAr`, so a screen, a test and the gate cannot disagree about it.
+   */
+  connectionGated: boolean;
+  /** The requirements in the person's words. Empty when the reason line already says it. */
   needs: string[];
 }
 
@@ -195,12 +201,32 @@ function secretWords(token: string): string {
   return SECRET_WORDS.find((entry) => name.startsWith(entry.prefix))?.words ?? "مفتاح خدمة خارجية";
 }
 
-/** Returns the Arabic reason a requirement is not met, or null when it is. */
-function unmetRequirement(need: string, probe: CatalogProbe): string | null {
+/**
+ * What one requirement decides: whether it is met, the words to show when it is not, whether the row
+ * depends on a connected account at all, and how the requirement itself reads to the person.
+ *
+ * All four come out of one call on purpose. The flag a test counts, the sentence the screen shows and
+ * the words on the row are then the same answer, and cannot drift into three opinions.
+ */
+interface RequirementCheck {
+  /** True when a connected account decides this row, whatever that account's state is today. */
+  connectionGated: boolean;
+  /** The Arabic reason it is not met, or null when it is. */
+  reasonAr: string | null;
+  /** The requirement in his words; empty when the reason line already says it. */
+  words: string;
+}
+
+function checkRequirement(need: string, probe: CatalogProbe): RequirementCheck {
+  const tokens = secretTokens(need);
+  const keyWords = tokens.length > 0 ? [...new Set(tokens.map(secretWords))].join(" و ") : "";
   if (/vision/i.test(need) && /model/i.test(need)) {
-    if (probe.hasVisionModel === true) return null;
-    if (probe.hasVisionModel === null) return "تعذر التحقق من موديل يقرأ الصور الآن.";
-    return "لا يوجد موديل يقرأ الصور في المنصة الآن.";
+    const reasonAr = probe.hasVisionModel === true
+      ? null
+      : probe.hasVisionModel === null
+      ? "تعذر التحقق من موديل يقرأ الصور الآن."
+      : "لا يوجد موديل يقرأ الصور في المنصة الآن.";
+    return { connectionGated: false, reasonAr, words: keyWords || ADAPTATION_REASON };
   }
   // A skill that runs on the person's own connected account has no key to configure: what it needs
   // is the connection itself. The probe answers per toolkit, so a connected account turns the family
@@ -209,35 +235,31 @@ function unmetRequirement(need: string, probe: CatalogProbe): string | null {
   if (CONNECTED_ACCOUNT_NEED.test(need)) {
     const toolkit = toolkitForNeed(need);
     const state = toolkit ? probe.connections?.[toolkit] : undefined;
-    if (state === "connected") return null;
-    if (state === "unknown") return UNVERIFIED_CONNECTION_REASON;
-    return CONNECT_ACCOUNT_REASON;
+    const reasonAr = state === "connected"
+      ? null
+      : state === "unknown"
+      ? UNVERIFIED_CONNECTION_REASON
+      : CONNECT_ACCOUNT_REASON;
+    // The reason line already carries this sentence, so the row's own words stay empty.
+    return { connectionGated: true, reasonAr, words: "" };
   }
-  const tokens = secretTokens(need);
-  if (tokens.length === 0) return ADAPTATION_REASON;
+  if (tokens.length === 0) return { connectionGated: false, reasonAr: ADAPTATION_REASON, words: ADAPTATION_REASON };
   const missing = tokens.filter((token) => !secretConfigured(probe.secretNames, token) && !vaultHolds(probe, token));
-  if (missing.length === 0) return null;
-  const words = [...new Set(missing.map(secretWords))];
-  return `محتاجة ${words.join(" و ")}، ولسه ما اتظبطش في إعدادات المشروع.`;
-}
-
-/**
- * A requirement as the person reads it: the words the off-reason already uses, never a variable
- * name, a table, a bucket, a path or a function. The raw string stays on the skill spec, where the
- * matching above uses it; only the copy that leaves the server is rewritten.
- *
- * A connected-account need comes back empty: the reason line on that same row already says it, and
- * a screen that prints both would show one sentence twice.
- */
-function needWords(need: string): string {
-  const tokens = secretTokens(need);
-  if (tokens.length > 0) return [...new Set(tokens.map(secretWords))].join(" و ");
-  if (CONNECTED_ACCOUNT_NEED.test(need)) return "";
-  return ADAPTATION_REASON;
+  const reasonAr = missing.length === 0
+    ? null
+    : `محتاجة ${[...new Set(missing.map(secretWords))].join(" و ")}، ولسه ما اتظبطش في إعدادات المشروع.`;
+  return { connectionGated: false, reasonAr, words: keyWords };
 }
 
 function describe(skill: SkillSpec, probe: CatalogProbe, state: CatalogState, gateReasonAr: string | null): CatalogSkill {
   const needs = skill.needs ?? [];
+  // One call per requirement, used three ways below: the gate flag, the reason, and the row's words.
+  const checks = needs.map((need) => checkRequirement(need, probe));
+  // Only a row whose reason is decided by its needs can have its answer decided by a connection: a
+  // catalog-only row is off for another reason, and a skill that does not consult its needs at all
+  // stays offered whatever the account state is.
+  const connectionGated = state !== "catalog_only" && skill.status === "ported_needs_key" &&
+    checks.some((check) => check.connectionGated);
   let reasonAr: string | null = gateReasonAr;
   const billingMode = billingModeFor(skill.id);
   // A metered skill in the free launch is shown, not dropped: it is locked with the sentence that
@@ -248,7 +270,7 @@ function describe(skill: SkillSpec, probe: CatalogProbe, state: CatalogState, ga
   if (reasonAr === null) {
     if (state === "catalog_only") reasonAr = ADAPTATION_REASON;
     else if (skill.status === "ported_needs_key") {
-      reasonAr = needs.map((need) => unmetRequirement(need, probe)).find((reason) => reason !== null) ?? null;
+      reasonAr = checks.find((check) => check.reasonAr !== null)?.reasonAr ?? null;
     }
   }
   return {
@@ -262,7 +284,8 @@ function describe(skill: SkillSpec, probe: CatalogProbe, state: CatalogState, ga
     available: reasonAr === null,
     reasonAr,
     billingMode,
-    needs: needs.map(needWords).filter((words) => words.length > 0),
+    connectionGated,
+    needs: checks.map((check) => check.words).filter((words) => words.length > 0),
   };
 }
 

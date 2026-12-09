@@ -417,12 +417,41 @@ Deno.test("a delete is allowed to plan and stops at a strict confirmation naming
 
   check(result.status === "needs_approval", `a delete did not stop for a strict confirmation (${result.status}/${result.reason})`);
   check(skills.calls.length === 0, "the delete ran before he confirmed it");
-  check(result.approval?.input.message_id === "18f2c9", "the confirmation does not carry the exact object");
-  check(result.answer.includes("18f2c9"), "the words he confirms do not name the exact object");
+  check(result.approval?.input.message_id === "18f2c9", "the object he approves does not keep the exact id");
   check(result.answer.includes("تقرير ديسمبر"), "the words he confirms do not name the object he knows");
   check(result.answer.includes("مش هينفع أرجّعها"), "the confirmation does not say it cannot be undone");
   check(result.answer.includes("موافقة صريحة"), "the confirmation does not ask for a specific yes");
+  check(result.answer.includes("- الرسالة: تقرير ديسمبر"), "the confirmation does not name the message in his words");
+  check(!result.answer.includes("message_id"), "the confirmation printed a raw field name at him");
+  check(!/(?<![\p{L}])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{6,}(?![\p{L}])/u.test(result.answer), "the confirmation printed a bare identifier at him");
   check(result.ledger.length === 0, "nothing may be recorded as done before the confirmation");
+});
+
+Deno.test("a destructive step that names its object only by an identifier asks, and offers no card", async () => {
+  const live: LiveSkill[] = [{
+    id: "gmail.delete_message",
+    description: "يمسح رسالة.",
+    effect: "write",
+    tier: "ask",
+    toolPath: "composio GMAIL_DELETE_MESSAGE",
+  }];
+  const { model } = scripted({
+    understand: '{"goal":"يمسح الرسالة","clarification":"","integration":"gmail"}',
+    plan: '{"steps":[{"kind":"skill","skill":"gmail.delete_message","input":{"message_id":"18f2c9"},"why":"المسح"}]}',
+  });
+  const skills = surface(async () => ({ ok: true, text: "اتمسحت" }), live);
+  const result = await runStagedLoop({
+    request: "امسح الرسالة اللي بعتها لسارة",
+    skills: skills.skills,
+    model,
+    skillContext: ctx,
+  });
+
+  check(result.status === "needs_clarification", `an id-only delete was offered as ${result.status}`);
+  check(result.approval === undefined, "the loop offered an approval on an identifier he cannot read");
+  check(!result.answer.includes("18f2c9"), "the question printed the identifier at him");
+  check(skills.calls.length === 0, "the delete ran on an id he never saw named");
+  check(result.ledger.length === 0, "something was recorded as done without an approval");
 });
 
 Deno.test("credentials and settings are still handed back, untouched by the rule change", async () => {

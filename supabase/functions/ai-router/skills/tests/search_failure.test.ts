@@ -31,6 +31,10 @@ Deno.test("research.deep_search: through the dispatcher, a refused key is report
     assertEquals(result.ok, false);
     assertEquals(result.refused, "provider_refused");
     assert(!result.text.includes("test-only-not-a-real-key"));
+    // The same guard the four sentences above get: this path may not name a vendor either, and no
+    // internal status code reaches the person.
+    assertEquals(/tavily|firecrawl|openai|gemini|claude|groq|deepseek/i.test(result.text), false, result.text);
+    assertEquals(/\d{3}/.test(result.text), false, `an internal status code reached the person: ${result.text}`);
   } finally {
     globalThis.fetch = original;
     if (previous === undefined) Deno.env.delete("TAVILY_API_KEY"); else Deno.env.set("TAVILY_API_KEY", previous);
