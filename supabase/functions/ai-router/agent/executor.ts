@@ -46,7 +46,6 @@ export async function executeTool(name: string, args: any, userId?: string): Pro
   let status = "success";
   try {
     switch (name) {
-      case "web_search": result = await webSearch(args.query); break;
       case "github_manager": result = await githubManager(args); break;
       case "gmail_actions": result = await gmailActions(args); break;
       case "whatsapp_manager": result = await whatsappManager(args); break;
@@ -72,23 +71,6 @@ export async function executeTool(name: string, args: any, userId?: string): Pro
 export function toToolResultMessage(toolCallId: string, result: any) {
   return { role: "tool", tool_call_id: toolCallId, content: JSON.stringify(result) };
 }
-
-async function webSearch(query: string) {
-  if (TAVILY_API_KEY) {
-    const res = await fetch("https://api.tavily.com/search", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ api_key: TAVILY_API_KEY, query, max_results: 5 }) });
-    if (!res.ok) throw new Error(`Tavily error: ${res.status} ${await res.text()}`);
-    const data = await res.json();
-    return { results: data.results ?? [], query };
-  }
-  const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, { headers: { "User-Agent": "Mozilla/5.0" } });
-  const html = await res.text();
-  const matches = [...html.matchAll(/<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)<\/a>/g)];
-  const results = matches.slice(0, 5).map((m) => ({ url: m[1], title: m[2].replace(/<[^>]+>/g, "") }));
-  return { results, query, source: "duckduckgo" };
-}
-
-
-
 
 async function githubManager(args: any) {
   const headers = { Authorization: `Bearer ${GITHUB_TOKEN}`, "Content-Type": "application/json", "User-Agent": "smsm-ai" };
