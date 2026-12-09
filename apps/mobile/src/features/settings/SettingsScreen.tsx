@@ -203,6 +203,14 @@ export default function SettingsScreen() {
             <Ionicons name={isArabic ? "chevron-back" : "chevron-forward"} size={18} color={colors.textSecondary} />
           </TouchableOpacity>
           <View style={styles.groupDivider} />
+          <TouchableOpacity activeOpacity={0.7} style={[styles.settingRow, { flexDirection: isArabic ? "row-reverse" : "row" }]} onPress={() => router.push("/(protected)/vault")} accessibilityRole="button">
+            <View style={[styles.settingLabelWrap, { flexDirection: isArabic ? "row-reverse" : "row" }]}>
+              <Ionicons name="key-outline" size={19} color={colors.textPrimary} />
+              <Text style={styles.settingLabel}>{isArabic ? "خزنة الأسرار" : "Secret vault"}</Text>
+            </View>
+            <View style={styles.settingValueWrap}><Text style={styles.settingHint}>{isArabic ? "ما يُستخدم ولا يُقرأ" : "Used, never read"}</Text><Ionicons name={isArabic ? "chevron-back" : "chevron-forward"} size={18} color={colors.textSecondary} /></View>
+          </TouchableOpacity>
+          <View style={styles.groupDivider} />
           <View style={[styles.settingRow, { flexDirection: isArabic ? "row-reverse" : "row" }]}>
             <View style={[styles.settingLabelWrap, { flexDirection: isArabic ? "row-reverse" : "row" }]}>
               <Ionicons name="globe-outline" size={19} color={colors.textPrimary} />
