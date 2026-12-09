@@ -288,6 +288,46 @@ Deno.test("the wall clock stops the turn before any worker runs", async () => {
   check(turn.answer.includes("ما اتعملش"), turn.answer);
 });
 
+Deno.test("an answer cannot claim a carried item is done while it is still open", async () => {
+  const { model } = scripted({
+    thinking: NOTE,
+    organising: ONE_TASK,
+    planning: PLAN,
+    reporting: "خلصت كل حاجة، الشغل كله تمام.",
+    review: PASS,
+  });
+  const { skills } = surface();
+  const stream = new StepStream();
+  const turn = await runHeadTurn(base({
+    model,
+    skills,
+    steps: stream,
+    priorState: [{ id: "t9", outcome: "مراجعة العقد", state: "open", at: "2026-12-08T10:00:00+02:00" }],
+  }));
+
+  check(turn.answer.includes("مش كل حاجة خلصت"), turn.answer);
+  check(turn.answer.includes("مراجعة العقد"), turn.answer);
+  check(turn.state?.items.some((item) => item.id === "t9" && item.state === "open"), JSON.stringify(turn.state));
+  check(stream.all().some((row) => row.line.includes("لسه مفتوحة")), JSON.stringify(stream.all().map((row) => row.line)));
+});
+
+Deno.test("the turn reports its own state: what is done carries the action that proves it", async () => {
+  const { model } = scripted({
+    thinking: NOTE,
+    organising: ONE_TASK,
+    planning: PLAN,
+    reporting: "الملخص: الاجتماع بكرة الساعة ١٠.",
+    review: PASS,
+  });
+  const { skills } = surface();
+  const turn = await runHeadTurn(base({ model, skills }));
+
+  const done = turn.state?.items.find((item) => item.id === "t1");
+  check(done?.state === "done", JSON.stringify(turn.state));
+  check(done?.evidence === "writing.proofread", String(done?.evidence));
+  check(!turn.answer.includes("مش كل حاجة خلصت"), "a finished turn was corrected");
+});
+
 Deno.test("the caps the head runs under are the documented ones", () => {
   // Widened on purpose: the assertion is about the value at run time, not about the literal type.
   const modelCap: number = HEAD_CAPS.modelCalls;

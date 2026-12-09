@@ -32,6 +32,8 @@ import { coordinate } from "./coordinating.ts";
 import type { StepStream, StepView } from "./steps.ts";
 import { StepStream as Stream } from "./steps.ts";
 import type { SkillContext } from "../skills/types.ts";
+import type { StateItem, TaskState } from "./task_state.ts";
+import { completionClaims, stateCorrection, stateFrom } from "./task_state.ts";
 
 // ---------------------------------------------------------------------------------------------
 // The model, injected. The head never picks a provider, a route or a key: the caller does.
@@ -103,6 +105,8 @@ export interface HeadTurn {
   approval?: StagedLoopResult["approval"];
   rule?: string;
   reason?: string;
+  /** What is done, open and waiting on him, derived from this turn and the items carried in. */
+  state?: TaskState;
 }
 
 export interface HeadInput {
@@ -126,6 +130,11 @@ export interface HeadInput {
   log?: (event: Record<string, unknown>) => void;
   /** Known secrets. Removed from every step row before it is stored. */
   secrets?: string[];
+  /**
+   * Items carried in from earlier turns, read from the caller's own store. They are what makes
+   * "what is still open" survive a turn instead of having to be recovered from the transcript.
+   */
+  priorState?: StateItem[];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -555,6 +564,29 @@ export async function runHeadTurn(input: HeadInput): Promise<HeadTurn> {
   if (partial) answer = ["معلش، ما خلصتش الشغل كله.", answer].filter(Boolean).join("\n");
   if (tail.length) answer = [answer, tail.join("\n")].filter(Boolean).join("\n\n");
 
+  // ---- where the turn stands -------------------------------------------------------------------
+  // Built from state, not from the words: a task is only done when a ledger entry was observed.
+  const state = stateFrom({
+    at: new Date(startedAt).toISOString(),
+    organised,
+    plan,
+    ledger,
+    prior: input.priorState,
+    approvalWaiting: status === "needs_approval" && approval ? { skill: approval.skill } : undefined,
+    questionWaiting: status === "needs_clarification" ? "an answer" : undefined,
+  });
+  const overclaimed = completionClaims(answer, state);
+  if (overclaimed.length) {
+    answer = [answer, stateCorrection(overclaimed)].filter(Boolean).join("\n\n");
+    steps.push({
+      stage: "reviewing",
+      line: "لاقيت حاجة لسه مفتوحة فصحّحت الرد",
+      status: "stopped",
+      at: now() - startedAt,
+      detail: { metrics: { open: overclaimed.length } },
+    });
+  }
+
   // ---- review --------------------------------------------------------------------------------
   const review = begin("review");
   steps.push({ stage: "reviewing", line: "براجع الرد قبل ما أبعته", at: now() - startedAt });
@@ -609,7 +641,7 @@ export async function runHeadTurn(input: HeadInput): Promise<HeadTurn> {
     }
   }
 
-  return finish({ status, answer, goal: note?.approach || undefined, approval, rule, reason });
+  return finish({ status, answer, goal: note?.approach || undefined, approval, rule, reason, state });
 }
 
 // ---------------------------------------------------------------------------------------------
