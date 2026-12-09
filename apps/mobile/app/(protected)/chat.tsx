@@ -304,7 +304,7 @@ export default function ChatPage() {
           conversationId: conversationKey,
           content,
           modelProfileKey: "auto",
-          executionMode: "chat",
+          executionMode: "auto",
           writeApproval,
           mediaAsset: uploadedAsset,
           signal: controller.signal,
@@ -368,7 +368,7 @@ export default function ChatPage() {
               conversationId: id,
               userMessageId: savedUserMessageId,
               modelProfileKey: "auto",
-              executionMode: "chat",
+              executionMode: "auto",
               signal: controller.signal,
               onChunk(text) {
                 streamedTextRef.current += text;
@@ -437,7 +437,7 @@ export default function ChatPage() {
         await chatService.retryAssistant({
           ...failed,
           modelProfileKey: "auto",
-          executionMode: "chat",
+          executionMode: "auto",
           signal: controller.signal,
           
           onChunk(text) {
@@ -564,7 +564,7 @@ export default function ChatPage() {
         conversationId,
         history,
         modelProfileKey: "auto",
-        executionMode: "chat",
+        executionMode: "auto",
         signal: controller.signal,
         onChunk(text) {
           streamedTextRef.current += text;
@@ -609,7 +609,7 @@ export default function ChatPage() {
         conversationId,
         history,
         modelProfileKey: "auto",
-        executionMode: "chat",
+        executionMode: "auto",
         signal: controller.signal,
         onChunk(text) {
           setMessages((current) => {
