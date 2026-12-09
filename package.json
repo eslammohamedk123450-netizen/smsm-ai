@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "bundle:ai-router": "esbuild supabase/functions/ai-router/index.ts --bundle --format=esm --minify --platform=neutral --external:'https://*' --external:'npm:*' --external:'node:*' --outfile=supabase/deploy-artifacts/ai-router.bundle.js",
-    "bundle:sync-models": "esbuild supabase/functions/sync-models/index.ts --bundle --format=esm --minify --platform=neutral --external:'https://*' --external:'npm:*' --outfile=supabase/deploy-artifacts/sync-models.bundle.js"
+    "bundle:sync-models": "esbuild supabase/functions/sync-models/index.ts --bundle --format=esm --minify --platform=neutral --external:'https://*' --external:'npm:*' --outfile=supabase/deploy-artifacts/sync-models.bundle.js",
+  "bundle:skills-catalog": "esbuild supabase/functions/skills-catalog/index.ts --bundle --format=esm --minify --platform=neutral --external:'https://*' --external:'npm:*' --external:'node:*' --outfile=supabase/deploy-artifacts/skills-catalog.bundle.js"
   },
   "devDependencies": {
     "esbuild": "0.28.2"
