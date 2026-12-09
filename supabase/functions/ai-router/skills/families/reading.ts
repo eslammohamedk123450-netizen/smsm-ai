@@ -3,8 +3,52 @@
 // same (read the page, extract the text, ask the model for the answer) but metering stays in this
 // platform's own loop and the file never leaves this project.
 import { str, fail, type SkillSpec } from "../types.ts";
-import { readPage, safeHttpUrl } from "../lib/web.ts";
+import { htmlToText, readPage, safeHttpUrl } from "../lib/web.ts";
 import { extractPdfText, MAX_EXTRACTED_DOCUMENT_CHARS } from "../../../_shared/media_content.ts";
+
+/** The page's own headlines, in document order: its <h1>s then <h2>s, with the <title> as the
+ *  fallback. Pure text extraction, no model, so an answer built from this cannot carry a headline
+ *  the page does not have. */
+export function headlinesFromHtml(html: string): { title: string; headlines: string[] } {
+  const clean = (value: string) => htmlToText(String(value ?? "")).replace(/\s+/g, " ").trim();
+  const title = clean(/<title[^>]*>([\s\S]{0,300}?)<\/title>/i.exec(String(html ?? ""))?.[1] ?? "");
+  const headlines: string[] = [];
+  for (const match of String(html ?? "").matchAll(/<h([12])[^>]*>([\s\S]{0,300}?)<\/h\1>/gi)) {
+    const line = clean(match[2] ?? "");
+    if (line && !headlines.includes(line)) headlines.push(line);
+  }
+  if (headlines.length === 0 && title) headlines.push(title);
+  return { title, headlines };
+}
+
+/**
+ * Reads one page and returns its own headline, verbatim. This is the reader behind a question about
+ * "the first headline on the page": no summary and no model, so the answer is the page's words.
+ */
+export async function pageHeadline(
+  url: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: boolean; title: string; headlines: string[] }> {
+  const target = safeHttpUrl(url);
+  if (!target) return { ok: false, title: "", headlines: [] };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15_000);
+  try {
+    const response = await fetchImpl(target.toString(), {
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; smsm-ai/1.0)", Accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5" },
+      redirect: "follow",
+      signal: controller.signal,
+    });
+    if (!response.ok) return { ok: false, title: "", headlines: [] };
+    const html = await response.text();
+    const found = headlinesFromHtml(html);
+    return { ok: true, title: found.title, headlines: found.headlines };
+  } catch {
+    return { ok: false, title: "", headlines: [] };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const NO_INVENTED =
   "لا تذكر أي حقيقة أو رقم أو اسم لم يكن في المصدر، ولا تخمّن. إن غاب شيء فقل إنه غير موجود في الصفحة.";
@@ -55,7 +99,9 @@ export const READING_SKILLS: SkillSpec[] = [
       return {
         ok: true,
         text: answer,
-        data: { url: url.toString(), title: page.title, chars: page.text.length, reader: page.source },
+        // The page's own text travels with the answer so the caller can check what the summary
+        // quotes against the page itself. It stays inside this turn and is never shown.
+        data: { url: url.toString(), title: page.title, chars: page.text.length, reader: page.source, pageText: page.text.slice(0, 8000) },
       };
     },
   },

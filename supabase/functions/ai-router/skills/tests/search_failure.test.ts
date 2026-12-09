@@ -3,7 +3,7 @@ import { describeSearchFailure } from "../families/research.ts";
 import { runSkill } from "../runner.ts";
 import { stubCtx } from "./_stub.ts";
 
-Deno.test("deep search failure: missing key, refused key and unreachable are three different sentences that name Tavily", () => {
+Deno.test("research.deep_search: missing key, refused key and unreachable are three different sentences that name the service", () => {
   const missing = describeSearchFailure(new Error("tavily_key_missing"));
   const refused = describeSearchFailure(new Error("tavily_http_401"));
   const limited = describeSearchFailure(new Error("tavily_http_429"));
@@ -15,7 +15,7 @@ Deno.test("deep search failure: missing key, refused key and unreachable are thr
   assertEquals(new Set([missing.words, refused.words, limited.words, down.words]).size, 4);
 });
 
-Deno.test("deep search through the dispatcher: a refused key is reported as refused, not as a missing key", async () => {
+Deno.test("research.deep_search: through the dispatcher, a refused key is reported as refused, not as a missing key", async () => {
   const { ctx } = stubCtx();
   const original = globalThis.fetch;
   globalThis.fetch = (() => Promise.resolve(new Response("{}", { status: 401 }))) as typeof fetch;

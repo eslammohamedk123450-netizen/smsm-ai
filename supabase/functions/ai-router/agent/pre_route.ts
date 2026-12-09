@@ -82,10 +82,6 @@ export function imageUnavailableReply(arabic = true): string {
  * A message that points at a page without carrying its link: "الصفحة دي", "الرابط ده", "اللي فوق".
  * This is how the fabricated headline got through the guard: no URL in the message meant no read was
  * attempted, so nothing could fail, and the model answered from memory about a page it never saw.
-
- * A message that points at a page without carrying its link: "الصفحة دي", "الرابط ده", "اللي فوق".
- * This is how the fabricated headline got through the guard: no URL in the message meant no read was
- * attempted, so nothing could fail, and the model answered from memory about a page it never saw.
  */
 const PAGE_REFERENCE = /(الصفح[ةه]\s*(دي|ده|دى|ديه)|الرابط\s*(ده|دي|دى|ديه)|اللينك\s*(ده|دي)|اللي\s*فوق|اللى\s*فوق|نفس\s*الصفح[ةه]|المقال\s*(ده|دي)|الخبر\s*(ده|دي)|في\s*الصفح[ةه]\s*دي|من\s*الصفح[ةه]|اللي\s*بعته|اللى\s*بعته|that\s+(page|link|article)|the\s+(page|link|article)\s+(above|i\s+sent)|this\s+(page|link|article))/iu;
 
@@ -159,12 +155,105 @@ export function pageReadFailedReply(url: string, arabic = true): string {
 }
 
 /**
- * The reply that may be shown for a link turn. Read succeeded: the text stands. Read failed or came
- * back empty: the text is replaced whole, because any part of a summary would have come from memory.
+ * A question whose answer is the page's own headline or title. It is answered with the page's own
+ * words and never by a model: a model writing about a page it read can still produce a headline the
+ * page does not carry, and that reads as an answer. Only consulted on a link turn.
  */
-export function guardPageClaims(text: string, options: { url: string | null; readOk: boolean; arabic?: boolean }): string {
+const HEADLINE_WORD = /(عنوان|عناوين|هيدلاين|\bheadline\b|\bheadlines\b|\btitle\b)/iu;
+export function asksForHeadline(text: string): boolean {
+  return HEADLINE_WORD.test(String(text ?? ""));
+}
+
+/**
+ * The words for a page that opened and carries no headline of its own. It says exactly that and
+ * names the URL, so it cannot be read as a headline from somewhere else.
+ */
+export function pageNoHeadlineReply(url: string, arabic = true): string {
+  if (!arabic) {
+    return `I opened ${url} and it has no visible headline or title of its own, so there is nothing to quote. I will not make one up: send another link, or ask me for a summary of what the page says.`;
+  }
+  return `فتحت الرابط ده (${url}) وما لقيتش فيه عنوان أو تيتر ظاهر أقتبسه، فمفيش عنوان أقولك عليه. مش هأخترع واحد: ابعتلي رابط تاني، أو اسألني ألخصلك اللي في الصفحة.`;
+}
+
+/** The page's own headline, quoted verbatim, with the URL under it. */
+export function pageHeadlineReply(page: { title: string; headlines: string[] }, url: string, arabic = true): string {
+  const first = String(page.headlines[0] ?? page.title ?? "").trim();
+  const rest = page.headlines.slice(1, 4).map((line) => line.trim()).filter((line) => line && line !== first);
+  if (arabic) {
+    const lines = [`أول عنوان ظاهر في الصفحة: «${first}»`];
+    if (rest.length) lines.push(`وبعده: ${rest.map((line) => `«${line}»`).join(" · ")}`);
+    lines.push(`المصدر: ${url}`);
+    return lines.join("\n");
+  }
+  const lines = [`The first headline on the page: "${first}"`];
+  if (rest.length) lines.push(`Then: ${rest.map((line) => `"${line}"`).join(" · ")}`);
+  lines.push(`Source: ${url}`);
+  return lines.join("\n");
+}
+
+const ARABIC_MARKS = /[\u064B-\u0652\u0670\u06D6-\u06ED\u0640]/gu;
+/**
+ * One form for comparing two pieces of text: no diacritics, no tatweel, one letter for the alef and
+ * yeh/teh-marbuta variants, no punctuation, one space between words, lower case.
+ */
+export function normalizeForMatch(value: string): string {
+  return String(value ?? "")
+    .replace(ARABIC_MARKS, "")
+    .replace(/[أإآٱ]/gu, "ا")
+    .replace(/ى/gu, "ي")
+    .replace(/ة/gu, "ه")
+    .replace(/[\u200E\u200F\u202A-\u202E]/gu, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .toLowerCase();
+}
+
+const QUOTED_SPANS: RegExp[] = [/«([^»]{6,200})»/gu, /"([^"]{6,200})"/gu, /“([^”]{6,200})”/gu, /\*\*([^*]{6,200})\*\*/gu];
+
+/** Every piece of text an answer puts in quotes: the one place a headline can hide. */
+export function quotedSpans(text: string): string[] {
+  const source = String(text ?? "");
+  const spans: string[] = [];
+  for (const pattern of QUOTED_SPANS) {
+    for (const match of source.matchAll(pattern)) {
+      const span = String(match[1] ?? "").trim();
+      if (span) spans.push(span);
+    }
+  }
+  return [...new Set(spans)];
+}
+
+/**
+ * The quoted spans in an answer that do not appear in the page it claims to be about. A quoted
+ * headline that is not on the page is the exact failure this guard exists for, so it is checked on
+ * the text rather than trusted to the prompt. Single words are skipped: they are words, not quotes.
+ */
+export function ungroundedSpans(answer: string, pageText: string): string[] {
+  const page = normalizeForMatch(pageText);
+  if (!page) return quotedSpans(answer);
+  return quotedSpans(answer).filter((span) => {
+    const wanted = normalizeForMatch(span);
+    if (wanted.split(" ").filter(Boolean).length < 2) return false;
+    return !page.includes(wanted);
+  });
+}
+
+/**
+ * The reply that may be shown for a link turn. Read succeeded: the text stands, unless it quotes
+ * something the page does not contain, in which case it is replaced whole. Read failed or came back
+ * empty: replaced whole, because any part of a summary would have come from memory.
+ */
+export function guardPageClaims(
+  text: string,
+  options: { url: string | null; readOk: boolean; arabic?: boolean; pageText?: string },
+): string {
   const url = options.url;
   if (!url) return String(text ?? "");
-  if (options.readOk && String(text ?? "").trim().length > 0) return String(text);
-  return pageReadFailedReply(url, options.arabic !== false);
+  const answer = String(text ?? "");
+  if (!options.readOk || answer.trim().length === 0) return pageReadFailedReply(url, options.arabic !== false);
+  if (options.pageText && ungroundedSpans(answer, options.pageText).length > 0) {
+    return pageReadFailedReply(url, options.arabic !== false);
+  }
+  return answer;
 }

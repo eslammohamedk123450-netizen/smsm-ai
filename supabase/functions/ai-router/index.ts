@@ -76,7 +76,7 @@ import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentPr
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput, type RegisteredTool } from "./agent/tool_registry.ts";
 import { describeRoutingConflicts, gateToolSurface } from "./agent/routing_policy.ts";
 import { plannerSkillTools, SKILL_STEP_LABELS } from "./agent/skill_tools.ts";
-import { classifyPreRoute, documentFailureReply, guardPageClaims, imageUnavailableReply, pageMissingReply, wantsLinkRead } from "./agent/pre_route.ts";
+import { asksForHeadline, classifyPreRoute, documentFailureReply, guardPageClaims, imageUnavailableReply, lastUrlInContext, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, refersToPage, wantsLinkRead } from "./agent/pre_route.ts";
 
 // The skills tree (../skills) is imported on the first tool call that needs it, never at boot: the
 // PDF writer behind it needs npm pdf-lib and fontkit, and a problem there must cost one skill call
@@ -140,7 +140,7 @@ async function finalizeFileReply(
  * model decides whether to call it. A read that fails or comes back empty says so, and the caller
  * must never let a summary stand in for it.
  */
-async function runLinkRead(url: string, supabase: any, userId: string): Promise<{ ok: boolean; text: string }> {
+async function runLinkRead(url: string, supabase: any, userId: string): Promise<{ ok: boolean; text: string; pageText: string }> {
   try {
     const [runner, llm] = await Promise.all([
       import("./skills/runner.ts"),
@@ -153,10 +153,55 @@ async function runLinkRead(url: string, supabase: any, userId: string): Promise<
       log: (event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "ai-router", skill: true, ...event })),
     });
     const text = String(result.text ?? "").trim();
-    return { ok: result.ok === true && text.length > 0, text };
+    // The page's own text comes back with the summary so the answer can be checked against the page
+    // it claims to be about. A quote that is not in this text is not on the page.
+    const pageText = typeof (result as { data?: { pageText?: unknown } }).data?.pageText === "string"
+      ? String((result as { data: { pageText: string } }).data.pageText)
+      : "";
+    return { ok: result.ok === true && text.length > 0, text, pageText };
   } catch (error) {
     console.error(JSON.stringify({ fn: "ai-router", link_read_failed: String(error).slice(0, 200) }));
-    return { ok: false, text: "" };
+    return { ok: false, text: "", pageText: "" };
+  }
+}
+
+/**
+ * The page's own headline, read straight from the page with no model in the loop. Used when the
+ * question asks for a headline: the answer is then the page's words, so there is nothing to invent
+ * and nothing to check afterwards.
+ */
+async function runPageHeadline(url: string): Promise<{ ok: boolean; title: string; headlines: string[] }> {
+  try {
+    const reader = await import("./skills/families/reading.ts");
+    const page = await reader.pageHeadline(url);
+    return { ok: page.ok, title: page.title, headlines: page.headlines };
+  } catch (error) {
+    console.error(JSON.stringify({ fn: "ai-router", page_headline_failed: String(error).slice(0, 200) }));
+    return { ok: false, title: "", headlines: [] };
+  }
+}
+
+/**
+ * The stored turns of this conversation, newest last. A page reference ("الصفحة دي") is answerable
+ * only when the link the person sent a turn ago is in front of the router, and a client that sends
+ * one message per turn leaves nothing to resolve. Reading the stored turns closes that hole; it is
+ * the same conversation the person is looking at, so nothing new is disclosed to anyone.
+ */
+async function recentConversationText(supabase: any, conversationId: string, userId: string): Promise<string> {
+  try {
+    const { data } = await supabase
+      .from("suly_messages")
+      .select("role,content,created_at")
+      .eq("conversation_id", conversationId)
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false })
+      .limit(10);
+    return (Array.isArray(data) ? data : [])
+      .map((row: any) => String(row?.content ?? ""))
+      .reverse()
+      .join("\n");
+  } catch {
+    return "";
   }
 }
 
@@ -1213,7 +1258,12 @@ async function handleRequest(req: Request): Promise<Response> {
   // The conversation's own recent turns, so "الصفحة دي" can find the link the person sent a turn ago.
   // A page reference with no link in either place answers that there is no page, never content.
   const recentTurns = messages.slice(-8).map((message) => message.content).join("\n");
-  const preRoute = internalBrainCall ? null : classifyPreRoute(latestUserMessage, recentTurns);
+  // A page reference whose link is not in the messages the client sent is resolved against the
+  // conversation this router already holds, before the answer becomes "there is no page".
+  const preRouteContext = refersToPage(latestUserMessage) && !lastUrlInContext(recentTurns) && conversationId
+    ? `${recentTurns}\n${await recentConversationText(supabase, conversationId, user.id)}`
+    : recentTurns;
+  const preRoute = internalBrainCall ? null : classifyPreRoute(latestUserMessage, preRouteContext);
   // An image request only pre-routes while no image model is switched on. With one active, the
   // normal path makes the picture and this block stays out of the way.
   let imageModelActive = false;
@@ -1232,13 +1282,27 @@ async function handleRequest(req: Request): Promise<Response> {
       steps.push({ task: step, status });
     };
     if (preRoute.kind === "document") {
+      const arabicDocument = isArabic(latestUserMessage);
       // The kind is passed in: this turn already decided it, and re-deriving it from the wording was
       // how a real file request ended as a bare sentence with no steps.
-      const guarded = await finalizeFileReply("", latestUserMessage, supabase, user.id, onPreRouteStep, { kind: preRoute.fileKind });
-      const made = /https?:\/\//iu.test(guarded.text);
-      const text = made
+      let guarded: Awaited<ReturnType<typeof finalizeFileReply>> | null = null;
+      try {
+        guarded = await finalizeFileReply("", latestUserMessage, supabase, user.id, onPreRouteStep, { kind: preRoute.fileKind });
+      } catch (error) {
+        console.error(JSON.stringify({ fn: "ai-router", pre_route_document_threw: String(error).slice(0, 200) }));
+      }
+      // Whether a file was made is the guard's own verdict. It used to be read off the reply as an
+      // https link, and a delivered file is referenced as solina-file:<path> - not a URL - so every
+      // delivered file was reported to the person as "no file was made" and its link was dropped.
+      const made = guarded ? deliveredFile(guarded) : false;
+      const text = made && guarded
         ? guarded.text.trim()
-        : documentFailureReply(guarded.delivery, isArabic(latestUserMessage));
+        : documentFailureReply(guarded?.delivery ?? "skill_threw", arabicDocument);
+      // A file turn always shows at least one step row, whatever happened to it. A failure with no
+      // rows is the silent failure this route exists to prevent.
+      if (steps.length === 0) {
+        steps.push({ task: arabicDocument ? "بناء الملف" : "Building the file", status: made ? "completed" : "failed" });
+      }
       return respondDeterministically(
         text,
         { billing: null, pre_route: "document" },
@@ -1263,9 +1327,36 @@ async function handleRequest(req: Request): Promise<Response> {
       // No link in the message and none in the recent turns. Saying so is the whole answer.
       return respondDeterministically(pageMissingReply(arabic), { billing: null, pre_route: "no_page" }, "pre_route:no_page", "error");
     }
+    // A question about the page's own headline is answered with the page's own words: a model
+    // writing about a page it read can still hand back a headline the page does not carry, and a
+    // headline that is not on the page is an invented one however plausible it reads.
+    if (asksForHeadline(latestUserMessage)) {
+      const page = await runPageHeadline(preRoute.url);
+      steps.push({ task: arabic ? "قراءة الرابط" : "Reading the link", status: page.ok ? "completed" : "failed" });
+      const headline = page.ok && (page.headlines.length > 0 || page.title.trim().length > 0);
+      const text = !page.ok
+        ? pageReadFailedReply(preRoute.url, arabic)
+        : headline
+          ? pageHeadlineReply(page, preRoute.url, arabic)
+          : pageNoHeadlineReply(preRoute.url, arabic);
+      return respondDeterministically(
+        text,
+        { billing: null, pre_route: "link" },
+        !page.ok ? "pre_route:link_read_failed" : headline ? "pre_route:link_headline" : "pre_route:link_no_headline",
+        !page.ok ? "error" : "success",
+        steps,
+      );
+    }
     const read = await runLinkRead(preRoute.url, supabase, user.id);
     const source = arabic ? `المصدر: ${preRoute.url}` : `Source: ${preRoute.url}`;
-    const text = guardPageClaims(read.ok ? `${read.text}\n\n${source}` : "", { url: preRoute.url, readOk: read.ok, arabic });
+    // The page's own text goes into the guard, so a quoted headline the page does not contain
+    // replaces the answer instead of standing in it.
+    const text = guardPageClaims(read.ok ? `${read.text}\n\n${source}` : "", {
+      url: preRoute.url,
+      readOk: read.ok,
+      arabic,
+      pageText: read.pageText,
+    });
     steps.push({ task: arabic ? "قراءة الرابط" : "Reading the link", status: read.ok ? "completed" : "failed" });
     return respondDeterministically(
       text,
@@ -4592,5 +4683,5 @@ import {
 } from "../_shared/composio.ts";
 import { argumentRefusalReply, buildApprovalPreview, prepareApprovedPayload, previewEnvelope, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
 import { isLiveFactQuery, isWebSearchRequest, readTavilyApiKey, runTavilySearch, searchQueryFromMessage } from "../_shared/tavily.ts";
-import { chatRouteCanWrite, deliverViaSkill, fileRouteInstruction, guardFileClaims, hasSandboxLink, isArabic, removeSandboxLinks, requestedFileKind, type RealFile } from "./file_delivery.ts";
+import { chatRouteCanWrite, deliveredFile, deliverViaSkill, fileRouteInstruction, guardFileClaims, hasSandboxLink, isArabic, removeSandboxLinks, requestedFileKind, type RealFile } from "./file_delivery.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";

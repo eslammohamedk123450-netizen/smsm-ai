@@ -218,6 +218,16 @@ export function guardFileClaims(text: string, files: RealFile[], userText = "", 
   return { text: `${cleaned}${suffix}`.trimStart(), suffix, changed: true, reason: "claim_without_file" };
 }
 
+/**
+ * Whether this turn handed the person a real file, read from the guard's own verdict and never from
+ * a link in the words. A file this platform holds is handed over as `solina-file:<path>`, which is
+ * not a URL, so an https test on the reply said "no file" for every delivered file and the failure
+ * sentence replaced the real link.
+ */
+export function deliveredFile(guard: FileGuardResult): boolean {
+  return guard.reason === "file_attached";
+}
+
 // ---------------------------------------------------------------------------------------------
 // Writing the file
 // ---------------------------------------------------------------------------------------------
