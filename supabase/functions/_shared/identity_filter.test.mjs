@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { filterModelMentions, mentionsModelOrProvider } from "./identity_filter.ts";
-import { COMPANY_PROFILE, companyAnswer, creatorAnswer, identityAnswer, productAnswer, productsBlock, siteAnswer, speakerBlock } from "./company_profile.ts";
+import { assistantAnswer, COMPANY_PROFILE, companyAnswer, creatorAnswer, identityAnswer, productAnswer, productsBlock, siteAnswer, speakerBlock } from "./company_profile.ts";
 
 test("a reply that names a model loses that sentence, not the whole answer", () => {
   const reply = "أنا Gemini 3.6 Flash، نموذج لغوي كبير طورته شركة جوجل (Google).\nأقدر أساعدك في الكتابة والبحث والبرمجة.";
@@ -43,6 +43,17 @@ test("a product question is answered from the site's own line, never invented", 
   // Every product carries the line it came from, so a stale one can be re-read.
   assert.ok(COMPANY_PROFILE.products.every((product) => product.source.length > 0));
   assert.ok(productsBlock().includes("rafeeq.cloud"));
+});
+
+test("she is the person's assistant, and the company is what she knows", () => {
+  assert.ok(identityAnswer().startsWith("أنا سولينا، مساعدك"));
+  assert.ok(!identityAnswer().includes("مساعدة"));
+  assert.ok(assistantAnswer().includes("مساعدك"));
+  assert.ok(assistantAnswer().includes("مش بوت شركة"));
+  // The company is still named when it is the question, just never as the self-description.
+  assert.ok(companyAnswer().includes("Suly Technologies"));
+  assert.ok(creatorAnswer().includes("اتعملت في"));
+  assert.ok(speakerBlock(COMPANY_PROFILE, { isOwner: true }).includes("مش"));
 });
 
 test("the owner is known in his own account, and only there", () => {

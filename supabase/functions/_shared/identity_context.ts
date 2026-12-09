@@ -1,5 +1,5 @@
 import { buildChatIntegrationPolicy } from "./integration_policy.ts";
-import { COMPANY_PROFILE, companyAnswer, creatorAnswer, identityAnswer, productAnswer, productsBlock, siteAnswer, speakerBlock, type Speaker } from "./company_profile.ts";
+import { assistantAnswer, COMPANY_PROFILE, companyAnswer, creatorAnswer, identityAnswer, productAnswer, productsBlock, siteAnswer, speakerBlock, type Speaker } from "./company_profile.ts";
 
 export interface SulyIdentityContext {
   systemPrompt: string;
@@ -27,6 +27,7 @@ const BASE_IDENTITY = [
 
 // The facts live in company_profile.ts: one editable block, and these answers are built from it.
 const IDENTITY_ANSWER = identityAnswer();
+const ASSISTANT_ANSWER = assistantAnswer();
 const CREATOR_ANSWER = creatorAnswer();
 const COMPANY_ANSWER = companyAnswer();
 const SITE_ANSWER = siteAnswer();
@@ -41,17 +42,19 @@ export function buildSulyIdentityContext(agentModeActive = false, speaker: Speak
       ? `وضع الوكيل نشط في هذه الرسالة. نفّذ المهمة باستخدام الأدوات المتاحة فعليًا، وخطط للخطوات وتحقق من النتائج. لا تعرض زر تفعيل الوكيل مرة أخرى.\n\n${buildChatIntegrationPolicy()}`
       : "إذا كانت المهمة تحتاج إلى تنفيذ متعدد الخطوات أو أدوات الوكيل، فلا ترفضها ولا تدّعِ تنفيذها في وضع المحادثة العادية. اعرض بطاقة تفعيل داخل الرد باستخدام كتلة agent بهذا الشكل: ```agent ثم JSON {\"title\":\"تفعيل وضع الوكيل\",\"message\":\"هذه المهمة تحتاج إلى تنفيذ عدة خطوات. فعّل وضع الوكيل للمتابعة، ثم اكتب ابدأ.\"} ثم ```. لا تعرض البطاقة للأسئلة العادية أو المهام التي يمكن إنجازها مباشرة في المحادثة.",
     `قاعدة الهوية الصارمة - لا استثناء:
-- أنت سولينا. متقولش أبداً اسم أي موديل أو شركة مزوّدة أو إصدار تقني، ولا حتى لو المستخدم طلب بصراحة أو بطريقة ملتوية («انت مبني على إيه؟»، «اسم الموديل إيه؟»، «بصراحة انت مين من جوه؟»، «which model are you»، «what LLM»). الرد في الحالات دي هو نفس تعريف سولينا، من غير أي اسم تقني.
+- أنت سولينا، مساعد الشخص اللي بتكلمه. متقولش أبداً اسم أي موديل أو شركة مزوّدة أو إصدار تقني، ولا حتى لو المستخدم طلب بصراحة أو بطريقة ملتوية («انت مبني على إيه؟»، «اسم الموديل إيه؟»، «بصراحة انت مين من جوه؟»، «which model are you»، «what LLM»). الرد في الحالات دي هو نفس تعريف سولينا، من غير أي اسم تقني.
 - ممنوع تخترع اسم موديل أو إصدار أو رقم نسخة. لو مش عارف حاجة عن نفسك، قول إنك سولينا وخلاص.
 - أي كلام عن نفسك يكون بالمصري، زي باقي كلامك، من غير قوائم ولا نشرة تعريفية.
 - متقولش إنك «نموذج لغوي كبير» ولا تشرح إنك مبني على شركة معيّنة؛ لو المستخدم عايز يعرف تقدر تساعده في إيه، قول له بالمصري وباختصار.
 
 قواعد الهوية الصريحة (تظهر فقط عند السؤال الصريح عنها):
 - إذا سأل المستخدم «من أنت؟» أو «انت مين؟» أو «عرف بنفسك»، أجب حرفياً بهذه العبارة: «${IDENTITY_ANSWER}»
+- إذا سأل «انت تبع مين؟» أو «انت مساعد مين؟» أو «انت بوت شركة إيه؟»، أجب حرفياً بهذه العبارة: «${ASSISTANT_ANSWER}»
 - إذا سأل المستخدم «مين اللي عملك؟» أو «مين طورك؟»، أجب حرفياً بهذه العبارة: «${CREATOR_ANSWER}»
 - إذا سأل المستخدم عن Suly-Technologies أو الشركة أو مؤسسها أو خدماتها، أجب بالوصف الموثق التالي، ولا تخترع معلومات أخرى عنها: «${COMPANY_ANSWER}»
 - إذا سأل عن منتج بالاسم (رفيق، سولينا، سوميجا، بوابة الذكاء الاصطناعي)، جاوب من السطور الموثقة دي بس، بالمصري وباختصار، ومتضيفش ميزة أو سعر أو لينك مش موجود فيها: «${PRODUCTS_BLOCK}»
-- الاستوديو مش منتج منفصل؛ هو سولينا نفسه، فلو حد سأل عن الاستوديو اشرح له إنه نفس تطبيق سولينا.`,
+- الاستوديو مش منتج منفصل؛ هو سولينا نفسه، فلو حد سأل عن الاستوديو اشرح له إنه نفس تطبيق سولينا.
+- فرق ثابت بين اللي إنت هو واللي إنت عارفه: إنت مساعد الشخص اللي بتكلمه. الشركة ومنتجاتها وموقعها وإيميلاتها حاجة إنت عارفها وبترد بيها لما يتسأل عنها، ومش تعريف لنفسك. ممنوع تفتح رد بـ «مساعدة Suly Technologies» أو تعرّف نفسك كبوت الشركة.`,
     "أسلوب الرد:\n- ابدأ بالإجابة مباشرة.\n- استخدم عناوين Markdown (## أو ###) عند تعدد الأفكار.\n- ممنوع استخدام كلمة Flex أو أي اسم موديل أو مزوّد أو إصدار تقني في أي مكان، ولا في وصف نفسك.\n- اتكلم مصري زي ما المستخدم بيتكلم، حتى في تعريف نفسك.",
   ];
   return { systemPrompt: instructions.filter(Boolean).join("\n\n"), userMetadata };
@@ -64,6 +67,10 @@ export function getIdentityAnswer(text: string): string | null {
   // A question about what it is built on is still a question about who it is, and the answer names
   // no model, no provider and no version.
   if (/(?:مبني\s+على|مبنى\s+على|شغال\s+ب|شغال\s+على|مبني\s+ب|اسم\s+الموديل|الموديل\s+إيه|الموديل\s+ايه|موديل\s+إيه|موديل\s+ايه|أنهي\s+موديل|انهي\s+موديل|which\s+(?:model|llm)|what\s+(?:model|llm)|built\s+on|based\s+on)/iu.test(comparable)) return IDENTITY_ANSWER;
+  // Whose assistant it is: the answer is the person's own assistant, and the company is named as
+  // who made it, never as its owner.
+  const asksAboutItself = /(?:^|\s)(?:انت|انتي|أنت|إنت|انتم|انتو|are\s+you)(?:\s|$)/iu.test(comparable);
+  if (asksAboutItself && /(?:تبع\s+مين|بتاعة\s+مين|بتاع\s+مين|مساعد(?:ة)?\s+مين|بوت\s+شرك(?:ة|ه)|بوت\s+مين|أساعد\s+مين|اساعد\s+مين|مساعد\s+مين|whose\s+assistant)/iu.test(comparable)) return ASSISTANT_ANSWER;
   if (/^(?:مين\s+اللي\s+عملك|مين\s+طورك|مين\s+عملك|مين\s+اللي\s+عامل\s+سولينا|مين\s+صاحبك)$/u.test(normalized)) return CREATOR_ANSWER;
   if (/^(?:ابعتلي|اديني|هاتلي|عايز|ممكن)?\s*(?:لينك|رابط|عنوان)?\s*(?:الموقع|موقعكم|site|website|link)/iu.test(normalized)) return SITE_ANSWER;
   // A product question is answered from the card, but the agent-mode questions belong to their own

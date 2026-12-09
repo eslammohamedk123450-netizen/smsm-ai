@@ -38,7 +38,11 @@ test("identity query and company answers are deterministic", () => {
   assert.equal(getIdentityAnswer("شركة Suly-Technologies دي بتاعة مين؟"), COMPANY_ANSWER_TEXT);
   assert.equal(getIdentityAnswer("كلمني عن Suly-Technologies"), COMPANY_ANSWER_TEXT);
   assert.equal(getIdentityAnswer("مين مؤسس الشركة؟"), COMPANY_ANSWER_TEXT);
-  assert.ok(IDENTITY_ANSWER_TEXT.includes("أنا سولينا"));
+  assert.ok(IDENTITY_ANSWER_TEXT.includes("أنا سولينا، مساعدك"));
+  assert.ok(!IDENTITY_ANSWER_TEXT.includes("مساعدة Suly"));
+  assert.equal(getIdentityAnswer("انت تبع مين؟"), getIdentityAnswer("انت مساعد مين؟"));
+  assert.equal(getIdentityAnswer("انت مساعد مين؟"), getIdentityAnswer("انت بوت شركة ايه؟"));
+  assert.ok(getIdentityAnswer("انت تبع مين؟")?.includes("مساعدك"));
   assert.ok(CREATOR_ANSWER_TEXT.includes("إسلام محمد"));
   assert.ok(COMPANY_ANSWER_TEXT.includes("Suly Technologies"));
   assert.ok(COMPANY_ANSWER_TEXT.includes("2025"));
@@ -88,7 +92,7 @@ test("an adversarial ask about what it runs on gets the identity answer, not a m
 });
 
 test("the identity answer is Egyptian, not a brochure", () => {
-  assert.ok(IDENTITY_ANSWER_TEXT.includes("بساعدك"));
+  assert.ok(IDENTITY_ANSWER_TEXT.includes("أساعدك"));
   assert.ok(IDENTITY_ANSWER_TEXT.length < 200);
   assert.equal(IDENTITY_ANSWER_TEXT.includes("\n"), false);
 });
