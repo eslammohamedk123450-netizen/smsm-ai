@@ -2223,14 +2223,18 @@ async function handleRequest(req: Request): Promise<Response> {
     const multiConnectorRequest = isMultiToolkitComposioRequest(latestUserMessage) && !requestedMultiReadToolkits;
     // Bind the explicit user confirmation to this exact immutable request. A
     // separate atomic database claim consumes the approval before any write.
+    // A connector write needs both the approval envelope and the connector's own write intent. A
+    // skill that writes (calendar.create_event) has no connector in the request, so there the
+    // envelope alone is the approval: the client re-sends the identical text only after the person
+    // has seen the preview and approved it.
+    const approvalEnvelopeBound = isConnectorApprovalBoundToRequest(
+      body.connector_approval_request_id,
+      body.connector_approval_original_text,
+      billingTaskId,
+      latestUserMessage,
+    );
     const confirmedWrite = Boolean(
-      connectorRequest?.intent === "write"
-      && isConnectorApprovalBoundToRequest(
-        body.connector_approval_request_id,
-        body.connector_approval_original_text,
-        billingTaskId,
-        latestUserMessage,
-      )
+      approvalEnvelopeBound && (connectorRequest ? connectorRequest.intent === "write" : true)
     );
     let operationalReply: string | null = multiConnectorRequest
       ? "لم أنفذ الطلب المختلط بين الخدمات؛ القراءة من عدة خدمات مدعومة فقط إذا كان الطلب قراءةً بحتة، أما الإرسال أو التعديل فيجب أن يكون طلبًا منفصلًا مع موافقة صريحة."

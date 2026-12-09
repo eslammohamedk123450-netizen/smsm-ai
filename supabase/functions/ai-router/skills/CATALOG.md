@@ -4,7 +4,7 @@ Every skill that came out of the Studio source, with where it came from and whet
 call it today. Generated from `registry.ts` (`skillCatalog()`), so this table cannot drift from the
 code: re-run `deno run --allow-read --allow-write --allow-env --node-modules-dir=auto _gen_catalog.ts`.
 
-Callable today: **35**. Catalogued but not wired: **2**.
+Callable today: **43**. Catalogued but not wired: **2**.
 
 | # | skill | family | runner | status | Studio source | needs |
 |---|-------|--------|--------|--------|----------------|-------|
@@ -43,5 +43,13 @@ Callable today: **35**. Catalogued but not wired: **2**.
 | 33 | `design.infographic` | design | llm | ported | `services/tools/infographic.js (JSON contract and validator) + studio/design/infographic.ts (server renderer, written for this project)` | — |
 | 34 | `design.logo_svg` | design | llm | ported | `services/tools/logo_svg.js (prompt) + studio/design/logo.ts (server-side sanitiser, written for this project)` | — |
 | 35 | `montage.plan` | montage | docgen | ported | `supabase/functions/montage/index.ts (quote validation)` | — |
-| 36 | `design.website` | design | job | needs_adaptation | `supabase/functions/site-builder/index.ts (975 lines) + agent/bridge.ts#build_website` | site_builder_jobs table; preview + publish storage paths; the consent-and-price gate in bridge.ts |
-| 37 | `montage.render` | montage | job | needs_adaptation | `supabase/functions/montage/index.ts + montage-worker/index.ts + _shared/montage/*` | DAYTONA_API_KEY for the account that holds the suly-montage-v1 snapshot (Polt's account today); a montage_jobs queue on this project's credit model (Studio used profiles.credit_balance); the montage + montage-worker functions deployed |
+| 36 | `calendar.list_events` | calendar | llm | ported_needs_key | `supabase/functions/ai-router/agent/executor.ts#calendarManager` | GOOGLE_CALENDAR_TOKEN in the function secrets |
+| 37 | `calendar.search_events` | calendar | llm | ported_needs_key | `supabase/functions/ai-router/agent/executor.ts#calendarManager` | GOOGLE_CALENDAR_TOKEN in the function secrets |
+| 38 | `calendar.availability` | calendar | llm | ported_needs_key | `supabase/functions/ai-router/agent/executor.ts#calendarManager` | GOOGLE_CALENDAR_TOKEN in the function secrets |
+| 39 | `calendar.propose_event` | calendar | llm | ported_needs_key | `supabase/functions/ai-router/agent/executor.ts#calendarManager` | GOOGLE_CALENDAR_TOKEN in the function secrets |
+| 40 | `calendar.create_event` | calendar | llm | ported_needs_key | `supabase/functions/ai-router/agent/executor.ts#calendarManager` | GOOGLE_CALENDAR_TOKEN in the function secrets |
+| 41 | `drive.search` | drive | llm | ported_needs_key | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive` | GOOGLE_DRIVE_TOKEN in the function secrets |
+| 42 | `drive.read_file` | drive | llm | ported_needs_key | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive` | GOOGLE_DRIVE_TOKEN in the function secrets |
+| 43 | `drive.download` | drive | llm | ported_needs_key | `supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive` | GOOGLE_DRIVE_TOKEN in the function secrets |
+| 44 | `design.website` | design | job | needs_adaptation | `supabase/functions/site-builder/index.ts (975 lines) + agent/bridge.ts#build_website` | site_builder_jobs table; preview + publish storage paths; the consent-and-price gate in bridge.ts |
+| 45 | `montage.render` | montage | job | needs_adaptation | `supabase/functions/montage/index.ts + montage-worker/index.ts + _shared/montage/*` | DAYTONA_API_KEY for the account that holds the suly-montage-v1 snapshot (Polt's account today); a montage_jobs queue on this project's credit model (Studio used profiles.credit_balance); the montage + montage-worker functions deployed |

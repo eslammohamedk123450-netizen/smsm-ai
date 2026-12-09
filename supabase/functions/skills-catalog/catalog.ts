@@ -19,6 +19,8 @@ export const FAMILY_LABELS: Array<{ key: string; labelAr: string; labelEn: strin
   { key: "voice", labelAr: "الصوت", labelEn: "Voice" },
   { key: "design", labelAr: "التصميم", labelEn: "Design" },
   { key: "montage", labelAr: "المونتاج", labelEn: "Montage" },
+  { key: "calendar", labelAr: "التقويم", labelEn: "Calendar" },
+  { key: "drive", labelAr: "الملفات", labelEn: "Drive" },
 ];
 
 export interface CatalogProbe {
