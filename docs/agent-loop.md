@@ -51,6 +51,21 @@ What each family declares today:
 | github | `tier: act` ×4, `approve` ×3, `hand_back` ×7 | `skills/families/github.ts` |
 | base skills (writing, documents, reading, cv, study, research, voice) | `effect: "read"`, no tier: they only produce content for him | `skills/families/*.ts` |
 
+**The owner's rule change (9 Dec 2026):** deleting, editing and writing are no longer his to do by
+hand. They are allowed behind a strict confirmation that names the exact object and the exact effect,
+as a second explicit yes rather than one general approval. `hand_back` now covers only what has no
+execution path at all: credentials, account settings, sharing a file with another person, inviting
+someone, spending, and anything a family declares `hand_back` itself. The policy module still lists
+the object-level deletes as `hand_back`, so the loop reclassifies exactly those two
+(`gmail.delete`, `drive.delete`) into a strict ask and leaves every other hand-back untouched. This
+changes who says the words, not what may run: a step still runs only when the family declares it may
+and the caller supplies a bound approval for this exact request.
+
+A strict confirmation looks like this: the rule's own label, the exact fields the plan supplied for
+the object (message id, subject, recipient, event id, file id), the exact tool path, and the plain
+statement that the loop cannot undo it, ending with a request for a yes to this step alone. The loop
+names only what the plan gave it; it never invents a description of the object.
+
 A family can also refuse a call it was asked for. The loop reads the refusal and reports it as what
 it is, never as a success:
 
@@ -80,9 +95,24 @@ The loop does not stop because the model says it is done. It stops when:
 2. the gate says ask or hand back — `needs_approval` / `handed_back`;
 3. a cap or the clock is reached — `failed` with `action_cap`, `model_cap` or `timed_out`;
 4. a step has no observation, or the words claim something no observation proves — `failed` with
-   `unverified`.
+   `unverified`;
+5. every planned step failed — `failed` with `step_failed`, even though the words were written.
 
 ## Honest failure
+
+A turn that got something wrong follows the owner's rule for the words, and the loop enforces it
+rather than trusting the model:
+
+- the answer apologises,
+- states exactly what was done and what was not, in the tools' own words,
+- says whether what was done was reverted, and since the loop has no undo of its own, says plainly
+  that nothing was reverted and he has to check it himself.
+
+`ensureFailureWords` adds whichever of those three is missing to any failed or partial answer, on the
+words that actually leave. A blanket success phrase ("تم كل حاجة بنجاح", "all done") on a turn where
+any step failed is treated as an unsupported claim: the model's text is thrown away and the answer is
+rebuilt from the ledger. A turn where every planned step failed is reported as `failed` with
+`step_failed`, not as an answer.
 
 - A skill that returns `ok: false` is recorded as `failed` and its own words are kept verbatim.
 - A skill that returns nothing usable (`ok: true`, no text, no file) is `failed`, not empty success.
@@ -184,6 +214,9 @@ billing, and a refused hold never spends a model call.
 - `googleAccessToken` and `httpFetch` are passed through but not yet resolved on this path: the
   calendar and drive families fall back to the function's own secret and refuse in their own words
   when it is missing.
+- The strict confirmation names the object from the fields the plan supplied. If a family's skill
+  takes an id but no human description of the object, the confirmation shows the id and nothing
+  more: the loop will not describe an object it has not read.
 - The family branches (`feat/skills-gmail`, `feat/skills-calendar-drive`, `feat/skills-github`) are
   not merged into this one. Until they are, the live surface is the base families only, and every one
   of them is an `act`-tier read.

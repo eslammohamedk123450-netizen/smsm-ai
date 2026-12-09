@@ -5,11 +5,13 @@
 
 import { stagedLoopEnabled } from "./staged_flag.ts";
 import {
+  boundConnectorApproval,
   historyFromMessages,
   modelFromLlm,
   runBilledStagedTurn,
   runStagedTurn,
   STAGED_TURN_ERROR,
+  stagedSkillContext,
   stagedTurnFor,
   type StagedBillingPort,
   type StagedTurnInput,
@@ -242,4 +244,86 @@ Deno.test("a refused hold leaves the turn to today's path", async () => {
   check(billed.ran === false && billed.outcome === null, "the turn ran without a hold");
   check(calls.length === 1 && calls[0] === "reserve", `unexpected billing calls: ${calls.join(" | ")}`);
   check(modelCalls.length === 0, "the loop spent a model call on a turn it could not pay for");
+});
+
+Deno.test("the router's bound approval is built only from an envelope bound to this exact request", async () => {
+  const rpcCalls: Array<Record<string, unknown>> = [];
+  const supabase = {
+    rpc: async (name: string, args: Record<string, unknown>) => {
+      rpcCalls.push({ name, ...args });
+      return { data: true, error: null };
+    },
+  };
+  const requestId = "3f1c9d2e-4b6a-4c1d-9e2f-1a2b3c4d5e6f";
+  const envelope = { approvalRequestId: requestId, approvalOriginalText: "امسح الرسالة" };
+
+  const bound = boundConnectorApproval({
+    supabase,
+    userId: "user-1",
+    requestId,
+    requestText: "امسح الرسالة",
+    ...envelope,
+  });
+  check(bound, "a bound envelope produced no approval");
+  check(bound?.requestId === requestId, "the approval does not carry the request id the family checks");
+  check(bound?.userOperation === "امسح الرسالة", "the approval is not bound to the user's own words");
+  check(await bound?.consume() === true, "a valid approval was not consumed");
+  check(
+    rpcCalls[0]?.name === "suly_consume_connector_approval"
+      && rpcCalls[0]?.p_request_id === requestId
+      && rpcCalls[0]?.p_user_id === "user-1",
+    "the approval was consumed through a different path than the connector path",
+  );
+
+  const wrongText = boundConnectorApproval({
+    supabase,
+    userId: "user-1",
+    requestId,
+    requestText: "امسح الملف",
+    ...envelope,
+  });
+  check(wrongText === undefined, "an envelope for a different operation was accepted as an approval");
+
+  const wrongRequest = boundConnectorApproval({
+    supabase,
+    userId: "user-1",
+    requestId: "8c2b7a1e-9d3f-4e5a-8b6c-7d8e9f0a1b2c",
+    requestText: "امسح الرسالة",
+    ...envelope,
+  });
+  check(wrongRequest === undefined, "an envelope for a different request was accepted as an approval");
+
+  const legacyBoolean = boundConnectorApproval({
+    supabase,
+    userId: "user-1",
+    requestId,
+    requestText: "امسح الرسالة",
+    approvalRequestId: true,
+    approvalOriginalText: "امسح الرسالة",
+  });
+  check(legacyBoolean === undefined, "a legacy boolean was accepted as an approval");
+
+  const failedConsume = boundConnectorApproval({
+    supabase: { rpc: async () => ({ data: false, error: null }) },
+    userId: "user-1",
+    requestId,
+    requestText: "امسح الرسالة",
+    ...envelope,
+  });
+  check(await failedConsume?.consume() === false, "an already-used approval reported a successful consume");
+});
+
+Deno.test("the approval reaches the skill context untouched", () => {
+  const approval = {
+    requestId: "req-1",
+    approvalRequestId: "req-1",
+    approvalOriginalText: "امسح الرسالة",
+    userOperation: "امسح الرسالة",
+    consume: async () => true,
+  };
+  const withApproval = stagedSkillContext({ ...BASE, approval }) as unknown as Record<string, unknown>;
+  check(withApproval.approval === approval, "the context does not carry the router's approval object itself");
+
+  const withoutApproval = stagedSkillContext(BASE) as unknown as Record<string, unknown>;
+  check(withoutApproval.approval === undefined, "a turn with no approval still carries one");
 });

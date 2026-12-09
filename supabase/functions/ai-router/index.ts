@@ -1084,7 +1084,7 @@ async function handleRequest(req: Request): Promise<Response> {
   if (!internalBrainCall && stagedLoopEnabled(user.id)) {
     let staged: { text: string; status: string; modelCalls: number; settled: boolean } | null = null;
     try {
-      const [{ runBilledStagedTurn, historyFromMessages }, skillLlm] = await Promise.all([
+      const [{ runBilledStagedTurn, historyFromMessages, boundConnectorApproval }, skillLlm] = await Promise.all([
         import("./agent/staged_turn.ts"),
         import("./skills/lib/llm.ts"),
       ]);
@@ -1094,6 +1094,18 @@ async function handleRequest(req: Request): Promise<Response> {
         history: historyFromMessages(messages),
         supabase,
         llm: (options) => skillLlm.providerCompletion(supabase, options),
+        // The router's own bound approval for this exact request, built the same way the connector
+        // path builds it: the client's envelope must name this request id and quote the user's
+        // message, and the family consumes it atomically before a write. No valid envelope means no
+        // approval, so a write stops at the preview instead of running on a claim.
+        approval: boundConnectorApproval({
+          supabase,
+          userId: user.id,
+          requestId: billingTaskId,
+          requestText: latestUserMessage,
+          approvalRequestId: body.connector_approval_request_id,
+          approvalOriginalText: body.connector_approval_original_text,
+        }),
         log: (event) => console.log(JSON.stringify({ fn: "ai-router", staged: true, ...event })),
       }, {
         enabled: creditPricing.enabled,

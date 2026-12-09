@@ -20,6 +20,7 @@
 // that this file cannot supply, the loop fails in the family's own words instead of working around
 // it, and the gap is reported rather than patched here.
 
+import { isConnectorApprovalBoundToRequest } from "../../_shared/connector_approval.ts";
 import type { SkillContext, SkillLlmOptions } from "../skills/types.ts";
 import { createLiveSkillSurface } from "./live_skills.ts";
 import { STAGED_TURN_ERROR, stagedLoopEnabled, type EnvReader } from "./staged_flag.ts";
@@ -89,11 +90,75 @@ export interface StagedTurnOutcome {
  * is the family's: the loop only carries it, and never invents or reuses one.
  */
 export interface SkillApprovalSeam {
+  /** The immutable id of this request. The family compares the envelope against it. */
+  requestId: string;
   approvalRequestId: unknown;
   approvalOriginalText: unknown;
-  requestId: unknown;
-  userOperation: unknown;
+  /** The exact operation the envelope is bound to: the user's own message for this turn. */
+  userOperation: string;
+  /** Burns the approval atomically; true only the first time. The family calls this, not the loop. */
   consume: () => Promise<boolean>;
+}
+
+/**
+ * The router's own bound approval, built the same way the connector path builds it: the client's
+ * envelope must name this exact request id and quote the user's own message, and the approval is
+ * consumed atomically before a write. Returns nothing when the envelope does not bind, so a turn
+ * with no valid approval carries no approval at all and a write stops at the preview.
+ *
+ * The loop never inspects this and never treats its presence as authorization: it only allows an
+ * `ask` step to be attempted, and the family's own check is what decides.
+ */
+export function boundConnectorApproval(input: {
+  supabase: any;
+  userId: string;
+  requestId: string;
+  requestText: string;
+  approvalRequestId: unknown;
+  approvalOriginalText: unknown;
+}): SkillApprovalSeam | undefined {
+  if (
+    !isConnectorApprovalBoundToRequest(
+      input.approvalRequestId,
+      input.approvalOriginalText,
+      input.requestId,
+      input.requestText,
+    )
+  ) {
+    return undefined;
+  }
+  return {
+    requestId: input.requestId,
+    approvalRequestId: input.approvalRequestId,
+    approvalOriginalText: input.approvalOriginalText,
+    userOperation: input.requestText,
+    consume: async () => {
+      const { data, error } = await input.supabase.rpc("suly_consume_connector_approval", {
+        p_request_id: input.requestId,
+        p_user_id: input.userId,
+      });
+      return !error && data === true;
+    },
+  };
+}
+
+/** The context every skill runs with for this turn, including the seams a family declares. */
+export function stagedSkillContext(input: StagedTurnInput): SkillContext {
+  const clock = input.now;
+  return {
+    supabase: input.supabase ?? null,
+    userId: input.userId,
+    llm: input.llm,
+    log: input.log,
+    now: clock ? () => new Date(clock()) : undefined,
+    // The family-declared seams. The base context type does not name them yet; the families that
+    // use them do, and a family that finds one missing refuses in its own words.
+    ...({
+      approval: input.approval,
+      googleAccessToken: input.googleAccessToken,
+      httpFetch: input.httpFetch,
+    } as Record<string, unknown>),
+  };
 }
 
 export interface TokenMeter {
@@ -152,21 +217,7 @@ function summariseResult(value: unknown): string {
 
 /** Build the loop's dependencies for one turn and run it. */
 export async function runStagedTurn(input: StagedTurnInput): Promise<StagedTurnOutcome> {
-  const clock = input.now;
-  const skillContext: SkillContext = {
-    supabase: input.supabase ?? null,
-    userId: input.userId,
-    llm: input.llm,
-    log: input.log,
-    now: clock ? () => new Date(clock()) : undefined,
-    // The family-declared seams. The base context type does not name them yet; the families that
-    // use them do, and a family that finds one missing refuses in its own words.
-    ...({
-      approval: input.approval,
-      googleAccessToken: input.googleAccessToken,
-      httpFetch: input.httpFetch,
-    } as Record<string, unknown>),
-  };
+  const skillContext = stagedSkillContext(input);
   const meter: TokenMeter = { inputTokens: 0, outputTokens: 0 };
 
   const result = await runStagedLoop({
@@ -176,7 +227,7 @@ export async function runStagedTurn(input: StagedTurnInput): Promise<StagedTurnO
     skills: createLiveSkillSurface(skillContext),
     model: modelFromLlm(input.llm, meter),
     skillContext,
-    approved: input.approval ? true : undefined,
+    approval: input.approval,
     caps: input.caps,
     now: input.now,
     log: input.log,

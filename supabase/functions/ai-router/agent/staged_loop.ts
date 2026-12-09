@@ -34,6 +34,7 @@ import {
   classifyIntegrationRequest,
   evaluateIntegrationGate,
   handbackReply,
+  type IntegrationActionRule,
   type IntegrationKey,
 } from "../../_shared/integration_policy.ts";
 
@@ -142,7 +143,22 @@ export type FailureReason =
   | "unverified"
   | "permission_refused"
   | "no_channel"
-  | "hand_back";
+  | "hand_back"
+  | "step_failed";
+
+/**
+ * The owner's rule change (9 Dec 2026): deleting, editing and writing are no longer his to do by
+ * hand. They are allowed behind a strict confirmation that names the exact object and the exact
+ * effect, as a second explicit yes - not one general approval. The policy module still lists the
+ * object-level deletes as hand_back, so the loop reclassifies exactly those into a strict ask and
+ * leaves every other hand_back alone: credentials, settings, sharing with another person, invites
+ * and spending still go back to him untouched.
+ *
+ * This changes who says the words, not what may run. A step still runs only when the family
+ * declares it may and the caller supplies a bound approval for this exact request, and a family
+ * that declares hand_back itself is still honoured.
+ */
+const STRICT_ASK_RULES = new Set(["gmail.delete", "drive.delete"]);
 
 export interface StagedLoopResult {
   status: "answered" | "needs_approval" | "handed_back" | "needs_clarification" | "refused" | "failed";
@@ -175,8 +191,13 @@ export interface StagedLoopInput {
   model: LoopModel;
   /** The context a skill runs with: supabase client, user id, llm, upload, log. */
   skillContext: SkillContext;
-  /** A one-shot approval already bound to this exact request. A previous yes never carries. */
-  approved?: boolean;
+  /**
+   * The caller's own approval, already bound to this exact request, when it holds one. The loop
+   * reads its presence and nothing else: it never mints one, the model can never reach it, and
+   * "he said yes" is not a substitute for it. A step the family declares as a write only runs when
+   * this is present, and even then the family's own binding check decides.
+   */
+  approval?: unknown;
   caps?: LoopCaps;
   now?: () => number;
   log?: (event: Record<string, unknown>) => void;
@@ -274,6 +295,9 @@ function reportPrompt(facts: string): string {
     "- The facts are the only source. Do not add a name, number, price, date, link, file or claim",
     "  that is not in them.",
     "- If a fact is a failure, say it in the tool's own words and do not claim the thing happened.",
+    "- If anything in the facts went wrong or only partly happened: apologise first, then state",
+    "  exactly what was done and what was not, then say whether what was done was reverted. If it",
+    "  cannot be reverted, say that plainly. Never end on a note that suggests the turn succeeded.",
     "- If the facts are empty, say plainly that nothing was done.",
     "- Write in the user's own language and register: short, no preamble, no promises for later.",
     "- Never say you sent, created, saved, booked, deleted or shared anything unless a fact says it.",
@@ -439,6 +463,39 @@ export function honestAnswer(ledger: LedgerEntry[], unsupported: EvidenceKind[] 
   return lines.join("\n");
 }
 
+/**
+ * Phrases that say the whole turn went well. On a turn where any step failed nothing supports them,
+ * so the loop throws the model's text away rather than leave a false success standing above the
+ * honest words.
+ */
+const BLANKET_SUCCESS =
+  /(?:تم\s+كل|كل\s+حاجة\s+تمت|تم\s+بنجاح|نجحت\s+كل|خلصت\s+كل|كله\s+تم|الخطوات\s+كلها\s+نجحت|all\s+done|everything\s+worked|done\s+everything)/iu;
+
+/**
+ * The owner's rule for a bad turn, enforced by the loop rather than trusted to the model: the
+ * answer apologises, states exactly what was done, and says whether it was reverted - and since the
+ * loop has no undo of its own, it says plainly that nothing was reverted and he has to check it.
+ */
+export function ensureFailureWords(answer: string, ledger: LedgerEntry[]): string {
+  const failed = ledger.filter((entry) => entry.status === "failed");
+  if (failed.length === 0) return answer;
+  const done = ledger.filter((entry) => entry.status === "observed");
+  const missing: string[] = [];
+  if (!/(?:معلش|آسف|أسف|sorry)/iu.test(answer)) missing.push("معلش، حصلت مشكلة في الخطوة دي.");
+  for (const entry of failed) {
+    if (!answer.includes(entry.words.trim().slice(0, 40))) missing.push(`ما تمّش: ${entry.action} — ${entry.words}`);
+  }
+  if (!/(?:اترجع|أرجّعه|ارجعه|هيرجع|reverted)/iu.test(answer)) {
+    missing.push(
+      done.length
+        ? `اللي اتعمل فعلاً: ${done.map((entry) => entry.action).join(", ")}.`
+        : "ما اتعملش أي حاجة تترجع.",
+    );
+    missing.push("اترجع: لأ. مفيش طريقة أرجّع بيها اللي حصل من هنا، فراجعه بنفسك.");
+  }
+  return missing.length ? `${answer}\n\n${missing.join("\n")}` : answer;
+}
+
 function pendingWords(steps: PlannedStep[], done: number): string {
   const remaining = steps.slice(done).map((step) => step.skill);
   return remaining.length ? `اللي ما اتعملش: ${remaining.join(", ")}.` : "";
@@ -463,6 +520,11 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
 
   const result = (partial: Omit<StagedLoopResult, "ledger" | "stages" | "modelCalls">): StagedLoopResult => ({
     ...partial,
+    // A failed or partial turn carries the apology, what was done, and whether it was reverted,
+    // whatever the model wrote. This runs on the words that actually leave.
+    answer: partial.status === "failed" || partial.status === "answered"
+      ? ensureFailureWords(partial.answer, ledger)
+      : partial.answer,
     ledger,
     stages,
     modelCalls,
@@ -534,15 +596,22 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
 
   // ---- the permission gate, before anything is planned ---------------------------------------
   // A hand-back is decided here: the loop must not spend a plan step on something it may never do.
+  // The exception is the owner's rule change: a delete or an edit of his own object is allowed
+  // behind a strict confirmation, so it goes on to the plan and stops at the act stage instead.
+  let strict: IntegrationActionRule | null = null;
   if (understanding.integration) {
     const rule = classifyIntegrationRequest(input.request, understanding.integration);
     if (rule?.outcome === "hand_back") {
-      return result({
-        status: "handed_back",
-        answer: handbackReply(rule),
-        rule: rule.id,
-        goal: understanding.goal,
-      });
+      if (STRICT_ASK_RULES.has(rule.id)) {
+        strict = rule;
+      } else {
+        return result({
+          status: "handed_back",
+          answer: handbackReply(rule),
+          rule: rule.id,
+          goal: understanding.goal,
+        });
+      }
     }
   }
 
@@ -622,16 +691,21 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
     }
 
     // A skill that writes stops here, before it runs, until the person approves this exact step.
-    if (skill?.tier === "ask" && input.approved !== true) {
-      end(actStage, "stopped", "approval_required");
+    // A destructive step gets the strict preview: the exact object, the exact effect, and the plain
+    // statement that it cannot be undone from here, so his yes names what it is a yes to.
+    if (skill?.tier === "ask" && input.approval === undefined) {
+      end(actStage, "stopped", strict ? `strict_confirmation:${strict.id}` : "approval_required");
+      const words = strict
+        ? strictConfirmationWords(strict, step, skill)
+        : approvalWords(step.skill, skill.toolPath, step.input);
       return result({
         status: "needs_approval",
-        answer: approvalWords(step.skill, skill.toolPath, step.input),
+        answer: words,
         approval: {
           skill: step.skill,
           tool: skill.toolPath,
           input: step.input,
-          words: approvalWords(step.skill, skill.toolPath, step.input),
+          words,
         },
         goal: understanding.goal,
       });
@@ -736,6 +810,17 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
   }
 
   // The guard runs on the words that are about to leave, not on the model's intention.
+  const partialTurn = ledger.some((entry) => entry.status === "failed");
+  if (partialTurn && BLANKET_SUCCESS.test(answer)) {
+    end(reportStage, "failed", "claim_without_evidence:blanket_success");
+    stages.push({ stage: "verify", status: "failed", modelCalls: 0, actions: 0, ms: 0, note: "unsupported:blanket_success" });
+    return result({
+      status: "failed",
+      reason: "unverified",
+      answer: honestAnswer(ledger),
+      goal: understanding.goal,
+    });
+  }
   const unsupported = unsupportedClaims(answer, ledger);
   if (unsupported.length) {
     end(reportStage, "failed", `claim_without_evidence:${unsupported.join(",")}`);
@@ -748,11 +833,15 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
     });
   }
 
-  const unspokenFailures = ledger.filter((entry) => entry.status === "failed" && !answer.includes(entry.words.trim().slice(0, 40)));
-  if (unspokenFailures.length) {
-    answer = `${answer}\n\n${unspokenFailures.map((entry) => `ما تمّش: ${entry.action} — ${entry.words}`).join("\n")}`;
-  }
   end(reportStage, "ok");
+
+  // Every planned step failed: the turn produced words, but it did not do the job. It is reported
+  // as a failed turn so nothing downstream treats it as a success.
+  const didNothing = ledger.length > 0 && ledger.every((entry) => entry.status !== "observed");
+  if (didNothing) {
+    end(reportStage, "failed", "every_step_failed");
+    return result({ status: "failed", reason: "step_failed", answer, goal: understanding.goal });
+  }
 
   return result({ status: "answered", answer, goal: understanding.goal });
 }
@@ -803,6 +892,26 @@ function factsFor(ledger: LedgerEntry[]): string {
       `  evidence: ${entry.evidence.length ? entry.evidence.join(",") : "none"}`,
     ].filter(Boolean).join("\n");
   }).join("\n");
+}
+
+/**
+ * The strict confirmation for a destructive step: the exact object from the step's own input, the
+ * exact effect from the rule the request matched, and the plain fact that the loop cannot undo it.
+ * The loop names only what the plan supplied; it never invents a description of the object.
+ */
+function strictConfirmationWords(rule: IntegrationActionRule, step: PlannedStep, skill: LiveSkill | undefined): string {
+  const object = Object.entries(step.input)
+    .filter(([, value]) => value !== null && value !== undefined && String(value).trim() !== "")
+    .map(([key, value]) => `- ${key}: ${String(value).slice(0, 300)}`)
+    .join("\n");
+  return [
+    `الخطوة دي ${rule.label}، ومش هينفع أرجّعها بعد ما تتم.`,
+    "ده اللي هيتغيّر بالظبط:",
+    object || "- (الخطوة مش محددة بتفاصيل)",
+    skill?.toolPath ? `- الأداة: ${skill.toolPath}` : "",
+    "",
+    "متأكد إنك عايزني أعملها على ده بالظبط؟ محتاج موافقة صريحة على الخطوة دي بعينها، مش موافقة عامة.",
+  ].filter(Boolean).join("\n");
 }
 
 function approvalWords(skill: string, toolPath: string | undefined, input: Record<string, unknown>): string {
