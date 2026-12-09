@@ -113,11 +113,24 @@ export function reminderJobInput(userId: string, text: string, at: Date): {
   };
 }
 
+/**
+ * The scheduler's own error codes, in words a person can read. A code that reaches the screen
+ * ("reminder_empty") is a slug in a human sentence, and the person is told what happened instead
+ * of what the machine called it. An unknown code still says something true and never the code.
+ */
+const REMINDER_TROUBLE_WORDS: Record<string, string> = {
+  reminder_empty: "النص اللي طلبته كان فاضي",
+  reminder_bad_time: "الوقت اللي اتحدد كان مش مفهوم",
+  reminder_user_mismatch: "التذكير ماكانش مربوط بحسابك",
+  unsupported_job_type: "الطابور مالقاش اللي يشغّل التذكير",
+};
+
 /** What the person reads when a reminder did not arrive, built from the row and nothing else. */
 export function reminderTrouble(row: ReminderRow): string {
   const when = cairoWords(new Date(row.at));
   if (row.status === "failed") {
-    return `التذكير اللي كان ${when} ما اتبعتش. السبب من عندنا: ${row.error || "من غير سبب مكتوب"}. تحب أثبته تاني؟`;
+    const why = REMINDER_TROUBLE_WORDS[String(row.error ?? "")] ?? "حصلت مشكلة عندنا واحنا بنبعته";
+    return `التذكير اللي كان ${when} ما اتبعتش. السبب من عندنا: ${why}. تحب أثبته تاني؟`;
   }
   if (row.status === "queued" || row.status === "running") {
     return `التذكير اللي ${when} لسه في الطابور وما اتبعتش.`;

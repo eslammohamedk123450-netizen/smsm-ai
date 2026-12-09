@@ -88,7 +88,12 @@ Deno.test("a past time is refused before anything is queued", async () => {
 Deno.test("a reminder that did not arrive is described from its row, not from memory", () => {
   const failed = reminderTrouble({ id: "j", text: "أروح الدكتور", at: "2026-12-11T07:00:00Z", status: "failed", error: "reminder_empty" });
   assertEquals(failed.includes("ما اتبعتش"), true);
-  assertEquals(failed.includes("reminder_empty"), true);
+  // The person reads what happened, never the scheduler's own code for it.
+  assertEquals(failed.includes("reminder_empty"), false);
+  assertEquals(failed.includes("النص اللي طلبته كان فاضي"), true);
+  const unknown = reminderTrouble({ id: "j", text: "أروح الدكتور", at: "2026-12-11T07:00:00Z", status: "failed", error: "weird_code" });
+  assertEquals(unknown.includes("weird_code"), false);
+  assertEquals(unknown.includes("حصلت مشكلة عندنا"), true);
   const waiting = reminderTrouble({ id: "j", text: "أروح الدكتور", at: "2026-12-11T07:00:00Z", status: "queued" });
   assertEquals(waiting.includes("لسه في الطابور"), true);
   const sent = reminderTrouble({ id: "j", text: "أروح الدكتور", at: "2026-12-11T07:00:00Z", status: "completed" });
