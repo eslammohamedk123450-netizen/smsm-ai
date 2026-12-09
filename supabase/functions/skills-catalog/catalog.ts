@@ -26,6 +26,7 @@ export const FAMILY_LABELS: Array<{ key: string; labelAr: string; labelEn: strin
   { key: "gmail", labelAr: "جيميل", labelEn: "Gmail" },
   { key: "calendar", labelAr: "التقويم", labelEn: "Calendar" },
   { key: "drive", labelAr: "الملفات", labelEn: "Drive" },
+  { key: "site", labelAr: "المواقع", labelEn: "Sites" },
 ];
 
 export interface CatalogProbe {

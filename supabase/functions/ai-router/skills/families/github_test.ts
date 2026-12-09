@@ -363,8 +363,8 @@ Deno.test("github.search_code searches for the words he gave and keeps the file 
     GITHUB_SEARCH_CODE: () => ({
       total_count: 2,
       items: [
-        { name: "loop.ts", path: "supabase/functions/ai-router/agent/loop.ts", repository: { full_name: `${REPO.owner}/${REPO.repo}` }, html_url: "https://github.com/o/r/blob/x/loop.ts" },
-        { name: "executor.ts", path: "supabase/functions/ai-router/agent/executor.ts", repository: { full_name: `${REPO.owner}/${REPO.repo}` }, html_url: "https://github.com/o/r/blob/x/executor.ts" },
+        { name: "worker_pool.ts", path: "supabase/functions/ai-router/agent/worker_pool.ts", repository: { full_name: `${REPO.owner}/${REPO.repo}` }, html_url: "https://github.com/o/r/blob/x/worker_pool.ts" },
+        { name: "routing_policy.ts", path: "supabase/functions/ai-router/agent/routing_policy.ts", repository: { full_name: `${REPO.owner}/${REPO.repo}` }, html_url: "https://github.com/o/r/blob/x/routing_policy.ts" },
       ],
     }),
   });
@@ -376,8 +376,8 @@ Deno.test("github.search_code searches for the words he gave and keeps the file 
   const data = result.data as { matches: Array<{ path: string }>; total: number };
   assertEquals(data.total, 2);
   assertEquals(data.matches.length, 2);
-  assertStringIncludes(data.matches[0].path, "agent/loop.ts");
-  assertStringIncludes(result.text, "agent/loop.ts");
+  assertStringIncludes(data.matches[0].path, "agent/worker_pool.ts");
+  assertStringIncludes(result.text, "agent/worker_pool.ts");
 });
 
 Deno.test("github.search_code refuses an empty query and calls nothing", async () => {
