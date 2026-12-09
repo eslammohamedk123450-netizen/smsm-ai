@@ -25,3 +25,21 @@ Deno.test("explicit English web and current-information requests use live search
   assertEquals(isWebSearchRequest("what are the latest product announcements today?"), true);
   assertEquals(isWebSearchRequest("research recent changes in the API"), true);
 });
+
+Deno.test("Arabic live-fact questions use live search", () => {
+  assertEquals(isWebSearchRequest("ايه سعر الدولار مقابل الجنيه المصري النهاردة؟"), true);
+  assertEquals(isWebSearchRequest("الدولار بكام النهاردة في مصر؟"), true);
+  assertEquals(isWebSearchRequest("سعر الدولار النهاردة كام؟"), true);
+  assertEquals(isWebSearchRequest("ايه توقعات الطقس في طنطا بكرة؟"), true);
+  assertEquals(isWebSearchRequest("نتيجة ماتش الأهلي امبارح؟"), true);
+  assertEquals(isWebSearchRequest("أخبار مصر النهاردة"), true);
+  assertEquals(isWebSearchRequest("عايز أعرف أسعار اللابتوبات دلوقتي"), true);
+});
+
+Deno.test("live-fact detection leaves study questions and chat alone", () => {
+  assertEquals(isWebSearchRequest("ازاي أبدأ أتعلم بايثون من الصفر؟"), false);
+  assertEquals(isWebSearchRequest("اشرحلي يعني إيه تضخم؟"), false);
+  assertEquals(isWebSearchRequest("ايه الفرق بين الذكاء الاصطناعي والتعلم الآلي؟"), false);
+  assertEquals(isWebSearchRequest("هات آخر ٣ رسائل في الجيميل"), false);
+  assertEquals(isWebSearchRequest("اكتبلي رسالة اعتذار لمديري"), false);
+});
