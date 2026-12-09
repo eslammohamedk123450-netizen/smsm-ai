@@ -1,8 +1,8 @@
 import { supabase } from "../../lib/supabase/client";
 
 export type FrictionKind = "screen_open" | "task_start" | "task_stuck" | "action_failed" | "response_stopped" | "upload_failed";
-export type FrictionScreen = "chat" | "media" | "support" | "settings" | "hims" | "other";
-export type FrictionFeature = "chat" | "support" | "hims" | "settings" | "general";
+export type FrictionScreen = "chat" | "media" | "support" | "settings" | "other";
+export type FrictionFeature = "chat" | "support" | "settings" | "general";
 
 /** Records bounded event metadata only; never send message text, filenames, or free-form context. */
 export async function logFrictionEvent(input: {

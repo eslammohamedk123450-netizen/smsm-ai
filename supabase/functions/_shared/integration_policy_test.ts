@@ -338,8 +338,8 @@ Deno.test("the planner policy carries the second confirmation and the apology li
 });
 
 Deno.test("the identity prompt carries the rules in agent mode only", () => {
-  const agent = buildSulyIdentityContext(false, true).systemPrompt;
-  const chat = buildSulyIdentityContext(false, false).systemPrompt;
+  const agent = buildSulyIdentityContext(true).systemPrompt;
+  const chat = buildSulyIdentityContext(false).systemPrompt;
   assert(agent.includes("صلاحيات التكاملات"), "agent mode should carry the permission rules");
   assert(!chat.includes("صلاحيات التكاملات"), "plain chat mode should not advertise connected-app rules");
 });

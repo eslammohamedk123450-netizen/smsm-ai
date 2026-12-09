@@ -46,9 +46,6 @@ const NAV_GROUPS: readonly NavGroup[] = [
     { path: "/admin/support", label: "الدعم", labelEn: "Support inbox", icon: "help-circle-outline" },
     { path: "/admin/friction", label: "مشاكل تجربة المستخدم", labelEn: "User friction", icon: "compass-outline" },
   ] },
-  { key: "hims", label: "HIMS والمحتوى", labelEn: "HIMS & Content", hint: "الاستحقاقات والموارد التعليمية", hintEn: "Educational entitlements and resources", icon: "school-outline", items: [
-    { path: "/admin/hims", label: "إدارة HIMS", labelEn: "HIMS management", icon: "school-outline" },
-  ] },
   { key: "system", label: "النظام والأمان", labelEn: "System & Security", hint: "التخزين والتكاملات وإعدادات النظام", hintEn: "Storage, integrations and system settings", icon: "shield-checkmark-outline", items: [
     { path: "/admin/circuit-breaker", label: "إعدادات النظام", labelEn: "System settings", icon: "settings-outline" },
     { path: "/admin/storage", label: "التخزين", labelEn: "Storage", icon: "cloud-outline" },

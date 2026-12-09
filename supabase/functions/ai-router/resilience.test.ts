@@ -217,3 +217,59 @@ Deno.test("DAG worker guidance includes expected inputs and observable completio
   assertEquals(guidance.includes("بيانات غير موثوقة"), true);
   assertEquals(guidance.includes("\n"), true);
 });
+
+// ---------------------------------------------------------------------------
+// Carried over from resilience_test.ts when that older file was retired. Each
+// case here had no counterpart in this file: bullets, a single question, the
+// hard step limit, duplicate ids, the concurrency ceiling, and the honest
+// report of a part no model answered. The dependency case is deliberately not
+// carried: this file's DAG test asserts the newer behaviour instead.
+// ---------------------------------------------------------------------------
+
+Deno.test("splitTask splits an explicit bulleted list, and keeps each ask's own words", () => {
+  const parts = splitTask("- عرف المصطلح\n- أعط مثالًا\n- اذكر التحذيرات", 4);
+  assertEquals(parts.length, 3);
+  assertEquals(parts[0].includes("عرف المصطلح"), true);
+  assertEquals(parts[2].includes("التحذيرات"), true);
+});
+
+Deno.test("splitTask keeps a single short question intact", () => {
+  assertEquals(splitTask("ما هي عاصمة اليابان؟", 4).length, 1);
+});
+
+Deno.test("buildIndependentTaskPlan refuses a plan above the hard step limit", () => {
+  const parts = Array.from({ length: 6 }, (_, index) => `مهمة ${index + 1}`);
+  assertEquals(buildIndependentTaskPlan(parts, 4), null);
+});
+
+Deno.test("task plan validation rejects duplicate ids and an unknown parent", () => {
+  const base = buildIndependentTaskPlan(["أ", "ب"], 4)!;
+  const duplicate = [base[0], { ...base[1], step_id: base[0].step_id }];
+  assertEquals(validateTaskPlan(duplicate, 4), false);
+  const unknownParent = [{ ...base[0], depends_on: ["missing"] }, base[1]];
+  assertEquals(validateTaskPlan(unknownParent, 4), false);
+});
+
+Deno.test("bounded worker pool never exceeds the concurrency limit", async () => {
+  let active = 0;
+  let peak = 0;
+  const results = await mapWithConcurrency([1, 2, 3, 4, 5], 3, async (item) => {
+    active += 1;
+    peak = Math.max(peak, active);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    active -= 1;
+    return item * 2;
+  });
+  assertEquals(results, [2, 4, 6, 8, 10]);
+  assertEquals(peak, 3);
+});
+
+Deno.test("part merger says so when a part was never answered", () => {
+  const merged = mergePartAnswers([
+    { index: 0, content: "الأول", model: "m1" },
+    { index: 1, content: "", model: null },
+    { index: 2, content: "الثالث", model: "m2" },
+  ]);
+  assertEquals(merged.indexOf("الأول") < merged.indexOf("الثالث"), true);
+  assertEquals(merged.includes("لم يتمكن أي نموذج"), true);
+});

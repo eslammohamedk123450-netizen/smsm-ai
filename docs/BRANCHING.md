@@ -17,8 +17,8 @@
 
 | الفرع القديم | ما كان فيه | ما حدث له |
 | --- | --- | --- |
-| `feat/global-infrastructure` | البنية التحتية العالمية + HIMS + إصلاحات المشرف + أمان الاعتماديات | دُمج بالكامل في `release/v1` |
-| `fix/expo-parity-security` | تكافؤ Expo + هوية Suly + إخفاء HIMS | دُمج بالكامل في `release/v1` |
+| `feat/global-infrastructure` | البنية التحتية العالمية + إصلاحات المشرف + أمان الاعتماديات | دُمج بالكامل في `release/v1` |
+| `fix/expo-parity-security` | تكافؤ Expo + هوية Suly | دُمج بالكامل في `release/v1` |
 | `verify/expo-release-readiness` | إعادة التصميم الداكن + تحسين شاشات الإدارة | دُمج بالكامل في `release/v1` |
 | `feat/admin-entry-and-agent-plan` | زر لوحة التحكم للمشرف | مكرر بالكامل، لم يحمل أي تغيير فريد |
 | `manus/closed-text-beta-2026-11-06` | إصلاح دردشة تطبيق Flutter القديم | مؤرشف في وسم `archive/closed-text-beta-2026-11-06` |

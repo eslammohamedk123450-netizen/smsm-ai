@@ -14,7 +14,7 @@ export async function cloudinaryAuthenticatedDeliveryUrl(asset: {
 }, service: Pick<SupabaseClient<any, "public", any>, "rpc">): Promise<string | null> {
   const config = await getCloudinaryConfig(service);
   if (!config || !["image", "video", "raw"].includes(asset.bucket)) return null;
-  if (!/^suly\/[0-9a-f-]{36}\/(chat|support|hims|general)\/[0-9a-f-]{36}$/i.test(asset.object_key)) return null;
+  if (!/^suly\/[0-9a-f-]{36}\/(chat|support|general)\/[0-9a-f-]{36}$/i.test(asset.object_key)) return null;
   const metadata = asset.metadata && typeof asset.metadata === "object" ? asset.metadata : {};
   const version = Number(metadata.version);
   if (!Number.isSafeInteger(version) || version < 1) return null;

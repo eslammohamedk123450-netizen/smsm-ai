@@ -3,8 +3,8 @@
 // A user activates any feature by sending `!ACTIVATE_<CODE>` in chat. The
 // parser is feature-agnostic on purpose: the code itself decides which feature
 // (and therefore which profile flag) is activated, using the
-// suly_activation_codes -> suly_feature_flags rows. No Edge Function knows that
-// "HIMS" exists.
+// suly_activation_codes -> suly_feature_flags rows. No Edge Function hard-codes
+// a feature name.
 
 export interface ActivationCommand {
   /** Uppercased, trimmed activation code without the `!ACTIVATE` prefix. */
@@ -22,7 +22,7 @@ export interface ActivationCommand {
 
 // The command is found anywhere in the message, with any spacing or separator
 // between `!ACTIVATE` and the code, so pasted text like
-// "كود التفعيل: !ACTIVATE_HIMS-ABC123" still works.
+// "كود التفعيل: !ACTIVATE_ABC123" still works.
 const EXPLICIT_PATTERN = /!\s*activate\s*[_\s:.\-—]*\s*([A-Za-z0-9][A-Za-z0-9._-]{3,119})/i;
 // A message that is nothing but a code, e.g. the admin's copy button output.
 const BARE_CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{5,119}$/;

@@ -1,4 +1,5 @@
 import type { AgentTool, AgentToolEffect } from "./orchestrator.ts";
+import type { ActionBoundary } from "./routing_policy.ts";
 
 export type RegisteredTool = AgentTool & {
   provider: "composio" | "tavily" | "internal";
@@ -6,6 +7,13 @@ export type RegisteredTool = AgentTool & {
   inputSchema: Record<string, unknown>;
   requiredCapabilities: string[];
   requiresApproval: boolean;
+  /**
+   * Where this tool sits on the execution boundary (see routing_policy.ts).
+   * A tool that is not "proceed" always stops the loop before it runs, whatever
+   * its own requiresApproval flag says, so the boundary cannot be lowered by
+   * adding a row or forgetting a flag.
+   */
+  boundary: ActionBoundary;
 };
 
 const registry: RegisteredTool[] = [
@@ -17,6 +25,7 @@ const registry: RegisteredTool[] = [
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     requiredCapabilities: ["tools"],
     requiresApproval: false,
+    boundary: "proceed",
     available: true,
   },
   {
@@ -27,6 +36,7 @@ const registry: RegisteredTool[] = [
     inputSchema: { type: "object", required: ["toolkit"], properties: { toolkit: { type: "string" } }, additionalProperties: false },
     requiredCapabilities: ["tools", "read"],
     requiresApproval: false,
+    boundary: "proceed",
     available: true,
   },
   {
@@ -37,6 +47,7 @@ const registry: RegisteredTool[] = [
     inputSchema: { type: "object", required: ["toolkits"], properties: { toolkits: { type: "array", items: { type: "string" } } }, additionalProperties: false },
     requiredCapabilities: ["tools", "read"],
     requiresApproval: false,
+    boundary: "proceed",
     available: true,
   },
   {
@@ -47,6 +58,8 @@ const registry: RegisteredTool[] = [
     inputSchema: { type: "object", required: ["toolkit"], properties: { toolkit: { type: "string" } }, additionalProperties: false },
     requiredCapabilities: ["tools", "write"],
     requiresApproval: true,
+    // Someone else sees the result: prepared and shown in full before it goes.
+    boundary: "prepare_and_show",
     available: true,
   },
   {
@@ -57,6 +70,7 @@ const registry: RegisteredTool[] = [
     inputSchema: { type: "object", required: ["query"], properties: { query: { type: "string", minLength: 1, maxLength: 2000 } }, additionalProperties: false },
     requiredCapabilities: ["web_search"],
     requiresApproval: false,
+    boundary: "proceed",
     available: true,
   },
 ];
@@ -72,7 +86,9 @@ export function getAgentTools(availability: Partial<Record<string, boolean>> = {
     effect: tool.effect,
     available: availability[tool.name] ?? tool.available,
     inputSchema: tool.inputSchema,
-    requiresApproval: tool.requiresApproval,
+    // The boundary is the floor: a tool that is not "proceed" always stops for the
+    // person, even if its own flag was left false.
+    requiresApproval: tool.requiresApproval || tool.boundary !== "proceed",
   }));
 }
 
@@ -94,7 +110,7 @@ export async function getAgentToolsFromDatabase(
     effect: tool.effect,
     available: (enabledByName.get(tool.name) ?? false) && (availability[tool.name] ?? tool.available),
     inputSchema: tool.inputSchema,
-    requiresApproval: tool.requiresApproval,
+    requiresApproval: tool.requiresApproval || tool.boundary !== "proceed",
   }));
   // Skills come from the code registry (../skills), not from a table: the registry is the source
   // of truth, and a row can only switch a skill off, never invent one or change what it does.

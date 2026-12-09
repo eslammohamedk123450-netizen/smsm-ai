@@ -1,7 +1,6 @@
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { getCloudinaryConfig, type CloudinaryConfig } from "../_shared/cloudinary_config.ts";
 import { handleCorsPreflight, withCors } from "../_shared/cors.ts";
-import { canUploadUnboundMediaFeature } from "./upload_access.ts";
 
 const corsOrigin = Deno.env.get("WEB_CORS_ORIGIN")?.trim();
 const corsHeaders = {
@@ -14,7 +13,7 @@ const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
 const MEDIA_BUCKET = "suly-media";
 const encoder = new TextEncoder();
 
-type FeatureKey = "chat" | "support" | "hims" | "general";
+type FeatureKey = "chat" | "support" | "general";
 type ResourceType = "image" | "video" | "raw";
 interface AuthContext { userId: string; service: SupabaseClient; user: SupabaseClient; isAdmin: boolean; }
 
@@ -24,7 +23,7 @@ function json(body: unknown, status = 200): Response {
 function safeString(value: unknown, max = 300): string { return typeof value === "string" ? value.trim().slice(0, max) : ""; }
 function validUuid(value: unknown): value is string { return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value); }
 function validResourceType(value: unknown): value is ResourceType { return value === "image" || value === "video" || value === "raw"; }
-function validFeature(value: unknown): value is FeatureKey { return value === "chat" || value === "support" || value === "hims" || value === "general"; }
+function validFeature(value: unknown): value is FeatureKey { return value === "chat" || value === "support" || value === "general"; }
 function hex(bytes: Uint8Array): string { return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join(""); }
 async function sha1(value: string): Promise<Uint8Array> { return new Uint8Array(await crypto.subtle.digest("SHA-1", encoder.encode(value))); }
 async function deliverySignature(path: string, secret: string): Promise<string> {
@@ -51,7 +50,7 @@ async function authenticate(req: Request): Promise<AuthContext | Response> {
   if (error || !data.user) return json({ error: "انتهت جلسة الدخول." }, 401);
   const user = createClient(url, anonKey, { global: { headers: { Authorization: `Bearer ${userJwt}` } }, auth: { persistSession: false, autoRefreshToken: false } });
   const [{ data: profile, error: profileError }, { data: adminData, error: adminError }] = await Promise.all([
-    service.from("suly_profiles").select("is_banned,hims_activated").eq("id", data.user.id).maybeSingle(),
+    service.from("suly_profiles").select("is_banned").eq("id", data.user.id).maybeSingle(),
     user.rpc("suly_is_admin"),
   ]);
   if (profileError || adminError) return json({ error: "تعذر التحقق من صلاحيات الحساب." }, 500);
@@ -71,7 +70,11 @@ async function verifyUploadContext(ctx: AuthContext, feature: FeatureKey, conver
     if (!ticketId) return "يجب ربط مرفق الدعم بتذكرة.";
     const { data, error } = await ctx.service.from("suly_support_tickets").select("id,status").eq("id", ticketId).eq("user_id", ctx.userId).maybeSingle();
     if (error || !data || data.status === "closed") return "لا يمكن إرفاق ملف بهذه التذكرة.";
-  } else if (!canUploadUnboundMediaFeature(feature, ctx.isAdmin)) return "يتطلب هذا الإجراء صلاحية مشرف.";
+  } else if (feature === "general") {
+    // The library's admin upload surface is gone from the app, so a general
+    // upload stays admin-only: the endpoint cannot be reached directly.
+    if (!ctx.isAdmin) return "يتطلب هذا الإجراء صلاحية مشرف.";
+  } else return "يتطلب هذا الإجراء صلاحية مشرف.";
   return null;
 }
 
@@ -88,11 +91,6 @@ async function getDeliveryUrl(ctx: AuthContext, mediaId: string): Promise<{ id: 
   if (!authorized && asset.support_ticket_id) {
     const { data } = await ctx.service.from("suly_support_tickets").select("id").eq("id", asset.support_ticket_id).eq("user_id", ctx.userId).maybeSingle();
     authorized = Boolean(data);
-  }
-  if (!authorized && asset.feature_key === "hims") {
-    const { data: profile } = await ctx.service.from("suly_profiles").select("hims_activated").eq("id", ctx.userId).maybeSingle();
-    const { data: resource } = await ctx.service.from("suly_feature_resources").select("id").eq("media_asset_id", asset.id).eq("feature_key", "hims").eq("is_active", true).maybeSingle();
-    authorized = profile?.hims_activated === true && Boolean(resource);
   }
   if (!authorized) return null;
   if (asset.storage_provider === "supabase" && asset.delivery_type === "authenticated") {

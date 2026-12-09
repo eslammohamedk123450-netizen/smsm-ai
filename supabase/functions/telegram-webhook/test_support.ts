@@ -1,0 +1,136 @@
+/**
+ * A few assertions, so the function's tests stay dependency-free.
+ * (The project's other Deno code pulls nothing from the network in its unit
+ * tests either; keeping it that way means `deno test` works on a clean machine.)
+ */
+
+export function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+export function assertEquals<T>(
+  actual: T,
+  expected: T,
+  message = "values differ",
+): void {
+  const left = JSON.stringify(actual);
+  const right = JSON.stringify(expected);
+  if (left !== right) {
+    throw new Error(`${message}\n  actual:   ${left}\n  expected: ${right}`);
+  }
+}
+
+export function assertIncludes(
+  haystack: string,
+  needle: string,
+  message = "missing text",
+): void {
+  if (!haystack.includes(needle)) {
+    throw new Error(`${message}: expected to find ${JSON.stringify(needle)}`);
+  }
+}
+
+export function assertNotIncludes(
+  haystack: string,
+  needle: string,
+  message = "unexpected text",
+): void {
+  if (haystack.includes(needle)) {
+    throw new Error(`${message}: did not expect ${JSON.stringify(needle)}`);
+  }
+}
+
+/** Records every call a stubbed Telegram client receives. */
+export interface SentMessage {
+  chatId: number;
+  text: string;
+  markdown: boolean;
+  buttons: { text: string; url: string }[];
+}
+
+export class FakeTelegram {
+  readonly sent: SentMessage[] = [];
+  readonly actions: { chatId: number; action: string }[] = [];
+  downloads = new Map<string, Uint8Array>();
+  downloadError: string | null = null;
+
+  async sendText(
+    chatId: number,
+    text: string,
+    options: { markdown?: boolean; buttons?: { text: string; url: string }[] } =
+      {},
+  ): Promise<number[]> {
+    this.sent.push({
+      chatId,
+      text,
+      markdown: options.markdown !== false,
+      buttons: options.buttons ?? [],
+    });
+    return [this.sent.length];
+  }
+
+  async sendChatAction(chatId: number, action = "typing"): Promise<void> {
+    this.actions.push({ chatId, action });
+  }
+
+  async downloadFile(
+    fileId: string,
+  ): Promise<
+    { ok: true; file: { bytes: Uint8Array; filePath: string } } | {
+      ok: false;
+      error: string;
+    }
+  > {
+    if (this.downloadError) return { ok: false, error: this.downloadError };
+    const bytes = this.downloads.get(fileId);
+    if (!bytes) return { ok: false, error: "no such file" };
+    return { ok: true, file: { bytes, filePath: `documents/${fileId}` } };
+  }
+
+  async sendDocument(): Promise<void> {}
+
+  get lastText(): string {
+    return this.sent.at(-1)?.text ?? "";
+  }
+}
+
+export function telegramUpdate(options: {
+  updateId?: number;
+  chatId?: number;
+  userId?: number;
+  text?: string;
+  firstName?: string;
+  username?: string;
+  document?: {
+    fileId: string;
+    fileName: string;
+    mimeType: string;
+    fileSize: number;
+  };
+}): Record<string, unknown> {
+  const message: Record<string, unknown> = {
+    message_id: 100 + (options.updateId ?? 1),
+    date: Math.floor(Date.now() / 1000),
+    chat: {
+      id: options.chatId ?? 555001,
+      type: "private",
+      first_name: options.firstName ?? "Samsam",
+    },
+    from: {
+      id: options.userId ?? 777001,
+      is_bot: false,
+      first_name: options.firstName ?? "Samsam",
+      username: options.username,
+    },
+  };
+  if (options.text !== undefined) message.text = options.text;
+  if (options.document) {
+    message.document = {
+      file_id: options.document.fileId,
+      file_name: options.document.fileName,
+      mime_type: options.document.mimeType,
+      file_size: options.document.fileSize,
+    };
+  }
+  return { update_id: options.updateId ?? 1, message };
+}

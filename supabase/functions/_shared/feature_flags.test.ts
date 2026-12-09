@@ -45,15 +45,15 @@ Deno.test("general academic questions use research while greetings do not", () =
 Deno.test("feature context never exposes internal feature labels or activation names", () => {
   const context: FeatureContext = {
     features: {
-      hims: {
-        label: "HIMS",
+      library: {
+        label: "Library",
         activated: true,
         resources: [{ title: "محاضرة المحاسبة", url: "https://example.com/lecture.pdf", kind: "document", description: null }],
       },
     },
   };
   const prompt = buildFeatureSystemContext(context) ?? "";
-  if (prompt.includes("HIMS") || prompt.includes("feature_key")) {
+  if (prompt.includes("Library") || prompt.includes("feature_key")) {
     throw new Error("internal feature details leaked into model context");
   }
   if (!prompt.includes("محاضرة المحاسبة") || !prompt.includes("https://example.com/lecture.pdf")) {
@@ -62,7 +62,7 @@ Deno.test("feature context never exposes internal feature labels or activation n
 });
 
 Deno.test("empty resource sets do not add feature context", () => {
-  const context: FeatureContext = { features: { hims: { label: "HIMS", activated: true, resources: [] } } };
+  const context: FeatureContext = { features: { library: { label: "Library", activated: true, resources: [] } } };
   if (buildFeatureSystemContext(context) !== null) throw new Error("empty feature context should be omitted");
 });
 
@@ -93,7 +93,7 @@ Deno.test("activation throttling preserves bounded retry information", async () 
 Deno.test("activation RPC errors never leak raw backend details", async () => {
   const result = await activateFeatureByCode({
     rpc: async () => ({ data: null, error: new Error("sensitive SQL detail") }),
-  }, "user-3", "HIMS-TEST-CODE");
+  }, "user-3", "TEST-FEATURE-CODE");
   if (result.outcome !== "unavailable" || result.featureKey !== null || result.label !== null) {
     throw new Error("activation RPC error was not reduced to the safe unavailable outcome");
   }
@@ -103,7 +103,7 @@ Deno.test("unactivated feature context never fetches or returns private resource
   let directTableRead = false;
   const context = await getFeatureContext({
     rpc: async () => ({
-      data: { features: { hims: { label: "HIMS", activated: false, resources: [{ title: "private", url: "https://example.test/private.pdf" }] } } },
+      data: { features: { library: { label: "Library", activated: false, resources: [{ title: "private", url: "https://example.test/private.pdf" }] } } },
       error: null,
     }),
     from: () => {
@@ -112,7 +112,7 @@ Deno.test("unactivated feature context never fetches or returns private resource
     },
   }, "user-4");
   if (directTableRead) throw new Error("unactivated user caused a private resource table read");
-  if (context.features.hims?.resources.length !== 0) {
+  if (context.features.library?.resources.length !== 0) {
     throw new Error("unactivated user received private resources in feature context");
   }
 });

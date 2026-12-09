@@ -1,0 +1,135 @@
+/**
+ * Runtime configuration for the Telegram channel.
+ *
+ * Every value comes from the environment at boot. The bot token is read here and
+ * nowhere else: it is never logged, never put in an error message and never sent
+ * back to a caller. A missing token is a normal state, not a failure - the
+ * endpoint stays up and answers clearly that the channel is not configured yet.
+ */
+
+/** Telegram's hard limits, as published for bots. */
+export const TELEGRAM_MAX_MESSAGE_CHARS = 4096;
+export const TELEGRAM_MAX_INBOUND_FILE_BYTES = 20 * 1024 * 1024;
+export const TELEGRAM_MAX_OUTBOUND_FILE_BYTES = 50 * 1024 * 1024;
+/** One message per second per chat, with a little headroom for clock drift. */
+export const TELEGRAM_CHAT_SEND_INTERVAL_MS = 1100;
+
+/** Where the smsm-ai web app lives; used for the "open the app" button. */
+const DEFAULT_APP_URL =
+  "https://eslammohamedk123450-netizen.github.io/smsm-ai/";
+
+export type EnvReader = (key: string) => string | undefined;
+
+export interface ChannelConfig {
+  /** Null until the owner pastes the BotFather token into the vault and it is set as a secret. */
+  botToken: string | null;
+  /** Telegram's X-Telegram-Bot-Api-Secret-Token value. Null means "refuse updates". */
+  webhookSecret: string | null;
+  supabaseUrl: string;
+  anonKey: string;
+  serviceRoleKey: string;
+  telegramApiBase: string;
+  agentUrl: string;
+  publicBaseUrl: string;
+  appUrl: string;
+  linkRequestTtlMinutes: number;
+  maxLinkRequestsPerWindow: number;
+  linkRequestWindowMinutes: number;
+}
+
+function trimmed(env: EnvReader, key: string): string {
+  return (env(key) ?? "").trim();
+}
+
+function stripTrailingSlash(value: string): string {
+  return value.replace(/\/+$/, "");
+}
+
+function positiveInt(value: string, fallback: number): number {
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+export function readConfig(env: EnvReader): ChannelConfig {
+  const supabaseUrl = stripTrailingSlash(trimmed(env, "SUPABASE_URL"));
+  const publicBaseUrl = stripTrailingSlash(
+    trimmed(env, "TELEGRAM_PUBLIC_BASE_URL") ||
+      `${supabaseUrl}/functions/v1/telegram-webhook`,
+  );
+  const botToken = trimmed(env, "TELEGRAM_BOT_TOKEN");
+  return {
+    botToken: botToken.length > 0 ? botToken : null,
+    webhookSecret: trimmed(env, "TELEGRAM_WEBHOOK_SECRET") || null,
+    supabaseUrl,
+    anonKey: trimmed(env, "SUPABASE_ANON_KEY"),
+    serviceRoleKey: trimmed(env, "SUPABASE_SERVICE_ROLE_KEY"),
+    telegramApiBase: stripTrailingSlash(
+      trimmed(env, "TELEGRAM_API_BASE") || "https://api.telegram.org",
+    ),
+    agentUrl: stripTrailingSlash(
+      trimmed(env, "TELEGRAM_AGENT_URL") ||
+        `${supabaseUrl}/functions/v1/ai-router`,
+    ),
+    publicBaseUrl,
+    appUrl: trimmed(env, "TELEGRAM_APP_URL") || DEFAULT_APP_URL,
+    linkRequestTtlMinutes: positiveInt(
+      trimmed(env, "TELEGRAM_LINK_TTL_MINUTES"),
+      15,
+    ),
+    maxLinkRequestsPerWindow: positiveInt(
+      trimmed(env, "TELEGRAM_LINK_MAX_REQUESTS"),
+      3,
+    ),
+    linkRequestWindowMinutes: positiveInt(
+      trimmed(env, "TELEGRAM_LINK_WINDOW_MINUTES"),
+      10,
+    ),
+  };
+}
+
+/**
+ * Environment the endpoint cannot work without. The bot token is deliberately
+ * absent: the channel must boot and report "not configured" before it exists.
+ */
+export function missingServerConfig(config: ChannelConfig): string[] {
+  const missing: string[] = [];
+  if (!config.supabaseUrl) missing.push("SUPABASE_URL");
+  if (!config.anonKey) missing.push("SUPABASE_ANON_KEY");
+  if (!config.serviceRoleKey) missing.push("SUPABASE_SERVICE_ROLE_KEY");
+  return missing;
+}
+
+export interface BootStatus {
+  configured: boolean;
+  reason: string;
+  missing: string[];
+}
+
+/** One line of truth for the boot log and the /health response. */
+export function bootStatus(config: ChannelConfig): BootStatus {
+  const missing = missingServerConfig(config);
+  if (missing.length > 0) {
+    return {
+      configured: false,
+      reason: `server configuration is incomplete: ${missing.join(", ")}`,
+      missing,
+    };
+  }
+  if (!config.botToken) {
+    return {
+      configured: false,
+      reason:
+        "TELEGRAM_BOT_TOKEN is not set; the endpoint is live and will take updates as soon as it is",
+      missing: ["TELEGRAM_BOT_TOKEN"],
+    };
+  }
+  if (!config.webhookSecret) {
+    return {
+      configured: false,
+      reason:
+        "TELEGRAM_WEBHOOK_SECRET is not set; updates are refused until it is",
+      missing: ["TELEGRAM_WEBHOOK_SECRET"],
+    };
+  }
+  return { configured: true, reason: "ready", missing: [] };
+}

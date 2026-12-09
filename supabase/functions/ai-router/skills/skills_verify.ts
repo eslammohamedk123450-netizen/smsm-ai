@@ -210,5 +210,34 @@ check("catalog rows carry provenance", skillCatalog().every((row) => typeof row.
   check("design.logo_svg refuses when the model returns no svg", noSvg.ok === false && noSvg.refused === "no_svg");
 }
 
+// 8. Design: infographic and logo run server-side and return real SVG files
+{
+  const uploads: Array<{ filename: string; mime: string; text: string }> = [];
+  const ctx = (reply: string): SkillContext => ({
+    supabase: {} as any,
+    userId: "00000000-0000-0000-0000-000000000001",
+    llm: async () => reply,
+    upload: async ({ bytes, filename, mime }) => {
+      uploads.push({ filename, mime, text: new TextDecoder().decode(bytes) });
+      return { url: `https://example.invalid/${encodeURIComponent(filename)}`, path: `skills/${filename}` };
+    },
+  });
+  const chart = "```json\n" + JSON.stringify({ kind: "chart", title: "مبيعات", chart: { type: "bar", labels: ["يناير", "فبراير"], datasets: [{ label: "م", data: [120, 150] }] } }) + "\n```";
+  const inf = await runSkill("design.infographic", { text: "ارسم مبيعات يناير 120 وفبراير 150" }, ctx(chart));
+  check("design.infographic returns ok", inf.ok === true, inf.text);
+  check("design.infographic uploaded a well-formed svg", uploads[0]?.text.startsWith("<svg") && uploads[0].text.endsWith("</svg>") && uploads[0].filename.endsWith(".svg"));
+  check("design.infographic drew both bars with the user's numbers", (uploads[0]?.text.match(/<rect /g)?.length ?? 0) >= 4 && uploads[0].text.includes("١٢٠") && uploads[0].text.includes("١٥٠"));
+  const bad = await runSkill("design.infographic", { text: "ارسم لي شيئاً جميلاً جداً" }, ctx("لا أستطيع"));
+  check("design.infographic refuses when the model returns no data", bad.ok === false && bad.refused === "bad_data");
+  const hostile = "```svg\n<svg viewBox=\"0 0 512 512\" onload=\"x()\"><script>x()</script><foreignObject><iframe src=\"a\"/></foreignObject><image href=\"https://e.com/a.png\"/><rect width=\"512\" height=\"512\" fill=\"#123\"/><a href=\"javascript:x()\"><text x=\"9\" y=\"9\">ركن</text></a><use href=\"https://e.com/s.svg#a\"/></svg>\n```";
+  const logo = await runSkill("design.logo_svg", { text: "شعار لمقهى اسمه ركن" }, ctx(hostile));
+  const svgOut = uploads[uploads.length - 1]?.text ?? "";
+  check("design.logo_svg returns ok", logo.ok === true, logo.text);
+  check("design.logo_svg strips script, handlers, iframes, images and external links", !/script|onload|iframe|foreignObject|<image|javascript:|e\.com/i.test(svgOut), svgOut);
+  check("design.logo_svg keeps the drawing and the Arabic text", svgOut.includes("<rect") && svgOut.includes("ركن"));
+  const noSvg = await runSkill("design.logo_svg", { text: "شعار لمقهى" }, ctx("هذا نص بلا شعار"));
+  check("design.logo_svg refuses when the model returns no svg", noSvg.ok === false && noSvg.refused === "no_svg");
+}
+
 console.log(failures === 0 ? "\nALL CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);
 if (failures > 0) Deno.exit(1);

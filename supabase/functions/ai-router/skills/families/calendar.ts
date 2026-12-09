@@ -16,6 +16,7 @@
 // create_meeting_room=false.
 import { fail, int, str, arr, type SkillResult, type SkillSpec } from "../types.ts";
 import {
+  asRecord,
   busyBlocks,
   formatMoment,
   freeWindows,
@@ -29,6 +30,15 @@ import {
 } from "../lib/google_workspace.ts";
 
 const ZONE = "Africa/Cairo";
+/** More calendars than this in one request is refused, not truncated: a dropped calendar would
+ *  report time as free that is actually taken. */
+const MAX_BUSY_CALENDARS = 10;
+const REPEAT_LABELS: Record<string, string> = {
+  DAILY: "كل يوم",
+  WEEKLY: "كل أسبوع",
+  MONTHLY: "كل شهر",
+  YEARLY: "كل سنة",
+};
 const NOT_CONNECTED =
   "محتاج أربط حساب جوجل كالندر بتاعك الأول عشان أقدر أشوف أو أعدّل مواعيدك. اربطه من شاشة التطبيقات المتصلة، وبعدها ارجع لي.";
 const BAD_WINDOW = "محتاج الفترة بصيغة تاريخ صحيحة، زي 2026-12-10T09:00:00+02:00.";
@@ -63,6 +73,18 @@ function eventLine(event: CalendarEvent): string {
   const end = formatMoment(event.end, ZONE);
   const where = event.location ? ` — ${event.location}` : "";
   return `- ${start} → ${end}: ${event.title}${where}`;
+}
+
+/** The repetition Google keeps on a series, as one short Arabic phrase plus the raw rule. */
+function recurrenceOf(raw: unknown): { label: string; rule: string } | null {
+  const record = asRecord(raw);
+  const recurrence = Array.isArray(record.recurrence)
+    ? record.recurrence.filter((entry): entry is string => typeof entry === "string")
+    : [];
+  const rule = recurrence.find((entry) => /^RRULE:/i.test(entry));
+  if (!rule) return null;
+  const frequency = /FREQ=([A-Z]+)/i.exec(rule)?.[1]?.toUpperCase() ?? "";
+  return { label: REPEAT_LABELS[frequency] ?? "متكرر", rule };
 }
 
 function calendarIdOf(input: Record<string, unknown>): string {
@@ -495,6 +517,69 @@ export const CALENDAR_SKILLS: SkillSpec[] = [
     },
   },
   {
+    id: "calendar.recurring_events",
+    title: "المواعيد المتكررة",
+    family: "calendar",
+    description:
+      "يعرض المواعيد المتكررة (الاجتماع الأسبوعي أو الشهري) في تقويم جوجل داخل فترة، بقاعدة التكرار نفسها. استخدمها لما يسأل عن المواعيد الثابتة أو المتكررة، مش عن نسخة واحدة منها.",
+    runner: "llm",
+    effect: "read",
+    tier: "act",
+    toolPath: "composio:GOOGLECALENDAR_EVENTS_LIST",
+    props: {
+      time_min: str("بداية الفترة بصيغة ISO"),
+      time_max: str("نهاية الفترة بصيغة ISO"),
+      calendar_id: str("معرّف التقويم، وافتراضيه primary"),
+      max_results: int("أقصى عدد سلاسل (1-50)"),
+    },
+    required: ["time_min", "time_max"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar",
+    status: "ported_needs_key",
+    needs: ["a connected Google Calendar account"],
+    notes:
+      "قراءة فقط: تعمل لوحدها. بتسأل عن السلسلة نفسها (singleEvents=false) مش عن نسخها، فالسلسلة تظهر مرة واحدة بقاعدة تكرارها بدل ما تتكرر على كل يوم.",
+    run: async (input, ctx) => {
+      const window = windowOf(input);
+      if (!window) return fail(BAD_WINDOW, "bad_window");
+      let payload: unknown;
+      try {
+        payload = await runWorkspaceTool(ctx, "googlecalendar", "GOOGLECALENDAR_EVENTS_LIST", {
+          calendarId: calendarIdOf(input),
+          timeMin: window.timeMin,
+          timeMax: window.timeMax,
+          // A series is what this skill reports. Expanding it into one event per day is
+          // calendar.list_events' job, and Google refuses orderBy on an unexpanded series anyway.
+          singleEvents: false,
+          maxResults: clampInt(input.max_results, 25, 1, 50),
+        });
+      } catch (error) {
+        return refusal(error);
+      }
+      const entries = recordList(payload, ["items", "events", "result"])
+        .map((raw) => ({ event: normalizeEvent(raw), repeat: recurrenceOf(raw) }))
+        .filter((entry) => entry.event.id || entry.event.title);
+      const repeating = entries.filter((entry) => entry.repeat !== null);
+      const shown = repeating.length > 0 ? repeating : entries;
+      const lines = shown.map(({ event, repeat }) => repeat
+        ? `- ${event.title}: ${repeat.label} من ${formatMoment(event.start, ZONE)} (${repeat.rule}) — ${event.id || "بدون معرّف"}`
+        : `- ${event.title}: ${formatMoment(event.start, ZONE)} — ${event.id || "بدون معرّف"}`);
+      const head = repeating.length > 0
+        ? `عندك ${repeating.length} ميعاد متكرر في الفترة دي، من إجمالي ${entries.length} ميعاد.`
+        : `مفيش مواعيد متكررة في الفترة دي، وفيه ${entries.length} ميعاد عادي.`;
+      return {
+        ok: true,
+        text: shown.length === 0 ? `${head}\nمفيش حاجة مسجلة.` : `${head}\n${lines.join("\n")}`,
+        data: {
+          time_min: window.timeMin,
+          time_max: window.timeMax,
+          recurring: repeating.length,
+          total: entries.length,
+          series: shown.map(({ event, repeat }) => ({ ...event, recurrence: repeat?.rule ?? null })),
+        },
+      };
+    },
+  },
+  {
     id: "calendar.delete_calendar",
     title: "خطوات حذف تقويم",
     family: "calendar",
@@ -524,6 +609,65 @@ export const CALENDAR_SKILLS: SkillSpec[] = [
           "4. الحذف بيمسح كل مواعيد التقويم، ومش بيرجع. اتأكد إن ده التقويم الصح.",
         ].join("\n"),
         data: { handoff: true, calendar_name: name },
+      };
+    },
+  },
+  {
+    id: "calendar.free_busy",
+    title: "الانشغال في أكتر من تقويم",
+    family: "calendar",
+    description:
+      "يجمع الأوقات المشغولة والفاضية في فترة من أكتر من تقويم جوجل في نفس الوقت. استخدمها لما المستخدم عنده أكتر من تقويم أو يقول «شوف كل تقاويمي»؛ و calendar.availability لما يكون تقويم واحد.",
+    runner: "llm",
+    effect: "read",
+    tier: "act",
+    toolPath: "composio:GOOGLECALENDAR_FREE_BUSY_QUERY",
+    props: {
+      time_min: str("بداية الفترة بصيغة ISO"),
+      time_max: str("نهاية الفترة بصيغة ISO"),
+      calendars: arr("معرّفات التقاويم اللي يسأل عنها، وافتراضيه primary"),
+    },
+    required: ["time_min", "time_max"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar",
+    status: "ported_needs_key",
+    needs: ["a connected Google Calendar account"],
+    notes:
+      "قراءة فقط: تعمل لوحدها. لو المستخدم سمّى أكتر من 10 تقاويم بترفض بدل ما تسيب واحد منهم من غير ما تقول، والفراغات المحسوبة هي اللي فاضية في كل التقاويم المطلوبة.",
+    run: async (input, ctx) => {
+      const window = windowOf(input);
+      if (!window) return fail(BAD_WINDOW, "bad_window");
+      const named = Array.isArray(input.calendars)
+        ? input.calendars.map((entry) => String(entry).trim()).filter((entry) => entry.length > 0)
+        : [];
+      const calendars = [...new Set(named.length > 0 ? named : ["primary"])];
+      if (calendars.length > MAX_BUSY_CALENDARS) {
+        return fail(
+          `أقدر أسأل عن ${MAX_BUSY_CALENDARS} تقويم في المرة. قلّل القائمة، لأني مش هسيب تقويم منها من غير ما أقولك.`,
+          "too_many_calendars",
+        );
+      }
+      let payload: unknown;
+      try {
+        payload = await runWorkspaceTool(ctx, "googlecalendar", "GOOGLECALENDAR_FREE_BUSY_QUERY", {
+          items: calendars,
+          timeMin: window.timeMin,
+          timeMax: window.timeMax,
+          timezone: ZONE,
+        });
+      } catch (error) {
+        return refusal(error);
+      }
+      const busy = busyBlocks(payload);
+      const free = freeWindows(window.timeMin, window.timeMax, busy);
+      return {
+        ok: true,
+        text: [
+          `سألت عن ${calendars.length} تقويم: ${calendars.join("، ")}.`,
+          `المشغول ${busy.length} فترة، واللي فاضي في كل التقاويم ${free.length} فترة.`,
+          ...busy.map((block) => `- مشغول: ${formatMoment(block.start, ZONE)} → ${formatMoment(block.end, ZONE)}`),
+          ...free.map((block) => `- فاضي: ${formatMoment(block.start, ZONE)} → ${formatMoment(block.end, ZONE)}`),
+        ].join("\n"),
+        data: { time_min: window.timeMin, time_max: window.timeMax, calendars, busy, free },
       };
     },
   },

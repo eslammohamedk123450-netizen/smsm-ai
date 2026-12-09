@@ -11,7 +11,7 @@ import {
 
 describe("normalizeFeatureKey", () => {
   it("accepts strict keys", () => {
-    expect(normalizeFeatureKey("hims")).toBe("hims");
+    expect(normalizeFeatureKey("library")).toBe("library");
     expect(normalizeFeatureKey(" University_2026 ")).toBe("university_2026");
   });
 
@@ -40,7 +40,7 @@ describe("sha256Hex", () => {
 });
 
 describe("buildPromptHash", () => {
-  const base = { featureKey: "hims", userMessage: "اشرح محاضرة الشبكات" };
+  const base = { featureKey: "library", userMessage: "اشرح محاضرة الشبكات" };
 
   it("is stable for equivalent formatting", async () => {
     const a = await buildPromptHash(base);
@@ -68,7 +68,7 @@ describe("buildPromptHash", () => {
 });
 
 describe("buildContextHash", () => {
-  const base = { featureKey: "hims", userMessage: "q", systemPrompt: "system" };
+  const base = { featureKey: "library", userMessage: "q", systemPrompt: "system" };
 
   it("changes with the system prompt", async () => {
     const a = await buildContextHash(base);
@@ -91,8 +91,8 @@ describe("buildContextHash", () => {
 
 describe("buildContentHash", () => {
   it("dedupes equivalent content inside one feature", async () => {
-    const a = await buildContentHash("hims", "طلب محاضرة الشبكات");
-    const b = await buildContentHash("hims", "  طلب   محاضرة الشبكات ");
+    const a = await buildContentHash("library", "طلب محاضرة الشبكات");
+    const b = await buildContentHash("library", "  طلب   محاضرة الشبكات ");
     const c = await buildContentHash("chat", "طلب محاضرة الشبكات");
     expect(a).toBe(b);
     expect(a).not.toBe(c);
@@ -113,7 +113,7 @@ describe("containsSensitiveText", () => {
 
 describe("checkCacheEligibility", () => {
   it("rejects activation commands", () => {
-    expect(checkCacheEligibility("!ACTIVATE_HIMS-2026")).toEqual({ eligible: false, reason: "activation_command" });
+    expect(checkCacheEligibility("!ACTIVATE_LIBRARY-2026")).toEqual({ eligible: false, reason: "activation_command" });
   });
 
   it("rejects very short prompts", () => {

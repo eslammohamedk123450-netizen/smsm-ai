@@ -16,7 +16,6 @@
 - Users describe what they need in ordinary language; they are not required to choose between chat, coding, research, analysis, or execution modes.
 - The single central SULY agent determines whether a request is ordinary conversation or requires planning, tools, bounded workers, or a longer-running task.
 - Keep the main chat uncluttered. Do not add a row of competing task-mode cards to the home screen.
-- Preserve existing chat history, attachments, task runtime, cancellation, usage ledger, and HIMS behavior.
 
 ## 2. Header and model selector
 
@@ -72,7 +71,7 @@ Before changing any existing system, inspect and document:
 4. Existing chat header, navigation, Studio entry points, and responsive behavior.
 5. Existing tests, migrations, RLS/grants, admin controls, and rollback strategy for any proposed database change.
 
-Only after that review may an implementation proposal be prepared. Do not change live balances, subscription periods, purchased-credit expiry, prices, provider routes, model availability, or HIMS entitlements as part of this specification update. Any migration or financial-policy change requires its own reviewed implementation and regression plan.
+Only after that review may an implementation proposal be prepared. Do not change live balances, subscription periods, purchased-credit expiry, prices, provider routes, model availability, or entitlements as part of this specification update. Any migration or financial-policy change requires its own reviewed implementation and regression plan.
 
 ## 8. Explicitly not decided here
 

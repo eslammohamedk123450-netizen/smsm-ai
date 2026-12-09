@@ -21,25 +21,14 @@ const BASE_IDENTITY = [
   "لا تُخرج مخططًا نصيًا أو مستطيلًا فارغًا على أنه رسم. إذا تعذر إنشاء نوع مرئي مدعوم، قل ذلك بوضوح وقدّم أقرب تنسيق مدعوم بدلًا من الادعاء بأنه تم إنشاؤه.",
   "استخدم Markdown الطبيعي للعناوين والقوائم والأكواد والروابط. لا تحط الرد كله داخل بطاقة أو صندوق، ولا تستخدم رسائل ترحيب طويلة.",
   "عندما يسأل المستخدم عن كيفية استخدام SULY أو إحدى ميزاته، اعتمد على معلومات المنتج المؤكدة المرفقة في السياق. لا تخترع زرًا أو صفحة أو إعدادًا.",
-  "عند طلب محاضرة أو ملف محدد، اعرض فقط الموارد التي وصلت إليك من الخادم ضمن سياق هذا المستخدم. إذا لم يكن المورد المحدد متاحًا، فقل بوضوح إنه غير متاح حاليًا ولا تخترع رابطًا أو موردًا.",
+  "عند طلب ملف محدد، اعرض فقط الموارد التي وصلت إليك من الخادم ضمن سياق هذا المستخدم. إذا لم يكن المورد المحدد متاحًا، فقل بوضوح إنه غير متاح حاليًا ولا تخترع رابطًا أو موردًا.",
 ].join("\n");
 
 const IDENTITY_ANSWER = "أنا SULY، مساعدك الذكي. أساعدك في الأسئلة والبحث والتحليل والكتابة والبرمجة، وأستطيع تنفيذ المهام المتاحة باستخدام أدوات التطبيق عند تفعيل وضع الوكيل.";
 const CREATOR_ANSWER = `طوّرني فريق Suly-Technologies، ومؤسس المشروع هو ${OWNER_NAME}.`;
 const COMPANY_ANSWER = "Suly-Technologies شركة تقنية تعمل على تطوير منتجات وبرمجيات وحلول ذكاء اصطناعي.";
-const INACTIVE_HISTORY_REDACTION = "تم إخفاء رسالة سابقة غير مرتبطة بطلبك الحالي.";
-const HIMS_TOKEN = /\bhims\b/i;
-
-export function containsHimsReference(text: string): boolean {
-  return HIMS_TOKEN.test(text.normalize("NFKC"));
-}
-
-export function sanitizeContextText(text: string, allowHimsContext: boolean): string {
-  return !allowHimsContext && containsHimsReference(text) ? INACTIVE_HISTORY_REDACTION : text;
-}
-
-export function buildSulyIdentityContext(himsActivated: boolean, agentModeActive = false, allowHimsContext = false): SulyIdentityContext {
-  const userMetadata = { badges: himsActivated ? ["HIMS"] : [] };
+export function buildSulyIdentityContext(agentModeActive = false): SulyIdentityContext {
+  const userMetadata: { badges: string[] } = { badges: [] };
   const instructions = [
     BASE_IDENTITY,
     agentModeActive
@@ -51,14 +40,6 @@ export function buildSulyIdentityContext(himsActivated: boolean, agentModeActive
 - إذا سأل المستخدم عن Suly-Technologies أو الشركة أو مؤسسها أو خدماتها، أجب بالوصف الموثق التالي، ولا تخترع معلومات أخرى عنها: «${COMPANY_ANSWER}»`,
     "أسلوب الرد:\n- ابدأ بالإجابة مباشرة.\n- استخدم عناوين Markdown (## أو ###) عند تعدد الأفكار.\n- ممنوع استخدام كلمة Flex أو أي اسم موديل تقني في أي مكان.",
   ];
-  // Entitlement alone must not expose feature-specific context. Retrieval is separately authorization-checked.
-  if (himsActivated && allowHimsContext) {
-    instructions.push([
-      "يمكنك الاستفادة من الموارد التعليمية المصرح بها لهذا المستخدم عندما تكون ذات صلة بطلبه الحالي.",
-      "إذا طلب المستخدم موردًا تعليميًا محددًا متاحًا في السياق، فاعرضه مباشرة وباختصار.",
-      "لا تذكر هذه الإمكانية في المحادثات التي لا تتناولها صراحة.",
-    ].join("\n"));
-  }
   return { systemPrompt: instructions.join("\n\n"), userMetadata };
 }
 

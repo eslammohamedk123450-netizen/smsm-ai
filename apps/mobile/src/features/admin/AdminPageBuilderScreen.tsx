@@ -206,7 +206,7 @@ export function AdminPageBuilderScreen() {
       <Pressable onPress={newPage} style={styles.outlineButton}><Text style={styles.outlineButtonText}>{t("صفحة جديدة","+ New page")}</Text></Pressable>
     </View>
     <View style={styles.notice}>
-      <Text style={styles.noticeText}>{t("الحماية: لا يوجد SQL أو RPC حر. الخادم يتحقق من قائمة المكونات ومصادر البيانات الثلاثة المتصلة للقراءة فقط. الأقسام الأساسية مثل الأمان والمحاسبة وHIMS خارج نطاق التعديل.","Safety: no arbitrary SQL or RPC. Components and the three connected read-only data sources are validated server-side. Core security, finance and HIMS sections are outside this builder's scope.")}</Text>
+      <Text style={styles.noticeText}>{t("الحماية: لا يوجد SQL أو RPC حر. الخادم يتحقق من قائمة المكونات ومصادر البيانات الثلاثة المتصلة للقراءة فقط. الأقسام الأساسية مثل الأمان والمحاسبة خارج نطاق التعديل.","Safety: no arbitrary SQL or RPC. Components and the three connected read-only data sources are validated server-side. Core security and finance sections are outside this builder's scope.")}</Text>
     </View>
     {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
     {message ? <Text style={styles.success}>{message}</Text> : null}

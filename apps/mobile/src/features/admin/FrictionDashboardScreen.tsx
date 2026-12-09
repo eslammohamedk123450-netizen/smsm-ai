@@ -9,7 +9,7 @@ import { AdminMobileBreadcrumb } from "./AdminMobileBreadcrumb";
 type FrictionRow = { event_day: string; event_kind: string; feature_key: string; screen_key: string; event_count: number; user_count: number; latest_at: string };
 type FeedbackRow = { reaction: string; rating_count: number; latest_at: string };
 const eventLabels: Record<string, string> = { screen_open: "فتح شاشة", task_start: "بدء مهمة", task_stuck: "تعثر أثناء المهمة", action_failed: "فشل إجراء", response_stopped: "إيقاف رد", upload_failed: "فشل رفع" };
-const screenLabels: Record<string, string> = { chat: "المحادثة", media: "الوسائط", support: "الدعم", settings: "الإعدادات", hims: "HIMS", other: "أخرى" };
+const screenLabels: Record<string, string> = { chat: "المحادثة", media: "الوسائط", support: "الدعم", settings: "الإعدادات", other: "أخرى" };
 
 export function FrictionDashboardScreen() {
   const { colors } = useSulyTheme();

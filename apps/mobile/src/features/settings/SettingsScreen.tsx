@@ -5,8 +5,6 @@ import { PremiumText as Text } from "../../components/ui/PremiumText";
 
 import { useRouter } from "expo-router";
 import Constants from "expo-constants";
-import { getCreditLedger, type CreditEntry } from "../credits/credit-service";
-import { getCreditDisplay } from "../credits/credit-presentation";
 import { useAuth } from "../auth/auth-provider";
 import type { ThemePalette } from "../../theme/colors";
 import { BottomSheet } from "../../components/ui/BottomSheet";
@@ -25,12 +23,6 @@ export default function SettingsScreen() {
   const { language, isArabic, setLanguage } = useAppLocale();
   const styles = useMemo(() => createStyles(colors, isArabic), [colors, isArabic]);
   const [adminAccess, setAdminAccess] = useState<{ userId: string | null; state: "checking" | "allowed" | "denied" | "error" }>({ userId: null, state: "checking" });
-  const [balance, setBalance] = useState<number | null>(null);
-  const [currentTier, setCurrentTier] = useState("free");
-  const [transactions, setTransactions] = useState<CreditEntry[]>([]);
-  const [loadingCredits, setLoadingCredits] = useState(true);
-  const [creditLoadError, setCreditLoadError] = useState(false);
-  const [creditModal, setCreditModal] = useState(false);
   const [policyModal, setPolicyModal] = useState<"privacy" | "terms" | null>(null);
   const [archiveVisible, setArchiveVisible] = useState(false);
   const [archivedConversations, setArchivedConversations] = useState<Conversation[]>([]);
@@ -38,20 +30,6 @@ export default function SettingsScreen() {
   const [archiveLoadError, setArchiveLoadError] = useState(false);
 
   const adminAccessState = adminAccess.userId === user?.id ? adminAccess.state : "checking";
-
-  useEffect(() => {
-    let active = true;
-    if (!user?.id) { setCurrentTier("free"); return () => { active = false; }; }
-    void (async () => {
-      try {
-        const { data, error } = await supabase.rpc("suly_effective_subscription_tier", { p_user_id: user.id });
-        if (active && !error && typeof data === "string") setCurrentTier(data.toLowerCase());
-      } catch {
-        // Keep the safe Free fallback when the subscription lookup is unavailable.
-      }
-    })();
-    return () => { active = false; };
-  }, [user?.id]);
 
   const checkAdminAccess = useCallback(async () => {
     const userId = user?.id ?? null;
@@ -87,22 +65,6 @@ export default function SettingsScreen() {
     return () => { active = false; };
   }, [user?.id]);
 
-  const loadCredits = useCallback(async () => {
-    if (!user) return;
-    setLoadingCredits(true);
-    setCreditLoadError(false);
-    try {
-      const ledger = await getCreditLedger(50);
-      setBalance(ledger.balance);
-      setTransactions(ledger.entries);
-    } catch {
-      setBalance(null);
-      setTransactions([]);
-      setCreditLoadError(true);
-    } finally { setLoadingCredits(false); }
-  }, [user]);
-  useEffect(() => { void loadCredits(); }, [loadCredits]);
-
   const changeAppearance = async (next: ThemeMode) => {
     await setMode(next);
   };
@@ -132,15 +94,6 @@ export default function SettingsScreen() {
     } catch (cause) { show(cause instanceof Error ? cause.message : "تعذر استعادة المحادثة.", "error"); }
   };
 
-  const transactionTitle = (entry: CreditEntry) => {
-    if (entry.task_title && entry.event_type === "settle") return `${isArabic ? "مهمة" : "Task"}: ${entry.task_title}`;
-    if (entry.reason) return entry.reason;
-    if (entry.event_type === "settle") return isArabic ? "استخدام رصيد لمهمة" : "Credits used for a task";
-    if (entry.event_type === "reserve") return isArabic ? "حجز رصيد لمهمة" : "Credits reserved for a task";
-    if (entry.event_type === "admin_adjust") return isArabic ? "تعديل رصيد" : "Balance adjustment";
-    return entry.source || (isArabic ? "معاملة رصيد" : "Credit transaction");
-  };
-
   const name = resolveAccountName(user?.user_metadata?.full_name, profileFullName) ?? "Suly";
   const avatarUrl = typeof user?.user_metadata?.avatar_url === "string" ? user.user_metadata.avatar_url : null;
   const back = () => { if (router.canGoBack()) router.back(); else router.replace("/home"); };
@@ -162,29 +115,6 @@ export default function SettingsScreen() {
           <Ionicons name={isArabic ? "chevron-back" : "chevron-forward"} size={19} color={colors.textSecondary} />
         </TouchableOpacity>
 
-        <View style={styles.planCard}>
-          <TouchableOpacity activeOpacity={0.7} style={[styles.planRow, { flexDirection: isArabic ? "row-reverse" : "row" }]} onPress={() => router.push("/(protected)/upgrade")} accessibilityRole="button">
-            <View style={[styles.planSummaryCopy, { alignItems: isArabic ? "flex-end" : "flex-start" }]}>
-              <Text style={styles.planNameText}>{currentTier === "ultra_team" ? "Ultra Team" : currentTier.toUpperCase()}</Text>
-              <Text style={styles.planHint}>{isArabic ? "الخطة الحالية" : "Current plan"}</Text>
-            </View>
-            <View style={styles.upgradePill}><Text style={styles.upgradePillText}>{isArabic ? "ترقية" : "Upgrade"}</Text></View>
-          </TouchableOpacity>
-          <View style={styles.planDivider} />
-          <TouchableOpacity activeOpacity={0.7} style={[styles.creditRow, { flexDirection: isArabic ? "row-reverse" : "row" }]} onPress={() => router.push("/(protected)/balance")} accessibilityRole="button">
-            <View style={[styles.creditSummaryLabel, { flexDirection: isArabic ? "row-reverse" : "row" }]}>
-              <Ionicons name="wallet-outline" size={19} color={colors.textPrimary} />
-              <Text style={styles.creditLabelText}>{isArabic ? "الرصيد" : "Credits"}</Text>
-            </View>
-            <View style={[styles.creditValueWrap, { flexDirection: isArabic ? "row-reverse" : "row" }]}>
-              <Text style={styles.creditSummaryValue}>{loadingCredits ? "…" : balance === null ? "—" : balance.toLocaleString(isArabic ? "ar-EG" : "en-US")}</Text>
-              <Ionicons name={isArabic ? "chevron-back" : "chevron-forward"} size={18} color={colors.textSecondary} />
-            </View>
-          </TouchableOpacity>
-        </View>
-        {creditLoadError ? <TouchableOpacity activeOpacity={0.7} onPress={() => void loadCredits()} accessibilityRole="button" style={styles.inlineRetry}><Text style={styles.linkText}>{isArabic ? "تعذر تحميل الرصيد — إعادة المحاولة" : "Could not load credits — retry"}</Text></TouchableOpacity> : null}
-        <TouchableOpacity activeOpacity={0.7} onPress={() => { setCreditModal(true); void loadCredits(); }} style={styles.historyButton} accessibilityRole="button"><Text style={styles.linkText}>{isArabic ? "عرض سجل الرصيد" : "View credit history"}</Text></TouchableOpacity>
-
         <Text style={styles.sectionTitle}>{isArabic ? "التفضيلات" : "Preferences"}</Text>
         <View style={styles.settingsGroup}>
           <TouchableOpacity activeOpacity={0.7} style={[styles.settingRow, { flexDirection: isArabic ? "row-reverse" : "row" }]} onPress={() => router.push("/(protected)/skills")} accessibilityRole="button">
@@ -201,6 +131,14 @@ export default function SettingsScreen() {
               <Text style={styles.settingLabel}>{isArabic ? "الموصلات والتطبيقات المرتبطة" : "Connected apps"}</Text>
             </View>
             <Ionicons name={isArabic ? "chevron-back" : "chevron-forward"} size={18} color={colors.textSecondary} />
+          </TouchableOpacity>
+          <View style={styles.groupDivider} />
+          <TouchableOpacity activeOpacity={0.7} style={[styles.settingRow, { flexDirection: isArabic ? "row-reverse" : "row" }]} onPress={() => router.push("/(protected)/vault")} accessibilityRole="button">
+            <View style={[styles.settingLabelWrap, { flexDirection: isArabic ? "row-reverse" : "row" }]}>
+              <Ionicons name="key-outline" size={19} color={colors.textPrimary} />
+              <Text style={styles.settingLabel}>{isArabic ? "خزنة الأسرار" : "Secret vault"}</Text>
+            </View>
+            <View style={styles.settingValueWrap}><Text style={styles.settingHint}>{isArabic ? "ما يُستخدم ولا يُقرأ" : "Used, never read"}</Text><Ionicons name={isArabic ? "chevron-back" : "chevron-forward"} size={18} color={colors.textSecondary} /></View>
           </TouchableOpacity>
           <View style={styles.groupDivider} />
           <View style={[styles.settingRow, { flexDirection: isArabic ? "row-reverse" : "row" }]}>
@@ -320,35 +258,6 @@ export default function SettingsScreen() {
       </ScrollView>
 
 
-      <BottomSheet visible={creditModal} title={isArabic ? "الرصيد وسجل العمليات" : "Balance & activity"} onClose={() => setCreditModal(false)}>
-        <View style={styles.sheetContent}>
-          <View style={styles.balanceCard}><Text style={styles.balanceLabel}>{isArabic ? "الرصيد الحالي" : "Current balance"}</Text><Text style={styles.modalBalance}>{loadingCredits ? "…" : balance === null ? "—" : balance.toLocaleString(isArabic ? "ar-EG" : "en-US")}</Text></View>
-          <Text style={styles.sectionTitle}>{isArabic ? "سجل الرصيد" : "Credit history"}</Text>
-          {loadingCredits ? <ActivityIndicator color={colors.primary} /> : creditLoadError ? <View>
-            <Text accessibilityRole="alert" style={styles.emptyHistory}>{isArabic ? "تعذر تحميل سجل الرصيد." : "Could not load credit history."}</Text>
-            <TouchableOpacity activeOpacity={0.7} onPress={() => void loadCredits()} accessibilityRole="button"><Text style={styles.linkText}>{isArabic ? "إعادة المحاولة" : "Try again"}</Text></TouchableOpacity>
-          </View> : <ScrollView style={styles.historyList}>
-            {transactions.length === 0 ? <Text style={styles.emptyHistory}>{isArabic ? "لا توجد معاملات مسجلة." : "No transactions yet."}</Text> : transactions.map((entry) => (
-              <View key={entry.id} style={styles.transaction}>
-                <View style={styles.transactionCopy}><Text style={styles.transactionTitle}>{transactionTitle(entry)}</Text><Text style={styles.transactionDate}>{new Date(entry.created_at).toLocaleString(isArabic ? "ar-EG" : "en-US")}</Text></View>
-                {(() => {
-                  const display = getCreditDisplay(entry);
-                  const amountText = display.kind === "credit" ? `+${display.amount.toLocaleString(isArabic ? "ar-EG" : "en-US")}`
-                    : display.kind === "debit" ? `-${display.amount.toLocaleString(isArabic ? "ar-EG" : "en-US")}`
-                      : display.kind === "reserved" ? `${display.amount.toLocaleString(isArabic ? "ar-EG" : "en-US")} ${isArabic ? "محجوز" : "reserved"}`
-                        : "0";
-                  const amountStyle = display.kind === "credit" ? styles.positive : display.kind === "debit" ? styles.negative : styles.reserved;
-                  return <View style={styles.transactionAmount}>
-                    <Text style={[styles.delta, amountStyle]}>{amountText}</Text>
-                    <Text style={styles.balanceAfter}>{entry.task_title ? `${isArabic ? "المهمة" : "Task"}: ${entry.task_title}` : `${isArabic ? "الرصيد" : "Balance"}: ${entry.balance_after}`}</Text>
-                  </View>;
-                })()}
-              </View>
-            ))}
-          </ScrollView>}
-        </View>
-      </BottomSheet>
-
       <BottomSheet visible={archiveVisible} title={isArabic ? "أرشيف المحادثات" : "Conversation archive"} onClose={() => setArchiveVisible(false)}>
         <View style={styles.archiveContent}>
           {archiveLoading ? <ActivityIndicator color={colors.primary} /> : archiveLoadError ? <View>
@@ -389,13 +298,6 @@ const createStyles = (colors: ThemePalette, isArabic: boolean) => StyleSheet.cre
   userName: { color: colors.textPrimary, fontSize: 15, fontWeight: "700" },
   email: { color: colors.textSecondary, marginTop: 4, fontSize: 13 },
   cardRow: { minHeight: 58, paddingHorizontal: 15, paddingVertical: 10, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 0, flexDirection: isArabic ? "row-reverse" : "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
-  planSummaryCopy: { flex: 1, alignItems: isArabic ? "flex-end" : "flex-start", gap: 3 },
-  planNameText: { color: colors.textPrimary, fontSize: 14, fontWeight: "800", textAlign: isArabic ? "right" : "left" },
-  creditLabelText: { color: colors.textPrimary, fontSize: 14, fontWeight: "700" },
-  upgradePill: { minHeight: 34, paddingHorizontal: 17, borderRadius: 11, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center" },
-  upgradePillText: { color: colors.onPrimary, fontSize: 12, fontWeight: "800" },
-  creditSummaryLabel: { flexDirection: isArabic ? "row-reverse" : "row", alignItems: "center", gap: 9 },
-  creditSummaryValue: { color: colors.textPrimary, fontSize: 17, fontWeight: "800" },
   rowText: { color: colors.textPrimary, fontSize: 14, flex: 1, textAlign: "center" },
   rowIcon: { color: colors.textPrimary },
   languageControl: { minHeight: 50, flexDirection: isArabic ? "row-reverse" : "row", gap: 6, padding: 5, borderWidth: 0, borderRadius: 16, backgroundColor: colors.surface },
@@ -403,9 +305,6 @@ const createStyles = (colors: ThemePalette, isArabic: boolean) => StyleSheet.cre
   languageSelected: { backgroundColor: colors.primarySoft, borderWidth: 0 },
   languageSelectedText: { color: colors.textPrimary, fontWeight: "700" },
   linkText: { color: colors.primary, fontSize: 13, fontWeight: "700" },
-  balanceValue: { color: colors.textPrimary, fontWeight: "800", fontSize: 28 },
-  creditCard: { minHeight: 142, alignItems: "center", justifyContent: "center", gap: 6, padding: 16, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 0 },
-  historyButton: { minHeight: 32, justifyContent: "center", alignItems: "center", paddingHorizontal: 12, borderRadius: 10, backgroundColor: colors.surfaceElevated },
   policyCard: { borderRadius: 16, backgroundColor: colors.surface, borderWidth: 0, paddingHorizontal: 15 },
   policyRow: { minHeight: 50, flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between", gap: 10 },
   chevron: { color: colors.textPrimary, fontSize: 22 },
@@ -414,13 +313,6 @@ const createStyles = (colors: ThemePalette, isArabic: boolean) => StyleSheet.cre
   logoutText: { color: colors.textPrimary, fontWeight: "700", fontSize: 15 },
   profileCard: { minHeight: 82, padding: 16, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 0, flexDirection: isArabic ? "row-reverse" : "row", alignItems: "center", gap: 13 },
   accountType: { color: colors.textSecondary, marginTop: 3, fontSize: 12, fontWeight: "400", textAlign: isArabic ? "right" : "left" },
-  planCard: { marginTop: 16, padding: 16, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 0 },
-  planRow: { minHeight: 46, alignItems: "center", justifyContent: "space-between", gap: 12 },
-  planHint: { color: colors.textSecondary, fontSize: 11, fontWeight: "400", marginTop: 2, textAlign: isArabic ? "right" : "left" },
-  planDivider: { height: 1, backgroundColor: colors.divider },
-  creditRow: { minHeight: 46, alignItems: "center", justifyContent: "space-between", gap: 12 },
-  creditValueWrap: { alignItems: "center", gap: 7 },
-  inlineRetry: { paddingVertical: 6, alignItems: isArabic ? "flex-end" : "flex-start" },
   settingsGroup: { paddingHorizontal: 15, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 0 },
   settingRow: { minHeight: 54, alignItems: "center", justifyContent: "space-between", gap: 12, paddingVertical: 9 },
   settingLabelWrap: { flex: 1, alignItems: "center", gap: 10 },
@@ -438,21 +330,7 @@ const createStyles = (colors: ThemePalette, isArabic: boolean) => StyleSheet.cre
   archiveRow: { minHeight: 56, flexDirection: isArabic ? "row-reverse" : "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 9, paddingHorizontal: 10, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.divider },
   archiveCopy: { flex: 1, alignItems: isArabic ? "flex-end" : "flex-start", paddingHorizontal: 8 },
   restoreButton: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 10, backgroundColor: colors.surfaceElevated },
-  historyList: { maxHeight: 340 },
-  balanceCard: { padding: 20, borderRadius: 16, backgroundColor: colors.surface, alignItems: "center" },
-  balanceLabel: { color: colors.textSecondary, fontSize: 14 },
-  modalBalance: { color: colors.primary, fontSize: 34, fontWeight: "800", marginTop: 8 },
   emptyHistory: { color: colors.textMuted, textAlign: "center", marginTop: 28 },
-  transaction: { flexDirection: isArabic ? "row-reverse" : "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: colors.divider },
-  transactionCopy: { flex: 1, alignItems: isArabic ? "flex-end" : "flex-start", paddingLeft: 12 },
-  transactionTitle: { color: colors.textPrimary, fontSize: 13, textAlign: isArabic ? "right" : "left" },
-  transactionDate: { color: colors.textMuted, fontSize: 11, marginTop: 5 },
-  transactionAmount: { alignItems: "flex-start" },
-  delta: { fontSize: 15, fontWeight: "700" },
-  positive: { color: colors.success },
-  negative: { color: colors.error },
-  reserved: { color: colors.textMuted },
-  balanceAfter: { color: colors.textMuted, fontSize: 10, marginTop: 4 },
   policyNotice: { color: colors.textSecondary, fontSize: 14, lineHeight: 22, textAlign: isArabic ? "right" : "left", marginTop: 15 },
   modalClose: { backgroundColor: colors.primary, borderRadius: 14, paddingHorizontal: 20, paddingVertical: 12, marginTop: 20, alignItems: "center", justifyContent: "center" },
   newChatText: { color: colors.onPrimary, fontWeight: "700", textAlign: "center" },

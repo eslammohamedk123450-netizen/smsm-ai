@@ -3,6 +3,7 @@ import { Redirect } from "expo-router";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { PremiumText as Text } from "../src/components/ui/PremiumText";
 import { useAuth } from "../src/features/auth/auth-provider";
+import { LandingScreen } from "../src/features/public/LandingScreen";
 import { useSulyTheme } from "../src/theme/ThemeProvider";
 import type { ThemePalette } from "../src/theme/colors";
 
@@ -16,7 +17,9 @@ export default function HomeRoute() {
   if (status === "misconfigured") {
     return <View style={styles.center}><Text style={styles.errorTitle}>إعداد التطبيق غير مكتمل</Text><Text style={styles.text}>{configurationError}</Text></View>;
   }
-  return <Redirect href={user ? "/home" : "/login"} />;
+  // A visitor who is not signed in sees the product itself, not a login wall.
+  if (!user) return <LandingScreen />;
+  return <Redirect href="/home" />;
 }
 
 function createStyles(colors: ThemePalette) { return StyleSheet.create({

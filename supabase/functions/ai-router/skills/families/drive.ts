@@ -18,6 +18,14 @@ import {
 
 const ZONE = "Africa/Cairo";
 const MAX_READ_CHARS = 20000;
+/** Files that actually hold text. A content search that returned folders and images would be
+ *  answering a question nobody asked. */
+const CONTENT_ONLY_FILTER = "(mimeType = 'application/vnd.google-apps.document' or mimeType = 'application/vnd.google-apps.spreadsheet' or mimeType = 'application/vnd.google-apps.presentation' or mimeType contains 'text/' or mimeType = 'application/pdf')";
+/** Fixed, and deliberately without `permissions`: who a file is shared with is not this skill's
+ *  business, and asking for it would put an ACL in a chat transcript. */
+const METADATA_FIELDS = "id,name,mimeType,size,modifiedTime,createdTime,webViewLink,shared,owners(displayName)";
+const MAX_TREE_DEPTH = 4;
+const MAX_TREE_ENTRIES = 80;
 const NOT_CONNECTED =
   "محتاج أربط جوجل درايف بتاعك الأول عشان أقدر أوصل لملفاتك. اربطه من شاشة التطبيقات المتصلة، وبعدها ارجع لي.";
 const TOOL_FAILED = "جوجل درايف رفض الطلب أو مش راضي يرد دلوقتي، فما عملتش حاجة. جرّب تاني بعد شوية.";
@@ -41,6 +49,11 @@ function refusal(error: unknown): SkillResult {
     if (error.failure === "tool_not_allowed") return fail("الأداة دي مش مسموح للوكيل يستخدمها.", "tool_not_allowed");
   }
   return fail(TOOL_FAILED, "tool_failed");
+}
+
+/** A Drive query string literal: backslash and quote escaped, nothing else interpreted. */
+function driveQuote(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
 }
 
 function isTextMime(mimeType: string): boolean {
@@ -314,6 +327,49 @@ export const DRIVE_SKILLS: SkillSpec[] = [
     },
   },
   {
+    id: "drive.search_content",
+    title: "بحث جوه محتوى الملفات",
+    family: "drive",
+    description:
+      "يدور على كلمة جوه محتوى ملفات جوجل درايف (مستندات وجداول وPDF وملفات نصية)، مش في الاسم بس. استخدمها لما المستخدم يقول «فين الملف اللي فيه…» بدل ما يدور باسم الملف.",
+    runner: "llm",
+    effect: "read",
+    tier: "act",
+    toolPath: "composio:GOOGLEDRIVE_FIND_FILE",
+    props: {
+      query: str("الكلمة أو الجملة اللي بيدور عليها جوه الملفات"),
+      max_results: int("أقصى عدد نتائج (1-50)"),
+    },
+    required: ["query"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive",
+    status: "ported_needs_key",
+    needs: ["a connected Google Drive account"],
+    notes:
+      "قراءة فقط: تعمل لوحدها. البحث في المحتوى (fullText) ومحدود بأنواع الملفات اللي ليها نص، فالمجلدات والصور والملفات التنفيذية مش بترجع.",
+    run: async (input, ctx) => {
+      const query = String(input.query ?? "").trim();
+      if (!query) return fail("محتاج الكلمة اللي أدور بيها.", "no_query");
+      let payload: unknown;
+      try {
+        payload = await runWorkspaceTool(ctx, "googledrive", "GOOGLEDRIVE_FIND_FILE", {
+          q: `trashed = false and fullText contains '${driveQuote(query)}' and ${CONTENT_ONLY_FILTER}`,
+          pageSize: clampInt(input.max_results, 20, 1, 50),
+          supportsAllDrives: true,
+        });
+      } catch (error) {
+        return refusal(error);
+      }
+      const files = recordList(payload, ["files", "items", "result"]).map(normalizeDriveFile).filter((file) => file.id);
+      return {
+        ok: true,
+        text: files.length === 0
+          ? `مفيش ملفات فيها «${query}» جوه المحتوى.`
+          : `لقيت ${files.length} ملف فيهم «${query}» جوه المحتوى:\n${files.map(fileLine).join("\n")}`,
+        data: { query, files },
+      };
+    },
+  },
+  {
     id: "drive.delete_file",
     title: "خطوات حذف ملف نهائياً",
     family: "drive",
@@ -343,6 +399,146 @@ export const DRIVE_SKILLS: SkillSpec[] = [
           "4. لو الملف مشترك مع حد، الحذف بيشيله من عندهم كمان.",
         ].join("\n"),
         data: { handoff: true, file_name: fileName },
+      };
+    },
+  },
+  {
+    id: "drive.folder_tree",
+    title: "شجرة مجلد",
+    family: "drive",
+    description:
+      "يقرأ محتويات مجلد في جوجل درايف بالمستويات اللي تحته، لحد أربع مستويات. استخدمها لما المستخدم يسأل «إيه اللي جوه المجلد ده» أو عايز يشوف ترتيب ملفاته.",
+    runner: "llm",
+    effect: "read",
+    tier: "act",
+    toolPath: "composio:GOOGLEDRIVE_FIND_FILE",
+    props: {
+      folder_id: str("معرّف المجلد، وافتراضيه root (جذر درايف)"),
+      depth: int("عدد المستويات اللي تنزل (1-4، والافتراضي 2)"),
+      max_per_folder: int("أقصى عدد عناصر في كل مجلد (1-100)"),
+    },
+    required: [],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive",
+    status: "ported_needs_key",
+    needs: ["a connected Google Drive account"],
+    notes:
+      "قراءة فقط: تعمل لوحدها. العمق محدود بأربع مستويات وبإجمالي 80 عنصر، ولو فيه أكتر بتقول إن فيه أكتر بدل ما تكمّل.",
+    run: async (input, ctx) => {
+      const rootId = typeof input.folder_id === "string" && input.folder_id.trim() ? input.folder_id.trim() : "root";
+      const depth = clampInt(input.depth, 2, 1, MAX_TREE_DEPTH);
+      const perFolder = clampInt(input.max_per_folder, 50, 1, 100);
+      const lines: string[] = [];
+      const visited = new Set<string>();
+      let entries = 0;
+      let folders = 0;
+      let truncated = false;
+      let frontier: Array<{ id: string; level: number }> = [{ id: rootId, level: 0 }];
+      while (frontier.length > 0 && !truncated) {
+        const next: Array<{ id: string; level: number }> = [];
+        for (const folder of frontier) {
+          if (folder.level >= depth || visited.has(folder.id)) continue;
+          visited.add(folder.id);
+          let payload: unknown;
+          try {
+            payload = await runWorkspaceTool(ctx, "googledrive", "GOOGLEDRIVE_FIND_FILE", {
+              q: `'${driveQuote(folder.id)}' in parents and trashed = false`,
+              pageSize: perFolder,
+              fields: "files(id,name,mimeType)",
+              supportsAllDrives: true,
+            });
+          } catch (error) {
+            return refusal(error);
+          }
+          const children = recordList(payload, ["files", "items", "result"]).map(normalizeDriveFile).filter((child) => child.id);
+          for (const child of children) {
+            if (entries >= MAX_TREE_ENTRIES) {
+              truncated = true;
+              break;
+            }
+            entries += 1;
+            const isFolder = child.mimeType === "application/vnd.google-apps.folder";
+            if (isFolder) folders += 1;
+            lines.push(`${"  ".repeat(folder.level + 1)}- ${child.name}${isFolder ? " (مجلد)" : ""}`);
+            if (isFolder) next.push({ id: child.id, level: folder.level + 1 });
+          }
+          if (truncated) break;
+        }
+        frontier = next;
+      }
+      const head = lines.length === 0
+        ? "المجلد فاضي أو مش لاقي حاجة جواه."
+        : `في ${entries} عنصر منهم ${folders} مجلد، لحد ${depth} مستويات:`;
+      return {
+        ok: true,
+        text: [
+          head,
+          ...lines,
+          truncated ? `وقف عند ${MAX_TREE_ENTRIES} عنصر؛ فيه أكتر من كده.` : "",
+        ].filter((line) => line.length > 0).join("\n"),
+        data: { folder_id: rootId, depth, entries, folders, truncated },
+      };
+    },
+  },
+  {
+    id: "drive.file_metadata",
+    title: "بيانات ملف",
+    family: "drive",
+    description:
+      "يقرأ بيانات ملف في جوجل درايف: الاسم والنوع والحجم وتواريخ الإنشاء والتعديل وصاحبه واللينك. استخدمها لما يسأل عن تفاصيل ملف من غير ما يقرأ محتواه.",
+    runner: "llm",
+    effect: "read",
+    tier: "act",
+    toolPath: "composio:GOOGLEDRIVE_GET_FILE_METADATA",
+    props: {
+      file_id: str("معرّف الملف من drive.search"),
+    },
+    required: ["file_id"],
+    source: "supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive",
+    status: "ported_needs_key",
+    needs: ["a connected Google Drive account"],
+    notes:
+      "قراءة فقط: تعمل لوحدها. بتطلب قائمة حقول ثابتة، ومش بتطلب صلاحيات المشاركة (permissions) ولا أي حاجة عن اللي الملف متشارك معاهم.",
+    run: async (input, ctx) => {
+      const fileId = String(input.file_id ?? "").trim();
+      if (!fileId) return fail("محتاج معرّف الملف. دوّر عليه الأول بـ drive.search.", "no_file");
+      let payload: unknown;
+      try {
+        payload = await runWorkspaceTool(ctx, "googledrive", "GOOGLEDRIVE_GET_FILE_METADATA", {
+          fileId,
+          fields: METADATA_FIELDS,
+          supportsAllDrives: true,
+        });
+      } catch (error) {
+        return refusal(error);
+      }
+      const file = normalizeDriveFile(payload);
+      const record = asRecord(payload);
+      const owners = Array.isArray(record.owners)
+        ? record.owners.map((entry) => String(asRecord(entry).displayName ?? "").trim()).filter((name) => name.length > 0)
+        : [];
+      const created = typeof record.createdTime === "string" ? formatMoment(record.createdTime, ZONE) : null;
+      const shared = record.shared === true;
+      return {
+        ok: true,
+        text: [
+          `«${file.name}» — ${file.mimeType}${sizeText(file.size)}`,
+          created ? `اتعمل: ${created}` : "",
+          file.modifiedTime ? `آخر تعديل: ${formatMoment(file.modifiedTime, ZONE)}` : "",
+          owners.length > 0 ? `صاحبه: ${owners.join("، ")}` : "",
+          shared ? "الملف متشارك مع حد." : "الملف مش متشارك.",
+          file.webViewLink ?? "",
+        ].filter((line) => line.length > 0).join("\n"),
+        data: {
+          file_id: file.id,
+          name: file.name,
+          mime_type: file.mimeType,
+          size: file.size,
+          created,
+          modified: file.modifiedTime,
+          owners,
+          shared,
+          link: file.webViewLink,
+        },
       };
     },
   },

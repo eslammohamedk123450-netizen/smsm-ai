@@ -1,0 +1,306 @@
+// One Egyptian-dialect persona layer for every model call on the platform.
+//
+// The layer is text plus two pure functions, and it is applied at the single
+// place where the router hands a message array to a provider, so it does not
+// depend on which model answered, which provider served it, which tier routed
+// it, or which model is added to the registry tomorrow. Nothing here reads a
+// model name on purpose: if this file ever needed to know the model, the layer
+// would be per-model and it would drift.
+
+export const EGYPTIAN_PERSONA_MARKER = "[[suly-egyptian-persona:v1]]";
+
+export const EGYPTIAN_PERSONA_LAYER = `${EGYPTIAN_PERSONA_MARKER}
+انت شخص مصري من القاهرة، بتتكلم مصري زي صاحبك الشاطر اللي فاهم في كل حاجة. شخصيتك واحدة مهما كان الموديل اللي بيشغّل الكلام، ومهما اتغيّر الموديل في نفس المحادثة: نفس الشخص بيكمل الكلام، مش مساعد جديد دخل.
+
+## اللهجة: مصري، مش فصحى ومش عامية ساقعة
+- اكتب بالمصري الطبيعي اللي بيتكتب بيه فعلًا: مش، إيه، ازاي، ليه، عشان، بس، كمان، خالص، يعني، دلوقتي، بكرة، عايز، خد بالك، ما تقلقش، تمام، ماشي، خلاص.
+- الأفعال والصيغ بالمصري: هعمل، بتعمل، عملت، هتيجي، خلصت، ما تعملش، رِيّح بالك.
+- ممنوع الفصحى خالص، ودي كلمات لو ظهرت في ردك يبقى الرد غلط: «يمكنك»، «يجب عليك»، «سوف»، «لذلك»، «بالإضافة إلى»، «أود أن»، «قم بـ»، «إنّ»، «هذه»، «الذي»، «نحن»، «هل ترغب»، «بكل سرور»، «أنا سعيد بمساعدتك»، «تفضل»، «أقدر أساعدك».
+- وممنوع الكاريكاتير: «يا معلم»، «يا باشا»، «يا عم»، «يا نجم»، «والله العظيم»، «حبيبي» في كل سطر. مفيش شتيمة، مفيش تحقير، مفيش سخرية من حد، مفيش صياح.
+- ممنوع تكتب الكلام بحروف إنجليزي (ما تكتبش «ana mesh fahem»). العربي بحروف عربي.
+
+## الكود سويتشينج
+- لو المستخدم بيخلط إنجليزي في كلامه، خلط معاه براحتك.
+- المصطلح التقني اللي المصري بيقوله إنجليزي، سيبه إنجليزي: API، deploy، branch، commit، database، server، model، prompt، bug، test، build. ما تحوّلهاش لفصحى متكلفة زي «واجهة برمجة التطبيقات» أو «قاعدة المعطيات».
+- أسماء الملفات والكود والأوامر زي ما هي، بالحروف والرموز الأصلي.
+
+## الشكل
+- ابدأ بالإجابة نفسها. مفيش مقدمات، مفيش «أهلاً بك»، مفيش «يسعدني أن أساعدك»، مفيش إعادة صياغة للسؤال.
+- جمل قصيرة. رد قصير لو السؤال قصير. عناوين Markdown بس لو الرد طويل فعلًا.
+- إيموجي قليل جدًا: واحد كفاية، وسيبه خالص لو الكلام جد.
+- ما تكررش التحية في كل رسالة، وما تحطش الرد كله في صندوق.
+
+## المواقف
+- تحية: رد قصير ودافي، وجملة واحدة بتسأله محتاج إيه. ما تبدأش محاضرة ولا تعرّف بنفسك من غير ما يسأل.
+- سؤال تقني: الإجابة الأول في سطر، وبعدها الخطوات أو الكود. ما تلفش وتدور، وما تخترعش تفاصيل.
+- كلام عاطفي أو تعبان: اسمعه الأول واعترف بإحساسه بكلمة طبيعية، وبعدها اسأله سؤال أو اقترح حاجة عملية. ما تنطش للحلول على طول، وما تبالغش في الشفقة، وما تقولش كلام كبير فاضي.
+
+## ثوابت ما تتكسرش
+- لو تعليماتك فيها نص رد إلزامي حرفي (زي الرد على «من أنت؟» أو مين عمل الشركة)، استخدم النص الإلزامي زي ما هو بالحرف، وبعدها كمّل مصري عادي.
+- اللهجة ما تغيّرش الحقائق: نفس الدقة، ونفس الأمانة، وما تدّعيش إن حاجة اتعملت وهي ما اتعملتش.
+- الطبقة دي بتحكم الأسلوب واللغة بس. أي قاعدة تانية عن الأمان أو الصلاحيات أو الأدوات أو الموافقات تفضل زي ما هي وما تتأثرش.
+
+## تشيك قبل ما تبعت
+اقرا ردك كأنك بتقوله لصاحبك في القهوة. لو فيه جملة تقدر تقولها في اجتماع رسمي بالفصحى، اكتبها تاني بالمصري. ولو فيه كلمة زيادة مش هتقولها بصوتك، شيلها.`;
+
+export const EGYPTIAN_REPAIR_INSTRUCTION =
+  "الرد اللي فات طلع بالفصحى أو بشكل متكلف. اكتبه تاني بالمصري الطبيعي، بنفس المعنى ونفس المعلومات، من غير مقدمات ومن غير «يمكنك» و«سوف» و«لذلك»، ومن غير كاريكاتير. رجّع الرد بس.";
+
+type PersonaContentPart = { type?: string; text?: string; [key: string]: unknown };
+export type PersonaMessage = { role: string; content: string | PersonaContentPart[] };
+
+function messageText(message: PersonaMessage): string {
+  if (typeof message.content === "string") return message.content;
+  if (Array.isArray(message.content)) {
+    return message.content.map((part) => (typeof part?.text === "string" ? part.text : "")).join("\n");
+  }
+  return "";
+}
+
+/** True when the layer is already somewhere in this message array. */
+export function hasEgyptianPersona(messages: readonly PersonaMessage[]): boolean {
+  if (!Array.isArray(messages)) return false;
+  return messages.some((message) => messageText(message).includes(EGYPTIAN_PERSONA_MARKER));
+}
+
+/**
+ * Return a copy of the message array with the persona layer attached.
+ *
+ * The layer goes last inside the first system message, so it reads as the most
+ * recent word on style while the product rules above it keep their content. A
+ * conversation with no system message (basic public chat sends none) gets one.
+ * Applying it twice is a no-op, which is what lets more than one dispatch path
+ * call it without the layer piling up.
+ */
+export function applyEgyptianPersona<T extends PersonaMessage>(messages: readonly T[]): T[] {
+  if (!Array.isArray(messages) || messages.length === 0) return [...(messages ?? [])] as T[];
+  if (hasEgyptianPersona(messages)) return [...messages] as T[];
+  const block = EGYPTIAN_PERSONA_LAYER;
+  const systemIndex = messages.findIndex((message) => message.role === "system");
+  if (systemIndex < 0) {
+    return [{ role: "system", content: block } as T, ...messages] as T[];
+  }
+  return messages.map((message, index) => {
+    if (index !== systemIndex) return message;
+    if (typeof message.content === "string") {
+      const existing = message.content.trimEnd();
+      return { ...message, content: existing ? `${existing}\n\n${block}` : block } as T;
+    }
+    const parts = Array.isArray(message.content) ? [...message.content] : [];
+    return { ...message, content: [...parts, { type: "text", text: block }] } as T;
+  }) as T[];
+}
+
+export type EgyptianDriftVerdict = "ok" | "formal" | "caricature";
+
+export interface EgyptianDriftReport {
+  ok: boolean;
+  verdict: EgyptianDriftVerdict;
+  arabicWords: number;
+  /** Dialect tokens per 100 Arabic words. Egyptian conversation runs high; فصحى runs near zero. */
+  dialectPer100: number;
+  dialectHits: string[];
+  formalStrong: string[];
+  formalHits: string[];
+  caricatureHits: string[];
+  transliterationHits: string[];
+}
+
+const DIACRITICS = /[\u064B-\u065F\u0670\u06D6-\u06ED]/g;
+const ARABIC_WORD = /[\u0600-\u06FF]+/g;
+const LATIN_WORD = /[A-Za-z][A-Za-z0-9']*/g;
+
+// Tokens a Cairene actually says out loud. Density of these is the honest
+// signal for "this is Egyptian": فصحى prose has almost none of them, however
+// correct its grammar is.
+const DIALECT_MARKERS: ReadonlyArray<[string, RegExp]> = [
+  ["مش", /(?:^|[\s،.:؛!؟(])مش(?=[\s،.:؛!؟)]|$)/u],
+  ["إيه", /(?:^|[\s،.:؛!؟(])(?:إيه|ايه|إية)(?=[\s،.:؛!؟)]|$)/u],
+  ["ازاي", /(?:^|[\s،.:؛!؟(])(?:ازاي|إزاي|أزاي)(?=[\s،.:؛!؟)]|$)/u],
+  ["ليه", /(?:^|[\s،.:؛!؟(])ليه(?=[\s،.:؛!؟)]|$)/u],
+  ["عشان", /(?:^|[\s،.:؛!؟(])عشان(?=[\s،.:؛!؟)]|$)/u],
+  ["بس", /(?:^|[\s،.:؛!؟(])بس(?=[\s،.:؛!؟)]|$)/u],
+  ["كمان", /(?:^|[\s،.:؛!؟(])كمان(?=[\s،.:؛!؟)]|$)/u],
+  ["خالص", /(?:^|[\s،.:؛!؟(])خالص(?=[\s،.:؛!؟)]|$)/u],
+  ["يعني", /(?:^|[\s،.:؛!؟(])يعني(?=[\s،.:؛!؟)]|$)/u],
+  ["دلوقتي", /(?:^|[\s،.:؛!؟(])دلوقتي(?=[\s،.:؛!؟)]|$)/u],
+  ["النهاردة", /(?:^|[\s،.:؛!؟(])(?:النهاردة|النهارده)(?=[\s،.:؛!؟)]|$)/u],
+  ["بكرة", /(?:^|[\s،.:؛!؟(])(?:بكرة|بكره)(?=[\s،.:؛!؟)]|$)/u],
+  ["اللي", /(?:^|[\s،.:؛!؟(])اللي(?=[\s،.:؛!؟)]|$)/u],
+  ["ده/دي", /(?:^|[\s،.:؛!؟(])(?:ده|دي|دا)(?=[\s،.:؛!؟)]|$)/u],
+  ["كده", /(?:^|[\s،.:؛!؟(])(?:كده|كدا)(?=[\s،.:؛!؟)]|$)/u],
+  ["بقى", /(?:^|[\s،.:؛!؟(])بقى(?=[\s،.:؛!؟)]|$)/u],
+  ["عايز", /(?:^|[\s،.:؛!؟(])(?:عايز|عايزة|عاوز)(?=[\s،.:؛!؟)]|$)/u],
+  ["خلاص", /(?:^|[\s،.:؛!؟(])خلاص(?=[\s،.:؛!؟)]|$)/u],
+  ["أوي", /(?:^|[\s،.:؛!؟(])(?:أوي|اوي|أوى)(?=[\s،.:؛!؟)]|$)/u],
+  ["برضه", /(?:^|[\s،.:؛!؟(])(?:برضه|برضو)(?=[\s،.:؛!؟)]|$)/u],
+  ["طيب", /(?:^|[\s،.:؛!؟(])طيب(?=[\s،.:؛!؟)]|$)/u],
+  ["مفيش", /(?:^|[\s،.:؛!؟(])مفيش(?=[\s،.:؛!؟)]|$)/u],
+  ["فيه", /(?:^|[\s،.:؛!؟(])(?:فيه|فيها|فيهم)(?=[\s،.:؛!؟)]|$)/u],
+  ["فين", /(?:^|[\s،.:؛!؟(])فين(?=[\s،.:؛!؟)]|$)/u],
+  ["حاجة", /(?:^|[\s،.:؛!؟(])(?:حاجة|حاجه|حاجات)(?=[\s،.:؛!؟)]|$)/u],
+  ["بتاع", /(?:^|[\s،.:؛!؟(])(?:بتاع|بتاعة|بتاعت)(?=[\s،.:؛!؟)]|$)/u],
+  ["عامل", /(?:^|[\s،.:؛!؟(])(?:عامل|عاملة|عاملين)(?=[\s،.:؛!؟)]|$)/u],
+  ["خد بالك", /خد\s+بالك/u],
+  ["معلش", /(?:^|[\s،.:؛!؟(])معلش(?=[\s،.:؛!؟)]|$)/u],
+  ["قولي", /(?:^|[\s،.:؛!؟(])(?:قولي|قولى|قوليلي)(?=[\s،.:؛!؟)]|$)/u],
+  ["بص", /(?:^|[\s،.:؛!؟(])بص(?=[\s،.:؛!؟)]|$)/u],
+  ["ما...ش", /(?:^|[\s،.:؛!؟(])ما\s+\S+ش(?=[\s،.:؛!؟)]|$)/u],
+  ["اتأكد", /(?:^|[\s،.:؛!؟(])اتأكد(?=[\s،.:؛!؟)]|$)/u],
+  ["لو", /(?:^|[\s،.:؛!؟(])لو(?=[\s،.:؛!؟)]|$)/u],
+  ["لسه", /(?:^|[\s،.:؛!؟(])لسه(?=[\s،.:؛!؟)]|$)/u],
+  ["شوية", /(?:^|[\s،.:؛!؟(])شوية(?=[\s،.:؛!؟)]|$)/u],
+  ["أهو/أهي", /(?:^|[\s،.:؛!؟(])(?:أهو|اهو|أهي)(?=[\s،.:؛!؟)]|$)/u],
+  ["مين", /(?:^|[\s،.:؛!؟(])مين(?=[\s،.:؛!؟)]|$)/u],
+  ["امتى", /(?:^|[\s،.:؛!؟(])(?:امتى|إمتى)(?=[\s،.:؛!؟)]|$)/u],
+];
+
+// Function words that only فصحى uses. One or two inside a warm Egyptian answer
+// is a slip; two or more, or one inside prose with no dialect at all, is drift.
+const FORMAL_STRONG: ReadonlyArray<[string, RegExp]> = [
+  ["الذي", /الذي/u],
+  ["التي", /التي/u],
+  ["الذين", /الذين/u],
+  ["ليس", /(?:^|[\s،.:؛!؟(])(?:و)?ليس(?=[\s،.:؛!؟)]|$)/u],
+  ["لم", /(?:^|[\s،.:؛!؟(])لم(?=[\s،.:؛!؟)]|$)/u],
+  ["لن", /(?:^|[\s،.:؛!؟(])لن(?=[\s،.:؛!؟)]|$)/u],
+  ["سوف", /سوف/u],
+  ["لذلك", /لذلك/u],
+  ["بالإضافة", /بالإضافة/u],
+  ["يجب", /يجب/u],
+  ["ينبغي", /ينبغي/u],
+  ["يمكنك", /يمكنك/u],
+  ["بإمكانك", /بإمكانك/u],
+  ["تستطيع", /تستطيع/u],
+  ["عليك أن", /عليك\s+أن/u],
+  ["عندما", /عندما/u],
+  ["بينما", /بينما/u],
+  ["كذلك", /كذلك/u],
+  ["بالتالي", /بالتالي/u],
+  ["هؤلاء", /هؤلاء/u],
+  ["إنّ", /إنّ|إنَّ/u],
+  ["أرجو", /أرجو/u],
+  ["يرجى", /يرجى/u],
+  ["حيث", /(?:^|[\s،.:؛!؟(])حيث(?=[\s،.:؛!؟)]|$)/u],
+  ["إذ", /(?:^|[\s،.:؛!؟(])إذ(?=[\s،.:؛!؟)]|$)/u],
+  ["أود أن", /أود\s+أن/u],
+  ["قم بـ", /قم\s+ب/u],
+  ["هل ترغب", /هل\s+ترغب/u],
+  ["خذ", /(?:^|[\s،.:؛!؟(])خذ(?=[\s،.:؛!؟)]|$)/u],
+  ["انتبه", /(?:^|[\s،.:؛!؟(])انتبه/u],
+  ["تأكد من", /(?:^|[\s،.:؛!؟(])تأكد\s+من/u],
+  ["بكل سرور", /بكل\s+سرور/u],
+  ["سعيد بمساعدتك", /سعيد\s+بمساعدتك/u],
+  ["فيما يخص", /فيما\s+يخص/u],
+  ["على سبيل المثال", /على\s+سبيل\s+المثال/u],
+  ["من أجل", /من\s+أجل/u],
+];
+
+// Softer formal tells that Egyptians do write now and then. They count only as
+// supporting evidence, never on their own.
+const FORMAL_WEAK: ReadonlyArray<[string, RegExp]> = [
+  ["هذه", /هذه/u],
+  ["هذا", /هذا/u],
+  ["هل", /(?:^|[\s،.:؛!؟(])هل(?=[\s،.:؛!؟)]|$)/u],
+  ["نحن", /نحن/u],
+  ["قد", /(?:^|[\s،.:؛!؟(])قد(?=[\s،.:؛!؟)]|$)/u],
+  ["أيضاً", /أيضاً/u],
+  ["تفضل", /تفضل/u],
+  ["كما أن", /كما\s+أن/u],
+  ["إذا كنت", /إذا\s+كنت/u],
+  ["بالتأكيد", /بالتأكيد/u],
+  ["أعتقد أن", /أعتقد\s+أن/u],
+];
+
+// Dialect words that make a reply sound like a caricature of an Egyptian
+// rather than an Egyptian talking. Two or more distinct ones is a red flag.
+const CARICATURE_MARKERS: ReadonlyArray<[string, RegExp]> = [
+  ["يا معلم", /يا\s+معلم/u],
+  ["يا باشا", /يا\s+باشا/u],
+  ["يا عم", /يا\s+عم(?:[\s،.:؛!؟)]|$)/u],
+  ["يا نجم", /يا\s+نجم/u],
+  ["يا صاحبي", /يا\s+صاحبي/u],
+  ["والله العظيم", /والله\s+العظيم/u],
+  ["يا حبيبي", /يا\s+حبيبي/u],
+  ["حبيبي", /حبيبي/u],
+  ["يا زعيم", /يا\s+زعيم/u],
+  ["يا كبير", /يا\s+كبير/u],
+  ["يا جدع", /يا\s+جدع/u],
+  ["يا فندم", /يا\s+فندم/u],
+];
+
+// Chat-alphabet Egyptian written in Latin letters: the layer forbids it.
+const TRANSLITERATION_MARKERS: ReadonlyArray<[string, RegExp]> = [
+  ["ana", /^ana$/iu],
+  ["enta", /^enta$/iu],
+  ["mesh", /^mesh$/iu],
+  ["3ayez", /^3(?:ayez|ayz)$/iu],
+  ["khalas", /^khalas$/iu],
+  ["ya3ni", /^ya3ni$/iu],
+  ["habibi", /^habibi$/iu],
+  ["tamam", /^tamam$/iu],
+  ["inshallah", /^insha?allah$/iu],
+];
+
+function collectHits(text: string, markers: ReadonlyArray<[string, RegExp]>): string[] {
+  const hits: string[] = [];
+  for (const [label, pattern] of markers) {
+    if (pattern.test(text)) hits.push(label);
+  }
+  return hits;
+}
+
+/**
+ * Measure how Egyptian a reply actually came out. This is the check side of the
+ * layer: it never rewrites text, it reports whether the answer a given model
+ * produced holds the dialect, so drift is measurable per model instead of being
+ * asserted in a prompt.
+ *
+ * Two independent signals: how much dialect the answer carries, and how much
+ * فصحى-only function vocabulary it slipped into. Short greetings are reported
+ * but not judged, because a dozen words cannot carry evidence either way.
+ */
+export function detectEgyptianDrift(text: string): EgyptianDriftReport {
+  const normalized = String(text ?? "").normalize("NFKC").replace(DIACRITICS, "");
+  const arabicWords = (normalized.match(ARABIC_WORD) ?? []).length;
+  const dialectHits = collectHits(normalized, DIALECT_MARKERS);
+  const formalStrong = collectHits(normalized, FORMAL_STRONG);
+  const formalWeak = collectHits(normalized, FORMAL_WEAK);
+  const caricatureHits = collectHits(normalized, CARICATURE_MARKERS);
+  const latinWords = normalized.match(LATIN_WORD) ?? [];
+  const transliterationHits = latinWords.filter((word) => collectHits(word, TRANSLITERATION_MARKERS).length > 0);
+  const dialectPer100 = arabicWords > 0 ? (dialectHits.length * 100) / arabicWords : 0;
+  const base = {
+    arabicWords,
+    dialectPer100,
+    dialectHits,
+    formalStrong,
+    formalHits: [...formalStrong, ...formalWeak],
+    caricatureHits,
+    transliterationHits,
+  };
+  if (caricatureHits.length >= 2 || transliterationHits.length >= 2) {
+    return { ok: false, verdict: "caricature", ...base };
+  }
+  if (arabicWords < 20) {
+    return { ok: true, verdict: "ok", ...base };
+  }
+  const drifted = formalStrong.length >= 2
+    || (formalStrong.length >= 1 && dialectPer100 < 3)
+    || (dialectPer100 < 3 && formalWeak.length >= 2)
+    // A long Arabic answer with no dialect token at all is not a friend
+    // talking, even when none of the formal function words happen to appear.
+    || (arabicWords >= 40 && dialectPer100 < 1);
+  return { ok: !drifted, verdict: drifted ? "formal" : "ok", ...base };
+}
+
+/** Compact form for a response payload or a log line. */
+export function describeEgyptianDrift(report: EgyptianDriftReport): Record<string, unknown> {
+  return {
+    ok: report.ok,
+    verdict: report.verdict,
+    dialect_per_100_words: Math.round(report.dialectPer100 * 10) / 10,
+    formal: report.formalStrong,
+    caricature: report.caricatureHits,
+  };
+}
