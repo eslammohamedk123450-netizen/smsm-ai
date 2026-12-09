@@ -346,6 +346,20 @@ function safeOperationalSummary(value: string, maxLength = 300): string {
     .slice(0, maxLength);
 }
 
+/**
+ * A connected account in the words a person uses for it. The toolkit slug is an internal name: it
+ * means nothing to the person reading the reply, and a slug in an Arabic sentence reads as a bug.
+ * What they need to know is which of their own accounts the action was about.
+ */
+function connectorWords(toolkit: string | null | undefined): string {
+  const key = String(toolkit ?? "").toLowerCase();
+  if (key.includes("mail")) return "الإيميل";
+  if (key.includes("drive")) return "الملفات";
+  if (key.includes("calendar")) return "التقويم";
+  if (key.includes("github")) return "الكود";
+  return "الحساب المتصل";
+}
+
 function calculateCreditCost(pricing: CreditPricing, inputTokens: number, outputTokens: number): number {
   const usageCost = Math.ceil(
     (inputTokens * pricing.input_credits_per_1k_tokens +
@@ -3408,17 +3422,17 @@ ${evidenceDigest}`]
           }
           if ("unavailable" in outcome) {
             operationalReply = outcome.unavailable === "not_connected"
-              ? `لم أتمكن من تنفيذ طلب ${toolkit}: لا يوجد حساب نشط مرتبط. اربط الحساب من صفحة التكاملات ثم أعد المحاولة.`
+              ? `لم أتمكن من تنفيذ الطلب على ${connectorWords(toolkit)}: مفيش حساب نشط مرتبط. اربط الحساب من صفحة التكاملات ثم أعد المحاولة.`
               : outcome.unavailable === "ambiguous_account"
-                ? `لم أنفذ الإجراء في ${toolkit}: يوجد أكثر من حساب نشط ولم تحدد أيها تستخدم.`
+                ? `ما نفذتش الإجراء على ${connectorWords(toolkit)}: فيه أكتر من حساب نشط ومحددتش أي واحد. حدد الحساب وأنا أعيده.`
                 : outcome.unavailable === "no_approved_write_path"
-                  ? `مفيش مسار تنفيذ موافق عليه للإجراء ده في ${toolkit}، ومش هنفّذه من نص حر بعد الموافقة. محتاج نبني المسار الموافق عليه الأول.`
-                  : `الحساب متصل، لكن لا توجد أداة آمنة تدعم هذا الإجراء في ${toolkit}. لم أنفذ الطلب.`;
+                  ? `مفيش مسار تنفيذ موافق عليه للإجراء ده على ${connectorWords(toolkit)}، ومش هنفّذه من نص حر بعد الموافقة. محتاج نبني المسار الموافق عليه الأول.`
+                  : `الحساب متصل، لكن مفيش أداة آمنة بتدعم الإجراء ده على ${connectorWords(toolkit)}. ما نفذتش الطلب.`;
             return { status: "unavailable", reason: outcome.unavailable };
           }
           const result = outcome.result ?? null;
           if (expectedIntent === "read") {
-            if (!hasVerifiableComposioReadResult(result)) operationalReply = `تحققت من اتصال ${toolkit} ونفذت أداة القراءة (${outcome.toolSlug})، لكن الأداة لم تُرجع بيانات قابلة للتحقق؛ لذلك لا أستطيع تأكيد محتوى البريد أو الملفات.`;
+            if (!hasVerifiableComposioReadResult(result)) operationalReply = `اتأكدت إن ${connectorWords(toolkit)} متصل وجبت البيانات، لكن اللي رجع مش قابل للتحقق؛ فمش هأأكد محتوى الإيميل أو الملفات من غير دليل.`;
             else connectorReadCompleted = true;
           } else connectorWriteCompleted = true;
           return {
@@ -3432,7 +3446,7 @@ ${evidenceDigest}`]
           };
         } catch (error) {
           console.error("Agent connector operation failed:", error instanceof Error ? error.message : String(error));
-          operationalReply = `تعذر إكمال طلب ${toolkit} بسبب خطأ تشغيلي في خدمة التكامل. لم أتمكن من تأكيد نجاح العملية؛ تحقق من صفحة التكاملات ثم أعد المحاولة.`;
+          operationalReply = `تعذر إكمال الطلب على ${connectorWords(toolkit)} بسبب خطأ في خدمة التكامل. مش هأأكد إن العملية نجحت؛ تحقق من صفحة التكاملات ثم أعد المحاولة.`;
           return { status: "failed", reason: "connector_operational_error" };
         }
       }
@@ -3737,12 +3751,12 @@ ${evidenceDigest}`]
       const actionCompleted = loopResult.steps.some((step) => step.kind === "tool" && step.status === "completed");
       taskUpdates.push({
         task: operationalReply
-          ? `تعذر إكمال موصل ${connectorRequest.toolkit}`
+          ? `تعذر إكمال الطلب على ${connectorWords(connectorRequest.toolkit)}`
           : awaitingApproval
-            ? `بانتظار موافقتك على ${connectorRequest.toolkit}`
+            ? `بانتظار موافقتك على الإجراء على ${connectorWords(connectorRequest.toolkit)}`
             : actionCompleted
-              ? `اكتمل تنفيذ أداة ${connectorRequest.toolkit}`
-              : `لم يُنفذ إجراء في ${connectorRequest.toolkit}`,
+              ? `اكتمل تنفيذ الطلب على ${connectorWords(connectorRequest.toolkit)}`
+              : `ما اتنفذش إجراء على ${connectorWords(connectorRequest.toolkit)}`,
         status: operationalReply ? "failed" : awaitingApproval ? "pending" : actionCompleted ? "completed" : "failed",
       });
     }
@@ -3756,7 +3770,7 @@ ${evidenceDigest}`]
         : loopResult.status === "needs_confirmation"
           ? "أحتاج موافقتك الصريحة على نص العملية قبل تنفيذ أي إرسال أو تعديل خارجي. راجع المعاينة ثم وافق لإعادة إرسال الطلب نفسه."
           : connectorReadCompleted
-            ? `تم تنفيذ قراءة ${connectorRequest?.toolkit ?? "التطبيق المتصل"}، لكن تعذر على النماذج المتاحة تلخيص النتيجة بصورة موثوقة. لم أختلق محتوى.`
+            ? `تم تنفيذ القراءة من ${connectorRequest ? connectorWords(connectorRequest.toolkit) : "التطبيق المتصل"}، لكن تعذر على النماذج المتاحة تلخيص النتيجة بصورة موثوقة. ما اختلقتش محتوى.`
             : connectorWriteCompleted
               ? `أكد موصل ${connectorRequest?.toolkit ?? "التطبيق المتصل"} تنفيذ العملية، لكن تعذر على النماذج المتاحة صياغة رد موثوق بعد التنفيذ.`
             : lastPlannerFailureDetail
