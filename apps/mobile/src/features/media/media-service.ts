@@ -191,8 +191,8 @@ export interface MediaGenerationJob {
 export async function listMyGenerationJobs(): Promise<MediaGenerationJob[]> {
   const { data, error } = await supabase.rpc("suly_list_my_media_generation_jobs");
   if (error) {
-    // The media-job migration may not have reached a preview database yet.
-    if (error.code === "42P01" || error.code === "PGRST202" || error.code === "PGRST205" || error.code === "PGRST204") return [];
+    // A missing RPC or table is reported like any other failure: the library
+    // screen says the job list is unavailable instead of showing it as empty.
     throw new MediaUploadError("jobs_list_failed", "تعذر تحميل المهام قيد التنفيذ.");
   }
   return ((data ?? []) as Record<string, unknown>[]).map((row) => ({
