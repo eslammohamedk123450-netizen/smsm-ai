@@ -35,7 +35,6 @@ export type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promis
 
 function publicHttpError(status: number): Error {
   if (status === 401 || status === 403) return new Error("انتهت الجلسة أو لا تملك صلاحية استخدام خدمة الدردشة. سجّل الدخول مجددًا.");
-  if (status === 402) return new Error("رصيدك غير كافٍ لإرسال الطلب.");
   if (status === 429) return new Error("أُرسلت الطلبات بسرعة كبيرة. انتظر قليلًا ثم أعد المحاولة.");
   if (status >= 500) return new Error("خدمة الدردشة غير متاحة مؤقتًا. حاول مرة أخرى لاحقًا.");
   return new Error(`تعذر إرسال الرسالة (HTTP ${status}).`);

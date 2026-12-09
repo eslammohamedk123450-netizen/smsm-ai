@@ -8,26 +8,15 @@ import type { ThemePalette } from "../../theme/colors";
 import { useAppLocale } from "../../theme/LocaleProvider";
 import { supabase } from "../../lib/supabase/client";
 
-type PublicImageModel = {
-  id?: string;
-  supported_qualities?: string[];
-  prices?: Array<{ quality?: string; price_credits?: number }>;
-};
+type PublicImageModel = { id?: string };
 
-function hasVerifiedImageModel(value: unknown): boolean {
+// Plans, credits and price gating are disabled: an active image model is enough.
+function hasAvailableImageModel(value: unknown): boolean {
   if (!Array.isArray(value)) return false;
   return value.some((candidate) => {
     if (!candidate || typeof candidate !== "object") return false;
     const model = candidate as PublicImageModel;
-    if (typeof model.id !== "string" || !model.id.trim()) return false;
-    const supported = new Set(Array.isArray(model.supported_qualities) ? model.supported_qualities : []);
-    return Array.isArray(model.prices) && model.prices.some((price) =>
-      typeof price?.quality === "string" &&
-      supported.has(price.quality) &&
-      typeof price.price_credits === "number" &&
-      Number.isFinite(price.price_credits) &&
-      price.price_credits > 0
-    );
+    return typeof model.id === "string" && model.id.trim().length > 0;
   });
 }
 
@@ -49,7 +38,7 @@ export function StudioScreen() {
         setImageReady(false);
         setImageCheckError(true);
       } else {
-        setImageReady(hasVerifiedImageModel(data));
+        setImageReady(hasAvailableImageModel(data));
       }
     } catch {
       setImageReady(false);
@@ -65,12 +54,12 @@ export function StudioScreen() {
       key: "image",
       title: isArabic ? "توليد الصور" : "Image generation",
       description: checkingImage
-        ? (isArabic ? "جارٍ التحقق من النماذج والأسعار المعتمدة…" : "Checking active models and verified prices…")
+        ? (isArabic ? "جارٍ التحقق من النماذج المتاحة…" : "Checking available models…")
         : imageCheckError
           ? (isArabic ? "تعذر فحص سجل النماذج الآن. اضغط لإعادة المحاولة." : "Could not check the model registry. Tap to retry.")
           : imageReady
-            ? (isArabic ? "توجد نماذج صور نشطة بأسعار رصيد معتمدة. يمكنك فتح الاستوديو." : "Active image models with verified credit prices are available.")
-            : (isArabic ? "لا يوجد نموذج صور نشط بسعر رصيد معتمد حاليًا. لن يتم حجز أو خصم رصيد." : "No active image model with a verified credit price is available. No credits can be reserved or charged."),
+            ? (isArabic ? "توجد نماذج صور نشطة. يمكنك فتح الاستوديو." : "Active image models are available.")
+            : (isArabic ? "لا يوجد نموذج صور نشط حاليًا." : "No active image model is available right now."),
       icon: "image-outline" as const,
       route: "/image-studio",
       ready: imageReady && !checkingImage,
@@ -80,7 +69,7 @@ export function StudioScreen() {
     {
       key: "video",
       title: isArabic ? "توليد الفيديو" : "Video generation",
-      description: isArabic ? "لا يوجد محرك فيديو متصل ومختبر حاليًا. لن يتم عرض نموذج أو حجز رصيد قبل اعتماد المسار." : "No connected and tested video engine is available. Models and credits remain disabled until the path is verified.",
+      description: isArabic ? "لا يوجد محرك فيديو متصل ومختبر حاليًا." : "No connected and tested video engine is available yet.",
       icon: "videocam-outline" as const,
       route: "/video-studio",
       ready: false,
@@ -117,7 +106,7 @@ export function StudioScreen() {
           <Text style={styles.eyebrow}>{isArabic ? "مساحة الإبداع" : "CREATIVE WORKSPACE"}</Text>
         </View>
         <Text style={[styles.title, { color: colors.textPrimary }]}>{isArabic ? "استوديو SULY" : "SULY Studio"}</Text>
-        <Text style={[styles.subtitle, { color: colors.textSecondary }]}>{isArabic ? "حوّل أفكارك إلى محتوى. اختر الأداة المناسبة، وراجع تفاصيل الطلب قبل أي تنفيذ أو خصم رصيد." : "Turn ideas into content. Choose a tool and review the request before anything runs or credits are charged."}</Text>
+        <Text style={[styles.subtitle, { color: colors.textSecondary }]}>{isArabic ? "حوّل أفكارك إلى محتوى. اختر الأداة المناسبة وراجع تفاصيل الطلب قبل التنفيذ." : "Turn ideas into content. Choose a tool and review the request before anything runs."}</Text>
       </View>
       <View style={styles.sectionHeading}>
         <Text style={styles.sectionTitle}>{isArabic ? "أدوات الاستوديو" : "Studio tools"}</Text>

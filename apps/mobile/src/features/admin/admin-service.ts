@@ -66,33 +66,6 @@ export interface AgentTaskQueueOverview {
   }>;
 }
 
-export interface HimsActivationCode {
-  id: string;
-  feature_key: string;
-  label: string | null;
-  /** Always null: activation codes are returned once at creation and never stored in plaintext. */
-  code_plain: null;
-  code_fingerprint: string;
-  max_uses: number | null;
-  used_count: number;
-  expires_at: string | null;
-  is_active: boolean;
-  last_used_at: string | null;
-  created_at: string;
-}
-
-export interface HimsResource {
-  id: string;
-  feature_key: string;
-  title: string;
-  url: string;
-  media_asset_id?: string | null;
-  kind: string;
-  description: string | null;
-  is_active: boolean;
-  created_at: string;
-}
-
 async function requireAdmin(): Promise<void> {
   const { data: { user }, error: authError } = await supabase.auth.getUser();
   if (authError || !user) throw new Error("سجّل الدخول مجددًا.");
@@ -149,84 +122,6 @@ export const adminService = {
     if (!/^tvly\S+$/i.test(value) || value.length > 16384) throw new Error("مفتاح Tavily غير صالح.");
     const { error } = await supabase.rpc("suly_admin_set_tavily_api_key", { p_api_key: value });
     if (error) throw error;
-  },
-  async getHimsActivationCodes(): Promise<HimsActivationCode[]> {
-    await requireAdmin();
-    const { data, error } = await supabase.rpc("suly_admin_list_activation_codes", { p_feature_key: "hims" });
-    if (error) throw error;
-    return (data ?? []) as HimsActivationCode[];
-  },
-  async createHimsActivationCode(input: { code: string; label: string; maxUses: number | null; expiresAt: string | null }) {
-    await requireAdmin();
-    const { data, error } = await supabase.rpc("suly_admin_create_activation_code", {
-      p_feature_key: "hims",
-      p_code: input.code.trim().toUpperCase(),
-      p_label: input.label.trim() || null,
-      p_max_uses: input.maxUses,
-      p_expires_at: input.expiresAt,
-    });
-    if (error) throw error;
-    return data as { success?: boolean; id?: string; feature_key?: string; code?: string; command?: string };
-  },
-
-  async setHimsActivationCodeActive(codeId: string, isActive: boolean) {
-    await requireAdmin();
-    if (!codeId || typeof isActive !== "boolean") throw new Error("بيانات كود التفعيل غير صالحة.");
-    const { data, error } = await supabase.rpc("suly_admin_set_activation_code_active", {
-      p_code_id: codeId,
-      p_is_active: isActive,
-    });
-    if (error) throw error;
-    if (!data || data.success !== true || data.id !== codeId || data.is_active !== isActive) {
-      throw new Error("لم تؤكد قاعدة البيانات تحديث حالة كود التفعيل.");
-    }
-    return data as { success: true; id: string; is_active: boolean };
-  },
-  async getHimsResources(): Promise<HimsResource[]> {
-    await requireAdmin();
-    const { data, error } = await supabase.rpc("suly_admin_list_feature_resources_v2", { p_feature_key: "hims" });
-    if (error) throw error;
-    return Promise.all(((data ?? []) as HimsResource[]).map(async (resource) => ({
-      ...resource,
-      url: resource.media_asset_id ? await getMediaDeliveryUrl(resource.media_asset_id) : resource.url ?? "",
-    })));
-  },
-  async createHimsResource(input: { title: string; url: string; kind: string; description: string; mediaAssetId?: string | null }, isActive = true) {
-    await requireAdmin();
-    const { data, error } = await supabase.rpc("suly_admin_upsert_feature_resource_v2", {
-      p_feature_key: "hims",
-      p_title: input.title.trim(),
-      p_url: input.mediaAssetId ? null : input.url.trim(),
-      p_kind: input.kind.trim() || "lecture",
-      p_description: input.description.trim() || null,
-      p_is_active: isActive,
-      p_media_asset_id: input.mediaAssetId ?? null,
-    });
-    if (error) throw error;
-    if (!data || data.success !== true || typeof data.id !== "string") {
-      throw new Error("لم تؤكد قاعدة البيانات حفظ مورد HIMS.");
-    }
-    return data as { success: true; id: string; feature_key: string; media_asset_id: string | null };
-  },
-
-  async setHimsResourceActive(resource: HimsResource, isActive: boolean) {
-    await requireAdmin();
-    if (!resource.id || !resource.title.trim()) throw new Error("بيانات مورد HIMS غير مكتملة.");
-    const mediaAssetId = resource.media_asset_id ?? null;
-    const { data, error } = await supabase.rpc("suly_admin_upsert_feature_resource_v2", {
-      p_feature_key: "hims",
-      p_title: resource.title.trim(),
-      p_url: mediaAssetId ? null : resource.url.trim(),
-      p_kind: resource.kind.trim() || "lecture",
-      p_description: resource.description?.trim() || null,
-      p_is_active: isActive,
-      p_media_asset_id: mediaAssetId,
-    });
-    if (error) throw error;
-    if (!data || data.success !== true || data.id !== resource.id) {
-      throw new Error("لم تؤكد قاعدة البيانات تحديث حالة مورد HIMS.");
-    }
-    return data as { success: true; id: string; feature_key: string; media_asset_id: string | null };
   },
   async getProviders() {
     await requireAdmin();

@@ -313,7 +313,7 @@ export function MediaScreen() {
       {jobs.map((job) => <View key={job.id} style={styles.jobCard}>
         <View style={styles.jobHeader}>
           <Text style={styles.jobStatus}>{job.status === "queued" ? (isArabic ? "في قائمة الانتظار" : "Queued") : (isArabic ? "جاري التنفيذ" : "Running")}</Text>
-          <Text style={styles.meta}>{job.serviceType === "video" ? (isArabic ? "فيديو" : "Video") : (isArabic ? "صورة" : "Image")} · {job.estimatedCredits.toLocaleString(isArabic ? "ar-EG" : "en-US")} Credits</Text>
+          <Text style={styles.meta}>{job.serviceType === "video" ? (isArabic ? "فيديو" : "Video") : (isArabic ? "صورة" : "Image")}</Text>
         </View>
         <Text numberOfLines={3} style={styles.filename}>{job.prompt}</Text>
         <Text style={styles.meta}>{new Date(job.createdAt).toLocaleString(isArabic ? "ar-EG" : "en-US")}</Text>
@@ -332,7 +332,6 @@ export function MediaScreen() {
         {asset.createdAt ? <Text style={styles.meta}>{new Date(asset.createdAt).toLocaleString(isArabic ? "ar-EG" : "en-US")}</Text> : null}
         {typeof asset.metadata.prompt === "string" ? <Text numberOfLines={2} style={styles.promptMeta}>{asset.metadata.prompt}</Text> : null}
         {typeof asset.metadata.public_model_name === "string" ? <Text style={styles.meta}>{asset.metadata.public_model_name} · {String(asset.metadata.quality ?? "")}</Text> : null}
-        {typeof asset.metadata.charged_credits === "number" ? <Text style={styles.meta}>{asset.metadata.charged_credits.toLocaleString(isArabic ? "ar-EG" : "en-US")} Credits</Text> : null}
         <View style={styles.assetActions}>
           <Pressable onPress={() => void Linking.openURL(asset.url)}><Text style={styles.link}>{isArabic ? "فتح / تنزيل" : "Open / Download"}</Text></Pressable>
           <Pressable onPress={() => void copy(asset.url)}><Text style={styles.link}>{isArabic ? "نسخ الرابط" : "Copy link"}</Text></Pressable>
@@ -359,12 +358,6 @@ const createStyles = (colors: ThemePalette, isArabic: boolean) => StyleSheet.cre
   refreshText: { color: colors.textPrimary, fontSize: 11, fontWeight: "700" },
   explainer: { color: colors.textSecondary, lineHeight: 22, textAlign: isArabic ? "right" : "left", paddingHorizontal: 2 },
   search: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.divider, borderRadius: 13, color: colors.textPrimary, paddingHorizontal: 14, paddingVertical: 12, minHeight: 46, textAlign: isArabic ? "right" : "left" },
-  himsCard: { flexDirection: isArabic ? "row-reverse" : "row", alignItems: "center", gap: 12, padding: 14, borderRadius: 14, borderWidth: 1, borderColor: colors.primary, backgroundColor: colors.surface },
-  himsIcon: { width: 42, height: 42, borderRadius: 12, backgroundColor: colors.surfaceElevated, alignItems: "center", justifyContent: "center" },
-  himsIconText: { color: colors.primary, fontWeight: "900", fontSize: 18 },
-  himsCopy: { flex: 1, gap: 3 },
-  himsTitle: { color: colors.textPrimary, fontWeight: "800", textAlign: isArabic ? "right" : "left" },
-  himsArrow: { color: colors.primary, fontSize: 25, fontWeight: "800" },
   actions: { flexDirection: isArabic ? "row-reverse" : "row", gap: 10, flexWrap: "wrap" },
   assetActions: { flexDirection: isArabic ? "row-reverse" : "row", flexWrap: "wrap", gap: 12 },
   disabledText: { opacity: 0.5 },

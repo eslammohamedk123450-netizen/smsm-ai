@@ -14,7 +14,6 @@
 
 ### Foundation and shared shell
 - [x] Inventory the existing protected admin routes, shared Expo shell, theme provider, server-backed admin service, and currently available section screens.
-- [x] Replace the legacy grouped navigation with the exact 12 approved top-level domains while retaining the existing destinations and the HIMS entry.
 - [x] Add a desktop collapsible sidebar with expanded labels by default, icon-only collapsed mode, accessible labels, hover/focus tooltips, and persisted local preference.
 - [x] Add Web `/` and `Ctrl+K` / `Cmd+K` shortcuts for the navigation search; include published custom admin pages in search and keep their links nested under System & Security so the shell retains exactly 12 top-level domains.
 - [x] Apply the approved Midnight Gold Luxury palette through the shared theme tokens while retaining Light, Dark, and System theme selection.
@@ -57,12 +56,8 @@ These items are checked because the source and existing server contracts were in
 - [x] Reuse the read-only 30-day company cost ledger that distinguishes confirmed, estimated, and unknown costs and leaves missing revenue/profit uncalculated.
 - [ ] Complete finance reconciliation and profit/loss reporting only when confirmed subscription, ad-settlement, credit-value, FX, and operating-expense sources are available.
 
-#### Activity, HIMS, and system services
 - [x] Reuse the paginated admin audit screen with actor/action/table/target/date filtering; database audit capture redacts credentials and sensitive system-setting values for the tables wired to the audit trigger.
 - [ ] Expand verified audit coverage to every required mutation path and add the approved audited export workflow.
-- [x] Preserve HIMS as a core capability: activation codes are stored as SHA-256 hashes, the raw code is returned only by the creation RPC, and list responses return no plaintext code (fingerprint only).
-- [x] Reuse the existing HIMS resource administration and protected resource-upload flow.
-- [ ] Complete HIMS retention/deletion governance and verify the full entitlement-to-chat behavior through the acceptance campaign.
 - [x] Reuse the existing storage/settings/integration screens without exposing provider credentials or adding a parallel settings store.
 - [ ] Complete the centralized System & Security overview, notification source, role/permission matrix, and approved export destination only when configured services and authorization contracts exist.
 
@@ -75,7 +70,6 @@ These items are checked because the source and existing server contracts were in
 - [x] Add route-aware breadcrumbs to the desktop shell without replacing the domain pages’ own content titles.
 - [x] Add working administrator session menu and sign-out through the existing Supabase Auth session; show explicit unavailable states for help and notifications because no verified destination/event source is configured.
 - [x] Add responsive, localized section breadcrumbs and page titles to the existing provider, model, user, wallet, pricing, circuit-breaker, and central-Agent pages.
-- [x] Add responsive RTL/LTR breadcrumbs on mobile HIMS, Ads & Rewards, and Activity & Audit pages, while reusing the desktop shell breadcrumb at wide widths.
 - [x] Extend the responsive mobile breadcrumb to Finance & Profit, Support, and Conversations pages.
 - [x] Extend the responsive mobile breadcrumb to System & Security, Overview, and the model-control landing page.
 - [x] Extend the responsive mobile breadcrumb to the unified capability directory, unified model catalog, and media model catalog.
@@ -87,13 +81,11 @@ These items are checked because the source and existing server contracts were in
 - [ ] Complete the remaining operational Overview metrics, service-health evidence, and real task/alert links without inventing unavailable values.
 - [ ] Review Routing & Agent controls against the single central Agent and existing bounded worker/task execution model.
 - [ ] Review Pricing & Plans, Credits & Wallet, Users & Accounts, Ads & Rewards, and Finance & Profit against existing audited RPCs and immutable financial history.
-- [ ] Review Activity & Audit and HIMS & Content while preserving HIMS as a core entitlement/resource capability.
 - [ ] Complete System & Security, notification availability, exports, localization, keyboard accessibility, and responsive Web/Android/iOS presentation.
 - [ ] Record implementation and acceptance evidence in the appropriate project/test records; do not claim tests have passed until the comprehensive test campaign records results.
 
 ### Verification boundary
 - Source review only for this implementation batch. Automated tests, typecheck, lint, SQL regression, live-provider probes, real-user actions, and device acceptance are not run here; keep them `NOT RUN` in the comprehensive test master plan.
-- No production branch, production deployment, production migration, provider activation, real pricing change, wallet adjustment, or real HIMS/user mutation is authorized by this document.
 
 ---
 ## 1. Purpose and governing rules
@@ -102,10 +94,8 @@ The SULY Admin Control Center is the protected administrative workspace for oper
 
 ### Non-negotiable rules
 
-1. Preserve existing working features, routes, records, business rules, pricing, provider routing, subscriptions, wallet/ledger history, and HIMS behavior.
 2. Do not delete, disable, replace, or silently alter an existing capability merely to simplify the interface.
 3. Keep one central SULY Agent as the product's decision-making brain. Admin controls govern its verified models, capabilities, policies, and bounded workers; they must not create competing autonomous agents.
-4. HIMS remains an entitlement and educational-resource capability integrated into the ordinary SULY conversation. It is not a separate chatbot or replacement chat route.
 5. Enforce authentication and authorization on the server for every protected read and write. Hiding a button in the UI is not security.
 6. Never expose provider API keys, service-role credentials, access tokens, raw activation codes, or other secrets to the client, repository, browser logs, or ordinary audit payloads.
 7. Inspect existing tables, RPCs, Edge Functions, policies, and service code before proposing schema changes. Logical entities in this document are conceptual boundaries, not instructions to create new tables.
@@ -168,7 +158,6 @@ These choices were explicitly selected by the product owner:
 │ Ads & Rewards     │ Main content: table / cards / panels / charts             │
 │ Finance & Profit  │                                                          │
 │ Activity & Audit  │                                                          │
-│ HIMS & Content    │                                                          │
 │ System & Security │                                                          │
 │                   │                                                          │
 │ [Collapse]        │                                                          │
@@ -197,7 +186,6 @@ Use these exact 12 top-level administrative domains, matching the canonical SULY
 8. Ads & Rewards
 9. Finance & Profit
 10. Activity & Audit
-11. HIMS & Content
 12. System & Security
 
 The sidebar item opens the section landing page. Nested pages appear under the active section or in its local navigation. Keep active location visually clear. Collapsing the sidebar must not change the route or discard page state.
@@ -232,7 +220,6 @@ The Overview page combines summary metrics with operational state:
 
 - Time range: Today, 7 days, 30 days, and custom range only if the backend supports it.
 - Summary cards: users, requests/tasks, credit usage, revenue/cost where the underlying data exists.
-- Operational health: Central Agent, AI Gateway, database, workers/queues, provider health, HIMS service.
 - Task queues: queued, running, completed, failed/cancelled where available.
 - Alerts: provider failures, service degradation, unusual cost, security findings, pending approvals.
 - Recent administrative actions: actor, action, target, time, outcome.
@@ -361,7 +348,6 @@ Use a five-step wizard. The stepper always shows progress, current step, and com
 
 - Directory: name, email/identifier, account status, role, plan/subscription, entitlement indicators, created date, and safe summary fields.
 - Search and filters: name/email/UUID, status, role, plan; use server-side pagination and exact counts where available.
-- User detail tabs: profile, subscription/plan, wallet/ledger (read-only summary with authorized drill-down), usage/tasks, entitlements/HIMS, support/activity, security/session information only where the system actually stores it.
 - Actions may include view, update permitted metadata, ban/unban, subscription grant/revoke, support actions, and account lifecycle actions only where existing server policy allows them.
 - Creating an account must use the existing Auth lifecycle; do not insert a user profile row as a substitute for authentication.
 - Sensitive actions require confirmation, reason, audit, and server authorization.
@@ -405,7 +391,6 @@ Use a five-step wizard. The stepper always shows progress, current step, and com
 - Never log provider secrets, raw activation codes, passwords, tokens, or unnecessary private content.
 - Failed log retrieval must be distinguishable from an empty period.
 
-### 5.11 HIMS & Content
 
 **Purpose:** preserve and administer the existing educational entitlement and resource system.
 
@@ -416,7 +401,6 @@ Use a five-step wizard. The stepper always shows progress, current step, and com
 - Resource actions: create/edit metadata, deactivate/reactivate, and view audit history using existing approved RPC/service behavior.
 - Permanent deletion remains excluded unless a reviewed retention policy and data/media impact plan are approved.
 - Student sends activation code as an ordinary message in the same SULY chat. On valid activation, entitlement is granted server-side and the central Agent can retrieve authorized learning resources.
-- Do not create a second education chatbot or separate HIMS conversation.
 - Keep student entitlement/resource authorization on the server. A client-side flag or chat message is never proof of entitlement.
 
 ### 5.12 System & Security
@@ -601,7 +585,6 @@ Use the existing authorization source and server-side policy. The following is a
 Examples:
 - An AI operator may view and test models but may not edit financial prices unless explicitly authorized.
 - A finance operator may inspect cost and ledger reports but may not change provider credentials.
-- A HIMS operator may manage allowed HIMS codes/resources but may not read provider secrets.
 - A security administrator may manage roles only within the existing owner-approved authorization boundary.
 
 Every mutation must be authorized by the server. Client-side role checks only control presentation. High-impact actions require confirmation and an audit event. Where the current role/permission model cannot express a needed boundary, stop and document the required owner decision rather than inventing privilege semantics.
@@ -610,11 +593,11 @@ Every mutation must be authorized by the server. Client-side role checks only co
 
 ### Notifications
 
-Each notification should contain severity, timestamp, affected service/resource, concise description, source, status, and a permission-checked link to details. Types may include service failure, security event, approval request, provider degradation, unusual cost, or HIMS activation issue—but only when a real source emits the event.
+Each notification should contain severity, timestamp, affected service/resource, concise description, source, status, and a permission-checked link to details. Types may include service failure, security event, approval request, provider degradation, unusual cost, or activation issue—but only when a real source emits the event.
 
 ### Search
 
-Global search may cover users, providers, models, plans, tasks, audit events, and HIMS resources where searchable sources exist. It must:
+Global search may cover users, providers, models, plans, tasks, audit events, resources where searchable sources exist. It must:
 - respect permissions and row-level authorization;
 - use server-side filtering/pagination for large data;
 - distinguish no results from failed search;
@@ -672,7 +655,7 @@ Existing domain services and data sources
         ├── Ads / rewards
         ├── Finance
         ├── Audit / notifications
-        └── HIMS / resources
+ └── resources
 ```
 
 Rules:
@@ -689,7 +672,7 @@ Rules:
 
 ## 12. Data model and migration policy
 
-The conceptual domains include administrator identity/permissions, providers, models, capabilities/evidence, routing policies, plans/subscriptions, wallets/ledger, tasks, rewards, finance, audit/notifications, and HIMS/resources.
+The conceptual domains include administrator identity/permissions, providers, models, capabilities/evidence, routing policies, plans/subscriptions, wallets/ledger, tasks, rewards, finance, audit/notifications, and resources.
 
 This list is not a schema proposal. Before any migration:
 1. inspect existing tables, columns, constraints, indexes, RLS, grants, RPCs, Edge Functions, and callers;
@@ -757,7 +740,6 @@ Use this order for the admin design and implementation work, while respecting th
 5. Complete Providers & Models and the five-step model wizard with evidence-backed validation.
 6. Complete capabilities/tests and central Agent/routing governance.
 7. Complete plans/pricing, wallet/ledger, users/accounts, ads/rewards, and finance workflows.
-8. Complete audit, HIMS/content, and system/security experiences.
 9. Complete permission review, accessibility, localization, and cross-platform behavior.
 10. Run the required tests and record evidence; leave unresolved owner decisions explicitly blocked.
 11. Promote to production only through a separate owner-approved release process.
@@ -773,7 +755,6 @@ Do not fill these gaps by guessing:
 - Credit unit value and FX conversion when not owner-approved.
 - Financial data sources and official reconciliation semantics where not integrated.
 - Admin role boundaries not represented in the current authorization model.
-- Permanent HIMS resource/media deletion and retention policy.
 - Storage write operations beyond currently approved safe/read-only behavior.
 - Any new notification channel, export destination, or integration not already configured.
 - Any production schema, policy, provider, pricing, credit, or deployment change.

@@ -8,7 +8,7 @@
 
 ## 1. Executive goal
 
-Deliver one coherent SULY administration system for AI operations, model/provider management, routing, credits, pricing, subscriptions, Studio, analytics, HIMS, and **Ads & Rewards**. The result must replace overlapping administration surfaces rather than create a second parallel system.
+Deliver one coherent SULY administration system for AI operations, model/provider management, routing, credits, pricing, subscriptions, Studio, analytics, and **Ads & Rewards**. The result must replace overlapping administration surfaces rather than create a second parallel system.
 
 The admin experience must be organized, icon-led, responsive, easy to navigate, and visually consistent with SULY Midnight Gold Luxury:
 - Background: `#080B14`
@@ -34,7 +34,6 @@ The admin experience must be organized, icon-led, responsive, easy to navigate, 
    Do not mark a task complete based only on code being written or a page rendering.
 9. **Icons throughout.** Navigation, providers, model capabilities, keys/secrets, settings, actions, status indicators, and shortcuts should use clear consistent icons with accessible labels/tooltips. Do not make icons ambiguous or remove text labels where they are needed for clarity.
 10. **Security first.** Provider credentials and AdMob identifiers/configuration must be managed server-side where secret; never expose private API keys or service secrets in client bundles, logs, or Git history.
-11. **Preserve HIMS.** HIMS remains a core system and must be integrated into the unified navigation and permission model, not deleted, disabled, or silently replaced.
 12. **No false progress reports.** Report commits, tests, deployment, and completion only when confirmed by actual repository/tool results.
 
 ## 3. Unified navigation and information architecture
@@ -55,7 +54,6 @@ Use one collapsible sidebar. Each item has an icon, a concise label, active stat
 | Megaphone / gift | Ads & Rewards | Ad provider IDs, ad units, rewarded ads and reward rules |
 | Chart | Analytics & Reports | Usage, performance, revenue, costs and reconciliation |
 | Users / shield | Users & Access | Roles, permissions, sessions and audit |
-| Hospital / layers | HIMS | Existing HIMS capabilities, preserved and integrated |
 | Settings | System & Audit | Feature flags, health, configuration and change history |
 
 The Overview page combines KPI cards with operational activity. Model management supports both compact table and card views. Sidebar collapse must preserve icon meaning and accessible tooltips.
@@ -292,7 +290,6 @@ All statuses below are **NOT COMPLETED** until implementation and verification e
 | 5 | Canonical SULY Credits ledger, reservation, settlement, refund and subscription entitlements | [ ] NOT COMPLETED |
 | 6 | Ads & Rewards: AdMob App IDs, Ad Unit IDs, placements, reward policies, verification and ledger integration | [ ] NOT COMPLETED |
 | 7 | Analytics, provider invoice reconciliation, ads analytics and financial reports | [ ] NOT COMPLETED |
-| 8 | HIMS integration and preservation checks | [ ] NOT COMPLETED |
 | 9 | Legacy-system consolidation, migration, duplicate removal and regression verification | [ ] NOT COMPLETED |
 | 10 | Security review, accessibility, responsive QA, operational tests and final acceptance | [ ] NOT COMPLETED |
 
@@ -321,7 +318,6 @@ A phase is 100% complete only when:
 - [ ] Reward completion is server-verified where supported and idempotent.
 - [ ] Rewards credit the canonical SULY wallet; no parallel reward balance.
 - [ ] Ads analytics are distinct from AI revenue and wallet accounting.
-- [ ] HIMS remains available and functional.
 - [ ] Old duplicate systems are retired only after migration and parity checks.
 - [ ] All completion labels reflect verified evidence, not assumptions.
 

@@ -160,11 +160,11 @@ export const tools = [
     type: "function",
     function: {
       name: "feature_resources",
-      description: "List the resource links of an activated feature (for example the study content library).",
+      description: "List the resource links of an activated feature.",
       parameters: {
         type: "object",
         properties: {
-          feature_key: { type: "string", description: "Feature namespace, for example hims." },
+          feature_key: { type: "string", description: "Feature namespace key." },
         },
         required: ["feature_key"],
       },

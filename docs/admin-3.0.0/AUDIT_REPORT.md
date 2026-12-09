@@ -10,7 +10,7 @@
 
 ## 1. Executive summary
 
-The repository already contains a substantial Expo/React Native administrative workspace, a large Supabase-backed administration service, SQL RPCs and RLS policies, operational Edge Functions, and a dedicated HIMS student/admin feature. Admin 3.0.0 should therefore consolidate and govern existing capabilities rather than create parallel replacements.
+The repository already contains a substantial Expo/React Native administrative workspace, a large Supabase-backed administration service, SQL RPCs and RLS policies, operational Edge Functions, and a dedicated student/admin feature. Admin 3.0.0 should therefore consolidate and govern existing capabilities rather than create parallel replacements.
 
 No application code, migrations, production settings, or database objects were changed during the audit. The only intended repository change is this report.
 
@@ -19,8 +19,6 @@ Important audit findings:
 1. Admin routes currently live under `apps/mobile/app/(protected)/admin`; implementation is shared across `apps/mobile/src/features/admin`.
 2. The admin service exposes 64 async operations, backed by 18 directly referenced tables, 27 RPC names and 3 invoked Edge Functions (static extraction from the current service file).
 3. The Supabase migrations directory contains 170 entries. Six three-digit migration version prefixes are duplicated; migration ordering and deployment history must be reconciled before any schema work.
-4. HIMS is a first-class feature with student UI, admin management UI, activation-code lifecycle, feature-resource management, media delivery dependencies, and server-side activation checks. It must be preserved.
-5. GitHub Actions metadata for the inspected baseline commit shows successful jobs for mobile typecheck/Jest/export, Edge Function checks, HIMS regressions, and other targeted checks. These are CI results, not a fresh local test run.
 6. The default repository branch is `release/v1`; all audit reads and the report write are explicitly pinned to `develop`.
 
 ## 2. Repository architecture
@@ -31,7 +29,6 @@ Important audit findings:
 |---|---|---|
 | Expo application | `apps/mobile` | Shared mobile/web application |
 | File-based routes | `apps/mobile/app` | Expo Router route tree and protected areas |
-| Feature modules | `apps/mobile/src/features` | Admin, HIMS, auth, media and application features |
 | Shared UI/theme | `apps/mobile/src/components`, `apps/mobile/src/theme` | Reusable components, theme and locale providers |
 | Supabase schema | `supabase/migrations` | Database schema, policies, RPCs and triggers |
 | Edge Functions | `supabase/functions` | Server-side API/runtime functions |
@@ -85,7 +82,6 @@ Route inventory under `apps/mobile/app/(protected)/admin`:
 | `credit-management.tsx` | Credits, wallet and adjustments |
 | `finance.tsx` | Finance and usage/cost operations |
 | `friction.tsx` | Friction/operational diagnostics |
-| `hims.tsx` | HIMS administration |
 | `image-generation.tsx` | Image generation configuration |
 | `media-catalog.tsx` | Media model catalog |
 | `model-capabilities.tsx` | Model capability administration |
@@ -106,7 +102,6 @@ The directory also contains `_layout.tsx`. The route count above is 26 named scr
 
 - `apps/mobile/src/features/admin/AdminScreens.tsx`: shared provider, model, user, credit, pricing, circuit-breaker and agent screens.
 - `apps/mobile/src/features/admin/admin-service.ts`: central admin data/action service.
-- `apps/mobile/src/features/admin/HimsAdminScreen.tsx`: HIMS-specific administration.
 - `apps/mobile/src/features/admin/GmailModelPickerCard.tsx`, `RouteModelChainsCard.tsx`, `ModelPricingAdminCard.tsx`: specialized reusable model controls.
 - `apps/mobile/src/features/admin/provider-presets.ts`: provider presets.
 - `apps/mobile/src/features/admin/admin-confirm.ts`: confirmation helper.
@@ -172,7 +167,6 @@ Note: static extraction counts unique function names. It is a source inventory, 
 
 - Unified model registry: `suly_model_registry`, `suly_model_capabilities`, `suly_model_registry_audit`, `suly_model_route_assignments`.
 - Custom admin page builder: `suly_admin_custom_pages`, `suly_admin_custom_page_versions`.
-- HIMS feature flags/resources/activation codes and user activation records.
 - Legacy model/provider/catalog/route tables remain in use alongside the unified registry.
 - Credit accounts, pricing, transactions, subscription plans/features, and price-version histories coexist as distinct accounting/billing domains.
 
@@ -196,18 +190,11 @@ The migration directory contains 170 files. Six three-digit version prefixes wer
 
 These are overlapping representations, not proof of defective behavior. Consolidation must be evidence-led and preserve backward compatibility.
 
-## 7. HIMS preservation map
 
-**HIMS is a core system and must not be removed, disabled, or replaced as a side effect of Admin 3.0.0.**
+** is a core system and must not be removed, disabled, or replaced as a side effect of Admin 3.0.0.**
 
 ### Current frontend
 
-- Student route: `apps/mobile/app/(protected)/hims.tsx`.
-- Student screen: `apps/mobile/src/features/hims/HimsScreen.tsx`.
-- Student service: `apps/mobile/src/features/hims/hims-service.ts`.
-- Admin route: `apps/mobile/app/(protected)/admin/hims.tsx`.
-- Admin screen: `apps/mobile/src/features/admin/HimsAdminScreen.tsx`.
-- Date validation: `apps/mobile/src/features/admin/hims-admin-validation.ts`.
 
 Student behavior evidenced in source:
 
@@ -224,19 +211,12 @@ Admin behavior evidenced in source:
 - Supports code label, usage limit and expiry.
 - Uses Expo Crypto UUID generation rather than `Math.random` for generated codes.
 - Displays/copies the activation command.
-- Uploads media tagged to `featureKey: "hims"`.
-- Creates and manages HIMS resources and activation states.
 - Uses confirmation helper for sensitive actions.
 
-### HIMS backend and security
 
 - `suly_activation_codes` stores SHA-256 code hashes; the creation RPC returns the raw bearer code once. The list RPC returns a fingerprint and a NULL legacy `code_plain`, not the raw code.
-- `suly_my_feature_resources` is a `SECURITY DEFINER` function with a fixed search path, requires authenticated user, active user state, active HIMS feature flag and `hims_activated` on the user's profile. It returns only active HIMS resources.
 - `suly_activate_feature` is granted to `service_role` only in the inspected migration, so the activation command path must remain server-controlled.
-- HIMS resources rely on the media upload/delivery subsystem for private assets.
-- Admin HIMS operations are exposed through `admin-service.ts` and admin RPCs such as activation-code and feature-resource list/upsert operations.
 
-### HIMS dependencies to preserve
 
 1. Auth identity and active-user checks.
 2. Feature flag state and profile activation state.
@@ -247,9 +227,8 @@ Admin behavior evidenced in source:
 7. Admin audit trail.
 8. Existing student/admin routes and regression tests.
 
-### HIMS migration target
 
-Admin 3.0.0 should place HIMS under a first-class Education/HIMS administration area, retaining the current screens and backend contracts initially. Any redesign must preserve student access, activation semantics, media privacy, code one-time disclosure, and existing regression guarantees.
+Admin 3.0.0 should place under a first-class Education administration area, retaining the current screens and backend contracts initially. Any redesign must preserve student access, activation semantics, media privacy, code one-time disclosure, and existing regression guarantees.
 
 ## 8. Models, providers, routing, pricing, credits and subscriptions
 
@@ -283,7 +262,6 @@ Admin 3.0.0 should place HIMS under a first-class Education/HIMS administration 
 - Admin provider RPC privilege boundaries.
 - Agent queue, cancellation races, fencing, checkpointing and exact usage settlement.
 - Text/media pricing versions and model price administration.
-- HIMS activation collision and student resource isolation.
 - Feature activation throttling and feature-flag write privileges.
 - Model routing governance, capability registry and access policies.
 - Provider secret access and archive/restore.
@@ -294,7 +272,6 @@ Admin 3.0.0 should place HIMS under a first-class Education/HIMS administration 
 
 Inspected GitHub Actions runs associated with the baseline commit:
 
-- **Run 44335931967:** completed successfully. Jobs included Edge Function bundle verification, theme/project defaults, HIMS activation/resource isolation regressions, and currency-safe media billing checks.
 - **Run 44335932029:** completed successfully. Jobs included Agent/scheduler regression tests, Deno typecheck, Expo TypeScript typecheck, full mobile Jest regression suite, static web export, Android bundle export and iOS bundle export.
 - **Run 44335932094:** build completed successfully; deploy job was skipped. This is not evidence of a new production deployment.
 
@@ -314,8 +291,6 @@ These results are historical CI metadata for the inspected commit. The audit did
 - RLS is enabled on core and later feature tables.
 - Admin RPCs commonly check `suly_is_admin()`.
 - Admin RPC execute privileges are explicitly revoked/granted in inspected migrations.
-- HIMS activation codes are stored as hashes and raw values are returned only on creation.
-- HIMS student resource RPC checks authentication, active user, feature flag and per-user activation.
 - `admin-storage` authenticates the bearer token and checks admin status before using service role.
 - Storage object path validation rejects traversal-like segments (`.`, `..`, leading slash and backslash).
 - CI includes targeted security and regression workflows.
@@ -353,7 +328,6 @@ The application lockfile records, among others, Expo 58.0.23, Supabase JS 2.119.
 | Finance | Cost/usage and credit transactions | Finance & Analytics | Build read-only reporting first |
 | Audit | Admin audit and domain-specific audit tables | Audit & Security | Aggregate views without deleting source logs |
 | Storage | `admin-storage` Edge Function and Supabase Storage | Storage | Reuse authenticated endpoint |
-| HIMS | HIMS screens, RPCs, activation and media | Education / HIMS | Preserve contracts and regression suite |
 | Custom pages | Custom page tables, version history and RPCs | Customization / Page Builder | Reuse versioning and validation |
 | Support/conversations | Conversation and support routes/data | Support | Confirm privacy and scope before exposing tools |
 | Integrations | Composio/Tavily status and secret RPCs | Integrations | Reuse server-side secret management |
@@ -374,7 +348,6 @@ This is a recommendation for a later approved phase; no implementation is starte
 8. Migrate pricing, wallet, subscriptions and finance with ledger reconciliation and approval controls.
 9. Migrate ads/rewards only after server-side verification/idempotency review.
 10. Migrate storage, integrations, support and reliability panels by reusing existing RPC/Edge Function contracts.
-11. Integrate HIMS as a preserved core module and run all HIMS regression tests.
 12. Validate custom page builder and audit coverage.
 13. Run complete CI, security review, migration dry run and authenticated smoke tests before any production deployment.
 
@@ -397,21 +370,17 @@ This is a recommendation for a later approved phase; no implementation is starte
 - Approve financial ledger and price dimension definitions.
 - Approve reward verification policy and analytics scope.
 - Approve any schema migration/renaming strategy after migration-history reconciliation.
-- Confirm HIMS remains a core, enabled, preserved system.
 - Approve production rollout strategy and rollback criteria.
 
 ## 15. Files recommended for reuse
 
 - `apps/mobile/src/features/admin/admin-service.ts`
 - `apps/mobile/src/features/admin/AdminScreens.tsx`
-- `apps/mobile/src/features/admin/HimsAdminScreen.tsx`
 - `apps/mobile/src/features/admin/admin-confirm.ts`
 - `apps/mobile/src/features/admin/provider-presets.ts`
 - `apps/mobile/src/features/admin/GmailModelPickerCard.tsx`
 - `apps/mobile/src/features/admin/RouteModelChainsCard.tsx`
 - `apps/mobile/src/features/admin/ModelPricingAdminCard.tsx`
-- `apps/mobile/src/features/hims/HimsScreen.tsx`
-- `apps/mobile/src/features/hims/hims-service.ts`
 - `supabase/functions/admin-storage/`
 - Existing admin RPCs, RLS policies and SQL regression tests under `supabase/migrations` and `supabase/tests`.
 

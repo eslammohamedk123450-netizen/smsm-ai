@@ -1,7 +1,7 @@
 // Global infrastructure: semantic response cache service.
 //
 // The cache is feature-agnostic. A feature is only a `feature_key` namespace, so
-// chat, HIMS, and any future feature share one storage and one lookup path.
+// chat and any future feature share one storage and one lookup path.
 
 import { buildContextHash, buildPromptHash, checkCacheEligibility, normalizeFeatureKey } from "./prompt_keys.ts";
 import { createEmbedding, vectorLiteral } from "./embedding_provider.ts";

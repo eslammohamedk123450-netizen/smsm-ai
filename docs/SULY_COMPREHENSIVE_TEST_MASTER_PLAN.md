@@ -13,13 +13,11 @@
 - الكود المختبر: 58d089f61909afcfa81c81745a6087cefd473059.
 - Verify Agent task runtime run 43979877947: Expo TypeScript typecheck PASS؛ mobile auth regression 11 suites / 54 tests PASS؛ Expo Web export وAndroid JS bundle وiOS JS bundle PASS.
 - Deno runtime job ضمن run نفسه: 124 tests PASS، وDeno typecheck للـAgent/Brain/Scheduler PASS.
-- Verify Edge Function deployment artifacts run 43979878071: Edge Function bundle build/verification PASS؛ HIMS activation/resource isolation PASS؛ currency-safe media billing tests PASS؛ monochrome theme/project defaults 3 suites / 13 tests PASS.
-- مجموع الاختبارات ذات العدد الصريح: 191 اختبارًا PASS (54 mobile + 124 Deno + 13 theme). توجد مجموعات HIMS/media/bundle إضافية نجحت كـjobs دون احتساب رقم غير موثق.
 - لا يعني نجاح CI اجتياز رحلات المستخدم الحقيقية أو endpoints أو صلاحيات حسابات الإنتاج.
 
 
 ### اختبارات مؤجلة لهذا الملف
-تسجيل دخول حقيقي، HIMS بحساب طالب/مدير، تزامن عدة مستخدمين، صلاحيات مدير وغير مدير، OAuth وعمليات موصل فعلية، اختبار متصفح بصري، أجهزة Android/iOS، تحميل وتعافٍ وإطلاق/تراجع، أو أي اختبار يحتاج تدخل المالك أو سرًا أو قرارًا تجاريًا.
+تسجيل دخول حقيقي بحساب طالب/مدير، تزامن عدة مستخدمين، صلاحيات مدير وغير مدير، OAuth وعمليات موصل فعلية، اختبار متصفح بصري، أجهزة Android/iOS، تحميل وتعافٍ وإطلاق/تراجع، أو أي اختبار يحتاج تدخل المالك أو سرًا أو قرارًا تجاريًا.
 
 ## 2. الحالات والأدلة
 
@@ -54,7 +52,6 @@
 - `T01-004`: سجل المحادثات يحتوي تبويبي المحادثات والمهام، ولا يعرض السجل السابق تلقائيًا داخل drawer.
 - `T01-005`: تبويب المهام يعرض الوظائف الخاصة بالمستخدم فقط وفق RLS، ولا يقرأ queue payload أو worker lease أو أخطاء داخلية.
 - `T01-006`: زر + يفتح خيارات تعمل للمحادثة الجديدة والملفات/المكتبة وStudio والموصلات.
-- `T01-007`: فتح HIMS يظل داخل المحادثة العادية ولا يضيف عنصر تنقل مستقل.
 - `T01-008`: اختبار الروابط القديمة والرجوع والتنقل العميق وحالات drawer/empty/loading على Web/Android/iOS.
 **فحوص تطويرية:** 
 - `T01-Unit-TaskHistory`: **PASS** — 3 اختبارات mapping ضمن CI run `43962548971`.
@@ -110,8 +107,7 @@ Free/Pro/Max/Ultra Team؛ حالات الاشتراك والترقية والا�
 الإلغاء قبل/أثناء/بعد التنفيذ؛ سباق الإلغاء مع worker lease؛ fencing؛ منع إعادة تنفيذ الأدوات والخصم؛ احتساب الخطوات المنفذة؛ الاستئناف بعد الانقطاع؛ تزامن المستخدم نفسه ومستخدمين متعددين.
 **الحالة:** [~] توجد SQL regressions للـlease والإلغاء والخصم؛ HTTP multi-session مؤجل.
 
-### المجموعة 9 — HIMS والتفعيل الحقيقي
-إنشاء الكود من مدير فقط؛ تفعيل طالب في المحادثة؛ الكود الخاطئ والمنتهي والمستخدم والمعطل والمكرر؛ محاولات متزامنة؛ منع تزوير الاستحقاق والوصول المتبادل؛ طلب وتسليم محاضرة صحيحة؛ تعطيل الاستحقاق؛ بقاء HIMS داخل الشات.
+إنشاء الكود من مدير فقط؛ تفعيل طالب في المحادثة؛ الكود الخاطئ والمنتهي والمستخدم والمعطل والمكرر؛ محاولات متزامنة؛ منع تزوير الاستحقاق والوصول المتبادل؛ طلب وتسليم محاضرة صحيحة؛ تعطيل الاستحقاق؛ بقاء داخل الشات.
 **الحالة:** [B] يحتاج حساب مدير وطالب تجريبيين ومصدر محتوى فعلي. اختبارات SQL لا تغني عن الرحلة الحقيقية.
 **حالات قبول تفصيلية مضافة:**
 - `T09-001`: رفض إنشاء كود بواسطة غير المدير.
@@ -119,7 +115,6 @@ Free/Pro/Max/Ultra Team؛ حالات الاشتراك والترقية والا�
 - `T09-003`: تفعيل كود صحيح مرة واحدة، ثم إعادة المحاولة idempotently دون زيادة الاستخدام.
 - `T09-004`: سباق كودين مختلفين لنفس المستخدم؛ يجب ألا يُستهلك إلا الكود الذي أنشأ الاستحقاق.
 - `T09-005`: سباق عدة مستخدمين على كود محدود الاستخدام؛ لا يتجاوز العدد `max_uses`.
-- `T09-006`: رفض المستخدم غير المفعّل من قراءة موارد HIMS أو روابط الوسائط الخاصة.
 - `T09-007`: طلب شرح دراسي عام يبقى محادثة SULY عادية؛ طلب ملف واضح يعيد المورد المصرح به فقط.
 - `T09-008`: تأكيد تفعيل الطالب وتسليم مورد فعلي داخل المحادثة نفسها، مع إثبات عدم وجود خصم رصيد للتفعيل.
 **تنبيه فني:** مراجعة جسم `suly_activate_feature` وجدت مسارًا محتملًا لاستهلاك كود ثانٍ عند تزامن كودين مختلفين للمستخدم نفسه؛ لا يُغلق `T09-004` قبل اختبار التزامن وإصلاح الذرية وإعادة الاختبار.
@@ -168,7 +163,6 @@ Free/Pro/Max/Ultra Team؛ حالات الاشتراك والترقية والا�
 **الحالة:** [~] الأساس موجود، وتم إصلاح حظر رفع general؛ قبول الملكية/IDOR والأجهزة والاستعادة مؤجل.
 **حالات تفصيلية:**
 - `T14-001`: مستخدم عادي يرفع ملفًا إلى general library بنجاح، والمدير ليس شرطًا.
-- `T14-002`: HIMS upload يظل للمدير فقط، وchat/support upload يتطلب سياقًا يملكه المستخدم.
 - `T14-003`: رفض تجاوز 100MB وMIME غير مسموح وملف فارغ.
 - `T14-004`: المستخدم A لا يستطيع جلب signed URL أو حذف أو تنظيم asset يخص المستخدم B.
 - `T14-005`: المستخدم A لا يستطيع ربط asset أو folder يخص B داخل association tables.
@@ -179,7 +173,7 @@ Free/Pro/Max/Ultra Team؛ حالات الاشتراك والترقية والا�
 **فحوص تطويرية:** اختبارات media-utils القائمة + Deno upload access regression مضافة؛ run `43964031185` قيد الانتظار.
 
 ### المجموعة 15 — لوحة الإدارة وDynamic Builder
-المجالات الإدارية الاثنا عشر؛ مدير/غير مدير/جلسة منتهية؛ حفظ وتعطيل وتفعيل ومنح اشتراك وHIMS والتدقيق؛ إنشاء وتعديل وترتيب ومعاينة ونشر واسترجاع الصفحات والمكونات؛ منع SQL/RPC الحر والأسرار وتجاوز الصلاحيات؛ Unknown بدل الصفر المضلل.
+المجالات الإدارية الاثنا عشر؛ مدير/غير مدير/جلسة منتهية؛ حفظ وتعطيل وتفعيل ومنح اشتراك والتدقيق؛ إنشاء وتعديل وترتيب ومعاينة ونشر واسترجاع الصفحات والمكونات؛ منع SQL/RPC الحر والأسرار وتجاوز الصلاحيات؛ Unknown بدل الصفر المضلل.
 **الحالة:** [~] وحدات الإدارة موثقة؛ Builder غير منفذ وينتظر اكتمال المرحلة 13.
 
 ### المجموعة 16 — الأمن والخصوصية وإمكانية الوصول
@@ -193,16 +187,13 @@ RLS/grants للأدوار؛ RPC وSECURITY DEFINER وsearch_path؛ CORS/JWT/rate
 ## 5. أدلة تطوير سابقة لا تغلق القبول الشامل
 - CI run 43952271040: نجح Deno typecheck واختبارات Agent/scheduler وExpo TypeScript وauth regression وتصدير Web وAndroid JS وiOS JS.
 - CI run 43953277482: نجح بناء ونشر Pages المدمج؛ الإنتاج يُبنى من release/v1 والمعاينة من develop.
-- اختبارات SQL موجودة في supabase/tests/ ومنها Agent queue/usage/cancellation وHIMS وصلاحيات RPC والأسعار والتوجيه والملفات والمشاريع.
 - تصدير JavaScript لا يثبت بناء APK/IPA أو اختبار جهاز.
 - مراجعة المصدر لا تثبت OAuth أو رحلة مستخدم أو صلاحيات حية.
 
 ## 6. مدخلات الاختبار عند الحاجة
 لا تُطلب الآن ولا توقف البناء:
-- حسابات اختبار معزولة: مدير، طالب HIMS، مستخدم عادي، مالك/عضو فريق.
 - حسابات OAuth تجريبية بموافقة المستخدم.
 - جهاز Android وبيئة iOS/توقيع عند اختبار المنصات.
-- مصدر محاضرات/ملفات HIMS التجريبي.
 - قيمة الرصيد وFX وأسعار الوسائط المعتمدة.
 - سياسة الخصوصية والاحتفاظ والحذف.
 - حدود Ultra Team وسياسة رصيد الفريق.
@@ -225,14 +216,12 @@ RLS/grants للأدوار؛ RPC وSECURITY DEFINER وsearch_path؛ CORS/JWT/rate
 | Limitations | حدود الاختبار |
 
 ## 8. معيار الإغلاق
-تُغلق الحملة عندما تنجح كل الحالات المنطبقة أو تُوثق كـBLOCKED/N/A مع سبب وموافقة عند اللزوم؛ لا توجد ثغرات حرجة/عالية أو أخطاء محاسبة/بيانات غير معالجة؛ كل فشل محفوظ وله إعادة اختبار؛ HIMS والرصيد والاشتراكات والوكيل ولوحة الإدارة اختُبرت بحسابات معزولة؛ Web/Android/iOS اختُبرت وفق أدلة حقيقية؛ النسخة وخطة rollback راجعتا؛ ولا نشر إنتاج دون موافقة صريحة.
+تُغلق الحملة عندما تنجح كل الحالات المنطبقة أو تُوثق كـBLOCKED/N/A مع سبب وموافقة عند اللزوم؛ لا توجد ثغرات حرجة/عالية أو أخطاء محاسبة/بيانات غير معالجة؛ كل فشل محفوظ وله إعادة اختبار؛ الرصيد والاشتراكات والوكيل ولوحة الإدارة اختُبرت بحسابات معزولة؛ Web/Android/iOS اختُبرت وفق أدلة حقيقية؛ النسخة وخطة rollback راجعتا؛ ولا نشر إنتاج دون موافقة صريحة.
 
 ## 9. العلاقة بخطة البناء
 هذا الملف لا يوجه كتابة الكود اليومية. العيب الذي يظهر في فحص تطويري سريع يُصلح داخل المرحلة المناسبة في SULY_DEVELOPMENT_MASTER_PLAN.md. بعد اكتمال البناء، تُنفذ المجموعات هنا واحدة تلو الأخرى، وأي فشل يعود كإصلاح محدد إلى Track A ثم يعاد الاختبار المتأثر.
 
 
-### دليل تشغيل اختبارات HIMS الآلية — 2026-11-16
-- `T09-Unit-Activation`: **PASS** — GitHub Actions run `43960751890`, job `HIMS activation and resource isolation regressions`, commit `36ee3423e275da3c5594c8d65439e72370463e97`.
 - شمل التشغيل `activation_command.test.ts` و`feature_flags.test.ts`: parsing, safe outcome mapping, fail-closed rate limiting, bounded retry-after, no raw backend error leakage, and no resource table read/return for an unactivated user.
 - فشل CI السابق `43960322088` بسبب syntax في fixture، وفشل `43960664237` بسبب Deno npm type dependency resolution. تم إصلاحهما وإعادة التشغيل حتى PASS في run المذكور.
 - هذا دليل اختبارات وحدات/مصدر فقط؛ لا يغلق اختبارات التزامن أو اختبار SQL أو رحلة مدير/طالب أو تسليم محاضرة حقيقية.
@@ -252,21 +241,15 @@ RLS/grants للأدوار؛ RPC وSECURITY DEFINER وsearch_path؛ CORS/JWT/rate
 - إعادة التشغيل: run `43962725386` — الحالة قيد الانتظار وقت توثيق هذا التحديث؛ لا يُسجل PASS حتى اكتماله.
 
 
-### تحديث حالات HIMS المؤجلة إلى حملة الاختبارات الشاملة — 2026-11-17
 - `T09-004` يجب أن يعيد اختبار سباق كودين مختلفين للمستخدم نفسه والميزة نفسها: طلب واحد فقط ينشئ الاستحقاق ويستهلك كوده، والطلب الآخر يرجع `already_active` دون استهلاك كوده.
 - `T09-005` يجب أن يختبر عدة مستخدمين يتنافسون على كود واحد محدود الاستخدام، مع عدم تجاوز `max_uses`.
 - `T09-009` إعادة إرسال كود التفعيل بعد نجاح التفعيل، حتى لو أصبح الكود disabled أو expired أو exhausted: النتيجة `already_active` ولا يتغير `used_count` أو سجل الاستحقاق.
 - `T09-010` التحقق من أن قفل (user_id, feature_key) يعمل عبر معاملات متزامنة مستقلة، وأن فشل أي معاملة لا يترك تحديث profile أو activation أو used_count جزئيًا.
-- جميع الحالات أعلاه: **NOT RUN** بناءً على توجيه المستخدم بتجميع الاختبارات في هذا الملف وعدم تنفيذها أثناء دفعة البناء. migration الخاصة بقفل HIMS طُبقت على قاعدة Supabase؛ حالات التزامن والقبول التشغيلي ما زالت NOT RUN.
-- مرجع التغيير: commit `dff867789e5b32adefd171cc87181b513bc2c381`، migration `20261117001500_hims_activation_user_feature_lock.sql`.
 
 
 
-### تحديث حالات قبول HIMS داخل المحادثة — 2026-11-17
-- `T09-011`: إرسال أمر التفعيل داخل محادثة قائمة؛ يجب حفظ الرد في المحادثة نفسها دون فتح محادثة أو واجهة HIMS مستقلة.
 - `T09-012`: بعد التفعيل، سؤال دراسي عام يظل ردًا عاديًا من SULY ولا يفرض إرسال ملف.
 - `T09-013`: طلب محاضرة/ملف محدد يعيد فقط موردًا نشطًا ومصرحًا به للمستخدم، مع رابط مؤقت صالح للوسائط الخاصة.
-- `T09-014`: مستخدم غير مفعّل لا يحصل على موارد HIMS حتى لو طلبها صراحةً؛ لا direct Data API read على جدول `suly_feature_resources`.
 - `T09-015`: التحقق من أن فشل تحميل سياق الموارد لا يكشف روابط أو محتوى غير مصرح به، ولا يجعل المساعد يدّعي إرسال مورد.
 - الحالات `T09-011` إلى `T09-015`: **NOT RUN**؛ مراجعة المصدر فقط، وتُنفذ ضمن حملة الاختبارات الشاملة بعد توفير حسابات ومحتوى اختبار.
 
@@ -298,7 +281,6 @@ RLS/grants للأدوار؛ RPC وSECURITY DEFINER وsearch_path؛ CORS/JWT/rate
 - `T15-009`: مؤشرات المصدر غير المتاح تظهر Unknown/— ولا تتحول إلى صفر.
 - `T15-010`: إنشاء صفحة/قسم/مكوّن من allowlist فقط، ورفض أي component أو data source غير مسجل.
 - `T15-011`: حفظ نسخة جديدة، معاينة دون نشر، نشر/إخفاء، ثم استرجاع إصدار سابق مع حفظ audit trail.
-- `T15-012`: رفض SQL/RPC الحر، الأسرار، تجاوز الصلاحيات، أو تعديل/إخفاء أقسام الحماية والرصيد والمحاسبة وHIMS الإلزامية.
 - `T15-013`: تغيير ترتيب الصفحات والأقسام والمكونات يحفظ sort order ولا يكسر المسارات القائمة.
 - الحالات الجديدة: **NOT RUN**. Builder schema وRPCs طُبقت على قاعدة Supabase؛ حالات قبول الواجهة والصلاحيات ما زالت NOT RUN.
 
@@ -316,7 +298,6 @@ RLS/grants للأدوار؛ RPC وSECURITY DEFINER وsearch_path؛ CORS/JWT/rate
 ### حالات أمان وتسجيل ملفات المكتبة — 2026-11-17
 - `T14-010`: مستخدم نشط غير مدير يرفع ملف `general`؛ يجب أن ينجح gateway وRPC registration ويظل الملف مملوكًا للمستخدم.
 - `T14-011`: مستخدم محظور لا يستطيع تسجيل أي ملف حتى لو كان object key تابعًا له.
-- `T14-012`: المستخدم العادي لا يستطيع تسجيل `hims` resource؛ المدير فقط يستطيع ذلك.
 - `T14-013`: التحقق من ملكية object key وربط المحادثة والرسالة والتذكرة، ورفض IDOR/الربط المتقاطع.
 - `T16-012`: فحص كل SECURITY DEFINER callable من authenticated والتحقق من owner/admin/service guard لكل دالة، وليس الاكتفاء بوجودها في advisor.
 - `T16-013`: رابط مشاركة المحادثة يعمل فقط بالرمز النشط، ثم يفشل فور إلغاء المشاركة وإبطال الرمز.
@@ -354,7 +335,6 @@ RLS/grants للأدوار؛ RPC وSECURITY DEFINER وsearch_path؛ CORS/JWT/rate
 - `T15-022`: ترتيب المكونات ثم إعادة فتح الصفحة والتأكد من حفظ الترتيب.
 - `T15-023`: استرجاع إصدار سابق ينشئ إصدارًا جديدًا كمسودة ولا يمحو تاريخ الإصدارات.
 - `T15-024`: تعارض حفظ متزامن/تكرار page key لا يؤدي إلى فقد أو استبدال بيانات صفحة أخرى.
-- `T15-025`: التأكد من أن builder لا يستطيع حذف أو إخفاء مسارات الأمان والمالية وHIMS الأساسية.
 - جميع الحالات: **NOT RUN**. migration طُبقت على قاعدة Supabase؛ اختبارات التشغيل ما زالت NOT RUN.
 
 
@@ -394,9 +374,7 @@ RLS/grants للأدوار؛ RPC وSECURITY DEFINER وsearch_path؛ CORS/JWT/rate
 
 
 ### سجل تطبيق فعلي على Supabase — 2026-11-17
-- migrations المطبقة: `suly_admin_custom_page_builder_20261117`, `media_general_upload_rpc_access_20261117`, `hims_activation_user_feature_lock_20261117`.
 - Edge Function `media-gateway`: نُشرت بنجاح بالإصدار 14 مع JWT verification مفعّل.
-- تحقق قاعدة البيانات: الجداول الجديدة موجودة وRLS مفعّل؛ خمس RPCs للـBuilder موجودة؛ لا صلاحية EXECUTE لـanon؛ HIMS activation محصورة في service_role؛ media registration محمية للمستخدم المصادق.
 - كل حالات T09 الخاصة بالتزامن والرحلة الحقيقية، T14 الخاصة برفع الملفات وIDOR، T15 الخاصة بالـBuilder، وT16 الخاصة بالأمن تظل **NOT RUN** حتى تنفيذ الحملة الشاملة بحسابات معزولة. لا تعتبر استعلامات catalog بديلًا لاختبار المستخدم الحقيقي.
 
 
@@ -404,9 +382,6 @@ RLS/grants للأدوار؛ RPC وSECURITY DEFINER وsearch_path؛ CORS/JWT/rate
 - توجيه صريح: «اترك اي اختبارات ل ملف الاختبارات الشامله». لذلك لا يتم تشغيل أي اختبار أو فحص تقني أثناء دفعة استكمال البناء الحالية، حتى لو كان سريعًا أو آليًا.
 - جميع الاختبارات اليدوية والآلية وعمليات typecheck/lint/build/export/SQL regression التي لم تُنفذ بالفعل تبقى `NOT RUN`، ويُسجل المطلوب هنا بمعرف ثابت ودليل متوقع.
 - نتائج CI السابقة لا تُعاد كتابتها ولا تُعتبر نتائج للـHEAD الحالي؛ تظل مرتبطة بالـcommit/run التاريخي المسجل.
-- تم تطبيق migrations الخاصة بـBuilder وgeneral media upload وHIMS activation lock على مشروع Supabase الحالي، ونُشرت `media-gateway` v14؛ هذا دليل وجود بنية/وظيفة منشورة فقط وليس PASS لاختبارات التشغيل أو الصلاحيات.
-- حالات قبول Builder T15-014..039، HIMS T09-001..008، media T14-001..013، security T16-012..019، والمنصات T17-008..014 تظل NOT RUN ما لم يكن لها نتيجة اختبار مسجلة صراحة في سجلها.
-- لا يُنشأ مستخدم حقيقي أو تفعيل HIMS أو رفع ملف أو OAuth أو خصم رصيد أو اختبار مزود فعلي دون بدء حملة الاختبار وبموافقات وبيانات اختبار معزولة.
 
 
 ### تحديث اختبارات المرحلة 9 — مركز الحساب — 2026-11-17
@@ -472,7 +447,6 @@ RLS/grants للأدوار؛ RPC وSECURITY DEFINER وsearch_path؛ CORS/JWT/rate
 - model-health-check: 56 POST/200. ai_model_health يعرض نموذجين فريدين فقط success؛ بقية النماذج المفعلة error/cancelled. اختبار كل مزود/نموذج من واجهة SULY يبقى PARTIAL/BLOCKED.
 - media-gateway: 5 OPTIONS/200 دون POST؛ لا يوجد رفع ملف فعلي مثبت. image-generator: 0 media jobs و0 أسعار فعالة وكل نماذج الصور غير نشطة. رفع الملفات وStudio BLOCKED.
 - brain-router: 4 OPTIONS/405 ولا توجد POST task؛ لا يوجد إثبات تنفيذ Agent task. Composio/Tavily: إعداد Vault/registry موجود، لكن 0 tool execution records؛ الموصلات NOT RUN.
-- HIMS: migration/codes/RPCs موجودة، لكن لا يوجد قبول بحساب طالب/مدير أو تزامن أو محاسبة حقيقية؛ NOT RUN.
 - لوحة الإدارة: لا اختبار manager/non-manager أو حفظ/نشر/إخفاء/restore عبر حساب فعلي؛ NOT RUN.
 - Security Advisor: 14 RLS-no-policy، 2 extension in public، 1 anon SECURITY DEFINER لمشاركة محادثة، 66 authenticated SECURITY DEFINER، leaked-password protection غير مفعّل. فحص catalog أظهر 0 SECURITY DEFINER بلا search_path. Performance Advisor: 73 FK بلا index، 50 unused indexes، 9 multiple-permissive-policy groups. المعالجة تحتاج مراجعة قبل تغيير DB.
 - لم يُنشر الموقع على develop؛ deploy workflow run 43979878106 SKIPPED. لا APK/AAB ولا native iOS build ولا اختبار أجهزة. iOS bundle identifier ما زال مطلوبًا.
@@ -496,14 +470,10 @@ RLS/grants للأدوار؛ RPC وSECURITY DEFINER وsearch_path؛ CORS/JWT/rate
 ### تنفيذ اختبارات التحقق والمتابعة — 2026-11-17
 
 - GitHub Actions run `44134340568` — **PASS**: Expo TypeScript typecheck، اختبارات المصادقة والخدمات المحددة في workflow، تصدير Web، Android JS bundle، وiOS JS bundle.
-- GitHub Actions run `44134340695` — **PASS**: HIMS activation/resource isolation، currency-safe media billing، Edge Function bundle verification، واختبارات theme/project defaults.
 - GitHub Pages deployment run `44134340877` — **PASS**: بناء نسخة `develop` تحت مسار `/preview/` ونشر الموقع المشترك؛ هذا يثبت بناء/نشر الواجهة الثابتة فقط ولا يثبت تشغيل جميع وظائف الخلفية.
-- SQL regressions **PASS**: `unified_model_registry_regression.sql`, `admin_provider_rpc_privilege_regression.sql`, `hims_student_resources_regression.sql`, `model_price_admin_access_regression.sql`, `media_model_admin_atomic_save_regression.sql`, `suly_media_model_price_versions_regression.sql`, `feature_flag_write_privileges_regression.sql`, `provider_secret_access_regression.sql`, `profile_and_model_health_security_regression.sql`.
-- SQL authorization-context checks **PASS** (simulated JWT claims inside rollback-only transactions): administrator can read provider/HIMS/capability/Agent overview RPCs; a non-admin is denied by those admin RPCs and by activation-code creation; self-feature status remains readable; provider lifecycle wrapper calls are denied for a non-admin. This is not a substitute for real signed-in user/device testing. The route-model save RPC also **PASS** in a rollback-only test for all five roles using two currently eligible general-purpose models; non-admin route mutation was denied. No route assignment was retained.
 - Unified model capability listing: a real `varchar` to `text` return-type mismatch was reproduced. A corrective migration and regression test are committed to `develop`, but **NOT APPLIED** to the shared Supabase database; the preview currently uses that same database, so the capability-list screen remains blocked until the migration is explicitly approved and applied.
 - The corrected capability-list function body was tested inside a rollback-only transaction: administrator-context read passed and non-administrator denial passed. The transaction was rolled back; the shared live function remains unchanged until the migration is approved and applied.
 - Model routing governance: **FAIL / BLOCKED**. The live `ai_route_model_assignments` table has enabled assignments for `chat` only; `planner`, `worker`, `reviewer`, and `summarizer` have no enabled allowlist entries. The AI Router reads this legacy assignment table for Agent execution. Direct planner/summarizer model settings are null. Do not auto-enable candidates or rewrite routing without owner approval and verified model-role evidence.
 - Chat price regression expectation was stale after the reconciliation migration superseded the `o3-pro` source row and added the previously omitted `o3` row. The test now validates 44 original source records (43 current), 2 reconciled current records, 40% markup, exact reconciled source costs, and one current price per model; rerun **PASS** on 2026-11-17.
 - Supabase Advisors: no health findings; security warnings remain for leaked-password protection, two extensions in `public`, one intentionally public conversation-share SECURITY DEFINER endpoint, 72 authenticated-callable SECURITY DEFINER functions (all with configured search_path), and 12 RLS-enabled tables with no policies but no direct `anon`/`authenticated` table grants. Nine multiple-permissive-policy performance warnings remain for review.
 - Recent logs show repeated AI Router `503` and `409` responses and a non-fatal quick-reply schema-cache warning (`suly_quick_reply_lookup` not found). Agent scheduler requests return `200` and terminal settlement sweeps report settled rows, but this is not evidence of a successful user-originated Agent task.
-- Real sign-in with separate administrator/non-administrator accounts, IDOR/cross-user tests, live provider calls, complete Agent task execution, connector OAuth read/write, financial mutations, real HIMS student journey, and visual/device acceptance remain **NOT RUN / BLOCKED**. No real wallet, subscription, provider, route, price, or HIMS user data was mutated during this verification.

@@ -26,7 +26,6 @@
 10. Do not change database schemas, RLS, billing rules, credit prices, subscriptions, provider configuration, model activation policy, or server authorization as a side effect of a visual redesign. If a real UI requirement exposes a backend gap, document it and implement only through an explicitly scoped, separately reviewed backend change.
 11. Do not expose service-role keys, provider secrets, privileged RPCs, or admin-only data to the client.
 12. Preserve Expo universal-client parity: one shared application and shared feature logic for Android, iOS, and Web. Platform-specific presentation is allowed only where the platform requires it (file picker, keyboard, safe areas, pointer/hover, responsive layout).
-13. Keep HIMS and all existing product modules intact. Do not remove routes or features because they are not in the new navigation's first visible group.
 14. No new Git branches. No automatic production merge or deployment. A production promotion requires separate explicit owner approval; the current explicit approval is limited to this Phase 0 plan-document change.
 
 ## 1. Product vision and design principles
@@ -125,7 +124,7 @@ The following 14-screen structure is the product-level reference. Some entries m
 13. Credits, usage, and billing history.
 14. Account and settings (profile, security, preferences, notifications, accessibility, help, about).
 
-Admin screens and HIMS are existing product areas and remain preserved; they are not counted as additional end-user primary destinations in this 14-screen navigation map. Existing routes not listed must be audited and remain reachable from the appropriate parent area.
+Admin screens are existing product areas and remain preserved; they are not counted as additional end-user primary destinations in this 14-screen navigation map. Existing routes not listed must be audited and remain reachable from the appropriate parent area.
 
 ## 4. Global navigation and conversation drawer
 
@@ -325,7 +324,6 @@ Never use an animated “thinking” indicator as proof of real progress if no t
 - File actions must use existing ownership-aware storage APIs.
 - Memory controls must use the existing memory service and permission rules.
 - Empty state should explain what can be stored and how to add an item.
-- Do not show files from another user or private HIMS resources without the exact existing authorization path.
 
 ### 7.3 Projects
 
@@ -524,7 +522,6 @@ Percentages are source-audit estimates of deliverable coverage, not test pass ra
 - ☑️ Keep admin routes out of end-user recent-conversation loading; the existing AdminShell remains separate.
 - ⏭️ Defer rendered RTL/LTR layout, hover/focus tooltip positioning, focus restoration, scroll-position preservation, and responsive screenshots to Phase 7's cross-platform browser/device QA.
 - **Changed file:** apps/mobile/src/components/navigation/MainNavigation.tsx.
-- **CI evidence:** [Monochrome theme and project defaults + Expo typecheck](https://github.com/eslammohamedk123450-netizen/smsm-ai/actions/runs/44285289157/job/134736254084); [HIMS isolation checks](https://github.com/eslammohamedk123450-netizen/smsm-ai/actions/runs/44285289157/job/134736253999); [Edge bundle verification](https://github.com/eslammohamedk123450-netizen/smsm-ai/actions/runs/44285289157/job/134736253939).
 - **Deliverable:** responsive navigation implementation and CI-verified type safety; rendered screenshots remain in Phase 7.
 
 ### Phase 3 — Unified chat shell and composer
@@ -539,10 +536,8 @@ Percentages are source-audit estimates of deliverable coverage, not test pass ra
 - ◐ Verify exact RTL/LTR visual ordering, touch targets, disabled states, and composer wrapping on real viewport sizes.
 - ☑️ Remove legacy chat-route model-profile option types, hardcoded defaults, and stale picker styles; verify the chat composer/message renderers contain no user-facing model/profile selector. Admin-only model governance is untouched.
 - ☑️ Confirm Expo TypeScript typecheck passed for the latest composer/connectors implementation.
-- ☑️ Confirm shared monochrome theme regression, HIMS isolation, Edge bundle, and currency-safe billing checks passed on the navigation/composer branch.
 - ⏭️ Defer Arabic/English send, attachment, voice permission, cancellation, retry, and draft-preservation interaction tests to Phase 7's cross-platform QA matrix.
 - **Changed files:** apps/mobile/src/features/chat/components/ChatComposer.tsx; apps/mobile/app/(protected)/chat.tsx; apps/mobile/src/components/navigation/MainNavigation.tsx.
-- **CI evidence:** [Expo TypeScript typecheck](https://github.com/eslammohamedk123450-netizen/smsm-ai/actions/runs/44286060718/job/134739068844); [theme regression and shared Expo typecheck](https://github.com/eslammohamedk123450-netizen/smsm-ai/actions/runs/44286060748/job/134738928488); [HIMS isolation](https://github.com/eslammohamedk123450-netizen/smsm-ai/actions/runs/44286060748/job/134738927998).
 - **Deliverable:** composer interaction matrix and chat send/upload regression report.
 
 ### Phase 4 — Always-available central Agent execution experience
@@ -560,10 +555,8 @@ Percentages are source-audit estimates of deliverable coverage, not test pass ra
 - ☑️ Keep credits/usage sourced from existing authoritative credit holds and task usage services; the execution card does not fabricate costs.
 - ☑️ Add safe-projection and server-cancelled-state unit coverage in task-service.test.ts.
 - ☑️ Pass Expo TypeScript, mobile Jest regression tests, Deno Agent/scheduler tests, and Web/Android/iOS Expo exports.
-- ☑️ Pass Edge bundle verification, HIMS activation/resource-isolation regressions, currency-safe billing tests, and production web export verification.
 - ⏭️ Live-session checks for stop timing, reconnect/reload, duplicate prevention, partial/failed task presentation, and provider cancellation behavior are included in Phase 7's cross-platform acceptance matrix.
 - **Changed files:** apps/mobile/src/features/brain/task-service.ts; apps/mobile/src/features/brain/task-service.test.ts; apps/mobile/src/features/chat/components/AgentExecutionCard.tsx; apps/mobile/app/(protected)/chat.tsx; supabase/functions/ai-router/index.ts; supabase/deploy-artifacts/ai-router.bundle.js; .github/workflows/verify-agent-queue.yml.
-- **CI evidence:** [Agent runtime, TypeScript, Jest, and Web/Android/iOS exports](https://github.com/eslammohamedk123450-netizen/smsm-ai/actions/runs/44290006400); [Edge bundle, HIMS, billing, and theme verification](https://github.com/eslammohamedk123450-netizen/smsm-ai/actions/runs/44290006586); [production web build verification — PR build only, no deployment](https://github.com/eslammohamedk123450-netizen/smsm-ai/actions/runs/44290200537).
 - **Deliverable:** task lifecycle, cancellation, reconnect, partial billing, and safe-rendering tests.
 
 ### Phase 5 — Studio, library, projects, and connected tools
@@ -588,7 +581,6 @@ Percentages are source-audit estimates of deliverable coverage, not test pass ra
 - ◐ Source-level service and capability matrix recorded in Section 15; live server-permission checks for each action remain.
 - ⬜ Inspect every Studio action, upload/delivery path, library operation, project CRUD action, and connector connect/disconnect flow against its actual service and server permission.
 - ⬜ Verify loading, empty, error, unavailable, connected, disconnected, and revoked states; remove or relabel any decorative/unwired control without removing working features.
-- ⬜ Apply the shared monochrome page patterns without removing existing working capabilities or HIMS.
 - ⬜ Mark unavailable integrations/capabilities honestly; no decorative or fake actions.
 - ⬜ Run owner-scoped project, upload/delivery, connector authorization, and route tests.
 - **Current service map:** Studio → `suly_list_public_image_models`, `image-generator`, `suly_get_my_media_generation_job`, and media delivery; Library → existing media/folder/favorite/job services; Projects → existing project service and protected chat route; Connectors → existing Composio/OAuth service with fresh server-status verification.
@@ -607,7 +599,7 @@ Percentages are source-audit estimates of deliverable coverage, not test pass ra
 - **Deliverable:** billing/ledger regression report and settings tests.
 
 ### Phase 7 — Cross-platform polish and quality gate
-**Status: ◐ 40% — automated quality gate is passing and screen-reader roles/labels were added to core chat, attachment, task-history, image-preview, HIMS filter, and Agent task controls; visual, responsive, broader accessibility, and real-device acceptance remain.**
+**Status: ◐ 40% — automated quality gate is passing and screen-reader roles/labels were added to core chat, attachment, task-history, image-preview filter, and Agent task controls; visual, responsive, broader accessibility, and real-device acceptance remain.**
 
 - ⬜ Test small mobile, large mobile/tablet, desktop, and wide desktop.
 - ⬜ Test Arabic RTL and English LTR.
@@ -615,7 +607,6 @@ Percentages are source-audit estimates of deliverable coverage, not test pass ra
 - ⬜ Test keyboard, touch targets, reduced motion, focus order, screen-reader labels, and modal dismissal.
 - ⬜ Run the chat composer interaction matrix in Arabic RTL and English LTR: plus/connectors, paperclip attachments, send, voice permissions, Stop/cancel, retry, and draft preservation.
 - ☑️ Pass Expo TypeScript typecheck, full Jest suite (25 suites / 161 tests), Deno Agent/scheduler tests (22 files / 126 tests), and Web/Android/iOS Expo exports in CI runs `44324117457` and `44326186700`. This verifies JS bundle exports, not native APK/AAB installation.
-- ☑️ Add accessible labels/roles and selected states to conversation-history actions, task-history rows, attachment choices, image preview, HIMS filters, and Agent task form controls; provide bilingual Agent task templates. Commits: `48c54351cb43d4168f894040672eab677c9d34d2`, `6135e4a8cda72139c9fc0147e26cb9134174219b`.
 - ⬜ Inspect actual browser and native screenshots. No rendered screenshots or real-device session have been captured; do not claim visual verification.
 - **Deliverable:** exact test report, screenshots, changed-file list, and known limitations.
 
@@ -624,7 +615,6 @@ Percentages are source-audit estimates of deliverable coverage, not test pass ra
 
 - ⬜ Reconcile every checklist item against code, tests, and rendered evidence.
 - ⬜ Publish final report with branch/commit, files, completed/partial items, exact test results, screenshots, and known gaps.
-- ⬜ Confirm HIMS, admin, auth, chat, credits, memory, permissions, and data boundaries remain intact.
 - ⚠️ The successful `npm ci` step reported 68 high-severity dependency advisories. No automatic dependency upgrades were applied; a separate reviewed dependency/security remediation is required.
 - ⬜ Request separate explicit approval before promoting implementation phases to production.
 - **Deliverable:** final review report and explicit promotion decision.
@@ -633,7 +623,6 @@ Percentages are source-audit estimates of deliverable coverage, not test pass ra
 
 | Area | Inspected source / evidence | Current finding | Phase |
 |---|---|---|---|
-| Universal app and routes | apps/mobile/app/, protected layout, CI run `44324117457` | Expo Router shared client; successful Web/Android/iOS exports enumerated 98 static routes including HIMS, Studio, Library, Projects, and admin routes; native install/runtime still unverified | 0 / 2 / 7 |
 | Navigation | apps/mobile/src/components/navigation/MainNavigation.tsx | Mobile drawer, bounded recent-conversation query, Studio/Library/Projects/Tools entries; desktop collapsible sidebar not verified | 2 |
 | Chat request contract | apps/mobile/app/(protected)/chat.tsx | Inspected send/retry/regenerate calls use modelProfileKey: "auto" and executionMode: "auto" | 3 / 4 |
 | Composer and media | apps/mobile/src/features/chat/components/ChatComposer.tsx, AttachSheet.tsx | Attachment sheet and speech-recognition handling exist; exact plus/paperclip target order needs verification | 3 |
@@ -641,7 +630,6 @@ Percentages are source-audit estimates of deliverable coverage, not test pass ra
 | Design system | apps/mobile/src/theme/colors.ts, ThemeProvider.tsx, AppLogo.tsx, ConnectedAppsScreen.tsx, colors.test.ts | Neutral grayscale light/dark palette and persisted preference confirmed; AppLogo and connector status colors now use shared tokens; CI and rendered contrast/screenshots remain | 1 |
 | Plans | apps/mobile/src/features/billing/UpgradeScreen.tsx | Reads active plan/features and current tier; paid upgrade action is explicitly unavailable (“coming soon”) | 6 |
 | Settings and credits | apps/mobile/src/features/settings/SettingsScreen.tsx | Theme/language controls and credit history are present; broader security/account sections need audit | 6 |
-| HIMS and admin | docs/PHASES_1_4_BUILD_AUDIT.md, src/features/hims/, src/features/admin/, Supabase functions/migrations | Existing HIMS/admin are protected product areas; preserve them and their authorization boundaries | All |
 | Automated checks | apps/mobile/package.json, .github/workflows/verify-agent-queue.yml | CI run `44326186700` passed: TypeScript, full Jest (25/25 suites, 161/161 tests), Deno tests (22 files, 126 passed / 0 failed), and Web/Android/iOS exports | 1 / 7 |
 
 ## 12. Acceptance criteria (must all pass)
@@ -679,7 +667,6 @@ Percentages are source-audit estimates of deliverable coverage, not test pass ra
 - No bottom tabs.
 
 ### Functional integrity and security
-- Existing chat, auth, subscriptions, credits, media, projects, integrations, HIMS, admin, and data flows remain intact.
 - Every visible action has a real service/action and authorization check.
 - RLS and server-side guards remain authoritative.
 - No secret keys in client code.
