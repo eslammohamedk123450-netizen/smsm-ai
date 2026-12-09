@@ -327,7 +327,6 @@ export const DRIVE_SKILLS: SkillSpec[] = [
     },
   },
   {
-  {
     id: "drive.search_content",
     title: "بحث جوه محتوى الملفات",
     family: "drive",

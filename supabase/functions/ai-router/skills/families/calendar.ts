@@ -517,7 +517,6 @@ export const CALENDAR_SKILLS: SkillSpec[] = [
     },
   },
   {
-  {
     id: "calendar.recurring_events",
     title: "المواعيد المتكررة",
     family: "calendar",

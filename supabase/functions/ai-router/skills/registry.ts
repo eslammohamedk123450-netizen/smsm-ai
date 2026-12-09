@@ -76,7 +76,19 @@ export function assertSkillRegistry(): void {
   for (const entry of SKILL_GATE.refused) {
     if (!known.has(entry.id)) throw new Error(`skills: the gate refuses "${entry.id}", which no family defines`);
   }
-  for (const skill of SKILLS) {
+  for (const skill of SKILLS) assertSkillSpec(skill);
+}
+
+/** The per-skill load-time rules: what a spec must say about itself before the gate may register it.
+ *  Run for every skill in the gate, and directly by a family test that proves one rule about one
+ *  spec without having to register it. */
+export function assertSkillSpec(skill: SkillSpec): void {
+    // The content family writes text for the person who asked and reaches no account. Reaching one
+    // is not part of that, so a declared tool path means the entry was copied from somewhere it
+    // does not belong. Keyed off the family, not the tier: a tier change must not open the door.
+    if (skill.family === CONTENT_FAMILY && skill.toolPath) {
+      throw new Error(`skills: "${skill.id}" is in the content family and must not declare a tool path ("${skill.toolPath}")`);
+    }
     if (!/^[a-z][a-z0-9_.-]{1,79}$/.test(skill.id)) throw new Error(`skills: bad id "${skill.id}"`);
     if (!skill.description || skill.description.length < 20) throw new Error(`skills: "${skill.id}" has no usable description`);
     if (skill.runner === "model" && !skill.instruction) throw new Error(`skills: "${skill.id}" is a model skill with no instruction`);
@@ -104,13 +116,6 @@ export function assertSkillRegistry(): void {
     if (skill.tier === "approve" && skill.requiresApproval !== true) {
       throw new Error(`skills: "${skill.id}" is an approve tier with no approval step`);
     }
-    // The content family writes text for the person who asked and reaches no account. Reaching one
-    // is not part of that, so a declared tool path means the entry was copied from somewhere it
-    // does not belong. Keyed off the family, not the tier: a tier change must not open the door.
-    if (skill.family === CONTENT_FAMILY && skill.toolPath) {
-      throw new Error(`skills: "${skill.id}" is in the content family and must not declare a tool path ("${skill.toolPath}")`);
-    }
-  }
 }
 assertSkillRegistry();
 

@@ -211,7 +211,7 @@ Deno.test("mutation: the registry refuses a content skill that declares a tool p
 
 Deno.test("the older load-time rules still hold", () => {
   const skill = getSkill("content.write_post") as SkillSpec;
-  assert.throws(() => assertSkillSpec({ ...skill, effect: "write" }), /approval step/);
+  assert.throws(() => assertSkillSpec({ ...skill, effect: "write" }), /approval-gated/);
   assert.throws(() => assertSkillSpec({ ...skill, id: "Content Bad Id" }), /bad id/);
   assert.throws(() => assertSkillSpec({ ...skill, description: "قصير" }), /usable description/);
   assert.throws(

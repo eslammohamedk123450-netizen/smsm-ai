@@ -470,6 +470,27 @@ Deno.test("every Google call goes to the connected-account service, never a shar
   }
 });
 
+const SERIES_PAYLOAD = {
+  items: [{
+    id: "series-1",
+    summary: "مراجعة أسبوعية",
+    start: { dateTime: "2026-12-10T09:00:00+02:00" },
+    end: { dateTime: "2026-12-10T10:00:00+02:00" },
+    recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=TH"],
+  }],
+};
+
+const METADATA_PAYLOAD = {
+  id: "doc-1",
+  name: "محضر",
+  mimeType: "application/vnd.google-apps.document",
+  createdTime: "2026-12-01T09:00:00Z",
+  modifiedTime: "2026-12-02T09:00:00Z",
+  webViewLink: "https://docs.example/doc-1",
+  shared: false,
+  owners: [{ displayName: "سمسم" }],
+};
+
 Deno.test("calendar.recurring_events asks for the series itself, not one event per day", async () => {
   const h = harness({ GOOGLECALENDAR_EVENTS_LIST: () => SERIES_PAYLOAD });
   const result = await runSkill("calendar.recurring_events", WINDOW, h.ctx);
