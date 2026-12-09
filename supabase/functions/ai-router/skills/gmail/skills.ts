@@ -68,7 +68,9 @@ export const GMAIL_SKILLS: GmailSkillSpec[] = [
     toolSlug: "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID",
     props: { message_id: str("Gmail message id.") },
     required: ["message_id"],
-    toArguments: (input) => ({ message_id: clean(input.message_id), format: "metadata" }),
+    // "full" on purpose: a lighter read can leave the attachment list out altogether, which would
+    // turn "I did not look" into "this message has no attachments".
+    toArguments: (input) => ({ message_id: clean(input.message_id), format: "full" }),
   },
   {
     id: "gmail.download_attachment",

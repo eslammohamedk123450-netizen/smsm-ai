@@ -2,6 +2,7 @@
 import { isComposioToolAllowed } from "../../../_shared/composio.ts";
 import { isConnectorApprovalBoundToRequest } from "../../../_shared/connector_approval.ts";
 import { GMAIL_READ_SLUGS, GMAIL_WRITE_SLUGS, getGmailSkill } from "./skills.ts";
+import { collectAttachments, collectLabels, draftId, readMessage } from "./shapes.ts";
 import type { GmailContext, GmailResult } from "./types.ts";
 
 const refuse = (text: string, refused: string): GmailResult => ({ ok: false, text, refused });
@@ -39,36 +40,25 @@ function validate(id: string, input: Record<string, unknown>): string | null {
 
 const clean = (value: unknown): string => String(value ?? "").trim();
 
-function pick(data: Record<string, unknown>, keys: string[]): string {
-  for (const key of keys) {
-    const v = data[key];
-    if (typeof v === "string" && v.trim()) return v.trim();
-  }
-  return "";
-}
-
-/** Builds the draft arguments for a forward from the message Gmail returned. Null when no text. */
+/** Builds the draft arguments for a forward from the headers and body of the message Gmail returned.
+ *  Null when the message carries no readable text, so nothing is drafted from an empty original. */
 function buildForward(data: unknown, input: Record<string, unknown>): Record<string, unknown> | null {
-  const d = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
-  const text = pick(d, ["messageText", "body", "text", "snippet"]);
-  if (!text) return null;
-  const subject = pick(d, ["subject"]);
+  const message = readMessage(data);
+  if (!message.text) return null;
+  const note = clean(input.note);
   const lines = [
-    clean(input.note),
-    clean(input.note) ? "" : null,
+    note || null,
+    note ? "" : null,
     "---------- Forwarded message ----------",
-    `From: ${pick(d, ["sender", "from"])}`,
-    `Date: ${pick(d, ["messageTimestamp", "date"])}`,
-    `Subject: ${subject}`,
+    `From: ${message.from || "(unknown sender)"}`,
+    `Date: ${message.date || "(unknown date)"}`,
+    `Subject: ${message.subject || "(no subject)"}`,
     "",
-    text,
+    message.text,
   ].filter((line) => line !== null);
   const to = (input.to as unknown[]).map(clean).filter(Boolean);
-  const args: Record<string, unknown> = {
-    recipient_email: to[0],
-    subject: /^fwd?:/i.test(subject) ? subject : `Fwd: ${subject}`,
-    body: lines.join("\n"),
-  };
+  const subject = message.subject ? (/^fwd?:/i.test(message.subject) ? message.subject : `Fwd: ${message.subject}`) : "Fwd: (no subject)";
+  const args: Record<string, unknown> = { recipient_email: to[0], subject, body: lines.join("\n") };
   if (to.length > 1) args.extra_recipients = to.slice(1);
   return args;
 }
@@ -112,10 +102,14 @@ export async function runGmailSkill(id: string, input: Record<string, unknown>, 
 
   switch (skill.id) {
     case "gmail.list_attachments": {
-      const d = (res.data ?? {}) as { attachmentList?: Array<Record<string, unknown>> };
-      const list = d.attachmentList ?? [];
-      const lines = list.map((x) => `${x.filename} | ${x.mimeType ?? "?"} | ${x.size ?? "?"} bytes | attachment_id=${x.attachmentId}`);
-      return { ok: true, text: list.length ? lines.join("\n") : "This message has no attachments.", data: list };
+      const { list, readable } = collectAttachments(res.data);
+      if (list.length === 0) {
+        // Only a message that actually came back can be called attachment-free.
+        if (!readable) return refuse("Gmail answered, but this message did not come back in a form the attachment list can be read from. Say so plainly; do not tell him the message carries none.", "message_not_readable");
+        return { ok: true, text: "This message has no attachments.", data: [] };
+      }
+      const lines = list.map((a) => `${a.name || "(unnamed file)"} | ${a.mime} | ${a.size === null ? "size unknown" : `${a.size} bytes`} | attachment_id=${a.id}`);
+      return { ok: true, text: lines.join("\n"), data: list };
     }
     case "gmail.search":
     case "gmail.unread":
@@ -127,12 +121,20 @@ export async function runGmailSkill(id: string, input: Record<string, unknown>, 
     case "gmail.get_draft":
     case "gmail.list_drafts":
     case "gmail.read_thread":
-    case "gmail.download_attachment":
       return { ok: true, text: `${UNTRUSTED}\n${clip(res.data)}`, data: res.data };
+    case "gmail.download_attachment":
+      return {
+        ok: true,
+        text: `${UNTRUSTED}\nThe file comes back as a temporary download link, not the bytes. It expires, so use it now rather than later.\n${clip(res.data)}`,
+        data: res.data,
+      };
     case "gmail.list_labels": {
-      const d = (res.data ?? {}) as { labels?: Array<Record<string, unknown>> };
-      const labels = d.labels ?? [];
-      return { ok: true, text: labels.length ? labels.map((l) => `${l.name} | id=${l.id}`).join("\n") : "No labels returned.", data: labels };
+      const { list, readable } = collectLabels(res.data);
+      if (list.length === 0) {
+        if (!readable) return refuse("Gmail answered, but the labels did not come back in a form this skill can read. Say so plainly; do not tell him the mailbox carries none.", "labels_not_readable");
+        return { ok: true, text: "Gmail returned an empty label list.", data: [] };
+      }
+      return { ok: true, text: list.map((l) => `${l.name || "(no name)"} | id=${l.id}`).join("\n"), data: list };
     }
     case "gmail.label_message":
     case "gmail.mark_read":
@@ -140,13 +142,15 @@ export async function runGmailSkill(id: string, input: Record<string, unknown>, 
       return { ok: true, text: "Done. Only labels or the unread flag changed on that message.", data: res.data };
     case "gmail.create_draft":
     case "gmail.reply_in_thread":
-    case "gmail.forward_as_draft":
+    case "gmail.forward_as_draft": {
+      const id = draftId(res.data);
       return {
         ok: true,
-        text: "A draft is saved in the user's Gmail. Nothing was sent. Show him the draft and ask whether to send it.",
+        text: `A draft is saved in the user's Gmail. Nothing was sent.${id ? ` Its id is ${id}, and sending it takes that exact id.` : ""} Show him the draft and ask whether to send it.`,
         data: res.data,
         needsUser: "approve_draft",
       };
+    }
     default:
       return { ok: true, text: "The draft was sent.", data: res.data };
   }
