@@ -919,7 +919,7 @@ async function handleRequest(req: Request): Promise<Response> {
       tool: typeof resultRecord.tool === "string" ? resultRecord.tool : null,
       reason: typeof resultRecord.reason === "string" ? safeOperationalSummary(resultRecord.reason, 180) : null,
     } : { status };
-    const { error } = await supabase.from("agent_tool_execution_log").insert({
+    const baseToolLogRow = {
       request_id: billingTaskId,
       workspace_id: workspaceId,
       user_id: user.id,
@@ -930,10 +930,22 @@ async function handleRequest(req: Request): Promise<Response> {
       input_hash: inputHash,
       ...(status === "completed" || status === "failed" || status === "rejected" ? { completed_at: new Date().toISOString() } : {}),
       error_code: errorCode ? safeOperationalSummary(errorCode, 120) : null,
-      input_summary: redactToolPayload(input),
       result_summary: redactToolPayload(resultSummary),
+    };
+    const toolLogWrite = await supabase.from("agent_tool_execution_log").insert({
+      ...baseToolLogRow,
+      input_summary: redactToolPayload(input),
     });
-    if (error) console.error("Could not persist tool execution:", error.message);
+    if (!toolLogWrite.error) return;
+    // A schema that lags this code must not hide the fact that a tool actually ran:
+    // retry without the optional summary column and say which column was dropped,
+    // instead of losing the row and leaving only the first error on the console.
+    const toolLogRetry = await supabase.from("agent_tool_execution_log").insert(baseToolLogRow);
+    if (toolLogRetry.error) {
+      console.error("Could not persist tool execution:", toolLogWrite.error.message, "| retry:", toolLogRetry.error.message);
+    } else {
+      console.error("Persisted tool execution without input_summary:", toolLogWrite.error.message);
+    }
   };
   const startedAt = Date.now();
   let modelInvocationCount = 0;
@@ -2277,6 +2289,7 @@ async function handleRequest(req: Request): Promise<Response> {
     const agentStartedAt = Date.now();
     const plan = async (history: Array<{ role: string; content: string }>, tools: AgentTool[], step: number) => {
       let plannerAttemptCount = 0;
+      let plannerFailureDetail: string | null = null;
       if (multiConnectorRequest) return { action: "respond" as const, answer: operationalReply! };
       if (operationalReply) return { action: "respond" as const, answer: operationalReply };
       if (step === 0 && requestedMultiReadToolkits) {
@@ -2329,7 +2342,10 @@ async function handleRequest(req: Request): Promise<Response> {
             countModelStarts,
             req.signal,
           );
-          if (!ready) continue;
+          if (!ready) {
+            plannerFailureDetail = `no_ready_candidate_within_${pool.timeoutMs}ms`;
+            continue;
+          }
           const collected = await collectCandidate(ready, 8000, req.signal);
           plannerCandidatesUsed.push(ready);
           plannerInputTokens += ready.inputTokens > 0 ? ready.inputTokens : estimateTokens(requestMessages.map((message) => typeof message.content === "string" ? message.content : JSON.stringify(message.content)).join("\n"));
@@ -2341,17 +2357,19 @@ async function handleRequest(req: Request): Promise<Response> {
               && decision.action === "respond"
               && /\b(?:cannot|can't|do not|don't)\s+(?:access|read|open|send|write|modify)\b|لا أستطيع الوصول|لا يمكنني الوصول|لا أملك صلاحية الوصول|لا أستطيع الإرسال|لا يمكنني الإرسال|مش قادر أوصل|مش قادر أرسل/iu.test(decision.answer);
             if (genericConnectorRefusal) {
+              plannerFailureDetail = "generic_connector_refusal";
               await recordAttempt(ready, "error", Date.now() - ready.startedAtMs, "generic_connector_refusal", "Planner ignored a successful connector result and returned a generic access refusal.");
               continue;
             }
             await recordAttempt(ready, "success", Date.now() - ready.startedAtMs);
             return decision;
           }
+          plannerFailureDetail = `invalid_agent_decision: ${safeOperationalSummary(collected.content, 400)}`;
           await recordAttempt(ready, "error", Date.now() - ready.startedAtMs, "invalid_agent_decision", "Planner response was not a valid bounded Agent JSON decision.");
         }
         if (plannerAttemptCount >= 3) break;
       }
-      throw new Error("No eligible model returned a valid Agent decision.");
+      throw new Error(`No eligible model returned a valid Agent decision. attempts=${plannerAttemptCount} last=${plannerFailureDetail ?? "none"}`);
     };
 
     const executeToolImplementation = async (tool: string, input: Record<string, unknown>): Promise<unknown> => {
@@ -2782,8 +2800,9 @@ async function handleRequest(req: Request): Promise<Response> {
         else if (step.status === "completed") taskUpdates.push({ task, status: "completed" });
         else if (step.status === "failed") taskUpdates.push({ task, status: "failed" });
         const persistedStatus = step.status === "requires_confirmation" ? "waiting_approval" : step.status === "running" ? "running" : step.status;
-        await persistAgentLoopStep(step.index, persistedStatus as "running" | "waiting_approval" | "completed" | "failed", { current_step: step.kind, tool: step.tool ?? null });
-        await updateWorkspaceStep("agent-loop", persistedStatus as "running" | "reviewing" | "waiting_approval" | "retrying" | "completed" | "failed", { current_step: step.kind, tool: step.tool ?? null });
+        const stepDiagnostics = { current_step: step.kind, tool: step.tool ?? null, ...(step.error ? { error_message: step.error } : {}) };
+        await persistAgentLoopStep(step.index, persistedStatus as "running" | "waiting_approval" | "completed" | "failed", stepDiagnostics);
+        await updateWorkspaceStep("agent-loop", persistedStatus as "running" | "reviewing" | "waiting_approval" | "retrying" | "completed" | "failed", stepDiagnostics);
         await updateTaskLedger("agent-loop", persistedStatus === "waiting_approval" ? "running" : persistedStatus as "running" | "completed" | "failed", { kind: step.kind, tool: step.tool ?? null });
       },
     });

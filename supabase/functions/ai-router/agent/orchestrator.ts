@@ -21,6 +21,8 @@ export interface AgentLoopStep {
   kind: "planning" | "tool" | "confirmation" | "final" | "error";
   tool?: string;
   status: "running" | "completed" | "failed" | "requires_confirmation";
+  /** Bounded reason the step failed, carried onto the durable step row. */
+  error?: string;
 }
 
 export interface AgentLoopResumeStep {
@@ -123,9 +125,12 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       try {
         decision = await options.plan(messages, options.tools, index);
         await options.onDecision?.(decision, index);
-      } catch {
+      } catch (planError) {
         if (await options.isCancelled?.()) return { status: "cancelled", steps };
-        const step: AgentLoopStep = { index, kind: "error", status: "failed" };
+        // Never lose the planner's failure reason: the step row is the only place
+        // a failed turn can be explained after the fact.
+        const planFailure = planError instanceof Error ? planError.message : String(planError ?? "planner_failed");
+        const step: AgentLoopStep = { index, kind: "error", status: "failed", error: planFailure.slice(0, 600) };
         steps.push(step);
         await options.onStep?.(step);
         return { status: "failed", reason: "invalid_decision", steps };
