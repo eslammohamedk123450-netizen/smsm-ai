@@ -78,6 +78,38 @@
 `supabase/migrations/20261210020000_strongest_measured_agent_model.sql` فيه التغيير والرجوع
 بالظبط، **وهو على البرانش ومش مطبّق**.
 
+## ١.د السلسلة: إزاي الراوتر بيحرّك الموديل، والأرقام بعد الدفعة
+
+الراوتر مش بيقفل على موديل واحد في المسار: بيقرا مسار الشات (اللي هو **قائمة مسموح بيها**، مش
+ترتيب تفضيل بس)، وبيمشي عليها واحد واحد، كل واحد بمهلة لوحده، وأول واحد يرد هو اللي بيخدم الطلب.
+موديل بيرد ٤٢٩ بيتحسب محاولة فاشلة والباقي بيكمّل. والموديلات اللي المنصة اتعلمت إنها بتفشل
+(`ai_model_health.auto_restricted`) بتتشال من القائمة قبل ما السلسلة تتبني أصلاً، فمابتتحاولش.
+
+اللي كان ناقص مش الميكانيكا، اللي كان ناقص إن القائمة كان فيها صفّين شغالين. بعد الدفعة بقت:
+
+| الترتيب | الموديل | ليه هنا |
+|---|---|---|
+| ١ | `gemini-4-hydrogen` | الأقوى، عمل الأربع شغلّات ونداء أدوات |
+| ٢ | `gemini-3.6-flash` | شغال ومقاس، وصفّه موجود |
+| ٣ | `gemini-3.5-flash-lite` | الاحتياطي القديم، ٣ موصلات كاملة |
+| ٤ | `gemini-3-flash-preview` | عمل الأربعة |
+| ٥ | `gemini-3.1-flash-lite` | عمل الأربعة |
+| ٦ | `gemini-3.1-flash-lite-preview` | رد، ومعاه نداء أدوات |
+| ٧ | `gemini-3.5-flash` | رد |
+| ٨ | `gemini-3.7-flash` | رد |
+
+**الأرقام بعد الدفعة:** تمن موديلات، كل واحد ليه **٢٠ طلب في اليوم** لوحده = **١٦٠ نداء في اليوم**.
+- **الشات**: حوالي ١٦٠ رسالة في اليوم، لأن الشات مش بينفّذ الـpreflight.
+- **الوكيل**: حوالي **٨٠ مهمة في اليوم**، لأن كل مهمة بتكلّف نداءين: واحد للفحص السريع وواحد للرد.
+- التحذيرات: الاتنين بتوع 3.1 ممكن يكونوا بيشاركوا نفس الـ٢٠ (يبقى ١٤٠ مش ١٦٠، ومش هختبر ده
+  بإنفاق رصيد)؛ و`gemini-3.8-flash` سايبه مطفّي زي ما إنت طلبت، ولو اتفتح يبقى ١٨٠؛ ولما التمن
+  كلهم يخلصوا، الشخص بياخد نفس رسالة الاعتذار، بس متأخرة ساعات مش دقايق.
+
+**الإصلاح اللي بيحمي الرصيد:** الفحص السريع كان بيبعت نداء حقيقي لست موديلات في كل طلب وكيل،
+يعني الطلب الواحد كان ممكن ياكل ٧ من رصيد اليوم. بقى **فحص واحد**. لو فحص واحد مابيكفيش عشان
+يمنع موديل بايظ من إنه يوصل لشخص، البديل الأرخص إننا نستغنى عن الفحص للموديل اللي لسه رد
+في نفس الساعة، مش إننا نرجع لستة.
+
 ## ٢. بوابات القدرات: الشرط، والبديل لما الشرط ميتحققش
 
 | القدرة | الشرط بالظبط | لو الشرط مش متحقق |
@@ -164,6 +196,11 @@
   actually done that job and is free to answer right now.
 - A burst of probes exhausts a model for the day. Measure models one at a time, and treat a 429
   as a measurement of the allowance, not of the model.
+- The free chain is the chat route allowlist, walked one candidate at a time. It used to be capped
+  at five candidates, which made a sixth row unreachable; the cap is now the pool size. Adding a
+  model to the chain is a route row, not a code change.
+- `preflight_probe_max_models` is 1. Every probe is a real `max_tokens: 1` completion charged to
+  that model's daily allowance, so six probes per agent request spent six answers to protect one.
 - Wiring: `agent/tool_registry.ts` carries each tool's boundary; `ai-router/index.ts` applies
   `gateToolSurface` to the agent tool list and logs `describeRoutingConflicts` once per request in
   agent mode. Nothing in the router's candidate ordering changed.
