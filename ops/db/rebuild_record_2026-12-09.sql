@@ -2780,3 +2780,12 @@ alter table public.task_ledger add column if not exists kind text, add column if
 --   values (true, vault.create_secret('<key>', 'suly-composio-api-key', 'Composio API key'), now());
 -- revert: delete from public.composio_integration_settings where id = true;
 --         delete the vault secret named 'suly-composio-api-key'.
+
+-- ---------------------------------------------------------------------------
+-- 2026-12-09 03:41 EET - ai-router deployment verification lessons
+-- A deploy may return 201 and increment the function version while serving bytes
+-- from a different commit if the uploaded artifact path comes from a stale worktree.
+-- Before upload, verify the artifact's expected SHA-256; rebuild from the commit and
+-- confirm the committed artifact matches the build output and git status is clean.
+-- After every deploy, fetch the served body and count a build-specific marker there.
+-- A successful API response or version bump alone does not prove the intended build landed.
