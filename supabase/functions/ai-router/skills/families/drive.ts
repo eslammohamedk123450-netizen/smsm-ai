@@ -1,23 +1,30 @@
-// Drive: the person's own files, read and downloaded through exact Google endpoints.
+// Drive: the person's own connected Google Drive, through named Composio tool slugs.
 //
 // Every skill here is `read`: it looks at or copies something the person already owns. Nothing is
-// uploaded, shared, renamed or deleted, so nothing here needs an approval step.
+// uploaded, shared, renamed or deleted, so nothing needs an approval step. Like calendar, these
+// run only on HIS connected account and refuse when it is not connected.
 import { fail, int, str, type SkillResult, type SkillSpec } from "../types.ts";
 import {
-  downloadDriveFile,
-  driveFileMetadata,
+  asRecord,
   formatMoment,
-  readDriveFileText,
-  resolveGoogleToken,
-  searchDriveFiles,
+  normalizeDriveFile,
+  recordList,
+  runWorkspaceTool,
+  WorkspaceError,
   type DriveFile,
-  type GoogleClient,
-} from "../lib/google.ts";
+} from "../lib/google_workspace.ts";
 
-const NO_DRIVE =
-  "محتاج أربط جوجل درايف الأول عشان أقدر أوصل لملفاتك. اربطه من شاشة التطبيقات المتصلة.";
 const ZONE = "Africa/Cairo";
 const MAX_READ_CHARS = 20000;
+const NOT_CONNECTED =
+  "محتاج أربط جوجل درايف بتاعك الأول عشان أقدر أوصل لملفاتك. اربطه من شاشة التطبيقات المتصلة، وبعدها ارجع لي.";
+const TOOL_FAILED = "جوجل درايف رفض الطلب أو مش راضي يرد دلوقتي، فما عملتش حاجة. جرّب تاني بعد شوية.";
+
+const GOOGLE_NATIVE_EXPORTS: Record<string, string> = {
+  "application/vnd.google-apps.document": "text/plain",
+  "application/vnd.google-apps.spreadsheet": "text/csv",
+  "application/vnd.google-apps.presentation": "text/plain",
+};
 
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
   const parsed = Number(value);
@@ -25,10 +32,20 @@ function clampInt(value: unknown, fallback: number, min: number, max: number): n
   return Math.min(Math.max(Math.trunc(parsed), min), max);
 }
 
-function clientFor(ctx: { googleAccessToken?: Partial<Record<"calendar" | "drive", string>>; httpFetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response> }): GoogleClient | null {
-  const token = resolveGoogleToken("drive", ctx);
-  if (!token) return null;
-  return { token, fetchImpl: ctx.httpFetch };
+function refusal(error: unknown): SkillResult {
+  if (error instanceof WorkspaceError) {
+    if (error.failure === "not_connected" || error.failure === "no_connection_service") return fail(NOT_CONNECTED, "not_connected");
+    if (error.failure === "ambiguous_account") return fail("فيه أكتر من حساب درايف متصل، ومش عارف أشتغل على أنهي واحد. سيب حساب واحد متصل وجرب تاني.", "ambiguous_account");
+    if (error.failure === "tool_not_allowed") return fail("الأداة دي مش مسموح للوكيل يستخدمها.", "tool_not_allowed");
+  }
+  return fail(TOOL_FAILED, "tool_failed");
+}
+
+function isTextMime(mimeType: string): boolean {
+  return mimeType.startsWith("text/")
+    || mimeType === "application/json"
+    || mimeType === "application/xml"
+    || mimeType === "application/csv";
 }
 
 function sizeText(bytes: number | null): string {
@@ -43,6 +60,58 @@ function fileLine(file: DriveFile): string {
   return `- ${file.name}${sizeText(file.size)}${when} — ${file.mimeType}`;
 }
 
+/** The text a file tool returned, or null when the payload is not text we can read. */
+function contentText(payload: unknown): string | null {
+  const record = asRecord(payload);
+  for (const key of ["downloaded_file_content", "exported_file_content", "content", "data", "text"]) {
+    const value = record[key];
+    if (typeof value === "string" && value.length > 0) return value;
+  }
+  if (typeof payload === "string" && payload.length > 0) return payload;
+  return null;
+}
+
+/** Bytes out of a download payload: a data URL, a plain base64 body, or a link to fetch. */
+async function contentBytes(
+  payload: unknown,
+  httpFetch: ((input: string | URL | Request, init?: RequestInit) => Promise<Response>) | undefined,
+): Promise<Uint8Array | null> {
+  const record = asRecord(payload);
+  for (const key of ["download_url", "url", "webContentLink"]) {
+    const link = record[key];
+    if (typeof link === "string" && /^https?:\/\//i.test(link) && httpFetch) {
+      const response = await httpFetch(link);
+      if (!response.ok) return null;
+      return new Uint8Array(await response.arrayBuffer());
+    }
+  }
+  const text = contentText(payload);
+  if (!text) return null;
+  const dataUrl = /^data:([^;]+);base64,(.*)$/s.exec(text);
+  const base64 = dataUrl ? dataUrl[2] : text;
+  try {
+    const binary = atob(base64.replace(/\s+/g, ""));
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    return bytes;
+  } catch {
+    // Not base64: a plain text body is still a real file, so keep its UTF-8 bytes.
+    return new TextEncoder().encode(text);
+  }
+}
+
+async function metadataOf(
+  ctx: Parameters<typeof runWorkspaceTool>[0],
+  fileId: string,
+): Promise<DriveFile> {
+  const payload = await runWorkspaceTool(ctx, "googledrive", "GOOGLEDRIVE_GET_FILE_METADATA", {
+    fileId,
+    fields: "id,name,mimeType,size,modifiedTime,webViewLink",
+    supportsAllDrives: true,
+  });
+  return normalizeDriveFile(payload);
+}
+
 export const DRIVE_SKILLS: SkillSpec[] = [
   {
     id: "drive.search",
@@ -52,7 +121,7 @@ export const DRIVE_SKILLS: SkillSpec[] = [
       "يبحث في ملفات جوجل درايف بالاسم أو المحتوى. استخدمها لما يسأل المستخدم عن ملف عنده، وبعدها drive.read_file أو drive.download بالمعرّف اللي ترجعه.",
     runner: "llm",
     effect: "read",
-    toolPath: "GET https://www.googleapis.com/drive/v3/files",
+    toolPath: "composio:GOOGLEDRIVE_FIND_FILE",
     props: {
       query: str("الكلمة أو اسم الملف"),
       max_results: int("أقصى عدد نتائج (1-50)"),
@@ -60,14 +129,22 @@ export const DRIVE_SKILLS: SkillSpec[] = [
     required: ["query"],
     source: "supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive",
     status: "ported_needs_key",
-    needs: ["GOOGLE_DRIVE_TOKEN in the function secrets"],
-    notes: "قراءة فقط: تعمل لوحدها. البحث بيشمل المحتوى، مش الاسم بس.",
+    needs: ["a connected Google Drive account"],
+    notes: "قراءة فقط: تعمل لوحدها على حساب المستخدم المتصل. البحث بيشمل المحتوى، مش الاسم بس.",
     run: async (input, ctx) => {
-      const client = clientFor(ctx);
-      if (!client) return fail(NO_DRIVE, "not_connected");
       const query = String(input.query ?? "").trim();
       if (!query) return fail("محتاج الكلمة اللي أدور بيها.", "no_query");
-      const files = await searchDriveFiles(client, { query, maxResults: clampInt(input.max_results, 20, 1, 50) });
+      let payload: unknown;
+      try {
+        payload = await runWorkspaceTool(ctx, "googledrive", "GOOGLEDRIVE_FIND_FILE", {
+          q: `trashed = false and fullText contains '${query.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`,
+          pageSize: clampInt(input.max_results, 20, 1, 50),
+          supportsAllDrives: true,
+        });
+      } catch (error) {
+        return refusal(error);
+      }
+      const files = recordList(payload, ["files", "items", "result"]).map(normalizeDriveFile).filter((file) => file.id);
       return {
         ok: true,
         text: files.length === 0
@@ -85,7 +162,7 @@ export const DRIVE_SKILLS: SkillSpec[] = [
       "يقرأ نص ملف من جوجل درايف (مستند جوجل أو ملف نصي). استخدمها لما يطلب المستخدم يقرأ أو يلخص أو يستخرج حاجة من ملف. الملفات اللي مش نصية بترجع رسالة توجّه لـ drive.download.",
     runner: "llm",
     effect: "read",
-    toolPath: "GET https://www.googleapis.com/drive/v3/files/{fileId}/export",
+    toolPath: "composio:GOOGLEDRIVE_EXPORT_GOOGLE_WORKSPACE_FILE",
     props: {
       file_id: str("معرّف الملف من drive.search"),
       max_chars: int("أقصى عدد حروف ترجع (افتراضي 20000)"),
@@ -93,33 +170,43 @@ export const DRIVE_SKILLS: SkillSpec[] = [
     required: ["file_id"],
     source: "supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive",
     status: "ported_needs_key",
-    needs: ["GOOGLE_DRIVE_TOKEN in the function secrets"],
-    notes: "قراءة فقط: تعمل لوحدها. مستند جوجل بيتصدّر نص، والملف النصي بيتقري زي ما هو، والبايناري بيترفض.",
+    needs: ["a connected Google Drive account"],
+    notes:
+      "قراءة فقط: تعمل لوحدها. مستند جوجل بيتصدّر نص، والملف النصي بيتنزّل زي ما هو، والبايناري بيترفض ويوجّه لـ drive.download.",
     run: async (input, ctx) => {
-      const client = clientFor(ctx);
-      if (!client) return fail(NO_DRIVE, "not_connected");
       const fileId = String(input.file_id ?? "").trim();
       if (!fileId) return fail("محتاج معرّف الملف. دوّر عليه الأول بـ drive.search.", "no_file");
-      const file = await driveFileMetadata(client, fileId);
-      let text: string;
-      let exported: boolean;
+      let file: DriveFile;
       try {
-        ({ text, exported } = await readDriveFileText(client, file));
+        file = await metadataOf(ctx, fileId);
       } catch (error) {
-        if (error instanceof Error && error.message === "binary_file") {
-          return fail(
-            `«${file.name}» ملف ${file.mimeType} ومش نص، فمش هينفع أقرأه كنص. أقدر أنزّله بـ drive.download.`,
-            "binary_file",
-          );
-        }
-        throw error;
+        return refusal(error);
+      }
+      const exportMime = GOOGLE_NATIVE_EXPORTS[file.mimeType] ?? null;
+      if (!exportMime && !isTextMime(file.mimeType)) {
+        return fail(
+          `«${file.name}» ملف ${file.mimeType} ومش نص، فمش هينفع أقرأه كنص. أقدر أنزّله بـ drive.download.`,
+          "binary_file",
+        );
+      }
+      let payload: unknown;
+      try {
+        payload = exportMime
+          ? await runWorkspaceTool(ctx, "googledrive", "GOOGLEDRIVE_EXPORT_GOOGLE_WORKSPACE_FILE", { fileId, mimeType: exportMime })
+          : await runWorkspaceTool(ctx, "googledrive", "GOOGLEDRIVE_DOWNLOAD_FILE", { fileId });
+      } catch (error) {
+        return refusal(error);
+      }
+      const text = contentText(payload);
+      if (text === null) {
+        return fail("الملف رجع بشكل مش مفهوم، فما قرأتش حاجة منه. جرّب تنزّله بـ drive.download.", "unreadable_content");
       }
       const limit = clampInt(input.max_chars, MAX_READ_CHARS, 500, 60000);
       const body = text.slice(0, limit);
       const truncated = text.length > body.length;
       return {
         ok: true,
-        text: `«${file.name}»${exported ? " (متصرّد نص)" : ""}:\n\n${body}${truncated ? "\n\n…الملف أطول من كده، اطلب الجزء اللي يهمك." : ""}`,
+        text: `«${file.name}»${exportMime ? " (متصرّد نص)" : ""}:\n\n${body}${truncated ? "\n\n…الملف أطول من كده، اطلب الجزء اللي يهمك." : ""}`,
         data: { file_id: file.id, name: file.name, mime_type: file.mimeType, chars: text.length, truncated },
       };
     },
@@ -132,31 +219,49 @@ export const DRIVE_SKILLS: SkillSpec[] = [
       "ينزّل ملف من جوجل درايف ويرجّع رابط خاص للمستخدم. استخدمها لما يطلب الملف نفسه، أو لما drive.read_file يقول إن الملف مش نصي.",
     runner: "llm",
     effect: "read",
-    toolPath: "GET https://www.googleapis.com/drive/v3/files/{fileId}?alt=media",
+    toolPath: "composio:GOOGLEDRIVE_DOWNLOAD_FILE",
     props: {
       file_id: str("معرّف الملف من drive.search"),
     },
     required: ["file_id"],
     source: "supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googledrive",
     status: "ported_needs_key",
-    needs: ["GOOGLE_DRIVE_TOKEN in the function secrets"],
+    needs: ["a connected Google Drive account"],
     notes: "قراءة فقط: تعمل لوحدها. مستند جوجل بيتصدّر PDF. الملف بيتحفظ خاص ويرجع لينك مؤقت.",
     run: async (input, ctx) => {
-      const client = clientFor(ctx);
-      if (!client) return fail(NO_DRIVE, "not_connected");
       const fileId = String(input.file_id ?? "").trim();
       if (!fileId) return fail("محتاج معرّف الملف. دوّر عليه الأول بـ drive.search.", "no_file");
-      const file = await driveFileMetadata(client, fileId);
-      const download = await downloadDriveFile(client, file);
+      let file: DriveFile;
+      try {
+        file = await metadataOf(ctx, fileId);
+      } catch (error) {
+        return refusal(error);
+      }
+      const exportMime = GOOGLE_NATIVE_EXPORTS[file.mimeType] ? "application/pdf" : null;
+      let payload: unknown;
+      try {
+        payload = await runWorkspaceTool(ctx, "googledrive", "GOOGLEDRIVE_DOWNLOAD_FILE", {
+          fileId,
+          ...(exportMime ? { mime_type: exportMime } : {}),
+        });
+      } catch (error) {
+        return refusal(error);
+      }
+      const bytes = await contentBytes(payload, ctx.httpFetch);
+      if (!bytes || bytes.byteLength === 0) {
+        return fail("الملف رجع بشكل مش مفهوم، فما حفظتش نسخة ناقصة. جرّب تاني بعد شوية.", "unreadable_content");
+      }
       if (!ctx.upload) {
         return fail("مفيش مكان خاص أحفظ فيه الملف دلوقتي، فمش هبعتلك لينك مش مضمون. جرّب تاني بعد شوية.", "no_storage");
       }
-      const stored = await ctx.upload({ bytes: download.bytes, filename: download.filename, mime: download.mimeType });
+      const filename = exportMime ? `${file.name}.pdf` : file.name;
+      const mimeType = exportMime ?? file.mimeType;
+      const stored = await ctx.upload({ bytes, filename, mime: mimeType });
       return {
         ok: true,
-        text: `تم تنزيل «${download.filename}» (${Math.max(1, Math.round(download.bytes.byteLength / 1024))} كيلو).\n${stored.url}`,
-        files: [{ name: download.filename, url: stored.url, mime: download.mimeType, bytes: download.bytes.byteLength }],
-        data: { file_id: file.id, name: download.filename, mime_type: download.mimeType, path: stored.path },
+        text: `تم تنزيل «${filename}» (${Math.max(1, Math.round(bytes.byteLength / 1024))} كيلو).\n${stored.url}`,
+        files: [{ name: filename, url: stored.url, mime: mimeType, bytes: bytes.byteLength }],
+        data: { file_id: file.id, name: filename, mime_type: mimeType, path: stored.path },
       };
     },
   },

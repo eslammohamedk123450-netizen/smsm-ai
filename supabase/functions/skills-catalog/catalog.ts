@@ -85,6 +85,11 @@ function unmetRequirement(need: string, probe: CatalogProbe): string | null {
     if (probe.hasVisionModel === null) return "تعذر التحقق من موديل يقرأ الصور الآن.";
     return "لا يوجد موديل يقرأ الصور في المنصة الآن.";
   }
+  // A skill that runs on the person's own connected account has no key to configure: what it needs
+  // is the connection itself, and the reason says where to make it.
+  if (/connected .*account/i.test(need)) {
+    return "محتاجة حساب مربوط من شاشة التطبيقات المتصلة قبل ما تشتغل.";
+  }
   const tokens = secretTokens(need);
   if (tokens.length === 0) return ADAPTATION_REASON;
   const missing = tokens.filter((token) => !secretConfigured(probe.secretNames, token));

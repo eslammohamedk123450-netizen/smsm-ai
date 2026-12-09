@@ -11,6 +11,7 @@ import { useToast } from "../../components/ui/Toast";
 
 const TOOLKIT_ICONS: Record<ToolkitStatus["toolkit"], keyof typeof Ionicons.glyphMap> = {
   gmail: "mail-outline",
+  googlecalendar: "calendar-outline",
   googledrive: "cloud-outline",
   github: "logo-github",
 };
@@ -113,6 +114,7 @@ export default function ConnectedAppsScreen() {
 
   const labels: Record<ToolkitStatus["toolkit"], string> = {
     gmail: "Gmail",
+    googlecalendar: isArabic ? "جوجل كالندر" : "Google Calendar",
     googledrive: "Google Drive",
     github: "GitHub",
   };

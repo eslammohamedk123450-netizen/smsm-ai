@@ -1,7 +1,7 @@
 import { supabase } from "../../lib/supabase/client";
 
 export interface ToolkitStatus {
-  toolkit: "gmail" | "googledrive" | "github";
+  toolkit: "gmail" | "googledrive" | "github" | "googlecalendar";
   label: string;
   accountId: string | null;
   connected: boolean;
@@ -35,6 +35,7 @@ interface IntegrationResponse {
 }
 
 const TOOLKIT_LABELS: Record<ToolkitStatus["toolkit"], string> = {
+  googlecalendar: "Google Calendar",
   gmail: "Gmail",
   googledrive: "Google Drive",
   github: "GitHub",

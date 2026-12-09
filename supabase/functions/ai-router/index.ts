@@ -835,7 +835,12 @@ async function handleRequest(req: Request): Promise<Response> {
   const basicChatOnly = !internalBrainCall && executionMode === "chat";
   const requestedConnector = executionMode === "agent" && !internalBrainCall ? detectedConnectorRequest : null;
   const requestedMultiReadToolkits = executionMode === "agent" && !internalBrainCall ? detectedMultiReadToolkits : null;
-  const connectorCapabilities: ModelCapability[] = (requestedMultiReadToolkits ?? (requestedConnector ? [requestedConnector.toolkit] : []))
+  // Calendar is reached through its named skills, never through the natural-language connector
+  // path, so it contributes no connector capability here. Making it a connector would first need a
+  // google_calendar capability row and model evidence, which this branch does not add.
+  const connectorToolkits = (requestedMultiReadToolkits ?? (requestedConnector ? [requestedConnector.toolkit] : []))
+    .filter((toolkit): toolkit is "gmail" | "googledrive" | "github" => toolkit !== "googlecalendar");
+  const connectorCapabilities: ModelCapability[] = connectorToolkits
     .map((toolkit) => toolkit === "googledrive" ? "google_drive" : toolkit);
   const requiredCapabilities: ModelCapability[] = [
     "chat",
