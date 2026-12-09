@@ -28,6 +28,7 @@ import {
   telegramBotUrl,
 } from "./linking.ts";
 import type { SessionProvider } from "./session.ts";
+import type { Speech } from "./speech.ts";
 import type { ChatMessageRow, LinkRecord, TelegramStore } from "./store.ts";
 import type { FetchLike, TelegramClient } from "./telegram_api.ts";
 import { type ParsedUpdate, parseUpdate } from "./updates.ts";
@@ -39,6 +40,8 @@ export interface HandlerDeps {
   session: SessionProvider;
   /** Optional: the name on the account, used in the greeting after linking. */
   directory?: AccountDirectory;
+  /** Optional: voice in and voice out. Without it the channel stays text-only. */
+  speech?: Speech;
   fetchImpl?: FetchLike;
   now?: () => number;
   logger?: (line: string) => void;
@@ -129,6 +132,7 @@ export function createHandler(
   deps: HandlerDeps,
 ): (request: Request) => Promise<Response> {
   const { config, store, telegram, session } = deps;
+  const speech = deps.speech ?? null;
   const fetchImpl: FetchLike = deps.fetchImpl ??
     ((input, init) => fetch(input, init));
   const now = deps.now ?? (() => Date.now());
@@ -239,6 +243,7 @@ export function createHandler(
     chatId: number,
     telegramUserId: number,
     message: string,
+    options: { voiceReply?: boolean; replyToMessageId?: number } = {},
   ): Promise<void> {
     let conversationId = await ensureConversation(link, chatId, message);
     const history: ChatMessageRow[] = await store.recentMessages(
@@ -301,7 +306,104 @@ export function createHandler(
       });
       return;
     }
+
+    // A voice note in gets a voice note back, in the same voice the app uses.
+    // Anything the provider will not say - too long, no key, a bad minute at
+    // the provider - goes out as text instead of failing the turn.
+    if (options.voiceReply && speech) {
+      const spoken = await speech.speak({
+        userId: link.userId,
+        text: result.text,
+      });
+      if (spoken.ok) {
+        try {
+          await telegram.sendVoice(chatId, spoken.bytes, {
+            mimeType: spoken.mimeType,
+            replyToMessageId: options.replyToMessageId,
+          });
+          return;
+        } catch (error) {
+          log(
+            `telegram: sendVoice failed, sending text instead: ${
+              (error as Error).message
+            }`,
+          );
+        }
+      } else {
+        log(
+          `telegram: speech failed for chat ${chatId}: ${spoken.code} ${spoken.detail}`,
+        );
+      }
+    }
     await telegram.sendText(chatId, result.text);
+  }
+
+  /**
+   * A voice note: hear it, show what was heard, then answer it as a message.
+   * The transcript is sent as a reply to the voice note so the owner can see
+   * what the bot heard - an Arabic transcription that came out wrong should be
+   * visible, not buried in a strange answer.
+   */
+  async function handleVoice(
+    update: ParsedUpdate,
+    link: LinkRecord,
+  ): Promise<void> {
+    const chatId = update.chatId as number;
+    const attachment = update.attachment as NonNullable<ParsedUpdate["attachment"]>;
+
+    if (attachment.fileSize > TELEGRAM_MAX_INBOUND_FILE_BYTES) {
+      await telegram.sendText(chatId, copy.attachment.tooLarge(20), {
+        markdown: false,
+      });
+      return;
+    }
+    if (!speech) {
+      await telegram.sendText(chatId, copy.voice.notHeard(), {
+        markdown: false,
+      });
+      return;
+    }
+    const download = await telegram.downloadFile(attachment.fileId);
+    if (!download.ok) {
+      log(`telegram: voice download failed: ${download.error}`);
+      await telegram.sendText(chatId, copy.voice.notHeard(), {
+        markdown: false,
+      });
+      return;
+    }
+    const heard = await speech.transcribe({
+      userId: link.userId,
+      bytes: download.file.bytes,
+      mimeType: attachment.mimeType ?? "audio/ogg",
+    });
+    if (!heard.ok) {
+      log(
+        `telegram: transcription failed for chat ${chatId}: ${heard.code} ${heard.detail}`,
+      );
+      await telegram.sendText(
+        chatId,
+        heard.code === "empty" ? copy.voice.silent() : copy.voice.notHeard(),
+        { markdown: false },
+      );
+      return;
+    }
+    log(
+      `telegram: heard ${heard.text.length} chars from chat ${chatId} (confidence ${
+        heard.confidence ?? "n/a"
+      })`,
+    );
+    await telegram.sendText(chatId, copy.voice.heard(heard.text), {
+      markdown: false,
+      replyToMessageId: update.messageId ?? undefined,
+    });
+    await withTyping(
+      chatId,
+      () =>
+        answer(link, chatId, update.telegramUserId as number, heard.text, {
+          voiceReply: true,
+          replyToMessageId: update.messageId ?? undefined,
+        }),
+    );
   }
 
   async function describeAttachment(
@@ -415,6 +517,10 @@ export function createHandler(
       await telegram.sendText(chatId, copy.attachment.photo(), {
         markdown: false,
       });
+      return;
+    }
+    if (attachment.kind === "voice" || attachment.kind === "audio") {
+      await handleVoice(update, link);
       return;
     }
     if (attachment.kind !== "document") {

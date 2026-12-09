@@ -185,10 +185,22 @@ export class TelegramClient {
   async sendText(
     chatId: number,
     text: string,
-    options: { markdown?: boolean; buttons?: InlineButton[] } = {},
+    options: {
+      markdown?: boolean;
+      buttons?: InlineButton[];
+      replyToMessageId?: number;
+    } = {},
   ): Promise<number[]> {
     const chunks = splitMessage(text, TELEGRAM_MAX_MESSAGE_CHARS);
     const sent: number[] = [];
+    const reply = options.replyToMessageId
+      ? {
+        reply_parameters: {
+          message_id: options.replyToMessageId,
+          allow_sending_without_reply: true,
+        },
+      }
+      : {};
     for (const [index, chunk] of chunks.entries()) {
       const isLast = index === chunks.length - 1;
       await this.waitForChat(chatId);
@@ -198,6 +210,7 @@ export class TelegramClient {
         result = await this.call("sendMessage", {
           chat_id: chatId,
           text: useMarkdown ? toTelegramHtml(chunk) : chunk,
+          ...(index === 0 ? reply : {}),
           ...(useMarkdown
             ? {
               parse_mode: "HTML",
@@ -228,6 +241,7 @@ export class TelegramClient {
           result = await this.call("sendMessage", {
             chat_id: chatId,
             text: chunk,
+            ...(index === 0 ? reply : {}),
             ...(isLast && options.buttons?.length
               ? {
                 reply_markup: {
@@ -286,6 +300,68 @@ export class TelegramClient {
         null,
       );
     }
+  }
+
+  /**
+   * Sends a voice note. Telegram accepts OGG/Opus, MP3 or M4A here; the channel
+   * sends MP3 from the speech provider as-is, so nothing is re-encoded on the
+   * way out.
+   */
+  async sendVoice(
+    chatId: number,
+    bytes: Uint8Array,
+    options: {
+      mimeType?: string;
+      replyToMessageId?: number;
+      durationSeconds?: number;
+      caption?: string;
+    } = {},
+  ): Promise<number | null> {
+    if (bytes.byteLength > TELEGRAM_MAX_OUTBOUND_FILE_BYTES) {
+      throw new Error("file exceeds the 50 MB bot upload limit");
+    }
+    await this.waitForChat(chatId);
+    const form = new FormData();
+    form.set("chat_id", String(chatId));
+    if (options.caption) form.set("caption", options.caption.slice(0, 1024));
+    if (options.replyToMessageId) {
+      form.set(
+        "reply_parameters",
+        JSON.stringify({
+          message_id: options.replyToMessageId,
+          allow_sending_without_reply: true,
+        }),
+      );
+    }
+    if (typeof options.durationSeconds === "number") {
+      form.set("duration", String(Math.max(1, Math.round(options.durationSeconds))));
+    }
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const extension = (options.mimeType ?? "audio/mpeg").includes("ogg")
+      ? "voice.ogg"
+      : "voice.mp3";
+    form.set(
+      "voice",
+      new Blob([copy], { type: options.mimeType ?? "audio/mpeg" }),
+      extension,
+    );
+    const response = await this.fetchImpl(this.endpoint("sendVoice"), {
+      method: "POST",
+      body: form,
+    });
+    const envelope = (await response.json().catch(() => ({}))) as ApiEnvelope;
+    if (!response.ok || envelope.ok === false) {
+      throw new TelegramApiError(
+        "sendVoice",
+        response.status,
+        this.redact(String(envelope.description ?? response.statusText)),
+        null,
+      );
+    }
+    const messageId = (envelope.result as { message_id?: number } | undefined)
+      ?.message_id;
+    return typeof messageId === "number" ? messageId : null;
   }
 
   /** Downloads a user's file, refusing anything over Telegram's 20 MB bot limit. */

@@ -2,6 +2,7 @@ import { readConfig } from "./config.ts";
 import { createHandler, secretsMatch } from "./handler.ts";
 import { MemoryStore } from "./store.ts";
 import type { SessionProvider } from "./session.ts";
+import { createSpeech } from "./speech.ts";
 import type { TelegramClient } from "./telegram_api.ts";
 import {
   assert,
@@ -28,6 +29,10 @@ function makeHarness(options: {
   botToken?: string | null;
   router?: (call: RouterCall) => Response;
   now?: () => number;
+  /** null = the transcriber is down; a string = what it hears. */
+  transcript?: string | null;
+  /** The answer the router gives, when a test cares how long it is. */
+  answer?: string;
 } = {}) {
   const clock = { value: 1_800_000_000_000 };
   const now = options.now ?? (() => clock.value);
@@ -106,12 +111,52 @@ function makeHarness(options: {
           JSON.stringify({
             response: {
               choices: [{
-                message: { role: "assistant", content: "ده رد الوكيل." },
+                message: {
+                  role: "assistant",
+                  content: options.answer ?? "ده رد الوكيل.",
+                },
               }],
             },
           }),
           { status: 200 },
         ),
+      );
+    }
+    if (url.includes("/rest/v1/rpc/telegram_speech_secret")) {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        p_slot?: string;
+      };
+      const value = body.p_slot === "deepgram"
+        ? "deepgram-test-key"
+        : "elevenlabs-test-key";
+      return Promise.resolve(
+        new Response(JSON.stringify(value), { status: 200 }),
+      );
+    }
+    if (url.startsWith("https://api.deepgram.com/v1/listen")) {
+      if (options.transcript === null) {
+        return Promise.resolve(new Response("{}", { status: 502 }));
+      }
+      return Promise.resolve(
+        Response.json({
+          results: {
+            channels: [{
+              alternatives: [{
+                transcript: options.transcript ??
+                  "إزيك يا سولينا، إيه أخبار المشروع؟",
+                confidence: 0.98,
+              }],
+            }],
+          },
+        }),
+      );
+    }
+    if (url.startsWith("https://api.elevenlabs.io/v1/text-to-speech/")) {
+      return Promise.resolve(
+        new Response(new Uint8Array([1, 2, 3, 4, 5]), {
+          status: 200,
+          headers: { "content-type": "audio/mpeg" },
+        }),
       );
     }
     otherCalls.push(url);
@@ -125,6 +170,12 @@ function makeHarness(options: {
     store,
     telegram: telegram as unknown as TelegramClient,
     session,
+    speech: createSpeech({
+      supabaseUrl: config.supabaseUrl,
+      serviceRoleKey: config.serviceRoleKey,
+      fetchImpl,
+      log: () => {},
+    }),
     fetchImpl,
     now,
     logger: () => {},
@@ -617,4 +668,111 @@ Deno.test("one chat's messages never reach another chat's thread", async () => {
   );
   assertIncludes(harness.telegram.lastText, "مش هقدر أرد");
   assertEquals(harness.routerCalls.length, 1);
+});
+
+Deno.test("a voice note is heard, shown back, and answered in voice", async () => {
+  const harness = makeHarness();
+  await harness.linkAccount();
+  harness.telegram.sent.length = 0;
+  harness.telegram.downloads.set("voice-1", new Uint8Array([9, 9, 9, 9]));
+
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 60,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      voice: { fileId: "voice-1" },
+    }),
+  );
+
+  // What was heard comes back first, as a reply to the voice note itself, so a
+  // wrong transcription is visible instead of showing up as a strange answer.
+  const heard = harness.telegram.sent[0];
+  assert(heard, "nothing was sent");
+  assertIncludes(heard.text, "🎤");
+  assertIncludes(heard.text, "إزيك يا سولينا");
+  assertEquals(heard.replyToMessageId, 100 + 60);
+  assertEquals(heard.markdown, false);
+
+  // The transcript went to the same agent the app talks to.
+  assertEquals(harness.routerCalls.length, 1);
+  const sent = harness.routerCalls[0].body.messages as {
+    role: string;
+    content: string;
+  }[];
+  assertEquals(sent.at(-1)?.role, "user");
+  assertIncludes(sent.at(-1)?.content ?? "", "إزيك يا سولينا");
+
+  // And the answer came back as a voice note, not as text.
+  assertEquals(harness.telegram.voices.length, 1);
+  assertEquals(harness.telegram.voices[0].mimeType, "audio/mpeg");
+  assert(harness.telegram.voices[0].byteLength > 0, "empty audio");
+  assertEquals(harness.telegram.voices[0].replyToMessageId, 100 + 60);
+  assertEquals(
+    harness.telegram.sent.length,
+    1,
+    "the answer must not also go out as text",
+  );
+});
+
+Deno.test("a voice note nobody can transcribe gets a sentence, not an answer", async () => {
+  const harness = makeHarness({ transcript: null });
+  await harness.linkAccount();
+  harness.telegram.sent.length = 0;
+  harness.telegram.downloads.set("voice-2", new Uint8Array([1]));
+
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 61,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      voice: { fileId: "voice-2" },
+    }),
+  );
+
+  assertEquals(harness.routerCalls.length, 0);
+  assertEquals(harness.telegram.voices.length, 0);
+  assertIncludes(harness.telegram.lastText, "مش قادر أسمع");
+});
+
+Deno.test("an answer too long to speak goes out as text", async () => {
+  const harness = makeHarness({ answer: "ط".repeat(900) });
+  await harness.linkAccount();
+  harness.telegram.sent.length = 0;
+  harness.telegram.downloads.set("voice-3", new Uint8Array([1]));
+
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 62,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      voice: { fileId: "voice-3" },
+    }),
+  );
+
+  assertEquals(harness.telegram.voices.length, 0);
+  assert(
+    harness.telegram.lastText.length > 500,
+    "the whole answer should be there as text",
+  );
+});
+
+Deno.test("when the voice note cannot be sent, the answer still arrives as text", async () => {
+  const harness = makeHarness();
+  await harness.linkAccount();
+  harness.telegram.sent.length = 0;
+  harness.telegram.voiceError = "sendVoice failed (400): bad audio";
+  harness.telegram.downloads.set("voice-4", new Uint8Array([1]));
+
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 63,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      voice: { fileId: "voice-4" },
+    }),
+  );
+
+  assertEquals(harness.telegram.voices.length, 0);
+  assertIncludes(harness.telegram.lastText, "ده رد الوكيل");
 });

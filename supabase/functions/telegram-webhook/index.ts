@@ -14,6 +14,7 @@ import { createAccountDirectory } from "./account.ts";
 import { createHandler } from "./handler.ts";
 import { resolveChannelSecrets } from "./secrets.ts";
 import { createSessionProvider } from "./session.ts";
+import { createSpeech } from "./speech.ts";
 import { SupabaseStore } from "./store.ts";
 import { TelegramClient } from "./telegram_api.ts";
 
@@ -61,11 +62,23 @@ const directory = createAccountDirectory({
   logger,
 });
 
+// Voice in and voice out use the linked user's own deposited keys, read one at
+// a time from the vault; nothing about them is kept in this process.
+const speech = createSpeech({
+  supabaseUrl: config.supabaseUrl,
+  serviceRoleKey: config.serviceRoleKey,
+  voiceId: config.ttsVoiceId,
+  ttsModel: config.ttsModel,
+  language: config.sttLanguage,
+  log: logger,
+});
+
 const handler = createHandler({
   config,
   store,
   session,
   directory,
+  speech,
   telegram,
   logger,
   background: (task: Promise<void>) => {

@@ -46,27 +46,56 @@ export interface SentMessage {
   text: string;
   markdown: boolean;
   buttons: { text: string; url: string }[];
+  replyToMessageId: number | null;
+}
+
+export interface SentVoice {
+  chatId: number;
+  byteLength: number;
+  mimeType: string;
+  replyToMessageId: number | null;
 }
 
 export class FakeTelegram {
   readonly sent: SentMessage[] = [];
+  readonly voices: SentVoice[] = [];
   readonly actions: { chatId: number; action: string }[] = [];
   downloads = new Map<string, Uint8Array>();
   downloadError: string | null = null;
+  voiceError: string | null = null;
 
   async sendText(
     chatId: number,
     text: string,
-    options: { markdown?: boolean; buttons?: { text: string; url: string }[] } =
-      {},
+    options: {
+      markdown?: boolean;
+      buttons?: { text: string; url: string }[];
+      replyToMessageId?: number;
+    } = {},
   ): Promise<number[]> {
     this.sent.push({
       chatId,
       text,
       markdown: options.markdown !== false,
       buttons: options.buttons ?? [],
+      replyToMessageId: options.replyToMessageId ?? null,
     });
     return [this.sent.length];
+  }
+
+  async sendVoice(
+    chatId: number,
+    bytes: Uint8Array,
+    options: { mimeType?: string; replyToMessageId?: number } = {},
+  ): Promise<number | null> {
+    if (this.voiceError) throw new Error(this.voiceError);
+    this.voices.push({
+      chatId,
+      byteLength: bytes.byteLength,
+      mimeType: options.mimeType ?? "audio/mpeg",
+      replyToMessageId: options.replyToMessageId ?? null,
+    });
+    return 900 + this.voices.length;
   }
 
   async sendChatAction(chatId: number, action = "typing"): Promise<void> {
@@ -107,6 +136,7 @@ export function telegramUpdate(options: {
     mimeType: string;
     fileSize: number;
   };
+  voice?: { fileId: string; fileSize?: number; mimeType?: string };
 }): Record<string, unknown> {
   const message: Record<string, unknown> = {
     message_id: 100 + (options.updateId ?? 1),
@@ -130,6 +160,14 @@ export function telegramUpdate(options: {
       file_name: options.document.fileName,
       mime_type: options.document.mimeType,
       file_size: options.document.fileSize,
+    };
+  }
+  if (options.voice) {
+    message.voice = {
+      file_id: options.voice.fileId,
+      file_size: options.voice.fileSize ?? 4096,
+      mime_type: options.voice.mimeType ?? "audio/ogg",
+      duration: 4,
     };
   }
   return { update_id: options.updateId ?? 1, message };

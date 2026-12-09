@@ -78,6 +78,7 @@ export const copy = {
       "• أرد على أسئلتك بنفس الوكيل اللي في التطبيق، بنفس ذاكرة حسابك ومهاراته وأدواته.",
       "• المحادثة بتكمل من رسالة لرسالة، وتلاقيها في التطبيق في «المحادثات» باسم «تليجرام · …».",
       "• الملفات النصية (txt, md, csv, json) بقراها وأرد عليها.",
+      "• الرسايل الصوتية بسمعها وأرد عليها، وباجاوب بصوت لو بعتلي صوت.",
       "",
       "الأوامر: /new محادثة جديدة · /account الحساب المربوط · /unlink فصل الحساب · /help القائمة دي",
       "",
@@ -124,7 +125,7 @@ export const copy = {
       return "الصور مش مدعومة من تليجرام لسه. ابعتها من التطبيق وأنا شايفها هناك.";
     },
     media(): string {
-      return "الصوت والفيديو مش مدعومين من تليجرام لسه. ابعتها من التطبيق.";
+      return "الفيديو مش مدعوم من تليجرام لسه. ابعته من التطبيق.";
     },
     tooLarge(maxMb: number): string {
       return `الملف أكبر من ${maxMb} ميجا، وده حد تليجرام للبوتات. ابعته من التطبيق.`;
@@ -134,6 +135,25 @@ export const copy = {
     },
     empty(): string {
       return "الملف فاضي.";
+    },
+  },
+
+  voice: {
+    /** What the bot heard, quoted back as a reply to the voice note itself. */
+    heard(transcript: string): string {
+      const short = transcript.length > 300
+        ? `${transcript.slice(0, 300)}…`
+        : transcript;
+      return `🎤 ${short}`;
+    },
+    notHeard(): string {
+      return "مش قادر أسمع الرسالة الصوتية دلوقتي. ابعتها تاني أو اكتبها.";
+    },
+    silent(): string {
+      return "الرسالة الصوتية مفيهاش كلام واضح. جرّب تاني.";
+    },
+    tooLong(): string {
+      return "الرد أطول من إني أقوله بصوت، فهكتبه.";
     },
   },
 
