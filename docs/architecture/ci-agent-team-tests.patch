@@ -1,0 +1,22 @@
+# Two lines, so the team tests run in CI like every other test here.
+# Needs a token with workflow scope: the deploy owner has the repo credential.
+# Apply with: git apply docs/architecture/ci-agent-team-tests.patch
+
+--- a/.github/workflows/verify-agent-queue.yml
++++ b/.github/workflows/verify-agent-queue.yml
+@@ -19,6 +19,7 @@
+       - "supabase/functions/_shared/cors.ts"
+       - "supabase/functions/_shared/activation_command.ts"
+       - "supabase/functions/_shared/activation_command.test.ts"
++      - "supabase/functions/_shared/agent_team/**"
+       - "supabase/functions/_shared/cors.test.ts"
+       - "supabase/functions/_shared/agent_task_queue.ts"
+       - "supabase/functions/_shared/brain_task_payload.ts"
+@@ -149,6 +150,7 @@
+           deno test --node-modules-dir=auto supabase/functions/admin-storage/auth.test.ts
+           deno test --node-modules-dir=auto supabase/functions/_shared/feature_flags.test.ts
+           deno test --node-modules-dir=auto supabase/functions/_shared/activation_command.test.ts
++          deno test --node-modules-dir=auto supabase/functions/_shared/agent_team/
+           deno test --node-modules-dir=auto supabase/functions/media-gateway/upload_access.test.ts
+           deno test --node-modules-dir=auto supabase/functions/brain-router/central_agent_result.test.ts
+           deno test --node-modules-dir=auto supabase/functions/brain-router/route_policy.test.ts

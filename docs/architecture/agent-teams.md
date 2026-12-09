@@ -103,6 +103,28 @@ about a review it did not run.
 same time, a first draft refused for a missing price and formal Arabic, one
 revision, and an approval.
 
+**Division by the coordinator.** The division is no longer written by hand. The
+coordinator reads the task and the people it has, and says what each of them
+does; it returns a small JSON list and nothing else. The rules that make a
+division safe do not move because a model wrote it: the result still goes
+through `validateDivision`, and the coordinator cannot hand itself a part, so it
+is never both the one deciding what to check and the one doing it. A division
+that breaks a rule is sent back once with the reason; a second failure stops the
+run before a single call is spent.
+
+**The live path.** A member's words come from the same chat endpoint the router
+calls, with the model row and the provider key the router would use
+(`ai_models` → `ai_providers` → `suly_service_get_provider_api_key`). A team adds
+agents without adding a second way to reach a provider, a second key to hold or
+a second place to meter. The gateway is transport only.
+
+Free models are rate limited in the real world, and the run has to survive that
+honestly: a 429 or a 5xx gets one more try, paid from the same budget like any
+other call; if the second try fails too, that member is reported as failed, the
+person is told whose part is missing, and the run closes `partial`. A missing
+part is itself a reason for the reviewer to refuse, so an incomplete job is
+never approved just because the part that did arrive looks fine.
+
 ## 4. How they talk: a task board, not a transcript and not mailboxes
 
 One shared, append-only board (`agent_team_board`), plus a claim table
@@ -295,7 +317,7 @@ they come after the single-user team works.
 
 ## 10. What the slice proves
 
-31 tests across three files, all green. `team_run_test.ts`, 14:
+49 tests across four files, all green. `team_run_test.ts`, 14:
 
 - two members with different parts are in flight at the same moment (a barrier
   that only releases when both have started, so a sequential run fails);

@@ -51,6 +51,8 @@ export type ReviewStepInput = {
   task: string;
   joined: JoinedResult;
   round: number;
+  /** Members whose part never arrived, by name. */
+  incomplete?: string[];
 };
 
 export type MemberRunInput = {
@@ -74,7 +76,7 @@ export type TeamRunDeps = {
    * The division step. Defaults to the deterministic split below; a planner
    * model can replace it as long as its output passes `validateDivision`.
    */
-  divide?(team: Team, task: string): Slot[];
+  divide?(team: Team, task: string): Slot[] | Promise<Slot[]>;
   /** Runs one member's part through the central Agent loop. */
   runMember(input: MemberRunInput): Promise<MemberOutcome>;
   /** The join step, and the only speaker. One deliverable, not one section per member. */
@@ -102,7 +104,7 @@ export function divideTeamWork(team: Team, task: string, limit: number = MAX_TEA
 
   // The reviewer reads the finished job; it does not own a part of it, or it
   // would be checking its own work.
-  const workers = team.members.filter((member) => member.role !== "reviewer");
+  const workers = team.members.filter((member) => member.role !== "reviewer" && member.role !== "coordinator");
   if (!workers.length) throw new TeamPlanError("a team needs at least one member doing the work");
 
   const slots = workers.map((member) => ({
@@ -126,7 +128,7 @@ export function validateDivision(team: Team, slots: Slot[]): void {
   const memberIds = new Set<string>();
   const jobKeys = new Set<string>();
 
-  const workers = team.members.filter((member) => member.role !== "reviewer");
+  const workers = team.members.filter((member) => member.role !== "reviewer" && member.role !== "coordinator");
   for (const member of workers) {
     if (memberIds.has(member.id)) throw new TeamPlanError(`duplicate member id: ${member.id}`);
     memberIds.add(member.id);
@@ -143,6 +145,14 @@ export function validateDivision(team: Team, slots: Slot[]): void {
     if (!key) throw new TeamPlanError("a part has no key");
     if (jobKeys.has(key)) throw new TeamPlanError(`two members own the same job: ${key}`);
     jobKeys.add(key);
+    const coordinator = team.members.find(
+      (candidate) => candidate.role === "coordinator" && candidate.id === slot.memberId,
+    );
+    if (coordinator) {
+      // Whoever divides the work must not hand itself a part of it: it would be
+      // the one deciding what to check and the one doing it.
+      throw new TeamPlanError(`the coordinator cannot own a part of the work (${key})`);
+    }
     const member = workers.find((candidate) => candidate.id === slot.memberId);
     if (!member) throw new TeamPlanError(`part ${key} names a member outside the team`);
     if (member.jobKey.trim() !== key) {
@@ -162,11 +172,11 @@ export function validateDivision(team: Team, slots: Slot[]): void {
  * Members get their own part and the team's task, never the chat transcript.
  * That is what keeps N members from costing N full conversations.
  */
-function buildMemberBrief(team: Team, task: string, member: TeamMember): string {
+export function buildMemberBrief(team: Team, task: string, member: TeamMember, job?: string): string {
   return [
     `الفريق: ${team.name}`,
     `المهمة: ${task}`,
-    `شغلك إنت: ${member.job}`,
+    `شغلك إنت: ${(job ?? member.job).trim()}`,
     member.personality?.trim() ? `شخصيتك: ${member.personality.trim()}` : "",
     "اشتغل على شغلك إنت بس. متكتبش عن شغل حد تاني، ومتقولش إن المهمة كلها خلصت.",
   ].filter(Boolean).join("\n");
@@ -224,7 +234,7 @@ export async function runTeamTask(input: {
   deps: TeamRunDeps;
 }): Promise<TeamRunResult> {
   const { runId, team, task, deps } = input;
-  const slots = (deps.divide ?? ((target, work) => divideTeamWork(target, work, input.memberLimit)))(team, task);
+  const slots = await (deps.divide ?? ((target, work) => divideTeamWork(target, work, input.memberLimit)))(team, task);
   validateDivision(team, slots);
   const membersById = new Map(team.members.map((member) => [member.id, member]));
   const reviewer = team.members.find((member) => member.role === "reviewer") ?? null;
@@ -338,7 +348,13 @@ export async function runTeamTask(input: {
   };
 
   const collect = (): MemberOutcome[] =>
-    slots.map((slot) => latest.get(slot.memberId)).filter((outcome): outcome is MemberOutcome => Boolean(outcome));
+    slots
+      .map((slot) => latest.get(slot.memberId))
+      .filter((outcome): outcome is MemberOutcome => Boolean(outcome))
+      .map((outcome) => ({
+        ...outcome,
+        jobLabel: outcome.jobLabel ?? membersById.get(outcome.memberId)?.jobLabel ?? "",
+      }));
 
   const budgetNow = () => ({
     total: deps.budget.total,
@@ -356,7 +372,9 @@ export async function runTeamTask(input: {
 
   if (reviewer) {
     const reviewStep = deps.review ?? reviewDeliverable;
-    let review = await reviewStep({ team, task, joined, round: 0 });
+    const missingNames = (): string[] =>
+      collect().filter((outcome) => !outcome.content.trim()).map((outcome) => outcome.memberName);
+    let review = await reviewStep({ team, task, joined, round: 0, incomplete: missingNames() });
     reviews.push(review);
     await deps.board.append({
       runId,
@@ -386,7 +404,7 @@ export async function runTeamTask(input: {
       outcomes = collect();
       conflicts = detectConflicts(outcomes);
       joined = await deps.join({ team, task, outcomes, conflicts, budget: budgetNow() });
-      review = await reviewStep({ team, task, joined, round: rounds });
+      review = await reviewStep({ team, task, joined, round: rounds, incomplete: missingNames() });
       reviews.push(review);
       await deps.board.append({
         runId,
@@ -489,6 +507,7 @@ export function joinTeamResults(input: JoinInput): JoinedResult {
       memberName: outcome.memberName,
       slotKey: outcome.slotKey,
       status: outcome.status,
+      jobLabel: outcome.jobLabel ?? "",
       note: outcome.status === "completed" ? `${outcome.calls} استدعاء` : (outcome.error ?? outcome.status),
     }));
 
@@ -515,7 +534,15 @@ export function joinTeamResults(input: JoinInput): JoinedResult {
     lines.push(caveat, "");
   }
   if (contributors.length) {
-    lines.push(`شارك فيه: ${contributors.map((item) => `${item.memberName} → ${item.slotKey}`).join(" · ")}`);
+    // The person reads who did which part in their own words. The internal job
+    // key stays on the board; it is not something a person is ever shown.
+    lines.push(
+      `شارك فيه: ${
+        contributors
+          .map((item) => (item.jobLabel ? `${item.memberName} — ${item.jobLabel}` : item.memberName))
+          .join(" · ")
+      }`,
+    );
   } else {
     lines.push(`الفريق: ${team.name}`);
   }

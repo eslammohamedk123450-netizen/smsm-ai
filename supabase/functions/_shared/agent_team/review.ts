@@ -59,14 +59,20 @@ function countItems(body: string): number {
 export function reviewDeliverable(input: {
   task: string;
   joined: JoinedResult;
+  /** Members whose part never arrived. A missing part is a defect, not a detail. */
+  incomplete?: string[];
 }): ReviewResult {
-  const { task, joined } = input;
+  const { task, joined, incomplete } = input;
   const body = joined.body.trim();
   const readable = normalizeDigits(body);
   const checks: ReviewCheck[] = [];
 
   if (!body) {
     checks.push({ code: "empty", note: "مفيش نص أصلاً، مفيش حاجة أتراجع." });
+  }
+
+  if (incomplete && incomplete.length > 0) {
+    checks.push({ code: "incomplete", note: `ناقص شغل ${incomplete.join("، ")}.` });
   }
 
   const wantsPrice = /سعر|بكام|تكلفة|جنيه/i.test(task);

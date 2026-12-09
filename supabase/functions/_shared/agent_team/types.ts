@@ -21,6 +21,8 @@ export type TeamMember = {
   jobKey: string;
   /** What the member is asked to do, in the user's language. */
   job: string;
+  /** How that part is named to the person, in Arabic. Never an internal job key. */
+  jobLabel?: string;
   /** Who this member is: voice, habits, what it cares about. Injected into its brief. */
   personality?: string;
   /** Narrowed view of the team's tools. A member can never exceed the team. */
@@ -28,6 +30,8 @@ export type TeamMember = {
   skills: string[];
   /** Hard cap on model calls this member may start in one run. */
   maxCalls: number;
+  /** Set when this member writes a shared artifact, so a second writer is caught. */
+  artifactKey?: string;
 };
 
 export type Team = {
@@ -93,6 +97,8 @@ export type MemberOutcome = {
   memberId: string;
   memberName: string;
   slotKey: string;
+  /** The part's name in the person's words, so the footer never shows a job key. */
+  jobLabel?: string;
   status: MemberOutcomeStatus;
   /** What the member produced, already bounded by the member runner. */
   content: string;
