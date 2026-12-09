@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, createElement } from "react";
 import { Platform } from "react-native";
-import { Image, Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSulyTheme } from "../../../theme/ThemeProvider";
 import type { ThemePalette } from "../../../theme/colors";
 import { PremiumText as Text } from "../../../components/ui/PremiumText";
 import { parseMarkdownBlocks, type MarkdownBlock } from "./markdown-parser";
 import { getPlaygroundIssue } from "./playground-validation";
+import { SvgAwareImage } from "./SvgAwareImage";
 
 type InlineToken = { type: "text" | "bold" | "italic" | "code" | "link" | "image"; text: string; url?: string };
 
@@ -57,7 +58,7 @@ function tokenStyle(token: InlineToken, styles: ReturnType<typeof createStyles>)
 function InlineFlow({ text, styles }: { text: string; styles: ReturnType<typeof createStyles> }) {
   return <View style={styles.inlineFlow}>
     {parseInline(text).map((token, index) => token.type === "image" && token.url
-      ? <Image key={`image-${index}`} source={{ uri: token.url }} style={styles.image} resizeMode="contain" accessibilityLabel={token.text || "صورة في الرسالة"} />
+      ? <SvgAwareImage key={`image-${index}`} uri={token.url} style={styles.image} accessibilityLabel={token.text || "صورة في الرسالة"} />
       : token.type === "link" && token.url
         ? <Pressable key={`link-${index}`} onPress={() => { void Linking.openURL(token.url!).catch(() => undefined); }} accessibilityRole="link"><Text style={[styles.body, styles.link]}>{token.text}</Text></Pressable>
         : <Text key={`${token.type}-${index}`} style={[styles.body, tokenStyle(token, styles)]}>{token.text}</Text>)}
