@@ -1,0 +1,65 @@
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { classifyPreRoute, firstUrl, guardPageClaims, pageReadFailedReply, wantsLinkRead } from "./pre_route.ts";
+
+Deno.test("a file request routes straight to the document skill, before any model chooses", () => {
+  const route = classifyPreRoute("اعمل لي ملف Word فيه مقال عن فوائد المشي الصباحي");
+  assertEquals(route, { kind: "document", fileKind: "docx" });
+  assertEquals(classifyPreRoute("محتاج مستند PDF عن الخطة"), { kind: "document", fileKind: "pdf" });
+});
+
+Deno.test("a link the person wants read routes to the reader, and a bare link counts", () => {
+  assertEquals(classifyPreRoute("لخص لي https://openai.com/news"), { kind: "link", url: "https://openai.com/news" });
+  assertEquals(classifyPreRoute("https://openai.com/news"), { kind: "link", url: "https://openai.com/news" });
+  assertEquals(classifyPreRoute("summarize https://example.com/post"), { kind: "link", url: "https://example.com/post" });
+});
+
+Deno.test("a link mentioned in passing is not a read request", () => {
+  assertEquals(wantsLinkRead("ده لينك شركتي على https://example.com وكنت عايز أعرف رأيك في الاسم"), null);
+  assertEquals(classifyPreRoute("إزاي أطبخ رز؟"), null);
+  assertEquals(classifyPreRoute("صباح الخير"), null);
+});
+
+Deno.test("a file request that also carries a link still makes the file", () => {
+  const route = classifyPreRoute("لخص https://example.com/a واعمل لي ملف Word بيه");
+  assertEquals(route, { kind: "document", fileKind: "docx" });
+});
+
+Deno.test("the link is trimmed of trailing punctuation", () => {
+  assertEquals(firstUrl("شوف https://example.com/news."), "https://example.com/news");
+  assertEquals(firstUrl("مفيش رابط هنا"), null);
+});
+
+Deno.test("a read that returned empty is replaced whole: no page content, and it says the read failed", () => {
+  // What the model would have written from memory. None of it may survive.
+  const invented = "أخبار OpenAI اليوم: أعلنت الشركة عن نموذج جديد وشراكات مع عدة بنوك، وأكدت أن الإيرادات تضاعفت.";
+  const guarded = guardPageClaims(invented, { url: "https://openai.com/news", readOk: false });
+  assertEquals(guarded, pageReadFailedReply("https://openai.com/news", true));
+  for (const fragment of ["نموذج جديد", "شراكات", "الإيرادات"]) {
+    assertEquals(guarded.includes(fragment), false, `invented content survived: ${fragment}`);
+  }
+  assert(guarded.includes("https://openai.com/news"));
+  assert(guarded.includes("مقدرتش أفتح"));
+  assert(guarded.includes("ذاكرتي"));
+});
+
+Deno.test("an empty read with an empty reply is still the failure sentence", () => {
+  const guarded = guardPageClaims("", { url: "https://example.com/x", readOk: false });
+  assertEquals(guarded.includes("مقدرتش أفتح"), true);
+});
+
+Deno.test("a real read keeps the summary, and a turn with no link is left alone", () => {
+  const summary = "الصفحة عن أخبار الشركة.\n\nالمصدر: https://openai.com/news";
+  assertEquals(guardPageClaims(summary, { url: "https://openai.com/news", readOk: true }), summary);
+  assertEquals(guardPageClaims("إزاي أطبخ رز", { url: null, readOk: false }), "إزاي أطبخ رز");
+});
+
+Deno.test("the English failure sentence exists for a turn written in English", () => {
+  const words = pageReadFailedReply("https://example.com/x", false);
+  assert(words.includes("could not open"));
+  assert(words.includes("invention"));
+});
+
+Deno.test("a read that claims success but came back empty is treated as a failed read", () => {
+  const guarded = guardPageClaims("", { url: "https://example.com/x", readOk: true, arabic: true });
+  assertEquals(guarded, pageReadFailedReply("https://example.com/x", true));
+});

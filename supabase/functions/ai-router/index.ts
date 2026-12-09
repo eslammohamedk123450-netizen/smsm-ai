@@ -75,6 +75,7 @@ import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentPr
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput, type RegisteredTool } from "./agent/tool_registry.ts";
 import { describeRoutingConflicts, gateToolSurface } from "./agent/routing_policy.ts";
 import { plannerSkillTools, SKILL_STEP_LABELS } from "./agent/skill_tools.ts";
+import { classifyPreRoute, guardPageClaims, wantsLinkRead } from "./agent/pre_route.ts";
 
 // The skills tree (../skills) is imported on the first tool call that needs it, never at boot: the
 // PDF writer behind it needs npm pdf-lib and fontkit, and a problem there must cost one skill call
@@ -124,6 +125,31 @@ async function finalizeFileReply(
     }
   }
   return guardFileClaims(content, files, userText, { attempted });
+}
+
+/**
+ * The link reader, called directly. Same skill the dispatcher would run; the difference is that no
+ * model decides whether to call it. A read that fails or comes back empty says so, and the caller
+ * must never let a summary stand in for it.
+ */
+async function runLinkRead(url: string, supabase: any, userId: string): Promise<{ ok: boolean; text: string }> {
+  try {
+    const [runner, llm] = await Promise.all([
+      import("./skills/runner.ts"),
+      import("./skills/lib/llm.ts"),
+    ]);
+    const result = await runner.runSkill("reading.link_summary", { url }, {
+      supabase,
+      userId,
+      llm: (options: any) => llm.providerCompletion(supabase, options),
+      log: (event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "ai-router", skill: true, ...event })),
+    });
+    const text = String(result.text ?? "").trim();
+    return { ok: result.ok === true && text.length > 0, text };
+  } catch (error) {
+    console.error(JSON.stringify({ fn: "ai-router", link_read_failed: String(error).slice(0, 200) }));
+    return { ok: false, text: "" };
+  }
 }
 
 let skillRegistryPromise: Promise<typeof import("./skills/registry.ts") | null> | null = null;
@@ -1108,12 +1134,13 @@ async function handleRequest(req: Request): Promise<Response> {
     info: Record<string, unknown> = {},
     eventSummary = "deterministic_response",
     status: "success" | "error" = "success",
+    steps: Array<{ task: string; status: "pending" | "running" | "completed" | "failed" }> = [],
   ): Promise<Response> => {
     const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, null, text);
     await recordEvent(null, status, eventSummary);
     const responseInfo = { ...info, user_metadata: userMetadata };
     await finishAiRequest("completed", messageId, messageId ? null : text, responseInfo);
-    if (streamRequested) return sseTextResponse(text, responseInfo, req);
+    if (streamRequested) return sseTextResponse(text, responseInfo, req, steps);
     return jsonResponse({ ...responseInfo, response: { choices: [{ message: { role: "assistant", content: text } }] } }, 200, req);
   };
 
@@ -1161,6 +1188,45 @@ async function handleRequest(req: Request): Promise<Response> {
   const identityAnswer = !basicChatOnly && !internalBrainCall && trustedAttachments.length === 0 ? getIdentityAnswer(latestUserMessage) : null;
   if (identityAnswer) {
     return respondDeterministically(identityAnswer, { billing: null }, "identity_question");
+  }
+
+  // The deterministic pre-route, before any model chooses a tool. Two requests have one right
+  // answer: a request for a downloadable file goes to the document skill, a link the person wants
+  // read goes to the reader. The planner was given both skills and still answered in prose with
+  // formatting advice, so it no longer gets the choice. No model decides here; a model only writes
+  // the document text or the summary, and the link path refuses to summarise a page it did not read.
+  const preRoute = internalBrainCall ? null : classifyPreRoute(latestUserMessage);
+  if (preRoute) {
+    const steps: Array<{ task: string; status: "running" | "completed" | "failed" }> = [];
+    const onPreRouteStep = (step: string, status: "running" | "completed" | "failed") => {
+      steps.push({ task: step, status });
+    };
+    if (preRoute.kind === "document") {
+      const guarded = await finalizeFileReply("", latestUserMessage, supabase, user.id, onPreRouteStep);
+      const text = guarded.text.trim() || (isArabic(latestUserMessage)
+        ? "مقدرتش أجهّز الملف، ومش هأقول إنه اتعمل."
+        : "I could not build the file, and I will not claim it exists.");
+      const made = /https?:\/\//iu.test(text);
+      return respondDeterministically(
+        text,
+        { billing: null, pre_route: "document" },
+        made ? "pre_route:document" : "pre_route:document_failed",
+        made ? "success" : "error",
+        steps,
+      );
+    }
+    const arabic = isArabic(latestUserMessage);
+    const read = await runLinkRead(preRoute.url, supabase, user.id);
+    const source = arabic ? `المصدر: ${preRoute.url}` : `Source: ${preRoute.url}`;
+    const text = guardPageClaims(read.ok ? `${read.text}\n\n${source}` : "", { url: preRoute.url, readOk: read.ok, arabic });
+    steps.push({ task: arabic ? "قراءة الرابط" : "Reading the link", status: read.ok ? "completed" : "failed" });
+    return respondDeterministically(
+      text,
+      { billing: null, pre_route: "link" },
+      read.ok ? "pre_route:link" : "pre_route:link_read_failed",
+      read.ok ? "success" : "error",
+      steps,
+    );
   }
 
   // The vault, in plain chat too. A person asking about his own vault is asking about a fact the
@@ -3810,6 +3876,10 @@ ${evidenceDigest}`]
       ? { ...selected, inputTokens: plannerInputTokens + summarizerInputTokens, outputTokens: plannerOutputTokens + summarizerOutputTokens }
       : null;
     content = guardFileClaims(content, producedFiles, latestUserMessage).text;
+    // A link turn that reached the loop was not read: any summary of it would be invention, so the
+    // reply is the failure sentence instead. (The pre-route normally answers these before the loop;
+    // this is the belt for every other path into it.)
+    content = guardPageClaims(content, { url: wantsLinkRead(latestUserMessage), readOk: false, arabic: isArabic(latestUserMessage) });
     // The summarizer and the reviewer both rewrite `content`; a refusal must survive them, so it is
     // re-applied last, right before the reply is stored and streamed.
     if (noToolCompletion) content = NO_TOOL_WORDS;
@@ -4270,6 +4340,9 @@ ${evidenceDigest}`]
               fullContent = fileGuard.text;
             }
           }
+          // The same guard on the plain-chat path: a link turn that got this far was not read, and a
+          // summary written from memory is invention that reads like an answer.
+          fullContent = guardPageClaims(fullContent, { url: wantsLinkRead(latestUserMessage), readOk: false, arabic: isArabic(latestUserMessage) });
           const messageId = await persistAssistant(supabase, conversationId, user.id, billingTaskId, activeCandidate, fullContent);
           await logMessageModel({
             messageId,
@@ -4468,5 +4541,5 @@ import {
 } from "../_shared/composio.ts";
 import { argumentRefusalReply, buildApprovalPreview, prepareApprovedPayload, previewEnvelope, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
 import { isLiveFactQuery, isWebSearchRequest, readTavilyApiKey, runTavilySearch, searchQueryFromMessage } from "../_shared/tavily.ts";
-import { chatRouteCanWrite, deliverViaSkill, fileRouteInstruction, guardFileClaims, hasSandboxLink, removeSandboxLinks, requestedFileKind, type RealFile } from "./file_delivery.ts";
+import { chatRouteCanWrite, deliverViaSkill, fileRouteInstruction, guardFileClaims, hasSandboxLink, isArabic, removeSandboxLinks, requestedFileKind, type RealFile } from "./file_delivery.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
