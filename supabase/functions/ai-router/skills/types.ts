@@ -125,6 +125,16 @@ export interface SkillSpec {
   /** model runner only: length past which the skill refuses in words instead of cutting text. */
   maxInput?: number;
   run?: (input: Record<string, unknown>, ctx: SkillContext) => Promise<SkillResult>;
+  /**
+   * How far a call may go, in the family's own words. Read by the loop's skill surface and applied
+   * unchanged: `act` runs, `ask` stops for a confirmation that names the exact object, `hand_back`
+   * never runs from the loop. A family that declares nothing is treated as `ask`.
+   */
+  tier?: "act" | "ask" | "hand_back";
+  /** The same decision in the older shape: a write that needs his yes before it runs. */
+  requiresApproval?: boolean;
+  /** The exact call the family's executor makes, for the expanded step on screen. */
+  toolPath?: string;
   /** Where in the Studio repo this came from. */
   source: string;
   status: SkillStatus;

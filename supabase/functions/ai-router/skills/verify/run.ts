@@ -86,6 +86,7 @@ function parseJunit(xml: string): Case[] {
 const LANE_TEST_FILES = [
   "families/github_test.ts",
   "families/content.test.ts",
+  "families/site_test.ts",
   "families/integrations_test.ts",
   "gmail/gmail.test.ts",
   "gmail/wiring.test.ts",
