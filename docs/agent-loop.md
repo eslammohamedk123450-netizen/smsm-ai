@@ -1,0 +1,85 @@
+# The staged agent loop
+
+`supabase/functions/ai-router/agent/staged_loop.ts` is the agent loop we own: five stages, no
+framework, no external engine, and no provider or connector call made from inside the loop.
+
+It exists because `agent/loop.ts` and `agent/executor.ts` are quarantined: they send mail and create
+calendar events with raw environment tokens, with no permission tier and no approval. The staged
+loop never imports them, never holds a key, and never reaches a connector by itself. Everything it
+can touch is injected by the caller:
+
+- the **skill surface** (`live_skills.ts`): the live skills, and `runSkill`;
+- the **model** (`LoopModel`): one function, called three times at most;
+- the **connected-app call**: the reviewed, slug-scoped path, when it exists.
+
+## The stages
+
+| Stage | Model calls | What it decides | What it is not allowed to do |
+| --- | --- | --- | --- |
+| understand | 1 | What the request is asking for, in one line, and whether it is too vague to act on. | Answer the request, call a tool, promise anything for later, name a skill. |
+| plan | 1 | The ordered steps that reach the goal, from the live skill ids and the connected-app integrations the request named. | Run anything, name a skill that is not live, name an integration that is not connected, plan more than 4 steps, invent a recipient, a name, a date or a subject. |
+| act | 0 | Nothing. It runs the planned steps in order, behind the permission gate. | Retry a failed call, run a step the plan did not name, run a write without approval, run a hand-back at all. |
+| verify | 0 | Whether the ledger supports what is about to be said. | Be satisfied by the model's word. Ask a model anything. Treat a tool's failure as a success. |
+| report | 1 | The words the user reads, from the ledger only. | Add a fact, a name, a number, a link or a claim that is not in the ledger. Its output is checked again before it is returned. |
+
+The gate runs **twice**: once on the understanding, before anything is planned (so a delete, share,
+invite, payment or credential change is handed back without spending a plan step), and once per
+connected-app step in the act stage, where the approval state is read.
+
+## The three permission outcomes
+
+Every connected-app step goes through `_shared/integration_policy.ts`:
+
+- `act` — a read of his own data. It runs.
+- `ask` — anything that writes, sends or creates. The loop **stops** and returns
+  `status: "needs_approval"` with the exact integration, tool and input payload, and the words he is
+  approving. Nothing is executed, and the ledger stays empty for that step.
+- `hand_back` — delete, share, invite, spend, or a settings or credential change. The loop returns
+  `status: "handed_back"` with the policy's own steps for him, and never calls a tool.
+
+A write the policy cannot classify never runs: it comes back as `status: "refused"`.
+
+## The bounds
+
+| Bound | Value | What happens when it is reached |
+| --- | --- | --- |
+| model calls | 3 | The stage that wanted a fourth call fails the turn in words. |
+| actions | 4 | The loop stops and names the steps it did not run. |
+| plan steps | 4 | The plan is refused as invalid; it is never trimmed silently. |
+| wall clock | 45 s | Checked before every model call and every action; the turn ends in words with what was done and what was not. |
+
+The caller can lower any of them per turn. Nothing the model says can raise them.
+
+## The stop condition
+
+The loop does not stop because the model says it is done. It stops when:
+
+1. every planned step has an observation and the guard has passed — `answered`;
+2. the gate says ask or hand back — `needs_approval` / `handed_back`;
+3. a cap or the clock is reached — `failed` with `action_cap`, `model_cap` or `timed_out`;
+4. a step has no observation, or the words claim something no observation proves — `failed` with
+   `unverified`.
+
+## Honest failure
+
+- A skill that returns `ok: false` is recorded as `failed` and its own words are kept verbatim.
+- A skill that returns nothing usable (`ok: true`, no text, no file) is `failed`, not empty success.
+- A connected-app reply that does not carry a recognised `{ok, evidence}` shape is a failure, not a
+  success: the loop never guesses evidence from a payload.
+- The report is appended with `ما تمّش: <tool> — <its own words>` for any failure the model did not
+  mention.
+- If the words claim a file, an email, an event, an update or a delete that no observation proves,
+  the model's text is **thrown away** and the answer is rebuilt from the ledger alone
+  (`honestAnswer`).
+
+## The seam that will move
+
+`live_skills.ts` is the only file that knows about the skill registry. At this commit "live" means
+`SKILLS` and "blocked" means `CATALOG_ONLY` (`design.website`, `montage.render`). When the catalog
+gate lands, `live()` reads the gate's live set and nothing else in the loop changes.
+
+## Tests
+
+`staged_loop_test.ts`: nine scenarios, a scripted fake model and a fake surface, no key and no
+network. Each one was checked by mutation: removing the behaviour it asserts makes that test fail
+(see the mutation table in the lane report).
