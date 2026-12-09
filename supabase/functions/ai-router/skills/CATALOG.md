@@ -4,7 +4,7 @@ Every skill that came out of the Studio source, with where it came from and whet
 call it today. Generated from `registry.ts` (`skillCatalog()`), so this table cannot drift from the
 code: re-run `deno run --allow-read --allow-write --allow-env --node-modules-dir=auto _gen_catalog.ts`.
 
-Callable today: **46**. Catalogued but not wired: **2**.
+Callable today: **51**. Catalogued but not wired: **2**.
 
 | # | skill | family | runner | status | Studio source | needs |
 |---|-------|--------|--------|--------|----------------|-------|
@@ -54,5 +54,10 @@ Callable today: **46**. Catalogued but not wired: **2**.
 | 44 | `gmail.mark_read` | gmail | job | ported | `skills/gmail/skills.ts` | — |
 | 45 | `gmail.mark_unread` | gmail | job | ported | `skills/gmail/skills.ts` | — |
 | 46 | `gmail.forward_as_draft` | gmail | job | ported | `skills/gmail/skills.ts` | — |
-| 47 | `design.website` | design | job | needs_adaptation | `supabase/functions/site-builder/index.ts (975 lines) + agent/bridge.ts#build_website` | site_builder_jobs table; preview + publish storage paths; the consent-and-price gate in bridge.ts |
-| 48 | `montage.render` | montage | job | needs_adaptation | `supabase/functions/montage/index.ts + montage-worker/index.ts + _shared/montage/*` | DAYTONA_API_KEY for the account that holds the suly-montage-v1 snapshot (Polt's account today); a montage_jobs queue on this project's credit model (Studio used profiles.credit_balance); the montage + montage-worker functions deployed |
+| 47 | `gmail.unread` | gmail | job | ported | `skills/gmail/skills.ts` | — |
+| 48 | `gmail.from_sender` | gmail | job | ported | `skills/gmail/skills.ts` | — |
+| 49 | `gmail.with_attachments` | gmail | job | ported | `skills/gmail/skills.ts` | — |
+| 50 | `gmail.find` | gmail | job | ported | `skills/gmail/skills.ts` | — |
+| 51 | `gmail.read_message` | gmail | job | ported | `skills/gmail/skills.ts` | — |
+| 52 | `design.website` | design | job | needs_adaptation | `supabase/functions/site-builder/index.ts (975 lines) + agent/bridge.ts#build_website` | site_builder_jobs table; preview + publish storage paths; the consent-and-price gate in bridge.ts |
+| 53 | `montage.render` | montage | job | needs_adaptation | `supabase/functions/montage/index.ts + montage-worker/index.ts + _shared/montage/*` | DAYTONA_API_KEY for the account that holds the suly-montage-v1 snapshot (Polt's account today); a montage_jobs queue on this project's credit model (Studio used profiles.credit_balance); the montage + montage-worker functions deployed |

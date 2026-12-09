@@ -30,6 +30,8 @@ function validate(id: string, input: Record<string, unknown>): string | null {
     const n = (v: unknown) => (Array.isArray(v) ? v.filter((x) => String(x).trim()).length : 0);
     if (n(input.add_label_ids) + n(input.remove_label_ids) === 0) return "missing:add_label_ids_or_remove_label_ids";
   }
+  const extra = skill.check?.(input);
+  if (extra) return extra;
   const name = String(input.file_name ?? "");
   if (name && /[\\/]|\.\./.test(name)) return "bad_file_name";
   return null;
@@ -114,6 +116,11 @@ export async function runGmailSkill(id: string, input: Record<string, unknown>, 
       return { ok: true, text: list.length ? lines.join("\n") : "This message has no attachments.", data: list };
     }
     case "gmail.search":
+    case "gmail.unread":
+    case "gmail.from_sender":
+    case "gmail.with_attachments":
+    case "gmail.find":
+    case "gmail.read_message":
     case "gmail.read_thread":
     case "gmail.download_attachment":
       return { ok: true, text: `${UNTRUSTED}\n${clip(res.data)}`, data: res.data };
