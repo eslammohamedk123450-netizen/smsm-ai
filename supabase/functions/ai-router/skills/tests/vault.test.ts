@@ -195,8 +195,11 @@ Deno.test("vault.list and vault.request_secret: the planner reaches them the way
   for (const id of ["vault.list", "vault.request_secret", "vault.request_permission"]) {
     const tool = byName.get(id);
     assert(tool, `${id} is offered to the planner`);
-    assertEquals(tool!.effect, "read", `${id} cannot change anything outside the vault`);
-    assertEquals(tool!.requiresApproval, false, `${id} needs no approval envelope`);
+    // The link request is the one that carries a capability, so it is the one that stops for a
+    // confirmation; listing and asking for a permission change nothing outside the vault.
+    const linkRequest = id === "vault.request_secret";
+    assertEquals(tool!.effect, linkRequest ? "write" : "read", `${id} carries the right effect`);
+    assertEquals(tool!.requiresApproval, linkRequest, `${id} carries the right approval envelope`);
     assert(tool!.description.length >= 20);
   }
   assertEquals(getSkill("vault.request_secret")?.family, "vault");
@@ -222,7 +225,7 @@ Deno.test("vault.list: no skill in the family takes a stored value as input", ()
   const family = SKILLS.filter((skill) => skill.family === "vault");
   assertEquals(family.length, 3);
   for (const skill of family) {
-    assertEquals(skill.effect, "read");
+    assertEquals(skill.effect, skill.id === "vault.request_secret" ? "write" : "read");
     const props = Object.keys((skill as { props?: Record<string, unknown> }).props ?? {});
     assert(!props.some((key) => /value|secret_value|plaintext/i.test(key)), `${skill.id} takes no value as input`);
   }

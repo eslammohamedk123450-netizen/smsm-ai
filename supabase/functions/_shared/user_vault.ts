@@ -360,12 +360,13 @@ export const userVaultTools = [
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
-    // Creating a link has no external effect: it writes one expiring row, and
-    // the user still has to open it and type the value themselves.
+    // A link is a capability, not a read: once it exists, anyone holding it can put a secret into
+    // the person's vault. It writes one expiring row and hands back a url, so it is a write, and
+    // the loop stops at a preview before anything is minted.
     name: "vault.request_secret",
     description: "أنشئ رابطًا صالحًا لمرة واحدة ليضيف المستخدم سرًا بنفسه بدل كتابته في المحادثة.",
-    effect: "read" as const,
-    requiresApproval: false,
+    effect: "write" as const,
+    requiresApproval: true,
     inputSchema: {
       type: "object",
       required: ["slot_key", "label", "allowed_actions"],

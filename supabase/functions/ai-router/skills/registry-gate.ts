@@ -1258,7 +1258,7 @@ export const SKILL_GATE: GateFile = {
     },
     {
       "id": "vault.list",
-      "fingerprint": "99d5c94f412cff9ba12c9dafee3e12623de05dee3f58756c5abb1fa1bcd5dc20",
+      "fingerprint": "8034fe796caafa009b01dc67509c6d0d2b0f9864ddff89f23e1280f9042b0261",
       "tests": [
         "vault.list: shows scope and usage, and hands the model no value",
         "vault.list: an empty vault says so, and still points at the safe way to add one",
@@ -1274,7 +1274,7 @@ export const SKILL_GATE: GateFile = {
     },
     {
       "id": "vault.request_secret",
-      "fingerprint": "16d4b94eba1ce675e1ef191a20204db6b6f7e4390852a6aed9ef8faaa99e9691",
+      "fingerprint": "b793ff4e2aeef8d064871a207bd328f2d4ebab764783eaea8da04052bfe50d9b",
       "tests": [
         "vault.request_secret: mints a one-use link and hands over the url",
         "vault.request_secret: a bad ceiling or lifetime is refused before any link is minted",
@@ -1288,7 +1288,7 @@ export const SKILL_GATE: GateFile = {
     },
     {
       "id": "vault.request_permission",
-      "fingerprint": "8a20cb6161ae5c1f65d903704e0b665e1a9d5cb9140bfc11e17385cb2a184a0d",
+      "fingerprint": "e4f79caf593b3201b5796b1fe484221cd2d9f3774953363e41ebc77e9c7e83d0",
       "tests": [
         "vault.request_permission: asks, and leaves the answer to the user"
       ],

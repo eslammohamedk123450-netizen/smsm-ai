@@ -282,10 +282,10 @@ Deno.test("a vault ask reaches the planner as vault tools, and a password questi
   assert(vaultAsk.includes("vault.list"), "a vault ask must offer vault.list");
   assert(vaultAsk.includes("vault.request_secret"), "a vault ask must offer the link request");
   const link = plannerSkillTools("ضيف مفتاح API جديد").find((tool) => tool.name === "vault.request_secret");
-  // The vault's three skills are declared effect "read": minting a link writes one expiring row
-  // and the person types the value in themselves, so the loop does not stop for a confirmation.
-  assertEqual(link?.requiresApproval, false, "minting a link is declared a read, so it does not stop for approval");
-  assertEqual(link?.effect, "read", "the vault link request must stay a read effect");
+  // A link is a capability: it writes one expiring row and hands back a url that can put a secret
+  // into the person's vault, so the loop stops at a preview before it mints anything.
+  assertEqual(link?.requiresApproval, true, "asking for a secret must stop for a confirmation");
+  assertEqual(link?.effect, "write", "the link request is a write");
   const offered = offeredSkillIds();
   for (const id of ["vault.list", "vault.request_secret", "vault.request_permission"]) {
     assert(offered.includes(id), `${id} must be offered once the family is open`);

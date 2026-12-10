@@ -151,7 +151,10 @@ export const VAULT_SKILLS: SkillSpec[] = [
       "أنشئ رابطًا قصير العمر صالحًا لمرة واحدة ليضيف المستخدم سرًا بنفسه في الخزنة بدل كتابته في المحادثة. الرابط يحدد ما يُسمح باستخدام السر فيه وبأي حد أقصى للاستخدام.",
     runner: "llm",
     effect: declared("vault.request_secret").effect,
-    tier: "act",
+    // Approve, not act: a link is a capability. The loop shows the preview and mints nothing
+    // until the person confirms, and the registry refuses a write that is not approval-gated.
+    requiresApproval: declared("vault.request_secret").requiresApproval,
+    tier: "approve",
     props: {
       slot_key: str("اسم قصير للسر بحروف إنجليزي صغيرة وأرقام، من غير مسافات."),
       label: str("اسم يقرأه المستخدم ويوصف السر، زي «مفتاح خدمة البحث»."),

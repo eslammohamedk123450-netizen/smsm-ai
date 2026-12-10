@@ -167,11 +167,10 @@ Deno.test("the vault door opens on a vault ask and stays shut on a password ques
     assertEquals(got.length, 0, `${text} offered ${got.join(",")}`);
   }
   const link = plannerSkillTools("ضيف مفتاح API جديد").find((tool) => tool.name === "vault.request_secret");
-  // All three vault skills are declared effect "read": minting a link writes one expiring row and
-  // the person types the value themselves, so the loop does not stop for a confirmation first.
-  // Flipping this to an approval step is an effect change, not a test change.
-  assertEquals(link?.requiresApproval, false, "minting a link is declared a read, so it does not stop for approval");
-  assertEquals(link?.effect, "read");
+  // A link is a capability: it writes one expiring row and hands back a url that can put a secret
+  // into the person's vault, so the loop stops at a preview before it mints anything.
+  assertEquals(link?.requiresApproval, true, "asking for a secret must stop for a confirmation");
+  assertEquals(link?.effect, "write");
   assertEquals(FAMILY_OFFERS.vault.skills.length, 3);
   for (const id of FAMILY_OFFERS.vault.skills) {
     assert(isSkillTool(id), `${id} is offered but the registry cannot run it`);
