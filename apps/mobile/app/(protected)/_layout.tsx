@@ -12,7 +12,8 @@ export default function ProtectedLayout() {
   const { user, status, configurationError } = useAuth();
   const { colors } = useSulyTheme();
   // Signup is invite-only: an account that signed in without an invite exists, but nothing behind
-  // this layout is open to it. `null` means the question failed, which must not lock anybody out.
+  // this layout is open to it. `null` is "still asking"; a question that fails resolves to
+  // "admitted", because a network blip must never lock somebody out of their own account.
   const [admitted, setAdmitted] = useState<boolean | null>(null);
   // The last answer and the account it belongs to. A token refresh re-emits the same person, and
   // re-checking must never blank the screen under a running turn: that is how a sent message looked
@@ -31,12 +32,13 @@ export default function ProtectedLayout() {
     void readAdmission()
       .then((value) => {
         if (!active) return;
-        // A failed read is not an answer: keep the last one for this account instead of caching it.
-        if (value === null) { setAdmitted(admissionWhileChecking(admissionRef.current, userId)); return; }
+        // A failed read is not an answer: keep the last one for this account. With no answer yet,
+        // it opens rather than locking somebody out of their own account.
+        if (value === null) { setAdmitted(admissionWhileChecking(admissionRef.current, userId) ?? true); return; }
         admissionRef.current = { userId, admitted: value };
         setAdmitted(value);
       })
-      .catch(() => { if (active) setAdmitted(admissionWhileChecking(admissionRef.current, userId)); });
+      .catch(() => { if (active) setAdmitted(admissionWhileChecking(admissionRef.current, userId) ?? true); });
     return () => { active = false; };
   }, [userId]);
 
