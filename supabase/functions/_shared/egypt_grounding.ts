@@ -327,7 +327,7 @@ export async function egyptPriceSearch(query: string, apiKey: string, fetchImpl:
     if (!response.ok) return [];
     const payload = await response.json().catch(() => null) as Record<string, any> | null;
     const rows = Array.isArray(payload?.results) ? payload!.results : [];
-    return rows.slice(0, 4).map((row: Record<string, unknown>) => ({
+    const candidates = rows.map((row: Record<string, unknown>) => ({
       title: String(row.title ?? "").slice(0, 160),
       url: String(row.url ?? ""),
       snippet: String(row.content ?? "").replace(/\s+/gu, " ").slice(0, 400),
@@ -340,8 +340,11 @@ export async function egyptPriceSearch(query: string, apiKey: string, fetchImpl:
       .filter((hit: EgyptPriceHit) => PRICE_IN_TEXT.test(hit.snippet))
       // Freshest first: a page that states its date sorts above one that does
       // not, and above an older page. A 2024 article must not lead the block.
-      .sort((left: EgyptPriceHit, right: EgyptPriceHit) => dateRank(right.snippet) - dateRank(left.snippet))
-      .slice(0, 4);
+      .sort((left: EgyptPriceHit, right: EgyptPriceHit) => dateRank(right.snippet) - dateRank(left.snippet));
+    // A number the person can date beats a number they cannot: when the search
+    // returns any dated price, the undated ones stay out of the block.
+    const datedHits = candidates.filter((hit: EgyptPriceHit) => dateRank(hit.snippet) > 0);
+    return (datedHits.length ? datedHits : candidates).slice(0, 4);
   } catch {
     return [];
   }
@@ -420,13 +423,13 @@ export async function buildEgyptGrounding(input: {
     const freshest = hits.find((hit) => snippetDate(hit.snippet));
     const freshestAge = freshest ? ageInDays(dateRank(freshest.snippet), new Date()) : -1;
     const staleEvidenceLines = freshest && freshestAge > 21
-      ? [`أحدث تاريخ ظاهر في المقتطفات هو ${snippetDate(freshest.snippet)}، يعني مش من النهاردة. قول الرقم زي ما هو، وبعده قول إن ده أحدث سعر متاح ليك من التاريخ اللي ظاهر قدامك.`]
+      ? [`أحدث تاريخ ظاهر في المقتطفات هو ${snippetDate(freshest.snippet)}، يعني مش من النهاردة. لو ذكرت رقم المصدر اللي جنبه [تاريخ الخبر في المقتطف: ${snippetDate(freshest.snippet)}]، قول معاه بالحرف: «أحدث سعر لقيته منشور من ${snippetDate(freshest.snippet)}». وأي رقم من مقتطف جنبه [المقتطف ده مالوش تاريخ]، قوله من غير تاريخ خالص.`]
       : [];
     const block = [
       "## بيانات مصر (أسعار من بحث حي، دي مقتطفات من مواقع مصرية، انقل الرقم مع مصدره)",
       ...hits.map((hit, index) => {
         const dated = snippetDate(hit.snippet);
-        return `${index + 1}. ${hit.title} — ${hit.snippet} (${hit.url})${dated ? ` [تاريخ الخبر في المقتطف: ${dated}]` : ""}`;
+        return `${index + 1}. ${hit.title} — ${hit.snippet} (${hit.url})${dated ? ` [تاريخ الخبر في المقتطف: ${dated}]` : " [المقتطف ده مالوش تاريخ]"}`;
       }),
       "لو الرقم موجود تحت، اكتبه في أول سطر ومعاه اسم الموقع اللي قاله. ممنوع تعرض تدور عليه تاني، وممنوع تسأل لو عايز بحث، وممنوع تقول إن الرقم مش معاك: الرقم قدامك، فقوله.",
       "لو الأرقام مختلفة بين المصادر، قول إن الأرقام مختلفة واذكر المدى مع اسم الموقع مرة واحدة.",

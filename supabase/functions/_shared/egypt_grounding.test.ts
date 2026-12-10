@@ -235,7 +235,22 @@ Deno.test("price block: when everything found is weeks old, the answer says how 
     grounding!.block.includes("أحدث تاريخ ظاهر في المقتطفات هو 29 أبريل 2026"),
     "stale evidence must be named as the newest available, with its date",
   );
-  assert(grounding!.block.includes("قول الرقم زي ما هو"), "the number still comes first, the age follows it");
+  assert(
+    grounding!.block.includes("«أحدث سعر لقيته منشور من 29 أبريل 2026»"),
+    "the user-facing sentence must be given complete with its date, not as a pointer to the block",
+  );
+  assert(
+    !grounding!.block.includes("ظاهر قدامك"),
+    "no phrase may describe the block to the model: it gets copied into the answer",
+  );
+  assert(
+    grounding!.block.includes("قول معاه بالحرف"),
+    "the date sentence is bound to the source that carries the date",
+  );
+  assert(
+    !grounding!.block.includes("ظاهر قدامك"),
+    "no phrase may describe the block to the model: it gets copied into the answer",
+  );
 });
 
 Deno.test("price block: evidence dated today carries no staleness line", async () => {
@@ -252,4 +267,28 @@ Deno.test("price block: evidence dated today carries no staleness line", async (
   });
   assert(grounding?.kind === "price", "the price block must be built");
   assert(!grounding!.block.includes("أحدث تاريخ ظاهر"), "fresh evidence must not be hedged");
+});
+
+Deno.test("price search: a dated price wins over an undated one", async () => {
+  const hits = await egyptPriceSearch("بكام كيلو اللحمة النهاردة؟", "test-key", fakeFetch({
+    tavily: {
+      results: [
+        { title: "أسعار اللحوم", content: "اللحوم الطازجة وصلت 414 جنيه للكيلو", url: "https://cairo24.com/2426054" },
+        { title: "سعر اللحمة البلدي", content: "البلدي بـ270 جنيه اليوم الأربعاء 18 ديسمبر 2024", url: "https://darelhilal.com/News/2722140.aspx" },
+      ],
+    },
+  }));
+  assert(hits.length === 1, `expected only the dated hit, got ${hits.length}`);
+  assert(hits[0].url.includes("darelhilal"), "the dated source must survive");
+});
+
+Deno.test("price search: an undated price is still used when nothing is dated", async () => {
+  const hits = await egyptPriceSearch("بكام كيلو اللحمة النهاردة؟", "test-key", fakeFetch({
+    tavily: {
+      results: [
+        { title: "أسعار اللحوم", content: "اللحوم الطازجة وصلت 414 جنيه للكيلو", url: "https://cairo24.com/2426054" },
+      ],
+    },
+  }));
+  assert(hits.length === 1, "a price with no date is better than no price");
 });
