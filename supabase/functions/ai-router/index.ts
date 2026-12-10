@@ -3382,54 +3382,9 @@ async function handleRequest(req: Request): Promise<Response> {
       return rows;
     };
     const newestEvidenceDate = (): SourceDate | null => newestEvidenceDateFromEvidence(agentEvidence);
-    const describeEvidenceSources = (): string => {
-      // A search result is only useful to the planner if the planner can read it.
-      // Dated rows go first, newest first, but an undated source and the search
-      // provider's own synthesized answer are still included: dropping them is
-      // what left the post-tool prompt empty for sources dated in Arabic or by
-      // month name, and the planner then answered from its own stale knowledge.
-      const dated: Array<{ row: string; date: string; clear: boolean }> = [];
-      const undated: string[] = [];
-      for (const entry of agentEvidence.slice(-2)) {
-        let parsed: unknown = null;
-        try { parsed = JSON.parse(entry.result); } catch { parsed = null; }
-        const data = asRecord(asRecord(parsed)?.data);
-        const answer = typeof data?.answer === "string" ? data.answer.replace(/\s+/g, " ").trim() : "";
-        if (answer && !searchAnswerCoversNothing(answer)) undated.push(`${entry.tool} answer | ${answer.slice(0, 400)}`);
-        const results = Array.isArray(data?.results) ? data!.results as Array<Record<string, unknown>> : [];
-        for (const item of results.slice(0, 8)) {
-          const title = typeof item.title === "string" ? item.title : "";
-          const content = typeof item.content === "string" ? item.content : "";
-          const hay = `${title} ${content.slice(0, 500)}`;
-          const published = typeof item.published_date === "string" && /^20\d{2}-\d{2}-\d{2}/.test(item.published_date) ? item.published_date.slice(0, 10) : "";
-          const found = collectSourceDates(hay);
-          const clearDate = found.find((candidate) => candidate.clear)?.date ?? "";
-          const ambiguousDate = found.find((candidate) => !candidate.clear)?.date ?? "";
-          const date = published || clearDate || ambiguousDate;
-          const clear = Boolean(published) || Boolean(clearDate);
-          const url = typeof item.url === "string" ? item.url : "";
-          // The outlet, because an answer that carries a date without saying who published it is
-          // still an answer the person cannot check.
-          const host = (() => {
-            try { return new URL(url).host.replace(/^www\./, ""); } catch { return ""; }
-          })();
-          // The row is written for an answer, not for a log: headline, outlet, date, and two or
-          // three sentences of the source's own text. A headline alone is called a headline.
-          const item0 = { outlet: host, title, content, url };
-          if (date) dated.push({ date, clear, row: formatEvidenceRow({ ...item0, date, clear }) });
-          else undated.push(formatUndatedEvidenceRow(item0));
-        }
-      }
-      if (dated.length === 0 && undated.length === 0) {
-        // Say it out loud instead of letting the planner answer from memory.
-        return "NO USABLE SOURCE: the search tool returned nothing usable for this question.";
-      }
-      // A date the page stated plainly outranks a bare numeric one, then newest first.
-      const orderedDated = dated
-        .sort((a, b) => (a.clear === b.clear ? 0 : a.clear ? -1 : 1) || (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
-        .map((entry) => entry.row);
-      return [...new Set([...orderedDated, ...undated])].slice(0, 6).join("\n");
-    };
+    // The sources block lives in agent/evidence_digest.ts: order, excerpt length and the headline-only
+    // rule are decided there, where they can be read and tested without the whole request.
+    const describeEvidenceSources = (): string => buildEvidenceDigest(agentEvidence);
     const agentStartedAt = Date.now();
     let lastPlannerFailureDetail: string | null = null;
     const plan = async (history: Array<{ role: string; content: string }>, tools: AgentTool[], step: number) => {
@@ -3493,7 +3448,7 @@ async function handleRequest(req: Request): Promise<Response> {
               "When sources disagree, use the most recent one and ignore older figures.",
               buildFreshnessInstruction(newestEvidenceDate(), todayInCairo()),
               ...(evidenceDigest
-                ? [`Sources the tool returned, newest first (date | outlet | headline | what the source says | url). Use the newest dated figure and name its date in the answer. For a question about what happened today or this week, every item you report carries its date and the outlet it came from, and an item marked undated is described as undated, never as recent:
+                ? [`Sources the tool returned, in the order the provider ranked them, most relevant first (date | outlet | headline | what the source says | url). The first three rows carry the full text of the source, the rest a headline and one sentence. Use the newest dated figure and name its date in the answer. For a question about what happened today or this week, every item you report carries its date and the outlet it came from, and an item marked undated is described as undated, never as recent:
 ${evidenceDigest}`]
                 : []),
             ]
@@ -5332,4 +5287,4 @@ import { argumentRefusalReply, buildApprovalPreview, prepareApprovedPayload, pre
 import { isWebSearchRequest, planWebSearch, readTavilyApiKey, runTavilySearch } from "../_shared/tavily.ts";
 import { chatRouteCanWrite, deliveredFile, deliverViaSkill, fileRouteInstruction, guardFileClaims, hasSandboxLink, isArabic, removeSandboxLinks, requestedFileKind, type RealFile } from "./file_delivery.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
-import { formatEvidenceRow, formatUndatedEvidenceRow } from "./agent/evidence_rows.ts";
+import { buildEvidenceDigest } from "./agent/evidence_digest.ts";

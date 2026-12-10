@@ -15,8 +15,14 @@ export type EvidenceItem = {
   outlet: string;
 };
 
-/** Two or three sentences. Long enough to say what happened, short enough to keep six rows readable. */
+/** Two or three sentences, for the rows an answer is written from. */
 export const EVIDENCE_EXCERPT_CHARS = 420;
+
+/**
+ * The rows past the third carry the headline and one sentence. Six full excerpts is paying for three
+ * items an answer will probably never mention; three full and three short is where the value stops.
+ */
+export const COMPACT_EXCERPT_CHARS = 150;
 
 /** Below this, the source gave no body text worth calling a summary. */
 const HEADLINE_ONLY_CHARS = 60;
@@ -65,9 +71,21 @@ export function excerptForAnswer(content: string, title: string): { text: string
   return { text: cutAtSentence(cleaned, EVIDENCE_EXCERPT_CHARS), headlineOnly: false };
 }
 
-function bodyFor(item: EvidenceItem): string {
+/** One sentence: the compact form, for the rows past the first three. */
+function firstSentence(text: string): string {
+  const window = text.slice(0, COMPACT_EXCERPT_CHARS);
+  const end = window.search(/[.؟!۔]/u);
+  if (end >= 20) return window.slice(0, end + 1).trim();
+  if (text.length <= COMPACT_EXCERPT_CHARS) return text;
+  return `${window.trim()}…`;
+}
+
+export type EvidenceRowOptions = { compact?: boolean };
+
+function bodyFor(item: EvidenceItem, options: EvidenceRowOptions): string {
   const { text, headlineOnly } = excerptForAnswer(item.content, item.title);
-  return headlineOnly ? "[headline only: the source gave no body text]" : text;
+  if (headlineOnly) return "[headline only: the source gave no body text]";
+  return options.compact ? firstSentence(text) : text;
 }
 
 function headFor(item: EvidenceItem, date: string): string {
@@ -75,11 +93,11 @@ function headFor(item: EvidenceItem, date: string): string {
 }
 
 /** `date | outlet | headline | what the source says | url`. The date is stated or the row says undated. */
-export function formatEvidenceRow(item: EvidenceItem & { date: string; clear: boolean }): string {
+export function formatEvidenceRow(item: EvidenceItem & { date: string; clear: boolean }, options: EvidenceRowOptions = {}): string {
   const date = `${item.date}${item.clear ? "" : " (numeric date, could be month/day)"}`;
-  return `${headFor(item, date)} | ${bodyFor(item)} | ${item.url}`;
+  return `${headFor(item, date)} | ${bodyFor(item, options)} | ${item.url}`;
 }
 
-export function formatUndatedEvidenceRow(item: EvidenceItem): string {
-  return `${headFor(item, "undated")} | ${bodyFor(item)} | ${item.url}`;
+export function formatUndatedEvidenceRow(item: EvidenceItem, options: EvidenceRowOptions = {}): string {
+  return `${headFor(item, "undated")} | ${bodyFor(item, options)} | ${item.url}`;
 }
