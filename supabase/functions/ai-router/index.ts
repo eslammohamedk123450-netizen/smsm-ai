@@ -51,6 +51,7 @@ import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "../_
 import { listUserVaultEntries } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey } from "../_shared/service_keys.ts";
 import { gatewayModelsAllowedFor, isGatewayProvider, resolveGatewayKey, type GatewayKey } from "./gateway_key.ts";
+import { buildModelLogRows, type ModelAttempt } from "./agent/model_log.ts";
 
 /**
  * Vault slot keys that mean "this person can spend a web search".
@@ -2378,6 +2379,8 @@ async function handleRequest(req: Request): Promise<Response> {
     durationMs: number;
     partIndex?: number | null;
     partCount?: number | null;
+    attemptStatus?: "success" | "error";
+    errorCode?: string | null;
   }) => {
     const { error } = await supabase.from("suly_message_model_log").insert({
       message_id: input.messageId,
@@ -2391,6 +2394,8 @@ async function handleRequest(req: Request): Promise<Response> {
       duration_ms: Math.max(0, Math.floor(input.durationMs)),
       part_index: input.partIndex ?? null,
       part_count: input.partCount ?? null,
+      attempt_status: input.attemptStatus ?? "success",
+      error_code: input.errorCode ?? null,
     });
     if (error) console.error("Could not persist message model log:", error.message);
   };
@@ -4266,6 +4271,47 @@ ${evidenceDigest}`]
   // Send immediately to the administrator-selected primary model, then try
   // backups one at a time. Each attempt gets its own bounded timeout; the old
   // shared deadline incorrectly divided the primary's time budget.
+  // Every attempt on this turn is remembered so the turn can be accounted for afterwards: the
+  // models that failed and the one that answered. Written before any streaming response starts,
+  // because after the stream opens there is no safe place left to write.
+  const chatAttempts: ModelAttempt[] = [];
+  let chatAttemptNo = 0;
+  const logFailedChatAttempt = async (candidate: Candidate, durationMs: number, errorCode: string) => {
+    chatAttemptNo += 1;
+    const attempt: ModelAttempt = {
+      modelId: candidate.model.id,
+      modelIdentifier: candidate.model.model_identifier,
+      providerType: candidate.provider.provider_type,
+      durationMs,
+      errorCode,
+    };
+    chatAttempts.push(attempt);
+  };
+
+  // Writes the turn's rows in one go: every failed attempt, then the serving model when there is
+  // one. Called before the stream opens and on the no-answer path, so a turn is never invisible.
+  const logChatTurn = async (winnerAttempt: ModelAttempt | null): Promise<void> => {
+    const rows = buildModelLogRows({
+      route: basicChatOnly ? "chat" : modeUsedRoute(),
+      attempts: chatAttempts,
+      winner: winnerAttempt,
+    });
+    for (const row of rows) {
+      await logMessageModel({
+        messageId: null,
+        modelId: row.modelId,
+        modelIdentifier: row.modelIdentifier,
+        providerType: row.providerType,
+        route: row.route,
+        attemptNo: row.attemptNo,
+        durationMs: row.durationMs,
+        attemptStatus: row.attemptStatus,
+        errorCode: row.errorCode,
+      });
+    }
+  };
+  const modeUsedRoute = (): string => (routingMode === "manual" ? "manual" : "chat");
+
   const boundedFreeCandidates = raceCandidates.slice(0, 5);
   for (const candidate of boundedFreeCandidates) {
     if (req.signal.aborted) break;
@@ -4274,8 +4320,10 @@ ${evidenceDigest}`]
     const candidateBudget = codeGenerationRequest
       ? providerStreamTimeoutMs(providerTimeout, modelTimeout, true)
       : Math.max(1000, Math.min(settings.freeRaceTimeoutMs, providerTimeout, modelTimeout));
+    const freeStartedAt = Date.now();
     winner = await firstReady([candidate], candidateBudget, recordAttempt, countModelStarts, req.signal);
     if (winner) break;
+    if (!req.signal.aborted) await logFailedChatAttempt(candidate, Date.now() - freeStartedAt, "attempt_failed");
   }
 
   if (!winner && !req.signal.aborted && routingMode === "auto" && settings.paidFallbackEnabled) {
@@ -4290,8 +4338,10 @@ ${evidenceDigest}`]
     for (const candidate of paidCandidates) {
       const remaining = fallbackDeadline - Date.now();
       if (remaining <= 0) break;
+      const paidStartedAt = Date.now();
       winner = await firstReady([candidate], remaining, recordAttempt, countModelStarts, req.signal);
       if (winner) break;
+      if (!req.signal.aborted) await logFailedChatAttempt(candidate, Date.now() - paidStartedAt, "paid_fallback_failed");
     }
   }
 
@@ -4317,10 +4367,18 @@ ${evidenceDigest}`]
       : routingMode === "auto"
         ? "No eligible free_race or paid_fallback model returned a response."
         : "The selected model did not return a response.";
+    await logChatTurn(null);
     await recordEvent(null, "error", errorMessage);
     await finishAiRequest("failed", null, null, { billing }, "model_no_response");
     return jsonResponse({ error: errorMessage, code: "model_no_response", billing }, 502, req);
   }
+
+  await logChatTurn({
+    modelId: winner.model.id,
+    modelIdentifier: winner.model.model_identifier,
+    providerType: winner.provider.provider_type,
+    durationMs: Date.now() - winner.startedAtMs,
+  });
 
   const modeUsed = routingMode === "manual" ? "manual" : winner.model.routing_group;
   const responseInfo = { model_id: winner.model.id, model: winner.model.model_identifier, provider: winner.provider.provider_type, route: modeUsed, user_metadata: userMetadata };
