@@ -108,6 +108,34 @@ Deno.test("one repeat of a read gets its own result back, and the second repeat 
   assert(nudged.includes("مفتاح بوابة الموديل"), "the model gets the tool's own result, not a summary of it");
 });
 
+Deno.test("a nudged repeat closes its step row instead of leaving it running", async () => {
+  const tool: AgentTool = {
+    name: "vault.list",
+    description: "List the vault",
+    effect: "read",
+    available: true,
+  };
+  let planningCalls = 0;
+  const reported: Array<{ index: number; status: string }> = [];
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "إيه اللي في الخزنة بتاعتي" }],
+    tools: [tool],
+    maxSteps: 4,
+    plan: async () => {
+      planningCalls += 1;
+      if (planningCalls <= 2) return { action: "tool", tool: "vault.list", input: {} };
+      return { action: "respond", answer: "الخزنة فيها سر واحد." };
+    },
+    execute: async () => ({ entries: [{ label: "مفتاح بوابة الموديل" }] }),
+    onStep: (step) => { reported.push({ index: step.index, status: step.status }); },
+  });
+
+  assertEqual(result.status, "completed", "the turn finishes after the nudge");
+  const nudgedStep = reported.filter((step) => step.index === 1).at(-1);
+  assert(Boolean(nudgedStep), "the nudged step must be reported to the caller");
+  assertEqual(nudgedStep?.status, "completed", "a nudged step is closed, not left running");
+});
+
 Deno.test("a read repeated once is answered from the result in hand", async () => {
   const tool: AgentTool = {
     name: "vault.list",
