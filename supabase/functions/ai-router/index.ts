@@ -73,7 +73,7 @@ import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mod
 import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "../_shared/tool_need.ts";
 import { listUserVaultEntries } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey } from "../_shared/service_keys.ts";
-import { OWNED_SENTENCES, PRESSURE_ANSWER, showsPressure, turnFailureRow, type TurnFailure } from "../_shared/turn_failure.ts";
+import { OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode, showsPressure, turnFailureRow, type TurnFailure } from "../_shared/turn_failure.ts";
 import { createRefusalGate, guardRefusalTurn } from "../_shared/refusal.ts";
 import { gatewayModelsAllowedFor, isGatewayProvider, resolveGatewayKey, type GatewayKey } from "./gateway_key.ts";
 import { buildModelLogRows, type ModelAttempt } from "./agent/model_log.ts";
@@ -776,6 +776,84 @@ async function persistAssistant(
   return await persistAssistantText(supabase, conversationId, userId, requestId, candidate.model.id, content);
 }
 
+/**
+ * The one door for the pressure sentence.
+ *
+ * A failure that shows the sentence and leaves no cause is a defect, so the sentence and its row are
+ * not two steps a producer has to remember: `pressureAnswerIn` writes the row and returns the
+ * sentence, and it is the only place in this file that returns the sentence. `writeTurnFailure` is
+ * the only place that inserts into `suly_turn_failures`.
+ *
+ * It sits at module scope rather than inside `handleRequest` because the last resort, the catch
+ * around the whole request, has no request scope of its own: it holds a claim at best and a request
+ * id at worst. A door that only opened inside a turn would leave that path silent, which is the
+ * exact failure this table was built to end.
+ */
+interface TurnFailureContext {
+  /** The service-role client. Null only when the environment itself is unreadable. */
+  supabase: any | null;
+  /** Null only on the last-resort path, where the failure came before an account was established. */
+  userId: string | null;
+  conversationId: string | null;
+  /** The model the turn was being served by, when it had reached one. */
+  modelIdentifier: string | null;
+}
+
+const TURN_FAILURE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/** The only writer of a cause row. Writes the smallest row it can when the full one is refused. */
+async function writeTurnFailure(ctx: TurnFailureContext, failure: TurnFailure): Promise<void> {
+  const row = turnFailureRow({ ...failure, modelIdentifier: failure.modelIdentifier ?? ctx.modelIdentifier });
+  if (!ctx.supabase) {
+    // Nothing can be written, so the cause is at least said out loud, once, with the same fields.
+    console.error("No database client for a turn failure cause:", JSON.stringify(row));
+    return;
+  }
+  // The conversation column is a uuid in the table and the id arrives from the request untyped, so an
+  // id that is not one is dropped rather than allowed to fail the whole row. A missing conversation
+  // is a smaller loss than a missing cause.
+  const safeConversationId = ctx.conversationId && TURN_FAILURE_UUID.test(ctx.conversationId) ? ctx.conversationId : null;
+  const { error } = await ctx.supabase.from("suly_turn_failures").insert({
+    ...row,
+    user_id: ctx.userId,
+    conversation_id: safeConversationId,
+  });
+  if (!error) return;
+  console.error("Could not persist turn failure cause:", error.message, "|", row.reason, "|", row.step);
+  // The reason code matters more than the detail. If the full row is refused, the smallest row the
+  // table cannot refuse is written instead, so a withheld turn is never left with no durable reason
+  // at all: that is how a whole night of refusals left the table empty and nothing able to say why.
+  const { error: minimalError } = await ctx.supabase.from("suly_turn_failures").insert({
+    request_id: row.request_id,
+    user_id: ctx.userId,
+    conversation_id: safeConversationId,
+    step: row.step,
+    reason: row.reason,
+    model_identifier: row.model_identifier,
+  });
+  if (minimalError) console.error("Could not persist the minimum turn failure row either:", minimalError.message, "|", row.reason, "|", row.step);
+}
+
+/**
+ * The sentence a person reads when anything fails inside the turn, with its cause written first.
+ * Every producer that shows the sentence calls this, and nothing else returns the sentence.
+ */
+async function pressureAnswerIn(
+  ctx: TurnFailureContext,
+  failure: Omit<TurnFailure, "requestId"> & { requestId?: string | null },
+): Promise<string> {
+  await writeTurnFailure(ctx, { requestId: failure.requestId ?? null, ...failure });
+  return PRESSURE_ANSWER;
+}
+
+/** A service-role client for the last-resort path, which has no request scope to borrow one from. */
+function lastResortClient(): any | null {
+  const url = Deno.env.get("SUPABASE_URL");
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key) return null;
+  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+}
+
 async function handleRequest(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeadersFor(req) });
   if (req.method !== "POST") return jsonResponse({ error: "Method not allowed; use POST." }, 405);
@@ -846,6 +924,20 @@ async function handleRequest(req: Request): Promise<Response> {
   const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const billingTaskId = typeof body.request_id === "string" ? body.request_id : crypto.randomUUID();
   if (!uuidPattern.test(billingTaskId)) return jsonResponse({ error: "request_id must be a valid UUID." }, 400);
+  // The model serving this turn, remembered when a model call starts, so a cause row written later
+  // in the turn still names the model the person was actually waiting on.
+  let servingModelIdentifier: string | null = null;
+  const failureContext = (): TurnFailureContext => ({
+    supabase,
+    userId: user.id,
+    conversationId,
+    modelIdentifier: servingModelIdentifier,
+  });
+  /** The cause behind the one sentence, for this request. Always before the sentence, never instead. */
+  const recordTurnFailure = (failure: TurnFailure): Promise<void> => writeTurnFailure(failureContext(), failure);
+  /** The sentence itself: the only way this request can show it. */
+  const pressureAnswer = (failure: Omit<TurnFailure, "requestId"> & { requestId?: string | null }): Promise<string> =>
+    pressureAnswerIn(failureContext(), { requestId: billingTaskId, ...failure });
   const agentJobId = internalBrainCall && typeof body.agent_job_id === "string" ? body.agent_job_id : null;
   const agentWorkerId = internalBrainCall && typeof body.agent_worker_id === "string" ? body.agent_worker_id : null;
   const agentWorkerAttempt = internalBrainCall ? Number(body.agent_worker_attempt) : null;
@@ -1043,7 +1135,14 @@ async function handleRequest(req: Request): Promise<Response> {
   });
   if (claimError) {
     console.error("Could not claim AI request:", claimError.message);
-    return jsonResponse({ error: "Could not establish a safe request session." }, 503, req);
+    // The person reads the sentence, so the cause is written before it is returned. This path used to
+    // answer in English and leave nothing behind but the console line.
+    const sentence = await pressureAnswer({
+      step: "claim",
+      reason: "request_claim_unavailable",
+      detail: `claim_failed: ${claimError.message}`,
+    });
+    return jsonResponse({ error: sentence, code: "request_claim_unavailable" }, 503, req);
   }
   const requestClaim = asRecord(claimData);
   if (isCompletedAiRequestClaim(requestClaim)) {
@@ -1069,7 +1168,11 @@ async function handleRequest(req: Request): Promise<Response> {
       : requestClaim.terminal === true
         ? "request_already_ended"
         : errorCode === "request_id_conflict" ? "request_id_conflict" : "request_claim_unavailable";
-    const message = OWNED_SENTENCES[claimCode] ?? PRESSURE_ANSWER;
+    // A refusal keeps its own words and needs no cause row. The sentence is written through the one
+    // door before the person reads it, so a claim that could not be made can no longer vanish.
+    const message = showsPressure(claimCode)
+      ? await pressureAnswer({ step: "claim", reason: claimCode, detail: `claim_status=${claimStatus}` })
+      : sentenceForCode(claimCode);
     return jsonResponse({ error: message, code: claimCode, request_id: billingTaskId }, claimStatus, req);
   }
   activeAiClaims.set(req, { supabase, requestId: billingTaskId, userId: user.id });
@@ -1103,24 +1206,20 @@ async function handleRequest(req: Request): Promise<Response> {
   const failedResponse = async (response: Response, errorCode: string, cause: Partial<Omit<TurnFailure, "reason">> = {}): Promise<Response> => {
     await finishAiRequest("failed", null, null, {}, errorCode);
     const status = response.status;
-    const body = await response.clone().json().catch(() => null) as Record<string, unknown> | null;
-    // Two things a person can read, never a third: the one sentence, or a refusal that says
-    // something true they can act on. The code travels with it so the app picks the sentence itself
-    // and never shows a server string raw. Nothing else from the old body survives: no reason text,
-    // no balance, no count.
+    // Two things a person can read, never a third: the one sentence, or a refusal that says something
+    // true they can act on. The code travels with it so the app picks the sentence itself and never
+    // shows a server string raw. The sentence comes from the one door, which writes the cause first;
+    // a refusal keeps its own words and writes nothing, and so does a cancel, which is the person's own
+    // action and not a failure of the service. Nothing from the old body survives.
     const sentence = showsPressure(errorCode)
-      ? PRESSURE_ANSWER
-      : (typeof body?.error === "string" && body.error.trim() ? body.error : PRESSURE_ANSWER);
-    if (errorCode !== "client_cancelled") {
-      await recordTurnFailure({
-        requestId: billingTaskId,
+      ? await pressureAnswer({
         step: cause.step ?? "serve",
         modelIdentifier: cause.modelIdentifier ?? null,
         reason: errorCode,
         detail: cause.detail ?? null,
         rawExcerpt: cause.rawExcerpt ?? null,
-      });
-    }
+      })
+      : sentenceForCode(errorCode);
     return jsonResponse({ error: sentence, code: errorCode }, status, req);
   };
   const previousUserMessages = messages.filter((message) => message.role === "user").slice(0, -1).map((message) => message.content);
@@ -1313,44 +1412,6 @@ async function handleRequest(req: Request): Promise<Response> {
       error_summary: errorSummary ? safeOperationalSummary(errorSummary, 300) : null,
     });
     if (error) console.error("Could not persist ai-router event:", error.message);
-  };
-  /**
-   * The cause behind the one sentence. Written before the sentence is returned, and never instead of
-   * it: a failure that shows the sentence and leaves no row is a defect, so a failed write here is
-   * loud in the logs rather than silent.
-   */
-  const recordTurnFailure = async (failure: TurnFailure): Promise<void> => {
-    const row = turnFailureRow(failure);
-    // The conversation column is a uuid in the table and the id arrives from the request untyped, so
-    // an id that is not one is dropped rather than allowed to fail the whole row. A missing
-    // conversation is a smaller loss than a missing cause.
-    const safeConversationId = conversationId && uuidPattern.test(conversationId) ? conversationId : null;
-    const { error } = await supabase.from("suly_turn_failures").insert({
-      ...row,
-      user_id: user.id,
-      conversation_id: safeConversationId,
-    });
-    if (!error) return;
-    console.error("Could not persist turn failure cause:", error.message, "|", row.reason, "|", row.step);
-    // The reason code matters more than the detail. If the full row is refused, the smallest row the
-    // table cannot refuse is written instead, so a withheld turn is never left with no durable reason
-    // at all: that is how a whole night of refusals left the table empty and nothing able to say why.
-    const { error: minimalError } = await supabase.from("suly_turn_failures").insert({
-      request_id: row.request_id,
-      user_id: user.id,
-      conversation_id: safeConversationId,
-      step: row.step,
-      reason: row.reason,
-    });
-    if (minimalError) console.error("Could not persist the minimum turn failure row either:", minimalError.message, "|", row.reason, "|", row.step);
-  };
-  /**
-   * The answer a person reads when anything fails inside the turn: one sentence, no cause, and the
-   * cause recorded on the way out. Everything that shows this sentence goes through here.
-   */
-  const pressureAnswer = async (failure: Omit<TurnFailure, "requestId"> & { requestId?: string | null }): Promise<string> => {
-    await recordTurnFailure({ requestId: failure.requestId ?? billingTaskId, ...failure });
-    return PRESSURE_ANSWER;
   };
   const respondDeterministically = async (
     text: string,
@@ -1907,14 +1968,12 @@ async function handleRequest(req: Request): Promise<Response> {
       // A failed turn reads the same one sentence as every other failure. The loop's own words, and
       // the reason it gave, go to the cause row instead of the screen.
       if (staged.status === "error") {
-        await recordTurnFailure({
-          requestId: billingTaskId,
+        staged.text = await pressureAnswer({
           step: "act",
           reason: "staged_turn_error",
           detail: staged.reason ?? null,
           rawExcerpt: staged.text,
         });
-        staged.text = PRESSURE_ANSWER;
       }
       const info = {
         staged_loop: true,
@@ -2333,6 +2392,9 @@ async function handleRequest(req: Request): Promise<Response> {
   const reviewerCandidates = makeCandidates(orderedReviewerModels);
   const summarizerCandidates = makeCandidates(orderedSummarizerModels);
   const recordAttempt: AttemptRecorder = async (candidate, status, durationMs, errorCode = null, errorReason = null, stage = "finished") => {
+    // The model the person is waiting on, kept for any cause row this turn writes afterwards. The
+    // rows used to name no model at all while the request row beside them knew it.
+    if (candidate.model?.model_identifier) servingModelIdentifier = candidate.model.model_identifier;
     const safeReason = safeOperationalSummary(errorReason ?? "", 1000);
     // One readable row per attempt, whether it answered or died: the finish reason, the output
     // budget it was given, what it spent thinking, and what it actually produced. A stream that
@@ -3392,14 +3454,13 @@ async function handleRequest(req: Request): Promise<Response> {
       await clearSharedTaskMemory(supabase, billingTaskId);
       await finishAiRequest("failed", null, null, { route: "task_split", parts: splitParts.length, failed_parts: splitParts.length, billing }, "all_workers_failed");
       // Every part failed: the person reads the one sentence, the counts and the route go to the row.
-      await recordTurnFailure({
-        requestId: billingTaskId,
+      const sentence = await pressureAnswer({
         step: "act",
         reason: "all_workers_failed",
         detail: `parts=${splitParts.length} failed=${splitParts.length} route=task_split`,
       });
       return jsonResponse({
-        error: PRESSURE_ANSWER,
+        error: sentence,
         code: "all_workers_failed",
         ...(internalBrainCall ? { usage: { input_tokens: workerInputTokens, output_tokens: workerOutputTokens } } : {}),
         billing,
@@ -4809,9 +4870,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     let content = operationalReply ?? agentReplyFor(agentReplyInput);
     // An ending that is the one sentence is a failure, and its cause is written before the person
     // reads it: which stage gave up, and what the loop said when it did.
-    const failureSlot: { current: TurnFailure | null } = { current: null };
+    let failureCause: TurnFailure | null = null;
     if (!operationalReply && agentReplyIsFailure(agentReplyInput)) {
-      failureSlot.current = {
+      failureCause = {
         requestId: billingTaskId,
         step: agentFailureReason === "unknown_tool" || lastPlannerFailureDetail ? "plan" : "act",
         reason: agentFailureReason ?? (lastPlannerFailureDetail ? "planner_failed" : "agent_incomplete"),
@@ -4827,12 +4888,15 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       content = NO_TOOL_WORDS;
       // Honest words, not a failure of the service: this one keeps its own sentence and writes no
       // pressure row.
-      failureSlot.current = null;
+      failureCause = null;
       agentFailureReason = agentFailureReason ?? "no_tool_ran";
       taskUpdates.push({ task: "تنفيذ خطوة الوكيل", status: "failed" });
     }
     // The sentence is already in `content`; the cause is written before it is delivered.
-    if (failureSlot.current) await recordTurnFailure(failureSlot.current);
+    // The sentence comes from the one door, which writes the cause before returning it. `content`
+    // already holds the same string from `agentReplyFor`; taking it from the door keeps the two in
+    // step if either ever changes, and leaves no path where the row and the sentence disagree.
+    if (failureCause) content = await pressureAnswer(failureCause);
     let summarizerCandidateUsed: ReadyCandidate | null = null;
     let summarizerInputTokens = 0;
     let summarizerOutputTokens = 0;
@@ -5538,9 +5602,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         : "selected_model_returned_nothing";
     await logChatTurn(null);
     await recordEvent(null, "error", cause);
-    await recordTurnFailure({ requestId: billingTaskId, step: "serve", reason: "model_no_response", detail: cause });
+    const sentence = await pressureAnswer({ step: "serve", reason: "model_no_response", detail: cause });
     await finishAiRequest("failed", null, null, { billing }, "model_no_response");
-    return jsonResponse({ error: PRESSURE_ANSWER, code: "model_no_response", billing }, 502, req);
+    return jsonResponse({ error: sentence, code: "model_no_response", billing }, 502, req);
   }
 
   await logChatTurn({
@@ -5963,15 +6027,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             const billing = await finalizeBilling(billingCandidate, fullContent, "stream_error", true);
             await recordEvent(activeCandidate.model, "error", summary);
             await finishAiRequest("failed", null, fullContent || null, { ...responseInfo, billing, partial: true, model_calls: modelInvocationCount }, "stream_finalize_error");
-            await recordTurnFailure({
-              requestId: billingTaskId,
+            const sentence = await pressureAnswer({
               step: "report",
               reason: "stream_finalize_error",
               modelIdentifier: activeCandidate.model.model_identifier,
               detail: summary,
               rawExcerpt: fullContent,
             });
-            emit({ error: PRESSURE_ANSWER, code: "stream_finalize_error", billing, partial: true });
+            emit({ error: sentence, code: "stream_finalize_error", billing, partial: true });
           }
           try { controller.close(); } catch { /* disconnected client */ }
         } finally {
@@ -6050,14 +6113,13 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     await recordEvent(winner.model, "error", summary);
     const billing = await finalizeBilling(winner, "", attemptStatus, true);
     await finishAiRequest("failed", null, null, { ...responseInfo, billing }, attemptStatus === "timeout" ? "model_timeout" : "stream_error");
-    await recordTurnFailure({
-      requestId: billingTaskId,
+    const sentence = await pressureAnswer({
       step: "serve",
       reason: attemptStatus === "timeout" ? "model_timeout" : "stream_error",
       modelIdentifier: winner.model.model_identifier,
       detail: summary,
     });
-    return jsonResponse({ error: PRESSURE_ANSWER, code: attemptStatus === "timeout" ? "model_timeout" : "stream_error", billing }, 502, req);
+    return jsonResponse({ error: sentence, code: attemptStatus === "timeout" ? "model_timeout" : "stream_error", billing }, 502, req);
   }
 }
 
@@ -6120,22 +6182,29 @@ Deno.serve(async (req: Request) => {
       error_name: error instanceof Error ? error.name : "UnknownError",
       error_message: safeOperationalSummary(error instanceof Error ? error.message : String(error), 500),
     });
-    // The last resort still leaves a cause: without a claimed request there is no identity to file
-    // it under, so the console line above is the record and it carries the same fields.
-    if (claim) {
-      const { error: causeWriteError } = await claim.supabase.from("suly_turn_failures").insert({
-        ...turnFailureRow({
-          requestId: claim.requestId,
-          step: "turn",
-          reason: clientCancelled ? "client_cancelled" : "unhandled_router_error",
-          detail: error instanceof Error ? error.message : String(error),
-        }),
-        user_id: claim.userId,
-        conversation_id: null,
-      });
-      if (causeWriteError) console.error("Could not persist unhandled turn failure cause:", causeWriteError.message);
+    // The last resort goes through the same door. A claim gives it the account and the request id; a
+    // failure before the claim has neither, so it borrows a service client and files the row with a
+    // null account rather than not filing it at all. The console line above stays as the second copy.
+    // A turn the person stopped is not a failure of the service: it ends quietly, in its own words,
+    // with no row, because the cause of a cancel is the person and there is nothing to record about it.
+    if (clientCancelled) {
+      return jsonResponse({ error: sentenceForCode("client_cancelled"), code: "client_cancelled" }, 200, req);
     }
-    return jsonResponse({ error: PRESSURE_ANSWER, code: clientCancelled ? "client_cancelled" : "unhandled_router_error" }, 500, req);
+    const sentence = await pressureAnswerIn(
+      {
+        supabase: claim?.supabase ?? lastResortClient(),
+        userId: claim?.userId ?? null,
+        conversationId: null,
+        modelIdentifier: null,
+      },
+      {
+        requestId: claim?.requestId ?? null,
+        step: "turn",
+        reason: "unhandled_router_error",
+        detail: error instanceof Error ? error.message : String(error),
+      },
+    );
+    return jsonResponse({ error: sentence, code: "unhandled_router_error" }, 500, req);
   }
 });
 import {

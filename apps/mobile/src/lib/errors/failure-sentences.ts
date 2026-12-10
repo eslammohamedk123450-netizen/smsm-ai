@@ -42,6 +42,12 @@ export const FAILURE_SENTENCES: Readonly<Record<string, string>> = {
   profile_capability_unavailable: "المستوى اللي عندك مش شامل الحاجة دي، اختار مستوى أعلى أو غيّر طلبك.",
   request_in_progress: "الطلب ده بيتنفذ بالفعل.",
   request_already_ended: "الطلب ده خلص خلاص، ابعت طلب جديد.",
+  // A person stopping their own turn is not a failure of the service, so it never reads the sentence
+  // and writes no cause row: there is nothing to record about a turn somebody chose to end. It used to
+  // be an exception inside the failure path, which is how it ended up one edit away from telling
+  // someone the server was under pressure because they pressed stop. It is a code with its own words
+  // now, in the same table as the other honest endings.
+  client_cancelled: "الطلب اتوقف بناءً على طلبك.",
 };
 
 /** The sentence to show for a failure code. Never empty, never English, never the server's text. */

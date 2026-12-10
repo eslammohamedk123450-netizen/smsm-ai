@@ -38,6 +38,16 @@ export const PRESSURE_CODES: ReadonlySet<string> = new Set([
   "unhandled_router_error",
   "chat_provider_unavailable",
   "all_workers_failed",
+  // The claim gate: a request that could not be claimed used to answer in English and write nothing.
+  "request_claim_unavailable",
+  "request_id_conflict",
+  // The agent loop's own failure reasons, which reach the person as codes. `repeated_tool` was the
+  // one that mattered: two turns showed the sentence on the morning of Dec 10 while the code sat
+  // outside this list, so every count taken from the list was short by exactly the turns people saw.
+  // A list that decides what the person reads has to name everything that reads it.
+  "repeated_tool",
+  "max_steps",
+  "invalid_decision",
 ]);
 
 /**
@@ -73,6 +83,12 @@ export const OWNED_SENTENCES: Readonly<Record<string, string>> = {
   profile_capability_unavailable: "المستوى اللي عندك مش شامل الحاجة دي، اختار مستوى أعلى أو غيّر طلبك.",
   request_in_progress: "الطلب ده بيتنفذ بالفعل.",
   request_already_ended: "الطلب ده خلص خلاص، ابعت طلب جديد.",
+  // A person stopping their own turn is not a failure of the service, so it never reads the sentence
+  // and writes no cause row: there is nothing to record about a turn somebody chose to end. It used to
+  // be an exception inside the failure path, which is how it ended up one edit away from telling
+  // someone the server was under pressure because they pressed stop. It is a code with its own words
+  // now, in the same table as the other honest endings.
+  client_cancelled: "الطلب اتوقف بناءً على طلبك.",
 };
 
 /** The codes that speak for themselves instead of showing the one sentence. */
@@ -105,7 +121,13 @@ export interface TurnFailure {
   requestId: string | null;
   /** The stage that failed: understand, plan, act, verify, report, serve, stream. */
   step: string;
-  /** The model that was serving, when one was. */
+  /**
+   * The model that was serving, when the turn had reached one.
+   *
+   * Left unset when the turn failed before any model was chosen, and the row then says `unknown`
+   * rather than nothing: the rule asks for a model on every row, and a blank column cannot be told
+   * apart from a row nobody finished writing.
+   */
   modelIdentifier?: string | null;
   /** The failure as the system names it, for whoever reads the log. */
   reason: string;
@@ -142,10 +164,16 @@ export function redactForLog(value: unknown, maxLength: number): string | null {
  * in the product believed it had left a cause behind. The test below reads the migration and fails if
  * this object and the table ever disagree again.
  */
+/** The model column: the identifier when there is one, `unknown` when there truly is not. */
+function modelIdentifierOrUnknown(value: string | null | undefined): string {
+  const identifier = String(value ?? "").trim();
+  return identifier ? identifier.slice(0, 200) : "unknown";
+}
+
 export function turnFailureRow(input: TurnFailure): {
   request_id: string | null;
   step: string;
-  model_identifier: string | null;
+  model_identifier: string;
   reason: string;
   detail: string | null;
   raw_excerpt: string | null;
@@ -153,7 +181,11 @@ export function turnFailureRow(input: TurnFailure): {
   return {
     request_id: input.requestId ? String(input.requestId).slice(0, 120) : null,
     step: String(input.step || "turn").slice(0, 40),
-    model_identifier: input.modelIdentifier ? String(input.modelIdentifier).slice(0, 200) : null,
+    // Never null. The rule names a model on every row, and a null reads exactly like a column nobody
+    // wrote: on the morning of Dec 10 every row in this table had it null while the request row
+    // beside it knew the model, so the field the rule asks for was never once filled. `unknown` is a
+    // fact about the row (this failure happened before a model was chosen), and it is countable.
+    model_identifier: modelIdentifierOrUnknown(input.modelIdentifier),
     reason: String(input.reason || "unknown").slice(0, 100),
     detail: redactForLog(input.detail, MAX_DETAIL),
     raw_excerpt: redactForLog(input.rawExcerpt, MAX_RAW),

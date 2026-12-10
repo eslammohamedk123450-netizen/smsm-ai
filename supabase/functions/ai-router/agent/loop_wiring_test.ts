@@ -119,12 +119,15 @@ Deno.test("wiring: a withheld turn always leaves a durable reason, even when the
   }
   check(text.includes("workspace=${workspaceId ?? \"none\"} figures="), "the figure refusal row does not name its workspace");
   check(text.includes("workspace=${workspaceId ?? \"none\"} ${reviewFeedback || \"\"}"), "the reviewer refusal row does not name its workspace");
-  // The last resort: if the full row is refused, the code still lands.
+  // The last resort: if the full row is refused, the code still lands. The writer moved to module
+  // scope when the sentence got one door, so this reads that function rather than the request scope.
   const fallback = text.indexOf("Could not persist the minimum turn failure row either:");
   check(fallback > 0, "a refused cause row is dropped without a second attempt");
-  const block = text.slice(text.indexOf("const recordTurnFailure"), fallback);
+  const writer = text.indexOf("async function writeTurnFailure");
+  check(writer > 0 && writer < fallback, "the minimum row is not written by the one writer");
+  const block = text.slice(writer, fallback);
   check(block.includes("reason: row.reason,"), "the fallback row does not carry the reason code");
-  const inserts = (text.match(/await supabase\.from\("suly_turn_failures"\)\.insert\(\{/g) ?? []).length;
-  check(inserts >= 2, "the fallback is named but never awaited, so a refused row is still lost");
-  check(block.includes('uuidPattern.test(conversationId) ? conversationId : null'), "an untyped conversation id can still fail the whole row");
+  const inserts = (text.match(/from\("suly_turn_failures"\)\.insert\(\{/g) ?? []).length;
+  check(inserts === 2, "the table is written from more than the one writer, or the fallback is never awaited");
+  check(block.includes("TURN_FAILURE_UUID.test(ctx.conversationId) ? ctx.conversationId : null"), "an untyped conversation id can still fail the whole row");
 });

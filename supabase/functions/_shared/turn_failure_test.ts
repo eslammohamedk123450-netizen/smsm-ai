@@ -8,6 +8,7 @@ import { OWNED_CODES, OWNED_SENTENCES, PRESSURE_ANSWER, PRESSURE_CODES, redactFo
 import { STAGED_TURN_ERROR } from "../ai-router/agent/staged_flag.ts";
 
 const ROUTER = new URL("../ai-router/index.ts", import.meta.url);
+const ORCHESTRATOR = new URL("../ai-router/agent/orchestrator.ts", import.meta.url);
 const CLIENT_SENTENCES = new URL("../../../apps/mobile/src/lib/errors/failure-sentences.ts", import.meta.url);
 
 Deno.test("the sentence names nothing about what broke", () => {
@@ -51,9 +52,31 @@ Deno.test("every failure code the router returns is classified on purpose", asyn
   for (const match of source.matchAll(/failedResponse\([^;]*?\)\s*,\s*"([a-z_]+)"\s*\)/gs)) codes.add(match[1]);
   for (const match of source.matchAll(/finishAiRequest\(\s*"failed"[^;]*?"([a-z_]+)"\s*\)/gs)) codes.add(match[1]);
   assert(codes.size >= 10, `only ${codes.size} failure codes found; the scan is wrong, not the code`);
-  const known = new Set([...PRESSURE_CODES, ...OWNED_CODES, "client_cancelled"]);
+  const known = new Set([...PRESSURE_CODES, ...OWNED_CODES]);
   const unclassified = [...codes].filter((code) => !known.has(code));
   assertEquals(unclassified, [], "these failures have no decision behind them");
+
+  // The agent loop's failure reasons travel to the person as codes, without passing a literal in the
+  // router, so the scan above cannot see them. `repeated_tool` was outside both lists while two turns
+  // showed the sentence for it: the person read it, and every count taken from the list said they did
+  // not. A reason the loop can end on has to be classified in the same table that decides what the
+  // person reads, or the list stops being the answer to what happened.
+  const loop = await Deno.readTextFile(ORCHESTRATOR);
+  const reasons = new Set<string>();
+  for (const match of loop.matchAll(/status:\s*"failed";\s*reason:\s*([^;]+);/g)) {
+    for (const literal of match[1].matchAll(/"([a-z_]+)"/g)) reasons.add(literal[1]);
+  }
+  assert(reasons.size >= 3, `only ${reasons.size} loop reasons found; the scan is wrong, not the code`);
+  const loopUnclassified = [...reasons].filter((code) => !known.has(code));
+  assertEquals(loopUnclassified, [], "the loop can end on these and nobody decided what the person reads");
+});
+
+Deno.test("a cancel is the person's own ending, not the service's failure", () => {
+  // Someone who stops their own turn must never read that the service is under pressure, and there is
+  // nothing to record about a turn they chose to end.
+  assertEquals(showsPressure("client_cancelled"), false);
+  assertEquals(OWNED_SENTENCES.client_cancelled, "الطلب اتوقف بناءً على طلبك.");
+  assertEquals(PRESSURE_CODES.has("client_cancelled"), false);
 });
 
 Deno.test("the staged turn's failure words are the same sentence", () => {
@@ -216,4 +239,31 @@ Deno.test("the cause row uses the table's own column names", async () => {
   for (const column of required) {
     assert(written.has(column), `the table requires ${column} and the row does not write it`);
   }
+});
+
+Deno.test("every cause row names a model, and says so when there truly was none", () => {
+  // The rule asks for a step, a model and a reason on every row. On Dec 10 the model column was null
+  // in every row while the request row beside it knew the model, so the field was never once filled.
+  assertEquals(turnFailureRow({ requestId: null, step: "serve", reason: "x" }).model_identifier, "unknown");
+  assertEquals(turnFailureRow({ requestId: null, step: "serve", reason: "x", modelIdentifier: "   " }).model_identifier, "unknown");
+  assertEquals(turnFailureRow({ requestId: null, step: "serve", reason: "x", modelIdentifier: null }).model_identifier, "unknown");
+  assertEquals(
+    turnFailureRow({ requestId: null, step: "serve", reason: "x", modelIdentifier: "qwen/qwen3.8-27b" }).model_identifier,
+    "qwen/qwen3.8-27b",
+  );
+});
+
+Deno.test("the sentence has one door, and a cause row has one writer", async () => {
+  const source = await Deno.readTextFile(ROUTER);
+  // The import and the door's own return. A producer that builds the sentence itself fails here.
+  assertEquals((source.match(/PRESSURE_ANSWER/g) ?? []).length, 2, "the sentence is produced outside the one door");
+  // The full row and its minimum fallback, both inside writeTurnFailure.
+  assertEquals((source.match(/from\("suly_turn_failures"\)/g) ?? []).length, 2, "a cause row is written outside the one writer");
+  // Every path the rule names takes the door: the claim gate, the claim error, the failedResponse
+  // wrapper, the staged loop, every failed worker, the agent loop's dead end, a model that answered
+  // nothing, both stream failures, and the last resort around the whole request.
+  const doors = (source.match(/await pressureAnswer\(|await pressureAnswerIn\(/g) ?? []).length;
+  assert(doors >= 9, `only ${doors} producers take the door`);
+  assert(source.includes('reason: "request_claim_unavailable"'), "the claim gate still returns without a cause");
+  assert(source.includes("lastResortClient()"), "the last resort can still answer with no row");
 });
