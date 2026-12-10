@@ -100,43 +100,100 @@ $$;
 revoke all on function public.suly_service_model_order(text) from public;
 grant execute on function public.suly_service_model_order(text) to service_role;
 
--- 3. The seeded order. Two windows, expressed as dates on the rows.
+-- 3. The seeded order. Two windows, expressed as dates on the rows, and the whole
+--    measured free pool behind his named order so nothing that answers today stops
+--    answering tomorrow.
 do $$
 declare
   v_tokenharbor integer;
   v_nova integer;
+  v_groq integer;
+  v_openrouter integer;
+  v_agnes integer;
+  v_gemini integer;
+  v_position integer;
+  r record;
 begin
   select id into v_tokenharbor from public.ai_providers where base_url = 'https://tokenharbor.ai/v1' order by id limit 1;
   select id into v_nova from public.ai_providers where base_url = 'https://api.suly.cloud/v1' order by id limit 1;
+  select id into v_groq from public.ai_providers where base_url = 'https://api.groq.com/openai/v1' order by id limit 1;
+  select id into v_openrouter from public.ai_providers where base_url = 'https://openrouter.ai/api/v1' order by id limit 1;
+  select id into v_agnes from public.ai_providers where base_url like '%agnes-ai.com%' order by id limit 1;
+  select id into v_gemini from public.ai_providers where provider_type = 'gemini' order by id limit 1;
 
-  -- Window one: until December 16, the free models carry general traffic in full.
-  -- 2026-12-16 00:00 in his own timezone (Africa/Cairo, +02:00).
-  insert into public.suly_model_order (job, position, model_identifier, provider_id, enabled, active_from, active_until, note)
-  values
-    ('*', 1, 'deepseek-v4.1-flash:free', v_tokenharbor, true, '2026-12-10T00:00:00+02:00', '2026-12-16T00:00:00+02:00',
-     'Free until December 16. Carries general traffic, measured 4/4 at 1351ms.'),
-    ('*', 2, 'mimo-v2.6-flash:free',     v_tokenharbor, true, '2026-12-10T00:00:00+02:00', '2026-12-16T00:00:00+02:00',
-     'Free until December 16. Measured 4/4 at 4394ms, so it answers but never sits where a person waits.'),
-    ('*', 3, 'deepseek-v4-flash:free',   v_tokenharbor, true, '2026-12-10T00:00:00+02:00', '2026-12-16T00:00:00+02:00',
-     'Free route, priced 0 by the provider. Measured 4/4 at 1800ms.'),
-    ('*', 4, 'mimo-v2.5:free',           v_tokenharbor, true, '2026-12-10T00:00:00+02:00', '2026-12-16T00:00:00+02:00',
-     'Free route, priced 0 by the provider. Measured 4/4 at 3193ms.')
-  on conflict (job, position, active_from) do nothing;
+  -- Window one, until 2026-12-16 00:00 in his own timezone (+02:00): the free models
+  -- carry general traffic in full, fastest first, because the fastest free model is the
+  -- one that answers him before the sixteenth.
+  v_position := 0;
+  for r in
+    select * from (values
+      ('qwen/qwen3.8-27b',                  v_groq,       'Measured 4/4 at 127ms. Fastest free row we hold.'),
+      ('openai/gpt-oss-20b',                v_groq,       'Measured 4/4 at 375ms.'),
+      ('openai/gpt-oss-safeguard-20b',      v_groq,       'Measured 4/4 at 544ms.'),
+      ('agnes-3.0-flash',                   v_agnes,      'Measured 4/4 at 623ms.'),
+      ('gemini-3.5-flash-lite',             v_gemini,     'Measured 4/4 at 637ms. 20 requests a day per model per key.'),
+      ('gemini-3.6-flash',                  v_gemini,     'Already enabled and in the free race today. Answered 429 on 2026-12-10, so it is kept but not trusted.'),
+      ('openai/gpt-oss-120b',               v_groq,       'Measured 4/4 at 881ms, and the only row that completed a tool round trip.'),
+      ('deepseek-v4.1-flash:free',          v_tokenharbor,'Measured 4/4 at 1351ms. Listed under Free by the provider.'),
+      ('meta/muse-ember-1.1:free',          v_openrouter, 'Measured 4/4 at 1527ms.'),
+      ('deepseek-v4-flash:free',            v_tokenharbor,'Measured 4/4 at 1800ms, priced 0 by the provider.'),
+      ('nvidia/nemotron-3.5-super-vl:free', v_openrouter, 'Measured 4/4 at 2096ms.'),
+      ('agnes-2.5-flash',                   v_agnes,      'Measured 4/4 at 2174ms.'),
+      ('liquid/lfm-3-1.7b:free',            v_openrouter, 'Measured 4/4 at 2396ms.'),
+      ('nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', v_openrouter, 'Measured 4/4 at 3133ms.'),
+      ('mimo-v2.5:free',                    v_tokenharbor,'Measured 4/4 at 3193ms, priced 0 by the provider.'),
+      ('mimo-v2.6-flash:free',              v_tokenharbor,'Measured 4/4 at 4394ms. Listed under Free by the provider.'),
+      ('nvidia/nemotron-3-ultra-550b-a55b:free', v_openrouter, 'Measured 4/4 at 5394ms.'),
+      ('nvidia/nemotron-3.5-lightning:free', v_openrouter, 'Measured 4/4 at 5637ms.'),
+      ('~recursive/flint-latest:free',       v_openrouter, 'Measured 4/4 at 10974ms. Last, because eleven seconds is a long time to wait.')
+    ) as t(identifier, provider_id, note)
+  loop
+    v_position := v_position + 1;
+    insert into public.suly_model_order (job, position, model_identifier, provider_id, enabled, active_from, active_until, note)
+    values ('*', v_position, r.identifier, r.provider_id, true, '2026-12-10T00:00:00+02:00', '2026-12-16T00:00:00+02:00', r.note)
+    on conflict (job, position, active_from) do nothing;
+  end loop;
 
-  -- Window two: from December 16 the order he named takes over on its own, by date.
+  -- Window two, from 2026-12-16 00:00 (+02:00): his order, then the same free pool as
+  -- fallback so a failure in the first three still has somewhere to go.
   insert into public.suly_model_order (job, position, model_identifier, provider_id, enabled, active_from, active_until, note)
   values
     ('*', 1, 'suly-nova-1.0', v_nova, true, '2026-12-16T00:00:00+02:00', null,
-     'First in the order from December 16. His gateway, paid lane, reached only through the gateway path.'),
+     'First in the order from December 16. His gateway, paid lane, reached through the gateway path and never by the free race.'),
     ('*', 2, 'deepseek-v4.1-flash:free', v_tokenharbor, true, '2026-12-16T00:00:00+02:00', null,
      'Second in the order. Still a free route.'),
     ('*', 3, 'minimax-m4', v_tokenharbor, false, '2026-12-16T00:00:00+02:00', null,
-     'Third in his order, switched off: TokenHarbor serves minimax-m4 but has no :free identifier for it, so this slot spends money. Turn it on when he says to pay for it.'),
-    ('*', 4, 'mimo-v2.6-flash:free', v_tokenharbor, true, '2026-12-16T00:00:00+02:00', null,
-     'Fallback after the named order. Free route, so a failure in the first three still has somewhere to go.'),
-    ('*', 5, 'deepseek-v4-flash:free', v_tokenharbor, true, '2026-12-16T00:00:00+02:00', null,
-     'Last fallback. Free route.')
+     'Third in his order, switched off: TokenHarbor serves minimax-m4 but has no :free identifier for it, so this slot spends money. Turn it on when he says to pay for it.')
   on conflict (job, position, active_from) do nothing;
+
+  v_position := 3;
+  for r in
+    select * from (values
+      ('qwen/qwen3.8-27b',                  v_groq,       'Fallback after his order. Measured 4/4 at 127ms.'),
+      ('openai/gpt-oss-20b',                v_groq,       'Fallback. Measured 4/4 at 375ms.'),
+      ('openai/gpt-oss-safeguard-20b',      v_groq,       'Fallback. Measured 4/4 at 544ms.'),
+      ('agnes-3.0-flash',                   v_agnes,      'Fallback. Measured 4/4 at 623ms.'),
+      ('gemini-3.5-flash-lite',             v_gemini,     'Fallback. Measured 4/4 at 637ms.'),
+      ('gemini-3.6-flash',                  v_gemini,     'Fallback. Already enabled today; answered 429 on 2026-12-10.'),
+      ('openai/gpt-oss-120b',               v_groq,       'Fallback, and the only row that completed a tool round trip.'),
+      ('deepseek-v4-flash:free',            v_tokenharbor,'Fallback. Measured 4/4 at 1800ms.'),
+      ('meta/muse-ember-1.1:free',          v_openrouter, 'Fallback. Measured 4/4 at 1527ms.'),
+      ('nvidia/nemotron-3.5-super-vl:free', v_openrouter, 'Fallback. Measured 4/4 at 2096ms.'),
+      ('agnes-2.5-flash',                   v_agnes,      'Fallback. Measured 4/4 at 2174ms.'),
+      ('liquid/lfm-3-1.7b:free',            v_openrouter, 'Fallback. Measured 4/4 at 2396ms.'),
+      ('nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', v_openrouter, 'Fallback. Measured 4/4 at 3133ms.'),
+      ('mimo-v2.5:free',                    v_tokenharbor,'Fallback. Measured 4/4 at 3193ms.'),
+      ('mimo-v2.6-flash:free',              v_tokenharbor,'Fallback. Measured 4/4 at 4394ms.'),
+      ('nvidia/nemotron-3-ultra-550b-a55b:free', v_openrouter, 'Fallback. Measured 4/4 at 5394ms.'),
+      ('nvidia/nemotron-3.5-lightning:free', v_openrouter, 'Fallback. Measured 4/4 at 5637ms.'),
+      ('~recursive/flint-latest:free',       v_openrouter, 'Fallback, last. Measured 4/4 at 10974ms.')
+    ) as t(identifier, provider_id, note)
+  loop
+    v_position := v_position + 1;
+    insert into public.suly_model_order (job, position, model_identifier, provider_id, enabled, active_from, active_until, note)
+    values ('*', v_position, r.identifier, r.provider_id, true, '2026-12-16T00:00:00+02:00', null, r.note)
+    on conflict (job, position, active_from) do nothing;
+  end loop;
 end $$;
 
 -- 4. Per-request accounting. Which model served it, and what it cost in units we

@@ -250,6 +250,13 @@ type ModelRow = {
   context_window?: number | null;
 };
 type RouteModelAssignment = { route_role: "chat" | "planner" | "worker" | "reviewer" | "summarizer"; model_id: number; priority: number; enabled: boolean };
+
+/**
+ * The jobs the order is read for. suly_model_order is the only source of candidate
+ * order now: every job asks suly_service_model_order(job) and gets the same list unless
+ * someone deliberately gave that job its own row.
+ */
+const ROUTE_ROLES = ["chat", "planner", "worker", "reviewer", "summarizer"] as const;
 type ProviderRow = {
   id: number;
   name: string;
@@ -1674,14 +1681,19 @@ async function handleRequest(req: Request): Promise<Response> {
     }
   }
 
-  const [{ data: settingsRow }, { data: allModels, error: modelsError }, { data: providers, error: providersError }, { data: routeAssignments, error: routeAssignmentsError }] = await Promise.all([
+  // The order comes from suly_model_order through suly_service_model_order(job), one
+  // call per job, in the same batch as the catalog. ai_route_model_assignments is no
+  // longer read: two tables that both claim to say what comes first is how a lane ends
+  // up serving a model nobody put there.
+  const [{ data: settingsRow }, { data: allModels, error: modelsError }, { data: providers, error: providersError }, ...orderResults] = await Promise.all([
     supabase.from("ai_router_settings").select("free_race_timeout_ms,paid_fallback_enabled,paid_fallback_timeout_ms,max_parallel_free_models,health_auto_restrict_enabled,preflight_probe_enabled,preflight_probe_timeout_ms,preflight_probe_max_models,task_split_enabled,task_split_max_parts,gmail_task_model_id,agent_planner_model_id,agent_summarizer_model_id").eq("id", 1).maybeSingle(),
     supabase.from("ai_models").select("id,name,provider_id,model_identifier,enabled,priority,routing_group,allowed_tiers,capabilities_json,allowed_modes,task_roles,context_window,response_timeout_ms,restriction_failure_threshold,restriction_window_minutes").eq("enabled", true).order("priority", { ascending: false }).limit(500),
     supabase.from("ai_providers").select("id,name,provider_type,base_url,enabled,timeout_seconds,api_key_vault_id").limit(100),
-    supabase.from("ai_route_model_assignments").select("route_role,model_id,priority,enabled").order("route_role").order("priority").limit(2500),
+    ...ROUTE_ROLES.map((role) => supabase.rpc("suly_service_model_order", { p_job: role })),
   ]);
-  if (modelsError || providersError || routeAssignmentsError) {
-    console.error("Could not load routing catalog:", modelsError?.message ?? providersError?.message ?? routeAssignmentsError?.message);
+  const orderError = orderResults.find((result: any) => result?.error)?.error;
+  if (modelsError || providersError || orderError) {
+    console.error("Could not load routing catalog:", modelsError?.message ?? providersError?.message ?? orderError?.message);
     return await failedResponse(jsonResponse({ error: "Could not load the model routing catalog." }, 500, req), "model_catalog_unavailable");
   }
   const { data: healthRows, error: healthError } = await supabase
@@ -1736,7 +1748,32 @@ async function handleRequest(req: Request): Promise<Response> {
     taskSplitMaxParts: Math.max(2, Math.min(5, Number(settingsRow?.task_split_max_parts) || 4)),
   };
   const providerById = new Map<number, ProviderRow>((providers ?? []).map((p: ProviderRow) => [p.id, p]));
-  const orderedRouteAssignments = (routeAssignments ?? []) as RouteModelAssignment[];
+  // One row per (job, position) from the resolver, mapped onto the model rows that
+  // exist. An identifier in the order with no model row is not a candidate: the order
+  // says what comes first, the catalog says what can be called, and neither invents the
+  // other.
+  const modelByIdentifier = new Map<string, ModelRow>();
+  for (const model of (allModels ?? []) as ModelRow[]) {
+    const key = `${model.provider_id}:${model.model_identifier}`;
+    if (!modelByIdentifier.has(key)) modelByIdentifier.set(key, model);
+    if (!modelByIdentifier.has(`*:${model.model_identifier}`)) modelByIdentifier.set(`*:${model.model_identifier}`, model);
+  }
+  const orderedRouteAssignments: RouteModelAssignment[] = [];
+  ROUTE_ROLES.forEach((role, index) => {
+    const rows = (orderResults[index]?.data ?? []) as Array<{ position?: number; model_identifier?: string; provider_id?: number | null }>;
+    for (const row of rows) {
+      const identifier = String(row.model_identifier ?? "");
+      if (!identifier) continue;
+      const model = modelByIdentifier.get(`${row.provider_id ?? "*"}:${identifier}`);
+      if (!model) continue;
+      orderedRouteAssignments.push({
+        route_role: role,
+        model_id: model.id,
+        priority: Number(row.position ?? 0),
+        enabled: true,
+      });
+    }
+  });
   const healthyModels = (allModels ?? []).filter((model: ModelRow) => !healthByModel.get(model.id)?.auto_restricted);
   const allowedAutoRoutingGroups: ModelRow["routing_group"][] = settings.paidFallbackEnabled
     ? ["free_race", "paid_fallback"]
