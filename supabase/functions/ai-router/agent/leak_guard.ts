@@ -1,36 +1,40 @@
 // supabase/functions/ai-router/agent/leak_guard.ts
 //
-// An answer may not carry an account identifier or a credential, whatever the evidence says.
+// An answer may not carry one of his own identifiers, or a credential of any kind.
 //
-// The turn that named this: at 12:17 the reviewer returned approved on a draft that printed two of the
-// owner's own email addresses and ended with the sentence promising that the values were not shown. It
-// could approve that because the review asks whether an answer is faithful to the evidence, and the
-// evidence block it was handed held those same two addresses, so printing them read as being faithful.
-// The reviewer judges shape, not content, and the last check before a person read the answer was a
-// second model with the same blind spot.
+// The turn that named this: at 12:17Z the reviewer returned approved on a draft that printed two of
+// the owner's own email addresses and ended with the sentence promising that the values were not
+// shown. It could approve that because the review asks whether an answer is faithful to the evidence,
+// and the evidence block it was handed held those same addresses, so printing them read as being
+// faithful. The reviewer judges shape, not content, and the last check before a person read the answer
+// was a second model with the same blind spot.
 //
-// So this is the content check the reviewer could not make, deterministic and in front of it: does this
-// answer contain something that may never appear in an answer at all, no matter where it came from?
+// So this is the content check the reviewer could not make, deterministic and in front of it. It is
+// two rules, and they are deliberately not the same rule, because the two things are not the same:
 //
-// Two classes, both decided by shape rather than by a list of today's values:
+//   credential  blanket. A prefixed key, a JWT or a bearer token is never something a person should
+//               read back, whatever the context, so any of those refuses the answer.
+//   address     precise. An address is refused only when it is one of the ones his own vault entries
+//               are named with - the leak that actually shipped, and the only one seen. Any other
+//               address passes, because "what is this person's email", "what is the support address"
+//               and "which address did this come from" are ordinary work, and a guard that refuses
+//               them trades a leak for a product that will not answer.
 //
-//   address  anything that reads as an email address. The vault listing masks every label on the way
-//            out of the tool, so an address in an answer is not a fact the answer was given; it is an
-//            identifier that escaped.
-//   key      a credential that carries a provider's own prefix, a JWT, or a bearer token.
+// The set comes from `listUserVaultLabelAddresses`, which reads the addresses inside his labels and
+// returns nothing else. The definition of "an address" is `addressesIn` in the shared masking module,
+// the same one the vault tool masks with, so the guard and the tool cannot drift.
 //
 // What shape cannot catch, said plainly so nobody reads this as complete: a stored value that looks
 // like an ordinary word (a password, a PIN, a short passphrase) has no shape to match. That class
 // needs the list of values the turn handled, and the vault tools never return values, so there is no
 // list to hand this today. A number, a bare domain, a URL, a commit sha and a version are deliberately
-// not caught: they are ordinary content, and a guard that withholds them costs a good answer every
-// time it fires.
+// not caught: they are ordinary content.
 //
 // A refusal is not a rewrite. The loop withholds the draft and says so; it never edits an identifier
 // out of a sentence, because a sentence the loop repaired is a sentence nobody wrote, and a repaired
-// answer that still reads as complete is the reassurance the 12:17 draft ended with.
+// answer that still reads as complete is the reassurance the 12:17Z draft ended with.
 
-import { maskAccountIdentifiers } from "../../_shared/account_masking.ts";
+import { addressesIn, maskAccountIdentifiers } from "../../_shared/account_masking.ts";
 
 export type LeakKind = "address" | "key";
 
@@ -44,14 +48,20 @@ export type LeakFinding = {
   label: string;
 };
 
+export type LeakGuardOptions = {
+  /**
+   * The addresses his own vault entries are named with, lowercased, as
+   * `listUserVaultLabelAddresses` returns them. Only these refuse an answer. Empty or missing means
+   * no address refuses, which is the rule: an address that is not his is ordinary content.
+   */
+  ownAddresses?: string[];
+};
+
 export type LeakGuardResult = {
   refused: boolean;
   /** One entry per distinct finding. Empty means the answer carries none of these shapes. */
   findings: LeakFinding[];
 };
-
-/** A local part, an at sign, a domain with at least one dot. ASCII, as an address that reaches a provider is. */
-const ADDRESS = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
 
 /**
  * Credentials with a fixed, published shape.
@@ -80,18 +90,19 @@ const KEY_PATTERNS: Array<{ label: string; pattern: RegExp }> = [
 ];
 
 /**
- * Every identifier and credential this answer carries.
- *
- * Normalised first, so a fullwidth at sign or a compatibility digit cannot slip an address past a
- * pattern that only knows the ASCII forms. Deduplicated by label: the same address printed twice is
- * one defect, and the count of findings is not a measure of anything the reader needs.
+ * Every identifier this answer must not carry: a credential of any kind, and an address that is one of
+ * his own. Deduplicated by label, so the same address printed twice is one defect.
  */
-export function findLeakedIdentifiers(answer: string): LeakFinding[] {
+export function findLeakedIdentifiers(answer: string, options: LeakGuardOptions = {}): LeakFinding[] {
   const text = String(answer ?? "").normalize("NFKC");
   if (!text.trim()) return [];
   const findings: LeakFinding[] = [];
-  for (const match of text.matchAll(ADDRESS)) {
-    findings.push({ kind: "address", label: maskAccountIdentifiers(match[0]) });
+  const own = new Set((options.ownAddresses ?? []).map((address) => address.trim().toLowerCase()).filter(Boolean));
+  if (own.size > 0) {
+    for (const address of addressesIn(text)) {
+      if (!own.has(address)) continue;
+      findings.push({ kind: "address", label: maskAccountIdentifiers(address) });
+    }
   }
   for (const { label, pattern } of KEY_PATTERNS) {
     for (const match of text.matchAll(pattern)) {
@@ -108,8 +119,8 @@ export function findLeakedIdentifiers(answer: string): LeakFinding[] {
 }
 
 /** Does this answer carry something that may never appear in an answer? */
-export function leakGuard(answer: string): LeakGuardResult {
-  const findings = findLeakedIdentifiers(answer);
+export function leakGuard(answer: string, options: LeakGuardOptions = {}): LeakGuardResult {
+  const findings = findLeakedIdentifiers(answer, options);
   return { refused: findings.length > 0, findings };
 }
 

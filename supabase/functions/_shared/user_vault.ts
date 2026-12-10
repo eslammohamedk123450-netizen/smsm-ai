@@ -31,7 +31,7 @@
  */
 
 type RpcResult = { data: unknown; error: { message?: string } | null };
-import { maskAccountIdentifiers } from "./account_masking.ts";
+import { addressesIn, maskAccountIdentifiers } from "./account_masking.ts";
 
 export type VaultClient = { rpc: (fn: string, args?: Record<string, unknown>) => PromiseLike<RpcResult> };
 
@@ -166,6 +166,27 @@ export function resolveVaultWebBase(env: { get: (key: string) => string | undefi
  * Metadata only. Every row is rebuilt field by field, so a column added to the
  * table later cannot ride into the agent's context as an extra key.
  */
+/**
+ * The addresses his own vault entries are named with, lowercased, and nothing else.
+ *
+ * This is the set the answer guard refuses, because it is the leak that actually shipped: an entry he
+ * names with an address had that address quoted into an answer. The labels themselves never leave this
+ * function, and the stored label is not rewritten: only the addresses inside it are read.
+ *
+ * A failure here is thrown, not swallowed: a caller that cannot tell whether an answer carries one of
+ * his own identifiers must know that it could not tell.
+ */
+export async function listUserVaultLabelAddresses(client: VaultClient, userId: string): Promise<string[]> {
+  const { data, error } = await client.rpc("suly_service_vault_list", { p_user_id: userId });
+  if (error) throw rpcFailure("vault_list_failed", error);
+  const rows = Array.isArray(data) ? data : [];
+  const addresses = new Set<string>();
+  for (const row of rows) {
+    for (const address of addressesIn(text(asRecord(row).label))) addresses.add(address);
+  }
+  return [...addresses];
+}
+
 export async function listUserVaultEntries(client: VaultClient, userId: string): Promise<VaultEntry[]> {
   const { data, error } = await client.rpc("suly_service_vault_list", { p_user_id: userId });
   if (error) throw rpcFailure("vault_list_failed", error);
