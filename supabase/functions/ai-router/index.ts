@@ -3330,8 +3330,12 @@ async function handleRequest(req: Request): Promise<Response> {
     }
 
     const preferredGmailModelId = connectorRequest?.toolkit === "gmail" || requestedMultiReadToolkits?.includes("gmail") ? settings.gmailTaskModelId : null;
+    // The planner stage gets its own per-candidate window. A planner that is slow but correct must
+    // not be cut off at exactly the moment it would have answered. Reviewer and summarizer keep the
+    // shared cap on purpose: those stages are supposed to be fast, and a slow one there should lose.
+    const PLANNER_STAGE_TIMEOUT_MS = 25_000;
     const plannerPools = [
-      { candidates: prioritizeModelCandidate(freePlanPool, preferredGmailModelId ?? settings.agentPlannerModelId), timeoutMs: settings.freeRaceTimeoutMs },
+      { candidates: prioritizeModelCandidate(freePlanPool, preferredGmailModelId ?? settings.agentPlannerModelId), timeoutMs: Math.max(settings.freeRaceTimeoutMs, PLANNER_STAGE_TIMEOUT_MS) },
       { candidates: prioritizeModelCandidate(paidPlanPool, preferredGmailModelId ?? settings.agentPlannerModelId), timeoutMs: settings.paidFallbackTimeoutMs },
     ];
     let plannerInputTokens = 0;
