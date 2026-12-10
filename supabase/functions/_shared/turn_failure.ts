@@ -30,6 +30,10 @@ export const PRESSURE_CODES: ReadonlySet<string> = new Set([
   "unknown_tool",
   "agent_incomplete",
   "review_rejected",
+  // A withheld draft that carried an account identifier or a credential. It shows the sentence for the
+  // same reason a rejected review does: nothing the person did, and nothing they could act on if we
+  // named it. The cause is written to the row instead.
+  "answer_leaked_identifier",
   "stream_error",
   "stream_finalize_error",
   "stream_incomplete",

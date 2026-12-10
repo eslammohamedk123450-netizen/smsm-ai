@@ -90,7 +90,7 @@ Deno.test("wiring: an unusable reviewer reply leaves a readable cause without co
   check(attempt > 0, "the reviewer attempt is no longer recorded here");
   check(cause < attempt, "the cause row is written after the attempt, so a throw between them loses it");
   check(
-    text.includes('detail: `reviewer reply: ${collected.content.replace(/\\s+/g, " ").trim().slice(0, 200)}`'),
+    text.includes('detail: `reviewer reply (finish_reason=${ready.finishReason ?? "none"}): ${collected.content.replace(/\\s+/g, " ").trim().slice(0, 200)}`'),
     "the cause row carries no sample of what the reviewer said, so malformed and truncated cannot be told apart",
   );
 });
@@ -111,7 +111,7 @@ Deno.test("wiring: a workspace a dying turn left open is closed, and a retried t
 Deno.test("wiring: a withheld turn always leaves a durable reason, even when the full row is refused", async () => {
   const text = await source();
   // Both withheld branches write the code, and both name the workspace the row belongs to.
-  for (const code of ["WITHHELD_CODES.figure_guard", "WITHHELD_CODES.reviewer"]) {
+  for (const code of ["WITHHELD_CODES.figure_guard", "WITHHELD_CODES.reviewer", "WITHHELD_CODES.content_guard"]) {
     const at = text.indexOf(`reason: ${code},`);
     check(at > 0, `${code} is not written to a cause row`);
     const before = text.slice(Math.max(0, at - 400), at);
@@ -127,4 +127,26 @@ Deno.test("wiring: a withheld turn always leaves a durable reason, even when the
   const inserts = (text.match(/await supabase\.from\("suly_turn_failures"\)\.insert\(\{/g) ?? []).length;
   check(inserts >= 2, "the fallback is named but never awaited, so a refused row is still lost");
   check(block.includes('uuidPattern.test(conversationId) ? conversationId : null'), "an untyped conversation id can still fail the whole row");
+});
+
+Deno.test("wiring: an identifier in a draft is refused before the reviewer sees it, and again before serve", async () => {
+  const text = await source();
+  const loop = text.indexOf("for (let reviewAttempt = 0; reviewAttempt < 2; reviewAttempt += 1)");
+  const guard = text.indexOf("const leakCheck = leakGuard(content);");
+  const reviewer = text.indexOf("const reviewMessages: ChatMessage[] = [");
+  check(loop > 0, "the review pass loop is gone");
+  check(guard > loop, "the content guard does not run inside the pass loop, so a revised draft is never checked");
+  check(reviewer > guard, "the content guard runs after the reviewer, which is the defect it exists to fix");
+  check(text.includes('withheldBy = "content_guard"'), "a leaked identifier does not mark the turn withheld");
+  // The pass loop cannot re-read a draft its own last revision produced, so the same check runs once
+  // more at the exit every path shares, beside the gate that refuses a denial of held evidence.
+  const last = text.indexOf("&& leakGuard(content).refused)");
+  const denial = text.indexOf("deniesHeldEvidence(content,");
+  check(last > reviewer, "no check runs after the review block, so the last revision is never read");
+  check(denial > last, "the serve-level check does not sit where every rewrite has already happened");
+  // The cause row keeps enough of the draft to judge the refusal, and not the identifier itself.
+  check(text.includes("rawExcerpt: redactLeakedIdentifiers(content),"), "the cause row would carry the identifier it refused");
+  // The reviewer is told the property in words as well: the deterministic guard covers the shapes it
+  // knows, and the model is the only thing left for a stored value that has no shape.
+  check(text.includes("Reject any answer that prints an email address"), "the reviewer is not asked to test the content property at all");
 });

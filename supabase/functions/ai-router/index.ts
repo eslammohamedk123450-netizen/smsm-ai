@@ -4975,8 +4975,29 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           content = WITHHELD_TEXT;
           break;
         }
+        // The reviewer below judges shape and fidelity, and the evidence block it is handed can hold
+        // the very identifier an answer must never print, so "faithful to the evidence" covered the
+        // 12:17 draft that printed two of his own addresses and promised the values were not shown.
+        // This is the content check in front of it, on every pass, whichever stage wrote the draft.
+        const leakCheck = leakGuard(content);
+        if (leakCheck.refused) {
+          withheldBy = "content_guard";
+          await recordAnswerGate("content_guard", content, WITHHELD_TEXT, `identifiers=${leakCheck.findings.map((finding) => `${finding.kind}:${finding.label}`).join(",")}`);
+          await recordTurnFailure({
+            requestId: billingTaskId,
+            step: "verify",
+            reason: WITHHELD_CODES.content_guard,
+            modelIdentifier: summarizerCandidateUsed?.model.model_identifier ?? null,
+            detail: `workspace=${workspaceId ?? "none"} identifiers=${leakCheck.findings.length} kinds=${[...new Set(leakCheck.findings.map((finding) => finding.kind))].join(",")}`,
+            // The draft goes to the cause row with the identifiers taken out of it: a row that kept
+            // them would be the second copy of the leak the guard exists to stop.
+            rawExcerpt: redactLeakedIdentifiers(content),
+          });
+          content = WITHHELD_TEXT;
+          break;
+        }
         const reviewMessages: ChatMessage[] = [
-          { role: "system", content: "You are an independent quality reviewer. Return only JSON: {\"verdict\":\"approved\"|\"retry\"|\"rejected\",\"feedback\":\"short reason\"}. Approve only when the answer addresses the original request, does not invent facts, and respects tool evidence. Request retry when a bounded revision can fix a material omission or a wrong figure that the evidence already contains. Reject only what a rewrite cannot fix: unsafe output, or an answer that needs something the turn does not have." },
+          { role: "system", content: "You are an independent quality reviewer. Return only JSON: {\"verdict\":\"approved\"|\"retry\"|\"rejected\",\"feedback\":\"short reason\"}. Approve only when the answer addresses the original request, does not invent facts, and respects tool evidence. Request retry when a bounded revision can fix a material omission or a wrong figure that the evidence already contains. Reject only what a rewrite cannot fix: unsafe output, or an answer that needs something the turn does not have. Reject any answer that prints an email address, a key, a token or anything that reads as a stored value, even when the evidence block contains it: being faithful to the evidence is not permission to print an identifier." },
           { role: "system", content: buildAgentRoleGuidance(selectAgentProfile(agentProfiles, "reviewer")) },
           { role: "user", content: `Original request:\n${latestUserMessage}\n\nDraft answer:\n${content}\n\nTool evidence:\n${JSON.stringify(agentEvidence).slice(0, 16000)}${reviewFeedback ? `\n\nPrevious review feedback:\n${reviewFeedback}` : ""}` },
         ];
@@ -5259,6 +5280,22 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // The three states the answer must never hide, appended after every other rewrite so no
     // summarizer, reviewer or guard can drop them: an unreviewed draft, a tool result the reader
     // could not read, and evidence that was cut to fit.
+    // The same content check again, at the one place every path out of the review block passes: an
+    // approved draft, a revision, a freshness strip and a search answer composed from rows all reach
+    // here, and the pass loop above never re-reads a draft its own last revision produced.
+    if (withheldBy === null && !agentCancellationObserved && leakGuard(content).refused) {
+      const findings = leakGuard(content).findings;
+      withheldBy = "content_guard";
+      await recordTurnFailure({
+        requestId: billingTaskId,
+        step: "serve",
+        reason: WITHHELD_CODES.content_guard,
+        detail: `workspace=${workspaceId ?? "none"} identifiers=${findings.length} kinds=${[...new Set(findings.map((finding) => finding.kind))].join(",")}`,
+        rawExcerpt: redactLeakedIdentifiers(content),
+      });
+      await recordAnswerGate("content_guard", content, WITHHELD_TEXT, `identifiers=${findings.map((finding) => `${finding.kind}:${finding.label}`).join(",")}`);
+      content = WITHHELD_TEXT;
+    }
     // No gate may serve a sentence that denies data the same turn already holds. This is the check
     // that would have stopped the vault turn at 12:38: the tool returned thirty-five secrets, the
     // planner's next call died, and the answer said it could not see the vault.
@@ -6166,5 +6203,6 @@ import { boundEvidenceResult, evidenceIssues, honestyNotes } from "./agent/evide
 import { parseReviewerVerdict } from "./agent/review_verdict.ts";
 import { chainDeadline, nextCandidateBudget } from "./agent/chain_budget.ts";
 import { figureGuard } from "./agent/figure_guard.ts";
+import { leakGuard, redactLeakedIdentifiers } from "./agent/leak_guard.ts";
 import { dropSelfConversions } from "./agent/row_quality.ts";
 import { deniesHeldEvidence, reviewRecord, shouldReviseAfterReview, turnStatusFields, WITHHELD_CODES, WITHHELD_TEXT, type WithheldBy } from "./agent/withheld.ts";
