@@ -104,7 +104,8 @@ Deno.test("no family door opens a skill that spends, or one that is not ready", 
         false,
         `${family} offers the metered ${id}`,
       );
-      assertEquals(id.startsWith("vault."), false, `${family} offers ${id} before its migration is applied`);
+      // The vault was held out of this table while its migration had not landed; it is in
+      // now, and the registry checks above are what keep a not-ready skill out of a door.
     }
   }
 });
@@ -124,5 +125,58 @@ Deno.test("each offered tool carries a real schema and a step label the panel ca
     assert(Object.keys(schema.properties ?? {}).length > 0, `${tool.name} has no properties`);
     const label = SKILL_STEP_LABELS[tool.name];
     assert(typeof label === "string" && label.length > 0, `${tool.name} has no step label`);
+  }
+});
+
+Deno.test("the vault door opens on a vault ask and stays shut on a password question", () => {
+  for (const text of [
+    "خد المفتاح ده وحطه في الخزنة",
+    "ضيف مفتاح API جديد",
+    "الخزنة فيها ايه",
+    "وريني الأسرار اللي عندي",
+    "احفظ التوكن ده",
+    "خزنتي فيها كام سر",
+    "save this key",
+    "add my api key to the vault",
+    "what's in my vault",
+    "list my secrets",
+    "اعرض لي المفاتيح",
+    "ممكن تضيف المفتاح ده",
+    "هات لي المفاتيح",
+  ]) {
+    const got = names(text);
+    assert(got.includes("vault.list") || got.includes("vault.request_secret"), `${text} offered ${got.join(",")}`);
+  }
+  for (const text of [
+    "ايه الفرق بين الباسورد والـ passkey؟",
+    "نسيت الباسورد بتاع الإيميل",
+    "how do I reset my password",
+    "what is an api key",
+    "امتى أحتاج أغير كلمة السر",
+    "الموقع بيطلب مفتاح تحقق",
+    "كيف أحمي حسابي بكلمة سر قوية",
+    "احفظ كلمة السر في مكان آمن",
+    "ليه المفتاح ده مش شغال",
+    "explain how api keys work",
+    "اكتب لي سي في",
+    "لخص المحاضرة",
+    "اكتب لي بوست عن الأمان",
+    "translate this paragraph",
+  ]) {
+    const got = names(text).filter((name) => name.startsWith("vault."));
+    assertEquals(got.length, 0, `${text} offered ${got.join(",")}`);
+  }
+  const link = plannerSkillTools("ضيف مفتاح API جديد").find((tool) => tool.name === "vault.request_secret");
+  // All three vault skills are declared effect "read": minting a link writes one expiring row and
+  // the person types the value themselves, so the loop does not stop for a confirmation first.
+  // Flipping this to an approval step is an effect change, not a test change.
+  assertEquals(link?.requiresApproval, false, "minting a link is declared a read, so it does not stop for approval");
+  assertEquals(link?.effect, "read");
+  assertEquals(FAMILY_OFFERS.vault.skills.length, 3);
+  for (const id of FAMILY_OFFERS.vault.skills) {
+    assert(isSkillTool(id), `${id} is offered but the registry cannot run it`);
+    assert(OFFERED_SKILLS.includes(id), `${id} is not in the allow-list`);
+    assert(offeredSkillIds().includes(id), `${id} is not runnable`);
+    assert(getSkill(id) !== null, `${id} is not registered`);
   }
 });

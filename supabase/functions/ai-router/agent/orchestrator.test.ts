@@ -1,4 +1,5 @@
 import { parseAgentDecision, runAgentLoop, type AgentTool } from "./orchestrator.ts";
+import { offeredSkillIds, plannerSkillTools } from "./skill_tools.ts";
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput } from "./tool_registry.ts";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -274,4 +275,28 @@ Deno.test("Agent checkpoint persistence errors are not misclassified as tool fai
   }
   assert(rejected, "checkpoint persistence failure must escape the loop for safe worker retry");
   assertEqual(toolErrors, 0, "checkpoint failure must not be reported as external tool failure");
+});
+
+Deno.test("a vault ask reaches the planner as vault tools, and a password question does not", () => {
+  const vaultAsk = plannerSkillTools("خد المفتاح ده وحطه في الخزنة").map((tool) => tool.name);
+  assert(vaultAsk.includes("vault.list"), "a vault ask must offer vault.list");
+  assert(vaultAsk.includes("vault.request_secret"), "a vault ask must offer the link request");
+  const link = plannerSkillTools("ضيف مفتاح API جديد").find((tool) => tool.name === "vault.request_secret");
+  // The vault's three skills are declared effect "read": minting a link writes one expiring row
+  // and the person types the value in themselves, so the loop does not stop for a confirmation.
+  assertEqual(link?.requiresApproval, false, "minting a link is declared a read, so it does not stop for approval");
+  assertEqual(link?.effect, "read", "the vault link request must stay a read effect");
+  const offered = offeredSkillIds();
+  for (const id of ["vault.list", "vault.request_secret", "vault.request_permission"]) {
+    assert(offered.includes(id), `${id} must be offered once the family is open`);
+  }
+  assert(offered.length >= 70, `the vault adds three to the 67 offered, saw ${offered.length}`);
+  for (const text of ["ايه الفرق بين الباسورد والـ passkey؟", "how do I reset my password", "نسيت الباسورد بتاع الإيميل"]) {
+    const names = plannerSkillTools(text).map((tool) => tool.name);
+    assertEqual(names.filter((name) => name.startsWith("vault.")).length, 0, `an ordinary password question must offer no vault tool: ${text}`);
+  }
+  for (const text of ["اكتب لي سي في", "لخص المحاضرة"]) {
+    const names = plannerSkillTools(text).map((tool) => tool.name);
+    assertEqual(names.filter((name) => name.startsWith("vault.")).length, 0, `the vault door must not steal another family's message: ${text}`);
+  }
 });

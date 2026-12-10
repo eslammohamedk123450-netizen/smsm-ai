@@ -111,9 +111,15 @@ export const MEDIA_SKILLS: ReadonlyArray<string> = [
  *
  * A family goes in this table only when its skills are actually ready and cost the person nothing:
  * pure code, the chat model pool, or the person's own connected account. A metered skill is never
- * listed (OCR, invoice extraction, the infographic, deep search), and neither is a family whose
- * migration has not landed (the vault). Offering a broken tool is worse than offering none, which
- * is why this table is shorter than the registry.
+ * listed (OCR, invoice extraction, the infographic, deep search). Offering a broken tool is worse
+ * than offering none, which is why this table is shorter than the registry.
+ *
+ * The vault is in, and only now: it was left out while its migration had not landed, and that
+ * reason expired when the tables and the five suly_service_vault_* functions arrived. Its door is
+ * deliberately narrow. There is no bare مفتاح, no bare باسورد and no bare key, because a question
+ * about a password is not an ask about his vault; a putting-away verb fires only when the message
+ * also points at a particular secret (ده, بتاعي, الجديد, this, my, new); and a listing verb fires
+ * on a plural secret noun, because in his own app "اعرض لي المفاتيح" can only mean his vault.
  *
  * The connector families spend nothing of the platform's: they read and write an account the person
  * already connected, and they say so in one sentence until that account is connected. Only the asks
@@ -204,6 +210,10 @@ export const FAMILY_OFFERS: Record<string, { intent: RegExp; skills: ReadonlyArr
       "github.search_code",
       "github.pr_diff",
     ],
+  },
+  vault: {
+    intent: /(?:خزنت[يه]|الخزنة|خزنة\s*(?:ال)?أسرار|\bvault\b)|(?:ضيف|ضيّف|أضف|اضف|حط|احفظ|خزّن|خزن|سجّل|سجل|خد|store|save|add|put)\s+(?:لي\s+|please\s+)?(?:ال)?(?:مفتاح|سر|باسورد|كلمة\s*السر|توكن|رمز|api\s*key|key|secret|token|password|credential)[^\n]{0,24}?(?:ده|دي|دول|هذا|هذه|بتاعي|بتاعى|الجديد|الجديدة|جديد|جديدة|this|that|these|my|new)|(?:ضيف|ضيّف|أضف|اضف|حط|احفظ|خزّن|خزن|سجّل|سجل|خد|store|save|add|put)\s+(?:لي\s+|please\s+)?(?:ده|دي|دول|هذا|هذه|بتاعي|بتاعى|الجديد|الجديدة|جديد|جديدة|this|that|these|my|new)\s+(?:مفتاح|سر|باسورد|كلمة\s*السر|توكن|رمز|api\s*key|key|secret|token|password|credential)|(?:اعرض|وريني|ورّيني|قولي|هات|list|show)\s+(?:لي\s+|my\s+|the\s+)?(?:ال)?(?:مفاتيح|أسرار|اسرار|secrets|keys|tokens|credentials)/iu,
+    skills: ["vault.list", "vault.request_secret", "vault.request_permission"],
   },
 };
 
