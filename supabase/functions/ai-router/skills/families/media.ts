@@ -142,6 +142,36 @@ async function requireKey(ctx: SkillContext, slot: MediaSlot): Promise<string | 
 const NO_KEY = "الخدمة دي مش مربوطة على الحساب ده لسه، فمقدرتش أنفّذ الطلب. كلّم المسؤول عن الحساب يربطها.";
 
 /**
+ * The platform's own key for the image provider, for a person who has not connected one of their
+ * own. The image model row names its provider, and the provider row holds the key in the vault; the
+ * Studio's image generator reads it the very same way, so the Studio and the chat spend one key and
+ * cannot disagree about whether pictures work. Service role only: a caller without it falls through
+ * to the same plain sentence as before.
+ */
+async function platformImageKey(ctx: SkillContext): Promise<string | null> {
+  try {
+    const model = await ctx.supabase
+      .from("suly_media_generation_models")
+      .select("provider_id")
+      .eq("service_type", "image")
+      .eq("is_active", true)
+      .order("is_default", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const providerId = (model as { data?: { provider_id?: number } } | null)?.data?.provider_id;
+    if (!providerId) return null;
+    const answer = await ctx.supabase.rpc("suly_service_get_provider_api_key", { p_provider_id: providerId });
+    const value = (answer as { data?: unknown } | null)?.data;
+    const key = typeof value === "string" ? value.trim() : "";
+    if (!key) return null;
+    ctx.log?.({ skill: "media.image", key: "platform" });
+    return key;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * A transcript that came back as the name of a language is a broken answer, not a short one: the
  * speech model sometimes returns the word "English" instead of the words it heard. A caller must
  * never hand that to a person as a transcript.
@@ -183,7 +213,7 @@ export const MEDIA_SKILLS: SkillSpec[] = [
       if (prompt.length < 8) {
         return fail("محتاج وصف واضح للصورة المطلوبة: إيه اللي فيها وإيه أسلوبها؟", "no_prompt");
       }
-      const key = await requireKey(ctx, "image");
+      const key = (await requireKey(ctx, "image")) ?? (await platformImageKey(ctx));
       if (!key) return fail(NO_KEY, "no_key");
       let image: ImageResult;
       try {
@@ -250,7 +280,7 @@ export const MEDIA_SKILLS: SkillSpec[] = [
       const imageUrl = String(input.image_url ?? "").trim();
       if (prompt.length < 8) return fail("محتاج أعرف التعديل المطلوب بالظبط: إيه اللي يتغيّر في الصورة؟", "no_prompt");
       if (!imageUrl) return fail("محتاج رابط الصورة اللي هعدّلها، أو يبعتها مع رسالته.", "no_image");
-      const key = await requireKey(ctx, "image");
+      const key = (await requireKey(ctx, "image")) ?? (await platformImageKey(ctx));
       if (!key) return fail(NO_KEY, "no_key");
       let source: { bytes: Uint8Array; mime: string };
       let image: ImageResult;

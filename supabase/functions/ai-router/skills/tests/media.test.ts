@@ -121,6 +121,58 @@ Deno.test("media.image_generate: returns a real image file and records it in the
   }
 });
 
+Deno.test("media.image_generate: an account with no key of its own spends the platform key", async () => {
+  const store = capture();
+  const asked: string[] = [];
+  const ctx: SkillContext = {
+    supabase: {
+      storage: fakeSupabase(store).storage,
+      // No vault entry: the person has connected nothing. The model row names its provider, and the
+      // provider row holds the platform key, which is how the Studio's own generator reads it.
+      from: (table: string) => {
+        if (table === "suly_media_generation_models") {
+          const chain = {
+            select: () => chain,
+            eq: () => chain,
+            order: () => chain,
+            limit: () => chain,
+            maybeSingle: () => Promise.resolve({ data: { provider_id: 3 }, error: null }),
+            insert: () => chain,
+          };
+          return chain;
+        }
+        return fakeSupabase(store).from(table);
+      },
+      rpc: (name: string, args: Record<string, unknown>) => {
+        asked.push(`${name}:${JSON.stringify(args)}`);
+        // The vault has nothing under this person's name; only the provider key answers.
+        const data = name === "suly_service_get_provider_api_key" ? "platform-key" : null;
+        return Promise.resolve({ data, error: null });
+      },
+    } as never,
+    userId: USER,
+    httpFetch: ((input: string | URL | Request, init?: RequestInit) => {
+      store.sent.push({ url: String(input), body: init?.body ? JSON.parse(String(init.body)) : null });
+      return Promise.resolve(jsonResponse({ data: [{ b64_json: PNG_B64 }] }));
+    }) as never,
+    log: () => undefined,
+    now: () => new Date("2026-12-10T00:00:00Z"),
+  };
+  Deno.env.delete("AGNES_API_KEY");
+
+  const result = await runMedia("media.image_generate", { prompt: "قطة صغيرة بتشرب لبن" }, ctx);
+
+  assertEquals(result.ok, true, result.text);
+  assertEquals(result.files?.length, 1);
+  assert(asked.some((call) => call.startsWith("suly_service_get_provider_api_key:")), asked.join(","));
+  assert(asked.some((call) => call.includes("\"p_provider_id\":3")), "the key came from the image model's own provider");
+  assertEquals(store.sent.length, 1, "the picture was still drawn");
+  const visible = visibleText(result, store).toLowerCase();
+  for (const forbidden of ["agnes", "platform-key", "credit", "رصيد", "سعر"]) {
+    assert(!visible.includes(forbidden), `a person can read "${forbidden}"`);
+  }
+});
+
 Deno.test("media.image_generate: refuses a one-word prompt without calling the provider", async () => {
   const store = capture();
   let called = 0;
