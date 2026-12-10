@@ -55,12 +55,21 @@ revoke all on function public.suly_purge_client_failures() from public, anon, au
 do $$
 begin
   if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    -- A job with this name may already exist from an earlier run. Tolerate that; do not tolerate
+    -- failing to create it. An exception handler around the schedule call would let the migration
+    -- commit with no retention job, and a table that grows forever with nobody watching is worse
+    -- than a migration that aborts.
+    if exists (select 1 from cron.job where jobname = 'suly-purge-client-failures') then
+      perform cron.unschedule('suly-purge-client-failures');
+    end if;
     -- Once a day, off the hour. The delete is one indexed range on a small table.
     perform cron.schedule(
       'suly-purge-client-failures',
       '23 3 * * *',
       'select public.suly_purge_client_failures();'
     );
+  else
+    raise notice 'pg_cron is not installed: suly_client_failures has no retention job yet';
   end if;
 end;
 $$;
