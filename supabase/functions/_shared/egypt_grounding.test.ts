@@ -158,3 +158,19 @@ Deno.test("places: geocoding names the governorate from the live result", async 
   assert(place?.governorate === "الدقهلية", `expected الدقهلية, got ${place?.governorate}`);
   assert(place?.latitude === 30.7169001, "the coordinate must be the source's");
 });
+
+Deno.test("price block: a number in hand is stated, never deferred", async () => {
+  const grounding = await buildEgyptGrounding({
+    text: "بكام كيلو اللحمة النهاردة في مصر؟",
+    tavilyKey: "test-key",
+    fetchImpl: fakeFetch({
+      tavily: { results: [{ title: "سعر كيلو اللحمة البلدي", content: "الكيلو البلدي بـ270 جنيه النهاردة", url: "https://darelhilal.com/News/2722140.aspx" }] },
+    }),
+  });
+  assert(grounding?.kind === "price", "the price block must be built");
+  const block = grounding!.block;
+  assert(block.includes("ممنوع تعرض تدور عليه تاني"), "the no-defer rule is missing");
+  assert(block.includes("ممنوع تقول إن الرقم مش معاك"), "the no-refusal rule is missing");
+  assert(block.includes("ولو مفيش رقم خالص في المقتطفات"), "the honest fallback must stay");
+  assert(block.includes("ومتقولش سعر من دماغك"), "the no-invention rule must stay");
+});
