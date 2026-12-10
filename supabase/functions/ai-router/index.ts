@@ -44,6 +44,7 @@ import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoop
 import { answerDeniesSearchRan, composeSearchAnswer } from "./agent/search_answer.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
+import { isKeyLevelFailure, recordKeyFailure, resolveModelKey } from "./agent/provider_keys.ts";
 import { resolveRoutingMode } from "./agent/routing_mode.ts";
 import { STAGED_TURN_ERROR, stagedLoopEnabled } from "./agent/staged_flag.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
@@ -2021,6 +2022,16 @@ async function handleRequest(req: Request): Promise<Response> {
       p_error_reason: safeReason || null,
     });
     if (error) console.error("Could not persist model health attempt:", error.message);
+    // Key rotation: a 401/402/403/429 is the key's problem, not the model's, so the
+    // key cools down and the next key for the same model is tried on this request.
+    // A success clears the key's failures. Neither touches the model's health.
+    if (candidate.keyId && status === "error" && isKeyLevelFailure(errorCode)) {
+      try {
+        await recordKeyFailure(supabase, candidate.keyId, candidate.model.model_identifier, errorCode, safeReason || status);
+      } catch (keyFailureError) {
+        console.error("Could not record provider key failure:", keyFailureError instanceof Error ? keyFailureError.message : String(keyFailureError));
+      }
+    }
     if (countsTowardModelHealth(status, errorCode)) {
       const statusCodeMatch = errorReason?.match(/provider_http_(\d{3})/i);
       try {
