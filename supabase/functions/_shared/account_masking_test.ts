@@ -63,7 +63,7 @@ Deno.test("two entries on the same domain stay distinguishable, and masking is i
 });
 
 Deno.test("the tool's own listing builder carries no address, in every grant state", async () => {
-  const { vaultListingLines } = await import("./vault.ts");
+  const { vaultListingLines } = await import("../ai-router/skills/families/vault.ts");
   const entries = [
     { slot_key: "k1", label: "tavily — someone@gmail.com", allowed_actions: ["read"], uses_count: 79, max_uses: 500, last_used_at: "2026-12-10T09:00:00Z" },
     { slot_key: "k2", label: "agnes — other.person+work@mail.example.co.uk", allowed_actions: [], uses_count: 0, max_uses: 500, last_used_at: null },
@@ -94,7 +94,7 @@ Deno.test("every label the vault tool prints goes through the mask", async () =>
   // A structural check, so this fails if the masking is removed from the tool itself rather than
   // only from the mask function. Needs --allow-read; the fixture test above is the permission-free
   // proof that the builder's output carries no address.
-  const source = await Deno.readTextFile(new URL("./vault.ts", import.meta.url));
+  const source = await Deno.readTextFile(new URL("../ai-router/skills/families/vault.ts", import.meta.url));
   const labelInterpolations = source
     .split("\n")
     .filter((line) => line.includes("«${") && /label/.test(line));

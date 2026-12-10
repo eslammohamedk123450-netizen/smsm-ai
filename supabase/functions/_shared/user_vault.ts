@@ -31,6 +31,8 @@
  */
 
 type RpcResult = { data: unknown; error: { message?: string } | null };
+import { maskAccountIdentifiers } from "./account_masking.ts";
+
 export type VaultClient = { rpc: (fn: string, args?: Record<string, unknown>) => PromiseLike<RpcResult> };
 
 export type VaultEntry = {
@@ -172,7 +174,10 @@ export async function listUserVaultEntries(client: VaultClient, userId: string):
     const entry = asRecord(row);
     return {
       slotKey: text(entry.slot_key),
-      label: text(entry.label),
+      // Masked here, once, so every caller gets it: this object is what the vault tool lists, what
+      // a step description is built from, and what a workspace row stores. His own naming in the
+      // table is untouched - only this copy is.
+      label: maskAccountIdentifiers(text(entry.label)),
       description: text(entry.description) || null,
       allowedActions: stringArray(entry.allowed_actions),
       maxUses: Number(entry.max_uses ?? 0),
@@ -196,7 +201,7 @@ export async function listUserVaultGrants(client: VaultClient, userId: string): 
     return {
       grantId: text(grant.grant_id),
       slotKey: text(grant.slot_key),
-      label: text(grant.label),
+      label: maskAccountIdentifiers(text(grant.label)),
       actionKey: text(grant.action_key),
       scope,
       usesCount: Number(grant.uses_count ?? 0),
@@ -262,7 +267,9 @@ export async function issueVaultCaptureLink(
   const expiresAt = text(row.link_expires_at);
   if (!token || !expiresAt) throw new Error("vault_link_failed");
 
-  return { slotKey, label, url: buildVaultCaptureUrl(input.webBaseUrl, token), expiresAt };
+  // The stored label keeps his wording (p_label above is the raw one); the returned copy is masked,
+  // because this is the value the link step records as its description and its result.
+  return { slotKey, label: maskAccountIdentifiers(label), url: buildVaultCaptureUrl(input.webBaseUrl, token), expiresAt };
 }
 
 export type RequestVaultPermissionInput = {
