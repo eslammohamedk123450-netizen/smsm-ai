@@ -36,9 +36,10 @@ export const WITHHELD_TEXT = "مش هبعتلك إجابة مش متأكد من�
 export const WITHHELD_CODES = {
   reviewer: "review_rejected",
   figure_guard: "figure_unsupported",
+  evidence_denial: "answer_denied_held_evidence",
 } as const;
 
-export type WithheldBy = "reviewer" | "figure_guard" | null;
+export type WithheldBy = "reviewer" | "figure_guard" | "evidence_denial" | null;
 
 /** The reason code for the stage that withheld the answer. */
 export function withheldCode(by: Exclude<WithheldBy, null>): string {
@@ -143,4 +144,22 @@ export function reviewRecord(input: ReviewRecordInput): ReviewRecordResult {
       ? "reviewer_unavailable"
       : invalid > 0 ? "reviewer_invalid_verdict" : "reviewer_no_verdict",
   };
+}
+
+/**
+ * Does this answer deny the data the turn already holds?
+ *
+ * The turn that named this: vault.list returned thirty-five secrets, the planner's next call died on
+ * a closed stream, the fallback answered blind, and the person read that it could not see the vault.
+ * The reviewer approved it. A sentence that says it cannot reach something the same turn just fetched
+ * is not a draft to be improved; it is a contradiction, and no gate may serve it.
+ */
+export function deniesHeldEvidence(content: string, completedToolResults: number): boolean {
+  if (completedToolResults <= 0) return false;
+  const text = String(content ?? "").replace(/\u200f|\u200e/g, "");
+  return [
+    /(ما|مش|لا)\s*(عنديش|عندي|قادر|قادرة|أقدر|اقدر|أستطيع|استطيع)\s*(وصول|أشوف|اشوف|أوصل|اوصل)/u,
+    /(ما|مش|لا)\s*(فيش|فيه|يوجد)?\s*(وصول|access)/u,
+    /can\s*not|cannot|can't|don't have|do not have|no access/i,
+  ].some((pattern) => pattern.test(text)) && /(وصول|أشوف|اشوف|access|see|reach)/iu.test(text);
 }

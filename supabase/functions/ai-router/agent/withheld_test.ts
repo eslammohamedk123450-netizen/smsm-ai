@@ -4,7 +4,7 @@
 // its feedback, the loop ended the turn instead of spending the revision it already owns, and the person
 // read a sentence about service pressure for a turn where nothing was under pressure.
 
-import { reviewRecord, shouldReviseAfterReview, turnStatusFields, WITHHELD_CODES, WITHHELD_TEXT } from "./withheld.ts";
+import { deniesHeldEvidence, reviewRecord, shouldReviseAfterReview, turnStatusFields, WITHHELD_CODES, WITHHELD_TEXT } from "./withheld.ts";
 
 function check(condition: unknown, message: string): void {
   if (!condition) throw new Error(message);
@@ -106,4 +106,11 @@ Deno.test("a pool that answered in prose is recorded apart from a pool that was 
   check(empty.reason === "reviewer_unavailable", `an empty pool reported ${String(empty.reason)}`);
   const silent = reviewRecord({ reviewerAnswered: false, candidatesAvailable: 2, invalidVerdicts: 0 });
   check(silent.reason === "reviewer_no_verdict", `a silent pool reported ${String(silent.reason)}`);
+});
+
+Deno.test("an answer that denies data the turn already holds is caught", () => {
+  const denied = "ما أقدرش أشوف الخزنة بتاعتك عشان ما عنديش وصول لبياناتك الشخصية أو حساباتك.";
+  check(deniesHeldEvidence(denied, 1), "the sentence that reached the person was not caught");
+  check(!deniesHeldEvidence(denied, 0), "a turn with no tool result has nothing to contradict");
+  check(!deniesHeldEvidence("الخزنة فيها 35 سر، وأولهم مفتاح بوابة الموديل.", 1), "a real answer was flagged");
 });

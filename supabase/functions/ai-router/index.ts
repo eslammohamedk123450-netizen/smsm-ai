@@ -4627,9 +4627,15 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // turn still answers it: one call, no tools, plain Egyptian, and one sentence admitting that
     // live sources were not checked when the question needed them. A dead end is not an answer.
     let directFallbackAnswer: string | null = null;
+    const completedToolSteps = loopResult.steps.filter((step) => step.kind === "tool" && step.status === "completed").length;
+    // What the tools already returned this turn. A fallback that answers without it is how a turn
+    // that had just read the vault told the person it could not see it.
+    const fallbackEvidence = agentEvidence.length > 0
+      ? agentEvidence.map((entry) => `${entry.tool}: ${entry.result}`).join("\n\n").slice(0, 16000)
+      : "";
     if (loopResult.status === "failed" && agentFailureReason === "invalid_decision" && !operationalReply) {
       const directMessages = providerMessagesForModel(
-        directAnswerMessages({ request: latestUserMessage, needsLiveFacts: shouldSearchWeb }) as ChatMessage[],
+        directAnswerMessages({ request: latestUserMessage, needsLiveFacts: shouldSearchWeb, evidence: fallbackEvidence }) as ChatMessage[],
         trustedAttachments,
       );
       for (const pool of plannerPools) {
@@ -4668,6 +4674,16 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             plannerOutputTokens += ready.outputTokens > 0 ? ready.outputTokens : estimateTokens(text);
             directFallbackAnswer = text;
             await recordAttempt(ready, "success", Date.now() - ready.startedAtMs, "direct_answer_fallback", "The planner could not decide; the question was answered directly without tools.");
+            // A served fallback is a turn whose planner died, and until this row existed that ending
+            // left no trace at all: the person read an answer, the reviewer approved it, and nothing
+            // anywhere said the planner had failed with a tool result already in hand.
+            await recordTurnFailure({
+              requestId: billingTaskId,
+              step: "plan",
+              reason: "planner_failed_fallback_served",
+              detail: `loop=${agentFailureReason} tool_steps=${completedToolSteps} evidence_entries=${agentEvidence.length} evidence_used=${fallbackEvidence ? "yes" : "no"} detail=${lastPlannerFailureDetail ?? "none"}`,
+              rawExcerpt: text.slice(0, 500),
+            });
           } catch (error) {
             await recordAttempt(ready, "error", Date.now() - ready.startedAtMs, "direct_answer_failed", safeOperationalSummary(String(error), 300));
           }
@@ -4721,7 +4737,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // A turn that needed a tool and ran none did not do the job, whatever the loop reported. The
     // model can produce a friendly sentence without doing any of the work, and that sentence must
     // never be shown as a result: it is the same broken promise as a file link that does not exist.
-    const toolStepsCompleted = loopResult.steps.filter((step) => step.kind === "tool" && step.status === "completed").length;
+    const toolStepsCompleted = completedToolSteps;
     const noToolCompletion = shouldRefuseNoToolCompletion({ status: loopResult.status, toolStepsCompleted, toolWorkRequired: needsToolWork(latestUserMessage) });
     if (noToolCompletion) {
       content = NO_TOOL_WORDS;
@@ -5155,6 +5171,21 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // The three states the answer must never hide, appended after every other rewrite so no
     // summarizer, reviewer or guard can drop them: an unreviewed draft, a tool result the reader
     // could not read, and evidence that was cut to fit.
+    // No gate may serve a sentence that denies data the same turn already holds. This is the check
+    // that would have stopped the vault turn at 12:38: the tool returned thirty-five secrets, the
+    // planner's next call died, and the answer said it could not see the vault.
+    if (withheldBy === null && !agentCancellationObserved && deniesHeldEvidence(content, completedToolSteps)) {
+      withheldBy = "evidence_denial";
+      await recordTurnFailure({
+        requestId: billingTaskId,
+        step: "serve",
+        reason: WITHHELD_CODES.evidence_denial,
+        detail: `tool_steps=${completedToolSteps} evidence_entries=${agentEvidence.length}`,
+        rawExcerpt: content,
+      });
+      await recordAnswerGate("evidence_denial", content, WITHHELD_TEXT, "the draft denied data the turn already held");
+      content = WITHHELD_TEXT;
+    }
     if (!agentCancellationObserved) {
       const notes = honestyNotes({ reviewUnavailable: reviewUnavailable && withheldBy === null, entries: agentEvidence, truncated: evidenceTruncated });
       if (notes.length > 0) content = `${content.trimEnd()}\n\n${notes.join("\n")}`;
@@ -6048,4 +6079,4 @@ import { parseReviewerVerdict } from "./agent/review_verdict.ts";
 import { chainDeadline, nextCandidateBudget } from "./agent/chain_budget.ts";
 import { figureGuard } from "./agent/figure_guard.ts";
 import { dropSelfConversions } from "./agent/row_quality.ts";
-import { reviewRecord, shouldReviseAfterReview, turnStatusFields, WITHHELD_CODES, WITHHELD_TEXT, type WithheldBy } from "./agent/withheld.ts";
+import { deniesHeldEvidence, reviewRecord, shouldReviseAfterReview, turnStatusFields, WITHHELD_CODES, WITHHELD_TEXT, type WithheldBy } from "./agent/withheld.ts";
