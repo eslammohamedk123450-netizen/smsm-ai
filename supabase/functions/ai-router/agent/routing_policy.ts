@@ -114,6 +114,16 @@ export const MEASURED_MODELS: readonly ModelMeasurement[] = [
   { identifier: "gemini-robotics-er-2-preview", state: "usable", http: 200, toolCalls: false, jobs: ["talk"], note: "answers text; a robotics model, not a general chat model" },
   { identifier: "gemma-4-26b-a4b-it", state: "usable", http: 200, toolCalls: false, note: "answers, but leaks its <thought> tags into the reply and took 32s; not fit to face a person" },
   { identifier: "gemma-4-31b-it", state: "usable", http: 200, toolCalls: false, note: "answers, leaks <thought> tags, 104s on a two-question prompt; not fit to face a person" },
+  // 2026-12-10: the models that actually served today's chat turns. They sit below the Gemini
+  // rows on purpose, because strongestFor() reads this array as the strength order and a model
+  // that served a turn is not thereby stronger than one that answered every job.
+  //
+  // toolCalls stays false for both, and that is not a downgrade: the field means a function
+  // schema produced a native tool_calls reply, and the planner never gets function schemas. It
+  // gets a JSON decision contract, which is what was measured here. The evidence row under
+  // function_calling in ai_model_capability_evidence carries the same numbers.
+  { identifier: "agnes-3.0-flash", state: "usable", http: 200, toolCalls: false, jobs: ["talk", "write"], note: "2026-12-10 11:11Z on the production planner prompt: 4 of 4 asks returned a valid bounded decision naming a real tool (research.deep_search, reading.link_summary, document.pdf, and vault.list for the vault ask) at 1,039, 655, 3,050 and 605 ms" },
+  { identifier: "qwen/qwen3.8-27b", state: "usable", http: 200, toolCalls: false, jobs: ["talk", "write", "code"], note: "2026-12-10: 5 of 7 planner asks returned a valid decision naming a real tool across two passes (315, 322, 739 ms at 09:0xZ; document.pdf 1,028 ms and vault.list 767 ms at 11:11Z). The two misses were provider refusals on output tokens per minute, not wrong answers" },
   { identifier: "lyria-3-clip-preview", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
   { identifier: "lyria-3-pro-preview", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
   { identifier: "lyria-3.5", state: "quota_blocked", http: 429, toolCalls: false, dailyLimit: 0, note: "" },
@@ -277,12 +287,35 @@ const allow = (capability: CapabilityKey): GateDecision => ({ capability, allowe
 export function gateCapability(capability: CapabilityKey, facts: CapabilityFacts = {}): GateDecision {
   switch (capability) {
     case "tools": {
-      if (!isMeasuredUsable(facts.modelIdentifier)) {
-        const state = measurementFor(facts.modelIdentifier)?.state ?? "unmeasured";
+      // A missing measurement is our omission, not the model's fault, so it must not cost the
+      // person their tools: the surface stays open and the gap is recorded instead (code
+      // model_unmeasured, carried onto the step row and counted per day). Measured 2026-12-10:
+      // five of the seven models that served turns had no row, so nine turns in ten could not use
+      // a tool at all, and the "the tool is not available" complaints were one gate reading the
+      // wrong model rather than a skill, vault or routing defect.
+      //
+      // Only a measurement that exists and says the model failed closes the gate. The risk of
+      // opening it is bounded: the loop still checks the tool name against the registry, so a
+      // hallucinated tool fails closed whatever this says, and a model that cannot follow the JSON
+      // decision contract fails at parse and the pool moves on. The worst case is a worse turn,
+      // never a wrong action.
+      if (facts.modelIdentifier === null || facts.modelIdentifier === undefined || facts.modelIdentifier === "") {
         return {
           capability,
           allowed: false,
-          code: `model_${state}`,
+          code: "model_unknown",
+          insteadAr: "معرفتش أتأكد إن الموديل اللي هيشتغل بينادي أدوات. هجاوبك بالنص بس، وأقولك صريح إن الجزء اللي محتاج أداة مش هينفع في الرد ده.",
+        };
+      }
+      const measurement = measurementFor(facts.modelIdentifier);
+      if (!measurement) {
+        return { capability, allowed: true, code: "model_unmeasured", insteadAr: "" };
+      }
+      if (measurement.state !== "usable") {
+        return {
+          capability,
+          allowed: false,
+          code: `model_${measurement.state}`,
           insteadAr: "الموديل اللي شغال دلوقتي مش مقاس إنه بينادي أدوات. هجاوبك بالنص بس، وأقولك صريح إن الجزء اللي محتاج أداة مش هينفع من غير موديل بيشتغل مع الأدوات.",
         };
       }

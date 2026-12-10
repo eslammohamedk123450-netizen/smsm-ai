@@ -100,7 +100,7 @@ import { resolveSulyProfileKey } from "./agent/suly_profile_routing.ts";
 import { getAgentReservationCallCount } from "./agent/agent_budget_policy.ts";
 import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentProfile, type AgentProfile } from "./agent/agent_profiles.ts";
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput, type RegisteredTool } from "./agent/tool_registry.ts";
-import { describeRoutingConflicts, gateToolSurface, mayServeStage } from "./agent/routing_policy.ts";
+import { describeRoutingConflicts, gateCapability, gateToolSurface, mayServeStage } from "./agent/routing_policy.ts";
 import { plannerSkillTools, SKILL_STEP_LABELS } from "./agent/skill_tools.ts";
 import { asksForHeadline, classifyPreRoute, documentFailureReply, guardPageClaims, imageUnavailableReply, lastUrlInContext, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, refersToPage, wantsLinkRead } from "./agent/pre_route.ts";
 import { imageAttemptFailedReply, runImageAttempt } from "./agent/image_attempt.ts";
@@ -3435,7 +3435,6 @@ async function handleRequest(req: Request): Promise<Response> {
       }
     })();
     const policyFacts = {
-      modelIdentifier: raceCandidates[0]?.model?.model_identifier ?? null,
       providerServesImages: imageModelRows > 0,
       imageModelRows,
       imagePriceRows,
@@ -3449,18 +3448,32 @@ async function handleRequest(req: Request): Promise<Response> {
       searchKeyConfigured: searchSpendable,
       writesIntoOwnScope: true,
     };
-    const gatedSurface = gateToolSurface(agentTools, policyFacts);
-    const gatedByName = new Map(gatedSurface.tools.map((tool) => [tool.name, tool]));
-    const policyTools: AgentTool[] = agentTools.map((tool) => {
-      const gate = gatedByName.get(tool.name);
-      return gate && !gate.available ? { ...tool, available: false } : tool;
-    });
-    if (gatedSurface.blocked.length > 0) {
-      console.log(JSON.stringify({
-        fn: "ai-router",
-        capability_gates: gatedSurface.blocked.map((tool) => ({ tool: tool.name, code: tool.code })),
-      }));
-    }
+    // The capability gate is a fact about the model that answers, not about whichever candidate
+    // happened to lead the chat race. Measured 2026-12-10: the race leader had no measurement row,
+    // so every skill tool was switched off; a measured model then planned the turn, named a real
+    // tool from its own knowledge, and the loop refused it as unknown_tool because the offered map
+    // had been built for a different model. The surface is therefore built per attempt, on the
+    // model about to answer it, and the loop validates against that same list.
+    /** The gate verdict for the model the current surface was built on, recorded on the step row. */
+    let gateForStep: { code: string; model: string | null } = { code: "allowed", model: null };
+    const gatedSurfaceFor = (modelIdentifier: string | null): AgentTool[] => {
+      const surface = gateToolSurface(agentTools, { ...policyFacts, modelIdentifier });
+      gateForStep = { code: gateCapability("tools", { ...policyFacts, modelIdentifier }).code, model: modelIdentifier };
+      if (surface.blocked.length > 0) {
+        console.log(JSON.stringify({
+          fn: "ai-router",
+          capability_gates: surface.blocked.map((tool) => ({ tool: tool.name, code: tool.code })),
+          gate_model: modelIdentifier,
+        }));
+      }
+      const gatedByName = new Map(surface.tools.map((tool) => [tool.name, tool]));
+      return agentTools.map((tool) => {
+        const gate = gatedByName.get(tool.name);
+        return gate && !gate.available ? { ...tool, available: false } : tool;
+      });
+    };
+    /** The surface the step being planned is offered, kept in step with the attempt that ran. */
+    let policyTools: AgentTool[] = gatedSurfaceFor(raceCandidates[0]?.model?.model_identifier ?? null);
     // Drift is logged, never fatal: a row switched on that the provider refuses, a role
     // nobody can serve, or a capability flag with no measurement behind it.
     const routingConflicts = describeRoutingConflicts(
@@ -3482,6 +3495,8 @@ async function handleRequest(req: Request): Promise<Response> {
       orderCandidatesByRoute(raceCandidates.filter((candidate) => modelSupportsRole(candidate.model, "planner")), orderedRouteAssignments, "planner"),
       [selectAgentProfile(agentProfiles, "planner"), selectAgentProfile(agentProfiles, "coordinator")].filter((profile) => profile !== null),
     );
+    // Before any attempt runs, judge the surface on the planner that will answer first.
+    policyTools = gatedSurfaceFor(freePlanPool[0]?.model.model_identifier ?? raceCandidates[0]?.model?.model_identifier ?? null);
     const freeSummarizerPool = prioritizeAgentProfileCandidates(
       orderCandidatesByRoute(
         restrictModelsToAssignedRoute(summarizerCandidates.filter((candidate) => modelSupportsRole(candidate.model, "summarizer")), orderedRouteAssignments, "summarizer"),
@@ -3620,7 +3635,7 @@ async function handleRequest(req: Request): Promise<Response> {
     const describeEvidenceSources = (): string => buildEvidenceDigest(agentEvidence);
     const agentStartedAt = Date.now();
     let lastPlannerFailureDetail: string | null = null;
-    const plan = async (history: Array<{ role: string; content: string }>, tools: AgentTool[], step: number) => {
+    const plan = async (history: Array<{ role: string; content: string }>, _offeredAtEntry: AgentTool[], step: number) => {
       let plannerAttemptCount = 0;
       let plannerFailureDetail: string | null = null;
       if (multiConnectorRequest) return { action: "respond" as const, answer: operationalReply! };
@@ -3678,8 +3693,8 @@ async function handleRequest(req: Request): Promise<Response> {
       // 3,245 for gpt-oss-120b on a search request, 3,621 / 3,654 on a document request,
       // against a per-request input ceiling of 7,000 and a previous prompt of 67,677 bytes
       // that was refused with 413 on every tool-using turn.
-      const plannerSystem = buildPlannerSystemPrompt(tools, {
-        schemaTools: matchedTools(latestUserMessage, tools.filter((tool) => tool.available !== false), 10),
+      const plannerSystem = buildPlannerSystemPrompt(policyTools, {
+        schemaTools: matchedTools(latestUserMessage, policyTools.filter((tool) => tool.available !== false), 10),
       });
       // Everything that varies with the step, in one message at the end.
       const plannerStepNote = [
@@ -3754,6 +3769,10 @@ ${evidenceDigest}`]
           if (plannerAttemptCount >= 3) break;
           if (await checkAgentCancellation()) throw new Error("agent_cancelled");
           plannerAttemptCount += 1;
+          // Re-gate for the model that is about to answer this attempt: a fallback to a measured
+          // model widens what is offered, a fallback to an unmeasured one narrows it, and either
+          // way the loop checks the decision against the list this attempt was really given.
+          policyTools = gatedSurfaceFor(baseCandidate.model.model_identifier);
           const ready = await firstReady(
             [makePlanningCandidate(baseCandidate)],
             pool.timeoutMs,
@@ -4364,6 +4383,9 @@ ${evidenceDigest}`]
     const loopResult = await runAgentLoop({
       messages,
       tools: policyTools,
+      // The loop checks a decision against the surface its step was offered, which is re-gated
+      // per planner attempt above.
+      toolsFor: () => policyTools,
       maxSteps: 5,
       resumeSteps: agentLoopResumeSteps,
       async onDecision(decision, index) {
@@ -4375,6 +4397,9 @@ ${evidenceDigest}`]
           result: {
             decision,
             tools_offered: policyTools.filter((tool) => tool.available !== false).map((tool) => tool.name),
+            // Why the surface was the size it was: model_unmeasured means the tools were offered
+            // and the row is missing, which is the count that finds the gaps.
+            gate: gateForStep,
           },
         });
       },

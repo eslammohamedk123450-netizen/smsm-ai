@@ -35,6 +35,13 @@ export interface AgentLoopResumeStep {
 export interface AgentLoopOptions {
   messages: AgentMessage[];
   tools: AgentTool[];
+  /**
+   * The surface the planner was offered on the step it just took, when that can differ from
+   * `tools`. A capability gate is a fact about the model that answers, and a planner pool can
+   * fall through to a model with a different measurement, so the list a step was offered is
+   * the only list its decision may be checked against. Defaults to `tools`.
+   */
+  toolsFor?(): AgentTool[];
   maxSteps?: number;
   confirmedWrite?: boolean;
   plan(messages: AgentMessage[], tools: AgentTool[], step: number): Promise<AgentDecision>;
@@ -230,7 +237,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   const maxSteps = Math.max(1, Math.min(MAX_STEPS, Math.floor(options.maxSteps ?? MAX_STEPS)));
   const messages = [...options.messages];
   const steps: AgentLoopStep[] = [];
-  const toolByName = new Map(options.tools.map((tool) => [tool.name, tool]));
+  // Rebuilt per step, because the offered surface can be re-gated on the model that plans it.
+  const toolsNow = (): AgentTool[] => (options.toolsFor ? options.toolsFor() : options.tools);
   const executed = new Set<string>();
   let writeAttempted = false;
   let toolCorrectionUsed = false;
@@ -241,6 +249,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 
   for (let index = 0; index < maxSteps; index += 1) {
     if (await options.isCancelled?.()) return { status: "cancelled", steps };
+    let offeredTools = toolsNow();
+    let toolByName = new Map(offeredTools.map((tool) => [tool.name, tool]));
     await options.onStep?.({ index, kind: "planning", status: "running" });
     const savedStep = options.resumeSteps?.get(index);
     let decision: AgentDecision;
@@ -248,7 +258,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       decision = savedStep.decision;
     } else {
       try {
-        decision = await options.plan(messages, options.tools, index);
+        decision = await options.plan(messages, offeredTools, index);
         await options.onDecision?.(decision, index);
       } catch (planError) {
         if (await options.isCancelled?.()) return { status: "cancelled", steps };
@@ -268,6 +278,12 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       }
     }
 
+    // The step may have re-gated its own surface while it planned: the model that answered can
+    // differ from the one the opening list was judged on. Read it again before checking the
+    // decision, or a tool the planner was really offered fails as unknown_tool.
+    offeredTools = toolsNow();
+    toolByName = new Map(offeredTools.map((tool) => [tool.name, tool]));
+
     // A cancellation requested while the planner was in flight is observed
     // here: the provider call is allowed to finish so its usage is retained,
     // but no new tool or model call is started.
@@ -278,7 +294,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       if (!toolRan && !toolCorrectionUsed && options.toolWorkRequired?.() === true) {
         toolCorrectionUsed = true;
         lastUncorrectedRespond = decision.answer;
-        messages.push({ role: "system", content: toolCorrectionNote(options.tools) });
+        messages.push({ role: "system", content: toolCorrectionNote(toolsNow()) });
         console.log(JSON.stringify({ fn: "agent-loop", planner_corrected: "answered_without_tool" }));
         if (await options.isCancelled?.()) return { status: "cancelled", steps };
         continue;
@@ -295,7 +311,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       return { status: "needs_clarification", question: decision.question, steps };
     }
 
-    const resolvedName = resolveToolName(decision.tool, options.tools.map((item) => item.name));
+    const resolvedName = resolveToolName(decision.tool, offeredTools.map((item) => item.name));
     if (resolvedName && resolvedName !== decision.tool) {
       console.log(JSON.stringify({ fn: "agent-loop", tool_name_repaired: { from: decision.tool.slice(0, 80), to: resolvedName } }));
     }

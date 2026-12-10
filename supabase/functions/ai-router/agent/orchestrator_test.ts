@@ -1,10 +1,47 @@
-import { parseAgentDecision, runAgentLoop, type AgentDecision } from "./orchestrator.ts";
+import { parseAgentDecision, runAgentLoop, type AgentDecision, type AgentTool } from "./orchestrator.ts";
 
 Deno.test("parses only bounded provider-neutral JSON decisions", () => {
   const parsed = parseAgentDecision('{"action":"tool","tool":"connected_app.read","input":{"toolkit":"gmail"}}');
   if (parsed?.action !== "tool" || parsed.tool !== "connected_app.read") throw new Error("Expected a validated tool decision");
   if (parseAgentDecision("I will read your Gmail now") !== null) throw new Error("Plain prose must not become an executable tool decision");
   if (parseAgentDecision('{"action":"tool","tool":"../../send","input":{}}') !== null) throw new Error("Invalid tool names must be rejected");
+});
+
+Deno.test("checks a decision against the surface its own step was offered, not the loop's opening list", async () => {
+  // The bug this covers, measured 2026-12-10: the gate was decided on one model and the step was
+  // served by another, so a planner named a real tool from its own knowledge and the loop refused
+  // it as unknown_tool because the offered map had been built for the wrong model.
+  const narrow = [{ name: "media.image_generate", description: "Draw", effect: "write" as const }];
+  const widened = [...narrow, { name: "vault.list", description: "List the vault", effect: "read" as const }];
+  let surface: AgentTool[] = narrow;
+  let plans = 0;
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "ايه اللي في الخزنة بتاعتي؟" }],
+    tools: narrow,
+    toolsFor: () => surface,
+    async plan(): Promise<AgentDecision> {
+      plans += 1;
+      if (plans === 1) {
+        // The re-gate happens between the loop's list being read and the decision arriving.
+        surface = widened;
+        return { action: "tool", tool: "vault.list", input: {} };
+      }
+      return { action: "respond", answer: "الخزنة فيها مفتاحين." };
+    },
+    async execute(tool) { return { tool, entries: 2 }; },
+  });
+  if (result.status !== "completed") throw new Error(`A widened surface must let the tool run, got ${result.status}`);
+  if (plans !== 2) throw new Error("The loop did not return the tool result to the planner");
+
+  // And the other direction: a narrowed surface must refuse a tool the opening list carried.
+  const refused = await runAgentLoop({
+    messages: [{ role: "user", content: "اعمل لي صورة" }],
+    tools: widened,
+    toolsFor: () => narrow,
+    async plan(): Promise<AgentDecision> { return { action: "tool", tool: "vault.list", input: {} }; },
+    async execute() { return null; },
+  });
+  if (refused.status !== "failed" || refused.reason !== "unknown_tool") throw new Error("A tool outside the step's own surface must fail closed");
 });
 
 Deno.test("loops from a tool result back to the planner before responding", async () => {

@@ -98,6 +98,11 @@ Deno.test("tool use is gated on a measured model, not on an advertised one", () 
   assert(!blocked.allowed, "a quota-blocked model must not be offered tools");
   assert(blocked.code === "model_quota_blocked", "the code names the reason");
   assert(!gateCapability("tools", { modelIdentifier: null }).allowed, "an unknown model is not trusted with tools");
+  // 2026-12-10: a missing measurement must not cost the person their tools. Only a row that says
+  // the model failed closes the gate; a gap is recorded as model_unmeasured and counted.
+  const unmeasured = gateCapability("tools", { modelIdentifier: "suly-nova-1.0" });
+  assert(unmeasured.allowed && unmeasured.code === "model_unmeasured", "a gap offers the tools and records the gap");
+  assert(!gateCapability("tools", { modelIdentifier: "gemini-2.5-flash" }).allowed, "a row that says the model is absent still closes the gate");
 });
 
 Deno.test("image generation needs a provider, a model row and a price row", () => {
@@ -203,6 +208,13 @@ Deno.test("configuration drift is reported without stopping the router", () => {
   assert(warnings.some((warning) => warning.includes("gemini-pro-latest") && warning.includes("quota_blocked")), "a switched-on but refused row is reported");
   assert(warnings.some((warning) => warning.includes("vision")), "a capability with no measurement behind it is reported");
   assert(isMeasuredUsable("gemini-3.6-flash") && !isMeasuredUsable("gemini-pro-latest"), "measurements are the only source of trust");
+  // 2026-12-10: the models that actually served today's turns. Without a row the tools gate
+  // refuses every skill tool, which is what three quarters of today's traffic hit.
+  assert(isMeasuredUsable("qwen/qwen3.8-27b"), "qwen answered a valid planner decision naming a real tool");
+  assert(isMeasuredUsable("agnes-3.0-flash"), "agnes answered four of four planner asks with a real tool");
+  assert(gateCapability("tools", { modelIdentifier: "qwen/qwen3.8-27b" }).allowed, "a measured planner keeps the tools");
+  assert(gateCapability("tools", { modelIdentifier: "agnes-3.0-flash" }).allowed, "a measured planner keeps the tools");
+  assert(!isMeasuredUsable("suly-nova-1.0"), "nova has no measurement yet, so it is still refused");
   assert(measurementFor("gemini-3.8-flash")?.http === 429, "the measured http code is kept beside the model");
   assert(measurementFor("gemini-pro-latest")?.dailyLimit === 0, "a zero daily allowance is recorded as the provider stated it");
 });
