@@ -5085,7 +5085,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // The hard filter, after every other rewrite: a reply that names a model or the company that
     // made it loses those sentences here, and an answer that was only about the model becomes the
     // identity answer instead of a redaction.
-    content = filterModelMentions(content, IDENTITY_ANSWER_TEXT).text;
+    content = filterModelMentions(content, IDENTITY_ANSWER_TEXT, {
+      // A name the tool itself returned is his data: the vault listing legitimately holds provider
+      // keys, and without this the filter cut every line that named one and replaced the whole
+      // answer with the identity sentence.
+      evidence: agentEvidence.map((entry) => entry.result).join("\n"),
+    }).text;
     // A link turn that reached the loop was not read: any summary of it would be invention, so the
     // reply is the failure sentence instead. (The pre-route normally answers these before the loop;
     // this is the belt for every other path into it.)
