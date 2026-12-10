@@ -50,6 +50,7 @@ import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mod
 import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "../_shared/tool_need.ts";
 import { listUserVaultEntries } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey } from "../_shared/service_keys.ts";
+import { gatewayModelsAllowedFor, isGatewayProvider, resolveGatewayKey, type GatewayKey } from "./gateway_key.ts";
 
 /**
  * Vault slot keys that mean "this person can spend a web search".
@@ -1925,12 +1926,29 @@ async function handleRequest(req: Request): Promise<Response> {
   // for a model, and a provider with no registry rows keeps its single legacy key.
   const modelKeys = new Map<string, { keyId: string | null; apiKey: string; consecutiveFailures: number }>();
   const modelKeyId = (model: ModelRow): string => `${model.provider_id}:${model.model_identifier}`;
+  // The gateway's key is one key for one gateway: it comes from the vault slot, not from the
+  // rotation registry, and it is read once per provider per turn however many gateway models there
+  // are. A missing one leaves the gateway's models out of the pool; it never fails the turn.
+  const gatewayKeys = new Map<number, Promise<GatewayKey | null>>();
+  const gatewayKeyFor = (providerId: number): Promise<GatewayKey | null> => {
+    const existing = gatewayKeys.get(providerId);
+    if (existing) return existing;
+    const pending = resolveGatewayKey(supabase, user.id);
+    gatewayKeys.set(providerId, pending);
+    return pending;
+  };
   const prefetchProviderKeys = async (models: ModelRow[]): Promise<void> => {
     const needed = models.filter((model) => !modelKeys.has(modelKeyId(model)));
     await Promise.all(needed.map(async (model) => {
       const provider = providerById.get(model.provider_id);
       if (!provider || !provider.enabled || !safeChatEndpoint(provider.base_url)) return;
-      const resolved = await resolveProviderKeyForModel(provider.id, model.model_identifier);
+      // The gateway bills the owner's own account, so only he is offered its models. Anyone else
+      // loses them here, the same way a missing key loses them: no error, and the turn carries on
+      // with the free models.
+      if (!gatewayModelsAllowedFor(provider, user.id)) return;
+      const resolved = isGatewayProvider(provider)
+        ? await gatewayKeyFor(provider.id)
+        : await resolveProviderKeyForModel(provider.id, model.model_identifier);
       if (resolved) modelKeys.set(modelKeyId(model), resolved);
     }));
   };
@@ -2048,6 +2066,10 @@ async function handleRequest(req: Request): Promise<Response> {
       const endpoint = safeChatEndpoint(provider.base_url);
       const resolvedKey = modelKeys.get(modelKeyId(model));
       const apiKey = resolvedKey?.apiKey;
+      // A gateway with no key deposited yet is the expected state, not a fault. Recording it as
+      // credential_unavailable would count against the model's health and trip the circuit breaker
+      // before the key ever arrives, which would keep the gateway out of the pool afterwards too.
+      if (!apiKey && isGatewayProvider(provider)) return;
       let code: string | null = null;
       let reason: string | null = null;
       if (!provider.enabled) {

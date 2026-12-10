@@ -74,6 +74,17 @@ export const SERVICE_SLOTS = {
     ],
     env: ["GROQ_API_KEY"],
   },
+  // The model gateway. One key for one gateway, spent on every model call, so it is not a provider
+  // key: nothing swaps it when a call fails and no health probe marks it. The environment is
+  // deliberately empty. The other families keep an env fallback so nothing that worked before
+  // adoption stops working, but a gateway key that arrives by env would be a second way in, and the
+  // person's vault is meant to be the only one.
+  models: {
+    slotKey: "model-gateway",
+    actionKey: "read",
+    attempts: [{ slotKey: "model-gateway", actionKey: "read" }],
+    env: [],
+  },
 } as const;
 
 export type ServiceSlot = {
