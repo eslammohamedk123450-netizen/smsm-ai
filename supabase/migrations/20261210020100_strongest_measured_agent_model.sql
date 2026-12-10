@@ -76,12 +76,21 @@ where m.model_identifier = 'gemini-4-hydrogen'
     where a.route_role = 'chat' and a.model_id = m.id
   );
 
--- 3. Everyone else steps down one place; nobody is removed. 6 becomes 2 (the
+-- 3. Absolute priorities, not a shift. A relative "priority + 1" moves every other row
+--    down again on every re-run, so the same file applied twice gives two different
+--    orders. These are the values this file wants, written as values: 6 becomes 2 (the
 --    flash row), 3 becomes 3 (the light row, still the fallback), 4 becomes 11.
 update public.ai_route_model_assignments a
-set priority = a.priority + 1
+set priority = v.priority
+from (values
+  ('gemini-4-hydrogen',     1),
+  ('gemini-3.6-flash',      2),
+  ('gemini-3.5-flash-lite', 3),
+  ('gemini-3.8-flash',     11)
+) as v(identifier, priority)
 where a.route_role = 'chat'
-  and a.model_id <> (select m.id from public.ai_models m where m.model_identifier = 'gemini-4-hydrogen');
+  and a.model_id = (select m.id from public.ai_models m where m.model_identifier = v.identifier)
+  and a.priority <> v.priority;
 
 commit;
 

@@ -65,11 +65,14 @@ begin
     return;
   end if;
 
-  -- 1. The group the automatic chain does not walk.
+  -- 1. The group the automatic chain does not walk. Only the group is written: this
+  --    file has no opinion about whether the row is enabled, and a migration that
+  --    switches a model back on as a side effect is how a model nobody wanted comes back.
+  --    Guarded on the value, so a re-run changes nothing.
   update public.ai_models
-     set routing_group = 'disabled',
-         enabled = true
-   where id = v_model;
+     set routing_group = 'disabled'
+   where id = v_model
+     and routing_group <> 'disabled';
 
   -- 2. No lane in the automatic chain, whatever a previous run left behind.
   delete from public.ai_route_model_assignments where model_id = v_model;
@@ -99,15 +102,16 @@ commit;
 -- Rollback. Exact, and in this order.
 -- ---------------------------------------------------------------------------
 -- begin;
---   -- Put the model back to the state the gateway lane created it in. The group it had
---   -- is the one the gateway lane wrote; if that was 'free_race', restoring it is what
---   -- undoes this file.
---   update public.ai_models set routing_group = 'free_race' where model_identifier = 'suly-nova-1.0';
+--   -- The routing group is NOT restored to anything: the gateway lane created this row
+--   -- with routing_group = 'disabled' and this file sets the same value, so there is
+--   -- nothing to undo there and no second value to disagree with.
 --   update public.ai_provider_keys
 --      set placement_instruction = null, models = null
 --    where provider_id in (select id from public.ai_providers where base_url = 'https://api.suly.cloud/v1')
---      and label = 'nova-gateway';
+--      and label = 'nova-gateway'
+--      and (placement_instruction is not null or models is not null);
 -- commit;
 --
--- The rollback touches only what this file changed: the routing group and the key's
--- instruction. It creates nothing and deletes no row, because this file created none.
+-- The rollback touches only the key's instruction, and only when it is set. It creates
+-- nothing, deletes no row and changes no routing group, because this file creates none
+-- and sets the group to the value the row already carries.

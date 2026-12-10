@@ -250,18 +250,14 @@ async function handle(request: Request): Promise<Response> {
   const newIdentifiers = new Set(placedIdentifiers);
   for (const role of ["chat", "planner", "worker", "summarizer"] as const) {
     if (!plan.placements.some((placement) => placement.roles.includes(role))) continue;
-    const { data: current } = await supabase
-      .from("ai_route_model_assignments")
-      .select("model_id,priority,ai_models(model_identifier)")
-      .eq("route_role", role)
-      .eq("enabled", true)
-      .order("priority", { ascending: true })
-      .limit(20);
-    const rows = (current ?? []) as Array<{ priority?: number; ai_models?: { model_identifier?: string } | null }>;
+    // What the lane is holding now, read from the order itself. There is no second
+    // table to ask: suly_service_model_order is the only place an order comes from.
+    const { data: current } = await supabase.rpc("suly_service_model_order", { p_job: role });
+    const rows = (current ?? []) as Array<{ position?: number; model_identifier?: string }>;
     const holder = rows
       .map((row) => ({
-        priority: Number(row.priority ?? 999),
-        identifier: String(row.ai_models?.model_identifier ?? ""),
+        priority: Number(row.position ?? 999),
+        identifier: String(row.model_identifier ?? ""),
       }))
       .find((candidate) => candidate.identifier.length > 0 && !newIdentifiers.has(candidate.identifier));
     if (holder) displaced.push({ role, identifier: holder.identifier });
@@ -323,13 +319,26 @@ async function handle(request: Request): Promise<Response> {
       continue;
     }
 
+    // The replacement goes into the slot and nothing else moves. Clearing the open row
+    // for this job and position first is what makes that true: the order keeps one row
+    // per slot instead of growing a second claimant beside the first.
     for (const role of placement.roles) {
-      await supabase.from("ai_route_model_assignments").upsert({
-        route_role: role,
-        model_id: modelId,
-        priority: placement.priority,
+      await supabase
+        .from("suly_model_order")
+        .delete()
+        .eq("job", role)
+        .eq("position", placement.priority)
+        .is("active_until", null);
+      await supabase.from("suly_model_order").insert({
+        job: role,
+        position: placement.priority,
+        model_identifier: placement.identifier,
+        provider_id: providerId,
         enabled: true,
-      }, { onConflict: "route_role,model_id" });
+        active_from: new Date().toISOString(),
+        active_until: null,
+        note: `placed by the automatic run for ${role}`,
+      });
     }
     placed.push(placement.identifier);
   }
