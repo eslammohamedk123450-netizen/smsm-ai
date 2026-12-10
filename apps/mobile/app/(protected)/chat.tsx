@@ -10,6 +10,7 @@ import { useSulyTheme } from "../../src/theme/ThemeProvider";
 import { useAppLocale } from "../../src/theme/LocaleProvider";
 import type { ThemePalette } from "../../src/theme/colors";
 import { chatService, type ChatMessage } from "../../src/features/chat/chat-service";
+import { retryFailureNotice } from "../../src/features/chat/retry-failure";
 import { AttachmentUploadError, attachmentUploadFailedNotice } from "../../src/features/chat/upload-failure";
 import { getStudioIntent } from "../../src/features/chat/image-generation";
 import { chatStreamManager } from "../../src/features/chat/chat-stream-manager";
@@ -444,10 +445,9 @@ export default function ChatPage() {
             });
             if (keptAfterRetry) setMessages((current) => [...current.filter((item) => item.id !== STREAMING_ID), keptAfterRetry]);
             else setMessages((current) => current.filter((item) => item.id !== STREAMING_ID));
-            const retryReason = retryCause instanceof Error ? retryCause.message.trim().slice(0, 240) : "";
-            setError(retryReason
-              ? (isArabic ? `تعذر إكمال الرد بعد إعادة المحاولة: ${retryReason}` : `The response still failed after retry: ${retryReason}`)
-              : (isArabic ? "تعذر إكمال الرد بعد إعادة المحاولة. يمكنك المحاولة مرة أخرى." : "The response could not be completed after retry. You can try again."));
+            // The reason is kept only when it is one of our own sentences: a rejected fetch carries
+            // the platform's English, and that used to be printed after an Arabic prefix.
+            setError(retryFailureNotice(retryCause instanceof Error ? retryCause.message : "", isArabic));
             setRetryFailure({ conversationId: id, userMessageId: savedUserMessageId });
             void logFrictionEvent({ eventKind: "action_failed", screenKey: "chat", featureKey: "chat", stepKey: "send_failed_after_retry", errorCode: "send_failed_after_retry", conversationId: id });
           }
