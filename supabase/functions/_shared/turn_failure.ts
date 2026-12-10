@@ -25,6 +25,7 @@ export const PRESSURE_CODES: ReadonlySet<string> = new Set([
   "suly_profile_unavailable",
   "profile_context_unavailable",
   "chat_route_unavailable",
+  "request_claim_unavailable",
   "model_no_response",
   "planner_failed",
   "unknown_tool",
@@ -98,6 +99,19 @@ export function ownedSentence(code: string | null | undefined): string | null {
  */
 export function sentenceForCode(code: string | null | undefined): string {
   return ownedSentence(code) ?? PRESSURE_ANSWER;
+}
+
+/**
+ * The body of a failure response: the sentence a person reads, and the code that chose it.
+ *
+ * Every refusal that leaves the router carries these two fields and nothing else a person could
+ * read. A client that passes the body through unchanged still shows Arabic, and a client that maps
+ * the code shows the same sentence the server would have written, so the two can never disagree.
+ * The cause belongs in the log and in the cause row, never in this body.
+ */
+export function failureBody(code: string | null | undefined): { error: string; code: string } {
+  const clean = String(code ?? "").trim();
+  return { error: sentenceForCode(clean), code: clean };
 }
 
 export interface TurnFailure {

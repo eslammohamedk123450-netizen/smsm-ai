@@ -48,7 +48,8 @@ Deno.test("no refusal sentence names a provider, a quota, a price or a count", (
 Deno.test("every failure code the router returns is classified on purpose", async () => {
   const source = await Deno.readTextFile(ROUTER);
   const codes = new Set<string>();
-  for (const match of source.matchAll(/failedResponse\([^;]*?\)\s*,\s*"([a-z_]+)"\s*\)/gs)) codes.add(match[1]);
+  // The wrapper takes an optional cause argument, so the code is followed by either `)` or `,`.
+  for (const match of source.matchAll(/failedResponse\([^;]*?\)\s*,\s*"([a-z_]+)"\s*[,)]/gs)) codes.add(match[1]);
   for (const match of source.matchAll(/finishAiRequest\(\s*"failed"[^;]*?"([a-z_]+)"\s*\)/gs)) codes.add(match[1]);
   assert(codes.size >= 10, `only ${codes.size} failure codes found; the scan is wrong, not the code`);
   const known = new Set([...PRESSURE_CODES, ...OWNED_CODES, "client_cancelled"]);

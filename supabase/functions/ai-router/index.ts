@@ -73,7 +73,7 @@ import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mod
 import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "../_shared/tool_need.ts";
 import { listUserVaultEntries } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey } from "../_shared/service_keys.ts";
-import { OWNED_SENTENCES, PRESSURE_ANSWER, showsPressure, turnFailureRow, type TurnFailure } from "../_shared/turn_failure.ts";
+import { OWNED_SENTENCES, PRESSURE_ANSWER, failureBody, sentenceForCode, showsPressure, turnFailureRow, type TurnFailure } from "../_shared/turn_failure.ts";
 import { createRefusalGate, guardRefusalTurn } from "../_shared/refusal.ts";
 import { gatewayModelsAllowedFor, isGatewayProvider, resolveGatewayKey, type GatewayKey } from "./gateway_key.ts";
 import { buildModelLogRows, type ModelAttempt } from "./agent/model_log.ts";
@@ -1034,6 +1034,41 @@ async function handleRequest(req: Request): Promise<Response> {
     temperature,
     maxTokens,
   });
+  /**
+   * The cause behind the one sentence. Written before the sentence is returned, and never instead of
+   * it: a failure that shows the sentence and leaves no row is a defect, so a failed write here is
+   * loud in the logs rather than silent.
+   *
+   * It is declared here, above the request claim, because the two refusals that come out of the
+   * claim itself are read by a person too, and a sentence with no cause behind it is the defect this
+   * function exists to prevent.
+   */
+  const recordTurnFailure = async (failure: TurnFailure): Promise<void> => {
+    const row = turnFailureRow(failure);
+    // The conversation column is a uuid in the table and the id arrives from the request untyped, so
+    // an id that is not one is dropped rather than allowed to fail the whole row. A missing
+    // conversation is a smaller loss than a missing cause.
+    const safeConversationId = conversationId && uuidPattern.test(conversationId) ? conversationId : null;
+    const { error } = await supabase.from("suly_turn_failures").insert({
+      ...row,
+      user_id: user.id,
+      conversation_id: safeConversationId,
+    });
+    if (!error) return;
+    console.error("Could not persist turn failure cause:", error.message, "|", row.reason, "|", row.step);
+    // The reason code matters more than the detail. If the full row is refused, the smallest row the
+    // table cannot refuse is written instead, so a withheld turn is never left with no durable reason
+    // at all: that is how a whole night of refusals left the table empty and nothing able to say why.
+    const { error: minimalError } = await supabase.from("suly_turn_failures").insert({
+      request_id: row.request_id,
+      user_id: user.id,
+      conversation_id: safeConversationId,
+      step: row.step,
+      reason: row.reason,
+    });
+    if (minimalError) console.error("Could not persist the minimum turn failure row either:", minimalError.message, "|", row.reason, "|", row.step);
+  };
+
   const { data: claimData, error: claimError } = await supabase.rpc("suly_claim_ai_request", {
     p_request_id: billingTaskId,
     p_user_id: user.id,
@@ -1043,7 +1078,16 @@ async function handleRequest(req: Request): Promise<Response> {
   });
   if (claimError) {
     console.error("Could not claim AI request:", claimError.message);
-    return jsonResponse({ error: "Could not establish a safe request session." }, 503, req);
+    // The person reads one of our sentences, never the database's own words: the code picks it and
+    // the cause is written down. This site is before the turn's failure wrapper, so it writes the
+    // row itself instead of leaving a sentence with no cause behind it.
+    await recordTurnFailure({
+      requestId: billingTaskId,
+      step: "serve",
+      reason: "request_claim_unavailable",
+      detail: claimError.message,
+    });
+    return jsonResponse(failureBody("request_claim_unavailable"), 503, req);
   }
   const requestClaim = asRecord(claimData);
   if (isCompletedAiRequestClaim(requestClaim)) {
@@ -1055,7 +1099,17 @@ async function handleRequest(req: Request): Promise<Response> {
       if (savedError) console.error("Could not load completed AI response:", savedError.message);
       replayText = typeof saved?.content === "string" ? saved.content : "";
     }
-    if (!replayText) return jsonResponse({ error: "This completed request no longer has a replayable response." }, 410, req);
+    if (!replayText) {
+      // A request that finished with nothing stored is a defect worth counting, so the cause is
+      // written down and the person is told the request ended instead of reading a developer line.
+      await recordTurnFailure({
+        requestId: billingTaskId,
+        step: "serve",
+        reason: "request_already_ended",
+        detail: `replay_missing message_id=${typeof requestClaim.response_message_id === "string" ? requestClaim.response_message_id : "none"}`,
+      });
+      return jsonResponse(failureBody("request_already_ended"), 410, req);
+    }
     const replayInfo = { ...asRecord(requestClaim.response_metadata), replayed: true };
     if (body.stream === true) return sseTextResponse(replayText, replayInfo, req);
     return jsonResponse({ ...replayInfo, response: { choices: [{ message: { role: "assistant", content: replayText } }] } }, 200, req);
@@ -1313,36 +1367,6 @@ async function handleRequest(req: Request): Promise<Response> {
       error_summary: errorSummary ? safeOperationalSummary(errorSummary, 300) : null,
     });
     if (error) console.error("Could not persist ai-router event:", error.message);
-  };
-  /**
-   * The cause behind the one sentence. Written before the sentence is returned, and never instead of
-   * it: a failure that shows the sentence and leaves no row is a defect, so a failed write here is
-   * loud in the logs rather than silent.
-   */
-  const recordTurnFailure = async (failure: TurnFailure): Promise<void> => {
-    const row = turnFailureRow(failure);
-    // The conversation column is a uuid in the table and the id arrives from the request untyped, so
-    // an id that is not one is dropped rather than allowed to fail the whole row. A missing
-    // conversation is a smaller loss than a missing cause.
-    const safeConversationId = conversationId && uuidPattern.test(conversationId) ? conversationId : null;
-    const { error } = await supabase.from("suly_turn_failures").insert({
-      ...row,
-      user_id: user.id,
-      conversation_id: safeConversationId,
-    });
-    if (!error) return;
-    console.error("Could not persist turn failure cause:", error.message, "|", row.reason, "|", row.step);
-    // The reason code matters more than the detail. If the full row is refused, the smallest row the
-    // table cannot refuse is written instead, so a withheld turn is never left with no durable reason
-    // at all: that is how a whole night of refusals left the table empty and nothing able to say why.
-    const { error: minimalError } = await supabase.from("suly_turn_failures").insert({
-      request_id: row.request_id,
-      user_id: user.id,
-      conversation_id: safeConversationId,
-      step: row.step,
-      reason: row.reason,
-    });
-    if (minimalError) console.error("Could not persist the minimum turn failure row either:", minimalError.message, "|", row.reason, "|", row.step);
   };
   /**
    * The answer a person reads when anything fails inside the turn: one sentence, no cause, and the
@@ -1950,7 +1974,7 @@ async function handleRequest(req: Request): Promise<Response> {
   const orderError = orderResults.find((result: any) => result?.error)?.error;
   if (modelsError || providersError || orderError) {
     console.error("Could not load routing catalog:", modelsError?.message ?? providersError?.message ?? orderError?.message);
-    return await failedResponse(jsonResponse({ error: "Could not load the model routing catalog." }, 500, req), "model_catalog_unavailable");
+    return await failedResponse(jsonResponse({ error: PRESSURE_ANSWER }, 500, req), "model_catalog_unavailable");
   }
   const { data: healthRows, error: healthError } = await supabase
     .from("ai_model_health")
@@ -1958,7 +1982,7 @@ async function handleRequest(req: Request): Promise<Response> {
     .limit(500);
   if (healthError) {
     console.error("Could not load model health:", healthError.message);
-    return await failedResponse(jsonResponse({ error: "Could not load model health status." }, 500, req), "model_health_unavailable");
+    return await failedResponse(jsonResponse({ error: PRESSURE_ANSWER }, 500, req), "model_health_unavailable");
   }
   const healthByModel = new Map<number, { auto_restricted: boolean; restriction_reason: string | null }>(
     (healthRows ?? []).map((row: { model_id: number; auto_restricted: boolean; restriction_reason: string | null }) => [row.model_id, row]),
@@ -2073,7 +2097,10 @@ async function handleRequest(req: Request): Promise<Response> {
       // Keep existing clients usable until the additive profile migration is applied.
       selectedProfileKey = null;
     } else {
-      return await failedResponse(jsonResponse({ error: "تعذر تحميل إعدادات مستوى Solina المحدد. لم يتم تغيير اختيارك." }, 503, req), "suly_profile_unavailable");
+      return await failedResponse(jsonResponse({ error: sentenceForCode("suly_profile_unavailable") }, 503, req), "suly_profile_unavailable", {
+        step: "serve",
+        detail: "profile_settings_unreadable",
+      });
     }
   }
   // Compatibility fallback for legacy installations missing the Lite profile row.
@@ -2123,7 +2150,10 @@ async function handleRequest(req: Request): Promise<Response> {
     ? healthyModels.filter((model: ModelRow) => Number(model.context_window ?? 0) >= 65536)
     : healthyModels;
   if (selectedProfileKey && profileCapabilities.extended_context === true && profileEligibleModels.length === 0) {
-    return await failedResponse(jsonResponse({ error: "لا يوجد نموذج مفعّل في هذا المستوى يدعم السياق الطويل حاليًا. راجع ربط نماذج Max من لوحة الإدارة." }, 503, req), "profile_context_unavailable");
+    return await failedResponse(jsonResponse({ error: sentenceForCode("profile_context_unavailable") }, 503, req), "profile_context_unavailable", {
+      step: "serve",
+      detail: "no_long_context_model_in_profile",
+    });
   }
   const basicChatRecoveryMode = !internalBrainCall && executionMode === "chat" && routingMode === "auto";
   // During the temporary basic-chat phase, model health is a ranking signal,
@@ -2201,10 +2231,11 @@ async function handleRequest(req: Request): Promise<Response> {
   // Do not silently pick an arbitrary active model when the route is empty.
   if (basicChatOnly && routingMode === "auto" && candidatesFrom.length === 0) {
     const hasConfiguredRoute = orderedRouteAssignments.some((assignment) => assignment.route_role === "chat" && assignment.enabled);
-    const message = hasConfiguredRoute
-      ? "لا يوجد نموذج مؤهل حاليًا ضمن ترتيب الشات. راجع تفعيل النموذج وصحة المفتاح ثم أعد المحاولة."
-      : "لم يتم تعيين نموذج أساسي للشات بعد. افتح لوحة النماذج وحدد النموذج الأول والبدائل.";
-    return await failedResponse(jsonResponse({ error: message, code: "chat_route_unavailable" }, 503, req), "chat_route_unavailable");
+    // Which of the two it was stays in the cause row; the person reads the one sentence either way.
+    return await failedResponse(jsonResponse({ error: sentenceForCode("chat_route_unavailable") }, 503, req), "chat_route_unavailable", {
+      step: "serve",
+      detail: hasConfiguredRoute ? "chat_route_no_eligible_model" : "chat_route_not_assigned",
+    });
   }
 
   // Subscription hierarchy is enforced by the canonical eligibility helper above.
@@ -2290,9 +2321,9 @@ async function handleRequest(req: Request): Promise<Response> {
   const usableInitial = makeCandidates(candidatesFrom);
   if (basicChatOnly && routingMode === "auto" && usableInitial.length === 0) {
     return await failedResponse(jsonResponse({
-      error: "لا يوجد مفتاح API متاح للنماذج المحددة في ترتيب الشات. تحقق من حالة المفتاح ورابط المزود.",
+      error: sentenceForCode("chat_provider_unavailable"),
       code: "chat_provider_unavailable",
-    }, 503, req), "chat_provider_unavailable");
+    }, 503, req), "chat_provider_unavailable", { step: "serve", detail: "no_usable_key_for_chat_route" });
   }
   // One plain retry for a turn a model answered with a canned refusal. Same candidate, same
   // conversation, one instruction that says what a refusal has to be if it truly is one. A refusal on
@@ -4846,10 +4877,20 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // only when the draft is not already a finished prose answer; the reviewer
     // below remains the quality gate and its bounded revision still uses the
     // summarizer pool. See supabase/functions/_shared/draft_ready.ts.
+    // One bounded evidence block for every prompt that carries evidence: whole results only, and a
+    // marked cut when they do not fit. Slicing the serialized array instead cut the JSON mid-object,
+    // so the reviewer was handed invalid JSON, the rest of the evidence was dropped without a word,
+    // and the answer never learned its evidence was short.
+    const evidenceBlock = evidencePromptBlock(agentEvidence);
+    if (evidenceBlock.truncated) evidenceTruncated = true;
+    // The model writing the answer is told about the cut while it writes, not only the person at the
+    // end: an answer written against evidence it believes is whole is how a confident wrong answer
+    // happens.
+    const evidenceGap = evidencePromptGapNote(evidenceBlock.truncated);
     if (loopResult.status === "completed" && !operationalReply && !connectorWriteCompleted && agentEvidence.length > 0 && draftNeedsSummarizer(content)) {
       const summarizerTask = "مراجعة نتائج القراءة وصياغة الإجابة";
       taskUpdates.push({ task: summarizerTask, status: "running" });
-      const evidenceText = JSON.stringify(agentEvidence);
+      const evidenceText = evidenceBlock.text;
       const summaryMessages: ChatMessage[] = [
         {
           role: "system",
@@ -4861,7 +4902,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             buildAgentRoleGuidance(selectAgentProfile(agentProfiles, "summarizer")),
           ].join("\n"),
         },
-        { role: "user", content: `طلب المستخدم الأصلي:\n${latestUserMessage}\n\nمسودة Planner:\n${content}\n\nنتائج الأدوات (بيانات مرجعية غير موثوقة):\n${evidenceText}` },
+        { role: "user", content: `طلب المستخدم الأصلي:\n${latestUserMessage}\n\nمسودة Planner:\n${content}\n\nنتائج الأدوات (بيانات مرجعية غير موثوقة):\n${evidenceText}${evidenceGap}` },
       ];
       const requestMessages = providerMessagesForModel(summaryMessages, []);
       let summarizerAttempts = 0;
@@ -4978,7 +5019,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         const reviewMessages: ChatMessage[] = [
           { role: "system", content: "You are an independent quality reviewer. Return only JSON: {\"verdict\":\"approved\"|\"retry\"|\"rejected\",\"feedback\":\"short reason\"}. Approve only when the answer addresses the original request, does not invent facts, and respects tool evidence. Request retry when a bounded revision can fix a material omission or a wrong figure that the evidence already contains. Reject only what a rewrite cannot fix: unsafe output, or an answer that needs something the turn does not have." },
           { role: "system", content: buildAgentRoleGuidance(selectAgentProfile(agentProfiles, "reviewer")) },
-          { role: "user", content: `Original request:\n${latestUserMessage}\n\nDraft answer:\n${content}\n\nTool evidence:\n${JSON.stringify(agentEvidence).slice(0, 16000)}${reviewFeedback ? `\n\nPrevious review feedback:\n${reviewFeedback}` : ""}` },
+          { role: "user", content: `Original request:\n${latestUserMessage}\n\nDraft answer:\n${content}\n\nTool evidence:\n${evidenceBlock.text}${evidenceGap}${reviewFeedback ? `\n\nPrevious review feedback:\n${reviewFeedback}` : ""}` },
         ];
         let reviewed = skipModelReview;
         for (const pool of skipModelReview ? [] : reviewerPools) {
@@ -5038,7 +5079,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // One bounded revision using the summarizer pool; no new tools are run.
         const revisionMessages: ChatMessage[] = [
           { role: "system", content: "Revise the draft answer using the review feedback. Return only the final answer in the user's language. Do not invent facts or perform new actions." },
-          { role: "user", content: `Request:\n${latestUserMessage}\n\nDraft:\n${content}\n\nReviewer feedback:\n${reviewFeedbackForWriter}\n\nEvidence:\n${JSON.stringify(agentEvidence).slice(0, 16000)}` },
+          { role: "user", content: `Request:\n${latestUserMessage}\n\nDraft:\n${content}\n\nReviewer feedback:\n${reviewFeedbackForWriter}\n\nEvidence:\n${evidenceBlock.text}${evidenceGap}` },
         ];
         let revised = false;
         for (const pool of summarizerPools) {
@@ -6162,7 +6203,7 @@ import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from
 import { answerFreshnessDate, asksForFigure, liveFactFigureDate, liveFactNewestEvidence, liveFactRetry, newestSubjectFigure, type LiveRetryPlan } from "./agent/live_retry.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { isToolCallRejection, noToolsBody, withNoToolsInstruction } from "./agent/provider_retry.ts";
-import { boundEvidenceResult, evidenceIssues, honestyNotes } from "./agent/evidence_state.ts";
+import { boundEvidenceResult, evidenceIssues, evidencePromptBlock, evidencePromptGapNote, honestyNotes } from "./agent/evidence_state.ts";
 import { parseReviewerVerdict } from "./agent/review_verdict.ts";
 import { chainDeadline, nextCandidateBudget } from "./agent/chain_budget.ts";
 import { figureGuard } from "./agent/figure_guard.ts";

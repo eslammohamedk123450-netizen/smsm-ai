@@ -79,3 +79,51 @@ export function honestyNotes(input: { reviewUnavailable?: boolean; entries?: Evi
   if (input.truncated === true || issues.truncated.length > 0) notes.push(EVIDENCE_TRUNCATED_NOTE);
   return notes;
 }
+
+/**
+ * What a prompt is told when its evidence was cut.
+ *
+ * The note at the end of the answer tells the person; this tells the model that is writing it, while
+ * it writes, so the answer is not confidently about a result that is not in front of it. Empty when
+ * nothing was cut.
+ */
+export const EVIDENCE_CUT_INSTRUCTION = "ملاحظة: جزء من نتائج الأدوات اتشال عشان المساحة. ما تعتمدش على خطوة نتيجتها مش موجودة هنا، ولو الإجابة محتاجاها قول إن النتيجة ما اتقريتش كاملة.";
+
+/** The gap instruction for a prompt, ready to append. Empty when the evidence is whole. */
+export function evidencePromptGapNote(truncated: boolean): string {
+  return truncated ? `\n\n${EVIDENCE_CUT_INSTRUCTION}` : "";
+}
+
+/**
+ * The evidence block a prompt carries.
+ *
+ * A prompt that slices the serialized array cuts the JSON mid-object: the model is handed invalid
+ * JSON, everything after the cut is dropped without a word, and nothing in the answer or in the
+ * turn's own record says the evidence was short. That is how an answer comes to be written against
+ * half its evidence while sounding complete. This keeps whole results, stops before the budget, and
+ * marks the cut inside the JSON the model reads, so the omission is visible where it happened.
+ */
+export function evidencePromptBlock(
+  entries: EvidenceEntry[],
+  limit: number = EVIDENCE_CHAR_LIMIT,
+): { text: string; truncated: boolean } {
+  const whole = JSON.stringify(entries);
+  if (whole.length <= limit) return { text: whole, truncated: false };
+  const kept: EvidenceEntry[] = [];
+  let used = 0;
+  for (const entry of entries) {
+    const cost = JSON.stringify(entry).length + 1;
+    if (used + cost > limit) break;
+    kept.push(entry);
+    used += cost;
+  }
+  return {
+    text: JSON.stringify({
+      truncated: true,
+      omitted_results: entries.length - kept.length,
+      note: "The rest of the tool evidence was cut to fit this prompt. Nothing here covers a step whose result is missing, so do not describe that step as if its result were known.",
+      evidence: kept,
+    }),
+    truncated: true,
+  };
+}
