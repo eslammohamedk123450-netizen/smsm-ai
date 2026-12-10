@@ -851,3 +851,63 @@ Deno.test("row 23: a skill that throws is a failed step, and its own error text 
   check(!/TypeError|Cannot read properties/.test(result.answer), `the skill's own error text reached the answer: ${result.answer}`);
   check(result.status === "failed" || result.status === "unverified", `a thrown step ended the turn as ${result.status}`);
 });
+
+// Rows 25 and 26: the two endings that are neither a success nor a plain failure. Row 25 is a skill
+// that refuses because there is no channel to do the work on; row 26 is a skill that prepared
+// something and needs his yes. Neither sentence was named by a test.
+Deno.test("row 25: a refusal for no channel says what it could not do and never claims success", async () => {
+  const words = "مفيش قناة مربوطة أقدر أبعت منها.";
+  const live: LiveSkill[] = [{
+    id: "gmail.send",
+    description: "يبعت إيميل.",
+    effect: "write",
+    tier: "ask",
+    toolPath: "composio GMAIL_SEND_EMAIL",
+  }];
+  const { model } = scripted({
+    understand: '{"goal":"يبعت إيميل","clarification":"","integration":"gmail"}',
+    plan: '{"steps":[{"kind":"skill","skill":"gmail.send","input":{"to":"sara@example.com"},"why":"الإرسال"}]}',
+  });
+  const skills = surface(async () => ({ ok: false, text: words, refused: "not_connected" }), live);
+  const result = await runStagedLoop({
+    request: "ابعت الإيميل",
+    skills: skills.skills,
+    model,
+    skillContext: ctx,
+    approval: { requestId: "req-1", consume: async () => true },
+  });
+
+  check(result.status === "failed" && result.reason === "no_channel", `got ${result.status}/${result.reason}`);
+  check(result.answer.includes(words), "the family's own words about the missing channel were dropped");
+  check(result.answer.includes("ما اتنفّذش حاجة، ومش هعتبرها نجحت."), `the sentence about nothing running is missing: ${result.answer}`);
+  check(!/اتبعت|تم الإرسال/.test(result.answer), "a refused send was reported as done");
+});
+
+Deno.test("row 26: a prepared draft asks for his yes, carries the words, and names the exact step", async () => {
+  const draft = "المسودة: الاجتماع تمام بكرة.";
+  const live: LiveSkill[] = [{
+    id: "gmail.create_draft",
+    description: "يكتب مسودة.",
+    effect: "write",
+    tier: "ask",
+    toolPath: "composio GMAIL_CREATE_EMAIL_DRAFT",
+  }];
+  const { model } = scripted({
+    understand: '{"goal":"يكتب مسودة","clarification":"","integration":"gmail"}',
+    plan: '{"steps":[{"kind":"skill","skill":"gmail.create_draft","input":{"to":"sara@example.com"},"why":"المسودة"}]}',
+  });
+  const skills = surface(async () => ({ ok: true, text: draft, data: { needsUser: "approve" } }), live);
+  const result = await runStagedLoop({
+    request: "اكتب مسودة لسارة",
+    skills: skills.skills,
+    model,
+    skillContext: ctx,
+    approval: { requestId: "req-1", consume: async () => true },
+  });
+
+  check(result.status === "needs_approval", `got ${result.status}/${result.reason}`);
+  check(result.answer.includes(draft), "the draft he is being asked about is not in the words he reads");
+  check(result.answer.includes("لو موافق على ده بالظبط، قول لي وأنا أكمّل."), `the yes sentence is missing: ${result.answer}`);
+  check(result.approval?.skill === "gmail.create_draft", "the approval does not name the exact skill");
+  check(result.approval?.tool === "composio GMAIL_CREATE_EMAIL_DRAFT", "the approval does not name the exact call");
+});
