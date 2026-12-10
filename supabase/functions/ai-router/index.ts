@@ -1218,15 +1218,7 @@ async function handleRequest(req: Request): Promise<Response> {
     errorCode: string | null = null,
   ) => {
     const registered = getRegisteredTool(toolName);
-    // A skill is not in the built-in registry, and returning here meant a skill call left no
-    // execution row at all: a skill failure had no cause outside request metadata, and
-    // noToolCompletion counts completed steps rather than executions, so a skill that really ran
-    // could count as zero work and the turn be refused for doing nothing.
-    const skill = registered ? null : await (async () => {
-      const registry = await loadSkillRegistry();
-      return registry && registry.isSkillTool(toolName) ? registry.getSkill(toolName) : null;
-    })();
-    if (!registered && !skill) return;
+    if (!registered) return;
     let inputHash: string | null = null;
     try {
       const safeInput = redactToolPayload(input);
@@ -1245,9 +1237,9 @@ async function handleRequest(req: Request): Promise<Response> {
       request_id: billingTaskId,
       workspace_id: workspaceId,
       user_id: user.id,
-      tool_name: registered?.name ?? skill?.id ?? toolName,
-      provider: registered?.provider ?? "skill",
-      effect: registered?.effect ?? skill?.effect ?? "read",
+      tool_name: registered.name,
+      provider: registered.provider,
+      effect: registered.effect,
       status,
       input_hash: inputHash,
       ...(status === "completed" || status === "failed" || status === "rejected" ? { completed_at: new Date().toISOString() } : {}),
