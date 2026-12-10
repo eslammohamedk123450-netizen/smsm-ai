@@ -276,13 +276,42 @@ export async function egyptPrayerTimes(
 /** Videos and social posts are not a price source: a cooking channel or a reel is not the market. */
 const NOT_A_PRICE_SOURCE = /youtube\.com|youtu\.be|tiktok\.com|facebook\.com|instagram\.com|twitter\.com|x\.com/u;
 
+const ARABIC_MONTHS = "يناير|فبراير|مارس|أبريل|ابريل|مايو|يونيو|يوليو|أغسطس|اغسطس|سبتمبر|أكتوبر|اكتوبر|نوفمبر|ديسمبر";
+const DATE_IN_TEXT = new RegExp(`(\\d{1,2})\\s*(?:${ARABIC_MONTHS})\\s*(\\d{4})`, "u");
+
+/** The date a snippet states about itself, when it states one. */
+export function snippetDate(snippet: string): string {
+  const match = String(snippet ?? "").match(DATE_IN_TEXT);
+  return match ? match[0].replace(/\s+/gu, " ") : "";
+}
+
+/** Sort key for a snippet's own date: yyyymmdd, 0 when it states none. */
+function dateRank(snippet: string): number {
+  const text = snippetDate(snippet);
+  if (!text) return 0;
+  const monthNames = "يناير|فبراير|مارس|أبريل|ابريل|مايو|يونيو|يوليو|أغسطس|اغسطس|سبتمبر|أكتوبر|اكتوبر|نوفمبر|ديسمبر";
+  const match = text.match(new RegExp(`(\\d{1,2})\\s*(${monthNames})\\s*(\\d{4})`, "u"));
+  if (!match) return 0;
+  const months = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
+  const normalized = match[2].replace("ابريل", "أبريل").replace("اغسطس", "أغسطس").replace("اكتوبر", "أكتوبر");
+  const month = months.indexOf(normalized) + 1;
+  if (!month) return 0;
+  return Number(match[3]) * 10000 + month * 100 + Number(match[1]);
+}
+
+const PRICE_IN_TEXT = /\d{2,5}\s*(?:جنيه|جنية|جنيها|جنيهًا|EGP|LE)/iu;
+
 export async function egyptPriceSearch(query: string, apiKey: string, fetchImpl: EgyptFetchLike = fetch): Promise<EgyptPriceHit[]> {
   if (!apiKey) return [];
   try {
     const response = await fetchImpl(TAVILY, {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ query, search_depth: "basic", max_results: 4, country: "egypt" }),
+      // No country hint: with it, Tavily answers with category and index pages
+      // (a supermarket's meat aisle, a price site's front page) that carry no
+      // number at all. Without it the same query returns the news pages that
+      // state today's price. Measured twice on the same query, same day.
+      body: JSON.stringify({ query, search_depth: "basic", max_results: 6 }),
     });
     if (!response.ok) return [];
     const payload = await response.json().catch(() => null) as Record<string, any> | null;
@@ -293,7 +322,15 @@ export async function egyptPriceSearch(query: string, apiKey: string, fetchImpl:
       snippet: String(row.content ?? "").replace(/\s+/gu, " ").slice(0, 400),
     }))
       .filter((hit: EgyptPriceHit) => hit.url.length > 0)
-      .filter((hit: EgyptPriceHit) => !NOT_A_PRICE_SOURCE.test(hit.url));
+      .filter((hit: EgyptPriceHit) => !NOT_A_PRICE_SOURCE.test(hit.url))
+      // A snippet with no price in it is not price evidence. Passing those to the
+      // model is what produced "مش معايا الرقم": the block looked like evidence
+      // and contained none, so the model correctly refused to state a number.
+      .filter((hit: EgyptPriceHit) => PRICE_IN_TEXT.test(hit.snippet))
+      // Freshest first: a page that states its date sorts above one that does
+      // not, and above an older page. A 2024 article must not lead the block.
+      .sort((left: EgyptPriceHit, right: EgyptPriceHit) => dateRank(right.snippet) - dateRank(left.snippet))
+      .slice(0, 4);
   } catch {
     return [];
   }
@@ -369,10 +406,14 @@ export async function buildEgyptGrounding(input: {
     if (!hits.length) return null;
     const block = [
       "## بيانات مصر (أسعار من بحث حي، دي مقتطفات من مواقع مصرية، انقل الرقم مع مصدره)",
-      ...hits.map((hit, index) => `${index + 1}. ${hit.title} — ${hit.snippet} (${hit.url})`),
+      ...hits.map((hit, index) => {
+        const dated = snippetDate(hit.snippet);
+        return `${index + 1}. ${hit.title} — ${hit.snippet} (${hit.url})${dated ? ` [تاريخ الخبر في المقتطف: ${dated}]` : ""}`;
+      }),
       "لو الرقم موجود تحت، اكتبه في أول سطر ومعاه اسم الموقع اللي قاله. ممنوع تعرض تدور عليه تاني، وممنوع تسأل لو عايز بحث، وممنوع تقول إن الرقم مش معاك: الرقم قدامك، فقوله.",
       "لو الأرقام مختلفة بين المصادر، قول إن الأرقام مختلفة واذكر المدى مع اسم الموقع مرة واحدة.",
       "ولو مفيش رقم خالص في المقتطفات، ساعتها بس قول إنك مش لاقيه دلوقتي واعرض تدور — ومتقولش سعر من دماغك.",
+      "لو المقتطف فيه تاريخ مش النهاردة، قول الرقم ومعاه تاريخه، ومتقولش إنه سعر النهاردة. ولو مفيش تاريخ في المقتطف، قول اسم الموقع بس ومتقولش تاريخ من عندك.",
       "اكتب الرقم بالمصري: «270 جنيه»، مش «270 جنيهًا». وما تكتبش «بدل 280» من غير ما تقول بدل إيه، وما تخلطش مصدرين في رقم واحد.",
     ].join("\n");
     return { block, sources: hits.map((hit) => hit.url), kind: "price" };

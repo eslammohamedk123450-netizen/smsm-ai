@@ -4,6 +4,7 @@ import {
   geocodeEgyptPlace,
   governorateForPlace,
   normalizeEgyptianName,
+  egyptPriceSearch,
 } from "./egypt_grounding.ts";
 
 function assert(condition: unknown, message: string): void {
@@ -173,4 +174,39 @@ Deno.test("price block: a number in hand is stated, never deferred", async () =>
   assert(block.includes("ممنوع تقول إن الرقم مش معاك"), "the no-refusal rule is missing");
   assert(block.includes("ولو مفيش رقم خالص في المقتطفات"), "the honest fallback must stay");
   assert(block.includes("ومتقولش سعر من دماغك"), "the no-invention rule must stay");
+});
+
+Deno.test("price search: a snippet with no price in it is not evidence", async () => {
+  const hits = await egyptPriceSearch("بكام كيلو اللحمة النهاردة؟", "test-key", fakeFetch({
+    tavily: {
+      results: [
+        { title: "عروض اللحوم", content: "تصفح قسم اللحوم والدواجن في المتجر", url: "https://example.com/aisle" },
+        { title: "سعر اللحمة اليوم", content: "الكيلو البلدي بـ270 جنيه النهاردة", url: "https://darelhilal.com/News/2722140.aspx" },
+      ],
+    },
+  }));
+  assert(hits.length === 1, `expected the priced hit only, got ${hits.length}`);
+  assert(hits[0].url.includes("darelhilal"), "the priced page must survive");
+});
+
+Deno.test("price block: the snippet's own date travels with the number", async () => {
+  const grounding = await buildEgyptGrounding({
+    text: "بكام كيلو اللحمة النهاردة في مصر؟",
+    tavilyKey: "test-key",
+    fetchImpl: fakeFetch({
+      tavily: {
+        results: [
+          { title: "سعر اللحوم اليوم", content: "شهدت الأسعار اليوم الأربعاء 29 أبريل 2026 سعر كيلو الكندوز 369 جنيهًا", url: "https://daralmaref.com/News/2505186.aspx" },
+          { title: "سعر اللحمة البلدي", content: "استقر سعر الكيلو البلدي اليوم الأربعاء 18 ديسمبر 2024 عند 270 جنيهًا", url: "https://darelhilal.com/News/2722140.aspx" },
+        ],
+      },
+    }),
+  });
+  assert(grounding?.kind === "price", "the price block must be built");
+  const block = grounding!.block;
+  assert(block.includes("29 أبريل 2026"), "the recent date must appear in the block");
+  assert(block.includes("18 ديسمبر 2024"), "the old date must appear too, not be hidden");
+  assert(block.includes("لو المقتطف فيه تاريخ مش النهاردة"), "the answer must be told to say the date");
+  // Freshest first, so a 2024 article cannot lead the block.
+  assert(block.indexOf("29 أبريل 2026") < block.indexOf("18 ديسمبر 2024"), "the fresher source must come first");
 });
