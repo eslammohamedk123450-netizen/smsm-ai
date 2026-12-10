@@ -8,7 +8,7 @@ import { AppLogo } from "../../components/ui/AppLogo";
 import { useAuth } from "../auth/auth-provider";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import { useToast } from "../../components/ui/Toast";
-import { liveGrants, personFacingNote, plainAction, splitDeposits } from "./vault-copy";
+import { groupDepositsByService, liveGrants, personFacingNote, plainAction, splitDeposits } from "./vault-copy";
 import { slugifySlotKey, vaultService, type VaultDeposit, type VaultDepositPartyRow, type VaultEntry, type VaultGrant, type VaultPermissionRequest } from "./vault-service";
 import {
   Chip,
@@ -266,10 +266,15 @@ export default function VaultScreen() {
 
   const activeGrants = grants.filter((grant) => grant.status === "active");
   const entrySlots = useMemo(() => new Set(entries.map((entry) => entry.slotKey)), [entries]);
-  const depositSplit = splitDeposits(deposits, entrySlots);
+  const depositSplit = splitDeposits(deposits);
+  const duplicateDeposits = useMemo(
+    () => new Set(depositSplit.duplicates.map((deposit) => deposit.depositId)),
+    [depositSplit],
+  );
   const workingGrants = liveGrants(activeGrants, entrySlots);
-  // What is waiting for him is a decision he can actually make: a deposit for a service he already
-  // has a key for cannot be adopted under that name, so it is history, not a question.
+  // A second key for the same service on the same account takes from the same allowance and helps
+  // nothing, so it is not a decision; the same service on another account is how he gets more
+  // allowance, so those all wait as real ones.
   const pendingDeposits = depositSplit.pendingWaiting;
   const searching = query.trim().length > 0;
   const needle = query.trim().toLowerCase();
@@ -286,7 +291,11 @@ export default function VaultScreen() {
     : entries;
   const visibleDeposits = searching
     ? deposits.filter((deposit) => matches(deposit.service, deposit.account, deposit.partyLabel, deposit.note))
-    : [...depositSplit.waiting, ...depositSplit.duplicates];
+    : [
+        ...groupDepositsByService(depositSplit.waiting).flatMap((group) => group.deposits),
+        ...depositSplit.history,
+        ...depositSplit.duplicates,
+      ];
   const visibleParties = searching ? parties.filter((party) => matches(party.label)) : parties;
   const visibleGrants = searching ? grants.filter((grant) => matches(grant.label, grant.actionKey)) : grants;
   const visibleRequests = searching ? requests.filter((request) => matches(request.label, request.actionKey)) : requests;
@@ -376,7 +385,7 @@ export default function VaultScreen() {
   const depositsCard = (
     <SectionCard icon="arrow-down-circle-outline" title="إيداعات من برّه" count={pendingDeposits}>
       <Hint>
-        جهة برّه تودع سر في خزنتك وما تقراش حاجة منها. اللي يوصل يفضل مستني لحد ما تقبله أنت وتحدد يتستخدم في إيه. اللي جه لخدمة عندك مفتاح لها بيتحط تحت «مكرر» ومش مستني منك حاجة.
+        جهة برّه تودع سر في خزنتك وما تقراش حاجة منها. اللي يوصل يفضل مستني لحد ما تقبله أنت وتحدد يتستخدم في إيه. نفس الخدمة على حساب تاني فرصة زيادة استهلاك وبتفضل مستنية؛ نفس الحساب تاني بيتحط «مكرر» ومش مستني منك حاجة.
       </Hint>
 
       {!loading && visibleDeposits.length === 0 ? (
@@ -388,9 +397,16 @@ export default function VaultScreen() {
       ) : null}
 
       {visibleDeposits.map((deposit, index) => {
-        const duplicate = deposit.state === "pending" && entrySlots.has(deposit.service);
+        const duplicate = deposit.state === "pending" && duplicateDeposits.has(deposit.depositId);
+        const groupStart = !searching && deposit.state === "pending" && !duplicate
+          && (index === 0 || visibleDeposits[index - 1].service !== deposit.service);
         return (
         <View key={deposit.depositId} style={[kit.rowStack, index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider }]}>
+          {groupStart ? (
+            <Text style={[kit.rowMeta, { color: colors.textMuted, textAlign: kit.align }]}>
+              {deposit.service} · {depositSplit.waiting.filter((row) => row.service === deposit.service).length}
+            </Text>
+          ) : null}
           <View style={[kit.rowTitleLine, { ...kit.rowStyle }]}>
             <Text style={[kit.rowTitle, { color: colors.textPrimary, textAlign: kit.align }]} numberOfLines={1}>
               {deposit.service} — {deposit.account}

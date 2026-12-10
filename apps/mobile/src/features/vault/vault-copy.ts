@@ -31,33 +31,71 @@ export function personFacingNote(note: string | null | undefined): string {
   return /[\u0600-\u06FF]/.test(own) ? own : "";
 }
 
-export type DepositState = { state: string; service: string };
-export type GrantState = { slotKey: string };
+export type DepositState = { state: string; service: string; account: string; createdAt?: string };
+
+/** One comparable form of "this key, on this account". */
+export function depositKey(deposit: { service: string; account: string }): string {
+  return `${String(deposit.service ?? "").trim().toLowerCase()}|${String(deposit.account ?? "").trim().toLowerCase()}`;
+}
 
 /**
- * A deposit for a service he already has a key for cannot be adopted under that name, so it is not
- * a decision waiting for him: it is history. Only deposits he can act on are counted as waiting;
- * the rest keep their row, under a quiet label, so he still sees what arrived.
+ * His rule, in his words: the same service on the same account is one key - a second deposit for it
+ * takes from the same allowance and helps nothing, so it is never counted and never offered. The
+ * same service on a different account is deliberate, because that is how he gets more allowance;
+ * those are all live, and the rotation between them is the feature.
+ *
+ * So a deposit waits for him when nothing else already holds that service on that account - an
+ * adopted deposit, or an earlier pending one. The rest keep their row under a quiet label.
  */
-export function splitDeposits<T extends DepositState>(deposits: T[], entrySlots: Iterable<string>) {
-  const slots = new Set(entrySlots);
+export function splitDeposits<T extends DepositState>(deposits: T[]) {
+  const ordered = [...deposits].sort((a, b) => String(a.createdAt ?? "").localeCompare(String(b.createdAt ?? "")));
+  const claimed = new Set<string>();
   const waiting: T[] = [];
   const duplicates: T[] = [];
-  for (const deposit of deposits) {
-    if (deposit.state === "pending" && slots.has(deposit.service)) duplicates.push(deposit);
-    else waiting.push(deposit);
+  const history: T[] = [];
+  for (const deposit of ordered) {
+    if (deposit.state === "adopted") {
+      claimed.add(depositKey(deposit));
+      history.push(deposit);
+      continue;
+    }
+    if (deposit.state !== "pending") {
+      history.push(deposit);
+      continue;
+    }
+    const key = depositKey(deposit);
+    if (claimed.has(key)) {
+      duplicates.push(deposit);
+      continue;
+    }
+    claimed.add(key);
+    waiting.push(deposit);
   }
-  return {
-    waiting,
-    duplicates,
-    pendingWaiting: waiting.filter((deposit) => deposit.state === "pending").length,
-    duplicateCount: duplicates.length,
-  };
+  return { waiting, duplicates, history, pendingWaiting: waiting.length, duplicateCount: duplicates.length };
 }
 
 /** A permission whose secret is gone cannot work, so it is not counted among the working ones. */
 export function liveGrants<T extends GrantState>(grants: T[], entrySlots: Iterable<string>): T[] {
   const slots = new Set(entrySlots);
   return grants.filter((grant) => slots.has(grant.slotKey));
+}
+
+export type DepositGroup<T> = { service: string; deposits: T[] };
+
+/**
+ * The waiting deposits, grouped by service, biggest group first. Forty-six of them is a lot to
+ * answer one at a time, and he asked for batches rather than a hidden number.
+ */
+export function groupDepositsByService<T extends { service: string }>(deposits: T[]): DepositGroup<T>[] {
+  const groups = new Map<string, T[]>();
+  for (const deposit of deposits) {
+    const service = String(deposit.service ?? "").trim();
+    const list = groups.get(service) ?? [];
+    list.push(deposit);
+    groups.set(service, list);
+  }
+  return [...groups.entries()]
+    .map(([service, list]) => ({ service, deposits: list }))
+    .sort((a, b) => b.deposits.length - a.deposits.length || a.service.localeCompare(b.service));
 }
 

@@ -1,4 +1,4 @@
-import { liveGrants, personFacingNote, plainAction, splitDeposits } from "./vault-copy";
+import { groupDepositsByService, liveGrants, personFacingNote, plainAction, splitDeposits } from "./vault-copy";
 
 describe("what the vault screen is allowed to say", () => {
   it("says what a secret may be used for in words, never in the stored action name", () => {
@@ -24,17 +24,41 @@ describe("what the vault screen is allowed to say", () => {
 });
 
 describe("the counters on the vault screen", () => {
-  it("counts a deposit as waiting only when he can act on it", () => {
+  it("treats a second deposit for the same service on the same account as a duplicate", () => {
     const deposits = [
-      { state: "pending", service: "speechify" },
-      { state: "pending", service: "sentry" },
-      { state: "adopted", service: "voyage" },
+      { depositId: "a", state: "pending", service: "speechify", account: "yopy04910@gmail.com", createdAt: "2026-12-09T20:51:00Z" },
+      { depositId: "b", state: "pending", service: "speechify", account: "yopy04910@gmail.com", createdAt: "2026-12-09T20:52:00Z" },
+      { depositId: "c", state: "pending", service: "speechify", account: "iftfkgygy55@gmail.com", createdAt: "2026-12-09T20:53:00Z" },
     ];
-    const split = splitDeposits(deposits, ["speechify", "voyage"]);
-    expect(split.pendingWaiting).toBe(1);
+    const split = splitDeposits(deposits);
+    expect(split.pendingWaiting).toBe(2);
     expect(split.duplicateCount).toBe(1);
-    expect(split.duplicates.map((deposit) => deposit.service)).toEqual(["speechify"]);
-    expect(split.waiting.map((deposit) => deposit.service)).toEqual(["sentry", "voyage"]);
+    expect(split.duplicates.map((deposit) => deposit.depositId)).toEqual(["b"]);
+  });
+
+  it("keeps the same service on a different account as a real one, because that is more allowance", () => {
+    const deposits = ["a@x", "b@x", "c@x", "d@x"].map((account, index) => ({
+      depositId: String(index),
+      state: "pending",
+      service: "voyage",
+      account,
+      createdAt: `2026-12-09T20:5${index}:00Z`,
+    }));
+    const split = splitDeposits(deposits);
+    expect(split.pendingWaiting).toBe(4);
+    expect(split.duplicateCount).toBe(0);
+  });
+
+  it("does not offer a key he already adopted, and keeps adopted and discarded rows as history", () => {
+    const deposits = [
+      { depositId: "old", state: "adopted", service: "tavily", account: "pkpl8116@gmail.com", createdAt: "2026-12-09T20:50:00Z" },
+      { depositId: "new", state: "pending", service: "tavily", account: "pkpl8116@gmail.com", createdAt: "2026-12-09T21:00:00Z" },
+      { depositId: "gone", state: "discarded", service: "sentry", account: "pkpl8116@gmail.com", createdAt: "2026-12-09T21:01:00Z" },
+    ];
+    const split = splitDeposits(deposits);
+    expect(split.pendingWaiting).toBe(0);
+    expect(split.duplicateCount).toBe(1);
+    expect(split.history.map((deposit) => deposit.depositId)).toEqual(["old", "gone"]);
   });
 
   it("counts only the permissions whose secret is still there", () => {
@@ -42,18 +66,46 @@ describe("the counters on the vault screen", () => {
     expect(liveGrants(grants, ["tavily"]).map((grant) => grant.slotKey)).toEqual(["tavily"]);
   });
 
-  it("turns the live numbers into the honest ones: 49 waiting become 1, 42 working become 37", () => {
-    const stored = ["speechify", "voyage", "openrouter", "openverse", "deepgram", "firecrawl", "gladia", "exa", "pinecone", "resend", "tavily", "agnes", "assemblyai", "gemini", "groq", "imagekit"];
-    const perService = [11, 7, 4, 4, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1, 1];
-    const deposits = stored.flatMap((service, index) => Array.from({ length: perService[index] }, () => ({ state: "pending", service })));
-    deposits.push({ state: "pending", service: "sentry" });
-    expect(deposits.length).toBe(49);
-    expect(splitDeposits(deposits, stored).pendingWaiting).toBe(1);
+  it("turns tonight's live numbers into the honest ones: 49 pending rows become 46, with 3 duplicates", () => {
+    const row = (service: string, account: string, state = "pending", depositId = `${service}-${account}`) => ({
+      depositId,
+      state,
+      service,
+      account,
+      createdAt: "2026-12-09T20:51:00Z",
+    });
+    const deposits = Array.from({ length: 45 }, (_unused, index) => row(`svc${index}`, `acct${index}@example`));
+    // speechify on iftfkgygy55: already adopted once, and two more arrived - both are duplicates
+    deposits.push(row("speechify", "iftfkgygy55@gmail.com", "adopted", "adopted-1"));
+    deposits.push(row("speechify", "iftfkgygy55@gmail.com", "pending", "dup-1"));
+    deposits.push(row("speechify", "iftfkgygy55@gmail.com", "pending", "dup-2"));
+    // speechify on yopy04910: two arrived on one account - the first is real, the second is not
+    deposits.push(row("speechify", "yopy04910@gmail.com", "pending", "live-1"));
+    deposits.push(row("speechify", "yopy04910@gmail.com", "pending", "dup-3"));
+    expect(deposits.filter((deposit) => deposit.state === "pending").length).toBe(49);
 
-    const grants = [
-      ...Array.from({ length: 37 }, () => ({ slotKey: "tavily" })),
-      ...Array.from({ length: 5 }, () => ({ slotKey: "gone" })),
+    const split = splitDeposits(deposits);
+    expect(split.pendingWaiting).toBe(46);
+    expect(split.duplicateCount).toBe(3);
+    expect(split.duplicates.map((deposit) => deposit.depositId).sort()).toEqual(["dup-1", "dup-2", "dup-3"]);
+  });
+});
+
+describe("grouping what is waiting", () => {
+  it("puts the biggest batch first, so forty-six answers can be given a service at a time", () => {
+    const deposits = [
+      { service: "voyage" },
+      { service: "speechify" },
+      { service: "speechify" },
+      { service: "speechify" },
+      { service: "tavily" },
+      { service: "voyage" },
     ];
-    expect(liveGrants(grants, ["tavily"]).length).toBe(37);
+    const groups = groupDepositsByService(deposits);
+    expect(groups.map((group) => [group.service, group.deposits.length])).toEqual([
+      ["speechify", 3],
+      ["voyage", 2],
+      ["tavily", 1],
+    ]);
   });
 });

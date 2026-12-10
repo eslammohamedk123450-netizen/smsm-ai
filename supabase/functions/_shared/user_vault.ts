@@ -13,6 +13,18 @@
  * database function that hands out the value, so a refused use returns an
  * error rather than falling back to something else.
  *
+ * His rule, 2026-12-10: anything in the vault is his, and the assistant uses it
+ * without asking - added to the vault means authorised. The only thing that
+ * still needs a person is spending on an account that is not his.
+ *
+ * The migration 20261210100000_vault_use_without_asking makes the entry the
+ * authority: an action the entry declares goes through on the entry's ceiling
+ * alone. A grant still gates the two cases the permission flow was built for -
+ * an entry that declares no actions, and a use outside what it declares. See
+ * docs/VAULT_RULES.md, which also records the duplicate rule: same service and
+ * same account is one live key, while the same service on another account is
+ * how he gets more allowance and stays live.
+ *
  * The database half lives in
  * supabase/migrations/20261209170000_user_secret_vault.sql and
  * supabase/migrations/20261209173000_user_vault_permissions.sql.
