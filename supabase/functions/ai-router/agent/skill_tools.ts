@@ -106,8 +106,112 @@ export const MEDIA_SKILLS: ReadonlyArray<string> = [
   "media.transcribe",
 ];
 
+/**
+ * The door to each family: the words that ask for it, and the skills behind that door.
+ *
+ * A family goes in this table only when its skills are actually ready and cost the person nothing:
+ * pure code, the chat model pool, or the person's own connected account. A metered skill is never
+ * listed (OCR, invoice extraction, the infographic, deep search), and neither is a family whose
+ * migration has not landed (the vault). Offering a broken tool is worse than offering none, which
+ * is why this table is shorter than the registry.
+ *
+ * The connector families spend nothing of the platform's: they read and write an account the person
+ * already connected, and they say so in one sentence until that account is connected. Only the asks
+ * a real message makes are listed - the rest of Gmail's twenty-two stay behind the generic
+ * connector tool that was already in the surface.
+ */
+export const FAMILY_OFFERS: Record<string, { intent: RegExp; skills: ReadonlyArray<string> }> = {
+  writing: {
+    intent: /(اكتب|أكتب|اكتبلي|اكتب لي|ترجم|ترجمة|صحّح|صحح|تدقيق|تشكيل|شكّل|خطاب|رسالة\s*رسمية|ايميل\s*رسمي|إيميل\s*رسمي|بوست|منشور|اعلان|إعلان|كفر\s*ليتر|translate|proofread|rewrite|ad\s*copy|cover\s*letter)/iu,
+    skills: [
+      "writing.translate",
+      "writing.proofread",
+      "writing.tashkeel",
+      "writing.formal_email",
+      "writing.social_post",
+      "writing.ad_copy",
+      "writing.cover_letter",
+      "writing.application",
+      "writing.official_request",
+      "writing.content_ideas",
+    ],
+  },
+  study: {
+    intent: /(لخّص|لخص|تلخيص|اشرح|اشرحلي|بطاقات|فلاش\s*كارد|امتحان|كويز|خطة\s*مذاكرة|مذاكرة|study|flashcards|quiz|summar)/iu,
+    skills: ["study.summary", "study.explain", "study.flashcards", "study.quiz", "study.plan"],
+  },
+  cv: {
+    intent: /(سي\s*في|سيرة\s*ذاتية|cv|resume|وظيفة|مقابلة\s*عمل|job\s*description)/iu,
+    skills: ["cv.write", "cv.match", "cv.tailor"],
+  },
+  content: {
+    intent: /(محتوى|هاشتاج|هاشتاجات|كاروسيل|أفكار\s*بوست|بوست|منشور|content|hashtags|carousel|\bpost\b)/iu,
+    skills: ["content.write_post", "content.post_variants", "content.hashtags", "content.image_brief", "content.carousel_outline"],
+  },
+  design: {
+    intent: /(لوجو|شعار|برومبت|وصف\s*صورة|انفوجرافيك|إنفوجرافيك|logo|image\s*prompt)/iu,
+    skills: ["design.image_prompt", "design.logo_svg"],
+  },
+  site: {
+    // A build verb AND the thing, because "الموقع ده" is a question about a page, not a request to
+    // make one.
+    intent: /(اعمل|أعمل|اعملي|ابني|ابنلي|انشئ|أنشئ|build|create|make)[^.]{0,40}(موقع|صفحة\s*هبوط|لاندنج|website|landing\s*page|web\s*page)/iu,
+    skills: ["site.build_page", "site.build_site"],
+  },
+  montage: {
+    intent: /(مونتاج|لقطات|ستوري\s*بورد|storyboard|shot\s*list)/iu,
+    skills: ["montage.plan"],
+  },
+  voice: {
+    intent: /(ملاحظات\s*اجتماع|ملخص\s*صوتي|مقابلة|meeting\s*notes|voice\s*summary|interview)/iu,
+    skills: ["voice.meeting_notes", "voice.notes", "voice.voice_summary", "voice.interview"],
+  },
+  gmail: {
+    intent: /(ايميل|إيميل|بريد|جيميل|انبوكس|inbox|gmail|email|mailbox)/iu,
+    skills: [
+      "gmail.search",
+      "gmail.read_thread",
+      "gmail.list_threads",
+      "gmail.find",
+      "gmail.list_attachments",
+      "gmail.download_attachment",
+      "gmail.create_draft",
+      "gmail.send_message",
+    ],
+  },
+  calendar: {
+    intent: /(موعد|مواعيد|ميعاد|اجتماع|كالندر|تقويم|agenda|calendar|event)/iu,
+    skills: [
+      "calendar.list_events",
+      "calendar.search_events",
+      "calendar.availability",
+      "calendar.propose_event",
+      "calendar.create_event",
+      "calendar.update_event",
+    ],
+  },
+  drive: {
+    intent: /(درايف|جوجل\s*درايف|google\s*drive|drive)/iu,
+    skills: ["drive.search", "drive.read_file", "drive.search_content", "drive.download", "drive.file_metadata"],
+  },
+  github: {
+    intent: /(جيت\s*هاب|جيتهاب|ريبو|ريبوزيتوري|repository|\brepo\b|برانش|\bbranch\b|بول\s*ريكوست|pull\s*request|\bcommit\b)/iu,
+    skills: [
+      "github.search_repos",
+      "github.read_file",
+      "github.list_issues",
+      "github.list_pull_requests",
+      "github.search_code",
+      "github.pr_diff",
+    ],
+  },
+};
+
+/** Every skill a family door can open. */
+const FAMILY_SKILLS: ReadonlyArray<string> = Object.values(FAMILY_OFFERS).flatMap((offer) => [...offer.skills]);
+
 /** Everything this module may put in front of the planner. */
-export const OFFERED_SKILLS: ReadonlyArray<string> = [...FREE_SKILLS, ...MEDIA_SKILLS];
+export const OFFERED_SKILLS: ReadonlyArray<string> = [...FREE_SKILLS, ...MEDIA_SKILLS, ...FAMILY_SKILLS];
 
 /** The planner tool for one skill, in the shape the loop and the executor both accept. */
 export function skillTool(skill: SkillSpec): AgentTool {
@@ -140,6 +244,10 @@ export function plannerSkillTools(userText: string): AgentTool[] {
     if (PDF_LINK.test(text)) wanted.add("reading.pdf_text");
   }
   for (const id of mediaSkillIntents(text)) wanted.add(id);
+  for (const offer of Object.values(FAMILY_OFFERS)) {
+    if (!offer.intent.test(text)) continue;
+    for (const id of offer.skills) wanted.add(id);
+  }
   const tools: AgentTool[] = [];
   for (const id of wanted) {
     // OFFERED_SKILLS is the allow-list; the registry answers whether the skill is actually runnable

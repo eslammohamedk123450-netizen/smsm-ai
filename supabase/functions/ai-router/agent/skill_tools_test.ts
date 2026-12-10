@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { FREE_SKILLS, MEDIA_SKILLS, OFFERED_SKILLS, freeSkillIds, mediaSkillIntents, offeredSkillIds, plannerSkillTools, SKILL_STEP_LABELS } from "./skill_tools.ts";
+import { FREE_SKILLS, FAMILY_OFFERS, MEDIA_SKILLS, OFFERED_SKILLS, freeSkillIds, mediaSkillIntents, offeredSkillIds, plannerSkillTools, SKILL_STEP_LABELS } from "./skill_tools.ts";
 import { isSkillTool, getSkill } from "../skills/registry.ts";
 
 const names = (text: string) => plannerSkillTools(text).map((tool) => tool.name);
@@ -67,6 +67,45 @@ Deno.test("every media name offered is a skill the dispatcher will actually run"
   for (const id of MEDIA_SKILLS) {
     assertEquals(isSkillTool(id), true, `${id} would be offered but the executor cannot run it`);
     assert(getSkill(id) !== null, `${id} has no spec`);
+  }
+});
+
+Deno.test("a writing ask opens the writers, a study ask the study set, a CV ask the CV set", () => {
+  const write = names("ترجم النص ده للإنجليزي");
+  assert(write.includes("writing.translate"), write.join(","));
+  assert(names("لخص المحاضرة دي").includes("study.summary"));
+  assert(names("اعمل لي سي في لوظيفة باك اند").includes("cv.write"));
+  assert(names("اكتب لي بوست عن القهوة").includes("content.write_post"));
+  assert(names("اعمل لي لوجو لمشروعي").includes("design.logo_svg"));
+  assert(names("اعمل لي موقع بسيط لمشروعي").includes("site.build_page"));
+  assert(names("جهز لي خطة مونتاج للفيديو").includes("montage.plan"));
+  assert(names("ملاحظات اجتماع النهارده").includes("voice.meeting_notes"));
+});
+
+Deno.test("a mail or a calendar ask opens that family, and nothing else's", () => {
+  const mail = names("ابحث في ايميلي عن فاتورة الشهر ده");
+  assert(mail.includes("gmail.search"), mail.join(","));
+  assertEquals(mail.includes("calendar.list_events"), false, "a mail ask offered calendar tools");
+  const cal = names("عندي اجتماع بكرة الساعة 5، شوف التقويم");
+  assert(cal.includes("calendar.list_events"), cal.join(","));
+  assertEquals(cal.includes("gmail.search"), false, "a calendar ask offered mail tools");
+  assert(names("افتح لي ملف في الدرايف").includes("drive.search"));
+  assert(names("افتح الـ pull request ده").includes("github.list_pull_requests"));
+});
+
+Deno.test("no family door opens a skill that spends, or one that is not ready", () => {
+  const offered = new Set(offeredSkillIds());
+  for (const [family, offer] of Object.entries(FAMILY_OFFERS)) {
+    for (const id of offer.skills) {
+      assert(offered.has(id), `${family} offers ${id}, which is not offered at all`);
+      assertEquals(isSkillTool(id), true, `${family} offers ${id}, which the executor cannot run`);
+      assertEquals(
+        ["reading.ocr", "reading.invoice_extract", "design.infographic", "research.deep_search", "montage.render"].includes(id),
+        false,
+        `${family} offers the metered ${id}`,
+      );
+      assertEquals(id.startsWith("vault."), false, `${family} offers ${id} before its migration is applied`);
+    }
   }
 });
 
