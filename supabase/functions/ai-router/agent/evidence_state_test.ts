@@ -1,11 +1,14 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
+  boundedReviewerEvidence,
   boundEvidenceResult,
   EVIDENCE_CHAR_LIMIT,
   EVIDENCE_TRUNCATED_NOTE,
   EVIDENCE_UNREADABLE_NOTE,
   evidenceIssues,
   honestyNotes,
+  REVIEWER_EVIDENCE_CUT_NOTE,
+  REVIEWER_EVIDENCE_LIMIT,
   REVIEW_UNAVAILABLE_NOTE,
 } from "./evidence_state.ts";
 
@@ -53,4 +56,22 @@ Deno.test("each gap brings exactly one plain sentence, and no gap brings none", 
   assertEquals(honestyNotes({ entries: [{ tool: "web.search", result: "not json" }] }), [EVIDENCE_UNREADABLE_NOTE]);
   assertEquals(honestyNotes({ truncated: true }), [EVIDENCE_TRUNCATED_NOTE]);
   assertEquals(honestyNotes({ reviewUnavailable: true, truncated: true }).length, 2);
+});
+
+// The reviewer half of row 31. The reviewer judges whether the answer is faithful to the evidence, so
+// a block cut at 16 000 characters with nothing saying so lets it approve an answer while looking at
+// part of the record. Same defect class as a reviewer praising an answer for printing addresses: a
+// judge that cannot see what it is judging.
+Deno.test("the reviewer is told when its evidence was cut, and told nothing when it was not", () => {
+  const small = [{ tool: "search", result: "{\"ok\":true}" }];
+  const whole = boundedReviewerEvidence(small);
+  assertEquals(whole.truncated, false);
+  assertEquals(whole.text, JSON.stringify(small));
+  assertEquals(whole.text.includes(REVIEWER_EVIDENCE_CUT_NOTE), false);
+
+  const big = [{ tool: "search", result: JSON.stringify({ blob: "x".repeat(40000) }) }];
+  const cut = boundedReviewerEvidence(big);
+  assertEquals(cut.truncated, true);
+  assertEquals(cut.text.endsWith(REVIEWER_EVIDENCE_CUT_NOTE), true);
+  assertEquals(cut.text.length <= REVIEWER_EVIDENCE_LIMIT, true);
 });
