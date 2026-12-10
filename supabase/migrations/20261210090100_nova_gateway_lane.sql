@@ -8,74 +8,75 @@
 -- and it must not be picked up by the ordinary chain: a gateway model that the routine
 -- chain reaches would quietly spend his money on ordinary traffic.
 --
--- The values are his gateway's own, found rather than guessed: the base URL is
--- https://api.suly.cloud/v1 and the identifier is suly-nova-1.0. Their /v1/models
--- answers 401 asking for an sk-suly- bearer key, which is what makes it
--- OpenAI-compatible, and the identifier is listed beside the display name.
+-- This file updates rows that already exist. It creates none. The gateway rows were
+-- written by the gateway lane before this ran: ai_providers id 5 at
+-- https://api.suly.cloud/v1, and ai_models id 8 for suly-nova-1.0. An insert here would
+-- either collide or leave a second provider row on the same base URL, so when the rows
+-- are not there this file does nothing at all and says so, rather than guessing.
 --
--- How the lane is kept out of the automatic chain, three separate ways, because one
--- of them alone would not be enough:
+-- The identifier is his service's own, not a guess: GET https://api.suly.cloud/v1/models
+-- answered 200 with nine models, and suly-nova-1.0 is one of them.
+--
+-- What it does to the rows it finds:
 --   1. routing_group = 'disabled'. The automatic chain only walks 'free_race' (and
---      'paid_fallback' when the owner switches paid fallback on), so this row is never
---      a candidate there.
---   2. No ai_route_model_assignments row. Auto routing selects from assigned models,
---      so an unassigned model cannot be reached even if its group were changed later.
---   3. The key row carries the instruction, so the placement never probes it and never
---      places its siblings.
--- It still answers when he asks for it by name: a manual request resolves the model by
--- id without a routing-group filter, and only the owner may do that. The router refuses
--- that request for every other account, because it bills his account.
+--      'paid_fallback' when the owner switches paid fallback on), so the row is never a
+--      candidate there, even if paid fallback is turned on later.
+--   2. Deletes any ai_route_model_assignments row for it. Auto routing selects from
+--      assigned models, so an unassigned model cannot be reached even if its group were
+--      changed by hand later.
+--   3. Puts the instruction on the key row, by label, so the placement never probes it
+--      and never places its siblings.
 --
--- No probe runs here. Nothing about this lane is measured, because measuring it would
--- cost him money to learn something his own service already told us.
+-- It does not touch capabilities_json. Nothing about this model has been measured by
+-- making it do a job, and a capability flag is not set on a provider's word.
+--
+-- The owner-only refusal for this lane lives in the gateway lane's own commit, on the
+-- provider's base URL, before selection. This file does not carry a second copy of that
+-- rule: two sources of truth for one rule is how a rule quietly stops being true.
 --
 -- Rollback is in the footer.
 
 begin;
 
--- 1. The provider row. One row per base URL, so re-running never makes a second.
-insert into public.ai_providers (name, provider_type, base_url, enabled, priority, api_key_vault_id, description)
-select 'Suly Nova gateway', 'openai_compatible', 'https://api.suly.cloud/v1', true, 40, null,
-       'Paid lane on the owner''s own account. One model, suly-nova-1.0, asked for by name only. Not in the free pool, not in the rotation.'
-where not exists (select 1 from public.ai_providers where base_url = 'https://api.suly.cloud/v1');
-
--- 2. The one model row, and only that one.
 do $$
 declare
   v_provider integer;
   v_model integer;
+  v_assignments integer := 0;
+  v_keys integer := 0;
 begin
-  select id into v_provider from public.ai_providers where base_url = 'https://api.suly.cloud/v1' order by id limit 1;
+  select id into v_provider
+    from public.ai_providers
+   where base_url = 'https://api.suly.cloud/v1'
+   order by id limit 1;
+
   if v_provider is null then
-    raise exception 'the Nova gateway provider row was not created';
+    raise notice 'no gateway provider row on https://api.suly.cloud/v1, so nothing was changed';
+    return;
   end if;
 
-  if not exists (select 1 from public.ai_models m where m.model_identifier = 'suly-nova-1.0') then
-    insert into public.ai_models (
-      id, name, provider_id, model_identifier, enabled, priority, routing_group,
-      allowed_tiers, capabilities_json, allowed_modes, task_roles, context_window,
-      response_timeout_ms, restriction_failure_threshold, restriction_window_minutes
-    ) values (
-      (select coalesce(max(m.id), 0) + 1 from public.ai_models m),
-      'Suly Nova 1.0', v_provider, 'suly-nova-1.0', true, 40, 'disabled',
-      array['free','lite','pro','max'], '{"chat": true}'::jsonb, array['chat'], array['chat'],
-      null, 60000, 3, 60
-    );
-  end if;
+  select id into v_model
+    from public.ai_models
+   where model_identifier = 'suly-nova-1.0'
+   order by id limit 1;
 
-  select id into v_model from public.ai_models where model_identifier = 'suly-nova-1.0';
   if v_model is null then
-    raise exception 'the suly-nova-1.0 model row was not created';
+    raise notice 'no suly-nova-1.0 model row, so nothing was changed';
+    return;
   end if;
 
-  -- 3. Whatever route assignment a previous run may have left, remove it. This model
-  --    has no lane in the automatic chain by design.
-  delete from public.ai_route_model_assignments where model_id = v_model;
+  -- 1. The group the automatic chain does not walk.
+  update public.ai_models
+     set routing_group = 'disabled',
+         enabled = true
+   where id = v_model;
 
-  -- 4. The instruction lives on the key row, so nobody has to remember to name the
-  --    model in a message later. It is set on the key when the key exists; the key
-  --    itself is added when the secret is in the vault, and this statement is a no-op
-  --    until then rather than creating a key row with no secret behind it.
+  -- 2. No lane in the automatic chain, whatever a previous run left behind.
+  delete from public.ai_route_model_assignments where model_id = v_model;
+  get diagnostics v_assignments = row_count;
+
+  -- 3. The instruction lives on the key row, so nobody has to remember to name the
+  --    model in a message later. It is a no-op until the key row exists.
   update public.ai_provider_keys k
      set placement_instruction = jsonb_build_object(
            'models', jsonb_build_array('suly-nova-1.0'),
@@ -86,6 +87,10 @@ begin
          models = array['suly-nova-1.0']
    where k.provider_id = v_provider
      and k.label = 'nova-gateway';
+  get diagnostics v_keys = row_count;
+
+  raise notice 'gateway lane: model % set to disabled, % route assignment(s) removed, % key row(s) instructed',
+    v_model, v_assignments, v_keys;
 end $$;
 
 commit;
@@ -94,14 +99,15 @@ commit;
 -- Rollback. Exact, and in this order.
 -- ---------------------------------------------------------------------------
 -- begin;
---   delete from public.ai_route_model_assignments
---    where model_id in (select id from public.ai_models where model_identifier = 'suly-nova-1.0');
---   delete from public.ai_provider_keys
+--   -- Put the model back to the state the gateway lane created it in. The group it had
+--   -- is the one the gateway lane wrote; if that was 'free_race', restoring it is what
+--   -- undoes this file.
+--   update public.ai_models set routing_group = 'free_race' where model_identifier = 'suly-nova-1.0';
+--   update public.ai_provider_keys
+--      set placement_instruction = null, models = null
 --    where provider_id in (select id from public.ai_providers where base_url = 'https://api.suly.cloud/v1')
 --      and label = 'nova-gateway';
---   delete from public.ai_models where model_identifier = 'suly-nova-1.0';
---   delete from public.ai_providers where base_url = 'https://api.suly.cloud/v1';
 -- commit;
 --
--- After the rollback the gateway is unknown to the router again: no provider, no model,
--- no key, and no route assignment. Nothing about the free pool was touched either way.
+-- The rollback touches only what this file changed: the routing group and the key's
+-- instruction. It creates nothing and deletes no row, because this file created none.

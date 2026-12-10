@@ -1,3 +1,5 @@
+export type AgentRole = "chat" | "planner" | "worker" | "reviewer" | "summarizer";
+
 export type MeasuredState =
   /** Answered 200 and, where tested, returned a real tool call. */
   | "usable"

@@ -1865,12 +1865,6 @@ async function handleRequest(req: Request): Promise<Response> {
   if (manualHealth?.auto_restricted) {
     return await failedResponse(jsonResponse({ error: "This model is temporarily restricted pending administrator review.", restriction_reason: manualHealth.restriction_reason }, 423, req), "model_restricted");
   }
-  // The named paid lane bills the owner's own account, so only he may ask for it by
-  // name. Automatic routing never reaches it: it carries no route assignment and its
-  // routing group is not one the automatic chain walks.
-  if (manuallyRequested?.routing_group === "disabled" && !speakerIsOwner) {
-    return await failedResponse(jsonResponse({ error: "هذا النموذج يعمل على حساب المالك، ولا يمكن استخدامه من هذا الحساب." }, 403, req), "named_lane_owner_only");
-  }
   let candidatesFrom: ModelRow[] = [];
   if (routingMode === "manual") {
     candidatesFrom = healthyModels.filter((model: ModelRow) => model.id === modelId && isEligibleModel(model, requiredModelRole));
