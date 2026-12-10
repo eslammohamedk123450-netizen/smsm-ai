@@ -3,6 +3,8 @@
 // at all in the sense of doing something: they are `hand_back`, and only return the steps.
 import type { SkillSpec } from "../types.ts";
 import { fail, str } from "../types.ts";
+import { readComposioApiKey } from "../../../_shared/composio.ts";
+import { connectReply, freshConnectLink } from "../../../_shared/connect_link.ts";
 import { gmailExecutorFor } from "./executor.ts";
 import { runGmailSkill } from "./run.ts";
 import { GMAIL_SKILLS } from "./skills.ts";
@@ -125,6 +127,17 @@ export const GMAIL_SKILL_SPECS: SkillSpec[] = [
       return fail("ربط جيميل غير مهيأ على الخادم الآن. لم يتم أي شيء.", "composio_unavailable");
     }
     const out = await runGmailSkill(skill.id, input, { userId: ctx.userId, execute, approval: ctx.approval, log: ctx.log });
+    if (out.refused === "gmail_not_connected") {
+      // The same mechanism every connected app uses: one fresh link for the signed-in user, minted
+      // for this turn and never stored, or the plain sentence when none can be prepared.
+      let url: string | null = null;
+      try {
+        url = await freshConnectLink(await readComposioApiKey(ctx.supabase), "gmail", ctx.userId);
+      } catch {
+        url = null; // no provider key on the server: the sentence says where to connect instead
+      }
+      return { ok: false, text: connectReply(url), data: null, refused: out.refused };
+    }
     return {
       ok: out.ok,
       text: out.text,

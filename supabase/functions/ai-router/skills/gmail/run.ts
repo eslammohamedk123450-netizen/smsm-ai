@@ -91,6 +91,7 @@ export async function runGmailSkill(id: string, input: Record<string, unknown>, 
   let args = skill.toArguments(input);
   if (skill.id === "gmail.forward_as_draft") {
     const original = await ctx.execute(ctx.userId, "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", { message_id: clean(input.message_id), format: "full" });
+    if (!original.ok && original.error === "gmail_not_connected") return refuse("No mailbox is linked for this user, so nothing was read or drafted.", "gmail_not_connected");
     if (!original.ok) return refuse(`Could not read the message to forward (${original.error ?? "no detail"}). Nothing was drafted.`, "tool_failed");
     const forward = buildForward(original.data, input);
     if (!forward) return refuse("The message text could not be read, so nothing was drafted. Say so; do not forward from memory.", "empty_original");
@@ -98,6 +99,8 @@ export async function runGmailSkill(id: string, input: Record<string, unknown>, 
   }
   const res = await ctx.execute(ctx.userId, skill.toolSlug, args);
   ctx.log?.({ skill: skill.id, tier: skill.tier, slug: skill.toolSlug, ok: res.ok });
+  // A missing mailbox is not a tool failure: the family turns it into a sign-in link for this user.
+  if (!res.ok && res.error === "gmail_not_connected") return refuse("No mailbox is linked for this user, so nothing was read or changed.", "gmail_not_connected");
   if (!res.ok) return refuse(`Gmail did not complete the call (${res.error ?? "no detail"}). Say so plainly; do not claim it worked.`, "tool_failed");
 
   switch (skill.id) {

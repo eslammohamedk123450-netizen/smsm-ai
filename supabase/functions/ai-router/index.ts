@@ -29,6 +29,7 @@ import { InternalMarkerSanitizer } from "../_shared/internal_marker_sanitizer.ts
 import { fingerprintAiRequest, isCompletedAiRequestClaim, requestClaimHttpStatus } from "../_shared/ai_request_idempotency.ts";
 import { isConnectorApprovalBoundToRequest } from "../_shared/connector_approval.ts";
 import { buildPlannerIntegrationPolicy, classifyIntegrationRequest, evaluateIntegrationGate, type IntegrationKey } from "../_shared/integration_policy.ts";
+import { connectReply, freshConnectLink } from "../_shared/connect_link.ts";
 import { lookupQuickReply, storeQuickReply } from "../_shared/quick_replies_cache.ts";
 import {
   buildWorkerBrief,
@@ -3560,7 +3561,8 @@ ${evidenceDigest}`]
           }
           if ("unavailable" in outcome) {
             operationalReply = outcome.unavailable === "not_connected"
-              ? `لم أتمكن من تنفيذ الطلب على ${connectorWords(toolkit)}: مفيش حساب نشط مرتبط. اربط الحساب من صفحة التكاملات ثم أعد المحاولة.`
+              // Not linked: hand back the provider's own sign-in link for this user, not a screen to hunt for.
+              ? connectReply(await freshConnectLink(apiKey, toolkit, user.id))
               : outcome.unavailable === "ambiguous_account"
                 ? `ما نفذتش الإجراء على ${connectorWords(toolkit)}: فيه أكتر من حساب نشط ومحددتش أي واحد. حدد الحساب وأنا أعيده.`
                 : outcome.unavailable === "no_approved_write_path"
