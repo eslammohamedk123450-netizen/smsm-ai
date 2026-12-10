@@ -17,6 +17,16 @@ export const STAGED_LOOP_SWITCH = "STAGED_LOOP_USERS";
 export const STAGED_TURN_ERROR =
   "معلش، حصلت مشكلة في تشغيل الطلب ده عندي، وما عنديش إجابة أبعتهالك. جرّب تبعته تاني بعد شوية.";
 
+/**
+ * How a staged turn is recorded on the request row.
+ *
+ * A turn that failed must not be finalized as "completed": the row is what any later count of
+ * failures reads, and an error that lives only in the metadata makes that count wrong.
+ */
+export function stagedRequestOutcome(status: "completed" | "error"): { status: "completed" | "failed"; errorCode: string | null } {
+  return status === "completed" ? { status: "completed", errorCode: null } : { status: "failed", errorCode: "staged_turn_failed" };
+}
+
 const OFF_VALUES = new Set(["", "off", "0", "false", "no"]);
 
 function readEnv(key: string): string | undefined {

@@ -61,7 +61,7 @@ import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey,
 import { maxTokensForModel } from "./agent/reasoning_budget.ts";
 import { evaluateUserBudget } from "./agent/user_request_budget.ts";
 import { resolveRoutingMode } from "./agent/routing_mode.ts";
-import { STAGED_TURN_ERROR, stagedLoopEnabled } from "./agent/staged_flag.ts";
+import { STAGED_TURN_ERROR, stagedLoopEnabled, stagedRequestOutcome } from "./agent/staged_flag.ts";
 import { agentReplyFor } from "./agent/agent_reply.ts";
 import { directAnswerMessages } from "./agent/direct_answer.ts";
 import { learnFromStagedTurn } from "./agent/turn_learning.ts";
@@ -1727,7 +1727,10 @@ async function handleRequest(req: Request): Promise<Response> {
       // The staged loop checks its own claims; a sandbox: link is never a link, whatever wrote it.
       if (hasSandboxLink(staged.text)) staged.text = removeSandboxLinks(staged.text);
       const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, null, staged.text);
-      await finishAiRequest("completed", messageId, messageId ? null : staged.text, info);
+      // A staged turn that failed is not a completed request: the row is what any later count of
+      // failures reads, so the status it records has to be the one the turn actually reached.
+      const stagedOutcome = stagedRequestOutcome(staged.status);
+      await finishAiRequest(stagedOutcome.status, messageId, messageId ? null : staged.text, info, stagedOutcome.errorCode);
       if (body.stream === true) return sseTextResponse(staged.text, info, req);
       return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content: staged.text } }] } }, 200, req);
     }
@@ -3405,9 +3408,16 @@ async function handleRequest(req: Request): Promise<Response> {
           const date = published || clearDate || ambiguousDate;
           const clear = Boolean(published) || Boolean(clearDate);
           const url = typeof item.url === "string" ? item.url : "";
-          const snippet = content.replace(/\s+/g, " ").slice(0, 120);
-          if (date) dated.push({ date, clear, row: `${date}${clear ? "" : " (numeric date, could be month/day)"} | ${url} | ${snippet}` });
-          else undated.push(`${"undated"} | ${url} | ${snippet}`);
+          // The outlet, because an answer that carries a date without saying who published it is
+          // still an answer the person cannot check.
+          const host = (() => {
+            try { return new URL(url).host.replace(/^www\./, ""); } catch { return ""; }
+          })();
+          // The row is written for an answer, not for a log: headline, outlet, date, and two or
+          // three sentences of the source's own text. A headline alone is called a headline.
+          const item0 = { outlet: host, title, content, url };
+          if (date) dated.push({ date, clear, row: formatEvidenceRow({ ...item0, date, clear }) });
+          else undated.push(formatUndatedEvidenceRow(item0));
         }
       }
       if (dated.length === 0 && undated.length === 0) {
@@ -3476,10 +3486,14 @@ async function handleRequest(req: Request): Promise<Response> {
               "A tool has already run. Answer from the tool results in the conversation, not from memory or assumption.",
               "If the sources digest says NO USABLE SOURCE, tell the user plainly that the search returned nothing usable for this question and that you cannot confirm a live figure. Never answer a live-fact question from memory in that case.",
               "Never tell the user the platform has no internet connection or no live access. It has both; the search simply returned nothing usable for this question. That is the only permitted framing of a failed search.",
+              // What he called "آخر معلومة متاحة عندي ... هتحتاج تدور من مصدر تاني": the model covered a
+              // thin digest by talking about its own knowledge and sending him elsewhere. When the
+              // sources carry items, those items are the answer, with what happened in each.
+              "When the sources carry items dated inside the window the person asked about, those items are the answer: say what happened in each one, with its date and its outlet. Do not open by describing the limits of your own knowledge, do not state a knowledge cutoff, and do not send the person to another source for what these sources already give. An item the digest marks as headline only is reported as a headline, not padded.",
               "When sources disagree, use the most recent one and ignore older figures.",
               buildFreshnessInstruction(newestEvidenceDate(), todayInCairo()),
               ...(evidenceDigest
-                ? [`Sources the tool returned, newest first (date | url | excerpt). Use the newest dated figure and name its date in the answer:
+                ? [`Sources the tool returned, newest first (date | outlet | headline | what the source says | url). Use the newest dated figure and name its date in the answer. For a question about what happened today or this week, every item you report carries its date and the outlet it came from, and an item marked undated is described as undated, never as recent:
 ${evidenceDigest}`]
                 : []),
             ]
@@ -3929,8 +3943,12 @@ ${evidenceDigest}`]
           // from pages published months ago: ask the provider for recent pages.
           // The provider is given the subject, not the instruction: the whole sentence as a query
           // returns whatever the filler words match, which is how a bitcoin price came back as a hymn.
-          const searchQuery = searchQueryFromMessage(latestUserMessage);
-          const searchResult = await runTavilySearch(apiKey, searchQuery, isLiveFactQuery(latestUserMessage) ? "day" : null);
+          const searchPlan = planWebSearch(latestUserMessage);
+          const searchResult = await runTavilySearch(apiKey, searchPlan.query, searchPlan.timeRange, {
+            news: searchPlan.news,
+            domains: searchPlan.domains,
+            windowDays: searchPlan.windowDays,
+          });
           const searchRows = Array.isArray(searchResult.results) ? searchResult.results : [];
           const searchAnswer = typeof searchResult.answer === "string" ? searchResult.answer : "";
           // A provider that answered with nothing usable is a failed search, not a
@@ -5311,6 +5329,7 @@ import {
   runComposioWriteTask,
 } from "../_shared/composio.ts";
 import { argumentRefusalReply, buildApprovalPreview, prepareApprovedPayload, previewEnvelope, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
-import { isLiveFactQuery, isWebSearchRequest, readTavilyApiKey, runTavilySearch, searchQueryFromMessage } from "../_shared/tavily.ts";
+import { isWebSearchRequest, planWebSearch, readTavilyApiKey, runTavilySearch } from "../_shared/tavily.ts";
 import { chatRouteCanWrite, deliveredFile, deliverViaSkill, fileRouteInstruction, guardFileClaims, hasSandboxLink, isArabic, removeSandboxLinks, requestedFileKind, type RealFile } from "./file_delivery.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
+import { formatEvidenceRow, formatUndatedEvidenceRow } from "./agent/evidence_rows.ts";

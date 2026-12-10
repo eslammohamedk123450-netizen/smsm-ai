@@ -83,3 +83,13 @@ Deno.test("a schedule question is a live fact and reaches the search", () => {
   if (!isWebSearchRequest("مواعيد قطارات مصر القاهرة الإسكندرية")) throw new Error("the planner must be allowed to search it");
   if (!isWebSearchRequest("جدول امتحانات الترم الأول")) throw new Error("جدول must be a live-fact noun");
 });
+
+Deno.test("no freshness instruction invites a knowledge cutoff or another source", () => {
+  // Read on a thin digest, the model covered for it with "آخر معلومة متاحة عندي ... هتحتاج تدور من
+  // مصدر تاني", which is a refusal to the person who asked. Every branch forbids it.
+  for (const newest of [null, { date: TODAY, clear: true }, { date: "2026-12-03", clear: true }]) {
+    const text = buildFreshnessInstruction(newest, TODAY);
+    if (!text.includes("Never state a knowledge cutoff")) throw new Error("must forbid a cutoff sentence");
+    if (!text.includes("never tell the person to look elsewhere")) throw new Error("must forbid sending the person elsewhere");
+  }
+});

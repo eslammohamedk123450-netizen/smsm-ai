@@ -58,7 +58,52 @@ export function isLiveFactQuery(text: string): boolean {
     && /\b(price|rate|cost|worth|weather|score|news|bitcoin|btc|eth|gold|dollar|euro|usd|egp)\b/iu.test(message);
 }
 
-async function fetchTavilyOnce(apiKey: string | null, query: string, timeRange: string | null): Promise<Omit<WebSearchResult, "attempts">> {
+const NEWS_NOUN = /(?:أخبار|اخبار|خبر|عاجل|نيوز|\bnews\b|headlines)/iu;
+const NEWS_TODAY = /(?:النهاردة|النهارده|اليوم|دلوقتي|دلوقت|حاليا|حالًا|الآن|الان|today|right now)/iu;
+const TECH_SUBJECT = /(?:تقن(?:ي|ية|يات|ى)|تكنولوجيا|تيك|technology|\btech\b)/iu;
+
+/**
+ * Real technology outlets, kept short because `include_domains` is a hard filter.
+ * Each entry was fetched and answered with its own masthead before it was listed here.
+ * Used only when the question itself names technology: a general news question must not be
+ * narrowed to tech outlets.
+ */
+export const TECH_NEWS_DOMAINS = ["theverge.com", "techcrunch.com", "arstechnica.com", "engadget.com", "aitnews.com"];
+
+export type WebSearchPlan = {
+  query: string;
+  news: boolean;
+  timeRange: string | null;
+  windowDays: number | null;
+  domains: string[] | null;
+};
+
+/**
+ * Everything the provider call needs, derived from the person's own sentence.
+ *
+ * A question about what happened today is a news question, and a news question asked to a
+ * general-purpose index comes back with pages whose publish date nobody can check. So the
+ * question is routed to the provider's news category with a short day window, and the answer
+ * keeps one day of room: "today" in Cairo is still yesterday in the provider's clock.
+ */
+export function planWebSearch(message: string): WebSearchPlan {
+  const text = message.normalize("NFKC");
+  if (!NEWS_NOUN.test(text)) {
+    return { query: searchQueryFromMessage(message), news: false, timeRange: isLiveFactQuery(message) ? "day" : null, windowDays: null, domains: null };
+  }
+  const today = NEWS_TODAY.test(text);
+  return {
+    query: newsQueryFromMessage(message),
+    news: true,
+    timeRange: today ? "day" : "week",
+    windowDays: today ? 1 : 7,
+    domains: TECH_SUBJECT.test(text) ? [...TECH_NEWS_DOMAINS] : null,
+  };
+}
+
+type TavilyOptions = { news?: boolean; domains?: string[] | null };
+
+async function fetchTavilyOnce(apiKey: string | null, query: string, timeRange: string | null, options: TavilyOptions = {}): Promise<Omit<WebSearchResult, "attempts">> {
   const response = await fetch("https://api.tavily.com/search", {
     method: "POST",
     headers: {
@@ -68,7 +113,23 @@ async function fetchTavilyOnce(apiKey: string | null, query: string, timeRange: 
       // with no account or credential.
       ...(apiKey ? { "Authorization": `Bearer ${apiKey}` } : { "X-Tavily-Access-Mode": "keyless" }),
     },
-    body: JSON.stringify({ query: query.trim().slice(0, 1000), search_depth: "basic", topic: "general", max_results: 5, include_answer: "advanced", include_raw_content: false, ...(timeRange ? { time_range: timeRange } : {}) }),
+    body: JSON.stringify({
+      query: query.trim().slice(0, 1000),
+      // A news question is asked as a news question: the general index answers it with pages that
+      // are not dated, and an undated page cannot be checked against "today".
+      search_depth: options.news ? "advanced" : "basic",
+      topic: options.news ? "news" : "general",
+      max_results: 5,
+      include_answer: "advanced",
+      include_raw_content: false,
+      // The provider leaves the date out unless it is asked for, and a row with no date is a row the
+      // answer cannot date. `filter_by_published_date` also drops undated rows, so it is set on the
+      // news branch only: a price or a forecast page keeps an old publish date and must survive.
+      include_published_date: true,
+      ...(options.news ? { filter_by_published_date: true } : {}),
+      ...(timeRange ? { time_range: timeRange } : {}),
+      ...(options.domains && options.domains.length > 0 ? { include_domains: options.domains } : {}),
+    }),
     redirect: "error",
     signal: AbortSignal.timeout(20000),
   });
@@ -79,16 +140,26 @@ async function fetchTavilyOnce(apiKey: string | null, query: string, timeRange: 
     answer: typeof body.answer === "string" ? body.answer.slice(0, 5000) : null,
     results: Array.isArray(body.results) ? body.results.slice(0, 5).map((item) => {
       const row = asRecord(item);
-      return { title: row.title, url: row.url, content: typeof row.content === "string" ? row.content.slice(0, 1800) : null, published_date: row.published_date ?? null };
+      return { title: row.title, url: row.url, content: typeof row.content === "string" ? row.content.slice(0, 1800) : null, published_date: normalizePublishedDate(row.published_date) };
     }) : [],
   };
 }
 
-async function fetchTavily(apiKey: string | null, query: string, timeRange: string | null): Promise<Omit<WebSearchResult, "attempts">> {
-  const fresh = await fetchTavilyOnce(apiKey, query, timeRange);
-  if (!timeRange || fresh.results.length > 0 || fresh.answer) return fresh;
-  // A freshness filter that starves the search is worse than an old page.
-  return await fetchTavilyOnce(apiKey, query, null);
+async function fetchTavily(apiKey: string | null, query: string, timeRange: string | null, options: TavilyOptions = {}): Promise<Omit<WebSearchResult, "attempts">> {
+  const domains = options.domains && options.domains.length > 0 ? options.domains : null;
+  // Narrow first, then widen in a fixed order. A news question keeps its day window even when the
+  // narrowed call starves: an old page labelled as today's news is the failure this path exists to
+  // avoid. A non-news live fact does widen, because a freshness filter that starves the search is
+  // worse than an older page for a price or a forecast.
+  const attempts: Array<{ timeRange: string | null; domains: string[] | null }> = [{ timeRange, domains }];
+  if (!options.news && timeRange) attempts.push({ timeRange: null, domains });
+  if (domains) attempts.push({ timeRange: options.news ? timeRange : null, domains: null });
+  let last: Omit<WebSearchResult, "attempts"> | null = null;
+  for (const attempt of attempts) {
+    last = await fetchTavilyOnce(apiKey, query, attempt.timeRange, { ...options, domains: attempt.domains });
+    if (last.results.length > 0 || last.answer) return last;
+  }
+  return last!;
 }
 
 function decodeEntities(value: string): string {
@@ -121,6 +192,20 @@ function unwrapBingLink(link: string): string {
   }
 }
 
+/**
+ * The provider answers an ISO date on some categories and an RFC-822 string on news, and the
+ * digest and the freshness clause read ISO dates only. A date that arrives in the other shape is
+ * a date the answer would call missing.
+ */
+function normalizePublishedDate(value: unknown): string | null {
+  if (typeof value !== "string" || value.trim().length === 0) return null;
+  const trimmed = value.trim();
+  const iso = trimmed.match(/^(20\d{2}-\d{2}-\d{2})/);
+  if (iso) return iso[1];
+  const parsed = new Date(trimmed);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString().slice(0, 10);
+}
+
 /** RSS pubDate is RFC 822; the digest and the freshness clause read ISO dates. */
 function isoDate(pubDate: string): string | null {
   if (!pubDate) return null;
@@ -136,7 +221,7 @@ function isoDate(pubDate: string): string | null {
  * It is news-shaped, so a non-news question can come back empty and the chain
  * then reports the honest no-source failure instead of inventing an answer.
  */
-async function fetchBingNews(query: string): Promise<Omit<WebSearchResult, "attempts">> {
+async function fetchBingNews(query: string, windowDays: number | null = null): Promise<Omit<WebSearchResult, "attempts">> {
   const response = await fetch(`https://www.bing.com/news/search?q=${encodeURIComponent(query.trim().slice(0, 400))}&format=RSS&setlang=ar`, {
     headers: { "User-Agent": "Mozilla/5.0 (compatible; smsm-ai-agent/1.0)", "Accept": "application/rss+xml, application/xml" },
     redirect: "error",
@@ -155,8 +240,16 @@ async function fetchBingNews(query: string): Promise<Omit<WebSearchResult, "atte
       published_date: isoDate(readRssTag(item, "pubDate")),
     };
   }).filter((row) => row.title.length > 0 && row.url.length > 0);
-  if (!results.length) throw new Error("bing_news_no_results");
-  return { provider: "bing_news", answer: null, results };
+  // The feed has no date filter of its own and will hand back a page from 2013 next to a page from
+  // this morning. When the question asked for today, an undated row or an older row is not an
+  // answer to it, so it is dropped and the chain reports an honest empty instead.
+  const cutoff = windowDays ? Date.now() - windowDays * 86_400_000 : null;
+  const inWindow = cutoff
+    ? results.filter((row) => typeof row.published_date === "string" && row.published_date.length > 0
+      && new Date(`${row.published_date}T23:59:59Z`).getTime() >= cutoff)
+    : results;
+  if (!inWindow.length) throw new Error(windowDays ? "bing_news_none_in_window" : "bing_news_no_results");
+  return { provider: "bing_news", answer: null, results: inWindow };
 }
 
 /**
@@ -167,11 +260,11 @@ async function fetchBingNews(query: string): Promise<Omit<WebSearchResult, "atte
  * as a browser to get past that wall is not something this product does. When no
  * provider answers, the chain says so and the router sends its honest refusal.
  */
-export async function runWebSearch(apiKey: string | null, query: string, timeRange: string | null = null): Promise<WebSearchResult> {
+export async function runWebSearch(apiKey: string | null, query: string, timeRange: string | null = null, options: { news?: boolean; domains?: string[] | null; windowDays?: number | null } = {}): Promise<WebSearchResult> {
   const attempts: string[] = [];
   const providers: Array<{ name: string; run: () => Promise<Omit<WebSearchResult, "attempts">> }> = [
-    { name: (apiKey ? "tavily" : "tavily_keyless") + (timeRange ? `_${timeRange}` : ""), run: () => fetchTavily(apiKey, query, timeRange) },
-    { name: "bing_news", run: () => fetchBingNews(query) },
+    { name: (apiKey ? "tavily" : "tavily_keyless") + (options.news ? "_news" : "") + (timeRange ? `_${timeRange}` : ""), run: () => fetchTavily(apiKey, query, timeRange, options) },
+    { name: "bing_news", run: () => fetchBingNews(query, options.windowDays ?? null) },
   ];
   for (const provider of providers) {
     for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
@@ -189,10 +282,10 @@ export async function runWebSearch(apiKey: string | null, query: string, timeRan
   return { provider: null, answer: null, results: [], attempts };
 }
 
-export async function runTavilySearch(apiKey: string | null, query: string, timeRange: string | null = null): Promise<JsonRecord> {
-  const result = await runWebSearch(apiKey, query, timeRange);
+export async function runTavilySearch(apiKey: string | null, query: string, timeRange: string | null = null, options: { news?: boolean; domains?: string[] | null; windowDays?: number | null } = {}): Promise<JsonRecord> {
+  const result = await runWebSearch(apiKey, query, timeRange, options);
   if (!result.provider) throw new Error("Web search unavailable on every provider.");
-  return { answer: result.answer, results: result.results, provider: result.provider, attempts: result.attempts };
+  return { answer: result.answer, results: result.results, provider: result.provider, attempts: result.attempts, window_days: options.windowDays ?? null };
 }
 
 /**
@@ -220,4 +313,30 @@ export function searchQueryFromMessage(text: string): string {
   }
   query = query.replace(/^[\s,،.:;-]+|[\s,،.:;-]+$/gu, "").replace(/\s+/gu, " ");
   return query.length >= 2 ? query.slice(0, 400) : original.slice(0, 400);
+}
+
+/**
+ * The subject of a news question, with the spoken frame and the time word removed.
+ *
+ * Asked as written, "ايه آخر حاجة حصلت في أخبار التقنية النهاردة؟" came back with nothing at all
+ * from the news feed, while "أخبار التقنية" came back with four rows. The frame carries no meaning
+ * for the index and the day window carries the "today", so both are cut here. This runs only on the
+ * news branch: for a price question the time word is part of what is being asked ("سعر الدولار
+ * النهاردة"), and the existing pinned behaviour keeps it.
+ */
+export function newsQueryFromMessage(text: string): string {
+  const base = searchQueryFromMessage(text);
+  let query = base
+    .replace(/^(?:ايه|إيه|أيه|ماذا|اشمعنى)\s+(?=آخر|احدث|أحدث|اللي|الذي)/iu, "")
+    .replace(/^آخر\s+(?:حاج[ةه]|شيء|شئ)\s+حص(?:لت|ل|لت)\s+(?:في|ف)\s+/iu, "")
+    .replace(/^آخر\s+(?:الأخبار|الاخبار)\s+(?:في|ف|عن|على)\s+/iu, "أخبار ")
+    .replace(/^(?:اللي|الذي)\s+حصل\s+(?:في|ف)\s+/iu, "")
+    .replace(/^what(?:'s|s|\s+has)?\s+happened\s+(?:in|with)\s+/iu, "");
+  for (let i = 0; i < 3; i += 1) {
+    const before = query;
+    query = query.replace(/\s+(?:النهاردة|النهارده|اليوم|دلوقتي|دلوقت|الأسبوع\s+ده|this\s+week|today|right\s+now)(?=[\s؟?!]*$)/iu, "");
+    if (query === before) break;
+  }
+  query = query.replace(/^[\s,،.:;-]+|[\s,،.:;-]+$/gu, "").replace(/[\s؟?!]+$/gu, "").replace(/\s+/gu, " ");
+  return query.length >= 2 ? query.slice(0, 400) : base;
 }

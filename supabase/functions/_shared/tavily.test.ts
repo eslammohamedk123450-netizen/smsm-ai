@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { isWebSearchRequest, runWebSearch } from "./tavily.ts";
+import { isWebSearchRequest, planWebSearch, runWebSearch, TECH_NEWS_DOMAINS } from "./tavily.ts";
 
 Deno.test("study questions with an academic subject use live search", () => {
   assertEquals(isWebSearchRequest("معلومات عن بايثون للمبتدئين"), true);
@@ -104,6 +104,126 @@ Deno.test("a working search provider answers on the first attempt", async () => 
     assertEquals(result.provider, "tavily_keyless");
     assertEquals(result.results.length, 1);
     assertEquals(result.attempts, ["tavily_keyless_day:ok"]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+Deno.test("a today-news question is asked as a news question, not as the spoken sentence", () => {
+  // Reported live: this sentence was sent to the provider whole, question mark and all, and the
+  // news feed answered it with nothing.
+  const plan = planWebSearch("ايه آخر حاجة حصلت في أخبار التقنية النهاردة؟");
+  assertEquals(plan.query, "أخبار التقنية");
+  assertEquals(plan.news, true);
+  assertEquals(plan.timeRange, "day");
+  assertEquals(plan.windowDays, 1);
+  assertEquals(plan.domains, TECH_NEWS_DOMAINS);
+});
+
+Deno.test("a general news question keeps its day window and is not narrowed to tech outlets", () => {
+  const plan = planWebSearch("أخبار مصر النهاردة");
+  assertEquals(plan.query, "أخبار مصر");
+  assertEquals(plan.news, true);
+  assertEquals(plan.timeRange, "day");
+  assertEquals(plan.domains, null);
+});
+
+Deno.test("a price question is not a news question and keeps no code-side day window", () => {
+  const plan = planWebSearch("الدولار بكام النهاردة في مصر؟");
+  assertEquals(plan.news, false);
+  assertEquals(plan.timeRange, "day");
+  assertEquals(plan.windowDays, null);
+  assertEquals(plan.domains, null);
+});
+
+Deno.test("the news request asks the provider for news, a day window and dates", async () => {
+  const original = globalThis.fetch;
+  const bodies: Array<Record<string, unknown>> = [];
+  globalThis.fetch = ((_input: string | URL | Request, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+    return Promise.resolve(new Response(JSON.stringify({ answer: "x", results: [{ title: "t", url: "https://www.theverge.com/a", content: "c", published_date: "2026-12-10" }] }), { status: 200 }));
+  }) as typeof fetch;
+  try {
+    await runWebSearch("key", "أخبار التقنية", "day", { news: true, domains: TECH_NEWS_DOMAINS, windowDays: 1 });
+    const body = bodies[0];
+    assertEquals(body.topic, "news");
+    assertEquals(body.search_depth, "advanced");
+    assertEquals(body.time_range, "day");
+    assertEquals(body.include_published_date, true);
+    assertEquals(body.filter_by_published_date, true);
+    assertEquals(body.include_domains, TECH_NEWS_DOMAINS);
+    assertEquals(body.max_results, 5);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+Deno.test("a price search asks for dates without dropping undated price pages", async () => {
+  const original = globalThis.fetch;
+  const bodies: Array<Record<string, unknown>> = [];
+  globalThis.fetch = ((_input: string | URL | Request, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+    return Promise.resolve(new Response(JSON.stringify({ answer: "53.94", results: [{ title: "CBE", url: "https://www.cbe.org.eg/", content: "53.94", published_date: null }] }), { status: 200 }));
+  }) as typeof fetch;
+  try {
+    await runWebSearch("key", "الدولار بكام النهاردة", "day", { news: false, domains: null, windowDays: null });
+    const body = bodies[0];
+    assertEquals(body.topic, "general");
+    assertEquals(body.include_published_date, true);
+    // A continuously updated price page keeps an old publish date; filtering by it would drop the
+    // page that holds the answer.
+    assertEquals(body.filter_by_published_date, undefined);
+    assertEquals(body.include_domains, undefined);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+Deno.test("the feed lane drops rows outside the window instead of offering them as today's news", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = ((input: string | URL | Request) => {
+    if (String(input).includes("api.tavily.com")) return Promise.resolve(new Response("rate limited", { status: 429 }));
+    // BING_RSS is dated 2026-12-07: older than the one-day window, and the feed would still serve it.
+    return Promise.resolve(new Response(BING_RSS, { status: 200 }));
+  }) as typeof fetch;
+  try {
+    const result = await runWebSearch(null, "أخبار التقنية", "day", { news: true, windowDays: 1 });
+    assertEquals(result.provider, null);
+    assertEquals(result.results.length, 0);
+    assertEquals(result.attempts.includes("bing_news:bing_news_none_in_window"), true);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+Deno.test("the feed lane keeps a row published inside the window", async () => {
+  const original = globalThis.fetch;
+  const fresh = `<rss><channel><item><title>أخبار التقنية اليوم</title><link>http://www.bing.com/news/apiclick.aspx?ref=FexRss&amp;url=https%3a%2f%2fexample.com%2ffresh</link><description>نموذج جديد</description><pubDate>${new Date(Date.now() - 3_600_000).toUTCString()}</pubDate></item></channel></rss>`;
+  globalThis.fetch = ((input: string | URL | Request) => {
+    if (String(input).includes("api.tavily.com")) return Promise.resolve(new Response("rate limited", { status: 429 }));
+    return Promise.resolve(new Response(fresh, { status: 200 }));
+  }) as typeof fetch;
+  try {
+    const result = await runWebSearch(null, "أخبار التقنية", "day", { news: true, windowDays: 1 });
+    assertEquals(result.provider, "bing_news");
+    assertEquals(result.results.length, 1);
+    assertEquals(result.results[0].url, "https://example.com/fresh");
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+Deno.test("a news result's RFC-822 date is carried as an ISO date the digest can read", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = (() => Promise.resolve(new Response(JSON.stringify({
+    answer: "x",
+    results: [{ title: "كاسبرسكي", url: "https://aitnews.com/a", content: "c", published_date: "Wed, 09 Dec 2026 04:45:20 GMT" }],
+  }), { status: 200 }))) as typeof fetch;
+  try {
+    // Measured live: the news category answers RFC-822, and the digest only reads ISO, so an
+    // unnormalised date reached the answer as "undated".
+    const result = await runWebSearch("key", "أخبار التقنية", "day", { news: true, domains: null, windowDays: 1 });
+    assertEquals(result.results[0].published_date, "2026-12-09");
   } finally {
     globalThis.fetch = original;
   }
