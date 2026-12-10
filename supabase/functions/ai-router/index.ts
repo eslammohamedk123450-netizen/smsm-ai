@@ -9,7 +9,7 @@ import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebFor
 import { buildSulyIdentityContext, getIdentityAnswer, getSulyProductAnswer, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift } from "../_shared/egyptian_persona.ts";
-import { buildPersonalContextBlocks, cacheScopeForPersonalContext } from "../_shared/user_identity.ts";
+import { buildPersonalContextBlocks } from "../_shared/user_identity.ts";
 import { loadStatedFacts } from "../_shared/user_facts.ts";
 import { loadSkillCostGate } from "../_shared/skill_cost_gate.ts";
 import { buildDeliveryDirective } from "../_shared/file_and_link_intent.ts";
@@ -22,6 +22,17 @@ import { collectSourceDates, extractSourceDate, newestEvidenceDateFromEvidence, 
 import { extractDocxText, extractPdfText, fetchCloudinaryBytes, MAX_EXTRACTED_DOCUMENT_CHARS, MediaProcessingError } from "../_shared/media_content.ts";
 import { cloudinaryAuthenticatedDeliveryUrl } from "../_shared/cloudinary_delivery.ts";
 import { lookupSemanticCache, recordCacheHit, storeSemanticCache } from "../_shared/semantic_cache.ts";
+import {
+  AGENT_STEP_BASELINE_INPUT_TOKENS,
+  buildAnswerCacheKeys,
+  canStoreAnswer,
+  lookupAnswerCache,
+  planAnswerCache,
+  recordAnswerCacheEvent,
+  recordAnswerCacheHit,
+  storeAnswerCache,
+} from "../_shared/answer_cache.ts";
+import { draftNeedsSummarizer } from "../_shared/draft_ready.ts";
 import { buildMemoryContext, searchTaskMemories, storeTaskMemory } from "../_shared/task_memory.ts";
 import { buildMindPolicy, classifyIntent } from "../_shared/intent_classifier.ts";
 import { OutputGuard } from "../_shared/output_guard.ts";
@@ -2314,7 +2325,10 @@ async function handleRequest(req: Request): Promise<Response> {
   // A request for a file or about a link carries the exact tool to use, so the planner cannot answer
   // with prose instead of a file or claim it cannot open a link the app can read.
   const deliveryDirective = buildDeliveryDirective(latestUserMessage);
-  const personalCacheScope = cacheScopeForPersonalContext(personalContextBlocks);
+  // Every cache layer in this function is per account: the answer cache key
+  // carries the user id, and the semantic store below writes scope 'user', so no
+  // entry can ever be read by a different account. The old global scope helper is
+  // deliberately not used on this path.
   // Egypt facts are fetched in the same turn as the question, so a price, a prayer
   // time or a place name in the answer comes from a live source rather than the
   // model's memory. Only a message that asks for one pays for it.
@@ -2452,45 +2466,180 @@ async function handleRequest(req: Request): Promise<Response> {
     return { ...result, status: "settled", task_id: billingTaskId, input_tokens: inputTokens, output_tokens: outputTokens };
   };
 
-  // Global semantic cache: a sufficiently similar earlier answer is served
-  // without calling any provider. The reservation made above is released with a
-  // zero-cost settlement, so cache hits never charge the user.
-  const cacheLookup = basicChatOnly || internalBrainCall || executionMode === "agent" || trustedAttachments.length ? { hit: null, embedding: null, promptHash: null, contextHash: null, skipped: true } : await lookupSemanticCache({
-    supabase,
-    featureKey,
+  // The answer cache, in front of the models. Every caller of this function -
+  // plain chat, the agent loop, and the queued Brain worker through the internal
+  // brain key - arrives at this point, so one cache here covers the whole app
+  // instead of one per feature. It is per account, refuses live state, and only
+  // ever holds answers from turns that ran no tool, so a repeated question costs
+  // nothing and a stale answer is never served. Every decision is written to
+  // ai_cache_events, which ai_cache_savings turns into requests avoided and
+  // tokens saved.
+  const cacheRequest = {
+    userId: user.id,
     userMessage: latestUserMessage,
+    mode: (executionMode === "agent" ? "agent" : "chat") as "agent" | "chat",
+    featureKey,
     systemPrompt,
     routingMode,
-    modelId: hasExplicitModel ? modelId : null,
+    pinnedModelId: hasExplicitModel ? modelId : null,
     temperature,
-    userId: user.id,
-    scope: personalCacheScope,
-    embedding: requestEmbedding,
-  });
+    hasAttachments: trustedAttachments.length > 0,
+    wantsLiveSearch: shouldSearchWeb,
+    hasConnectorRequest: Boolean(requestedConnector || requestedMultiReadToolkits),
+    hasCalendarRequest: Boolean(detectedCalendarRequest),
+  };
+  const cachePlan = planAnswerCache(cacheRequest);
+  const cacheKeys = cachePlan.eligible ? await buildAnswerCacheKeys(cacheRequest) : null;
+  let answerCacheHit: { id: string; text: string; layer: "exact" | "semantic"; modelIdentifier: string | null; providerType: string | null; createdAt: string | null; similarity: number | null } | null = null;
+  if (cacheKeys) {
+    const cacheStartedAt = Date.now();
+    const exact = await lookupAnswerCache(supabase, {
+      userId: user.id,
+      featureKey,
+      promptHash: cacheKeys.promptHash,
+      contextHash: cacheKeys.contextHash,
+    });
+    if (exact) {
+      answerCacheHit = {
+        id: exact.id,
+        text: exact.answer,
+        layer: "exact",
+        modelIdentifier: exact.modelIdentifier,
+        providerType: exact.providerType,
+        createdAt: exact.createdAt,
+        similarity: null,
+      };
+      await recordAnswerCacheEvent(supabase, {
+        userId: user.id, layer: "exact", outcome: "hit", reason: "exact_match", featureKey,
+        mode: cacheRequest.mode, modelIdentifier: exact.modelIdentifier,
+        tokensAvoided: exact.inputTokens, latencyMs: Date.now() - cacheStartedAt,
+      });
+    } else {
+      await recordAnswerCacheEvent(supabase, {
+        userId: user.id, layer: "exact", outcome: "miss", reason: "no_entry", featureKey,
+        mode: cacheRequest.mode, latencyMs: Date.now() - cacheStartedAt,
+      });
+    }
+  } else {
+    await recordAnswerCacheEvent(supabase, {
+      userId: user.id, layer: "plan", outcome: "skip", reason: cachePlan.reason, featureKey,
+      mode: cacheRequest.mode,
+    });
+  }
+  // The semantic layer is a bonus on top of the exact one, and only runs when an
+  // embedding is already in hand: it must never add a second to a chat reply, and
+  // it stays per account like everything else here.
+  const cacheLookup = !answerCacheHit && cacheKeys && !basicChatOnly && requestEmbedding
+    ? await lookupSemanticCache({
+      supabase,
+      featureKey,
+      userMessage: latestUserMessage,
+      systemPrompt,
+      routingMode,
+      modelId: hasExplicitModel ? modelId : null,
+      temperature,
+      userId: user.id,
+      scope: "user",
+      embedding: requestEmbedding,
+    })
+    : { hit: null, embedding: requestEmbedding, promptHash: cacheKeys?.promptHash ?? null, contextHash: cacheKeys?.contextHash ?? null, skipped: true };
   if (cacheLookup.hit) {
-    const cached = cacheLookup.hit;
-    await recordCacheHit(supabase, cached.id);
-    const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, null, cached.responseText);
-    const billing = await finalizeBilling(null, cached.responseText, "semantic_cache", false);
-    await recordEvent(null, "success", "served_from_semantic_cache");
+    const semantic = cacheLookup.hit;
+    await recordCacheHit(supabase, semantic.id);
+    answerCacheHit = {
+      id: semantic.id,
+      text: semantic.responseText,
+      layer: "semantic",
+      modelIdentifier: semantic.modelIdentifier,
+      providerType: semantic.providerType,
+      createdAt: semantic.createdAt,
+      similarity: Number(semantic.similarity.toFixed(4)),
+    };
+    await recordAnswerCacheEvent(supabase, {
+      userId: user.id, layer: "semantic", outcome: "hit", reason: "similar_match", featureKey,
+      mode: cacheRequest.mode, modelIdentifier: semantic.modelIdentifier,
+      tokensAvoided: AGENT_STEP_BASELINE_INPUT_TOKENS,
+    });
+  }
+  if (answerCacheHit) {
+    const cached = answerCacheHit;
+    if (cached.layer === "exact") await recordAnswerCacheHit(supabase, cached.id);
+    const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, null, cached.text);
+    const billing = await finalizeBilling(null, cached.text, cached.layer === "exact" ? "answer_cache" : "semantic_cache", false);
+    await recordEvent(null, "success", cached.layer === "exact" ? "served_from_answer_cache" : "served_from_semantic_cache");
     const info = {
       model_id: null,
-      model: cached.modelIdentifier ?? "semantic-cache",
+      model: cached.modelIdentifier ?? "answer-cache",
       provider: cached.providerType ?? "cache",
-      route: "semantic_cache",
+      route: cached.layer === "exact" ? "answer_cache" : "semantic_cache",
       cache: {
         hit: true,
-        similarity: Number(cached.similarity.toFixed(4)),
+        layer: cached.layer,
+        ...(cached.similarity === null ? {} : { similarity: cached.similarity }),
         cached_at: cached.createdAt,
       },
       billing,
       user_metadata: userMetadata,
     };
-    await finishAiRequest("completed", messageId, messageId ? null : cached.responseText, info);
-    const cachedSafe = filterModelMentions(guardFileClaims(cached.responseText, [], latestUserMessage).text, IDENTITY_ANSWER_TEXT).text;
+    await finishAiRequest("completed", messageId, messageId ? null : cached.text, info);
+    const cachedSafe = filterModelMentions(guardFileClaims(cached.text, [], latestUserMessage).text, IDENTITY_ANSWER_TEXT).text;
     if (streamRequested) return sseTextResponse(cachedSafe, info, req);
     return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content: cachedSafe } }] } }, 200, req);
   }
+
+  // One place decides whether a finished answer may be remembered. The answer
+  // cache refuses a turn that ran a tool, produced a file, was cut short, or did
+  // not complete, so nothing that changed something can ever be replayed.
+  const rememberAnswer = async (
+    answerText: string,
+    meta: {
+      mode: "chat" | "agent";
+      toolsRan: boolean;
+      producedFiles: boolean;
+      truncated?: boolean;
+      status?: string;
+      inputTokens?: number | null;
+      outputTokens?: number | null;
+      modelIdentifier?: string | null;
+      providerType?: string | null;
+    },
+  ): Promise<void> => {
+    if (!cacheKeys) return;
+    const check = canStoreAnswer({
+      plan: cachePlan,
+      answer: answerText,
+      toolsRan: meta.toolsRan,
+      producedFiles: meta.producedFiles,
+      truncated: meta.truncated,
+      status: meta.status,
+    });
+    if (!check.store) {
+      await recordAnswerCacheEvent(supabase, {
+        userId: user.id, layer: "plan", outcome: "skip", reason: check.reason,
+        featureKey, mode: meta.mode, modelIdentifier: meta.modelIdentifier ?? null,
+      });
+      return;
+    }
+    const stored = await storeAnswerCache(supabase, {
+      userId: user.id,
+      featureKey,
+      promptHash: cacheKeys.promptHash,
+      contextHash: cacheKeys.contextHash,
+      userMessage: latestUserMessage,
+      answer: answerText,
+      mode: meta.mode,
+      ttlSeconds: cachePlan.ttlSeconds,
+      modelIdentifier: meta.modelIdentifier ?? null,
+      providerType: meta.providerType ?? null,
+      inputTokens: meta.inputTokens ?? null,
+      outputTokens: meta.outputTokens ?? null,
+    });
+    await recordAnswerCacheEvent(supabase, {
+      userId: user.id, layer: "plan", outcome: stored ? "store" : "skip",
+      reason: stored ? "stored" : "store_failed", featureKey, mode: meta.mode,
+      modelIdentifier: meta.modelIdentifier ?? null,
+    });
+  };
 
   let winner: ReadyCandidate | null = null;
   // Fast pre-flight: a bounded parallel probe drops dead candidates in about a
@@ -3295,6 +3444,16 @@ async function handleRequest(req: Request): Promise<Response> {
         return { action: "tool" as const, tool: "web.search", input: { query: latestUserMessage } };
       }
       const evidenceDigest = step > 0 ? describeEvidenceSources() : "";
+      // Prefix caching, done properly: a prompt is a cacheable prefix only up to
+      // its first difference, and the system message is the first thing sent. So
+      // the policy below is built from constants and the tool set alone - nothing
+      // in it changes with the step, the evidence or the clock - and every part
+      // that does change sits in one trailing user message, after the
+      // conversation, where it cannot break the prefix of the history that
+      // precedes it. The tool schema and the role guidance stay where the cuts
+      // put them (full schema and guidance at step 0, names and purposes after),
+      // because moving them would change the token count; the reorder changes no
+      // words, only their position.
       const plannerPolicy = [
         "You are the planning-and-response component of a bounded general AI Agent.",
         "Return exactly one JSON object and no markdown: {\"action\":\"respond\",\"answer\":\"...\"}, {\"action\":\"clarify\",\"question\":\"...\"}, or {\"action\":\"tool\",\"tool\":\"registered.name\",\"input\":{}}.",
@@ -3302,6 +3461,12 @@ async function handleRequest(req: Request): Promise<Response> {
         "For simple chat, answer directly using action=respond. For connected-app requests, use the matching connected_app tool. Do not invent unavailable tools or facts.",
         buildPlannerIntegrationPolicy(),
         "After connected_app.read succeeds, analyze the returned reference data instead of merely reporting that it arrived. Compare it with the original user request, extract sender/owner, subject or title, timestamp, body/content, and relevant identifiers, then answer the requested question or execute the next permitted step. If a field is absent, say which field is absent; do not claim that the log cannot be analyzed just because it is JSON.",
+        "Copy a tool name exactly as it appears in the available-tools list. A name you build yourself, such as a real id with a verb glued onto it, is rejected and the step fails.",
+        "Decide from that list, not from what you assume you are allowed to do. If a listed tool covers the request, the action is \"tool\" and you call it. Refusing on security grounds, or saying you are preparing, saving, generating or will send something, is only honest when no listed tool covers the request: saying it while a tool exists is a false claim and the step is thrown away.",
+        "The vault is not an exception. Listing it (vault.list) returns entry names, their allowed actions and usage counts, never a stored value, so it is a permitted read: call it instead of telling the person the vault cannot be inspected.",
+      ].join("\n");
+      // Everything that varies with the step, in one message at the end.
+      const plannerStepNote = [
         ...(step > 0
           ? [
               "A tool has already run. Answer from the tool results in the conversation, not from memory or assumption.",
@@ -3323,9 +3488,6 @@ ${evidenceDigest}`]
             ? JSON.stringify(tools)
             : JSON.stringify(tools.map((tool) => ({ name: tool.name, description: tool.description })))
         }.`,
-        "Copy a tool name exactly as it appears above. A name you build yourself, such as a real id with a verb glued onto it, is rejected and the step fails.",
-        "Decide from that list, not from what you assume you are allowed to do. If a listed tool covers the request, the action is \"tool\" and you call it. Refusing on security grounds, or saying you are preparing, saving, generating or will send something, is only honest when no listed tool covers the request: saying it while a tool exists is a false claim and the step is thrown away.",
-        "The vault is not an exception. Listing it (vault.list) returns entry names, their allowed actions and usage counts, never a stored value, so it is a permitted read: call it instead of telling the person the vault cannot be inspected.",
         // Cut 4: the guidance blocks are stable for the whole turn, so they go once, at
         // step 0, instead of being rebuilt into every step. Measured: 365 characters
         // per step before (the planner profile; a coordinator profile would add 278).
@@ -3340,7 +3502,13 @@ ${evidenceDigest}`]
         { role: "system", content: plannerPolicy },
         ...history.map((message) => ({ role: message.role as ChatRole, content: message.content })),
       ];
-      const requestMessages = providerMessagesForModel(planningMessages, trustedAttachments);
+      // Attachments are attached to the real question by providerMessagesForModel,
+      // so the step note is appended after that call instead of being one more
+      // message it could mistake for the question.
+      const requestMessages = [
+        ...providerMessagesForModel(planningMessages, trustedAttachments),
+        { role: "user" as ChatRole, content: plannerStepNote },
+      ];
       const makePlanningCandidate = (candidate: Candidate): Candidate => ({
         ...candidate,
         usageStepKey: `agent-loop-planner-${step}`,
@@ -3407,14 +3575,15 @@ ${evidenceDigest}`]
           // it only earns this repair request.
           if (plannerAttemptCount < 3 && !(await checkAgentCancellation())) {
             plannerAttemptCount += 1;
-            const repairMessages = providerMessagesForModel([
-              ...planningMessages,
+            const repairMessages = [
+              ...providerMessagesForModel(planningMessages, trustedAttachments),
+              { role: "user" as ChatRole, content: plannerStepNote },
               { role: "assistant" as ChatRole, content: collected.content.slice(0, 4000) },
               {
                 role: "user" as ChatRole,
                 content: 'Your reply was not the required JSON object. Return ONLY one JSON object and nothing else, in exactly this shape: {"action":"respond","answer":"..."} or {"action":"clarify","question":"..."} or {"action":"tool","tool":"<one registered tool name>","input":{}}. No markdown and no prose outside the JSON.',
               },
-            ], trustedAttachments);
+            ];
             const repairReady = await firstReady(
               [{
                 ...baseCandidate,
@@ -4143,7 +4312,11 @@ ${evidenceDigest}`]
       { candidates: prioritizeModelCandidate(prioritizeAgentProfileCandidates(freeSummarizerPool, selectAgentProfile(agentProfiles, "summarizer")), summarizerModelId), timeoutMs: settings.freeRaceTimeoutMs },
       { candidates: prioritizeModelCandidate(prioritizeAgentProfileCandidates(paidPlanPool.filter((candidate) => modelSupportsRole(candidate.model, "summarizer")), selectAgentProfile(agentProfiles, "summarizer")), summarizerModelId), timeoutMs: settings.paidFallbackTimeoutMs },
     ];
-    if (loopResult.status === "completed" && !operationalReply && !connectorWriteCompleted && agentEvidence.length > 0) {
+    // The summarizer is a second model call over the planner's own draft. It runs
+    // only when the draft is not already a finished prose answer; the reviewer
+    // below remains the quality gate and its bounded revision still uses the
+    // summarizer pool. See supabase/functions/_shared/draft_ready.ts.
+    if (loopResult.status === "completed" && !operationalReply && !connectorWriteCompleted && agentEvidence.length > 0 && draftNeedsSummarizer(content)) {
       const summarizerTask = "مراجعة نتائج القراءة وصياغة الإجابة";
       taskUpdates.push({ task: summarizerTask, status: "running" });
       const evidenceText = JSON.stringify(agentEvidence);
@@ -4396,6 +4569,27 @@ ${evidenceDigest}`]
       }
     }
     const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, selected?.model.id ?? null, content);
+    // The agent turn reaches the answer cache only when it completed and changed
+    // nothing: no tool ran, no file was produced, no search or connector was
+    // used, and the reply is not the "no tool ran" fallback. Anything else is a
+    // turn whose answer belongs to the moment it was made.
+    const agentToolsRan = agentEvidence.length > 0
+      || searchRowsFromEvidence.length > 0
+      || producedFiles.length > 0
+      || connectorWriteCompleted
+      || Boolean(operationalReply);
+    if (!noToolCompletion) {
+      await rememberAnswer(content, {
+        mode: "agent",
+        toolsRan: agentToolsRan,
+        producedFiles: producedFiles.length > 0,
+        status: agentWorkspaceStatus === "completed" ? "completed" : agentWorkspaceStatus,
+        inputTokens: plannerInputTokens + summarizerInputTokens + reviewerInputTokens,
+        outputTokens: plannerOutputTokens + summarizerOutputTokens + reviewerOutputTokens,
+        modelIdentifier: selected?.model.model_identifier ?? null,
+        providerType: selected?.provider.provider_type ?? null,
+      });
+    }
     const completedSkillSteps = loopResult.steps.filter((step) => step.kind === "tool" && step.status === "completed" && typeof step.tool === "string");
     if (!internalBrainCall && loopResult.status === "completed" && reviewVerdict !== "rejected" && !agentCancellationObserved) {
       const explicitSkill = extractExplicitSkillLearningRequest(latestUserMessage, content);
@@ -4613,7 +4807,22 @@ ${evidenceDigest}`]
   // memory, the cross-feature task memory, and the semantic cache.
   const persistLearning = async (candidate: Candidate | null, content: string): Promise<void> => {
     const answer = content.trim();
-    if (answer.length === 0 || internalBrainCall || basicChatOnly) return;
+    if (answer.length === 0 || internalBrainCall) return;
+    // The answer cache takes the answer even in the temporary basic-chat phase,
+    // where the memory layers below are switched off. That phase is the whole
+    // live app, and a repeated question there must not cost a model call. Plain
+    // chat carries no tools by construction, so nothing can have been changed.
+    await rememberAnswer(answer, {
+      mode: "chat",
+      toolsRan: false,
+      producedFiles: false,
+      status: "completed",
+      inputTokens: candidate?.inputTokens ?? null,
+      outputTokens: candidate?.outputTokens ?? null,
+      modelIdentifier: candidate?.model.model_identifier ?? null,
+      providerType: candidate?.provider.provider_type ?? null,
+    });
+    if (basicChatOnly) return;
     if (trustedAttachments.length) return;
     await saveAgentMemory(supabase, user.id, latestUserMessage, memoryState.embedding);
     const explicitSkill = extractExplicitSkillLearningRequest(latestUserMessage, answer);
@@ -4645,7 +4854,7 @@ ${evidenceDigest}`]
       promptHash: cacheLookup.promptHash,
       contextHash: cacheLookup.contextHash,
       userId: user.id,
-      scope: personalCacheScope,
+      scope: "user",
       embedding: requestEmbedding,
       modelIdentifier: candidate?.model.model_identifier ?? null,
       providerType: candidate?.provider.provider_type ?? null,
