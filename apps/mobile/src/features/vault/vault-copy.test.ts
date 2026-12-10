@@ -61,6 +61,28 @@ describe("the counters on the vault screen", () => {
     expect(split.history.map((deposit) => deposit.depositId)).toEqual(["old", "gone"]);
   });
 
+  it("does not offer a key he adopted after the deposit arrived", () => {
+    // The live case: two speechify deposits on iftfkgygy55 arrived at 21:14, and the same key was
+    // adopted at 21:22. The deposit is not a decision - adopting it fails, the name is his.
+    const deposits = [
+      { depositId: "early", state: "pending", service: "speechify", account: "iftfkgygy55@gmail.com", createdAt: "2026-12-09T21:14:49Z" },
+      { depositId: "later", state: "pending", service: "speechify", account: "iftfkgygy55@gmail.com", createdAt: "2026-12-09T21:14:59Z" },
+      { depositId: "adopted", state: "adopted", service: "speechify", account: "iftfkgygy55@gmail.com", createdAt: "2026-12-09T21:22:30Z" },
+    ];
+    const split = splitDeposits(deposits);
+    expect(split.pendingWaiting).toBe(0);
+    expect(split.duplicates.map((deposit) => deposit.depositId).sort()).toEqual(["early", "later"]);
+    expect(split.history.map((deposit) => deposit.depositId)).toEqual(["adopted"]);
+  });
+
+  it("still counts a deposit that arrived before any adoption on a different account", () => {
+    const deposits = [
+      { depositId: "a", state: "pending", service: "voyage", account: "one@example", createdAt: "2026-12-09T21:00:00Z" },
+      { depositId: "b", state: "adopted", service: "voyage", account: "two@example", createdAt: "2026-12-09T21:10:00Z" },
+    ];
+    expect(splitDeposits(deposits).pendingWaiting).toBe(1);
+  });
+
   it("counts only the permissions whose secret is still there", () => {
     const grants = [{ slotKey: "tavily" }, { slotKey: "gone" }];
     expect(liveGrants(grants, ["tavily"]).map((grant) => grant.slotKey)).toEqual(["tavily"]);

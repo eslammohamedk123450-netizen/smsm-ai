@@ -49,7 +49,15 @@ export function depositKey(deposit: { service: string; account: string }): strin
  */
 export function splitDeposits<T extends DepositState>(deposits: T[]) {
   const ordered = [...deposits].sort((a, b) => String(a.createdAt ?? "").localeCompare(String(b.createdAt ?? "")));
+  // Every key he has already adopted is spoken for, no matter when the adopted row happens to sit in
+  // the list. Walking the rows in time order and learning about adoption as we go counted a deposit
+  // as waiting when it arrived before the row that adopted the same key, which put one key he
+  // already has in front of him as a decision he cannot make: adopting it fails, because the name
+  // is taken by his own entry.
   const claimed = new Set<string>();
+  for (const deposit of deposits) {
+    if (deposit.state === "adopted") claimed.add(depositKey(deposit));
+  }
   const waiting: T[] = [];
   const duplicates: T[] = [];
   const history: T[] = [];
