@@ -7,6 +7,9 @@
 // would not have caught on its own: a guard that is correct and never called is a guard that is not
 // there.
 
+import { OWNED_SENTENCES } from "../../_shared/turn_failure.ts";
+import { WITHHELD_TEXT } from "./withheld.ts";
+
 const ROUTER = new URL("../index.ts", import.meta.url);
 
 function check(condition: unknown, message: string): void {
@@ -153,4 +156,57 @@ Deno.test("wiring: an identifier in a draft is refused before the reviewer sees 
   // read from the vault module, and only when the draft carries an address at all.
   check(text.includes("listUserVaultLabelAddresses(supabase as never, user.id)"), "the guard is not given his own label addresses, so it cannot tell his from anyone else's");
   check(text.includes("return leakGuard(text, { ownAddresses });"), "the label set is read and then not used");
+});
+
+// Rows 8, 9, 10 and 5. The English words are gone from the live tree and that is not proof: a sentence
+// can vanish into another English one, or into an Arabic one that nothing pins and the next rewrite
+// quietly loses. Each test below fails if its path goes back to a raw error body, and fails if the
+// owned sentence stops being Arabic.
+const ARABIC = /[\u0600-\u06FF]/;
+const LATIN = /[A-Za-z]/;
+
+function sentenceIsArabic(sentence: string, name: string): void {
+  check(ARABIC.test(sentence), `${name} is not an Arabic sentence`);
+  check(!LATIN.test(sentence), `${name} still carries Latin words: ${sentence}`);
+}
+
+Deno.test("wiring: a restricted model answers in his words, not the gateway's", async () => {
+  const text = await source();
+  check(/jsonResponse\(\{ error: OWNED_SENTENCES\.model_restricted \}, 423/.test(text),
+    "the 423 path no longer returns the owned sentence, so a raw error reaches him again");
+  sentenceIsArabic(OWNED_SENTENCES.model_restricted, "model_restricted");
+});
+
+Deno.test("wiring: an old credit hold answers in his words, not the gateway's", async () => {
+  const text = await source();
+  check(/jsonResponse\(\{ error: OWNED_SENTENCES\.legacy_credit_hold_conflict \}, 409/.test(text),
+    "the 409 path no longer returns the owned sentence");
+  sentenceIsArabic(OWNED_SENTENCES.legacy_credit_hold_conflict, "legacy_credit_hold_conflict");
+});
+
+Deno.test("wiring: a bad reservation answers in his words, not the gateway's", async () => {
+  const text = await source();
+  check(/jsonResponse\(\{ error: OWNED_SENTENCES\.credit_reservation_invalid \}, 422/.test(text),
+    "the 422 path no longer returns the owned sentence");
+  sentenceIsArabic(OWNED_SENTENCES.credit_reservation_invalid, "credit_reservation_invalid");
+});
+
+Deno.test("wiring: a rejected verdict serves the withheld sentence, not a sentence about pressure", async () => {
+  const text = await source();
+  const reject = text.indexOf('withheldBy = "reviewer";');
+  check(reject > 0, "the reviewer rejection no longer marks the turn withheld");
+  const serve = text.indexOf("content = WITHHELD_TEXT;", reject);
+  check(serve > reject, "the rejection path does not serve the withheld sentence");
+  check(!text.includes("تعذر اعتماد النتيجة بعد المراجعة المستقلة"), "the old pressure sentence is back on the rejection path");
+  sentenceIsArabic(WITHHELD_TEXT, "WITHHELD_TEXT");
+});
+
+// Row 31's reviewer half: the cut is allowed, the silence is not.
+Deno.test("wiring: the reviewer's evidence block is bounded and says when it was cut", async () => {
+  const text = await source();
+  const uses = text.split("${boundedReviewerEvidence(agentEvidence).text}").length - 1;
+  check(uses >= 2,
+    "the reviewer and the revision writer no longer read the evidence through boundedReviewerEvidence, so the 16 000 character cut is silent again");
+  check(!text.includes("${JSON.stringify(agentEvidence).slice(0, 16000)}` }"),
+    "a prompt is still handed a raw slice of the evidence with nothing saying it was cut");
 });

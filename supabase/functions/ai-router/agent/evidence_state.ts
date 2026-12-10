@@ -50,6 +50,22 @@ export function boundEvidenceResult(
 }
 
 /** Which carried entries the answer cannot rely on: unreadable ones and cut ones. */
+/** The reviewer's share of the evidence. It was cut at 16 000 characters with nothing saying so,
+ *  which lets a reviewer approve an answer while looking at part of the record and never know: the
+ *  same class of defect as a judge that cannot see what it is judging. The note goes after the cut
+ *  text, where it cannot be mistaken for part of the record. */
+export const REVIEWER_EVIDENCE_LIMIT = 16000;
+
+export const REVIEWER_EVIDENCE_CUT_NOTE =
+  "\n\n[The tool evidence above was cut to fit the reviewer budget. What you can see is part of the record, not all of it: judge only what is here, and when the missing part could carry a figure or a fact you would otherwise check, say so in your feedback instead of approving as if the evidence were whole.]";
+
+export function boundedReviewerEvidence(entries: EvidenceEntry[]): { text: string; truncated: boolean } {
+  const serialized = JSON.stringify(entries);
+  if (serialized.length <= REVIEWER_EVIDENCE_LIMIT) return { text: serialized, truncated: false };
+  const room = Math.max(0, REVIEWER_EVIDENCE_LIMIT - REVIEWER_EVIDENCE_CUT_NOTE.length);
+  return { text: serialized.slice(0, room) + REVIEWER_EVIDENCE_CUT_NOTE, truncated: true };
+}
+
 export function evidenceIssues(entries: EvidenceEntry[]): { unreadable: string[]; truncated: string[] } {
   const unreadable: string[] = [];
   const truncated: string[] = [];

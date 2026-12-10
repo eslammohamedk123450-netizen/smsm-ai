@@ -5011,10 +5011,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           content = WITHHELD_TEXT;
           break;
         }
+        // The reviewer judges whether the answer is faithful to the evidence, so it must be told when
+        // it is not seeing all of it: a silent cut here is a judge reading half the record.
         const reviewMessages: ChatMessage[] = [
           { role: "system", content: "You are an independent quality reviewer. Return only JSON: {\"verdict\":\"approved\"|\"retry\"|\"rejected\",\"feedback\":\"short reason\"}. Approve only when the answer addresses the original request, does not invent facts, and respects tool evidence. Request retry when a bounded revision can fix a material omission or a wrong figure that the evidence already contains. Reject only what a rewrite cannot fix: unsafe output, or an answer that needs something the turn does not have. Reject any answer that prints an email address, a key, a token or anything that reads as a stored value, even when the evidence block contains it: being faithful to the evidence is not permission to print an identifier." },
           { role: "system", content: buildAgentRoleGuidance(selectAgentProfile(agentProfiles, "reviewer")) },
-          { role: "user", content: `Original request:\n${latestUserMessage}\n\nDraft answer:\n${content}\n\nTool evidence:\n${JSON.stringify(agentEvidence).slice(0, 16000)}${reviewFeedback ? `\n\nPrevious review feedback:\n${reviewFeedback}` : ""}` },
+          { role: "user", content: `Original request:\n${latestUserMessage}\n\nDraft answer:\n${content}\n\nTool evidence:\n${boundedReviewerEvidence(agentEvidence).text}${reviewFeedback ? `\n\nPrevious review feedback:\n${reviewFeedback}` : ""}` },
         ];
         let reviewed = skipModelReview;
         for (const pool of skipModelReview ? [] : reviewerPools) {
@@ -5074,7 +5076,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // One bounded revision using the summarizer pool; no new tools are run.
         const revisionMessages: ChatMessage[] = [
           { role: "system", content: "Revise the draft answer using the review feedback. Return only the final answer in the user's language. Do not invent facts or perform new actions." },
-          { role: "user", content: `Request:\n${latestUserMessage}\n\nDraft:\n${content}\n\nReviewer feedback:\n${reviewFeedbackForWriter}\n\nEvidence:\n${JSON.stringify(agentEvidence).slice(0, 16000)}` },
+          { role: "user", content: `Request:\n${latestUserMessage}\n\nDraft:\n${content}\n\nReviewer feedback:\n${reviewFeedbackForWriter}\n\nEvidence:\n${boundedReviewerEvidence(agentEvidence).text}` },
         ];
         let revised = false;
         for (const pool of summarizerPools) {
@@ -6215,7 +6217,7 @@ import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from
 import { answerFreshnessDate, asksForFigure, liveFactFigureDate, liveFactNewestEvidence, liveFactRetry, newestSubjectFigure, type LiveRetryPlan } from "./agent/live_retry.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { isToolCallRejection, noToolsBody, withNoToolsInstruction } from "./agent/provider_retry.ts";
-import { boundEvidenceResult, evidenceIssues, honestyNotes } from "./agent/evidence_state.ts";
+import { boundedReviewerEvidence, boundEvidenceResult, evidenceIssues, honestyNotes } from "./agent/evidence_state.ts";
 import { parseReviewerVerdict } from "./agent/review_verdict.ts";
 import { chainDeadline, nextCandidateBudget } from "./agent/chain_budget.ts";
 import { figureGuard } from "./agent/figure_guard.ts";
