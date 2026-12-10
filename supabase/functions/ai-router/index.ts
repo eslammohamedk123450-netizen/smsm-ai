@@ -3151,12 +3151,26 @@ ${evidenceDigest}`]
                 : []),
             ]
           : []),
-        `Loop step ${step + 1}. Available tools: ${JSON.stringify(tools)}.`,
+        // Cut 3: the full tool schema goes once, at step 0. Later steps name the tools
+        // and keep their one-line purpose, because the schema is already in this
+        // conversation. Measured: 1386 characters per step before, 457 after.
+        `Loop step ${step + 1}. Available tools: ${
+          step === 0
+            ? JSON.stringify(tools)
+            : JSON.stringify(tools.map((tool) => ({ name: tool.name, description: tool.description })))
+        }.`,
         "Copy a tool name exactly as it appears above. A name you build yourself, such as a real id with a verb glued onto it, is rejected and the step fails.",
         "Decide from that list, not from what you assume you are allowed to do. If a listed tool covers the request, the action is \"tool\" and you call it. Refusing on security grounds, or saying you are preparing, saving, generating or will send something, is only honest when no listed tool covers the request: saying it while a tool exists is a false claim and the step is thrown away.",
         "The vault is not an exception. Listing it (vault.list) returns entry names, their allowed actions and usage counts, never a stored value, so it is a permitted read: call it instead of telling the person the vault cannot be inspected.",
-        buildAgentRoleGuidance(selectAgentProfile(agentProfiles, "planner", step)),
-        buildAgentRoleGuidance(selectAgentProfile(agentProfiles, "coordinator", step)),
+        // Cut 4: the guidance blocks are stable for the whole turn, so they go once, at
+        // step 0, instead of being rebuilt into every step. Measured: 365 characters
+        // per step before (the planner profile; a coordinator profile would add 278).
+        ...(step === 0
+          ? [
+              buildAgentRoleGuidance(selectAgentProfile(agentProfiles, "planner", step)),
+              buildAgentRoleGuidance(selectAgentProfile(agentProfiles, "coordinator", step)),
+            ].filter((block) => block.length > 0)
+          : []),
       ].join("\n");
       const planningMessages: ChatMessage[] = [
         { role: "system", content: plannerPolicy },
