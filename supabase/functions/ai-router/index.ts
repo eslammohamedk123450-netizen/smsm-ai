@@ -51,6 +51,9 @@ import { maxTokensForModel } from "./agent/reasoning_budget.ts";
 import { evaluateUserBudget } from "./agent/user_request_budget.ts";
 import { resolveRoutingMode } from "./agent/routing_mode.ts";
 import { STAGED_TURN_ERROR, stagedLoopEnabled } from "./agent/staged_flag.ts";
+import { agentReplyFor } from "./agent/agent_reply.ts";
+import { directAnswerMessages } from "./agent/direct_answer.ts";
+import { learnFromStagedTurn } from "./agent/turn_learning.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
 import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "../_shared/tool_need.ts";
 import { listUserVaultEntries } from "../_shared/user_vault.ts";
@@ -297,6 +300,8 @@ type Candidate = {
   finishReason?: string | null;
   /** Machine-parsed calls (planner, reviewer, plan repair) opt out of the persona layer. */
   personaEnabled?: boolean;
+  /** Machine-parsed calls also ask the provider for a JSON object, when the provider supports it. */
+  jsonMode?: boolean;
 };
 type ReadyCandidate = Candidate & {
   controller: AbortController;
@@ -462,23 +467,37 @@ async function openCandidateOnce(candidate: Candidate, controller: AbortControll
     controller.abort();
   }, timeoutMs);
   try {
-    const response = await fetch(candidate.endpoint, {
-      method: "POST",
-      headers: { "Authorization": `Bearer ${candidate.apiKey}`, "Content-Type": "application/json", "Accept": "text/event-stream, application/json" },
-      body: JSON.stringify({
-        model: candidate.model.model_identifier,
-        messages: outgoingMessages,
-        temperature: candidate.temperature,
-        max_tokens: candidate.maxTokens,
-        stream: true,
-        stream_options: { include_usage: true },
-      }),
-      signal: controller.signal,
-      redirect: "error",
+    const requestBody = (jsonMode: boolean) => JSON.stringify({
+      model: candidate.model.model_identifier,
+      messages: outgoingMessages,
+      temperature: candidate.temperature,
+      max_tokens: candidate.maxTokens,
+      stream: true,
+      stream_options: { include_usage: true },
+      // A machine-parsed call asks the provider for a JSON object instead of trusting the prompt.
+      // The prompt alone was not enough: a model that writes a sentence before the object used to
+      // cost the whole turn, twice, because the repair goes to the same model.
+      ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
     });
-    if (!response.ok || !response.body) {
-      const body = await response.text().catch(() => "");
-      throw new Error(`provider_http_${response.status}${body ? `: ${body.slice(0, 300)}` : ""}`);
+    // One dispatch point, and the JSON-mode request is a second attempt through the same one: a
+    // provider that does not know response_format answers 400, and losing the turn to a capability
+    // we only wanted as an improvement would be worse than the drift it prevents.
+    let response: Response | null = null;
+    for (const jsonMode of candidate.jsonMode === true ? [true, false] : [false]) {
+      response = await fetch(candidate.endpoint, {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${candidate.apiKey}`, "Content-Type": "application/json", "Accept": "text/event-stream, application/json" },
+        body: requestBody(jsonMode),
+        signal: controller.signal,
+        redirect: "error",
+      });
+      if (response.ok || response.status !== 400 || !jsonMode) break;
+      const probe = await response.clone().text().catch(() => "");
+      if (!/response_format|json_object|json mode/i.test(probe)) break;
+    }
+    if (!response || !response.ok || !response.body) {
+      const body = await response?.text().catch(() => "") ?? "";
+      throw new Error(`provider_http_${response?.status ?? 0}${body ? `: ${body.slice(0, 300)}` : ""}`);
     }
     let readyCandidate: ReadyCandidate | null = null;
     const iterator = readOpenAiResponse(response, (inputTokens, outputTokens, providerCostEgp) => {
@@ -1650,6 +1669,28 @@ async function handleRequest(req: Request): Promise<Response> {
         },
       });
       if (billed.outcome) {
+        // A staged turn returns before the racing engine, so the four things that path teaches the
+        // product would otherwise stop for this account: the learned skill, the quick reply, the
+        // task memory and the semantic cache. One embedding feeds the last two, the same single
+        // embedding the racing path pays for, and nothing here may fail the turn.
+        try {
+          const learningState = await prepareAgentMemory(supabase, user.id, latestUserMessage)
+            .catch(() => ({ embedding: null, memories: [] }));
+          const learning = await learnFromStagedTurn({
+            supabase,
+            userId: user.id,
+            conversationId,
+            featureKey,
+            request: latestUserMessage,
+            answer: billed.outcome.text,
+            intent: mind.intent,
+            embedding: learningState.embedding ?? null,
+            route: "staged_loop",
+          });
+          console.log(JSON.stringify({ fn: "ai-router", learning: { ran: learning.ran, failed: learning.failed, skipped: learning.skipped } }));
+        } catch (error) {
+          console.error(JSON.stringify({ fn: "ai-router", learning_failed: String(error).slice(0, 200) }));
+        }
         staged = {
           text: billed.outcome.text,
           status: billed.outcome.status,
@@ -3306,6 +3347,7 @@ ${evidenceDigest}`]
         usageAttemptNo: Math.max(1, plannerAttemptCount),
         requestMessages,
         personaEnabled: false,
+        jsonMode: true,
         temperature: 0.1,
         // A reasoning model spends output tokens thinking before it answers, and that
         // thinking counts against this budget. Measured: the same prompt scored 0/4 at
@@ -3380,6 +3422,7 @@ ${evidenceDigest}`]
                 usageAttemptNo: Math.max(1, plannerAttemptCount),
                 requestMessages: repairMessages,
                 personaEnabled: false,
+                jsonMode: true,
                 temperature: 0.1,
                 maxTokens: maxTokensForModel(baseCandidate.model.model_identifier, agentPlannerMaxTokens),
                 inputTokens: 0,
@@ -3998,6 +4041,62 @@ ${evidenceDigest}`]
     let agentCancellationObserved = loopResult.status === "cancelled";
     let agentFailureReason = loopResult.status === "completed" ? null : (loopResult as { reason?: string }).reason ?? null;
 
+    // A planner that could not produce a decision has told us nothing about the question, so the
+    // turn still answers it: one call, no tools, plain Egyptian, and one sentence admitting that
+    // live sources were not checked when the question needed them. A dead end is not an answer.
+    let directFallbackAnswer: string | null = null;
+    if (loopResult.status === "failed" && agentFailureReason === "invalid_decision" && !operationalReply) {
+      const directMessages = providerMessagesForModel(
+        directAnswerMessages({ request: latestUserMessage, needsLiveFacts: shouldSearchWeb }) as ChatMessage[],
+        trustedAttachments,
+      );
+      for (const pool of plannerPools) {
+        for (const baseCandidate of pool.candidates) {
+          if (directFallbackAnswer || await checkAgentCancellation()) break;
+          let ready: ReadyCandidate | null = null;
+          try {
+            ready = await firstReady(
+              [{
+                ...baseCandidate,
+                usageStepKey: "agent-loop-direct-answer",
+                usageAttemptNo: 1,
+                requestMessages: directMessages,
+                personaEnabled: true,
+                temperature: 0.3,
+                maxTokens: Math.min(agentPlannerMaxTokens, 900),
+                inputTokens: 0,
+                outputTokens: 0,
+              }],
+              pool.timeoutMs,
+              recordAttempt,
+              countModelStarts,
+              req.signal,
+            );
+          } catch (error) {
+            console.warn("Direct answer candidate could not start:", safeOperationalSummary(String(error), 200));
+            continue;
+          }
+          if (!ready) continue;
+          try {
+            const collected = await collectCandidate(ready, 4000, req.signal);
+            const text = collected.content.trim();
+            if (!text) continue;
+            plannerCandidatesUsed.push(ready);
+            plannerInputTokens += ready.inputTokens > 0 ? ready.inputTokens : estimateTokens(directMessages.map((message) => typeof message.content === "string" ? message.content : JSON.stringify(message.content)).join("\n"));
+            plannerOutputTokens += ready.outputTokens > 0 ? ready.outputTokens : estimateTokens(text);
+            directFallbackAnswer = text;
+            await recordAttempt(ready, "success", Date.now() - ready.startedAtMs, "direct_answer_fallback", "The planner could not decide; the question was answered directly without tools.");
+          } catch (error) {
+            await recordAttempt(ready, "error", Date.now() - ready.startedAtMs, "direct_answer_failed", safeOperationalSummary(String(error), 300));
+          }
+        }
+        if (directFallbackAnswer) break;
+      }
+      if (!directFallbackAnswer) {
+        console.warn(JSON.stringify({ fn: "ai-router", direct_answer_fallback: "unavailable", planner_failure_detail: lastPlannerFailureDetail }));
+      }
+    }
+
     if (connectorRequest) {
       const awaitingApproval = loopResult.status === "needs_confirmation";
       const actionCompleted = loopResult.steps.some((step) => step.kind === "tool" && step.status === "completed");
@@ -4013,23 +4112,18 @@ ${evidenceDigest}`]
       });
     }
 
-    let content = operationalReply ?? (loopResult.status === "cancelled"
-      ? "تم إيقاف المهمة بناءً على طلبك. احتُفظ باستهلاك الخطوات التي اكتملت قبل الإيقاف."
-      : loopResult.status === "completed"
-        ? loopResult.answer
-        : loopResult.status === "needs_clarification"
-        ? loopResult.question
-        : loopResult.status === "needs_confirmation"
-          ? "أحتاج موافقتك الصريحة على نص العملية قبل تنفيذ أي إرسال أو تعديل خارجي. راجع المعاينة ثم وافق لإعادة إرسال الطلب نفسه."
-          : connectorReadCompleted
-            ? `تم تنفيذ القراءة من ${connectorRequest ? connectorWords(connectorRequest.toolkit) : "التطبيق المتصل"}، لكن تعذر على النماذج المتاحة تلخيص النتيجة بصورة موثوقة. ما اختلقتش محتوى.`
-            : connectorWriteCompleted
-              ? `أكد موصل ${connectorRequest?.toolkit ?? "التطبيق المتصل"} تنفيذ العملية، لكن تعذر على النماذج المتاحة صياغة رد موثوق بعد التنفيذ.`
-            : lastPlannerFailureDetail
-            ? "تعذر الحصول على قرار تخطيط صالح من النماذج المتاحة بعد محاولتين، فلم أنفذ أي إجراء غير مؤكد. السبب التشغيلي مسجل مع هذه المحاولة."
-            : loopResult.reason === "unknown_tool"
-            ? "لم أنفذ أي إجراء: الأداة المطلوبة غير متاحة أو غير مسجلة بأمان بعد."
-            : "تعذر على الوكيل الوصول إلى قرار آمن ومكتمل ضمن حدود الخطوات. لم أعد المحاولة خارج هذه الحدود.");
+    // Every failure that can reach a person goes through one place, and that place speaks Egyptian
+    // and names nothing internal. The planner's own failure detail stays in the log, never on screen.
+    let content = operationalReply ?? agentReplyFor({
+      status: loopResult.status,
+      reason: agentFailureReason,
+      answer: (loopResult as { answer?: string }).answer ?? null,
+      question: (loopResult as { question?: string }).question ?? null,
+      fallbackAnswer: directFallbackAnswer,
+      connectorReadCompleted,
+      connectorWriteCompleted,
+      connectorToolkit: connectorRequest ? connectorWords(connectorRequest.toolkit) : null,
+    });
     // A turn that needed a tool and ran none did not do the job, whatever the loop reported. The
     // model can produce a friendly sentence without doing any of the work, and that sentence must
     // never be shown as a result: it is the same broken promise as a file link that does not exist.

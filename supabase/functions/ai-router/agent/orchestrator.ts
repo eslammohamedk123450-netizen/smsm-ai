@@ -131,12 +131,47 @@ export function parseAgentProseAnswer(raw: string): AgentDecision | null {
   return { action: "respond", answer: text };
 }
 
+/**
+ * The first balanced JSON object inside a longer reply, if there is one. A model that writes a line
+ * of commentary and then the object - or fences it - has still made a decision, and refusing it
+ * costs the whole turn. Only used when the reply as a whole is not JSON.
+ */
+function firstJsonObject(raw: string): string | null {
+  const start = raw.indexOf("{");
+  if (start < 0) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < raw.length; index += 1) {
+    const character = raw[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (character === "\\") escaped = true;
+      else if (character === '"') inString = false;
+      continue;
+    }
+    if (character === '"') inString = true;
+    else if (character === "{") depth += 1;
+    else if (character === "}") {
+      depth -= 1;
+      if (depth === 0) return raw.slice(start, index + 1);
+    }
+  }
+  return null;
+}
+
 /** Parse and validate the model's provider-neutral JSON decision. */
 export function parseAgentDecision(raw: string): AgentDecision | null {
-  const text = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
-  if (!text || text.length > MAX_DECISION_CHARS) return null;
+  const trimmed = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  if (!trimmed || trimmed.length > MAX_DECISION_CHARS) return null;
   let parsed: unknown;
-  try { parsed = JSON.parse(text); } catch { return null; }
+  try { parsed = JSON.parse(trimmed); } catch {
+    // Not JSON on its own. A fenced object or one written after a line of commentary is still a
+    // decision, so try the first balanced object before giving up on the reply.
+    const embedded = firstJsonObject(trimmed);
+    if (!embedded || embedded.length > MAX_DECISION_CHARS) return null;
+    try { parsed = JSON.parse(embedded); } catch { return null; }
+  }
   const record = asRecord(parsed);
   if (!record) return null;
   if (record.action === "respond") {
