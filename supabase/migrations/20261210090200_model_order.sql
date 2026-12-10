@@ -19,6 +19,9 @@
 -- Identifiers, verbatim from the providers' own model lists on 2026-12-10, not from
 -- memory:
 --   suly-nova-1.0            the gateway, GET https://api.suly.cloud/v1/models -> 200
+--                            (nine models: suly-onyx-3.0/-4/-4.5/-5, suly-apex-3.0/-4/-4.5/-5,
+--                            suly-nova-1.0. No DeepSeek and no MiniMax among them, so the
+--                            order below does not pretend they are there.)
 --   deepseek-v4.1-flash:free TokenHarbor, listed under Free on its pricing page
 --   mimo-v2.6-flash:free     TokenHarbor, listed under Free on its pricing page
 --   deepseek-v4-flash:free   TokenHarbor, GET /v1/models, priced 0
@@ -121,9 +124,10 @@ begin
   select id into v_agnes from public.ai_providers where base_url like '%agnes-ai.com%' order by id limit 1;
   select id into v_gemini from public.ai_providers where provider_type = 'gemini' order by id limit 1;
 
-  -- Window one, until 2026-12-16 00:00 in his own timezone (+02:00): the free models
-  -- carry general traffic in full, fastest first, because the fastest free model is the
-  -- one that answers him before the sixteenth.
+  -- Window one, until 2026-12-15 00:00 in his own timezone (+02:00). That date is the
+  -- gateway's own, not a guess: its docs page says suly-nova-1.0 is free "لحد 15 ديسمبر"
+  -- (until 15 December) and priced after launch. Nova leads this window because it is
+  -- free in it and it is the model he named first; the free pool follows, fastest first.
   v_position := 0;
   for r in
     select * from (values
@@ -150,20 +154,27 @@ begin
   loop
     v_position := v_position + 1;
     insert into public.suly_model_order (job, position, model_identifier, provider_id, enabled, active_from, active_until, note)
-    values ('*', v_position, r.identifier, r.provider_id, true, '2026-12-10T00:00:00+02:00', '2026-12-16T00:00:00+02:00', r.note)
+    values ('*', v_position + 1, r.identifier, r.provider_id, true, '2026-12-10T00:00:00+02:00', '2026-12-15T00:00:00+02:00', r.note)
     on conflict (job, position, active_from) do nothing;
   end loop;
 
-  -- Window two, from 2026-12-16 00:00 (+02:00): his order, then the same free pool as
-  -- fallback so a failure in the first three still has somewhere to go.
+  -- Nova at the head of window one, because in this window the gateway says it is free.
+  insert into public.suly_model_order (job, position, model_identifier, provider_id, enabled, active_from, active_until, note)
+  values ('*', 1, 'suly-nova-1.0', v_nova, true, '2026-12-10T00:00:00+02:00', '2026-12-15T00:00:00+02:00',
+          'Free during the launch window, per the gateway''s own docs page (until 15 December). First because he named it first.')
+  on conflict (job, position, active_from) do nothing;
+
+  -- Window two, from 2026-12-15 00:00 (+02:00), the gateway's own date for the end of
+  -- Nova's free window: his order, then the same free pool as fallback so a failure in
+  -- the first three still has somewhere to go.
   insert into public.suly_model_order (job, position, model_identifier, provider_id, enabled, active_from, active_until, note)
   values
-    ('*', 1, 'suly-nova-1.0', v_nova, true, '2026-12-16T00:00:00+02:00', null,
-     'First in the order from December 16. His gateway, paid lane, reached through the gateway path and never by the free race.'),
-    ('*', 2, 'deepseek-v4.1-flash:free', v_tokenharbor, true, '2026-12-16T00:00:00+02:00', null,
+    ('*', 1, 'suly-nova-1.0', v_nova, true, '2026-12-15T00:00:00+02:00', null,
+     'First in the order. Paid from 15 December: the gateway prices it at 21.00 EGP input and 77.00 EGP output per million tokens after launch. Reached through the gateway path, never by the free race.'),
+    ('*', 2, 'deepseek-v4.1-flash:free', v_tokenharbor, true, '2026-12-15T00:00:00+02:00', null,
      'Second in the order. Still a free route.'),
-    ('*', 3, 'minimax-m4', v_tokenharbor, false, '2026-12-16T00:00:00+02:00', null,
-     'Third in his order, switched off: TokenHarbor serves minimax-m4 but has no :free identifier for it, so this slot spends money. Turn it on when he says to pay for it.')
+    ('*', 3, 'minimax-m4', v_tokenharbor, false, '2026-12-15T00:00:00+02:00', null,
+     'Third in his order, switched off: TokenHarbor serves minimax-m4 but has no :free identifier for it, so this slot spends money. Also unresolved: the gateway he meant serves no identifier called MiniMax. Turn it on only when he says which model this is.')
   on conflict (job, position, active_from) do nothing;
 
   v_position := 3;
@@ -191,7 +202,7 @@ begin
   loop
     v_position := v_position + 1;
     insert into public.suly_model_order (job, position, model_identifier, provider_id, enabled, active_from, active_until, note)
-    values ('*', v_position, r.identifier, r.provider_id, true, '2026-12-16T00:00:00+02:00', null, r.note)
+    values ('*', v_position, r.identifier, r.provider_id, true, '2026-12-15T00:00:00+02:00', null, r.note)
     on conflict (job, position, active_from) do nothing;
   end loop;
 end $$;
