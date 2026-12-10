@@ -174,10 +174,12 @@ export async function answerVaultChatQuestion(input: {
    *  returns null and the agent calls vault.list with its steps. A link is different: it is a
    *  mechanical action with a fixed reply that must carry the URL, so it runs in every mode. */
   mode?: "chat" | "agent" | "auto";
+  /** Called once, after a link was issued and before its reply is returned, so the caller can
+   *  leave a record of the one write this path makes. It receives the service, never the link. */
+  onMint?: (mint: { slotKey: string; label: string; action: string }) => void | Promise<void>;
 }): Promise<string | null> {
   const plan = planVaultChatQuestion(input.text);
   if (!plan) return null;
-  if (plan.kind === "ask_service") return ASK_SERVICE_ANSWER;
   if (plan.kind === "mint") {
     try {
       const link = await issueVaultCaptureLink(input.client, {
@@ -188,6 +190,13 @@ export async function answerVaultChatQuestion(input: {
         description: null,
         webBaseUrl: input.webBaseUrl ?? vaultChatWebBase(),
       });
+      // The record is best effort: a link that was issued is already the person's, so a failed
+      // write here is logged and never turns into a lost link.
+      try {
+        await input.onMint?.({ slotKey: plan.slotKey, label: link.label, action: plan.action });
+      } catch (err) {
+        console.error("Could not record the vault link:", err instanceof Error ? err.message : String(err));
+      }
       return vaultLinkChatReply({
         url: link.url,
         label: link.label,
@@ -200,7 +209,11 @@ export async function answerVaultChatQuestion(input: {
       return NOT_PROVISIONED_ANSWER;
     }
   }
+  // In agent mode every non-mint branch falls through to the loop: a message that carries a secret
+  // word but names no known service is exactly the message an agent holding vault tools should
+  // answer, by looking and asking a real question instead of sending a fixed sentence.
   if (input.mode === "agent") return null;
+  if (plan.kind === "ask_service") return ASK_SERVICE_ANSWER;
   if (plan.text) return plan.text;
   try {
     const entries = await listUserVaultEntries(input.client, input.userId);

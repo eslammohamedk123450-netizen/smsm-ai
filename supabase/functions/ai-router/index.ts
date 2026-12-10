@@ -1614,11 +1614,59 @@ async function handleRequest(req: Request): Promise<Response> {
   // server holds, so it is answered here from metadata rather than by a model that has never heard
   // of the feature. Agent mode keeps the tool path: there the agent lists it and shows its steps.
   if (!internalBrainCall && trustedAttachments.length === 0) {
+    // A link is the one write this path can make, so it is the one thing here that leaves a record.
+    // The row names the service and says a link was issued; the link itself is never written to a
+    // table, because a row holding it would be a capability sitting in the database.
+    const recordVaultLinkStep = async (mint: { slotKey: string; label: string; action: string }) => {
+      try {
+        const { data: row, error } = await supabase.from("agent_workspaces").upsert({
+          request_id: billingTaskId,
+          conversation_id: conversationId,
+          user_id: user.id,
+          status: "completed",
+          plan: [{
+            step_id: "vault-link",
+            description: `إصدار رابط إضافة «${mint.label}».`,
+            expected_inputs: { slot_key: mint.slotKey },
+            completion_criteria: "رابط مُصدر ومُسلَّم في الرد.",
+            depends_on: [],
+          }],
+          metadata: {
+            execution_mode: executionMode,
+            route: "vault_chat",
+            vault_link: { slot_key: mint.slotKey, label: mint.label, action: mint.action, minted: true },
+          },
+          final_result: `رابط إضافة «${mint.label}» أُصدر وسُلِّم في الرد.`,
+          completed_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        }, { onConflict: "request_id" }).select("id").single();
+        if (error || !row) {
+          console.error("Could not record the vault link workspace:", error?.message);
+          return;
+        }
+        const stamp = new Date().toISOString();
+        const { error: stepError } = await supabase.from("agent_workspace_steps").upsert([{
+          workspace_id: row.id,
+          step_key: "vault-link",
+          sequence_order: 0,
+          description: `إصدار رابط إضافة «${mint.label}» للسر ${mint.slotKey} — تم الإصدار.`,
+          depends_on: [],
+          status: "completed",
+          started_at: stamp,
+          completed_at: stamp,
+          result: { slot_key: mint.slotKey, label: mint.label, action: mint.action, minted: true },
+        }], { onConflict: "workspace_id,step_key" });
+        if (stepError) console.error("Could not record the vault link step:", stepError.message);
+      } catch (err) {
+        console.error("Could not record the vault link step:", err instanceof Error ? err.message : String(err));
+      }
+    };
     const vaultAnswer = await answerVaultChatQuestion({
       client: supabase,
       userId: user.id,
       text: latestUserMessage,
       mode: executionMode === "agent" ? "agent" : "chat",
+      onMint: recordVaultLinkStep,
     });
     // A link for a secret is the one write this path can make: the person asked for it, it is his
     // own account, it expires, and it reveals nothing. It is answered in every mode, because a

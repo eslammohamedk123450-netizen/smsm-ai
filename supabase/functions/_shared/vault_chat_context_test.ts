@@ -218,3 +218,61 @@ Deno.test("in agent mode the mint still answers, and the list question goes to t
   assertEquals(listAnswer, null, "agent mode lists the vault through vault.list");
   assertEquals(listed.calls.length, 0, "and nothing is read on the server behind its back");
 });
+
+Deno.test("in agent mode an unrecognised service falls through to the agent, and chat keeps the question", async () => {
+  const db = client();
+  const agentAnswer = await answerVaultChatQuestion({
+    client: db,
+    userId: UID,
+    text: "إيه اللي في الخزنة بتاعتي، وهاتلي الباسورد بتاع جوجل",
+    mode: "agent",
+  });
+  assertEquals(agentAnswer, null, "an agent holding vault tools answers this itself, not with a fixed sentence");
+  assertEquals(db.calls.length, 0, "and nothing is minted or read behind its back");
+
+  const chatDb = client();
+  const chatAnswer = await answerVaultChatQuestion({
+    client: chatDb,
+    userId: UID,
+    text: "إيه اللي في الخزنة بتاعتي، وهاتلي الباسورد بتاع جوجل",
+    mode: "chat",
+  });
+  assert(chatAnswer!.includes("السر لمين"), "plain chat still asks which service");
+  assertEquals(chatDb.calls.length, 0);
+});
+
+Deno.test("a mint reports the service to the caller and hands it no link", async () => {
+  const db = client();
+  const seen: Array<{ slotKey: string; label: string; action: string }> = [];
+  const answer = await answerVaultChatQuestion({
+    client: db,
+    userId: UID,
+    text: "ضيف مفتاح OpenAI لخزنتي",
+    webBaseUrl: "https://suly.example",
+    onMint: (mint) => { seen.push(mint); },
+  });
+  assertEquals(seen.length, 1);
+  assertEquals(seen[0].slotKey, "openai_api_key");
+  assert(seen[0].label.length > 0);
+  assert(answer!.includes("token=cap_tok_9"), "the link still reaches the reply");
+  assert(!JSON.stringify(seen[0]).includes("cap_tok_9"), "the record never carries the link");
+});
+
+Deno.test("a failed mint reports nothing and mints nothing", async () => {
+  const db = client();
+  let called = 0;
+  const failing = {
+    rpc: async () => ({ data: null, error: { message: "vault_missing" } }),
+    from: () => ({ select: () => ({ eq: () => ({ order: () => ({ limit: () => ({ data: [], error: null }) }) }) }) }),
+  } as never;
+  const answer = await answerVaultChatQuestion({
+    client: failing,
+    userId: UID,
+    text: "ضيف مفتاح OpenAI لخزنتي",
+    webBaseUrl: "https://suly.example",
+    onMint: () => { called += 1; },
+  });
+  assert(answer!.includes("مش مفعّلة"), "the reply names the vault as not provisioned");
+  assertEquals(called, 0);
+  assertEquals(db.calls.length, 0);
+});
