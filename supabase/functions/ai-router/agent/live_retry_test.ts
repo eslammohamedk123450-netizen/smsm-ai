@@ -294,3 +294,20 @@ Deno.test("a retry's tool input is the schema's own field and nothing else", asy
   }
   check(result.status === "completed", `expected an answer, got ${result.status}`);
 });
+
+Deno.test("the answer's own row dates it, not the newest page in the pile", async () => {
+  const { answerFreshnessDate } = await import("./live_retry.ts");
+  const answer = "سعر الدولار النهاردة (١٠ ديسمبر ٢٠٢٦) حوالي 55.8791 جنيه.";
+  // The pile holds the XE row that carries the figure, dated 31 October 2026, and a today-dated page
+  // about the dollar that carries some other number. The live turn shipped "today" because the second
+  // one won.
+  const datedRows = [
+    { text: "xe.com 1.00 USD = 55.8791 EGP 31 October 2026", date: "2026-10-31", clear: true },
+    { text: "أحدث أخبار الدولار 54.03 جنيه 2026-12-10", date: "2026-12-10", clear: true },
+  ];
+  const picked = answerFreshnessDate(answer, datedRows, { date: "2026-12-10", clear: true });
+  if (!picked || picked.date !== "2026-10-31") throw new Error(`the today-dated page still won: ${picked?.date}`);
+  // An answer whose figures match no row at all keeps the pile's newest date as its fallback.
+  const fallback = answerFreshnessDate("مفيش رقم هنا", datedRows, { date: "2026-12-10", clear: true });
+  if (!fallback || fallback.date !== "2026-12-10") throw new Error(`the fallback changed: ${fallback?.date}`);
+});

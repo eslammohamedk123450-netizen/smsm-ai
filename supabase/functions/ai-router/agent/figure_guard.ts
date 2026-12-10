@@ -23,6 +23,8 @@ const TIME = /\d{1,2}:\d{2}/g;
 const NUMBER = /\d+(?:[.,]\d+)?/g;
 
 const UNIT = "(?:USD|EGP|EUR|GBP|SAR|AED|KWD|QAR|JOD|دولار|جنيه|يورو|ريال|درهم|دينار)";
+/** A currency within a few words of a short number makes that number a figure, not a count. */
+const CURRENCY = new RegExp(UNIT, "iu");
 const SEPARATOR = "(?:=|→|->|\\bto\\b|إلى|الى)";
 
 /** A number, a unit, a separator, a unit: "1 USD إلى EGP". The shape of a rate with no rate in it. */
@@ -64,7 +66,15 @@ function normalise(token: string): string {
 function rowSupports(token: string, rowText: string): boolean {
   const wanted = normalise(token);
   const wantedDigits = wanted.replace(/\D/g, "").length;
+  // A figure the answer rounded is still that row's figure: 55.88 for a row that says 55.8791, or
+  // 54 for a row that says 54.05. One percent covers rounding and nothing else, so a number that is
+  // wrong by more than rounding is a number the rows do not support.
+  const wantedValue = Number(wanted);
   for (const match of rowText.match(NUMBER) ?? []) {
+    const candidateValue = Number(match.replace(/,/g, ""));
+    if (Number.isFinite(wantedValue) && Number.isFinite(candidateValue) && candidateValue !== 0) {
+      if (Math.abs(wantedValue - candidateValue) / Math.abs(candidateValue) <= 0.01) return true;
+    }
     const candidate = normalise(match.replace(/,/g, ""));
     if (candidate === wanted) {
       if (wantedDigits >= 3 || !match.replace(/,/g, "").includes(".")) return true;
@@ -80,7 +90,28 @@ function rowSupports(token: string, rowText: string): boolean {
   return false;
 }
 
-export type FigureGuardResult = { refused: boolean; figures: string[]; supported: string[] };
+export type FigureGuardResult = {
+  refused: boolean;
+  /** Every figure the answer states, dates and clock times removed. */
+  figures: string[];
+  /** The ones a returned row supports. */
+  supported: string[];
+  /** The ones it does not. One of these is enough to refuse the answer. */
+  unsupported: string[];
+};
+
+/**
+ * Is this number a figure the answer is asserting, or just a count in its prose?
+ *
+ * "3 شهور" is prose; "54 جنيه" is a figure. The distinction is the currency beside it, because a
+ * three-digit number or anything with a decimal point is a figure on its own.
+ */
+function isFigureToken(token: string, answer: string): boolean {
+  if (token.includes(".") || token.replace(/\D/g, "").length >= 3) return true;
+  const at = answer.indexOf(token);
+  if (at < 0) return false;
+  return CURRENCY.test(answer.slice(Math.max(0, at - 12), at + token.length + 12));
+}
 
 /**
  * Refuse an answer whose figures come from nowhere, or whose only content is the shape of a rate.
@@ -96,13 +127,18 @@ export function figureGuard(
   request: string,
 ): FigureGuardResult {
   const figures = figuresInAnswer(answer);
-  if (!asksForFigure(request)) return { refused: false, figures, supported: figures };
+  const none = { refused: false, figures, supported: figures, unsupported: [] as string[] };
+  if (!asksForFigure(request)) return none;
   // No row to check against means the figure did not come from this search: a total read from an
   // invoice, a balance from a spreadsheet. Refusing those would be the false refusal this guard must
   // never make, and a search that returned nothing is already a failure the loop reports as one.
-  if (rows.length === 0) return { refused: false, figures, supported: figures };
+  if (rows.length === 0) return none;
   const supported = figures.filter((token) => rows.some((row) => rowSupports(token, row.text)));
+  // Every figure the answer asserts has to be one the rows support. One fabricated number beside two
+  // true ones is not a partial success: it is the shape a person is most likely to trust and least
+  // likely to check, and the live turn shipped "1 USD = 50.68" exactly that way.
+  const unsupported = figures.filter((token) => !supported.includes(token) && isFigureToken(token, answer));
   // No figure at all is honest unless the answer carries the shape of a conversion instead.
-  const refused = supported.length === 0 && (figures.length > 0 || statesRateShape(answer));
-  return { refused, figures, supported };
+  const refused = unsupported.length > 0 || (figures.length === 0 && statesRateShape(answer));
+  return { refused, figures, supported, unsupported };
 }

@@ -19,7 +19,7 @@
 // row that names the subject, and its own date. Everything else is a reason to search again, up to
 // the allowance below, and then to answer honestly with what is in hand.
 
-import { daysBetween, numbersIn, type SourceDate } from "../../_shared/freshness.ts";
+import { dateOfUsedRow, daysBetween, numbersIn, type EvidenceRow, type SourceDate } from "../../_shared/freshness.ts";
 import { collectSourceDates, newestEvidenceDateFromEvidence } from "../../_shared/source_dates.ts";
 import { isLiveFactQuery, newsQueryFromMessage, searchQueryFromMessage } from "../../_shared/tavily.ts";
 import { liveSourceDomains } from "./live_sources.ts";
@@ -220,6 +220,19 @@ export function liveFactFigureDate(entries: EvidenceEntry[], request: string): S
 export function liveFactNewestEvidence(entries: EvidenceEntry[], request: string): SourceDate | null {
   if (!asksForFigure(request)) return newestEvidenceDateFromEvidence(entries);
   return newestSubjectFigure(entries, request)?.date ?? newestFigureDate(entries);
+}
+
+/**
+ * The date that decides whether this answer may say "today".
+ *
+ * Not the newest page in the pile: the live turn shipped "سعر الدولار النهاردة" over a rate the
+ * rows dated 31 October 2026, and the gate stayed quiet because some other page in the same pile was
+ * dated today. A today-dated page about the subject is not a today-dated figure. The row the answer
+ * actually used decides, and the pile's newest date is only the fallback for an answer whose figures
+ * match no row at all.
+ */
+export function answerFreshnessDate(answer: string, datedRows: EvidenceRow[], pileNewest: SourceDate | null): SourceDate | null {
+  return dateOfUsedRow(answer, datedRows) ?? pileNewest;
 }
 
 // ---------------------------------------------------------------------------

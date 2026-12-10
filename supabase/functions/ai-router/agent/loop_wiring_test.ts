@@ -61,3 +61,19 @@ Deno.test("wiring: an approval nobody gave is not written, and a self-conversion
   check(drop > 0, "self-conversions are not dropped from the search rows");
   check(returned > drop, "the search result is returned without the filtered rows");
 });
+
+Deno.test("wiring: the freshness gate reads the row the answer used, at both gates", async () => {
+  const text = await source();
+  const calls = text.split("answerFreshnessDate(content, evidenceRows()").length - 1;
+  check(calls === 2, `expected the pre-retry and the post-review gate to use it, found ${calls}`);
+  check(!text.includes("const newest = newestEvidenceDate();"), "the pre-retry still reads the pile's newest date");
+  check(!text.includes("const newest = freshnessNewest();"), "the post-review gate still reads the pile's newest date");
+});
+
+Deno.test("wiring: an unreviewed turn writes down why nobody reviewed it", async () => {
+  const text = await source();
+  check(text.includes("reviewerCandidatesAvailable"), "the turn does not count the reviewer candidates it had");
+  check(text.includes("if (record.reason) {"), "an unreviewed turn writes no cause row");
+  check(text.includes("reason: record.reason,"), "the cause row carries no reason");
+  check(text.includes("reviewer_candidates:"), "the envelope does not report the pool size");
+});

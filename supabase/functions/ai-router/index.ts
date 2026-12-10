@@ -4626,7 +4626,9 @@ ${evidenceDigest}`]
     // date it must name, before the model reviewer even sees it.
     let freshnessPreRetry = false;
     if (loopResult.status === "completed" && !operationalReply && !agentCancellationObserved) {
-      const newest = newestEvidenceDate();
+      // The row the draft used decides the date, not the newest page in the pile: a today-dated page
+      // about the dollar must not license "today" for a rate the rows date to a month ago.
+      const newest = answerFreshnessDate(content, evidenceRows(), newestEvidenceDate());
       if (newest && daysBetween(newest.date, todayInCairo()) > 0 && claimsFreshWording(content)) {
         freshnessPreRetry = true;
         freshnessOutcome = "retry_requested";
@@ -4758,7 +4760,8 @@ ${evidenceDigest}`]
       // A verdict nobody gave is not written down. The freshness gate can approve a draft without any
       // reviewer model, and this row used to be written on every path inside the block while
       // `reviewVerdict` still held its initial "approved": an approved row for a draft no model read.
-      const record = reviewRecord({ reviewerAnswered: reviewerCandidateUsed !== null });
+      const reviewerCandidatesAvailable = reviewerPools.reduce((total, pool) => total + pool.candidates.length, 0);
+      const record = reviewRecord({ reviewerAnswered: reviewerCandidateUsed !== null, candidatesAvailable: reviewerCandidatesAvailable });
       if (record.recordReview) {
         await supabase.from("agent_workspace_reviews").insert({
           workspace_id: workspaceId,
@@ -4772,6 +4775,17 @@ ${evidenceDigest}`]
         });
       }
       taskUpdates.push({ task: reviewTask, status: record.taskStatus });
+      // An unreviewed turn says why in the cause table. Three turns ran with no reviewer and left no
+      // row saying so; the answer's caveat was the only trace, and a caveat is not a diagnosis.
+      if (record.reason) {
+        await recordTurnFailure({
+          requestId: billingTaskId,
+          step: "verify",
+          reason: record.reason,
+          modelIdentifier: reviewerCandidateUsed?.model.model_identifier ?? null,
+          detail: `reviewer_candidates=${reviewerCandidatesAvailable} attempts=${reviewCandidatesTried}`,
+        });
+      }
       // Only when the review actually ran and no reviewer produced a usable verdict: a normal turn
       // where the reviewer approved carries no note, and neither does a turn where the review never
       // ran. A note on every answer would train him to ignore it.
@@ -4794,7 +4808,7 @@ ${evidenceDigest}`]
       }
     }
     if (loopResult.status === "completed" && withheldBy === null && !agentCancellationObserved) {
-      const newest = freshnessNewest();
+      const newest = answerFreshnessDate(content, evidenceRows(), freshnessNewest());
       if (newest && daysBetween(newest.date, todayInCairo()) > 0) {
         if (claimsFreshWording(content)) {
           // The retry did not hold. The dated clause is the only claim allowed
@@ -4999,6 +5013,7 @@ ${evidenceDigest}`]
       planner_failure_detail: lastPlannerFailureDetail,
       live_fact_search_skipped: shouldSearchWeb && !loopResult.steps.some((step) => step.kind === "tool" && step.tool === "web.search"),
       review_unavailable: reviewUnavailable,
+      reviewer_candidates: reviewerPools.reduce((total, pool) => total + pool.candidates.length, 0),
       evidence_truncated: evidenceTruncated,
       evidence_unreadable_tools: evidenceIssues(agentEvidence).unreadable,
       route: "agent",
@@ -5763,7 +5778,7 @@ import { productChoices } from "./agent/product_choices.ts";
 import { chatRouteCanWrite, deliveredFile, deliverViaSkill, fileRouteInstruction, guardFileClaims, hasSandboxLink, isArabic, removeSandboxLinks, requestedFileKind, type RealFile } from "./file_delivery.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
 import { buildEvidenceDigest } from "./agent/evidence_digest.ts";
-import { asksForFigure, liveFactFigureDate, liveFactNewestEvidence, liveFactRetry, newestSubjectFigure, type LiveRetryPlan } from "./agent/live_retry.ts";
+import { answerFreshnessDate, asksForFigure, liveFactFigureDate, liveFactNewestEvidence, liveFactRetry, newestSubjectFigure, type LiveRetryPlan } from "./agent/live_retry.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { isToolCallRejection, noToolsBody, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { boundEvidenceResult, evidenceIssues, honestyNotes } from "./agent/evidence_state.ts";

@@ -98,6 +98,8 @@ export function turnStatusFields(
 export type ReviewRecordInput = {
   /** Whether a reviewer model actually produced the verdict this turn acted on. */
   reviewerAnswered: boolean;
+  /** How many reviewer candidates the turn could have called at all. Zero is its own defect. */
+  candidatesAvailable?: number;
 };
 
 /**
@@ -108,7 +110,28 @@ export type ReviewRecordInput = {
  * told the person it had not been reviewed. The database and the sentence disagreed, and the database
  * was the one that was wrong: no model approved anything.
  */
-export function reviewRecord(input: ReviewRecordInput): { recordReview: boolean; taskStatus: "completed" | "failed"; unreviewed: boolean } {
-  if (input.reviewerAnswered) return { recordReview: true, taskStatus: "completed", unreviewed: false };
-  return { recordReview: false, taskStatus: "failed", unreviewed: true };
+export type ReviewRecordResult = {
+  recordReview: boolean;
+  taskStatus: "completed" | "failed";
+  unreviewed: boolean;
+  /**
+   * Why no verdict exists, for the cause row. Null when one does.
+   *
+   * "No reviewer answered" has two causes that need different fixes: a pool with nothing in it,
+   * which is a lane defect, and a pool that answered nothing usable, which is a provider defect.
+   * Leaving both as a silent null is what let a whole lane run unreviewed for three turns with no
+   * row anywhere saying so.
+   */
+  reason: "reviewer_unavailable" | "reviewer_no_verdict" | null;
+};
+
+export function reviewRecord(input: ReviewRecordInput): ReviewRecordResult {
+  if (input.reviewerAnswered) return { recordReview: true, taskStatus: "completed", unreviewed: false, reason: null };
+  const available = Math.max(0, Math.floor(input.candidatesAvailable ?? 1));
+  return {
+    recordReview: false,
+    taskStatus: "failed",
+    unreviewed: true,
+    reason: available === 0 ? "reviewer_unavailable" : "reviewer_no_verdict",
+  };
 }

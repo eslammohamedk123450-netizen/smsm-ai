@@ -86,3 +86,14 @@ Deno.test("the withheld sentence is not the pressure sentence, and names nothing
   // It says the loop had an answer and did not send it, which is true for both stages.
   check(WITHHELD_TEXT.includes("مش هبعتلك"), "the sentence does not say the answer was withheld");
 });
+
+Deno.test("no reviewer to call is its own reason, separate from a reviewer that answered nothing", () => {
+  const none = reviewRecord({ reviewerAnswered: false, candidatesAvailable: 0 });
+  const answered = reviewRecord({ reviewerAnswered: false, candidatesAvailable: 3 });
+  check(none.reason === "reviewer_unavailable", `an empty pool reported ${String(none.reason)}`);
+  check(answered.reason === "reviewer_no_verdict", `a pool that answered nothing reported ${String(answered.reason)}`);
+  // Both still write no row and mark the stage failed: the reason is the diagnosis, not the decision.
+  check(!none.recordReview && !answered.recordReview, "an approval nobody gave was written");
+  check(none.taskStatus === "failed" && answered.taskStatus === "failed", "the review stage was recorded as completed");
+  check(reviewRecord({ reviewerAnswered: true, candidatesAvailable: 2 }).reason === null, "a real review carried a reason");
+});
