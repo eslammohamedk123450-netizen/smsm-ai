@@ -97,3 +97,13 @@ Deno.test("no reviewer to call is its own reason, separate from a reviewer that 
   check(none.taskStatus === "failed" && answered.taskStatus === "failed", "the review stage was recorded as completed");
   check(reviewRecord({ reviewerAnswered: true, candidatesAvailable: 2 }).reason === null, "a real review carried a reason");
 });
+
+Deno.test("a pool that answered in prose is recorded apart from a pool that was never asked", () => {
+  const prose = reviewRecord({ reviewerAnswered: false, candidatesAvailable: 3, invalidVerdicts: 2 });
+  check(prose.reason === "reviewer_invalid_verdict", `prose replies reported ${String(prose.reason)}`);
+  check(prose.unreviewed, "a turn with no usable verdict is still unreviewed");
+  const empty = reviewRecord({ reviewerAnswered: false, candidatesAvailable: 0, invalidVerdicts: 0 });
+  check(empty.reason === "reviewer_unavailable", `an empty pool reported ${String(empty.reason)}`);
+  const silent = reviewRecord({ reviewerAnswered: false, candidatesAvailable: 2, invalidVerdicts: 0 });
+  check(silent.reason === "reviewer_no_verdict", `a silent pool reported ${String(silent.reason)}`);
+});

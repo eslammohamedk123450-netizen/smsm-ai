@@ -4814,6 +4814,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // allowed, and the answer says so: a turn that implies it was checked when it was not is the one
     // lie this loop must never tell.
     let reviewCandidatesTried = 0;
+    /** Candidates that answered in prose instead of the required verdict, counted apart from a pool
+     *  that never answered: one is a protocol slip, the other is a lane that is down. */
+    let invalidReviewerVerdicts = 0;
     /** The review pass that produced the verdict the turn acted on, for the record. */
     let reviewPassUsed = 0;
     let reviewUnavailable = false;
@@ -4901,6 +4904,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                 detail: `reviewer reply: ${collected.content.replace(/\s+/g, " ").trim().slice(0, 200)}`,
               });
               await recordAttempt(ready, "error", Date.now() - ready.startedAtMs, "invalid_reviewer_verdict", "Reviewer did not return the required JSON verdict.");
+              invalidReviewerVerdicts += 1;
+              // A candidate that answers the request instead of judging the draft is spent for this
+              // turn: the loop moves to the next candidate, and the count is carried to the reason.
               continue;
             }
             reviewVerdict = parsed.verdict;
@@ -4975,7 +4981,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // reviewer model, and this row used to be written on every path inside the block while
       // `reviewVerdict` still held its initial "approved": an approved row for a draft no model read.
       const reviewerCandidatesAvailable = reviewerPools.reduce((total, pool) => total + pool.candidates.length, 0);
-      const record = reviewRecord({ reviewerAnswered: reviewerCandidateUsed !== null, candidatesAvailable: reviewerCandidatesAvailable });
+      const record = reviewRecord({
+        reviewerAnswered: reviewerCandidateUsed !== null,
+        candidatesAvailable: reviewerCandidatesAvailable,
+        invalidVerdicts: invalidReviewerVerdicts,
+      });
       if (record.recordReview) {
         await supabase.from("agent_workspace_reviews").insert({
           workspace_id: workspaceId,
@@ -4997,7 +5007,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           step: "verify",
           reason: record.reason,
           modelIdentifier: reviewerCandidateUsed?.model.model_identifier ?? null,
-          detail: `reviewer_candidates=${reviewerCandidatesAvailable} attempts=${reviewCandidatesTried}${withheldBy ? ` cause=${withheldBy}` : ""}`,
+          detail: `reviewer_candidates=${reviewerCandidatesAvailable} attempts=${reviewCandidatesTried} invalid=${invalidReviewerVerdicts}${withheldBy ? ` cause=${withheldBy}` : ""}`,
         });
       }
       // Only when the review actually ran and no reviewer produced a usable verdict: a normal turn

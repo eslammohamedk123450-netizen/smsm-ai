@@ -100,6 +100,8 @@ export type ReviewRecordInput = {
   reviewerAnswered: boolean;
   /** How many reviewer candidates the turn could have called at all. Zero is its own defect. */
   candidatesAvailable?: number;
+  /** How many candidates answered in prose instead of the required verdict. */
+  invalidVerdicts?: number;
 };
 
 /**
@@ -122,16 +124,23 @@ export type ReviewRecordResult = {
    * Leaving both as a silent null is what let a whole lane run unreviewed for three turns with no
    * row anywhere saying so.
    */
-  reason: "reviewer_unavailable" | "reviewer_no_verdict" | null;
+  reason: "reviewer_unavailable" | "reviewer_no_verdict" | "reviewer_invalid_verdict" | null;
 };
 
 export function reviewRecord(input: ReviewRecordInput): ReviewRecordResult {
   if (input.reviewerAnswered) return { recordReview: true, taskStatus: "completed", unreviewed: false, reason: null };
   const available = Math.max(0, Math.floor(input.candidatesAvailable ?? 1));
+  const invalid = Math.max(0, Math.floor(input.invalidVerdicts ?? 0));
   return {
     recordReview: false,
     taskStatus: "failed",
     unreviewed: true,
-    reason: available === 0 ? "reviewer_unavailable" : "reviewer_no_verdict",
+    // Three causes that need three different fixes, and tonight showed how easily one reads as
+    // another: no reviewer in the pool at all, a pool that was asked and answered nothing usable, and
+    // candidates that answered in prose instead of the required verdict. The last one is a model
+    // replying to the request rather than judging the draft, and it must not hide inside "no verdict".
+    reason: available === 0
+      ? "reviewer_unavailable"
+      : invalid > 0 ? "reviewer_invalid_verdict" : "reviewer_no_verdict",
   };
 }
