@@ -13,7 +13,7 @@ import { chatService, type ChatMessage } from "../../src/features/chat/chat-serv
 import { AttachmentUploadError, attachmentUploadFailedNotice } from "../../src/features/chat/upload-failure";
 import { getStudioIntent } from "../../src/features/chat/image-generation";
 import { chatStreamManager } from "../../src/features/chat/chat-stream-manager";
-import { approvalObject, confirmSentence, readServerApproval, type ServerApproval } from "../../src/features/chat/approval-card";
+import { approvalObject, approvalToRaise, confirmSentence, type ServerApproval } from "../../src/features/chat/approval-card";
 import { runOnce } from "../../src/features/chat/submission-guard";
 import { answerMissingAfterReload, localAnswerMessage } from "../../src/features/chat/answer-notice";
 import { ChatComposer, type ChatAttachment, type ChatComposerHandle } from "../../src/features/chat/components/ChatComposer";
@@ -128,6 +128,16 @@ export default function ChatPage() {
   // this card is rebuilt on the client: every row is the payload the server
   // said it was about to send.
   const [serverApproval, setServerApproval] = useState<{ card: ServerApproval; userMessageId: string | null } | null>(null);
+  // The server's closing payload can arrive twice for one turn: once on the stream the send opened,
+  // and once on the snapshot the screen reads. The same request raises the card once.
+  const raisedApprovalRequestIdRef = useRef<string | null>(null);
+  const raiseApprovalFromDone = useCallback((info: unknown, userMessageId: string | null) => {
+    const raise = approvalToRaise(info, userMessageId);
+    if (!raise) return;
+    if (raisedApprovalRequestIdRef.current === raise.card.requestId) return;
+    raisedApprovalRequestIdRef.current = raise.card.requestId;
+    setServerApproval(raise);
+  }, []);
   // A destructive action gets its own step, naming the object back, rather than
   // a checkbox on the write card.
   const [destructiveConfirm, setDestructiveConfirm] = useState<{ card: ServerApproval; userMessageId: string | null } | null>(null);
@@ -269,8 +279,11 @@ export default function ChatPage() {
         });
       }
       if (!snapshot.active) {
-        // A stream that finished while the screen was elsewhere lands here. If the conversation
-        // came back without the answer, it was shown and not stored, and it stays on screen too.
+        // A stream that finished while the screen was elsewhere lands here, and so does its closing
+        // payload: a turn that stopped for an approval still has to ask, whatever screen was open.
+        raiseApprovalFromDone(snapshot.done, lastUserMessageIdRef.current);
+        // If the conversation came back without the answer, it was shown and not stored, and it
+        // stays on screen too.
         void reloadMessages(conversationId)
           .then((saved) => keepAnswerIfUnsaved(saved, lastUserMessageIdRef.current, conversationId, snapshot.text))
           .catch(() => undefined);
@@ -365,8 +378,7 @@ export default function ChatPage() {
             else if (task.status === "failed") setActiveTaskLabel(isArabic ? `تعذر ${task.task}` : `${task.task} failed`);
           },
           onDone(info) {
-            const stopped = readServerApproval(info);
-            if (stopped) setServerApproval({ card: stopped, userMessageId: lastUserMessageIdRef.current });
+            raiseApprovalFromDone(info, lastUserMessageIdRef.current);
           },
         });
         streamCompleted = true;
@@ -413,6 +425,9 @@ export default function ChatPage() {
                   if (existing) return current.map((item) => item.id === STREAMING_ID ? { ...item, content: item.content + text } : item);
                   return [...current, { id: STREAMING_ID, conversationId: id!, role: "assistant", content: text, createdAt: new Date().toISOString(), modelId: null, status: "streaming" }];
                 });
+              },
+              onDone(info) {
+                raiseApprovalFromDone(info, savedUserMessageId);
               },
             });
             streamCompleted = true;
@@ -629,8 +644,7 @@ export default function ChatPage() {
             else if (task.status === "failed") setActiveTaskLabel(isArabic ? `تعذر ${task.task}` : `${task.task} failed`);
           },
           onDone(info) {
-            const stoppedAgain = readServerApproval(info);
-            if (stoppedAgain) setServerApproval({ card: stoppedAgain, userMessageId: pending.userMessageId });
+            raiseApprovalFromDone(info, pending.userMessageId);
           },
         });
         await reloadMessages(conversationKey);

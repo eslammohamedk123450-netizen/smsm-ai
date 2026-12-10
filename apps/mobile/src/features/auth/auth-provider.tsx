@@ -4,6 +4,7 @@ import type { Session, User } from "@supabase/supabase-js";
 import { env } from "../../config/env";
 import { supabase } from "../../lib/supabase/client";
 import { authService } from "./auth-service";
+import { stableUser } from "./session-stability";
 import type { AuthContextValue } from "./auth-types";
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -32,7 +33,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (currentUserId !== nextUserId) setProfileFullName(null);
       currentUserId = nextUserId;
       setSession(nextSession);
-      setUser(nextUser);
+      // A token refresh re-emits the same person as a brand-new object. Keeping the previous object
+      // means nothing keyed on the signed-in user rebuilds itself, and a send is never thrown away
+      // by a refresh that happened while it was running.
+      setUser((previous) => stableUser(previous, nextUser));
       setStatus(nextUser ? "authenticated" : "unauthenticated");
       // Profile sync is started by the auth service and must not block auth state.
     };

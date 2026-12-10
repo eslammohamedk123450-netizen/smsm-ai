@@ -1,10 +1,11 @@
 import { Redirect, Slot } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { PremiumText as Text } from "../../src/components/ui/PremiumText";
 import { MainNavigation } from "../../src/components/navigation/MainNavigation";
 import { useAuth } from "../../src/features/auth/auth-provider";
 import { readAdmission } from "../../src/features/auth/admission";
+import { admissionWhileChecking } from "../../src/features/auth/session-stability";
 import { useSulyTheme } from "../../src/theme/ThemeProvider";
 
 export default function ProtectedLayout() {
@@ -13,19 +14,29 @@ export default function ProtectedLayout() {
   // Signup is invite-only: an account that signed in without an invite exists, but nothing behind
   // this layout is open to it. `null` means the question failed, which must not lock anybody out.
   const [admitted, setAdmitted] = useState<boolean | null>(null);
+  // The last answer and the account it belongs to. A token refresh re-emits the same person, and
+  // re-checking must never blank the screen under a running turn: that is how a sent message looked
+  // lost while it was on its way.
+  const admissionRef = useRef<{ userId: string; admitted: boolean } | null>(null);
+  const userId = user?.id ?? null;
 
   useEffect(() => {
-    if (!user) {
+    if (!userId) {
+      admissionRef.current = null;
       setAdmitted(null);
       return;
     }
+    setAdmitted(admissionWhileChecking(admissionRef.current, userId));
     let active = true;
-    setAdmitted(null);
     void readAdmission()
-      .then((value) => { if (active) setAdmitted(value); })
-      .catch(() => { if (active) setAdmitted(null); });
+      .then((value) => {
+        if (!active) return;
+        admissionRef.current = { userId, admitted: value };
+        setAdmitted(value);
+      })
+      .catch(() => { if (active) setAdmitted(admissionWhileChecking(admissionRef.current, userId)); });
     return () => { active = false; };
-  }, [user]);
+  }, [userId]);
 
   if (status === "loading") {
     return <View style={[styles.center, { backgroundColor: colors.background }]}><ActivityIndicator color={colors.textPrimary} /></View>;

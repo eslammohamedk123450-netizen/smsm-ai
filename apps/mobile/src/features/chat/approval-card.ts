@@ -169,6 +169,20 @@ export function readServerApproval(info: unknown): ServerApproval | null {
   };
 }
 
+/** The state a screen keeps when the server stopped for an approval, or nothing when it did not. */
+export type RaisedApproval = { card: ServerApproval; userMessageId: string | null };
+
+/**
+ * Turn the server's closing payload into the card a screen shows.
+ *
+ * Null is the ordinary answer: most turns close with no approval in them, and a screen that raised
+ * a card for one of those would be asking the person to confirm nothing.
+ */
+export function approvalToRaise(info: unknown, userMessageId: string | null): RaisedApproval | null {
+  const card = readServerApproval(info);
+  return card ? { card, userMessageId } : null;
+}
+
 /**
  * A destructive action needs a second, separate yes that names the object back.
  * These helpers read that object out of the server's own preview: the client

@@ -111,8 +111,9 @@ export const chatService = {
 
   async createConversation(title = "New Conversation", projectId: string | null = null): Promise<Conversation> {
     if (projectId !== null && !UUID_PATTERN.test(projectId)) throw new Error("معرّف المشروع غير صالح.");
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
-    if (authError || !user) throw new Error("سجّل الدخول لبدء محادثة.");
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    const user = sessionData.session?.user ?? null;
+    if (sessionError || !user) throw new Error("سجّل الدخول لبدء محادثة.");
     const { data, error } = await supabase.from("suly_conversations")
       .insert({ user_id: user.id, title, project_id: projectId })
       .select("id,title,model_id,project_id,created_at,updated_at,is_pinned,is_favorite,archived_at")
@@ -348,27 +349,39 @@ export const chatService = {
   }): Promise<void> {
     const content = options.content.trim() || (options.mediaAsset?.kind === "image" ? "حلّل الصورة المرفقة من فضلك." : options.mediaAsset ? "اقرأ المرفق وأجب عنه من فضلك." : "");
     if (!content) return;
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
-    if (authError || !user) throw new Error("انتهت الجلسة. سجّل الدخول مجددًا.");
+    // Who is signed in is already in the stored session, so asking the auth server costs a round
+    // trip the person waits through before the message is even stored.
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    const user = sessionData.session?.user ?? null;
+    if (sessionError || !user) throw new Error("انتهت الجلسة. سجّل الدخول مجددًا.");
 
-    // Fetch only the text history needed for the next model request.
-    // Avoid loading up to 500 messages plus media metadata and signed URLs
-    // before every send; the chat request uses at most the latest 19 turns.
-    const { data: priorRows, error: historyError } = await supabase.from("suly_messages")
-      .select("role,content")
-      .eq("conversation_id", options.conversationId)
-      .order("created_at", { ascending: false })
-      .limit(19);
-    if (historyError) throw new Error("تعذر تحميل سجل المحادثة.");
-    const priorMessages = (priorRows ?? []).slice().reverse();
-    const { data: inserted, error: insertError } = await supabase.from("suly_messages").insert({
-      conversation_id: options.conversationId,
-      user_id: user.id,
-      role: "user",
-      content,
-      tokens_used: Math.ceil(content.length / 4),
-    }).select("id,conversation_id,role,content,model_id,created_at").single();
+    // Fetch only the text history needed for the next model request, and store the message in the
+    // same round trip: neither waits on the other, and the request that follows needs both. The
+    // history is the latest 19 turns, never up to 500 messages plus media metadata.
+    const [historyResult, insertResult] = await Promise.all([
+      supabase.from("suly_messages")
+        .select("role,content")
+        .eq("conversation_id", options.conversationId)
+        .order("created_at", { ascending: false })
+        .limit(19),
+      supabase.from("suly_messages").insert({
+        conversation_id: options.conversationId,
+        user_id: user.id,
+        role: "user",
+        content,
+        tokens_used: Math.ceil(content.length / 4),
+      }).select("id,conversation_id,role,content,model_id,created_at").single(),
+    ]);
+    const { data: inserted, error: insertError } = insertResult;
     if (insertError || !inserted) throw new Error("تعذر حفظ رسالتك. لم يُرسل الطلب إلى نموذج الذكاء الاصطناعي.");
+    const { data: priorRows, error: historyError } = historyResult;
+    if (historyError) {
+      // The message is stored and the turns behind it are not, so take it back out: a send that
+      // fails leaves nothing behind, the way it did when the read came first.
+      await supabase.from("suly_messages").delete().eq("id", inserted.id).eq("user_id", user.id);
+      throw new Error("تعذر تحميل سجل المحادثة.");
+    }
+    const priorMessages = (priorRows ?? []).slice().reverse();
     if (options.mediaAsset) {
       try { await this.attachMediaToMessage(options.mediaAsset.id, String(inserted.id)); }
       catch (error) {
@@ -417,7 +430,14 @@ export const chatService = {
       connector_confirm_object: options.writeApproval?.confirmObject,
     };
     options.onRequestId?.(requestBody.request_id!);
-    await chatStreamManager.start(requestBody, { onChunk: options.onChunk, onModelInfo: options.onModelInfo, onTaskUpdate: options.onTaskUpdate, onDone() {} }, options.signal);
+    // The closing event carries the server's own result: an approval preview, a status. It goes to
+    // the caller, which is the only place that can put a card in front of the person.
+    await chatStreamManager.start(requestBody, {
+      onChunk: options.onChunk,
+      onModelInfo: options.onModelInfo,
+      onTaskUpdate: options.onTaskUpdate,
+      onDone: (info) => options.onDone?.(info),
+    }, options.signal);
   },
 
   async regenerateAssistant(options: {
@@ -430,6 +450,7 @@ export const chatService = {
     onChunk(text: string): void;
     onModelInfo?(identifier: string): void;
     onTaskUpdate?(task: { task: string; status: "pending" | "running" | "completed" | "failed" }): void;
+    onDone?(info?: Record<string, unknown>): void;
     onRequestId?(requestId: string): void;
   }): Promise<void> {
     const messages: ChatRequestBody["messages"] = options.history
@@ -452,7 +473,12 @@ export const chatService = {
       model_profile_key: options.modelProfileKey ?? "auto",
       execution_mode: options.executionMode ?? "auto",
       stream: true,
-    }, { onChunk: options.onChunk, onModelInfo: options.onModelInfo, onTaskUpdate: options.onTaskUpdate, onDone() {} }, options.signal);
+    }, {
+      onChunk: options.onChunk,
+      onModelInfo: options.onModelInfo,
+      onTaskUpdate: options.onTaskUpdate,
+      onDone: (info) => options.onDone?.(info),
+    }, options.signal);
   },
 
   async retryAssistant(options: {
@@ -464,6 +490,7 @@ export const chatService = {
     onChunk(text: string): void;
     onModelInfo?(identifier: string): void;
     onTaskUpdate?(task: { task: string; status: "pending" | "running" | "completed" | "failed" }): void;
+    onDone?(info?: Record<string, unknown>): void;
     onRequestId?(requestId: string): void;
   }): Promise<void> {
     const savedMessages = await this.getMessages(options.conversationId);
@@ -479,6 +506,7 @@ export const chatService = {
       onChunk: options.onChunk,
       onModelInfo: options.onModelInfo,
       onTaskUpdate: options.onTaskUpdate,
+      onDone: options.onDone,
       onRequestId: options.onRequestId,
     });
   },

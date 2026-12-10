@@ -54,6 +54,50 @@ describe("chatStreamManager", () => {
     unsubscribe();
   });
 
+  it("keeps the server's closing payload for a screen that attached after the stream ended", async () => {
+    const closing = {
+      agent_status: "needs_confirmation",
+      connector_approval_preview: {
+        request_id: "6f1f0a3c-6d59-4a2f-9a1b-2f0f5f6f7a11",
+        original_text: "امسح رسالة فاتورة نوفمبر",
+        payload: { message_id: "18c2f9" },
+        object: "gmail.delete:18c2f9",
+      },
+    };
+    streamMock.mockImplementation(async (_body: ChatRequestBody, _signal: AbortSignal, callbacks: {
+      onChunk(text: string): void;
+      onDone(info?: Record<string, unknown>): void;
+    }) => {
+      callbacks.onChunk("تم");
+      callbacks.onDone(closing);
+    });
+
+    const promise = chatStreamManager.start(request("conversation-approval"), {
+      onChunk: jest.fn(),
+      onDone: jest.fn(),
+    });
+    await promise;
+
+    expect(chatStreamManager.getSnapshot("conversation-approval")).toMatchObject({ active: false, done: closing });
+
+    // The screen that attaches now never saw the stream. It still has to be able to ask.
+    const seen: Array<Record<string, unknown> | null> = [];
+    const unsubscribe = chatStreamManager.subscribe("conversation-approval", (snapshot) => seen.push(snapshot.done));
+    expect(seen[0]).toMatchObject({ agent_status: "needs_confirmation" });
+    unsubscribe();
+  });
+
+  it("a stream that closed without a payload leaves nothing to raise", async () => {
+    streamMock.mockImplementation(async (_body: ChatRequestBody, _signal: AbortSignal, callbacks: { onChunk(text: string): void; onDone(): void }) => {
+      callbacks.onChunk("تم");
+      callbacks.onDone();
+    });
+
+    await chatStreamManager.start(request("conversation-no-approval"), { onChunk: jest.fn(), onDone: jest.fn() });
+
+    expect(chatStreamManager.getSnapshot("conversation-no-approval")?.done).toBeNull();
+  });
+
   it("cancels the active stream and records a terminal snapshot", async () => {
     streamMock.mockImplementation((_body: ChatRequestBody, signal: AbortSignal) => new Promise((_resolve, reject) => {
       signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });

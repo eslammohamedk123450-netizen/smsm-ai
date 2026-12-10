@@ -9,6 +9,12 @@ type StreamSnapshot = {
   text: string;
   taskLabel: string | null;
   error: string | null;
+  /**
+   * The server's own closing payload, kept on the job so a screen that attached after the stream
+   * ended can still see it. A turn that stopped for an approval must reach the person whatever
+   * screen was open when it stopped.
+   */
+  done: Record<string, unknown> | null;
 };
 
 type Listener = (snapshot: StreamSnapshot) => void;
@@ -56,7 +62,7 @@ export const chatStreamManager = {
 
     const controller = new AbortController();
     const job: StreamJob = {
-      snapshot: { conversationId: body.conversation_id, active: true, text: "", taskLabel: null, error: null },
+      snapshot: { conversationId: body.conversation_id, active: true, text: "", taskLabel: null, error: null, done: null },
       controller,
       listeners: new Set(),
       promise: Promise.resolve(),
@@ -88,6 +94,8 @@ export const chatStreamManager = {
         notify(job);
       },
       onDone(info) {
+        // A close with no payload at all leaves nothing to raise; an empty object would look like one.
+        job.snapshot.done = info && typeof info === "object" ? info : null;
         callbacks.onDone(info);
       },
     }).then(

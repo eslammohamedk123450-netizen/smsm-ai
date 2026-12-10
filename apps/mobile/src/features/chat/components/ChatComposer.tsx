@@ -19,6 +19,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useAppLocale } from "../../../theme/LocaleProvider";
 import { AttachSheet } from "./AttachSheet";
 import type { PickedMedia } from "../../media/media-service";
+import { prewarmChatRouter } from "../router-prewarm";
 
 export type ChatAttachment = PickedMedia;
 
@@ -200,8 +201,8 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
           <TextInput
             ref={inputRef}
             value={text}
-            onChangeText={(value) => { setText(value); if (voiceError) setVoiceError(null); }}
-            onFocus={() => setIsFocused(true)}
+            onChangeText={(value) => { setText(value); if (voiceError) setVoiceError(null); prewarmChatRouter(); }}
+            onFocus={() => { setIsFocused(true); prewarmChatRouter(); }}
             onBlur={() => setIsFocused(false)}
             onContentSizeChange={(event) => {
               const measuredHeight = Math.ceil(event.nativeEvent.contentSize.height) + 32;
