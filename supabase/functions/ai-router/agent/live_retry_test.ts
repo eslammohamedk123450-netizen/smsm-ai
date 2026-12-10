@@ -6,6 +6,7 @@
 import { asksForFigure, liveFactExhausted, liveFactNewestEvidence, liveFactRetry, newestFigureDate } from "./live_retry.ts";
 import { newestEvidenceDateFromEvidence } from "../../_shared/source_dates.ts";
 import { runAgentLoop, type AgentDecision, type AgentTool } from "./orchestrator.ts";
+import { getRegisteredTool, validateToolInput } from "./tool_registry.ts";
 
 const REQUEST = "سعر الدولار النهارده في مصر؟";
 const TODAY = "2026-12-10";
@@ -174,4 +175,57 @@ Deno.test("a news question keeps the pile's newest date, and a figure question a
   check(!asksForFigure("أخبار التقنية النهاردة؟"), "a news question was treated as a figure question");
   check(liveFactNewestEvidence(entries, "أخبار التقنية النهاردة؟")?.date === "2026-12-10", "today's news was dated wrongly");
   check(newestFigureDate(entries) === null, "a row with no figure produced a figure date");
+});
+
+Deno.test("a retry's tool input is the schema's own field and nothing else", async () => {
+  // The production defect: the retry planned web.search with {"query": "...", "live_retry": 1}, the
+  // tool's schema allows `query` alone, so the call came back tool_not_registered_or_invalid_input
+  // and the turn died on a failure it caused itself. The marker is loop state, and this test holds
+  // the input to the schema: the same validation that caught it in production catches it here.
+  const tool = getRegisteredTool("web.search");
+  check(tool !== null, "web.search is not registered");
+  const schemaFields = Object.keys((tool!.inputSchema as { properties?: Record<string, unknown> }).properties ?? {});
+  check(schemaFields.length === 1 && schemaFields[0] === "query", `unexpected web.search schema: ${schemaFields.join(",")}`);
+
+  // The shape that broke production is rejected by the tool's own validation.
+  check(validateToolInput(tool!, { query: "سعر الدولار", live_retry: 1 }) === false, "the schema accepted a control field");
+
+  const inputs: Array<Record<string, unknown>> = [];
+  let searches = 0;
+  let attempts = 0;
+  let newest: { date: string; clear: boolean } | null = null;
+  const rows = [
+    { published_date: "2026-12-09", content: "سعر الدولار 54.01 جنيه" },
+    { published_date: "2026-12-10", content: "سعر الدولار 54.20 جنيه" },
+  ];
+
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: REQUEST }],
+    tools: [tool!],
+    maxSteps: 5,
+    plan: async () => {
+      if (searches === 0) return { action: "tool", tool: "web.search", input: { query: REQUEST } };
+      const retry = liveFactRetry({ request: REQUEST, today: TODAY, newest, attempts, searched: true });
+      // Exactly what the router sends: the query, and the marker kept beside the loop.
+      if (retry) return { action: "tool", tool: "web.search", input: { query: retry.query } };
+      return { action: "respond", answer: "أحدث سعر 54.20 جنيه (2026-12-10)" };
+    },
+    toolWorkRequired: () => true,
+    async execute(_tool, input) {
+      inputs.push(input);
+      if (!validateToolInput(tool!, input)) throw new Error("tool_not_registered_or_invalid_input");
+      const row = rows[searches] ?? rows[rows.length - 1];
+      searches += 1;
+      newest = { date: row.published_date, clear: true };
+      attempts = searches > 1 ? attempts + 1 : attempts;
+      return { data: { results: [row] } };
+    },
+  });
+
+  check(inputs.length === 2, `expected two searches, got ${inputs.length}`);
+  for (const input of inputs) {
+    const keys = Object.keys(input).sort();
+    check(keys.length === 1 && keys[0] === "query", `a tool input carried more than the schema allows: ${keys.join(",")}`);
+  }
+  check(result.status === "completed", `expected an answer, got ${result.status}`);
 });

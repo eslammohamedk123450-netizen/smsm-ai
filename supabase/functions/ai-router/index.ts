@@ -3520,6 +3520,11 @@ async function handleRequest(req: Request): Promise<Response> {
     // A live-fact turn may not answer on a stale page. The rule itself is in agent/live_retry.ts; what
     // lives here is the turn's state: how many extra searches it has spent, and whether one ran.
     let liveRetryAttempts = 0;
+    // Loop state, never a tool argument. A control field inside a tool's input fails that tool's own
+    // schema (web.search takes `query` and nothing else), the call comes back
+    // tool_not_registered_or_invalid_input, and the turn ends on a failure it caused itself. The
+    // plan chosen here is held beside the loop and read back in `execute`.
+    let pendingLiveRetry: LiveRetryPlan | null = null;
     // The date the turn reasons about. For a figure question it is the figure's own date: a
     // today-dated row with no number in it (a video about something else) cannot decide that the
     // turn already has today's figure.
@@ -3573,7 +3578,10 @@ async function handleRequest(req: Request): Promise<Response> {
       // that made «سعر الدولار النهاردة في مصر؟» useless while staying honest.
       const liveRetry = step > 0 ? nextLiveRetry() : null;
       if (liveRetry) {
-        return { action: "tool" as const, tool: "web.search", input: { query: liveRetry.query, live_retry: liveRetry.attempt } };
+        pendingLiveRetry = liveRetry;
+        // The input is the schema's own field and nothing else: the retry marker travels beside the
+        // loop, not inside the call.
+        return { action: "tool" as const, tool: "web.search", input: { query: liveRetry.query } };
       }
       const evidenceDigest = step > 0 ? describeEvidenceSources() : "";
       // Prefix caching, done properly: a prompt is a cacheable prefix only up to
@@ -4060,10 +4068,17 @@ ${evidenceDigest}`]
           const searchPlan = planWebSearch(latestUserMessage);
           // An extra attempt, aimed at today: the plan comes from the same rule that decided to ask
           // again, so the search that runs is the search that was chosen, publisher list included.
-          const retryAttempt = typeof input.live_retry === "number" ? input.live_retry : 0;
-          const retryPlan = retryAttempt > 0
-            ? liveFactRetry({ ...liveRetryState(), attempts: retryAttempt - 1, searched: true })
-            : null;
+          // Which attempt this call is, read from the loop's own state: the plan the planner chose
+          // when the query matches it, or, after a resume where that state is gone, the attempt the
+          // turn is owed next. Nothing about it is in the tool input.
+          const askedQuery = String(input.query ?? "").trim();
+          const retryPlan = pendingLiveRetry && pendingLiveRetry.query.trim() === askedQuery
+            ? pendingLiveRetry
+            : askedQuery && askedQuery !== searchPlan.query.trim()
+              ? liveFactRetry({ ...liveRetryState(), attempts: liveRetryAttempts, searched: true })
+              : null;
+          pendingLiveRetry = null;
+          const retryAttempt = retryPlan?.attempt ?? 0;
           const attemptPlan = retryPlan ?? searchPlan;
           // The same rule at the tool boundary: a query that is one generic word, or a word lifted
           // from the sentence with nothing added, is a planning failure and does not run.
