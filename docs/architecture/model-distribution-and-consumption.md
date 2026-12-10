@@ -81,6 +81,11 @@ claude-opus-5.5 وgpt-6-luna، وكلهم ٤٠٢ لحد ما Wallet يتشحن.
 توكن، tier منخفض ومتوسط) مش مسار عام. ده اللي خلاه ياخد مكان «القراءة الطويلة والشغل بالجملة» في
 الجدول فوق.
 
+**سطر واحد لو هيتسأل «يعني إيه فايدته؟»:** مسار deepseek flash هو اللي ياخد القراءة الطويلة
+والتلخيص على نصوص كبيرة (سياق مليون توكن) لأنه أسرع من mimo، ومسار mimo هو اللي ياخد شغل الوكيل
+اللي محتاج خطوات (المزود نفسه بيقول tier متوسط وtool_call). الاتنين مجانيين، فمفيش سبب نختار واحد
+ونسيب التاني.
+
 **اللي اتغير في الحساب:** Groq بقى بيشيل الشغل بالجملة (مفيش سقف يومي)، TokenHarbor بقى عنده ٤
 موديلات مجانية شغالة بسياق مليون توكن، وOpenRouter عنده ٧ موديلات مجانية مقاسة من أصل ١٥ صف بصفر
 سعر (الباقي بين ٤٢٩ ومش شات). ومجموع الموديلات المجانية المقاسة اللي اتشغلت: **١٩ موديل** على ٥
@@ -90,6 +95,31 @@ claude-opus-5.5 وgpt-6-luna، وكلهم ٤٠٢ لحد ما Wallet يتشحن.
 OpenRouter الـreasoning طلعت ٠/٤ لما `max_tokens` كان ٢٠٠، و٤/٤ لما بقى ٩٠٠. مش ضعيفة: بتاكل
 التوكنات في التفكير قبل الجواب. يعني أي `maxTokens` صغير في الراوتر بيقصّر موديلات كويسة ويخليها
 تبان فاشلة.
+
+## ١.ج ميزانية التوكنات بحسب صنف الموديل، مش رقم واحد
+
+اكتشاف من القياس: نفس السؤال رجّع **٠/٤** على ٦ موديلات لما `max_tokens` كان ٢٠٠، و**٤/٤** على
+نفس الستة لما بقى ٩٠٠. السبب إن الموديلات دي بتصرف توكنات في التفكير قبل الجواب، والتفكير بيتحسب
+من نفس الميزانية، فالميزانية الصغيرة بتقطعها في نص الطريق وترجّع فاضي. يعني الراوتر كان بيخلي
+موديلات كويسة تبان مكسورة، **وكمان لوّث كل قياس اتعمل بميزانية صغيرة قبل كده**.
+
+الحل: أرضية بحسب الصنف (`agent/reasoning_budget.ts`)، والأرضية بترفع بس وماتنزّلش:
+
+| الصنف | الأرضية | ليه |
+|---|---|---|
+| موديل بيفكر قبل ما يرد | **١٤٠٠** توكن لأي قرار JSON | السؤال الصغير لوحده استهلك لحد ٦٤٨ توكن تفكير، وبرومبت الـplanner الحقيقي بيفكر أكتر |
+| أي موديل تاني | **٩٠٠** توكن لأي قرار JSON | أصغر ميزانية كل الصفوف المقاسة جابت فيها جواب كامل |
+| طلب عايز أكتر من الأرضية | رقمه هو | الأرضية بترفع بس |
+
+**الموديلات اللي محتاجة هيدروم، مقاسة:** `openai/gpt-oss-120b`، `openai/gpt-oss-safeguard-20b`،
+`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`، `nvidia/nemotron-3.5-lightning:free`،
+`nvidia/nemotron-3-ultra-550b-a55b:free`، `meta/muse-ember-1.1:free`، `~recursive/flint-latest:free`،
+`deepseek-v4-flash:free`، `deepseek-v4.1-flash:free`، `mimo-v2.5:free`، `mimo-v2.6-flash:free`.
+اللي **مش** محتاجها: `gemini-3.5-flash-lite`، `gemini-4-hydrogen`، `qwen/qwen3.8-27b`،
+`openai/gpt-oss-20b`، `agnes-3.0-flash` — دي ردت في ٣٥ توكن.
+
+الأرضية اتطبقت في أربع مواضع في الراوتر: مكالمة الـplanner، إصلاح صيغة الـplanner، مخطّط الـDAG،
+والمراجع. الاختبارات في `agent/reasoning_budget.test.ts` بتثبّت الأرقام دي.
 
 ## ٢. قطع الاستهلاك، كل واحدة برقمها
 
@@ -170,6 +200,16 @@ Groq وOpenRouter قاعدين مسجلين وبيخدموا **صفر** مودي
   into every step, measured at 1751 characters per later step before and 457 after with
   measure_prompt_overhead.ts. The agent-mode cache (cut 2) is still unshipped and saves nothing
   until it ships.
+- Automatic placement is `provider-key-placement` plus `_shared/placement.ts`: a new key is measured,
+  placed by measured latency band, written to `ai_provider_keys` first and only then to `ai_models`,
+  and every model is verified through `suly_service_get_active_provider_key` before a route can reach
+  it. A model whose key does not resolve is disabled again, so the pool cannot hold a model that looks
+  available and answers nothing. `suly_provider_key_placement_settings` holds the auto/manual switch
+  (manual measures and proposes, writes nothing), and `suly_provider_key_placement_notices` holds the
+  record. The sentence a person reads goes through his own conversation, not a screen.
+- The output budget is per model class (1.c): 1400 tokens for a thinking model, 900 for the rest, and
+  a caller asking for more keeps its number. Measured: the same prompt scored 0/4 at 200 tokens and
+  4/4 at 900 on six rows.
 - The free inventory in 1.b is measured, not read from a catalogue: 19 models on 5 providers, each
   called once with the same four-part prompt, only 4/4 rows placed. Note that reasoning models
   (gpt-oss-120b, safeguard-20b, the OpenRouter reasoning rows) score 0/4 at 200 max tokens and 4/4 at

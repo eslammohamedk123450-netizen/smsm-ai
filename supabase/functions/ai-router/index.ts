@@ -45,6 +45,7 @@ import { answerDeniesSearchRan, composeSearchAnswer } from "./agent/search_answe
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
 import { isKeyLevelFailure, recordKeyFailure, resolveModelKey } from "./agent/provider_keys.ts";
+import { maxTokensForModel } from "./agent/reasoning_budget.ts";
 import { resolveRoutingMode } from "./agent/routing_mode.ts";
 import { STAGED_TURN_ERROR, stagedLoopEnabled } from "./agent/staged_flag.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
@@ -2442,7 +2443,7 @@ async function handleRequest(req: Request): Promise<Response> {
     ];
     const dagRequestMessages = providerMessagesForModel(dagMessages, []);
     for (const baseCandidate of dagPlannerCandidates) {
-      const candidate: Candidate = { ...baseCandidate, requestMessages: dagRequestMessages, temperature: 0, maxTokens: 1200, inputTokens: 0, outputTokens: 0, usageStepKey: "dag-planner", usageAttemptNo: 1, personaEnabled: false };
+      const candidate: Candidate = { ...baseCandidate, requestMessages: dagRequestMessages, temperature: 0, maxTokens: maxTokensForModel(baseCandidate.model.model_identifier, 1200), inputTokens: 0, outputTokens: 0, usageStepKey: "dag-planner", usageAttemptNo: 1, personaEnabled: false };
       const ready = await firstReady([candidate], settings.freeRaceTimeoutMs, recordAttempt, countModelStarts, req.signal);
       if (!ready) continue;
       const planned = await collectCandidate(ready, 12000, req.signal);
@@ -3184,7 +3185,10 @@ ${evidenceDigest}`]
         requestMessages,
         personaEnabled: false,
         temperature: 0.1,
-        maxTokens: agentPlannerMaxTokens,
+        // A reasoning model spends output tokens thinking before it answers, and that
+        // thinking counts against this budget. Measured: the same prompt scored 0/4 at
+        // 200 tokens and 4/4 at 900. The floor is per model class, not one number.
+        maxTokens: maxTokensForModel(candidate.model.model_identifier, agentPlannerMaxTokens),
         inputTokens: 0,
         outputTokens: 0,
       });
@@ -3255,7 +3259,7 @@ ${evidenceDigest}`]
                 requestMessages: repairMessages,
                 personaEnabled: false,
                 temperature: 0.1,
-                maxTokens: agentPlannerMaxTokens,
+                maxTokens: maxTokensForModel(baseCandidate.model.model_identifier, agentPlannerMaxTokens),
                 inputTokens: 0,
                 outputTokens: 0,
               }],
@@ -4009,7 +4013,7 @@ ${evidenceDigest}`]
         for (const pool of skipModelReview ? [] : reviewerPools) {
           for (const baseCandidate of pool.candidates) {
             if (agentCancellationObserved || await checkAgentCancellation()) { agentCancellationObserved = true; break; }
-            const candidate: Candidate = { ...baseCandidate, requestMessages: providerMessagesForModel(reviewMessages, []), temperature: 0, maxTokens: 500, inputTokens: 0, outputTokens: 0, personaEnabled: false };
+            const candidate: Candidate = { ...baseCandidate, requestMessages: providerMessagesForModel(reviewMessages, []), temperature: 0, maxTokens: maxTokensForModel(baseCandidate.model.model_identifier, 500), inputTokens: 0, outputTokens: 0, personaEnabled: false };
             const ready = await firstReady([candidate], pool.timeoutMs, recordAttempt, countModelStarts, req.signal);
             if (!ready) continue;
             const collected = await collectCandidate(ready, 2000, req.signal);
