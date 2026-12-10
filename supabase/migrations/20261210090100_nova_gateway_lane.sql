@@ -18,9 +18,9 @@
 -- answered 200 with nine models, and suly-nova-1.0 is one of them.
 --
 -- What it does to the rows it finds:
---   1. routing_group = 'disabled'. The automatic chain only walks 'free_race' (and
---      'paid_fallback' when the owner switches paid fallback on), so the row is never a
---      candidate there, even if paid fallback is turned on later.
+--   1. routing_group = 'free_race', because that is the group the ordinary chain walks and
+--      he wants Nova served by it. Proven on a real turn at 02:49: suly-nova-1.0 answered
+--      from that group with no failed attempt.
 --   2. Deletes any ai_route_model_assignments row for it. Auto routing selects from
 --      assigned models, so an unassigned model cannot be reached even if its group were
 --      changed by hand later.
@@ -65,14 +65,23 @@ begin
     return;
   end if;
 
-  -- 1. The group the automatic chain does not walk. Only the group is written: this
-  --    file has no opinion about whether the row is enabled, and a migration that
-  --    switches a model back on as a side effect is how a model nobody wanted comes back.
-  --    Guarded on the value, so a re-run changes nothing.
+  -- 1. The group the ordinary chain walks, so Nova is reachable by it.
+  --
+  --    This started as 'disabled', on the earlier rule that a gateway model must never be
+  --    reached by the automatic chain. That rule is superseded by evidence: at 02:49 a real
+  --    turn through the app was served by suly-nova-1.0 from routing_group = 'free_race'
+  --    with no failed attempt. Setting it back to 'disabled' would regress a lane that
+  --    works, so this file now sets 'free_race' instead.
+  --
+  --    The money side is his decision and it is made knowingly: Nova is free until 15
+  --    December and paid after, at 21.00 EGP input and 77.00 EGP output per million tokens,
+  --    and the order row carries that in its note. No extra guard is added for it.
+  --
+  --    Guarded on the value, so a re-run writes nothing.
   update public.ai_models
-     set routing_group = 'disabled'
+     set routing_group = 'free_race'
    where id = v_model
-     and routing_group <> 'disabled';
+     and routing_group <> 'free_race';
 
   -- 2. Route assignments are left exactly as they are. The router no longer reads that
   --    table, and the assignment the deploy owner made puts Nova first with the old models
@@ -104,9 +113,8 @@ commit;
 -- Rollback. Exact, and in this order.
 -- ---------------------------------------------------------------------------
 -- begin;
---   -- The routing group is NOT restored to anything: the gateway lane created this row
---   -- with routing_group = 'disabled' and this file sets the same value, so there is
---   -- nothing to undo there and no second value to disagree with.
+--   -- The routing group is left alone by the rollback: 'free_race' is what the ordinary
+--   -- chain needs to serve Nova, and going back to 'disabled' would break a lane that works.
 --   update public.ai_provider_keys
 --      set placement_instruction = null, models = null
 --    where provider_id in (select id from public.ai_providers where base_url = 'https://api.suly.cloud/v1')
@@ -115,5 +123,4 @@ commit;
 -- commit;
 --
 -- The rollback touches only the key's instruction, and only when it is set. It creates
--- nothing, deletes no row and changes no routing group, because this file creates none
--- and sets the group to the value the row already carries.
+-- nothing, deletes no row and changes no routing group.
