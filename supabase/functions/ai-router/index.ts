@@ -4295,7 +4295,21 @@ ${evidenceDigest}`]
     };
     const execute = async (tool: string, input: Record<string, unknown>): Promise<unknown> => {
       const registeredTool = getRegisteredTool(tool);
-      if (!registeredTool || !validateToolInput(registeredTool, input)) {
+      // A skill name is not in the built-in registry. It is resolved by id inside
+      // executeToolImplementation, which validates the skill's own schema and hands it to runSkill, so
+      // the built-in check must not stand in front of it: this gate used to refuse all 114 offered
+      // skills with the same sentence it uses for a tool the model invented, and that is why a turn
+      // could be offered the whole surface, choose the right tool, and still answer "the tool is not
+      // available". The check stays exactly as it was for the built-ins, and a name that is neither a
+      // built-in nor a registered skill still fails here, closed.
+      if (!registeredTool) {
+        const skillRegistry = await loadSkillRegistry();
+        if (!skillRegistry || !skillRegistry.isSkillTool(tool)) {
+          throw new Error("tool_not_registered_or_invalid_input");
+        }
+        return await executeToolImplementation(tool, input);
+      }
+      if (!validateToolInput(registeredTool, input)) {
         throw new Error("tool_not_registered_or_invalid_input");
       }
       if (registeredTool.effect !== "write" || !internalBrainCall || !agentJobId || !agentWorkerId || !agentWorkerAttempt) {
