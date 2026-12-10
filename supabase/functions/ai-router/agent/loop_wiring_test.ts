@@ -237,3 +237,25 @@ Deno.test("wiring: a hold still open after the retries leaves a row, on both bil
     "the chat path still settles without a log, so its retries leave no trace",
   );
 });
+
+// Row 34: a reply that names a model or the company behind it is replaced before it is stored or
+// streamed. The filter itself is well tested in `_shared/identity_filter_test.ts`; what nothing
+// pinned is that the answer actually goes through it on the way out, and that it goes through it
+// with the evidence in hand, or his own vault lines get cut for naming the providers he stores.
+const STORE = new URL("./assistant_message_store.ts", import.meta.url);
+
+Deno.test("wiring: the answer is filtered before it is stored or streamed, and the filter can see the evidence", async () => {
+  const text = await source();
+  check(
+    text.includes("content = filterModelMentions(content, IDENTITY_ANSWER_TEXT, {"),
+    "the hard identity filter no longer runs on the answer that leaves",
+  );
+  const withEvidence = text.split("evidence: agentEvidence.map((entry) => entry.result).join(").length - 1;
+  check(withEvidence >= 2, `only ${withEvidence} call site(s) hand the filter the evidence, so his own vault names get cut`);
+
+  const store = await Deno.readTextFile(STORE);
+  check(
+    store.includes("options.sanitize ?? ((text: string) => filterModelMentions(text, IDENTITY_ANSWER_TEXT).text)"),
+    "the store no longer filters by default, so a caller that forgets to sanitize stores a model name",
+  );
+});
