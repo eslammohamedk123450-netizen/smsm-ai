@@ -1386,7 +1386,7 @@ async function handleRequest(req: Request): Promise<Response> {
       const direct = directCalls.find((row) => row.kind === preRoute.kind);
       const input = direct ? direct.build(latestUserMessage, preRouteContext) : null;
       if (direct && input && await mediaSkillReady(direct.service)) {
-        const stepTask = arabicImage ? "توليد الصورة" : "Generating the picture";
+        const stepTask = arabicImage ? "تجهيز الصورة" : "Preparing the picture";
         const startedAt = Date.now();
         const makePicture = async () => {
           const providerStartedAt = Date.now();
@@ -1481,7 +1481,7 @@ async function handleRequest(req: Request): Promise<Response> {
           steps,
         );
       }
-      steps.push({ task: arabicImage ? "توليد الصورة" : "Generating the image", status: "failed" });
+      steps.push({ task: arabicImage ? "تجهيز الصورة" : "Preparing the picture", status: "failed" });
       return respondDeterministically(
         imageUnavailableReply(arabicImage),
         { billing: null, pre_route: "image" },
