@@ -31,6 +31,8 @@ export default function ProtectedLayout() {
     void readAdmission()
       .then((value) => {
         if (!active) return;
+        // A failed read is not an answer: keep the last one for this account instead of caching it.
+        if (value === null) { setAdmitted(admissionWhileChecking(admissionRef.current, userId)); return; }
         admissionRef.current = { userId, admitted: value };
         setAdmitted(value);
       })
