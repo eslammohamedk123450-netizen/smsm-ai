@@ -196,9 +196,13 @@ begin
   end loop;
 end $$;
 
--- 4. Per-request accounting. Which model served it, and what it cost in units we
---    control. Units are tokens as the provider reported them; there is no price column
---    and there is nothing here a person reads.
+-- 4. Per-request units. The attempts of a turn already have a home: suly_message_model_log,
+--    written by the accounting change on release/v1, records every failed attempt and the
+--    model that served, with its status and error. This table adds only what that one does
+--    not hold: the units the serving model spent, and where it sat in the order. It does
+--    not repeat the attempts, so the two cannot disagree about what happened.
+--    Units are tokens as the provider reported them. No price column, and nothing here is
+--    shown to a person.
 create table if not exists public.suly_request_consumption (
   id uuid primary key default gen_random_uuid(),
   request_id text not null,
@@ -209,7 +213,6 @@ create table if not exists public.suly_request_consumption (
   key_label text,
   units_in integer not null default 0,
   units_out integer not null default 0,
-  fallbacks integer not null default 0,
   served_at timestamptz not null default now()
 );
 
@@ -228,8 +231,7 @@ create or replace function public.suly_service_record_consumption(
   p_provider_id integer,
   p_key_label text,
   p_units_in integer,
-  p_units_out integer,
-  p_fallbacks integer default 0
+  p_units_out integer
 )
 returns uuid
 language plpgsql
@@ -243,17 +245,17 @@ begin
     raise exception 'service role required' using errcode = '42501';
   end if;
   insert into public.suly_request_consumption
-    (request_id, job, position, model_identifier, provider_id, key_label, units_in, units_out, fallbacks)
+    (request_id, job, position, model_identifier, provider_id, key_label, units_in, units_out)
   values
     (p_request_id, p_job, p_position, p_model_identifier, p_provider_id, p_key_label,
-     coalesce(p_units_in, 0), coalesce(p_units_out, 0), coalesce(p_fallbacks, 0))
+     coalesce(p_units_in, 0), coalesce(p_units_out, 0))
   returning id into v_id;
   return v_id;
 end;
 $$;
 
-revoke all on function public.suly_service_record_consumption(text, text, integer, text, integer, text, integer, integer, integer) from public;
-grant execute on function public.suly_service_record_consumption(text, text, integer, text, integer, text, integer, integer, integer) to service_role;
+revoke all on function public.suly_service_record_consumption(text, text, integer, text, integer, text, integer, integer) from public;
+grant execute on function public.suly_service_record_consumption(text, text, integer, text, integer, text, integer, integer) to service_role;
 
 commit;
 
@@ -261,7 +263,7 @@ commit;
 -- Rollback. Exact, and in this order.
 -- ---------------------------------------------------------------------------
 -- begin;
---   drop function if exists public.suly_service_record_consumption(text, text, integer, text, integer, text, integer, integer, integer);
+--   drop function if exists public.suly_service_record_consumption(text, text, integer, text, integer, text, integer, integer);
 --   drop table if exists public.suly_request_consumption;
 --   drop function if exists public.suly_service_model_order(text);
 --   drop table if exists public.suly_model_order;
