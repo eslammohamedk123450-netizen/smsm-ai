@@ -3758,8 +3758,12 @@ async function handleRequest(req: Request): Promise<Response> {
         ...(step > 0
           ? [
               "A tool has already run. Answer from the tool results in the conversation, not from memory or assumption.",
-              "If the sources digest says NO USABLE SOURCE, tell the user plainly that the search returned nothing usable for this question and that you cannot confirm a live figure. Never answer a live-fact question from memory in that case.",
-              "Never tell the user the platform has no internet connection or no live access. It has both; the search simply returned nothing usable for this question. That is the only permitted framing of a failed search.",
+              ...(shouldSearchWeb
+                ? [
+                  "If the sources digest says NO USABLE SOURCE, tell the user plainly that the search returned nothing usable for this question and that you cannot confirm a live figure. Never answer a live-fact question from memory in that case.",
+                  "Never tell the user the platform has no internet connection or no live access. It has both; the search simply returned nothing usable for this question. That is the only permitted framing of a failed search.",
+                ]
+                : []),
               // What he called "آخر معلومة متاحة عندي ... هتحتاج تدور من مصدر تاني": the model covered a
               // thin digest by talking about its own knowledge and sending him elsewhere. When the
               // sources carry items, those items are the answer, with what happened in each.
@@ -4534,6 +4538,16 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           // A skill's result goes to the planner the same way, in the step note, bounded once.
           let skillSerialized = "null";
           try { skillSerialized = JSON.stringify(result ?? null); } catch { skillSerialized = "[result could not be serialized]"; }
+          // The same result also joins the turn's evidence, because the evidence list is what the
+          // reviewer, the summarizer and the honesty notes read: a skill result that only reached the
+          // planner left the reviewer looking at an empty evidence list, and it approved a refusal
+          // that said no tool had returned anything while vault.list had just returned the vault.
+          const bounded = boundEvidenceResult(tool, skillSerialized, agentEvidenceChars);
+          if (bounded.truncated) evidenceTruncated = true;
+          if (bounded.entry) {
+            agentEvidence.push(bounded.entry);
+            agentEvidenceChars += bounded.entry.result.length;
+          }
           const room = Math.max(0, SKILL_RESULTS_BUDGET - skillResultsChars);
           if (room <= 0) return;
           // A cut result is marked as cut, in a shape the model can see: a listing that fits is the
