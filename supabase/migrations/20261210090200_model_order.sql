@@ -43,7 +43,7 @@ begin;
 create table if not exists public.suly_model_order (
   id uuid primary key default gen_random_uuid(),
   job text not null default '*',
-  position integer not null check (position > 0),
+  order_position integer not null check (order_position > 0),
   model_identifier text not null,
   provider_id integer references public.ai_providers (id),
   enabled boolean not null default true,
@@ -56,11 +56,11 @@ create table if not exists public.suly_model_order (
 );
 
 create index if not exists suly_model_order_lookup
-  on public.suly_model_order (job, position);
+  on public.suly_model_order (job, order_position);
 
--- One row per (job, position, start): re-running this file cannot double a slot.
+-- One row per (job, order_position, start): re-running this file cannot double a slot.
 create unique index if not exists suly_model_order_slot
-  on public.suly_model_order (job, position, active_from);
+  on public.suly_model_order (job, order_position, active_from);
 
 alter table public.suly_model_order enable row level security;
 
@@ -70,7 +70,7 @@ comment on table public.suly_model_order is
 -- 2. The resolver. The only place an order is read.
 create or replace function public.suly_service_model_order(p_job text default '*')
 returns table (
-  position integer,
+  order_position integer,
   model_identifier text,
   provider_id integer,
   provider_name text
@@ -88,16 +88,16 @@ as $$
        and o.active_from <= n.at
        and (o.active_until is null or n.at < o.active_until)
   ),
-  -- A job-specific row beats the shared one on the same position.
+  -- A job-specific row beats the shared one on the same slot.
   ranked as (
-    select a.*, row_number() over (partition by a.position order by a.exact desc) as rn
+    select a.*, row_number() over (partition by a.order_position order by a.exact desc) as rn
       from applicable a
   )
-  select r.position, r.model_identifier, r.provider_id, p.name
+  select r.order_position, r.model_identifier, r.provider_id, p.name
     from ranked r
     left join public.ai_providers p on p.id = r.provider_id
    where r.rn = 1
-   order by r.position;
+   order by r.order_position;
 $$;
 
 revoke all on function public.suly_service_model_order(text) from public;
@@ -130,13 +130,13 @@ begin
   select id into v_gemini from public.ai_providers where provider_type = 'gemini' order by id limit 1;
 
   -- Window one: Nova alone, free, until the gateway's own date.
-  insert into public.suly_model_order (job, position, model_identifier, provider_id, enabled, active_from, active_until, note)
+  insert into public.suly_model_order (job, order_position, model_identifier, provider_id, enabled, active_from, active_until, note)
   values ('*', 1, 'suly-nova-1.0', v_nova, true, '2026-12-10T00:00:00+02:00', '2026-12-15T00:00:00+02:00',
           'The only model in the order, by his instruction. Free in this window: the gateway''s own docs page says it is free until 15 December.')
-  on conflict (job, position, active_from) do nothing;
+  on conflict (job, order_position, active_from) do nothing;
 
   -- Window two: Nova alone, and paid from the 15th at the gateway's own figures.
-  insert into public.suly_model_order (job, position, model_identifier, provider_id, enabled, active_from, active_until, note)
+  insert into public.suly_model_order (job, order_position, model_identifier, provider_id, enabled, active_from, active_until, note)
   values
     ('*', 1, 'suly-nova-1.0', v_nova, true, '2026-12-15T00:00:00+02:00', null,
      'On 15 December Nova stops being free and starts costing: 21.00 EGP per million input tokens and 77.00 EGP per million output tokens, the gateway''s own published figures. It is still the only model in the order, by his instruction.'),
@@ -145,7 +145,7 @@ begin
      'Switched off by his instruction ("Nova only"). A free TokenHarbor route, ready if he asks for a fallback.'),
     ('*', 3, 'minimax-m4', v_tokenharbor, false, '2026-12-15T00:00:00+02:00', null,
      'Switched off, and also unresolved: the gateway he meant serves no identifier called MiniMax, and TokenHarbor has no :free identifier for this one. Do not switch it on without his word on which model it is.')
-  on conflict (job, position, active_from) do nothing;
+  on conflict (job, order_position, active_from) do nothing;
 
   -- The rest of the measured free pool: rows kept, all switched off.
   v_position := 3;
@@ -172,9 +172,9 @@ begin
     ) as t(identifier, provider_id, note)
   loop
     v_position := v_position + 1;
-    insert into public.suly_model_order (job, position, model_identifier, provider_id, enabled, active_from, active_until, note)
+    insert into public.suly_model_order (job, order_position, model_identifier, provider_id, enabled, active_from, active_until, note)
     values ('*', v_position, r.identifier, r.provider_id, false, '2026-12-15T00:00:00+02:00', null, r.note)
-    on conflict (job, position, active_from) do nothing;
+    on conflict (job, order_position, active_from) do nothing;
   end loop;
 end $$;
 
@@ -189,7 +189,7 @@ create table if not exists public.suly_request_consumption (
   id uuid primary key default gen_random_uuid(),
   request_id text not null,
   job text,
-  position integer,
+  order_position integer,
   model_identifier text not null,
   provider_id integer,
   key_label text,
@@ -208,7 +208,7 @@ alter table public.suly_request_consumption enable row level security;
 create or replace function public.suly_service_record_consumption(
   p_request_id text,
   p_job text,
-  p_position integer,
+  p_order_position integer,
   p_model_identifier text,
   p_provider_id integer,
   p_key_label text,
@@ -227,9 +227,9 @@ begin
     raise exception 'service role required' using errcode = '42501';
   end if;
   insert into public.suly_request_consumption
-    (request_id, job, position, model_identifier, provider_id, key_label, units_in, units_out)
+    (request_id, job, order_position, model_identifier, provider_id, key_label, units_in, units_out)
   values
-    (p_request_id, p_job, p_position, p_model_identifier, p_provider_id, p_key_label,
+    (p_request_id, p_job, p_order_position, p_model_identifier, p_provider_id, p_key_label,
      coalesce(p_units_in, 0), coalesce(p_units_out, 0))
   returning id into v_id;
   return v_id;

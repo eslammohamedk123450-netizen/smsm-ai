@@ -49,18 +49,18 @@ create trigger suly_route_assignments_deprecated
 -- order table and nothing else, and it exists so the screen never needs the deprecated
 -- table to draw a lane.
 create or replace function public.suly_admin_route_order()
-returns table (job text, position integer, model_id integer, model_identifier text)
+returns table (job text, order_position integer, model_id integer, model_identifier text)
 language sql
 stable security definer
 set search_path to 'pg_catalog', 'public'
 as $$
-  select o.job, o.position, m.id, o.model_identifier
+  select o.job, o.order_position, m.id, o.model_identifier
     from public.suly_model_order o
     left join public.ai_models m on m.model_identifier = o.model_identifier
    where o.enabled
      and o.active_from <= now()
      and (o.active_until is null or now() < o.active_until)
-   order by o.job, o.position;
+   order by o.job, o.order_position;
 $$;
 
 revoke all on function public.suly_admin_route_order() from public;

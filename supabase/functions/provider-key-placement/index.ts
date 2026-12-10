@@ -253,10 +253,10 @@ async function handle(request: Request): Promise<Response> {
     // What the lane is holding now, read from the order itself. There is no second
     // table to ask: suly_service_model_order is the only place an order comes from.
     const { data: current } = await supabase.rpc("suly_service_model_order", { p_job: role });
-    const rows = (current ?? []) as Array<{ position?: number; model_identifier?: string }>;
+    const rows = (current ?? []) as Array<{ order_position?: number; model_identifier?: string }>;
     const holder = rows
       .map((row) => ({
-        priority: Number(row.position ?? 999),
+        priority: Number(row.order_position ?? 999),
         identifier: String(row.model_identifier ?? ""),
       }))
       .find((candidate) => candidate.identifier.length > 0 && !newIdentifiers.has(candidate.identifier));
@@ -327,11 +327,11 @@ async function handle(request: Request): Promise<Response> {
         .from("suly_model_order")
         .delete()
         .eq("job", role)
-        .eq("position", placement.priority)
+        .eq("order_position", placement.priority)
         .is("active_until", null);
       await supabase.from("suly_model_order").insert({
         job: role,
-        position: placement.priority,
+        order_position: placement.priority,
         model_identifier: placement.identifier,
         provider_id: providerId,
         enabled: true,

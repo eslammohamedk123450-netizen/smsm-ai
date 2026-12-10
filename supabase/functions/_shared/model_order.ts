@@ -14,10 +14,11 @@
 
 export interface OrderRow {
   job: string;
-  position: number;
+  orderPosition: number;
   modelIdentifier: string;
   enabled: boolean;
   activeFrom: string;
+  /** The table column is order_position: `position` is a reserved word in Postgres. */
   /** Null means it keeps applying until someone changes it. */
   activeUntil: string | null;
 }
@@ -37,12 +38,12 @@ export function activeOrder(rows: readonly OrderRow[], job: string, at: Date): O
     return Number.isNaN(until) ? false : at.getTime() < until;
   });
 
-  const byPosition = new Map<number, OrderRow>();
+  const bySlot = new Map<number, OrderRow>();
   for (const row of applicable) {
-    const held = byPosition.get(row.position);
-    if (!held || (held.job === "*" && row.job === job)) byPosition.set(row.position, row);
+    const held = bySlot.get(row.orderPosition);
+    if (!held || (held.job === "*" && row.job === job)) bySlot.set(row.orderPosition, row);
   }
-  return [...byPosition.values()].sort((a, b) => a.position - b.position);
+  return [...bySlot.values()].sort((a, b) => a.orderPosition - b.orderPosition);
 }
 
 /** Just the identifiers, in the order they should be tried. */

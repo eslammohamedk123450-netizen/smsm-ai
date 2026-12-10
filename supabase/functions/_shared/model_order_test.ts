@@ -9,12 +9,12 @@ function assert(value: unknown, message: string): asserts value {
 const SWITCH = "2026-12-16T00:00:00+02:00";
 
 const rows: OrderRow[] = [
-  { job: "*", position: 1, modelIdentifier: "deepseek-v4.1-flash:free", enabled: true, activeFrom: "2026-12-10T00:00:00+02:00", activeUntil: SWITCH },
-  { job: "*", position: 2, modelIdentifier: "mimo-v2.6-flash:free", enabled: true, activeFrom: "2026-12-10T00:00:00+02:00", activeUntil: SWITCH },
-  { job: "*", position: 1, modelIdentifier: "suly-nova-1.0", enabled: true, activeFrom: SWITCH, activeUntil: null },
-  { job: "*", position: 2, modelIdentifier: "deepseek-v4.1-flash:free", enabled: true, activeFrom: SWITCH, activeUntil: null },
-  { job: "*", position: 3, modelIdentifier: "minimax-m4", enabled: false, activeFrom: SWITCH, activeUntil: null },
-  { job: "*", position: 4, modelIdentifier: "mimo-v2.6-flash:free", enabled: true, activeFrom: SWITCH, activeUntil: null },
+  { job: "*", orderPosition: 1, modelIdentifier: "deepseek-v4.1-flash:free", enabled: true, activeFrom: "2026-12-10T00:00:00+02:00", activeUntil: SWITCH },
+  { job: "*", orderPosition: 2, modelIdentifier: "mimo-v2.6-flash:free", enabled: true, activeFrom: "2026-12-10T00:00:00+02:00", activeUntil: SWITCH },
+  { job: "*", orderPosition: 1, modelIdentifier: "suly-nova-1.0", enabled: true, activeFrom: SWITCH, activeUntil: null },
+  { job: "*", orderPosition: 2, modelIdentifier: "deepseek-v4.1-flash:free", enabled: true, activeFrom: SWITCH, activeUntil: null },
+  { job: "*", orderPosition: 3, modelIdentifier: "minimax-m4", enabled: false, activeFrom: SWITCH, activeUntil: null },
+  { job: "*", orderPosition: 4, modelIdentifier: "mimo-v2.6-flash:free", enabled: true, activeFrom: SWITCH, activeUntil: null },
 ];
 
 Deno.test("before December 16 the free models carry general traffic", () => {
@@ -43,7 +43,7 @@ Deno.test("every service reads the same list, and a job-specific row still wins 
 
   const withOverride: OrderRow[] = [
     ...rows,
-    { job: "worker", position: 2, modelIdentifier: "gpt-oss-120b", enabled: true, activeFrom: SWITCH, activeUntil: null },
+    { job: "worker", orderPosition: 2, modelIdentifier: "gpt-oss-120b", enabled: true, activeFrom: SWITCH, activeUntil: null },
   ];
   const workerOverride = orderedIdentifiers(withOverride, "worker", at);
   const chatUnchanged = orderedIdentifiers(withOverride, "chat", at);
@@ -53,6 +53,6 @@ Deno.test("every service reads the same list, and a job-specific row still wins 
 
 Deno.test("a position holds one model, never two", () => {
   const order = activeOrder(rows, "chat", new Date("2026-12-20T12:00:00+02:00"));
-  const positions = order.map((row) => row.position);
+  const positions = order.map((row) => row.orderPosition);
   assert(new Set(positions).size === positions.length, "one model per position");
 });

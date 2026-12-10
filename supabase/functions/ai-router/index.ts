@@ -1760,7 +1760,7 @@ async function handleRequest(req: Request): Promise<Response> {
   }
   const orderedRouteAssignments: RouteModelAssignment[] = [];
   ROUTE_ROLES.forEach((role, index) => {
-    const rows = (orderResults[index]?.data ?? []) as Array<{ position?: number; model_identifier?: string; provider_id?: number | null }>;
+    const rows = (orderResults[index]?.data ?? []) as Array<{ order_position?: number; model_identifier?: string; provider_id?: number | null }>;
     for (const row of rows) {
       const identifier = String(row.model_identifier ?? "");
       if (!identifier) continue;
@@ -1769,7 +1769,7 @@ async function handleRequest(req: Request): Promise<Response> {
       orderedRouteAssignments.push({
         route_role: role,
         model_id: model.id,
-        priority: Number(row.position ?? 0),
+        priority: Number(row.order_position ?? 0),
         enabled: true,
       });
     }
