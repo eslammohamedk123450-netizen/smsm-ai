@@ -93,3 +93,21 @@ Deno.test("no freshness instruction invites a knowledge cutoff or another source
     if (!text.includes("never tell the person to look elsewhere")) throw new Error("must forbid sending the person elsewhere");
   }
 });
+
+Deno.test("spent retries on a stale live figure put the number first, its date second", () => {
+  const text = buildFreshnessInstruction({ date: "2026-12-09", clear: true }, "2026-12-10", { liveRetryExhausted: true });
+  if (!text.includes("2026-12-09")) throw new Error("the figure's own date must be stated");
+  if (!text.includes("the newest figure you have first, then its date in the same sentence")) {
+    throw new Error("the order must be figure, then date, then what is missing");
+  }
+  if (!text.includes("could not be confirmed")) throw new Error("what it could not get must be said");
+  if (!text.includes("one short paragraph")) throw new Error("the answer shape must be one short paragraph");
+  if (!text.includes("Do not open with the caveat")) throw new Error("the caveat must not lead");
+  if (!text.includes("do not describe the searches you ran")) throw new Error("the attempts are not the answer");
+  if (/knowledge cutoff/i.test(text.split("Never state a knowledge cutoff")[0] ?? "")) throw new Error("unexpected cutoff wording");
+});
+
+Deno.test("an unexhausted stale figure keeps the plain dated instruction", () => {
+  const text = buildFreshnessInstruction({ date: "2026-12-09", clear: true }, "2026-12-10");
+  if (text.includes("one short paragraph")) throw new Error("the exhausted shape leaked into the ordinary case");
+});

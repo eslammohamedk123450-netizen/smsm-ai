@@ -22,7 +22,11 @@ export const daysBetween = (from: string, to: string): number => {
 const NO_CUTOFF_OR_ELSEWHERE =
   " Never state a knowledge cutoff or the limits of your own knowledge, and never tell the person to look elsewhere for what these sources already give: report what they say.";
 
-export const buildFreshnessInstruction = (newest: SourceDate | null, today: string): string => {
+export const buildFreshnessInstruction = (
+  newest: SourceDate | null,
+  today: string,
+  options: { liveRetryExhausted?: boolean } = {},
+): string => {
   if (!newest) {
     return `Today is ${today}. No source in the tool results states a date. Do not present any figure as today's or as the latest; say that the sources did not state a date.${NO_CUTOFF_OR_ELSEWHERE}`;
   }
@@ -32,6 +36,13 @@ export const buildFreshnessInstruction = (newest: SourceDate | null, today: stri
   }
   const ambiguity = newest.clear ? "" : " (that date was written numerically, so it could read as month/day)";
   const dayWord = age === 1 ? "day" : "days";
+  if (options.liveRetryExhausted) {
+    // He asked for a figure that changes hourly and every attempt came back older than today. The
+    // answer still has to be worth reading: the number he wants is the first thing in it, its date
+    // second, and what could not be got third, in one paragraph. Leading with the caveat, or listing
+    // the attempts, is what made the live answer useless while staying honest.
+    return `Today is ${today}. The figure in the tool results is dated ${newest.date}${ambiguity}, ${age} ${dayWord} before today, and no search could establish today's. Answer in one short paragraph in his dialect, in this order: the newest figure you have first, then its date in the same sentence, then one short sentence saying today's figure could not be confirmed. One date per figure, and it is the source's own: do not write today's date anywhere in the answer. Do not open with the caveat, do not describe the searches you ran, do not describe the figure as today's or as the latest, and do not add any other caveat.${NO_CUTOFF_OR_ELSEWHERE}`;
+  }
   return `Today is ${today}. The newest source in the tool results is dated ${newest.date}${ambiguity}, ${age} ${dayWord} before today. Name that date inside your own sentence, in the language of the answer, for example "بحسب بيانات البنك المركزي بتاريخ ${newest.date}". Do not describe the figure as today's, as the latest update, or as current. If the user asked for today's figure and the sources cannot establish it, say plainly that you could not confirm today's figure and give the dated figure you found.${NO_CUTOFF_OR_ELSEWHERE}`;
 };
 

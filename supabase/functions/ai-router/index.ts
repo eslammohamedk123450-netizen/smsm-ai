@@ -3493,6 +3493,17 @@ async function handleRequest(req: Request): Promise<Response> {
       return rows;
     };
     const newestEvidenceDate = (): SourceDate | null => newestEvidenceDateFromEvidence(agentEvidence);
+    // A live-fact turn may not answer on a stale page. The rule itself is in agent/live_retry.ts; what
+    // lives here is the turn's state: how many extra searches it has spent, and whether one ran.
+    let liveRetryAttempts = 0;
+    const liveRetryState = () => ({
+      request: latestUserMessage,
+      today: todayInCairo(),
+      newest: newestEvidenceDate(),
+      attempts: liveRetryAttempts,
+      searched: agentEvidence.some((entry) => entry.tool === "web.search"),
+    });
+    const nextLiveRetry = (): LiveRetryPlan | null => (shouldSearchWeb ? liveFactRetry(liveRetryState()) : null);
     // The sources block lives in agent/evidence_digest.ts: order, excerpt length and the headline-only
     // rule are decided there, where they can be read and tested without the whole request.
     const describeEvidenceSources = (): string => buildEvidenceDigest(agentEvidence);
@@ -3528,6 +3539,14 @@ async function handleRequest(req: Request): Promise<Response> {
         if (gate.kind === "ask") return { action: "clarify" as const, question: gate.question };
         return { action: "tool" as const, tool: "web.search", input: { query: latestUserMessage } };
       }
+      // A figure that changes hourly is not answered by yesterday's page. When the search came back
+      // with nothing dated today, the turn asks again before it is allowed to answer at all: the
+      // planner is not consulted, because "give the dated figure you found" is exactly the answer
+      // that made «سعر الدولار النهاردة في مصر؟» useless while staying honest.
+      const liveRetry = step > 0 ? nextLiveRetry() : null;
+      if (liveRetry) {
+        return { action: "tool" as const, tool: "web.search", input: { query: liveRetry.query, live_retry: liveRetry.attempt } };
+      }
       const evidenceDigest = step > 0 ? describeEvidenceSources() : "";
       // Prefix caching, done properly: a prompt is a cacheable prefix only up to
       // its first difference, and the system message is the first thing sent. So
@@ -3560,7 +3579,9 @@ async function handleRequest(req: Request): Promise<Response> {
               // sources carry items, those items are the answer, with what happened in each.
               "When the sources carry items dated inside the window the person asked about, those items are the answer: say what happened in each one, with its date and its outlet. Do not open by describing the limits of your own knowledge, do not state a knowledge cutoff, and do not send the person to another source for what these sources already give. An item the digest marks as headline only is reported as a headline, not padded.",
               "When sources disagree, use the most recent one and ignore older figures.",
-              buildFreshnessInstruction(newestEvidenceDate(), todayInCairo()),
+              buildFreshnessInstruction(newestEvidenceDate(), todayInCairo(), {
+                liveRetryExhausted: shouldSearchWeb && liveFactExhausted(liveRetryState()),
+              }),
               ...(evidenceDigest
                 ? [`Sources the tool returned, in the order the provider ranked them, most relevant first (date | outlet | headline | what the source says | url). The first three rows carry the full text of the source, the rest a headline and one sentence. Use the newest dated figure and name its date in the answer. For a question about what happened today or this week, every item you report carries its date and the outlet it came from, and an item marked undated is described as undated, never as recent:
 ${evidenceDigest}`]
@@ -4009,14 +4030,24 @@ ${evidenceDigest}`]
           // The provider is given the subject, not the instruction: the whole sentence as a query
           // returns whatever the filler words match, which is how a bitcoin price came back as a hymn.
           const searchPlan = planWebSearch(latestUserMessage);
+          // An extra attempt, aimed at today: the plan comes from the same rule that decided to ask
+          // again, so the search that runs is the search that was chosen, publisher list included.
+          const retryAttempt = typeof input.live_retry === "number" ? input.live_retry : 0;
+          const retryPlan = retryAttempt > 0
+            ? liveFactRetry({ ...liveRetryState(), attempts: retryAttempt - 1, searched: true })
+            : null;
+          const attemptPlan = retryPlan ?? searchPlan;
           // The same rule at the tool boundary: a query that is one generic word, or a word lifted
           // from the sentence with nothing added, is a planning failure and does not run.
-          if (!isConcreteSearchQuery(searchPlan.query)) return { status: "failed", reason: "search_query_not_concrete" };
-          const searchResult = await runTavilySearch(apiKey, searchPlan.query, searchPlan.timeRange, {
-            news: searchPlan.news,
-            domains: searchPlan.domains,
-            windowDays: searchPlan.windowDays,
+          if (!isConcreteSearchQuery(attemptPlan.query)) return { status: "failed", reason: "search_query_not_concrete" };
+          const searchResult = await runTavilySearch(apiKey, attemptPlan.query, attemptPlan.timeRange, {
+            news: attemptPlan.news,
+            domains: attemptPlan.domains,
+            windowDays: attemptPlan.windowDays,
           });
+          // The attempt is spent whichever way the search went: the cap is on searches made, not on
+          // searches that happened to be useful.
+          if (retryAttempt > 0) liveRetryAttempts = retryAttempt;
           const searchRows = Array.isArray(searchResult.results) ? searchResult.results : [];
           const searchAnswer = typeof searchResult.answer === "string" ? searchResult.answer : "";
           // A provider that answered with nothing usable is a failed search, not a
@@ -4647,6 +4678,13 @@ ${evidenceDigest}`]
       // date anywhere in the pile: that is how a today-dated noise page ended up
       // printed next to an eight-day-old rate. No matching row, no clause.
       const sourceDate = dateOfUsedRow(content, evidenceRows());
+      // One date per figure, and it is the source's. An answer that names the source's date and then
+      // says "ما عنديش بيانات لغاية 10 ديسمبر" reads as two clocks for one figure; the second one is
+      // removed here, before the note below decides whether a date is missing at all.
+      if (sourceDate) {
+        const single = dropSecondClock(content, sourceDate.date);
+        if (single.changed) content = single.text;
+      }
       if (sourceDate && extractSourceDate(content) === "") {
         // A numeric-only date is still stated, but flagged, because 01/12/2026
         // could be 1 December or 12 January.
@@ -5552,5 +5590,7 @@ import { productChoices } from "./agent/product_choices.ts";
 import { chatRouteCanWrite, deliveredFile, deliverViaSkill, fileRouteInstruction, guardFileClaims, hasSandboxLink, isArabic, removeSandboxLinks, requestedFileKind, type RealFile } from "./file_delivery.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
 import { buildEvidenceDigest } from "./agent/evidence_digest.ts";
+import { liveFactExhausted, liveFactRetry, type LiveRetryPlan } from "./agent/live_retry.ts";
+import { dropSecondClock } from "./agent/single_date.ts";
 import { boundEvidenceResult, evidenceIssues, honestyNotes } from "./agent/evidence_state.ts";
 import { parseReviewerVerdict } from "./agent/review_verdict.ts";
