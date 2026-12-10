@@ -148,6 +148,16 @@ Deno.test("row 31: evidence cut for a prompt stays valid JSON, is marked, and th
 
   const source = await Deno.readTextFile(ROUTER);
   assert(!source.includes("JSON.stringify(agentEvidence).slice("), "a prompt still slices the serialized evidence");
+  // The refusal gate was the fourth prompt to slice it, added after the first two were fixed. Name the
+  // call and read the arguments it is actually given, so the slice cannot come back under another name.
+  const guardSites = source.split("guardRefusalTurn({").slice(1);
+  assert(guardSites.length > 0, "the refusal gate is gone, so this check proves nothing");
+  for (const site of guardSites) {
+    const close = site.indexOf("});");
+    const args = close > 0 ? site.slice(0, close) : site.slice(0, 3000);
+    assert(!args.includes("JSON.stringify(agentEvidence).slice("), "a refusal gate is given sliced evidence");
+  }
+  assert(guardSites[0].slice(0, 3000).includes('evidence: agentEvidence.length > 0 ? evidenceBlock.text : ""'), "the refusal gate is not given the shared evidence block");
   assert(source.includes("const evidenceBlock = evidencePromptBlock(agentEvidence);"), "the prompts do not share one bounded evidence block");
   assert(source.includes("if (evidenceBlock.truncated) evidenceTruncated = true;"), "a cut for a prompt does not reach the answer");
   assertEquals(source.split("${evidenceGap}").length - 1, 3, "a prompt that carries evidence is not told about the cut");

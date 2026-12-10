@@ -5238,7 +5238,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // A refusal is settled with the turn's own tool results in hand. Without them this gate
         // swapped an answer it could not see for a canned sentence, which is how a turn that had
         // just read the vault refused to talk about it.
-        evidence: agentEvidence.length > 0 ? JSON.stringify(agentEvidence).slice(0, 16000) : "",
+        // The same bounded block the answer's own prompts read: whole results, and a marked cut
+        // when they do not fit. Sliced JSON here handed the gate an unreadable payload and dropped
+        // the rest of the evidence, which is how a turn that had just read the vault was settled as
+        // a refusal it was not.
+        evidence: agentEvidence.length > 0 ? evidenceBlock.text : "",
       });
       if (refusal.outcome) {
         content = refusal.text;
