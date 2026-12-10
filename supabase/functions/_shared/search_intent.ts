@@ -72,6 +72,18 @@ function questionFor(word: string, known: string[]): string {
   }
 }
 
+/**
+ * A question whose answer changes: a price, a place, a time, availability, a score, a version, news.
+ * A tools-free answer to one of these is the model's memory presented as today's fact, so the loop
+ * says it could not check instead of answering.
+ */
+const CHANGES = /(?:سعر|أسعار|اسعار|بكام|ثمن|مواعيد|ميعاد|مفتوح|مقفول|متاح|متوفر|أقرب|اقرب|مكان|عنوان|فين|نتيجة|ترتيب|نسخة|إصدار|اصدار|طقس|أخبار|اخبار|حجز|بورصة|سهم|سعر الصرف|\bprice|\bcost\b|\bwhere\b|\bnear(?:est)?\b|\bopen\b|\bavailable\b|\bscore\b|\bversion\b|\bweather\b|\bnews\b|\bhours\b|\baddress\b)/iu;
+
+/** True when answering this from memory would be presenting an old fact as a current one. */
+export function needsLiveCheck(request: string): boolean {
+  return CHANGES.test(request.normalize("NFKC"));
+}
+
 export type SearchIntent =
   | { kind: "search" }
   | { kind: "ask"; question: string; word: string }

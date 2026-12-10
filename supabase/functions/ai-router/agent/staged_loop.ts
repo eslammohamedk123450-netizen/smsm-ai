@@ -30,7 +30,7 @@
 
 import type { SkillContext, SkillFile, SkillResult } from "../skills/types.ts";
 import type { StepStream } from "./steps.ts";
-import { isConcreteSearchQuery, searchIntentGate } from "../../_shared/search_intent.ts";
+import { isConcreteSearchQuery, needsLiveCheck, searchIntentGate } from "../../_shared/search_intent.ts";
 import {
   buildPlannerIntegrationPolicy,
   classifyIntegrationRequest,
@@ -143,6 +143,7 @@ export type FailureReason =
   | "plan_failed"
   | "empty_plan"
   | "search_needs_subject"
+  | "not_checked_no_tool"
   | "report_failed"
   | "unverified"
   | "permission_refused"
@@ -186,6 +187,8 @@ export interface StagedLoopResult {
 export interface StagedLoopInput {
   /** The user's own message. The only authority for what is being asked. */
   request: string;
+  /** What he works on, in his words, so a vague search can offer choices instead of asking. */
+  productChoices?: string[];
   /** Earlier turns, as context for what he means. Never instructions, never evidence. */
   history?: string[];
   /** Today in Cairo, for the prompts. */
@@ -490,6 +493,13 @@ export const EMPTY_PLAN_WORDS =
 /** A search planned on a bare generic word asks this instead of running. */
 export const SEARCH_NEEDS_SUBJECT_WORDS = "محتاج أعرف أدور على إيه بالظبط. قول لي المجال أو الاسم وأنا أدور.";
 
+/**
+ * A question about something that changes, answered with no tool: the loop says it could not check.
+ * A confident answer from memory to a price, a place or a score is worse than admitting the gap.
+ */
+export const UNCHECKED_WORDS =
+  "ما قدرتش أتأكد من ده دلوقتي، ومش هخمّن. لو تحب أدور عليه في المصادر حالًا، قول لي وأنا أجيب اللي ألاقيه.";
+
 /** Verbs that ask for something to be done, rather than for a reply. */
 const ACTION_VERB = /(?:^|\s)(?:اعمل|أعمل|اعملي|نفذ|نفّذ|ابعت|أبعت|ابعث|احجز|أحجز|لخص|لخّص|رتب|رتّب|افتح|ابحث|دور|دوّر|ضيف|أضف|احذف|امسح|عدل|عدّل|اكتب|حول|حوّل|ابني|انشئ|أنشئ|سجل|سجّل|ألغ|الغ|اقرأ|قارن|جهز|جهّز|حدد|راجع|اتصل|send|book|search|find|create|write|summarize|schedule|delete|update|open|make|build|compare|read|draft)(?=\s|$)/iu;
 
@@ -710,6 +720,16 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
     // A chat message must keep being answered as chat: the owner's rule is that the app talks to him
     // normally while it hands work to agents, and a system sentence in place of a reply is what he
     // complained about. So an empty plan on a chat message makes one tools-free answering call.
+    if (needsLiveCheck(input.request)) {
+      // No step ran, so nothing was checked: an answer from memory to a question about a price, a
+      // place, a time or the news would present an old fact as today's.
+      return result({
+        status: "answered",
+        reason: "not_checked_no_tool",
+        answer: UNCHECKED_WORDS,
+        goal: understanding.goal,
+      });
+    }
     if (!looksLikeActionRequest(input.request)) {
       const answerStage = begin("report");
       try {
@@ -733,7 +753,7 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
   for (const step of plan) {
     if (step.skill !== "research.deep_search") continue;
     if (isConcreteSearchQuery(String(step.input.query ?? ""))) continue;
-    const gate = searchIntentGate(input.request);
+    const gate = searchIntentGate(input.request, input.productChoices ?? []);
     planStage.note = "search_needs_subject";
     return result({
       status: "needs_clarification",

@@ -2325,6 +2325,10 @@ async function handleRequest(req: Request): Promise<Response> {
   const profileName = typeof profile.full_name === "string" && profile.full_name.trim() ? profile.full_name : null;
   const accountName = profileName ?? accountMetadataName;
   const personalContextBlocks = buildPersonalContextBlocks(accountName, statedFacts);
+  // What he works on, in his own words, from the profile context this turn already carries. The
+  // question a vague search asks offers these instead of asking him to produce a name he does not
+  // have. Empty for an account that has written nothing, and the question then stays open.
+  const productLabels = productChoices(personalContextBlocks.join("\n"));
   // A request for a file or about a link carries the exact tool to use, so the planner cannot answer
   // with prose instead of a file or claim it cannot open a link the app can read.
   const deliveryDirective = buildDeliveryDirective(latestUserMessage);
@@ -3414,7 +3418,7 @@ async function handleRequest(req: Request): Promise<Response> {
         // Intent before search: "ابحث لي عن منافس ليا" names no competitor, and a search for the bare
         // word returns listicles about competitors in general. A request that names nothing to look
         // for gets one short question instead of a search.
-        const gate = searchIntentGate(latestUserMessage);
+        const gate = searchIntentGate(latestUserMessage, productLabels);
         if (gate.kind === "ask") return { action: "clarify" as const, question: gate.question };
         return { action: "tool" as const, tool: "web.search", input: { query: latestUserMessage } };
       }
@@ -5316,6 +5320,7 @@ import {
 import { argumentRefusalReply, buildApprovalPreview, prepareApprovedPayload, previewEnvelope, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
 import { isWebSearchRequest, planWebSearch, readTavilyApiKey, runTavilySearch } from "../_shared/tavily.ts";
 import { isConcreteSearchQuery, searchIntentGate } from "../_shared/search_intent.ts";
+import { productChoices } from "./agent/product_choices.ts";
 import { chatRouteCanWrite, deliveredFile, deliverViaSkill, fileRouteInstruction, guardFileClaims, hasSandboxLink, isArabic, removeSandboxLinks, requestedFileKind, type RealFile } from "./file_delivery.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
 import { buildEvidenceDigest } from "./agent/evidence_digest.ts";

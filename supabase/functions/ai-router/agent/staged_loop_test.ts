@@ -8,6 +8,7 @@ import {
   claimsIn,
   EMPTY_PLAN_WORDS,
   runStagedLoop,
+  UNCHECKED_WORDS,
   type LiveSkill,
   type LoopModel,
   type ModelCall,
@@ -685,4 +686,48 @@ Deno.test("a plan that searches for a named subject still runs", async () => {
   });
   check(result.status === "answered", `expected an answer, got ${result.status}`);
   check(skills.calls.length === 1, "the named search must run");
+});
+
+Deno.test("a live question with an empty plan says it could not check, and invents nothing", async () => {
+  // The plan ran no step, so nothing was verified: answering a price or a nearby place from memory
+  // would present an old fact as today's.
+  for (const request of ["فين أقرب مطعم ليا", "كام سعر الاشتراك دلوقتي"]) {
+    const { model, calls } = scripted({
+      understand: '{"goal":"يسأل سؤال محتاج تأكيد","clarification":"","integration":null}',
+      plan: '{"steps":[]}',
+      report: "أقرب مطعم على بعد ٣٠٠ متر، والاشتراك بـ٩٩ جنيه.",
+    });
+    const skills = surface();
+    const result = await runStagedLoop({
+      request,
+      today: "2026-12-10",
+      skillContext: ctx,
+      model,
+      skills: skills.skills,
+    });
+    check(result.answer === UNCHECKED_WORDS, `expected the honest gap for "${request}", got: ${result.answer}`);
+    check(result.answer.includes("مش هخمّن"), "the answer must refuse to guess");
+    check(!result.answer.includes("٣٠٠ متر") && !result.answer.includes("٩٩"), "no invented figure may reach the answer");
+    check(skills.calls.length === 0, "no skill may run");
+    check(calls.every((call) => call.stage !== "report"), "no tools-free answering call for a live question");
+  }
+});
+
+Deno.test("the same live question with a plan that searched is answered normally", async () => {
+  const { model } = scripted({
+    understand: '{"goal":"يسأل عن سعر الاشتراك","clarification":"","integration":"web"}',
+    plan: '{"steps":[{"kind":"skill","skill":"research.deep_search","input":{"query":"سعر اشتراك سولي"},"why":"البحث"}]}',
+    report: "الاشتراك بـ٩٩ جنيه في الشهر، حسب الصفحة الرسمية.",
+  });
+  const searchSkill: LiveSkill = { id: "research.deep_search", description: "بحث معمّق", effect: "read", tier: "act" };
+  const skills = surface(async () => ({ ok: true, text: "٩٩ جنيه شهريًا" }), [searchSkill]);
+  const result = await runStagedLoop({
+    request: "كام سعر الاشتراك دلوقتي",
+    today: "2026-12-10",
+    skillContext: ctx,
+    model,
+    skills: skills.skills,
+  });
+  check(result.status === "answered", `expected an answer, got ${result.status}`);
+  check(result.answer.includes("٩٩"), "a searched answer may state the figure");
 });

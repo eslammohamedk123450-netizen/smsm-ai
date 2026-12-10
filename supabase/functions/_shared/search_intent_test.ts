@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { isConcreteSearchQuery, searchIntentGate } from "./search_intent.ts";
+import { isConcreteSearchQuery, needsLiveCheck, searchIntentGate } from "./search_intent.ts";
 
 Deno.test("the reported request names no competitor, so the plan asks instead of searching", () => {
   // Live complaint: "ابحث لي عن منافس ليا" was searched as the literal word "منافس".
@@ -38,4 +38,13 @@ Deno.test("a different generic word gets its own question", () => {
   const gate = searchIntentGate("دور على بديل ليا");
   if (gate.kind !== "ask") throw new Error("must ask");
   assertEquals(gate.question.includes("بديل لإيه بالظبط"), true);
+});
+
+Deno.test("questions that change are recognised, and ordinary chat is not", () => {
+  assertEquals(needsLiveCheck("فين أقرب مطعم ليا"), true);
+  assertEquals(needsLiveCheck("كام سعر الاشتراك دلوقتي"), true);
+  assertEquals(needsLiveCheck("النتيجة النهائية لماتش الأهلي"), true);
+  assertEquals(needsLiveCheck("إزيك عامل إيه النهاردة"), false);
+  assertEquals(needsLiveCheck("اشرحلي يعني إيه تضخم"), false);
+  assertEquals(needsLiveCheck("عايز رأيك في فكرة مشروع"), false);
 });
