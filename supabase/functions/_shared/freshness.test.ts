@@ -94,20 +94,40 @@ Deno.test("no freshness instruction invites a knowledge cutoff or another source
   }
 });
 
-Deno.test("spent retries on a stale live figure put the number first, its date second", () => {
-  const text = buildFreshnessInstruction({ date: "2026-12-09", clear: true }, "2026-12-10", { liveRetryExhausted: true });
-  if (!text.includes("2026-12-09")) throw new Error("the figure's own date must be stated");
-  if (!text.includes("the newest figure you have first, then its date in the same sentence")) {
-    throw new Error("the order must be figure, then date, then what is missing");
-  }
-  if (!text.includes("could not be confirmed")) throw new Error("what it could not get must be said");
-  if (!text.includes("one short paragraph")) throw new Error("the answer shape must be one short paragraph");
-  if (!text.includes("Do not open with the caveat")) throw new Error("the caveat must not lead");
-  if (!text.includes("do not describe the searches you ran")) throw new Error("the attempts are not the answer");
-  if (/knowledge cutoff/i.test(text.split("Never state a knowledge cutoff")[0] ?? "")) throw new Error("unexpected cutoff wording");
+Deno.test("an unnamed subject asks for the caveat that nothing was clearly about the question", () => {
+  // Closing the wrong-number hole without paying for it with a false refusal: the answer may keep a
+  // number from a page the word match did not recognise, but it says so in the same breath.
+  const text = buildFreshnessInstruction({ date: "2026-12-10", clear: true }, "2026-12-10", { subjectUnnamed: true });
+  if (!text.includes("Nothing in the results is clearly about what he asked")) throw new Error("the caveat is missing");
+  if (!text.includes("no result was clearly about the question")) throw new Error("the answer must say plainly that nothing matched");
+  if (!text.includes("Never present that figure as confirmed for what he asked")) throw new Error("an unnamed figure must not be called confirmed");
+  // The date branch must not tell the answer to present an unnamed figure as today's.
+  if (text.includes("state the figure as today's")) throw new Error("the caveat contradicts the date rule before it");
+  const named = buildFreshnessInstruction({ date: "2026-12-10", clear: true }, "2026-12-10");
+  if (named.includes("Nothing in the results is clearly about")) throw new Error("the caveat leaked into a turn with a matching row");
 });
 
-Deno.test("an unexhausted stale figure keeps the plain dated instruction", () => {
-  const text = buildFreshnessInstruction({ date: "2026-12-09", clear: true }, "2026-12-10");
-  if (text.includes("one short paragraph")) throw new Error("the exhausted shape leaked into the ordinary case");
+Deno.test("an unnamed subject asks for the page the figure came from to be named", () => {
+  const text = buildFreshnessInstruction({ date: "2026-12-09", clear: true }, "2026-12-10", { subjectUnnamed: true });
+  if (!text.includes("name the page it came from in the same sentence")) throw new Error("the page must be named with the figure");
+  // The caveat is not a refusal: nothing here tells the answer to withhold the figure.
+  if (/do not state any figure/iu.test(text)) throw new Error("the caveat turned into a refusal");
+});
+
+Deno.test("the instruction names the one row the figure may come from", () => {
+  // The pile holds numbers about other things. The date clause follows the row the answer used, but
+  // nothing stopped the answer from using another row's number in the first place; naming the row is
+  // the cheap half of that guard.
+  const row = {
+    title: "تحويل العملات وأسعار الصرف - بنك فيصل الإسلامي",
+    url: "https://www.faisalbank.com.eg/ar/CurrencyCalculator",
+  };
+  const stale = buildFreshnessInstruction({ date: "2026-12-09", clear: true }, "2026-12-10", { figureSource: row });
+  if (!stale.includes("بنك فيصل")) throw new Error("the row's title must be named");
+  if (!stale.includes("faisalbank.com.eg")) throw new Error("the row's url must be named");
+  if (!stale.includes("Do not state a figure from any other row")) throw new Error("another row's figure must be forbidden");
+  const today = buildFreshnessInstruction({ date: "2026-12-10", clear: true }, "2026-12-10", { figureSource: row });
+  if (!today.includes("Do not state a figure from any other row")) throw new Error("a today-dated figure needs the same rule");
+  const unnamed = buildFreshnessInstruction({ date: "2026-12-10", clear: true }, "2026-12-10");
+  if (unnamed.includes("Do not state a figure from any other row")) throw new Error("no row named, no rule");
 });

@@ -22,28 +22,55 @@ export const daysBetween = (from: string, to: string): number => {
 const NO_CUTOFF_OR_ELSEWHERE =
   " Never state a knowledge cutoff or the limits of your own knowledge, and never tell the person to look elsewhere for what these sources already give: report what they say.";
 
+/**
+ * The row the figure has to come from: the one row in the pile whose own text names the subject and
+ * carries a number. A pile holds numbers about other things too, and the answer quoting one of those
+ * as this figure is the failure a person catches. Naming the row is the cheap half of that guard;
+ * the date clause at the end of the turn is the other half.
+ */
+const FIGURE_SOURCE_LINE = (row: { title: string; url: string }): string => {
+  const title = row.title.trim().slice(0, 90);
+  const where = row.url ? ` (${row.url})` : "";
+  return title
+    ? ` The figure you state must be the one in this row: "${title}"${where}. Do not state a figure from any other row in the results.`
+    : ` The figure you state must be the one in this row${where}. Do not state a figure from any other row in the results.`;
+};
+
+/**
+ * No row in the results is about what he asked, and the answer may still carry a number.
+ *
+ * The two ways to be wrong here are a number from a page about something else stated as his figure,
+ * and an empty "could not confirm" when a real row was sitting in the results under a word the match
+ * did not know. So the answer keeps the number and pays for it in the same breath: the page it came
+ * from, and the plain statement that nothing in the results was clearly about the question. He can
+ * judge that in two seconds, which neither silence nor a bare figure lets him do.
+ */
+const UNNAMED_SUBJECT_LINE =
+  " Nothing in the results is clearly about what he asked. If you state a figure anyway, name the page it came from in the same sentence and say plainly that no result was clearly about the question. Never present that figure as confirmed for what he asked.";
+
 export const buildFreshnessInstruction = (
   newest: SourceDate | null,
   today: string,
-  options: { liveRetryExhausted?: boolean } = {},
+  options: { figureSource?: { title: string; url: string }; subjectUnnamed?: boolean } = {},
 ): string => {
+  const figureSource = options.figureSource ? FIGURE_SOURCE_LINE(options.figureSource) : "";
+  const unnamed = options.subjectUnnamed ? UNNAMED_SUBJECT_LINE : "";
   if (!newest) {
-    return `Today is ${today}. No source in the tool results states a date. Do not present any figure as today's or as the latest; say that the sources did not state a date.${NO_CUTOFF_OR_ELSEWHERE}`;
+    return `Today is ${today}. No source in the tool results states a date. Do not present any figure as today's or as the latest; say that the sources did not state a date.${figureSource}${unnamed}${NO_CUTOFF_OR_ELSEWHERE}`;
   }
   const age = daysBetween(newest.date, today);
   if (age <= 0) {
-    return `Today is ${today}. The newest source is dated today, so state the figure as today's. Do not add an as-of caveat the evidence does not need.${NO_CUTOFF_OR_ELSEWHERE}`;
+    // With no row about the subject, "state the figure as today's" would contradict the caveat that
+    // follows it: the pile's newest date is today's, but the figure he asked for was not found, so
+    // the instruction states the date and leaves the claim to the caveat.
+    const todayRule = unnamed
+      ? `Today is ${today}. The newest source in the tool results is dated today.`
+      : `Today is ${today}. The newest source is dated today, so state the figure as today's. Do not add an as-of caveat the evidence does not need.`;
+    return `${todayRule}${figureSource}${unnamed}${NO_CUTOFF_OR_ELSEWHERE}`;
   }
   const ambiguity = newest.clear ? "" : " (that date was written numerically, so it could read as month/day)";
   const dayWord = age === 1 ? "day" : "days";
-  if (options.liveRetryExhausted) {
-    // He asked for a figure that changes hourly and every attempt came back older than today. The
-    // answer still has to be worth reading: the number he wants is the first thing in it, its date
-    // second, and what could not be got third, in one paragraph. Leading with the caveat, or listing
-    // the attempts, is what made the live answer useless while staying honest.
-    return `Today is ${today}. The figure in the tool results is dated ${newest.date}${ambiguity}, ${age} ${dayWord} before today, and no search could establish today's. Answer in one short paragraph in his dialect, in this order: the newest figure you have first, then its date in the same sentence, then one short sentence saying today's figure could not be confirmed. One date per figure, and it is the source's own: do not write today's date anywhere in the answer. Do not open with the caveat, do not describe the searches you ran, do not describe the figure as today's or as the latest, and do not add any other caveat.${NO_CUTOFF_OR_ELSEWHERE}`;
-  }
-  return `Today is ${today}. The newest source in the tool results is dated ${newest.date}${ambiguity}, ${age} ${dayWord} before today. Name that date inside your own sentence, in the language of the answer, for example "بحسب بيانات البنك المركزي بتاريخ ${newest.date}". Do not describe the figure as today's, as the latest update, or as current. If the user asked for today's figure and the sources cannot establish it, say plainly that you could not confirm today's figure and give the dated figure you found.${NO_CUTOFF_OR_ELSEWHERE}`;
+  return `Today is ${today}. The newest source in the tool results is dated ${newest.date}${ambiguity}, ${age} ${dayWord} before today. Name that date inside your own sentence, in the language of the answer, for example "بحسب بيانات البنك المركزي بتاريخ ${newest.date}". Do not describe the figure as today's, as the latest update, or as current. If the user asked for today's figure and the sources cannot establish it, say plainly that you could not confirm today's figure and give the dated figure you found.${figureSource}${unnamed}${NO_CUTOFF_OR_ELSEWHERE}`;
 };
 
 // ---------------------------------------------------------------------------

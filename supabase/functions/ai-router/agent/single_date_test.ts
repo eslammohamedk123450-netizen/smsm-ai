@@ -4,7 +4,6 @@
 // breath: two clocks, one figure. One date per figure, and it is the source's.
 
 import { dropSecondClock, ensureNotTodaysClause, isSourceDate, NOT_TODAY_CLAUSE } from "./single_date.ts";
-import { buildFreshnessInstruction } from "../../_shared/freshness.ts";
 
 function check(condition: unknown, message: string): void {
   if (!condition) throw new Error(message);
@@ -58,15 +57,6 @@ Deno.test("the source's own date is never treated as a second clock", () => {
   check(!isSourceDate("2026-12-10", SOURCE), "today's date was read as the source's");
   const { changed } = dropSecondClock("ما عنديش بيانات أحدث من 2026-12-09.", SOURCE);
   check(!changed, "the source's own date was removed from an admission sentence");
-});
-
-Deno.test("the instruction behind it says one date, the source's", () => {
-  const text = buildFreshnessInstruction({ date: SOURCE, clear: true }, TODAY, { liveRetryExhausted: true });
-  check(
-    text.includes("One date per figure, and it is the source's own"),
-    "the exhausted instruction does not carry the one-date rule",
-  );
-  check(text.includes("do not write today's date"), "the instruction does not forbid today's date in the answer");
 });
 
 Deno.test("a figure from yesterday carries one clause saying it is not today's", () => {

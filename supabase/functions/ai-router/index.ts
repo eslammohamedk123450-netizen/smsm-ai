@@ -3534,10 +3534,16 @@ async function handleRequest(req: Request): Promise<Response> {
     // today-dated row with no number in it (a video about something else) cannot decide that the
     // turn already has today's figure.
     const freshnessNewest = (): SourceDate | null => liveFactNewestEvidence(agentEvidence, latestUserMessage);
+    // The one row the figure may come from: a figure-bearing row whose own text names the subject.
+    // Null means the search has not found the figure he asked for yet, whatever numbers came back.
+    const freshnessFigureRow = () => newestSubjectFigure(agentEvidence, latestUserMessage);
     const liveRetryState = () => ({
       request: latestUserMessage,
       today: todayInCairo(),
-      newest: freshnessNewest(),
+      // A figure from a page about something else cannot end the search: the tomato price dated
+      // today is not the dollar rate, so for a figure question the retry reads the subject figure's
+      // date and nothing else. Every other live fact keeps the pile's newest date.
+      newest: asksForFigure(latestUserMessage) ? liveFactFigureDate(agentEvidence, latestUserMessage) : freshnessNewest(),
       attempts: liveRetryAttempts,
       searched: agentEvidence.some((entry) => entry.tool === "web.search"),
     });
@@ -3621,7 +3627,14 @@ async function handleRequest(req: Request): Promise<Response> {
               "When the sources carry items dated inside the window the person asked about, those items are the answer: say what happened in each one, with its date and its outlet. Do not open by describing the limits of your own knowledge, do not state a knowledge cutoff, and do not send the person to another source for what these sources already give. An item the digest marks as headline only is reported as a headline, not padded.",
               "When sources disagree, use the most recent one and ignore older figures.",
               buildFreshnessInstruction(freshnessNewest(), todayInCairo(), {
-                liveRetryExhausted: shouldSearchWeb && liveFactExhausted(liveRetryState()),
+                // A figure question names the row its number must come from: the results hold
+                // numbers about other things, and one of those quoted as this figure is the failure
+                // a person catches.
+                figureSource: shouldSearchWeb && asksForFigure(latestUserMessage) ? freshnessFigureRow() ?? undefined : undefined,
+                // No row names the subject at all, and the results do carry items. The answer may
+                // still use a number, but it has to say where it came from and that nothing was
+                // clearly about the question, rather than pass it off as his figure or refuse.
+                subjectUnnamed: shouldSearchWeb && asksForFigure(latestUserMessage) && Boolean(evidenceDigest) && !freshnessFigureRow(),
               }),
               ...(evidenceDigest
                 ? [`Sources the tool returned, in the order the provider ranked them, most relevant first (date | outlet | headline | what the source says | url). The first three rows carry the full text of the source, the rest a headline and one sentence. Use the newest dated figure and name its date in the answer. For a question about what happened today or this week, every item you report carries its date and the outlet it came from, and an item marked undated is described as undated, never as recent:
@@ -5644,7 +5657,7 @@ import { productChoices } from "./agent/product_choices.ts";
 import { chatRouteCanWrite, deliveredFile, deliverViaSkill, fileRouteInstruction, guardFileClaims, hasSandboxLink, isArabic, removeSandboxLinks, requestedFileKind, type RealFile } from "./file_delivery.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
 import { buildEvidenceDigest } from "./agent/evidence_digest.ts";
-import { asksForFigure, liveFactExhausted, liveFactNewestEvidence, liveFactRetry, type LiveRetryPlan } from "./agent/live_retry.ts";
+import { asksForFigure, liveFactFigureDate, liveFactNewestEvidence, liveFactRetry, newestSubjectFigure, type LiveRetryPlan } from "./agent/live_retry.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { isToolCallRejection, noToolsBody, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { boundEvidenceResult, evidenceIssues, honestyNotes } from "./agent/evidence_state.ts";

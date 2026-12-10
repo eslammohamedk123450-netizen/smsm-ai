@@ -1,9 +1,20 @@
 // supabase/functions/ai-router/agent/live_retry_test.ts
 //
 // The live run that named this: «سعر الدولار النهارده في مصر؟» answered with 9 December's rate and
-// "no data up to 10 December". One stale search is the first attempt, not the end of the turn.
+// "no data up to 10 December". A search that comes back without the figure is the first attempt, not
+// the end of the turn. The same run also holds the other half: the pile carried a today-dated video
+// with no number in it and a bank page with the rate dated yesterday, and the turn used the video's
+// date to decide it already had today's evidence. A figure from a row about something else, or a row
+// with no figure in it, is not the answer.
 
-import { asksForFigure, liveFactExhausted, liveFactNewestEvidence, liveFactRetry, newestFigureDate } from "./live_retry.ts";
+import {
+  asksForFigure,
+  liveFactFigureDate,
+  liveFactNewestEvidence,
+  liveFactRetry,
+  newestFigureDate,
+  newestSubjectFigure,
+} from "./live_retry.ts";
 import { newestEvidenceDateFromEvidence } from "../../_shared/source_dates.ts";
 import { runAgentLoop, type AgentDecision, type AgentTool } from "./orchestrator.ts";
 import { getRegisteredTool, validateToolInput } from "./tool_registry.ts";
@@ -17,24 +28,29 @@ function check(condition: unknown, message: string): void {
   if (!condition) throw new Error(message);
 }
 
-Deno.test("a live figure that came back yesterday is asked again, aimed at today", () => {
-  const first = liveFactRetry({ request: REQUEST, today: TODAY, newest: YESTERDAY, attempts: 0, searched: true });
-  check(first !== null, "a stale first source ended the turn");
+Deno.test("a search that came back without the figure is asked again, aimed at today", () => {
+  // What triggers the extra search is that the figure is not there, not that a page is old: a figure
+  // dated yesterday is a figure, and asking twice more for a fresher copy of something in hand is a
+  // cost with no promise of a better answer.
+  const first = liveFactRetry({ request: REQUEST, today: TODAY, newest: null, attempts: 0, searched: true });
+  check(first !== null, "a search with no figure in it ended the turn");
   check(first!.attempt === 1, `expected the first extra attempt, got ${first!.attempt}`);
   check(first!.query.includes(TODAY), `the query must carry today's date, got: ${first!.query}`);
   check(first!.timeRange === "day", `the query must ask for the day, got: ${first!.timeRange}`);
   check(!/[؟?]/u.test(first!.query), `the query must not carry the question mark, got: ${first!.query}`);
 
-  const second = liveFactRetry({ request: REQUEST, today: TODAY, newest: YESTERDAY, attempts: 1, searched: true });
+  const second = liveFactRetry({ request: REQUEST, today: TODAY, newest: null, attempts: 1, searched: true, limit: 2 });
   check(second !== null, "the second extra search was skipped");
   check(second!.attempt === 2, `expected the second extra attempt, got ${second!.attempt}`);
   check(second!.news === true, "the second attempt must use the day's news index");
   check(second!.windowDays === 1, `expected a one-day window, got ${second!.windowDays}`);
 
-  // Two more is the whole allowance: after them the turn answers instead of searching forever.
+  // The allowance is whatever the cap is set to: once it is spent the turn answers instead of
+  // searching forever. Asserted against the rule with the cap passed in, so the cap itself can be
+  // set to one or two on the line without rewriting this test.
   check(
-    liveFactRetry({ request: REQUEST, today: TODAY, newest: YESTERDAY, attempts: 2, searched: true }) === null,
-    "a third extra search was allowed",
+    liveFactRetry({ request: REQUEST, today: TODAY, newest: null, attempts: 2, searched: true, limit: 2 }) === null,
+    "a search past the cap was allowed",
   );
 });
 
@@ -58,38 +74,31 @@ Deno.test("a source dated today ends the retries, and a figure that does not cha
   );
 });
 
-Deno.test("every attempt stale is the exhausted case, and only then", () => {
-  check(
-    liveFactExhausted({ request: REQUEST, today: TODAY, newest: YESTERDAY, attempts: 2, searched: true }),
-    "two spent attempts on a stale figure were not reported as exhausted",
-  );
-  check(
-    !liveFactExhausted({ request: REQUEST, today: TODAY, newest: YESTERDAY, attempts: 1, searched: true }),
-    "the turn was called exhausted with an attempt left",
-  );
-  check(
-    !liveFactExhausted({ request: REQUEST, today: TODAY, newest: NOW, attempts: 2, searched: true }),
-    "a today-dated figure was called exhausted",
-  );
-});
-
-Deno.test("the turn does not stop at the first stale result, and stops as soon as today's arrives", async () => {
+Deno.test("the turn does not stop at a figureless result, and stops as soon as a figure arrives", async () => {
   const tool: AgentTool = {
     name: "web.search",
     description: "بحث حي في الويب عند طلب معلومة حديثة.",
     effect: "read",
     available: true,
   };
-  // The provider fixture: the first search answers with yesterday's page, the second with today's.
+  // The provider fixture, in the live shape: the first search comes back with a today-dated page that
+  // carries no figure at all (the video about something else), the second with today's rate.
   const fixture = [
-    { published_date: "2026-12-09", content: "سعر الدولار 50.25 جنيه" },
-    { published_date: "2026-12-10", content: "سعر الدولار 50.40 جنيه" },
+    {
+      title: "تصحيح ومعالجة أرصاد GNSS الاستاتيكية باستخدام Leica Infinity",
+      url: "https://www.youtube.com/watch?v=n8gDhe6jN18",
+      published_date: "2026-12-10",
+      content: "Static GNSS Data Processing.",
+    },
+    { title: "سعر الدولار في مصر", url: "https://example.com/usd", published_date: "2026-12-10", content: "سعر الدولار 50.40 جنيه" },
   ];
   let searches = 0;
   const queries: string[] = [];
-  let attempts = 0;
-  let newest: { date: string; clear: boolean } | null = null;
   const decisions: string[] = [];
+  // Loop state, never a tool argument: the marker inside the input is the production defect that
+  // killed the turn with tool_not_registered_or_invalid_input.
+  let attempts = 0;
+  const entries: Array<{ tool: string; result: string }> = [];
 
   const plan = async (_messages: unknown[], _tools: unknown[], step: number): Promise<AgentDecision> => {
     // The first search is the turn's own opening step, the same way the router's planner opens a
@@ -98,14 +107,20 @@ Deno.test("the turn does not stop at the first stale result, and stops as soon a
       decisions.push("search:0");
       return { action: "tool", tool: "web.search", input: { query: REQUEST } };
     }
-    const retry = liveFactRetry({ request: REQUEST, today: TODAY, newest, attempts, searched: searches > 0 });
+    const retry = liveFactRetry({
+      request: REQUEST,
+      today: TODAY,
+      newest: liveFactFigureDate(entries, REQUEST),
+      attempts,
+      searched: searches > 0,
+    });
     if (retry) {
       decisions.push(`retry:${retry.attempt}`);
-      return { action: "tool", tool: "web.search", input: { query: retry.query, live_retry: retry.attempt } };
+      return { action: "tool", tool: "web.search", input: { query: retry.query } };
     }
     decisions.push(`respond:${step}`);
-    const dated = newest ? ` (${newest.date})` : "";
-    return { action: "respond", answer: `أحدث سعر 50.40 جنيه${dated}` };
+    const date = liveFactNewestEvidence(entries, REQUEST)?.date ?? "";
+    return { action: "respond", answer: `أحدث سعر للدولار 50.40 جنيه${date ? ` بتاريخ ${date}` : ""}` };
   };
 
   const result = await runAgentLoop({
@@ -118,12 +133,14 @@ Deno.test("the turn does not stop at the first stale result, and stops as soon a
       const row = fixture[searches] ?? fixture[fixture.length - 1];
       searches += 1;
       queries.push(String(input.query ?? ""));
-      newest = { date: row.published_date, clear: true };
-      attempts = typeof input.live_retry === "number" ? input.live_retry : attempts;
+      entries.push({ tool: "web.search", result: JSON.stringify({ data: { results: [row] } }) });
+      attempts = searches > 1 ? attempts + 1 : attempts;
       return { data: { results: [row] } };
     },
   });
 
+  // Two searches: the first found no figure, the second found today's, and the turn answered there
+  // instead of spending the rest of its allowance on a figure it already had.
   check(searches === 2, `expected the search to run twice, got ${searches}`);
   check(queries[1]?.includes(TODAY) === true, `the second search must aim at today, got: ${queries[1]}`);
   check(decisions[1] === "retry:1", `expected a retry before any answer, got: ${decisions.join(",")}`);
@@ -159,10 +176,6 @@ Deno.test("a today-dated row with no figure in it does not date a figure questio
   const figure = newestFigureDate(entries);
   check(figure?.date === "2026-12-09", `expected the figure's date, got ${figure?.date}`);
   check(liveFactNewestEvidence(entries, REQUEST)?.date === "2026-12-09", "a figure question was dated by a row with no figure");
-
-  // And with that date, the retry fires instead of standing down.
-  const retry = liveFactRetry({ request: REQUEST, today: TODAY, newest: figure, attempts: 0, searched: true });
-  check(retry !== null, "the turn answered on a stale figure because a today-dated row had no number in it");
 });
 
 Deno.test("a news question keeps the pile's newest date, and a figure question asks for a figure", () => {
@@ -175,6 +188,46 @@ Deno.test("a news question keeps the pile's newest date, and a figure question a
   check(!asksForFigure("أخبار التقنية النهاردة؟"), "a news question was treated as a figure question");
   check(liveFactNewestEvidence(entries, "أخبار التقنية النهاردة؟")?.date === "2026-12-10", "today's news was dated wrongly");
   check(newestFigureDate(entries) === null, "a row with no figure produced a figure date");
+});
+
+Deno.test("a figure from a page about something else does not end the search", () => {
+  // The hole the retry left open: any number anywhere counted as the figure he asked for. A tomato
+  // price dated today closed the dollar search, and the answer was free to quote it as the rate.
+  const tomato = {
+    title: "سعر الطماطم النهاردة في سوق العبور",
+    url: "https://example.com/tomato",
+    published_date: "2026-12-10",
+    content: "سعر كيلو الطماطم 12.50 جنيه النهاردة.",
+  };
+  const bank = {
+    title: "تحويل العملات وأسعار الصرف - بنك فيصل الإسلامي",
+    url: "https://www.faisalbank.com.eg/ar/CurrencyCalculator",
+    published_date: null,
+    content: "دولار امريكي البيع الشراء 54.01 54.11 اخر تحديث في 2026-12-09.",
+  };
+  const pile = (rows: unknown[]) => [{ tool: "web.search", result: JSON.stringify({ data: { results: rows } }) }];
+
+  // Both rows carry a number. Only one of them is about the dollar.
+  const both = pile([tomato, bank]);
+  check(newestFigureDate(both)?.date === "2026-12-10", `expected any figure to be dated today, got ${newestFigureDate(both)?.date}`);
+  const subject = newestSubjectFigure(both, REQUEST);
+  check(subject?.date?.date === "2026-12-09", `expected the dollar row's date, got ${subject?.date?.date}`);
+  check(subject?.title.includes("بنك فيصل") === true, `expected the bank row, got ${subject?.title}`);
+  check(liveFactFigureDate(both, REQUEST)?.date === "2026-12-09", "the tomato price dated the dollar question");
+
+  // With nothing about the dollar in the pile, the search is not over: the tomato price cannot stand
+  // in for the rate, and the date that decides that is null. That is the retry's own signal, so this
+  // assertion holds whatever the allowance is set to.
+  const elsewhere = pile([tomato]);
+  check(liveFactFigureDate(elsewhere, REQUEST) === null, "a page about something else produced the figure's date");
+  check(
+    liveFactRetry({ request: REQUEST, today: TODAY, newest: liveFactFigureDate(elsewhere, REQUEST), attempts: 0, searched: true }) !== null,
+    "the search ended with no figure about the subject",
+  );
+
+  // The wording of the answer still gets the only date the pile has, so the turn does not tell him
+  // its sources are undated when one of them states a date.
+  check(liveFactNewestEvidence(elsewhere, REQUEST)?.date === "2026-12-10", "the instruction lost the only date it had");
 });
 
 Deno.test("a retry's tool input is the schema's own field and nothing else", async () => {
@@ -193,10 +246,16 @@ Deno.test("a retry's tool input is the schema's own field and nothing else", asy
   const inputs: Array<Record<string, unknown>> = [];
   let searches = 0;
   let attempts = 0;
-  let newest: { date: string; clear: boolean } | null = null;
+  const entries: Array<{ tool: string; result: string }> = [];
+  // The retry is owed because the first search came back with no figure in it, which is the case
+  // that still runs one: a today-dated page about something else, then today's rate.
   const rows = [
-    { published_date: "2026-12-09", content: "سعر الدولار 54.01 جنيه" },
-    { published_date: "2026-12-10", content: "سعر الدولار 54.20 جنيه" },
+    {
+      title: "تصحيح ومعالجة أرصاد GNSS الاستاتيكية باستخدام Leica Infinity",
+      published_date: "2026-12-10",
+      content: "Static GNSS Data Processing.",
+    },
+    { title: "سعر الدولار في مصر", published_date: "2026-12-10", content: "سعر الدولار 54.20 جنيه" },
   ];
 
   const result = await runAgentLoop({
@@ -205,7 +264,13 @@ Deno.test("a retry's tool input is the schema's own field and nothing else", asy
     maxSteps: 5,
     plan: async () => {
       if (searches === 0) return { action: "tool", tool: "web.search", input: { query: REQUEST } };
-      const retry = liveFactRetry({ request: REQUEST, today: TODAY, newest, attempts, searched: true });
+      const retry = liveFactRetry({
+        request: REQUEST,
+        today: TODAY,
+        newest: liveFactFigureDate(entries, REQUEST),
+        attempts,
+        searched: true,
+      });
       // Exactly what the router sends: the query, and the marker kept beside the loop.
       if (retry) return { action: "tool", tool: "web.search", input: { query: retry.query } };
       return { action: "respond", answer: "أحدث سعر 54.20 جنيه (2026-12-10)" };
@@ -216,7 +281,7 @@ Deno.test("a retry's tool input is the schema's own field and nothing else", asy
       if (!validateToolInput(tool!, input)) throw new Error("tool_not_registered_or_invalid_input");
       const row = rows[searches] ?? rows[rows.length - 1];
       searches += 1;
-      newest = { date: row.published_date, clear: true };
+      entries.push({ tool: "web.search", result: JSON.stringify({ data: { results: [row] } }) });
       attempts = searches > 1 ? attempts + 1 : attempts;
       return { data: { results: [row] } };
     },
