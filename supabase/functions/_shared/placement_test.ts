@@ -98,3 +98,13 @@ Deno.test("an instructed placement names one model and nothing else", () => {
   assert(plan.skipped.length === 0, "no sibling was measured, so none can be skipped into the pool");
   assert(plan.placements[0].reason.includes("instruction"), "the record says why it is there");
 });
+
+Deno.test("a lane that spends his money is never placed by the automatic run", () => {
+  const plan = planPlacement(
+    [measurement("suly-nova-1.0", { latencyMs: 300, score: 4, billable: true })],
+    "auto",
+  );
+  assert(plan.placements.length === 0, "a perfect score does not buy it a place in the pool");
+  assert(plan.skipped.length === 1, "it is recorded as skipped, not silently dropped");
+  assert(plan.skipped[0].reason.includes("by name"), "the reason says it answers only when asked for by name");
+});
