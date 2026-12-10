@@ -44,4 +44,17 @@ const tools = scenarios.map((scenario) => {
   };
 });
 
-console.log(JSON.stringify({ tools, guidance }, null, 1));
+// The before/after of cuts 3 and 4, in characters, for one step.
+const step0 = tools[0].json_chars + (guidance[0]?.planner_chars ?? 0) + (guidance[0]?.coordinator_chars ?? 0);
+const laterStepBefore = step0;
+const laterStepAfter = tools[0].names_only_chars;
+console.log(JSON.stringify({
+  tools,
+  guidance,
+  cut3_and_cut4: {
+    step0_chars: step0,
+    later_step_chars_before: laterStepBefore,
+    later_step_chars_after: laterStepAfter,
+    saved_per_later_step_chars: laterStepBefore - laterStepAfter,
+  },
+}, null, 1));

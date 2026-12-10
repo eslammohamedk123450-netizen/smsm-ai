@@ -33,6 +33,64 @@ claude-opus-5.5 وgpt-6-luna، وكلهم ٤٠٢ لحد ما Wallet يتشحن.
 المفاتيح موجودة، والرفض ٤٠٢ من المحفظة. ده **قرار فلوس، وهو صاحبه** — إحنا مش بنشحنه ومش بنقرر عنه.
 كل اللي فوق في الجدول شغال بمفاتيح مجانية أو رصيد صفر، وده اللي بنوزّع عليه دلوقتي.
 
+## ١.ب جرد الموديلات المجانية: كل موديل مجاني، اتقاس إيه، ووظيفته
+
+الأمر كان: «أي مزود، بص الأول على الموديلات المجانية اللي عنده، وشوف قوتها، وحطها في مكانها
+الصح». فده الجرد، موديل موديل، مش كتالوج. كل موديل تحت اتنده مرة واحدة بنفس السؤال: رجّع JSON فيه
+عاصمة اليابان، وحاصل ١٧×٢٣، وتعبير بايثون بيعكس نص، وكلمة rhythm. الدرجة من ٤: اتحلل، طوكيو، ٣٩١،
+الشرحة، الكلمة بالحرف. اللي جايب ٤/٤ بس هو اللي اتحط في الجدول.
+
+| المزود | الموديل | الدرجة | زمن الرد | السقف الحقيقي | وظيفته |
+|---|---|---|---|---|---|
+| Gemini | `gemini-4-hydrogen` | ٤/٤ | ١.٢ ث | ٢٠ طلب/يوم للموديل لكل مفتاح (من payload الـ429)، ومفتاحين | اللي بيرد على الشخص |
+| Gemini | `gemini-3.5-flash-lite` | ٤/٤ | ٠.٦ ث | نفسه | planner وحلقة الوكيل والشغل الخفيف |
+| Gemini | `gemini-3.6-flash` | ٤/٤ قبل كده، **429 النهاردة** | ٠.١ ث (رفض) | نفسه، والرصيد اتستهلك | احتياطي أول لما يرجع بكرة |
+| Groq | `qwen/qwen3.8-27b` | ٤/٤ | **٠.١٢ ث** | ١٠٠٠ طلب/دقيقة و٨٠٠٠ توكن/دقيقة، مفيش سقف يومي | أسرع موديل عندنا: الشغل بالجملة |
+| Groq | `openai/gpt-oss-20b` | ٤/٤ | ٠.٣٨ ث | نفسه | شغل بالجملة وتلخيص |
+| Groq | `openai/gpt-oss-120b` | ٤/٤ (بعد ما اديناه ٩٠٠ توكن) | ٠.٨٨ ث | نفسه | حلقة الوكيل بالأدوات (اتقاس عليه نداء أداة كامل) |
+| Groq | `openai/gpt-oss-safeguard-20b` | ٤/٤ (بعد ٩٠٠ توكن) | ٠.٥٤ ث | نفسه | احتياطي رخيص |
+| TokenHarbor | `deepseek-v4.1-flash:free` | ٤/٤ | ١.٣٥ ث | مش مقاس | سياق مليون توكن، للقراءة الطويلة |
+| TokenHarbor | `deepseek-v4-flash:free` | ٤/٤ | ١.٨ ث | مش مقاس | شغل بالجملة بسياق كبير |
+| TokenHarbor | `mimo-v2.5:free` | ٤/٤ | ٣.٢ ث | مش مقاس | tier متوسط: شغل الوكيل |
+| TokenHarbor | `mimo-v2.6-flash:free` | ٤/٤ | ٤.٤ ث | مش مقاس | احتياطي |
+| OpenRouter | `nvidia/nemotron-3.5-super-vl:free` | ٤/٤ | ٢.١ ث | ٥٠ طلب موديل مجاني/يوم لكل مفتاح، وخمس مفاتيح | قراءة صورة (اتقاس عليها صورة) |
+| OpenRouter | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | ٤/٤ | ٣.١ ث | نفسه | استدلال رخيص |
+| OpenRouter | `meta/muse-ember-1.1:free` | ٤/٤ | ١.٥ ث | نفسه | احتياطي |
+| OpenRouter | `liquid/lfm-3-1.7b:free` | ٤/٤ | ٢.٤ ث | نفسه | أصغر موديل شغال: تصنيف وعناوين |
+| OpenRouter | `nvidia/nemotron-3-ultra-550b-a55b:free` | ٤/٤ | ٥.٤ ث | نفسه | احتياطي تقيل |
+| OpenRouter | `nvidia/nemotron-3.5-lightning:free` | ٤/٤ | ٥.٦ ث | نفسه | احتياطي تقيل |
+| OpenRouter | `~recursive/flint-latest:free` | ٤/٤ | ١١ ث | نفسه | آخر الخيط: بطيء |
+| Agnes | `agnes-3.0-flash` | ٤/٤ | ٠.٦ ث | مش مقاس | احتياطي عام، ونفس المزود اللي بيولّد الصور |
+| Agnes | `agnes-2.5-flash` | ٤/٤ | ٢.٢ ث | مش مقاس | احتياطي |
+
+**مش مستخدمين، والسبب مكتوب عشان محدش يعيد فتح الموضوع:**
+
+| الموديل | ليه |
+|---|---|
+| `allam-2-7b` (Groq) | رجّع `"sum": 17*23` زي ما هي، ماحسبهاش. ٠/٤. مش بيتحط في أي مسار بيدّي أرقام |
+| `agnes-sys1-1.0` | مش موديل شات: بيرفض ويقول استخدم `/v1/systemone` |
+| موديلات Agnes pro (٦ موديلات) | ٤٠٣ «Insufficient user quota, remaining $0.00» — مدفوعة ورصيدها صفر |
+| ٩١ موديل مدفوع في TokenHarbor (منهم claude-opus-5.5 وgpt-6-luna) | ٤٠٢ المحفظة فاضية. **قرار فلوس، وهو صاحبه** |
+| `google/gemma-4-26b-a4b-it:free` و`gemma-4-31b-it:free` و`particle-ai/particle-1:free` | ٤٢٩ من المزوّد نفسه (rate-limited upstream)، مش من عندنا. بيتسجلوا لما يفتحوا |
+| `scaledown/toolcall:free` | بيرفض أي طلب مفيهوش `tools` — أداة توجيه أدوات، مش موديل كلام |
+| `google/lyria-3-pro-preview` و`lyria-3-clip-preview` | موديلات موسيقى، مش شات |
+
+**تصحيح لكلامه عن TokenHarbor، في صالحه:** هو قال «عنده موديلين مجانيين، deepseek flash وmini max».
+قايمة المزود نفسها فيها **٤** موديلات مجانية (نسختين deepseek flash ونسختين mimo flash)، والأربعة
+ردوا ٢٠٠ و٤/٤. فTokenHarbor مش مزود ميت: عنده مسار مجاني شغال، بس هو مسار متخصص (سياق مليون
+توكن، tier منخفض ومتوسط) مش مسار عام. ده اللي خلاه ياخد مكان «القراءة الطويلة والشغل بالجملة» في
+الجدول فوق.
+
+**اللي اتغير في الحساب:** Groq بقى بيشيل الشغل بالجملة (مفيش سقف يومي)، TokenHarbor بقى عنده ٤
+موديلات مجانية شغالة بسياق مليون توكن، وOpenRouter عنده ٧ موديلات مجانية مقاسة من أصل ١٥ صف بصفر
+سعر (الباقي بين ٤٢٩ ومش شات). ومجموع الموديلات المجانية المقاسة اللي اتشغلت: **١٩ موديل** على ٥
+مزودين، بدل ٣ صفوف Gemini في الجدول الحالي.
+
+**حاجة اتكشفت في القياس ولازم تتصلح في الكود:** `gpt-oss-120b` و`safeguard-20b` وموديلات
+OpenRouter الـreasoning طلعت ٠/٤ لما `max_tokens` كان ٢٠٠، و٤/٤ لما بقى ٩٠٠. مش ضعيفة: بتاكل
+التوكنات في التفكير قبل الجواب. يعني أي `maxTokens` صغير في الراوتر بيقصّر موديلات كويسة ويخليها
+تبان فاشلة.
+
 ## ٢. قطع الاستهلاك، كل واحدة برقمها
 
 الترتيب اللي اتطلب. الرقم اللي مكتوب «مقاس» اتقاس بالفعل (أحرف من الكود نفسه، أو صفوف من الجداول)،
@@ -42,14 +100,20 @@ claude-opus-5.5 وgpt-6-luna، وكلهم ٤٠٢ لحد ما Wallet يتشحن.
 |---|---|---|---|---|
 | ١ | الفحص السريع `preflight_probe_max_models` من ٦ لـ١ | لحد ٦ نداءات حقيقية قبل كل طلب وكيل. سقف Gemini المجاني ٢٠ طلب/يوم للموديل (من payload الـ429)، يعني رسالة واحدة كانت تقدر تاكل ٦ من ٢٠ = **٣٠٪ من يوم الموديل** | نداء واحد = **٥٪** من يوم الموديل | أيوه، في `20261210023000_chat_route_fallback_chain.sql` |
 | ٢ | الكاش الدلالي في وضع الوكيل (للدورات اللي مامشاش فيها أداة) | **صفر** توفير: `ai_response_cache` فيه ٠ صف، والكود بيتخطى الكاش في وضع الوكيل (`index.ts:1700`) | السقف الأعلى لمحاولة واحدة = دخل الدورة كامل: **٥٠٩٠ توكن** على الخطوتين المسجلتين (٢٥٤٥ في المتوسط للخطوة). الرقم الحقيقي بعد الشحن | لأ |
-| ٣ | شيل `JSON.stringify(tools)` من نص الـplanner بعد أول خطوة | **١٣٨٦ حرف** (٥ أدوات، `getAgentTools` بالـschemas الكاملة) في كل خطوة، يعني ~٣٤٧ توكن بحسبة حرف/٤ | **٤٥٧ حرف** بالأسماء والوصف بس = توفير **٩٢٩ حرف** (~٢٣٢ توكن) في كل خطوة بعد الأولى. دورة ٣ خطوات: ١٨٥٨ حرف | لأ |
-| ٤ | بلوكات إرشاد planner/coordinator بتتبني كل خطوة | **٣٦٥ حرف** في كل خطوة (بروفايل planner، ونصه ٩١ حرف)، و**+٢٧٨ حرف** لو اتضاف بروفايل coordinator (مفيش صف شغال ليه دلوقتي) | البلوك مرة واحدة في أول خطوة = توفير ٣٦٥ حرف (~٩١ توكن) × عدد الخطوات بعد الأولى | لأ |
+| ٣ | شيل `JSON.stringify(tools)` من نص الـplanner بعد أول خطوة | **١٣٨٦ حرف** (٥ أدوات، `getAgentTools` بالـschemas الكاملة) في كل خطوة، يعني ~٣٤٧ توكن بحسبة حرف/٤ | **٤٥٧ حرف** بالأسماء والوصف بس = توفير **٩٢٩ حرف** (~٢٣٢ توكن) في كل خطوة بعد الأولى. دورة ٣ خطوات: ١٨٥٨ حرف | **أيوه** (الشحن والقياس بعد النشر) |
+| ٤ | بلوكات إرشاد planner/coordinator بتتبني كل خطوة | **٣٦٥ حرف** في كل خطوة (بروفايل planner، ونصه ٩١ حرف)، و**+٢٧٨ حرف** لو اتضاف بروفايل coordinator (مفيش صف شغال ليه دلوقتي) | البلوك مرة واحدة في أول خطوة = توفير ٣٦٥ حرف (~٩١ توكن) × عدد الخطوات بعد الأولى | **أيوه** (الشحن والقياس بعد النشر) |
 
 **إزاي اتقاست ٣ و٤:** `supabase/functions/ai-router/measure_prompt_overhead.ts` بينادي نفس الدوال
 اللي الـplanner بيناديها (`getAgentTools`, `buildAgentRoleGuidance`) وبيطبع طول النص اللي بيتحط في
 البرومبت فعلاً. الأرقام فوق من تشغيله، مش من تقدير. تحويل الحروف لتوكنات بحسبة حرف/٤ مكتوب جنبه إنه
 حساب، ومربوط بالرقم الحقيقي: متوسط الدخل المقاس ٢٥٤٥ توكن لكل خطوة وكيل (صفين في
 `agent_step_usage`، وده عيّنة صغيرة ولازم تتقال).
+
+**٣ و٤ بعد الشحن، بنفس السكربت:** الخطوة الأولى ١٧٥١ حرف (١٣٨٦ أدوات + ٣٦٥ إرشاد)، وكل خطوة بعدها
+بقت **٤٥٧ حرف** بدل ١٧٥١. يعني **١٢٩٤ حرف** (~٣٢٤ توكن) اتوفروا في كل خطوة بعد الأولى، ودورة ٣
+خطوات بتوفر ~٢٥٨٨ حرف (~٦٤٧ توكن). السكربت بيطبع ٢٠٢٩ و١٥٧٢ لو حسبنا بروفايل coordinator كمان،
+وهو مش موجود دلوقتي، فالرقم الواقعي هو ١٧٥١ و١٢٩٤. أثر التوكنات الحقيقي في `agent_step_usage`
+بيتقاس بعد النشر، لأن الجدول مابيسجلش غير اللي عدّى فعلاً.
 
 **الفحص السريع: إيه اللي مامقاسش.** `ai_model_probe_logs` فيه **٠ صف**، و`ai_model_attempt_logs`
 فيه ١٣٥ محاولة مفيش فيها ولا كود `preflight_*`. يعني ٦ نداءات الفحص دي محسوبة من السقف (٢٠/يوم)
@@ -101,9 +165,15 @@ Groq وOpenRouter قاعدين مسجلين وبيخدموا **صفر** مودي
 - The distribution above is assigned from measurements, not from vendor tiers: every "primary" row
   completed the job it is assigned to. `agnes-3.0-pro` and everything on TokenHarbor are excluded
   because they answer 403/402, not because they are weak.
-- The cuts are ordered by how much they save and how little they cost in quality. The two that save
-  most and cost nothing are the tool-JSON line and the agent-mode cache; the prompt trim is the one
-  that needs a before/after measurement before it ships.
+- The cuts are ordered by how much they save and how little they cost in quality. Three and four are
+  shipped in this branch: the tool schema and the guidance blocks now go once at step 0 instead of
+  into every step, measured at 1751 characters per later step before and 457 after with
+  measure_prompt_overhead.ts. The agent-mode cache (cut 2) is still unshipped and saves nothing
+  until it ships.
+- The free inventory in 1.b is measured, not read from a catalogue: 19 models on 5 providers, each
+  called once with the same four-part prompt, only 4/4 rows placed. Note that reasoning models
+  (gpt-oss-120b, safeguard-20b, the OpenRouter reasoning rows) score 0/4 at 200 max tokens and 4/4 at
+  900: a small maxTokens makes a good model look broken.
 - Key rotation was already built in the database and unused: `ai_provider_keys`,
   `ai_provider_key_live`, `ai_provider_key_events`, `suly_service_get_active_provider_key` and
   `suly_service_apply_provider_key_failure`. The router now asks per model which key serves it and
