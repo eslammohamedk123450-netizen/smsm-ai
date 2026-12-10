@@ -74,6 +74,9 @@ export function splitDeposits<T extends DepositState>(deposits: T[]) {
   return { waiting, duplicates, history, pendingWaiting: waiting.length, duplicateCount: duplicates.length };
 }
 
+/** The little a grant has to show to be checked against the entries that exist. */
+export type GrantState = { slotKey: string };
+
 /** A permission whose secret is gone cannot work, so it is not counted among the working ones. */
 export function liveGrants<T extends GrantState>(grants: T[], entrySlots: Iterable<string>): T[] {
   const slots = new Set(entrySlots);
