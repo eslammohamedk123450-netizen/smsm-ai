@@ -67,7 +67,7 @@ where p.provider_type = 'gemini'
 
 -- 2. The route. First choice for chat, which is also the role the agent uses.
 insert into public.ai_route_model_assignments (route_role, model_id, priority, enabled)
-select 'chat', m.id, 1, true
+select 'chat', m.id, 2, true
 from public.ai_models m
 where m.model_identifier = 'gemini-4-hydrogen'
   and not exists (
@@ -78,14 +78,17 @@ where m.model_identifier = 'gemini-4-hydrogen'
 
 -- 3. Absolute priorities, not a shift. A relative "priority + 1" moves every other row
 --    down again on every re-run, so the same file applied twice gives two different
---    orders. These are the values this file wants, written as values: 6 becomes 2 (the
---    flash row), 3 becomes 3 (the light row, still the fallback), 4 becomes 11.
+--    orders. These are the values this file wants, written as values.
+--
+--    Nothing here sits at 1, because 1 belongs to Nova. Suly Nova 1.0 is his choice and it
+--    holds the first place in the order; hydrogen goes to 2 so the two do not tie, then
+--    the flash row at 3, the light row at 4, and the old 3.8 row at 11.
 update public.ai_route_model_assignments a
 set priority = v.priority
 from (values
-  ('gemini-4-hydrogen',     1),
-  ('gemini-3.6-flash',      2),
-  ('gemini-3.5-flash-lite', 3),
+  ('gemini-4-hydrogen',     2),
+  ('gemini-3.6-flash',      3),
+  ('gemini-3.5-flash-lite', 4),
   ('gemini-3.8-flash',     11)
 ) as v(identifier, priority)
 where a.route_role = 'chat'
