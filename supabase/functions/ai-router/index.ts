@@ -3521,10 +3521,36 @@ async function handleRequest(req: Request): Promise<Response> {
       }
       return rows;
     };
+    /**
+     * Every row a search returned, for the figure guard.
+     *
+     * `evidenceRows` keeps only rows that carry a date, because it answers "which row dated this
+     * figure". A row without a date still states figures, and refusing an answer because the row that
+     * supported it had no date would be the false refusal this guard must never make.
+     */
+    const figureRows = (): Array<{ text: string }> => {
+      const rows: Array<{ text: string }> = [];
+      for (const entry of agentEvidence) {
+        if (entry.tool !== "web.search") continue;
+        let parsed: unknown = null;
+        try { parsed = JSON.parse(entry.result); } catch { parsed = null; }
+        const data = asRecord(asRecord(parsed)?.data);
+        const results = Array.isArray(data?.results) ? data!.results as Array<Record<string, unknown>> : [];
+        for (const item of results) {
+          const title = typeof item.title === "string" ? item.title : "";
+          const content = typeof item.content === "string" ? item.content : "";
+          if (title || content) rows.push({ text: `${title} ${content}` });
+        }
+      }
+      return rows;
+    };
     const newestEvidenceDate = (): SourceDate | null => newestEvidenceDateFromEvidence(agentEvidence);
     // A live-fact turn may not answer on a stale page. The rule itself is in agent/live_retry.ts; what
     // lives here is the turn's state: how many extra searches it has spent, and whether one ran.
     let liveRetryAttempts = 0;
+    // How many rows a search returned and this turn threw away as a currency converted into itself.
+    // Reported in the envelope, because a filter nobody can see firing is a filter nobody can trust.
+    let selfConversionRowsDropped = 0;
     // Loop state, never a tool argument. A control field inside a tool's input fails that tool's own
     // schema (web.search takes `query` and nothing else), the call comes back
     // tool_not_registered_or_invalid_input, and the turn ends on a failure it caused itself. The
@@ -4110,6 +4136,12 @@ ${evidenceDigest}`]
           // searches that happened to be useful.
           if (retryAttempt > 0) liveRetryAttempts = retryAttempt;
           const searchRows = Array.isArray(searchResult.results) ? searchResult.results : [];
+          // A page that converts a currency into itself is not evidence about that currency. The live
+          // dollar search returned an XE page titled "1 USD إلى USD" whose text read "1.00 USD = 1.00
+          // USD", and the draft copied its shape. It is dropped before the writer sees it, and counted:
+          // a search whose only rows were self-conversions returned nothing to answer from.
+          const keptRows = dropSelfConversions(searchRows);
+          selfConversionRowsDropped += keptRows.dropped;
           const searchAnswer = typeof searchResult.answer === "string" ? searchResult.answer : "";
           // A provider that answered with nothing usable is a failed search, not a
           // silent success: the loop's failure text then reaches the planner.
@@ -4119,8 +4151,8 @@ ${evidenceDigest}`]
           // Central Bank page with a dated table. The search is empty only when
           // there is no usable row at all.
           const usableAnswer = searchAnswerCoversNothing(searchAnswer) ? "" : searchAnswer;
-          if (searchRows.length === 0 && !usableAnswer) return { status: "failed", reason: "web_search_empty" };
-          return { status: "executed", data: { ...searchResult, answer: usableAnswer } };
+          if (keptRows.rows.length === 0 && !usableAnswer) return { status: "failed", reason: "web_search_empty" };
+          return { status: "executed", data: { ...searchResult, results: keptRows.rows, answer: usableAnswer } };
         } catch {
           operationalReply = "تعذر البحث الحي في الويب لأن خدمة البحث غير مهيأة أو واجهت خطأ. لم أستخدم معلومات حديثة غير متحقق منها.";
           return { status: "failed", reason: "web_search_unavailable" };
@@ -4576,10 +4608,17 @@ ${evidenceDigest}`]
     let reviewerOutputTokens = 0;
     let reviewVerdict: "approved" | "retry" | "rejected" = "approved";
     let reviewFeedback = "";
+    /** The reviewer's own sentence for the rewrite, which carries it as written rather than shortened. */
+    let reviewFeedbackForWriter = "";
+    // Which stage withheld the draft, if any. Each stage reports its own reason code and the person
+    // hears one sentence for both; this is the diagnostic that keeps the two causes apart in the log.
+    let withheldBy: WithheldBy = null;
     // A reviewer that was asked and answered nothing usable leaves the draft unreviewed. That is
     // allowed, and the answer says so: a turn that implies it was checked when it was not is the one
     // lie this loop must never tell.
     let reviewCandidatesTried = 0;
+    /** The review pass that produced the verdict the turn acted on, for the record. */
+    let reviewPassUsed = 0;
     let reviewUnavailable = false;
     let freshnessOutcome: string | null = null;
     // Teeth on the wording: if the evidence is older than today and the draft
@@ -4600,13 +4639,36 @@ ${evidenceDigest}`]
       { candidates: prioritizeModelCandidate(prioritizeAgentProfileCandidates(paidPlanPool.filter((candidate) => modelSupportsRole(candidate.model, "reviewer")), selectAgentProfile(agentProfiles, "reviewer")), settings.agentPlannerModelId), timeoutMs: settings.paidFallbackTimeoutMs },
     ];
     const reviewTask = "مراجعة جودة النتيجة قبل التسليم";
+    // The deterministic figure check, before the model reviewer and at the top of every pass, so a
+    // draft the revision introduced is checked too. An answer to a figure question whose numbers come
+    // from none of the rows the search returned is withheld here instead of being sent on to be
+    // judged: the reviewer is the second line, not the only one. It refuses and never rewrites, because
+    // a sentence the loop edited into shape is a sentence nobody wrote.
+    const figureRefusal = () =>
+      !shouldSearchWeb || !asksForFigure(latestUserMessage) ? null : figureGuard(content, figureRows(), latestUserMessage);
     if (loopResult.status === "completed" && !operationalReply && !agentCancellationObserved && !(await checkAgentCancellation())) {
       taskUpdates.push({ task: reviewTask, status: "running" });
       for (let reviewAttempt = 0; reviewAttempt < 2; reviewAttempt += 1) {
         const skipModelReview = freshnessPreRetry;
         freshnessPreRetry = false;
+        reviewPassUsed = reviewAttempt + 1;
+        const figureCheck = figureRefusal();
+        if (figureCheck?.refused) {
+          withheldBy = "figure_guard";
+          // The draft that failed the guard goes to the cause row, so the refusal can be judged after.
+          await recordTurnFailure({
+            requestId: billingTaskId,
+            step: "verify",
+            reason: WITHHELD_CODES.figure_guard,
+            modelIdentifier: summarizerCandidateUsed?.model.model_identifier ?? null,
+            detail: `figures=${figureCheck.figures.join(",") || "none"} supported=${figureCheck.supported.join(",") || "none"}`,
+            rawExcerpt: content,
+          });
+          content = WITHHELD_TEXT;
+          break;
+        }
         const reviewMessages: ChatMessage[] = [
-          { role: "system", content: "You are an independent quality reviewer. Return only JSON: {\"verdict\":\"approved\"|\"retry\"|\"rejected\",\"feedback\":\"short reason\"}. Approve only when the answer addresses the original request, does not invent facts, and respects tool evidence. Request retry when a bounded revision can fix a material omission. Reject unsupported or unsafe output." },
+          { role: "system", content: "You are an independent quality reviewer. Return only JSON: {\"verdict\":\"approved\"|\"retry\"|\"rejected\",\"feedback\":\"short reason\"}. Approve only when the answer addresses the original request, does not invent facts, and respects tool evidence. Request retry when a bounded revision can fix a material omission or a wrong figure that the evidence already contains. Reject only what a rewrite cannot fix: unsafe output, or an answer that needs something the turn does not have." },
           { role: "system", content: buildAgentRoleGuidance(selectAgentProfile(agentProfiles, "reviewer")) },
           { role: "user", content: `Original request:\n${latestUserMessage}\n\nDraft answer:\n${content}\n\nTool evidence:\n${JSON.stringify(agentEvidence).slice(0, 16000)}${reviewFeedback ? `\n\nPrevious review feedback:\n${reviewFeedback}` : ""}` },
         ];
@@ -4629,6 +4691,10 @@ ${evidenceDigest}`]
             }
             reviewVerdict = parsed.verdict;
             reviewFeedback = parsed.feedback ? safeOperationalSummary(parsed.feedback, 500) : "";
+            // The rewrite gets the reviewer's sentence as it was written. The stored copy is cut for
+            // the log; cutting the copy the writer reads is what turned "the rate is 54.05, not 1"
+            // into a hint it could miss.
+            reviewFeedbackForWriter = parsed.feedback ? safeOperationalSummary(parsed.feedback, 4000) : "";
             reviewerCandidateUsed = ready;
             await recordAttempt(ready, "success", Date.now() - ready.startedAtMs);
             reviewed = true;
@@ -4636,13 +4702,20 @@ ${evidenceDigest}`]
           }
           if (reviewed || agentCancellationObserved) break;
         }
-        if (agentCancellationObserved || !reviewed || reviewVerdict === "approved" || reviewVerdict === "rejected") break;
+        // A retry is a request to revise, as it always was. A rejection that came with the reviewer's
+        // own sentence is the same request about a worse draft, and it is the case that most needs the
+        // rewrite: the reviewer named the defect and the evidence already holds the fix. It spends the
+        // turn's one revision on the first pass only, so a reviewer still cannot spend the turn.
+        if (
+          agentCancellationObserved || !reviewed ||
+          !shouldReviseAfterReview({ verdict: reviewVerdict, revisionUnspent: reviewAttempt === 0, feedback: reviewFeedbackForWriter })
+        ) break;
         await updateWorkspace("retrying", { review_feedback: reviewFeedback });
         await updateWorkspaceStep("agent-loop", "retrying", { review_feedback: reviewFeedback });
         // One bounded revision using the summarizer pool; no new tools are run.
         const revisionMessages: ChatMessage[] = [
           { role: "system", content: "Revise the draft answer using the review feedback. Return only the final answer in the user's language. Do not invent facts or perform new actions." },
-          { role: "user", content: `Request:\n${latestUserMessage}\n\nDraft:\n${content}\n\nReviewer feedback:\n${reviewFeedback}\n\nEvidence:\n${JSON.stringify(agentEvidence).slice(0, 16000)}` },
+          { role: "user", content: `Request:\n${latestUserMessage}\n\nDraft:\n${content}\n\nReviewer feedback:\n${reviewFeedbackForWriter}\n\nEvidence:\n${JSON.stringify(agentEvidence).slice(0, 16000)}` },
         ];
         let revised = false;
         for (const pool of summarizerPools) {
@@ -4682,36 +4755,45 @@ ${evidenceDigest}`]
           break;
         }
       }
-      await supabase.from("agent_workspace_reviews").insert({
-        workspace_id: workspaceId,
-        step_id: null,
-        reviewer_agent_id: null,
-        model_id: reviewerCandidateUsed?.model.id ?? null,
-        verdict: reviewVerdict,
-        feedback: reviewFeedback || null,
-        attempt_no: reviewVerdict === "retry" ? 2 : 1,
-        metadata: { bounded_retry: true, agent_status: loopResult.status },
-      });
-      taskUpdates.push({ task: reviewTask, status: reviewVerdict === "rejected" ? "failed" : "completed" });
+      // A verdict nobody gave is not written down. The freshness gate can approve a draft without any
+      // reviewer model, and this row used to be written on every path inside the block while
+      // `reviewVerdict` still held its initial "approved": an approved row for a draft no model read.
+      const record = reviewRecord({ reviewerAnswered: reviewerCandidateUsed !== null });
+      if (record.recordReview) {
+        await supabase.from("agent_workspace_reviews").insert({
+          workspace_id: workspaceId,
+          step_id: null,
+          reviewer_agent_id: null,
+          model_id: reviewerCandidateUsed?.model.id ?? null,
+          verdict: reviewVerdict,
+          feedback: reviewFeedback || null,
+          attempt_no: reviewPassUsed,
+          metadata: { bounded_retry: true, agent_status: loopResult.status },
+        });
+      }
+      taskUpdates.push({ task: reviewTask, status: record.taskStatus });
       // Only when the review actually ran and no reviewer produced a usable verdict: a normal turn
       // where the reviewer approved carries no note, and neither does a turn where the review never
       // ran. A note on every answer would train him to ignore it.
-      reviewUnavailable = reviewerCandidateUsed === null;
+      reviewUnavailable = record.unreviewed;
       if (reviewVerdict === "rejected") {
-        // The reviewer refused the draft: the person reads the one sentence, the draft that failed
-        // review goes to the cause row so the refusal can be judged afterwards.
+        // The reviewer refused the draft, and the revision it was offered did not fix it. The person
+        // reads the withheld sentence, not a sentence about service pressure: nothing was under
+        // pressure, the reviewer worked and named the defect. The draft goes to the cause row so the
+        // refusal can be judged afterwards.
+        withheldBy = "reviewer";
         await recordTurnFailure({
           requestId: billingTaskId,
           step: "verify",
-          reason: "review_rejected",
+          reason: WITHHELD_CODES.reviewer,
           modelIdentifier: reviewerCandidateUsed?.model.model_identifier ?? null,
           detail: reviewFeedback || null,
           rawExcerpt: content,
         });
-        content = PRESSURE_ANSWER;
+        content = WITHHELD_TEXT;
       }
     }
-    if (loopResult.status === "completed" && reviewVerdict !== "rejected" && !agentCancellationObserved) {
+    if (loopResult.status === "completed" && withheldBy === null && !agentCancellationObserved) {
       const newest = freshnessNewest();
       if (newest && daysBetween(newest.date, todayInCairo()) > 0) {
         if (claimsFreshWording(content)) {
@@ -4734,7 +4816,7 @@ ${evidenceDigest}`]
     if (agentCancellationObserved) content = "تم إيقاف المهمة بناءً على طلبك. احتُفظ باستهلاك الخطوات التي اكتملت قبل الإيقاف.";
     // Deterministic freshness note: only when the evidence carried a date and the
     // answer itself names none. One short clause, appended, never a rewrite.
-    if (loopResult.status === "completed" && reviewVerdict !== "rejected" && !agentCancellationObserved) {
+    if (loopResult.status === "completed" && withheldBy === null && !agentCancellationObserved) {
       // The date must belong to the row the answer actually used, not the newest
       // date anywhere in the pile: that is how a today-dated noise page ended up
       // printed next to an eight-day-old rate. No matching row, no clause.
@@ -4787,7 +4869,7 @@ ${evidenceDigest}`]
       ? "cancelled"
       : loopResult.status === "needs_confirmation"
         ? "waiting_approval"
-        : loopResult.status === "completed" && reviewVerdict !== "rejected" ? "completed" : "failed";
+        : loopResult.status === "completed" && withheldBy === null ? "completed" : "failed";
     const agentStepStatus = agentWorkspaceStatus === "cancelled" ? "failed" : agentWorkspaceStatus === "waiting_approval" ? "waiting_approval" : agentWorkspaceStatus;
     await updateWorkspaceStep("agent-loop", agentStepStatus, { result: { status: loopResult.status, characters: content.length } });
     await updateTaskLedger("agent-loop", agentStepStatus === "completed" ? "completed" : "failed", { status: loopResult.status, characters: content.length });
@@ -4825,7 +4907,7 @@ ${evidenceDigest}`]
     // summarizer, reviewer or guard can drop them: an unreviewed draft, a tool result the reader
     // could not read, and evidence that was cut to fit.
     if (!agentCancellationObserved) {
-      const notes = honestyNotes({ reviewUnavailable: reviewUnavailable && reviewVerdict !== "rejected", entries: agentEvidence, truncated: evidenceTruncated });
+      const notes = honestyNotes({ reviewUnavailable: reviewUnavailable && withheldBy === null, entries: agentEvidence, truncated: evidenceTruncated });
       if (notes.length > 0) content = `${content.trimEnd()}\n\n${notes.join("\n")}`;
     }
     const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, selected?.model.id ?? null, content);
@@ -4851,7 +4933,7 @@ ${evidenceDigest}`]
       });
     }
     const completedSkillSteps = loopResult.steps.filter((step) => step.kind === "tool" && step.status === "completed" && typeof step.tool === "string");
-    if (!internalBrainCall && loopResult.status === "completed" && reviewVerdict !== "rejected" && !agentCancellationObserved) {
+    if (!internalBrainCall && loopResult.status === "completed" && withheldBy === null && !agentCancellationObserved) {
       const explicitSkill = extractExplicitSkillLearningRequest(latestUserMessage, content);
       if (explicitSkill) await storeLearnedSkillCandidate({
         supabase, userId: user.id, ...explicitSkill, sourceKind: "conversation", sourceRef: conversationId, confidence: 0.9,
@@ -4890,6 +4972,14 @@ ${evidenceDigest}`]
     }
     await recordEvent(selected?.model ?? null, operationalReply ? "error" : "success", operationalReply ? "agent_operational_outcome" : null);
     const billing = await finalizeBilling(billingCandidate, content, agentWorkspaceStatus === "cancelled" ? "client_cancelled" : "agent", Boolean(billingCandidate));
+    // One answer to "did this turn deliver", shared by the envelope and the records. A withheld answer
+    // is a failed turn with a reason the client can name, not a completed turn showing a refusal.
+    const statusFields = turnStatusFields({
+      withheldBy,
+      loopStatus: loopResult.status,
+      cancelled: agentCancellationObserved,
+      failureReason: agentFailureReason,
+    });
     const info = {
       model_id: selected?.model.id ?? null,
       model: selected?.model.model_identifier ?? "agent",
@@ -4897,10 +4987,15 @@ ${evidenceDigest}`]
       planner_model_id: plannerSelected?.model.id ?? null,
       summarizer_model_id: summarizerCandidateUsed?.model.id ?? null,
       reviewer_model_id: reviewerCandidateUsed?.model.id ?? null,
-      review_verdict: reviewVerdict,
+      // The guard withholds before any reviewer is asked, so there is no verdict to report. Null says
+      // "nobody reviewed this", which is what happened; the initial "approved" would have claimed one.
+      review_verdict: withheldBy === "figure_guard" ? null : reviewVerdict,
       review_feedback: reviewFeedback || null,
       freshness_gate: freshnessOutcome,
-      agent_failure_reason: agentFailureReason,
+      agent_failure_reason: statusFields.agent_failure_reason,
+      // Which stage withheld it. Diagnostic only: the person hears one sentence for both.
+      withheld_by: statusFields.withheld_by,
+      self_conversion_rows_dropped: selfConversionRowsDropped,
       planner_failure_detail: lastPlannerFailureDetail,
       live_fact_search_skipped: shouldSearchWeb && !loopResult.steps.some((step) => step.kind === "tool" && step.tool === "web.search"),
       review_unavailable: reviewUnavailable,
@@ -4912,7 +5007,7 @@ ${evidenceDigest}`]
       // One object for the client's envelope: the payload, the binding string, the display form and
       // the request id the approval is bound to, so nothing has to be read from two places.
       ...(connectorApprovalPreview ? { connector_approval_preview: previewEnvelope(connectorApprovalPreview, billingTaskId) } : {}),
-      agent_status: agentCancellationObserved ? "cancelled" : loopResult.status,
+      agent_status: statusFields.agent_status,
       agent_steps: loopResult.steps,
       // A stopped write returns the exact payload it was about to send, bound to
       // this request id and this user text. The app renders this preview and
@@ -5662,3 +5757,6 @@ import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { isToolCallRejection, noToolsBody, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { boundEvidenceResult, evidenceIssues, honestyNotes } from "./agent/evidence_state.ts";
 import { parseReviewerVerdict } from "./agent/review_verdict.ts";
+import { figureGuard } from "./agent/figure_guard.ts";
+import { dropSelfConversions } from "./agent/row_quality.ts";
+import { reviewRecord, shouldReviseAfterReview, turnStatusFields, WITHHELD_CODES, WITHHELD_TEXT, type WithheldBy } from "./agent/withheld.ts";

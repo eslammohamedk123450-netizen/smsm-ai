@@ -1,0 +1,88 @@
+// supabase/functions/ai-router/agent/withheld_test.ts
+//
+// The live turn that named this: the reviewer rejected the 1 EGP draft and named the correct figure in
+// its feedback, the loop ended the turn instead of spending the revision it already owns, and the person
+// read a sentence about service pressure for a turn where nothing was under pressure.
+
+import { reviewRecord, shouldReviseAfterReview, turnStatusFields, WITHHELD_CODES, WITHHELD_TEXT } from "./withheld.ts";
+
+function check(condition: unknown, message: string): void {
+  if (!condition) throw new Error(message);
+}
+
+Deno.test("a rejection that came with the reviewer's sentence spends the one revision", () => {
+  check(
+    shouldReviseAfterReview({ verdict: "rejected", revisionUnspent: true, feedback: "الدولار 54.05 مش 1 جنيه" }),
+    "a rejection with the fix written in it ended the turn",
+  );
+  check(
+    shouldReviseAfterReview({ verdict: "retry", revisionUnspent: true, feedback: "اذكر تاريخ المصدر" }),
+    "a retry stopped asking for its revision",
+  );
+});
+
+Deno.test("a spent revision, or a rejection with nothing named, stays final", () => {
+  check(
+    !shouldReviseAfterReview({ verdict: "rejected", revisionUnspent: false, feedback: "الدولار 54.05 مش 1 جنيه" }),
+    "a second revision was offered on the same turn",
+  );
+  check(
+    !shouldReviseAfterReview({ verdict: "rejected", revisionUnspent: true, feedback: "   " }),
+    "an unexplained rejection was turned into a rewrite",
+  );
+  check(
+    !shouldReviseAfterReview({ verdict: "approved", revisionUnspent: true, feedback: "تمام" }),
+    "an approved answer was rewritten",
+  );
+});
+
+Deno.test("a withheld answer carries a reason code and the stage that withheld it", () => {
+  const byReviewer = turnStatusFields({ withheldBy: "reviewer", loopStatus: "completed", cancelled: false, failureReason: null });
+  const byGuard = turnStatusFields({ withheldBy: "figure_guard", loopStatus: "completed", cancelled: false, failureReason: null });
+  check(byReviewer.agent_failure_reason === WITHHELD_CODES.reviewer, `wrong reason: ${byReviewer.agent_failure_reason}`);
+  check(byGuard.agent_failure_reason === WITHHELD_CODES.figure_guard, `wrong reason: ${byGuard.agent_failure_reason}`);
+  check(byReviewer.withheld_by === "reviewer" && byGuard.withheld_by === "figure_guard", "the diagnostic lost which stage withheld it");
+  // Two codes, because the log's cause has to be true; the sentence is chosen from the code elsewhere.
+  check(WITHHELD_CODES.reviewer !== WITHHELD_CODES.figure_guard, "the two stages share a code the log cannot tell apart");
+  // A withheld answer is not a completed turn showing a refusal: both fields say failed, with a reason.
+  check(byReviewer.agent_status === "failed" && byGuard.agent_status === "failed", "a withheld answer was reported as completed");
+});
+
+Deno.test("a turn that delivered keeps its own status and its own reason", () => {
+  const delivered = turnStatusFields({ withheldBy: null, loopStatus: "completed", cancelled: false, failureReason: null });
+  check(delivered.agent_status === "completed", `a delivered turn was not completed: ${delivered.agent_status}`);
+  check(delivered.agent_failure_reason === null, "a delivered turn carried a failure reason");
+  check(delivered.withheld_by === null, "a delivered turn carried a withhold");
+  const loopFailed = turnStatusFields({ withheldBy: null, loopStatus: "failed", cancelled: false, failureReason: "no_tool_ran" });
+  check(loopFailed.agent_failure_reason === "no_tool_ran", "the loop's own failure reason was overwritten");
+  const cancelled = turnStatusFields({ withheldBy: null, loopStatus: "completed", cancelled: true, failureReason: null });
+  check(cancelled.agent_status === "cancelled", "a cancelled turn was reported as something else");
+});
+
+Deno.test("no reviewer means no approved row, and the person is told it went unreviewed", () => {
+  const reviewed = reviewRecord({ reviewerAnswered: true });
+  check(reviewed.recordReview && reviewed.taskStatus === "completed" && !reviewed.unreviewed, "a real review was not recorded");
+  // The freshness gate can approve the answer without any reviewer model. That path used to leave an
+  // approved row in the database while the answer said it had not been reviewed.
+  const gate = reviewRecord({ reviewerAnswered: false });
+  check(!gate.recordReview, "an approval nobody gave was written to the review table");
+  check(gate.unreviewed, "the answer would claim it was reviewed");
+  check(gate.taskStatus === "failed", "the review stage was recorded as completed without a reviewer");
+});
+
+Deno.test("the withheld sentence is not the pressure sentence, and names nothing about what broke", () => {
+  // The live turn ended on "في ضغط على الخدمة دلوقتي" for a turn where the reviewer worked, the model
+  // answered twice and nothing was under pressure. The person was told the wrong cause and invited to
+  // retry into the same refusal.
+  check(!WITHHELD_TEXT.includes("ضغط"), "the withheld sentence talks about service pressure");
+  check(!/[0-9]/.test(WITHHELD_TEXT), "the sentence carries a number");
+  for (const word of ["rate", "limit", "quota", "timeout", "token", "model", "provider", "planner", "error", "code"]) {
+    check(!WITHHELD_TEXT.toLowerCase().includes(word), `the sentence names ${word}`);
+  }
+  for (const word of ["دقيقة", "ثانية", "ساعة", "هصلح", "هيتصلح", "النت", "اتصالك", "الإنترنت", "شبكتك"]) {
+    check(!WITHHELD_TEXT.includes(word), `the sentence promises or blames: ${word}`);
+  }
+  check(WITHHELD_TEXT.length > 10 && WITHHELD_TEXT.length < 90, "the sentence is the wrong size for a chat bubble");
+  // It says the loop had an answer and did not send it, which is true for both stages.
+  check(WITHHELD_TEXT.includes("مش هبعتلك"), "the sentence does not say the answer was withheld");
+});

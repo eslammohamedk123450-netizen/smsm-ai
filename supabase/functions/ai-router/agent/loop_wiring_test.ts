@@ -1,0 +1,63 @@
+// supabase/functions/ai-router/agent/loop_wiring_test.ts
+//
+// The decisions the three modules make are tested next to them. This file is about the wiring: the
+// router cannot be run in a test, so the only way to know a guard is in the path is to read the path.
+//
+// Each assertion here is one of the three defects, and each one is a regression a green unit test
+// would not have caught on its own: a guard that is correct and never called is a guard that is not
+// there.
+
+const ROUTER = new URL("../index.ts", import.meta.url);
+
+function check(condition: unknown, message: string): void {
+  if (!condition) throw new Error(message);
+}
+
+async function source(): Promise<string> {
+  return await Deno.readTextFile(ROUTER);
+}
+
+Deno.test("wiring: the figure guard runs before the reviewer, on every pass", async () => {
+  const text = await source();
+  const guard = text.indexOf("const figureCheck = figureRefusal();");
+  const reviewer = text.indexOf("const reviewMessages: ChatMessage[] = [");
+  check(guard > 0, "the figure guard is not called");
+  check(reviewer > 0, "the reviewer prompt is not built here any more");
+  check(guard < reviewer, "the guard runs after the reviewer, which is the defect it exists to fix");
+  // Inside the pass loop, so a draft the revision introduced is checked too.
+  const loop = text.indexOf("for (let reviewAttempt = 0; reviewAttempt < 2; reviewAttempt += 1)");
+  check(loop > 0 && guard > loop, "the guard runs once, before the pass loop, so a revised draft is never checked");
+  check(text.includes('withheldBy = "figure_guard"'), "a refused figure does not mark the turn withheld");
+});
+
+Deno.test("wiring: a rejection spends the revision instead of ending the turn", async () => {
+  const text = await source();
+  const decide = text.indexOf("!shouldReviseAfterReview(");
+  const revise = text.indexOf('await updateWorkspace("retrying", { review_feedback: reviewFeedback });');
+  check(decide > 0, "the rejection path does not ask whether to revise");
+  check(revise > 0, "the revision is not run here any more");
+  check(decide < revise, "the revision is decided after it is run");
+  check(!text.includes('reviewVerdict === "rejected") break;'), "a rejection still breaks out before the revision");
+  // The reviewer's own sentence reaches the rewrite, not the shortened copy kept for the log.
+  check(text.includes("Reviewer feedback:\\n${reviewFeedbackForWriter}"), "the revision prompt does not carry the reviewer's own sentence");
+});
+
+Deno.test("wiring: a withheld answer reports a reason and a failed status", async () => {
+  const text = await source();
+  check(text.includes("const statusFields = turnStatusFields({"), "the envelope status is not derived from the withhold");
+  check(text.includes("agent_failure_reason: statusFields.agent_failure_reason"), "the envelope carries no reason code for a withheld answer");
+  check(text.includes("agent_status: statusFields.agent_status"), "the envelope status ignores the withhold");
+  check(text.includes("withheld_by: statusFields.withheld_by"), "the log cannot tell which stage withheld it");
+});
+
+Deno.test("wiring: an approval nobody gave is not written, and a self-conversion never reaches the writer", async () => {
+  const text = await source();
+  const gate = text.indexOf("if (record.recordReview) {");
+  const insert = text.indexOf('supabase.from("agent_workspace_reviews").insert({');
+  check(gate > 0, "the review row is not gated on a reviewer having answered");
+  check(insert > gate, "the review row is written before the gate");
+  const drop = text.indexOf("const keptRows = dropSelfConversions(searchRows);");
+  const returned = text.indexOf("results: keptRows.rows");
+  check(drop > 0, "self-conversions are not dropped from the search rows");
+  check(returned > drop, "the search result is returned without the filtered rows");
+});
