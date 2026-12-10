@@ -27,8 +27,12 @@ export const REASONING_FLOOR = 1400;
  * as the providers spell it, so the rule survives a provider adding a version.
  */
 const REASONING_PATTERNS: RegExp[] = [
-  /gpt-oss-120b/i,
-  /gpt-oss-safeguard/i,
+  // Every gpt-oss row is a harmony reasoning model, the 20b included. Measured
+  // 2026-12-10 on gpt-oss-20b with a planner-shaped prompt: at 900 it spent all 900
+  // tokens thinking and returned empty content with finish_reason length; at 1400 it
+  // answered in 668. The 20b was the one gpt-oss row missing from this list, so it was
+  // the one getting the 900 floor.
+  /gpt-oss/i,
   /reasoning/i,
   /nemotron-3-ultra/i,
   /nemotron-3\.5-lightning/i,

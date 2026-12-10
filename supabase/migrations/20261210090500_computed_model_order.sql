@@ -1,3 +1,8 @@
+-- WITHDRAWN 2026-12-10 03:48 EET: the superseding version of this migration (order-resolver-gate,
+-- sha c55564a2) is withdrawn from the apply queue until the owner decides whether he wants a
+-- computed order at all. Its step 4 retires every hand-set row in suly_model_order. That row
+-- retirement is a decision, not a migration step, and it must never sit in an apply queue again.
+-- Nothing in this file has been changed; this note is the only edit.
 -- 20261210090500_computed_model_order.sql
 --
 -- NOT APPLIED. Branch only.

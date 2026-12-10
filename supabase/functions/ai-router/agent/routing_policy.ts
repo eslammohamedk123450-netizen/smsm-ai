@@ -533,3 +533,37 @@ export function describeRoutingConflicts(rows: readonly ModelRowFacts[]): string
   }
   return warnings;
 }
+
+// ---------------------------------------------------------------------------
+// A stage whose prompt names the tools cannot be served by a model that answers
+// with a tool call.
+//
+// Measured 2026-12-10 against Groq. The request carries no tools array and no
+// tool_choice anywhere in this codebase: openCandidateOnce sends model, messages,
+// temperature, max_tokens, stream and stream_options and nothing else. Given a prompt
+// that lists tools, a gpt-oss model writes a native tool call as the body of its answer,
+// and Groq's harmony parser kills the stream with code tool_use_failed - "Tool choice is
+// none, but model called a tool" - after HTTP 200, so the attempt is spent and the
+// stage gets nothing. gpt-oss-20b 4/4 attempts, gpt-oss-safeguard-20b 1/1,
+// gpt-oss-120b 2/4. Every other model in the order writes the same intent as text,
+// which the stage parses or ignores.
+//
+// So this is routing, not a retry: those rows keep the stages that never mention tools.
+// ---------------------------------------------------------------------------
+
+const TOOL_ATTEMPTING_PATTERNS: readonly RegExp[] = [/gpt-oss/i];
+
+/** True when this identifier is known to answer a tool-less request with a tool call. */
+export function attemptsToolsUnasked(modelIdentifier: string | null | undefined): boolean {
+  if (!modelIdentifier) return false;
+  return TOOL_ATTEMPTING_PATTERNS.some((pattern) => pattern.test(modelIdentifier));
+}
+
+/** The stages whose prompt lists the tools by name. Today that is the planner alone. */
+export const TOOL_LISTING_ROLES: readonly AgentRole[] = ["planner"];
+
+/** Whether a model may serve a stage at all, before its declared roles are considered. */
+export function mayServeStage(modelIdentifier: string | null | undefined, role: AgentRole): boolean {
+  if (TOOL_LISTING_ROLES.includes(role) && attemptsToolsUnasked(modelIdentifier)) return false;
+  return true;
+}

@@ -100,7 +100,7 @@ import { resolveSulyProfileKey } from "./agent/suly_profile_routing.ts";
 import { getAgentReservationCallCount } from "./agent/agent_budget_policy.ts";
 import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentProfile, type AgentProfile } from "./agent/agent_profiles.ts";
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput, type RegisteredTool } from "./agent/tool_registry.ts";
-import { describeRoutingConflicts, gateToolSurface } from "./agent/routing_policy.ts";
+import { describeRoutingConflicts, gateToolSurface, mayServeStage } from "./agent/routing_policy.ts";
 import { plannerSkillTools, SKILL_STEP_LABELS } from "./agent/skill_tools.ts";
 import { asksForHeadline, classifyPreRoute, documentFailureReply, guardPageClaims, imageUnavailableReply, lastUrlInContext, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, refersToPage, wantsLinkRead } from "./agent/pre_route.ts";
 import { imageAttemptFailedReply, runImageAttempt } from "./agent/image_attempt.ts";
@@ -434,6 +434,10 @@ type TrustedChatAttachment = { id: string; capability: ModelCapability; url: str
 
 
 function modelSupportsRole(model: ModelRow, role: "planner" | "worker" | "reviewer" | "summarizer"): boolean {
+  // A stage whose prompt lists the tools cannot be served by a model that answers with a
+  // tool call: Groq kills the stream with tool_use_failed after the model has already been
+  // paid for. Measured tonight on the three gpt-oss rows; the rule lives in the policy.
+  if (!mayServeStage(model.model_identifier, role)) return false;
   return supportsModelRole(model.task_roles, role);
 }
 
@@ -3456,6 +3460,7 @@ async function handleRequest(req: Request): Promise<Response> {
     let paidPlanPool: Candidate[] = [];
     if (routingMode === "auto" && settings.paidFallbackEnabled) {
       const paidModels: ModelRow[] = healthyModels
+        .filter((model) => mayServeStage(model.model_identifier, "planner"))
         .filter((model) => isEligibleModel(model, "planner", ["paid_fallback"]));
       const orderedPaidModels = orderModelsByRoute(paidModels, orderedRouteAssignments, "planner");
       await prefetchProviderKeys(paidModels);

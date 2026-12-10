@@ -20,6 +20,8 @@ Deno.test("a reasoning model is recognised by the identifier the provider uses",
 Deno.test("the budget a broken measurement used is raised to the measured floor", () => {
   assert(maxTokensForModel("gemini-3.5-flash-lite", 200) === JSON_DECISION_FLOOR, "200 is below the floor every row needed");
   assert(maxTokensForModel("openai/gpt-oss-120b", 200) === REASONING_FLOOR, "a reasoning row gets the higher floor");
+  assert(maxTokensForModel("openai/gpt-oss-20b", 700) === REASONING_FLOOR, "the 20b is a reasoning row too: at 900 it returned empty with finish_reason length");
+  assert(maxTokensForModel("openai/gpt-oss-safeguard-20b", 500) === REASONING_FLOOR, "safeguard is the same family and the same behaviour");
   assert(maxTokensForModel("nvidia/nemotron-3.5-lightning:free", 500) === REASONING_FLOOR, "500 is still too small for a thinking row");
 });
 

@@ -2,6 +2,7 @@
 // which model serves a role, which capability is refused and why, and where the
 // agent stops instead of acting.
 import {
+  attemptsToolsUnasked,
   canServeRole,
   capabilityForTool,
   describeRoutingConflicts,
@@ -9,6 +10,7 @@ import {
   gateToolSurface,
   isAvailableNow,
   isMeasuredUsable,
+  mayServeStage,
   measuredConnectorFlags,
   measurementFor,
   resolveActionBoundary,
@@ -260,4 +262,17 @@ Deno.test("a model with zero allowance is never offered, however it is labelled"
   assert(!isAvailableNow("gemini-3.1-pro-preview", new Date("2030-01-01T00:00:00+02:00")), "waiting never turns it on");
   assert(measurementFor("gemini-2.5-flash")?.state === "absent", "a 404 is dead, not blocked");
   assert(measurementFor("antigravity-preview-latest")?.state === "wrong_endpoint", "a 400 is a different path, not a broken model");
+});
+
+Deno.test("a model that calls a tool nobody offered does not get the stage that lists tools", () => {
+  assert(attemptsToolsUnasked("openai/gpt-oss-20b"), "20b failed 4 of 4 measured attempts");
+  assert(attemptsToolsUnasked("openai/gpt-oss-safeguard-20b"), "safeguard-20b failed its measured attempt");
+  assert(attemptsToolsUnasked("openai/gpt-oss-120b"), "120b failed 2 of 4 measured attempts");
+  assert(!attemptsToolsUnasked("qwen/qwen3.8-27b"), "qwen returns the call as text");
+  assert(!attemptsToolsUnasked("gemini-3.5-flash-lite"), "gemini returns JSON text");
+  assert(!attemptsToolsUnasked(null), "an unknown model is not condemned");
+  assert(!mayServeStage("openai/gpt-oss-120b", "planner"), "the planner prompt lists tools, so gpt-oss cannot serve it");
+  assert(mayServeStage("openai/gpt-oss-120b", "summarizer"), "the summarizer prompt never mentions tools");
+  assert(mayServeStage("openai/gpt-oss-120b", "chat"), "plain chat offers no tools at all");
+  assert(mayServeStage("qwen/qwen3.8-27b", "planner"), "a model that returns text keeps the planner");
 });
