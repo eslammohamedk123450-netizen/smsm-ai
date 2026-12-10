@@ -1,6 +1,6 @@
 // Tests for automatic placement. They pin the decisions that decide where a new key's
 // models end up and what the person is told about it.
-import { describePlacement, planPlacement, type ModelMeasurement } from "./placement.ts";
+import { describePlacement, planInstructedPlacement, planPlacement, type ModelMeasurement } from "./placement.ts";
 
 function assert(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message);
@@ -89,4 +89,12 @@ Deno.test("each placed model carries the measured numbers a sentence needs", () 
   const placed = plan.placements[0];
   assert(placed.latencyMs === 140, "latency travels with the placement");
   assert(placed.score === 4, "score travels with the placement");
+});
+
+Deno.test("an instructed placement names one model and nothing else", () => {
+  const plan = planInstructedPlacement("nova");
+  assert(plan.placements.length === 1, "one model only");
+  assert(plan.placements[0].identifier === "nova", "the named model");
+  assert(plan.skipped.length === 0, "no sibling was measured, so none can be skipped into the pool");
+  assert(plan.placements[0].reason.includes("instruction"), "the record says why it is there");
 });

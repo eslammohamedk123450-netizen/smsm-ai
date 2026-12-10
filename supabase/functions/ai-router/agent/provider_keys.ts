@@ -123,3 +123,24 @@ export async function recordKeyFailure(
     p_cooldown_seconds: failure.cooldownSeconds,
   });
 }
+
+/**
+ * Spread load across the keys that serve the same model.
+ *
+ * The registry keeps one live pointer per model, and advancing it is how a second key
+ * for the same provider gets used at all. Called after a successful answer, so the next
+ * request for this model goes to the next key in the group: with two keys the model's
+ * 20-a-day allowance becomes 40, and neither key is squeezed while the other sits idle.
+ * A failure already advances through suly_service_apply_provider_key_failure, so the
+ * exception path and the normal path use the same pointer and cannot disagree.
+ */
+export async function spreadToNextKey(
+  supabase: any,
+  keyId: string,
+  modelIdentifier: string,
+): Promise<void> {
+  await supabase.rpc("suly_service_advance_provider_key", {
+    p_key_id: keyId,
+    p_model_identifier: modelIdentifier,
+  });
+}
