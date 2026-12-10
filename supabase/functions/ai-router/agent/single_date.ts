@@ -147,3 +147,41 @@ export function dropSecondClock(answer: string, sourceDate: string): { text: str
     .join("\n");
   return { text: text.trim().length > 0 ? text : answer, changed };
 }
+
+// ---------------------------------------------------------------------------
+// The closing clause
+// ---------------------------------------------------------------------------
+
+/** An answer that already says the figure is not today's. */
+const ALREADY_SAYS_NOT_TODAY =
+  /(?:مش\s+(?:رقم|سعر|سعر\s+النهاردة)|معرفتش\s+(?:أ|ا)?أكد|مقدرتش\s+(?:أ|ا)?أكد|مالقيتش\s+رقم\s+النهاردة|مفيش\s+رقم\s+لحد\s+النهاردة|could\s+not\s+confirm\s+today|couldn't\s+confirm\s+today|not\s+today's\s+figure)/iu;
+
+/** One short clause, in his dialect, and nothing more. */
+export const NOT_TODAY_CLAUSE = "ومعرفتش أأكد رقم النهاردة.";
+
+/** A line that is part of a sources list rather than the answer's own prose. */
+const SOURCES_LINE = /^\s*(?:المصادر|Sources)\s*:?\s*$|^\s*\d+\.\s*\[/u;
+
+/**
+ * A figure from yesterday is not today's, and the sentence he reads has to say so. The instruction
+ * asks for this, and an instruction is not a guarantee: the v167 answer led with the figure and its
+ * date and stopped there, which reads as a current number with a date attached.
+ *
+ * One clause, appended to the end of the answer's own prose, before any sources list. An answer that
+ * already says it is not today's is left alone, and an answer whose figure is today's gets nothing.
+ */
+export function ensureNotTodaysClause(answer: string, sourceDate: string, today: string): { text: string; changed: boolean } {
+  if (!sourceDate || sourceDate >= today) return { text: answer, changed: false };
+  if (ALREADY_SAYS_NOT_TODAY.test(answer)) return { text: answer, changed: false };
+  const lines = answer.split("\n");
+  let last = -1;
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    if (lines[index].trim().length === 0 || SOURCES_LINE.test(lines[index])) continue;
+    last = index;
+    break;
+  }
+  if (last < 0) return { text: answer, changed: false };
+  const line = lines[last].trimEnd();
+  lines[last] = `${line}${/[.!؟?]$/u.test(line) ? " " : ". "}${NOT_TODAY_CLAUSE}`;
+  return { text: lines.join("\n"), changed: true };
+}
