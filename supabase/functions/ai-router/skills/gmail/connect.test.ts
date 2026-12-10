@@ -2,6 +2,7 @@
 // Real registry, real family, real executor; only the network and the database are faked.
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { runSkill } from "../runner.ts";
+import { notConnectedTurnReply } from "../../../_shared/connect_link.ts";
 import type { SkillContext } from "../types.ts";
 
 const REQ = "7b0f6b0e-6a0f-4a52-9a3a-0c6a3a7e1f11";
@@ -57,6 +58,9 @@ Deno.test("a request that needs the mailbox with nothing linked comes back with 
     // Nothing a person reads names the app, the provider or an internal id. The link is the
     // provider's own address, so the wording is checked with the url taken out.
     assert(!/gmail|composio|toolkit/i.test(out.text.replace(/https?:\/\/\S+/g, "")), out.text);
+    // What the turn will send is exactly this text: the router takes it from the skill result, so a
+    // planner that paraphrases cannot drop the link.
+    assertEquals(notConnectedTurnReply(out.refused, out.text), out.text);
     const link = w.linkCalls()[0];
     assertEquals(link?.body?.user_id, "user-1", "the link is minted for the signed-in user");
   } finally { w.restore(); }

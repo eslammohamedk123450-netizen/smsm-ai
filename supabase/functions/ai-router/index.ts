@@ -29,7 +29,7 @@ import { InternalMarkerSanitizer } from "../_shared/internal_marker_sanitizer.ts
 import { fingerprintAiRequest, isCompletedAiRequestClaim, requestClaimHttpStatus } from "../_shared/ai_request_idempotency.ts";
 import { isConnectorApprovalBoundToRequest } from "../_shared/connector_approval.ts";
 import { buildPlannerIntegrationPolicy, classifyIntegrationRequest, evaluateIntegrationGate, type IntegrationKey } from "../_shared/integration_policy.ts";
-import { connectReply, freshConnectLink } from "../_shared/connect_link.ts";
+import { connectReply, freshConnectLink, notConnectedTurnReply } from "../_shared/connect_link.ts";
 import { lookupQuickReply, storeQuickReply } from "../_shared/quick_replies_cache.ts";
 import {
   buildWorkerBrief,
@@ -3430,6 +3430,10 @@ ${evidenceDigest}`]
         for (const file of skillResult.files ?? []) {
           if (file && typeof file.url === "string" && /^https?:\/\//i.test(file.url)) producedFiles.push({ name: String(file.name ?? "file"), url: file.url });
         }
+        // A skill that reports a missing app has already built the finished sentence and link. The
+        // turn sends that text itself instead of letting the planner reproduce a url it could drop.
+        const connectText = notConnectedTurnReply(skillResult.refused, skillResult.text);
+        if (connectText) operationalReply = connectText;
         return skillResult;
       }
       if (!registeredTool) {

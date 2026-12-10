@@ -31,3 +31,14 @@ export function connectReply(url: string | null): string {
     ? `${head} اللينك ده بيفتح صفحة تسجيل الدخول عند الخدمة نفسها، وبعد ما تخلص هيرجعك هنا:\n${url}`
     : `${head} مقدرتش أجهّز لينك الدخول دلوقتي؛ جرّب من صفحة التطبيقات المتصلة.`;
 }
+
+/**
+ * The reply a turn sends when a skill reports an app that is not linked: the skill's own finished
+ * sentence when it carries the link, otherwise the plain sentence. It takes only the skill result, so
+ * a planner that paraphrases or drops the link cannot change what the person receives.
+ */
+export function notConnectedTurnReply(refused: string | undefined, skillText: string): string | null {
+  if (!refused || !/_not_connected$/.test(refused)) return null;
+  const text = skillText.trim();
+  return /https:\/\/\S+/.test(text) ? text : connectReply(null);
+}

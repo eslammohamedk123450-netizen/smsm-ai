@@ -1,7 +1,7 @@
 // The connect link a turn hands back, tested at the one place that mints it.
 // Only the network is faked: no request reaches the provider.
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { connectReply, freshConnectLink } from "./connect_link.ts";
+import { connectReply, freshConnectLink, notConnectedTurnReply } from "./connect_link.ts";
 
 type Stub = (url: string, body: Record<string, unknown> | null) => Response | Promise<Response>;
 
@@ -93,4 +93,20 @@ Deno.test("connectReply: says it is not linked, carries the link only when there
   for (const text of [withLink, without]) {
     assert(!/gmail|composio|toolkit|auth_config/i.test(text.replace(/https?:\/\/\S+/g, "")), text);
   }
+});
+
+Deno.test("notConnectedTurnReply: the turn sends the skill's own sentence, so a paraphrase cannot drop the link", () => {
+  const skillText = connectReply("https://backend.composio.dev/api/v3/s/link-abc");
+  // Only the skill result reaches this function, never the planner's wording, and it is sent as is.
+  assertEquals(notConnectedTurnReply("gmail_not_connected", skillText), skillText);
+  assert(notConnectedTurnReply("gmail_not_connected", skillText)!.includes("https://backend.composio.dev/api/v3/s/link-abc"));
+  // A skill that could not mint a link still gets the finished plain sentence, never a half one.
+  const plain = notConnectedTurnReply("gmail_not_connected", "No mailbox is linked for this user.");
+  assert(plain !== null && !plain.includes("http"), String(plain));
+  assert(plain!.includes("التطبيقات المتصلة"));
+  // Anything that is not a missing-app refusal keeps the normal path.
+  assertEquals(notConnectedTurnReply("tool_failed", skillText), null);
+  assertEquals(notConnectedTurnReply(undefined, skillText), null);
+  // The same rule for another app: one mechanism, not a Gmail special case.
+  assertEquals(notConnectedTurnReply("github_not_connected", skillText), skillText);
 });
