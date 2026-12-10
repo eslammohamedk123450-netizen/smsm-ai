@@ -826,3 +826,28 @@ Deno.test("row 19: a planner that throws answers in the same words as a cap, and
   check(result.answer.startsWith("مش قادر أخطط للطلب دلوقتي. ما اتعملش أي حاجة."), `wrong sentence: ${result.answer}`);
   check(skills.calls.length === 0, "a skill ran after the planner threw");
 });
+
+// Row 23: a skill that throws. The throw used to escape the loop, so the turn died with a generic
+// sentence and the person lost any account of what had already been done. It is now a failed step
+// like any other, and the skill's own error text never reaches him.
+Deno.test("row 23: a skill that throws is a failed step, and its own error text stays out of the answer", async () => {
+  const { model } = scripted({
+    understand: UNDERSTOOD,
+    plan: '{"steps":[{"kind":"skill","skill":"writing.proofread","input":{"text":"أ"},"why":"الأولى"}]}',
+    report: "تم.",
+  });
+  const skills = surface(async () => {
+    throw new Error("TypeError: Cannot read properties of undefined (reading 'id')");
+  });
+  const result = await runStagedLoop({
+    request: "لخص لي النص",
+    skills: skills.skills,
+    model,
+    skillContext: ctx,
+  });
+
+  check(result.ledger.length === 1, `the throwing step left ${result.ledger.length} ledger entries`);
+  check(result.ledger[0].status === "failed", "a step that threw was recorded as something other than failed");
+  check(!/TypeError|Cannot read properties/.test(result.answer), `the skill's own error text reached the answer: ${result.answer}`);
+  check(result.status === "failed" || result.status === "unverified", `a thrown step ended the turn as ${result.status}`);
+});
