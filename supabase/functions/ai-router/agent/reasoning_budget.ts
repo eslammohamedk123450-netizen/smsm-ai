@@ -23,6 +23,15 @@ export const JSON_DECISION_FLOOR = 900;
 export const REASONING_FLOOR = 1400;
 
 /**
+ * The reviewer's own budget. It is a whole second reading of the draft plus its evidence and it
+ * answers in JSON, so it needs more room than the 900 floor that was sized for a decision.
+ * Measured 2026-12-10 on gemini-3.5-flash-lite: 866 of its 900 output tokens spent and no verdict,
+ * the stream closing one line before the answer finished. Raising the budget does not excuse the
+ * reviewer answering in prose; that stays its own defect and its own row.
+ */
+export const REVIEWER_BUDGET = 1400;
+
+/**
  * Rows measured burning output tokens before their answer. Matched on the identifier
  * as the providers spell it, so the rule survives a provider adding a version.
  */

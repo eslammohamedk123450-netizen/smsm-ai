@@ -60,7 +60,7 @@ import { answerDeniesSearchRan, composeSearchAnswer } from "./agent/search_answe
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
 import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey, spreadToNextKey } from "./agent/provider_keys.ts";
-import { maxTokensForModel } from "./agent/reasoning_budget.ts";
+import { maxTokensForModel, REVIEWER_BUDGET } from "./agent/reasoning_budget.ts";
 import { buildPlannerSystemPrompt, matchedTools, plannerConversation } from "./agent/planner_prompt.ts";
 import { evaluateUserBudget } from "./agent/user_request_budget.ts";
 import { resolveRoutingMode } from "./agent/routing_mode.ts";
@@ -4969,7 +4969,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         for (const pool of skipModelReview ? [] : reviewerPools) {
           for (const baseCandidate of pool.candidates) {
             if (agentCancellationObserved || await checkAgentCancellation()) { agentCancellationObserved = true; break; }
-            const candidate: Candidate = { ...baseCandidate, requestMessages: providerMessagesForModel(reviewMessages, []), temperature: 0, maxTokens: maxTokensForModel(baseCandidate.model.model_identifier, 500), inputTokens: 0, outputTokens: 0, personaEnabled: false };
+            const candidate: Candidate = { ...baseCandidate, requestMessages: providerMessagesForModel(reviewMessages, []), temperature: 0, maxTokens: maxTokensForModel(baseCandidate.model.model_identifier, REVIEWER_BUDGET), inputTokens: 0, outputTokens: 0, personaEnabled: false };
             const collectedStep = await collectStep(candidate, pool.timeoutMs, 2000);
             const ready = collectedStep.ready;
             const collected = collectedStep.collected;
