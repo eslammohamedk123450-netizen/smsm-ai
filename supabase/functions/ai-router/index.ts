@@ -5174,7 +5174,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // No gate may serve a sentence that denies data the same turn already holds. This is the check
     // that would have stopped the vault turn at 12:38: the tool returned thirty-five secrets, the
     // planner's next call died, and the answer said it could not see the vault.
-    if (withheldBy === null && !agentCancellationObserved && deniesHeldEvidence(content, completedToolSteps)) {
+    if (withheldBy === null && !agentCancellationObserved && deniesHeldEvidence(content, agentEvidence.map((entry) => ({ tool: entry.tool, result: entry.result })))) {
       withheldBy = "evidence_denial";
       await recordTurnFailure({
         requestId: billingTaskId,

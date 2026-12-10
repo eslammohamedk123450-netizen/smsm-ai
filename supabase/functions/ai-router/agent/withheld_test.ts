@@ -108,9 +108,18 @@ Deno.test("a pool that answered in prose is recorded apart from a pool that was 
   check(silent.reason === "reviewer_no_verdict", `a silent pool reported ${String(silent.reason)}`);
 });
 
-Deno.test("an answer that denies data the turn already holds is caught", () => {
+Deno.test("an answer that denies data the tool returned is caught", () => {
   const denied = "ما أقدرش أشوف الخزنة بتاعتك عشان ما عنديش وصول لبياناتك الشخصية أو حساباتك.";
-  check(deniesHeldEvidence(denied, 1), "the sentence that reached the person was not caught");
-  check(!deniesHeldEvidence(denied, 0), "a turn with no tool result has nothing to contradict");
-  check(!deniesHeldEvidence("الخزنة فيها 35 سر، وأولهم مفتاح بوابة الموديل.", 1), "a real answer was flagged");
+  const vault = [{ tool: "vault.list", result: "الخزنة فيها 35 سر:\n- مفتاح بوابة الموديل: مسموح استخدامه في read" }];
+  check(deniesHeldEvidence(denied, vault), "the sentence that reached the person was not caught");
+  check(!deniesHeldEvidence(denied, []), "a turn with no tool result has nothing to contradict");
+  check(!deniesHeldEvidence("الخزنة فيها 35 سر، وأولهم مفتاح بوابة الموديل.", vault), "a real answer was flagged");
+});
+
+Deno.test("a denial of something the tool did not return is a true sentence and is served", () => {
+  const vault = [{ tool: "vault.list", result: "الخزنة فيها 35 سر:\n- مفتاح بوابة الموديل: مسموح استخدامه في read" }];
+  const trueDenial = "ما عنديش وصول للتقويم بتاعك، فمش شايف مواعيدك النهاردة.";
+  check(!deniesHeldEvidence(trueDenial, vault), "a true denial of the calendar was flagged by a vault result");
+  const mail = [{ tool: "gmail.search", result: "inbox: 3 messages from the bank" }];
+  check(deniesHeldEvidence("ما عنديش وصول للإيميل بتاعك.", mail), "a denial of mail against a mail result was missed");
 });

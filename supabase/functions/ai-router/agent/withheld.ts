@@ -147,19 +147,52 @@ export function reviewRecord(input: ReviewRecordInput): ReviewRecordResult {
 }
 
 /**
- * Does this answer deny the data the turn already holds?
+ * Does this answer deny data a tool actually returned in this turn?
  *
  * The turn that named this: vault.list returned thirty-five secrets, the planner's next call died on
  * a closed stream, the fallback answered blind, and the person read that it could not see the vault.
- * The reviewer approved it. A sentence that says it cannot reach something the same turn just fetched
- * is not a draft to be improved; it is a contradiction, and no gate may serve it.
+ * The reviewer approved it. A sentence that denies something the same turn just fetched is a
+ * contradiction, and no gate may serve it.
+ *
+ * The scoping is the whole point: a denial of something the tool did not return is a true sentence.
+ * A turn where vault.list returned the vault and the answer says it cannot reach the calendar is
+ * correct and must be served, so the denied object is matched against what the returned data covers,
+ * never against the bare fact that some tool ran.
  */
-export function deniesHeldEvidence(content: string, completedToolResults: number): boolean {
-  if (completedToolResults <= 0) return false;
+const DENIED_OBJECTS: Array<{ key: string; pattern: RegExp; tools: RegExp }> = [
+  { key: "vault", pattern: /خزنة|خزنت|الأسرار|أسرار|مفاتيح|vault|secrets?|keys?/iu, tools: /^vault\./i },
+  { key: "calendar", pattern: /تقويم|مواعيد|أجندة|اجندة|calendar|events?/iu, tools: /calendar/i },
+  { key: "mail", pattern: /إيميل|ايميل|بريد|وارد|inbox|e-?mail|gmail/iu, tools: /(gmail|mail)/i },
+  { key: "files", pattern: /ملفات|ملف|درايف|drive|files?|documents?/iu, tools: /(drive|document|file)/i },
+  { key: "web", pattern: /النت|الإنترنت|الانترنت|نتائج|بحث|web|search|sources?/iu, tools: /^web\./i },
+];
+
+/** The denial itself, in the two languages a draft comes back in. */
+const DENIAL_MARKERS: RegExp[] = [
+  // No word-boundary escape here: \b is defined on ASCII word characters, so in Arabic it matches
+  // nowhere, and the sentence that started this gate ("ما أقدرش أشوف") slipped straight through.
+  /(?:ما|مش|لا)\s*(?:عنديش|عندي|قادر|قادرة|أقدر|اقدر|أقدرش|اقدرش|أستطيع|استطيع|يمكنني|بقدر)/gu,
+  /(?:can\s*not|cannot|can't|don't\s*have|do\s*not\s*have|no\s+access|unable\s+to\s+(?:access|see|reach))/giu,
+];
+
+export function deniesHeldEvidence(content: string, toolResults: Array<{ tool: string; result: string }>): boolean {
+  const results = (toolResults ?? []).filter((entry) => entry && typeof entry.result === "string" && entry.result.trim().length > 0);
+  if (results.length === 0) return false;
   const text = String(content ?? "").replace(/\u200f|\u200e/g, "");
-  return [
-    /(ما|مش|لا)\s*(عنديش|عندي|قادر|قادرة|أقدر|اقدر|أستطيع|استطيع)\s*(وصول|أشوف|اشوف|أوصل|اوصل)/u,
-    /(ما|مش|لا)\s*(فيش|فيه|يوجد)?\s*(وصول|access)/u,
-    /can\s*not|cannot|can't|don't have|do not have|no access/i,
-  ].some((pattern) => pattern.test(text)) && /(وصول|أشوف|اشوف|access|see|reach)/iu.test(text);
+  // What the returned data actually covers: the tool's own family, and anything its text names.
+  const covers = (object: { key: string; pattern: RegExp; tools: RegExp }): boolean => results.some((entry) =>
+    object.tools.test(entry.tool) || object.pattern.test(entry.result.slice(0, 4000)));
+  for (const marker of DENIAL_MARKERS) {
+    marker.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = marker.exec(text)) !== null) {
+      // The denied object is what the sentence says next, not every noun in the paragraph.
+      const clause = text.slice(match.index, match.index + 80);
+      for (const object of DENIED_OBJECTS) {
+        if (!object.pattern.test(clause)) continue;
+        if (covers(object)) return true;
+      }
+    }
+  }
+  return false;
 }
