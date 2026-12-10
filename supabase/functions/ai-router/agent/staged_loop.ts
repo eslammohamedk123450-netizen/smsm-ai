@@ -827,7 +827,17 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
     }
 
     const startedStep = now();
-    const value = await input.skills.run(step.skill, step.input);
+    // A skill that throws is a step that failed, not a turn that dies. The throw used to escape the
+    // loop entirely, so the person got a generic sentence and lost any account of what had already
+    // been done. The skill's own error text is machinery: it goes to the log, and the entry says
+    // nothing was confirmed.
+    let value: SkillResult;
+    try {
+      value = await input.skills.run(step.skill, step.input);
+    } catch (error) {
+      input.log?.({ event: "skill_threw", skill: step.skill, error: error instanceof Error ? error.message : String(error) });
+      value = { ok: false, text: "" };
+    }
     actions += 1;
     actStage.actions += 1;
     const entry = ledgerEntryFromSkill(index, step.skill, value, now() - startedStep);
