@@ -20,7 +20,7 @@
 
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { handleCorsPreflight, withCors } from "../_shared/cors.ts";
-import { describePlacement, planPlacement, type DisplacedModel, type ModelMeasurement, type PlacementMode } from "../_shared/placement.ts";
+import { describePlacement, planInstructedPlacement, planPlacement, type DisplacedModel, type ModelMeasurement, type PlacementMode } from "../_shared/placement.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -123,7 +123,7 @@ async function handle(request: Request): Promise<Response> {
   if (!url || !serviceKey) return jsonResponse({ error: "Server configuration is incomplete." }, 500);
   const supabase: SupabaseClient = createClient(url, serviceKey, { auth: { persistSession: false } });
 
-  const body = await request.json().catch(() => null) as { provider_id?: number; key_label?: string } | null;
+  const body = await request.json().catch(() => null) as { provider_id?: number; key_label?: string; instructed_model?: string } | null;
   const providerId = Number(body?.provider_id);
   if (!Number.isSafeInteger(providerId) || providerId <= 0) return jsonResponse({ error: "A valid provider_id is required." }, 422);
 
@@ -165,8 +165,13 @@ async function handle(request: Request): Promise<Response> {
   }
   if (!apiKey) return jsonResponse({ error: "The stored API key could not be read for this provider." }, 422);
 
-  const discovered = await discoverFreeModels(baseUrl, apiKey);
-  if (discovered.length === 0) {
+  // Placement by instruction. A key that carries one named model is placed with that
+  // model and nothing else: the probe would find its siblings and place them too, and
+  // the owner said this one is placed by his instruction, not by measurement.
+  const instructedModel = typeof body?.instructed_model === "string" ? body.instructed_model.trim() : "";
+
+  const discovered = instructedModel ? [] : await discoverFreeModels(baseUrl, apiKey);
+  if (discovered.length === 0 && !instructedModel) {
     const summary = `${provider.name}: the model list came back empty, so nothing was measured and nothing was placed.`;
     await supabase.rpc("suly_service_record_placement_notice", {
       p_provider_id: providerId, p_provider_name: provider.name, p_key_label: keyLabel, p_mode: mode,
@@ -185,8 +190,12 @@ async function handle(request: Request): Promise<Response> {
     measurements.push({ ...measurement, contextWindow: model.contextWindow, free: model.free });
   }
 
-  const plan = planPlacement(measurements, mode);
-  let summary = describePlacement(provider.name, keyLabel, plan, measurements.length);
+  const plan = instructedModel
+    ? planInstructedPlacement(instructedModel)
+    : planPlacement(measurements, mode);
+  let summary = instructedModel
+    ? `Key ${keyLabel} on ${provider.name} is live with ${instructedModel} only, placed by his instruction. Nothing else on this provider was measured, added or enabled.`
+    : describePlacement(provider.name, keyLabel, plan, measurements.length);
 
   if (plan.placements.length === 0 || plan.proposedOnly) {
     await supabase.rpc("suly_service_record_placement_notice", {

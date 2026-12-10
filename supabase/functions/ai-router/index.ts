@@ -46,8 +46,9 @@ import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoop
 import { answerDeniesSearchRan, composeSearchAnswer } from "./agent/search_answer.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
-import { isKeyLevelFailure, recordKeyFailure, resolveModelKey } from "./agent/provider_keys.ts";
+import { isKeyLevelFailure, recordKeyFailure, resolveModelKey, spreadToNextKey } from "./agent/provider_keys.ts";
 import { maxTokensForModel } from "./agent/reasoning_budget.ts";
+import { evaluateUserBudget } from "./agent/user_request_budget.ts";
 import { resolveRoutingMode } from "./agent/routing_mode.ts";
 import { STAGED_TURN_ERROR, stagedLoopEnabled } from "./agent/staged_flag.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
@@ -1224,6 +1225,30 @@ async function handleRequest(req: Request): Promise<Response> {
     return jsonResponse({ ...responseInfo, response: { choices: [{ message: { role: "assistant", content: text } }] } }, 200, req);
   };
 
+  // Per-user request control: a rolling count in a window, with a polite refusal
+  // instead of a failure. A cleared limit (0) means unlimited, and a missing settings
+  // function means no control rather than a lockout.
+  if (!internalBrainCall) {
+    const budget = await supabase.rpc("suly_service_user_request_budget", { p_user_id: user.id });
+    const row = Array.isArray(budget.data) ? budget.data[0] : budget.data;
+    if (!budget.error && row) {
+      const decision = evaluateUserBudget({
+        used: Number(row.used ?? 0),
+        limit: Number(row.request_limit ?? 0),
+        windowMinutes: Number(row.window_minutes ?? 60),
+        minutesUntilOldestExpires: Number(row.minutes_until_oldest_expires ?? 60),
+      });
+      if (!decision.allowed) {
+        return respondDeterministically(
+          decision.message,
+          { feature: null, billing: null },
+          "user_request_budget:refused",
+          "error",
+        );
+      }
+    }
+  }
+
   const activationCommand = internalBrainCall ? null : parseActivationCommand(latestUserMessage);
   if (activationCommand) {
     const activationLimit = await checkFeatureActivationRateLimit(supabase, user.id);
@@ -2052,6 +2077,15 @@ async function handleRequest(req: Request): Promise<Response> {
         await recordKeyFailure(supabase, candidate.keyId, candidate.model.model_identifier, errorCode, safeReason || status);
       } catch (keyFailureError) {
         console.error("Could not record provider key failure:", keyFailureError instanceof Error ? keyFailureError.message : String(keyFailureError));
+      }
+    } else if (candidate.keyId && status === "success") {
+      // The distributor: after a good answer, move this model's live pointer to the
+      // next key that serves it, so a second key is used instead of sitting idle and
+      // no single key is squeezed. The failure path above moves the same pointer.
+      try {
+        await spreadToNextKey(supabase, candidate.keyId, candidate.model.model_identifier);
+      } catch (spreadError) {
+        console.error("Could not spread the model to its next key:", spreadError instanceof Error ? spreadError.message : String(spreadError));
       }
     }
     if (countsTowardModelHealth(status, errorCode)) {

@@ -142,3 +142,36 @@ export function describePlacement(
   }
   return parts.join(" ");
 }
+
+/**
+ * Placement by instruction, not by measurement.
+ *
+ * The owner said at 02:23 that a key for our own gateway is coming and it carries one
+ * model, Nova, and only Nova. That is not a job for the probe: the probe would find the
+ * siblings and place them too. So an instructed placement names exactly one identifier
+ * and nothing else is measured, added, or enabled from that provider.
+ */
+export function planInstructedPlacement(
+  identifier: string,
+  roles: RouteRole[] = ["chat", "planner", "worker"],
+  priority = 40,
+): PlacementPlan {
+  const clean = identifier.trim();
+  if (clean.length === 0) {
+    return { mode: "auto", placements: [], skipped: [], proposedOnly: false };
+  }
+  return {
+    mode: "auto",
+    placements: [{
+      identifier: clean,
+      roles: [...roles],
+      priority,
+      capabilities: { chat: true },
+      latencyMs: 0,
+      score: 0,
+      reason: "placed by his instruction, not by the probe",
+    }],
+    skipped: [],
+    proposedOnly: false,
+  };
+}
