@@ -5115,7 +5115,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       const notes = honestyNotes({ reviewUnavailable: reviewUnavailable && withheldBy === null, entries: agentEvidence, truncated: evidenceTruncated });
       if (notes.length > 0) content = `${content.trimEnd()}\n\n${notes.join("\n")}`;
     }
-    const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, selected?.model.id ?? null, content);
+    const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, selected?.model.id ?? null, content, {
+      // The store has its own last gate, and it runs on the same evidence the answer was built from.
+      // Without it this gate cut every line that named a provider his vault holds and stored the
+      // identity sentence in place of an answer the reviewer had already approved.
+      sanitize: (text: string) => filterModelMentions(text, IDENTITY_ANSWER_TEXT, {
+        evidence: agentEvidence.map((entry) => entry.result).join("\n"),
+      }).text,
+    });
     // The agent turn reaches the answer cache only when it completed and changed
     // nothing: no tool ran, no file was produced, no search or connector was
     // used, and the reply is not the "no tool ran" fallback. Anything else is a
