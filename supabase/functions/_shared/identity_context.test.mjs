@@ -96,3 +96,33 @@ test("the identity answer is Egyptian, not a brochure", () => {
   assert.ok(IDENTITY_ANSWER_TEXT.length < 200);
   assert.equal(IDENTITY_ANSWER_TEXT.includes("\n"), false);
 });
+
+test("the served prompt asks for plain text a chat can show, not markdown", () => {
+  // The answer the person reads is written by this prompt and shown as text, so the prompt may not
+  // ask for anything a plain chat surface would print as symbols: no hash heading, no asterisk
+  // emphasis, no fenced code block for code, no markdown table.
+  for (const agentMode of [false, true]) {
+    const prompt = buildSulyIdentityContext(agentMode, { isOwner: false }).systemPrompt;
+    assert.equal(/(^|\n)\s{0,3}#{1,6}\s+\S/.test(prompt), false, `agent=${agentMode}: the prompt asks for a hash heading`);
+    assert.equal(prompt.includes("**"), false, `agent=${agentMode}: the prompt asks for asterisk emphasis`);
+    assert.equal(/\|\s*:?-{2,}/.test(prompt), false, `agent=${agentMode}: the prompt asks for a markdown table`);
+    assert.equal(/markdown/i.test(prompt), false, `agent=${agentMode}: the prompt names markdown as the format`);
+    assert.equal(
+      /```(?:bash|sh|shell|zsh|js|jsx|ts|tsx|javascript|typescript|python|py|json|sql|html|css|text|plain|console|diff)/i.test(prompt),
+      false,
+      `agent=${agentMode}: the prompt asks for a fenced code block`,
+    );
+  }
+});
+
+test("the component blocks the surface renders as cards are still asked for", () => {
+  // A chart, a flow, a dashboard and the agent-activation card are a protocol the app parses into a
+  // component, not markdown for reading. Plain text must not cost the product its cards.
+  for (const agentMode of [false, true]) {
+    const prompt = buildSulyIdentityContext(agentMode, { isOwner: false }).systemPrompt;
+    assert.ok(prompt.includes("كتلة chart"), `agent=${agentMode}: the chart block is gone`);
+    assert.ok(prompt.includes("كتلة flow"), `agent=${agentMode}: the flow block is gone`);
+    assert.ok(prompt.includes("كتلة dashboard"), `agent=${agentMode}: the dashboard block is gone`);
+    assert.ok(prompt.includes("كتلة agent") || prompt.includes("وضع الوكيل نشط"), `agent=${agentMode}: the agent card is gone`);
+  }
+});
