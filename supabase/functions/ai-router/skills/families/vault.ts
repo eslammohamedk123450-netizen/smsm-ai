@@ -12,7 +12,7 @@
 //
 // The input contract is not written twice: `_shared/user_vault.ts` declares the three tools
 // and their schemas, and a test here fails if this family drifts from them.
-import { maskAccountIdentifiers } from "./account_masking.ts";
+import { maskAccountIdentifiers } from "../../../_shared/account_masking.ts";
 import { str, int, arr, fail, type SkillContext, type SkillResult, type SkillSpec } from "../types.ts";
 import {
   executeUserVaultTool,
