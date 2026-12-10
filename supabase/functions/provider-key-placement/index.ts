@@ -168,7 +168,20 @@ async function handle(request: Request): Promise<Response> {
   // Placement by instruction. A key that carries one named model is placed with that
   // model and nothing else: the probe would find its siblings and place them too, and
   // the owner said this one is placed by his instruction, not by measurement.
-  const instructedModel = typeof body?.instructed_model === "string" ? body.instructed_model.trim() : "";
+  // The instruction lives on the key row, so a key added at three in the morning is
+  // placed alone without anyone having to say the model name in a message. A body field
+  // still wins, for a one-off.
+  let instructedModel = typeof body?.instructed_model === "string" ? body.instructed_model.trim() : "";
+  if (!instructedModel) {
+    const instruction = await supabase.rpc("suly_service_placement_instruction", {
+      p_provider_id: providerId,
+      p_key_label: keyLabel,
+    });
+    const row = Array.isArray(instruction.data) ? instruction.data[0] : instruction.data;
+    if (!instruction.error && row && typeof row.model_identifier === "string") {
+      instructedModel = row.model_identifier.trim();
+    }
+  }
 
   const discovered = instructedModel ? [] : await discoverFreeModels(baseUrl, apiKey);
   if (discovered.length === 0 && !instructedModel) {

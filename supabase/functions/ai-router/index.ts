@@ -44,7 +44,7 @@ import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoop
 import { answerDeniesSearchRan, composeSearchAnswer } from "./agent/search_answer.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
-import { isKeyLevelFailure, recordKeyFailure, resolveModelKey, spreadToNextKey } from "./agent/provider_keys.ts";
+import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey, spreadToNextKey } from "./agent/provider_keys.ts";
 import { maxTokensForModel } from "./agent/reasoning_budget.ts";
 import { evaluateUserBudget } from "./agent/user_request_budget.ts";
 import { resolveRoutingMode } from "./agent/routing_mode.ts";
@@ -2056,6 +2056,14 @@ async function handleRequest(req: Request): Promise<Response> {
         await recordKeyFailure(supabase, candidate.keyId, candidate.model.model_identifier, errorCode, safeReason || status);
       } catch (keyFailureError) {
         console.error("Could not record provider key failure:", keyFailureError instanceof Error ? keyFailureError.message : String(keyFailureError));
+      }
+    } else if (candidate.keyId && status === "error") {
+      // Not a refusal the classifier names, but still a failure on this key. A short
+      // strike keeps rotation from sending work to a key that keeps failing quietly.
+      try {
+        await recordKeyTrouble(supabase, candidate.keyId, candidate.model.model_identifier, errorCode, safeReason || status);
+      } catch (troubleError) {
+        console.error("Could not record provider key trouble:", troubleError instanceof Error ? troubleError.message : String(troubleError));
       }
     } else if (candidate.keyId && status === "success") {
       // The distributor: after a good answer, move this model's live pointer to the

@@ -144,3 +144,33 @@ export async function spreadToNextKey(
     p_model_identifier: modelIdentifier,
   });
 }
+
+/**
+ * A short strike for a failure the classifier does not name.
+ *
+ * Rotation spends a key's allowance in strict order, so a key that is dead in a way
+ * 401/402/403/429 does not describe would otherwise keep receiving work and keep
+ * failing. This puts such a key on a two-minute cooldown without touching the model, and
+ * the next rotation skips it because the pointer only lands on a key that is not
+ * cooling. It does not switch the pointer itself: the model stays where it is and the
+ * next good answer moves it on.
+ */
+export const TROUBLE_COOLDOWN_SECONDS = 120;
+
+export async function recordKeyTrouble(
+  supabase: any,
+  keyId: string,
+  modelIdentifier: string,
+  errorCode: string | null,
+  detail: string,
+): Promise<void> {
+  await supabase.rpc("suly_service_apply_provider_key_failure", {
+    p_key_id: keyId,
+    p_model_identifier: modelIdentifier,
+    p_status: "unhealthy",
+    p_code: (errorCode ?? "error").slice(0, 80),
+    p_detail: detail.slice(0, 400),
+    p_switches: false,
+    p_cooldown_seconds: TROUBLE_COOLDOWN_SECONDS,
+  });
+}
