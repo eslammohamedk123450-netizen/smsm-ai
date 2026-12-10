@@ -133,6 +133,25 @@ export async function acceptInvite(code: string): Promise<AcceptInviteOutcome> {
   }
 }
 
+/**
+ * Whether a link still opens, asked before the person spends a Google sign-in on it. The answer is
+ * deliberately coarse: a code that never existed, one that was used, one revoked and one expired
+ * all come back the same, so a probe learns nothing by comparing them. "throttled" is about the
+ * caller, not about the code.
+ */
+export type PublicInviteState = "open" | "unavailable" | "throttled";
+
+export async function checkInviteState(code: string): Promise<PublicInviteState> {
+  const normalized = normalizeInviteCode(code);
+  if (!normalized) return "unavailable";
+
+  const { data, error } = await supabase.rpc("suly_invite_state_public", { p_code: normalized });
+  if (error) throw new Error(error.message);
+
+  const state = text(firstRow(data)?.state);
+  return state === "open" || state === "throttled" ? state : "unavailable";
+}
+
 /** Clears the "somebody joined" flag on the caller's own links. Answers how many were cleared. */
 export async function markInvitesSeen(): Promise<number> {
   const { data, error } = await supabase.rpc("suly_mark_invites_seen");

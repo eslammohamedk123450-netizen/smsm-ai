@@ -11,7 +11,7 @@ import { useAppLocale } from "../../theme/LocaleProvider";
 import type { ThemePalette } from "../../theme/colors";
 import { clearPendingInvite, rememberPendingInvite } from "./invite-pending";
 import { normalizeInviteCode } from "./invite-link";
-import { acceptInvite, type AcceptInviteOutcome, type InviteRefusal } from "./invites-service";
+import { acceptInvite, checkInviteState, type AcceptInviteOutcome, type InviteRefusal, type PublicInviteState } from "./invites-service";
 
 const refusalCopy: Record<InviteRefusal, { title: string; body: string }> = {
   unknown: { title: "الرابط مش مظبوط", body: "اللينك ناقص أو فيه حرف غلط. اطلب من صاحب الدعوة يبعتهولك تاني." },
@@ -21,6 +21,18 @@ const refusalCopy: Record<InviteRefusal, { title: string; body: string }> = {
   already_member: { title: "الحساب ده انضم قبل كده", body: "كل حساب بينضم مرة واحدة. لو عايز تدخل، سجّل الدخول عادي." },
   no_invites: { title: "مفيش دعوات متاحة", body: "صاحب الدعوة مبقى عنده دعوات. اطلب منه دعوة جديدة لما تتاح له." },
   unavailable: { title: "حصلت مشكلة", body: "معرفناش نقبل الدعوة دلوقتي. جرّب تاني بعد شوية." },
+};
+
+/**
+ * What the page says before the person reaches the Google button. A code that never existed and a
+ * code that was used up get the same words on purpose, so nobody learns which codes are real by
+ * comparing the answers.
+ */
+const precheckCopy: Record<PublicInviteState | "checking", { title: string; body: string }> = {
+  checking: { title: "بنتأكد من الرابط", body: "ثانية واحدة وندخّلك." },
+  unavailable: { title: "الرابط مش شغال", body: "اللينك ده مش شغال. لو حد بعتهولك، اطلب منه يبعتهولك تاني." },
+  throttled: { title: "استنى شوية", body: "جرّبنا كتير في وقت قصير. جرّب تاني بعد دقيقة." },
+  open: { title: "", body: "" },
 };
 
 /**
@@ -39,6 +51,7 @@ export default function InviteLandingScreen() {
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<AcceptInviteOutcome | null>(null);
   const spent = useRef(false);
+  const [precheck, setPrecheck] = useState<PublicInviteState | "checking">("checking");
 
   const finishAcceptance = useCallback(async (inviteCode: string) => {
     try {
@@ -49,6 +62,17 @@ export default function InviteLandingScreen() {
       await clearPendingInvite();
     }
   }, []);
+
+  // A link that no longer works says so here, before the person spends a Google sign-in on it.
+  useEffect(() => {
+    if (!code || status === "loading" || status === "authenticated") return;
+    let alive = true;
+    setPrecheck("checking");
+    checkInviteState(code)
+      .then((state) => { if (alive) setPrecheck(state); })
+      .catch(() => { if (alive) setPrecheck("throttled"); });
+    return () => { alive = false; };
+  }, [code, status]);
 
   // Somebody who is already signed in accepts on arrival, without a second trip to Google.
   useEffect(() => {
@@ -112,6 +136,21 @@ export default function InviteLandingScreen() {
                   {result.good ? (isArabic ? "ادخل" : "Enter") : (isArabic ? "الصفحة الرئيسية" : "Home")}
                 </Text>
               </Pressable>
+            </>
+          ) : status !== "authenticated" && precheck !== "open" ? (
+            <>
+              <Text style={styles.heading}>{precheckCopy[precheck].title}</Text>
+              <Text style={styles.helpText}>{precheckCopy[precheck].body}</Text>
+              {precheck === "checking" ? (
+                <View style={styles.working}>
+                  <ActivityIndicator color={colors.primary} />
+                  <Text style={styles.workingText}>{isArabic ? "بنتأكد من الرابط…" : "Checking the link…"}</Text>
+                </View>
+              ) : (
+                <Pressable style={styles.primaryButton} onPress={goHome} accessibilityRole="button">
+                  <Text style={styles.primaryButtonText}>{isArabic ? "الصفحة الرئيسية" : "Home"}</Text>
+                </Pressable>
+              )}
             </>
           ) : (
             <>
