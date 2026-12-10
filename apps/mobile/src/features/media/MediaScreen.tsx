@@ -10,7 +10,10 @@ import type { ThemePalette } from "../../theme/colors";
 import { useAppLocale } from "../../theme/LocaleProvider";
 import { resolveMediaLibraryLoad } from "./library-load";
 import { createMediaFolder, deleteMediaAsset, deleteMediaFolder, formatBytes, listMyMedia, listMyGenerationJobs, listMyMediaAssetFolders, listMyMediaFavorites, listMyMediaFolders, renameMediaFolder, setMediaAssetFolder, setMediaFavorite, uploadMediaFile, type MediaAsset, type MediaFolder, type MediaGenerationJob } from "./media-service";
-import { humanMessage } from "../../lib/errors/human-message";
+import { surfaceHumanMessage } from "../../lib/errors/human-message";
+
+// Every failure this screen shows is reported with where it happened, in one place.
+const humanMessage = surfaceHumanMessage("media");
 
 export function MediaScreen() {
   const { colors } = useSulyTheme();

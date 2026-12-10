@@ -9,7 +9,10 @@ import { projectService, type SulyProject } from "./project-service";
 import { useSulyTheme } from "../../theme/ThemeProvider";
 import { useAppLocale } from "../../theme/LocaleProvider";
 import type { ThemePalette } from "../../theme/colors";
-import { humanMessage } from "../../lib/errors/human-message";
+import { surfaceHumanMessage } from "../../lib/errors/human-message";
+
+// Every failure this screen shows is reported with where it happened, in one place.
+const humanMessage = surfaceHumanMessage("library");
 
 const ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
   folder: "folder-outline", code: "code-slash-outline", briefcase: "briefcase-outline",

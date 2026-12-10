@@ -14,7 +14,10 @@ import { useSulyTheme, type ThemeMode } from "../../theme/ThemeProvider";
 import { supabase } from "../../lib/supabase/client";
 import { useAppLocale, type AppLanguage } from "../../theme/LocaleProvider";
 import { resolveAccountName } from "./display-name";
-import { humanMessage } from "../../lib/errors/human-message";
+import { surfaceHumanMessage } from "../../lib/errors/human-message";
+
+// Every failure this screen shows is reported with where it happened, in one place.
+const humanMessage = surfaceHumanMessage("library");
 
 export default function SettingsScreen() {
   const { user, profileFullName } = useAuth();

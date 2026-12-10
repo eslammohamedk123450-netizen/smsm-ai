@@ -9,7 +9,10 @@ import { supabase } from "../../lib/supabase/client";
 import { getMediaDeliveryUrl, listMyGenerationJobs, type MediaAsset } from "../media/media-service";
 import { chatService } from "../chat/chat-service";
 import { useAppLocale } from "../../theme/LocaleProvider";
-import { humanMessage } from "../../lib/errors/human-message";
+import { surfaceHumanMessage } from "../../lib/errors/human-message";
+
+// Every failure this screen shows is reported with where it happened, in one place.
+const humanMessage = surfaceHumanMessage("media");
 
 type Price = { quality: string; price_credits: number; resolution: string };
 type Model = { id: string; display_name: string; supported_qualities: string[]; is_default: boolean; prices: Price[] };

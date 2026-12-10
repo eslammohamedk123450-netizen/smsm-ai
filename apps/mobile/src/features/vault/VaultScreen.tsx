@@ -26,7 +26,10 @@ import {
   VaultInput,
   useVaultKit,
 } from "./vault-ui";
-import { humanMessage } from "../../lib/errors/human-message";
+import { surfaceHumanMessage } from "../../lib/errors/human-message";
+
+// Every failure this screen shows is reported with where it happened, in one place.
+const humanMessage = surfaceHumanMessage("library");
 
 const STATUS_LABEL: Record<VaultGrant["status"], string> = {
   active: "ساري",
