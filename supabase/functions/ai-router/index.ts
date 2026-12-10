@@ -2,6 +2,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { classifyProviderAttemptFailure, formatSseDataEvent, formatSseKeepAlive, providerStreamTimeoutMs, readOpenAiResponse } from "./openai_compat_stream.ts";
 import { corsHeadersForRequest } from "../_shared/cors.ts";
 import { buildAgentUsageLedgerRecord } from "./agent_usage_ledger.ts";
+import { persistAssistantText } from "./agent/assistant_message_store.ts";
+import { settleCreditHold } from "./agent/credit_settlement.ts";
 import { prepareAgentMemory, saveAgentMemory } from "./agent/memory.ts";
 import { activationOutcomeMessage, parseActivationCommand, shouldReportActivationFailure } from "../_shared/activation_command.ts";
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "../_shared/feature_flags.ts";
@@ -705,35 +707,6 @@ async function collectCandidate(candidate: ReadyCandidate, maxChars: number, sig
     signal?.removeEventListener("abort", abortCandidate);
     candidate.cleanup();
   }
-}
-
-async function persistAssistantText(
-  supabase: any,
-  conversationId: string | null,
-  userId: string,
-  requestId: string,
-  modelId: number | null,
-  content: string,
-) {
-  if (!conversationId || !content) return null;
-  // The last gate before anything is stored: a reply that names a model or the company behind it
-  // never reaches the conversation.
-  content = filterModelMentions(content, IDENTITY_ANSWER_TEXT).text;
-  const { data, error } = await supabase.from("suly_messages").upsert({
-    request_id: requestId,
-    conversation_id: conversationId,
-    user_id: userId,
-    model_id: modelId,
-    role: "assistant",
-    content,
-    tokens_used: Math.ceil(content.length / 4),
-  }, { onConflict: "request_id", ignoreDuplicates: true }).select("id").maybeSingle();
-  if (error) console.error("Could not save assistant message:", error.message);
-  if (typeof data?.id === "string") return data.id;
-  const { data: existing, error: lookupError } = await supabase.from("suly_messages")
-    .select("id").eq("request_id", requestId).eq("user_id", userId).eq("role", "assistant").maybeSingle();
-  if (lookupError) console.error("Could not recover assistant message:", lookupError.message);
-  return typeof existing?.id === "string" ? existing.id : null;
 }
 
 async function persistAssistant(
@@ -1689,16 +1662,20 @@ async function handleRequest(req: Request): Promise<Response> {
         },
         finalize: async ({ status, inputTokens, outputTokens }) => {
           const actualCost = status === "completed" ? calculateCreditCost(creditPricing, inputTokens, outputTokens) : 0;
-          const { error } = await supabase.rpc("finalize_credits", {
-            p_user_id: user.id,
-            p_task_id: billingTaskId,
-            p_actual_cost: actualCost,
-            p_input_tokens: inputTokens,
-            p_output_tokens: outputTokens,
-            p_model_id: null,
-            p_source: executionMode === "agent" ? "agent" : "chat",
+          const settlement = await settleCreditHold({
+            rpc: async (args) => await supabase.rpc("finalize_credits", args),
+            userId: user.id,
+            taskId: billingTaskId,
+            actualCost,
+            inputTokens,
+            outputTokens,
+            modelId: null,
+            source: executionMode === "agent" ? "agent" : "chat",
+            log: (event) => console.log(JSON.stringify({ fn: "ai-router", staged: true, ...event })),
           });
-          if (error) console.error("Could not finalize the staged turn's credit hold:", error.message);
+          // The turn reports what the hold actually did. A hold that could not take its cost is
+          // released, and the turn says unsettled instead of looking like a paid one.
+          return { settled: settlement.settled, reconciled: settlement.reconciled };
         },
       });
       if (billed.outcome) {
@@ -2404,30 +2381,33 @@ async function handleRequest(req: Request): Promise<Response> {
       ? candidate.outputTokens
       : fallbackOutputTokens;
     const actualCost = billForAttempt ? calculateCreditCost(creditPricing, inputTokens, outputTokens) : 0;
-    const { data, error } = await supabase.rpc("finalize_credits", {
-      p_user_id: user.id,
-      p_task_id: billingTaskId,
-      p_actual_cost: actualCost,
-      p_input_tokens: inputTokens,
-      p_output_tokens: outputTokens,
-      p_model_id: candidate?.model.id ?? null,
-      p_source: source,
+    const settlement = await settleCreditHold({
+      rpc: async (args) => await supabase.rpc("finalize_credits", args),
+      userId: user.id,
+      taskId: billingTaskId,
+      actualCost,
+      inputTokens,
+      outputTokens,
+      modelId: candidate?.model.id ?? null,
+      source,
     });
-    if (error) {
-      console.error("Could not finalize credit hold:", error.message);
-      return { status: "pending", task_id: billingTaskId, requested_cost: actualCost };
-    }
-    const result = asRecord(data);
-    const settledCharged = Number(result.charged ?? 0);
-    const settledActual = Number(result.actual_cost ?? 0);
-    if (result.success !== true
-      || !Number.isSafeInteger(settledCharged) || settledCharged !== actualCost
-      || !Number.isSafeInteger(settledActual) || settledActual !== actualCost) {
+    if (!settlement.settled) {
+      // A hold that could not take this turn's cost is released rather than left open. Either way
+      // the person is owed no sentence about it, so nothing is said to him.
       return {
         status: "pending",
         task_id: billingTaskId,
         requested_cost: actualCost,
-        settled_charged: Number.isFinite(settledCharged) ? settledCharged : null,
+        ...(settlement.reconciled ? { reconciled: true } : {}),
+        ...(settlement.missing ? { hold: "missing" } : {}),
+      };
+    }
+    if (settlement.charged !== actualCost || settlement.actual !== actualCost) {
+      return {
+        status: "pending",
+        task_id: billingTaskId,
+        requested_cost: actualCost,
+        settled_charged: Number.isFinite(settlement.charged ?? NaN) ? settlement.charged : null,
       };
     }
 
@@ -2478,7 +2458,14 @@ async function handleRequest(req: Request): Promise<Response> {
       if (ledgerError) console.error("Could not record provider cost ledger entry.", ledgerError.code ?? "database_error");
     }
 
-    return { ...result, status: "settled", task_id: billingTaskId, input_tokens: inputTokens, output_tokens: outputTokens };
+    return {
+      ...(settlement.payload ?? {}),
+      status: "settled",
+      task_id: billingTaskId,
+      input_tokens: inputTokens,
+      output_tokens: outputTokens,
+      reconciled: settlement.reconciled,
+    };
   };
 
   // The answer cache, in front of the models. Every caller of this function -

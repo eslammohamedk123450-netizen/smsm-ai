@@ -15,6 +15,7 @@ import { getStudioIntent } from "../../src/features/chat/image-generation";
 import { chatStreamManager } from "../../src/features/chat/chat-stream-manager";
 import { approvalObject, confirmSentence, readServerApproval, type ServerApproval } from "../../src/features/chat/approval-card";
 import { runOnce } from "../../src/features/chat/submission-guard";
+import { answerMissingAfterReload, localAnswerMessage } from "../../src/features/chat/answer-notice";
 import { ChatComposer, type ChatAttachment, type ChatComposerHandle } from "../../src/features/chat/components/ChatComposer";
 import { MessageBubble, type MessageFeedback } from "../../src/features/chat/components/MessageBubble";
 import { StepsPanel } from "../../src/features/chat/components/StepsPanel";
@@ -215,6 +216,20 @@ export default function ChatPage() {
     const saved = await chatService.getMessages(id);
     setMessages(saved);
     try { setFeedbackByMessage(await chatService.getMessageFeedback(saved.map((message) => message.id))); } catch { setFeedbackByMessage({}); }
+    return saved;
+  }, []);
+
+  // An answer that was shown and not stored must not disappear on the next load. The answer the
+  // person just read stays on screen with one line saying it was not saved.
+  const keepAnswerIfUnsaved = useCallback((saved: ChatMessage[], userMessageId: string | null, conversationKey: string, text: string) => {
+    if (!answerMissingAfterReload(saved, userMessageId, text)) return;
+    const kept = localAnswerMessage({
+      id: `unsaved-${userMessageId ?? Date.now()}`,
+      conversationId: conversationKey,
+      content: text,
+      reason: "not_saved",
+    });
+    if (kept) setMessages((current) => [...current.filter((item) => item.id !== STREAMING_ID && item.id !== kept.id), kept]);
   }, []);
 
   useEffect(() => {
@@ -254,7 +269,11 @@ export default function ChatPage() {
         });
       }
       if (!snapshot.active) {
-        void reloadMessages(conversationId).catch(() => undefined);
+        // A stream that finished while the screen was elsewhere lands here. If the conversation
+        // came back without the answer, it was shown and not stored, and it stays on screen too.
+        void reloadMessages(conversationId)
+          .then((saved) => keepAnswerIfUnsaved(saved, lastUserMessageIdRef.current, conversationId, snapshot.text))
+          .catch(() => undefined);
         if (snapshot.error && !snapshot.error.includes("أُلغي")) setError(snapshot.error);
       }
     });
@@ -351,7 +370,8 @@ export default function ChatPage() {
           },
         });
         streamCompleted = true;
-        await reloadMessages(conversationKey);
+        const savedAfterTurn = await reloadMessages(conversationKey);
+        keepAnswerIfUnsaved(savedAfterTurn, savedUserMessageId, conversationKey, streamedTextRef.current);
       } catch (cause) {
         if (!savedUserMessage) {
           setMessages((current) => current.filter((item) => item.id !== optimisticMessageId));
@@ -363,19 +383,14 @@ export default function ChatPage() {
         }
         const partialContent = streamedTextRef.current.trim();
         if (controller.signal.aborted) {
-          if (partialContent) {
-            setMessages((current) => [...current.filter((item) => item.id !== STREAMING_ID), {
-              id: `partial-${savedUserMessageId ?? Date.now()}`,
-              conversationId: id ?? conversationId ?? "",
-              role: "assistant",
-              content: partialContent,
-              createdAt: new Date().toISOString(),
-              modelId: null,
-              status: "sent",
-            }]);
-          } else {
-            setMessages((current) => current.filter((item) => item.id !== STREAMING_ID));
-          }
+          const keptAfterStop = localAnswerMessage({
+            id: `partial-${savedUserMessageId ?? Date.now()}`,
+            conversationId: id ?? conversationId ?? "",
+            content: partialContent,
+            reason: "stopped",
+          });
+          if (keptAfterStop) setMessages((current) => [...current.filter((item) => item.id !== STREAMING_ID), keptAfterStop]);
+          else setMessages((current) => current.filter((item) => item.id !== STREAMING_ID));
           setError(null);
           setRetryFailure(null);
           if (savedUserMessage) void logFrictionEvent({ eventKind: "response_stopped", screenKey: "chat", featureKey: "chat", stepKey: "response", conversationId });
@@ -401,23 +416,19 @@ export default function ChatPage() {
               },
             });
             streamCompleted = true;
-            await reloadMessages(id);
+            const savedAfterRetry = await reloadMessages(id);
+            keepAnswerIfUnsaved(savedAfterRetry, savedUserMessageId, id, streamedTextRef.current);
             return;
           } catch (retryCause) {
             const partialAfterRetry = streamedTextRef.current.trim();
-            if (partialAfterRetry) {
-              setMessages((current) => [...current.filter((item) => item.id !== STREAMING_ID), {
-                id: `partial-${savedUserMessageId}`,
-                conversationId: id!,
-                role: "assistant",
-                content: partialAfterRetry,
-                createdAt: new Date().toISOString(),
-                modelId: null,
-                status: "sent",
-              }]);
-            } else {
-              setMessages((current) => current.filter((item) => item.id !== STREAMING_ID));
-            }
+            const keptAfterRetry = localAnswerMessage({
+              id: `partial-${savedUserMessageId}`,
+              conversationId: id!,
+              content: partialAfterRetry,
+              reason: "interrupted",
+            });
+            if (keptAfterRetry) setMessages((current) => [...current.filter((item) => item.id !== STREAMING_ID), keptAfterRetry]);
+            else setMessages((current) => current.filter((item) => item.id !== STREAMING_ID));
             const retryReason = retryCause instanceof Error ? retryCause.message.trim().slice(0, 240) : "";
             setError(retryReason
               ? (isArabic ? `تعذر إكمال الرد بعد إعادة المحاولة: ${retryReason}` : `The response still failed after retry: ${retryReason}`)
@@ -478,16 +489,14 @@ export default function ChatPage() {
         streamCompleted = true;
         await reloadMessages(failed.conversationId);
       } catch (cause) {
-        if (controller.signal.aborted && streamedTextRef.current.trim()) {
-          setMessages((current) => [...current.filter((item) => item.id !== STREAMING_ID), {
-            id: `partial-${Date.now()}`,
-            conversationId: failed.conversationId,
-            role: "assistant",
-            content: streamedTextRef.current.trim(),
-            createdAt: new Date().toISOString(),
-            modelId: null,
-            status: "sent",
-          }]);
+        const keptAfterStoppingRetry = localAnswerMessage({
+          id: `partial-${Date.now()}`,
+          conversationId: failed.conversationId,
+          content: streamedTextRef.current,
+          reason: "stopped",
+        });
+        if (controller.signal.aborted && keptAfterStoppingRetry) {
+          setMessages((current) => [...current.filter((item) => item.id !== STREAMING_ID), keptAfterStoppingRetry]);
         } else {
           setMessages((current) => current.filter((item) => item.id !== STREAMING_ID));
         }

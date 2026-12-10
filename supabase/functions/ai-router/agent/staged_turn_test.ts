@@ -280,6 +280,7 @@ Deno.test("a staged turn settles exactly once, after it runs", async () => {
     },
     finalize: async (input) => {
       calls.push(`finalize:${input.status}:${input.inputTokens}:${input.outputTokens}`);
+      return { settled: true };
     },
   };
   const billed = await runBilledStagedTurn({ ...BASE, llm }, billing, { env: () => "user-1" });
@@ -307,6 +308,7 @@ Deno.test("a failed staged turn settles once and is not charged", async () => {
     },
     finalize: async (input) => {
       calls.push(`finalize:${input.status}:${input.inputTokens}:${input.outputTokens}`);
+      return { settled: true };
     },
   };
   const billed = await runBilledStagedTurn({ ...BASE, llm }, billing, { env: () => "user-1" });
@@ -314,6 +316,29 @@ Deno.test("a failed staged turn settles once and is not charged", async () => {
   check(billed.outcome?.status === "failed", `unexpected status: ${billed.outcome?.status}`);
   check(calls.length === 2, `expected one hold and one settlement, got ${calls.join(" | ")}`);
   check(calls[1] === "finalize:failed:0:0", `a failed turn was charged: ${calls[1]}`);
+});
+
+Deno.test("a hold that could not be settled is not reported as a settled turn", async () => {
+  // Failure matrix row 42: finalising the hold fails after a completed turn. The turn used to
+  // report itself settled while the hold stayed open, so the person's credits stayed reserved for
+  // a turn that was already over and nothing said so.
+  const { llm } = scriptedLlm({
+    understand: UNDERSTOOD,
+    organise: TASKS,
+    plan: '[{"task":"t1","skill":"writing.proofread","input":{"text":"أ"},"why":"بلخص النص"}]',
+    report: "الملخص جاهز.",
+    review: '{"verdict":"pass","problems":[]}',
+  }, { fallback: "نص الملخص" });
+  const billing: StagedBillingPort = {
+    enabled: true,
+    reserve: async () => true,
+    finalize: async () => ({ settled: false, reconciled: true }),
+  };
+  const billed = await runBilledStagedTurn({ ...BASE, llm }, billing, { env: () => "user-1" });
+
+  check(billed.ran, "the turn did not run");
+  check(billed.outcome?.status === "answered", `unexpected status: ${billed.outcome?.status}`);
+  check(billed.settled === false, "a turn whose hold could not be settled reported itself as settled");
 });
 
 Deno.test("nothing is held or settled while billing is paused", async () => {
@@ -327,6 +352,7 @@ Deno.test("nothing is held or settled while billing is paused", async () => {
     },
     finalize: async () => {
       calls.push("finalize");
+      return { settled: true };
     },
   };
   const billed = await runBilledStagedTurn({ ...BASE, llm }, billing, { env: () => "user-1" });
@@ -346,6 +372,7 @@ Deno.test("a refused hold leaves the turn to today's path", async () => {
     },
     finalize: async () => {
       calls.push("finalize");
+      return { settled: true };
     },
   };
   const billed = await runBilledStagedTurn({ ...BASE, llm }, billing, { env: () => "user-1" });

@@ -377,13 +377,25 @@ export async function stagedTurnFor(
 // Billing: the hold is taken before the loop starts, and settled exactly once afterwards
 // ---------------------------------------------------------------------------------------------
 
+/** What a settlement actually achieved. A settlement that could not be recorded is not one. */
+export interface StagedSettlement {
+  /** The hold now carries this turn's real cost. */
+  settled: boolean;
+  /** The hold was released at zero instead of being left open. */
+  reconciled?: boolean;
+}
+
 export interface StagedBillingPort {
   /** Chat billing on or off, exactly as the router reads it. */
   enabled: boolean;
   /** Hold credits for this turn. false means this path must not take the turn. */
   reserve(input: { inputTokensUpperBound: number; outputTokensUpperBound: number }): Promise<boolean>;
-  /** Settle the hold exactly once. A failed turn settles at zero. */
-  finalize(input: { status: "completed" | "failed"; inputTokens: number; outputTokens: number }): Promise<void>;
+  /**
+   * Settle the hold exactly once. A failed turn settles at zero. The result says whether the hold
+   * really carries the turn's cost: a settlement that failed is reported as unsettled, never as a
+   * paid turn that looks normal.
+   */
+  finalize(input: { status: "completed" | "failed"; inputTokens: number; outputTokens: number }): Promise<StagedSettlement>;
 }
 
 export interface StagedBilledTurn {
@@ -425,10 +437,12 @@ export async function runBilledStagedTurn(
   if (!billing.enabled) return { ran: true, outcome, settled: false };
 
   const completed = outcome.status === "answered";
-  await billing.finalize({
+  const settlement = await billing.finalize({
     status: completed ? "completed" : "failed",
     inputTokens: completed ? outcome.inputTokens : 0,
     outputTokens: completed ? outcome.outputTokens : 0,
   });
-  return { ran: true, outcome, settled: true };
+  // A hold that could not be settled is not a settled turn. Saying it was is how a turn looks
+  // normal while the person's credits are still held.
+  return { ran: true, outcome, settled: settlement?.settled === true };
 }
