@@ -1,5 +1,6 @@
 import { supabase } from "../supabase/client";
 import { GENERIC_FAILURE_SENTENCE, failureSentenceFor } from "../errors/failure-sentences";
+import { reportClientFailure, type ClientFailureCode } from "../errors/report-client-failure";
 import { env } from "../../config/env";
 import { SseParser, type RouterSseEvent } from "./sse-parser";
 import { Utf8Decoder } from "./utf8-decoder";
@@ -73,6 +74,15 @@ export async function streamChat(
   const { data, error } = await supabase.auth.getSession();
   if (error || !data.session?.access_token) throw new Error("سجّل الدخول مجددًا قبل إرسال رسالة.");
 
+  // The cause is reported from the same place the sentence is shown, once per turn: a retry that
+  // reports twice would count one failure as two, and a report is not worth a duplicate row.
+  let reported = false;
+  const report = (code: ClientFailureCode) => {
+    if (reported) return;
+    reported = true;
+    reportClientFailure({ code, surface: "chat", requestId: body.request_id });
+  };
+
   const controller = new AbortController();
   const abort = () => controller.abort();
   if (signal.aborted) abort();
@@ -112,7 +122,13 @@ export async function streamChat(
     });
     const response = await Promise.race([responsePromise, timeoutPromise]);
     if (connectTimer) clearTimeout(connectTimer);
-    if (!response.ok) throw await publicResponseError(response);
+    if (!response.ok) {
+      const failure = await publicResponseError(response);
+      // Only the sentence is a reportable failure: a session line or a refusal keeps its own words
+      // and is not an error, so it is not reported.
+      if (failure.message === GENERIC_FAILURE_SENTENCE) report(response.status >= 500 ? "http_5xx" : "unknown_code");
+      throw failure;
+    }
     if (!response.body?.getReader) throw new Error("هذا النظام لا يوفر قارئ بث مناسبًا. استخدم نسخة تطوير native مدعومة.");
 
     reader = response.body.getReader();
@@ -137,15 +153,26 @@ export async function streamChat(
       }
     }
     // A stream that stops before its closing event failed inside the turn: same sentence as any other.
-    if (!receivedDone) throw new Error(GENERIC_FAILURE_SENTENCE);
+    if (!receivedDone) {
+      report("broken_reply");
+      throw new Error(GENERIC_FAILURE_SENTENCE);
+    }
   } catch (error) {
     if (signal.aborted) {
       const cancelled = new Error("أُلغي الطلب.");
       cancelled.name = "AbortError";
       throw cancelled;
     }
-    if (timedOut) throw new Error(GENERIC_FAILURE_SENTENCE);
-    throw error instanceof Error ? error : new Error(GENERIC_FAILURE_SENTENCE);
+    if (timedOut) {
+      report("timeout");
+      throw new Error(GENERIC_FAILURE_SENTENCE);
+    }
+    if (error instanceof Error) {
+      if (error.message === GENERIC_FAILURE_SENTENCE) report("unknown_code");
+      throw error;
+    }
+    report("unknown_code");
+    throw new Error(GENERIC_FAILURE_SENTENCE);
   } finally {
     signal.removeEventListener("abort", abort);
     if (idleTimer) clearTimeout(idleTimer);
