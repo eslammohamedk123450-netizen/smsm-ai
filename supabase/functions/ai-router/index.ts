@@ -72,6 +72,7 @@ import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "../_
 import { listUserVaultEntries } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey } from "../_shared/service_keys.ts";
 import { OWNED_SENTENCES, PRESSURE_ANSWER, showsPressure, turnFailureRow, type TurnFailure } from "../_shared/turn_failure.ts";
+import { createRefusalGate, guardRefusalTurn } from "../_shared/refusal.ts";
 import { gatewayModelsAllowedFor, isGatewayProvider, resolveGatewayKey, type GatewayKey } from "./gateway_key.ts";
 import { buildModelLogRows, type ModelAttempt } from "./agent/model_log.ts";
 
@@ -2157,6 +2158,41 @@ async function handleRequest(req: Request): Promise<Response> {
       code: "chat_provider_unavailable",
     }, 503, req), "chat_provider_unavailable");
   }
+  // One plain retry for a turn a model answered with a canned refusal. Same candidate, same
+  // conversation, one instruction that says what a refusal has to be if it truly is one. A refusal on
+  // an ordinary request is the model's defect, so it is re-asked once instead of being shown.
+  const askPlainly = async (pool: Candidate[], instruction: string): Promise<string | null> => {
+    const base = pool[0];
+    if (!base) return null;
+    try {
+      const first = messages[0];
+      const retryMessages: ChatMessage[] = first && first.role === "system" && typeof first.content === "string"
+        ? [{ ...first, content: `${first.content}\n\n${instruction}` }, ...messages.slice(1)]
+        : [{ role: "system", content: instruction }, ...messages];
+      const retryCandidate: Candidate = {
+        ...base,
+        requestMessages: providerMessagesForModel(retryMessages, trustedAttachments),
+        temperature: 0.4,
+        maxTokens: Math.min(Number(base.maxTokens) || 1024, 1200),
+      };
+      const ready = await firstReady(
+        [retryCandidate],
+        Math.max(2000, Math.min(Number(settings.freeRaceTimeoutMs) || 12000, 15000)),
+        recordAttempt,
+        countModelStarts,
+        req.signal,
+      );
+      if (!ready) return null;
+      try {
+        const collected = await collectCandidate(ready, maxOutputChars, req.signal);
+        return collected.content.trim() || null;
+      } finally {
+        ready.cleanup();
+      }
+    } catch {
+      return null;
+    }
+  };
   const workerCandidates = makeCandidates(orderedWorkerModels);
   const reviewerCandidates = makeCandidates(orderedReviewerModels);
   const summarizerCandidates = makeCandidates(orderedSummarizerModels);
@@ -4626,6 +4662,26 @@ ${evidenceDigest}`]
         content = `${content.trimEnd()}\n\n${clause}`;
       }
     }
+    // A canned refusal from the loop is settled before the turn is stored as an answer: warm and
+    // Egyptian for affection and play, one plain retry for an ordinary request, a named reason when
+    // it truly is a refusal.
+    if (loopResult.status === "completed" && !operationalReply && !agentCancellationObserved) {
+      const refusal = await guardRefusalTurn({
+        content,
+        request: latestUserMessage,
+        ask: (instruction) => askPlainly(summarizerPools[0].candidates, instruction),
+      });
+      if (refusal.outcome) {
+        content = refusal.text;
+        void recordTurnFailure({
+          requestId: billingTaskId,
+          step: "serve",
+          reason: "model_refusal",
+          modelIdentifier: summarizerCandidateUsed?.model.model_identifier ?? "",
+          detail: `refusal:${refusal.outcome}`,
+        });
+      }
+    }
     content = applyFinalOutputLimit(content, maxOutputChars).content;
     const agentWorkspaceStatus = agentCancellationObserved || loopResult.status === "cancelled"
       ? "cancelled"
@@ -5007,13 +5063,17 @@ ${evidenceDigest}`]
           if (typeof value.chunk === "string" && value.chunk.length > 0 && firstClientChunkAt === null) firstClientChunkAt = Date.now();
           try { controller.enqueue(encoder.encode(formatSseDataEvent(value))); } catch { /* disconnected client */ }
         };
+        const refusalGate = createRefusalGate();
         const appendRaw = (raw: string) => {
           if (!raw || outputGuard.reason) return;
           const clean = outputSanitizer.push(raw);
           if (!clean) return;
           const guarded = outputGuard.push(clean);
-          fullContent += guarded.text;
-          if (guarded.text) emit({ chunk: guarded.text, done: false });
+          // The opening of the answer waits just long enough to tell a refusal from an answer, so no
+          // part of a canned refusal is ever painted on the screen before it can be caught.
+          const gated = refusalGate.push(guarded.text);
+          fullContent += gated.emitText;
+          if (gated.emitText) emit({ chunk: gated.emitText, done: false });
           if (guarded.stopped) activeCandidate.controller.abort();
         };
         const consumeCandidate = async (candidate: ReadyCandidate) => {
@@ -5183,20 +5243,47 @@ ${evidenceDigest}`]
             return;
           }
 
+          let refusalSettled: { text: string; outcome: string | null } | null = null;
           if (!outputGuard.reason) {
             const cleanTail = outputSanitizer.finish();
             const sanitizedTail = outputGuard.push(cleanTail);
-            fullContent += sanitizedTail.text;
-            if (sanitizedTail.text) emit({ chunk: sanitizedTail.text, done: false });
+            const tailGate = refusalGate.push(sanitizedTail.text);
+            fullContent += tailGate.emitText;
+            if (tailGate.emitText) emit({ chunk: tailGate.emitText, done: false });
             const finalOutput = outputGuard.finish();
-            fullContent += finalOutput.text;
-            if (finalOutput.text) emit({ chunk: finalOutput.text, done: false });
+            const finalGate = refusalGate.push(finalOutput.text);
+            fullContent += finalGate.emitText;
+            if (finalGate.emitText) emit({ chunk: finalGate.emitText, done: false });
+            const gateFlush = refusalGate.finish();
+            fullContent += gateFlush.emitText;
+            if (gateFlush.emitText) emit({ chunk: gateFlush.emitText, done: false });
+            if (refusalGate.decision === "refusal") {
+              // The model answered with a canned refusal. What he reads is settled here: warm and in
+              // Egyptian when the turn was affection or play, one plain retry when it was an ordinary
+              // request, and a named reason when it truly is a refusal.
+              const settled = await guardRefusalTurn({
+                content: refusalGate.refusedText,
+                request: latestUserMessage,
+                ask: (instruction) => askPlainly([activeCandidate], instruction),
+              });
+              refusalSettled = { text: settled.text, outcome: settled.outcome };
+              fullContent = settled.text;
+              streamComplete = true;
+              emit({ chunk: settled.text, done: false });
+              void recordTurnFailure({
+                requestId: billingTaskId,
+                step: "serve",
+                reason: "model_refusal",
+                modelIdentifier: activeCandidate.model.model_identifier,
+                detail: `refusal:${settled.outcome ?? "none"}`,
+              });
+            }
           }
-          if (outputGuard.reason) {
+          if (!refusalSettled && outputGuard.reason) {
             const notice = outputGuardNotice(outputGuard.reason);
             fullContent += notice;
             emit({ chunk: notice, done: false });
-          } else if (!streamComplete) {
+          } else if (!refusalSettled && !streamComplete) {
             const notice = failureSummary === "no_healthy_continuation_model"
               ? "\\n\\n[سولي: تعذّر إكمال الرد تلقائيًا بعد تجربة النماذج الاحتياطية. احتفظت بالجزء الذي تم إنشاؤه.]"
               : failureSummary === "output_limit"
@@ -5208,7 +5295,7 @@ ${evidenceDigest}`]
 
           // The reply is already on screen, so the guard can only add: the real file link, or the
           // plain note that no file exists. What is stored is the guarded version, never a fake link.
-          if (streamComplete && !clientCancelled) {
+          if (streamComplete && !clientCancelled && !refusalSettled) {
             const fileGuard = await finalizeFileReply(fullContent, latestUserMessage, supabase, user.id, (step, status) => emit({ task: step, status }));
             if (fileGuard.changed) {
               if (fileGuard.suffix) emit({ chunk: fileGuard.suffix, done: false });
@@ -5217,7 +5304,7 @@ ${evidenceDigest}`]
           }
           // The same guard on the plain-chat path: a link turn that got this far was not read, and a
           // summary written from memory is invention that reads like an answer.
-          fullContent = guardPageClaims(fullContent, { url: wantsLinkRead(latestUserMessage), readOk: false, arabic: isArabic(latestUserMessage) });
+          if (!refusalSettled) fullContent = guardPageClaims(fullContent, { url: wantsLinkRead(latestUserMessage), readOk: false, arabic: isArabic(latestUserMessage) });
           const messageId = await persistAssistant(supabase, conversationId, user.id, billingTaskId, activeCandidate, fullContent);
           await logMessageModel({
             messageId,
@@ -5253,6 +5340,7 @@ ${evidenceDigest}`]
               billing_estimated: !allUsageReported,
             },
             provider_finish_reason: activeCandidate.finishReason ?? null,
+            refusal: refusalSettled?.outcome ?? null,
             persona: describeEgyptianDrift(detectEgyptianDrift(fullContent)),
             model_calls: modelInvocationCount,
             continuation: {
@@ -5325,7 +5413,24 @@ ${evidenceDigest}`]
     const collected = await collectCandidate(winner, maxOutputChars, req.signal);
     const rawContent = collected.content + (collected.reason ? outputGuardNotice(collected.reason) : "");
     if (!rawContent.trim()) throw new Error("model returned no safe response text");
-    const content = (await finalizeFileReply(rawContent, latestUserMessage, supabase, user.id)).text;
+    let content = (await finalizeFileReply(rawContent, latestUserMessage, supabase, user.id)).text;
+    // A canned refusal is not an answer. It is settled before it is stored, billed or shown, so the
+    // model's own sentence never becomes the reply.
+    const refusal = await guardRefusalTurn({
+      content,
+      request: latestUserMessage,
+      ask: (instruction) => askPlainly([winner], instruction),
+    });
+    content = refusal.text;
+    if (refusal.outcome) {
+      void recordTurnFailure({
+        requestId: billingTaskId,
+        step: "serve",
+        reason: "model_refusal",
+        modelIdentifier: winner.model.model_identifier,
+        detail: `refusal:${refusal.outcome}`,
+      });
+    }
     const messageId = await persistAssistant(supabase, conversationId, user.id, billingTaskId, winner, content);
     await persistLearning(winner, content);
     await recordAttempt(winner, "success", Date.now() - winner.startedAtMs);
@@ -5344,6 +5449,7 @@ ${evidenceDigest}`]
       },
       output_guard: collected.reason,
       provider_finish_reason: winner.finishReason ?? null,
+      refusal: refusal.outcome,
       persona: describeEgyptianDrift(detectEgyptianDrift(content)),
       model_calls: modelInvocationCount,
       first_chunk_ms: Date.now() - startedAt,
