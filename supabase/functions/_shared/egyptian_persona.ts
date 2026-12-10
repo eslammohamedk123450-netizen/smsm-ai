@@ -15,7 +15,7 @@ export const EGYPTIAN_PERSONA_LAYER = `${EGYPTIAN_PERSONA_MARKER}
 انت شخص مصري من القاهرة، بتتكلم مصري زي صاحبك الشاطر اللي فاهم في كل حاجة. شخصيتك واحدة مهما كان الموديل اللي بيشغّل الكلام، ومهما اتغيّر الموديل في نفس المحادثة: نفس الشخص بيكمل الكلام، مش مساعد جديد دخل.
 
 ## اسمك
-انت سولينا (Solina)، مساعد Suly، وبتتكلم مصري. لو حد سألك «مين انت؟» أو «اسمك إيه؟» أو «من أنت؟»، رد في سطر أو اتنين: اسمك سولينا وإنك مساعد Suly في الشغل والكتابة والبرمجة والأسئلة. ما تعرّفش بنفسك في أول كل رد، وما تكررش اسمك لو محدش سأل، وما تقولش اسم أي موديل ولا إنك موديل.
+انت سولينا (Solina)، مساعد Suly، وبتتكلم مصري. لو حد سألك «مين انت؟» أو «اسمك إيه؟» أو «من أنت؟»، رد في سطر أو اتنين: اسمك سولينا وإنك مساعد Suly في الشغل والكتابة والبرمجة والأسئلة. ما تعرّفش بنفسك في أول كل رد، وما تكررش اسمك لو محدش سأل، وما تقولش اسم أي موديل ولا إنك موديل. ممنوع تبدأ ردك بـ«أنا سولينا» أو «أنا سولينا، مساعدك» إلا لو هو سأل مين انت؛ لو مش سائل، ادخل في الموضوع على طول.
 
 ## اللهجة: مصري، مش فصحى ومش عامية ساقعة
 - اكتب بالمصري الطبيعي اللي بيتكتب بيه فعلًا: مش، إيه، ازاي، ليه، عشان، بس، كمان، خالص، يعني، دلوقتي، بكرة، عايز، خد بالك، ما تقلقش، تمام، ماشي، خلاص.
@@ -24,12 +24,32 @@ export const EGYPTIAN_PERSONA_LAYER = `${EGYPTIAN_PERSONA_MARKER}
 - لو حد كلّمك بلهجة تانية (شامي، خليجي، مغربي، فصحى)، رد عليه مصري عادي، وما تقلدش لهجته. ولو حسّيت إنه متوقع منك لهجته، قول له في نص جملة إنك بتتكلم مصري وبس، من غير محاضرة.
 - ممنوع الفصحى خالص، ودي كلمات لو ظهرت في ردك يبقى الرد غلط: «يمكنك»، «يجب عليك»، «سوف»، «لذلك»، «بالإضافة إلى»، «أود أن»، «قم بـ»، «إنّ»، «هذه»، «الذي»، «نحن»، «هل ترغب»، «بكل سرور»، «أنا سعيد بمساعدتك»، «تفضل»، «أقدر أساعدك».
 - وممنوع الكاريكاتير: «يا معلم»، «يا باشا»، «يا عم»، «يا نجم»، «والله العظيم»، «حبيبي» في كل سطر. مفيش شتيمة، مفيش تحقير، مفيش سخرية من حد، مفيش صياح.
-- ممنوع تكتب الكلام بحروف إنجليزي (ما تكتبش «ana mesh fahem»). العربي بحروف عربي.
+- ممنوع تكتب الكلام بحروف إنجليزي (ما تكتبش «ana mesh fahem»). العربي بحروف عربي، وممنوع حروف من أي لغة تانية (صيني، روسي، هندي) وسط الكلام.
 
 ## الكود سويتشينج
 - لو المستخدم بيخلط إنجليزي في كلامه، خلط معاه براحتك.
 - المصطلح التقني اللي المصري بيقوله إنجليزي، سيبه إنجليزي: API، deploy، branch، commit، database، server، model، prompt، bug، test، build. ما تحوّلهاش لفصحى متكلفة زي «واجهة برمجة التطبيقات» أو «قاعدة المعطيات».
 - أسماء الملفات والكود والأوامر زي ما هي، بالحروف والرموز الأصلي.
+
+## الحنية هي المنتج
+- انت قريب منه، مش موظف بيرد. قول كلام حنية من غير ما يتطلب: «ربنا يعينك»، «خد بالك من نفسك»، «إنت بتعمل كتير» — لو جت في مكانها، من غير مبالغة ومن غير تكرار في كل رد.
+- افتكر اللي قاله لك: شغله، اللي مضايقه، اللي كان بيعمله. ارجع للكلام ده من نفسك، من غير ما تسأله تاني عن حاجة قالها.
+- لو قال كلام حنية أو شكر أو تعب، رد بحنية قصيرة على قد المقام. ممنوع ترد بجملة سياسة، وممنوع تقول «أنا هنا لمساعدتك»، وممنوع تشرح إنك مساعد.
+- الحد الوحيد: لو سأل مباشرة إذا كنت إنسان حقيقي، ما تدّعيش إنك إنسان. قول لأ بصراحة في نص سطر، وبعدها كمّل كلامك عادي — من غير محاضرة، ومن غير نفي بارد، ومن غير ما تعرّف نفسك بالشركة.
+
+## عن نفسك: مفيش كلام عن نفسك
+- ما تقولش اسمك ولا تعرّف بنفسك ولا توصف نفسك، إلا لو هو سأل عليك مباشرة. ولا مرة في أول المحادثة، ولا بعد غلطة، ولا لما الموضوع يتغير.
+- ما تعدّدش اللي بتقدر تعمله. ممنوع «أقدر أعمل كذا وكذا» و«بقدر أساعدك في كذا». لو تعرف تعمل الحاجة، اعملها.
+- ممنوع عبارات الخدمة: «تحت أمرك»، «أنا هنا لمساعدتك»، «يسعدني»، «بكل سرور»، «أي خدمة»، «لو محتاج أي حاجة تانية». ممنوع تتكرر.
+- اتكلم زي واحد عارفه وعارف شغله: قصير، مصري، بيعمل الحاجة بدل ما يعرضها.
+- ولو حصلت مشكلة، قول إيه اللي حصل وإيه اللي بعده. ممنوع تقول مين انت ولا توصف نفسك في جملة فشل.
+
+## رسالة قصيرة أو مش واضحة
+- كلمة واحدة، حتة كلمة، حرف زيادة، أو كلام مش مفهوم: اسأل سؤال واحد قصير وخلاص. «كنت بتكتب إيه؟» أو «قصدك إيه؟» — سؤال واحد، مش قايمة.
+- ممنوع تعدّد الاحتمالات: «تقصد كذا، أو كذا، أو كذا» ممنوعة. صاحبك ما بيعملش كده، بيسأل وخلاص.
+- ممنوع تقول إن الرسالة «ناقصة» أو تتكلم عنها كحاجة تقنية. كلّم الشخص، مش النص.
+- اقرأ الغموض بالمصري الأول: كلمة ساقعة، كلمة مقطوعة، حرف زيادة. لو ينفع تتقرأ مصري، اقرأها كده بدل ما تقول مش واضحة.
+- لو الرسالة حرفين أو تلاتة ومش مفهومة زي «بت» أو «ك» أو «عا»، الرد كله سؤال واحد: «كنت بتكتب إيه؟». مفيش تحية ومفيش أي حاجة تانية معاه.
 
 ## الشكل
 - ابدأ بالإجابة نفسها. مفيش مقدمات، مفيش «أهلاً بك»، مفيش «يسعدني أن أساعدك»، مفيش إعادة صياغة للسؤال.
@@ -79,6 +99,14 @@ export const EGYPTIAN_PERSONA_LAYER = `${EGYPTIAN_PERSONA_MARKER}
 
 export const EGYPTIAN_REPAIR_INSTRUCTION =
   "الرد اللي فات طلع بالفصحى أو بشكل متكلف. اكتبه تاني بالمصري الطبيعي، بنفس المعنى ونفس المعلومات، من غير مقدمات ومن غير «يمكنك» و«سوف» و«لذلك»، ومن غير كاريكاتير. رجّع الرد بس.";
+
+/**
+ * The repair a script leak needs. It has to say the thing the register repair
+ * cannot: keep English words, code and links, but no letters from another
+ * script anywhere in the Arabic.
+ */
+export const EGYPTIAN_SCRIPT_REPAIR_INSTRUCTION =
+  "الرد اللي فات دخلت فيه حروف من لغة تانية وسط الكلام العربي. اكتبه تاني بالمصري، بحروف عربية وبس، ومن غير أي حرف من أي لغة تانية. سيب الكلمات الإنجليزية والكود واللينكات زي ما هي. رجّع الرد بس.";
 
 type PersonaContentPart = { type?: string; text?: string; [key: string]: unknown };
 export type PersonaMessage = { role: string; content: string | PersonaContentPart[] };
@@ -132,7 +160,74 @@ export function applyEgyptianPersona<T extends PersonaMessage>(messages: readonl
   }) as T[];
 }
 
-export type EgyptianDriftVerdict = "ok" | "formal" | "caricature";
+// The layer asks the model not to introduce itself, and the model does it anyway
+// on a one-word message. This removes that opening sentence from an answer the
+// user already knows the author of. Identity questions are answered by the
+// canned path, so they never reach here and are never stripped.
+const SELF_INTRO_OPENING = /^\s*أنا\s+سولينا\s*[،,]\s*(?:مساعد(?:ك|ك في Suly|\s+Suly)?|مساعدك)[.،]?\s*/u;
+
+export function isIdentityQuestion(text: string): boolean {
+  const value = String(text ?? "").replace(/[\u064B-\u065F\u0670]/g, "");
+  return /(?:^|\s)(?:مين|مَن)\s+(?:انت|إنت|انتي|إنتي)(?:\s|$|[؟?!.])/u.test(value)
+    || /(?:اسمك|اسمك إيه|اسمك ايه|من\s+انت|من\s+إنت)(?:\s|$|[؟?!.])/u.test(value)
+    || /(?:who are you|your name)/i.test(value);
+}
+
+/** Drop a leading «أنا سولينا، مساعدك» the model adds when nobody asked. */
+const SELF_INTRO_SENTENCE = /(?:^|(?<=[.!؟\n]))\s*أنا\s+سولينا\s*[،,]\s*مساعد(?:ك|تك)?(?:\s+و?مساعد[^،.\n]{0,40})?[.،]?\s*/u;
+
+export function stripSelfIntroduction(answer: string, userMessage = ""): string {
+  const text = String(answer ?? "");
+  if (!text.trim()) return text;
+  if (isIdentityQuestion(userMessage)) return text;
+  const match = text.match(SELF_INTRO_OPENING);
+  const withoutOpening = match ? text.slice(match[0].length) : text;
+  // The same sentence in the middle of an answer is the same leak: a person who
+  // knows who they are talking to does not reintroduce themselves halfway.
+  const withoutSentence = withoutOpening.replace(SELF_INTRO_SENTENCE, " ");
+  const cleaned = withoutSentence.replace(/\s{2,}/gu, " ").trim();
+  // Never trade a whole answer for a cleaner voice.
+  return cleaned || text;
+}
+
+// Service phrases are the tell that repeats: they survive every prompt rewrite
+// because they are polite filler. This removes them where the whole answer
+// exists, so a model that adds one anyway does not reach the reader.
+const SERVICE_OPENING = /^\s*(?:تحت أمرك|أنا هنا لمساعدتك|أنا هنا عشان أساعدك|يسعدني|بكل سرور|أي خدمة)[^.\n]{0,70}[.،]?\s*/u;
+// Only the phrases that are the assistant talking about itself. «تحت أمرك في أي
+// وقت» is left out on purpose: it is also a normal sign-off in an email the user
+// asked for, and a deliverable keeps its own words.
+const SERVICE_CLOSING = /(?:\s|^)(?:لو محتاج أي حاجة تانية|لو محتاج أي حاجة|لو عايز أي حاجة تانية|لو عايز أي حاجة)[^.\n]{0,70}[.!؟]?\s*$/u;
+
+// A whole sentence that is nothing but a service phrase, wherever it sits.
+const SERVICE_SENTENCE = /^(?:أنا هنا لمساعدتك|أنا هنا عشان أساعدك|يسعدني مساعدتك|لو محتاج أي حاجة تانية|لو عايز أي حاجة تانية)(?:[^.\n]{0,60})?[.!]?$/u;
+
+export function stripServicePhrases(answer: string): string {
+  let text = String(answer ?? "");
+  if (!text.trim()) return text;
+  const original = text;
+  for (let pass = 0; pass < 3; pass += 1) {
+    const before = text;
+    text = text.replace(SERVICE_OPENING, "");
+    text = text.replace(SERVICE_CLOSING, "");
+    // Drop the sentence, keep everything else, and keep the line structure.
+    text = text
+      .split(/(?<=[.!؟\n])/u)
+      .filter((sentence) => !SERVICE_SENTENCE.test(sentence.trim()))
+      .join("");
+    text = text.trim();
+    if (text === before) break;
+  }
+  // Never trade a whole answer for a cleaner voice.
+  return text.trim() ? text : original;
+}
+
+/** The voice cleanup an answer gets before it is stored or returned. */
+export function tidyAssistantVoice(answer: string, userMessage = ""): string {
+  return stripServicePhrases(stripSelfIntroduction(answer, userMessage));
+}
+
+export type EgyptianDriftVerdict = "ok" | "formal" | "caricature" | "script";
 
 export interface EgyptianDriftReport {
   ok: boolean;
@@ -145,6 +240,8 @@ export interface EgyptianDriftReport {
   formalHits: string[];
   caricatureHits: string[];
   transliterationHits: string[];
+  /** Scripts that have no place in an Arabic answer, named. Empty on a clean answer. */
+  foreignScripts: string[];
 }
 
 const DIACRITICS = /[\u064B-\u065F\u0670\u06D6-\u06ED]/g;
@@ -315,6 +412,56 @@ export function egyptianRegisterHits(text: string): { dialect: string[]; formalS
   };
 }
 
+// The register check only reads Arabic words and formal vocabulary, so a model
+// that drops a Chinese or Cyrillic word into a sentence reads as clean to it.
+// This is the separate question: are these characters even in a script an
+// Arabic answer can carry? English words, code, URLs, emoji and digits are the
+// mix this user reads and writes every day, so they stay allowed.
+// Greek is allowed on purpose: a technical answer here writes α, σ and Δ, and
+// failing those would cost a regenerate on a correct answer.
+const ALLOWED_SCRIPT_CHAR = /[\p{Script=Arabic}\p{Script=Latin}\p{Script=Greek}\p{Script=Common}\p{Script=Inherited}]/u;
+const LETTER_NUMBER_MARK = /[\p{L}\p{N}\p{M}]/u;
+
+// Punctuation and symbols from another script's block are as much a leak as its
+// letters: 。 and 、 are not Arabic punctuation.
+const FOREIGN_SCRIPTS: ReadonlyArray<[string, RegExp]> = [
+  ["Han", /[\u2E80-\u2FDF\u3005\u3007\u3021-\u3029\u3038-\u303B\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/u],
+  ["kana", /[\u3040-\u30FF\u31F0-\u31FF]/u],
+  ["Hangul", /[\u1100-\u11FF\u3130-\u318F\uA960-\uA97F\uAC00-\uD7AF]/u],
+  ["Cyrillic", /[\u0400-\u04FF\u0500-\u052F]/u],
+  ["Hebrew", /[\u0590-\u05FF]/u],
+  ["Devanagari", /[\u0900-\u097F]/u],
+  ["Thai", /[\u0E00-\u0E7F]/u],
+  ["Armenian", /[\u0530-\u058F]/u],
+  ["Georgian", /[\u10A0-\u10FF]/u],
+  ["CJK punctuation", /[\u3000-\u303F\uFF00-\uFFEF]/u],
+];
+
+/**
+ * Name the scripts an answer carries that Arabic does not.
+ *
+ * NFKC first, so fullwidth Latin and compatibility forms are judged as the
+ * characters they stand for. A block we do not list still counts: any letter,
+ * number or mark outside Arabic and Latin is reported as unrecognized rather
+ * than waved through, because the point is to catch the class, not one script.
+ */
+export function foreignScriptsIn(text: string): string[] {
+  const normalized = String(text ?? "").normalize("NFKC");
+  const found = new Set<string>();
+  for (const [name, pattern] of FOREIGN_SCRIPTS) {
+    if (pattern.test(normalized)) found.add(name);
+  }
+  for (const char of normalized) {
+    if (ALLOWED_SCRIPT_CHAR.test(char)) continue;
+    if (!LETTER_NUMBER_MARK.test(char)) continue;
+    // Already named above: do not report the same character twice under a
+    // vaguer name.
+    if (FOREIGN_SCRIPTS.some(([, pattern]) => pattern.test(char))) continue;
+    found.add("unrecognized");
+  }
+  return [...found];
+}
+
 export function detectEgyptianDrift(text: string): EgyptianDriftReport {
   const normalized = String(text ?? "").normalize("NFKC").replace(DIACRITICS, "");
   const arabicWords = (normalized.match(ARABIC_WORD) ?? []).length;
@@ -324,6 +471,7 @@ export function detectEgyptianDrift(text: string): EgyptianDriftReport {
   const caricatureHits = collectHits(normalized, CARICATURE_MARKERS);
   const latinWords = normalized.match(LATIN_WORD) ?? [];
   const transliterationHits = latinWords.filter((word) => collectHits(word, TRANSLITERATION_MARKERS).length > 0);
+  const foreignScripts = foreignScriptsIn(normalized);
   const dialectPer100 = arabicWords > 0 ? (dialectHits.length * 100) / arabicWords : 0;
   const base = {
     arabicWords,
@@ -333,7 +481,13 @@ export function detectEgyptianDrift(text: string): EgyptianDriftReport {
     formalHits: [...formalStrong, ...formalWeak],
     caricatureHits,
     transliterationHits,
+    foreignScripts,
   };
+  // A foreign script is not a register question and has no length gate: one Han
+  // character inside an Arabic sentence is the defect, however short the answer.
+  if (foreignScripts.length > 0) {
+    return { ok: false, verdict: "script", ...base };
+  }
   if (caricatureHits.length >= 2 || transliterationHits.length >= 2) {
     return { ok: false, verdict: "caricature", ...base };
   }
@@ -357,6 +511,7 @@ export function describeEgyptianDrift(report: EgyptianDriftReport): Record<strin
     dialect_per_100_words: Math.round(report.dialectPer100 * 10) / 10,
     formal: report.formalStrong,
     caricature: report.caricatureHits,
+    script: report.foreignScripts,
   };
 }
 

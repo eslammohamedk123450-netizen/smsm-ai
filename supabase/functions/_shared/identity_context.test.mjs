@@ -126,3 +126,18 @@ test("the component blocks the surface renders as cards are still asked for", ()
     assert.ok(prompt.includes("كتلة agent") || prompt.includes("وضع الوكيل نشط"), `agent=${agentMode}: the agent card is gone`);
   }
 });
+
+test("the prompt never carries the identity answer as a sentence to copy", () => {
+  // The canned answer is returned without a model call, so quoting it in the
+  // system prompt buys nothing and teaches every model to open with it.
+  for (const mode of [false, true]) {
+    const prompt = buildSulyIdentityContext(mode, { isOwner: true }).systemPrompt;
+    assert.equal(prompt.includes("أنا سولينا، مساعدك"), false, `agent mode ${mode}`);
+  }
+});
+
+test("the prompt still tells the model what to say when asked who it is", () => {
+  const prompt = buildSulyIdentityContext(false, { isOwner: false }).systemPrompt;
+  assert.ok(prompt.includes("الجواب اسمك سولينا"), "the identity rule must stay");
+  assert.ok(prompt.includes("ممنوع تفتح أي رد تاني بالاسم"), "the no-opening rule must stay");
+});

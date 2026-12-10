@@ -67,3 +67,23 @@ Deno.test("coverage: provider adapters stay unaware of the layer, so a new adapt
     assert(!text.includes("egyptian_persona"), `${adapter.name} must not carry its own persona copy`);
   }
 });
+
+Deno.test("script guard: the chat path's regeneration is counted, charged and recorded", async () => {
+  const text = await source(ROUTER);
+  const retry = text.indexOf("let scriptLeak = detectEgyptianDrift(rawContent).foreignScripts");
+  assert(retry > -1, "the chat path must ask for the script repair");
+  const block = text.slice(retry, text.indexOf("const content = (await finalizeFileReply(answerText"));
+  assert(block.length > 0, "the regeneration block must end before the answer is stored");
+  assert(block.includes("modelInvocationCount += 1"), "the second call must be counted in model_calls");
+  assert(block.includes("EGYPTIAN_SCRIPT_REPAIR_INSTRUCTION"), "the repair instruction must be sent");
+  assert(block.includes("egyptian_script_leak"), "the leak must reach the row we read later");
+  assert(text.includes("winner.inputTokens += retryReady.inputTokens"), "the second call's input tokens must be charged");
+  assert(text.includes("winner.outputTokens += retryReady.outputTokens"), "the second call's output tokens must be charged");
+  assert(text.includes('recordAttempt(retryReady, "success"'), "the second call must be recorded as an attempt");
+});
+
+Deno.test("script guard: both chat branches report the guard, the streamed one as unrepaired", async () => {
+  const text = await source(ROUTER);
+  assert(text.includes("persona_script_guard: { scripts: scriptLeak, repaired: scriptRepaired }"), "the non-streaming row is missing the guard");
+  assert(text.includes("persona_script_guard: { scripts: streamedScripts, repaired: false }"), "the streamed row is missing the guard");
+});

@@ -4,6 +4,10 @@ import {
   egyptianDriftSentences,
   needsEgyptianRepair,
   normalizeEgyptianWording,
+  foreignScriptsIn,
+  stripSelfIntroduction,
+  stripServicePhrases,
+  tidyAssistantVoice,
   EGYPTIAN_PERSONA_LAYER,
   EGYPTIAN_PERSONA_MARKER,
   hasEgyptianPersona,
@@ -187,6 +191,49 @@ Deno.test("wording: the deterministic fixes rewrite only the closed list", () =>
   assert(normalizeEgyptianWording(out) === out, "running it twice changes nothing");
 });
 
+Deno.test("script: a Chinese word inside an Arabic sentence fails the verdict", () => {
+  const leaked = "القهوة الصبح في مصر مش بس مشروب، دي أول حاجة تلمس عقل الصبح وتفتح网关 للناس.";
+  const report = detectEgyptianDrift(leaked);
+  assert(!report.ok, "the answer must not pass");
+  assert(report.verdict === "script", `verdict was ${report.verdict}`);
+  assert(report.foreignScripts.includes("Han"), `scripts were ${report.foreignScripts.join(", ")}`);
+  assert(needsEgyptianRepair(leaked), "the repair pass must be asked for, short answer or not");
+});
+
+Deno.test("script: Cyrillic, kana and Hangul are named too", () => {
+  const cases: Array<[string, string]> = [
+    ["شغالين مع команда على المشروع", "Cyrillic"],
+    ["الملف ده ファイル مش موجود", "kana"],
+    ["الاسم مكتوب 한글 ومش مفهوم", "Hangul"],
+  ];
+  for (const [text, script] of cases) {
+    const report = detectEgyptianDrift(text);
+    assert(report.verdict === "script", `${script} was not caught: ${report.verdict}`);
+    assert(report.foreignScripts.includes(script), `${script} not named: ${report.foreignScripts.join(", ")}`);
+  }
+});
+
+Deno.test("script: the mix this user actually writes still passes", () => {
+  const mixed = [
+    "بص، الـ deploy على staging محتاج `npm run build` الأول، وبعدها ابعت الـ PR على https://github.com/eslam/smsm-ai 😅",
+    "الأسعار: 270 جنيه و ٣٢٠ جنيه، والفرق ٥٠ جنيه تقريباً. كلمني على 01012345678.",
+    "المدير قال لي: «الاجتماع اتأجل»، وأنا رديت عليه في Slack على طول.",
+    "الـ API بيرجع JSON فيه user_id و created_at، والـ webhook بيتبعت بعد كده.",
+    "café و naïve كلمات فيها علامات لاتينية، وعادي تكتبها.",
+    "المعادلة فيها σ و α، والفرق Δ بينهم بسيط.",
+  ];
+  for (const text of mixed) {
+    const report = detectEgyptianDrift(text);
+    assert(report.foreignScripts.length === 0, `false positive on ${report.foreignScripts.join(", ")}: ${text}`);
+    assert(report.verdict !== "script", `false positive: ${text}`);
+  }
+});
+
+Deno.test("script: punctuation from another script is a leak as well", () => {
+  assert(foreignScriptsIn("الكلام ده مظبوط。").includes("CJK punctuation"), "the ideographic full stop is not Arabic punctuation");
+  assert(foreignScriptsIn("تمام… ماشي").length === 0, "the ellipsis is ordinary punctuation");
+});
+
 Deno.test("wording: a price sentence keeps a verb in it", () => {
   const out = normalizeEgyptianWording("وفي الأسواق، التراوح بين 320 و350 جنيه للكيلو.");
   assert(out.includes("بتتراوح بين"), "the verb gets its b- prefix back");
@@ -196,4 +243,78 @@ Deno.test("wording: a price sentence keeps a verb in it", () => {
 Deno.test("wording: an Egyptian answer passes through untouched", () => {
   const answer = "بص، خلص الشغل الأول وبعدها نروح نشرب حاجة. الشغل مش هيطير.";
   assert(normalizeEgyptianWording(answer) === answer, "nothing to fix means nothing changes");
+});
+
+Deno.test("short message: the self-introduction the model adds anyway is removed", () => {
+  const reply = "أنا سولينا، مساعدك. رسالتك وصلت ناقصة كده — «بت» لوحدها مش واضحة. تقصد إيه بالظبط؟ بوت، أو بنت، أو كنت بتكتب حاجة وقطعت؟";
+  const stripped = stripSelfIntroduction(reply, "بت");
+  assert(!stripped.startsWith("أنا سولينا"), "the opening must go");
+  assert(stripped.startsWith("رسالتك"), "the rest of the answer must stay");
+});
+
+Deno.test("short message: a self-introduction halfway through an answer goes too", () => {
+  const reply = "لأ، مش إنسان حقيقي. أنا سولينا، مساعدك ومساعد Suly Technologies، ودايماً معاك.";
+  const stripped = stripSelfIntroduction(reply, "انت إنسان حقيقي؟");
+  assert(!stripped.includes("أنا سولينا"), "the mid-answer introduction must go");
+  assert(stripped.startsWith("لأ، مش إنسان حقيقي"), "the honest answer must stay");
+  assert(stripped.includes("ودايماً معاك"), "the rest must stay");
+});
+
+Deno.test("short message: an identity question keeps the introduction", () => {
+  const reply = "أنا سولينا، مساعدك. بكتب وأبرمج وبساعدك في اللي تحتاجه.";
+  assert(stripSelfIntroduction(reply, "مين انت؟") === reply, "who are you must keep the name");
+  assert(stripSelfIntroduction(reply, "اسمك إيه") === reply, "what is your name must keep the name");
+});
+
+Deno.test("short message: an answer that is only an introduction is left alone", () => {
+  const reply = "أنا سولينا، مساعدك.";
+  assert(stripSelfIntroduction(reply, "بت") === reply, "never trade the whole answer for a cleaner opening");
+});
+
+Deno.test("short message: the layer carries the one-question rule", () => {
+  assert(EGYPTIAN_PERSONA_LAYER.includes("رسالة قصيرة أو مش واضحة"), "the section is missing");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("ممنوع تعدّد الاحتمالات"), "the no-list rule is missing");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("مش ناقصة") || EGYPTIAN_PERSONA_LAYER.includes("«ناقصة»"), "the never-call-it-incomplete rule is missing");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("اقرأ الغموض بالمصري"), "the read-it-as-Egyptian-first rule is missing");
+});
+
+Deno.test("voice: service phrases are removed from both ends", () => {
+  const reply = "تحت أمرك. الرسالة جاهزة: «عايز آخد أجازة يوم الخميس». لو محتاج أي حاجة تانية أنا هنا.";
+  const cleaned = stripServicePhrases(reply);
+  assert(!cleaned.includes("تحت أمرك"), "the opening service phrase must go");
+  assert(!cleaned.includes("لو محتاج أي حاجة تانية"), "the closing service phrase must go");
+  assert(cleaned.includes("الرسالة جاهزة"), "the answer itself must stay");
+});
+
+Deno.test("voice: an answer that is only a service phrase is left alone", () => {
+  const reply = "تحت أمرك.";
+  assert(stripServicePhrases(reply) === reply, "never trade the whole answer for a cleaner voice");
+});
+
+Deno.test("voice: the tidy pass removes the introduction and the service phrases together", () => {
+  const reply = "أنا سولينا، مساعدك. الجواب: أه، ينفع الخميس. لو محتاج أي حاجة تانية أنا هنا.";
+  const tidied = tidyAssistantVoice(reply, "بت");
+  assert(!tidied.includes("أنا سولينا"), "the introduction must go");
+  assert(!tidied.includes("لو محتاج أي حاجة تانية"), "the service phrase must go");
+  assert(tidied.includes("ينفع الخميس"), "the real answer must stay");
+});
+
+Deno.test("voice: a deliverable keeps its own sign-off", () => {
+  const email = "أهلاً أستاذ محمود،\nبعتذر عن التأخير في الرد. الشغل هيسلّم يوم الخميس.\nتحت أمرك في أي وقت.";
+  const tidied = tidyAssistantVoice(email, "اكتب إيميل لعميل");
+  assert(tidied.includes("تحت أمرك في أي وقت"), "the user's own email must keep its sign-off");
+  assert(tidied.includes("الشغل هيسلّم يوم الخميس"), "the email must survive untouched");
+});
+
+Deno.test("voice: the example bank never teaches a self-introduction or a service phrase", async () => {
+  const bank = await Deno.readTextFile(new URL("./egyptian_examples.ts", import.meta.url));
+  assert(!bank.includes("أنا سولينا"), "an example opens with the name");
+  assert(!bank.includes("أقدر أساعدك في"), "an example lists capabilities");
+  assert(!bank.includes("أنا هنا لمساعدتك"), "an example uses a service phrase");
+});
+
+Deno.test("voice: the layer carries the hard self-reference rules", () => {
+  assert(EGYPTIAN_PERSONA_LAYER.includes("مفيش كلام عن نفسك"), "the section is missing");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("ممنوع عبارات الخدمة"), "the service-phrase rule is missing");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("مفيش جملة فشل") || EGYPTIAN_PERSONA_LAYER.includes("جملة فشل"), "the failure-sentence rule is missing");
 });

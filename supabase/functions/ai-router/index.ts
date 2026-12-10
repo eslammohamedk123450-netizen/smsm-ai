@@ -8,7 +8,7 @@ import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureConte
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
 import { buildSulyIdentityContext, getIdentityAnswer, getSulyProductAnswer, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
-import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift } from "../_shared/egyptian_persona.ts";
+import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift, EGYPTIAN_SCRIPT_REPAIR_INSTRUCTION, tidyAssistantVoice } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks } from "../_shared/user_identity.ts";
 import { loadStatedFacts } from "../_shared/user_facts.ts";
 import { loadSkillCostGate } from "../_shared/skill_cost_gate.ts";
@@ -5139,6 +5139,12 @@ ${evidenceDigest}`]
             durationMs: Date.now() - activeCandidate.startedAtMs,
           });
           if (streamComplete) await persistLearning(activeCandidate, fullContent);
+          // Nothing can be repaired once the words are on the reader's screen, so
+          // the streamed branch records the leak instead.
+          const streamedScripts = detectEgyptianDrift(fullContent).foreignScripts;
+          if (streamedScripts.length > 0) {
+            await recordAttempt(activeCandidate, "error", 0, "egyptian_script_leak", `Streamed answer carried ${streamedScripts.join(", ")} characters; not repairable after streaming.`);
+          }
           const billingCandidate = {
             ...activeCandidate,
             inputTokens: totalInputTokens,
@@ -5165,6 +5171,7 @@ ${evidenceDigest}`]
             },
             provider_finish_reason: activeCandidate.finishReason ?? null,
             persona: describeEgyptianDrift(detectEgyptianDrift(fullContent)),
+            persona_script_guard: { scripts: streamedScripts, repaired: false },
             model_calls: modelInvocationCount,
             continuation: {
               attempts: continuationCount,
@@ -5228,7 +5235,55 @@ ${evidenceDigest}`]
     const collected = await collectCandidate(winner, maxOutputChars, req.signal);
     const rawContent = collected.content + (collected.reason ? outputGuardNotice(collected.reason) : "");
     if (!rawContent.trim()) throw new Error("model returned no safe response text");
-    const content = (await finalizeFileReply(rawContent, latestUserMessage, supabase, user.id)).text;
+    // A leak from another script cannot be repaired on the streamed branch,
+    // because the reader already has the text. Here the answer is complete and
+    // nothing is stored yet, so it gets one regeneration. The second call is
+    // counted, charged and recorded like the first: an invisible model call is
+    // a cost the user never agreed to pay.
+    let answerText = rawContent;
+    let scriptLeak = detectEgyptianDrift(rawContent).foreignScripts;
+    let scriptRepaired = false;
+    if (scriptLeak.length > 0) {
+      await recordAttempt(winner, "error", 0, "egyptian_script_leak", `Answer carried ${scriptLeak.join(", ")} characters; regenerating once.`);
+      const retryCandidate: Candidate = {
+        ...winner,
+        requestMessages: [
+          ...winner.requestMessages,
+          { role: "assistant", content: rawContent },
+          { role: "user", content: EGYPTIAN_SCRIPT_REPAIR_INSTRUCTION },
+        ],
+        inputTokens: 0,
+        outputTokens: 0,
+        providerCostEgp: null,
+      };
+      const retryStartedAt = Date.now();
+      modelInvocationCount += 1;
+      try {
+        const retryReady = await openCandidateOnce(retryCandidate, new AbortController());
+        const retry = await collectCandidate(retryReady, maxOutputChars, req.signal);
+        // Both calls are billed on this turn: tokens and provider cost add up on
+        // the candidate the billing step reads.
+        if (retryReady.inputTokens > 0) winner.inputTokens += retryReady.inputTokens;
+        if (retryReady.outputTokens > 0) winner.outputTokens += retryReady.outputTokens;
+        if (typeof retryReady.providerCostEgp === "number") winner.providerCostEgp = (winner.providerCostEgp ?? 0) + retryReady.providerCostEgp;
+        if (retryReady.usageReported === true) winner.usageReported = true;
+        await recordAttempt(retryReady, "success", Date.now() - retryStartedAt);
+        const second = retry.content.trim();
+        const secondLeak = detectEgyptianDrift(second).foreignScripts;
+        if (second && secondLeak.length === 0 && second.length >= rawContent.length * 0.5) {
+          answerText = second;
+          scriptLeak = [];
+          scriptRepaired = true;
+        } else if (secondLeak.length > 0) {
+          scriptLeak = secondLeak;
+        }
+      } catch (retryError) {
+        await recordAttempt(retryCandidate, "error", Date.now() - retryStartedAt, "egyptian_script_regenerate_failed", retryError instanceof Error ? retryError.message.slice(0, 200) : "regeneration_failed");
+      }
+    }
+    // Nobody asked who it is: a self-introduction or a service phrase the model
+    // added anyway is removed here, where the whole answer exists.
+    const content = (await finalizeFileReply(tidyAssistantVoice(answerText, latestUserMessage), latestUserMessage, supabase, user.id)).text;
     const messageId = await persistAssistant(supabase, conversationId, user.id, billingTaskId, winner, content);
     await persistLearning(winner, content);
     await recordAttempt(winner, "success", Date.now() - winner.startedAtMs);
@@ -5248,6 +5303,7 @@ ${evidenceDigest}`]
       output_guard: collected.reason,
       provider_finish_reason: winner.finishReason ?? null,
       persona: describeEgyptianDrift(detectEgyptianDrift(content)),
+      persona_script_guard: { scripts: scriptLeak, repaired: scriptRepaired },
       model_calls: modelInvocationCount,
       first_chunk_ms: Date.now() - startedAt,
       total_ms: Date.now() - startedAt,

@@ -2,7 +2,15 @@
 // call (summaries, extraction, CV writing). Keys come from the Vault through the same RPC the
 // router uses; nothing is hard-coded and no provider is preferred over another.
 
-import { applyEgyptianPersona, EGYPTIAN_REPAIR_INSTRUCTION, needsEgyptianRepair, normalizeEgyptianWording } from "../../../_shared/egyptian_persona.ts";
+import {
+  applyEgyptianPersona,
+  detectEgyptianDrift,
+  EGYPTIAN_REPAIR_INSTRUCTION,
+  EGYPTIAN_SCRIPT_REPAIR_INSTRUCTION,
+  needsEgyptianRepair,
+  normalizeEgyptianWording,
+  tidyAssistantVoice,
+} from "../../../_shared/egyptian_persona.ts";
 
 export interface CompletionOptions {
   messages: Array<{ role: "system" | "user" | "assistant"; content: string }>;
@@ -86,10 +94,16 @@ export async function providerCompletion(supabase: any, options: CompletionOptio
         // repaired text is returned if it actually reads better. A short answer,
         // a JSON call, or a repair that does not improve anything costs nothing.
         if (!options.json && needsEgyptianRepair(answer)) {
-          const repaired = await repairEgyptianAnswer(endpoint, key.data, body, answer, controller.signal);
-          if (repaired) return normalizeEgyptianWording(repaired);
+          // A leak from another script is a different defect from a slide into
+          // فصحى, so the repair asks for the right thing.
+          const instruction = detectEgyptianDrift(answer).verdict === "script"
+            ? EGYPTIAN_SCRIPT_REPAIR_INSTRUCTION
+            : EGYPTIAN_REPAIR_INSTRUCTION;
+          const repaired = await repairEgyptianAnswer(endpoint, key.data, body, answer, controller.signal, instruction);
+          if (repaired) return tidyAssistantVoice(normalizeEgyptianWording(repaired), lastUserText(options.messages));
         }
-        return options.json ? answer : normalizeEgyptianWording(answer);
+        if (options.json) return answer;
+        return tidyAssistantVoice(normalizeEgyptianWording(answer), lastUserText(options.messages));
       }
       lastError = "provider_empty_completion";
     } catch (error) {
@@ -99,6 +113,12 @@ export async function providerCompletion(supabase: any, options: CompletionOptio
     }
   }
   throw new Error(lastError);
+}
+
+/** The last thing the user said, for the checks that depend on the question. */
+function lastUserText(messages: Array<{ role: string; content: unknown }>): string {
+  const last = [...messages].reverse().find((message) => message.role === "user");
+  return typeof last?.content === "string" ? last.content : "";
 }
 
 /**
@@ -114,6 +134,7 @@ async function repairEgyptianAnswer(
   body: Record<string, unknown>,
   answer: string,
   signal: AbortSignal,
+  instruction: string = EGYPTIAN_REPAIR_INSTRUCTION,
 ): Promise<string | null> {
   try {
     const messages = Array.isArray(body.messages) ? body.messages : [];
@@ -126,7 +147,7 @@ async function repairEgyptianAnswer(
         messages: [
           ...messages,
           { role: "assistant", content: answer },
-          { role: "user", content: EGYPTIAN_REPAIR_INSTRUCTION },
+          { role: "user", content: instruction },
         ],
       }),
       signal,
