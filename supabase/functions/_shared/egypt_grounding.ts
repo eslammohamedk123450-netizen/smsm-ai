@@ -310,6 +310,37 @@ function ageInDays(rank: number, now: Date): number {
   return Math.round((today - then) / 86400000);
 }
 
+/** The outlet's own name, so the answer never has to guess one from a URL. */
+const EGYPT_OUTLETS: Array<[RegExp, string]> = [
+  [/darelhilal\.com/iu, "دار الهلال"],
+  [/daralmaref\.com/iu, "دار المعارف"],
+  [/almasryalyoum\.com/iu, "المصري اليوم"],
+  [/elbalad\.news/iu, "صدى البلد"],
+  [/cairo24\.com/iu, "كايرو 24"],
+  [/manassa\.news/iu, "المنصة"],
+  [/youm7\.com/iu, "اليوم السابع"],
+  [/masrawy\.com/iu, "مصراوي"],
+  [/elwatannews\.com/iu, "الوطن"],
+  [/dostor\.org/iu, "الدستور"],
+  [/albawabhnews\.com/iu, "البوابة نيوز"],
+  [/almalnews\.com/iu, "المال"],
+  [/amwalalghad\.com/iu, "أموال الغد"],
+  [/shorouknews\.com/iu, "الشروق"],
+  [/alain\.com/iu, "العين"],
+  [/skynewsarabia\.com/iu, "سكاي نيوز عربية"],
+  [/cnn\.com/iu, "CNN"],
+];
+
+function outletName(url: string): string {
+  const known = EGYPT_OUTLETS.find(([pattern]) => pattern.test(url));
+  if (known) return known[1];
+  try {
+    return new URL(url).hostname.replace(/^www\./u, "");
+  } catch {
+    return "";
+  }
+}
+
 const PRICE_IN_TEXT = /\d{2,5}\s*(?:جنيه|جنية|جنيها|جنيهًا|EGP|LE)/iu;
 
 export async function egyptPriceSearch(query: string, apiKey: string, fetchImpl: EgyptFetchLike = fetch): Promise<EgyptPriceHit[]> {
@@ -429,13 +460,15 @@ export async function buildEgyptGrounding(input: {
       "## بيانات مصر (أسعار من بحث حي، دي مقتطفات من مواقع مصرية، انقل الرقم مع مصدره)",
       ...hits.map((hit, index) => {
         const dated = snippetDate(hit.snippet);
-        return `${index + 1}. ${hit.title} — ${hit.snippet} (${hit.url})${dated ? ` [تاريخ الخبر في المقتطف: ${dated}]` : " [المقتطف ده مالوش تاريخ]"}`;
+        const site = outletName(hit.url);
+        return `${index + 1}. ${hit.title} — ${hit.snippet} (${hit.url})${site ? ` [المصدر: ${site}]` : ""}${dated ? ` [تاريخ الخبر في المقتطف: ${dated}]` : " [المقتطف ده مالوش تاريخ]"}`;
       }),
       "لو الرقم موجود تحت، اكتبه في أول سطر ومعاه اسم الموقع اللي قاله. ممنوع تعرض تدور عليه تاني، وممنوع تسأل لو عايز بحث، وممنوع تقول إن الرقم مش معاك: الرقم قدامك، فقوله.",
       "لو الأرقام مختلفة بين المصادر، قول إن الأرقام مختلفة واذكر المدى مع اسم الموقع مرة واحدة.",
       "ولو مفيش رقم خالص في المقتطفات، ساعتها بس قول إنك مش لاقيه دلوقتي واعرض تدور — ومتقولش سعر من دماغك.",
       "لو المقتطف فيه تاريخ مش النهاردة، قول الرقم ومعاه تاريخه، ومتقولش إنه سعر النهاردة. ولو مفيش تاريخ في المقتطف، قول اسم الموقع بس ومتقولش تاريخ من عندك.",
       ...staleEvidenceLines,
+      "الأقواس اللي جنب المصادر زي [تاريخ الخبر في المقتطف: …] و[المقتطف ده مالوش تاريخ] دي ملاحظات ليك مش كلام للمستخدم: متكتبهاش في ردك ولا تشيل منها حاجة، استخدمها بس عشان تعرف التاريخ.",
       "اكتب الرقم بالمصري: «270 جنيه»، مش «270 جنيهًا». وما تكتبش «بدل 280» من غير ما تقول بدل إيه، وما تخلطش مصدرين في رقم واحد.",
     ].join("\n");
     return { block, sources: hits.map((hit) => hit.url), kind: "price" };
