@@ -5091,13 +5091,24 @@ ${evidenceDigest}`]
   // is already the route allowlist, so its length is the right bound; an exhausted
   // model costs one fast 429 (70-90ms measured) before the next candidate is tried.
   const boundedFreeCandidates = raceCandidates;
+  // The allowance is sized for one candidate and the wrong size for a chain: the live turn spent
+  // 60.5s in three waits that each ran the full allowance and returned nothing. The chain gets one
+  // allowance plus a tail, so a dead horse costs its own wait and the next horse still gets a chance
+  // to say its first word. A horse that answers inside its allowance is untouched.
+  const freeChainStartedAt = Date.now();
+  const freeChainDeadline = chainDeadline(freeChainStartedAt, settings.freeRaceTimeoutMs);
   for (const candidate of boundedFreeCandidates) {
     if (req.signal.aborted) break;
     const providerTimeout = Math.max(1000, Math.min(120000, (Number(candidate.provider.timeout_seconds) || 30) * 1000));
     const modelTimeout = Math.max(1000, Math.min(120000, Number(candidate.model.response_timeout_ms) || 15000));
-    const candidateBudget = codeGenerationRequest
+    const ownBudget = codeGenerationRequest
       ? providerStreamTimeoutMs(providerTimeout, modelTimeout, true)
       : Math.max(1000, Math.min(settings.freeRaceTimeoutMs, providerTimeout, modelTimeout));
+    // Code generation keeps its own long budgets: a 120s continuation is a designed wait, not a queue.
+    const candidateBudget = codeGenerationRequest
+      ? ownBudget
+      : nextCandidateBudget({ now: Date.now(), deadline: freeChainDeadline, ownBudget });
+    if (candidateBudget === null) break;
     const freeStartedAt = Date.now();
     winner = await firstReady([candidate], candidateBudget, recordAttempt, countModelStarts, req.signal);
     if (winner) break;
@@ -5757,6 +5768,7 @@ import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { isToolCallRejection, noToolsBody, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { boundEvidenceResult, evidenceIssues, honestyNotes } from "./agent/evidence_state.ts";
 import { parseReviewerVerdict } from "./agent/review_verdict.ts";
+import { chainDeadline, nextCandidateBudget } from "./agent/chain_budget.ts";
 import { figureGuard } from "./agent/figure_guard.ts";
 import { dropSelfConversions } from "./agent/row_quality.ts";
 import { reviewRecord, shouldReviseAfterReview, turnStatusFields, WITHHELD_CODES, WITHHELD_TEXT, type WithheldBy } from "./agent/withheld.ts";

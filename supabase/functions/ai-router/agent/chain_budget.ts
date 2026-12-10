@@ -1,0 +1,43 @@
+// supabase/functions/ai-router/agent/chain_budget.ts
+//
+// How long a chat turn may spend looking for a model before it has to settle.
+//
+// The live turn that named this: 100.5 seconds, of which 60.5 were three separate waits that each
+// ran the full free-race allowance and returned nothing. The chain was sequential, so three dead
+// candidates cost three allowances in a row: 3 x 20s before anything else in the turn could happen.
+// The person paid all of it and got no answer out of any of them.
+//
+// The allowance is the right size for one candidate and the wrong size for a chain. So the chain
+// gets a deadline of its own: one allowance for the first horse, plus a short tail that is enough
+// for the next candidate to say its first word. A horse that answers inside its allowance is
+// untouched, which is the whole point: the first horse's own p95 is 15.7s and the tail must never
+// eat into that. What changes is the worst case, not the normal one.
+
+/**
+ * The tail a chain keeps for the horse after the first.
+ *
+ * A fast candidate in this lane produced its first chunk in about 800ms, so 3s is the same number
+ * with room for one slow round trip. It is not a second allowance: it is only enough to hear the
+ * next horse start talking, because that is all a failover needs to succeed.
+ */
+export const CHAIN_TAIL_MS = 3000;
+
+/** The deadline for one chain of candidates, measured from the moment the first horse started. */
+export function chainDeadline(startedAtMs: number, perCandidateMs: number): number {
+  const perCandidate = Math.max(0, Math.floor(perCandidateMs));
+  return Math.floor(startedAtMs) + perCandidate + CHAIN_TAIL_MS;
+}
+
+/**
+ * What this candidate may spend, or null when the chain is over.
+ *
+ * The candidate never gets more than its own allowance and never more than the chain has left. A
+ * healthy first horse sees its own allowance unchanged; a horse after a dead one sees the tail; a
+ * horse after that sees nothing, and the chain ends instead of queueing another full allowance.
+ */
+export function nextCandidateBudget(input: { now: number; deadline: number; ownBudget: number }): number | null {
+  const own = Math.max(0, Math.floor(input.ownBudget));
+  const left = Math.floor(input.deadline) - Math.floor(input.now);
+  if (left <= 0 || own <= 0) return null;
+  return Math.min(own, left);
+}
