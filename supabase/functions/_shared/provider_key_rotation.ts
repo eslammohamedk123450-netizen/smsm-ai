@@ -20,6 +20,8 @@ export type KeyFailureKind =
   | "auth_failed"
   | "rate_limited"
   | "malformed"
+  /** HTTP 200 with a body we could not read: our bug, not the key's. */
+  | "unreadable"
   | "provider_down"
   | "network"
   | "unsupported";
@@ -45,6 +47,9 @@ export const KEY_FAILURE_POLICY: Record<KeyFailureKind, KeyFailurePolicy> = {
   auth_failed: { switches: true, cooldownSeconds: 24 * 60 * 60, repeatsBeforeSwitch: 1 },
   rate_limited: { switches: true, cooldownSeconds: 10 * 60, repeatsBeforeSwitch: 1 },
   malformed: { switches: true, cooldownSeconds: 30 * 60, repeatsBeforeSwitch: 1 },
+  // A 200 we cannot parse is a defect in this probe. It never moves a pointer, never
+  // cools a key down and never marks one unhealthy: the key answered.
+  unreadable: { switches: false, cooldownSeconds: 0, repeatsBeforeSwitch: Number.POSITIVE_INFINITY },
   provider_down: { switches: true, cooldownSeconds: 5 * 60, repeatsBeforeSwitch: 3 },
   network: { switches: true, cooldownSeconds: 5 * 60, repeatsBeforeSwitch: 3 },
   unsupported: { switches: false, cooldownSeconds: 0, repeatsBeforeSwitch: Number.POSITIVE_INFINITY },
@@ -57,6 +62,7 @@ export const KEY_STATUS_FOR_KIND: Record<KeyFailureKind, string> = {
   auth_failed: "auth_failed",
   rate_limited: "rate_limited",
   malformed: "unhealthy",
+  unreadable: "active",
   provider_down: "unhealthy",
   network: "unhealthy",
   unsupported: "active",
@@ -309,24 +315,24 @@ export function classifyProbeAnswer(input: {
     parsed = JSON.parse(input.body ?? "");
   } catch {
     return {
-      kind: "malformed",
+      kind: "unreadable",
       code: "probe_body_not_json",
-      detail: "The list answer was not JSON.",
+      detail: redactSecrets(`HTTP ${input.httpStatus} with a body this probe could not parse (${(input.body ?? "").length} bytes): ${(input.body ?? "").slice(0, 160)}`, input.knownSecrets ?? []),
       httpStatus: input.httpStatus,
-      switches: KEY_FAILURE_POLICY.malformed.switches,
-      cooldownSeconds: KEY_FAILURE_POLICY.malformed.cooldownSeconds,
+      switches: false,
+      cooldownSeconds: 0,
       modelCount: 0,
     };
   }
   const models = parseProviderModelList(parsed);
   if (!models) {
     return {
-      kind: "malformed",
+      kind: "unreadable",
       code: "probe_body_without_models",
-      detail: "The list answer held no model list.",
+      detail: redactSecrets(`HTTP ${input.httpStatus} answered JSON with no model list: ${JSON.stringify(parsed).slice(0, 160)}`, input.knownSecrets ?? []),
       httpStatus: input.httpStatus,
-      switches: KEY_FAILURE_POLICY.malformed.switches,
-      cooldownSeconds: KEY_FAILURE_POLICY.malformed.cooldownSeconds,
+      switches: false,
+      cooldownSeconds: 0,
       modelCount: 0,
     };
   }

@@ -115,8 +115,13 @@ async function probeKey(
       signal: controller.signal,
       redirect: "error",
     });
-    const body = await response.text().catch(() => "");
-    return { status: response.status, body: body.slice(0, 2000), timedOut: false, latencyMs: Date.now() - startedAt };
+    // The whole body, because a model list is JSON and a JSON document cut at 2000
+    // characters does not parse. That truncation is what marked ten healthy keys
+    // unhealthy: OpenRouter, Gemini, Groq and TokenHarbor all list more models than that
+    // in one answer, Agnes lists few, and only Agnes came back "ok". The cap below is a
+    // memory guard, not a parse boundary, and nothing is stored from it.
+    const body = (await response.text().catch(() => "")).slice(0, 2_000_000);
+    return { status: response.status, body, timedOut: false, latencyMs: Date.now() - startedAt };
   } catch (error) {
     const timedOut = controller.signal.aborted || (error instanceof Error && error.name === "AbortError");
     return {
@@ -159,7 +164,9 @@ async function probeOneKey(serviceClient: SupabaseClient, key: KeyRow): Promise<
 
   // A configuration answer (API disabled, wrong endpoint) says nothing about the
   // key, so the key keeps whatever status it had; the probe is still recorded.
-  const status = verdict.kind === "unsupported"
+  // An answer that says nothing about the key leaves the key exactly as it was: a
+  // configuration answer, or a 200 this probe could not parse (our bug, not the key's).
+  const status = verdict.kind === "unsupported" || verdict.kind === "unreadable"
     ? (key.status === "disabled" ? "disabled" : key.status)
     : KEY_STATUS_FOR_KIND[verdict.kind];
   const switches = verdict.kind === "ok" ? false : verdict.switches;

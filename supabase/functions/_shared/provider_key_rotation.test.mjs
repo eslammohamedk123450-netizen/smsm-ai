@@ -83,12 +83,32 @@ test("a provider outage does not burn the chain on the first try", () => {
   assert.equal(third.switches, true);
 });
 
-test("a 200 with no model list is a malformed answer, not a pass", () => {
+test("a 200 this probe cannot read is our blindness, not the key's failure", () => {
+  // The probe used to cut every body at 2,000 characters and then parse it, so every
+  // provider with a model list longer than that looked dead. A key that answers 200 has
+  // answered: the verdict must never move a pointer or cool it down.
   const verdict = classifyProbeAnswer({ httpStatus: 200, body: JSON.stringify({ ok: true }) });
-  assert.equal(verdict.kind, "malformed");
-  assert.equal(verdict.switches, true);
+  assert.equal(verdict.kind, "unreadable");
+  assert.equal(verdict.switches, false);
+  assert.equal(verdict.cooldownSeconds, 0);
   const notJson = classifyProbeAnswer({ httpStatus: 200, body: "<html>gateway</html>" });
-  assert.equal(notJson.kind, "malformed");
+  assert.equal(notJson.kind, "unreadable");
+  assert.equal(notJson.switches, false);
+});
+
+test("a long model list is read whole, however many characters it takes", () => {
+  const many = Array.from({ length: 500 }, (_, index) => ({ id: `model-${index}` }));
+  const body = JSON.stringify({ data: many });
+  assert(body.length > 2000, "the case that broke it is longer than the old cut");
+  const verdict = classifyProbeAnswer({ httpStatus: 200, body });
+  assert.equal(verdict.kind, "ok");
+  assert.equal(verdict.modelCount, 500);
+});
+
+test("an answer that is genuinely unusable is still a failure", () => {
+  const verdict = classifyProviderResponse({ httpStatus: 400, body: "malformed response: cannot parse request" });
+  assert.equal(verdict.switches, false, "a 4xx about the request never burns the chain");
+  assert.equal(verdict.kind, "unsupported");
 });
 
 test("a disabled API on a working key is a configuration problem, not a dead key", () => {
