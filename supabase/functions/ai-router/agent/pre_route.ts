@@ -58,16 +58,23 @@ const IMAGE_VERB = /(اعمل|أعمل|اعملي|أعملي|تعمل|تعملي
 /**
  * A request to make or edit a picture.
  *
- * Nothing can produce one today: no image model is switched on, so the honest answer is a sentence
- * rather than a planner turn. The planner used to take this request and fail at planning with a
- * message that hid the truth; this route says the truth instead.
+ * The turn is routed here so the picture is asked for directly instead of through a planner that
+ * used to take the request and fail at planning with a message that hid why. When the catalog has
+ * an active image model the attempt is made (agent/image_attempt.ts); when it has none, the honest
+ * answer is the sentence below rather than a planner turn.
  */
 export function requestedImage(text: string): boolean {
   const source = String(text ?? "");
   return IMAGE_WORD.test(source) && IMAGE_VERB.test(source);
 }
 
-/** The honest sentence for an image request while no image model is switched on. */
+/**
+ * The honest sentence for an image request when the catalog has no active image model.
+ *
+ * This is never the sentence for an attempt that failed: that one is imageAttemptFailedReply, and
+ * using this one there told the person the feature was switched off in the only case where it had
+ * just been tried. Nothing may claim a feature is off unless it is.
+ */
 export function imageUnavailableReply(arabic = true): string {
   if (!arabic) {
     return "Image generation is not switched on yet, so I will not make one. It opens as soon as an image model is switched on, and the same request comes back as a picture.";

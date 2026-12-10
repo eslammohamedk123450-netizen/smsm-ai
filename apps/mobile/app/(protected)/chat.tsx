@@ -10,6 +10,7 @@ import { useSulyTheme } from "../../src/theme/ThemeProvider";
 import { useAppLocale } from "../../src/theme/LocaleProvider";
 import type { ThemePalette } from "../../src/theme/colors";
 import { chatService, type ChatMessage } from "../../src/features/chat/chat-service";
+import { AttachmentUploadError, attachmentUploadFailedNotice } from "../../src/features/chat/upload-failure";
 import { getStudioIntent } from "../../src/features/chat/image-generation";
 import { chatStreamManager } from "../../src/features/chat/chat-stream-manager";
 import { approvalObject, confirmSentence, readServerApproval, type ServerApproval } from "../../src/features/chat/approval-card";
@@ -308,8 +309,10 @@ export default function ChatPage() {
           try {
             uploadedAsset = await uploadMediaFile({ picked: attachment, featureKey: "chat", conversationId: conversationKey });
           } catch (cause) {
-            setIsUploadingAttachment(false);
-            throw cause;
+            // The banner shows this sentence and nothing else. The upload's own words belong to the
+            // gateway: they are English, and they name machinery the person cannot act on.
+            void logFrictionEvent({ eventKind: "action_failed", screenKey: "chat", featureKey: "chat", stepKey: "attachment_upload_failed", errorCode: "attachment_upload_failed", conversationId });
+            throw new AttachmentUploadError(attachmentUploadFailedNotice(attachment.part?.name, cause, isArabic), cause);
           } finally { setIsUploadingAttachment(false); }
         }
         await chatService.sendMessage({

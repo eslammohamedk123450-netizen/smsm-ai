@@ -98,6 +98,8 @@ import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput, type R
 import { describeRoutingConflicts, gateToolSurface } from "./agent/routing_policy.ts";
 import { plannerSkillTools, SKILL_STEP_LABELS } from "./agent/skill_tools.ts";
 import { asksForHeadline, classifyPreRoute, documentFailureReply, guardPageClaims, imageUnavailableReply, lastUrlInContext, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, refersToPage, wantsLinkRead } from "./agent/pre_route.ts";
+import { imageAttemptFailedReply, runImageAttempt } from "./agent/image_attempt.ts";
+import { imageStateUnknownReply, mediaReadiness, type MediaReadiness } from "./agent/media_readiness.ts";
 
 // The skills tree (../skills) is imported on the first tool call that needs it, never at boot: the
 // PDF writer behind it needs npm pdf-lib and fontkit, and a problem there must cost one skill call
@@ -1346,32 +1348,24 @@ async function handleRequest(req: Request): Promise<Response> {
     ? `${recentTurns}\n${await recentConversationText(supabase, conversationId, user.id)}`
     : recentTurns;
   const preRoute = internalBrainCall ? null : classifyPreRoute(latestUserMessage, preRouteContext);
-  // An image request only pre-routes while no image model is switched on. With one active, the
-  // normal path makes the picture and this block stays out of the way.
-  let imageModelActive = false;
-  if (preRoute?.kind === "image") {
-    try {
-      const { data: activeImageModel } = await supabase.from("suly_media_generation_models")
-        .select("id").eq("service_type", "image").eq("is_active", true).limit(1).maybeSingle();
-      imageModelActive = Boolean(activeImageModel?.id);
-    } catch {
-      imageModelActive = false;
-    }
-  }
+  // The catalog check for an image request lives with the image branch below, where its three
+  // answers (ready / off / could not tell) are all acted on. This block used to set an
+  // `imageModelActive` flag that nothing read.
   // Direct calls. Offering a skill to the planner is not enough: with media.image_generate in the
   // offered list the live model still answered a picture request in prose. The table maps a request
   // this router has already classified to the skill it calls itself, so a picture request no longer
   // depends on the planner choosing the tool. A row answers null when the turn does not carry what
   // the skill needs, and the turn then continues as an ordinary conversation.
-  const mediaSkillReady = async (serviceType: "image" | "speech" | "transcription"): Promise<boolean> => {
-    try {
-      const { data } = await supabase.from("suly_media_generation_models")
+  // Three states, not two: ready, off, and could not tell. A failed catalog query used to read as
+  // "off", which told the person the feature was switched off while an image model was active.
+  const mediaServiceReadiness = async (serviceType: "image" | "speech" | "transcription"): Promise<MediaReadiness> =>
+    mediaReadiness(async () => {
+      const { data, error } = await supabase.from("suly_media_generation_models")
         .select("id").eq("service_type", serviceType).eq("is_active", true).limit(1).maybeSingle();
+      // A failed query is not an empty catalog: it is "could not tell".
+      if (error) return null;
       return Boolean(data?.id);
-    } catch {
-      return false;
-    }
-  };
+    });
   const directCalls: Array<{
     route: string;
     kind: string;
@@ -1453,23 +1447,17 @@ async function handleRequest(req: Request): Promise<Response> {
       const arabicImage = isArabic(latestUserMessage);
       const direct = directCalls.find((row) => row.kind === preRoute.kind);
       const input = direct ? direct.build(latestUserMessage, preRouteContext) : null;
-      if (direct && input && await mediaSkillReady(direct.service)) {
+      const readiness: MediaReadiness = direct && input ? await mediaServiceReadiness(direct.service) : "off";
+      if (direct && input && readiness === "ready") {
         steps.push({ task: arabicImage ? "توليد الصورة" : "Generating the image", status: "running" });
-        let picture: { ok: boolean; url?: string; reason?: string; providerBody?: string } = { ok: false, reason: "not_attempted" };
-        try {
-          const result = await runDirectSkill(direct.skill, input);
-          const file = (result?.files ?? []).find((item) => item && typeof item.url === "string" && /^https?:\/\//i.test(String(item.url)));
-          picture = result?.ok && file
-            ? { ok: true, url: String(file.url) }
-            : { ok: false, reason: String(result?.refused ?? "no_file"), providerBody: JSON.stringify(result).slice(0, 2000) };
-        } catch (error) {
-          picture = { ok: false, reason: "threw", providerBody: String(error).slice(0, 2000) };
-        }
+        // A skill that throws and a skill that answers with no file are the same failure to the
+        // person, so both come back in one shape and get one sentence (agent/image_attempt.ts).
+        const picture = await runImageAttempt(() => runDirectSkill(direct.skill, input));
         steps[steps.length - 1].status = picture.ok ? "completed" : "failed";
         // The provider's own answer, kept where a person never sees it: a direct call that ran and
         // failed is a different bug from a planner that stayed silent, and the body says which.
-        console.log(JSON.stringify({ fn: "ai-router", pre_route_direct: direct.route, ok: picture.ok, reason: picture.reason ?? null, provider_body: picture.providerBody ?? null }));
-        if (picture.ok && picture.url) {
+        console.log(JSON.stringify({ fn: "ai-router", pre_route_direct: direct.route, ok: picture.ok, reason: picture.ok ? null : picture.reason, provider_body: picture.ok ? null : picture.providerBody ?? null }));
+        if (picture.ok) {
           // The reply is the picture itself, not a sentence about it: the bubble renders the image
           // and the file is already in the person's library, so nothing here is a temporary link.
           const text = arabicImage
@@ -1484,9 +1472,21 @@ async function handleRequest(req: Request): Promise<Response> {
           );
         }
         return respondDeterministically(
-          imageUnavailableReply(arabicImage),
+          imageAttemptFailedReply(arabicImage),
           { billing: null, pre_route: "image_direct_failed", failure: picture.reason ?? null },
           "pre_route:image_direct_failed",
+          "error",
+          steps,
+        );
+      }
+      if (readiness === "unknown") {
+        // The catalog could not be checked, so nothing was tried. Saying the feature is off here
+        // would be a claim the router cannot make.
+        steps.push({ task: arabicImage ? "توليد الصورة" : "Generating the image", status: "failed" });
+        return respondDeterministically(
+          imageStateUnknownReply(arabicImage),
+          { billing: null, pre_route: "image_state_unknown" },
+          "pre_route:image_state_unknown",
           "error",
           steps,
         );
