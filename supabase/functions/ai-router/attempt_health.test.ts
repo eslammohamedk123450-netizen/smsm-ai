@@ -12,3 +12,9 @@ Deno.test("provider and transport failures still count", () => {
   if (!countsTowardModelHealth("empty", null)) throw new Error("empty response must count");
   if (countsTowardModelHealth("success", null)) throw new Error("success must not count");
 });
+
+Deno.test("an unusable reviewer reply does not count toward model health", () => {
+  // It was in the router's own error list but not in the slip set, so every bad verdict reached
+  // recordKeyTrouble and put the reviewer's key on a two-minute unhealthy strike.
+  if (countsTowardModelHealth("error", "invalid_reviewer_verdict")) throw new Error("a reviewer format mismatch must not count");
+});

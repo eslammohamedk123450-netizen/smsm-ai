@@ -4688,6 +4688,17 @@ ${evidenceDigest}`]
             reviewCandidatesTried += 1;
             const parsed = parseReviewerVerdict(collected.content);
             if (!parsed) {
+              // What the reviewer actually said, so an unusable reply can be counted and read without
+              // touching the model's health. The code is a protocol slip, so it costs no key and no
+              // health tick; this row is the only trace it leaves on purpose, and without it the
+              // question "is this model's verdict malformed or was it cut short" cannot be answered.
+              await recordTurnFailure({
+                requestId: billingTaskId,
+                step: "verify",
+                reason: "invalid_reviewer_verdict",
+                modelIdentifier: ready.model.model_identifier,
+                detail: `reviewer reply: ${collected.content.replace(/\s+/g, " ").trim().slice(0, 200)}`,
+              });
               await recordAttempt(ready, "error", Date.now() - ready.startedAtMs, "invalid_reviewer_verdict", "Reviewer did not return the required JSON verdict.");
               continue;
             }

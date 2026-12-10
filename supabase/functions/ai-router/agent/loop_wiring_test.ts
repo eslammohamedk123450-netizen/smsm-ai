@@ -77,3 +77,20 @@ Deno.test("wiring: an unreviewed turn writes down why nobody reviewed it", async
   check(text.includes("reason: record.reason,"), "the cause row carries no reason");
   check(text.includes("reviewer_candidates:"), "the envelope does not report the pool size");
 });
+
+Deno.test("wiring: an unusable reviewer reply leaves a readable cause without costing health", async () => {
+  const text = await source();
+  const cause = text.indexOf('reason: "invalid_reviewer_verdict"');
+  const attempt = text.indexOf('"invalid_reviewer_verdict", "Reviewer did not return the required JSON verdict."');
+  check(cause > 0, "an unusable reviewer reply leaves no cause row, so the count cannot be read");
+  // The row has to be written by the reviewer path, not merely named in it: a cause that is
+  // constructed and dropped is the same silence with more words.
+  const before = text.slice(Math.max(0, cause - 300), cause);
+  check(before.includes("await recordTurnFailure({"), "the reviewer path names the cause without writing the row");
+  check(attempt > 0, "the reviewer attempt is no longer recorded here");
+  check(cause < attempt, "the cause row is written after the attempt, so a throw between them loses it");
+  check(
+    text.includes('detail: `reviewer reply: ${collected.content.replace(/\\s+/g, " ").trim().slice(0, 200)}`'),
+    "the cause row carries no sample of what the reviewer said, so malformed and truncated cannot be told apart",
+  );
+});
