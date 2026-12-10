@@ -74,9 +74,11 @@ begin
    where id = v_model
      and routing_group <> 'disabled';
 
-  -- 2. No lane in the automatic chain, whatever a previous run left behind.
-  delete from public.ai_route_model_assignments where model_id = v_model;
-  get diagnostics v_assignments = row_count;
+  -- 2. Route assignments are left exactly as they are. The router no longer reads that
+  --    table, and the assignment the deploy owner made puts Nova first with the old models
+  --    behind it. Deleting it here would remove a safety net this file has no business
+  --    touching.
+  v_assignments := 0;
 
   -- 3. The instruction lives on the key row, so nobody has to remember to name the
   --    model in a message later. It is a no-op until the key row exists.
@@ -92,7 +94,7 @@ begin
      and k.label = 'nova-gateway';
   get diagnostics v_keys = row_count;
 
-  raise notice 'gateway lane: model % set to disabled, % route assignment(s) removed, % key row(s) instructed',
+  raise notice 'gateway lane: model % set to disabled, % route assignment(s) touched, % key row(s) instructed',
     v_model, v_assignments, v_keys;
 end $$;
 
