@@ -1,4 +1,5 @@
 import { SseParser } from "./sse-parser";
+import { GENERIC_FAILURE_SENTENCE } from "../errors/failure-sentences";
 
 describe("SseParser", () => {
   it("parses several events in one chunk and CRLF frames split across chunks", () => {
@@ -50,7 +51,8 @@ describe("SseParser", () => {
 
   it("rejects malformed JSON instead of silently dropping it", () => {
     const parser = new SseParser();
-    expect(() => parser.push("data: {bad json}\n\n")).toThrow("invalid SSE data event");
+    // The block is still rejected rather than dropped; what it throws is the sentence a person reads.
+    expect(() => parser.push("data: {bad json}\n\n")).toThrow(GENERIC_FAILURE_SENTENCE);
   });
 });
 
