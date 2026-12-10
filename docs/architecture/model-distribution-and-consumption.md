@@ -244,3 +244,11 @@ Groq وOpenRouter قاعدين مسجلين وبيخدموا **صفر** مودي
 - Image generation works on the Agnes provider through `/v1/images/generations`. The capability gate
   reports `no_image_provider` because it only looks at the Gemini provider row, which has no images
   path. That is a gate bug, not a missing capability.
+- The message that goes with every request, the introduction and the guidance, stays compressed.
+  That is his standing rule (02:28, in his own words), not a one-off cut: the step-0 trim shipped
+  tonight, and anything added to the prompt from now on has to earn its tokens or stay out.
+- The Suly Nova gateway (`https://api.suly.cloud/v1`, model `suly-nova-1.0`) is a paid lane on his
+  own account and is deliberately outside the pool: `routing_group = 'disabled'`, no route
+  assignment, its key carries the instruction so the placement never probes it, and only the owner
+  may ask for it by name. A gateway model reached by the ordinary chain would spend his money on
+  routine traffic, so three separate things have to fail before that can happen.

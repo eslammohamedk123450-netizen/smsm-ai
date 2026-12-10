@@ -32,6 +32,12 @@ export interface ModelMeasurement {
   contextWindow?: number | null;
   /** Set when the provider says the model is free. Used for the probe cap, not for placement. */
   free?: boolean;
+  /**
+   * Set for a lane that spends the owner's money: the Suly Nova gateway, billed to his
+   * own account. Such a model is never placed by the automatic run, whatever it scores.
+   * It answers only when it is asked for by name.
+   */
+  billable?: boolean;
 }
 
 export interface Placement {
@@ -77,6 +83,13 @@ export function planPlacement(measurements: readonly ModelMeasurement[], mode: P
   const skipped: SkippedModel[] = [];
 
   for (const measurement of measurements) {
+    if (measurement.billable === true) {
+      skipped.push({
+        identifier: measurement.identifier,
+        reason: "paid lane on his own account, so it is never placed automatically and never enters the rotation; it answers only when it is asked for by name",
+      });
+      continue;
+    }
     if (measurement.status !== 200) {
       skipped.push({ identifier: measurement.identifier, reason: `probe answered ${measurement.status}, not 200` });
       continue;
