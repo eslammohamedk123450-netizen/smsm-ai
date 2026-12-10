@@ -216,11 +216,15 @@ export const MEDIA_SKILLS: SkillSpec[] = [
       const key = (await requireKey(ctx, "image")) ?? (await platformImageKey(ctx));
       if (!key) return fail(NO_KEY, "no_key");
       let image: ImageResult;
+      const providerStartedAt = Date.now();
       try {
         image = await generateImage({ prompt, key, fetchImpl: ctx.httpFetch });
       } catch (error) {
         return refuse("media.image_generate", ctx, error);
       }
+      // How long the provider took, against how long the rest took. A person waits through both,
+      // and the only useful answer to "why did that take a minute" is which half it was.
+      const providerMs = Date.now() - providerStartedAt;
       let stored: StoredMedia;
       try {
         stored = await storeMedia(ctx, {
@@ -252,7 +256,7 @@ export const MEDIA_SKILLS: SkillSpec[] = [
             bytes: image.bytes.byteLength,
           },
         ],
-        data: { media_id: stored.id, path: stored.path },
+        data: { media_id: stored.id, path: stored.path, provider_ms: providerMs, upload_ms: Date.now() - providerStartedAt - providerMs },
       };
     },
   },

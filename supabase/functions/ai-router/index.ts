@@ -1386,37 +1386,95 @@ async function handleRequest(req: Request): Promise<Response> {
       const direct = directCalls.find((row) => row.kind === preRoute.kind);
       const input = direct ? direct.build(latestUserMessage, preRouteContext) : null;
       if (direct && input && await mediaSkillReady(direct.service)) {
-        steps.push({ task: arabicImage ? "توليد الصورة" : "Generating the image", status: "running" });
-        let picture: { ok: boolean; url?: string; reason?: string; providerBody?: string } = { ok: false, reason: "not_attempted" };
-        try {
-          const result = await runDirectSkill(direct.skill, input);
-          const file = (result?.files ?? []).find((item) => item && typeof item.url === "string" && /^https?:\/\//i.test(String(item.url)));
-          picture = result?.ok && file
-            ? { ok: true, url: String(file.url) }
-            : { ok: false, reason: String(result?.refused ?? "no_file"), providerBody: JSON.stringify(result).slice(0, 2000) };
-        } catch (error) {
-          picture = { ok: false, reason: "threw", providerBody: String(error).slice(0, 2000) };
+        const stepTask = arabicImage ? "توليد الصورة" : "Generating the picture";
+        const startedAt = Date.now();
+        const makePicture = async () => {
+          const providerStartedAt = Date.now();
+          let picture: { ok: boolean; url?: string; reason?: string; providerBody?: string; providerMs?: number } = { ok: false, reason: "not_attempted" };
+          try {
+            const result = await runDirectSkill(direct.skill, input);
+            const file = (result?.files ?? []).find((item) => item && typeof item.url === "string" && /^https?:\/\//i.test(String(item.url)));
+            const data = (result?.data ?? {}) as Record<string, unknown>;
+            picture = result?.ok && file
+              ? { ok: true, url: String(file.url), providerMs: typeof data.provider_ms === "number" ? data.provider_ms : Date.now() - providerStartedAt }
+              : { ok: false, reason: String(result?.refused ?? "no_file"), providerBody: JSON.stringify(result).slice(0, 2000) };
+          } catch (error) {
+            picture = { ok: false, reason: "threw", providerBody: String(error).slice(0, 2000) };
+          }
+          const totalMs = Date.now() - startedAt;
+          // The wait, split: what the provider took and what the router around it took. A person
+          // never sees these numbers; they are what decides whether the next change is worth making.
+          const timing = {
+            pre_route: "direct",
+            provider_ms: picture.providerMs ?? null,
+            ours_ms: picture.providerMs ? totalMs - picture.providerMs : null,
+            total_ms: totalMs,
+            provider_body: picture.providerBody ?? null,
+          };
+          try {
+            await supabase.from("tool_execution_logs").insert({
+              tool_name: direct.skill,
+              args: JSON.stringify(input).slice(0, 8000),
+              result: JSON.stringify({ ok: picture.ok, refused: picture.reason ?? null, files: picture.url ? 1 : 0, ...timing }).slice(0, 8000),
+              status: picture.ok ? "success" : "error",
+              latency_ms: totalMs,
+              user_id: user.id,
+              created_at: new Date().toISOString(),
+            });
+          } catch {
+            // A logging failure must never turn a produced picture into a failed turn.
+          }
+          console.log(JSON.stringify({ fn: "ai-router", pre_route_direct: direct.route, ok: picture.ok, reason: picture.reason ?? null, ...timing }));
+          return picture;
+        };
+        // The reply is the file alone. A caption, an emoji and the markdown around the link each
+        // render as their own fragment, which is how one reply reached the screen as three pieces.
+        const pictureText = (url: string) => url;
+        const failureText = imageUnavailableReply(arabicImage);
+        if (streamRequested) {
+          // Progress before the wait, not after it. The step line leaves on the stream before the
+          // skill is called and closes when the file lands, so the screen says what is happening
+          // for the whole wait instead of showing nothing and then a picture.
+          const encoder = new TextEncoder();
+          const stream = new ReadableStream<Uint8Array>({
+            async start(controller) {
+              controller.enqueue(encoder.encode(taskEvent(stepTask, "running")));
+              const picture = await makePicture();
+              controller.enqueue(encoder.encode(taskEvent(stepTask, picture.ok ? "completed" : "failed")));
+              const text = picture.ok && picture.url ? pictureText(picture.url) : failureText;
+              const responseInfo = { billing: null, pre_route: picture.ok ? "image_direct" : "image_direct_failed", user_metadata: userMetadata };
+              const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, null, text);
+              await recordEvent(null, picture.ok ? "success" : "error", picture.ok ? "pre_route:image_direct" : "pre_route:image_direct_failed");
+              await finishAiRequest("completed", messageId, messageId ? null : text, responseInfo);
+              controller.enqueue(encoder.encode(formatSseDataEvent({ chunk: text, done: false, ...responseInfo })));
+              controller.enqueue(encoder.encode(formatSseDataEvent({ done: true, ...responseInfo })));
+              controller.close();
+            },
+          });
+          return new Response(stream, {
+            status: 200,
+            headers: {
+              ...corsHeadersFor(req ?? new Request("https://localhost")),
+              "Content-Type": "text/event-stream; charset=utf-8",
+              "Cache-Control": "no-cache, no-transform",
+              "Connection": "keep-alive",
+            },
+          });
         }
+        steps.push({ task: stepTask, status: "running" });
+        const picture = await makePicture();
         steps[steps.length - 1].status = picture.ok ? "completed" : "failed";
-        // The provider's own answer, kept where a person never sees it: a direct call that ran and
-        // failed is a different bug from a planner that stayed silent, and the body says which.
-        console.log(JSON.stringify({ fn: "ai-router", pre_route_direct: direct.route, ok: picture.ok, reason: picture.reason ?? null, provider_body: picture.providerBody ?? null }));
         if (picture.ok && picture.url) {
-          // The reply is the picture itself, not a sentence about it: the bubble renders the image
-          // and the file is already in the person's library, so nothing here is a temporary link.
-          const text = arabicImage
-            ? `اتفضل الصورة 🖼️\n\n![الصورة](${picture.url})`
-            : `Here is the picture 🖼️\n\n![picture](${picture.url})`;
           return respondDeterministically(
-            text,
-            { billing: null, pre_route: "image_direct", files: [{ name: "image", url: picture.url }] },
+            pictureText(picture.url),
+            { billing: null, pre_route: "image_direct" },
             "pre_route:image_direct",
             "success",
             steps,
           );
         }
         return respondDeterministically(
-          imageUnavailableReply(arabicImage),
+          failureText,
           { billing: null, pre_route: "image_direct_failed", failure: picture.reason ?? null },
           "pre_route:image_direct_failed",
           "error",
