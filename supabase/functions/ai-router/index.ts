@@ -476,9 +476,7 @@ async function openCandidateOnce(candidate: Candidate, controller: AbortControll
   // provider, tier, fallback and continuation reaches the provider through this
   // call, so a model added to the registry tomorrow inherits the layer without
   // touching this file. Only calls whose output is parsed as JSON opt out.
-  // `let` because the tool-call retry below adds one instruction to the copy this dispatch sends.
-  // The candidate's own messages are never mutated, and there is still exactly one dispatch.
-  let outgoingMessages = candidate.personaEnabled === false
+  const outgoingMessages = candidate.personaEnabled === false
     ? candidate.requestMessages
     : applyEgyptianPersona(candidate.requestMessages);
   let timeoutTriggered = false;
@@ -487,7 +485,7 @@ async function openCandidateOnce(candidate: Candidate, controller: AbortControll
     controller.abort();
   }, timeoutMs);
   try {
-    const requestBody = (jsonMode: boolean, noTools = false) => JSON.stringify({
+    const requestBody = (jsonMode: boolean) => JSON.stringify({
       model: candidate.model.model_identifier,
       messages: outgoingMessages,
       temperature: candidate.temperature,
@@ -498,41 +496,19 @@ async function openCandidateOnce(candidate: Candidate, controller: AbortControll
       // The prompt alone was not enough: a model that writes a sentence before the object used to
       // cost the whole turn, twice, because the repair goes to the same model.
       ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
-      // Nothing in this router offers a tool to a model over the wire, so the only lever left when a
-      // serving stack refuses its model's own tool call is to state the empty surface out loud.
-      ...(noTools ? noToolsBody() : {}),
     });
     // One dispatch point, and the JSON-mode request is a second attempt through the same one: a
     // provider that does not know response_format answers 400, and losing the turn to a capability
     // we only wanted as an improvement would be worse than the drift it prevents.
     let response: Response | null = null;
-    // One provider, one dispatch point. The tool-call retry goes through the same call: a second
-    // fetch here would be a second place the persona layer, the headers and the body builder could
-    // drift apart.
-    let noToolsRetryUsed = false;
     for (const jsonMode of candidate.jsonMode === true ? [true, false] : [false]) {
-      for (;;) {
-        response = await fetch(candidate.endpoint, {
-          method: "POST",
-          headers: { "Authorization": `Bearer ${candidate.apiKey}`, "Content-Type": "application/json", "Accept": "text/event-stream, application/json" },
-          body: requestBody(jsonMode, noToolsRetryUsed),
-          signal: controller.signal,
-          redirect: "error",
-        });
-        if (response.ok) break;
-        const refusal = await response.clone().text().catch(() => "");
-        // The model called a tool it was never offered ("Tool choice is none, but model called a
-        // tool"). One retry with the empty tool surface stated explicitly and the instruction in
-        // words; a second refusal is that candidate's failure, and the stage moves to the next
-        // model instead of failing the whole stage.
-        if (!noToolsRetryUsed && isToolCallRejection(response.status, refusal)) {
-          noToolsRetryUsed = true;
-          outgoingMessages = withNoToolsInstruction(outgoingMessages);
-          console.log(JSON.stringify({ fn: "ai-router", provider_retry: "tool_call_without_tools", model: candidate.model.model_identifier }));
-          continue;
-        }
-        break;
-      }
+      response = await fetch(candidate.endpoint, {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${candidate.apiKey}`, "Content-Type": "application/json", "Accept": "text/event-stream, application/json" },
+        body: requestBody(jsonMode),
+        signal: controller.signal,
+        redirect: "error",
+      });
       if (response.ok || response.status !== 400 || !jsonMode) break;
       const probe = await response.clone().text().catch(() => "");
       if (!/response_format|json_object|json mode/i.test(probe)) break;
@@ -3520,14 +3496,10 @@ async function handleRequest(req: Request): Promise<Response> {
     // A live-fact turn may not answer on a stale page. The rule itself is in agent/live_retry.ts; what
     // lives here is the turn's state: how many extra searches it has spent, and whether one ran.
     let liveRetryAttempts = 0;
-    // The date the turn reasons about. For a figure question it is the figure's own date: a
-    // today-dated row with no number in it (a video about something else) cannot decide that the
-    // turn already has today's figure.
-    const freshnessNewest = (): SourceDate | null => liveFactNewestEvidence(agentEvidence, latestUserMessage);
     const liveRetryState = () => ({
       request: latestUserMessage,
       today: todayInCairo(),
-      newest: freshnessNewest(),
+      newest: newestEvidenceDate(),
       attempts: liveRetryAttempts,
       searched: agentEvidence.some((entry) => entry.tool === "web.search"),
     });
@@ -3607,7 +3579,7 @@ async function handleRequest(req: Request): Promise<Response> {
               // sources carry items, those items are the answer, with what happened in each.
               "When the sources carry items dated inside the window the person asked about, those items are the answer: say what happened in each one, with its date and its outlet. Do not open by describing the limits of your own knowledge, do not state a knowledge cutoff, and do not send the person to another source for what these sources already give. An item the digest marks as headline only is reported as a headline, not padded.",
               "When sources disagree, use the most recent one and ignore older figures.",
-              buildFreshnessInstruction(freshnessNewest(), todayInCairo(), {
+              buildFreshnessInstruction(newestEvidenceDate(), todayInCairo(), {
                 liveRetryExhausted: shouldSearchWeb && liveFactExhausted(liveRetryState()),
               }),
               ...(evidenceDigest
@@ -4679,7 +4651,7 @@ ${evidenceDigest}`]
       }
     }
     if (loopResult.status === "completed" && reviewVerdict !== "rejected" && !agentCancellationObserved) {
-      const newest = freshnessNewest();
+      const newest = newestEvidenceDate();
       if (newest && daysBetween(newest.date, todayInCairo()) > 0) {
         if (claimsFreshWording(content)) {
           // The retry did not hold. The dated clause is the only claim allowed
@@ -4712,12 +4684,6 @@ ${evidenceDigest}`]
       if (sourceDate) {
         const single = dropSecondClock(content, sourceDate.date);
         if (single.changed) content = single.text;
-        // A figure from yesterday is not today's, and the sentence he reads says so: the instruction
-        // asks for the clause, and this is the part that does not depend on the model following it.
-        if (shouldSearchWeb && asksForFigure(latestUserMessage)) {
-          const withClause = ensureNotTodaysClause(content, sourceDate.date, todayInCairo());
-          if (withClause.changed) content = withClause.text;
-        }
       }
       if (sourceDate && extractSourceDate(content) === "") {
         // A numeric-only date is still stated, but flagged, because 01/12/2026
@@ -5624,8 +5590,7 @@ import { productChoices } from "./agent/product_choices.ts";
 import { chatRouteCanWrite, deliveredFile, deliverViaSkill, fileRouteInstruction, guardFileClaims, hasSandboxLink, isArabic, removeSandboxLinks, requestedFileKind, type RealFile } from "./file_delivery.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
 import { buildEvidenceDigest } from "./agent/evidence_digest.ts";
-import { asksForFigure, liveFactExhausted, liveFactNewestEvidence, liveFactRetry, type LiveRetryPlan } from "./agent/live_retry.ts";
-import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
-import { isToolCallRejection, noToolsBody, withNoToolsInstruction } from "./agent/provider_retry.ts";
+import { liveFactExhausted, liveFactRetry, type LiveRetryPlan } from "./agent/live_retry.ts";
+import { dropSecondClock } from "./agent/single_date.ts";
 import { boundEvidenceResult, evidenceIssues, honestyNotes } from "./agent/evidence_state.ts";
 import { parseReviewerVerdict } from "./agent/review_verdict.ts";

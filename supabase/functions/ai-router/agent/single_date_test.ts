@@ -3,7 +3,7 @@
 // His answer said "حسب آخر تحديث 2026-12-09" and then "ما عنديش بيانات لغاية 10 ديسمبر" in the same
 // breath: two clocks, one figure. One date per figure, and it is the source's.
 
-import { dropSecondClock, ensureNotTodaysClause, isSourceDate, NOT_TODAY_CLAUSE } from "./single_date.ts";
+import { dropSecondClock, isSourceDate } from "./single_date.ts";
 import { buildFreshnessInstruction } from "../../_shared/freshness.ts";
 
 function check(condition: unknown, message: string): void {
@@ -67,34 +67,4 @@ Deno.test("the instruction behind it says one date, the source's", () => {
     "the exhausted instruction does not carry the one-date rule",
   );
   check(text.includes("do not write today's date"), "the instruction does not forbid today's date in the answer");
-});
-
-Deno.test("a figure from yesterday carries one clause saying it is not today's", () => {
-  // The v167 shape: the figure first, its date in the same sentence, two named sources, no clause.
-  const answer = "سعر الدولار النهاردة 54.01 جنيه للشراء و54.11 للبيع، حسب آخر تحديث بتاريخ 2026-12-09 (بنك فيصل الإسلامي وxe.com).";
-  const { text, changed } = ensureNotTodaysClause(answer, "2026-12-09", "2026-12-10");
-  check(changed, "the closing clause was not added");
-  check(text.startsWith(answer), "the clause was put before the figure instead of after it");
-  check(text.trimEnd().endsWith(NOT_TODAY_CLAUSE), `the clause is not the last thing he reads: ${text}`);
-  check(text.includes("2026-12-09"), "the source's date did not survive");
-  check(!text.includes("2026-12-10"), "the clause brought a second date with it");
-});
-
-Deno.test("the clause is not repeated, and a today figure gets none", () => {
-  const already = "السعر 54.01 بتاريخ 2026-12-09، ومعرفتش أأكد رقم النهاردة.";
-  const kept = ensureNotTodaysClause(already, "2026-12-09", "2026-12-10");
-  check(!kept.changed, "the clause was added to an answer that already had it");
-
-  const today = "السعر 54.20 جنيه بتاريخ 2026-12-10.";
-  const fresh = ensureNotTodaysClause(today, "2026-12-10", "2026-12-10");
-  check(!fresh.changed, "a today-dated figure was given the not-today clause");
-  check(fresh.text === today, "a today-dated answer was rewritten");
-});
-
-Deno.test("the clause goes before a sources list, not inside it", () => {
-  const answer = "سعر الدولار 54.01 جنيه بتاريخ 2026-12-09.\n\nالمصادر:\n1. [بنك فيصل الإسلامي](https://www.faisalbank.com.eg/ar/CurrencyCalculator)";
-  const { text } = ensureNotTodaysClause(answer, "2026-12-09", "2026-12-10");
-  const clauseAt = text.indexOf(NOT_TODAY_CLAUSE);
-  const sourcesAt = text.indexOf("المصادر:");
-  check(clauseAt > 0 && sourcesAt > clauseAt, `the clause landed after the sources list: ${text}`);
 });

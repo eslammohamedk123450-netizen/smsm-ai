@@ -3,8 +3,7 @@
 // The live run that named this: «سعر الدولار النهارده في مصر؟» answered with 9 December's rate and
 // "no data up to 10 December". One stale search is the first attempt, not the end of the turn.
 
-import { asksForFigure, liveFactExhausted, liveFactNewestEvidence, liveFactRetry, newestFigureDate } from "./live_retry.ts";
-import { newestEvidenceDateFromEvidence } from "../../_shared/source_dates.ts";
+import { liveFactExhausted, liveFactRetry } from "./live_retry.ts";
 import { runAgentLoop, type AgentDecision, type AgentTool } from "./orchestrator.ts";
 
 const REQUEST = "سعر الدولار النهارده في مصر؟";
@@ -129,49 +128,4 @@ Deno.test("the turn does not stop at the first stale result, and stops as soon a
   check(!decisions.slice(0, 2).some((line) => line.startsWith("respond")), "the turn answered before re-searching");
   check(result.status === "completed", `expected an answer after the retry, got ${result.status}`);
   check(result.status === "completed" && result.answer.includes("2026-12-10"), "the answer must carry today's date");
-});
-
-Deno.test("a today-dated row with no figure in it does not date a figure question", () => {
-  // The live shape, verbatim from the run: a bank page quoting 54.01 / 54.11 with its own date in the
-  // text, and a today-dated YouTube video about GNSS processing that carries no figure at all.
-  const rows = [
-    {
-      title: "تحويل العملات وأسعار الصرف - بنك فيصل الإسلامي",
-      url: "https://www.faisalbank.com.eg/ar/CurrencyCalculator",
-      published_date: null,
-      content: "تحويل USD دولار امريكي البيع الشراء 54.01 54.11 أسعار الصرف اخر تحديث في 2026-12-09.",
-    },
-    {
-      title: "تصحيح ومعالجة أرصاد GNSS الاستاتيكية باستخدام Leica Infinity",
-      url: "https://www.youtube.com/watch?v=n8gDhe6jN18",
-      published_date: "2026-12-10",
-      content: "Static GNSS Data Processing.",
-    },
-  ];
-  const entries = [{ tool: "web.search", result: JSON.stringify({ data: { results: rows } }) }];
-
-  // The pile's newest date is today's, from the video. That is what the turn used to believe.
-  const pile = newestEvidenceDateFromEvidence(entries);
-  check(pile?.date === "2026-12-10", `expected the pile to say today, got ${pile?.date}`);
-
-  // The figure's own date is the bank page's, and that is what the turn must reason about.
-  const figure = newestFigureDate(entries);
-  check(figure?.date === "2026-12-09", `expected the figure's date, got ${figure?.date}`);
-  check(liveFactNewestEvidence(entries, REQUEST)?.date === "2026-12-09", "a figure question was dated by a row with no figure");
-
-  // And with that date, the retry fires instead of standing down.
-  const retry = liveFactRetry({ request: REQUEST, today: TODAY, newest: figure, attempts: 0, searched: true });
-  check(retry !== null, "the turn answered on a stale figure because a today-dated row had no number in it");
-});
-
-Deno.test("a news question keeps the pile's newest date, and a figure question asks for a figure", () => {
-  const rows = [
-    { title: "أخبار التقنية", url: "https://example.com/1", published_date: "2026-12-10", content: "خبر اليوم" },
-    { title: "قديم", url: "https://example.com/2", published_date: "2026-12-08", content: "خبر قديم" },
-  ];
-  const entries = [{ tool: "web.search", result: JSON.stringify({ data: { results: rows } }) }];
-  check(asksForFigure("سعر الدولار النهارده في مصر؟"), "a rate question was not a figure question");
-  check(!asksForFigure("أخبار التقنية النهاردة؟"), "a news question was treated as a figure question");
-  check(liveFactNewestEvidence(entries, "أخبار التقنية النهاردة؟")?.date === "2026-12-10", "today's news was dated wrongly");
-  check(newestFigureDate(entries) === null, "a row with no figure produced a figure date");
 });
