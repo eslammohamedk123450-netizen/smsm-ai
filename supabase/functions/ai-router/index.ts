@@ -1290,7 +1290,63 @@ async function handleRequest(req: Request): Promise<Response> {
       imageModelActive = false;
     }
   }
-  if (preRoute && !(preRoute.kind === "image" && imageModelActive)) {
+  // Direct calls. Offering a skill to the planner is not enough: with media.image_generate in the
+  // offered list the live model still answered a picture request in prose. The table maps a request
+  // this router has already classified to the skill it calls itself, so a picture request no longer
+  // depends on the planner choosing the tool. A row answers null when the turn does not carry what
+  // the skill needs, and the turn then continues as an ordinary conversation.
+  const mediaSkillReady = async (serviceType: "image" | "speech" | "transcription"): Promise<boolean> => {
+    try {
+      const { data } = await supabase.from("suly_media_generation_models")
+        .select("id").eq("service_type", serviceType).eq("is_active", true).limit(1).maybeSingle();
+      return Boolean(data?.id);
+    } catch {
+      return false;
+    }
+  };
+  const directCalls: Array<{
+    route: string;
+    kind: string;
+    service: "image" | "speech" | "transcription";
+    skill: string;
+    build: (turn: string, context: string) => Record<string, unknown> | null;
+  }> = [
+    { route: "image", kind: "image", service: "image", skill: "media.image_generate", build: (turn) => ({ prompt: turn.trim() }) },
+    // A link the person wants read out loud, or a recording they want written down, is the same
+    // shape: one skill, one input the turn already carries. Their classifier kinds land next.
+    { route: "transcribe", kind: "transcribe", service: "transcription", skill: "media.transcribe", build: (turn, context) => {
+      const url = lastUrlInContext(`${turn}\n${context}`);
+      return url ? { audio_url: url } : null;
+    } },
+  ];
+  const runDirectSkill = async (skill: string, input: Record<string, unknown>) => {
+    const [skillRunner, skillLlm, skillStorage] = await Promise.all([
+      import("./skills/runner.ts"),
+      import("./skills/lib/llm.ts"),
+      import("./skills/lib/storage.ts"),
+    ]);
+    return await skillRunner.runSkill(skill, input, {
+      supabase,
+      userId: user.id,
+      llm: (options: Parameters<typeof skillLlm.providerCompletion>[1]) => skillLlm.providerCompletion(supabase, options),
+      upload: skillStorage.mediaUploader(supabase, user.id),
+      log: (event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "ai-router", skill: true, ...event })),
+      approval: {
+        requestId: billingTaskId,
+        approvalRequestId: body.connector_approval_request_id,
+        approvalOriginalText: body.connector_approval_original_text,
+        userOperation: latestUserMessage,
+        consume: async () => {
+          const { data, error } = await supabase.rpc("suly_consume_connector_approval", {
+            p_request_id: billingTaskId,
+            p_user_id: user.id,
+          });
+          return !error && data === true;
+        },
+      },
+    });
+  };
+  if (preRoute) {
     const steps: Array<{ task: string; status: "running" | "completed" | "failed" }> = [];
     const onPreRouteStep = (step: string, status: "running" | "completed" | "failed") => {
       steps.push({ task: step, status });
@@ -1327,6 +1383,46 @@ async function handleRequest(req: Request): Promise<Response> {
     }
     if (preRoute.kind === "image") {
       const arabicImage = isArabic(latestUserMessage);
+      const direct = directCalls.find((row) => row.kind === preRoute.kind);
+      const input = direct ? direct.build(latestUserMessage, preRouteContext) : null;
+      if (direct && input && await mediaSkillReady(direct.service)) {
+        steps.push({ task: arabicImage ? "توليد الصورة" : "Generating the image", status: "running" });
+        let picture: { ok: boolean; url?: string; reason?: string; providerBody?: string } = { ok: false, reason: "not_attempted" };
+        try {
+          const result = await runDirectSkill(direct.skill, input);
+          const file = (result?.files ?? []).find((item) => item && typeof item.url === "string" && /^https?:\/\//i.test(String(item.url)));
+          picture = result?.ok && file
+            ? { ok: true, url: String(file.url) }
+            : { ok: false, reason: String(result?.refused ?? "no_file"), providerBody: JSON.stringify(result).slice(0, 2000) };
+        } catch (error) {
+          picture = { ok: false, reason: "threw", providerBody: String(error).slice(0, 2000) };
+        }
+        steps[steps.length - 1].status = picture.ok ? "completed" : "failed";
+        // The provider's own answer, kept where a person never sees it: a direct call that ran and
+        // failed is a different bug from a planner that stayed silent, and the body says which.
+        console.log(JSON.stringify({ fn: "ai-router", pre_route_direct: direct.route, ok: picture.ok, reason: picture.reason ?? null, provider_body: picture.providerBody ?? null }));
+        if (picture.ok && picture.url) {
+          // The reply is the picture itself, not a sentence about it: the bubble renders the image
+          // and the file is already in the person's library, so nothing here is a temporary link.
+          const text = arabicImage
+            ? `اتفضل الصورة 🖼️\n\n![الصورة](${picture.url})`
+            : `Here is the picture 🖼️\n\n![picture](${picture.url})`;
+          return respondDeterministically(
+            text,
+            { billing: null, pre_route: "image_direct", files: [{ name: "image", url: picture.url }] },
+            "pre_route:image_direct",
+            "success",
+            steps,
+          );
+        }
+        return respondDeterministically(
+          imageUnavailableReply(arabicImage),
+          { billing: null, pre_route: "image_direct_failed", failure: picture.reason ?? null },
+          "pre_route:image_direct_failed",
+          "error",
+          steps,
+        );
+      }
       steps.push({ task: arabicImage ? "توليد الصورة" : "Generating the image", status: "failed" });
       return respondDeterministically(
         imageUnavailableReply(arabicImage),
