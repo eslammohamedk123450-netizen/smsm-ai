@@ -1261,6 +1261,24 @@ async function handleRequest(req: Request): Promise<Response> {
       console.error("Persisted tool execution without input_summary:", toolLogWrite.error.message);
     }
   };
+  // Every gate that rewrites, cuts or replaces an answer after it exists records the draft it acted
+  // on and why. Three of tonight's five were invisible for want of this row: the answer the person
+  // read was not the answer the turn produced, and nothing said so.
+  const recordAnswerGate = async (gate: string, before: string, after: string, reason: string) => {
+    try {
+      await supabase.from("tool_execution_logs").insert({
+        tool_name: `answer_gate:${gate}`,
+        args: JSON.stringify({ request_id: billingTaskId, before: before.slice(0, 1500) }).slice(0, 8000),
+        result: JSON.stringify({ after: after.slice(0, 1500), reason }).slice(0, 8000),
+        status: "applied",
+        latency_ms: null,
+        user_id: user.id,
+        created_at: new Date().toISOString(),
+      });
+    } catch (error) {
+      console.error("Could not record answer gate:", gate, error instanceof Error ? error.message : error);
+    }
+  };
   const startedAt = Date.now();
   let modelInvocationCount = 0;
   const countModelStarts = (count: number) => { modelInvocationCount += Math.max(0, Math.floor(count)); };
@@ -2785,7 +2803,10 @@ async function handleRequest(req: Request): Promise<Response> {
       user_metadata: userMetadata,
     };
     await finishAiRequest("completed", messageId, messageId ? null : cached.text, info);
-    const cachedSafe = filterModelMentions(guardFileClaims(cached.text, [], latestUserMessage).text, IDENTITY_ANSWER_TEXT).text;
+    // A cached answer was filtered once, when it was built, with the evidence it was built from.
+    // Filtering it again here with nothing in hand is how a correct vault answer was rewritten into
+    // the identity sentence: the cache carries the text, not the evidence.
+    const cachedSafe = guardFileClaims(cached.text, [], latestUserMessage).text;
     if (streamRequested) return sseTextResponse(cachedSafe, info, req);
     return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content: cachedSafe } }] } }, 200, req);
   }
@@ -4769,6 +4790,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             continue;
           }
           summarizerCandidateUsed = ready;
+          await recordAnswerGate("summarizer_rewrite", content, summarized, "summarizer stage replaced the planner draft");
           content = summarized;
           await recordAttempt(ready, "success", Date.now() - ready.startedAtMs);
         }
@@ -4917,7 +4939,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             summarizerOutputTokens += ready.outputTokens > 0 ? ready.outputTokens : estimateTokens(collected.content);
             if (await checkAgentCancellation()) { agentCancellationObserved = true; break; }
             if (collected.content.trim().length < 1 || collected.content.trim().length > 6000) continue;
-            content = collected.content.trim();
+            const revisedText = collected.content.trim();
+            await recordAnswerGate("reviewer_revision", content, revisedText, reviewFeedbackForWriter.slice(0, 300) || "reviewer asked for a revision");
+            content = revisedText;
             summarizerCandidateUsed = ready;
             revised = true;
             break;
@@ -5052,6 +5076,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         content,
         request: latestUserMessage,
         ask: (instruction) => askPlainly(summarizerPools[0].candidates, instruction),
+        // A refusal is settled with the turn's own tool results in hand. Without them this gate
+        // swapped an answer it could not see for a canned sentence, which is how a turn that had
+        // just read the vault refused to talk about it.
+        evidence: agentEvidence.length > 0 ? JSON.stringify(agentEvidence).slice(0, 16000) : "",
       });
       if (refusal.outcome) {
         content = refusal.text;
@@ -5064,7 +5092,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         });
       }
     }
-    content = applyFinalOutputLimit(content, maxOutputChars).content;
+    const limited = applyFinalOutputLimit(content, maxOutputChars);
+    if (limited.reason) await recordAnswerGate("output_limit", content, limited.content, `cut to the output cap: ${limited.reason}`);
+    content = limited.content;
     const agentWorkspaceStatus = agentCancellationObserved || loopResult.status === "cancelled"
       ? "cancelled"
       : loopResult.status === "needs_confirmation"
@@ -5119,9 +5149,13 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // The store has its own last gate, and it runs on the same evidence the answer was built from.
       // Without it this gate cut every line that named a provider his vault holds and stored the
       // identity sentence in place of an answer the reviewer had already approved.
-      sanitize: (text: string) => filterModelMentions(text, IDENTITY_ANSWER_TEXT, {
-        evidence: agentEvidence.map((entry) => entry.result).join("\n"),
-      }).text,
+      sanitize: (text: string) => {
+        const cleaned = filterModelMentions(text, IDENTITY_ANSWER_TEXT, {
+          evidence: agentEvidence.map((entry) => entry.result).join("\n"),
+        }).text;
+        if (cleaned !== text) void recordAnswerGate("store_sanitize", text, cleaned, "identity filter changed the stored answer");
+        return cleaned;
+      },
     });
     // The agent turn reaches the answer cache only when it completed and changed
     // nothing: no tool ran, no file was produced, no search or connector was
