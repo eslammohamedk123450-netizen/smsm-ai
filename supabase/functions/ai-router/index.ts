@@ -320,6 +320,8 @@ type Candidate = {
   usageCallKey?: string;
   usageReported?: boolean;
   finishReason?: string | null;
+  /** Output tokens the model spent thinking, reported by the provider inside completion_tokens. */
+  reasoningTokens?: number | null;
   /** Machine-parsed calls (planner, reviewer, plan repair) opt out of the persona layer. */
   personaEnabled?: boolean;
   /** Machine-parsed calls also ask the provider for a JSON object, when the provider supports it. */
@@ -550,9 +552,10 @@ async function openCandidateOnce(candidate: Candidate, controller: AbortControll
       throw new Error(`provider_http_${response?.status ?? 0}${body ? `: ${body.slice(0, 300)}` : ""}`);
     }
     let readyCandidate: ReadyCandidate | null = null;
-    const iterator = readOpenAiResponse(response, (inputTokens, outputTokens, providerCostEgp) => {
+    const iterator = readOpenAiResponse(response, (inputTokens, outputTokens, providerCostEgp, reasoningTokens) => {
       if (inputTokens !== null) candidate.inputTokens = inputTokens;
       if (outputTokens !== null) candidate.outputTokens = outputTokens;
+      if (reasoningTokens !== null) candidate.reasoningTokens = reasoningTokens;
       if (inputTokens !== null && outputTokens !== null) candidate.usageReported = true;
       if (providerCostEgp !== null) candidate.providerCostEgp = providerCostEgp;
       // Keep the live candidate in sync after the first streamed chunk so
@@ -560,6 +563,7 @@ async function openCandidateOnce(candidate: Candidate, controller: AbortControll
       if (readyCandidate) {
         if (inputTokens !== null) readyCandidate.inputTokens = inputTokens;
         if (outputTokens !== null) readyCandidate.outputTokens = outputTokens;
+        if (reasoningTokens !== null) readyCandidate.reasoningTokens = reasoningTokens;
         if (inputTokens !== null && outputTokens !== null) readyCandidate.usageReported = true;
         if (providerCostEgp !== null) readyCandidate.providerCostEgp = providerCostEgp;
       }
@@ -2313,6 +2317,41 @@ async function handleRequest(req: Request): Promise<Response> {
   const summarizerCandidates = makeCandidates(orderedSummarizerModels);
   const recordAttempt: AttemptRecorder = async (candidate, status, durationMs, errorCode = null, errorReason = null, stage = "finished") => {
     const safeReason = safeOperationalSummary(errorReason ?? "", 1000);
+    // One readable row per attempt, whether it answered or died: the finish reason, the output
+    // budget it was given, what it spent thinking, and what it actually produced. A stream that
+    // closes with no terminal frame records finish_reason null, which is the signature that cost a
+    // wrong answer in front of him tonight and that no row could show.
+    void (async () => {
+      try {
+        await supabase.from("tool_execution_logs").insert({
+          tool_name: "model_attempt",
+          args: JSON.stringify({
+            request_id: billingTaskId,
+            step: candidate.usageStepKey ?? null,
+            model: candidate.model.model_identifier,
+            max_tokens: candidate.maxTokens,
+          }).slice(0, 8000),
+          result: JSON.stringify({
+            status,
+            stage,
+            finish_reason: candidate.finishReason ?? null,
+            input_tokens: candidate.inputTokens ?? null,
+            output_tokens: candidate.outputTokens ?? null,
+            reasoning_tokens: candidate.reasoningTokens ?? null,
+            provider_cost_egp: candidate.providerCostEgp ?? null,
+            duration_ms: durationMs,
+            error_code: errorCode,
+            error_reason: safeReason || null,
+          }).slice(0, 8000),
+          status: status === "success" ? "success" : status,
+          latency_ms: durationMs,
+          user_id: user.id,
+          created_at: new Date().toISOString(),
+        });
+      } catch (error) {
+        console.error("Could not record model attempt:", error instanceof Error ? error.message : error);
+      }
+    })();
     if (stage === "started") {
       const { data: providerState, error: providerStateError } = await supabase
         .from("ai_providers")

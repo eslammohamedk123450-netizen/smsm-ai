@@ -2,6 +2,7 @@ import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
   classifyProviderAttemptFailure,
   extractOpenAiText,
+  extractOpenAiUsage,
   formatSseDataEvent,
   formatSseKeepAlive,
   providerStreamTimeoutMs,
@@ -62,11 +63,11 @@ Deno.test("reads a normal application/json completion even when stream was reque
     usage: { prompt_tokens: 11, completion_tokens: 7 },
     x_billing: { cost_egp: 0.02 },
   }), { headers: { "content-type": "application/json" } });
-  const usage: Array<[number | null, number | null, number | null]> = [];
+  const usage: Array<[number | null, number | null, number | null, number | null]> = [];
   const chunks: string[] = [];
   for await (const chunk of readOpenAiResponse(response, (...values) => usage.push(values))) chunks.push(chunk);
   assertEquals(chunks, ["JSON fallback works."]);
-  assertEquals(usage, [[11, 7, 0.02]]);
+  assertEquals(usage, [[11, 7, 0.02, null]]);
 });
 
 Deno.test("reads SSE delta content and usage", async () => {
@@ -77,11 +78,11 @@ Deno.test("reads SSE delta content and usage", async () => {
     "data: [DONE]",
     "",
   ].join("\n"), { headers: { "content-type": "text/event-stream" } });
-  const usage: Array<[number | null, number | null, number | null]> = [];
+  const usage: Array<[number | null, number | null, number | null, number | null]> = [];
   const chunks: string[] = [];
   for await (const chunk of readOpenAiResponse(response, (...values) => usage.push(values))) chunks.push(chunk);
   assertEquals(chunks, ["Hello ", "from SSE."]);
-  assertEquals(usage, [[4, 3, null]]);
+  assertEquals(usage, [[4, 3, null, null]]);
 });
 
 Deno.test("reports provider finish_reason when an output reaches its token limit", async () => {
@@ -237,4 +238,15 @@ Deno.test("serializes router events with real SSE frame delimiters", () => {
   const frame = formatSseDataEvent({ chunk: "hello", done: false });
   assertEquals(frame, 'data: {"chunk":"hello","done":false}\n\n');
   assertEquals(frame.split("\n").length, 3);
+});
+
+Deno.test("thinking tokens are read out of the usage a provider reports", () => {
+  const openai = extractOpenAiUsage({ usage: { prompt_tokens: 100, completion_tokens: 1200, completion_tokens_details: { reasoning_tokens: 900 } } });
+  assertEquals(openai.outputTokens, 1200);
+  assertEquals(openai.reasoningTokens, 900, "openai-compatible reasoning tokens were dropped");
+  const gemini = extractOpenAiUsage({ usageMetadata: { promptTokenCount: 80, candidatesTokenCount: 700, thoughtsTokenCount: 500 } });
+  assertEquals(gemini.outputTokens, 700);
+  assertEquals(gemini.reasoningTokens, 500, "gemini thoughts were dropped");
+  const none = extractOpenAiUsage({ usage: { prompt_tokens: 10, completion_tokens: 20 } });
+  assertEquals(none.reasoningTokens, null, "a provider that reports no thinking must not invent one");
 });

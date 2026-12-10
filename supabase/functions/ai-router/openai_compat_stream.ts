@@ -23,12 +23,19 @@ export type ProviderUsage = {
   inputTokens: number | null;
   outputTokens: number | null;
   providerCostEgp: number | null;
+  /**
+   * The part of the output budget the model spent thinking. Providers count it inside
+   * completion_tokens, so an answer can be cut mid-word by a budget that looked large enough for
+   * the answer alone, and without this number the row cannot tell that apart from a dead connection.
+   */
+  reasoningTokens: number | null;
 };
 
 export type ProviderUsageReporter = (
   inputTokens: number | null,
   outputTokens: number | null,
   providerCostEgp: number | null,
+  reasoningTokens: number | null,
 ) => void;
 
 export type ProviderAttemptFailureStatus = "cancelled" | "timeout" | "empty" | "error";
@@ -132,9 +139,17 @@ export function extractOpenAiUsage(payload: unknown): ProviderUsage {
     return Number.isFinite(number) && number >= 0 ? Math.floor(number) : null;
   };
 
+  const details = asRecord(usage.completion_tokens_details) ?? asRecord(usage.output_tokens_details);
+  const geminiUsage = asRecord(root.usageMetadata) ?? asRecord(root.usage_metadata);
   return {
-    inputTokens: toNumber(usage.prompt_tokens ?? usage.input_tokens),
-    outputTokens: toNumber(usage.completion_tokens ?? usage.output_tokens),
+    inputTokens: toNumber(usage.prompt_tokens ?? usage.input_tokens ?? geminiUsage?.promptTokenCount),
+    outputTokens: toNumber(usage.completion_tokens ?? usage.output_tokens ?? geminiUsage?.candidatesTokenCount),
+    reasoningTokens: toNumber(
+      details?.reasoning_tokens
+      ?? usage.reasoning_tokens
+      ?? geminiUsage?.thoughtsTokenCount
+      ?? geminiUsage?.thoughts_token_count,
+    ),
     providerCostEgp: (() => {
       const value = billing.cost_egp;
       if (value === null || value === undefined || value === "") return null;
@@ -181,8 +196,8 @@ function parseSseFrame(
   }
   const terminalEvent = ["message_stop", "response.completed", "response.done"].includes(String(root.type ?? ""));
   const usage = extractOpenAiUsage(payload);
-  if (usage.inputTokens !== null || usage.outputTokens !== null || usage.providerCostEgp !== null) {
-    onUsage(usage.inputTokens, usage.outputTokens, usage.providerCostEgp);
+  if (usage.inputTokens !== null || usage.outputTokens !== null || usage.providerCostEgp !== null || usage.reasoningTokens !== null) {
+    onUsage(usage.inputTokens, usage.outputTokens, usage.providerCostEgp, usage.reasoningTokens);
   }
   return { done: terminalEvent || typeof geminiFinishReason === "string" && geminiFinishReason.length > 0, text: extractOpenAiText(payload) };
 }
@@ -218,7 +233,7 @@ export async function* readOpenAiResponse(
     if (typeof finishReason === "string" && finishReason) onFinishReason?.(finishReason);
     const usage = extractOpenAiUsage(payload);
     if (usage.inputTokens !== null || usage.outputTokens !== null || usage.providerCostEgp !== null) {
-      onUsage(usage.inputTokens, usage.outputTokens, usage.providerCostEgp);
+      onUsage(usage.inputTokens, usage.outputTokens, usage.providerCostEgp, usage.reasoningTokens);
     }
     const text = extractOpenAiText(payload);
     if (text) yield text;
