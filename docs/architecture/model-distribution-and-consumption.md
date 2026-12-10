@@ -252,3 +252,26 @@ Groq وOpenRouter قاعدين مسجلين وبيخدموا **صفر** مودي
   assignment, its key carries the instruction so the placement never probes it, and only the owner
   may ask for it by name. A gateway model reached by the ordinary chain would spend his money on
   routine traffic, so three separate things have to fail before that can happen.
+- One ordered list, one place: `public.suly_model_order`, read only through
+  `suly_service_model_order(job)`. Every service reads the same rows, so no lane keeps a copy.
+  `20261210090200_model_order.sql` seeds it and `_shared/model_order.ts` is the pure half the
+  router uses, with `_shared/model_order_test.ts` pinning the dates.
+- The December 16 switch is a date on a row, not a flag and not a deploy. Rows for the free
+  models carry `active_until = 2026-12-16T00:00:00+02:00`; rows for his order carry
+  `active_from` at that same instant: `suly-nova-1.0` first, then `deepseek-v4.1-flash:free`,
+  then MiniMax, then the free fallbacks. Nothing has to happen on the day.
+- MiniMax is seeded switched off. TokenHarbor serves `minimax-m4` and `minimax-m3.1-flash`,
+  but neither has a `:free` identifier and the free allowance only covers `:free` routes, so
+  that slot spends money. It stays off until he says to pay for it.
+- Per-request accounting: `suly_request_consumption`, written by
+  `suly_service_record_consumption`, records the request id, the model that served it, its
+  position in the order, the key label and the units in and out. Units are tokens. There is
+  no price column and nothing here is shown to a person.
+- Which provider's free access ends December 16: none of ours. TokenHarbor's free allowance
+  is a rolling 7-day window with no end date (`/api/cli/free-tier`: `campaign: false`,
+  `reset_at` a week out), Agnes says its free models have no time limit, and Gemini, Groq
+  and OpenRouter publish no end date. The provider whose own page says "free until December
+  16, 2026" is packet.ai's Token Factory (https://packet.ai/token-factory-free), and we hold
+  no key or provider row for it. Its per-account ceiling (requests/min, tokens/min,
+  concurrent) is shown only on its dashboard under Billing -> Usage -> Limits, so there is no
+  published number to quote.
