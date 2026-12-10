@@ -11,12 +11,76 @@
 // rule is deterministic and lives here rather than in a prompt: a stale first page is a reason to
 // search again, not a judgement the model gets to make about its own turn.
 
-import { daysBetween, type SourceDate } from "../../_shared/freshness.ts";
+import { daysBetween, numbersIn, type SourceDate } from "../../_shared/freshness.ts";
+import { collectSourceDates, newestEvidenceDateFromEvidence } from "../../_shared/source_dates.ts";
 import { isLiveFactQuery, newsQueryFromMessage, searchQueryFromMessage } from "../../_shared/tavily.ts";
 import { liveSourceDomains } from "./live_sources.ts";
 
 /** How many more searches a stale live-fact turn gets before it may answer. */
 export const LIVE_RETRY_LIMIT = 2;
+
+/** A news request is a live fact whose rows carry no figure, so the figure filter must not apply. */
+const NEWS = /(?:أخبار|اخبار|الأخبار|الاخبار|خبر|عاجل|\bnews\b|\bheadlines\b)/iu;
+
+/**
+ * True when the request asks for a number: a rate, a price, a score, a temperature, a version.
+ * A news question is a live fact but not a figure question, and its rows are the answer whether or
+ * not they contain a number.
+ */
+export function asksForFigure(request: string): boolean {
+  return isLiveFactQuery(request) && !NEWS.test(request.normalize("NFKC"));
+}
+
+type EvidenceEntry = { result: string };
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+/**
+ * The newest date among the rows that actually carry a figure.
+ *
+ * The live run that named this: the dollar search returned a bank page quoting 54.01 / 54.11 dated
+ * 2026-12-09, and also a YouTube video about GNSS processing dated 2026-12-10. The newest date in the
+ * pile was today's, so the turn believed it already had today's evidence, the freshness instruction
+ * told it to present the figure as today's, and the answer gave up with "البحث ما جابش أي رقم واضح"
+ * while the number was sitting in the first row. A row with no figure cannot be the source of a
+ * figure, so it does not get to date the turn.
+ */
+export function newestFigureDate(entries: EvidenceEntry[]): SourceDate | null {
+  const clear: string[] = [];
+  const ambiguous: string[] = [];
+  for (const entry of entries) {
+    let parsed: unknown = null;
+    try { parsed = JSON.parse(entry.result); } catch { parsed = null; }
+    const data = asRecord(asRecord(parsed)?.data);
+    const results = Array.isArray(data?.results) ? data.results as Array<Record<string, unknown>> : [];
+    for (const item of results) {
+      const title = typeof item.title === "string" ? item.title : "";
+      const content = typeof item.content === "string" ? item.content : "";
+      const text = `${title} ${content.slice(0, 800)}`;
+      if (numbersIn(text).length === 0) continue;
+      const published = typeof item.published_date === "string" && /^20\d{2}-\d{2}-\d{2}/.test(item.published_date)
+        ? item.published_date.slice(0, 10)
+        : "";
+      if (published) clear.push(published);
+      for (const found of collectSourceDates(text)) (found.clear ? clear : ambiguous).push(found.date);
+    }
+  }
+  const newestOf = (dates: string[]): string | null => dates.reduce<string | null>((best, date) => (!best || date > best ? date : best), null);
+  const clearNewest = newestOf(clear);
+  if (clearNewest) return { date: clearNewest, clear: true };
+  const ambiguousNewest = newestOf(ambiguous);
+  return ambiguousNewest ? { date: ambiguousNewest, clear: false } : null;
+}
+
+/**
+ * The date a live-fact turn should reason about: the figure's own date for a figure question, and
+ * the ordinary newest date for everything else, news included.
+ */
+export function liveFactNewestEvidence(entries: EvidenceEntry[], request: string): SourceDate | null {
+  return asksForFigure(request) ? newestFigureDate(entries) : newestEvidenceDateFromEvidence(entries);
+}
 
 export type LiveRetryPlan = {
   /** 1 or 2: which of the extra attempts this is. */
