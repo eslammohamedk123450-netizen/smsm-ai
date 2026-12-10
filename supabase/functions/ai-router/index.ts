@@ -1856,6 +1856,18 @@ async function handleRequest(req: Request): Promise<Response> {
           });
           // The turn reports what the hold actually did. A hold that could not take its cost is
           // released, and the turn says unsettled instead of looking like a paid one.
+          //
+          // A hold that is neither settled nor released is still open, and a completed turn that
+          // leaves one open owes a row: the console is not a record and nothing reads it, so the
+          // turn would look normal while his credits stayed reserved.
+          if (!settlement.settled && !settlement.reconciled) {
+            await recordTurnFailure({
+              requestId: billingTaskId,
+              step: "settle",
+              reason: "credit_hold_still_open",
+              detail: `staged source=${executionMode === "agent" ? "agent" : "chat"} requested=${actualCost}`,
+            });
+          }
           return { settled: settlement.settled, reconciled: settlement.reconciled };
         },
       });
@@ -2696,7 +2708,20 @@ async function handleRequest(req: Request): Promise<Response> {
       outputTokens,
       modelId: candidate?.model.id ?? null,
       source,
+      log: (event) => console.log(JSON.stringify({ fn: "ai-router", ...event })),
     });
+    if (!settlement.settled && !settlement.reconciled) {
+      // Still open after the retries and after the release attempt. A completed turn must never
+      // leave that with only a response field behind it: the field is not a record, and nobody
+      // watches it.
+      await recordTurnFailure({
+        requestId: billingTaskId,
+        step: "settle",
+        reason: "credit_hold_still_open",
+        modelIdentifier: candidate?.model.model_identifier ?? null,
+        detail: `source=${source} requested=${actualCost}`,
+      });
+    }
     if (!settlement.settled) {
       // A hold that could not take this turn's cost is released rather than left open. Either way
       // the person is owed no sentence about it, so nothing is said to him.

@@ -210,3 +210,30 @@ Deno.test("wiring: the reviewer's evidence block is bounded and says when it was
   check(!text.includes("${JSON.stringify(agentEvidence).slice(0, 16000)}` }"),
     "a prompt is still handed a raw slice of the evidence with nothing saying it was cut");
 });
+
+// Row 42: the money row. A completed turn takes a hold before it starts and settles it after. The
+// settlement module already retries and then releases, and it is pinned. What was missing is the
+// caller: a hold that is still open after both attempts left a response field and, on one path, not
+// even a log line. The turn looked normal while his credits stayed reserved, which is the whole
+// defect. Both billing paths must check for it and leave a row.
+Deno.test("wiring: a hold still open after the retries leaves a row, on both billing paths", async () => {
+  const text = await source();
+  const sites = [...text.matchAll(/!settlement\.settled && !settlement\.reconciled/g)].map((match) => match.index ?? -1);
+  check(sites.length >= 2, `only ${sites.length} billing path(s) check for a hold left open`);
+  for (const at of sites) {
+    const window = text.slice(at, at + 900);
+    check(
+      window.includes('reason: "credit_hold_still_open"'),
+      "a hold left open is not recorded: the path checks for it and then says nothing",
+    );
+    check(window.includes("recordTurnFailure"), "the still-open check does not reach the failure table");
+  }
+  check(text.includes('step: "settle"'), "the row does not name the step it failed in");
+  // The chat path used to call the settlement with no log at all, so every retry it made was invisible.
+  const chatSettle = text.indexOf('modelId: candidate?.model.id ?? null,\n      source,');
+  check(chatSettle > 0, "the chat billing call is not where it was");
+  check(
+    text.slice(chatSettle, chatSettle + 200).includes("log: (event) => console.log"),
+    "the chat path still settles without a log, so its retries leave no trace",
+  );
+});
