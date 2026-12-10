@@ -79,25 +79,82 @@ Deno.test("read tool results are added as untrusted evidence before the next pla
   assert(observedEvidence, "the second planning turn must receive explicitly untrusted tool evidence");
 });
 
-Deno.test("repeating the same tool call is stopped", async () => {
+Deno.test("one repeat of a read gets its own result back, and the second repeat is stopped", async () => {
   const tool: AgentTool = {
-    name: "web.search",
-    description: "Search public web pages",
+    name: "vault.list",
+    description: "List the vault",
     effect: "read",
     available: true,
   };
   let executions = 0;
+  const planningHistories: string[] = [];
   const result = await runAgentLoop({
-    messages: [{ role: "user", content: "Search twice" }],
+    messages: [{ role: "user", content: "إيه اللي في الخزنة بتاعتي" }],
     tools: [tool],
     maxSteps: 3,
-    plan: async () => ({ action: "tool", tool: "web.search", input: { query: "same query" } }),
-    execute: async () => { executions += 1; return { ok: true }; },
+    plan: async (history) => {
+      planningHistories.push(history.map((message) => message.content).join("\n"));
+      return { action: "tool", tool: "vault.list", input: {} };
+    },
+    execute: async () => { executions += 1; return { entries: [{ label: "مفتاح بوابة الموديل", uses: 42 }] }; },
   });
 
-  assertEqual(result.status, "failed", "repeated execution should fail closed");
+  assertEqual(result.status, "failed", "a second repeat still fails closed");
   assert(result.status === "failed" && result.reason === "repeated_tool", "failure reason should identify repeated tool call");
   assertEqual(executions, 1, "the repeated tool call must not execute twice");
+  assertEqual(planningHistories.length, 3, "the loop plans once more after the nudge");
+  const nudged = planningHistories[2] ?? "";
+  assert(nudged.includes("has already run in this turn"), "the repeat is told plainly that the call already ran");
+  assert(nudged.includes("مفتاح بوابة الموديل"), "the model gets the tool's own result, not a summary of it");
+});
+
+Deno.test("a read repeated once is answered from the result in hand", async () => {
+  const tool: AgentTool = {
+    name: "vault.list",
+    description: "List the vault",
+    effect: "read",
+    available: true,
+  };
+  let executions = 0;
+  let planningCalls = 0;
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "إيه اللي في الخزنة بتاعتي" }],
+    tools: [tool],
+    maxSteps: 4,
+    plan: async () => {
+      planningCalls += 1;
+      if (planningCalls === 1) return { action: "tool", tool: "vault.list", input: {} };
+      if (planningCalls === 2) return { action: "tool", tool: "vault.list", input: {} };
+      return { action: "respond", answer: "الخزنة فيها سر واحد: مفتاح بوابة الموديل." };
+    },
+    execute: async () => { executions += 1; return { entries: [{ label: "مفتاح بوابة الموديل" }] }; },
+  });
+
+  assertEqual(result.status, "completed", "the turn finishes instead of dying with the answer in hand");
+  assertEqual(executions, 1, "the tool still runs only once");
+  assert(result.status === "completed" && result.answer.includes("مفتاح بوابة الموديل"), "the answer comes from the tool's own result");
+});
+
+Deno.test("a repeated write is never nudged and fails at once", async () => {
+  const tool: AgentTool = {
+    name: "external.write",
+    description: "Write to an external service",
+    effect: "write",
+    requiresApproval: false,
+    available: true,
+  };
+  let executions = 0;
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "write it twice" }],
+    tools: [tool],
+    maxSteps: 4,
+    confirmedWrite: true,
+    plan: async () => ({ action: "tool", tool: "external.write", input: { body: "same" } }),
+    execute: async () => { executions += 1; return { status: "sent" }; },
+  });
+
+  assert(result.status === "failed" && result.reason === "repeated_tool", "a repeated write still fails the turn");
+  assertEqual(executions, 1, "the write must never go out twice");
 });
 
 Deno.test("database tool flags cannot introduce adapters or weaken write approval", async () => {
