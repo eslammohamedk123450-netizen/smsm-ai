@@ -61,6 +61,7 @@ import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModels
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
 import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey, spreadToNextKey } from "./agent/provider_keys.ts";
 import { maxTokensForModel, REVIEWER_BUDGET } from "./agent/reasoning_budget.ts";
+import { AGENT_DECISION_SCHEMA, isStructuredOutputRejection, responseFormatFor, REVIEW_VERDICT_SCHEMA, structuredOutputModes, type ResponseSchema, type StructuredMode } from "./agent/structured_output.ts";
 import { buildPlannerSystemPrompt, matchedTools, plannerConversation } from "./agent/planner_prompt.ts";
 import { evaluateUserBudget } from "./agent/user_request_budget.ts";
 import { resolveRoutingMode } from "./agent/routing_mode.ts";
@@ -326,6 +327,8 @@ type Candidate = {
   personaEnabled?: boolean;
   /** Machine-parsed calls also ask the provider for a JSON object, when the provider supports it. */
   jsonMode?: boolean;
+  /** The shape this stage's reply must have, sent to the provider with the request. */
+  responseSchema?: ResponseSchema;
 };
 type ReadyCandidate = Candidate & {
   controller: AbortController;
@@ -497,21 +500,24 @@ async function openCandidateOnce(candidate: Candidate, controller: AbortControll
     controller.abort();
   }, timeoutMs);
   try {
-    const requestBody = (jsonMode: boolean, noTools = false) => JSON.stringify({
+    const requestBody = (mode: StructuredMode, noTools = false) => {
+      const responseFormat = responseFormatFor(mode, candidate.responseSchema);
+      return JSON.stringify({
       model: candidate.model.model_identifier,
       messages: outgoingMessages,
       temperature: candidate.temperature,
       max_tokens: candidate.maxTokens,
       stream: true,
       stream_options: { include_usage: true },
-      // A machine-parsed call asks the provider for a JSON object instead of trusting the prompt.
+      // A machine-parsed call asks the provider for the shape instead of trusting the prompt.
       // The prompt alone was not enough: a model that writes a sentence before the object used to
       // cost the whole turn, twice, because the repair goes to the same model.
-      ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
+      ...(responseFormat ? { response_format: responseFormat } : {}),
       // Nothing in this router offers a tool to a model over the wire, so the only lever left when a
       // serving stack refuses its model's own tool call is to state the empty surface out loud.
       ...(noTools ? noToolsBody() : {}),
-    });
+      });
+    };
     // One dispatch point, and the JSON-mode request is a second attempt through the same one: a
     // provider that does not know response_format answers 400, and losing the turn to a capability
     // we only wanted as an improvement would be worse than the drift it prevents.
@@ -520,12 +526,17 @@ async function openCandidateOnce(candidate: Candidate, controller: AbortControll
     // fetch here would be a second place the persona layer, the headers and the body builder could
     // drift apart.
     let noToolsRetryUsed = false;
-    for (const jsonMode of candidate.jsonMode === true ? [true, false] : [false]) {
+    // The structured-output ladder: ask for the schema, then for a bare JSON object, then for
+    // nothing. It only ever degrades, and it always ends at a plain request, so a provider with no
+    // structured output support still gets its attempt instead of losing the candidate.
+    let structuredMode: StructuredMode = "none";
+    for (const mode of structuredOutputModes(candidate.jsonMode, candidate.responseSchema)) {
+      structuredMode = mode;
       for (;;) {
         response = await fetch(candidate.endpoint, {
           method: "POST",
           headers: { "Authorization": `Bearer ${candidate.apiKey}`, "Content-Type": "application/json", "Accept": "text/event-stream, application/json" },
-          body: requestBody(jsonMode, noToolsRetryUsed),
+          body: requestBody(mode, noToolsRetryUsed),
           signal: controller.signal,
           redirect: "error",
         });
@@ -543,13 +554,14 @@ async function openCandidateOnce(candidate: Candidate, controller: AbortControll
         }
         break;
       }
-      if (response.ok || response.status !== 400 || !jsonMode) break;
+      if (response.ok || mode === "none") break;
       const probe = await response.clone().text().catch(() => "");
-      if (!/response_format|json_object|json mode/i.test(probe)) break;
+      if (!isStructuredOutputRejection(response.status, probe)) break;
     }
     if (!response || !response.ok || !response.body) {
       const body = await response?.text().catch(() => "") ?? "";
-      throw new Error(`provider_http_${response?.status ?? 0}${body ? `: ${body.slice(0, 300)}` : ""}`);
+      // The mode is named in the failure so a refused shape is never mistaken for a dead provider.
+      throw new Error(`provider_http_${response?.status ?? 0}${body ? `: ${body.slice(0, 300)}` : ""}${structuredMode === "none" ? "" : ` (asked for ${structuredMode})`}`);
     }
     let readyCandidate: ReadyCandidate | null = null;
     const iterator = readOpenAiResponse(response, (inputTokens, outputTokens, providerCostEgp, reasoningTokens) => {
@@ -3917,6 +3929,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         requestMessages,
         personaEnabled: false,
         jsonMode: true,
+        responseSchema: AGENT_DECISION_SCHEMA,
         temperature: 0.1,
         // A reasoning model spends output tokens thinking before it answers, and that
         // thinking counts against this budget. Measured: the same prompt scored 0/4 at
@@ -3992,6 +4005,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                 requestMessages: repairMessages,
                 personaEnabled: false,
                 jsonMode: true,
+                responseSchema: AGENT_DECISION_SCHEMA,
                 temperature: 0.1,
                 maxTokens: maxTokensForModel(baseCandidate.model.model_identifier, agentPlannerMaxTokens),
                 inputTokens: 0,
@@ -4859,6 +4873,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           const candidate: Candidate = {
             ...baseCandidate,
             requestMessages,
+            usageStepKey: "summarizer",
             temperature: 0.1,
             maxTokens: Math.min(1800, Math.max(256, maxTokens)),
             inputTokens: 0,
@@ -4969,7 +4984,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         for (const pool of skipModelReview ? [] : reviewerPools) {
           for (const baseCandidate of pool.candidates) {
             if (agentCancellationObserved || await checkAgentCancellation()) { agentCancellationObserved = true; break; }
-            const candidate: Candidate = { ...baseCandidate, requestMessages: providerMessagesForModel(reviewMessages, []), temperature: 0, maxTokens: maxTokensForModel(baseCandidate.model.model_identifier, REVIEWER_BUDGET), inputTokens: 0, outputTokens: 0, personaEnabled: false };
+            const candidate: Candidate = { ...baseCandidate, requestMessages: providerMessagesForModel(reviewMessages, []), usageStepKey: "reviewer", temperature: 0, maxTokens: maxTokensForModel(baseCandidate.model.model_identifier, REVIEWER_BUDGET), inputTokens: 0, outputTokens: 0, personaEnabled: false, jsonMode: true, responseSchema: REVIEW_VERDICT_SCHEMA };
             const collectedStep = await collectStep(candidate, pool.timeoutMs, 2000);
             const ready = collectedStep.ready;
             const collected = collectedStep.collected;
@@ -4989,7 +5004,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                 step: "verify",
                 reason: "invalid_reviewer_verdict",
                 modelIdentifier: ready.model.model_identifier,
-                detail: `reviewer reply: ${collected.content.replace(/\s+/g, " ").trim().slice(0, 200)}`,
+                detail: `reviewer reply (finish_reason=${ready.finishReason ?? "none"}): ${collected.content.replace(/\s+/g, " ").trim().slice(0, 200)}`,
               });
               await recordAttempt(ready, "error", Date.now() - ready.startedAtMs, "invalid_reviewer_verdict", "Reviewer did not return the required JSON verdict.");
               invalidReviewerVerdicts += 1;
@@ -5029,7 +5044,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         for (const pool of summarizerPools) {
           for (const baseCandidate of pool.candidates) {
             if (await checkAgentCancellation()) { agentCancellationObserved = true; break; }
-            const candidate: Candidate = { ...baseCandidate, requestMessages: providerMessagesForModel(revisionMessages, []), temperature: 0.1, maxTokens: Math.min(1800, Math.max(256, maxTokens)), inputTokens: 0, outputTokens: 0 };
+            const candidate: Candidate = { ...baseCandidate, requestMessages: providerMessagesForModel(revisionMessages, []), usageStepKey: "reviewer-revision", temperature: 0.1, maxTokens: Math.min(1800, Math.max(256, maxTokens)), inputTokens: 0, outputTokens: 0 };
             const collectedStep = await collectStep(candidate, pool.timeoutMs, 8000);
             const ready = collectedStep.ready;
             const collected = collectedStep.collected;

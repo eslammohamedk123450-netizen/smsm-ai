@@ -1,4 +1,7 @@
 import { parseAgentDecision, runAgentLoop, type AgentTool } from "./orchestrator.ts";
+import { AGENT_DECISION_SCHEMA, isStructuredOutputRejection, responseFormatFor, REVIEW_VERDICT_SCHEMA, structuredOutputModes, type ResponseSchema, type StructuredMode } from "./structured_output.ts";
+import { parseReviewerVerdict } from "./review_verdict.ts";
+import { isIncompleteStreamError } from "../openai_compat_stream.ts";
 import { offeredSkillIds, plannerSkillTools } from "./skill_tools.ts";
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput } from "./tool_registry.ts";
 
@@ -384,4 +387,69 @@ Deno.test("a vault ask reaches the planner as vault tools, and a password questi
     const names = plannerSkillTools(text).map((tool) => tool.name);
     assertEqual(names.filter((name) => name.startsWith("vault.")).length, 0, `the vault door must not steal another family's message: ${text}`);
   }
+});
+
+/**
+ * The provider's answer to one request shape, as the handler reads it: a status and the body it
+ * would put in the error. This mirrors openCandidateOnce's ladder without a network.
+ */
+function walkStructuredModes(schema: ResponseSchema | undefined, jsonMode: boolean, provider: (mode: StructuredMode) => { status: number; body: string }): { attempted: StructuredMode[]; served: StructuredMode | null } {
+  const attempted: StructuredMode[] = [];
+  for (const mode of structuredOutputModes(jsonMode, schema)) {
+    attempted.push(mode);
+    const answer = provider(mode);
+    if (answer.status >= 200 && answer.status < 300) return { attempted, served: mode };
+    if (mode === "none") break;
+    if (!isStructuredOutputRejection(answer.status, answer.body)) break;
+  }
+  return { attempted, served: null };
+}
+
+Deno.test("a provider with no structured output support still gets its attempt", () => {
+  // Neither response_format nor the schema exists on this gateway: it refuses both with 400.
+  const walk = walkStructuredModes(REVIEW_VERDICT_SCHEMA, true, (mode) =>
+    mode === "none" ? { status: 200, body: "" } : { status: 400, body: "Unsupported parameter: response_format" });
+  assertEqual(walk.attempted.join(","), "json_schema,json_object,none", "the ladder degrades in one direction only");
+  assertEqual(walk.served, "none", "the plain request is the attempt the candidate gets instead of being dropped");
+});
+
+Deno.test("a provider that rejects the schema falls back to a bare JSON object", () => {
+  const walk = walkStructuredModes(REVIEW_VERDICT_SCHEMA, true, (mode) =>
+    mode === "json_schema" ? { status: 422, body: '{"error":"json_schema is not supported for this model"}' } : { status: 200, body: "" });
+  assertEqual(walk.attempted.join(","), "json_schema,json_object", "the schema refusal is answered with less, not with a lost candidate");
+  assertEqual(walk.served, "json_object", "the second shape serves the attempt");
+});
+
+Deno.test("a failure that is not about the shape is the candidate's failure, not the ladder's", () => {
+  // A 400 about the model or the key must not be re-sent three times: the stage moves on instead.
+  const walk = walkStructuredModes(REVIEW_VERDICT_SCHEMA, true, () => ({ status: 400, body: "invalid model identifier" }));
+  assertEqual(walk.attempted.join(","), "json_schema", "an unrelated 400 ends the ladder at the first shape");
+  assertEqual(walk.served, null, "nothing was served");
+  // A 500 is never a shape refusal, whatever it says.
+  assertEqual(isStructuredOutputRejection(500, "response_format unsupported"), false, "a server error is not a shape refusal");
+  assertEqual(isStructuredOutputRejection(400, "response_format unsupported"), true, "a 400 naming the shape is one");
+});
+
+Deno.test("the shapes asked for are the shapes the stages parse", () => {
+  const reviewFormat = responseFormatFor("json_schema", REVIEW_VERDICT_SCHEMA) as { type: string; json_schema: { name: string; strict: boolean; schema: Record<string, unknown> } };
+  assertEqual(reviewFormat.type, "json_schema", "the reviewer asks for a schema, not a JSON blob");
+  assertEqual(reviewFormat.json_schema.name, "review_verdict", "the shape is named");
+  assertEqual(reviewFormat.json_schema.strict, true, "the reviewer's shape is strict: both fields are required");
+  const decisionFormat = responseFormatFor("json_schema", AGENT_DECISION_SCHEMA) as { json_schema: { strict: boolean } };
+  assertEqual(decisionFormat.json_schema.strict, false, "the planner's shape is not strict: its fields depend on the action");
+  assertEqual(responseFormatFor("none", REVIEW_VERDICT_SCHEMA), null, "the last rung asks for nothing");
+  assertEqual(structuredOutputModes(false, undefined).join(","), "none", "a call with no shape is a plain call");
+});
+
+Deno.test("a clean finish that answers in prose is a shape failure, not a cut stream", () => {
+  // What the reviewer did tonight at 227 of 1400 tokens with finish_reason stop.
+  const prose = "The draft is fine. It lists the vault contents correctly and I approve it.";
+  assertEqual(parseReviewerVerdict(prose), null, "prose holds no verdict, so the stage moves to the next candidate");
+  assertEqual(isIncompleteStreamError(new Error(prose)), false, "and it is not a stream that closed early");
+  // The shape the request now asks for parses on the first try.
+  const shaped = JSON.stringify({ verdict: "approved", feedback: "counts match the evidence" });
+  const parsed = parseReviewerVerdict(shaped);
+  assertEqual(parsed?.verdict, "approved", "the constrained reply is read without repair");
+  // A cut stream is still its own thing and is retried, not reviewed.
+  assertEqual(isIncompleteStreamError(new Error("provider_stream_incomplete: stream closed before a completion marker")), true, "a cut stream keeps its own signature");
 });
