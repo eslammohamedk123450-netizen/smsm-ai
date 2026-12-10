@@ -133,21 +133,29 @@ export function redactForLog(value: unknown, maxLength: number): string | null {
     .slice(0, maxLength);
 }
 
-/** The row written whenever the sentence is shown: enough to identify the cause without reproducing it. */
+/**
+ * The row written whenever the sentence is shown: enough to identify the cause without reproducing it.
+ *
+ * The keys are the table's own column names, `reason` and `detail`. They were `error_summary` and
+ * `error_detail`, which the table does not have, so every insert was rejected for a missing NOT NULL
+ * `reason` and nothing but a console line said so: the table stayed empty while every withheld turn
+ * in the product believed it had left a cause behind. The test below reads the migration and fails if
+ * this object and the table ever disagree again.
+ */
 export function turnFailureRow(input: TurnFailure): {
   request_id: string | null;
   step: string;
   model_identifier: string | null;
-  error_summary: string;
-  error_detail: string | null;
+  reason: string;
+  detail: string | null;
   raw_excerpt: string | null;
 } {
   return {
     request_id: input.requestId ? String(input.requestId).slice(0, 120) : null,
     step: String(input.step || "turn").slice(0, 40),
     model_identifier: input.modelIdentifier ? String(input.modelIdentifier).slice(0, 200) : null,
-    error_summary: String(input.reason || "unknown").slice(0, 100),
-    error_detail: redactForLog(input.detail, MAX_DETAIL),
+    reason: String(input.reason || "unknown").slice(0, 100),
+    detail: redactForLog(input.detail, MAX_DETAIL),
     raw_excerpt: redactForLog(input.rawExcerpt, MAX_RAW),
   };
 }

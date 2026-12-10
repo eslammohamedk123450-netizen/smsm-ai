@@ -1282,12 +1282,28 @@ async function handleRequest(req: Request): Promise<Response> {
    */
   const recordTurnFailure = async (failure: TurnFailure): Promise<void> => {
     const row = turnFailureRow(failure);
+    // The conversation column is a uuid in the table and the id arrives from the request untyped, so
+    // an id that is not one is dropped rather than allowed to fail the whole row. A missing
+    // conversation is a smaller loss than a missing cause.
+    const safeConversationId = conversationId && uuidPattern.test(conversationId) ? conversationId : null;
     const { error } = await supabase.from("suly_turn_failures").insert({
       ...row,
       user_id: user.id,
-      conversation_id: conversationId,
+      conversation_id: safeConversationId,
     });
-    if (error) console.error("Could not persist turn failure cause:", error.message, "|", row.error_summary, "|", row.step);
+    if (!error) return;
+    console.error("Could not persist turn failure cause:", error.message, "|", row.reason, "|", row.step);
+    // The reason code matters more than the detail. If the full row is refused, the smallest row the
+    // table cannot refuse is written instead, so a withheld turn is never left with no durable reason
+    // at all: that is how a whole night of refusals left the table empty and nothing able to say why.
+    const { error: minimalError } = await supabase.from("suly_turn_failures").insert({
+      request_id: row.request_id,
+      user_id: user.id,
+      conversation_id: safeConversationId,
+      step: row.step,
+      reason: row.reason,
+    });
+    if (minimalError) console.error("Could not persist the minimum turn failure row either:", minimalError.message, "|", row.reason, "|", row.step);
   };
   /**
    * The answer a person reads when anything fails inside the turn: one sentence, no cause, and the
@@ -4688,7 +4704,7 @@ ${evidenceDigest}`]
             step: "verify",
             reason: WITHHELD_CODES.figure_guard,
             modelIdentifier: summarizerCandidateUsed?.model.model_identifier ?? null,
-            detail: `figures=${figureCheck.figures.join(",") || "none"} supported=${figureCheck.supported.join(",") || "none"}`,
+            detail: `workspace=${workspaceId ?? "none"} figures=${figureCheck.figures.join(",") || "none"} supported=${figureCheck.supported.join(",") || "none"}`,
             rawExcerpt: content,
           });
           content = WITHHELD_TEXT;
@@ -4837,7 +4853,7 @@ ${evidenceDigest}`]
           step: "verify",
           reason: WITHHELD_CODES.reviewer,
           modelIdentifier: reviewerCandidateUsed?.model.model_identifier ?? null,
-          detail: reviewFeedback || null,
+          detail: `workspace=${workspaceId ?? "none"} ${reviewFeedback || ""}`.trim(),
           rawExcerpt: content,
         });
         content = WITHHELD_TEXT;

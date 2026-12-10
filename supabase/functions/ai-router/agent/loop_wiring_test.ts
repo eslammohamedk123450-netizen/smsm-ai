@@ -107,3 +107,24 @@ Deno.test("wiring: a workspace a dying turn left open is closed, and a retried t
   check(text.includes('.eq("metadata->>user_message_id", retriedMessageId)'), "a retried message does not supersede its previous attempt");
   check(text.includes('supersedeOlder().lt("updated_at", staleWorkspaceCutoff(Date.now()))'), "a row whose retry never came is never closed");
 });
+
+Deno.test("wiring: a withheld turn always leaves a durable reason, even when the full row is refused", async () => {
+  const text = await source();
+  // Both withheld branches write the code, and both name the workspace the row belongs to.
+  for (const code of ["WITHHELD_CODES.figure_guard", "WITHHELD_CODES.reviewer"]) {
+    const at = text.indexOf(`reason: ${code},`);
+    check(at > 0, `${code} is not written to a cause row`);
+    const before = text.slice(Math.max(0, at - 400), at);
+    check(before.includes("await recordTurnFailure({"), `${code} names a cause without writing the row`);
+  }
+  check(text.includes("workspace=${workspaceId ?? \"none\"} figures="), "the figure refusal row does not name its workspace");
+  check(text.includes("workspace=${workspaceId ?? \"none\"} ${reviewFeedback || \"\"}"), "the reviewer refusal row does not name its workspace");
+  // The last resort: if the full row is refused, the code still lands.
+  const fallback = text.indexOf("Could not persist the minimum turn failure row either:");
+  check(fallback > 0, "a refused cause row is dropped without a second attempt");
+  const block = text.slice(text.indexOf("const recordTurnFailure"), fallback);
+  check(block.includes("reason: row.reason,"), "the fallback row does not carry the reason code");
+  const inserts = (text.match(/await supabase\.from\("suly_turn_failures"\)\.insert\(\{/g) ?? []).length;
+  check(inserts >= 2, "the fallback is named but never awaited, so a refused row is still lost");
+  check(block.includes('uuidPattern.test(conversationId) ? conversationId : null'), "an untyped conversation id can still fail the whole row");
+});

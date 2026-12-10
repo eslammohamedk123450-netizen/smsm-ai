@@ -160,8 +160,8 @@ Deno.test("the cause row identifies the failure without reproducing it", () => {
   assertEquals(row.request_id, "req-123");
   assertEquals(row.step, "serve");
   assertEquals(row.model_identifier, "openai/gpt-4o-mini");
-  assertEquals(row.error_summary, "model_no_response");
-  assertEquals(row.error_detail, "429 rate limited after 3 attempts");
+  assertEquals(row.reason, "model_no_response");
+  assertEquals(row.detail, "429 rate limited after 3 attempts");
   assert(row.raw_excerpt?.startsWith("Sure! Here is the answer"), "the model's own words were not kept");
 });
 
@@ -188,7 +188,32 @@ Deno.test("long output is cut, never dumped", () => {
     detail: "x".repeat(5000),
     rawExcerpt: "y".repeat(5000),
   });
-  assertEquals(row.error_detail?.length, 300);
+  assertEquals(row.detail?.length, 300);
   assertEquals(row.raw_excerpt?.length, 400);
   assertEquals(redactForLog("", 300), null);
+});
+
+Deno.test("the cause row uses the table's own column names", async () => {
+  // The row was built with error_summary and error_detail, which the table does not have, and the
+  // insert was refused for a missing NOT NULL reason while only a console line said so: the table
+  // stayed empty through every withheld turn. This test reads the migration and fails on any drift.
+  const sql = await Deno.readTextFile(new URL("../../migrations/20261210120000_turn_failures.sql", import.meta.url));
+  const table = sql.slice(sql.indexOf("create table if not exists public.suly_turn_failures"), sql.indexOf(");", sql.indexOf("create table if not exists public.suly_turn_failures")));
+  const columns = table.split("\n")
+    .map((line) => line.trim())
+    .filter((line) => /^[a-z_]+\s+(uuid|text|timestamptz)/.test(line))
+    .map((line) => line.split(/\s+/)[0]);
+  assert(columns.length >= 8, `the migration did not parse: ${columns.join(",")}`);
+  const required = table.split("\n")
+    .map((line) => line.trim())
+    .filter((line) => /^[a-z_]+\s+(uuid|text|timestamptz)/.test(line) && line.includes("not null") && !line.includes("default"))
+    .map((line) => line.split(/\s+/)[0]);
+  const row = turnFailureRow({ requestId: "r", step: "verify", reason: "figure_unsupported", detail: "d", rawExcerpt: "x" });
+  const written = new Set(Object.keys(row).concat(["user_id", "conversation_id"]));
+  for (const key of written) {
+    assert(columns.includes(key), `the row writes ${key}, which the table does not have`);
+  }
+  for (const column of required) {
+    assert(written.has(column), `the table requires ${column} and the row does not write it`);
+  }
 });
