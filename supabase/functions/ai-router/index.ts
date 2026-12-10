@@ -248,6 +248,10 @@ function corsHeadersFor(req: Request): Record<string, string> {
   return corsHeadersForRequest(req, Deno.env.get("WEB_CORS_ORIGIN") ?? "");
 }
 const activeAiClaims = new WeakMap<Request, { supabase: any; requestId: string; userId: string }>();
+// The workspace a request owns, so the serve-level catch can close the row it started. The turn's
+// own terminal writes are all on the success path; without this, an unhandled failure or a client
+// cancellation leaves a row in `retrying` with no `completed_at` and nothing to settle it.
+const activeWorkspaces = new WeakMap<Request, { supabase: any; workspaceId: string }>();
 
 type ChatRole = "system" | "user" | "assistant";
 type ChatMessage = { role: ChatRole; content: string };
@@ -2944,6 +2948,27 @@ async function handleRequest(req: Request): Promise<Response> {
     } else workspaceId = String(workspaceRow.id);
     if (existingWorkspaceId && workspaceId !== existingWorkspaceId) {
       throw new Error("Durable Agent workspace identity changed during retry.");
+    }
+    activeWorkspaces.set(req, { supabase, workspaceId });
+    // A retried turn reuses its row by request_id, so a second row for the same user message means
+    // the first invocation died and this request is its successor. That earlier row is a dead
+    // attempt, not a live one, and nothing in the turn will ever settle it. It is closed here and
+    // named, so nothing that counts workspaces or waits on one waits forever. The same-message rule
+    // catches a retry that lands seconds later; the age rule catches a row whose retry never came.
+    if (conversationId) {
+      const supersedeOlder = () => supabase.from("agent_workspaces").update({
+        status: "failed",
+        final_result: supersededFinalResult(workspaceId as string),
+        completed_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      }).eq("conversation_id", conversationId).neq("id", workspaceId).is("completed_at", null);
+      const retriedMessageId = typeof body.user_message_id === "string" && uuidPattern.test(body.user_message_id) ? body.user_message_id : null;
+      if (retriedMessageId) {
+        const { error: supersedeError } = await supersedeOlder().eq("metadata->>user_message_id", retriedMessageId);
+        if (supersedeError) console.error("Could not supersede the previous attempt's workspace:", supersedeError.message);
+      }
+      const { error: staleError } = await supersedeOlder().lt("updated_at", staleWorkspaceCutoff(Date.now()));
+      if (staleError) console.error("Could not close stale workspaces:", staleError.message);
     }
   
     const agentLoopCheckpointSteps = executionMode === "agent" && splitParts.length === 1
@@ -5746,6 +5771,21 @@ Deno.serve(async (req: Request) => {
       if (error) console.error("Could not finalize unhandled AI request:", error.message);
       activeAiClaims.delete(req);
     }
+    // A workspace this request owned is closed here if it is still open. The turn's own terminal
+    // writes are all on the success path, so an unhandled failure or a client cancellation otherwise
+    // leaves a row in `retrying` with no `completed_at` and nothing to settle it. `completed_at is
+    // null` keeps this idempotent: a row that already closed is never touched.
+    const strandedWorkspace = activeWorkspaces.get(req);
+    if (strandedWorkspace) {
+      const { error: workspaceCloseError } = await strandedWorkspace.supabase.from("agent_workspaces").update({
+        status: "failed",
+        final_result: strandedFinalResult(clientCancelled, safeOperationalSummary(error instanceof Error ? error.message : String(error), 240)),
+        completed_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      }).eq("id", strandedWorkspace.workspaceId).is("completed_at", null);
+      if (workspaceCloseError) console.error("Could not close the workspace of a failed turn:", workspaceCloseError.message);
+      activeWorkspaces.delete(req);
+    }
     console.error("Unhandled ai-router error:", {
       request_id: claim?.requestId ?? null,
       error_name: error instanceof Error ? error.name : "UnknownError",
@@ -5789,6 +5829,7 @@ import { productChoices } from "./agent/product_choices.ts";
 import { chatRouteCanWrite, deliveredFile, deliverViaSkill, fileRouteInstruction, guardFileClaims, hasSandboxLink, isArabic, removeSandboxLinks, requestedFileKind, type RealFile } from "./file_delivery.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
 import { buildEvidenceDigest } from "./agent/evidence_digest.ts";
+import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from "./agent/workspace_lifecycle.ts";
 import { answerFreshnessDate, asksForFigure, liveFactFigureDate, liveFactNewestEvidence, liveFactRetry, newestSubjectFigure, type LiveRetryPlan } from "./agent/live_retry.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { isToolCallRejection, noToolsBody, withNoToolsInstruction } from "./agent/provider_retry.ts";

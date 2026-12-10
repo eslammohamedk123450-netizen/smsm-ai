@@ -94,3 +94,16 @@ Deno.test("wiring: an unusable reviewer reply leaves a readable cause without co
     "the cause row carries no sample of what the reviewer said, so malformed and truncated cannot be told apart",
   );
 });
+
+Deno.test("wiring: a workspace a dying turn left open is closed, and a retried turn supersedes it", async () => {
+  const text = await source();
+  const created = text.indexOf("workspaceId = String(workspaceRow.id)");
+  const registered = text.indexOf("activeWorkspaces.set(req, { supabase, workspaceId })");
+  check(created > 0 && registered > created, "the workspace is not registered for the serve-level close");
+  const close = text.indexOf('final_result: strandedFinalResult(clientCancelled,');
+  check(close > 0, "an unhandled failure leaves the workspace row open");
+  check(text.includes('.eq("id", strandedWorkspace.workspaceId).is("completed_at", null)'), "the close can overwrite a row that already finished");
+  // The retry that replaced a dead attempt names it, so the dead row is not left retrying forever.
+  check(text.includes('.eq("metadata->>user_message_id", retriedMessageId)'), "a retried message does not supersede its previous attempt");
+  check(text.includes('supersedeOlder().lt("updated_at", staleWorkspaceCutoff(Date.now()))'), "a row whose retry never came is never closed");
+});
