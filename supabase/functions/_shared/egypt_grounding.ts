@@ -299,6 +299,17 @@ function dateRank(snippet: string): number {
   return Number(match[3]) * 10000 + month * 100 + Number(match[1]);
 }
 
+/** Days between a snippet's own date (yyyymmdd rank) and now; -1 when there is no date. */
+function ageInDays(rank: number, now: Date): number {
+  if (!rank) return -1;
+  const year = Math.floor(rank / 10000);
+  const month = Math.floor((rank % 10000) / 100);
+  const day = rank % 100;
+  const then = Date.UTC(year, month - 1, day);
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  return Math.round((today - then) / 86400000);
+}
+
 const PRICE_IN_TEXT = /\d{2,5}\s*(?:جنيه|جنية|جنيها|جنيهًا|EGP|LE)/iu;
 
 export async function egyptPriceSearch(query: string, apiKey: string, fetchImpl: EgyptFetchLike = fetch): Promise<EgyptPriceHit[]> {
@@ -404,6 +415,13 @@ export async function buildEgyptGrounding(input: {
   if (intent.kind === "price") {
     const hits = await egyptPriceSearch(intent.query, input.tavilyKey ?? "", fetchImpl);
     if (!hits.length) return null;
+    // When everything found is weeks old, the age is the point: say it, do not
+    // leave the person to notice the date and work out what it means.
+    const freshest = hits.find((hit) => snippetDate(hit.snippet));
+    const freshestAge = freshest ? ageInDays(dateRank(freshest.snippet), new Date()) : -1;
+    const staleEvidenceLines = freshest && freshestAge > 21
+      ? [`أحدث تاريخ ظاهر في المقتطفات هو ${snippetDate(freshest.snippet)}، يعني مش من النهاردة. قول الرقم زي ما هو، وبعده قول إن ده أحدث سعر متاح ليك من التاريخ اللي ظاهر قدامك.`]
+      : [];
     const block = [
       "## بيانات مصر (أسعار من بحث حي، دي مقتطفات من مواقع مصرية، انقل الرقم مع مصدره)",
       ...hits.map((hit, index) => {
@@ -414,6 +432,7 @@ export async function buildEgyptGrounding(input: {
       "لو الأرقام مختلفة بين المصادر، قول إن الأرقام مختلفة واذكر المدى مع اسم الموقع مرة واحدة.",
       "ولو مفيش رقم خالص في المقتطفات، ساعتها بس قول إنك مش لاقيه دلوقتي واعرض تدور — ومتقولش سعر من دماغك.",
       "لو المقتطف فيه تاريخ مش النهاردة، قول الرقم ومعاه تاريخه، ومتقولش إنه سعر النهاردة. ولو مفيش تاريخ في المقتطف، قول اسم الموقع بس ومتقولش تاريخ من عندك.",
+      ...staleEvidenceLines,
       "اكتب الرقم بالمصري: «270 جنيه»، مش «270 جنيهًا». وما تكتبش «بدل 280» من غير ما تقول بدل إيه، وما تخلطش مصدرين في رقم واحد.",
     ].join("\n");
     return { block, sources: hits.map((hit) => hit.url), kind: "price" };

@@ -210,3 +210,46 @@ Deno.test("price block: the snippet's own date travels with the number", async (
   // Freshest first, so a 2024 article cannot lead the block.
   assert(block.indexOf("29 أبريل 2026") < block.indexOf("18 ديسمبر 2024"), "the fresher source must come first");
 });
+
+const ARABIC_MONTHS_LIST = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
+
+function todayInArabic(): string {
+  const now = new Date();
+  return `${now.getUTCDate()} ${ARABIC_MONTHS_LIST[now.getUTCMonth()]} ${now.getUTCFullYear()}`;
+}
+
+Deno.test("price block: when everything found is weeks old, the answer says how old", async () => {
+  const grounding = await buildEgyptGrounding({
+    text: "بكام كيلو اللحمة النهاردة في مصر؟",
+    tavilyKey: "test-key",
+    fetchImpl: fakeFetch({
+      tavily: {
+        results: [
+          { title: "سعر اللحوم", content: "سعر كيلو الكندوز اليوم الأربعاء 29 أبريل 2026 هو 369 جنيهًا", url: "https://daralmaref.com/News/2505186.aspx" },
+        ],
+      },
+    }),
+  });
+  assert(grounding?.kind === "price", "the price block must be built");
+  assert(
+    grounding!.block.includes("أحدث تاريخ ظاهر في المقتطفات هو 29 أبريل 2026"),
+    "stale evidence must be named as the newest available, with its date",
+  );
+  assert(grounding!.block.includes("قول الرقم زي ما هو"), "the number still comes first, the age follows it");
+});
+
+Deno.test("price block: evidence dated today carries no staleness line", async () => {
+  const grounding = await buildEgyptGrounding({
+    text: "بكام كيلو اللحمة النهاردة في مصر؟",
+    tavilyKey: "test-key",
+    fetchImpl: fakeFetch({
+      tavily: {
+        results: [
+          { title: "سعر اللحوم", content: `سعر كيلو الكندوز اليوم ${todayInArabic()} هو 369 جنيهًا`, url: "https://daralmaref.com/News/2505186.aspx" },
+        ],
+      },
+    }),
+  });
+  assert(grounding?.kind === "price", "the price block must be built");
+  assert(!grounding!.block.includes("أحدث تاريخ ظاهر"), "fresh evidence must not be hedged");
+});
