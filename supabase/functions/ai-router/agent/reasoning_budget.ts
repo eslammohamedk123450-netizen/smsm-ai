@@ -1,0 +1,61 @@
+// supabase/functions/ai-router/agent/reasoning_budget.ts
+//
+// Output token budget by model class.
+//
+// Measured on 2026-12-10: the same four-part probe scored 0/4 on six rows at
+// max_tokens 200 and 4/4 on every one of them at 900. Those rows spend tokens
+// thinking before they answer, and the thinking counts against the output budget, so
+// a budget sized for the answer alone cuts them off mid-thought and returns nothing.
+// That made good models look broken, and it poisoned the measurements taken with the
+// small budget.
+//
+// So the budget is a floor per class, not one global number:
+//   * a reasoning model gets at least 1400 output tokens for a JSON decision, because
+//     the probe alone spent up to 648 and a real planner prompt thinks longer;
+//   * any model gets at least 900 for a JSON decision, because that is the smallest
+//     budget at which every measured row produced a complete answer;
+//   * a request that asks for more than the floor keeps its own number.
+
+/** Smallest budget at which every measured row produced a complete answer. */
+export const JSON_DECISION_FLOOR = 900;
+
+/** Floor for a model that spends output tokens thinking before it answers. */
+export const REASONING_FLOOR = 1400;
+
+/**
+ * Rows measured burning output tokens before their answer. Matched on the identifier
+ * as the providers spell it, so the rule survives a provider adding a version.
+ */
+const REASONING_PATTERNS: RegExp[] = [
+  /gpt-oss-120b/i,
+  /gpt-oss-safeguard/i,
+  /reasoning/i,
+  /nemotron-3-ultra/i,
+  /nemotron-3\.5-lightning/i,
+  /muse-ember/i,
+  /recursive\/flint/i,
+  /deepseek-v4/i,
+  /mimo-v2/i,
+  /(^|[/-])r1([-.@]|$)/i,
+  /thinking/i,
+];
+
+export function isReasoningModel(modelIdentifier: string | null | undefined): boolean {
+  if (!modelIdentifier) return false;
+  return REASONING_PATTERNS.some((pattern) => pattern.test(modelIdentifier));
+}
+
+/**
+ * The output budget to actually send. `requested` is what the caller worked out; the
+ * floor only ever raises it, so a caller asking for more is never cut down.
+ */
+export function maxTokensForModel(
+  modelIdentifier: string | null | undefined,
+  requested: number,
+  floor: "json_decision" | "none" = "json_decision",
+): number {
+  const safeRequested = Number.isFinite(requested) && requested > 0 ? Math.floor(requested) : JSON_DECISION_FLOOR;
+  if (floor === "none") return safeRequested;
+  const minimum = isReasoningModel(modelIdentifier) ? REASONING_FLOOR : JSON_DECISION_FLOOR;
+  return Math.max(safeRequested, minimum);
+}
