@@ -70,3 +70,23 @@ Deno.test("a key where nothing passed says so instead of implying it works", () 
   assert(text.includes("placed nowhere"), "the person is told plainly");
   assert(text.includes("Nothing will route to it"), "no false impression of capacity");
 });
+
+Deno.test("the sentence says what a model displaced, in the same sentence", () => {
+  const plan = planPlacement([measurement("fast-1", { latencyMs: 120 })], "auto");
+  const text = describePlacement("Groq", "groq-3", plan, 1, [{ role: "chat", identifier: "gemini-3.5-flash-lite" }]);
+  assert(text.includes("Took chat from gemini-3.5-flash-lite"), "the displaced model is named");
+  assert(!text.includes("\n"), "it stays one paragraph, not a second one");
+});
+
+Deno.test("a placement that displaced nothing says nothing about displacement", () => {
+  const plan = planPlacement([measurement("fast-1", { latencyMs: 120 })], "auto");
+  const text = describePlacement("Groq", "groq-3", plan, 1, []);
+  assert(!text.includes("Took"), "no invented displacement");
+});
+
+Deno.test("each placed model carries the measured numbers a sentence needs", () => {
+  const plan = planPlacement([measurement("fast-1", { latencyMs: 140, score: 4 })], "auto");
+  const placed = plan.placements[0];
+  assert(placed.latencyMs === 140, "latency travels with the placement");
+  assert(placed.score === 4, "score travels with the placement");
+});

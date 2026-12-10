@@ -20,7 +20,7 @@
 
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { handleCorsPreflight, withCors } from "../_shared/cors.ts";
-import { describePlacement, planPlacement, type ModelMeasurement, type PlacementMode } from "../_shared/placement.ts";
+import { describePlacement, planPlacement, type DisplacedModel, type ModelMeasurement, type PlacementMode } from "../_shared/placement.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -222,6 +222,30 @@ async function handle(request: Request): Promise<Response> {
     return jsonResponse({ success: false, mode, summary: blocked, placed: [], skipped: plan.skipped }, 200);
   }
 
+  // What each lane was holding before this run. Read before the writes so the sentence
+  // can say what a model displaced, not just where it went.
+  const displaced: DisplacedModel[] = [];
+  const newIdentifiers = new Set(placedIdentifiers);
+  for (const role of ["chat", "planner", "worker", "summarizer"] as const) {
+    if (!plan.placements.some((placement) => placement.roles.includes(role))) continue;
+    const { data: current } = await supabase
+      .from("ai_route_model_assignments")
+      .select("model_id,priority,ai_models(model_identifier)")
+      .eq("route_role", role)
+      .eq("enabled", true)
+      .order("priority", { ascending: true })
+      .limit(20);
+    const rows = (current ?? []) as Array<{ priority?: number; ai_models?: { model_identifier?: string } | null }>;
+    const holder = rows
+      .map((row) => ({
+        priority: Number(row.priority ?? 999),
+        identifier: String(row.ai_models?.model_identifier ?? ""),
+      }))
+      .find((candidate) => candidate.identifier.length > 0 && !newIdentifiers.has(candidate.identifier));
+    if (holder) displaced.push({ role, identifier: holder.identifier });
+  }
+  if (displaced.length) summary = describePlacement(provider.name, keyLabel, plan, measurements.length, displaced);
+
   const placed: string[] = [];
   const removed: string[] = [];
   for (const placement of plan.placements) {
@@ -305,9 +329,22 @@ async function handle(request: Request): Promise<Response> {
     success: placed.length > 0,
     mode,
     summary,
-    placed,
-    removed,
-    skipped: plan.skipped,
+    // Structured fields, so the sentence a person reads can be written from data
+    // rather than parsed out of prose.
+    key: { label: keyLabel, provider_name: provider.name, provider_id: providerId },
+    measured_count: measurements.length,
+    placed_models: plan.placements
+      .filter((placement) => placed.includes(placement.identifier))
+      .map((placement) => ({
+        identifier: placement.identifier,
+        roles: placement.roles,
+        priority: placement.priority,
+        latency_ms: placement.latencyMs,
+        score: placement.score,
+      })),
+    skipped_models: plan.skipped,
+    displaced,
+    held_back: removed,
     notice_id: notice.error ? null : notice.data,
   }, 200);
 }

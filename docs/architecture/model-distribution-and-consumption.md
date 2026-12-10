@@ -103,6 +103,10 @@ OpenRouter الـreasoning طلعت ٠/٤ لما `max_tokens` كان ٢٠٠، و
 من نفس الميزانية، فالميزانية الصغيرة بتقطعها في نص الطريق وترجّع فاضي. يعني الراوتر كان بيخلي
 موديلات كويسة تبان مكسورة، **وكمان لوّث كل قياس اتعمل بميزانية صغيرة قبل كده**.
 
+ونتيجة تانية لازم تتقال: **كل قياس اتعمل بميزانية صغيرة قبل النهاردة مشكوك فيه في اتجاه واحد بس —
+الموديلات بانَت أضعف من حقيقتها، وعمرها ما بانَت أقوى.** مافيش موديل اتحط في مسار لأنه بدا أحسن
+مما هو، لكن في موديلات اتشالت أو اتأخرت لأنها بدت وحشة وهي مش كده.
+
 الحل: أرضية بحسب الصنف (`agent/reasoning_budget.ts`)، والأرضية بترفع بس وماتنزّلش:
 
 | الصنف | الأرضية | ليه |
@@ -117,6 +121,17 @@ OpenRouter الـreasoning طلعت ٠/٤ لما `max_tokens` كان ٢٠٠، و
 `deepseek-v4-flash:free`، `deepseek-v4.1-flash:free`، `mimo-v2.5:free`، `mimo-v2.6-flash:free`.
 اللي **مش** محتاجها: `gemini-3.5-flash-lite`، `gemini-4-hydrogen`، `qwen/qwen3.8-27b`،
 `openai/gpt-oss-20b`، `agnes-3.0-flash` — دي ردت في ٣٥ توكن.
+
+**شكل جملة التأكيد، ومكوّناتها.** الجملة اللي بتتسجل في
+`suly_provider_key_placement_notices` بتبان كده: «Key groq-1 on Groq is live. I measured 5 models and
+placed 3. Answers him: openai/gpt-oss-120b. Bulk work: qwen/qwen3.8-27b, openai/gpt-oss-20b. Left
+out: allam-2-7b (scored 0/4 on the probe). Took chat from gemini-3.5-flash-lite.» آخر جملة هي «اللي
+اتشال»، عشان اللي بيقرا مرة واحدة يعرف إذا كان حاجة شغالة بقت أحسن ولا اتبدلت.
+
+الجملة دي للـrecord. اللي بيوصل للشخص بيتكتب من الحقول مش من تحليل النص، والدالة بترجّع:
+`key{label, provider_name, provider_id}`، `mode`، `measured_count`،
+`placed_models[{identifier, roles[], priority, latency_ms, score}]`،
+`skipped_models[{identifier, reason}]`، `displaced[{role, identifier}]`، `held_back[]`، `notice_id`.
 
 الأرضية اتطبقت في أربع مواضع في الراوتر: مكالمة الـplanner، إصلاح صيغة الـplanner، مخطّط الـDAG،
 والمراجع. الاختبارات في `agent/reasoning_budget.test.ts` بتثبّت الأرقام دي.
@@ -207,6 +222,11 @@ Groq وOpenRouter قاعدين مسجلين وبيخدموا **صفر** مودي
   available and answers nothing. `suly_provider_key_placement_settings` holds the auto/manual switch
   (manual measures and proposes, writes nothing), and `suly_provider_key_placement_notices` holds the
   record. The sentence a person reads goes through his own conversation, not a screen.
+- The admin add-provider path is fixed in the same branch: sync-models used to write four columns
+  ai_models does not have (description, input_price, output_price, fallback_eligible), insert without
+  the id the table has no default for, and upsert on a pair with no unique index. The insert now runs
+  as `suly_service_insert_catalog_models`, one statement that cannot drift from the schema, and
+  discovered rows arrive inert.
 - The output budget is per model class (1.c): 1400 tokens for a thinking model, 900 for the rest, and
   a caller asking for more keeps its number. Measured: the same prompt scored 0/4 at 200 tokens and
   4/4 at 900 on six rows.

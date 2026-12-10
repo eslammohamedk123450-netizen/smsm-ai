@@ -202,30 +202,17 @@ async function insertMissingModels(
   }
   const missing = identifiers.filter((identifier) => !known.has(identifier));
   if (missing.length === 0) return { created: 0, capabilitiesUpdated, failed: null };
-  const rows = missing.map((identifier) => ({
-    provider_id: providerId,
-    name: identifier,
-    model_identifier: identifier,
-    description: null,
-    input_price: 0,
-    output_price: 0,
-    context_window: 32768,
-    // Newly discovered catalog entries are inert until an admin verifies
-    // capabilities, task roles, and explicitly assigns a route.
-    capabilities_json: JSON.stringify({ chat: !NON_CHAT_PATTERN.test(identifier), catalog_discovered: true }),
-    task_roles: [],
-    enabled: false,
-    priority: 50,
-    fallback_eligible: false,
-    routing_group: "disabled",
-    allowed_tiers: ["max"],
-  }));
-  const { error: insertError } = await supabase.from("ai_models").upsert(rows, {
-    onConflict: "provider_id,model_identifier",
-    ignoreDuplicates: true,
+  // The insert lives in the database (suly_service_insert_catalog_models) because the
+  // live ai_models table has no id default and no unique index on
+  // (provider_id, model_identifier), and this function used to write four columns the
+  // table does not have at all. One statement cannot drift from the schema again.
+  // Discovered rows arrive inert: disabled, no roles, routing group disabled.
+  const { data: createdCount, error: insertError } = await supabase.rpc("suly_service_insert_catalog_models", {
+    p_provider_id: providerId,
+    p_identifiers: missing,
   });
   if (insertError) return { created: 0, capabilitiesUpdated, failed: insertError.message };
-  return { created: rows.length, capabilitiesUpdated, failed: null };
+  return { created: Number(createdCount ?? 0), capabilitiesUpdated, failed: null };
 }
 
 async function handleSyncModelsRequest(request: Request): Promise<Response> {

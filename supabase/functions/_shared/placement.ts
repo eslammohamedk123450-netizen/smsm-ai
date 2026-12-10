@@ -40,6 +40,15 @@ export interface Placement {
   priority: number;
   capabilities: Record<string, boolean>;
   reason: string;
+  /** The measured numbers behind the decision, so a sentence can be built from fields. */
+  latencyMs: number;
+  score: number;
+}
+
+/** A model that was holding a lane before this run placed something in it. */
+export interface DisplacedModel {
+  role: RouteRole;
+  identifier: string;
 }
 
 export interface SkippedModel {
@@ -88,6 +97,8 @@ export function planPlacement(measurements: readonly ModelMeasurement[], mode: P
       priority,
       // Only chat is asserted: the probe proves the model answers, nothing else.
       capabilities: { chat: true },
+      latencyMs: measurement.latencyMs,
+      score: measurement.score,
       reason: `${measurement.score}/4 in ${measurement.latencyMs}ms, so ${fast ? "fast enough for the lane a person reads" : usable ? "usable, kept out of the planner lane" : "slow, bulk work only"}`,
     });
   }
@@ -106,6 +117,7 @@ export function describePlacement(
   keyLabel: string,
   plan: PlacementPlan,
   measured: number,
+  displaced: readonly DisplacedModel[] = [],
 ): string {
   if (plan.mode === "manual") {
     return [
@@ -123,5 +135,10 @@ export function describePlacement(
   if (read.length) parts.push(`Answers him: ${read.map((p) => p.identifier).join(", ")}.`);
   if (bulk.length) parts.push(`Bulk work: ${bulk.map((p) => p.identifier).join(", ")}.`);
   if (plan.skipped.length) parts.push(`Left out: ${plan.skipped.map((s) => `${s.identifier} (${s.reason})`).join("; ")}.`);
+  // Same sentence, one clause: what it displaced, so a person reading once knows
+  // whether a working thing got better or got swapped.
+  if (displaced.length) {
+    parts.push(`Took ${displaced.map((d) => `${d.role} from ${d.identifier}`).join(", ")}.`);
+  }
   return parts.join(" ");
 }
