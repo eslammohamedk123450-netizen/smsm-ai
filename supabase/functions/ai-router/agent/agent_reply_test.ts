@@ -44,3 +44,30 @@ Deno.test("an empty completed answer is a plain dead end, not an empty message",
   assertEquals(agentReplyFor({ status: "completed", answer: "   " }), PLAIN_DEAD_END);
   assertEquals(agentReplyFor({ status: "needs_clarification", question: "" }).length > 0, true);
 });
+
+// Rows 28 and 29 of the failure matrix: a connector call that worked and a summary that did not.
+// The existing ending test proves these are plain Egyptian with no internal words, which is not the
+// same as pinning what he reads. A rewrite of either branch could have changed the promise ("I read
+// it but could not summarise it" is very different from "I could not read it") with every test green.
+Deno.test("row 28: a read that worked and a summary that failed says exactly that, and names the toolkit", () => {
+  assertEquals(
+    agentReplyFor({ status: "failed", connectorReadCompleted: true, connectorToolkit: "Gmail" }),
+    "قدرت أقرأ من Gmail، بس ماقدرتش أطلع لك خلاصة موثوقة من اللي رجع. ماقولتش أي حاجة من عندي.",
+  );
+  // With no toolkit named it still says a read happened, and names nothing it cannot name.
+  assertEquals(
+    agentReplyFor({ status: "failed", connectorReadCompleted: true }),
+    "قدرت أقرأ من التطبيق المتصل، بس ماقدرتش أطلع لك خلاصة موثوقة من اللي رجع. ماقولتش أي حاجة من عندي.",
+  );
+});
+
+Deno.test("row 29: a write the connector confirmed and a reply that failed says exactly that", () => {
+  assertEquals(
+    agentReplyFor({ status: "failed", connectorWriteCompleted: true, connectorToolkit: "Gmail" }),
+    "Gmail أكد إن العملية اتنفذت، بس ماقدرتش أكتب لك رد موثوق بعدها.",
+  );
+  assertEquals(
+    agentReplyFor({ status: "failed", connectorWriteCompleted: true }),
+    "التطبيق المتصل أكد إن العملية اتنفذت، بس ماقدرتش أكتب لك رد موثوق بعدها.",
+  );
+});
