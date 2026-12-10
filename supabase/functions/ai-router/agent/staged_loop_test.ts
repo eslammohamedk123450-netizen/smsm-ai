@@ -731,3 +731,98 @@ Deno.test("the same live question with a plan that searched is answered normally
   check(result.status === "answered", `expected an answer, got ${result.status}`);
   check(result.answer.includes("٩٩"), "a searched answer may state the figure");
 });
+
+// Rows 15-19. Five Arabic sentences in one file, each the only thing a person reads when the turn
+// cannot finish. Nothing named any of them, so any rewrite of the block could have changed what he
+// reads with every test still green. The clock and the caps are injectable, so each is pinned on its
+// own branch rather than by waiting for a real timeout.
+const READ_STEP = '{"steps":[{"kind":"skill","skill":"writing.proofread","input":{"text":"اجتماع بكرة"},"why":"التلخيص"}]}';
+
+Deno.test("row 16: the wall clock that has already run out says nothing was done", async () => {
+  const { model, calls } = scripted({ understand: UNDERSTOOD, plan: READ_STEP });
+  const skills = surface();
+  const result = await runStagedLoop({
+    request: "لخص لي اجتماع بكرة",
+    skills: skills.skills,
+    model,
+    skillContext: ctx,
+    caps: { wallClockMs: 0 },
+  });
+  check(result.status === "failed" && result.reason === "timed_out", `got ${result.status}/${result.reason}`);
+  check(result.answer.startsWith("الوقت خلص قبل ما أبدأ. ما اتعملش أي حاجة."), `wrong sentence: ${result.answer}`);
+  check(calls.length === 0, "the model was called after the clock had already run out");
+  check(result.ledger.length === 0, "something was recorded as done with no time to do it");
+});
+
+Deno.test("row 15: the wall clock that runs out mid-turn says what it got to", async () => {
+  let clock = 0;
+  const { model } = scripted({ understand: UNDERSTOOD, plan: READ_STEP }, {
+    onCall: (call) => { if (call.stage === "plan") clock = 10_000; },
+  });
+  const skills = surface();
+  const result = await runStagedLoop({
+    request: "لخص لي اجتماع بكرة",
+    skills: skills.skills,
+    model,
+    skillContext: ctx,
+    caps: { wallClockMs: 500 },
+    now: () => clock,
+  });
+  check(result.status === "failed" && result.reason === "timed_out", `got ${result.status}/${result.reason}`);
+  check(result.answer.startsWith("الوقت خلص في نص الشغل."), `wrong sentence: ${result.answer}`);
+  check(skills.calls.length === 0, "a step ran after the clock ran out");
+});
+
+Deno.test("row 17: the action cap names the cap and stops before the step that would exceed it", async () => {
+  const { model } = scripted({
+    understand: UNDERSTOOD,
+    plan: '{"steps":[{"kind":"skill","skill":"writing.proofread","input":{"text":"أ"},"why":"الأولى"},{"kind":"skill","skill":"writing.proofread","input":{"text":"ب"},"why":"التانية"}]}',
+  });
+  const skills = surface();
+  const result = await runStagedLoop({
+    request: "لخص لي حاجتين",
+    skills: skills.skills,
+    model,
+    skillContext: ctx,
+    caps: { actions: 1 },
+  });
+  check(result.status === "failed" && result.reason === "action_cap", `got ${result.status}/${result.reason}`);
+  check(result.answer.startsWith("وقفت عند الحد الأقصى للخطوات (1)."), `wrong sentence: ${result.answer}`);
+  check(skills.calls.length === 1, `the cap ran ${skills.calls.length} steps, not 1`);
+});
+
+Deno.test("row 18: the model-call cap in understand and in plan each say what did not happen", async () => {
+  const none = await runStagedLoop({
+    request: "لخص لي اجتماع بكرة",
+    skills: surface().skills,
+    model: scripted({ understand: UNDERSTOOD, plan: READ_STEP }).model,
+    skillContext: ctx,
+    caps: { modelCalls: 0 },
+  });
+  check(none.status === "failed" && none.reason === "model_cap", `understand cap: ${none.status}/${none.reason}`);
+  check(none.answer.startsWith("مش قادر أفهم الطلب دلوقتي. ما اتعملش أي حاجة، وجرب تبعته تاني."), `wrong sentence: ${none.answer}`);
+
+  const planCap = await runStagedLoop({
+    request: "لخص لي اجتماع بكرة",
+    skills: surface().skills,
+    model: scripted({ understand: UNDERSTOOD, plan: READ_STEP }).model,
+    skillContext: ctx,
+    caps: { modelCalls: 1 },
+  });
+  check(planCap.status === "failed" && planCap.reason === "model_cap", `plan cap: ${planCap.status}/${planCap.reason}`);
+  check(planCap.answer.startsWith("مش قادر أخطط للطلب دلوقتي. ما اتعملش أي حاجة."), `wrong sentence: ${planCap.answer}`);
+});
+
+Deno.test("row 19: a planner that throws answers in the same words as a cap, and runs nothing", async () => {
+  const { model } = scripted({ understand: UNDERSTOOD });
+  const skills = surface();
+  const result = await runStagedLoop({
+    request: "لخص لي اجتماع بكرة",
+    skills: skills.skills,
+    model,
+    skillContext: ctx,
+  });
+  check(result.status === "failed" && result.reason === "plan_failed", `got ${result.status}/${result.reason}`);
+  check(result.answer.startsWith("مش قادر أخطط للطلب دلوقتي. ما اتعملش أي حاجة."), `wrong sentence: ${result.answer}`);
+  check(skills.calls.length === 0, "a skill ran after the planner threw");
+});
