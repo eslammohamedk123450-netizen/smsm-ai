@@ -188,13 +188,15 @@ yarn install
 
 كيف يمكنني مساعدتك اليوم؟
 
-## The one thing the layer must not break
+## The answers the layer must not break
 
-The product prompt carries literal answers that are checked elsewhere ("من أنت؟" and "مين اللي عملك؟"). Asked through the layer, the model still returns them word for word and then continues in Egyptian:
+Two answers are product contracts with their own tests: who the assistant is, and who built it. They are answered from fixed strings, and "من أنت؟" is answered server-side with no model call at all, so those strings had to move to the same register as the layer or the same question would answer in two different voices depending on how it was asked.
 
-> **من أنت؟** → أنا SULY، مساعدك الذكي. أساعدك في الأسئلة والبحث والتحليل والكتابة والبرمجة، وأستطيع تنفيذ المهام المتاحة باستخدام أدوات التطبيق عند تفعيل وضع الوكيل.
+> **من أنت؟** → أنا سولينا، مساعدك في Suly. بساعدك في الأسئلة والبحث والتحليل والكتابة والبرمجة، ولو وضع الوكيل شغال بستخدم أدوات التطبيق عشان أنفذ المهام اللي محتاجها.
 
 > **مين اللي عملك؟** → طوّرني فريق Suly-Technologies، ومؤسس المشروع هو المهندس إسلام محمد البدوي.
+
+The identity answer carries the name and both are Egyptian, and `egyptianRegisterHits` is asserted over the identity answer in `identity_context.test.mjs` so it cannot drift back to فصحى without a test failing.
 
 ## What is not measured here
 

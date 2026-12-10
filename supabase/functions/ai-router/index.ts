@@ -14,6 +14,7 @@ import { loadStatedFacts } from "../_shared/user_facts.ts";
 import { loadSkillCostGate } from "../_shared/skill_cost_gate.ts";
 import { buildDeliveryDirective } from "../_shared/file_and_link_intent.ts";
 import { answerVaultChatQuestion, vaultChatInstruction } from "../_shared/vault_chat_context.ts";
+import { buildEgyptGrounding, detectEgyptIntent, type EgyptGrounding } from "../_shared/egypt_grounding.ts";
 import { buildLearnedSkillsContext, extractExplicitSkillLearningRequest, makeSkillTitle, searchLearnedSkills, storeLearnedSkillCandidate } from "../_shared/learned_skills.ts";
 import { normalizeFeatureKey } from "../_shared/prompt_keys.ts";
 import { capabilityDeclaredByAnyModel, capabilityForMime, supportsModelCapabilities, type ModelCapability } from "../_shared/model_capabilities.ts";
@@ -2181,8 +2182,21 @@ async function handleRequest(req: Request): Promise<Response> {
   // with prose instead of a file or claim it cannot open a link the app can read.
   const deliveryDirective = buildDeliveryDirective(latestUserMessage);
   const personalCacheScope = cacheScopeForPersonalContext(personalContextBlocks);
+  // Egypt facts are fetched in the same turn as the question, so a price, a prayer
+  // time or a place name in the answer comes from a live source rather than the
+  // model's memory. Only a message that asks for one pays for it.
+  const egyptIntent = internalBrainCall ? null : detectEgyptIntent(latestUserMessage);
+  let egyptGrounding: EgyptGrounding | null = null;
+  if (egyptIntent) {
+    let tavilyKey = "";
+    if (egyptIntent.kind === "price") {
+      const { data: tavilySecret } = await supabase.rpc("suly_service_get_tavily_api_key");
+      if (typeof tavilySecret === "string") tavilyKey = tavilySecret;
+    }
+    egyptGrounding = await buildEgyptGrounding({ text: latestUserMessage, tavilyKey }).catch(() => null);
+  }
   const contextBlocks = (basicChatOnly
-    ? [...personalContextBlocks, deliveryDirective, featureSystemContext, vaultChatInstruction()]
+    ? [...personalContextBlocks, deliveryDirective, featureSystemContext, vaultChatInstruction(), egyptGrounding?.block ?? null]
     : [
       ...personalContextBlocks,
       buildMemoryContext(taskMemory.memories),
@@ -2195,6 +2209,7 @@ async function handleRequest(req: Request): Promise<Response> {
         : null,
       learnedSkillsContext,
       deliveryDirective,
+      egyptGrounding?.block ?? null,
       featureSystemContext,
     ]).filter((block): block is string => typeof block === "string" && block.length > 0);
   if (contextBlocks.length > 0) {

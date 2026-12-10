@@ -1,6 +1,9 @@
 import {
   applyEgyptianPersona,
   detectEgyptianDrift,
+  egyptianDriftSentences,
+  needsEgyptianRepair,
+  normalizeEgyptianWording,
   EGYPTIAN_PERSONA_LAYER,
   EGYPTIAN_PERSONA_MARKER,
   hasEgyptianPersona,
@@ -28,7 +31,45 @@ Deno.test("persona layer: an existing product prompt keeps its text and gets the
   const system = String(out[0].content);
   assert(system.startsWith("أنت SULY"), "the product prompt must stay first");
   assert(system.includes("هوية ثابتة"), "the product prompt must not be rewritten");
-  assert(system.trimEnd().endsWith(EGYPTIAN_PERSONA_LAYER.trimEnd()), "the layer must come last, as the final word on style");
+  const layerAt = system.indexOf(EGYPTIAN_PERSONA_LAYER);
+  assert(layerAt > system.indexOf("هوية ثابتة"), "the layer must come after the product prompt");
+  const rest = system.slice(layerAt + EGYPTIAN_PERSONA_LAYER.length);
+  assert(rest.trim() === "" || rest.trimStart().startsWith("[[suly-egyptian-examples:v1]]"), "after the layer comes nothing but examples");
+});
+
+Deno.test("persona layer: examples can be switched off and the layer still lands last", () => {
+  const messages = [{ role: "system", content: "prompt" }, { role: "user", content: "ازيك" }];
+  const out = applyEgyptianPersona(messages, { examples: false });
+  const system = String(out[0].content);
+  assert(system.endsWith(EGYPTIAN_PERSONA_LAYER), "with examples off the layer is the final text");
+  assert(!system.includes("[[suly-egyptian-examples:v1]]"), "no examples block when it is switched off");
+});
+
+Deno.test("persona layer: examples are picked from the last user message, not pasted wholesale", () => {
+  const messages = [
+    { role: "system", content: "prompt" },
+    { role: "user", content: "الـ build بيفشل على السيرفر وبيقولي module not found" },
+  ];
+  const system = String(applyEgyptianPersona(messages)[0].content);
+  assert(system.includes("[[suly-egyptian-examples:v1]]"), "a matching question gets examples");
+  assert(system.includes("npm install"), "the technical example must be the one retrieved");
+  assert(!system.includes("عايز أطلب زيادة في المرتب"), "an unrelated bucket must not be injected");
+});
+
+Deno.test("sentence drift: a formal paragraph inside a warm answer is flagged", () => {
+  const answer = "بص يا صاحبي، خلينا نتفق على حاجة. يجب عليك أن تراجع المستندات المطلوبة، حيث أن تقديمها في الموعد المحدد يضمن لك الحصول على الخدمة. وبعد كده قولي ظهرلك إيه.";
+  const flagged = egyptianDriftSentences(answer);
+  assert(flagged.length >= 1, "the formal sentence must be found");
+  assert(flagged[0].sentence.includes("يجب"), "the flagged sentence is the formal one");
+});
+
+Deno.test("sentence drift: quoted official text is not a slide", () => {
+  const answer = "الورقة مكتوب فيها «يُشترط حضور صاحب الشأن شخصيًا»، يعني لازم تروح بنفسك ومعاك البطاقة. خد معاك صورة كمان.";
+  assert(egyptianDriftSentences(answer).length === 0, "text inside «» is allowed to be formal");
+});
+
+Deno.test("sentence drift: a short answer is not judged by the sentence pass", () => {
+  assert(!needsEgyptianRepair("تمام، خد البطاقة وروح المكتب."), "a short Egyptian answer needs no repair");
 });
 
 Deno.test("persona layer: applying it twice never stacks a second copy", () => {
@@ -54,6 +95,12 @@ Deno.test("persona layer: multimodal system content receives a text part, not a 
   assert(parts.length === 2, "the layer must be appended as one more part");
   assert(String(parts[0].text) === "قواعد", "the original part must be preserved");
   assert(String(parts[1].text).includes(EGYPTIAN_PERSONA_MARKER), "the appended part must be the layer");
+});
+
+Deno.test("persona layer: it knows its own name and keeps it out of the way", () => {
+  assert(EGYPTIAN_PERSONA_LAYER.includes("سولينا"), "the layer must name سولينا");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("Solina"), "the Latin spelling must appear next to it");
+  assert(/ما تعرّفش بنفسك في أول كل رد/u.test(EGYPTIAN_PERSONA_LAYER), "the layer must forbid leading every reply with the name");
 });
 
 Deno.test("persona layer: it names no model and no provider", () => {
@@ -100,4 +147,53 @@ Deno.test("drift guard: a short greeting is not judged either way", () => {
   const report = detectEgyptianDrift("تمام يا فندم، أنا موجود.");
   assert(report.ok, "a greeting carries too few words to call drift");
   assert(report.arabicWords < 20, "the guard must report the word count it judged on");
+});
+
+Deno.test("layer: a ready deliverable starts at its first character", () => {
+  for (const banned of ["خد البوست ده", "مبروك", "نورت", "خد الصيغة دي"]) {
+    assert(EGYPTIAN_PERSONA_LAYER.includes(banned), `the layer must name "${banned}" as a banned opener`);
+  }
+  assert(EGYPTIAN_PERSONA_LAYER.includes("أول حرف في ردك"), "the first-character rule must be stated");
+});
+
+Deno.test("layer: greetings are limited to the first message of a conversation", () => {
+  assert(EGYPTIAN_PERSONA_LAYER.includes("أهلاً بيك"), "the greeting ban must name the phrase the model used");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("يا هلا"), "the Gulf greeting must be named too");
+});
+
+Deno.test("layer: the machine word list and the Egyptian replacement are both present", () => {
+  for (const word of ["إليك", "خذ", "بإمكانك", "أستأنف", "جنيهًا"]) {
+    assert(EGYPTIAN_PERSONA_LAYER.includes(word), `"${word}" must be on the banned list`);
+  }
+  assert(EGYPTIAN_PERSONA_LAYER.includes("270 جنيه"), "the layer must show the Egyptian way to say an amount");
+});
+
+Deno.test("layer: headings are limited to technical or long explanations", () => {
+  assert(EGYPTIAN_PERSONA_LAYER.includes("العناوين المرقّمة"), "the heading rule must be stated");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("بدون عناوين"), "the everyday-question case must be stated");
+});
+
+Deno.test("layer: no invented company or site names", () => {
+  assert(EGYPTIAN_PERSONA_LAYER.includes("ما تخترعش أسماء"), "the invented-name ban must be stated");
+});
+
+Deno.test("wording: the deterministic fixes rewrite only the closed list", () => {
+  const input = "وصل لـ 270 جنيهًا، بينما بيتراوح بين 320 و350 جنيه. المسافة 3 كيلومترًا.";
+  const out = normalizeEgyptianWording(input);
+  assert(!out.includes("جنيهًا"), "a spoken amount loses its tanween");
+  assert(!out.includes("بينما"), "the formal connector is replaced");
+  assert(out.includes("270 جنيه"), "the number itself must not change");
+  assert(out.includes("3 كيلومتر"), "other measures lose the tanween too");
+  assert(normalizeEgyptianWording(out) === out, "running it twice changes nothing");
+});
+
+Deno.test("wording: a price sentence keeps a verb in it", () => {
+  const out = normalizeEgyptianWording("وفي الأسواق، التراوح بين 320 و350 جنيه للكيلو.");
+  assert(out.includes("بتتراوح بين"), "the verb gets its b- prefix back");
+  assert(out.includes("320 و350"), "the range itself must not change");
+});
+
+Deno.test("wording: an Egyptian answer passes through untouched", () => {
+  const answer = "بص، خلص الشغل الأول وبعدها نروح نشرب حاجة. الشغل مش هيطير.";
+  assert(normalizeEgyptianWording(answer) === answer, "nothing to fix means nothing changes");
 });

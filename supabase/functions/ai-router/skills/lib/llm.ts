@@ -2,7 +2,7 @@
 // call (summaries, extraction, CV writing). Keys come from the Vault through the same RPC the
 // router uses; nothing is hard-coded and no provider is preferred over another.
 
-import { applyEgyptianPersona } from "../../../_shared/egyptian_persona.ts";
+import { applyEgyptianPersona, EGYPTIAN_REPAIR_INSTRUCTION, needsEgyptianRepair, normalizeEgyptianWording } from "../../../_shared/egyptian_persona.ts";
 
 export interface CompletionOptions {
   messages: Array<{ role: "system" | "user" | "assistant"; content: string }>;
@@ -80,7 +80,17 @@ export async function providerCompletion(supabase: any, options: CompletionOptio
       }
       const payload = await response.json().catch(() => null);
       const text = payload?.choices?.[0]?.message?.content;
-      if (typeof text === "string" && text.trim()) return text.trim();
+      if (typeof text === "string" && text.trim()) {
+        const answer = text.trim();
+        // A long answer that slid into فصحى gets one repair pass, and only the
+        // repaired text is returned if it actually reads better. A short answer,
+        // a JSON call, or a repair that does not improve anything costs nothing.
+        if (!options.json && needsEgyptianRepair(answer)) {
+          const repaired = await repairEgyptianAnswer(endpoint, key.data, body, answer, controller.signal);
+          if (repaired) return normalizeEgyptianWording(repaired);
+        }
+        return options.json ? answer : normalizeEgyptianWording(answer);
+      }
       lastError = "provider_empty_completion";
     } catch (error) {
       lastError = error instanceof Error ? error.message.slice(0, 120) : "provider_call_failed";
@@ -89,6 +99,50 @@ export async function providerCompletion(supabase: any, options: CompletionOptio
     }
   }
   throw new Error(lastError);
+}
+
+/**
+ * Ask the same model to rewrite an answer that drifted into فصحى.
+ *
+ * One call, same model, same persona layer. The rewritten text is only accepted
+ * when it passes the guard itself, so a repair that comes back worse (or that
+ * comes back as a lecture about the repair) is dropped and the original stands.
+ */
+async function repairEgyptianAnswer(
+  endpoint: string,
+  apiKey: string,
+  body: Record<string, unknown>,
+  answer: string,
+  signal: AbortSignal,
+): Promise<string | null> {
+  try {
+    const messages = Array.isArray(body.messages) ? body.messages : [];
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        ...body,
+        response_format: undefined,
+        messages: [
+          ...messages,
+          { role: "assistant", content: answer },
+          { role: "user", content: EGYPTIAN_REPAIR_INSTRUCTION },
+        ],
+      }),
+      signal,
+    });
+    if (!response.ok) return null;
+    const payload = await response.json().catch(() => null);
+    const text = payload?.choices?.[0]?.message?.content;
+    if (typeof text !== "string" || !text.trim()) return null;
+    const candidate = text.trim();
+    if (needsEgyptianRepair(candidate)) return null;
+    // A repair that loses half the answer is not a repair.
+    if (candidate.length < answer.length * 0.5) return null;
+    return candidate;
+  } catch {
+    return null;
+  }
 }
 
 /** Parse a JSON answer that may arrive inside a markdown fence. */
