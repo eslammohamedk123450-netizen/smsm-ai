@@ -104,3 +104,27 @@ Deno.test("figures are read out of the sentence, not out of its dates", () => {
   check(figures.includes("54.05") && figures.includes("54.15"), `the figures were missed: ${figures.join(",")}`);
   check(!figures.some((figure) => figure.startsWith("2026")), `a date survived: ${figures.join(",")}`);
 });
+
+Deno.test("a rate answered as the reciprocal of the row is supported", () => {
+  // The live turn: xe.com stated 1 EGP = 0.0185466 USD, the draft said 1 USD is about 53.9 EGP, and
+  // the guard refused an honest answer because it only compared literal numbers.
+  const rows = [{ text: "xe.com 4 December 2026: 1 EGP equals 0.0185466 USD" }];
+  const draft = "أقرب معلومة متاحة بتاريخ 4 ديسمبر 2026: 1 جنيه مصري = 0.0185466 دولار، أي تقريباً 1 دولار ≈ 53.9 جنيه مصري.";
+  const guard = figureGuard(draft, rows, REQUEST);
+  check(!guard.refused, `the reciprocal of the row's rate was refused: unsupported=${guard.unsupported.join(",")}`);
+  check(guard.supported.includes("53.9"), "53.9 should be supported by the row's 0.0185466");
+});
+
+Deno.test("the reciprocal rule admits nothing else: an unrelated figure is still refused", () => {
+  const rows = [{ text: "xe.com 4 December 2026: 1 EGP equals 0.0185466 USD" }];
+  const fabricated = "سعر الدولار النهاردة 61.2 جنيه.";
+  const guard = figureGuard(fabricated, rows, REQUEST);
+  check(guard.refused, "a figure with no relationship to any row was allowed through");
+  check(guard.unsupported.includes("61.2"), "61.2 must be reported as unsupported");
+});
+
+Deno.test("a short figure cannot be supported by a reciprocal of a short figure", () => {
+  const rows = [{ text: "the table says 0.25 for this row" }];
+  const guard = figureGuard("القيمة النهاردة 4 جنيه.", rows, REQUEST);
+  check(guard.refused, "4 must not be supported by a row saying 0.25");
+});

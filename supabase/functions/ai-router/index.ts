@@ -4854,6 +4854,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         const figureCheck = figureRefusal();
         if (figureCheck?.refused) {
           withheldBy = "figure_guard";
+          // The guard's own action is recorded here, before it breaks out of the review loop: without
+          // this row the turn reads as an unreviewed draft with no reviewer attempt, which is what a
+          // reviewer lane failure looks like, and the guard that actually acted is invisible.
+          await recordAnswerGate("figure_guard", content, WITHHELD_TEXT, `figures=${figureCheck.figures.join(",")} supported=${figureCheck.supported.join(",")}`);
           // The draft that failed the guard goes to the cause row, so the refusal can be judged after.
           await recordTurnFailure({
             requestId: billingTaskId,
@@ -4993,7 +4997,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           step: "verify",
           reason: record.reason,
           modelIdentifier: reviewerCandidateUsed?.model.model_identifier ?? null,
-          detail: `reviewer_candidates=${reviewerCandidatesAvailable} attempts=${reviewCandidatesTried}`,
+          detail: `reviewer_candidates=${reviewerCandidatesAvailable} attempts=${reviewCandidatesTried}${withheldBy ? ` cause=${withheldBy}` : ""}`,
         });
       }
       // Only when the review actually ran and no reviewer produced a usable verdict: a normal turn

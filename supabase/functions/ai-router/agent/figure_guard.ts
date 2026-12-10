@@ -50,6 +50,11 @@ export function figuresInAnswer(text: string): string[] {
   return [...new Set(found.map((value) => value.replace(/,/g, "")))];
 }
 
+/** Digits that carry the value: leading zeros and the point are not significant. */
+function significantDigits(token: string): number {
+  return token.replace(/[^\d]/g, "").replace(/^0+/, "").length;
+}
+
 /** Trailing zeros are the same figure: 54.0500 in a table is 54.05 in a sentence. */
 function normalise(token: string): string {
   return token.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
@@ -74,6 +79,14 @@ function rowSupports(token: string, rowText: string): boolean {
     const candidateValue = Number(match.replace(/,/g, ""));
     if (Number.isFinite(wantedValue) && Number.isFinite(candidateValue) && candidateValue !== 0) {
       if (Math.abs(wantedValue - candidateValue) / Math.abs(candidateValue) <= 0.01) return true;
+      // A rate quoted one way and answered the other is the same fact: a row that states 1 EGP =
+      // 0.0185466 USD supports an answer of "1 USD is about 53.9 EGP". Only the reciprocal, within the
+      // same one percent, and only when both figures carry three significant digits, so that a 4 can
+      // never be "supported" by a row saying 0.25.
+      if (wantedValue !== 0 && significantDigits(wanted) >= 3 && significantDigits(match.replace(/,/g, "")) >= 3) {
+        const inverse = 1 / candidateValue;
+        if (Math.abs(wantedValue - inverse) / Math.abs(inverse) <= 0.01) return true;
+      }
     }
     const candidate = normalise(match.replace(/,/g, ""));
     if (candidate === wanted) {
