@@ -132,7 +132,7 @@ Deno.test("wiring: a withheld turn always leaves a durable reason, even when the
 Deno.test("wiring: an identifier in a draft is refused before the reviewer sees it, and again before serve", async () => {
   const text = await source();
   const loop = text.indexOf("for (let reviewAttempt = 0; reviewAttempt < 2; reviewAttempt += 1)");
-  const guard = text.indexOf("const leakCheck = leakGuard(content);");
+  const guard = text.indexOf("const leakCheck = await contentLeakCheck(content);");
   const reviewer = text.indexOf("const reviewMessages: ChatMessage[] = [");
   check(loop > 0, "the review pass loop is gone");
   check(guard > loop, "the content guard does not run inside the pass loop, so a revised draft is never checked");
@@ -140,7 +140,7 @@ Deno.test("wiring: an identifier in a draft is refused before the reviewer sees 
   check(text.includes('withheldBy = "content_guard"'), "a leaked identifier does not mark the turn withheld");
   // The pass loop cannot re-read a draft its own last revision produced, so the same check runs once
   // more at the exit every path shares, beside the gate that refuses a denial of held evidence.
-  const last = text.indexOf("&& leakGuard(content).refused)");
+  const last = text.indexOf("const serveLeakCheck = withheldBy === null && !agentCancellationObserved ? await contentLeakCheck(content)");
   const denial = text.indexOf("deniesHeldEvidence(content,");
   check(last > reviewer, "no check runs after the review block, so the last revision is never read");
   check(denial > last, "the serve-level check does not sit where every rewrite has already happened");
@@ -149,4 +149,8 @@ Deno.test("wiring: an identifier in a draft is refused before the reviewer sees 
   // The reviewer is told the property in words as well: the deterministic guard covers the shapes it
   // knows, and the model is the only thing left for a stored value that has no shape.
   check(text.includes("Reject any answer that prints an email address"), "the reviewer is not asked to test the content property at all");
+  // The set is what makes the address rule precise instead of blanket: his own entries' addresses,
+  // read from the vault module, and only when the draft carries an address at all.
+  check(text.includes("listUserVaultLabelAddresses(supabase as never, user.id)"), "the guard is not given his own label addresses, so it cannot tell his from anyone else's");
+  check(text.includes("return leakGuard(text, { ownAddresses });"), "the label set is read and then not used");
 });

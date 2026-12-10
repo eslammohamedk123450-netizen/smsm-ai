@@ -71,7 +71,7 @@ import { directAnswerMessages } from "./agent/direct_answer.ts";
 import { learnFromStagedTurn } from "./agent/turn_learning.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
 import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "../_shared/tool_need.ts";
-import { listUserVaultEntries } from "../_shared/user_vault.ts";
+import { listUserVaultEntries, listUserVaultLabelAddresses } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey } from "../_shared/service_keys.ts";
 import { OWNED_SENTENCES, PRESSURE_ANSWER, showsPressure, turnFailureRow, type TurnFailure } from "../_shared/turn_failure.ts";
 import { createRefusalGate, guardRefusalTurn } from "../_shared/refusal.ts";
@@ -4950,6 +4950,21 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // a sentence the loop edited into shape is a sentence nobody wrote.
     const figureRefusal = () =>
       !shouldSearchWeb || !asksForFigure(latestUserMessage) ? null : figureGuard(content, figureRows(), latestUserMessage);
+    // The content check the reviewer cannot make, with the one set it needs: the addresses his own
+    // vault entries are named with. That set is read only when the draft carries an address at all,
+    // which nearly no turn does, so an ordinary answer costs nothing. A set that cannot be read is said
+    // out loud and leaves addresses unchecked: upgrading that to a blanket refusal would refuse the
+    // ordinary work an address is part of.
+    const contentLeakCheck = async (text: string) => {
+      if (addressesIn(text).length === 0) return leakGuard(text);
+      let ownAddresses: string[] = [];
+      try {
+        ownAddresses = await listUserVaultLabelAddresses(supabase as never, user.id);
+      } catch (error) {
+        console.error("leak_guard: vault label set unavailable, addresses not checked", error);
+      }
+      return leakGuard(text, { ownAddresses });
+    };
     if (loopResult.status === "completed" && !operationalReply && !agentCancellationObserved && !(await checkAgentCancellation())) {
       taskUpdates.push({ task: reviewTask, status: "running" });
       for (let reviewAttempt = 0; reviewAttempt < 2; reviewAttempt += 1) {
@@ -4979,7 +4994,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // the very identifier an answer must never print, so "faithful to the evidence" covered the
         // 12:17 draft that printed two of his own addresses and promised the values were not shown.
         // This is the content check in front of it, on every pass, whichever stage wrote the draft.
-        const leakCheck = leakGuard(content);
+        const leakCheck = await contentLeakCheck(content);
         if (leakCheck.refused) {
           withheldBy = "content_guard";
           await recordAnswerGate("content_guard", content, WITHHELD_TEXT, `identifiers=${leakCheck.findings.map((finding) => `${finding.kind}:${finding.label}`).join(",")}`);
@@ -5283,8 +5298,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // The same content check again, at the one place every path out of the review block passes: an
     // approved draft, a revision, a freshness strip and a search answer composed from rows all reach
     // here, and the pass loop above never re-reads a draft its own last revision produced.
-    if (withheldBy === null && !agentCancellationObserved && leakGuard(content).refused) {
-      const findings = leakGuard(content).findings;
+    const serveLeakCheck = withheldBy === null && !agentCancellationObserved ? await contentLeakCheck(content) : leakGuard("");
+    if (serveLeakCheck.refused) {
+      const findings = serveLeakCheck.findings;
       withheldBy = "content_guard";
       await recordTurnFailure({
         requestId: billingTaskId,
@@ -6204,5 +6220,6 @@ import { parseReviewerVerdict } from "./agent/review_verdict.ts";
 import { chainDeadline, nextCandidateBudget } from "./agent/chain_budget.ts";
 import { figureGuard } from "./agent/figure_guard.ts";
 import { leakGuard, redactLeakedIdentifiers } from "./agent/leak_guard.ts";
+import { addressesIn } from "../_shared/account_masking.ts";
 import { dropSelfConversions } from "./agent/row_quality.ts";
 import { deniesHeldEvidence, reviewRecord, shouldReviseAfterReview, turnStatusFields, WITHHELD_CODES, WITHHELD_TEXT, type WithheldBy } from "./agent/withheld.ts";

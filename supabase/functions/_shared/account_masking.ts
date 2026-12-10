@@ -32,6 +32,20 @@ function visibleStart(local: string): string {
 }
 
 /**
+ * Every address in a piece of text, lowercased and deduplicated.
+ *
+ * The one definition of "an address" in this codebase: the mask below uses it, the answer guard uses
+ * it to ask which addresses an answer carries, and the vault module uses it to build the set of
+ * addresses his own entries are named with. A second pattern anywhere would drift.
+ */
+export function addressesIn(text: string): string[] {
+  if (!text) return [];
+  const found = new Set<string>();
+  for (const match of String(text).normalize("NFKC").matchAll(EMAIL_PATTERN)) found.add(match[0].toLowerCase());
+  return [...found];
+}
+
+/**
  * Mask every address in a piece of text, keeping the shape of the sentence and enough of the address
  * to tell one entry from another. The domain's first label survives as a word ("gmail"), which is
  * what lets an answer say which account a secret belongs to without writing the address.

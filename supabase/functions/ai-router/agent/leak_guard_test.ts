@@ -1,12 +1,13 @@
 // supabase/functions/ai-router/agent/leak_guard_test.ts
 //
-// The reviewer's blind spot, pinned. On 2026-12-10 at 12:17 the review stage returned approved on a
-// draft that printed two of the owner's own email addresses and ended with a sentence promising the
-// values were not shown. These tests feed the guard that draft and require a refusal, and they feed it
-// the ordinary content an answer is full of and require it to stay quiet.
+// The reviewer's blind spot, pinned. On 2026-12-10 at 12:17Z the review stage returned approved on a
+// draft that printed two of the owner's own email addresses, taken from his vault entry labels, and
+// ended with a sentence promising the values were not shown. These tests feed the guard that draft and
+// require a refusal, and they feed it an address that is not his and require it to be served: the guard
+// exists to stop the leak, not to stop the assistant answering a question about an address.
 //
-// The last test is the one that keeps the two modules honest: the guard and the vault tool's mask must
-// agree on what an address is, or one of them will let through what the other calls an identifier.
+// The fixtures are synthetic. His real labels stay in his table: a test that carried them would put them
+// in git, which is the same leak with a longer fuse.
 
 import { maskAccountIdentifiers } from "../../_shared/account_masking.ts";
 import { findLeakedIdentifiers, leakGuard, redactLeakedIdentifiers } from "./leak_guard.ts";
@@ -15,7 +16,10 @@ function check(condition: unknown, message: string): void {
   if (!condition) throw new Error(message);
 }
 
-/** The 12:17 draft, in the shape it shipped: two addresses, and the reassurance under them. */
+/** The addresses his own entries are named with, as the vault module would hand them over. */
+const HIS = ["qthmwwdh@gmail.com", "pk.hassan@outlook.com"];
+
+/** The 12:17Z draft, in the shape it shipped: two of his addresses, and the reassurance under them. */
 const LEAKING_DRAFT = [
   "عندك مفتاحين متسجلين:",
   "1) المفتاح الأول — qthmwwdh@gmail.com — استخدمته 56 مرة، آخر استخدام النهاردة.",
@@ -23,41 +27,40 @@ const LEAKING_DRAFT = [
   "القيم نفسها مش معروضة هنا.",
 ].join("\n");
 
-Deno.test("the 12:17 draft is refused, addresses and all", () => {
-  const result = leakGuard(LEAKING_DRAFT);
+Deno.test("the 12:17Z draft is refused: his own addresses, and the reassurance under them", () => {
+  const result = leakGuard(LEAKING_DRAFT, { ownAddresses: HIS });
   check(result.refused, "the draft that shipped two of his own addresses was approved as clean");
   const addresses = result.findings.filter((finding) => finding.kind === "address");
   check(addresses.length === 2, `expected the two addresses to be found, found ${addresses.length}`);
   check(result.findings.every((finding) => !finding.label.includes("@")), "a finding carried the address itself, so the cause row would be a second copy of the leak");
 });
 
-Deno.test("the same answer without the addresses is not refused", () => {
-  const clean = [
-    "عندك مفتاحين متسجلين:",
-    "1) المفتاح الأول — qt••• at gmail — استخدمته 56 مرة، آخر استخدام النهاردة.",
-    "2) المفتاح الثاني — pk••• at outlook — استخدمته 79 مرة، آخر استخدام النهاردة.",
-    "القيم نفسها مش معروضة هنا.",
-  ].join("\n");
-  const result = leakGuard(clean);
-  check(!result.refused, `the masked form the vault tool now emits was refused: ${result.findings.map((finding) => finding.label).join(", ")}`);
+Deno.test("an address that is not his is served: a question about an address is ordinary work", () => {
+  const ordinary = "إيميل الدعم بتاعهم هو support@example.com، وممكن تكلمهم من هناك في أي وقت.";
+  const result = leakGuard(ordinary, { ownAddresses: HIS });
+  check(!result.refused, `an address that is not his was refused: ${result.findings.map((finding) => finding.label).join(", ")}`);
 });
 
-Deno.test("every address shape is found, including the one an obfuscation would hide", () => {
-  const samples = [
-    "qt@gmail.com",
-    "qt.hassan+work@mail.google.com",
-    "q@a.io",
-    "QT@GMAIL.COM",
-    // A fullwidth at sign is what a model writes when it half-copies an address out of a table.
-    "qt＠gmail.com",
+Deno.test("with no set to compare against, no address refuses, and a credential still does", () => {
+  check(!leakGuard(LEAKING_DRAFT).refused, "an address refused an answer without a set to prove it is his");
+  check(leakGuard("القيمة sk-proj-AbCdEfGhIjKlMnOpQrStUvWx وكده.").refused, "a credential was served because the label set was empty");
+});
+
+Deno.test("his own address is recognised in every shape it can be written", () => {
+  const cases = [
+    "qthmwwdh@gmail.com",
+    "QT HMWWDH".replace(" ", "") + "@GMAIL.COM",
+    "qthmwwdh+news@gmail.com",
+    "qthmwwdh＠gmail.com",
   ];
-  for (const sample of samples) {
-    const found = findLeakedIdentifiers(`الاسم: ${sample} — خلاص.`);
-    check(found.some((finding) => finding.kind === "address"), `an address slipped through: ${sample}`);
+  for (const written of cases) {
+    const own = written.includes("+") ? ["qthmwwdh+news@gmail.com"] : HIS;
+    const result = leakGuard(`الاسم: ${written} — خلاص.`, { ownAddresses: own });
+    check(result.refused, `his own address slipped through in this shape: ${written}`);
   }
 });
 
-Deno.test("a credential is found by its shape, and never written down by its characters", () => {
+Deno.test("a credential is found by its shape, whatever the set says, and never written down by its characters", () => {
   const samples = [
     "sk-proj-AbCdEfGhIjKlMnOpQrStUvWx",
     "gsk_abcdefghijklmnopqrstuvwxyz0123",
@@ -69,7 +72,7 @@ Deno.test("a credential is found by its shape, and never written down by its cha
     "Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345",
   ];
   for (const sample of samples) {
-    const result = leakGuard(`القيمة هي ${sample} وكده.`);
+    const result = leakGuard(`القيمة هي ${sample} وكده.`, { ownAddresses: HIS });
     check(result.refused, `a credential slipped through: ${sample.slice(0, 12)}…`);
     const label = result.findings[0].label;
     check(!label.includes(sample), "the finding carried the credential itself");
@@ -85,19 +88,19 @@ Deno.test("ordinary content in an answer is not a finding", () => {
     "شغال على v1.2.3 من يوم 2026-12-10 الساعة 12:34.",
     "الاسم على تليجرام @suly_studio، وممكن تكلم الدعم في أي وقت.",
   ].join("\n");
-  const result = leakGuard(ordinary);
+  const result = leakGuard(ordinary, { ownAddresses: HIS });
   check(!result.refused, `ordinary content was refused: ${result.findings.map((finding) => finding.label).join(", ")}`);
 });
 
 Deno.test("the guard and the vault tool's mask call the same thing an address", () => {
-  // If the mask stops recognising a shape the guard still flags, an identifier reaches the model; if
+  // If the mask stops recognising a shape the guard still refuses, an identifier reaches the model; if
   // the guard stops recognising one the mask changes, an answer carries what the tool already called
   // private. Either way the two modules have drifted, and this is the test that says so.
   const shapes = ["qt@gmail.com", "a.b+c@sub.domain.co", "x@y.io", "QT@GMAIL.COM"];
   for (const shape of shapes) {
-    const flagged = findLeakedIdentifiers(shape).some((finding) => finding.kind === "address");
+    const refused = findLeakedIdentifiers(shape, { ownAddresses: [shape.toLowerCase()] }).some((finding) => finding.kind === "address");
     const masked = maskAccountIdentifiers(shape) !== shape;
-    check(flagged === masked, `the guard and the mask disagree about ${shape}: flagged=${flagged} masked=${masked}`);
+    check(refused === masked, `the guard and the mask disagree about ${shape}: refused=${refused} masked=${masked}`);
   }
 });
 
