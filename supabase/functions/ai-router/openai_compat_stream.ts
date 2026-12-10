@@ -31,6 +31,27 @@ export type ProviderUsage = {
   reasoningTokens: number | null;
 };
 
+/**
+ * A stream that closes with neither [DONE] nor a provider finish_reason leaves an answer that
+ * is empty or cut, and neither is an answer. One re-ask of the same candidate with the same
+ * messages costs one model call and runs no tool, so it cannot repeat a side effect and cannot
+ * loop. These helpers keep that decision out of the request handler so it can be tested alone.
+ */
+export function isIncompleteStreamError(error: unknown): boolean {
+  return error instanceof Error && /^provider_stream_incomplete\b/.test(error.message);
+}
+
+/** How much text had arrived before the stream died; the caller records it with the failure. */
+export function partialStreamChars(error: unknown): number | null {
+  const value = (error as { partialChars?: unknown } | null)?.partialChars;
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+export function shouldRetryIncompleteStream(error: unknown, retriesAlreadyUsed: number, maxRetries = 1): boolean {
+  if (!isIncompleteStreamError(error)) return false;
+  return retriesAlreadyUsed < maxRetries;
+}
+
 export type ProviderUsageReporter = (
   inputTokens: number | null,
   outputTokens: number | null,

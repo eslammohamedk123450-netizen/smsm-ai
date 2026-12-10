@@ -1,13 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import {
-  classifyProviderAttemptFailure,
-  extractOpenAiText,
-  extractOpenAiUsage,
-  formatSseDataEvent,
-  formatSseKeepAlive,
-  providerStreamTimeoutMs,
-  readOpenAiResponse,
-} from "./openai_compat_stream.ts";
+import { classifyProviderAttemptFailure, extractOpenAiText, extractOpenAiUsage, formatSseDataEvent, formatSseKeepAlive, providerStreamTimeoutMs, readOpenAiResponse, isIncompleteStreamError, partialStreamChars, shouldRetryIncompleteStream } from "./openai_compat_stream.ts";
 
 Deno.test("extracts JSON Chat Completions message content", () => {
   assertEquals(
@@ -249,4 +241,28 @@ Deno.test("thinking tokens are read out of the usage a provider reports", () => 
   assertEquals(gemini.reasoningTokens, 500, "gemini thoughts were dropped");
   const none = extractOpenAiUsage({ usage: { prompt_tokens: 10, completion_tokens: 20 } });
   assertEquals(none.reasoningTokens, null, "a provider that reports no thinking must not invent one");
+});
+
+Deno.test("a stream that closes with no completion marker is re-asked exactly once", () => {
+  const cut = new Error("provider_stream_incomplete: stream closed before a completion marker");
+  // The one case that must retry: the provider closed the stream without saying it had finished,
+  // so the draft is empty or cut. Re-asking the same candidate runs no tool.
+  assertEquals(shouldRetryIncompleteStream(cut, 0), true);
+  // The negative cases: a retry that already happened must not retry again, and no other failure
+  // is this one.
+  assertEquals(shouldRetryIncompleteStream(cut, 1), false);
+  assertEquals(shouldRetryIncompleteStream(new Error("provider_http_500: upstream failed"), 0), false);
+  assertEquals(shouldRetryIncompleteStream(new DOMException("Request aborted", "AbortError"), 0), false);
+  assertEquals(shouldRetryIncompleteStream(null, 0), false);
+});
+
+Deno.test("the characters that arrived before a cut are kept with the failure", () => {
+  const cut = new Error("provider_stream_incomplete: stream closed before a completion marker") as Error & { partialChars?: number };
+  assertEquals(partialStreamChars(cut), null);
+  cut.partialChars = 412;
+  assertEquals(isIncompleteStreamError(cut), true);
+  assertEquals(partialStreamChars(cut), 412);
+  // Zero is a real measurement - an empty stream - and must not read as "unknown".
+  cut.partialChars = 0;
+  assertEquals(partialStreamChars(cut), 0);
 });

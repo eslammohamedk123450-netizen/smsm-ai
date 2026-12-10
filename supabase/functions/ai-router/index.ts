@@ -1,5 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
-import { classifyProviderAttemptFailure, formatSseDataEvent, formatSseKeepAlive, providerStreamTimeoutMs, readOpenAiResponse } from "./openai_compat_stream.ts";
+import { classifyProviderAttemptFailure, formatSseDataEvent, formatSseKeepAlive, partialStreamChars, providerStreamTimeoutMs, readOpenAiResponse, shouldRetryIncompleteStream } from "./openai_compat_stream.ts";
 import { corsHeadersForRequest } from "../_shared/cors.ts";
 import { buildAgentUsageLedgerRecord } from "./agent_usage_ledger.ts";
 import { persistAssistantText } from "./agent/assistant_message_store.ts";
@@ -742,6 +742,11 @@ async function collectCandidate(candidate: ReadyCandidate, maxChars: number, sig
     const tail = guard.finish();
     content += tail.text;
     return { content, reason: guard.reason };
+  } catch (error) {
+    // The stream died mid-answer. Keep how much text had arrived, so the caller can tell an
+    // empty stream from a cut one and re-ask instead of answering with what it does not have.
+    if (error instanceof Error) (error as Error & { partialChars?: number }).partialChars = content.length;
+    throw error;
   } finally {
     signal?.removeEventListener("abort", abortCandidate);
     candidate.cleanup();
@@ -2463,6 +2468,37 @@ async function handleRequest(req: Request): Promise<Response> {
       }
     }
   };
+  // A provider can close a stream one line before the answer finishes: no [DONE], no
+  // finish_reason frame. The draft is then either empty or cut, and the turn used to fall through
+  // to a blind fallback that answered without the tool result it already had. One re-ask of the
+  // same candidate with the same messages fixes that, and it is safe: the re-ask runs no tool, so
+  // it cannot repeat an effect, and it happens at most once per step.
+  let streamRetriesUsed = 0;
+  const collectStep = async (
+    candidate: Candidate,
+    timeoutMs: number,
+    maxChars: number,
+  ): Promise<{ ready: ReadyCandidate | null; collected: { content: string; reason: "repetition" | "max_output" | null } | null }> => {
+    let ready = await firstReady([candidate], timeoutMs, recordAttempt, countModelStarts, req.signal);
+    if (!ready) return { ready: null, collected: null };
+    try {
+      return { ready, collected: await collectCandidate(ready, maxChars, req.signal) };
+    } catch (error) {
+      if (!shouldRetryIncompleteStream(error, streamRetriesUsed)) throw error;
+      streamRetriesUsed += 1;
+      const arrived = partialStreamChars(error);
+      await recordAttempt(
+        ready,
+        "error",
+        Date.now() - ready.startedAtMs,
+        "provider_stream_incomplete",
+        `The stream closed before a completion marker; ${arrived === null ? "an unknown number of" : arrived} characters had arrived. The same candidate was re-asked once.`,
+      );
+      ready = await firstReady([candidate], timeoutMs, recordAttempt, countModelStarts, req.signal);
+      if (!ready) return { ready: null, collected: null };
+      return { ready, collected: await collectCandidate(ready, maxChars, req.signal) };
+    }
+  };
   const recordPreflightProblems = async (models: ModelRow[]) => {
     await Promise.all(models.map(async (model) => {
       const provider = providerById.get(model.provider_id);
@@ -3898,18 +3934,13 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           // model widens what is offered, a fallback to an unmeasured one narrows it, and either
           // way the loop checks the decision against the list this attempt was really given.
           policyTools = gatedSurfaceFor(baseCandidate.model.model_identifier);
-          const ready = await firstReady(
-            [makePlanningCandidate(baseCandidate)],
-            pool.timeoutMs,
-            recordAttempt,
-            countModelStarts,
-            req.signal,
-          );
-          if (!ready) {
+          const collectedStep = await collectStep(makePlanningCandidate(baseCandidate), pool.timeoutMs, 8000);
+          const ready = collectedStep.ready;
+          const collected = collectedStep.collected;
+          if (!ready || !collected) {
             plannerFailureDetail = `no_ready_candidate_within_${pool.timeoutMs}ms`;
             continue;
           }
-          const collected = await collectCandidate(ready, 8000, req.signal);
           plannerCandidatesUsed.push(ready);
           plannerInputTokens += ready.inputTokens > 0 ? ready.inputTokens : estimateTokens(requestMessages.map((message) => typeof message.content === "string" ? message.content : JSON.stringify(message.content)).join("\n"));
           plannerOutputTokens += ready.outputTokens > 0 ? ready.outputTokens : estimateTokens(collected.content);
@@ -4833,9 +4864,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             inputTokens: 0,
             outputTokens: 0,
           };
-          const ready = await firstReady([candidate], pool.timeoutMs, recordAttempt, countModelStarts, req.signal);
-          if (!ready) continue;
-          const collected = await collectCandidate(ready, 8000, req.signal);
+          const collectedStep = await collectStep(candidate, pool.timeoutMs, 8000);
+          const ready = collectedStep.ready;
+          const collected = collectedStep.collected;
+          if (!ready || !collected) continue;
           summarizerInputTokens += ready.inputTokens > 0 ? ready.inputTokens : estimateTokens(requestMessages.map((message) => message.content).join("\n"));
           summarizerOutputTokens += ready.outputTokens > 0 ? ready.outputTokens : estimateTokens(collected.content);
           if (await checkAgentCancellation()) { agentCancellationObserved = true; break; }
@@ -4938,9 +4970,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           for (const baseCandidate of pool.candidates) {
             if (agentCancellationObserved || await checkAgentCancellation()) { agentCancellationObserved = true; break; }
             const candidate: Candidate = { ...baseCandidate, requestMessages: providerMessagesForModel(reviewMessages, []), temperature: 0, maxTokens: maxTokensForModel(baseCandidate.model.model_identifier, 500), inputTokens: 0, outputTokens: 0, personaEnabled: false };
-            const ready = await firstReady([candidate], pool.timeoutMs, recordAttempt, countModelStarts, req.signal);
-            if (!ready) continue;
-            const collected = await collectCandidate(ready, 2000, req.signal);
+            const collectedStep = await collectStep(candidate, pool.timeoutMs, 2000);
+            const ready = collectedStep.ready;
+            const collected = collectedStep.collected;
+            if (!ready || !collected) continue;
             reviewerInputTokens += ready.inputTokens > 0 ? ready.inputTokens : estimateTokens(reviewMessages.map((message) => message.content).join("\n"));
             reviewerOutputTokens += ready.outputTokens > 0 ? ready.outputTokens : estimateTokens(collected.content);
             if (await checkAgentCancellation()) { agentCancellationObserved = true; break; }
@@ -4997,9 +5030,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           for (const baseCandidate of pool.candidates) {
             if (await checkAgentCancellation()) { agentCancellationObserved = true; break; }
             const candidate: Candidate = { ...baseCandidate, requestMessages: providerMessagesForModel(revisionMessages, []), temperature: 0.1, maxTokens: Math.min(1800, Math.max(256, maxTokens)), inputTokens: 0, outputTokens: 0 };
-            const ready = await firstReady([candidate], pool.timeoutMs, recordAttempt, countModelStarts, req.signal);
-            if (!ready) continue;
-            const collected = await collectCandidate(ready, 8000, req.signal);
+            const collectedStep = await collectStep(candidate, pool.timeoutMs, 8000);
+            const ready = collectedStep.ready;
+            const collected = collectedStep.collected;
+            if (!ready || !collected) continue;
             summarizerInputTokens += ready.inputTokens > 0 ? ready.inputTokens : estimateTokens(revisionMessages.map((message) => message.content).join("\n"));
             summarizerOutputTokens += ready.outputTokens > 0 ? ready.outputTokens : estimateTokens(collected.content);
             if (await checkAgentCancellation()) { agentCancellationObserved = true; break; }
