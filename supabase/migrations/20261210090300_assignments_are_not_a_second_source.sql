@@ -9,8 +9,8 @@
 -- without deleting a single row:
 --
 --   * the comment says it is no longer read, and where the order lives now;
---   * a guard refuses new rows unless someone deliberately re-opens it, so the old
---     table cannot quietly fill up again behind the new one.
+--   * nothing else: the two remaining readers are named below, and the guard that stops
+--     new rows waits until they are moved.
 --
 -- The rows themselves stay. They are the rollback: if the order table has to be dropped,
 -- the old assignments are still there and the router of the previous release reads them.
@@ -22,22 +22,12 @@ begin;
 comment on table public.ai_route_model_assignments is
   'DEPRECATED 2026-12-10. The router no longer reads this table: candidate order comes from public.suly_model_order through suly_service_model_order(job). Rows are kept only so a rollback to the previous release still has its assignments. Do not add rows here.';
 
--- The guard. It is a trigger rather than a revoke so the message explains itself to
--- whoever tries, instead of failing with a permission error nobody can act on.
-create or replace function public.suly_route_assignments_deprecated()
-returns trigger
-language plpgsql
-as $$
-begin
-  raise exception 'ai_route_model_assignments is deprecated: the order now lives in suly_model_order. Insert there instead.'
-    using errcode = '42501';
-end;
-$$;
-
-drop trigger if exists suly_route_assignments_deprecated on public.ai_route_model_assignments;
-create trigger suly_route_assignments_deprecated
-  before insert or update on public.ai_route_model_assignments
-  for each row execute function public.suly_route_assignments_deprecated();
+-- No trigger yet, deliberately. Two readers of the old table are still in the tree:
+-- the placement run (supabase/functions/provider-key-placement) writes assignments when
+-- it places a model, and the admin catalog screen in apps/mobile reads them to draw the
+-- chat order. A guard here would break the placement run at three in the morning and
+-- leave the screen blank. The trigger goes in with the change that moves those two onto
+-- the order, not before it.
 
 commit;
 
