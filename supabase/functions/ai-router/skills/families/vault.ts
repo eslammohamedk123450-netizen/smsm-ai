@@ -12,6 +12,7 @@
 //
 // The input contract is not written twice: `_shared/user_vault.ts` declares the three tools
 // and their schemas, and a test here fails if this family drifts from them.
+import { maskAccountIdentifiers } from "./account_masking.ts";
 import { str, int, arr, fail, type SkillContext, type SkillResult, type SkillSpec } from "../types.ts";
 import {
   executeUserVaultTool,
@@ -85,6 +86,54 @@ type EntryRow = {
   last_used_at: string | null;
 };
 
+type VaultGrantRow = {
+  label: string;
+  actionKey: string;
+  scope: string;
+  usesCount: number;
+  usesLimit: number;
+  status: string;
+};
+
+/**
+ * The text a model reads when the person asks what is in their vault. Exported so a test can call
+ * the real builder with the real shapes instead of trusting that the mask was wired in: every label
+ * that leaves this tool is masked here, and the test fails if one is not.
+ */
+export function vaultListingLines(entries: EntryRow[], grants: VaultGrantRow[]): string[] {
+  const lines: string[] = [`الخزنة فيها ${entries.length} سر:`];
+  for (const entry of entries) {
+    const actions = entry.allowed_actions?.length ? entry.allowed_actions.join("، ") : "لسه محدّدش";
+    lines.push(
+      `- «${maskAccountIdentifiers(entry.label)}»: مسموح استخدامه في ${actions}. استُخدم ${entry.uses_count} من ${entry.max_uses}. آخر استخدام: ${formatDay(entry.last_used_at)}.`,
+    );
+  }
+
+  // The grants are the permission layer's own record, and the person's question about a
+  // secret is usually "may it be used, and how many times is left".
+  const live = grants.filter((grant) => grant.status === "active");
+  if (live.length === 0) {
+    lines.push("مفيش إذن استخدام ساري دلوقتي. لو محتاج تستخدم سر، اطلب إذن من المستخدم الأول.");
+  } else {
+    lines.push(`أذونات سارية (${live.length}):`);
+    for (const grant of live) {
+      lines.push(
+        `- «${maskAccountIdentifiers(grant.label)}» في ${grant.actionKey}: ${SCOPE_LABEL[grant.scope] ?? grant.scope}، استُخدم ${grant.usesCount} من ${grant.usesLimit}.`,
+      );
+    }
+  }
+
+  const spent = grants.filter((grant) => grant.status !== "active").slice(0, 5);
+  if (spent.length) {
+    lines.push(
+      `أذونات منتهية أو ملغية: ${spent.map((grant) => `«${maskAccountIdentifiers(grant.label)}» ${grant.actionKey} (${STATUS_LABEL[grant.status] ?? grant.status})`).join("، ")}.`,
+    );
+  }
+
+  lines.push(NO_VALUE_NOTE);
+  return lines;
+}
+
 export const VAULT_SKILLS: SkillSpec[] = [
   {
     id: "vault.list",
@@ -106,38 +155,8 @@ export const VAULT_SKILLS: SkillSpec[] = [
         const entries = (Array.isArray(result.entries) ? result.entries : []) as EntryRow[];
         if (entries.length === 0) return { ok: true, text: EMPTY_VAULT };
 
-        const lines: string[] = [`الخزنة فيها ${entries.length} سر:`];
-        for (const entry of entries) {
-          const actions = entry.allowed_actions?.length ? entry.allowed_actions.join("، ") : "لسه محدّدش";
-          lines.push(
-            `- «${entry.label}»: مسموح استخدامه في ${actions}. استُخدم ${entry.uses_count} من ${entry.max_uses}. آخر استخدام: ${formatDay(entry.last_used_at)}.`,
-          );
-        }
-
-        // The grants are the permission layer's own record, and the person's question about a
-        // secret is usually "may it be used, and how many times is left".
         const grants = await listUserVaultGrants(ctx.supabase as VaultClient, ctx.userId);
-        const live = grants.filter((grant) => grant.status === "active");
-        if (live.length === 0) {
-          lines.push("مفيش إذن استخدام ساري دلوقتي. لو محتاج تستخدم سر، اطلب إذن من المستخدم الأول.");
-        } else {
-          lines.push(`أذونات سارية (${live.length}):`);
-          for (const grant of live) {
-            lines.push(
-              `- «${grant.label}» في ${grant.actionKey}: ${SCOPE_LABEL[grant.scope] ?? grant.scope}، استُخدم ${grant.usesCount} من ${grant.usesLimit}.`,
-            );
-          }
-        }
-
-        const spent = grants.filter((grant) => grant.status !== "active").slice(0, 5);
-        if (spent.length) {
-          lines.push(
-            `أذونات منتهية أو ملغية: ${spent.map((grant) => `«${grant.label}» ${grant.actionKey} (${STATUS_LABEL[grant.status] ?? grant.status})`).join("، ")}.`,
-          );
-        }
-
-        lines.push(NO_VALUE_NOTE);
-        return { ok: true, text: lines.join("\n") };
+        return { ok: true, text: vaultListingLines(entries, grants).join("\n") };
       } catch (error) {
         return refusal(error);
       }
@@ -174,7 +193,7 @@ export const VAULT_SKILLS: SkillSpec[] = [
         const ttl = typeof input.ttl_minutes === "number" ? input.ttl_minutes : VAULT_LINK_TTL.default;
         const maxUses = typeof input.max_uses === "number" ? input.max_uses : VAULT_MAX_USES.default;
         const text = [
-          `رابط إضافة «${String(result.label ?? "")}» جاهز. ابعته للمستخدم زي ما هو:`,
+          `رابط إضافة «${maskAccountIdentifiers(String(result.label ?? ""))}» جاهز. ابعته للمستخدم زي ما هو:`,
           String(result.url ?? ""),
           `الرابط صالح لمرة واحدة، ولمدة ${ttl} دقيقة، وبيبطل بعد الحفظ أو بعد الاستخدام.`,
           `بيسمح باستخدام السر في: ${actions}، وبحد أقصى ${maxUses} استخدام.`,
@@ -217,7 +236,7 @@ export const VAULT_SKILLS: SkillSpec[] = [
           // A readable label is a nicety; the request itself is what matters.
         }
         const text = [
-          `طلب إذن جاهز: «${label}» عشان ${String(result.action_key ?? "")}. ابعته للمستخدم زي ما هو:`,
+          `طلب إذن جاهز: «${maskAccountIdentifiers(label)}» عشان ${String(result.action_key ?? "")}. ابعته للمستخدم زي ما هو:`,
           String(result.url ?? ""),
           "هو اللي يختار من الصفحة: مرة واحدة، أو دائمًا، أو رفض. متستخدمش السر قبل ما يوافق.",
         ].join("\n");
