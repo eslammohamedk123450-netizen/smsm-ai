@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { FREE_SKILLS, freeSkillIds, plannerSkillTools, SKILL_STEP_LABELS } from "./skill_tools.ts";
+import { FREE_SKILLS, MEDIA_SKILLS, OFFERED_SKILLS, freeSkillIds, mediaSkillIntents, offeredSkillIds, plannerSkillTools, SKILL_STEP_LABELS } from "./skill_tools.ts";
 import { isSkillTool, getSkill } from "../skills/registry.ts";
 
 const names = (text: string) => plannerSkillTools(text).map((tool) => tool.name);
@@ -40,7 +40,34 @@ Deno.test("no metered skill is ever offered, whatever the message asks for", () 
   for (const metered of ["research.deep_search", "reading.invoice_extract", "reading.ocr"]) {
     assertEquals(got.includes(metered), false, `${metered} is metered and must stay unreachable in free mode`);
   }
-  for (const tool of asked) assert(FREE_SKILLS.includes(tool.name), tool.name);
+  for (const tool of asked) assert(OFFERED_SKILLS.includes(tool.name), tool.name);
+});
+
+Deno.test("a picture request offers the picture skill instead of leaving the turn with no tool", () => {
+  // The exact message the live test sent, and the turn it used to end in: "no tool ran".
+  const got = names("اعملي صورة قطة صغيرة بتشرب لبن");
+  assert(got.includes("media.image_generate"), got.join(","));
+  const tool = plannerSkillTools("اعملي صورة قطة صغيرة بتشرب لبن").find((t) => t.name === "media.image_generate")!;
+  assertEquals((tool.inputSchema as { required: string[] }).required, ["prompt"]);
+  assert((tool.description ?? "").length > 10);
+  assert(typeof SKILL_STEP_LABELS["media.image_generate"] === "string", "the step row needs a label");
+});
+
+Deno.test("an edit, a voice note and a recording each ask for their own media skill", () => {
+  assert(names("عدّل الصورة دي وخليها بالليل").includes("media.image_edit"));
+  assert(names("عدّل الصورة دي").includes("media.image_generate") === false, "an edit is not a new picture");
+  assert(names("اقرا الرسالة دي بصوت").includes("media.text_to_speech"));
+  assert(names("فرّغ التسجيل ده لنص").includes("media.transcribe"));
+  assertEquals(mediaSkillIntents("اقرأ الصورة دي"), [], "reading a picture is not making one");
+  assertEquals(mediaSkillIntents("صباح الخير"), []);
+});
+
+Deno.test("every media name offered is a skill the dispatcher will actually run", () => {
+  assertEquals(offeredSkillIds().length, OFFERED_SKILLS.length);
+  for (const id of MEDIA_SKILLS) {
+    assertEquals(isSkillTool(id), true, `${id} would be offered but the executor cannot run it`);
+    assert(getSkill(id) !== null, `${id} has no spec`);
+  }
 });
 
 Deno.test("every offered name is a skill the dispatcher will actually run", () => {

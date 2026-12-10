@@ -259,7 +259,9 @@ export function gateCapability(capability: CapabilityKey, facts: CapabilityFacts
  *  conservative answer: they need a usable model, nothing more. */
 export function capabilityForTool(toolName: string): CapabilityKey {
   if (toolName.startsWith("montage.")) return "montage";
-  if (toolName.startsWith("image.") || toolName === "image_generate") return "image_generation";
+  // The media family's picture skills are the image path, so the same gate that refuses a picture
+  // when no provider can serve one refuses these too, with the sentence that says what is missing.
+  if (toolName.startsWith("media.image") || toolName.startsWith("image.") || toolName === "image_generate") return "image_generation";
   if (toolName === "web.search" || toolName === "web_search") return "web_search";
   if (toolName.startsWith("peer.") || toolName === "peer_message") return "peer_agent";
   return "tools";

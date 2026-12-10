@@ -3,6 +3,7 @@
 // agent stops instead of acting.
 import {
   canServeRole,
+  capabilityForTool,
   describeRoutingConflicts,
   gateCapability,
   gateToolSurface,
@@ -96,6 +97,25 @@ Deno.test("image generation needs a provider, a model row and a price row", () =
     gateCapability("image_generation", { providerServesImages: true, imageModelRows: 1, imagePriceRows: 1 }).allowed,
     "a fully configured image path is allowed",
   );
+});
+
+Deno.test("the media picture skills are gated as the image path, so the refusal is one sentence", () => {
+  assert(capabilityForTool("media.image_generate") === "image_generation", "image generation is the image path");
+  assert(capabilityForTool("media.image_edit") === "image_generation", "an edit needs the same provider");
+  assert(capabilityForTool("media.text_to_speech") === "tools", "speech out only needs a usable model");
+  assert(capabilityForTool("media.transcribe") === "tools", "speech in only needs a usable model");
+  const { blocked } = gateToolSurface(
+    [{ name: "media.image_generate" }, { name: "media.text_to_speech" }],
+    { modelIdentifier: "gemini-3.6-flash" },
+  );
+  const blockedNames = blocked.map((tool) => tool.name);
+  assert(blockedNames.includes("media.image_generate"), "no image provider blocks the picture skill");
+  assert(!blockedNames.includes("media.text_to_speech"), "speech out is not gated on images");
+  const allowed = gateToolSurface(
+    [{ name: "media.image_generate" }],
+    { modelIdentifier: "gemini-3.6-flash", providerServesImages: true, imageModelRows: 1, imagePriceRows: 1 },
+  );
+  assert(allowed.blocked.length === 0, "a configured image path offers the picture skill");
 });
 
 Deno.test("montage, peer messaging and search refuse with the missing piece named", () => {
