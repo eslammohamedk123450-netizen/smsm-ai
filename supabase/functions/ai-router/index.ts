@@ -1607,6 +1607,25 @@ async function handleRequest(req: Request): Promise<Response> {
     usd_to_egp: null,
   };
 
+  // Per-user identity: the name on the account and the facts this person typed
+  // on their own account page. Built from this request's verified user id only,
+  // and empty for an account that has entered nothing. Loaded here, above the
+  // staged block, because both engines need the same list: the staged path asks
+  // the vague-search question too, and it is the path the app runs.
+  const statedFacts = await loadStatedFacts(supabase, user.id);
+  // The profile row is the name this person set inside this app and the only
+  // one they can edit from it. The auth metadata is copied once at signup from
+  // whatever the identity provider held (Google, in practice) and no screen in
+  // this app can correct it, so a junk provider name would otherwise follow the
+  // person into every reply. Profile first, metadata only as the fallback.
+  const profileName = typeof profile.full_name === "string" && profile.full_name.trim() ? profile.full_name : null;
+  const accountName = profileName ?? accountMetadataName;
+  const personalContextBlocks = buildPersonalContextBlocks(accountName, statedFacts);
+  // What he works on, in his own words, from the profile context this turn already carries. The
+  // question a vague search asks offers these instead of asking him to produce a name he does not
+  // have. Empty for an account that has written nothing, and the question then stays open.
+  const productLabels = productChoices(personalContextBlocks.join("\n"));
+
   // The staged agent loop (agent/staged_turn.ts), behind one switch (agent/staged_flag.ts), off by
   // default. With the switch off this block is skipped and everything below runs exactly as it does
   // today; the loop's modules are imported inside it, so a turn that does not use the loop never
@@ -1631,6 +1650,9 @@ async function handleRequest(req: Request): Promise<Response> {
       const billed = await runBilledStagedTurn({
         userId: user.id,
         request: latestUserMessage,
+        // The same list the path below uses, so the question he gets where he actually types is the
+        // one with his own work in it.
+        productChoices: productLabels,
         history: historyFromMessages(messages),
         supabase,
         llm: (options) => skillLlm.providerCompletion(supabase, options),
@@ -2313,22 +2335,8 @@ async function handleRequest(req: Request): Promise<Response> {
     ? await getFeatureContext(supabase, user.id)
     : { features: {} };
   const featureSystemContext = needsFeatureResources ? buildFeatureSystemContext(featureContext) : null;
-  // Per-user identity: the name on the account and the facts this person typed
-  // on their own account page. Built from this request's verified user id only,
-  // and empty for an account that has entered nothing.
-  const statedFacts = await loadStatedFacts(supabase, user.id);
-  // The profile row is the name this person set inside this app and the only
-  // one they can edit from it. The auth metadata is copied once at signup from
-  // whatever the identity provider held (Google, in practice) and no screen in
-  // this app can correct it, so a junk provider name would otherwise follow the
-  // person into every reply. Profile first, metadata only as the fallback.
-  const profileName = typeof profile.full_name === "string" && profile.full_name.trim() ? profile.full_name : null;
-  const accountName = profileName ?? accountMetadataName;
-  const personalContextBlocks = buildPersonalContextBlocks(accountName, statedFacts);
-  // What he works on, in his own words, from the profile context this turn already carries. The
-  // question a vague search asks offers these instead of asking him to produce a name he does not
-  // have. Empty for an account that has written nothing, and the question then stays open.
-  const productLabels = productChoices(personalContextBlocks.join("\n"));
+  // Per-user identity and what he works on were loaded above the staged block, so the staged path
+  // and this one ask the same question from the same list (see `statedFacts` / `productLabels`).
   // A request for a file or about a link carries the exact tool to use, so the planner cannot answer
   // with prose instead of a file or claim it cannot open a link the app can read.
   const deliveryDirective = buildDeliveryDirective(latestUserMessage);

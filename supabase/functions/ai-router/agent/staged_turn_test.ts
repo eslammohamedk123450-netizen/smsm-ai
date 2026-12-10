@@ -436,3 +436,41 @@ Deno.test("the approval reaches the skill context untouched", () => {
   const withoutApproval = stagedSkillContext(BASE) as unknown as Record<string, unknown>;
   check(withoutApproval.approval === undefined, "a turn with no approval still carries one");
 });
+
+Deno.test("the staged path offers his own work in the vague-search question, not an open one", async () => {
+  // The app runs this path, not the loop directly: until the list travels through the head, the
+  // three choices exist in the router and never reach the screen where he types.
+  const choices = ["ستوديو الفيديو", "التطبيق", "الموقع"];
+  const script = () =>
+    scriptedLlm({
+      understand: '{"goal":"يبحث عن منافس","clarification":"","integration":"web"}',
+      organise: TASKS,
+      plan: '[{"task":"t1","skill":"research.deep_search","input":{"query":"منافس"},"why":"البحث"}]',
+      report: "ما ينفعش يوصل هنا",
+    });
+
+  const withChoices = script();
+  const offered = await runStagedTurn({
+    ...BASE,
+    request: "ابحث لي عن منافس ليا",
+    productChoices: choices,
+    llm: withChoices.llm,
+  });
+  check(offered.status === "needs_clarification", `expected a question, got ${offered.status}`);
+  check(
+    offered.text === "منافس في إيه بالظبط؟ ستوديو الفيديو، ولا التطبيق، ولا الموقع؟",
+    `expected his three choices in the question, got: ${offered.text}`,
+  );
+  check(offered.ledger.length === 0, "a search ran for a request that named nothing");
+
+  // The same turn with no list still asks, and asks the open question rather than inventing work.
+  const without = script();
+  const open = await runStagedTurn({
+    ...BASE,
+    request: "ابحث لي عن منافس ليا",
+    llm: without.llm,
+  });
+  check(open.status === "needs_clarification", `expected a question, got ${open.status}`);
+  check(open.text.includes("قول لي المجال أو المنتج"), `expected the open question, got: ${open.text}`);
+  check(open.ledger.length === 0, "a search ran for a request that named nothing");
+});

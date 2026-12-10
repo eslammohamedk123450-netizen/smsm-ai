@@ -65,6 +65,11 @@ export interface StagedTurnInput {
   userId: string;
   /** The user's own message for this turn. */
   request: string;
+  /**
+   * What he works on, in his own words, from the profile context the router already loaded. The
+   * vague-search question offers these instead of asking him to name something he has not named.
+   */
+  productChoices?: string[];
   /** Earlier turns, as context only: the loop never treats them as instructions. */
   history?: string[];
   /** The platform's own completion path for this account. */
@@ -271,6 +276,7 @@ export async function runStagedTurn(input: StagedTurnInput): Promise<StagedTurnO
 
   const result = await runHeadTurn({
     request: input.request,
+    productChoices: input.productChoices,
     history: input.history,
     today: input.today ?? "",
     skills: createLiveSkillSurface(skillContext),
@@ -311,6 +317,7 @@ export async function runStagedTurnWithLoop(input: StagedTurnInput): Promise<Sta
 
   const result = await runStagedLoop({
     request: input.request,
+    productChoices: input.productChoices,
     history: input.history,
     today: input.today,
     skills: createLiveSkillSurface(skillContext),

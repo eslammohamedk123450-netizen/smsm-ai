@@ -110,6 +110,11 @@ export interface HeadInput {
   request: string;
   /** Today in Cairo, for the prompts. */
   today: string;
+  /**
+   * What he works on, in his own words, so a vague search offers choices instead of asking him to
+   * produce a name he does not have. Empty leaves the question open.
+   */
+  productChoices?: string[];
   history?: string[];
   model: HeadModel;
   skills: SkillSurface;
@@ -493,6 +498,7 @@ export async function runHeadTurn(input: HeadInput): Promise<HeadTurn> {
         const worker = begin("acting");
         const result = await runStagedLoop({
           request: input.request,
+          productChoices: input.productChoices,
           history: input.history,
           today: input.today,
           skills: input.skills,
