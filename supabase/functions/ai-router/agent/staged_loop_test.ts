@@ -6,6 +6,7 @@
 
 import {
   claimsIn,
+  EMPTY_PLAN_WORDS,
   runStagedLoop,
   type LiveSkill,
   type LoopModel,
@@ -578,4 +579,110 @@ Deno.test("the dispatcher runs a real skill through the registry's own runner", 
     declared.every((id) => blockedSkills().every((blocked) => blocked.id !== id)),
     "a catalog-only skill reached the live surface",
   );
+});
+
+Deno.test("a plan with no steps asks one question instead of reporting on nothing", async () => {
+  // Found in the failure matrix: verify passed with missing=[] and report ran on factsFor([]), so a
+  // report with nothing behind it shipped. The loop now stops before the report stage.
+  const { model, calls } = scripted({
+    understand: UNDERSTOOD,
+    plan: '{"steps":[]}',
+    report: "تقرير ما ينفعش يتكتب هنا",
+  });
+  const skills = surface();
+  const result = await runStagedLoop({
+    request: "لخص لي: اجتماع بكرة الساعة ١٠",
+    today: "2026-12-10",
+    skillContext: ctx,
+    model,
+    skills: skills.skills,
+  });
+  check(result.status === "needs_clarification", `expected a question, got ${result.status}`);
+  check(result.reason === "empty_plan", `expected empty_plan, got ${result.reason}`);
+  check(result.answer.includes("ما اتعملش أي حاجة"), "the answer must say nothing ran");
+  check(result.answer.includes("قولها لي في سطر"), "the answer must ask the one short question");
+  check(calls.every((call) => call.stage !== "report"), "the report stage must not run");
+  check(skills.calls.length === 0, "no skill may run");
+  check(result.ledger.length === 0, "the ledger stays empty");
+});
+
+Deno.test("a chat message with an empty plan is answered as chat, not with the system sentence", async () => {
+  // The owner's rule: the chat keeps talking to him normally while it hands work to agents.
+  const { model, calls } = scripted({
+    understand: '{"goal":"يسلم ويسأل عن اليوم","clarification":"","integration":null}',
+    plan: '{"steps":[]}',
+    report: "أهلاً يا صاحبي، يومي ماشي، وإنت عامل إيه؟",
+  });
+  const skills = surface();
+  const result = await runStagedLoop({
+    request: "إزيك عامل إيه النهاردة",
+    today: "2026-12-10",
+    skillContext: ctx,
+    model,
+    skills: skills.skills,
+  });
+  check(result.status === "answered", `expected an answer, got ${result.status}`);
+  check(result.answer.includes("عامل إيه"), `the model's words must be the reply, got: ${result.answer}`);
+  check(!result.answer.includes("ما اتعملش أي حاجة"), "a chat message must not get the system sentence");
+  check(skills.calls.length === 0, "no skill may run");
+  check(calls.filter((call) => call.stage === "report").length === 1, "one tools-free answering call");
+});
+
+Deno.test("an action request with an empty plan gets the plain sentence instead of an answer", async () => {
+  const { model } = scripted({
+    understand: UNDERSTOOD,
+    plan: '{"steps":[]}',
+    report: "ما ينفعش يوصل هنا",
+  });
+  const skills = surface();
+  const result = await runStagedLoop({
+    request: "ابعت الملف ده على الإيميل",
+    today: "2026-12-10",
+    skillContext: ctx,
+    model,
+    skills: skills.skills,
+  });
+  check(result.status === "needs_clarification", `expected a question, got ${result.status}`);
+  check(result.answer === EMPTY_PLAN_WORDS, `expected the sentence, got: ${result.answer}`);
+});
+
+Deno.test("a plan that searches for a bare generic word asks instead of searching", async () => {
+  // The live complaint: "ابحث لي عن منافس ليا" was searched as the literal word "منافس".
+  const { model } = scripted({
+    understand: '{"goal":"يبحث عن منافس","clarification":"","integration":"web"}',
+    plan: '{"steps":[{"kind":"skill","skill":"research.deep_search","input":{"query":"منافس"},"why":"البحث"}]}',
+    report: "ما ينفعش يوصل هنا",
+  });
+  const searchSkill: LiveSkill = { id: "research.deep_search", description: "بحث معمّق", effect: "read", tier: "act" };
+  const skills = surface(async () => ({ ok: true, text: "نتائج" }), [searchSkill]);
+  const result = await runStagedLoop({
+    request: "ابحث لي عن منافس ليا",
+    today: "2026-12-10",
+    skillContext: ctx,
+    model,
+    skills: skills.skills,
+  });
+  check(result.status === "needs_clarification", `expected a question, got ${result.status}`);
+  check(result.reason === "search_needs_subject", `expected search_needs_subject, got ${result.reason}`);
+  check(result.answer.includes("منافس في إيه بالظبط"), `expected the competitor question, got: ${result.answer}`);
+  check(skills.calls.length === 0, "the search must not run");
+});
+
+Deno.test("a plan that searches for a named subject still runs", async () => {
+  const { model } = scripted({
+    understand: '{"goal":"يبحث عن منافس لتطبيق رفيق","clarification":"","integration":"web"}',
+    plan: '{"steps":[{"kind":"skill","skill":"research.deep_search","input":{"query":"منافس تطبيق رفيق"},"why":"البحث"}]}',
+    report: "لقيت ثلاثة منافسين.",
+  });
+  const searchSkill: LiveSkill = { id: "research.deep_search", description: "بحث معمّق", effect: "read", tier: "act" };
+  const skills = surface(async () => ({ ok: true, text: "نتائج" }), [searchSkill]);
+  const result = await runStagedLoop({
+    request: "ابحث لي عن منافس لتطبيق رفيق",
+    today: "2026-12-10",
+    skillContext: ctx,
+    model,
+    skills: skills.skills,
+  });
+  check(result.status === "answered", `expected an answer, got ${result.status}`);
+  check(skills.calls.length === 1, "the named search must run");
 });

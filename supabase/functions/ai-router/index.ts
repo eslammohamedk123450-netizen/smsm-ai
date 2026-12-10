@@ -61,7 +61,7 @@ import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey,
 import { maxTokensForModel } from "./agent/reasoning_budget.ts";
 import { evaluateUserBudget } from "./agent/user_request_budget.ts";
 import { resolveRoutingMode } from "./agent/routing_mode.ts";
-import { STAGED_TURN_ERROR, stagedLoopEnabled, stagedRequestOutcome } from "./agent/staged_flag.ts";
+import { STAGED_TURN_ERROR, stagedLoopEnabled, stagedRequestOutcome, type StagedTurnStatus } from "./agent/staged_flag.ts";
 import { agentReplyFor } from "./agent/agent_reply.ts";
 import { directAnswerMessages } from "./agent/direct_answer.ts";
 import { learnFromStagedTurn } from "./agent/turn_learning.ts";
@@ -1617,7 +1617,7 @@ async function handleRequest(req: Request): Promise<Response> {
   if (!internalBrainCall && stagedLoopEnabled(user.id)) {
     let staged: {
       text: string;
-      status: string;
+      status: StagedTurnStatus;
       modelCalls: number;
       settled: boolean;
       /** The six short rows the screen shows while the turn runs. Already free of secrets. */
@@ -3349,6 +3349,7 @@ async function handleRequest(req: Request): Promise<Response> {
     // model's own text ends up denying a search that ran.
     const searchRowsFromEvidence: Array<{ title?: unknown; url?: unknown; content?: unknown; published_date?: unknown }> = [];
     let agentEvidenceChars = 0;
+    let evidenceTruncated = false;
     // Dates are what make a "freshest source" instruction bite, so the post-tool
     // prompt gets an explicit newest-first digest instead of a vague preference.
     // The date reading lives in _shared/source_dates.ts so it can be tested.
@@ -3410,6 +3411,11 @@ async function handleRequest(req: Request): Promise<Response> {
         };
       }
       if (step === 0 && shouldSearchWeb) {
+        // Intent before search: "ابحث لي عن منافس ليا" names no competitor, and a search for the bare
+        // word returns listicles about competitors in general. A request that names nothing to look
+        // for gets one short question instead of a search.
+        const gate = searchIntentGate(latestUserMessage);
+        if (gate.kind === "ask") return { action: "clarify" as const, question: gate.question };
         return { action: "tool" as const, tool: "web.search", input: { query: latestUserMessage } };
       }
       const evidenceDigest = step > 0 ? describeEvidenceSources() : "";
@@ -3899,6 +3905,9 @@ ${evidenceDigest}`]
           // The provider is given the subject, not the instruction: the whole sentence as a query
           // returns whatever the filler words match, which is how a bitcoin price came back as a hymn.
           const searchPlan = planWebSearch(latestUserMessage);
+          // The same rule at the tool boundary: a query that is one generic word, or a word lifted
+          // from the sentence with nothing added, is a planning failure and does not run.
+          if (!isConcreteSearchQuery(searchPlan.query)) return { status: "failed", reason: "search_query_not_concrete" };
           const searchResult = await runTavilySearch(apiKey, searchPlan.query, searchPlan.timeRange, {
             news: searchPlan.news,
             domains: searchPlan.domains,
@@ -4155,11 +4164,14 @@ ${evidenceDigest}`]
         if (!new Set(["connected_app.read", "connected_app.read_multiple", "web.search"]).has(tool)) return;
         let serialized = "null";
         try { serialized = JSON.stringify(result ?? null); } catch { serialized = "[result could not be serialized]"; }
-        const remaining = Math.max(0, 24000 - agentEvidenceChars);
-        if (!remaining) return;
-        const bounded = serialized.length > remaining ? `${serialized.slice(0, remaining)}…[evidence truncated]` : serialized;
-        agentEvidence.push({ tool, result: bounded });
-        agentEvidenceChars += bounded.length;
+        // A cut result is recorded as a parseable envelope, and the answer is told its evidence was
+        // cut. Slicing the JSON string instead left invalid JSON, the reader then reported nothing,
+        // and the answer was written as if the tool never ran.
+        const bounded = boundEvidenceResult(tool, serialized, agentEvidenceChars);
+        if (bounded.truncated) evidenceTruncated = true;
+        if (!bounded.entry) return;
+        agentEvidence.push(bounded.entry);
+        agentEvidenceChars += bounded.entry.result.length;
       },
       isCancelled: checkAgentCancellation,
       async onStep(step: AgentLoopStep) {
@@ -4351,6 +4363,11 @@ ${evidenceDigest}`]
     let reviewerOutputTokens = 0;
     let reviewVerdict: "approved" | "retry" | "rejected" = "approved";
     let reviewFeedback = "";
+    // A reviewer that was asked and answered nothing usable leaves the draft unreviewed. That is
+    // allowed, and the answer says so: a turn that implies it was checked when it was not is the one
+    // lie this loop must never tell.
+    let reviewCandidatesTried = 0;
+    let reviewUnavailable = false;
     let freshnessOutcome: string | null = null;
     // Teeth on the wording: if the evidence is older than today and the draft
     // still calls the figure today's or the latest, it goes back once with the
@@ -4391,19 +4408,18 @@ ${evidenceDigest}`]
             reviewerInputTokens += ready.inputTokens > 0 ? ready.inputTokens : estimateTokens(reviewMessages.map((message) => message.content).join("\n"));
             reviewerOutputTokens += ready.outputTokens > 0 ? ready.outputTokens : estimateTokens(collected.content);
             if (await checkAgentCancellation()) { agentCancellationObserved = true; break; }
-            try {
-              const parsed = JSON.parse(collected.content.trim().replace(/^```json\s*/i, "").replace(/\s*```$/, "")) as Record<string, unknown>;
-              const verdict = parsed.verdict === "retry" || parsed.verdict === "rejected" ? parsed.verdict : parsed.verdict === "approved" ? "approved" : null;
-              if (!verdict) throw new Error("invalid_reviewer_verdict");
-              reviewVerdict = verdict;
-              reviewFeedback = typeof parsed.feedback === "string" ? safeOperationalSummary(parsed.feedback, 500) : "";
-              reviewerCandidateUsed = ready;
-              await recordAttempt(ready, "success", Date.now() - ready.startedAtMs);
-              reviewed = true;
-              break;
-            } catch {
+            reviewCandidatesTried += 1;
+            const parsed = parseReviewerVerdict(collected.content);
+            if (!parsed) {
               await recordAttempt(ready, "error", Date.now() - ready.startedAtMs, "invalid_reviewer_verdict", "Reviewer did not return the required JSON verdict.");
+              continue;
             }
+            reviewVerdict = parsed.verdict;
+            reviewFeedback = parsed.feedback ? safeOperationalSummary(parsed.feedback, 500) : "";
+            reviewerCandidateUsed = ready;
+            await recordAttempt(ready, "success", Date.now() - ready.startedAtMs);
+            reviewed = true;
+            break;
           }
           if (reviewed || agentCancellationObserved) break;
         }
@@ -4464,6 +4480,10 @@ ${evidenceDigest}`]
         metadata: { bounded_retry: true, agent_status: loopResult.status },
       });
       taskUpdates.push({ task: reviewTask, status: reviewVerdict === "rejected" ? "failed" : "completed" });
+      // Only when the review actually ran and no reviewer produced a usable verdict: a normal turn
+      // where the reviewer approved carries no note, and neither does a turn where the review never
+      // ran. A note on every answer would train him to ignore it.
+      reviewUnavailable = reviewerCandidateUsed === null;
       if (reviewVerdict === "rejected") {
         content = "تعذر اعتماد النتيجة بعد المراجعة المستقلة؛ لم أقدّم إجابة غير موثوقة. أعد المحاولة بطلب أوضح.";
       }
@@ -4545,6 +4565,13 @@ ${evidenceDigest}`]
         agentFailureReason = agentFailureReason ?? "search_answer_replaced";
       }
     }
+    // The three states the answer must never hide, appended after every other rewrite so no
+    // summarizer, reviewer or guard can drop them: an unreviewed draft, a tool result the reader
+    // could not read, and evidence that was cut to fit.
+    if (!agentCancellationObserved) {
+      const notes = honestyNotes({ reviewUnavailable: reviewUnavailable && reviewVerdict !== "rejected", entries: agentEvidence, truncated: evidenceTruncated });
+      if (notes.length > 0) content = `${content.trimEnd()}\n\n${notes.join("\n")}`;
+    }
     const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, selected?.model.id ?? null, content);
     // The agent turn reaches the answer cache only when it completed and changed
     // nothing: no tool ran, no file was produced, no search or connector was
@@ -4620,6 +4647,9 @@ ${evidenceDigest}`]
       agent_failure_reason: agentFailureReason,
       planner_failure_detail: lastPlannerFailureDetail,
       live_fact_search_skipped: shouldSearchWeb && !loopResult.steps.some((step) => step.kind === "tool" && step.tool === "web.search"),
+      review_unavailable: reviewUnavailable,
+      evidence_truncated: evidenceTruncated,
+      evidence_unreadable_tools: evidenceIssues(agentEvidence).unreadable,
       route: "agent",
       // The card's own payload and the exact object string it must echo back. Present only when the
       // request carried a card payload for an action with a pinned shape.
@@ -5285,6 +5315,9 @@ import {
 } from "../_shared/composio.ts";
 import { argumentRefusalReply, buildApprovalPreview, prepareApprovedPayload, previewEnvelope, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
 import { isWebSearchRequest, planWebSearch, readTavilyApiKey, runTavilySearch } from "../_shared/tavily.ts";
+import { isConcreteSearchQuery, searchIntentGate } from "../_shared/search_intent.ts";
 import { chatRouteCanWrite, deliveredFile, deliverViaSkill, fileRouteInstruction, guardFileClaims, hasSandboxLink, isArabic, removeSandboxLinks, requestedFileKind, type RealFile } from "./file_delivery.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
 import { buildEvidenceDigest } from "./agent/evidence_digest.ts";
+import { boundEvidenceResult, evidenceIssues, honestyNotes } from "./agent/evidence_state.ts";
+import { parseReviewerVerdict } from "./agent/review_verdict.ts";

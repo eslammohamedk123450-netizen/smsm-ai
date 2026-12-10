@@ -21,10 +21,18 @@ export const STAGED_TURN_ERROR =
  * How a staged turn is recorded on the request row.
  *
  * A turn that failed must not be finalized as "completed": the row is what any later count of
- * failures reads, and an error that lives only in the metadata makes that count wrong.
+ * failures reads, and an error that lives only in the metadata makes that count wrong. The reverse
+ * matters just as much: the loop's own outcomes ("answered", a question, an approval wait, a
+ * hand-back, a refusal) are turns that reached their end, not failures. Reading them as failures is
+ * how a fix for the first problem quietly breaks the count in the other direction.
  */
-export function stagedRequestOutcome(status: "completed" | "error"): { status: "completed" | "failed"; errorCode: string | null } {
-  return status === "completed" ? { status: "completed", errorCode: null } : { status: "failed", errorCode: "staged_turn_failed" };
+export type StagedTurnStatus = "completed" | "answered" | "needs_approval" | "handed_back" | "needs_clarification" | "refused" | "failed" | "error";
+
+const REACHED_AN_END = new Set<StagedTurnStatus>(["answered", "needs_approval", "handed_back", "needs_clarification", "refused"]);
+
+export function stagedRequestOutcome(status: StagedTurnStatus): { status: "completed" | "failed"; errorCode: string | null } {
+  if (status === "completed" || REACHED_AN_END.has(status)) return { status: "completed", errorCode: null };
+  return { status: "failed", errorCode: "staged_turn_failed" };
 }
 
 const OFF_VALUES = new Set(["", "off", "0", "false", "no"]);

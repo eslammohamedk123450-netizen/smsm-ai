@@ -30,6 +30,7 @@
 
 import type { SkillContext, SkillFile, SkillResult } from "../skills/types.ts";
 import type { StepStream } from "./steps.ts";
+import { isConcreteSearchQuery, searchIntentGate } from "../../_shared/search_intent.ts";
 import {
   buildPlannerIntegrationPolicy,
   classifyIntegrationRequest,
@@ -140,6 +141,8 @@ export type FailureReason =
   | "action_cap"
   | "understand_failed"
   | "plan_failed"
+  | "empty_plan"
+  | "search_needs_subject"
   | "report_failed"
   | "unverified"
   | "permission_refused"
@@ -477,6 +480,35 @@ export function honestAnswer(ledger: LedgerEntry[], unsupported: EvidenceKind[] 
  * so the loop throws the model's text away rather than leave a false success standing above the
  * honest words.
  */
+/**
+ * What the loop says when the plan came back with nothing to run and the request clearly asked for
+ * something to be done. A plain chat message never gets this sentence: it gets an answer.
+ */
+export const EMPTY_PLAN_WORDS =
+  "الطلب ده ما احتاجش أي خطوة تنفيذ، فما اتعملش أي حاجة. لو كنت قاصد خطوة معينة، قولها لي في سطر وأنا أنفذها.";
+
+/** A search planned on a bare generic word asks this instead of running. */
+export const SEARCH_NEEDS_SUBJECT_WORDS = "محتاج أعرف أدور على إيه بالظبط. قول لي المجال أو الاسم وأنا أدور.";
+
+/** Verbs that ask for something to be done, rather than for a reply. */
+const ACTION_VERB = /(?:^|\s)(?:اعمل|أعمل|اعملي|نفذ|نفّذ|ابعت|أبعت|ابعث|احجز|أحجز|لخص|لخّص|رتب|رتّب|افتح|ابحث|دور|دوّر|ضيف|أضف|احذف|امسح|عدل|عدّل|اكتب|حول|حوّل|ابني|انشئ|أنشئ|سجل|سجّل|ألغ|الغ|اقرأ|قارن|جهز|جهّز|حدد|راجع|اتصل|send|book|search|find|create|write|summarize|schedule|delete|update|open|make|build|compare|read|draft)(?=\s|$)/iu;
+
+/** True when the request asks for work, not for an answer. */
+export function looksLikeActionRequest(request: string): boolean {
+  return ACTION_VERB.test(request.normalize("NFKC"));
+}
+
+/** The one answering call an empty plan gets, when the message was a chat message. */
+function chatAnswerPrompt(): string {
+  return [
+    "STAGE: answer",
+    "No tool was needed for this message and none ran. Nothing was searched, read, created or sent.",
+    "Answer the person directly, in his own dialect (Egyptian Arabic unless he wrote in another language).",
+    "Do not claim any action, tool, search or file. Do not invent facts, names, numbers or dates.",
+    NO_INVENTED_FACTS,
+  ].join("\n");
+}
+
 const BLANKET_SUCCESS =
   /(?:تم\s+كل|كل\s+حاجة\s+تمت|تم\s+بنجاح|نجحت\s+كل|خلصت\s+كل|كله\s+تم|الخطوات\s+كلها\s+نجحت|all\s+done|everything\s+worked|done\s+everything)/iu;
 
@@ -670,6 +702,46 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
     });
   }
   end(planStage, "ok", `${plan.length} step(s)`);
+
+  // A plan with no steps cannot reach a report: a report is a summary of what ran, and nothing ran.
+  // The loop says that plainly and asks the one question that would let it work, instead of
+  // producing a report with no evidence behind it.
+  if (plan.length === 0) {
+    // A chat message must keep being answered as chat: the owner's rule is that the app talks to him
+    // normally while it hands work to agents, and a system sentence in place of a reply is what he
+    // complained about. So an empty plan on a chat message makes one tools-free answering call.
+    if (!looksLikeActionRequest(input.request)) {
+      const answerStage = begin("report");
+      try {
+        const words = await ask("report", answerStage, chatAnswerPrompt(), input.request, 700);
+        end(answerStage, "ok", "tools_free_answer");
+        return result({ status: "answered", answer: words.trim(), goal: understanding.goal });
+      } catch {
+        end(answerStage, "failed", "tools_free_answer_failed");
+      }
+    }
+    return result({
+      status: "needs_clarification",
+      reason: "empty_plan",
+      answer: EMPTY_PLAN_WORDS,
+      goal: understanding.goal,
+    });
+  }
+
+  // Intent before search: a plan that searches for a bare generic word has not understood the
+  // request. It asks one short question and runs no search, instead of searching the word.
+  for (const step of plan) {
+    if (step.skill !== "research.deep_search") continue;
+    if (isConcreteSearchQuery(String(step.input.query ?? ""))) continue;
+    const gate = searchIntentGate(input.request);
+    planStage.note = "search_needs_subject";
+    return result({
+      status: "needs_clarification",
+      reason: "search_needs_subject",
+      answer: gate.kind === "ask" ? gate.question : SEARCH_NEEDS_SUBJECT_WORDS,
+      goal: understanding.goal,
+    });
+  }
 
   // ---- act ----------------------------------------------------------------------------------
   const actStage = begin("act");

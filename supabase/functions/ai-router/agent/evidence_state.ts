@@ -1,0 +1,81 @@
+// supabase/functions/ai-router/agent/evidence_state.ts
+//
+// What the evidence reader knows about its own gaps.
+//
+// Two states were silent before this module: a tool result that is not JSON (the reader parsed it,
+// got nothing, and the answer was written as if the tool never ran), and evidence over the character
+// budget (cut, and the answer presented the remainder as the whole picture). Both are now recorded
+// and both are said out loud in one plain sentence, because an answer that hides its own gaps is
+// worse than a shorter answer.
+
+export type EvidenceEntry = { tool: string; result: string };
+
+/** The total characters of tool results the loop will carry into the answer. */
+export const EVIDENCE_CHAR_LIMIT = 24000;
+
+/** The answer was never independently reviewed. */
+export const REVIEW_UNAVAILABLE_NOTE = "الإجابة دي ما اتراجعتش مراجعة مستقلة قبل ما تتبعت، فاعتبرها مسودة محتاجة تأكيد.";
+
+/** A tool ran and its result could not be read. */
+export const EVIDENCE_UNREADABLE_NOTE = "خطوة أداة اشتغلت فعلًا، بس نتيجتها ما اتقريتش عندي، فالإجابة دي مش مبنية عليها.";
+
+/** Evidence was cut to fit. */
+export const EVIDENCE_TRUNCATED_NOTE = "نتيجة الأداة كانت أطول من المساحة المتاحة، فاتقري جزء منها بس، وممكن يكون فيه تفاصيل ناقصة.";
+
+/**
+ * Fit one tool result into the budget.
+ *
+ * A cut result is stored as a parseable envelope, not as a sliced JSON string: a sliced string is
+ * invalid JSON, the reader then reports nothing at all, and the answer is written as if the tool
+ * never ran. `entry: null` means there was no room left for this result at all.
+ */
+export function boundEvidenceResult(
+  tool: string,
+  serialized: string,
+  usedChars: number,
+  limit: number = EVIDENCE_CHAR_LIMIT,
+): { entry: EvidenceEntry | null; truncated: boolean } {
+  const remaining = Math.max(0, limit - usedChars);
+  if (remaining === 0) return { entry: null, truncated: true };
+  if (serialized.length <= remaining) return { entry: { tool, result: serialized }, truncated: false };
+  const room = Math.max(0, remaining - 240);
+  const envelope = JSON.stringify({
+    truncated: true,
+    tool,
+    original_characters: serialized.length,
+    note: "The rest of this tool result was cut to fit the evidence budget.",
+    excerpt: serialized.slice(0, room),
+  });
+  return { entry: { tool, result: envelope }, truncated: true };
+}
+
+/** Which carried entries the answer cannot rely on: unreadable ones and cut ones. */
+export function evidenceIssues(entries: EvidenceEntry[]): { unreadable: string[]; truncated: string[] } {
+  const unreadable: string[] = [];
+  const truncated: string[] = [];
+  for (const entry of entries) {
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(entry.result);
+    } catch {
+      unreadable.push(entry.tool);
+      continue;
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      unreadable.push(entry.tool);
+      continue;
+    }
+    if ((parsed as Record<string, unknown>).truncated === true) truncated.push(entry.tool);
+  }
+  return { unreadable, truncated };
+}
+
+/** The sentences the answer carries for the gaps above. Empty when there is nothing to say. */
+export function honestyNotes(input: { reviewUnavailable?: boolean; entries?: EvidenceEntry[]; truncated?: boolean }): string[] {
+  const notes: string[] = [];
+  if (input.reviewUnavailable === true) notes.push(REVIEW_UNAVAILABLE_NOTE);
+  const issues = evidenceIssues(input.entries ?? []);
+  if (issues.unreadable.length > 0) notes.push(EVIDENCE_UNREADABLE_NOTE);
+  if (input.truncated === true || issues.truncated.length > 0) notes.push(EVIDENCE_TRUNCATED_NOTE);
+  return notes;
+}
