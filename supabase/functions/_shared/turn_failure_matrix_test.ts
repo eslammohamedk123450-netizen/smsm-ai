@@ -8,7 +8,8 @@
 // the code shows the same sentence. A code, a provider, a model, a project, a path, a price and a
 // count stay in the log and in the cause row, never in the words.
 //
-// Run with: deno test --allow-all --node-modules-dir=auto supabase/functions/_shared/turn_failure_matrix_test.ts
+// Run with: deno test --allow-read --node-modules-dir=auto supabase/functions/_shared/turn_failure_matrix_test.ts
+// The same command the workflow runs, permission and all: the tests read the router source.
 
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
@@ -100,7 +101,7 @@ Deno.test("row 30: a tool result the reader cannot read is said out loud", async
   // The note is not a generic apology: it says the step ran and its result could not be read.
   assert(notes[0].includes("اشتغلت"), "the note does not say the step ran");
   const source = await Deno.readTextFile(ROUTER);
-  assert(source.includes("entries: agentEvidence"), "the answer is not told which evidence could not be read");
+  assert(source.includes("entries: answerReadTheEvidence ? agentEvidence : []"), "the answer is not told which evidence could not be read");
   assert(source.includes("const notes = honestyNotes({"), "the notes never reach the answer");
 });
 
@@ -151,6 +152,11 @@ Deno.test("row 31: evidence cut for a prompt stays valid JSON, is marked, and th
   assert(source.includes("if (evidenceBlock.truncated) evidenceTruncated = true;"), "a cut for a prompt does not reach the answer");
   assertEquals(source.split("${evidenceGap}").length - 1, 3, "a prompt that carries evidence is not told about the cut");
   assert(source.includes("evidence_truncated: evidenceTruncated"), "the turn does not record that its evidence was cut");
+  // The gate: the sentence is about the answer, so it is only sayable when the answer was written
+  // from the block. A cut in a prompt nothing was written from stays in the cause row as evidence.
+  assert(source.includes("const answerReadTheEvidence = summarizerCandidateUsed !== null;"), "the cut note is not gated on what the answer was written from");
+  assert(source.includes("entries: answerReadTheEvidence ? agentEvidence : []"), "the unreadable note is not gated on what the answer was written from");
+  assert(source.includes("truncated: answerReadTheEvidence && evidenceTruncated,"), "the cut note is not gated on what the answer was written from");
 });
 
 Deno.test("row 42: a hold that cannot take its cost is settled, never left open", async () => {

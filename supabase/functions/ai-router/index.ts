@@ -5315,8 +5315,19 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       await recordAnswerGate("evidence_denial", content, WITHHELD_TEXT, "the draft denied data the turn already held");
       content = WITHHELD_TEXT;
     }
+    // The notes below are claims about this answer's basis, so they are only sayable when the text
+    // the person is reading came out of a prompt that carried the evidence block. When the draft is
+    // already finished prose the summarizer never runs and the answer is the planner's own text: the
+    // planner read each result whole up to its own per-result cap, so a block that tripped on the
+    // total is a cut in a prompt nothing was written from. That fact stays in the cause row as
+    // evidence, and never becomes a sentence about an answer it is not true of.
+    const answerReadTheEvidence = summarizerCandidateUsed !== null;
     if (!agentCancellationObserved) {
-      const notes = honestyNotes({ reviewUnavailable: reviewUnavailable && withheldBy === null, entries: agentEvidence, truncated: evidenceTruncated });
+      const notes = honestyNotes({
+        reviewUnavailable: reviewUnavailable && withheldBy === null,
+        entries: answerReadTheEvidence ? agentEvidence : [],
+        truncated: answerReadTheEvidence && evidenceTruncated,
+      });
       if (notes.length > 0) content = `${content.trimEnd()}\n\n${notes.join("\n")}`;
     }
     const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, selected?.model.id ?? null, content, {
