@@ -1,4 +1,5 @@
 import { supabase } from "../supabase/client";
+import { GENERIC_FAILURE_SENTENCE, failureSentenceFor } from "../errors/failure-sentences";
 import { env } from "../../config/env";
 import { SseParser, type RouterSseEvent } from "./sse-parser";
 import { Utf8Decoder } from "./utf8-decoder";
@@ -33,19 +34,19 @@ export interface ChatRequestBody {
 
 export type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
-function publicHttpError(status: number): Error {
+/** The reply carried no code: it came from the gateway or the session, not from our router. */
+function noCodeFailure(status: number): Error {
   if (status === 401 || status === 403) return new Error("انتهت الجلسة أو لا تملك صلاحية استخدام خدمة الدردشة. سجّل الدخول مجددًا.");
-  if (status === 429) return new Error("أُرسلت الطلبات بسرعة كبيرة. انتظر قليلًا ثم أعد المحاولة.");
-  if (status >= 500) return new Error("خدمة الدردشة غير متاحة مؤقتًا. حاول مرة أخرى لاحقًا.");
-  return new Error(`تعذر إرسال الرسالة (HTTP ${status}).`);
+  return new Error(GENERIC_FAILURE_SENTENCE);
 }
 
 async function publicResponseError(response: Response): Promise<Error> {
-  const status = response.status;
-  if (status === 401 || status === 403 || status === 402 || status === 429 || status >= 500) return publicHttpError(status);
-  const payload = await response.clone().json().catch(() => null) as { error?: unknown } | null;
-  if (typeof payload?.error === "string" && payload.error.length > 0 && payload.error.length <= 400) return new Error(payload.error);
-  return publicHttpError(status);
+  const payload = await response.clone().json().catch(() => null) as { code?: unknown } | null;
+  const code = typeof payload?.code === "string" ? payload.code.trim() : "";
+  // The code decides the sentence. The server's own error text is never shown: it can be English, it
+  // can be written for a developer, and an unmapped code still reads Arabic.
+  if (!code) return noCodeFailure(response.status);
+  return new Error(failureSentenceFor(code));
 }
 
 function dispatch(event: RouterSseEvent, callbacks: StreamCallbacks): boolean {
@@ -55,7 +56,7 @@ function dispatch(event: RouterSseEvent, callbacks: StreamCallbacks): boolean {
     if (event.text) callbacks.onChunk(event.text);
     return false;
   }
-  if (event.type === "error") throw new Error(event.message);
+  if (event.type === "error") throw new Error(failureSentenceFor(event.code));
   if (event.type === "task") { callbacks.onTaskUpdate?.({ task: event.task, status: event.status }); return false; }
   if (event.modelIdentifier) callbacks.onModelInfo?.(event.modelIdentifier);
   callbacks.onDone(event.info);
@@ -106,7 +107,7 @@ export async function streamChat(
       connectTimer = setTimeout(() => {
         timedOut = true;
         controller.abort();
-        reject(new Error("انتهت مهلة الاتصال بخدمة الدردشة."));
+        reject(new Error(GENERIC_FAILURE_SENTENCE));
       }, 90_000);
     });
     const response = await Promise.race([responsePromise, timeoutPromise]);
@@ -135,15 +136,16 @@ export async function streamChat(
         receivedDone = dispatch(event, callbacks) || receivedDone;
       }
     }
-    if (!receivedDone) throw new Error("انقطع تدفق الرد قبل اكتماله. لم يُحفظ رد مساعد كامل.");
+    // A stream that stops before its closing event failed inside the turn: same sentence as any other.
+    if (!receivedDone) throw new Error(GENERIC_FAILURE_SENTENCE);
   } catch (error) {
     if (signal.aborted) {
       const cancelled = new Error("أُلغي الطلب.");
       cancelled.name = "AbortError";
       throw cancelled;
     }
-    if (timedOut) throw new Error("انتهت مهلة الرد قبل اكتمال التدفق.");
-    throw error instanceof Error ? error : new Error("تعذر إكمال تدفق الرد.");
+    if (timedOut) throw new Error(GENERIC_FAILURE_SENTENCE);
+    throw error instanceof Error ? error : new Error(GENERIC_FAILURE_SENTENCE);
   } finally {
     signal.removeEventListener("abort", abort);
     if (idleTimer) clearTimeout(idleTimer);

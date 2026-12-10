@@ -7,6 +7,8 @@
  * talks to smsm-ai.
  */
 
+import { OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode } from "../_shared/turn_failure.ts";
+
 const LINE = "\n\n";
 
 export const copy = {
@@ -84,6 +86,8 @@ export const copy = {
   },
 
   failure: {
+    // Four of these carry a next step that only exists on this channel: /link, /new, and the size
+    // Telegram allows. They say what the person can do here, and they stay.
     auth(): string {
       return "مش قادر أوصل لحسابك دلوقتي. جرّب تبعت تاني. لو كرر: /unlink واربط من جديد.";
     },
@@ -93,24 +97,31 @@ export const copy = {
     conversation(): string {
       return "تعذر فتح المحادثة. ابعت /new وجرّب تاني.";
     },
-    busy(): string {
-      return "الطلب اللي قبله لسه شغال. استنى ثانية وجرّب تاني.";
-    },
     too_long(): string {
       return "الرسالة طويلة على الوكيل. اختصرها شوية وجرّب تاني.";
     },
+    // These are the same failures the app shows, so they are the same words: the bot reads the one
+    // table instead of keeping a second copy of the wording.
+    busy(): string {
+      return OWNED_SENTENCES.request_in_progress;
+    },
     maintenance(): string {
-      return "الخدمة تحت الصيانة دلوقتي. جرّب بعد شوية.";
+      return PRESSURE_ANSWER;
     },
     model(): string {
-      return "الموديل وقع في نص الرد. جرّب تاني.";
+      return PRESSURE_ANSWER;
     },
     network(): string {
-      return "حصلت مشكلة في الشبكة وأنا بجيب الرد. جرّب تاني.";
+      return PRESSURE_ANSWER;
     },
     unknown(): string {
-      return "حصلت مشكلة وأنا بجيب الرد. جرّب تاني.";
+      return PRESSURE_ANSWER;
     },
+  },
+
+  /** The words for a failure the router named, so a code reads the same here and in the app. */
+  failureForRouterCode(code: string): string {
+    return sentenceForCode(code);
   },
 
   attachment: {

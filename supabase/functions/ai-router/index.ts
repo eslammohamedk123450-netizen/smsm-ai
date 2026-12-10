@@ -64,13 +64,14 @@ import { maxTokensForModel } from "./agent/reasoning_budget.ts";
 import { evaluateUserBudget } from "./agent/user_request_budget.ts";
 import { resolveRoutingMode } from "./agent/routing_mode.ts";
 import { STAGED_TURN_ERROR, stagedLoopEnabled, stagedRequestOutcome, type StagedTurnStatus } from "./agent/staged_flag.ts";
-import { agentReplyFor } from "./agent/agent_reply.ts";
+import { agentReplyFor, agentReplyIsFailure } from "./agent/agent_reply.ts";
 import { directAnswerMessages } from "./agent/direct_answer.ts";
 import { learnFromStagedTurn } from "./agent/turn_learning.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
 import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "../_shared/tool_need.ts";
 import { listUserVaultEntries } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey } from "../_shared/service_keys.ts";
+import { OWNED_SENTENCES, PRESSURE_ANSWER, showsPressure, turnFailureRow, type TurnFailure } from "../_shared/turn_failure.ts";
 import { gatewayModelsAllowedFor, isGatewayProvider, resolveGatewayKey, type GatewayKey } from "./gateway_key.ts";
 import { buildModelLogRows, type ModelAttempt } from "./agent/model_log.ts";
 
@@ -1007,14 +1008,14 @@ async function handleRequest(req: Request): Promise<Response> {
   const claimStatus = requestClaimHttpStatus(requestClaim as Parameters<typeof requestClaimHttpStatus>[0]);
   if (claimStatus !== 200 || requestClaim.claimed !== true) {
     const errorCode = typeof requestClaim.error === "string" ? requestClaim.error : typeof requestClaim.error_code === "string" ? requestClaim.error_code : null;
-    const message = requestClaim.in_progress === true
-      ? "This request is already being processed."
+    // The person reads one of our sentences, chosen by code; nothing here is shown as written.
+    const claimCode = requestClaim.in_progress === true
+      ? "request_in_progress"
       : requestClaim.terminal === true
-        ? "This request already ended; send a new request id to retry it."
-        : errorCode === "request_id_conflict"
-          ? "request_id is already bound to a different user message or input."
-          : "Could not establish a safe request session.";
-    return jsonResponse({ error: message, code: errorCode, request_id: billingTaskId }, claimStatus, req);
+        ? "request_already_ended"
+        : errorCode === "request_id_conflict" ? "request_id_conflict" : "request_claim_unavailable";
+    const message = OWNED_SENTENCES[claimCode] ?? PRESSURE_ANSWER;
+    return jsonResponse({ error: message, code: claimCode, request_id: billingTaskId }, claimStatus, req);
   }
   activeAiClaims.set(req, { supabase, requestId: billingTaskId, userId: user.id });
   const finishAiRequest = async (
@@ -1044,9 +1045,28 @@ async function handleRequest(req: Request): Promise<Response> {
     }
     return false;
   };
-  const failedResponse = async (response: Response, errorCode: string): Promise<Response> => {
+  const failedResponse = async (response: Response, errorCode: string, cause: Partial<Omit<TurnFailure, "reason">> = {}): Promise<Response> => {
     await finishAiRequest("failed", null, null, {}, errorCode);
-    return response;
+    const status = response.status;
+    const body = await response.clone().json().catch(() => null) as Record<string, unknown> | null;
+    // Two things a person can read, never a third: the one sentence, or a refusal that says
+    // something true they can act on. The code travels with it so the app picks the sentence itself
+    // and never shows a server string raw. Nothing else from the old body survives: no reason text,
+    // no balance, no count.
+    const sentence = showsPressure(errorCode)
+      ? PRESSURE_ANSWER
+      : (typeof body?.error === "string" && body.error.trim() ? body.error : PRESSURE_ANSWER);
+    if (errorCode !== "client_cancelled") {
+      await recordTurnFailure({
+        requestId: billingTaskId,
+        step: cause.step ?? "serve",
+        modelIdentifier: cause.modelIdentifier ?? null,
+        reason: errorCode,
+        detail: cause.detail ?? null,
+        rawExcerpt: cause.rawExcerpt ?? null,
+      });
+    }
+    return jsonResponse({ error: sentence, code: errorCode }, status, req);
   };
   const previousUserMessages = messages.filter((message) => message.role === "user").slice(0, -1).map((message) => message.content);
   // Tool need is detected before the execution path is chosen, so a public
@@ -1220,6 +1240,28 @@ async function handleRequest(req: Request): Promise<Response> {
       error_summary: errorSummary ? safeOperationalSummary(errorSummary, 300) : null,
     });
     if (error) console.error("Could not persist ai-router event:", error.message);
+  };
+  /**
+   * The cause behind the one sentence. Written before the sentence is returned, and never instead of
+   * it: a failure that shows the sentence and leaves no row is a defect, so a failed write here is
+   * loud in the logs rather than silent.
+   */
+  const recordTurnFailure = async (failure: TurnFailure): Promise<void> => {
+    const row = turnFailureRow(failure);
+    const { error } = await supabase.from("suly_turn_failures").insert({
+      ...row,
+      user_id: user.id,
+      conversation_id: conversationId,
+    });
+    if (error) console.error("Could not persist turn failure cause:", error.message, "|", row.error_summary, "|", row.step);
+  };
+  /**
+   * The answer a person reads when anything fails inside the turn: one sentence, no cause, and the
+   * cause recorded on the way out. Everything that shows this sentence goes through here.
+   */
+  const pressureAnswer = async (failure: Omit<TurnFailure, "requestId"> & { requestId?: string | null }): Promise<string> => {
+    await recordTurnFailure({ requestId: failure.requestId ?? billingTaskId, ...failure });
+    return PRESSURE_ANSWER;
   };
   const respondDeterministically = async (
     text: string,
@@ -1612,6 +1654,8 @@ async function handleRequest(req: Request): Promise<Response> {
       status: StagedTurnStatus;
       modelCalls: number;
       settled: boolean;
+      /** Why the loop stopped short, when it did. For the cause row only, never for the screen. */
+      reason?: string | null;
       /** The six short rows the screen shows while the turn runs. Already free of secrets. */
       steps?: unknown;
     } | null = null;
@@ -1683,7 +1727,9 @@ async function handleRequest(req: Request): Promise<Response> {
         // product would otherwise stop for this account: the learned skill, the quick reply, the
         // task memory and the semantic cache. One embedding feeds the last two, the same single
         // embedding the racing path pays for, and nothing here may fail the turn.
-        try {
+        // A failed turn teaches nothing: the pressure sentence is not an answer, and caching it
+        // would hand it back to the next person who asked the same question.
+        if (billed.outcome.status !== "error") try {
           const learningState = await prepareAgentMemory(supabase, user.id, latestUserMessage)
             .catch(() => ({ embedding: null, memories: [] }));
           const learning = await learnFromStagedTurn({
@@ -1706,14 +1752,33 @@ async function handleRequest(req: Request): Promise<Response> {
           status: billed.outcome.status,
           modelCalls: billed.outcome.modelCalls,
           settled: billed.settled,
+          reason: (billed.outcome as { reason?: string | null }).reason ?? null,
           steps: billed.outcome.steps,
         };
       }
     } catch (error) {
       console.error(JSON.stringify({ fn: "ai-router", staged_loop_failed: String(error).slice(0, 300) }));
-      staged = { text: STAGED_TURN_ERROR, status: "error", modelCalls: 0, settled: false };
+      staged = {
+        text: STAGED_TURN_ERROR,
+        status: "error",
+        modelCalls: 0,
+        settled: false,
+        reason: `threw: ${String(error instanceof Error ? error.message : error).slice(0, 160)}`,
+      };
     }
     if (staged) {
+      // A failed turn reads the same one sentence as every other failure. The loop's own words, and
+      // the reason it gave, go to the cause row instead of the screen.
+      if (staged.status === "error") {
+        await recordTurnFailure({
+          requestId: billingTaskId,
+          step: "act",
+          reason: "staged_turn_error",
+          detail: staged.reason ?? null,
+          rawExcerpt: staged.text,
+        });
+        staged.text = PRESSURE_ANSWER;
+      }
       const info = {
         staged_loop: true,
         staged_status: staged.status,
@@ -1728,7 +1793,7 @@ async function handleRequest(req: Request): Promise<Response> {
       const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, null, staged.text);
       // A staged turn that failed is not a completed request: the row is what any later count of
       // failures reads, so the status it records has to be the one the turn actually reached.
-      const stagedOutcome = stagedRequestOutcome(staged.status);
+      const stagedOutcome = stagedRequestOutcome(staged.status === "error" ? "error" : "completed");
       await finishAiRequest(stagedOutcome.status, messageId, messageId ? null : staged.text, info, stagedOutcome.errorCode);
       if (body.stream === true) return sseTextResponse(staged.text, info, req);
       return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content: staged.text } }] } }, 200, req);
@@ -1894,7 +1959,7 @@ async function handleRequest(req: Request): Promise<Response> {
     ? (profileDefinition?.capabilities_json ?? {}) as Record<string, unknown>
     : {};
   if (selectedProfileKey && profileDefinition?.is_active !== true) {
-    return await failedResponse(jsonResponse({ error: "مستوى Solina المحدد غير مفعّل حاليًا. لم يتم اختيار مستوى بديل تلقائيًا." }, 503, req), "suly_profile_disabled");
+    return await failedResponse(jsonResponse({ error: OWNED_SENTENCES.suly_profile_disabled }, 503, req), "suly_profile_disabled", { step: "serve", detail: `profile=${String(selectedProfileKey)}` });
   }
   // Model profiles are independent of subscription packages. Packages control
   // credits and product limits; the selected model is charged by actual usage.
@@ -1902,17 +1967,17 @@ async function handleRequest(req: Request): Promise<Response> {
     const needsWebSearch = shouldSearchWeb;
     const needsComplexExecution = profileIntent === "complex_task" && executionMode === "agent";
     if (needsWebSearch && profileCapabilities.web_search !== true) {
-      return await failedResponse(jsonResponse({ error: `${String(selectedProfileKey).toUpperCase()} لا يتضمن البحث على الويب. اختر مستوى أعلى أو غيّر اختيارك يدويًا.` }, 403, req), "profile_capability_unavailable");
+      return await failedResponse(jsonResponse({ error: OWNED_SENTENCES.profile_capability_unavailable }, 403, req), "profile_capability_unavailable", { step: "serve", detail: `web_search: ${String(selectedProfileKey)}` });
     }
     if (needsComplexExecution && (profileCapabilities.multi_step_agent !== true || profileCapabilities.advanced_reasoning !== true)) {
-      return await failedResponse(jsonResponse({ error: `${String(selectedProfileKey).toUpperCase()} لا يملك القدرات المطلوبة لتنفيذ هذه المهمة المعقدة. اختر مستوى أعلى أو استخدم Auto.` }, 403, req), "profile_capability_unavailable");
+      return await failedResponse(jsonResponse({ error: OWNED_SENTENCES.profile_capability_unavailable }, 403, req), "profile_capability_unavailable", { step: "serve", detail: `multi_step_agent: ${String(selectedProfileKey)}` });
     }
   } else if (selectedProfileKey && requestedProfileKey === "auto") {
     if (shouldSearchWeb && profileCapabilities.web_search !== true) {
-      return await failedResponse(jsonResponse({ error: "البحث على الويب غير متاح في المستوى المؤهل ضمن اشتراكك الحالي. يمكنك ترقية الاشتراك للوصول إلى Pro." }, 403, req), "profile_capability_unavailable");
+      return await failedResponse(jsonResponse({ error: OWNED_SENTENCES.profile_capability_unavailable }, 403, req), "profile_capability_unavailable", { step: "serve", detail: "web_search_not_in_level" });
     }
     if (profileIntent === "complex_task" && executionMode === "agent" && (profileCapabilities.multi_step_agent !== true || profileCapabilities.advanced_reasoning !== true)) {
-      return await failedResponse(jsonResponse({ error: "هذه المهمة تحتاج قدرات أعلى من المتاحة في اشتراكك الحالي. يمكنك الترقية إلى Pro أو Max." }, 403, req), "profile_capability_unavailable");
+      return await failedResponse(jsonResponse({ error: OWNED_SENTENCES.profile_capability_unavailable }, 403, req), "profile_capability_unavailable", { step: "serve", detail: "capabilities_not_in_level" });
     }
   }
   // The central route allowlist is the single model-assignment source. Subscription
@@ -1949,12 +2014,12 @@ async function handleRequest(req: Request): Promise<Response> {
       ...connectorCapabilities.map(capabilityLabel),
       ...trustedAttachments.map((asset) => capabilityLabel(asset.capability)),
     ])].join(" و");
-    return await failedResponse(jsonResponse({ error: labels ? `لا يوجد نموذج مفعّل بقدرات ${labels} لهذا الطلب. فعّل القدرة المناسبة من إعدادات النموذج ثم أعد المحاولة.` : "لا يوجد نموذج نصي مؤهل حاليًا." }, 422, req), "no_eligible_model");
+    return await failedResponse(jsonResponse({ error: OWNED_SENTENCES.no_eligible_model }, 422, req), "no_eligible_model", { step: "serve", detail: labels ? `no_eligible_model: ${labels}` : "no_eligible_model" });
   }
   const manuallyRequested = routingMode === "manual" ? (allModels ?? []).find((m: ModelRow) => m.id === modelId) : null;
   const manualHealth = manuallyRequested ? healthByModel.get(manuallyRequested.id) : null;
   if (manualHealth?.auto_restricted) {
-    return await failedResponse(jsonResponse({ error: "This model is temporarily restricted pending administrator review.", restriction_reason: manualHealth.restriction_reason }, 423, req), "model_restricted");
+    return await failedResponse(jsonResponse({ error: OWNED_SENTENCES.model_restricted }, 423, req), "model_restricted", { step: "serve", modelIdentifier: manuallyRequested?.model_identifier ?? null, detail: manualHealth.restriction_reason ?? "restricted" });
   }
   let candidatesFrom: ModelRow[] = [];
   if (routingMode === "manual") {
@@ -1989,10 +2054,11 @@ async function handleRequest(req: Request): Promise<Response> {
   }
 
   if (routingMode === "manual" && candidatesFrom.length === 0) {
-    const message = selectedProfileKey
-      ? `لا توجد نماذج مفعّلة ومؤهلة حاليًا ضمن ${String(selectedProfileKey).toUpperCase()} لهذا الطلب. لم يتم التحويل إلى مستوى آخر.`
-      : manuallyRequested ? "النموذج المحدد لا يملك القدرات المطلوبة لهذا المرفق." : "Model not found or disabled.";
-    return await failedResponse(jsonResponse({ error: message }, manuallyRequested ? 422 : selectedProfileKey ? 503 : 404, req), "manual_model_unavailable");
+    const message = OWNED_SENTENCES.manual_model_unavailable;
+    return await failedResponse(jsonResponse({ error: message }, manuallyRequested ? 422 : selectedProfileKey ? 503 : 404, req), "manual_model_unavailable", {
+      step: "serve",
+      detail: selectedProfileKey ? `manual_model_unavailable: ${selectedProfileKey}` : "manual_model_unavailable",
+    });
   }
   // A normal chat request must have an administrator-selected chat route.
   // Do not silently pick an arbitrary active model when the route is empty.
@@ -2264,7 +2330,7 @@ async function handleRequest(req: Request): Promise<Response> {
     });
     const reserveAmount = calculateCreditCost(creditPricing, inputUpperBound * boundedWorkerCalls, (executionMode === "agent" ? agentPlannerMaxTokens : maxTokens) * boundedWorkerCalls);
     if (!Number.isSafeInteger(reserveAmount) || reserveAmount <= 0 || reserveAmount > 1000000000) {
-      return await failedResponse(jsonResponse({ error: "Estimated credit reservation exceeds the configured safety limit." }, 422, req), "credit_reservation_invalid");
+      return await failedResponse(jsonResponse({ error: OWNED_SENTENCES.credit_reservation_invalid }, 422, req), "credit_reservation_invalid", { step: "serve", detail: "reservation_exceeds_safety_limit" });
     }
     const { data: reservation, error: reservationError } = await supabase.rpc("reserve_credits", {
       p_user_id: user.id,
@@ -2274,19 +2340,21 @@ async function handleRequest(req: Request): Promise<Response> {
     });
     if (reservationError) {
       console.error("Could not reserve credits:", reservationError.message);
-      return await failedResponse(jsonResponse({ error: "Could not reserve credits for this request." }, 503, req), "credit_reservation_unavailable");
+      return await failedResponse(jsonResponse({ error: OWNED_SENTENCES.credit_reservation_unavailable }, 503, req), "credit_reservation_unavailable", { step: "serve", detail: reservationError.message });
     }
     const reservationResult = asRecord(reservation);
     if (reservationResult.success === true && reservationResult.already_reserved === true) {
-      return await failedResponse(jsonResponse({ error: "This request is already being processed.", request_id: billingTaskId }, 409, req), "legacy_credit_hold_conflict");
+      return await failedResponse(jsonResponse({ error: OWNED_SENTENCES.legacy_credit_hold_conflict }, 409, req), "legacy_credit_hold_conflict");
     }
     if (reservationResult.success !== true) {
       await recordEvent(null, "error", "Insufficient credits for the requested reservation.");
+      const insufficient = reservationResult.error === "insufficient_credits";
       return await failedResponse(jsonResponse({
-        error: reservationResult.error === "insufficient_credits" ? "Insufficient credits." : "Credit reservation was rejected.",
-        balance: reservationResult.balance,
-        required: reservationResult.required,
-      }, reservationResult.error === "insufficient_credits" ? 402 : 409, req), reservationResult.error === "insufficient_credits" ? "insufficient_credits" : "credit_reservation_rejected");
+        error: insufficient ? OWNED_SENTENCES.insufficient_credits : OWNED_SENTENCES.credit_reservation_rejected,
+      }, insufficient ? 402 : 409, req), insufficient ? "insufficient_credits" : "credit_reservation_rejected", {
+        step: "serve",
+        detail: `reservation_result=${String(reservationResult.error ?? "unknown")}`,
+      });
     }
     billingReserved = true;
   }
@@ -3061,10 +3129,16 @@ async function handleRequest(req: Request): Promise<Response> {
       await updateWorkspace("failed", { parts: splitParts.length, completed: 0, failed: splitParts.length });
       await clearSharedTaskMemory(supabase, billingTaskId);
       await finishAiRequest("failed", null, null, { route: "task_split", parts: splitParts.length, failed_parts: splitParts.length, billing }, "all_workers_failed");
+      // Every part failed: the person reads the one sentence, the counts and the route go to the row.
+      await recordTurnFailure({
+        requestId: billingTaskId,
+        step: "act",
+        reason: "all_workers_failed",
+        detail: `parts=${splitParts.length} failed=${splitParts.length} route=task_split`,
+      });
       return jsonResponse({
-        error: "The compound request could not be completed because every task part failed.",
-        completed_parts: 0,
-        failed_parts: splitParts.length,
+        error: PRESSURE_ANSWER,
+        code: "all_workers_failed",
         ...(internalBrainCall ? { usage: { input_tokens: workerInputTokens, output_tokens: workerOutputTokens } } : {}),
         billing,
       }, 502, req);
@@ -4269,9 +4343,9 @@ ${evidenceDigest}`]
       });
     }
 
-    // Every failure that can reach a person goes through one place, and that place speaks Egyptian
+    // Every ending that can reach a person goes through one place, and that place speaks Egyptian
     // and names nothing internal. The planner's own failure detail stays in the log, never on screen.
-    let content = operationalReply ?? agentReplyFor({
+    const agentReplyInput = {
       status: loopResult.status,
       reason: agentFailureReason,
       answer: (loopResult as { answer?: string }).answer ?? null,
@@ -4280,7 +4354,19 @@ ${evidenceDigest}`]
       connectorReadCompleted,
       connectorWriteCompleted,
       connectorToolkit: connectorRequest ? connectorWords(connectorRequest.toolkit) : null,
-    });
+    };
+    let content = operationalReply ?? agentReplyFor(agentReplyInput);
+    // An ending that is the one sentence is a failure, and its cause is written before the person
+    // reads it: which stage gave up, and what the loop said when it did.
+    const failureSlot: { current: TurnFailure | null } = { current: null };
+    if (!operationalReply && agentReplyIsFailure(agentReplyInput)) {
+      failureSlot.current = {
+        requestId: billingTaskId,
+        step: agentFailureReason === "unknown_tool" || lastPlannerFailureDetail ? "plan" : "act",
+        reason: agentFailureReason ?? (lastPlannerFailureDetail ? "planner_failed" : "agent_incomplete"),
+        detail: lastPlannerFailureDetail ?? agentFailureReason ?? null,
+      };
+    }
     // A turn that needed a tool and ran none did not do the job, whatever the loop reported. The
     // model can produce a friendly sentence without doing any of the work, and that sentence must
     // never be shown as a result: it is the same broken promise as a file link that does not exist.
@@ -4288,9 +4374,14 @@ ${evidenceDigest}`]
     const noToolCompletion = shouldRefuseNoToolCompletion({ status: loopResult.status, toolStepsCompleted, toolWorkRequired: needsToolWork(latestUserMessage) });
     if (noToolCompletion) {
       content = NO_TOOL_WORDS;
+      // Honest words, not a failure of the service: this one keeps its own sentence and writes no
+      // pressure row.
+      failureSlot.current = null;
       agentFailureReason = agentFailureReason ?? "no_tool_ran";
       taskUpdates.push({ task: "تنفيذ خطوة الوكيل", status: "failed" });
     }
+    // The sentence is already in `content`; the cause is written before it is delivered.
+    if (failureSlot.current) await recordTurnFailure(failureSlot.current);
     let summarizerCandidateUsed: ReadyCandidate | null = null;
     let summarizerInputTokens = 0;
     let summarizerOutputTokens = 0;
@@ -4484,7 +4575,17 @@ ${evidenceDigest}`]
       // ran. A note on every answer would train him to ignore it.
       reviewUnavailable = reviewerCandidateUsed === null;
       if (reviewVerdict === "rejected") {
-        content = "تعذر اعتماد النتيجة بعد المراجعة المستقلة؛ لم أقدّم إجابة غير موثوقة. أعد المحاولة بطلب أوضح.";
+        // The reviewer refused the draft: the person reads the one sentence, the draft that failed
+        // review goes to the cause row so the refusal can be judged afterwards.
+        await recordTurnFailure({
+          requestId: billingTaskId,
+          step: "verify",
+          reason: "review_rejected",
+          modelIdentifier: reviewerCandidateUsed?.model.model_identifier ?? null,
+          detail: reviewFeedback || null,
+          rawExcerpt: content,
+        });
+        content = PRESSURE_ANSWER;
       }
     }
     if (loopResult.status === "completed" && reviewVerdict !== "rejected" && !agentCancellationObserved) {
@@ -4788,15 +4889,16 @@ ${evidenceDigest}`]
 
   if (!winner) {
     const billing = await finalizeBilling(null, "", "model_failure", providerCandidateAvailable);
-    const errorMessage = basicChatOnly
-      ? "تعذّر الحصول على رد من نماذج الشات المرتبة. حاول مرة أخرى بعد قليل."
+    const cause = basicChatOnly
+      ? "no_chat_model_returned"
       : routingMode === "auto"
-        ? "No eligible free_race or paid_fallback model returned a response."
-        : "The selected model did not return a response.";
+        ? "no_free_or_paid_model_returned"
+        : "selected_model_returned_nothing";
     await logChatTurn(null);
-    await recordEvent(null, "error", errorMessage);
+    await recordEvent(null, "error", cause);
+    await recordTurnFailure({ requestId: billingTaskId, step: "serve", reason: "model_no_response", detail: cause });
     await finishAiRequest("failed", null, null, { billing }, "model_no_response");
-    return jsonResponse({ error: errorMessage, code: "model_no_response", billing }, 502, req);
+    return jsonResponse({ error: PRESSURE_ANSWER, code: "model_no_response", billing }, 502, req);
   }
 
   await logChatTurn({
@@ -5187,7 +5289,15 @@ ${evidenceDigest}`]
             const billing = await finalizeBilling(billingCandidate, fullContent, "stream_error", true);
             await recordEvent(activeCandidate.model, "error", summary);
             await finishAiRequest("failed", null, fullContent || null, { ...responseInfo, billing, partial: true, model_calls: modelInvocationCount }, "stream_finalize_error");
-            emit({ error: "The response could not be finalized; generated text was preserved.", billing, partial: true });
+            await recordTurnFailure({
+              requestId: billingTaskId,
+              step: "report",
+              reason: "stream_finalize_error",
+              modelIdentifier: activeCandidate.model.model_identifier,
+              detail: summary,
+              rawExcerpt: fullContent,
+            });
+            emit({ error: PRESSURE_ANSWER, code: "stream_finalize_error", billing, partial: true });
           }
           try { controller.close(); } catch { /* disconnected client */ }
         } finally {
@@ -5248,7 +5358,14 @@ ${evidenceDigest}`]
     await recordEvent(winner.model, "error", summary);
     const billing = await finalizeBilling(winner, "", attemptStatus, true);
     await finishAiRequest("failed", null, null, { ...responseInfo, billing }, attemptStatus === "timeout" ? "model_timeout" : "stream_error");
-    return jsonResponse({ error: "The selected model stream was interrupted.", billing }, 502, req);
+    await recordTurnFailure({
+      requestId: billingTaskId,
+      step: "serve",
+      reason: attemptStatus === "timeout" ? "model_timeout" : "stream_error",
+      modelIdentifier: winner.model.model_identifier,
+      detail: summary,
+    });
+    return jsonResponse({ error: PRESSURE_ANSWER, code: attemptStatus === "timeout" ? "model_timeout" : "stream_error", billing }, 502, req);
   }
 }
 
@@ -5296,7 +5413,22 @@ Deno.serve(async (req: Request) => {
       error_name: error instanceof Error ? error.name : "UnknownError",
       error_message: safeOperationalSummary(error instanceof Error ? error.message : String(error), 500),
     });
-    return jsonResponse({ error: "Internal ai-router error." }, 500, req);
+    // The last resort still leaves a cause: without a claimed request there is no identity to file
+    // it under, so the console line above is the record and it carries the same fields.
+    if (claim) {
+      const { error: causeWriteError } = await claim.supabase.from("suly_turn_failures").insert({
+        ...turnFailureRow({
+          requestId: claim.requestId,
+          step: "turn",
+          reason: clientCancelled ? "client_cancelled" : "unhandled_router_error",
+          detail: error instanceof Error ? error.message : String(error),
+        }),
+        user_id: claim.userId,
+        conversation_id: null,
+      });
+      if (causeWriteError) console.error("Could not persist unhandled turn failure cause:", causeWriteError.message);
+    }
+    return jsonResponse({ error: PRESSURE_ANSWER, code: clientCancelled ? "client_cancelled" : "unhandled_router_error" }, 500, req);
   }
 });
 import {

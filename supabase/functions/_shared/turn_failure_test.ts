@@ -1,0 +1,194 @@
+// supabase/functions/_shared/turn_failure_test.ts
+//
+// The rule this file guards: the person reads one calm sentence, and the cause is written down.
+// Run with: deno test --allow-all --node-modules-dir=auto supabase/functions/_shared/turn_failure_test.ts
+
+import { assertEquals, assert } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { OWNED_CODES, OWNED_SENTENCES, PRESSURE_ANSWER, PRESSURE_CODES, redactForLog, showsPressure, turnFailureRow } from "./turn_failure.ts";
+import { STAGED_TURN_ERROR } from "../ai-router/agent/staged_flag.ts";
+
+const ROUTER = new URL("../ai-router/index.ts", import.meta.url);
+const CLIENT_SENTENCES = new URL("../../../apps/mobile/src/lib/errors/failure-sentences.ts", import.meta.url);
+
+Deno.test("the sentence names nothing about what broke", () => {
+  // No count, no code, no status, no model, no provider, no step name.
+  assert(!/\d/.test(PRESSURE_ANSWER), "the sentence carries a number");
+  for (const word of ["rate", "limit", "quota", "timeout", "token", "model", "provider", "planner", "error", "code", "500", "429"]) {
+    assert(!PRESSURE_ANSWER.toLowerCase().includes(word), `the sentence names ${word}`);
+  }
+  // It never promises a time or a fix, and never says the person's connection is the problem.
+  for (const word of ["دقيقة", "ثانية", "ساعة", "هصلح", "هيتصلح", "النت", "اتصالك", "الإنترنت", "شبكتك"]) {
+    assert(!PRESSURE_ANSWER.includes(word), `the sentence promises or blames: ${word}`);
+  }
+  assert(PRESSURE_ANSWER.length > 10 && PRESSURE_ANSWER.length < 90, "the sentence is the wrong size for a chat bubble");
+});
+
+Deno.test("a failure shows the sentence, and a refusal keeps its own words", () => {
+  for (const code of PRESSURE_CODES) assertEquals(showsPressure(code), true, `${code} should show the sentence`);
+  for (const code of OWNED_CODES) assertEquals(showsPressure(code), false, `${code} should keep its own words`);
+  // One code, one decision: a code cannot both speak for itself and show the sentence.
+  const both = [...PRESSURE_CODES].filter((code) => OWNED_CODES.has(code));
+  assertEquals(both, [], "these codes are in both lists");
+  // A code nobody mapped is a failure: it falls back to the sentence, never to English or raw text.
+  assertEquals(showsPressure("something_new"), true);
+  assertEquals(showsPressure(""), false);
+  assertEquals(showsPressure(null), false);
+});
+
+Deno.test("no refusal sentence names a provider, a quota, a price or a count", () => {
+  for (const [code, sentence] of Object.entries(OWNED_SENTENCES)) {
+    assert(!/[0-9]/.test(sentence), `${code} carries a number`);
+    assert(!/[A-Za-z]/.test(sentence), `${code} carries Latin letters`);
+    for (const word of ["openai", "anthropic", "google", "gemini", "gpt", "claude", "token", "credit", "quota", "سعر"]) {
+      assert(!sentence.toLowerCase().includes(word), `${code} names ${word}`);
+    }
+  }
+});
+
+Deno.test("every failure code the router returns is classified on purpose", async () => {
+  const source = await Deno.readTextFile(ROUTER);
+  const codes = new Set<string>();
+  for (const match of source.matchAll(/failedResponse\([^;]*?\)\s*,\s*"([a-z_]+)"\s*\)/gs)) codes.add(match[1]);
+  for (const match of source.matchAll(/finishAiRequest\(\s*"failed"[^;]*?"([a-z_]+)"\s*\)/gs)) codes.add(match[1]);
+  assert(codes.size >= 10, `only ${codes.size} failure codes found; the scan is wrong, not the code`);
+  const known = new Set([...PRESSURE_CODES, ...OWNED_CODES, "client_cancelled"]);
+  const unclassified = [...codes].filter((code) => !known.has(code));
+  assertEquals(unclassified, [], "these failures have no decision behind them");
+});
+
+Deno.test("the staged turn's failure words are the same sentence", () => {
+  assertEquals(STAGED_TURN_ERROR, PRESSURE_ANSWER);
+});
+
+Deno.test("the agent loop's dead end is the same sentence", async () => {
+  const reply = await import("../ai-router/agent/agent_reply.ts");
+  assertEquals(reply.PLAIN_DEAD_END, PRESSURE_ANSWER);
+  const source = await Deno.readTextFile(new URL("../ai-router/agent/agent_reply.ts", import.meta.url));
+  assert(!source.includes("ماحصلتش على رد في المرة دي"), "a second dead-end sentence came back");
+  assert(!source.includes("الأداة اللي الطلب محتاجها مش متاحة عندي"), "an unknown tool still speaks for itself");
+});
+
+Deno.test("the app carries the same sentences as the server, word for word", async () => {
+  const client = await Deno.readTextFile(CLIENT_SENTENCES);
+  assert(client.includes(`"${PRESSURE_ANSWER}"`), "the app carries a different generic sentence from the server");
+  for (const [code, sentence] of Object.entries(OWNED_SENTENCES)) {
+    assert(client.includes(`${code}: "${sentence}"`), `the app has a different sentence for ${code}`);
+  }
+});
+
+Deno.test("the app never shows the server's error text", async () => {
+  const transport = await Deno.readTextFile(new URL("../../../apps/mobile/src/lib/network/sse-transport.ts", import.meta.url));
+  // The code decides the sentence. Reading payload.error is how English reached the owner before.
+  assert(!/payload\??\.error/.test(transport), "the transport reads the server's error text");
+  assert(!/HTTP \$\{status\}/.test(transport), "the transport still prints a status code to the person");
+  assert(transport.includes("failureSentenceFor(code)"), "the transport does not map the code to a sentence");
+});
+
+Deno.test("the old failure sentences are gone from the router", async () => {
+  // Each of these was a failure that spoke for itself: a model name, a step, a route, a status, or
+  // English inside an Arabic screen. None of them may come back.
+  const source = await Deno.readTextFile(ROUTER);
+  for (const old of [
+    "No eligible free_race or paid_fallback model returned a response.",
+    "The selected model did not return a response.",
+    "The selected model stream was interrupted.",
+    "Internal ai-router error.",
+    "The compound request could not be completed because every task part failed.",
+    "تعذر اعتماد النتيجة بعد المراجعة المستقلة؛ لم أقدّم إجابة غير موثوقة. أعد المحاولة بطلب أوضح.",
+    "تعذر الحصول على قرار تخطيط صالح من النماذج المتاحة بعد محاولتين",
+    "لم أنفذ أي إجراء: الأداة المطلوبة غير متاحة أو غير مسجلة بأمان بعد.",
+    "This model is temporarily restricted pending administrator review.",
+    "Estimated credit reservation exceeds the configured safety limit.",
+    "Could not reserve credits for this request.",
+    "Insufficient credits.",
+    "Credit reservation was rejected.",
+    "Model not found or disabled.",
+    "لا يوجد نموذج مفعّل بقدرات",
+    "فعّل القدرة المناسبة من إعدادات النموذج ثم أعد المحاولة.",
+  ]) {
+    assert(!source.includes(old), `a failure still speaks for itself: ${old}`);
+  }
+});
+
+Deno.test("no failure answer carries a count, a code or a route next to the sentence", async () => {
+  const source = await Deno.readTextFile(ROUTER);
+  for (const match of source.matchAll(/jsonResponse\(\{([\s\S]{0,400}?)PRESSURE_ANSWER([\s\S]{0,400}?)\}/g)) {
+    const body = `${match[1]}PRESSURE_ANSWER${match[2]}`;
+    for (const leak of ["failed_parts", "completed_parts", "route:", "balance", "required", "restriction_reason"]) {
+      assert(!body.includes(leak), `a failure answer still carries ${leak}`);
+    }
+  }
+});
+
+Deno.test("the bot says the same sentence as the app for the same failure", async () => {
+  const { copy } = await import("../telegram-webhook/copy.ts");
+  // The failures with nothing to distinguish them read the one sentence, on every surface.
+  assertEquals(copy.failure.model(), PRESSURE_ANSWER);
+  assertEquals(copy.failure.network(), PRESSURE_ANSWER);
+  assertEquals(copy.failure.unknown(), PRESSURE_ANSWER);
+  assertEquals(copy.failure.maintenance(), PRESSURE_ANSWER);
+  assertEquals(copy.failure.busy(), OWNED_SENTENCES.request_in_progress);
+  // The channel's own next step is allowed to differ, and it still has to be Arabic with no number.
+  for (const line of [copy.failure.auth(), copy.failure.account(), copy.failure.conversation(), copy.failure.too_long()]) {
+    assert(line.trim().length > 0);
+    // A slash command is the channel's own vocabulary (/new, /unlink), not English prose.
+    assert(!/[A-Za-z]/.test(line.replace(/\/[a-z_]+/gi, "")), `a bot line is not Arabic: ${line}`);
+    assert(!/[0-9]/.test(line), `a bot line carries a number: ${line}`);
+  }
+});
+
+Deno.test("the bot reads the router's code instead of guessing from the status", async () => {
+  const agent = await Deno.readTextFile(new URL("../telegram-webhook/agent.ts", import.meta.url));
+  assert(agent.includes("payload.code"), "the bot ignores the code the router sends");
+  assert(agent.includes("routerCode"), "the bot does not carry the router's code to the reply");
+  const handler = await Deno.readTextFile(new URL("../telegram-webhook/handler.ts", import.meta.url));
+  assert(handler.includes("result.routerCode"), "the handler does not prefer the router's code");
+  const { copy } = await import("../telegram-webhook/copy.ts");
+  assertEquals(copy.failureForRouterCode("no_eligible_model"), OWNED_SENTENCES.no_eligible_model);
+  assertEquals(copy.failureForRouterCode("something_new"), PRESSURE_ANSWER);
+});
+
+Deno.test("the cause row identifies the failure without reproducing it", () => {
+  const row = turnFailureRow({
+    requestId: "req-123",
+    step: "serve",
+    modelIdentifier: "openai/gpt-4o-mini",
+    reason: "model_no_response",
+    detail: "429 rate limited after 3 attempts",
+    rawExcerpt: "Sure! Here is the answer you asked for, but it is cut off at the end of the",
+  });
+  assertEquals(row.request_id, "req-123");
+  assertEquals(row.step, "serve");
+  assertEquals(row.model_identifier, "openai/gpt-4o-mini");
+  assertEquals(row.error_summary, "model_no_response");
+  assertEquals(row.error_detail, "429 rate limited after 3 attempts");
+  assert(row.raw_excerpt?.startsWith("Sure! Here is the answer"), "the model's own words were not kept");
+});
+
+Deno.test("a cause row never carries a credential or a link", () => {
+  const row = turnFailureRow({
+    requestId: "req-9",
+    step: "act",
+    reason: "stream_error",
+    detail: "fetch https://api.example.com/v1/chat failed with Bearer abc123 and api_key=sk-abcdefghijklmnopqrstuvwxyz",
+    rawExcerpt: "token: sb_abcdefghijklmnopqrstuvwxyz0123456789",
+  });
+  const written = JSON.stringify(row);
+  for (const secret of ["abc123", "api.example.com", "sk-abcdefghijklmnopqrstuvwxyz", "sb_abcdefghijklmnopqrstuvwxyz0123456789"]) {
+    assert(!written.includes(secret), `the cause row leaked ${secret}`);
+  }
+  assert(written.includes("[redacted]") || written.includes("[credential-redacted]") || written.includes("[url-redacted]"));
+});
+
+Deno.test("long output is cut, never dumped", () => {
+  const row = turnFailureRow({
+    requestId: "r",
+    step: "report",
+    reason: "review_rejected",
+    detail: "x".repeat(5000),
+    rawExcerpt: "y".repeat(5000),
+  });
+  assertEquals(row.error_detail?.length, 300);
+  assertEquals(row.raw_excerpt?.length, 400);
+  assertEquals(redactForLog("", 300), null);
+});

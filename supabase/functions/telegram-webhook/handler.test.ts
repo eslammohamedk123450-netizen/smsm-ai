@@ -11,6 +11,7 @@ import {
   FakeTelegram,
   telegramUpdate,
 } from "./test_support.ts";
+import { OWNED_SENTENCES, PRESSURE_ANSWER } from "../_shared/turn_failure.ts";
 
 const USER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const GOOD_TOKEN = "good-user-token";
@@ -373,7 +374,9 @@ Deno.test("the thread continues: the second message carries the history", async 
   );
 });
 
-Deno.test("a router failure is explained, not swallowed", async () => {
+Deno.test("a router failure reads the one sentence, not the server's text", async () => {
+  // The reply used to repeat the server's own words. The bot now says the same sentence the app
+  // says, whatever the reply text was, and the cause stays in the log.
   const harness = makeHarness({
     router: () =>
       new Response(JSON.stringify({ error: "الخدمة تحت الصيانة حاليًا." }), {
@@ -390,7 +393,31 @@ Deno.test("a router failure is explained, not swallowed", async () => {
       userId: TELEGRAM_USER_ID,
     }),
   );
-  assertIncludes(harness.telegram.lastText, "تحت الصيانة");
+  assertEquals(harness.telegram.lastText, PRESSURE_ANSWER);
+});
+
+Deno.test("a code the router names reads the same sentence as the app", async () => {
+  const harness = makeHarness({
+    router: () =>
+      new Response(
+        JSON.stringify({
+          error: "في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية.",
+          code: "request_in_progress",
+        }),
+        { status: 409 },
+      ),
+  });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 31,
+      text: "أي سؤال",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+  assertEquals(harness.telegram.lastText, OWNED_SENTENCES.request_in_progress);
 });
 
 Deno.test("a vanished conversation is replaced instead of failing the message", async () => {

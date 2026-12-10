@@ -6,7 +6,13 @@
 // أنفذ أي إجراء غير مؤكد. السبب التشغيلي مسجل مع هذه المحاولة." - two clauses of machinery and no
 // answer. A person who reads that learns nothing and has nothing to do next.
 
-export const PLAIN_DEAD_END = "معلش، ماحصلتش على رد في المرة دي. جرب تسألني تاني بعد شوية.";
+import { PRESSURE_ANSWER } from "../../_shared/turn_failure.ts";
+
+/**
+ * The dead end is the same one sentence every failure in the turn sends, so a person never reads two
+ * different explanations for the same thing. The name stays for the callers that check for it.
+ */
+export const PLAIN_DEAD_END = PRESSURE_ANSWER;
 
 export interface AgentReplyInput {
   status: string;
@@ -48,8 +54,15 @@ export function agentReplyFor(input: AgentReplyInput): string {
     const toolkit = String(input.connectorToolkit ?? "").trim() || "التطبيق المتصل";
     return `${toolkit} أكد إن العملية اتنفذت، بس ماقدرتش أكتب لك رد موثوق بعدها.`;
   }
-  if (input.reason === "unknown_tool") {
-    return "مش هعمل حاجة دلوقتي: الأداة اللي الطلب محتاجها مش متاحة عندي.";
-  }
+  // An unknown tool is a failure like any other: naming the tool would tell the person nothing they
+  // can act on, and the router records which tool it was.
   return PLAIN_DEAD_END;
+}
+
+/**
+ * True when this ending is a failure: the person reads the one sentence and the router owes a cause
+ * row for it. Asked by comparing against the sentence itself, so the two can never drift apart.
+ */
+export function agentReplyIsFailure(input: AgentReplyInput): boolean {
+  return agentReplyFor(input) === PLAIN_DEAD_END;
 }

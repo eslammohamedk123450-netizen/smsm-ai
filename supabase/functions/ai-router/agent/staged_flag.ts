@@ -13,9 +13,14 @@ export type EnvReader = (key: string) => string | undefined;
 
 export const STAGED_LOOP_SWITCH = "STAGED_LOOP_USERS";
 
-/** The words a failed staged turn sends. Never empty, never a claim that something was done. */
-export const STAGED_TURN_ERROR =
-  "معلش، حصلت مشكلة في تشغيل الطلب ده عندي، وما عنديش إجابة أبعتهالك. جرّب تبعته تاني بعد شوية.";
+/**
+ * The words a failed staged turn sends: the same one sentence every other failure sends, so the
+ * person reads one thing whatever broke. The cause goes to the row the router writes, never here.
+ *
+ * Kept as a literal because this module stays dependency-free: index.ts imports it on every request.
+ * `turn_failure_test.ts` fails if this and PRESSURE_ANSWER ever drift apart.
+ */
+export const STAGED_TURN_ERROR = "في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية.";
 
 /**
  * How a staged turn is recorded on the request row.

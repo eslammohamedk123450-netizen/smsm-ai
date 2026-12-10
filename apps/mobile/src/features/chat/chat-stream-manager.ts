@@ -1,6 +1,7 @@
 import { streamChatPlatform } from "../../lib/network/sse-client";
 import type { ChatRequestBody, StreamCallbacks } from "../../lib/network/sse-transport";
 import { humanMessage } from "../../lib/errors/human-message";
+import { GENERIC_FAILURE_SENTENCE } from "../../lib/errors/failure-sentences";
 
 type StreamSnapshot = {
   conversationId: string;
@@ -94,7 +95,8 @@ export const chatStreamManager = {
         finish(job, null);
       },
       (cause) => {
-        const message = humanMessage(cause, true, "تعذر إكمال تدفق الرد.");
+        // A turn that fails reads one sentence, whatever broke: no step, no provider, no code.
+        const message = humanMessage(cause, true, GENERIC_FAILURE_SENTENCE);
         finish(job, message);
         throw cause;
       },

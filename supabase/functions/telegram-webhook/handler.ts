@@ -12,7 +12,7 @@
  * agent answer must not turn into a duplicate answer.
  */
 
-import { type AgentFailureCode, askAgent } from "./agent.ts";
+import { type AgentAnswer, type AgentFailureCode, askAgent } from "./agent.ts";
 import {
   bootStatus,
   type ChannelConfig,
@@ -223,8 +223,11 @@ export function createHandler(
     return created;
   }
 
-  function failureText(code: AgentFailureCode): string {
-    return copy.failure[code]();
+  function failureText(result: Extract<AgentAnswer, { ok: false }>): string {
+    // A code the router named reads the same sentence it reads in the app; the status is only the
+    // fallback for a reply that carried no code.
+    if (result.routerCode) return copy.failureForRouterCode(result.routerCode);
+    return copy.failure[result.code]();
   }
 
   async function answer(
@@ -289,7 +292,7 @@ export function createHandler(
       log(
         `telegram: agent failed for chat ${chatId}: ${result.code} ${result.detail}`,
       );
-      await telegram.sendText(chatId, failureText(result.code), {
+      await telegram.sendText(chatId, failureText(result), {
         markdown: false,
       });
       return;

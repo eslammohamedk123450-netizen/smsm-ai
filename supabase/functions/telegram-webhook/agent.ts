@@ -27,7 +27,14 @@ export type AgentFailureCode =
 
 export type AgentAnswer =
   | { ok: true; text: string; model: string | null }
-  | { ok: false; code: AgentFailureCode; detail: string; retryable: boolean };
+  | {
+    ok: false;
+    code: AgentFailureCode;
+    /** The failure as the router names it, when it named one. It decides the words, not the status. */
+    routerCode: string | null;
+    detail: string;
+    retryable: boolean;
+  };
 
 export interface AgentInput {
   userId: string;
@@ -93,6 +100,7 @@ function failureForStatus(
 interface RouterPayload {
   response?: { choices?: { message?: { content?: unknown } }[] };
   error?: unknown;
+  code?: unknown;
   agent_status?: unknown;
   model_identifier?: unknown;
 }
@@ -110,6 +118,7 @@ export async function askAgent(
     return {
       ok: false,
       code: "auth",
+      routerCode: null,
       detail: (error as Error).message,
       retryable: true,
     };
@@ -133,7 +142,7 @@ export async function askAgent(
   } catch (cause) {
     clearTimeout(timer);
     const detail = cause instanceof Error ? cause.message : String(cause);
-    return { ok: false, code: "network", detail, retryable: true };
+    return { ok: false, code: "network", routerCode: null, detail, retryable: true };
   }
   clearTimeout(timer);
 
@@ -157,14 +166,19 @@ export async function askAgent(
     return {
       ok: false,
       code: "busy",
+      routerCode: "client_cancelled",
       detail: "agent reported a cancelled run",
       retryable: true,
     };
   }
   const { code, retryable } = failureForStatus(response.status, errorText);
+  const routerCode = typeof payload.code === "string" && payload.code.trim()
+    ? payload.code.trim()
+    : null;
   return {
     ok: false,
     code,
+    routerCode,
     detail: `router ${response.status}: ${errorText || "no answer text"}`,
     retryable,
   };

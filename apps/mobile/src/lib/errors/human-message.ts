@@ -8,6 +8,8 @@
  * text that is otherwise human.
  */
 
+import { GENERIC_FAILURE_SENTENCE } from "./failure-sentences";
+
 /** Hosts, URLs and token-shaped strings that must never reach a screen. */
 const INFRASTRUCTURE = [
   /https?:\/\/[^\s)\]>"']+/giu, // any raw URL
@@ -43,9 +45,8 @@ export function humanMessage(cause: unknown, isArabic = true, fallback?: string)
       : "Your session ended. Sign in again and try once more.";
   }
   if (offline) {
-    return isArabic
-      ? "مش قادر أوصل للسيرفر دلوقتي. اتأكد من النت وجرّب تاني بعد شوية."
-      : "I cannot reach the server right now. Check the connection and try again in a moment.";
+    // Never "check your connection": the person did nothing wrong, and we cannot see their network.
+    return isArabic ? GENERIC_FAILURE_SENTENCE : "The service is under pressure right now. Try again in a moment.";
   }
   if (denied) {
     return isArabic

@@ -1,9 +1,11 @@
+import { GENERIC_FAILURE_SENTENCE } from "../errors/failure-sentences";
+
 export type RouterSseEvent =
   | { type: "chunk"; text: string; modelIdentifier?: string }
   | { type: "model"; identifier: string }
   | { type: "done"; modelIdentifier?: string; info?: Record<string, unknown> }
   | { type: "task"; task: string; status: "pending" | "running" | "completed" | "failed" }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string; code?: string };
 
 function parseBlock(block: string): RouterSseEvent | null {
   const dataLines: string[] = [];
@@ -24,14 +26,16 @@ function parseBlock(block: string): RouterSseEvent | null {
   try {
     parsed = JSON.parse(payload);
   } catch {
-    throw new Error("The chat service returned an invalid SSE data event.");
+    throw new Error(GENERIC_FAILURE_SENTENCE);
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("The chat service returned an unsupported SSE event.");
+    throw new Error(GENERIC_FAILURE_SENTENCE);
   }
   const value = parsed as Record<string, unknown>;
   if (typeof value.error === "string" && value.error.length > 0) {
-    return { type: "error", message: value.error };
+    // The code is what the app maps to a sentence; the message is kept only for logs.
+    const code = typeof value.code === "string" && value.code.trim() ? value.code.trim() : undefined;
+    return { type: "error", message: value.error, ...(code ? { code } : {}) };
   }
   if (typeof value.task === "string" && ["pending", "running", "completed", "failed"].includes(String(value.status))) {
     return { type: "task", task: value.task, status: value.status as "pending" | "running" | "completed" | "failed" };
@@ -40,7 +44,7 @@ function parseBlock(block: string): RouterSseEvent | null {
   if (typeof value.chunk === "string") return { type: "chunk", text: value.chunk, ...(modelIdentifier ? { modelIdentifier } : {}) };
   if (value.done === true) return { type: "done", ...(modelIdentifier ? { modelIdentifier } : {}), info: value };
   if (modelIdentifier) return { type: "model", identifier: modelIdentifier };
-  throw new Error("The chat service returned an unrecognized SSE event.");
+  throw new Error(GENERIC_FAILURE_SENTENCE);
 }
 
 export class SseParser {
