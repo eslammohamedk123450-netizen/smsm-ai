@@ -5640,6 +5640,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       providerType: candidate?.provider.provider_type ?? null,
     });
     if (trustedAttachments.length) return;
+    // Recall is on for every turn; saving is not. A raw sentence is not a memory:
+    // "ايوه تمام انا موافق" passes the only gate there is (20 characters) and would
+    // be recalled for years. Chat turns save again once a distilled fact replaces
+    // the raw sentence; agent turns keep saving as they did.
+    if (basicChatOnly) return;
     await saveAgentMemory(supabase, user.id, latestUserMessage, memoryState.embedding);
     const explicitSkill = extractExplicitSkillLearningRequest(latestUserMessage, answer);
     if (explicitSkill) await storeLearnedSkillCandidate({
