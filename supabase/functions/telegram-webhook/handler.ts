@@ -470,14 +470,14 @@ export function createHandler(
       });
       if (spoken.ok) {
         try {
-          await telegram.sendVoice(chatId, spoken.bytes, {
+          await telegram.sendAudio(chatId, spoken.bytes, {
             mimeType: spoken.mimeType,
             replyToMessageId: options.replyToMessageId,
           });
           return;
         } catch (error) {
           log(
-            `telegram: sendVoice failed, sending text instead: ${
+            `telegram: sendAudio failed, sending text instead: ${
               (error as Error).message
             }`,
           );

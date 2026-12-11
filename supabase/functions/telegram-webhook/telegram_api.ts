@@ -372,6 +372,68 @@ export class TelegramClient {
   }
 
   /**
+   * Sends an audio message. Telegram's voice bubble wants OGG/OPUS; Speechify
+   * hands back mp3, so this goes out as an audio message - the player, the
+   * duration, the title - and the report says so instead of pretending it is a
+   * voice note.
+   */
+  async sendAudio(
+    chatId: number,
+    bytes: Uint8Array,
+    options: {
+      mimeType?: string;
+      replyToMessageId?: number;
+      durationSeconds?: number;
+      caption?: string;
+      title?: string;
+    } = {},
+  ): Promise<number | null> {
+    if (bytes.byteLength > TELEGRAM_MAX_OUTBOUND_FILE_BYTES) {
+      throw new Error("file exceeds the 50 MB bot upload limit");
+    }
+    await this.waitForChat(chatId);
+    const form = new FormData();
+    form.set("chat_id", String(chatId));
+    if (options.caption) form.set("caption", options.caption.slice(0, 1024));
+    if (options.title) form.set("title", options.title.slice(0, 64));
+    if (options.replyToMessageId) {
+      form.set(
+        "reply_parameters",
+        JSON.stringify({
+          message_id: options.replyToMessageId,
+          allow_sending_without_reply: true,
+        }),
+      );
+    }
+    if (typeof options.durationSeconds === "number") {
+      form.set("duration", String(Math.max(1, Math.round(options.durationSeconds))));
+    }
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    form.set(
+      "audio",
+      new Blob([copy], { type: options.mimeType ?? "audio/mpeg" }),
+      "suly-voice.mp3",
+    );
+    const response = await this.fetchImpl(this.endpoint("sendAudio"), {
+      method: "POST",
+      body: form,
+    });
+    const envelope = (await response.json().catch(() => ({}))) as ApiEnvelope;
+    if (!response.ok || envelope.ok === false) {
+      throw new TelegramApiError(
+        "sendAudio",
+        response.status,
+        this.redact(String(envelope.description ?? response.statusText)),
+        null,
+      );
+    }
+    const messageId = (envelope.result as { message_id?: number } | undefined)
+      ?.message_id;
+    return typeof messageId === "number" ? messageId : null;
+  }
+
+  /**
    * Uploads a file the agent made, so it arrives in the chat itself.
    * Returns the message id Telegram assigned, which is the only proof the
    * upload landed.

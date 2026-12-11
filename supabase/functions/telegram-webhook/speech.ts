@@ -66,6 +66,9 @@ export interface SpeechDeps {
   log?: (line: string) => void;
   deepgramBase?: string;
   elevenLabsBase?: string;
+  speechifyBase?: string;
+  speechifyKey?: string | null;
+  speechifyVoiceId?: string;
   voiceId?: string;
   ttsModel?: string;
   language?: string;
@@ -98,7 +101,7 @@ export interface Speech {
   speak(input: { userId: string; text: string }): Promise<SpeakResult>;
 }
 
-const SLOT_KEYS = { deepgram: "deepgram", elevenlabs: "elevenlabs" } as const;
+const SLOT_KEYS = { deepgram: "deepgram", elevenlabs: "elevenlabs", speechify: "speechify" } as const;
 
 /** Strips what only reads well on a screen: emphasis, code fences, link syntax. */
 export function speechPlainText(text: string): string {
@@ -156,6 +159,8 @@ export function createSpeech(deps: SpeechDeps): Speech {
   const log = deps.log ?? (() => {});
   const deepgramBase = (deps.deepgramBase ?? "https://api.deepgram.com")
     .replace(/\/+$/, "");
+  const speechifyBase = (deps.speechifyBase ?? "https://api.sws.speechify.com").replace(/\/+$/, "");
+  const speechifyVoiceId = deps.speechifyVoiceId ?? "aicha";
   const elevenLabsBase = (deps.elevenLabsBase ?? "https://api.elevenlabs.io")
     .replace(/\/+$/, "");
   const voiceId = deps.voiceId ?? DEFAULT_TTS_VOICE_ID;
@@ -266,33 +271,31 @@ export function createSpeech(deps: SpeechDeps): Speech {
     if (text.length > MAX_SPEECH_CHARS) {
       return { ok: false, code: "too_long", detail: `${text.length} chars` };
     }
-    const key = deps.elevenLabsKey ?? await readKey(
+    // Speechify, not ElevenLabs. The owner's ElevenLabs key was switched off at the
+    // provider ("unusual activity, free tier disabled"), so voice out that depended on
+    // it was dead in production. Speechify is the engine the app's own media skill
+    // already speaks with, and the same key works here.
+    const key = deps.speechifyKey ?? await readKey(
       input.userId,
-      SLOT_KEYS.elevenlabs,
+      SLOT_KEYS.speechify,
     );
-    if (!key) return { ok: false, code: "no_key", detail: "no elevenlabs key" };
+    if (!key) return { ok: false, code: "no_key", detail: "no speechify key" };
 
     let response: Response;
     try {
-      response = await fetchImpl(
-        `${elevenLabsBase}/v1/text-to-speech/${
-          encodeURIComponent(voiceId)
-        }?output_format=mp3_44100_128`,
-        {
-          method: "POST",
-          headers: {
-            "xi-api-key": key,
-            "Content-Type": "application/json",
-            Accept: "audio/mpeg",
-          },
-          body: JSON.stringify({
-            text,
-            model_id: ttsModel,
-            voice_settings: { stability: 0.45, similarity_boost: 0.75 },
-          }),
-          signal: AbortSignal.timeout(TTS_TIMEOUT_MS),
+      response = await fetchImpl(`${speechifyBase}/v1/audio/speech`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${key}`,
+          "Content-Type": "application/json",
         },
-      );
+        body: JSON.stringify({
+          input: text,
+          voice_id: speechifyVoiceId,
+          audio_format: "mp3",
+        }),
+        signal: AbortSignal.timeout(TTS_TIMEOUT_MS),
+      });
     } catch (error) {
       return { ok: false, code: "network", detail: (error as Error).message };
     }
@@ -301,10 +304,20 @@ export function createSpeech(deps: SpeechDeps): Speech {
       return {
         ok: false,
         code: "provider",
-        detail: `elevenlabs ${response.status}: ${detail}`,
+        detail: `speechify ${response.status}: ${detail}`,
       };
     }
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    let encoded = "";
+    try {
+      const payload = JSON.parse(await response.text()) as { audio_data?: string };
+      encoded = typeof payload.audio_data === "string" ? payload.audio_data : "";
+    } catch {
+      return { ok: false, code: "provider", detail: "speechify: bad json" };
+    }
+    if (!encoded) return { ok: false, code: "provider", detail: "empty audio" };
+    const binary = atob(encoded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
     if (bytes.byteLength === 0) {
       return { ok: false, code: "provider", detail: "empty audio" };
     }
