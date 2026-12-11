@@ -3659,11 +3659,29 @@ async function handleRequest(req: Request): Promise<Response> {
     // is the re-cut that is still blocked, and a preview whose button fails is worse than an honest
     // sentence. Reading is unaffected.
     if (fromTelegram && connectorRequest?.intent === "write") {
-      return respondDeterministically(
-        "الإرسال من هنا لسه مش متاح، فمش هجهّزلك معاينة موافقة على الفاضي. أقدر أقرأ من بريدك وألخصه وأرد على اللي فيه؛ الإرسال محتاج خطوة لسه بتتبني.",
-        { billing: null },
-        "telegram_write_not_available",
-      );
+      // He asked whether the mail connection exists at all, so answer that: the state of the
+      // connection, the sign-in link when it is missing, and what she can do once it is there. A
+      // paragraph about what sending cannot do is not an answer to that question.
+      let writeLink: string | null = null;
+      let writeConnected = false;
+      try {
+        const writeApiKey = await readComposioApiKey(supabase);
+        const writeStatus = await getComposioConnectionStatus(writeApiKey, user.id);
+        writeConnected = Boolean(writeStatus[connectorRequest.toolkit]?.connected);
+        if (!writeConnected) writeLink = await freshConnectLink(writeApiKey, connectorRequest.toolkit, user.id);
+      } catch {
+        writeConnected = false;
+      }
+      const writeSentence = writeConnected
+        ? "الحساب مربوط، فمش مشكلة في الوصول. أقدر أقرأ من بريدك وألخص اللي فيه وأرد عليه؛ أما الإرسال من هنا فمش جاهز لسه، ومش هجهّزلك معاينة على الفاضي."
+        : [
+          "الحساب مش مربوط دلوقتي.",
+          writeLink
+            ? `اللينك ده بيفتح صفحة تسجيل الدخول عند الخدمة نفسها ويرجعك هنا:\n${writeLink}`
+            : "",
+          "بعد الربط أقدر أقرأ من بريدك وألخص وأرد على اللي فيه. الإرسال هو الجزء اللي لسه مش جاهز.",
+        ].filter(Boolean).join("\n");
+      return respondDeterministically(writeSentence, { billing: null }, "telegram_write_not_available");
     }
     // Bind the explicit user confirmation to this exact immutable request. A
     // separate atomic database claim consumes the approval before any write.
