@@ -867,6 +867,9 @@ async function handleRequest(req: Request): Promise<Response> {
   let body: Record<string, unknown>;
   try { body = asRecord(await req.json()); }
   catch { return jsonResponse({ error: "Request body must be valid JSON." }, 400); }
+  // Which surface the turn came from. The Telegram channel sends its own marker so a write it cannot
+  // finish is refused in words instead of offered as a preview whose tap would fail.
+  const fromTelegram = body.channel === "telegram";
   const internalBrainCall = req.headers.get("x-suly-internal-brain-key") === serviceRoleKey
     && normalizeFeatureKey(body.feature_key) === "brain_system";
   let user: { id: string };
@@ -1289,6 +1292,30 @@ async function handleRequest(req: Request): Promise<Response> {
   if (!internalBrainCall && trustedAttachments.length === 0 && cleanedTurn.length === 0) {
     return respondDeterministically("معلش، مسمعتش الكلام. ممكن تقوله تاني؟", { billing: null }, "empty_turn");
   }
+  // «اربط جيميل»: he is asking to link an app. The reply is the provider's own sign-in page, minted
+  // for his own account - there is no connectors screen on the web to send him to. Reading works as
+  // soon as he is linked; a send from the bot does not work yet, and the reply says so.
+  const connectAsk = /(?:اربط|أربط|وصل|وصّل|connect)\s+(?:لي\s+)?(جيميل|جوجل|gmail|google|درايف|drive|جوجل\s+درايف|كالندر|calendar|تقويم|جيتهاب|github)/iu.exec(cleanedTurn);
+  if (!internalBrainCall && connectAsk) {
+    const wanted = connectAsk[1].toLowerCase();
+    const toolkit: ComposioToolkitKey = /جيميل|gmail/.test(wanted)
+      ? "gmail"
+      : /درايف|drive/.test(wanted)
+      ? "googledrive"
+      : /كالندر|calendar|تقويم/.test(wanted)
+      ? "googlecalendar"
+      : /جيتهاب|github/.test(wanted)
+      ? "github"
+      : "gmail";
+    const connectApiKey = await readComposioApiKey(supabase);
+    const link = connectApiKey ? await freshConnectLink(connectApiKey, toolkit, user.id) : null;
+    return respondDeterministically(
+      `${connectReply(link)}\n\nبعد الربط أقدر أقرأ منه وأرد على اللي فيه. الإرسال من هنا لسه مش متاح، ولو طلبت مني أبعت هقولك كده على طول.`,
+      { billing: null },
+      "connect_link",
+    );
+  }
+
   // The 19-message history a client sends is most of a hello's 6,800 input tokens. A short social
   // turn keeps the last four, which is all a hello needs.
   if (shortSocialTurn && messages.length > 2) {
@@ -3628,6 +3655,16 @@ async function handleRequest(req: Request): Promise<Response> {
   if (executionMode === "agent") {
     const connectorRequest = requestedConnector;
     const multiConnectorRequest = isMultiToolkitComposioRequest(latestUserMessage) && !requestedMultiReadToolkits;
+    // A send from the bot is refused in words, before any preview: the approval a tap would send back
+    // is the re-cut that is still blocked, and a preview whose button fails is worse than an honest
+    // sentence. Reading is unaffected.
+    if (fromTelegram && connectorRequest?.intent === "write") {
+      return respondDeterministically(
+        "الإرسال من هنا لسه مش متاح، فمش هجهّزلك معاينة موافقة على الفاضي. أقدر أقرأ من بريدك وألخصه وأرد على اللي فيه؛ الإرسال محتاج خطوة لسه بتتبني.",
+        { billing: null },
+        "telegram_write_not_available",
+      );
+    }
     // Bind the explicit user confirmation to this exact immutable request. A
     // separate atomic database claim consumes the approval before any write.
     // A connector write needs both the approval envelope and the connector's own write intent. A
@@ -6348,6 +6385,7 @@ import {
   parseComposioToolkit,
   readComposioApiKey,
   runComposioApprovedWriteTask,
+  type ComposioToolkitKey,
   runComposioReadOnlyTask,
   runComposioWriteTask,
 } from "../_shared/composio.ts";
