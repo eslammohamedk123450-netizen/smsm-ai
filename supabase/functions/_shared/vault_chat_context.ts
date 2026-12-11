@@ -30,7 +30,7 @@ export function vaultChatWebBase(): string {
   try {
     return resolveVaultWebBase();
   } catch {
-    return "https://eslammohamedk123450-netizen.github.io/smsm-ai";
+    return "https://solina.suly.cloud";
   }
 }
 
