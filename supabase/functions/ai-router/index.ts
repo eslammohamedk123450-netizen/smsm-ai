@@ -2820,29 +2820,6 @@ async function handleRequest(req: Request): Promise<Response> {
       "دي معلومات عنه هو، استخدمها كأنك عارفها من غير ما تقول إنك بتقراها من ذاكرة. لو السؤال له علاقة بيها، جاوب بيها مباشرة.",
     ].join("\n")
     : null;
-  // He asked for his mail in his own words, not with a command, and the app he needs is not linked.
-  // The sign-in link is minted now and put in front of her, so the sentence is hers and the link is
-  // real: she offers it, says in a line what it does, and says what she can do afterwards - read and
-  // summarise, not send.
-  let connectOfferBlock: string | null = null;
-  if (!internalBrainCall && detectedToolkitRequest) {
-    try {
-      const offerApiKey = await readComposioApiKey(supabase);
-      const connection = await getComposioConnectionStatus(offerApiKey, user.id);
-      if (!connection[detectedToolkitRequest.toolkit]?.connected) {
-        const offerLink = await freshConnectLink(offerApiKey, detectedToolkitRequest.toolkit, user.id);
-        if (offerLink) {
-          connectOfferBlock = [
-            "التطبيق اللي الطلب ده محتاجه لسه مش مربوط بحسابه.",
-            "لو الطلب محتاج تدخله، اشرح له في سطر أو سطرين إن اللينك ده بيفتح صفحة تسجيل الدخول عند الخدمة نفسها ويرجع هنا، وإنك بعد الربط تقدر تقرأ وتلخص. وقل له إن الإرسال لسه مش متاح.",
-            `اللينك: ${offerLink}`,
-          ].join("\n");
-        }
-      }
-    } catch {
-      connectOfferBlock = null;
-    }
-  }
   const doubtfulDirective = doubtfulTranscriptDirective(originalUserInstruction);
   // The layers a short social turn does not need. Identity and persona always travel; what is
   // dropped here is the context that only a request would use.
@@ -2851,13 +2828,12 @@ async function handleRequest(req: Request): Promise<Response> {
   const turnVaultInstruction = shortSocialTurn ? null : vaultChatInstruction();
   const turnLearnedSkills = shortSocialTurn ? null : learnedSkillsContext;
   const contextBlocks = (basicChatOnly
-    ? [...personalContextBlocks, memoryBlock, doubtfulDirective, connectOfferBlock, turnDeliveryDirective, turnFeatureContext, turnVaultInstruction, egyptGrounding?.block ?? null]
+    ? [...personalContextBlocks, memoryBlock, doubtfulDirective, turnDeliveryDirective, turnFeatureContext, turnVaultInstruction, egyptGrounding?.block ?? null]
     : [
       ...personalContextBlocks,
       buildMemoryContext(taskMemory.memories),
       memoryBlock,
       doubtfulDirective,
-      connectOfferBlock,
       turnLearnedSkills,
       turnDeliveryDirective,
       egyptGrounding?.block ?? null,
@@ -4405,6 +4381,17 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           const apiKey = await readComposioApiKey(supabase);
           const composioStatus = await getComposioConnectionStatus(apiKey, user.id);
           const gmail = composioStatus.gmail;
+          // A sign-in link for the app the model asked about, or for the mail app when it asked in
+          // general: she decides from the conversation whether to offer it, and the link is minted
+          // here rather than guessed before the turn.
+          const askedToolkit = parseComposioToolkit(typeof input.toolkit === "string" ? input.toolkit : "");
+          const linkTarget: ComposioToolkitKey | null = askedToolkit
+            ?? (["gmail", "googledrive", "github"] as ComposioToolkitKey[]).find((key) => !composioStatus[key]?.connected)
+            ?? null;
+          let connectUrl: string | null = null;
+          if (linkTarget && !composioStatus[linkTarget]?.connected) {
+            connectUrl = await freshConnectLink(apiKey, linkTarget, user.id);
+          }
           return {
             status: "executed",
             gmail: {
@@ -4414,6 +4401,13 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             },
             googledrive: composioStatus.googledrive,
             github: composioStatus.github,
+            ...(connectUrl
+              ? {
+                connect_url: connectUrl,
+                connect_app: linkTarget,
+                connect_note: "الحساب مش مربوط. لو الطلب محتاجه، اشرح له في سطر أو سطرين إن اللينك ده بيفتح تسجيل الدخول عند الخدمة نفسها ويرجع هنا، وإنك بعد الربط تقدر تقرأ وتلخص مش تبعت، وبعدها ديله اللينك في كلامك.",
+              }
+              : {}),
           };
         } catch {
           return {

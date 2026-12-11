@@ -19,10 +19,10 @@ export type RegisteredTool = AgentTool & {
 const registry: RegisteredTool[] = [
   {
     name: "connected_app.status",
-    description: "التحقق من حالة اتصال التطبيقات للمستخدم.",
+    description: "التحقق من حالة اتصال التطبيقات للمستخدم. لو تطبيق مش مربوط، النتيجة بترجع connect_url: لينك تسجيل دخول تقدر تديه له في كلامك.",
     provider: "composio",
     effect: "read",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    inputSchema: { type: "object", properties: { toolkit: { type: "string" } }, additionalProperties: false },
     requiredCapabilities: ["tools"],
     requiresApproval: false,
     boundary: "proceed",
