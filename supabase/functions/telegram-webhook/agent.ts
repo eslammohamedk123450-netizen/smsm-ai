@@ -100,6 +100,9 @@ export function buildAgentBody(input: AgentInput): Record<string, unknown> {
       ...input.history.map((row) => ({ role: row.role, content: row.content })),
       { role: "user", content: input.message },
     ],
+    // Which surface this is. The router needs it to refuse a write it cannot finish instead of
+    // offering a preview whose approval tap does not work yet.
+    channel: "telegram",
     routing_mode: "auto",
     model_profile_key: "auto",
     execution_mode: "auto",

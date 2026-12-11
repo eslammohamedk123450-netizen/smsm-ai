@@ -57,6 +57,7 @@ Deno.test("the request body is the app's chat request, field for field", () => {
     message: "سؤال جديد",
   });
   assertEquals(Object.keys(body).sort(), [
+    "channel",
     "conversation_id",
     "execution_mode",
     "messages",
@@ -66,6 +67,7 @@ Deno.test("the request body is the app's chat request, field for field", () => {
     "stream",
     "user_message_id",
   ]);
+  assertEquals(body.channel, "telegram");
   assertEquals(body.execution_mode, "auto");
   assertEquals(body.routing_mode, "auto");
   assertEquals(body.model_profile_key, "auto");
