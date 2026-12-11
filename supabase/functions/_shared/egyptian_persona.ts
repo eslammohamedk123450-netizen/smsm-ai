@@ -439,3 +439,18 @@ export function egyptianWordingSlips(text: string): string[] {
   const raw = String(text ?? "");
   return WORDING_FIXES.map(([pattern]) => pattern.source).filter((source) => new RegExp(source, "u").test(raw));
 }
+
+/**
+ * Row 33 of the failure matrix: whether a repair pass may replace the answer.
+ *
+ * A repair that still reads as فصحى, or that comes back as half an answer, is not a repair: the
+ * original stands. Kept here, next to the guard whose verdict it trusts, so the rule can be tested
+ * without a provider call.
+ */
+export function acceptEgyptianRepair(candidate: string, original: string): boolean {
+  const text = String(candidate ?? "").trim();
+  if (!text) return false;
+  if (needsEgyptianRepair(text)) return false;
+  if (text.length < original.trim().length * 0.5) return false;
+  return true;
+}
