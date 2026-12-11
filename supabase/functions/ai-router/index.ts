@@ -72,6 +72,7 @@ import { directAnswerMessages } from "./agent/direct_answer.ts";
 import { learnFromStagedTurn } from "./agent/turn_learning.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
 import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion, isShortSocialMessage } from "../_shared/tool_need.ts";
+import { findUnrunActionClaim, unrunActionReply } from "../_shared/action_claims.ts";
 import { listUserVaultEntries } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey } from "../_shared/service_keys.ts";
 import { OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode, showsPressure, turnFailureRow, type TurnFailure } from "../_shared/turn_failure.ts";
@@ -5472,6 +5473,20 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       ? { ...selected, inputTokens: plannerInputTokens + summarizerInputTokens, outputTokens: plannerOutputTokens + summarizerOutputTokens }
       : null;
     content = guardFileClaims(content, producedFiles, latestUserMessage).text;
+    // The same check on the agent path: a claim is only allowed when a tool actually ran this turn.
+    if (agentEvidence.length === 0) {
+      const agentUnrunClaim = findUnrunActionClaim(content);
+      if (agentUnrunClaim) {
+        content = unrunActionReply();
+        void recordTurnFailure({
+          requestId: billingTaskId,
+          step: "serve",
+          reason: "unrun_action_claim",
+          modelIdentifier: winner.model.model_identifier,
+          detail: `claim:${agentUnrunClaim.phrase}`.slice(0, 200),
+        });
+      }
+    }
     // The hard filter, after every other rewrite: a reply that names a model or the company that
     // made it loses those sentences here, and an answer that was only about the model becomes the
     // identity answer instead of a redaction.
@@ -6275,6 +6290,19 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       ask: (instruction) => askPlainly([winner], instruction),
     });
     content = refusal.text;
+    // Plain chat has no tools at all, so this is the one place a reply can claim an action nothing
+    // performed. It is replaced before the text is stored, billed or shown.
+    const unrunClaim = findUnrunActionClaim(content);
+    if (unrunClaim) {
+      content = unrunActionReply();
+      void recordTurnFailure({
+        requestId: billingTaskId,
+        step: "serve",
+        reason: "unrun_action_claim",
+        modelIdentifier: winner.model.model_identifier,
+        detail: `claim:${unrunClaim.phrase}`.slice(0, 200),
+      });
+    }
     if (refusal.outcome) {
       void recordTurnFailure({
         requestId: billingTaskId,
