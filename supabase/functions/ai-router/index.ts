@@ -9,7 +9,7 @@ import { DISTILL_SYSTEM_PROMPT, buildDistillUser, parseDistilledFact, shouldDist
 import { activationOutcomeMessage, parseActivationCommand, shouldReportActivationFailure } from "../_shared/activation_command.ts";
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "../_shared/feature_flags.ts";
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
-import { buildSulyIdentityContext, getGreetingAnswer, getIdentityAnswer, getSulyProductAnswer, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
+import { buildSulyIdentityContext, carriesChannelNote, doubtfulTranscriptDirective, getGreetingAnswer, getIdentityAnswer, getSulyProductAnswer, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks } from "../_shared/user_identity.ts";
@@ -2717,12 +2717,16 @@ async function handleRequest(req: Request): Promise<Response> {
   // A conversation is not a lesser surface: a plain chat turn recalls and stores
   // long-term memory exactly like an agent turn. Skipping it here is why the
   // assistant forgot everything older than the 19 messages it was handed.
-  const memoryState = internalBrainCall
+  // A doubtful transcript is not a reliable thing to remember him by: recalling on it is what
+  // turned a spoken hello into a recital of his own product notes. The turn still answers, with the
+  // note and a directive instead of retrieved memory.
+  const doubtfulVoiceTurn = !internalBrainCall && carriesChannelNote(originalUserInstruction);
+  const memoryState = internalBrainCall || doubtfulVoiceTurn
     ? { embedding: null, memories: [] }
     : await prepareAgentMemory(supabase, user.id, latestUserMessage);
   // Global layers: the same vector memory and feature context are shared by
   // every feature, so anything added later inherits them for free.
-  const taskMemory = internalBrainCall || basicChatOnly ? { memories: [], embedding: null } : await searchTaskMemories({
+  const taskMemory = internalBrainCall || basicChatOnly || doubtfulVoiceTurn ? { memories: [], embedding: null } : await searchTaskMemories({
     supabase,
     userId: user.id,
     query: latestUserMessage,
@@ -2771,12 +2775,14 @@ async function handleRequest(req: Request): Promise<Response> {
       "دي معلومات عنه هو، استخدمها كأنك عارفها من غير ما تقول إنك بتقراها من ذاكرة. لو السؤال له علاقة بيها، جاوب بيها مباشرة.",
     ].join("\n")
     : null;
+  const doubtfulDirective = doubtfulTranscriptDirective(originalUserInstruction);
   const contextBlocks = (basicChatOnly
-    ? [...personalContextBlocks, memoryBlock, deliveryDirective, featureSystemContext, vaultChatInstruction(), egyptGrounding?.block ?? null]
+    ? [...personalContextBlocks, memoryBlock, doubtfulDirective, deliveryDirective, featureSystemContext, vaultChatInstruction(), egyptGrounding?.block ?? null]
     : [
       ...personalContextBlocks,
       buildMemoryContext(taskMemory.memories),
       memoryBlock,
+      doubtfulDirective,
       learnedSkillsContext,
       deliveryDirective,
       egyptGrounding?.block ?? null,

@@ -4,6 +4,8 @@ import {
   buildSulyIdentityContext,
   COMPANY_ANSWER_TEXT,
   CREATOR_ANSWER_TEXT,
+  carriesChannelNote,
+  doubtfulTranscriptDirective,
   getGreetingAnswer,
   withoutChannelNotes,
   getIdentityAnswer,
@@ -54,6 +56,21 @@ test("the how-are-you forms he actually uses are greetings too", () => {
   // Still not a greeting when it carries a request.
   assert.equal(getGreetingAnswer("اي الاخبار، ابعت إيميل لسامي", 20), null);
   assert.equal(getGreetingAnswer("اخبارك ايه في المشروع اللي بعته", 20), null);
+});
+
+test("a doubtful transcript is marked, and is told to ask instead of reciting", () => {
+  const note = "\n\n[ملاحظة من القناة: الرسالة دي جاية من تسجيل صوتي والتفريغ مش مؤكد (ثقة 62%). لو مش متأكد إنك سمعت صح، اسأله «قصدك كذا؟» واستنى ردّه، ومتنفذش أي حاجة قبل ما يأكد.]";
+  assert.equal(carriesChannelNote("مساء الخير"), false);
+  assert.equal(carriesChannelNote("مساء الخير" + note), true);
+  assert.equal(doubtfulTranscriptDirective("اقرأ آخر إيميل"), null);
+  const directive = doubtfulTranscriptDirective("حاجة مش مفهومة" + note);
+  assert.ok(directive);
+  // The three things the model must not do with an uncertain transcript.
+  assert.ok(directive.includes("قصدك كذا"));
+  assert.ok(directive.includes("متوصفش نفسك"));
+  assert.ok(directive.includes("منتجات التطبيق"));
+  // And a greeting with the note on it is still answered as a greeting, not as a request.
+  assert.equal(getGreetingAnswer("اي الاخبار" + note, 20), "الحمد لله تمام 😊 وإنت عامل إيه؟");
 });
 
 test("Agent guidance reflects the actual execution mode", () => {

@@ -151,6 +151,31 @@ export function withoutChannelNotes(text: string): string {
   return value.trim();
 }
 
+/**
+ * True when the channel itself flagged the transcript as uncertain. The note is not something the
+ * person said, so a turn that carries one is not a reliable basis for remembering him.
+ */
+export function carriesChannelNote(text: string): boolean {
+  return withoutChannelNotes(text) !== text.trim();
+}
+
+/**
+ * What the model is told when the words it was handed are a doubtful transcript.
+ *
+ * The note the channel appends asks the model to confirm before acting; on its own it also let a
+ * casual hello be answered from retrieved memory, which came back as a description of one of the
+ * company's products. This line closes that: ask, or greet, and never recite.
+ */
+export function doubtfulTranscriptDirective(text: string): string | null {
+  if (!carriesChannelNote(text)) return null;
+  return [
+    "الرسالة دي تفريغ صوتي مش مؤكد إنه سمع صح.",
+    "لو الكلام مش واضح، اسأله «قصدك كذا؟» واستنى ردّه قبل أي تنفيذ.",
+    "لو هي مجرد تحية أو كلام عابر، ردّ بتحية أو كلام عادي.",
+    "متوصفش نفسك ولا منتجات التطبيق، ومتسردش أي معلومة عن صاحب الحساب كأنها رد على سؤاله.",
+  ].join("\n");
+}
+
 export function getGreetingAnswer(text: string, hourInCairo?: number): string | null {
   let rest = normalizeQuickReply(withoutChannelNotes(text))
     .replace(/[!?؟.,،؛;:~]+/gu, " ")
