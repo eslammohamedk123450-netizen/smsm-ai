@@ -9,7 +9,7 @@ import { DISTILL_SYSTEM_PROMPT, buildDistillUser, parseDistilledFact, shouldDist
 import { activationOutcomeMessage, parseActivationCommand, shouldReportActivationFailure } from "../_shared/activation_command.ts";
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "../_shared/feature_flags.ts";
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
-import { buildSulyIdentityContext, carriesChannelNote, doubtfulTranscriptDirective, withoutChannelNotes, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
+import { buildSulyIdentityContext, carriesChannelNote, doubtfulTranscriptDirective, withoutChannelNotes, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks } from "../_shared/user_identity.ts";
@@ -1276,6 +1276,10 @@ async function handleRequest(req: Request): Promise<Response> {
   const contentAttachments = trustedAttachments.filter((asset) =>
     asset.capability !== "audio"
   );
+  // A short question about a product or a feature still needs the reference block: «ايه هو رفيق»
+  // is nine characters long, and without it she answered that she had no details about her own
+  // company's product.
+  const asksAboutProductOrFeature = /(?:رفيق|سوميجا|سولينا|استوديو|بوابة|خزنة|خزنتي|اشتراك|بريميوم|ميزة|ميزات|سعر|الوكيل|وضع\s+الوكيل)/iu.test(cleanedTurn);
   const shortSocialTurn = !internalBrainCall
     && executionMode !== "agent"
     && contentAttachments.length === 0
@@ -1319,7 +1323,7 @@ async function handleRequest(req: Request): Promise<Response> {
   const identityContext = buildSulyIdentityContext(
     executionMode === "agent",
     { isOwner: speakerIsOwner, name: profile.full_name ?? null },
-    { withReference: !shortSocialTurn },
+    { withReference: !shortSocialTurn || asksAboutProductOrFeature },
   );
   const userMetadata = identityContext.userMetadata;
   let systemPrompt = identityContext.systemPrompt;
