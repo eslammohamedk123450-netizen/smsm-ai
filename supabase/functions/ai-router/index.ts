@@ -1274,6 +1274,16 @@ async function handleRequest(req: Request): Promise<Response> {
     && executionMode !== "agent"
     && trustedAttachments.length === 0
     && isShortSocialMessage(cleanedTurn);
+  // Nothing was heard at all: an empty turn must never reach the identity answer, the product
+  // answer or the model, because a model handed an empty user message introduces herself.
+  if (!internalBrainCall && trustedAttachments.length === 0 && cleanedTurn.length === 0) {
+    return respondDeterministically("معلش، مسمعتش الكلام. ممكن تقوله تاني؟", { billing: null }, "empty_turn");
+  }
+  // The 19-message history a client sends is most of a hello's 6,800 input tokens. A short social
+  // turn keeps the last four, which is all a hello needs.
+  if (shortSocialTurn && messages.length > 4) {
+    messages.splice(0, messages.length - 4);
+  }
   const requestedConnector = executionMode === "agent" && !internalBrainCall ? detectedConnectorRequest : null;
   const requestedMultiReadToolkits = executionMode === "agent" && !internalBrainCall ? detectedMultiReadToolkits : null;
   // Calendar is reached through its named skills, never through the natural-language connector
