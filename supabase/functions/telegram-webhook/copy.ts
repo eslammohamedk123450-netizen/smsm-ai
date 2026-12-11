@@ -115,6 +115,14 @@ export const copy = {
     }\nتاريخ الربط: ${linkedAt}${LINE}/new محادثة جديدة · /unlink فصل الحساب`;
   },
 
+  /**
+   * Said once, only while a long turn is still running. A person who asked for a
+   * picture should hear that the work started, not a minute of silence.
+   */
+  slowTurn(): string {
+    return "تمام، بشتغل على ده دلوقتي.";
+  },
+
   help(): string {
     return [
       "اللي أقدر أعمله هنا:",

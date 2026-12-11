@@ -332,6 +332,19 @@ export function createHandler(
    * the text either way. When the bytes cannot be fetched the owner is told
    * plainly instead of being handed a link that dies in an hour.
    */
+  /** Eight seconds: long enough that a normal answer never triggers it. */
+  const SLOW_TURN_NOTICE_MS = 8_000;
+
+  /** The picture's own name, cleaned up, as the caption: what it is, in his words. */
+  function imageCaption(filename: string): string {
+    const base = filename
+      .replace(/\.[a-z0-9]{2,5}$/i, "")
+      .replace(/[-_]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    return base.length > 0 && base.length <= 120 ? base : "الصورة";
+  }
+
   async function deliverFiles(
     chatId: number,
     text: string,
@@ -355,21 +368,43 @@ export function createHandler(
         remaining = stripFileLink(remaining, file);
         continue;
       }
+      // A picture goes out as a picture, the way a person sends one, with a caption
+      // that says what it is. Anything else stays a file: a PDF is never dressed up
+      // as a photo, and a failed photo falls back to the document rather than vanishing.
+      const isImage = /^image\//i.test(download.mimeType ?? "");
       try {
-        const messageId = await telegram.sendDocument(chatId, download.bytes, {
-          filename: name,
-          mimeType: download.mimeType,
-        });
+        const caption = isImage ? imageCaption(name) : undefined;
+        const messageId = isImage
+          ? await telegram.sendPhoto(chatId, download.bytes, {
+            mimeType: download.mimeType,
+            filename: name,
+            caption,
+          })
+          : await telegram.sendDocument(chatId, download.bytes, {
+            filename: name,
+            mimeType: download.mimeType,
+          });
         log(
-          `telegram: sent document ${name} (${download.bytes.byteLength} bytes, ${download.mimeType}) to chat ${chatId} as message ${messageId}`,
+          `telegram: sent ${isImage ? "photo" : "document"} ${name} (${download.bytes.byteLength} bytes, ${download.mimeType}) to chat ${chatId} as message ${messageId}`,
         );
       } catch (error) {
         log(
-          `telegram: sendDocument failed for chat ${chatId}: ${
+          `telegram: send failed for chat ${chatId}: ${
             (error as Error).message
           }`,
         );
-        failed = true;
+        if (isImage) {
+          try {
+            await telegram.sendDocument(chatId, download.bytes, {
+              filename: name,
+              mimeType: download.mimeType,
+            });
+          } catch {
+            failed = true;
+          }
+        } else {
+          failed = true;
+        }
       }
       remaining = stripFileLink(remaining, file);
     }
@@ -405,17 +440,34 @@ export function createHandler(
       message,
     );
 
-    let result = await askAgent(
-      { config, session, fetchImpl, now },
-      {
-        userId: link.userId,
-        userEmail: link.userEmail,
-        conversationId,
-        userMessageId,
-        history,
-        message: options.agentMessage ?? message,
-      },
-    );
+    // A turn that runs long says so once, and only while it is still running. The
+    // line is cancelled the moment the answer exists, so a nine-second answer never
+    // reads as two replies one second apart.
+    let answered = false;
+    const slowTurnLine = setTimeout(() => {
+      if (answered) return;
+      void telegram
+        .sendText(chatId, copy.slowTurn(), { markdown: false })
+        .catch(() => {});
+    }, SLOW_TURN_NOTICE_MS);
+    let result = await (async () => {
+      try {
+        return await askAgent(
+          { config, session, fetchImpl, now },
+          {
+            userId: link.userId,
+            userEmail: link.userEmail,
+            conversationId,
+            userMessageId,
+            history,
+            message: options.agentMessage ?? message,
+          },
+        );
+      } finally {
+        answered = true;
+        clearTimeout(slowTurnLine);
+      }
+    })();
 
     if (!result.ok && result.code === "conversation") {
       // The thread is gone (deleted in the app, or an old id): start a fresh one

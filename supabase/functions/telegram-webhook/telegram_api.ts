@@ -377,6 +377,62 @@ export class TelegramClient {
    * duration, the title - and the report says so instead of pretending it is a
    * voice note.
    */
+  /**
+   * Sends a picture as a picture: full width in the conversation, with a caption
+   * that says what it is, the way a person sends a photo. A PDF is never dressed
+   * up as one; that still goes out as a document.
+   */
+  async sendPhoto(
+    chatId: number,
+    bytes: Uint8Array,
+    options: {
+      mimeType?: string;
+      replyToMessageId?: number;
+      caption?: string;
+      filename?: string;
+    } = {},
+  ): Promise<number | null> {
+    if (bytes.byteLength > TELEGRAM_MAX_OUTBOUND_FILE_BYTES) {
+      throw new Error("file exceeds the 50 MB bot upload limit");
+    }
+    await this.waitForChat(chatId);
+    const form = new FormData();
+    form.set("chat_id", String(chatId));
+    if (options.caption) form.set("caption", options.caption.slice(0, 1024));
+    if (options.replyToMessageId) {
+      form.set(
+        "reply_parameters",
+        JSON.stringify({
+          message_id: options.replyToMessageId,
+          allow_sending_without_reply: true,
+        }),
+      );
+    }
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    form.set(
+      "photo",
+      new Blob([copy], { type: options.mimeType ?? "image/jpeg" }),
+      options.filename ?? "image.jpg",
+    );
+    const response = await this.fetchImpl(this.endpoint("sendPhoto"), {
+      method: "POST",
+      body: form,
+    });
+    const envelope = (await response.json().catch(() => ({}))) as ApiEnvelope;
+    if (!response.ok || envelope.ok === false) {
+      throw new TelegramApiError(
+        "sendPhoto",
+        response.status,
+        this.redact(String(envelope.description ?? response.statusText)),
+        null,
+      );
+    }
+    const messageId = (envelope.result as { message_id?: number } | undefined)
+      ?.message_id;
+    return typeof messageId === "number" ? messageId : null;
+  }
+
   async sendAudio(
     chatId: number,
     bytes: Uint8Array,
