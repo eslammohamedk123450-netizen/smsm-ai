@@ -118,19 +118,25 @@ jobs:
 
       # solina.suly.cloud serves the Solina site and nothing of the app. The app export above is
       # still built and verified, and its bundles are still archived, but none of it is published:
-      # the Pages artifact carries the Solina page and the invite forwarder, and no app route.
-      # Two files, not one: /invite forwards an older ?code= link to /?invite=, so a link already
-      # in somebody's chat keeps working. The guard below is what keeps the app export out.
-      - name: Publish the Solina site and the invite forwarder
+      # the Pages artifact carries the Solina page and three forwarders, and no app route.
+      # /invite forwards an older ?code= link to /?invite=, so a link already in somebody's chat
+      # keeps working. /vault and /vault-permission put a minted link (?token=) on the page,
+      # because the host answers 404 for a path with no file behind it and a link the agent
+      # minted has to open. The guard below is what keeps the app export out.
+      - name: Publish the Solina site and its forwarders
         run: |
           set -euo pipefail
           find site -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-          mkdir -p site/invite
+          mkdir -p site/invite site/vault site/vault-permission
           cp marketing/solina/index.html site/index.html
           cp marketing/solina/invite/index.html site/invite/index.html
-          test "$(find site -type f | wc -l)" -eq 2
+          cp marketing/solina/vault/index.html site/vault/index.html
+          cp marketing/solina/vault-permission/index.html site/vault-permission/index.html
+          test "$(find site -type f | wc -l)" -eq 4
           test -f site/index.html
           test -f site/invite/index.html
+          test -f site/vault/index.html
+          test -f site/vault-permission/index.html
           test ! -d site/_expo
           test ! -f site/login.html
 

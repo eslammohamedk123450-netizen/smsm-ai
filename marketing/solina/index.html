@@ -235,7 +235,18 @@ nav a.on{background:var(--nav-on);color:var(--nav-ic-on)}
     admitted: null,    /* true, false, or null when the check itself failed */
     gateNote: null,    /* the refusal line the invite wall is showing */
     gateCode: null,    /* the code the wall tried, kept so it stays in the field */
-    gateBusy: false
+    gateBusy: false,
+    invites: null,     /* { left, joined, open, unseen, rows } once loaded */
+    inviteLink: null,  /* the link just made, waiting to be copied */
+    inviteNote: null,  /* what the invites section is saying */
+    inviteCopied: false,
+    inviteBusy: false,
+    askOpen: null,     /* the connection request he tapped "رد" on */
+    askBusy: false,
+    connConfirm: null, /* { kind: 'remove' | 'withdraw', id } waiting on a yes */
+    connBusy: false,
+    gateBusy: false,
+    perm: null        /* the permission request being answered, once loaded */
   };
 
   function esc(s) {
@@ -541,6 +552,8 @@ nav a.on{background:var(--nav-on);color:var(--nav-ic-on)}
     out += section('كونتاكت سولينا', contactRows);
     out += section('معلومات الحساب', fieldRows, { cls: 'fields' });
     out += section('تسجيلات الدخول', loginRows, { plus: 'addLogin', cls: 'logins' });
+    out += section('الدعوات', inviteSectionRows(data.invites), { plus: 'newInvite', cls: 'invites' });
+    out += section('الناس اللي معاك', peopleRows(data), { cls: 'people' });
     root.innerHTML = out;
 
     /* --- telegram --- */
@@ -581,6 +594,11 @@ nav a.on{background:var(--nav-on);color:var(--nav-ic-on)}
         if (act === 'update') { updateSlot(i); }
         if (act === 'tgfask') { S.confirm = true; renderAccount(); }
         if (act === 'tgunlink') { unlinkTelegram(); }
+        if (act === 'askyes') { answerAsk(el.getAttribute('data-id'), true); }
+        if (act === 'askno') { answerAsk(el.getAttribute('data-id'), false); }
+        if (act === 'conncancel') { S.connConfirm = null; renderAccount(); }
+        if (act === 'removeyes') { removeConnection(el.getAttribute('data-id')); }
+        if (act === 'withdrawyes') { withdrawAsk(el.getAttribute('data-id')); }
       });
     });
 
@@ -591,10 +609,471 @@ nav a.on{background:var(--nav-on);color:var(--nav-ic-on)}
     });
     var newSave = document.getElementById('newSave');
     if (newSave) newSave.addEventListener('click', function () { addSlot(); });
+    var newInvite = document.getElementById('newInvite');
+    if (newInvite) newInvite.addEventListener('click', function () { makeInvite(); });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-act="copy"]'), function (el) {
+      el.addEventListener('click', function () { copyText(el.getAttribute('data-link') || ''); });
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-act="ask"],[data-act="remove"],[data-act="withdraw"]'), function (el) {
+      el.addEventListener('click', function () {
+        var act = el.getAttribute('data-act');
+        var id = el.getAttribute('data-id');
+        S.peopleNote = null;
+        if (act === 'ask') {
+          S.askOpen = S.askOpen === id ? null : id;
+        } else {
+          S.connConfirm = (S.connConfirm && S.connConfirm.id === id) ? null : { kind: act, id: id };
+        }
+        renderAccount();
+      });
+    });
     var newLabel = document.getElementById('newLabel');
     if (newLabel) newLabel.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') { e.preventDefault(); addSlot(); }
     });
+  }
+
+  /* ---------------- invites ----------------
+     The inviter's side: what is left, one tap to make a link, and who came in through it. Every row
+     here is the caller's own; the tables stay closed to clients and the functions return only the
+     signed-in person's links. An invite is spent when somebody accepts it, not when it is made, so
+     the count that matters is the allowance, not the number of links.
+  */
+  var MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+  var GIFT = '<svg class="li" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M19.4 12.2v8.1H4.6v-8.1"/><rect x="2.9" y="7.2" width="18.2" height="5" rx="1"/><path d="M12 7.2v13.1"/><path d="M12 7.2H8.1a2.45 2.45 0 1 1 0-4.9c2.7 0 3.9 4.9 3.9 4.9Z"/><path d="M12 7.2h3.9a2.45 2.45 0 1 0 0-4.9c-2.7 0-3.9 4.9-3.9 4.9Z"/></svg>';
+
+  function stamp(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return d.getDate() + ' ' + MONTHS[d.getMonth()];
+  }
+
+  function inviteLinkFor(code) {
+    return location.origin + location.pathname + '?invite=' + encodeURIComponent(code);
+  }
+
+  function copyText(text) {
+    if (!text) return;
+    var done = function () {
+      S.inviteCopied = true;
+      renderAccount();
+      setTimeout(function () { S.inviteCopied = false; if (S.session) renderAccount(); }, 2000);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(function () { legacyCopy(text, done); });
+      return;
+    }
+    legacyCopy(text, done);
+  }
+
+  function legacyCopy(text, done) {
+    try {
+      var area = document.createElement('textarea');
+      area.value = text;
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand('copy');
+      document.body.removeChild(area);
+      done();
+    } catch (e) {
+      S.inviteNote = 'انسخ الرابط من فوق بنفسك.';
+      renderAccount();
+    }
+  }
+
+  function inviteSectionRows(inv) {
+    /* Nothing loaded is not the same as nothing left: a failed read says so instead of showing 0. */
+    if (!inv) return [noteLine('تعذّر تحميل الدعوات.')];
+    var rows = [];
+    var bits = [];
+    if (inv.joined !== null && inv.joined !== undefined) bits.push(inv.joined + ' انضموا');
+    if (inv.open !== null && inv.open !== undefined) bits.push(inv.open + ' رابط مفتوح');
+    var left = (inv.left === null || inv.left === undefined) ? '—' : inv.left;
+    rows.push(
+      '<div class="row">'
+      + '<span class="li-wrap">' + GIFT + '</span>'
+      + '<span class="t" dir="rtl"><span class="k">دعوات متبقية</span>'
+      + '<span class="v">' + esc(bits.length ? bits.join(' · ') : '—') + '</span></span>'
+      + '<span class="pill">' + left + '</span>'
+      + '</div>'
+    );
+    if (S.inviteLink) {
+      rows.push(
+        '<div class="row">'
+        + '<span class="li-wrap">' + ICONS.lock + '</span>'
+        + '<span class="t" dir="rtl"><span class="k">الرابط جاهز — ابعته لأي حد</span>'
+        + '<span class="v ltr">' + esc(S.inviteLink) + '</span></span>'
+        + '<button class="pill" data-act="copy" data-link="' + esc(S.inviteLink) + '">' + (S.inviteCopied ? 'اتنسخ' : 'انسخ') + '</button>'
+        + '</div>'
+      );
+    }
+    if (S.inviteNote) rows.push(noteLine(S.inviteNote));
+    var list = inv.rows || [];
+    var joinedRows = [], openRows = [];
+    for (var i = 0; i < list.length; i++) {
+      var it = list[i];
+      if (it.joined_at) {
+        var name = it.joined_name || it.joined_email || 'حساب جديد';
+        var meta = [];
+        if (it.joined_name && it.joined_email) meta.push(it.joined_email);
+        if (it.joined_at) meta.push(stamp(it.joined_at));
+        joinedRows.push(
+          '<div class="row">'
+          + '<span class="li-wrap">' + ICONS.user + '</span>'
+          + '<span class="t" dir="rtl"><span class="k">' + esc(name) + '</span>'
+          + '<span class="v">' + esc(meta.join(' · ')) + '</span></span>'
+          + '<span class="pill">' + (it.seen_at ? 'دخل' : 'جديد') + '</span>'
+          + '</div>'
+        );
+      } else if (!it.accepted_at) {
+        var link = inviteLinkFor(it.code);
+        openRows.push(
+          '<div class="row">'
+          + '<span class="li-wrap">' + ICONS.lock + '</span>'
+          + '<span class="t" dir="rtl"><span class="k">رابط مفتوح</span>'
+          + '<span class="v ltr">' + esc(it.code) + '</span></span>'
+          + '<button class="pill" data-act="copy" data-link="' + esc(link) + '">' + (S.inviteCopied && S.inviteLink === link ? 'اتنسخ' : 'انسخ') + '</button>'
+          + '</div>'
+        );
+      }
+    }
+    if (joinedRows.length) rows = rows.concat(joinedRows);
+    if (openRows.length) rows = rows.concat(openRows);
+    if (!joinedRows.length && !openRows.length && !S.inviteNote) {
+      rows.push(noteLine('لسه محدش دخل بلينك، ومفيش روابط مفتوحة.'));
+    }
+    return rows;
+  }
+
+  function makeInvite() {
+    if (S.inviteBusy) return;
+    S.inviteBusy = true; S.inviteNote = null; S.inviteLink = null;
+    var btn = document.getElementById('newInvite');
+    if (btn) btn.disabled = true;
+    sb.rpc('suly_create_invite', { p_note: null }).then(function (r) {
+      S.inviteBusy = false;
+      var row = Array.isArray(r.data) ? r.data[0] : r.data;
+      if (r.error) { S.inviteNote = 'تعذّر عمل رابط الدعوة. جرّب تاني.'; renderAccount(); return; }
+      if (!row || !row.code) {
+        S.inviteNote = row && row.reason === 'all_links_open'
+          ? 'كل دعواتك محجوزة في روابط لسه مفتوحة. لو واحد منهم دخل، الرصيد بيقل ويفتح مكان.'
+          : 'مبقاش عندك رصيد دعوات. الرصيد بيتجدد لما حد يدعوك.';
+        renderAccount();
+        return;
+      }
+      S.inviteLink = inviteLinkFor(row.code);
+      copyText(S.inviteLink);
+      reload();
+    }).catch(function () {
+      S.inviteBusy = false;
+      S.inviteNote = 'تعذّر عمل رابط الدعوة. جرّب تاني.';
+      renderAccount();
+    });
+  }
+
+  /* ---------------- people ----------------
+     A connection is two-sided: it does not exist until the person who was asked answers, and only
+     they can answer. So the site shows who is in, the asks waiting on his word, and his own asks
+     still out. It cannot start a new ask: that needs a person to pick, and picking somebody is a
+     search the site does not have.
+
+     Undo is deliberate and one step at a time: accepting is a one-way door unless removal exists, so
+     every accepted person carries "افصل", and every ask still out carries "الغِ". Both ask first.
+     Removing is a plain delete, not a block: the other person can ask again later.
+  */
+  var UP = '<svg class="li" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15.4V4.6"/><path d="M7.7 8.9 12 4.6l4.3 4.3"/><path d="M4.6 16.4v2.3a1.8 1.8 0 0 0 1.8 1.8h11.2a1.8 1.8 0 0 0 1.8-1.8v-2.3"/></svg>';
+
+  function confirmPanel(question, yes, id, yesAct) {
+    return '<div class="panel" dir="rtl">'
+      + '<span class="q">' + esc(question) + '</span>'
+      + '<button class="danger" data-act="' + yesAct + '" data-id="' + esc(id) + '">' + esc(yes) + '</button>'
+      + '<button data-act="conncancel">لأ</button>'
+      + '</div>';
+  }
+
+  function peopleRows(data) {
+    var asks = data.connAsks, people = data.connPeople, sent = data.connSent;
+    var rows = [];
+    var i, open;
+
+    for (i = 0; asks && i < asks.length; i++) {
+      var a = asks[i];
+      open = S.askOpen === a.request_id;
+      rows.push(
+        '<div class="row">'
+        + '<span class="li-wrap">' + ICONS.user + '</span>'
+        + '<span class="t" dir="rtl"><span class="k">' + esc(a.requester_name || 'حساب من غير اسم') + '</span>'
+        + (a.message ? '<span class="v">' + esc(a.message) + '</span>' : '<span class="v">طلب اتصال</span>')
+        + '<span class="v">' + esc(stamp(a.created_at)) + '</span></span>'
+        + '<button class="pill" data-act="ask" data-id="' + esc(a.request_id) + '">رد</button>'
+        + '</div>'
+      );
+      if (open) {
+        rows.push(
+          '<div class="panel" dir="rtl">'
+          + '<span class="q">تسمح له يتصل بحسابك؟</span>'
+          + '<button data-act="askyes" data-id="' + esc(a.request_id) + '">أيوه، اقبله</button>'
+          + '<button class="danger" data-act="askno" data-id="' + esc(a.request_id) + '">لأ</button>'
+          + '</div>'
+        );
+      }
+    }
+
+    for (i = 0; people && i < people.length; i++) {
+      var p = people[i];
+      rows.push(
+        '<div class="row">'
+        + '<span class="li-wrap">' + ICONS.person + '</span>'
+        + '<span class="t" dir="rtl"><span class="k">' + esc(p.display_name || 'حساب من غير اسم') + '</span>'
+        + '<span class="v">معاك من ' + esc(stamp(p.since)) + '</span></span>'
+        + '<button class="pill" data-act="remove" data-id="' + esc(p.person_id) + '">افصل</button>'
+        + '</div>'
+      );
+      if (S.connConfirm && S.connConfirm.kind === 'remove' && S.connConfirm.id === p.person_id) {
+        rows.push(confirmPanel('تفصل عنه؟ مش هيفضل معاك في القايمة، ويقدر يطلب تاني بعدين.', 'أيوه، افصل', p.person_id, 'removeyes'));
+      }
+    }
+
+    for (i = 0; sent && i < sent.length; i++) {
+      if (sent[i].status !== 'pending') continue;
+      rows.push(
+        '<div class="row">'
+        + '<span class="li-wrap">' + UP + '</span>'
+        + '<span class="t" dir="rtl"><span class="k">طلب مبعوت</span>'
+        + '<span class="v">مستني رده · ' + esc(stamp(sent[i].created_at)) + '</span></span>'
+        + '<button class="pill" data-act="withdraw" data-id="' + esc(sent[i].request_id) + '">الغِ</button>'
+        + '</div>'
+      );
+      if (S.connConfirm && S.connConfirm.kind === 'withdraw' && S.connConfirm.id === sent[i].request_id) {
+        rows.push(confirmPanel('تلغي الطلب ده؟', 'أيوه، الغيه', sent[i].request_id, 'withdrawyes'));
+      }
+    }
+
+    if (S.peopleNote) rows.unshift(noteLine(S.peopleNote));
+    if (!rows.length) {
+      rows.push(noteLine(asks || people || sent
+        ? 'لسه مفيش حد معاك. الطلبات بتتبعت من التطبيق، واللي يقبلها منك هيظهر هنا.'
+        : 'تعذّر تحميل الناس اللي معاك.'));
+    }
+    return rows;
+  }
+
+  function answerAsk(id, accept) {
+    if (S.askBusy || !id) return;
+    S.askBusy = true;
+    sb.rpc('suly_respond_connection', { p_request_id: id, p_accept: accept }).then(function (r) {
+      S.askBusy = false;
+      var row = Array.isArray(r.data) ? r.data[0] : r.data;
+      var status = row && row.status;
+      S.askOpen = null;
+      S.peopleNote = status === 'connected'
+        ? 'اتقبل. بقى معاك.'
+        : (status === 'declined' ? 'اترفض.' : 'الطلب ده اتغيّر قبل ما ترد.');
+      reload();
+    }).catch(function () {
+      S.askBusy = false;
+      S.peopleNote = 'تعذّر الرد. جرّب تاني.';
+      renderAccount();
+    });
+  }
+
+  function removeConnection(id) {
+    if (!id || S.connBusy) return;
+    S.connBusy = true;
+    sb.rpc('suly_remove_connection', { p_person_id: id }).then(function (r) {
+      S.connBusy = false;
+      var row = Array.isArray(r.data) ? r.data[0] : r.data;
+      var status = row && row.status;
+      S.connConfirm = null;
+      /* removed | not_connected | self, as the function returns them. */
+      S.peopleNote = status === 'removed'
+        ? 'اتفصل.'
+        : (status === 'not_connected' ? 'مبقى مش متصل بحسابك.'
+          : (status === 'self' ? 'ده حسابك، مش ممكن تفصل عنه.' : 'تعذّر الفصل. جرّب تاني.'));
+      reload();
+    }).catch(function () {
+      S.connBusy = false;
+      S.connConfirm = null;
+      S.peopleNote = 'تعذّر الفصل. جرّب تاني.';
+      renderAccount();
+    });
+  }
+
+  function withdrawAsk(id) {
+    if (!id || S.connBusy) return;
+    S.connBusy = true;
+    sb.rpc('suly_withdraw_connection_ask', { p_request_id: id }).then(function (r) {
+      S.connBusy = false;
+      var row = Array.isArray(r.data) ? r.data[0] : r.data;
+      var status = row && row.status;
+      S.connConfirm = null;
+      /* withdrawn | unknown | not_yours | answered, as the function returns them. */
+      S.peopleNote = status === 'withdrawn'
+        ? 'الطلب اتلغى.'
+        : (status === 'answered' ? 'الطلب اترد عليه قبل ما تلغيه.'
+          : (status === 'unknown' ? 'الطلب مش موجود.'
+            : (status === 'not_yours' ? 'الطلب ده مش بتاعك.' : 'تعذّر إلغاء الطلب. جرّب تاني.')));
+      reload();
+    }).catch(function () {
+      S.connBusy = false;
+      S.connConfirm = null;
+      S.peopleNote = 'تعذّر إلغاء الطلب. جرّب تاني.';
+      renderAccount();
+    });
+  }
+
+  /* ---------------- permission ----------------
+     The page a permission link opens. Same route, same token and same three answers as the app's own
+     screen: once (a single use, fifteen minutes at most), always (until revoked or the secret hits
+     its own ceiling), or refuse. The grant is what lets anything use the secret, so the words here
+     say plainly what each answer buys and what it costs.
+  */
+  var PERM_TOKEN_KEY = 'solina.permission.token';
+
+  function parkPermToken(t) {
+    try { if (t) sessionStorage.setItem(PERM_TOKEN_KEY, t); } catch (e) {}
+  }
+  function parkedPermToken() {
+    if (!ARRIVED_ON_CALLBACK) { clearParkedPermToken(); return null; }
+    try { return sessionStorage.getItem(PERM_TOKEN_KEY) || null; } catch (e) { return null; }
+  }
+  function clearParkedPermToken() {
+    try { sessionStorage.removeItem(PERM_TOKEN_KEY); } catch (e) {}
+  }
+
+  function permissionToken() {
+    var h = location.hash || '';
+    var m = h.match(/permission=([^&]+)/);
+    if (m) { parkPermToken(decodeURIComponent(m[1])); return decodeURIComponent(m[1]); }
+    if (/\/vault-permission\/?$/.test(location.pathname)) {
+      var q = location.search.match(/[?&]token=([^&]+)/);
+      if (q) { parkPermToken(decodeURIComponent(q[1])); return decodeURIComponent(q[1]); }
+    }
+    return parkedPermToken();
+  }
+
+  function openPermission(token) {
+    S.perm = { token: token, busy: false, done: null, state: null };
+    sb.rpc('suly_vault_preview_permission', { p_token: token }).then(function (r) {
+      var row = r.error ? null : (Array.isArray(r.data) ? r.data[0] : r.data);
+      if (row && row.slot_key) {
+        S.perm.label = row.label || row.slot_key;
+        S.perm.actionKey = row.action_key || null;
+        S.perm.reason = row.reason || null;
+        S.perm.usesCount = row.uses_count || 0;
+        S.perm.maxUses = row.max_uses || 0;
+        S.perm.state = row.request_state || 'open';
+      } else {
+        S.perm.state = 'invalid';
+      }
+      renderPermission();
+    }).catch(function () {
+      S.perm.state = 'invalid';
+      renderPermission();
+    });
+  }
+
+  function answerPermission(decision) {
+    var p = S.perm || {};
+    if (!p.token || p.busy) return;
+    p.busy = true;
+    renderPermission();
+    sb.rpc('suly_vault_answer_permission', { p_token: p.token, p_decision: decision }).then(function (r) {
+      p.busy = false;
+      if (r.error) {
+        p.done = String((r.error && r.error.message) || '').indexOf('vault_action_not_permitted') > -1 ? 'action' : 'spent';
+        renderPermission();
+        return;
+      }
+      var row = Array.isArray(r.data) ? r.data[0] : r.data;
+      p.done = (row && row.decision) || decision;
+      p.usesLimit = row && row.uses_limit;
+      clearParkedPermToken();
+      renderPermission();
+    }).catch(function () {
+      p.busy = false;
+      p.done = 'spent';
+      renderPermission();
+    });
+  }
+
+  function backToAccountRow() {
+    return '<a class="row" href="' + esc(location.origin + location.pathname) + '">'
+      + '<span class="li-wrap">' + ICONS.lock + '</span>'
+      + '<span class="t" dir="rtl"><span class="k">فتح الخزنة</span>'
+      + '<span class="v">رجوع لحسابك</span></span>' + ICONS.chev + '</a>';
+  }
+
+  function renderPermission() {
+    nav.hidden = true; menuBtn.hidden = true;
+    var p = S.perm || {};
+
+    if (p.done) {
+      var title = p.done === 'once' ? 'سُمح مرة واحدة'
+        : p.done === 'always' ? 'سُمح دائمًا'
+        : p.done === 'denied' ? 'تم الرفض'
+        : p.done === 'action' ? 'الطلب لا يعمل'
+        : 'الطلب لا يعمل';
+      var body = p.done === 'once' ? 'استخدام واحد فقط، وينتهي الإذن بعده أو بعد ١٥ دقيقة إذا لم يُستخدم.'
+        : p.done === 'always' ? 'يبقى الإذن ساريًا حتى تلغيه. ويقل المتاح مع كل استخدام.'
+        : p.done === 'denied' ? 'لن يستخدم الوكيل هذا السر في هذا العمل. الطلب محفوظ في سجل الخزنة كطلب مرفوض.'
+        : p.done === 'action' ? 'السر ده مش مسموح يتستخدم في العمل ده، فمفيش إذن يتدى.'
+        : 'الرابط ده مش صالح، أو انتهت صلاحيته.';
+      root.innerHTML = '<section class="sec auth">'
+        + '<h2><span class="h2t" dir="rtl">' + esc(title) + '</span></h2>'
+        + '<p class="lead" dir="rtl">' + esc(body) + '</p>'
+        + (p.done === 'once' || p.done === 'always'
+            ? '<p class="fineprint" dir="rtl">يمكنك إلغاء الإذن من صفحة الخزنة في أي وقت.</p>'
+            : p.done === 'denied' ? ''
+            : '<p class="fineprint" dir="rtl">الروابط تنتهي بعد ٣٠ دقيقة. اطلب من الوكيل رابطًا جديدًا.</p>')
+        + backToAccountRow()
+        + '</section>';
+      return;
+    }
+
+    if (p.state && p.state !== 'open') {
+      var why = p.state === 'expired' ? 'انتهت صلاحية هذا الطلب.'
+        : p.state === 'invalid' ? 'الرابط غير صالح أو لا يخص حسابك.'
+        : 'تم الرد على هذا الطلب من قبل.';
+      root.innerHTML = '<section class="sec auth">'
+        + '<h2><span class="h2t" dir="rtl">الطلب لا يعمل</span></h2>'
+        + '<p class="lead" dir="rtl">' + esc(why) + '</p>'
+        + '<p class="fineprint" dir="rtl">الروابط تنتهي بعد ٣٠ دقيقة. اطلب من الوكيل رابطًا جديدًا.</p>'
+        + backToAccountRow()
+        + '</section>';
+      return;
+    }
+
+    var used = p.usesCount || 0, max = p.maxUses || 0;
+    var remaining = Math.max(max - used, 0);
+    root.innerHTML = '<section class="sec auth">'
+      + '<h2><span class="h2t" dir="rtl">طلب إذن استخدام</span></h2>'
+      + '<p class="lead" dir="rtl">' + esc('الوكيل يطلب استخدام «' + (p.label || 'سر') + '» من خزنتك.') + '</p>'
+      + '<div class="row">'
+      + '<span class="li-wrap">' + ICONS.lock + '</span>'
+      + '<span class="t" dir="rtl"><span class="k">' + esc(p.label || 'سر في خزنتك') + '</span>'
+      + '<span class="v">' + esc('العمل المطلوب: ' + (p.actionKey || '')) + '</span>'
+      + (p.reason ? '<span class="v">' + esc('السبب: ' + p.reason) + '</span>' : '')
+      + '</span></div>'
+      + '<p class="fineprint" dir="rtl">' + esc('استُخدم هذا السر ' + used + ' من ' + max + ' مرة. المتاح ' + remaining + '.') + '</p>'
+      + '<button class="row" id="permOnce">'
+      + '<span class="li-wrap">' + ICONS.key + '</span>'
+      + '<span class="t" dir="rtl"><span class="k">السماح مرة واحدة</span>'
+      + '<span class="v">استخدام واحد، وينتهي بعد ١٥ دقيقة على الأكثر</span></span>' + ICONS.chev + '</button>'
+      + '<button class="row" id="permAlways">'
+      + '<span class="li-wrap">' + ICONS.lock + '</span>'
+      + '<span class="t" dir="rtl"><span class="k">السماح دائمًا</span>'
+      + '<span class="v">حتى تلغيه، ويقل المتاح مع كل استخدام</span></span>' + ICONS.chev + '</button>'
+      + '<div class="panel" dir="rtl"><button class="danger" id="permNo">رفض</button></div>'
+      + '</section>';
+
+    var once = document.getElementById('permOnce');
+    var always = document.getElementById('permAlways');
+    var no = document.getElementById('permNo');
+    if (once) once.addEventListener('click', function () { answerPermission('once'); });
+    if (always) always.addEventListener('click', function () { answerPermission('always'); });
+    if (no) no.addEventListener('click', function () { answerPermission('denied'); });
   }
 
   function saveName() {
@@ -724,6 +1203,7 @@ nav a.on{background:var(--nav-on);color:var(--nav-ic-on)}
           return;
         }
         S.saved = true;
+        clearParkedVaultToken();
         history.replaceState(null, '', location.origin + location.pathname);
         renderCapture();
       }).catch(function () {
@@ -735,15 +1215,39 @@ nav a.on{background:var(--nav-on);color:var(--nav-ic-on)}
     if (inp) inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); btn.click(); } });
   }
 
+  /* A capture token has to survive the trip to Google. It arrives on ?token= (or in the hash after
+     the forwarder), and the callback comes back on ?code=, whose cleanup rewrites the address bar
+     and would take the token with it. So it is parked in this tab's session storage the moment it
+     is read, and used from there when the address bar no longer carries it. Session storage, not
+     local storage: it dies with the tab instead of haunting the next visit. */
+  var VAULT_TOKEN_KEY = 'solina.vault.token';
+
+  function parkVaultToken(t) {
+    try { if (t) sessionStorage.setItem(VAULT_TOKEN_KEY, t); } catch (e) {}
+  }
+  /* Whether this load is the return trip from Google. Read once, at boot, before anything cleans
+     the callback off the address bar. */
+  var ARRIVED_ON_CALLBACK = callbackState() !== 'none';
+
+  function parkedVaultToken() {
+    /* The parked token exists for one reason: the address bar loses it on the way back. On any other
+       load it is stale, so it is dropped rather than reopening a screen the person left. */
+    if (!ARRIVED_ON_CALLBACK) { clearParkedVaultToken(); return null; }
+    try { return sessionStorage.getItem(VAULT_TOKEN_KEY) || null; } catch (e) { return null; }
+  }
+  function clearParkedVaultToken() {
+    try { sessionStorage.removeItem(VAULT_TOKEN_KEY); } catch (e) {}
+  }
+
   function captureToken() {
     var h = location.hash || '';
     var m = h.match(/vault=([^&]+)/);
-    if (m) return decodeURIComponent(m[1]);
+    if (m) { parkVaultToken(decodeURIComponent(m[1])); return decodeURIComponent(m[1]); }
     if (/\/vault\/?$/.test(location.pathname)) {
       var q = location.search.match(/[?&]token=([^&]+)/);
-      if (q) return decodeURIComponent(q[1]);
+      if (q) { parkVaultToken(decodeURIComponent(q[1])); return decodeURIComponent(q[1]); }
     }
-    return null;
+    return parkedVaultToken();
   }
 
   function openCapture(token) {
@@ -775,8 +1279,45 @@ nav a.on{background:var(--nav-on);color:var(--nav-ic-on)}
       }).catch(function () {}),
       sb.rpc('suly_vault_list_self').then(function (r) {
         if (Array.isArray(r.data)) data.vault = r.data;
+      }).catch(function () {}),
+      sb.rpc('suly_invite_allowance_self').then(function (r) {
+        var a = r.error ? null : (Array.isArray(r.data) ? r.data[0] : r.data);
+        if (!a) return;
+        data.invites = data.invites || { left: null, joined: null, open: null, unseen: 0, rows: [] };
+        data.invites.left = a.invites_left || 0;
+        data.invites.joined = a.accepted_total || 0;
+        data.invites.unseen = a.unseen_total || 0;
+      }).catch(function () {}),
+      sb.rpc('suly_invites_self').then(function (r) {
+        if (r.error || !Array.isArray(r.data)) return;
+        var list = r.data, joined = 0, open = 0;
+        for (var i = 0; i < list.length; i++) {
+          if (list[i].joined_at) joined++;
+          else if (!list[i].accepted_at) open++;
+        }
+        data.invites = data.invites || { left: null, joined: null, open: null, unseen: 0, rows: [] };
+        data.invites.joined = joined;
+        data.invites.open = open;
+        data.invites.rows = list;
+      }).catch(function () {}),
+      sb.rpc('suly_connection_requests_self').then(function (r) {
+        if (r.error || !Array.isArray(r.data)) return;
+        data.connAsks = r.data;
+      }).catch(function () {}),
+      sb.rpc('suly_connections_self').then(function (r) {
+        if (r.error || !Array.isArray(r.data)) return;
+        data.connPeople = r.data;
+      }).catch(function () {}),
+      sb.rpc('suly_my_connection_asks').then(function (r) {
+        if (r.error || !Array.isArray(r.data)) return;
+        data.connSent = r.data;
       }).catch(function () {})
     ]);
+    /* Seen is cleared on the server but kept in this render, so the person who opens the page
+       actually sees "N joined" once instead of it vanishing before it is drawn. */
+    if (data.invites && data.invites.unseen > 0) {
+      sb.rpc('suly_mark_invites_seen').catch(function () {});
+    }
     return data;
   }
 
@@ -795,6 +1336,7 @@ nav a.on{background:var(--nav-on);color:var(--nav-ic-on)}
     if (!session) { renderSignIn(); return; }
     cleanUrl();
     var token = captureToken();
+    var permToken = permissionToken();
     if (isFresh) {
       var meta = session.user.user_metadata || {};
       sb.rpc('suly_upsert_my_profile', {
@@ -816,14 +1358,17 @@ nav a.on{background:var(--nav-on);color:var(--nav-ic-on)}
       if (admitted === null) { renderGateUnknown(); return; }
       clearParkedInvite();
       if (token) { openCapture(token); return; }
+      if (permToken) { openPermission(permToken); return; }
       loadAccount(session).then(function (data) { S.data = data; renderAccount(); });
     });
   }
 
   window.addEventListener('hashchange', function () {
     var t = captureToken();
-    if (t) { S.saved = false; openCapture(t); }
-    else if (S.session) { S.saved = false; reload(); }
+    if (t) { S.saved = false; openCapture(t); return; }
+    var pt = permissionToken();
+    if (pt) { openPermission(pt); return; }
+    if (S.session) { S.saved = false; reload(); }
   });
 
   menuBtn.addEventListener('click', function (e) {

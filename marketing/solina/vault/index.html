@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ar" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Solina</title>
+<!--
+  A forwarder, and nothing else.
+
+  A vault capture link is minted as /vault?token=... . The site is one page, and the host answers
+  404 for a path with no file behind it, so this file is what puts the person on the page. The token
+  moves into the hash on the way: the page reads it there, and a fragment never travels in a request
+  line or a server log. The page parks it for the Google round trip before it uses it.
+-->
+<script>
+(function () {
+  var m = (location.search || '').match(/[?&]token=([^&]+)/);
+  var token = m ? decodeURIComponent(m[1]).replace(/[^A-Za-z0-9_\-]/g, '') : '';
+  location.replace(location.origin + '/' + (token ? '#vault=' + encodeURIComponent(token) : ''));
+})();
+</script>
+</head>
+<body>
+<p dir="rtl"><a href="/">سولينا</a></p>
+</body>
+</html>

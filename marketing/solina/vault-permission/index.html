@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ar" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Solina</title>
+<!--
+  A forwarder, and nothing else.
+
+  A permission link is minted as /vault-permission?token=... . The host answers 404 for a path with
+  no file behind it, so this file is what puts the person on the page. The token moves into the
+  hash: the page reads it there, parks it for the Google round trip, and a fragment never travels in
+  a request line or a server log.
+-->
+<script>
+(function () {
+  var m = (location.search || '').match(/[?&]token=([^&]+)/);
+  var token = m ? decodeURIComponent(m[1]).replace(/[^A-Za-z0-9_\-]/g, '') : '';
+  location.replace(location.origin + '/' + (token ? '#permission=' + encodeURIComponent(token) : ''));
+})();
+</script>
+</head>
+<body>
+<p dir="rtl"><a href="/">سولينا</a></p>
+</body>
+</html>
