@@ -1,6 +1,6 @@
 # Failure matrix — one chat turn, from send to answer
 
-**Rows: 46. Proven by removal: 1. Test named, not yet proven by removal: 35. No test at all: 10.**
+**Rows: 46. Proven by removal: 2. Test named, not yet proven by removal: 35. No test at all: 9.**
 
 Checked against `release/v1` at `0b28f898` on 11 Dec 2026, 03:45 EET.
 
@@ -50,7 +50,7 @@ sentence would get wrong.
 | 10 | DB / money | A request too big for one hold says so, with no number and no price | credit_reservation_invalid | الطلب ده كبير أكتر من إني أنفذه مرة واحدة، قسّمه لأجزاء أصغر وجرّب تاني. | agent/loop_wiring_test.ts::wiring: a bad reservation answers in his words, not the gateway's | TEST |
 | 11 | Client | A stream that breaks after some tokens keeps the partial text and says it stopped early | stream_incomplete | (the partial text, plus one line that it stopped early) | NONE | NONE |
 | 12 | Client | A stream that closes with no closing event is retried once, and the retry is not silent | stream_incomplete | انقطع تدفق الرد قبل اكتماله. لم يُحفظ رد مساعد كامل. | apps/mobile/src/features/chat/chat-retry.test.ts (plumbing only: no test pins this sentence) | NONE |
-| 13 | Agent loop | A report stage that throws after tools ran gets a second, shorter attempt at the answer | report_failed | (the answer, or the honest account of what ran) | NONE | NONE |
+| 13 | Agent loop | A report stage that throws after tools ran gets exactly one shorter attempt at the answer, then the account of what ran | report_failed | (the answer the retry wrote, or the honest account of what ran) | agent/staged_loop_test.ts::row 13: a report that throws after the tools ran gets one shorter attempt, then the account | PROVEN |
 | 14 | Agent loop | A report that claims success while a step failed is cut, and the failure is said | agent_incomplete | (the honest answer) | agent/staged_loop_test.ts::a partial turn whose report leaves the failure out gets the loop's own failure words | TEST |
 | 15 | Agent loop | The wall clock running out mid-turn says what was done and what was not | timed_out | الوقت خلص في نص الشغل. + اللي اتعمل + اللي ما اتعملش | agent/staged_loop_test.ts::row 15: the wall clock that runs out mid-turn says what it got to | TEST |
 | 16 | Agent loop | The wall clock already out before the first stage says nothing was done | timed_out | الوقت خلص قبل ما أبدأ. ما اتعملش أي حاجة. | agent/staged_loop_test.ts::row 16: the wall clock that has already run out says nothing was done | TEST |
@@ -109,18 +109,16 @@ a code added to `turn_failure.ts` cannot appear in the product without a row her
 | `chat_provider_unavailable` | row 46 |
 | `all_workers_failed` | row 46 |
 
-## The ten lines with no test
+## The nine lines with no test
 
-Rows 3, 11, 12, 13, 32, 35, 36, 37, 38, 39. Each one is a line where the person either sees nothing
-while the system works, or sees words nobody pinned:
+Rows 3, 11, 12, 32, 35, 36, 37, 38, 39. Each one is a line where the person either sees nothing while
+the system works, or sees words nobody pinned:
 
 - **3** — a staged turn sends one text event at the end (`index.ts`, `sseTextResponse(staged.text, …)`)
   and the wall clock is 45 s. Nothing on the wire while it works, and no test that would notice.
 - **11** — a broken stream stores the partial text with `status: "sent"` and no marker (`chat.tsx`).
 - **12** — a stream that closes with no closing event retries 1.5 s later, silently (`chat.tsx`).
   `chat-retry.test.ts` tests the plumbing, not the sentence and not the silence.
-- **13** — a report stage that throws after tools ran falls back to `honestAnswer(ledger)`
-  (`staged_loop.ts`); `report_failed` appears in no test.
 - **32** — a search that ran and an answer that denies it is rebuilt from the rows
   (`index.ts`, `composeSearchAnswer`); `search_answer_replaced` appears in no test.
 - **35 / 36 / 37** — the three stream endings in `sse-transport.ts` (idle 90 s, connect 90 s, an SSE
@@ -133,5 +131,15 @@ while the system works, or sees words nobody pinned:
   the behaviour removed, it is a claim, not a gate. That pass is the work still open in this file.
 - The row tests live in files the CI workflow does not run: `verify-agent-queue.yml` names 22 test
   files and none of them are the row tests (`staged_loop_test.ts`, `loop_wiring_test.ts`,
-  `withheld_test.ts`, `evidence_state_test.ts`, `turn_failure_test.ts`, `image_attempt_test.ts`).
-  Adding them is a workflow-file change, which needs a token with workflow scope.
+  `withheld_test.ts`, `evidence_state_test.ts`, `turn_failure_test.ts`, `image_attempt_test.ts`,
+  `failure_matrix_test.ts`). Adding them is a workflow-file change, which needs a token with
+  workflow scope.
+- Six of those files read the router's own source to prove a guard is in the path
+  (`loop_wiring_test.ts`, `media_readiness_test.ts`, `image_attempt_test.ts`,
+  `refusal_codes_guard_test.ts`, `planner_json_mode_test.ts`, `withheld_test.ts`). Run without
+  `--allow-read` they fail with NotCapable, not with a real finding: the workflow line has to carry
+  `--allow-read` or those gates are red for the wrong reason. `failure_matrix_test.ts` needs no
+  permission at all, because it imports the document as text.
+- `planner_json_mode_test.ts` is red on this branch for a reason of its own: it expects two places to
+  set `jsonMode` and the source has three. That is a lane's unfinished work, not a matrix row, and it
+  is written down here so it is not mistaken for one.
