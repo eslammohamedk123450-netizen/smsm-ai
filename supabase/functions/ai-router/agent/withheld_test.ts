@@ -43,7 +43,12 @@ Deno.test("a withheld answer carries a reason code and the stage that withheld i
   check(byGuard.agent_failure_reason === WITHHELD_CODES.figure_guard, `wrong reason: ${byGuard.agent_failure_reason}`);
   check(byReviewer.withheld_by === "reviewer" && byGuard.withheld_by === "figure_guard", "the diagnostic lost which stage withheld it");
   // Two codes, because the log's cause has to be true; the sentence is chosen from the code elsewhere.
-  check(WITHHELD_CODES.reviewer !== WITHHELD_CODES.figure_guard, "the two stages share a code the log cannot tell apart");
+  // Compared as strings: both sides are literal types, so TypeScript knows the comparison is always
+  // true and flags it as unintentional - which also means the check could never fail on a change.
+  check(
+    String(WITHHELD_CODES.reviewer) !== String(WITHHELD_CODES.figure_guard),
+    "the two stages share a code the log cannot tell apart",
+  );
   // A withheld answer is not a completed turn showing a refusal: both fields say failed, with a reason.
   check(byReviewer.agent_status === "failed" && byGuard.agent_status === "failed", "a withheld answer was reported as completed");
 });

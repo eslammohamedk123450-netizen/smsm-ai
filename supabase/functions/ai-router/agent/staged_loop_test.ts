@@ -884,6 +884,60 @@ Deno.test("row 6: a planner that names a skill which is not live says one senten
   check(skills.calls.length === 0, "a skill ran after the plan was refused");
 });
 
+// Row 13: the report stage throws after the tools ran. The evidence is in hand and the turn has no
+// answer, which used to end the turn on the account of what ran. It now spends exactly one shorter
+// call trying to write the answer first, and only then falls back.
+Deno.test("row 13: a report that throws after the tools ran gets one shorter attempt, then the account", async () => {
+  let reports = 0;
+  const prompts: string[] = [];
+  const model: LoopModel = async (call) => {
+    if (call.stage === "understand") return UNDERSTOOD;
+    if (call.stage === "plan") return '{"steps":[{"kind":"skill","skill":"writing.proofread","input":{"text":"أ"},"why":"التلخيص"}]}';
+    if (call.stage === "report") {
+      reports += 1;
+      prompts.push(call.messages[0].content);
+      if (reports === 1) throw new Error("provider 500");
+      return "ملخص في سطرين من اللي رجع.";
+    }
+    throw new Error(`unexpected stage ${call.stage}`);
+  };
+  const skills = surface();
+  const notes: string[] = [];
+  const result = await runStagedLoop({
+    request: "لخص النص",
+    skills: skills.skills,
+    model,
+    skillContext: ctx,
+    log: (row) => { if (row.note) notes.push(String(row.note)); },
+  });
+
+  check(reports === 2, `the report was asked ${reports} times, not twice`);
+  check(result.status === "answered", `a turn whose retry answered ended as ${result.status}`);
+  check(result.answer === "ملخص في سطرين من اللي رجع.", `the retry's words were not the answer: ${result.answer}`);
+  check(prompts[1].length < prompts[0].length, "the retry asked the same long prompt, not a shorter one");
+  check(notes.some((note) => note.includes("retried_after")), `the retry left no trace in the log: ${notes.join(" | ")}`);
+});
+
+Deno.test("row 13: a report that throws twice tells him what ran, and claims nothing", async () => {
+  let reports = 0;
+  const model: LoopModel = async (call) => {
+    if (call.stage === "understand") return UNDERSTOOD;
+    if (call.stage === "plan") return '{"steps":[{"kind":"skill","skill":"writing.proofread","input":{"text":"أ"},"why":"التلخيص"}]}';
+    if (call.stage === "report") {
+      reports += 1;
+      throw new Error("provider 500");
+    }
+    throw new Error(`unexpected stage ${call.stage}`);
+  };
+  const skills = surface();
+  const result = await runStagedLoop({ request: "لخص النص", skills: skills.skills, model, skillContext: ctx });
+
+  check(reports === 2, `the report was asked ${reports} times, so the retry is not bounded to one`);
+  check(result.status === "failed" && result.reason === "report_failed", `got ${result.status}/${result.reason}`);
+  check(result.answer.startsWith("مش هأقول إني عملت حاجة من غير دليل عليها."), `the fallback is not the account: ${result.answer}`);
+  check(result.answer.includes("اللي حصل فعلاً"), "the fallback does not say what actually happened");
+});
+
 // Rows 25 and 26: the two endings that are neither a success nor a plain failure. Row 25 is a skill
 // that refuses because there is no channel to do the work on; row 26 is a skill that prepared
 // something and needs his yes. Neither sentence was named by a test.

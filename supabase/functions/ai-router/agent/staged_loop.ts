@@ -319,6 +319,25 @@ function reportPrompt(facts: string): string {
   ].join("\n");
 }
 
+/**
+ * The same report, asked a second time and asked shorter.
+ *
+ * The first report call can fail on the provider's side after every tool has already run. The turn
+ * then has the evidence in hand and no answer, which is the one case where giving up throws away work
+ * that was paid for. The retry asks for three lines from the same facts, so a turn that lost its
+ * report still gets an answer that only states what the facts show.
+ */
+function shortReportPrompt(facts: string): string {
+  return [
+    "STAGE: report",
+    "Write the answer in at most three lines, from the facts below and nothing else.",
+    "No name, number, price, date, link or claim that is not in them. If something failed, say it.",
+    "",
+    "Facts from this turn:",
+    facts,
+  ].join("\n");
+}
+
 // ---------------------------------------------------------------------------------------------
 // Parsing
 // ---------------------------------------------------------------------------------------------
@@ -595,8 +614,15 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
     input.log?.({ stage: record.stage, status: record.status, ms: record.ms, note: record.note });
   };
 
-  const ask = async (stage: StageName, record: StageRecord, prompt: string, user: string, maxTokens: number): Promise<string> => {
-    if (modelCalls >= caps.modelCalls) throw new Error("model_cap");
+  const ask = async (
+    stage: StageName,
+    record: StageRecord,
+    prompt: string,
+    user: string,
+    maxTokens: number,
+    beyondCap = false,
+  ): Promise<string> => {
+    if (!beyondCap && modelCalls >= caps.modelCalls) throw new Error("model_cap");
     modelCalls += 1;
     record.modelCalls += 1;
     return await input.model({
@@ -928,8 +954,20 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
   try {
     answer = (await ask("report", reportStage, reportPrompt(facts), input.request, 900)).trim();
   } catch (error) {
-    reportFailed = true;
-    end(reportStage, "failed", error instanceof Error ? error.message : "report_failed");
+    // The tools already ran and their evidence is in hand, so a report call that failed is not yet
+    // the end of the turn: one shorter attempt, then the account of what ran. Exactly one retry,
+    // never a loop, and the call count stays the real count.
+    const firstFailure = error instanceof Error ? error.message : "report_failed";
+    end(reportStage, "failed", firstFailure);
+    if (!expired()) {
+      try {
+        answer = (await ask("report", reportStage, shortReportPrompt(facts), input.request, 400, true)).trim();
+        end(reportStage, "ok", `retried_after:${firstFailure}`.slice(0, 300));
+      } catch (retryError) {
+        end(reportStage, "failed", retryError instanceof Error ? retryError.message : "report_failed");
+      }
+    }
+    if (!answer) reportFailed = true;
   }
   if (!answer) reportFailed = true;
 
