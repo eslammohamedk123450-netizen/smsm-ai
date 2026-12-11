@@ -1,6 +1,6 @@
 # Failure matrix — one chat turn, from send to answer
 
-**Rows: 46. Proven by removal: 5. Test named, not yet proven by removal: 36. No test at all: 5.**
+**Rows: 46. Proven by removal: 10. Test named, not yet proven by removal: 36. No test at all: 0.**
 
 Checked against `release/v1` at `0b28f898` on 11 Dec 2026, 03:45 EET.
 
@@ -58,7 +58,7 @@ sentence would get wrong.
 | 9 | Model catalog | The same request already in flight says so in Arabic and does not send twice | request_in_progress | الطلب ده بيتنفذ بالفعل. | agent/loop_wiring_test.ts::wiring: an old credit hold answers in his words, not the gateway's | TEST |
 | 10 | DB / money | A request too big for one hold says so, with no number and no price | credit_reservation_invalid | الطلب ده كبير أكتر من إني أنفذه مرة واحدة، قسّمه لأجزاء أصغر وجرّب تاني. | agent/loop_wiring_test.ts::wiring: a bad reservation answers in his words, not the gateway's | TEST |
 | 11 | Client | A stream that breaks after some tokens keeps the partial text and says it stopped early | stream_incomplete | (the partial text, then: الرد اتقطع في نصه. اللي فوق هو اللي وصل، مش الرد كامل.) | apps/mobile/src/features/chat/partial-answer-wiring.test.ts::keeps the text a broken stream left, with the interrupted line; and ::keeps unfinished text with the interrupted line, and only when the turn did not complete | PROVEN |
-| 12 | Client | A stream that closes with no closing event is retried once, and the retry is not silent | stream_incomplete | انقطع تدفق الرد قبل اكتماله. لم يُحفظ رد مساعد كامل. | apps/mobile/src/features/chat/chat-retry.test.ts (plumbing only: no test pins this sentence) | NONE |
+| 12 | Client | A stream that closes with no closing event is retried once, and the retry is not silent | stream_incomplete | حُفظت رسالتك، لكن تعذّر إكمال الرد. ومعاها زر «إعادة المحاولة» | apps/mobile/src/features/chat/retry-silence-wiring.test.ts | PROVEN |
 | 13 | Agent loop | A report stage that throws after tools ran gets exactly one shorter attempt at the answer, then the account of what ran | report_failed | (the answer the retry wrote, or the honest account of what ran) | agent/staged_loop_test.ts::row 13: a report that throws after the tools ran gets one shorter attempt, then the account | PROVEN |
 | 14 | Agent loop | A report that claims success while a step failed is cut, and the failure is said | agent_incomplete | (the honest answer) | agent/staged_loop_test.ts::a partial turn whose report leaves the failure out gets the loop's own failure words | TEST |
 | 15 | Agent loop | The wall clock running out mid-turn says what was done and what was not | timed_out | الوقت خلص في نص الشغل. + اللي اتعمل + اللي ما اتعملش | agent/staged_loop_test.ts::row 15: the wall clock that runs out mid-turn says what it got to | TEST |
@@ -78,12 +78,12 @@ sentence would get wrong.
 | 29 | Tool result | A connector write that the connector confirmed and a reply that failed says exactly that | reply_failed | Gmail أكد إن العملية اتنفذت، بس ماقدرتش أكتب لك رد موثوق بعدها. | agent/agent_reply_test.ts::row 29: a write the connector confirmed and a reply that failed says exactly that | TEST |
 | 30 | Tool result | A tool result that is not JSON is reported unreadable, not as nothing ran | evidence_unreadable | (the answer, told its evidence could not be read) | agent/evidence_state_test.ts::a result that is not JSON is reported unreadable, not empty | TEST |
 | 31 | Tool result | Evidence over the size limit is cut, and the answer is told it was cut | evidence_truncated | (the answer, told its evidence was cut) | agent/evidence_state_test.ts::a result that does not fit is stored as a parseable envelope, not a sliced string | TEST |
-| 32 | Tool result | A search that ran and an answer that says searching is impossible is rebuilt from the rows | search_answer_replaced | (the answer built from the rows) | NONE | NONE |
+| 32 | Tool result | A search that ran and an answer that says searching is impossible is rebuilt from the rows | search_answer_replaced | (the answer built from the rows) | agent/search_answer_test.ts::a draft that denies a search which ran is replaced by the rows | PROVEN |
 | 33 | Persona | A long answer that drifts into فصحى gets one repair, and the guard's verdict is recorded | persona_drift | (the repaired answer, or the answer as it stands) | _shared/egyptian_persona.test.ts (the guard only: the failed-repair fallback is not pinned) | TEST |
 | 34 | Persona | An answer that names a model or its vendor is replaced before it is stored or streamed | answer_named_model | (the identity answer) | agent/loop_wiring_test.ts::wiring: the answer is filtered before it is stored or streamed, and the filter can see the evidence | TEST |
-| 35 | Stream | 90 s with no bytes ends the turn and says the reply timed out | model_timeout | انتهت مهلة الرد قبل اكتمال التدفق. | NONE | NONE |
-| 36 | Stream | A connection that never opens ends the turn and says the connection timed out | stream_error | انتهت مهلة الاتصال بخدمة الدردشة. | NONE | NONE |
-| 37 | Stream | An SSE error event never shows the server's own text to the person | stream_error | في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية. | NONE | NONE |
+| 35 | Stream | 90 s with no bytes ends the turn with the one sentence, not a hang | model_timeout | في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية. | apps/mobile/src/lib/network/sse-transport.test.ts::row 35 | PROVEN |
+| 36 | Stream | A connection that never opens ends the turn with the one sentence, not a hang | stream_error | في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية. | apps/mobile/src/lib/network/sse-transport.test.ts::row 36 | PROVEN |
+| 37 | Stream | An SSE error event never shows the server's own text to the person | stream_error | في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية. | apps/mobile/src/lib/network/sse-transport.test.ts::server's own words | PROVEN |
 | 38 | Client | Pressing stop mid-answer keeps the partial text and says he stopped it | - | (the partial text, then: وقفت الرد. اللي فوق هو اللي وصل لحد ما وقفت.) | apps/mobile/src/features/chat/partial-answer-wiring.test.ts::keeps the text he stopped, with the stopped line, and clears the error | PROVEN |
 | 39 | Client | Offline says the message could not be sent, and the optimistic bubble is removed | - | تعذر إرسال الرسالة. تحقق من الاتصال وحاول مجددًا. | apps/mobile/src/features/chat/partial-answer-wiring.test.ts::row 39: offline says the message could not be sent, in his words (the sentence only: the bubble removal is not pinned) | TEST |
 | 40 | Client | A failed attachment upload names the file and the reason in Arabic | upload_failed | (the upload-failure sentence) | apps/mobile/src/features/chat/upload-failure.test.ts | TEST |
@@ -126,17 +126,37 @@ a code added to `turn_failure.ts` cannot appear in the product without a row her
 | `chat_provider_unavailable` | row 46 |
 | `all_workers_failed` | row 46 |
 
-## The five lines with no test
+## The five lines that had no test, and what now holds them
 
-Rows 12, 32, 35, 36, 37. Each one is a line where the person either sees nothing while
-the system works, or sees words nobody pinned:
+Rows 12, 32, 35, 36 and 37 were the lines where the person either saw nothing while the system worked,
+or saw words nobody pinned. Each one now has a test that was shown to fail with the behaviour removed:
 
-- **12** — a stream that closes with no closing event retries 1.5 s later, silently (`chat.tsx`).
-  `chat-retry.test.ts` tests the plumbing, not the sentence and not the silence.
-- **32** — a search that ran and an answer that denies it is rebuilt from the rows
-  (`index.ts`, `composeSearchAnswer`); `search_answer_replaced` appears in no test.
-- **35 / 36 / 37** — the three stream endings in `sse-transport.ts` (idle 90 s, connect 90 s, an SSE
-  `error` event whose `event.message` is thrown verbatim). There is no test file for this module.
+- **12** — the retry after an incomplete stream: the 1.5 s wait, the single `retryAssistant` call with
+  no resend of the user's row, and the banner with its retry action are pinned in
+  `apps/mobile/src/features/chat/retry-silence-wiring.test.ts`. Removing the wait fails it; removing
+  `setRetryFailure` fails it. The sentence it pins is «حُفظت رسالتك، لكن تعذّر إكمال الرد.», which is
+  what the screen actually shows; the old row said `stream_incomplete`, and that code is a server-side
+  attempt reason the person never reads.
+- **32** — a search that ran and an answer that denies it. The join was inline in `index.ts` and
+  untested; it is now `replaceDeniedSearchAnswer` in `agent/search_answer.ts`, with three cases: a
+  denial is replaced by the rows, a real answer is left alone, and a denial with no usable rows keeps
+  the draft rather than leaving an empty reply. Returning `{content, replaced: false}` fails the first.
+- **35 / 36 / 37** — the three stream endings in `sse-transport.ts`, which had no test file at all.
+  `apps/mobile/src/lib/network/sse-transport.test.ts` covers them: a connection that never opens, a
+  stream that goes quiet for 90 s, a stream that closes with no closing event, and an SSE `error` event.
+  Each was proven by removal: dropping the connect reject, and dropping the idle abort, each leaves the
+  turn hanging and fails its case; throwing `event.message` instead of `failureSentenceFor(event.code)`
+  fails both error cases with the English text in the assertion.
+
+Two of those rows were also wrong about the sentence. 35 and 36 said the person reads a timeout line
+(«انتهت مهلة الرد…» / «انتهت مهلة الاتصال…»). The transport throws the one pressure sentence for both,
+and that is the rule: a timeout is the service under pressure, not a sentence about a timer. The matrix
+now says what the code does, and the test pins it.
+
+What these marks prove is the code path and the words at the call site. None of the five is proof that
+a person saw it on a screen; row 12's banner and row 35's 90 s wait are the two that most want a real
+device.
+
 ## What is not yet true
 
 - The rows marked **TEST** have a test that names the behaviour. Until each one is shown to fail with

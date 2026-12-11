@@ -56,7 +56,7 @@ import { countsTowardModelHealth, isProtocolSlip } from "./attempt_health.ts";
 import { advanceProviderKey, keyFailureFromError, resolveProviderKeyForModel } from "./provider_keys.ts";
 import { MAX_KEY_HOPS_PER_ATTEMPT } from "../_shared/provider_key_rotation.ts";
 import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoopResumeStep, type AgentLoopStep, type AgentTool, type AgentDecision } from "./agent/orchestrator.ts";
-import { answerDeniesSearchRan, composeSearchAnswer } from "./agent/search_answer.ts";
+import { replaceDeniedSearchAnswer } from "./agent/search_answer.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
 import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey, spreadToNextKey } from "./agent/provider_keys.ts";
@@ -5327,10 +5327,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // A search that ran is evidence. If the text still tells the person a live search is impossible,
     // the answer is built from the rows instead: the step row shows the search ran, so that sentence
     // would be a false statement about our own work.
-    if (searchRowsFromEvidence.length > 0 && answerDeniesSearchRan(content)) {
-      const composed = composeSearchAnswer(searchRowsFromEvidence, /[\u0600-\u06FF]/.test(latestUserMessage));
-      if (composed) {
-        content = composed;
+    {
+      const replaced = replaceDeniedSearchAnswer(content, searchRowsFromEvidence, /[\u0600-\u06FF]/.test(latestUserMessage));
+      if (replaced.replaced) {
+        content = replaced.content;
         agentFailureReason = agentFailureReason ?? "search_answer_replaced";
       }
     }

@@ -1,5 +1,5 @@
-import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { answerDeniesSearchRan, composeSearchAnswer } from "./search_answer.ts";
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { answerDeniesSearchRan, composeSearchAnswer, replaceDeniedSearchAnswer } from "./search_answer.ts";
 
 Deno.test("search answer: the denial the person actually saw is caught", () => {
   const seen = "عذراً، لا أملك القدرة على تصفح الويب حالياً لجلب السعر الفوري للبيتكوين بدقة، حيث أن أداة البحث غير متوفرة لدي في هذه اللحظة.";
@@ -22,4 +22,32 @@ Deno.test("search answer: rows become an answer with their links, and empty rows
   assertEquals(answer.includes("https://example.com/btc"), true);
   assertEquals(answer.includes("97000"), true);
   assertEquals(composeSearchAnswer([], true), "");
+});
+
+// Row 32 of the failure matrix: a search that ran, and a draft that says searching is impossible.
+Deno.test("search answer: a draft that denies a search which ran is replaced by the rows", () => {
+  const rows = [{ title: "سعر الذهب النهارده", url: "https://example.com/gold", content: "عيار 21 بـ 4,150 جنيه" }];
+  const draft = "لا أستطيع تصفح الويب، فمش قادر أجيب السعر الحالي.";
+  const result = replaceDeniedSearchAnswer(draft, rows, true);
+  assert(result.replaced, "the denial is replaced, so the turn records search_answer_replaced");
+  assert(result.content.includes("https://example.com/gold"), "the answer is built from the row's link");
+  assert(!answerDeniesSearchRan(result.content), "the served answer no longer denies the search");
+});
+
+Deno.test("search answer: a real answer over the same rows is left exactly as it is", () => {
+  const rows = [{ title: "Gold", url: "https://example.com/gold", content: "4,150 EGP" }];
+  const draft = "سعر عيار 21 النهارده 4,150 جنيه حسب المصدر.";
+  const result = replaceDeniedSearchAnswer(draft, rows, true);
+  assert(!result.replaced, "nothing to replace: the draft does not deny the search");
+  assertEquals(result.content, draft);
+});
+
+Deno.test("search answer: a denial with no rows to build from keeps the draft", () => {
+  const draft = "لا أستطيع تصفح الويب.";
+  const none = replaceDeniedSearchAnswer(draft, [], true);
+  assert(!none.replaced, "no rows means nothing to replace it with");
+  assertEquals(none.content, draft);
+  const unusable = replaceDeniedSearchAnswer(draft, [{ title: "", url: "", content: "" }], true);
+  assert(!unusable.replaced, "rows without a link cannot make an answer");
+  assertEquals(unusable.content, draft, "and the person is not left with an empty reply");
 });

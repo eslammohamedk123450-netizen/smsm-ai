@@ -47,3 +47,19 @@ export function composeSearchAnswer(rows: SearchRow[], isArabic: boolean): strin
     : "The live search returned these results. Confirm the final figure on the source page, since pages can lag:";
   return `${intro}\n\n${lines.join("\n\n")}`;
 }
+
+/**
+ * Row 32 of the failure matrix: the join between "rows exist" and "the draft denies the search".
+ * The draft is dropped and the answer is written from the rows; when the rows cannot make an answer
+ * the draft stays, because replacing it with nothing would leave the person with no reply at all.
+ * `replaced` is what the caller records as the turn's failure reason.
+ */
+export function replaceDeniedSearchAnswer(
+  content: string,
+  rows: SearchRow[],
+  isArabic: boolean,
+): { content: string; replaced: boolean } {
+  if (rows.length === 0 || !answerDeniesSearchRan(content)) return { content, replaced: false };
+  const composed = composeSearchAnswer(rows, isArabic);
+  return composed ? { content: composed, replaced: true } : { content, replaced: false };
+}
