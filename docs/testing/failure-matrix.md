@@ -1,12 +1,21 @@
 # Failure matrix — one chat turn, from send to answer
 
-**Rows: 46. Proven by removal: 2. Test named, not yet proven by removal: 35. No test at all: 9.**
+**Rows: 46. Proven by removal: 3. Test named, not yet proven by removal: 35. No test at all: 8.**
 
 Checked against `release/v1` at `0b28f898` on 11 Dec 2026, 03:45 EET.
 
 This file is the matrix, in the repo, in the form the quality gate asked for: every line of a turn
 that can fail, the behaviour that must hold, the sentence the person reads, and the test that fails
 when the behaviour is taken away.
+
+## Read this before you run anything here
+
+Six of the row-test files read the router's own source to prove a guard is in the path
+(`loop_wiring_test.ts`, `media_readiness_test.ts`, `image_attempt_test.ts`,
+`refusal_codes_guard_test.ts`, `planner_json_mode_test.ts`, `withheld_test.ts`). Run without
+`--allow-read` they fail with NotCapable, not with a finding: 17 reds that are not reds. Use
+`deno test --allow-read --node-modules-dir=auto <file>`. The matrix's own gate needs no permission at
+all, because it imports this document as text.
 
 ## The rule this file enforces
 
@@ -40,7 +49,7 @@ sentence would get wrong.
 |---|---|---|---|---|---|---|
 | 1 | Image | A picture that was attempted and did not come out says so, and says image generation is on | pre_route:image_direct_failed | حاولت أعمل الصورة، بس ما طلعتش المرة دي. توليد الصور شغال، فجرّب تطلبها تاني بعد شوية. | agent/image_attempt_test.ts::the failure sentence says the feature is on and never that it is switched off | TEST |
 | 2 | DB write | An answer that could not be stored is still shown, and the turn records that it was not saved | - | (the answer itself) | agent/assistant_message_store_test.ts::an answer that cannot be stored is reported once, and nothing is claimed | TEST |
-| 3 | Stream | A staged turn shows progress while it works, not one block of text at the end | - | (no sentence: progress rows) | NONE | NONE |
+| 3 | Stream | A staged turn opens the stream before it works, so the first thing he reads is a line saying the work has started, not 45 s of nothing | - | (the working line, which the app renders as «جاري تجهيز الرد…») | agent/staged_stream_test.ts::row 3: the stream opens with a working line before the turn runs; agent/staged_stream_wiring_test.ts::row 3: a streamed staged turn opens the stream before the turn runs | PROVEN |
 | 4 | Reviewer | A reviewer reply that is not the required verdict never passes for a review, and the turn says it went unreviewed | invalid_reviewer_verdict | (the draft, plus the unreviewed notice) | agent/loop_wiring_test.ts::wiring: an unusable reviewer reply leaves a readable cause without costing health | TEST |
 | 5 | Reviewer | A rejected draft is withheld in one sentence, and the sentence is not the pressure sentence | review_rejected | مش هبعتلك إجابة مش متأكد منها. جرّب تسأل بطريقة تانية. | agent/withheld_test.ts::the withheld sentence is not the pressure sentence, and names nothing about what broke | TEST |
 | 6 | Planner | A planner that names a skill which is not live says one sentence, and the token stays in the log | plan_failed | مش قادر أخطط للطلب دلوقتي. ما اتعملش أي حاجة. | agent/staged_loop_test.ts::row 6: a planner that names a skill which is not live says one sentence, and the token stays in the log | PROVEN |
@@ -109,13 +118,11 @@ a code added to `turn_failure.ts` cannot appear in the product without a row her
 | `chat_provider_unavailable` | row 46 |
 | `all_workers_failed` | row 46 |
 
-## The nine lines with no test
+## The eight lines with no test
 
-Rows 3, 11, 12, 32, 35, 36, 37, 38, 39. Each one is a line where the person either sees nothing while
+Rows 11, 12, 32, 35, 36, 37, 38, 39. Each one is a line where the person either sees nothing while
 the system works, or sees words nobody pinned:
 
-- **3** — a staged turn sends one text event at the end (`index.ts`, `sseTextResponse(staged.text, …)`)
-  and the wall clock is 45 s. Nothing on the wire while it works, and no test that would notice.
 - **11** — a broken stream stores the partial text with `status: "sent"` and no marker (`chat.tsx`).
 - **12** — a stream that closes with no closing event retries 1.5 s later, silently (`chat.tsx`).
   `chat-retry.test.ts` tests the plumbing, not the sentence and not the silence.

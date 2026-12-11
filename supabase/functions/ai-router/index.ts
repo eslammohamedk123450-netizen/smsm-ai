@@ -103,6 +103,7 @@ import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentPr
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput, type RegisteredTool } from "./agent/tool_registry.ts";
 import { describeRoutingConflicts, gateCapability, gateToolSurface, mayServeStage } from "./agent/routing_policy.ts";
 import { plannerSkillTools, SKILL_STEP_LABELS } from "./agent/skill_tools.ts";
+import { stagedStreamResponse } from "./agent/staged_stream.ts";
 import { asksForHeadline, classifyPreRoute, documentFailureReply, guardPageClaims, imageUnavailableReply, lastUrlInContext, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, refersToPage, wantsLinkRead } from "./agent/pre_route.ts";
 import { imageAttemptFailedReply, runImageAttempt } from "./agent/image_attempt.ts";
 import { imageStateUnknownReply, mediaReadiness, type MediaReadiness } from "./agent/media_readiness.ts";
@@ -1786,7 +1787,7 @@ async function handleRequest(req: Request): Promise<Response> {
   // A refused hold leaves the turn to the path below, which reserves and reports in its own words.
   // A failure inside the loop is honest words, never an empty answer and never a silent success.
   if (!internalBrainCall && stagedLoopEnabled(user.id)) {
-    let staged: {
+    type StagedTurnResult = {
       text: string;
       status: StagedTurnStatus;
       modelCalls: number;
@@ -1795,127 +1796,134 @@ async function handleRequest(req: Request): Promise<Response> {
       reason?: string | null;
       /** The six short rows the screen shows while the turn runs. Already free of secrets. */
       steps?: unknown;
-    } | null = null;
-    try {
-      const [{ runBilledStagedTurn, historyFromMessages, boundConnectorApproval }, skillLlm] = await Promise.all([
-        import("./agent/staged_turn.ts"),
-        import("./skills/lib/llm.ts"),
-      ]);
-      const billed = await runBilledStagedTurn({
-        userId: user.id,
-        request: latestUserMessage,
-        // The same list the path below uses, so the question he gets where he actually types is the
-        // one with his own work in it.
-        productChoices: productLabels,
-        history: historyFromMessages(messages),
-        supabase,
-        llm: (options) => skillLlm.providerCompletion(supabase, options),
-        // The router's own bound approval for this exact request, built the same way the connector
-        // path builds it: the client's envelope must name this request id and quote the user's
-        // message, and the family consumes it atomically before a write. No valid envelope means no
-        // approval, so a write stops at the preview instead of running on a claim.
-        approval: boundConnectorApproval({
-          supabase,
+    };
+    // The turn is a closure so a streamed request can open the stream before the work starts. A
+    // stream opened after the turn has finished cannot show anything while it runs, which is how a
+    // 45-second turn showed nothing for 45 seconds and then the whole answer at once.
+    const runStagedTurn = async (): Promise<StagedTurnResult | null> => {
+      let staged: StagedTurnResult | null = null;
+      try {
+        const [{ runBilledStagedTurn, historyFromMessages, boundConnectorApproval }, skillLlm] = await Promise.all([
+          import("./agent/staged_turn.ts"),
+          import("./skills/lib/llm.ts"),
+        ]);
+        const billed = await runBilledStagedTurn({
           userId: user.id,
-          requestId: billingTaskId,
-          requestText: latestUserMessage,
-          approvalRequestId: body.connector_approval_request_id,
-          approvalOriginalText: body.connector_approval_original_text,
-        }),
-        log: (event) => console.log(JSON.stringify({ fn: "ai-router", staged: true, ...event })),
-      }, {
-        enabled: creditPricing.enabled,
-        reserve: async ({ inputTokensUpperBound, outputTokensUpperBound }) => {
-          const amount = calculateCreditCost(creditPricing, inputTokensUpperBound, outputTokensUpperBound);
-          if (!Number.isSafeInteger(amount) || amount <= 0) return false;
-          const { data, error } = await supabase.rpc("reserve_credits", {
-            p_user_id: user.id,
-            p_task_id: billingTaskId,
-            p_amount: amount,
-            p_conversation_id: conversationId,
-          });
-          if (error) {
-            console.error("Could not reserve credits for the staged turn:", error.message);
-            return false;
-          }
-          const result = asRecord(data);
-          return result.success === true && result.already_reserved !== true;
-        },
-        finalize: async ({ status, inputTokens, outputTokens }) => {
-          const actualCost = status === "completed" ? calculateCreditCost(creditPricing, inputTokens, outputTokens) : 0;
-          const settlement = await settleCreditHold({
-            rpc: async (args) => await supabase.rpc("finalize_credits", args),
-            userId: user.id,
-            taskId: billingTaskId,
-            actualCost,
-            inputTokens,
-            outputTokens,
-            modelId: null,
-            source: executionMode === "agent" ? "agent" : "chat",
-            log: (event) => console.log(JSON.stringify({ fn: "ai-router", staged: true, ...event })),
-          });
-          // The turn reports what the hold actually did. A hold that could not take its cost is
-          // released, and the turn says unsettled instead of looking like a paid one.
-          //
-          // A hold that is neither settled nor released is still open, and a completed turn that
-          // leaves one open owes a row: the console is not a record and nothing reads it, so the
-          // turn would look normal while his credits stayed reserved.
-          if (!settlement.settled && !settlement.reconciled) {
-            await recordTurnFailure({
-              requestId: billingTaskId,
-              step: "settle",
-              reason: "credit_hold_still_open",
-              detail: `staged source=${executionMode === "agent" ? "agent" : "chat"} requested=${actualCost}`,
-            });
-          }
-          return { settled: settlement.settled, reconciled: settlement.reconciled };
-        },
-      });
-      if (billed.outcome) {
-        // A staged turn returns before the racing engine, so the four things that path teaches the
-        // product would otherwise stop for this account: the learned skill, the quick reply, the
-        // task memory and the semantic cache. One embedding feeds the last two, the same single
-        // embedding the racing path pays for, and nothing here may fail the turn.
-        // A failed turn teaches nothing: the pressure sentence is not an answer, and caching it
-        // would hand it back to the next person who asked the same question.
-        if (billed.outcome.status !== "error") try {
-          const learningState = await prepareAgentMemory(supabase, user.id, latestUserMessage)
-            .catch(() => ({ embedding: null, memories: [] }));
-          const learning = await learnFromStagedTurn({
+          request: latestUserMessage,
+          // The same list the path below uses, so the question he gets where he actually types is the
+          // one with his own work in it.
+          productChoices: productLabels,
+          history: historyFromMessages(messages),
+          supabase,
+          llm: (options) => skillLlm.providerCompletion(supabase, options),
+          // The router's own bound approval for this exact request, built the same way the connector
+          // path builds it: the client's envelope must name this request id and quote the user's
+          // message, and the family consumes it atomically before a write. No valid envelope means no
+          // approval, so a write stops at the preview instead of running on a claim.
+          approval: boundConnectorApproval({
             supabase,
             userId: user.id,
-            conversationId,
-            featureKey,
-            request: latestUserMessage,
-            answer: billed.outcome.text,
-            intent: mind.intent,
-            embedding: learningState.embedding ?? null,
-            route: "staged_loop",
-          });
-          console.log(JSON.stringify({ fn: "ai-router", learning: { ran: learning.ran, failed: learning.failed, skipped: learning.skipped } }));
-        } catch (error) {
-          console.error(JSON.stringify({ fn: "ai-router", learning_failed: String(error).slice(0, 200) }));
+            requestId: billingTaskId,
+            requestText: latestUserMessage,
+            approvalRequestId: body.connector_approval_request_id,
+            approvalOriginalText: body.connector_approval_original_text,
+          }),
+          log: (event) => console.log(JSON.stringify({ fn: "ai-router", staged: true, ...event })),
+        }, {
+          enabled: creditPricing.enabled,
+          reserve: async ({ inputTokensUpperBound, outputTokensUpperBound }) => {
+            const amount = calculateCreditCost(creditPricing, inputTokensUpperBound, outputTokensUpperBound);
+            if (!Number.isSafeInteger(amount) || amount <= 0) return false;
+            const { data, error } = await supabase.rpc("reserve_credits", {
+              p_user_id: user.id,
+              p_task_id: billingTaskId,
+              p_amount: amount,
+              p_conversation_id: conversationId,
+            });
+            if (error) {
+              console.error("Could not reserve credits for the staged turn:", error.message);
+              return false;
+            }
+            const result = asRecord(data);
+            return result.success === true && result.already_reserved !== true;
+          },
+          finalize: async ({ status, inputTokens, outputTokens }) => {
+            const actualCost = status === "completed" ? calculateCreditCost(creditPricing, inputTokens, outputTokens) : 0;
+            const settlement = await settleCreditHold({
+              rpc: async (args) => await supabase.rpc("finalize_credits", args),
+              userId: user.id,
+              taskId: billingTaskId,
+              actualCost,
+              inputTokens,
+              outputTokens,
+              modelId: null,
+              source: executionMode === "agent" ? "agent" : "chat",
+              log: (event) => console.log(JSON.stringify({ fn: "ai-router", staged: true, ...event })),
+            });
+            // The turn reports what the hold actually did. A hold that could not take its cost is
+            // released, and the turn says unsettled instead of looking like a paid one.
+            //
+            // A hold that is neither settled nor released is still open, and a completed turn that
+            // leaves one open owes a row: the console is not a record and nothing reads it, so the
+            // turn would look normal while his credits stayed reserved.
+            if (!settlement.settled && !settlement.reconciled) {
+              await recordTurnFailure({
+                requestId: billingTaskId,
+                step: "settle",
+                reason: "credit_hold_still_open",
+                detail: `staged source=${executionMode === "agent" ? "agent" : "chat"} requested=${actualCost}`,
+              });
+            }
+            return { settled: settlement.settled, reconciled: settlement.reconciled };
+          },
+        });
+        if (billed.outcome) {
+          // A staged turn returns before the racing engine, so the four things that path teaches the
+          // product would otherwise stop for this account: the learned skill, the quick reply, the
+          // task memory and the semantic cache. One embedding feeds the last two, the same single
+          // embedding the racing path pays for, and nothing here may fail the turn.
+          // A failed turn teaches nothing: the pressure sentence is not an answer, and caching it
+          // would hand it back to the next person who asked the same question.
+          if (billed.outcome.status !== "error") try {
+            const learningState = await prepareAgentMemory(supabase, user.id, latestUserMessage)
+              .catch(() => ({ embedding: null, memories: [] }));
+            const learning = await learnFromStagedTurn({
+              supabase,
+              userId: user.id,
+              conversationId,
+              featureKey,
+              request: latestUserMessage,
+              answer: billed.outcome.text,
+              intent: mind.intent,
+              embedding: learningState.embedding ?? null,
+              route: "staged_loop",
+            });
+            console.log(JSON.stringify({ fn: "ai-router", learning: { ran: learning.ran, failed: learning.failed, skipped: learning.skipped } }));
+          } catch (error) {
+            console.error(JSON.stringify({ fn: "ai-router", learning_failed: String(error).slice(0, 200) }));
+          }
+          staged = {
+            text: billed.outcome.text,
+            status: billed.outcome.status,
+            modelCalls: billed.outcome.modelCalls,
+            settled: billed.settled,
+            reason: (billed.outcome as { reason?: string | null }).reason ?? null,
+            steps: billed.outcome.steps,
+          };
         }
+      } catch (error) {
+        console.error(JSON.stringify({ fn: "ai-router", staged_loop_failed: String(error).slice(0, 300) }));
         staged = {
-          text: billed.outcome.text,
-          status: billed.outcome.status,
-          modelCalls: billed.outcome.modelCalls,
-          settled: billed.settled,
-          reason: (billed.outcome as { reason?: string | null }).reason ?? null,
-          steps: billed.outcome.steps,
+          text: STAGED_TURN_ERROR,
+          status: "error",
+          modelCalls: 0,
+          settled: false,
+          reason: `threw: ${String(error instanceof Error ? error.message : error).slice(0, 160)}`,
         };
       }
-    } catch (error) {
-      console.error(JSON.stringify({ fn: "ai-router", staged_loop_failed: String(error).slice(0, 300) }));
-      staged = {
-        text: STAGED_TURN_ERROR,
-        status: "error",
-        modelCalls: 0,
-        settled: false,
-        reason: `threw: ${String(error instanceof Error ? error.message : error).slice(0, 160)}`,
-      };
-    }
-    if (staged) {
+      return staged;
+    };
+    const finishStagedTurn = async (staged: StagedTurnResult): Promise<{ text: string; info: Record<string, unknown> }> => {
       // A failed turn reads the same one sentence as every other failure. The loop's own words, and
       // the reason it gave, go to the cause row instead of the screen.
       if (staged.status === "error") {
@@ -1944,8 +1952,15 @@ async function handleRequest(req: Request): Promise<Response> {
       // failures reads, so the status it records has to be the one the turn actually reached.
       const stagedOutcome = stagedRequestOutcome(staged.status === "error" ? "error" : "completed");
       await finishAiRequest(stagedOutcome.status, messageId, messageId ? null : staged.text, info, stagedOutcome.errorCode);
-      if (body.stream === true) return sseTextResponse(staged.text, info, req);
-      return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content: staged.text } }] } }, 200, req);
+    return { text: staged.text, info };
+    };
+    // A streamed turn opens the stream first and runs inside it, so the first thing he reads is a
+    // line that says the work has started. The unstreamed path is unchanged.
+    if (body.stream === true) return stagedStreamResponse({ run: runStagedTurn, finish: finishStagedTurn, req });
+    const staged = await runStagedTurn();
+    if (staged) {
+      const { text, info } = await finishStagedTurn(staged);
+      return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content: text } }] } }, 200, req);
     }
   }
 
