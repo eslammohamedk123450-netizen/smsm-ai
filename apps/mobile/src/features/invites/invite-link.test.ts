@@ -33,14 +33,23 @@ describe("normalizeInviteCode", () => {
 
 describe("buildInviteLink", () => {
   it("builds the public link when the page has no origin to offer", () => {
-    expect(buildInviteLink("K7M2PQRS9X")).toBe(`${INVITE_PUBLIC_ORIGIN}/invite?code=K7M2PQRS9X`);
+    expect(buildInviteLink("K7M2PQRS9X")).toBe(`${INVITE_PUBLIC_ORIGIN}/?invite=K7M2PQRS9X`);
   });
 
   it("uses the origin the person is standing on, without a double slash", () => {
-    expect(buildInviteLink("K7M2PQRS9X", "https://solina.suly.cloud/")).toBe("https://solina.suly.cloud/invite?code=K7M2PQRS9X");
+    expect(buildInviteLink("K7M2PQRS9X", "https://solina.suly.cloud/")).toBe("https://solina.suly.cloud/?invite=K7M2PQRS9X");
   });
 
   it("falls back to the public origin when the origin is blank", () => {
-    expect(buildInviteLink("K7M2PQRS9X", "   ")).toBe(`${INVITE_PUBLIC_ORIGIN}/invite?code=K7M2PQRS9X`);
+    expect(buildInviteLink("K7M2PQRS9X", "   ")).toBe(`${INVITE_PUBLIC_ORIGIN}/?invite=K7M2PQRS9X`);
+  });
+
+  // The two things the old shape got wrong, kept as assertions so it cannot come back.
+  it("never puts the code on the invite path", () => {
+    expect(buildInviteLink("K7M2PQRS9X")).not.toContain("/invite?");
+  });
+
+  it("never puts the code on the parameter the Google round trip comes back on", () => {
+    expect(buildInviteLink("K7M2PQRS9X")).not.toContain("code=");
   });
 });

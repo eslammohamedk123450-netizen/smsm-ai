@@ -118,13 +118,21 @@ jobs:
 
       # solina.suly.cloud serves the Solina site and nothing of the app. The app export above is
       # still built and verified, and its bundles are still archived, but none of it is published:
-      # the Pages artifact carries the Solina page alone, so every app route now answers 404.
-      - name: Publish only the Solina site
+      # the Pages artifact carries the Solina page and the invite forwarder, and no app route.
+      # Two files, not one: /invite forwards an older ?code= link to /?invite=, so a link already
+      # in somebody's chat keeps working. The guard below is what keeps the app export out.
+      - name: Publish the Solina site and the invite forwarder
         run: |
           set -euo pipefail
           find site -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          mkdir -p site/invite
           cp marketing/solina/index.html site/index.html
-          test "$(find site -type f | wc -l)" -eq 1
+          cp marketing/solina/invite/index.html site/invite/index.html
+          test "$(find site -type f | wc -l)" -eq 2
+          test -f site/index.html
+          test -f site/invite/index.html
+          test ! -d site/_expo
+          test ! -f site/login.html
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5

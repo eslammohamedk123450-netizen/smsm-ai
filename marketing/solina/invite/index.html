@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ar" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Solina</title>
+<!--
+  A forwarder, and nothing else.
+
+  An invite link sent before 2026-12-11 carries ?code=. The site reads ?invite= instead, because
+  `code` is the parameter Supabase's Google round trip comes back on, so a link using it collides
+  with the callback on the same URL. This page moves the code across and sends the person to the
+  site, so a link already in somebody's chat keeps working.
+-->
+<script>
+(function () {
+  var m = (location.search || '').match(/[?&](?:code|invite)=([^&]+)/);
+  var code = m ? decodeURIComponent(m[1]).replace(/[^A-Za-z0-9]/g, '').toUpperCase() : '';
+  location.replace(location.origin + '/' + (code ? '?invite=' + encodeURIComponent(code) : ''));
+})();
+</script>
+</head>
+<body>
+<p dir="rtl"><a href="/">سولينا</a></p>
+</body>
+</html>

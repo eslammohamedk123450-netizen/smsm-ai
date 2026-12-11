@@ -231,7 +231,11 @@ nav a.on{background:var(--nav-on);color:var(--nav-ic-on)}
     pending: null,     /* capture url just issued */
     note: null,
     capture: null,     /* token being captured */
-    saved: false
+    saved: false,
+    admitted: null,    /* true, false, or null when the check itself failed */
+    gateNote: null,    /* the refusal line the invite wall is showing */
+    gateCode: null,    /* the code the wall tried, kept so it stays in the field */
+    gateBusy: false
   };
 
   function esc(s) {
@@ -309,6 +313,7 @@ nav a.on{background:var(--nav-on);color:var(--nav-ic-on)}
       + '<span class="t" dir="rtl"><span class="k">المتابعة بحساب جوجل</span>'
       + '<span class="v">سجّل دخولك وابدأ</span></span>'
       + ICONS.chev + '</button>'
+      + (parkedInvite() ? '<p class="fineprint" dir="rtl">الدعوة اللي فتحتها محفوظة، وهتتقبل بعد ما تسجّل الدخول.</p>' : '')
       + '<p class="fineprint" dir="rtl">بالمتابعة أنت توافق على شروط الاستخدام وسياسة الخصوصية.</p>'
       + '</section>';
     document.getElementById('googleBtn').addEventListener('click', function () {
@@ -325,6 +330,136 @@ nav a.on{background:var(--nav-on);color:var(--nav-ic-on)}
     el.setAttribute('dir', 'rtl');
     el.textContent = msg;
     root.appendChild(el);
+  }
+
+  /* ---------------- invite-only ----------------
+     Signup is invite-only: an account that signed in through Google without an invite exists, but
+     nothing behind it is open. suly_profiles.admitted_at is the line, and suly_accept_invite is the
+     only thing that crosses it. So the site asks suly_am_i_admitted before it shows anything, and an
+     uninvited account gets the wall and a place to put a code.
+
+     A failed read is not a "no". It gets its own screen with a retry, never the wall and never the
+     account: locking somebody out of their own account on a network blip is worse than asking again.
+  */
+  var INVITE_KEY = 'solina.pending_invite_code';
+  var INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  var INVITE_LENGTH = 10;
+
+  /* The same shape the database and the app use: upper-cased, punctuation dropped, exactly one code
+     from the alphabet. Anything else is not a code and never reaches the database. */
+  function normalizeCode(raw) {
+    var code = String(raw == null ? '' : raw).trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (code.length !== INVITE_LENGTH) return null;
+    for (var i = 0; i < code.length; i++) {
+      if (INVITE_ALPHABET.indexOf(code.charAt(i)) === -1) return null;
+    }
+    return code;
+  }
+  function parkedInvite() {
+    try { return normalizeCode(localStorage.getItem(INVITE_KEY)); } catch (e) { return null; }
+  }
+  function parkInvite(code) {
+    try { localStorage.setItem(INVITE_KEY, code); } catch (e) {}
+  }
+  function clearParkedInvite() {
+    try { localStorage.removeItem(INVITE_KEY); } catch (e) {}
+  }
+  function inviteFromUrl() {
+    var m = (location.search || '').match(/[?&]invite=([^&]+)/);
+    return m ? normalizeCode(decodeURIComponent(m[1])) : null;
+  }
+
+  /* The refusals are the app's own lines, word for word, so a code that fails says the same thing
+     wherever it was opened. */
+  var INVITE_REFUSALS = {
+    unknown: 'الكود مش مظبوط: اللينك ناقص أو فيه حرف غلط. اطلب من صاحب الدعوة يبعتهولك تاني.',
+    used: 'الدعوة اتقبلت خلاص. الرابط ده استخدمه حد قبلك، اطلب دعوة جديدة.',
+    expired: 'الدعوة انتهت. اطلب من صاحب الدعوة دعوة جديدة.',
+    self: 'دي دعوتك انت. ابعتها لحد تاني بدل ما تفتحها بنفسك.',
+    already_member: 'الحساب ده انضم قبل كده. كل حساب بينضم مرة واحدة.',
+    no_invites: 'صاحب الدعوة مبقى عنده دعوات. اطلب منه دعوة جديدة لما تتاح له.',
+    unavailable: 'حصلت مشكلة واحنا بنقبل الدعوة. جرّب تاني بعد شوية.'
+  };
+
+  function signOutNow() {
+    menu.hidden = true;
+    sb.auth.signOut().then(function () {
+      S.data = null; S.admitted = null; S.gateNote = null; S.gateCode = null;
+      renderSignIn();
+    });
+  }
+
+  function renderInviteWall() {
+    nav.hidden = true; menuBtn.hidden = true;
+    var value = S.gateCode || parkedInvite() || '';
+    root.innerHTML =
+      '<section class="sec auth">'
+      + '<h2><span class="h2t" dir="rtl">سولينا بالدعوة بس</span></h2>'
+      + '<p class="fineprint" dir="rtl">الحساب ده اتفتح، بس لسه محتاج دعوة عشان يشتغل. لو حد جوا بعتلك كود أو رابط دعوة، اكتب الكود هنا، أو افتح الرابط من نفس الجهاز وهيدخلك على نفس الحساب ده.</p>'
+      + '<div class="addbox" dir="rtl"><input class="field" id="inviteCode" autocomplete="off" spellcheck="false" placeholder="كود الدعوة" value="' + esc(value) + '" /></div>'
+      + '<div class="act"><button class="pill big" id="inviteAccept">قبول الدعوة</button></div>'
+      + (S.gateNote ? noteLine(S.gateNote) : '')
+      + '<p class="fineprint" dir="rtl">مفيش تسجيل مفتوح: كل حساب بيدخل بدعوة من حد جوه، والدعوة بتتحسب من رصيده.</p>'
+      + '<div class="act"><button class="pill" id="wallSignOut">خروج من الحساب</button></div>'
+      + '</section>';
+    var btn = document.getElementById('inviteAccept');
+    if (btn) btn.addEventListener('click', function () {
+      var f = document.getElementById('inviteCode');
+      acceptInviteCode(f ? f.value : '');
+    });
+    var input = document.getElementById('inviteCode');
+    if (input) input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); acceptInviteCode(input.value); }
+    });
+    var out = document.getElementById('wallSignOut');
+    if (out) out.addEventListener('click', function () { signOutNow(); });
+  }
+
+  function renderGateUnknown() {
+    nav.hidden = true; menuBtn.hidden = true;
+    root.innerHTML =
+      '<section class="sec auth">'
+      + '<h2><span class="h2t" dir="rtl">معرفناش نتأكد من حالة الحساب</span></h2>'
+      + '<p class="fineprint" dir="rtl">الخدمة اللي بتتحقق من الدعوة مش بترد دلوقتي. حسابك زي ما هو، ولسه مش عارفين ندخّلك ولا لأ، فبنستنى ردها.</p>'
+      + '<div class="act"><button class="pill big" id="gateRetry">حاول تاني</button></div>'
+      + '<div class="act"><button class="pill" id="gateSignOut">خروج من الحساب</button></div>'
+      + '</section>';
+    var retry = document.getElementById('gateRetry');
+    if (retry) retry.addEventListener('click', function () { show(S.session, false); });
+    var out = document.getElementById('gateSignOut');
+    if (out) out.addEventListener('click', function () { signOutNow(); });
+  }
+
+  function checkAdmission(done) {
+    sb.rpc('suly_am_i_admitted').then(function (r) {
+      done(r.error ? null : (r.data === true));
+    }).catch(function () { done(null); });
+  }
+
+  function acceptInviteCode(raw) {
+    if (S.gateBusy) return;
+    var code = normalizeCode(raw);
+    if (!code) { S.gateNote = INVITE_REFUSALS.unknown; renderInviteWall(); return; }
+    S.gateBusy = true; S.gateNote = null; S.gateCode = code;
+    clearParkedInvite();
+    var btn = document.getElementById('inviteAccept');
+    if (btn) { btn.disabled = true; btn.textContent = '...'; }
+    sb.rpc('suly_accept_invite', { p_code: code }).then(function (r) {
+      S.gateBusy = false;
+      var row = Array.isArray(r.data) ? r.data[0] : r.data;
+      if (!r.error && row && row.accepted === true) {
+        S.gateCode = null; S.gateNote = null;
+        show(S.session, false);
+        return;
+      }
+      S.gateNote = r.error ? INVITE_REFUSALS.unavailable
+        : (INVITE_REFUSALS[String(row && row.reason)] || INVITE_REFUSALS.unavailable);
+      renderInviteWall();
+    }).catch(function () {
+      S.gateBusy = false;
+      S.gateNote = INVITE_REFUSALS.unavailable;
+      renderInviteWall();
+    });
   }
 
   /* ---------------- signed in ---------------- */
@@ -660,7 +795,6 @@ nav a.on{background:var(--nav-on);color:var(--nav-ic-on)}
     if (!session) { renderSignIn(); return; }
     cleanUrl();
     var token = captureToken();
-    if (token) { openCapture(token); return; }
     if (isFresh) {
       var meta = session.user.user_metadata || {};
       sb.rpc('suly_upsert_my_profile', {
@@ -669,7 +803,21 @@ nav a.on{background:var(--nav-on);color:var(--nav-ic-on)}
         p_avatar_url: null
       }).catch(function () {});
     }
-    loadAccount(session).then(function (data) { S.data = data; renderAccount(); });
+    /* Nothing behind the sign-in opens until the account answers for itself. */
+    checkAdmission(function (admitted) {
+      S.admitted = admitted;
+      if (admitted === false) {
+        var parked = parkedInvite();
+        if (parked) { acceptInviteCode(parked); return; }
+        S.gateNote = null;
+        renderInviteWall();
+        return;
+      }
+      if (admitted === null) { renderGateUnknown(); return; }
+      clearParkedInvite();
+      if (token) { openCapture(token); return; }
+      loadAccount(session).then(function (data) { S.data = data; renderAccount(); });
+    });
   }
 
   window.addEventListener('hashchange', function () {
@@ -683,10 +831,7 @@ nav a.on{background:var(--nav-on);color:var(--nav-ic-on)}
     menu.hidden = !menu.hidden;
   });
   document.addEventListener('click', function () { menu.hidden = true; });
-  document.getElementById('signOut').addEventListener('click', function () {
-    menu.hidden = true;
-    sb.auth.signOut().then(function () { S.data = null; renderSignIn(); });
-  });
+  document.getElementById('signOut').addEventListener('click', function () { signOutNow(); });
 
   sb.auth.onAuthStateChange(function (event, session) {
     if (event === 'SIGNED_IN') show(session, true);
@@ -708,6 +853,14 @@ nav a.on{background:var(--nav-on);color:var(--nav-ic-on)}
     if (/[?&]error=/.test(q) || /error_description=/.test(q)) return 'error';
     if (/[?&]code=/.test(q) || /access_token=/.test(h)) return 'pending';
     return 'none';
+  }
+
+  /* An invite link lands here as ?invite=CODE. Park it before anything else so it survives the
+     trip to Google, and take it off the address bar. */
+  var urlInvite = inviteFromUrl();
+  if (urlInvite) {
+    parkInvite(urlInvite);
+    history.replaceState(null, '', location.origin + location.pathname);
   }
 
   var cb = callbackState();
