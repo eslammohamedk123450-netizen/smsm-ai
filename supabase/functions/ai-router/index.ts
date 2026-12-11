@@ -1867,10 +1867,11 @@ async function handleRequest(req: Request): Promise<Response> {
   // whatever the identity provider held (Google, in practice) and no screen in
   // this app can correct it, so a junk provider name would otherwise follow the
   // person into every reply. Profile first, metadata only as the fallback.
-  // The account's own name is not used to address him: the profile row here holds whatever was typed
-  // at signup, and «يا Admin» is worse than no name at all. The facts he stated still travel; the
-  // name does not, unless he says it himself in the conversation.
-  const accountName = null;
+  // The profile row is the name this person set inside this app and the only one they can edit from
+  // it, and it is his: «Admin» is the name on his own account, so she may use it. The auth metadata
+  // is only the fallback, since no screen here can correct a provider's name.
+  const profileName = typeof profile.full_name === "string" && profile.full_name.trim() ? profile.full_name : null;
+  const accountName = profileName ?? accountMetadataName;
   const personalContextBlocks = buildPersonalContextBlocks(accountName, statedFacts);
   // What he works on, in his own words, from the profile context this turn already carries. The
   // question a vague search asks offers these instead of asking him to produce a name he does not
