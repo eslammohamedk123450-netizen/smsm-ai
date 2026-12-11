@@ -75,7 +75,7 @@ import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "../_
 import { listUserVaultEntries } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey } from "../_shared/service_keys.ts";
 import { OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode, showsPressure, turnFailureRow, type TurnFailure } from "../_shared/turn_failure.ts";
-import { createRefusalGate, guardRefusalTurn } from "../_shared/refusal.ts";
+import { createRefusalGate, guardRefusalTurn, hasForeignScript, foreignScriptFallback } from "../_shared/refusal.ts";
 import { gatewayModelsAllowedFor, isGatewayProvider, resolveGatewayKey, type GatewayKey } from "./gateway_key.ts";
 import { buildModelLogRows, type ModelAttempt } from "./agent/model_log.ts";
 
@@ -4877,6 +4877,13 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       connectorToolkit: connectorRequest ? connectorWords(connectorRequest.toolkit) : null,
     };
     let content = operationalReply ?? agentReplyFor(agentReplyInput);
+    // A reply that broke into another script never reaches a person. The model and the
+    // surface are logged together: a reply that is broken on one surface and fine on
+    // another is a channel defect, and the two have been confused before.
+    if (hasForeignScript(content)) {
+      console.error(JSON.stringify({ fn: "ai-router", foreign_script_rejected: true, surface: channelSurface, path: "agent", model: null, chars: content.length }));
+      content = foreignScriptFallback();
+    }
     // An ending that is the one sentence is a failure, and its cause is written before the person
     // reads it: which stage gave up, and what the loop said when it did.
     let failureCause: TurnFailure | null = null;
@@ -6072,6 +6079,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     const rawContent = collected.content + (collected.reason ? outputGuardNotice(collected.reason) : "");
     if (!rawContent.trim()) throw new Error("model returned no safe response text");
     let content = (await finalizeFileReply(rawContent, latestUserMessage, supabase, user.id)).text;
+    if (hasForeignScript(content)) {
+      console.error(JSON.stringify({ fn: "ai-router", foreign_script_rejected: true, surface: channelSurface, path: "chat", model: winner?.modelIdentifier ?? null, chars: content.length }));
+      content = foreignScriptFallback();
+    }
     // A canned refusal is not an answer. It is settled before it is stored, billed or shown, so the
     // model's own sentence never becomes the reply.
     const refusal = await guardRefusalTurn({

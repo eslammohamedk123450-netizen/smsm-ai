@@ -281,6 +281,37 @@ export function warmFallback(_request: string): string {
   return "وأنا كمان والله. إنت غالي عندي.";
 }
 
+/**
+ * A reply that drops into another script inside an Arabic sentence is a failed
+ * generation, not a style choice. The owner read "معايا مش способ أرد بصوت
+ * دلوقتي, sorry" from his own assistant: a Russian word where an Arabic one
+ * belonged. Nothing legitimate puts Cyrillic, Greek, Hebrew, CJK or Hangul in an
+ * Arabic reply, and a reply that is a fifth Latin letters is usually a reply that
+ * gave up on Arabic. A broken output must not reach a person.
+ */
+const FOREIGN_SCRIPT = /[\u0400-\u04FF\u0370-\u03FF\u0590-\u05FF\u0900-\u097F\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]/u;
+
+export function hasForeignScript(text: string): boolean {
+  const value = String(text ?? "");
+  if (!value.trim()) return false;
+  if (FOREIGN_SCRIPT.test(value)) return true;
+  // Links, addresses and code are Latin by nature and are not a language failure.
+  const withoutCode = value
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`[^`]*`/g, " ")
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/[\w.+-]+@[\w.-]+/g, " ");
+  const arabic = (withoutCode.match(/[\u0600-\u06FF]/gu) ?? []).length;
+  const latin = (withoutCode.match(/[A-Za-z]/gu) ?? []).length;
+  if (arabic < 10) return false;
+  return latin / (arabic + latin) > 0.2;
+}
+
+/** What a person reads instead of a broken generation. One line, no machinery. */
+export function foreignScriptFallback(): string {
+  return "معلش، الرد جه مش واضح. اكتبلي تاني وأنا أجاوبك.";
+}
+
 async function askSafely(ask: (instruction: string) => Promise<string | null>, instruction: string): Promise<string> {
   try {
     return String((await ask(instruction)) ?? "").trim();
