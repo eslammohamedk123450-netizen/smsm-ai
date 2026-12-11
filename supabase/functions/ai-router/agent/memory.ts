@@ -150,11 +150,20 @@ export async function saveAgentMemory(
   if (/\b(?:sk-[A-Za-z0-9_-]{16,}|Bearer\s+\S+|(?:api[_ -]?key|password|secret)\s*[:=]\s*\S+)/i.test(text)) return;
 
   try {
-    const { error } = await supabase.from("agent_memories").insert({
+    // memory_key is NOT NULL and unique per user, and this insert used to omit it,
+    // so every save would have failed even with a working embedding. A digest of the
+    // sentence makes the key stable: the same fact said twice is one row, not two.
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+    const memoryKey = Array.from(new Uint8Array(digest))
+      .slice(0, 16)
+      .map((byte) => byte.toString(16).padStart(2, "0"))
+      .join("");
+    const { error } = await supabase.from("agent_memories").upsert({
       user_id: userId,
+      memory_key: memoryKey,
       content: text.slice(0, 4000),
       embedding: vectorLiteral(embedding),
-    });
+    }, { onConflict: "user_id,memory_key", ignoreDuplicates: true });
     if (error) console.warn("Could not save long-term memory:", error.message);
   } catch (error) {
     console.warn("Could not save long-term memory:", error instanceof Error ? error.message : String(error));
