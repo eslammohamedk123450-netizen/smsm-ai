@@ -1,6 +1,6 @@
 # Failure matrix — one chat turn, from send to answer
 
-**Rows: 46. Proven by removal: 5. Test named, not yet proven by removal: 35. No test at all: 6.**
+**Rows: 46. Proven by removal: 5. Test named, not yet proven by removal: 36. No test at all: 5.**
 
 Checked against `release/v1` at `0b28f898` on 11 Dec 2026, 03:45 EET.
 
@@ -57,7 +57,7 @@ sentence would get wrong.
 | 8 | Model catalog | A restricted model answers in his own words, in Arabic | model_restricted | الاختيار اللي عملته مش متاح دلوقتي، جرّب تختار حاجة تانية أو سيبها على التلقائي. | agent/loop_wiring_test.ts::wiring: a restricted model answers in his words, not the gateway's | TEST |
 | 9 | Model catalog | The same request already in flight says so in Arabic and does not send twice | request_in_progress | الطلب ده بيتنفذ بالفعل. | agent/loop_wiring_test.ts::wiring: an old credit hold answers in his words, not the gateway's | TEST |
 | 10 | DB / money | A request too big for one hold says so, with no number and no price | credit_reservation_invalid | الطلب ده كبير أكتر من إني أنفذه مرة واحدة، قسّمه لأجزاء أصغر وجرّب تاني. | agent/loop_wiring_test.ts::wiring: a bad reservation answers in his words, not the gateway's | TEST |
-| 11 | Client | A stream that breaks after some tokens keeps the partial text and says it stopped early | stream_incomplete | (the partial text, then: الرد اتقطع في نصه. اللي فوق هو اللي وصل، مش الرد كامل.) | apps/mobile/src/features/chat/partial-answer-wiring.test.ts::keeps the text a broken stream left, with the interrupted line | PROVEN |
+| 11 | Client | A stream that breaks after some tokens keeps the partial text and says it stopped early | stream_incomplete | (the partial text, then: الرد اتقطع في نصه. اللي فوق هو اللي وصل، مش الرد كامل.) | apps/mobile/src/features/chat/partial-answer-wiring.test.ts::keeps the text a broken stream left, with the interrupted line; and ::keeps unfinished text with the interrupted line, and only when the turn did not complete | PROVEN |
 | 12 | Client | A stream that closes with no closing event is retried once, and the retry is not silent | stream_incomplete | انقطع تدفق الرد قبل اكتماله. لم يُحفظ رد مساعد كامل. | apps/mobile/src/features/chat/chat-retry.test.ts (plumbing only: no test pins this sentence) | NONE |
 | 13 | Agent loop | A report stage that throws after tools ran gets exactly one shorter attempt at the answer, then the account of what ran | report_failed | (the answer the retry wrote, or the honest account of what ran) | agent/staged_loop_test.ts::row 13: a report that throws after the tools ran gets one shorter attempt, then the account | PROVEN |
 | 14 | Agent loop | A report that claims success while a step failed is cut, and the failure is said | agent_incomplete | (the honest answer) | agent/staged_loop_test.ts::a partial turn whose report leaves the failure out gets the loop's own failure words | TEST |
@@ -85,7 +85,7 @@ sentence would get wrong.
 | 36 | Stream | A connection that never opens ends the turn and says the connection timed out | stream_error | انتهت مهلة الاتصال بخدمة الدردشة. | NONE | NONE |
 | 37 | Stream | An SSE error event never shows the server's own text to the person | stream_error | في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية. | NONE | NONE |
 | 38 | Client | Pressing stop mid-answer keeps the partial text and says he stopped it | - | (the partial text, then: وقفت الرد. اللي فوق هو اللي وصل لحد ما وقفت.) | apps/mobile/src/features/chat/partial-answer-wiring.test.ts::keeps the text he stopped, with the stopped line, and clears the error | PROVEN |
-| 39 | Client | Offline says the message could not be sent, and the optimistic bubble is removed | - | تعذر إرسال الرسالة. تحقق من الاتصال وحاول مجددًا. | NONE | NONE |
+| 39 | Client | Offline says the message could not be sent, and the optimistic bubble is removed | - | تعذر إرسال الرسالة. تحقق من الاتصال وحاول مجددًا. | apps/mobile/src/features/chat/partial-answer-wiring.test.ts::row 39: offline says the message could not be sent, in his words (the sentence only: the bubble removal is not pinned) | TEST |
 | 40 | Client | A failed attachment upload names the file and the reason in Arabic | upload_failed | (the upload-failure sentence) | apps/mobile/src/features/chat/upload-failure.test.ts | TEST |
 | 41 | Client | A retry that also fails says it failed, in one of our own sentences | stream_incomplete | تعذر إكمال الرد بعد إعادة المحاولة. يمكنك المحاولة مرة أخرى. | apps/mobile/src/features/chat/retry-failure.test.ts::never prints the platform's own English after an Arabic prefix | TEST |
 | 42 | DB / money | A credit hold still open after a completed turn leaves a row, and the turn is not called settled | credit_hold_still_open | (the answer itself) | agent/loop_wiring_test.ts::wiring: a hold still open after the retries leaves a row, on both billing paths | TEST |
@@ -97,7 +97,8 @@ sentence would get wrong.
 **Row 3 is not done, and neither are rows 11 and 38.** Their marks are for the code and the call site:
 the module, the wiring, the helper and the branch are pinned by tests that fail when the behaviour is
 taken away. None of them is proof that a person saw the line. Row 3 needs one streamed turn against the
-deployed function with the screen watched; rows 11 and 38 need one rendered screen. Until then, do not
+deployed function with the screen watched; rows 11, 38 and 39 need one rendered screen, and the send-failure branch that keeps unfinished text
+was written by rule, not by observation. Until then, do not
 upgrade these three on the strength of a green suite.
 
 
@@ -125,9 +126,9 @@ a code added to `turn_failure.ts` cannot appear in the product without a row her
 | `chat_provider_unavailable` | row 46 |
 | `all_workers_failed` | row 46 |
 
-## The six lines with no test
+## The five lines with no test
 
-Rows 12, 32, 35, 36, 37, 39. Each one is a line where the person either sees nothing while
+Rows 12, 32, 35, 36, 37. Each one is a line where the person either sees nothing while
 the system works, or sees words nobody pinned:
 
 - **12** — a stream that closes with no closing event retries 1.5 s later, silently (`chat.tsx`).
@@ -136,8 +137,6 @@ the system works, or sees words nobody pinned:
   (`index.ts`, `composeSearchAnswer`); `search_answer_replaced` appears in no test.
 - **35 / 36 / 37** — the three stream endings in `sse-transport.ts` (idle 90 s, connect 90 s, an SSE
   `error` event whose `event.message` is thrown verbatim). There is no test file for this module.
-- **39** — offline: the optimistic bubble is removed and the error is shown (`chat.tsx`), and
-  nothing pins the sentence.
 ## What is not yet true
 
 - The rows marked **TEST** have a test that names the behaviour. Until each one is shown to fail with

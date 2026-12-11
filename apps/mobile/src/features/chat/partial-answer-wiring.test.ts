@@ -40,3 +40,31 @@ describe("rows 11 and 38: a partial answer keeps what arrived and says where it 
     expect(screen).not.toMatch(/id: `partial-\$\{[^}]+\}`,\s*conversationId:[^,]+,\s*role:/);
   });
 });
+
+describe("the send-failure branch: the sentence describes what he actually has", () => {
+  const at = screen.indexOf("const partialUnfinished = streamedTextRef.current.trim();");
+  const elseBranch = at < 0 ? "" : screen.slice(at, at + 900);
+
+  it("keeps unfinished text with the interrupted line, and only when the turn did not complete", () => {
+    expect(elseBranch).toContain("!streamCompleted && partialUnfinished");
+    expect(elseBranch).toContain('reason: "interrupted"');
+  });
+
+  it("leaves a completed answer alone: no cut line on a whole answer", () => {
+    // The notice is inside the `!streamCompleted` branch, so a failure after the stream completed
+    // cannot reach it.
+    const noticeAt = elseBranch.indexOf('reason: "interrupted"');
+    const guardAt = elseBranch.indexOf("!streamCompleted && partialUnfinished");
+    expect(guardAt).toBeGreaterThan(-1);
+    expect(noticeAt).toBeGreaterThan(guardAt);
+  });
+
+  it("row 39: offline says the message could not be sent, in his words", () => {
+    expect(elseBranch).toContain("تعذر إرسال الرسالة. تحقق من الاتصال وحاول مجددًا.");
+  });
+
+  it("removes the empty bubble when no text arrived, instead of describing nothing", () => {
+    expect(elseBranch).toContain("} else if (!streamCompleted) {");
+    expect(elseBranch).toContain("item.id !== STREAMING_ID");
+  });
+});
