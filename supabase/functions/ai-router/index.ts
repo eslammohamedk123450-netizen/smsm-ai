@@ -1287,8 +1287,8 @@ async function handleRequest(req: Request): Promise<Response> {
   }
   // The 19-message history a client sends is most of a hello's 6,800 input tokens. A short social
   // turn keeps the last four, which is all a hello needs.
-  if (shortSocialTurn && messages.length > 4) {
-    messages.splice(0, messages.length - 4);
+  if (shortSocialTurn && messages.length > 2) {
+    messages.splice(0, messages.length - 2);
   }
   const requestedConnector = executionMode === "agent" && !internalBrainCall ? detectedConnectorRequest : null;
   const requestedMultiReadToolkits = executionMode === "agent" && !internalBrainCall ? detectedMultiReadToolkits : null;
@@ -1863,8 +1863,10 @@ async function handleRequest(req: Request): Promise<Response> {
   // whatever the identity provider held (Google, in practice) and no screen in
   // this app can correct it, so a junk provider name would otherwise follow the
   // person into every reply. Profile first, metadata only as the fallback.
-  const profileName = typeof profile.full_name === "string" && profile.full_name.trim() ? profile.full_name : null;
-  const accountName = profileName ?? accountMetadataName;
+  // The account's own name is not used to address him: the profile row here holds whatever was typed
+  // at signup, and «يا Admin» is worse than no name at all. The facts he stated still travel; the
+  // name does not, unless he says it himself in the conversation.
+  const accountName = null;
   const personalContextBlocks = buildPersonalContextBlocks(accountName, statedFacts);
   // What he works on, in his own words, from the profile context this turn already carries. The
   // question a vague search asks offers these instead of asking him to produce a name he does not
