@@ -671,7 +671,13 @@ export function createHandler(
     // line is cancelled the moment the answer exists, so a nine-second answer never
     // reads as two replies one second apart.
     let answered = false;
-    const slowTurnLine = setTimeout(() => {
+    // A short casual message gets no "still working" line: a hello answered with a work notice is
+    // the bot he does not want. Anything longer may take a while, and then the line is neutral.
+    const casualTurn = (() => {
+      const said = message.trim();
+      return said.length > 0 && said.length <= 40 && !/[0-9@]|https?:\/\//u.test(said);
+    })();
+    const slowTurnLine = casualTurn ? null : setTimeout(() => {
       if (answered) return;
       void telegram
         .sendText(chatId, copy.slowTurn(), { markdown: false })
@@ -694,7 +700,7 @@ export function createHandler(
         );
       } finally {
         answered = true;
-        clearTimeout(slowTurnLine);
+        if (slowTurnLine) clearTimeout(slowTurnLine);
       }
     })();
 
