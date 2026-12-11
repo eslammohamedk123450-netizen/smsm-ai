@@ -36,6 +36,11 @@ export interface AgentInput {
   userMessageId: string | null;
   history: ChatMessageRow[];
   message: string;
+  /**
+   * Assets this message carries, already registered against this conversation and this user
+   * message. The router verifies each id before it reads a byte, so a bad id is refused there.
+   */
+  mediaAssetIds?: string[];
 }
 
 export interface AgentDeps {
@@ -57,6 +62,9 @@ export function requestIdFor(userMessageId: string | null): string {
 }
 
 export function buildAgentBody(input: AgentInput): Record<string, unknown> {
+  const mediaAssetIds = (input.mediaAssetIds ?? []).filter((id) =>
+    UUID_PATTERN.test(id)
+  );
   return {
     conversation_id: input.conversationId,
     user_message_id: input.userMessageId,
@@ -66,6 +74,9 @@ export function buildAgentBody(input: AgentInput): Record<string, unknown> {
     model_profile_key: "auto",
     execution_mode: "auto",
     stream: false,
+    // Only a real uuid travels: the router refuses the whole request on a malformed id, and a
+    // file that failed to register must not turn the message into an error.
+    ...(mediaAssetIds.length ? { media_asset_ids: mediaAssetIds.slice(0, 5) } : {}),
   };
 }
 

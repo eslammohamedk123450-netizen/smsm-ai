@@ -39,6 +39,7 @@ import {
 } from "./files.ts";
 import { telegramBotUrl } from "./linking.ts";
 import type { SessionProvider } from "./session.ts";
+import type { MediaResourceType, MediaUploader } from "./media.ts";
 import type { Speech } from "./speech.ts";
 import { STT_CONFIDENT, wantsVoice } from "./speech.ts";
 import type { ChatMessageRow, LinkRecord, TelegramStore } from "./store.ts";
@@ -47,6 +48,16 @@ import { type ParsedUpdate, parseUpdate } from "./updates.ts";
 
 /** A single answer never carries more files than this. */
 const MAX_FILES_PER_ANSWER = 3;
+
+/**
+ * What a file with no caption says to the agent.
+ *
+ * The router needs a user message with text in it, and the file alone is not one. These are the
+ * person's own act written plainly, so the agent reads the file instead of asking what was meant.
+ */
+const PHOTO_ONLY_MESSAGE = "شوف الصورة اللي بعتّها";
+const FILE_ONLY_MESSAGE = "اقرأ الملف اللي بعتّه";
+const VIDEO_ONLY_MESSAGE = "شوف الفيديو اللي بعتّه";
 
 export interface HandlerDeps {
   config: ChannelConfig;
@@ -57,6 +68,8 @@ export interface HandlerDeps {
   directory?: AccountDirectory;
   /** Optional: voice in and voice out. Without it the channel stays text-only. */
   speech?: Speech;
+  /** Optional: registers a picture, a document or a video so the router can read it. */
+  media?: MediaUploader;
   fetchImpl?: FetchLike;
   now?: () => number;
   logger?: (line: string) => void;
@@ -133,16 +146,103 @@ export function secretsMatch(
   return diff === 0;
 }
 
+/**
+ * Binary document types that must never be read as text.
+ *
+ * A .docx is a zip whose mime type reads "openxmlformats...", and the text check below matched the
+ * letters "xml" inside it, so a Word file was decoded as UTF-8 and the model was handed a page of
+ * binary as if it were the document. These go to the router, which reads them properly.
+ */
+const BINARY_MIME = /^(application\/pdf|application\/msword|application\/vnd\.openxmlformats|application\/vnd\.ms-|application\/zip|image\/|audio\/|video\/)/i;
+
 export function isTextLikeFile(
   mimeType: string | null,
   fileName: string | null,
 ): boolean {
+  if (mimeType && BINARY_MIME.test(mimeType.trim())) return false;
   if (mimeType && /^text\//i.test(mimeType)) return true;
   if (mimeType && /(json|xml|csv|yaml|x-sh|javascript)/i.test(mimeType)) {
     return true;
   }
   const extension = (fileName ?? "").split(".").pop()?.toLowerCase() ?? "";
   return TEXT_EXTENSIONS.has(extension);
+}
+
+/**
+ * A file the router can actually read, and how to register it.
+ *
+ * The router extracts PDF and DOCX text itself, reads pictures with a vision model and reads video
+ * with a video-capable model, and it refuses the whole request for a type it cannot handle. So the
+ * kind is decided here, before anything is downloaded: a type it would refuse is answered here in
+ * one honest sentence. Old .doc is deliberately absent, because the router only reads .docx.
+ */
+export function readableAttachmentKind(
+  mimeType: string | null,
+  fileName: string | null,
+): { resourceType: MediaResourceType; mimeType: string; fallbackName: string } | null {
+  const mime = (mimeType ?? "").split(";")[0].trim().toLowerCase();
+  const extension = (fileName ?? "").split(".").pop()?.toLowerCase() ?? "";
+  if (mime === "application/pdf" || extension === "pdf") {
+    return {
+      resourceType: "raw",
+      mimeType: "application/pdf",
+      fallbackName: "document.pdf",
+    };
+  }
+  const docx =
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  if (mime === docx || extension === "docx") {
+    return { resourceType: "raw", mimeType: docx, fallbackName: "document.docx" };
+  }
+  const pictureMimes = [
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "image/heic",
+    "image/heif",
+    "image/avif",
+  ];
+  if (pictureMimes.includes(mime)) {
+    return {
+      resourceType: "image",
+      mimeType: mime,
+      fallbackName: `document.${mime.split("/")[1]}`,
+    };
+  }
+  const videoMimes = ["video/mp4", "video/webm", "video/quicktime", "video/x-m4v"];
+  if (videoMimes.includes(mime)) {
+    return {
+      resourceType: "video",
+      mimeType: mime,
+      fallbackName: `video.${mime.split("/")[1]}`,
+    };
+  }
+  return null;
+}
+
+/**
+ * A video's mime type, when the gateway will take it.
+ *
+ * Telegram reports video/quicktime for an iPhone clip and sometimes nothing at all, so the file name
+ * is the second opinion. Only the four types the storage gateway allows are accepted; anything else
+ * is answered in words instead of being uploaded and refused.
+ */
+export function videoMimeFor(
+  mimeType: string | null,
+  fileName: string | null,
+): string | null {
+  const allowed = ["video/mp4", "video/webm", "video/quicktime", "video/x-m4v"];
+  const mime = (mimeType ?? "").split(";")[0].trim().toLowerCase();
+  if (allowed.includes(mime)) return mime;
+  const extension = (fileName ?? "").split(".").pop()?.toLowerCase() ?? "";
+  const byExtension: Record<string, string> = {
+    mp4: "video/mp4",
+    webm: "video/webm",
+    mov: "video/quicktime",
+    m4v: "video/x-m4v",
+  };
+  return byExtension[extension] ?? null;
 }
 
 export function conversationTitle(text: string): string {
@@ -422,12 +522,68 @@ export function createHandler(
     return copy.failure[code]();
   }
 
+  /**
+   * Registers a file against this conversation and this exact user message.
+   *
+   * Returns the ids to send with the request, or null when the file did not reach the library.
+   * Null is not a detail to swallow: the router would then answer as if nothing was sent, and the
+   * person would be told about a file the agent never saw.
+   */
+  async function registerAttachment(
+    link: LinkRecord,
+    conversationId: string,
+    messageId: string,
+    file: {
+      bytes: Uint8Array;
+      mimeType: string;
+      filename: string;
+      resourceType: MediaResourceType;
+    },
+  ): Promise<string[] | null> {
+    if (!deps.media) {
+      log("telegram: no media uploader is configured, so the file cannot be registered");
+      return null;
+    }
+    try {
+      const minted = await session.forUser(link.userId, link.userEmail);
+      const uploaded = await deps.media.uploadFile({
+        accessToken: minted.accessToken,
+        conversationId,
+        messageId,
+        bytes: file.bytes,
+        mimeType: file.mimeType,
+        filename: file.filename,
+        resourceType: file.resourceType,
+      });
+      return uploaded ? [uploaded.assetId] : null;
+    } catch (error) {
+      log(`telegram: file registration failed: ${(error as Error).message}`);
+      return null;
+    }
+  }
+
+  /** The sentence for a file that did not reach the library, in the words for its kind. */
+  function attachmentFailedText(kind: MediaResourceType): string {
+    if (kind === "image") return copy.attachment.photoFailed();
+    if (kind === "video") return copy.attachment.videoFailed();
+    return copy.attachment.fileFailed();
+  }
+
   async function answer(
     link: LinkRecord,
     chatId: number,
     telegramUserId: number,
     message: string,
-    options: { replyToMessageId?: number; agentMessage?: string } = {},
+    options: {
+      replyToMessageId?: number;
+      agentMessage?: string;
+      attachment?: {
+        bytes: Uint8Array;
+        mimeType: string;
+        filename: string;
+        resourceType: MediaResourceType;
+      };
+    } = {},
   ): Promise<void> {
     let conversationId = await ensureConversation(link, chatId, message);
     const history: ChatMessageRow[] = await store.recentMessages(
@@ -439,6 +595,24 @@ export function createHandler(
       link.userId,
       message,
     );
+    let mediaAssetIds: string[] = [];
+    if (options.attachment) {
+      const registered = await registerAttachment(
+        link,
+        conversationId,
+        userMessageId,
+        options.attachment,
+      );
+      if (!registered) {
+        await telegram.sendText(
+          chatId,
+          attachmentFailedText(options.attachment.resourceType),
+          { markdown: false },
+        );
+        return;
+      }
+      mediaAssetIds = registered;
+    }
 
     // A turn that runs long says so once, and only while it is still running. The
     // line is cancelled the moment the answer exists, so a nine-second answer never
@@ -461,6 +635,7 @@ export function createHandler(
             userMessageId,
             history,
             message: options.agentMessage ?? message,
+            mediaAssetIds,
           },
         );
       } finally {
@@ -485,6 +660,26 @@ export function createHandler(
         link.userId,
         message,
       );
+      // The file was registered against the old message, which the router will not accept for this
+      // conversation, so it is registered again against the new one.
+      mediaAssetIds = [];
+      if (options.attachment) {
+        const registered = await registerAttachment(
+          link,
+          conversationId,
+          userMessageId,
+          options.attachment,
+        );
+        if (!registered) {
+          await telegram.sendText(
+            chatId,
+            attachmentFailedText(options.attachment.resourceType),
+            { markdown: false },
+          );
+          return;
+        }
+        mediaAssetIds = registered;
+      }
       result = await askAgent(
         { config, session, fetchImpl, now },
         {
@@ -494,6 +689,7 @@ export function createHandler(
           userMessageId,
           history: [],
           message: options.agentMessage ?? message,
+          mediaAssetIds,
         },
       );
     }
@@ -791,13 +987,67 @@ export function createHandler(
       return;
     }
     if (attachment.kind === "photo") {
-      await telegram.sendText(chatId, copy.attachment.photo(), {
-        markdown: false,
-      });
+      // A picture is read, not refused: it goes to the same library the app uploads to, and the
+      // router turns the registered asset into an image part for a vision model.
+      const download = await telegram.downloadFile(attachment.fileId);
+      if (!download.ok) {
+        log(`telegram: photo download failed: ${download.error}`);
+        await telegram.sendText(chatId, copy.attachment.photoFailed(), {
+          markdown: false,
+        });
+        return;
+      }
+      const caption = (update.text ?? "").trim();
+      await withTyping(
+        chatId,
+        () =>
+          answer(link, chatId, update.telegramUserId as number, caption || PHOTO_ONLY_MESSAGE, {
+            replyToMessageId: update.messageId ?? undefined,
+            // Telegram re-encodes photos as JPEG; the file it hands back is always one.
+            attachment: {
+              bytes: download.file.bytes,
+              mimeType: "image/jpeg",
+              filename: "telegram-photo.jpg",
+              resourceType: "image",
+            },
+          }),
+      );
       return;
     }
     if (attachment.kind === "voice" || attachment.kind === "audio") {
       await handleVoice(update, link);
+      return;
+    }
+    if (attachment.kind === "video") {
+      const mimeType = videoMimeFor(attachment.mimeType, attachment.fileName);
+      if (!mimeType) {
+        await telegram.sendText(chatId, copy.attachment.media(), {
+          markdown: false,
+        });
+        return;
+      }
+      const download = await telegram.downloadFile(attachment.fileId);
+      if (!download.ok) {
+        log(`telegram: video download failed: ${download.error}`);
+        await telegram.sendText(chatId, copy.attachment.videoFailed(), {
+          markdown: false,
+        });
+        return;
+      }
+      const caption = (update.text ?? "").trim();
+      await withTyping(
+        chatId,
+        () =>
+          answer(link, chatId, update.telegramUserId as number, caption || VIDEO_ONLY_MESSAGE, {
+            replyToMessageId: update.messageId ?? undefined,
+            attachment: {
+              bytes: download.file.bytes,
+              mimeType,
+              filename: attachment.fileName ?? "telegram-video.mp4",
+              resourceType: "video",
+            },
+          }),
+      );
       return;
     }
     if (attachment.kind !== "document") {
@@ -807,6 +1057,49 @@ export function createHandler(
       return;
     }
     if (!isTextLikeFile(attachment.mimeType, attachment.fileName)) {
+      // A PDF, a Word file or a picture sent as a document is read by the router: it extracts PDF
+      // and DOCX text itself and reads images with a vision model. So the file is registered
+      // against the message and handed over as an id, the same road the app's own uploads take.
+      const readable = readableAttachmentKind(
+        attachment.mimeType,
+        attachment.fileName,
+      );
+      if (readable) {
+        const download = await telegram.downloadFile(attachment.fileId);
+        if (!download.ok) {
+          log(`telegram: document download failed: ${download.error}`);
+          await telegram.sendText(chatId, copy.attachment.fileFailed(), {
+            markdown: false,
+          });
+          return;
+        }
+        const caption = (update.text ?? "").trim();
+        await withTyping(
+          chatId,
+          () =>
+            answer(
+              link,
+              chatId,
+              update.telegramUserId as number,
+              caption ||
+                (readable.resourceType === "image"
+                  ? PHOTO_ONLY_MESSAGE
+                  : readable.resourceType === "video"
+                  ? VIDEO_ONLY_MESSAGE
+                  : FILE_ONLY_MESSAGE),
+              {
+                replyToMessageId: update.messageId ?? undefined,
+                attachment: {
+                  bytes: download.file.bytes,
+                  mimeType: readable.mimeType,
+                  filename: attachment.fileName ?? readable.fallbackName,
+                  resourceType: readable.resourceType,
+                },
+              },
+            ),
+        );
+        return;
+      }
       await telegram.sendText(chatId, copy.attachment.unreadable(), {
         markdown: false,
       });

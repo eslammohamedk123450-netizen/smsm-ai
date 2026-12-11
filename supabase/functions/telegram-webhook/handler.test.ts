@@ -20,6 +20,7 @@ const GOOD_TOKEN = "good-user-token";
 const SECRET = "webhook-secret";
 const CHAT_ID = 555001;
 const TELEGRAM_USER_ID = 777001;
+const ATTACHMENT_ASSET_ID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 
 interface RouterCall {
   authorization: string | null;
@@ -39,6 +40,8 @@ function makeHarness(options: {
   storage?: Uint8Array | null;
   /** Status of the invites lane's page; null = it times out. */
   invitePage?: number | null;
+  /** Makes the attachment registration fail, so the honest answer can be checked. */
+  uploadFails?: boolean;
   /** What the invite database says; null = the RPC fails. */
   inviteState?: {
     invites_left: number;
@@ -68,6 +71,41 @@ function makeHarness(options: {
   const telegram = new FakeTelegram();
   const routerCalls: RouterCall[] = [];
   const otherCalls: string[] = [];
+  const uploads: {
+    accessToken: string;
+    conversationId: string;
+    messageId: string;
+    bytes: number;
+    mimeType: string;
+    filename: string;
+    resourceType: string;
+  }[] = [];
+  const media = {
+    uploadFile: (input: {
+      accessToken: string;
+      conversationId: string;
+      messageId: string;
+      bytes: Uint8Array;
+      mimeType: string;
+      filename: string;
+      resourceType: string;
+    }) => {
+      uploads.push({
+        accessToken: input.accessToken,
+        conversationId: input.conversationId,
+        messageId: input.messageId,
+        bytes: input.bytes.byteLength,
+        mimeType: input.mimeType,
+        filename: input.filename,
+        resourceType: input.resourceType,
+      });
+      if (options.uploadFails) return Promise.resolve(null);
+      return Promise.resolve({
+        assetId: ATTACHMENT_ASSET_ID,
+        url: "https://project.supabase.co/storage/v1/object/sign/media/file.bin",
+      });
+    },
+  };
   const invitePageChecks: string[] = [];
   const inviteRpcCalls: string[] = [];
   /** Mutable, so a test can make the lane's page appear mid-flight. */
@@ -232,6 +270,7 @@ function makeHarness(options: {
     store,
     telegram: telegram as unknown as TelegramClient,
     session,
+    media,
     speech: createSpeech({
       supabaseUrl: config.supabaseUrl,
       serviceRoleKey: config.serviceRoleKey,
@@ -349,6 +388,7 @@ function makeHarness(options: {
     telegram,
     routerCalls,
     otherCalls,
+    uploads,
     invitePageChecks,
     inviteRpcCalls,
     inviteState,
@@ -927,21 +967,195 @@ Deno.test("a text document is read and handed to the agent", async () => {
   assertIncludes(messages.at(-1)!.content, "سطر تاني");
 });
 
-Deno.test("a photo is refused in plain words rather than silently dropped", async () => {
+Deno.test("a photo is registered and the router is handed its asset id", async () => {
+  // It used to be answered with "pictures are not supported yet" while the router already knew how
+  // to turn a trusted attachment into an image part for a vision model. The gap was the channel.
   const harness = makeHarness();
   await harness.linkAccount();
-  const update = telegramUpdate({
-    updateId: 80,
-    chatId: CHAT_ID,
-    userId: TELEGRAM_USER_ID,
-  });
-  (update.message as Record<string, unknown>).photo = [{
-    file_id: "p1",
-    file_size: 5000,
-  }];
-  await harness.webhook(update);
-  assertIncludes(harness.telegram.lastText, "الصور مش مدعومة");
+  harness.telegram.downloads.set("p1", new Uint8Array([255, 216, 255, 224]));
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 80,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      text: "عدّل الصورة دي وخليها أفتح",
+      photo: { fileId: "p1", fileSize: 4000 },
+    }),
+  );
+
+  assertEquals(harness.uploads.length, 1);
+  assertEquals(harness.uploads[0].resourceType, "image");
+  assertEquals(harness.uploads[0].mimeType, "image/jpeg");
+  const call = harness.routerCalls.at(-1)!;
+  assertEquals(call.body.media_asset_ids, [ATTACHMENT_ASSET_ID]);
+  assertEquals(harness.uploads[0].messageId, call.body.user_message_id as string);
+  assertEquals(
+    (call.body.messages as { content: string }[]).at(-1)!.content,
+    "عدّل الصورة دي وخليها أفتح",
+  );
+});
+
+Deno.test("a photo with no caption still carries a sentence the router accepts", async () => {
+  const harness = makeHarness();
+  await harness.linkAccount();
+  harness.telegram.downloads.set("p2", new Uint8Array([1, 2, 3]));
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 81,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      photo: { fileId: "p2", fileSize: 3 },
+    }),
+  );
+  const call = harness.routerCalls.at(-1)!;
+  assertEquals(
+    (call.body.messages as { content: string }[]).at(-1)!.content,
+    "شوف الصورة اللي بعتّها",
+  );
+});
+
+Deno.test("a photo that cannot be registered is said out loud, not answered around", async () => {
+  const harness = makeHarness({ uploadFails: true });
+  await harness.linkAccount();
+  harness.telegram.downloads.set("p3", new Uint8Array([9, 9]));
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 82,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      text: "شوف الصورة",
+      photo: { fileId: "p3", fileSize: 2 },
+    }),
+  );
   assertEquals(harness.routerCalls.length, 0);
+  assertEquals(
+    harness.telegram.lastText,
+    "وصلت الصورة بس معرفتش أحفظها عندي. جرّب تبعتها تاني بعد شوية.",
+  );
+});
+
+Deno.test("a PDF he sends is registered as a raw file and read, not called unreadable", async () => {
+  const harness = makeHarness();
+  await harness.linkAccount();
+  harness.telegram.downloads.set("doc-pdf", new Uint8Array([37, 80, 68, 70]));
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 83,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      text: "لخص الملف ده",
+      document: {
+        fileId: "doc-pdf",
+        fileName: "عقد-الإيجار.pdf",
+        mimeType: "application/pdf",
+        fileSize: 4,
+      },
+    }),
+  );
+
+  assertEquals(harness.uploads.length, 1);
+  assertEquals(harness.uploads[0].resourceType, "raw");
+  assertEquals(harness.uploads[0].mimeType, "application/pdf");
+  assertEquals(harness.uploads[0].filename, "عقد-الإيجار.pdf");
+  assertEquals(harness.routerCalls.at(-1)!.body.media_asset_ids, [
+    ATTACHMENT_ASSET_ID,
+  ]);
+});
+
+Deno.test("a Word file is read as a document, not decoded as text", async () => {
+  // The old text check matched the letters "xml" inside the DOCX mime type, so a Word file was
+  // decoded as UTF-8 and the model was handed a page of binary as if it were the document.
+  const harness = makeHarness();
+  await harness.linkAccount();
+  harness.telegram.downloads.set("doc-docx", new Uint8Array([80, 75, 3, 4]));
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 84,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      document: {
+        fileId: "doc-docx",
+        fileName: "خطة.docx",
+        mimeType:
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        fileSize: 4,
+      },
+    }),
+  );
+
+  assertEquals(harness.uploads.length, 1);
+  assertEquals(harness.uploads[0].resourceType, "raw");
+  const call = harness.routerCalls.at(-1)!;
+  assertEquals(call.body.media_asset_ids, [ATTACHMENT_ASSET_ID]);
+  assertEquals(
+    (call.body.messages as { content: string }[]).at(-1)!.content,
+    "اقرأ الملف اللي بعتّه",
+  );
+});
+
+Deno.test("a video he sends is registered as a video and handed to the router", async () => {
+  const harness = makeHarness();
+  await harness.linkAccount();
+  harness.telegram.downloads.set("vid-1", new Uint8Array([0, 0, 0, 24]));
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 85,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      text: "شوف الفيديو ده",
+      video: { fileId: "vid-1", mimeType: "video/mp4", fileSize: 4 },
+    }),
+  );
+
+  assertEquals(harness.uploads.length, 1);
+  assertEquals(harness.uploads[0].resourceType, "video");
+  assertEquals(harness.uploads[0].mimeType, "video/mp4");
+  assertEquals(harness.routerCalls.at(-1)!.body.media_asset_ids, [
+    ATTACHMENT_ASSET_ID,
+  ]);
+});
+
+Deno.test("a video type the storage gateway refuses is answered in words", async () => {
+  const harness = makeHarness();
+  await harness.linkAccount();
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 86,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      video: { fileId: "vid-2", fileName: "clip.avi", mimeType: "video/x-msvideo" },
+    }),
+  );
+  assertEquals(harness.uploads.length, 0);
+  assertEquals(harness.routerCalls.length, 0);
+  assertEquals(harness.telegram.lastText, "نوع الرسالة دي مش مدعوم من تليجرام لسه. ابعتها من التطبيق.");
+});
+
+Deno.test("a type the router cannot read is still refused here, before anything is downloaded", async () => {
+  // Old .doc is the honest case: the router only reads .docx, so letting it through would turn a
+  // clear sentence into an error.
+  const harness = makeHarness();
+  await harness.linkAccount();
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 87,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      text: "اقرا الملف",
+      document: {
+        fileId: "doc-legacy",
+        fileName: "قديم.doc",
+        mimeType: "application/msword",
+        fileSize: 4,
+      },
+    }),
+  );
+  assertEquals(harness.uploads.length, 0);
+  assertEquals(harness.routerCalls.length, 0);
+  assertEquals(
+    harness.telegram.lastText,
+    "مش عارف أقرا الملف ده كنص. ابعته من التطبيق.",
+  );
 });
 
 Deno.test("an oversized file is refused before it is fetched", async () => {

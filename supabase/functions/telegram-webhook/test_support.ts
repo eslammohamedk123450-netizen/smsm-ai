@@ -208,6 +208,8 @@ export function telegramUpdate(options: {
     fileSize: number;
   };
   voice?: { fileId: string; fileSize?: number; mimeType?: string };
+  photo?: { fileId: string; fileSize?: number };
+  video?: { fileId: string; fileName?: string; mimeType?: string; fileSize?: number };
 }): Record<string, unknown> {
   const message: Record<string, unknown> = {
     message_id: 100 + (options.updateId ?? 1),
@@ -239,6 +241,27 @@ export function telegramUpdate(options: {
       file_size: options.voice.fileSize ?? 4096,
       mime_type: options.voice.mimeType ?? "audio/ogg",
       duration: 4,
+    };
+  }
+  if (options.photo) {
+    // Telegram sends the same picture at several sizes; the last one is the largest.
+    message.photo = [
+      { file_id: `${options.photo.fileId}-small`, file_size: 1, width: 90, height: 90 },
+      {
+        file_id: options.photo.fileId,
+        file_size: options.photo.fileSize ?? 4096,
+        width: 1280,
+        height: 1280,
+      },
+    ];
+  }
+  if (options.video) {
+    message.video = {
+      file_id: options.video.fileId,
+      file_name: options.video.fileName ?? "clip.mp4",
+      mime_type: options.video.mimeType ?? "video/mp4",
+      file_size: options.video.fileSize ?? 8192,
+      duration: 6,
     };
   }
   return { update_id: options.updateId ?? 1, message };

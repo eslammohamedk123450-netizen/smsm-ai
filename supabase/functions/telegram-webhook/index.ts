@@ -12,6 +12,7 @@
 import { bootStatus, readConfig } from "./config.ts";
 import { createAccountDirectory } from "./account.ts";
 import { createHandler } from "./handler.ts";
+import { createMediaUploader } from "./media.ts";
 import { resolveChannelSecrets } from "./secrets.ts";
 import { createSessionProvider } from "./session.ts";
 import { createSpeech } from "./speech.ts";
@@ -79,6 +80,12 @@ const handler = createHandler({
   session,
   directory,
   speech,
+  // A picture, a document or a video from the chat is registered through the same gateway the app
+  // uploads to, with the user's own minted session, so every check the gateway makes still applies.
+  media: createMediaUploader({
+    supabaseUrl: config.supabaseUrl,
+    anonKey: config.anonKey,
+  }),
   telegram,
   logger,
   background: (task: Promise<void>) => {
