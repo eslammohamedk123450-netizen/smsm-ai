@@ -40,3 +40,26 @@ export function findUnrunActionClaim(text: string): UnrunClaim | null {
 export function unrunActionReply(): string {
   return "مش هقولك إني عملت حاجة وأنا ما نفّذتهاش. الحاجة دي محتاجة خطوة مش متاحة هنا دلوقتي، فمفيش حاجة اتعملت فعلاً. لو تحب، قول لي التفاصيل وأنا أجهّزها لك بشكل تقدر تنفّذه بنفسك.";
 }
+
+/**
+ * A reply that asks him to paste his own secrets or the contents of his messages into the chat.
+ *
+ * It is never the right answer: if she needs access, the way in is the provider's sign-in link, not
+ * his password or his mail pasted into a conversation. This is checked on the reply because a model
+ * can produce it in ordinary words, and it is the worst thing this assistant can say.
+ */
+const SECRET_ASK_PATTERNS: RegExp[] = [
+  /(?:ابعتلي|ابعت\s+لي|ابعت|اكتب|الصق|حط)\s+(?:لي\s+)?(?:الرسالة|الرسايل|محتواها|محتوى|كلمة\s+السر|الباسورد|باسورد|كود|الكود|رمز|كود\s+الدخول)/u,
+  /(?:كلمة\s+السر|الباسورد|باسورد|كود\s+الدخول|رمز\s+الدخول)\s*(?:بتاعك|بتاعك\?|هنا|في\s+الشات)/u,
+  /\b(?:send|paste|share|type)\s+(?:me\s+)?(?:the\s+|your\s+)?(?:password|passcode|otp|verification\s+code|email)/iu,
+];
+
+export function asksForSensitivePaste(text: string): boolean {
+  const value = text.normalize("NFKC");
+  return SECRET_ASK_PATTERNS.some((pattern) => pattern.test(value));
+}
+
+/** What the person reads instead: the link is the way in, and nothing of his is pasted here. */
+export function sensitivePasteReply(): string {
+  return "مش هطلب منك تبعت كلمة السر ولا كود الدخول ولا محتوى رسايلك هنا، وده مش مكان آمن لحاجة زي دي. الطريقة الصح إنك تربط الحساب من صفحة تسجيل الدخول بتاعته، وبعدها أقدر أوصل لللي اللي محتاجه بنفسي.";
+}

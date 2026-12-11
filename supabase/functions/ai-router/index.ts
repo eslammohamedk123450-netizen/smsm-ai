@@ -72,7 +72,7 @@ import { directAnswerMessages } from "./agent/direct_answer.ts";
 import { learnFromStagedTurn } from "./agent/turn_learning.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
 import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion, isShortSocialMessage } from "../_shared/tool_need.ts";
-import { findUnrunActionClaim, unrunActionReply } from "../_shared/action_claims.ts";
+import { asksForSensitivePaste, findUnrunActionClaim, sensitivePasteReply, unrunActionReply } from "../_shared/action_claims.ts";
 import { listUserVaultEntries } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey } from "../_shared/service_keys.ts";
 import { OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode, showsPressure, turnFailureRow, type TurnFailure } from "../_shared/turn_failure.ts";
@@ -5474,6 +5474,16 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       : null;
     content = guardFileClaims(content, producedFiles, latestUserMessage).text;
     // The same check on the agent path: a claim is only allowed when a tool actually ran this turn.
+    if (asksForSensitivePaste(content)) {
+      content = sensitivePasteReply();
+      void recordTurnFailure({
+        requestId: billingTaskId,
+        step: "serve",
+        reason: "asked_for_secrets",
+        modelIdentifier: winner.model.model_identifier,
+        detail: "reply asked him to paste a secret or his mail",
+      });
+    }
     if (agentEvidence.length === 0) {
       const agentUnrunClaim = findUnrunActionClaim(content);
       if (agentUnrunClaim) {
@@ -6292,6 +6302,16 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     content = refusal.text;
     // Plain chat has no tools at all, so this is the one place a reply can claim an action nothing
     // performed. It is replaced before the text is stored, billed or shown.
+    if (asksForSensitivePaste(content)) {
+      content = sensitivePasteReply();
+      void recordTurnFailure({
+        requestId: billingTaskId,
+        step: "serve",
+        reason: "asked_for_secrets",
+        modelIdentifier: winner.model.model_identifier,
+        detail: "reply asked him to paste a secret or his mail",
+      });
+    }
     const unrunClaim = findUnrunActionClaim(content);
     if (unrunClaim) {
       content = unrunActionReply();

@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { findUnrunActionClaim, unrunActionReply } from "./action_claims.ts";
+import { asksForSensitivePaste, findUnrunActionClaim, sensitivePasteReply, unrunActionReply } from "./action_claims.ts";
 
 Deno.test("a claim that no tool backed is found", () => {
   for (const said of [
@@ -29,4 +29,23 @@ Deno.test("the replacement never claims anything ran", () => {
   const reply = unrunActionReply();
   assertEquals(findUnrunActionClaim(reply), null);
   assertEquals(reply.includes("ما نفّذتهاش"), true);
+});
+
+Deno.test("asking him to paste secrets or his mail is caught", () => {
+  for (const said of [
+    "ابعتلي الرسالة أو محتواها وأنا أساعدك فيها.",
+    "اكتب كلمة السر هنا وأنا هدخل.",
+    "الصق كود الدخول اللي وصلك.",
+    "Please paste the verification code here.",
+  ]) {
+    assertEquals(asksForSensitivePaste(said), true, said);
+  }
+  for (const said of [
+    "مساء الخير، عامل إيه؟",
+    "الحساب مش مربوط دلوقتي، واللينك ده بيفتح صفحة تسجيل الدخول.",
+    "أقدر أقرأ من بريدك وألخص اللي فيه بعد الربط.",
+  ]) {
+    assertEquals(asksForSensitivePaste(said), false, said);
+  }
+  assertEquals(asksForSensitivePaste(sensitivePasteReply()), false);
 });
