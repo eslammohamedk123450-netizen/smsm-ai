@@ -1492,7 +1492,15 @@ async function handleRequest(req: Request): Promise<Response> {
   // description of a product. Chat mode is included on purpose - it is the mode that carries the
   // memory block, so it is the mode the fault showed up in. Execution mode is left alone so a real
   // task is never swallowed.
-  const greetingAnswer = !internalBrainCall && executionMode !== "agent" && trustedAttachments.length === 0
+  // A file that carries content the greeting would ignore still keeps the turn out of this path.
+  // A voice note is not one of those: it arrives as its transcript, and a transcript that is only a
+  // greeting is a greeting. What it does carry is the channel's own doubt note, which is stripped
+  // inside getGreetingAnswer rather than here.
+  const contentAttachments = trustedAttachments.filter((asset) =>
+    asset.capability === "vision" || asset.capability === "pdf" ||
+    asset.capability === "word" || asset.capability === "video"
+  );
+  const greetingAnswer = !internalBrainCall && executionMode !== "agent" && contentAttachments.length === 0
     ? getGreetingAnswer(latestUserMessage)
     : null;
   if (greetingAnswer) {

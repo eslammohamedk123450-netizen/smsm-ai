@@ -5,6 +5,7 @@ import {
   COMPANY_ANSWER_TEXT,
   CREATOR_ANSWER_TEXT,
   getGreetingAnswer,
+  withoutChannelNotes,
   getIdentityAnswer,
   getSulyProductAnswer,
   IDENTITY_ANSWER_TEXT,
@@ -147,4 +148,16 @@ test("the component blocks the surface renders as cards are still asked for", ()
     assert.ok(prompt.includes("كتلة dashboard"), `agent=${agentMode}: the dashboard block is gone`);
     assert.ok(prompt.includes("كتلة agent") || prompt.includes("وضع الوكيل نشط"), `agent=${agentMode}: the agent card is gone`);
   }
+});
+
+test("a spoken greeting still lands, with the channel's doubt note on it", () => {
+  const spoken = "سولينا مساء الخير عاملة ايه الاخبار";
+  const noted = `${spoken}\n\n[ملاحظة من القناة: الرسالة دي جاية من تسجيل صوتي والتفريغ مش مؤكد (ثقة 0.4)]`;
+  assert.equal(withoutChannelNotes(noted), spoken);
+  assert.ok(getGreetingAnswer(noted, 20)?.includes("مساء النور"));
+  assert.ok(getGreetingAnswer(spoken, 20)?.includes("مساء النور"));
+  // A note on a real request changes nothing about it.
+  const request = "ابعت إيميل لسامي\n\n[ملاحظة من القناة: التفريغ مش مؤكد]";
+  assert.equal(withoutChannelNotes(request), "ابعت إيميل لسامي");
+  assert.equal(getGreetingAnswer(request, 20), null);
 });

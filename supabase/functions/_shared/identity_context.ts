@@ -131,8 +131,28 @@ function cairoHour(now: Date): number {
  * The reply to a message that is nothing but a greeting, or null when the message asks for anything
  * at all. Anything left over after the greeting words means it was a request, and it goes on.
  */
+/**
+ * The channel's own note, appended to a turn it is not sure it heard right.
+ *
+ * A voice note reaches the router as its transcript plus a bracketed line asking the model to
+ * confirm before acting. That line is not part of what the person said, so it must not decide
+ * whether the message was a greeting: a greeting he spoke out loud was answered from memory
+ * because of it.
+ */
+const CHANNEL_NOTE = /\s*\[(?:ملاحظة من القناة|note from the channel)[^\]]*\]\s*$/iu;
+
+export function withoutChannelNotes(text: string): string {
+  let value = text;
+  for (let index = 0; index < 3; index += 1) {
+    const next = value.replace(CHANNEL_NOTE, "");
+    if (next === value) break;
+    value = next;
+  }
+  return value.trim();
+}
+
 export function getGreetingAnswer(text: string, hourInCairo?: number): string | null {
-  let rest = normalizeQuickReply(text)
+  let rest = normalizeQuickReply(withoutChannelNotes(text))
     .replace(/[!?؟.,،؛;:~]+/gu, " ")
     .replace(/\s+/gu, " ")
     .trim();
