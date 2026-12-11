@@ -9,7 +9,7 @@ import { DISTILL_SYSTEM_PROMPT, buildDistillUser, parseDistilledFact, shouldDist
 import { activationOutcomeMessage, parseActivationCommand, shouldReportActivationFailure } from "../_shared/activation_command.ts";
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "../_shared/feature_flags.ts";
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
-import { buildSulyIdentityContext, carriesChannelNote, doubtfulTranscriptDirective, getGreetingAnswer, getIdentityAnswer, getSulyProductAnswer, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
+import { buildSulyIdentityContext, carriesChannelNote, doubtfulTranscriptDirective, getIdentityAnswer, getSulyProductAnswer, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks } from "../_shared/user_identity.ts";
@@ -1487,35 +1487,23 @@ async function handleRequest(req: Request): Promise<Response> {
     }
   }
 
-  // A greeting is answered before anything is retrieved: a greeting on its own is not a request,
-  // and answering it from model memory is how the first message of an evening came back as a
-  // description of a product. Chat mode is included on purpose - it is the mode that carries the
-  // memory block, so it is the mode the fault showed up in. Execution mode is left alone so a real
-  // task is never swallowed.
-  // A file that carries content the greeting would ignore still keeps the turn out of this path.
-  // A voice note is not one of those: it arrives as its transcript, and a transcript that is only a
-  // greeting is a greeting. What it does carry is the channel's own doubt note, which is stripped
-  // inside getGreetingAnswer rather than here.
-  const contentAttachments = trustedAttachments.filter((asset) =>
-    asset.capability === "vision" || asset.capability === "pdf" ||
-    asset.capability === "word" || asset.capability === "video"
-  );
-  const greetingAnswer = !internalBrainCall && executionMode !== "agent" && contentAttachments.length === 0
-    ? getGreetingAnswer(latestUserMessage)
-    : null;
-  if (greetingAnswer) {
-    return respondDeterministically(greetingAnswer, { billing: null }, "greeting");
-  }
-
+  // No greeting matcher: a hello is answered by the model, in her own voice, like any other turn.
+  // He asked for that in as many words - a bot that answers a fixed line to a phrase is the thing
+  // he does not want - and the measured cost is in the notes, not in a keyword list.
+  //
+  // The canned product and identity answers stay for a typed question, but never for a turn whose
+  // transcript the channel flagged: a doubtful transcript is exactly what made "سولينا مساء الخير"
+  // come back as a description of رفيق, and voice must not take a different path from text.
+  const doubtfulWords = carriesChannelNote(originalUserInstruction);
   // Feature questions remain ordinary SULY conversations. Access to private
   // resources is still enforced server-side: getFeatureContext only returns
   // resources for features activated by this authenticated user.
-  const productAnswer = !internalBrainCall && trustedAttachments.length === 0 ? getSulyProductAnswer(latestUserMessage) : null;
+  const productAnswer = !internalBrainCall && !doubtfulWords && trustedAttachments.length === 0 ? getSulyProductAnswer(latestUserMessage) : null;
   if (productAnswer) {
     return respondDeterministically(productAnswer, { billing: null }, "verified_product_knowledge");
   }
 
-  const identityAnswer = !internalBrainCall && trustedAttachments.length === 0 ? getIdentityAnswer(latestUserMessage) : null;
+  const identityAnswer = !internalBrainCall && !doubtfulWords && trustedAttachments.length === 0 ? getIdentityAnswer(latestUserMessage) : null;
   if (identityAnswer) {
     return respondDeterministically(identityAnswer, { billing: null }, "identity_question");
   }

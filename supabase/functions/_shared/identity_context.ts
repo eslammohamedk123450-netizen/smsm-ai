@@ -100,44 +100,11 @@ export function getSulyProductAnswer(text: string): string | null {
 }
 
 /**
- * A greeting on its own, with or without her name in front of it.
- *
- * A greeting is not a request, and answering it from the model means answering it from whatever
- * memory retrieval happened to return: the first message of the evening was met with a description
- * of one of the company's products. The reply is fixed, short, and needs no model call at all.
- */
-const GREETING_OPENER =
-  /^(?:السلام عليكم|سلام عليكم|مساء الخير|مساء النور|مساء الفل|مساء الورد|صباح الخير|صباح النور|صباح الفل|اهلا وسهلا|اهلا|اهلين|هلا|مرحبا|هاي|سلام|hello|hi|hey)(?=\s|$)/iu;
-const HOW_ARE_YOU =
-  /^(?:عامله ايه الاخبار|عامل ايه الاخبار|ايه الاخبار|اي الاخبار|اي اخبار|اخبار ايه|الاخبار ايه|ايه اخبارك|اخبارك ايه|اخبارك|عامله ايه|عامل ايه|ازيك|ازي حالك|ازي اخبارك|كيف حالك|كيفك|كيف الحال|how are you|how s it going|how is it going|whats up|what is up|what s up)(?=\s|$)/iu;
-const NAME_PREFIX = /^(?:يا\s+)?(?:سولينا|سولي|solina)(?=\s|$)[\s,،]*/iu;
-const NAME_SUFFIX = /[\s,،]*(?:يا\s+)?(?:سولينا|سولي|solina)$/iu;
-
-function cairoHour(now: Date): number {
-  try {
-    const formatted = new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Africa/Cairo",
-      hour: "2-digit",
-      hour12: false,
-    }).format(now);
-    const parsed = Number.parseInt(formatted, 10);
-    return Number.isFinite(parsed) ? parsed % 24 : 12;
-  } catch {
-    return 12;
-  }
-}
-
-/**
- * The reply to a message that is nothing but a greeting, or null when the message asks for anything
- * at all. Anything left over after the greeting words means it was a request, and it goes on.
- */
-/**
  * The channel's own note, appended to a turn it is not sure it heard right.
  *
  * A voice note reaches the router as its transcript plus a bracketed line asking the model to
- * confirm before acting. That line is not part of what the person said, so it must not decide
- * whether the message was a greeting: a greeting he spoke out loud was answered from memory
- * because of it.
+ * confirm before acting. That line is not part of what the person said, so it must not decide what
+ * the turn is: it is stripped wherever the words themselves are read.
  */
 const CHANNEL_NOTE = /\s*\[(?:ملاحظة من القناة|note from the channel)[^\]]*\]\s*$/iu;
 
@@ -153,7 +120,8 @@ export function withoutChannelNotes(text: string): string {
 
 /**
  * True when the channel itself flagged the transcript as uncertain. The note is not something the
- * person said, so a turn that carries one is not a reliable basis for remembering him.
+ * person said, so a turn that carries one is not a reliable basis for remembering him, and it must
+ * not take a canned answer a typed turn would not get.
  */
 export function carriesChannelNote(text: string): boolean {
   return withoutChannelNotes(text) !== text.trim();
@@ -164,46 +132,16 @@ export function carriesChannelNote(text: string): boolean {
  *
  * The note the channel appends asks the model to confirm before acting; on its own it also let a
  * casual hello be answered from retrieved memory, which came back as a description of one of the
- * company's products. This line closes that: ask, or greet, and never recite.
+ * company's products. This line closes that: ask, or answer him warmly, and never recite.
  */
 export function doubtfulTranscriptDirective(text: string): string | null {
   if (!carriesChannelNote(text)) return null;
   return [
     "الرسالة دي تفريغ صوتي مش مؤكد إنه سمع صح.",
     "لو الكلام مش واضح، اسأله «قصدك كذا؟» واستنى ردّه قبل أي تنفيذ.",
-    "لو هي مجرد تحية أو كلام عابر، ردّ بتحية أو كلام عادي.",
+    "لو هي مجرد تحية أو كلام عابر، ردّ عليه بتحية أو كلام طبيعي دافي زي أي رسالة تانية.",
     "متوصفش نفسك ولا منتجات التطبيق، ومتسردش أي معلومة عن صاحب الحساب كأنها رد على سؤاله.",
   ].join("\n");
-}
-
-export function getGreetingAnswer(text: string, hourInCairo?: number): string | null {
-  let rest = normalizeQuickReply(withoutChannelNotes(text))
-    .replace(/[!?؟.,،؛;:~]+/gu, " ")
-    .replace(/\s+/gu, " ")
-    .trim();
-  if (!rest || rest.length > 60) return null;
-  rest = rest.replace(NAME_PREFIX, "").trim();
-  let sawGreeting = false;
-  let sawHowAreYou = false;
-  for (let index = 0; index < 3; index += 1) {
-    const opener = GREETING_OPENER.exec(rest);
-    if (opener) {
-      sawGreeting = true;
-      rest = rest.slice(opener[0].length).replace(/^[\s,،]+/u, "");
-      continue;
-    }
-    const howAreYou = HOW_ARE_YOU.exec(rest);
-    if (howAreYou) {
-      sawHowAreYou = true;
-      rest = rest.slice(howAreYou[0].length).replace(/^[\s,،]+/u, "");
-      continue;
-    }
-    break;
-  }
-  if ((!sawGreeting && !sawHowAreYou) || rest.replace(NAME_SUFFIX, "").trim().length > 0) return null;
-  if (!sawGreeting) return "الحمد لله تمام 😊 وإنت عامل إيه؟";
-  const hour = typeof hourInCairo === "number" ? hourInCairo % 24 : cairoHour(new Date());
-  return hour >= 4 && hour < 12 ? "صباح النور ☀️ إيه الأخبار؟" : "مساء النور 🌙 إيه الأخبار؟";
 }
 
 export function isIdentityQuestion(text: string): boolean {

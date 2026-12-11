@@ -6,7 +6,6 @@ import {
   CREATOR_ANSWER_TEXT,
   carriesChannelNote,
   doubtfulTranscriptDirective,
-  getGreetingAnswer,
   withoutChannelNotes,
   getIdentityAnswer,
   getSulyProductAnswer,
@@ -34,43 +33,17 @@ test("she knows her own name and is not one of the company's products", () => {
   assert.equal(context.systemPrompt.includes("أنت SULY"), false);
 });
 
-test("a greeting on its own gets a greeting, and a request is never swallowed", () => {
-  assert.ok(getGreetingAnswer("سولينا مساء الخير عاملة ايه الاخبار", 20)?.includes("مساء النور"));
-  assert.ok(getGreetingAnswer("مساء الخير", 20)?.includes("مساء النور"));
-  assert.ok(getGreetingAnswer("صباح الخير يا سولينا", 9)?.includes("صباح النور"));
-  assert.ok(getGreetingAnswer("ازيك", 9)?.includes("الحمد لله"));
-  assert.ok(getGreetingAnswer("السلام عليكم", 9));
-  assert.equal(getGreetingAnswer("مساء الخير، ابعت إيميل لسامي", 20), null);
-  assert.equal(getGreetingAnswer("سولينا اعملي جدول مذاكرة", 20), null);
-  assert.equal(getGreetingAnswer("من أنت؟", 20), null);
-  assert.equal(getGreetingAnswer("اقرأ آخر إيميل في الجيميل", 20), null);
-});
-
-test("the how-are-you forms he actually uses are greetings too", () => {
-  // Typed at 19:35 and spoken at 19:35: neither took the greeting path, because the list only had
-  // "ايه الاخبار" with the ه. The text turn got a lucky model answer; the voice turn, which carries
-  // the channel's doubt note, was answered from retrieved memory.
-  for (const said of ["اي الاخبار", "أي الأخبار؟", "اخبارك ايه", "إيه أخبارك", "ايه اخبارك", "ازي اخبارك"]) {
-    assert.equal(getGreetingAnswer(said, 20), "الحمد لله تمام 😊 وإنت عامل إيه؟", said);
-  }
-  // Still not a greeting when it carries a request.
-  assert.equal(getGreetingAnswer("اي الاخبار، ابعت إيميل لسامي", 20), null);
-  assert.equal(getGreetingAnswer("اخبارك ايه في المشروع اللي بعته", 20), null);
-});
-
 test("a doubtful transcript is marked, and is told to ask instead of reciting", () => {
   const note = "\n\n[ملاحظة من القناة: الرسالة دي جاية من تسجيل صوتي والتفريغ مش مؤكد (ثقة 62%). لو مش متأكد إنك سمعت صح، اسأله «قصدك كذا؟» واستنى ردّه، ومتنفذش أي حاجة قبل ما يأكد.]";
   assert.equal(carriesChannelNote("مساء الخير"), false);
   assert.equal(carriesChannelNote("مساء الخير" + note), true);
+  assert.equal(withoutChannelNotes("مساء الخير" + note), "مساء الخير");
   assert.equal(doubtfulTranscriptDirective("اقرأ آخر إيميل"), null);
   const directive = doubtfulTranscriptDirective("حاجة مش مفهومة" + note);
   assert.ok(directive);
-  // The three things the model must not do with an uncertain transcript.
   assert.ok(directive.includes("قصدك كذا"));
   assert.ok(directive.includes("متوصفش نفسك"));
   assert.ok(directive.includes("منتجات التطبيق"));
-  // And a greeting with the note on it is still answered as a greeting, not as a request.
-  assert.equal(getGreetingAnswer("اي الاخبار" + note, 20), "الحمد لله تمام 😊 وإنت عامل إيه؟");
 });
 
 test("Agent guidance reflects the actual execution mode", () => {
@@ -179,14 +152,3 @@ test("the component blocks the surface renders as cards are still asked for", ()
   }
 });
 
-test("a spoken greeting still lands, with the channel's doubt note on it", () => {
-  const spoken = "سولينا مساء الخير عاملة ايه الاخبار";
-  const noted = `${spoken}\n\n[ملاحظة من القناة: الرسالة دي جاية من تسجيل صوتي والتفريغ مش مؤكد (ثقة 0.4)]`;
-  assert.equal(withoutChannelNotes(noted), spoken);
-  assert.ok(getGreetingAnswer(noted, 20)?.includes("مساء النور"));
-  assert.ok(getGreetingAnswer(spoken, 20)?.includes("مساء النور"));
-  // A note on a real request changes nothing about it.
-  const request = "ابعت إيميل لسامي\n\n[ملاحظة من القناة: التفريغ مش مؤكد]";
-  assert.equal(withoutChannelNotes(request), "ابعت إيميل لسامي");
-  assert.equal(getGreetingAnswer(request, 20), null);
-});
