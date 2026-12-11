@@ -2,7 +2,7 @@
 // call (summaries, extraction, CV writing). Keys come from the Vault through the same RPC the
 // router uses; nothing is hard-coded and no provider is preferred over another.
 
-import { applyEgyptianPersona, EGYPTIAN_REPAIR_INSTRUCTION, needsEgyptianRepair, normalizeEgyptianWording } from "../../../_shared/egyptian_persona.ts";
+import { acceptEgyptianRepair, applyEgyptianPersona, EGYPTIAN_REPAIR_INSTRUCTION, needsEgyptianRepair, normalizeEgyptianWording } from "../../../_shared/egyptian_persona.ts";
 
 export interface CompletionOptions {
   messages: Array<{ role: "system" | "user" | "assistant"; content: string }>;
@@ -136,10 +136,7 @@ async function repairEgyptianAnswer(
     const text = payload?.choices?.[0]?.message?.content;
     if (typeof text !== "string" || !text.trim()) return null;
     const candidate = text.trim();
-    if (needsEgyptianRepair(candidate)) return null;
-    // A repair that loses half the answer is not a repair.
-    if (candidate.length < answer.length * 0.5) return null;
-    return candidate;
+    return acceptEgyptianRepair(candidate, answer) ? candidate : null;
   } catch {
     return null;
   }

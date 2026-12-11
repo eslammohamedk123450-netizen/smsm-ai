@@ -3,6 +3,7 @@ import {
   detectEgyptianDrift,
   egyptianDriftSentences,
   needsEgyptianRepair,
+  acceptEgyptianRepair,
   normalizeEgyptianWording,
   EGYPTIAN_PERSONA_LAYER,
   EGYPTIAN_PERSONA_MARKER,
@@ -196,4 +197,23 @@ Deno.test("wording: a price sentence keeps a verb in it", () => {
 Deno.test("wording: an Egyptian answer passes through untouched", () => {
   const answer = "بص، خلص الشغل الأول وبعدها نروح نشرب حاجة. الشغل مش هيطير.";
   assert(normalizeEgyptianWording(answer) === answer, "nothing to fix means nothing changes");
+});
+
+// Row 33 of the failure matrix: one repair, and only if the guard says it reads better. A repair
+// that still drifted, came back empty, or lost half the answer leaves the original standing.
+Deno.test("a repair is kept only when it passes the guard, and dropped when it does not", () => {
+  const original = "البطاقة وصلت خلاص، وخد بالك إن الرصيد اللي فيها بيتجدد كل شهر لوحد ما تسأل.";
+  const good = "البطاقة وصلت خلاص، وخد بالك إن الرصيد اللي فيها بيتجدد كل شهر لوحده من غير ما تسأل.";
+  assert(acceptEgyptianRepair(good, original), "a repair that reads Egyptian is kept");
+
+  // The formal paragraph the guard already knows how to flag: a repair that comes back like this
+  // is worse than the answer it was meant to fix.
+  const stillFormal = "بص يا صاحبي، خلينا نتفق على حاجة. يجب عليك أن تراجع المستندات المطلوبة، حيث أن تقديمها في الموعد المحدد يضمن لك الحصول على الخدمة. وبعد كده قولي ظهرلك إيه.";
+  assert(!acceptEgyptianRepair(stillFormal, original), "a repair that still drifted is dropped");
+
+  const half = "البطاقة وصلت.";
+  assert(!acceptEgyptianRepair(half, original), "a repair that loses most of the answer is dropped");
+
+  assert(!acceptEgyptianRepair("", original), "an empty repair is dropped");
+  assert(!acceptEgyptianRepair("   ", original), "a blank repair is dropped");
 });
