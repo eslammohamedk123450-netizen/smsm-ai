@@ -22,8 +22,7 @@ const LINK_TERMS = /https?:\/\/[^\s<>"')\]]+/iu;
 // list at all, or sends one and lets a made-up summary stand, because the guard below only fires
 // when this function says the turn needed work.
 const MAIL_TERMS = /(إيميل|ايميل|إيميلات|ايميلات|بريد|بريدي|إنبوكس|انبوكس|inbox|مرفقات|مرفق|مسودة|مسودات)/iu;
-const ACTION_VERBS = /(اعمل|أعمل|اعملي|نفّذ|نفذ|جهّز|جهز|حضّر|حضر|سوّي|سوي|أنشئ|انشئ|أنشأ|طلع\s*لي|هات\s*لي|ابعت\s*لي|create|make|generate|build|draft|prepare)/iu;
-
+const ACTION_VERBS = /(اعمل|أعمل|اعملي|اعملولي|نفّذ|نفذ|جهّز|جهز|حضّر|حضر|سوّي|سوي|أنشئ|انشئ|أنشأ|صمم|ولّد|ولد|توليد|انتج|أنتج|ركّب|برمج|اكتب\s*لي|طلع\s*لي|هات\s*لي|ابعت\s*لي|create|make|generate|build|draft|prepare|design|produce)/iu;
 /** True when the message asks for work a skill, a file or a connector has to do. */
 export function needsToolWork(message: string): boolean {
   const text = typeof message === "string" ? message.trim() : "";
