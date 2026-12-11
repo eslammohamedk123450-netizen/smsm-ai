@@ -16,20 +16,24 @@
 const FIRST_PERSON = /(?:^|[\s،.])(?:أنا|انا|عايز|عاوز|محتاج|بحب|حب|قررت|بدأت|بدات|بشتغل|شغال|ناوي|ناوى|بفكر|فكرت|خطط|مشروعي|شركتي|مراتي|ولادي|أمي|امي|أبويا|ابويا|صاحبي|مديري)/u;
 const PURE_QUESTION = /^[\s]*(?:ايه|إيه|ليه|ازاي|إزاي|امتى|إمتى|فين|مين|هل|كام|ينفع|ممكن)\b/u;
 
-/** Acknowledgements and fillers carry no fact, whatever their length. */
-const ACK = /^(?:ايوه|أيوه|ايوة|تمام|ماشي|خلاص|اوك|أوك|طيب|حاضر|بص|طب|يعني|اه|أه|لأ|لا)[\s،.,!]/u;
+/**
+ * Acknowledgements and fillers carry no fact, whatever their length.
+ * "ايوه تمام خلاص انا موافق على كده" is an agreement: strip the filler words one by
+ * one and what is left is nothing worth a model call.
+ */
+const ACK_WORDS = /^(?:ايوه|أيوه|ايوة|تمام|ماشي|خلاص|اوك|أوك|طيب|حاضر|بص|طب|يعني|اه|أه|لأ|لا)[\s،.,!]*/u;
 
 export function shouldDistill(message: string): boolean {
-  const text = String(message ?? "").trim();
+  let text = String(message ?? "").trim();
   if (text.length < 25) return false;
-  if (ACK.test(text)) {
-    // "ايوه تمام خلاص انا موافق على كده" is an agreement, not a fact: once the
-    // acknowledgement words are removed there is nothing left worth a model call.
-    const rest = text.replace(/^(?:ايوه|أيوه|ايوة|تمام|ماشي|خلاص|اوك|أوك|طيب|حاضر|بص|طب|يعني|اه|أه)[\s،.,!]*/u, "").trim();
-    if (rest.length < 20) return false;
-  }
   if (text.length > 4000) return false;
   if (PURE_QUESTION.test(text)) return false;
+  while (ACK_WORDS.test(text)) {
+    const stripped = text.replace(ACK_WORDS, "").trim();
+    if (stripped === text) break;
+    text = stripped;
+  }
+  if (text.length < 20) return false;
   return FIRST_PERSON.test(text);
 }
 
