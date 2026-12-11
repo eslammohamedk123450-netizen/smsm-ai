@@ -1319,8 +1319,10 @@ async function handleRequest(req: Request): Promise<Response> {
 
   // The 19-message history a client sends is most of a hello's 6,800 input tokens. A short social
   // turn keeps the last four, which is all a hello needs.
-  if (shortSocialTurn && messages.length > 2) {
-    messages.splice(0, messages.length - 2);
+  // Following the thread matters more than the tokens a few more messages cost: a short turn keeps
+  // the last ten, and the saving comes from the reference blocks instead.
+  if (shortSocialTurn && messages.length > 10) {
+    messages.splice(0, messages.length - 10);
   }
   const requestedConnector = executionMode === "agent" && !internalBrainCall ? detectedConnectorRequest : null;
   const requestedMultiReadToolkits = executionMode === "agent" && !internalBrainCall ? detectedMultiReadToolkits : null;
@@ -6291,7 +6293,36 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     const collected = await collectCandidate(winner, maxOutputChars, req.signal);
     const rawContent = collected.content + (collected.reason ? outputGuardNotice(collected.reason) : "");
     if (!rawContent.trim()) throw new Error("model returned no safe response text");
-    let content = (await finalizeFileReply(rawContent, latestUserMessage, supabase, user.id)).text;
+    // One tool, on the chat turn itself: she asks for the connection state in her own words by
+    // leaving the marker in her draft, the router runs it and hands the result back for a second
+    // and final reply. A greeting that never asks pays nothing but the one prompt line.
+    let chatContent = rawContent;
+    const chatToolAsk = /\[tool:\s*connected_app\.status\s*\]/iu.test(chatContent);
+    if (chatToolAsk) {
+      chatContent = chatContent.replace(/\[tool:\s*connected_app\.status\s*\]/giu, "").trim();
+      let toolResult = "unavailable";
+      try {
+        const toolApiKey = await readComposioApiKey(supabase);
+        const toolStatus = await getComposioConnectionStatus(toolApiKey, user.id);
+        const unconnected = (["gmail", "googledrive", "github"] as ComposioToolkitKey[]).find((key) => !toolStatus[key]?.connected) ?? null;
+        const toolLink = unconnected ? await freshConnectLink(toolApiKey, unconnected, user.id) : null;
+        toolResult = JSON.stringify({
+          gmail: toolStatus.gmail,
+          googledrive: toolStatus.googledrive,
+          github: toolStatus.github,
+          connect_app: unconnected,
+          connect_url: toolLink,
+        });
+      } catch {
+        toolResult = "unavailable";
+      }
+      const followUp = await askPlainly(
+        [winner],
+        `نتيجة الأداة connected_app.status: ${toolResult}\n\nاكتب ردك النهائي له بالمصري في سطرين على الأكثر: حالة الاتصال، واللينك لو موجود (اكتبه زي ما هو)، وإنك بعد الربط تقدر تقرأ وتلخص مش تبعت. لو النتيجة unavailable قول إنك مش قادرة تشوف حالة الاتصال دلوقتي.`,
+      );
+      if (followUp) chatContent = followUp;
+    }
+    let content = (await finalizeFileReply(chatContent, latestUserMessage, supabase, user.id)).text;
     // A canned refusal is not an answer. It is settled before it is stored, billed or shown, so the
     // model's own sentence never becomes the reply.
     const refusal = await guardRefusalTurn({
