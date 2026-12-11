@@ -88,6 +88,11 @@ jobs:
           print(f"Verified single production export with {len(scripts)} JavaScript bundles.")
           PY
 
+      # solina.suly.cloud serves the Solina site, not the app build. The app export above is
+      # still built and verified on every deploy; only the page published at the root changes.
+      - name: Publish the Solina site at the site root
+        run: cp marketing/solina/index.html site/index.html
+
       - name: Preserve bundles referenced by previously cached clients
         env:
           GH_TOKEN: ${{ github.token }}
