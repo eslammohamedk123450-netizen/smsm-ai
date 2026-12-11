@@ -490,6 +490,8 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
     var email = (session && session.user && session.user.email) || null;
     var tg = data.tg || {};
 
+    var CLOCK = '<svg class="li" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.6"/><path d="M12 7.6v4.9l3.1 1.9"/></svg>';
+
     var contactRows = [];
     contactRows.push(
       '<button class="row" data-act="tg">'
@@ -539,6 +541,24 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
       + valueLine(email) + '</span>'
       + '</div>'
     );
+    /* When this session started, taken from the sign-in itself rather than invented. */
+    var lastIn = session && session.user && session.user.last_sign_in_at;
+    var when = '';
+    if (lastIn) {
+      try {
+        when = new Date(lastIn).toLocaleString('ar-EG', {
+          day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit'
+        });
+      } catch (e) { when = ''; }
+    }
+    fieldRows.push(
+      '<div class="row">'
+      + '<span class="li-wrap">' + CLOCK + '</span>'
+      + '<span class="t" dir="rtl"><span class="k">آخر دخول</span>'
+      + (when ? '<span class="v">' + esc(when) + '</span>' : '<span class="v">مش معروف</span>')
+      + '</span>'
+      + '</div>'
+    );
 
     var loginRows = (data.vault || []).map(loginRow);
     if (S.note && S.noteAt === 'vault') loginRows.unshift(noteLine(S.note));
@@ -560,6 +580,7 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
     if (PAGE === 'account') {
       out += section('كونتاكت سولينا', contactRows);
       out += section('معلومات الحساب', fieldRows, { cls: 'fields' });
+      out += '<div class="panel" dir="rtl"><button class="danger" id="signOutRow">تسجيل الخروج</button></div>';
     } else if (PAGE === 'logins') {
       out += section('تسجيلات الدخول', loginRows, { plus: 'addLogin', cls: 'logins' });
     } else if (PAGE === 'invites') {
@@ -568,6 +589,9 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
       out += section('الناس اللي معاك', peopleRows(data), { cls: 'people' });
     }
     root.innerHTML = out;
+
+    var signOutRow = document.getElementById('signOutRow');
+    if (signOutRow) signOutRow.addEventListener('click', function () { signOutNow(); });
 
     /* --- telegram --- */
     var tgRow = root.querySelector('[data-act="tg"]');
