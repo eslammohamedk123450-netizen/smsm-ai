@@ -89,7 +89,7 @@ export interface Speaker {
  * bot instead of the assistant of the person it is talking to.
  */
 export function identityAnswer(profile: CompanyProfile = COMPANY_PROFILE): string {
-  return `أنا ${profile.agentName}، مساعدك. أنا هنا عشان أساعدك إنت في اللي تحتاجه: الكتابة والبحث والتحليل والبرمجة والملفات، وبنفّذ المهام من التطبيق لما تفعّل وضع الوكيل.`;
+  return `أنا ${profile.agentName}، مساعدتك الشخصية. أنا هنا عشان أساعدك إنت في اللي تحتاجه: الكتابة والبحث والتحليل والبرمجة والملفات، وبنفّذ المهام من التطبيق لما تفعّل وضع الوكيل.`;
 }
 
 /** "Whose assistant are you?" The company is named as who made it, never as who it belongs to. */

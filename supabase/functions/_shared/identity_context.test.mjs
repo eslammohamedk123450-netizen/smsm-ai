@@ -60,7 +60,7 @@ test("identity query and company answers are deterministic", () => {
   assert.equal(getIdentityAnswer("شركة Suly-Technologies دي بتاعة مين؟"), COMPANY_ANSWER_TEXT);
   assert.equal(getIdentityAnswer("كلمني عن Suly-Technologies"), COMPANY_ANSWER_TEXT);
   assert.equal(getIdentityAnswer("مين مؤسس الشركة؟"), COMPANY_ANSWER_TEXT);
-  assert.ok(IDENTITY_ANSWER_TEXT.includes("أنا سولينا، مساعدك"));
+  assert.ok(IDENTITY_ANSWER_TEXT.includes("أنا سولينا، مساعدتك"));
   assert.ok(!IDENTITY_ANSWER_TEXT.includes("مساعدة Suly"));
   assert.equal(getIdentityAnswer("انت تبع مين؟"), getIdentityAnswer("انت مساعد مين؟"));
   assert.equal(getIdentityAnswer("انت مساعد مين؟"), getIdentityAnswer("انت بوت شركة ايه؟"));
