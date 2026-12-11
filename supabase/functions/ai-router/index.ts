@@ -1313,7 +1313,14 @@ async function handleRequest(req: Request): Promise<Response> {
   let selectedProfileKey: string | null = null;
   const maxOutputChars = outputLimitForRequest(mind.intent, latestUserMessage, maxTokens);
   const streamRequested = body.stream === true;
-  const identityContext = buildSulyIdentityContext(executionMode === "agent", { isOwner: speakerIsOwner, name: profile.full_name ?? null });
+  // Character and the behaviour rules always travel; the product facts, the feature guidance and the
+  // visual blocks load only for a turn that could need them. A hello does not carry reference
+  // material: the split is worth ~1,590 tokens on every short turn.
+  const identityContext = buildSulyIdentityContext(
+    executionMode === "agent",
+    { isOwner: speakerIsOwner, name: profile.full_name ?? null },
+    { withReference: !shortSocialTurn },
+  );
   const userMetadata = identityContext.userMetadata;
   let systemPrompt = identityContext.systemPrompt;
   let workspaceId: string | null = null;
