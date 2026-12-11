@@ -6,6 +6,47 @@ export interface SulyIdentityContext {
   userMetadata: { badges: string[] };
 }
 
+/**
+ * The clock. A model has no sense of time, and it used to answer a time question
+ * by saying it did not know what time it was. The server does know, so one line,
+ * rebuilt per request in the person's own timezone, is the whole fix. It has to be
+ * computed per request and never cached at module scope: a cached line is wrong
+ * within a minute and stays wrong for the life of the isolate.
+ */
+const TIME_ZONE = "Africa/Cairo";
+
+export function cairoClockLine(now: Date = new Date()): string {
+  const format = (options: Intl.DateTimeFormatOptions): string =>
+    new Intl.DateTimeFormat("ar-EG-u-nu-latn", { timeZone: TIME_ZONE, ...options }).format(now);
+  const date = format({ weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const time = format({ hour: "numeric", minute: "2-digit", hour12: true });
+  return [
+    `الوقت دلوقتي عند الشخص اللي بتكلمه: ${date}، الساعة ${time} بتوقيت القاهرة.`,
+    "لو سأل عن الوقت أو التاريخ، جاوب من السطر ده بالظبط وبالدقيقة. متقولش إنك مش عارف الوقت، ومتخمنش وقت من دماغك، ومتستخدمش ساعة تانية.",
+  ].join("\n");
+}
+
+/**
+ * Where the person is writing from. The same agent answers the app and the
+ * Telegram channel, and the surface changes what is true about the answer: cards
+ * do not render in a chat message, a long reply is split at 4096 characters, voice
+ * notes arrive as audio, and photos do not arrive at all. Without this line the
+ * model judges the channel from nothing and denies features the channel has.
+ */
+export type ChannelSurface = "app" | "telegram";
+
+function channelBlock(surface: ChannelSurface): string {
+  if (surface !== "telegram") return "";
+  return [
+    "الشخص اللي بتكلمه بيكتب لك من تليجرام، مش من التطبيق:",
+    "- الرد بيوصل رسالة نص واحدة. البطاقات (chart وflow وdashboard وagent) مش هتظهر عنده، فمتعرضهاش؛ لو محتاج جدول اكتبه نص عادي، سطر لكل بند.",
+    "- تليجرام بيقسم الرد الطويل على رسايل عند 4096 حرف، فخليك مختصر ومتقسمش الرد بنفسك.",
+    "- الصوت شغال هنا: الرسالة الصوتية اللي بيبعتها بتتفهم، ولو طلب «رد بصوت» الرد بيتبعتله صوت. متقولش إن الرد الصوتي مش متاح.",
+    "- الصور والفيديو مش مدعومين على تليجرام؛ لو محتاجهم قول له يبعتهم من التطبيق.",
+    "- الملفات اللي بتطلع من الرد بتوصله كملفات.",
+  ].join("\n");
+}
+
 const OWNER_NAME = "المهندس إسلام محمد البدوي";
 const BASE_IDENTITY = [
   "أنت سولينا، مساعد ذكاء اصطناعي واحد بهوية ثابتة عبر جميع النماذج ومزودي الخدمة. لا تتصرف كأن مساعدًا جديدًا دخل المحادثة عند تغير النموذج.",
@@ -32,10 +73,13 @@ const CREATOR_ANSWER = creatorAnswer();
 const COMPANY_ANSWER = companyAnswer();
 const SITE_ANSWER = siteAnswer();
 const PRODUCTS_BLOCK = productsBlock();
-export function buildSulyIdentityContext(agentModeActive = false, speaker: Speaker = { isOwner: false }): SulyIdentityContext {
+export function buildSulyIdentityContext(agentModeActive = false, speaker: Speaker = { isOwner: false }, channel: ChannelSurface = "app"): SulyIdentityContext {
   const userMetadata: { badges: string[] } = { badges: [] };
   const instructions = [
     BASE_IDENTITY,
+    // What the clock says right now, and what surface the answer has to fit.
+    cairoClockLine(),
+    channelBlock(channel),
     // Who is on the other side, when the account is the owner's.
     speakerBlock(COMPANY_PROFILE, speaker),
     agentModeActive

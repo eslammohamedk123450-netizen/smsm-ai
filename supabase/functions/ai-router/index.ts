@@ -8,7 +8,7 @@ import { prepareAgentMemory, saveAgentMemory } from "./agent/memory.ts";
 import { activationOutcomeMessage, parseActivationCommand, shouldReportActivationFailure } from "../_shared/activation_command.ts";
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "../_shared/feature_flags.ts";
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
-import { buildSulyIdentityContext, getIdentityAnswer, getSulyProductAnswer, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
+import { buildSulyIdentityContext, getIdentityAnswer, getSulyProductAnswer, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER, type ChannelSurface } from "../_shared/identity_context.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks } from "../_shared/user_identity.ts";
@@ -975,12 +975,18 @@ async function handleRequest(req: Request): Promise<Response> {
     if (!state || state.lease_valid !== true) throw new Error("agent_worker_lease_lost");
     return state.cancel_requested === true;
   };
+  // Which surface the person is writing from. The Telegram channel calls this same
+  // function and sends no channel field, but it names every conversation it opens
+  // "تليجرام · …", and this read already happens for access control, so the title
+  // costs no extra round-trip. Anything unrecognised is the app.
+  let channelSurface: ChannelSurface = "app";
   if (conversationId) {
     if (!uuidPattern.test(conversationId)) return jsonResponse({ error: "conversation_id must be a valid UUID." }, 400);
     const { data: conversation, error: conversationError } = await supabase
-      .from("suly_conversations").select("id").eq("id", conversationId).eq("user_id", user.id).maybeSingle();
+      .from("suly_conversations").select("id,title").eq("id", conversationId).eq("user_id", user.id).maybeSingle();
     if (conversationError) return jsonResponse({ error: "Could not validate conversation access." }, 500);
     if (!conversation) return jsonResponse({ error: "Conversation not found or access denied." }, 404);
+    if (typeof conversation.title === "string" && conversation.title.includes("تليجرام")) channelSurface = "telegram";
   }
 
   const messages: ChatMessage[] = [];
@@ -1287,7 +1293,7 @@ async function handleRequest(req: Request): Promise<Response> {
   let selectedProfileKey: string | null = null;
   const maxOutputChars = outputLimitForRequest(mind.intent, latestUserMessage, maxTokens);
   const streamRequested = body.stream === true;
-  const identityContext = buildSulyIdentityContext(executionMode === "agent", { isOwner: speakerIsOwner, name: profile.full_name ?? null });
+  const identityContext = buildSulyIdentityContext(executionMode === "agent", { isOwner: speakerIsOwner, name: profile.full_name ?? null }, channelSurface);
   const userMetadata = identityContext.userMetadata;
   let systemPrompt = identityContext.systemPrompt;
   let workspaceId: string | null = null;
