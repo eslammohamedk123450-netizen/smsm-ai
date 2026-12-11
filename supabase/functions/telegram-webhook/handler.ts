@@ -40,7 +40,7 @@ import {
 import { telegramBotUrl } from "./linking.ts";
 import type { SessionProvider } from "./session.ts";
 import type { Speech } from "./speech.ts";
-import { wantsVoice } from "./speech.ts";
+import { STT_CONFIDENT, wantsVoice } from "./speech.ts";
 import type { ChatMessageRow, LinkRecord, TelegramStore } from "./store.ts";
 import type { FetchLike, TelegramClient } from "./telegram_api.ts";
 import { type ParsedUpdate, parseUpdate } from "./updates.ts";
@@ -392,7 +392,7 @@ export function createHandler(
     chatId: number,
     telegramUserId: number,
     message: string,
-    options: { replyToMessageId?: number } = {},
+    options: { replyToMessageId?: number; agentMessage?: string } = {},
   ): Promise<void> {
     let conversationId = await ensureConversation(link, chatId, message);
     const history: ChatMessageRow[] = await store.recentMessages(
@@ -413,7 +413,7 @@ export function createHandler(
         conversationId,
         userMessageId,
         history,
-        message,
+        message: options.agentMessage ?? message,
       },
     );
 
@@ -441,7 +441,7 @@ export function createHandler(
           conversationId,
           userMessageId,
           history: [],
-          message,
+          message: options.agentMessage ?? message,
         },
       );
     }
@@ -559,6 +559,14 @@ export function createHandler(
       () =>
         answer(link, chatId, update.telegramUserId as number, heard.text, {
           replyToMessageId: update.messageId ?? undefined,
+          // The stored message stays exactly what he said. Only the turn the
+          // router sees carries the doubt, so a low-confidence transcript is
+          // confirmed before anything is acted on.
+          agentMessage: heard.confidence !== null && heard.confidence < STT_CONFIDENT
+            ? `${heard.text}\n\n[ملاحظة من القناة: الرسالة دي جاية من تسجيل صوتي والتفريغ مش مؤكد (ثقة ${
+              Math.round(heard.confidence * 100)
+            }%). لو مش متأكد إنك سمعت صح، اسأله «قصدك كذا؟» واستنى ردّه، ومتنفذش أي حاجة قبل ما يأكد.]`
+            : undefined,
         }),
     );
   }

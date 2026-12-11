@@ -18,6 +18,32 @@ export const STT_MODEL = "nova-3";
 export const STT_LANGUAGE = "ar";
 export const STT_TIMEOUT_MS = 45_000;
 
+/**
+ * The words this channel hears wrong when nothing tells the engine they exist.
+ * Nova-3's keyterm prompting boosts up to 100 terms and needs no training; the
+ * owner heard "سولينا" come back as "سوولينا" and "قوليلي بحبك" as "قوليلي لي بحبك",
+ * which is the classic symptom of a transcriber with no keyterms at all.
+ * Plain terms only: the parameter takes no weights and no comma-separated list.
+ */
+export const STT_KEYTERMS = [
+  "سولينا",
+  "Solina",
+  "إسلام",
+  "سمسم",
+  "رفيق",
+  "رفيقة",
+  "سولي",
+  "استوديو",
+  "سوميجا",
+  "Somega",
+] as const;
+
+/**
+ * Below this, the transcript is a guess and the channel says so instead of
+ * acting on it. A misheard request that gets executed is worse than a question.
+ */
+export const STT_CONFIDENT = 0.85;
+
 export const TTS_MODEL = "eleven_multilingual_v2";
 /**
  * A female ElevenLabs voice that speaks Arabic through the multilingual model.
@@ -186,6 +212,7 @@ export function createSpeech(deps: SpeechDeps): Speech {
       smart_format: "true",
       punctuate: "true",
     });
+    for (const term of STT_KEYTERMS) query.append("keyterm", term);
     let response: Response;
     // A fresh ArrayBuffer: the request body type does not accept a view over
     // shared memory, and the bytes are already ours to copy.
