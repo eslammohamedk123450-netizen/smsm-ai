@@ -4,7 +4,8 @@ import { corsHeadersForRequest } from "../_shared/cors.ts";
 import { buildAgentUsageLedgerRecord } from "./agent_usage_ledger.ts";
 import { persistAssistantText } from "./agent/assistant_message_store.ts";
 import { settleCreditHold } from "./agent/credit_settlement.ts";
-import { prepareAgentMemory, saveAgentMemory } from "./agent/memory.ts";
+import { embedForMemory, prepareAgentMemory, saveAgentMemory } from "./agent/memory.ts";
+import { DISTILL_SYSTEM_PROMPT, buildDistillUser, parseDistilledFact, shouldDistill } from "./agent/distill_memory.ts";
 import { activationOutcomeMessage, parseActivationCommand, shouldReportActivationFailure } from "../_shared/activation_command.ts";
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "../_shared/feature_flags.ts";
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
@@ -2388,6 +2389,40 @@ async function handleRequest(req: Request): Promise<Response> {
       return null;
     }
   };
+  // One question to one model, with its own messages: no conversation, no tools,
+  // a short answer and a short timeout. Used for the memory distiller.
+  const askStandalone = async (
+    pool: Candidate[],
+    system: string,
+    user: string,
+    timeoutMs: number,
+    maxTokens: number,
+  ): Promise<string | null> => {
+    const base = pool[0];
+    if (!base) return null;
+    try {
+      const standalone: Candidate = {
+        ...base,
+        requestMessages: providerMessagesForModel(
+          [{ role: "system", content: system }, { role: "user", content: user }],
+          [],
+        ),
+        temperature: 0.2,
+        maxTokens,
+      };
+      const ready = await firstReady([standalone], timeoutMs, recordAttempt, countModelStarts, req.signal);
+      if (!ready) return null;
+      try {
+        const collected = await collectCandidate(ready, 400, req.signal);
+        return collected.content.trim() || null;
+      } finally {
+        ready.cleanup();
+      }
+    } catch {
+      return null;
+    }
+  };
+
   const workerCandidates = makeCandidates(orderedWorkerModels);
   const reviewerCandidates = makeCandidates(orderedReviewerModels);
   const summarizerCandidates = makeCandidates(orderedSummarizerModels);
@@ -5622,6 +5657,30 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
 
   // Every successful answer feeds the three global layers: long-term chat
   // memory, the cross-feature task memory, and the semantic cache.
+  // One message in, one durable fact out, or nothing. Every decision is logged:
+  // stored, rejected with the reason, or skipped before the model was asked.
+  const distillAndSaveMemory = async (candidate: Candidate | null, answer: string): Promise<void> => {
+    const message = latestUserMessage;
+    if (!shouldDistill(message)) {
+      console.log(JSON.stringify({ fn: "ai-router", memory_distill: "skipped", reason: "prefilter" }));
+      return;
+    }
+    const pool = candidate ? [candidate] : usableInitial;
+    const raw = await askStandalone(pool, DISTILL_SYSTEM_PROMPT, buildDistillUser(message, answer), 3000, 120);
+    const fact = parseDistilledFact(raw);
+    if (!fact) {
+      console.log(JSON.stringify({ fn: "ai-router", memory_distill: "rejected", raw: String(raw ?? "").slice(0, 160) }));
+      return;
+    }
+    const embedding = await embedForMemory(supabase, fact);
+    if (!embedding) {
+      console.log(JSON.stringify({ fn: "ai-router", memory_distill: "rejected", reason: "no_embedding", fact }));
+      return;
+    }
+    await saveAgentMemory(supabase, user.id, fact, embedding);
+    console.log(JSON.stringify({ fn: "ai-router", memory_distill: "stored", fact }));
+  };
+
   const persistLearning = async (candidate: Candidate | null, content: string): Promise<void> => {
     const answer = content.trim();
     if (answer.length === 0 || internalBrainCall) return;
@@ -5640,12 +5699,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       providerType: candidate?.provider.provider_type ?? null,
     });
     if (trustedAttachments.length) return;
-    // Recall is on for every turn; saving is not. A raw sentence is not a memory:
-    // "ايوه تمام انا موافق" passes the only gate there is (20 characters) and would
-    // be recalled for years. Chat turns save again once a distilled fact replaces
-    // the raw sentence; agent turns keep saving as they did.
-    if (basicChatOnly) return;
-    await saveAgentMemory(supabase, user.id, latestUserMessage, memoryState.embedding);
+    // Recall is on for every turn; saving stores a distilled fact, never the raw
+    // sentence. A raw sentence is not a memory: "ايوه تمام انا موافق" passes the only
+    // gate there is (20 characters) and would be recalled for years.
+    await distillAndSaveMemory(candidate, answer);
     const explicitSkill = extractExplicitSkillLearningRequest(latestUserMessage, answer);
     if (explicitSkill) await storeLearnedSkillCandidate({
       supabase, userId: user.id, ...explicitSkill, sourceKind: "conversation", sourceRef: conversationId, confidence: 0.9,

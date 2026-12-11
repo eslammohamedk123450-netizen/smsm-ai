@@ -83,6 +83,34 @@ async function requestEmbedding(supabase: any, provider: EmbeddingProvider, text
   return embedding as number[];
 }
 
+/**
+ * Embed one piece of text for storage. Separate from prepareAgentMemory because a
+ * distilled fact is not the user's sentence and needs its own vector.
+ */
+export async function embedForMemory(supabase: any, text: string): Promise<number[] | null> {
+  const value = String(text ?? "").trim();
+  if (!value) return null;
+  try {
+    const { data: providers } = await supabase
+      .from("ai_providers")
+      .select("id,provider_type,base_url")
+      .in("provider_type", Object.keys(EMBEDDING_MODELS))
+      .eq("enabled", true)
+      .order("priority", { ascending: false })
+      .limit(10);
+    for (const provider of (Array.isArray(providers) ? providers : []) as EmbeddingProvider[]) {
+      try {
+        return await requestEmbedding(supabase, provider, value.slice(0, 8000));
+      } catch {
+        continue;
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function prepareAgentMemory(
   supabase: any,
   userId: string,
