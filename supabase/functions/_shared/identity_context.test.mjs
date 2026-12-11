@@ -44,6 +44,18 @@ test("a greeting on its own gets a greeting, and a request is never swallowed", 
   assert.equal(getGreetingAnswer("اقرأ آخر إيميل في الجيميل", 20), null);
 });
 
+test("the how-are-you forms he actually uses are greetings too", () => {
+  // Typed at 19:35 and spoken at 19:35: neither took the greeting path, because the list only had
+  // "ايه الاخبار" with the ه. The text turn got a lucky model answer; the voice turn, which carries
+  // the channel's doubt note, was answered from retrieved memory.
+  for (const said of ["اي الاخبار", "أي الأخبار؟", "اخبارك ايه", "إيه أخبارك", "ايه اخبارك", "ازي اخبارك"]) {
+    assert.equal(getGreetingAnswer(said, 20), "الحمد لله تمام 😊 وإنت عامل إيه؟", said);
+  }
+  // Still not a greeting when it carries a request.
+  assert.equal(getGreetingAnswer("اي الاخبار، ابعت إيميل لسامي", 20), null);
+  assert.equal(getGreetingAnswer("اخبارك ايه في المشروع اللي بعته", 20), null);
+});
+
 test("Agent guidance reflects the actual execution mode", () => {
   const inactive = buildSulyIdentityContext(false);
   assert.ok(inactive.systemPrompt.includes("كتلة agent"));
