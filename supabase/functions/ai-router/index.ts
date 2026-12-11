@@ -2659,7 +2659,10 @@ async function handleRequest(req: Request): Promise<Response> {
     billingReserved = true;
   }
 
-  const memoryState = internalBrainCall || basicChatOnly
+  // A conversation is not a lesser surface: a plain chat turn recalls and stores
+  // long-term memory exactly like an agent turn. Skipping it here is why the
+  // assistant forgot everything older than the 19 messages it was handed.
+  const memoryState = internalBrainCall
     ? { embedding: null, memories: [] }
     : await prepareAgentMemory(supabase, user.id, latestUserMessage);
   // Global layers: the same vector memory and feature context are shared by
@@ -5636,7 +5639,6 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       modelIdentifier: candidate?.model.model_identifier ?? null,
       providerType: candidate?.provider.provider_type ?? null,
     });
-    if (basicChatOnly) return;
     if (trustedAttachments.length) return;
     await saveAgentMemory(supabase, user.id, latestUserMessage, memoryState.embedding);
     const explicitSkill = extractExplicitSkillLearningRequest(latestUserMessage, answer);

@@ -13,6 +13,11 @@ const EMBEDDING_MODELS: Record<string, string> = {
   openai: "text-embedding-3-small",
   openrouter: "openai/text-embedding-3-small",
   custom: "text-embedding-3-small",
+  // Gemini's OpenAI-compatible root is already this project's chat provider, its
+  // key is already in Vault, and gemini-embedding-001 takes `dimensions: 1536`.
+  // Without an entry here the provider lookup matched nothing, prepareAgentMemory
+  // returned "unavailable" on every request, and long-term memory never stored a row.
+  gemini: "gemini-embedding-001",
 };
 
 function embeddingsEndpoint(baseUrl: unknown): string | null {
