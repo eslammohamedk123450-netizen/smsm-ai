@@ -284,7 +284,7 @@ nav a.on{background:var(--nav-on);color:var(--nav-ic-on)}
       '<div class="row">'
       + '<span class="ic tg">' + ICONS.brandTG + '</span>'
       + '<span class="t" dir="rtl"><span class="k">تيليجرام</span>'
-      + valueLine(data.tg && data.tg.linked ? '@' + data.tg.username : '')
+      + valueLine(data.tg && data.tg.linked ? (data.tg.username ? '@' + data.tg.username : 'مرتبط') : '')
       + '</span>'
       + (data.tg && data.tg.linked ? ICONS.chev : '<button class="pill" id="tgLink">إضافة</button>')
       + '</div>'
