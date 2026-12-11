@@ -670,19 +670,9 @@ export function createHandler(
     // A turn that runs long says so once, and only while it is still running. The
     // line is cancelled the moment the answer exists, so a nine-second answer never
     // reads as two replies one second apart.
+    // No interim notice. He asked for the answer and nothing else: a turn that takes eight seconds
+    // takes eight seconds in silence, and the only thing he sees is her reply.
     let answered = false;
-    // A short casual message gets no "still working" line: a hello answered with a work notice is
-    // the bot he does not want. Anything longer may take a while, and then the line is neutral.
-    const casualTurn = (() => {
-      const said = message.trim();
-      return said.length > 0 && said.length <= 40 && !/[0-9@]|https?:\/\//u.test(said);
-    })();
-    const slowTurnLine = casualTurn ? null : setTimeout(() => {
-      if (answered) return;
-      void telegram
-        .sendText(chatId, copy.slowTurn(), { markdown: false })
-        .catch(() => {});
-    }, SLOW_TURN_NOTICE_MS);
     let result = await (async () => {
       try {
         return await askAgent(
@@ -700,7 +690,6 @@ export function createHandler(
         );
       } finally {
         answered = true;
-        if (slowTurnLine) clearTimeout(slowTurnLine);
       }
     })();
 

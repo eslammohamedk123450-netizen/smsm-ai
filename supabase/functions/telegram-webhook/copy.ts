@@ -115,16 +115,6 @@ export const copy = {
     }\nتاريخ الربط: ${linkedAt}${LINE}/new محادثة جديدة · /unlink فصل الحساب`;
   },
 
-  /**
-   * Said once, only while a long turn is still running. A person waiting should hear that something
-   * is happening, not a minute of silence - but not every message is a work order. "تمام، بشتغل على
-   * ده دلوقتي" on a hello is what made him say the bot treats every message as a job, so the line is
-   * neutral now, and a short casual message gets no line at all.
-   */
-  slowTurn(): string {
-    return "لحظة واحدة، بجهّز الرد.";
-  },
-
   help(): string {
     return [
       "اللي أقدر أعمله هنا:",
