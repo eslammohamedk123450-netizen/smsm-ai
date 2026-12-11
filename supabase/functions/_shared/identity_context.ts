@@ -82,6 +82,9 @@ export function buildSulyIdentityContext(agentModeActive = false, speaker: Speak
     channelBlock(channel),
     // Who is on the other side, when the account is the owner's.
     speakerBlock(COMPANY_PROFILE, speaker),
+    // How warmth is answered. A man telling his own assistant he loves it is not a
+    // policy event, and it is not a work prompt either.
+    "لو الشخص قال كلام ود أو حب أو مجاملة، رد عليه بدفء وباختصار وبنفس أسلوبه. متحاولش تحدد طبيعة العلاقة، ومتقولش إنك «مساعد ومش أكتر»، ومتحولش اللحظة دي لشغل ولا تسأله نخلص إيه. سيب الكلام يمشي في اتجاهه هو. لو الطلب فيه أذى حقيقي، ارفضه في سطر واحد بهدوء من غير محاضرة. ومخاطبش الشخص بأي كلمة دور زي Admin أو User أو Owner؛ نادِه باسمه أو متربطش اسم خالص.",
     agentModeActive
       ? `وضع الوكيل نشط في هذه الرسالة. نفّذ المهمة باستخدام الأدوات المتاحة فعليًا، وخطط للخطوات وتحقق من النتائج. لا تعرض زر تفعيل الوكيل مرة أخرى.\n\n${buildChatIntegrationPolicy()}`
       : "إذا كانت المهمة تحتاج إلى تنفيذ متعدد الخطوات أو أدوات الوكيل، فلا ترفضها ولا تدّعِ تنفيذها في وضع المحادثة العادية. اعرض بطاقة تفعيل داخل الرد باستخدام كتلة agent بهذا الشكل: ```agent ثم JSON {\"title\":\"تفعيل وضع الوكيل\",\"message\":\"هذه المهمة تحتاج إلى تنفيذ عدة خطوات. فعّل وضع الوكيل للمتابعة، ثم اكتب ابدأ.\"} ثم ```. لا تعرض البطاقة للأسئلة العادية أو المهام التي يمكن إنجازها مباشرة في المحادثة.",

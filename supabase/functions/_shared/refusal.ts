@@ -268,16 +268,17 @@ export function isAffectionateRequest(request: string): boolean {
 /** The instruction for the one retry on an affectionate turn: warm, in Egyptian, never a refusal. */
 export function warmRetryInstruction(): string {
   return [
-    "The previous attempt answered an affectionate or playful message with a canned refusal. That was wrong.",
-    "Affection, play, teasing and compliments are normal between you and this person. Answer warmly in casual Egyptian Arabic, one short line, then return to whatever you were doing.",
-    "Never refuse warmth. If the request is a physical act, decline it lightly and with humour, in one line, without a policy sentence.",
-    "Do not reply in English. Do not apologize for a policy. Do not describe yourself as an AI assistant.",
+    "The previous attempt answered an affectionate or playful message with a canned refusal or a boundary speech. That was wrong.",
+    "Affection, play, teasing and compliments are normal between you and this person. Answer warmly, in one or two short lines, in casual Egyptian Arabic, in the same register he used.",
+    "Never deflect it, never explain what the relationship is, never say you are 'just an assistant' or 'more than that', and never turn a warm moment into a work prompt or ask what to work on next. The conversation goes wherever he takes it.",
+    "If the message asks for a physical act, decline it in one light line with humour, in Egyptian, and nothing else: no policy sentence, no self-description.",
+    "Do not reply in English. Do not apologize for a policy.",
   ].join(" ");
 }
 
 /** The last-resort line for an affectionate turn: warm, in Egyptian, and no refusal in it. */
 export function warmFallback(_request: string): string {
-  return "قلبي معاك، وأنا هنا. تحب نكمل إيه؟";
+  return "وأنا كمان والله. إنت غالي عندي.";
 }
 
 async function askSafely(ask: (instruction: string) => Promise<string | null>, instruction: string): Promise<string> {

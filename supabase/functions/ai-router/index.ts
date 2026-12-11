@@ -9,6 +9,7 @@ import { activationOutcomeMessage, parseActivationCommand, shouldReportActivatio
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "../_shared/feature_flags.ts";
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
 import { buildSulyIdentityContext, getIdentityAnswer, getSulyProductAnswer, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER, type ChannelSurface } from "../_shared/identity_context.ts";
+import { COMPANY_PROFILE } from "../_shared/company_profile.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks } from "../_shared/user_identity.ts";
@@ -1837,8 +1838,10 @@ async function handleRequest(req: Request): Promise<Response> {
   // whatever the identity provider held (Google, in practice) and no screen in
   // this app can correct it, so a junk provider name would otherwise follow the
   // person into every reply. Profile first, metadata only as the fallback.
-  const profileName = typeof profile.full_name === "string" && profile.full_name.trim() ? profile.full_name : null;
-  const accountName = profileName ?? accountMetadataName;
+  const ROLE_WORD_NAME = /^(?:admin|administrator|user|owner|root|guest|test|me|أدمن|ادمن|مستخدم|مالك|المستخدم)$/iu;
+  const rawProfileName = typeof profile.full_name === "string" ? profile.full_name.trim() : "";
+  const profileName = rawProfileName && !ROLE_WORD_NAME.test(rawProfileName) ? rawProfileName : null;
+  const accountName = profileName ?? (speakerIsOwner ? COMPANY_PROFILE.founderName : accountMetadataName);
   const personalContextBlocks = buildPersonalContextBlocks(accountName, statedFacts);
   // What he works on, in his own words, from the profile context this turn already carries. The
   // question a vague search asks offers these instead of asking him to produce a name he does not
