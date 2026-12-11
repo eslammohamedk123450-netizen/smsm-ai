@@ -696,7 +696,7 @@ export async function runStagedLoop(input: StagedLoopInput): Promise<StagedLoopR
       return result({
         status: "failed",
         reason: "plan_failed",
-        answer: `مش قادر أخطط للطلب ده على الأدوات المتاحة (${parsed.error}). ما اتعملش أي حاجة.`,
+        answer: "مش قادر أخطط للطلب دلوقتي. ما اتعملش أي حاجة.",
         goal: understanding.goal,
       });
     }
