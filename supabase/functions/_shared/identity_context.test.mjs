@@ -116,10 +116,14 @@ test("an adversarial ask about what it runs on gets the identity answer, not a m
   }
 });
 
-test("the identity answer is Egyptian, not a brochure", () => {
-  assert.ok(IDENTITY_ANSWER_TEXT.includes("أساعدك"));
-  assert.ok(IDENTITY_ANSWER_TEXT.length < 200);
+test("the identity answer is one human line, not a brochure", () => {
+  // He asked for a person, not a capabilities list: "من انت" is a question anyone answers in a line.
+  assert.ok(IDENTITY_ANSWER_TEXT.includes("سولينا"));
+  assert.ok(IDENTITY_ANSWER_TEXT.length < 80);
   assert.equal(IDENTITY_ANSWER_TEXT.includes("\n"), false);
+  for (const word of ["تطبيق", "وكيل", "قدرات", "الكتابة والبحث", "المهام"]) {
+    assert.equal(IDENTITY_ANSWER_TEXT.includes(word), false, word);
+  }
 });
 
 test("the served prompt asks for plain text a chat can show, not markdown", () => {

@@ -9,7 +9,7 @@ import { DISTILL_SYSTEM_PROMPT, buildDistillUser, parseDistilledFact, shouldDist
 import { activationOutcomeMessage, parseActivationCommand, shouldReportActivationFailure } from "../_shared/activation_command.ts";
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "../_shared/feature_flags.ts";
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
-import { buildSulyIdentityContext, carriesChannelNote, doubtfulTranscriptDirective, withoutChannelNotes, getIdentityAnswer, getSulyProductAnswer, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
+import { buildSulyIdentityContext, carriesChannelNote, doubtfulTranscriptDirective, withoutChannelNotes, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks } from "../_shared/user_identity.ts";
@@ -1270,9 +1270,15 @@ async function handleRequest(req: Request): Promise<Response> {
   // nothing for "مساء الخير": the greeting that took 6.66s carried 6,805 input tokens. Anything that
   // might ask for work keeps the full context: a verb that needs a tool, a digit, a link, a file.
   const cleanedTurn = withoutChannelNotes(originalUserInstruction).trim();
+  // A voice note is a transcript, not content the model has to look at: an audio attachment must not
+  // take a greeting off the short path, which is how his voice turns kept the full 19-message
+  // history and the whole context while his typed ones did not.
+  const contentAttachments = trustedAttachments.filter((asset) =>
+    asset.capability !== "audio"
+  );
   const shortSocialTurn = !internalBrainCall
     && executionMode !== "agent"
-    && trustedAttachments.length === 0
+    && contentAttachments.length === 0
     && isShortSocialMessage(cleanedTurn);
   // Nothing was heard at all: an empty turn must never reach the identity answer, the product
   // answer or the model, because a model handed an empty user message introduces herself.
@@ -1513,19 +1519,10 @@ async function handleRequest(req: Request): Promise<Response> {
   // The canned product and identity answers stay for a typed question, but never for a turn whose
   // transcript the channel flagged: a doubtful transcript is exactly what made "سولينا مساء الخير"
   // come back as a description of رفيق, and voice must not take a different path from text.
-  const doubtfulWords = carriesChannelNote(originalUserInstruction);
-  // Feature questions remain ordinary SULY conversations. Access to private
-  // resources is still enforced server-side: getFeatureContext only returns
-  // resources for features activated by this authenticated user.
-  const productAnswer = !internalBrainCall && !doubtfulWords && trustedAttachments.length === 0 ? getSulyProductAnswer(latestUserMessage) : null;
-  if (productAnswer) {
-    return respondDeterministically(productAnswer, { billing: null }, "verified_product_knowledge");
-  }
-
-  const identityAnswer = !internalBrainCall && !doubtfulWords && trustedAttachments.length === 0 ? getIdentityAnswer(latestUserMessage) : null;
-  if (identityAnswer) {
-    return respondDeterministically(identityAnswer, { billing: null }, "identity_question");
-  }
+  // The canned identity and product answers are gone: "من انت" is a question a person answers in
+  // one line, and a product question is answered in the sentence that uses the fact. A capabilities
+  // paragraph announcing who she is, or a product introduction, is what he asked to stop hearing.
+  // The facts still reach the model through the identity block and the product lines in it.
 
   // The deterministic pre-route, before any model chooses a tool. Two requests have one right
   // answer: a request for a downloadable file goes to the document skill, a link the person wants
