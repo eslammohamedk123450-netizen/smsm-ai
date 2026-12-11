@@ -452,6 +452,22 @@ export default function ChatPage() {
             void logFrictionEvent({ eventKind: "action_failed", screenKey: "chat", featureKey: "chat", stepKey: "send_failed_after_retry", errorCode: "send_failed_after_retry", conversationId: id });
           }
         } else {
+          // The sentence describes what he actually has. Text that arrived and never completed is
+          // his: it stays, with the one line that says where it stops. A turn that completed keeps
+          // its whole answer untouched - telling him it was cut would be false. No text at all means
+          // there is nothing to describe, and the banner is the whole story.
+          const partialUnfinished = streamedTextRef.current.trim();
+          if (!streamCompleted && partialUnfinished) {
+            const keptUnfinished = localAnswerMessage({
+              id: `partial-${savedUserMessageId ?? Date.now()}`,
+              conversationId: id ?? conversationId ?? "",
+              content: partialUnfinished,
+              reason: "interrupted",
+            });
+            if (keptUnfinished) setMessages((current) => [...current.filter((item) => item.id !== STREAMING_ID), keptUnfinished]);
+          } else if (!streamCompleted) {
+            setMessages((current) => current.filter((item) => item.id !== STREAMING_ID));
+          }
           setError(cause instanceof Error ? cause.message : isArabic ? "تعذر إرسال الرسالة. تحقق من الاتصال وحاول مجددًا." : "Could not send the message. Check your connection and try again.");
           void logFrictionEvent({ eventKind: "action_failed", screenKey: "chat", featureKey: "chat", stepKey: "send_message", errorCode: "send_failed", conversationId });
         }
