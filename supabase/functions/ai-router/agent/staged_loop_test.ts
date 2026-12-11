@@ -534,7 +534,10 @@ Deno.test("a blocked skill is never visible to the planner and cannot be run by 
   });
 
   check(result.status === "failed" && result.reason === "plan_failed", `expected the plan to be refused, got ${result.status}/${result.reason}`);
-  check(result.answer.includes("design.website"), "the refusal does not name the skill it refused");
+  // The skill id is machinery, and the owner's rule is that the person never reads machinery in a
+  // failure sentence. The id stays in the stage note; the answer is the one sentence.
+  check(!result.answer.includes("design.website"), `the refusal named the skill it refused: ${result.answer}`);
+  check(result.answer === "مش قادر أخطط للطلب دلوقتي. ما اتعملش أي حاجة.", `the plan-failure sentence changed: ${result.answer}`);
   check(skills.calls.length === 0, "a skill the plan was not allowed to name still ran");
   const planPrompt = calls.find((call) => call.stage === "plan")?.messages[0].content ?? "";
   check(!planPrompt.includes("design.website"), "the planner was shown a skill that is not live");
@@ -849,7 +852,36 @@ Deno.test("row 23: a skill that throws is a failed step, and its own error text 
   check(result.ledger.length === 1, `the throwing step left ${result.ledger.length} ledger entries`);
   check(result.ledger[0].status === "failed", "a step that threw was recorded as something other than failed");
   check(!/TypeError|Cannot read properties/.test(result.answer), `the skill's own error text reached the answer: ${result.answer}`);
-  check(result.status === "failed" || result.status === "unverified", `a thrown step ended the turn as ${result.status}`);
+  check(result.status === "failed", `a thrown step ended the turn as ${result.status}`);
+});
+
+// Row 6: a plan that names a skill which is not live. The sentence used to carry the parser's own
+// words in brackets - `(step 1 names "gmail.send", which is not a live skill)` - so the person read
+// the skill id and the loop's internal step numbering. One failure, one sentence; the token stays in
+// the stage note where the log can read it.
+Deno.test("row 6: a planner that names a skill which is not live says one sentence, and the token stays in the log", async () => {
+  const { model } = scripted({
+    understand: UNDERSTOOD,
+    plan: '{"steps":[{"kind":"skill","skill":"gmail.send","input":{"to":"sara@example.com"},"why":"الإرسال"}]}',
+  });
+  const skills = surface();
+  const notes: string[] = [];
+  const result = await runStagedLoop({
+    request: "ابعت إيميل لسارة",
+    skills: skills.skills,
+    model,
+    skillContext: ctx,
+    log: (row) => { if (row.note) notes.push(String(row.note)); },
+  });
+
+  check(result.status === "failed" && result.reason === "plan_failed", `got ${result.status}/${result.reason}`);
+  check(
+    result.answer === "مش قادر أخطط للطلب دلوقتي. ما اتعملش أي حاجة.",
+    `the plan-failure sentence changed: ${result.answer}`,
+  );
+  check(!/gmail\.send|step 1|not a live skill/i.test(result.answer), `the parser's own words reached the person: ${result.answer}`);
+  check(notes.some((note) => /gmail\.send/.test(note)), `the skill id left no trace in the log: ${notes.join(" | ")}`);
+  check(skills.calls.length === 0, "a skill ran after the plan was refused");
 });
 
 // Rows 25 and 26: the two endings that are neither a success nor a plain failure. Row 25 is a skill

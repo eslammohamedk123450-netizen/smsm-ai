@@ -1,0 +1,137 @@
+# Failure matrix — one chat turn, from send to answer
+
+**Rows: 46. Proven by removal: 1. Test named, not yet proven by removal: 35. No test at all: 10.**
+
+Checked against `release/v1` at `0b28f898` on 11 Dec 2026, 03:45 EET.
+
+This file is the matrix, in the repo, in the form the quality gate asked for: every line of a turn
+that can fail, the behaviour that must hold, the sentence the person reads, and the test that fails
+when the behaviour is taken away.
+
+## The rule this file enforces
+
+The person reads one calm sentence for a failure: **«في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية.»**
+It names no step, no provider, no model, no quota, no code and no count. The cause is written to
+`suly_turn_failures` instead: request id, step, model, reason, and the first part of what the model
+returned. A failure that shows the sentence and leaves no cause is a defect.
+
+Not every ending is a failure. A permission refusal, a request that is already running, a balance
+that cannot cover the request, a plan that needs his yes, and an honest "I could not check the live
+sources" answer all say something true he can act on, so they keep their own words. The list is
+`OWNED_SENTENCES` in `supabase/functions/_shared/turn_failure.ts`, and the app carries the same
+sentences word for word in `apps/mobile/src/lib/errors/failure-sentences.ts`; a test fails if the two
+ever disagree.
+
+Two endings are deliberately neither: a withheld draft (`WITHHELD_TEXT`) and a picture that was
+attempted and did not come out (`imageAttemptFailedReply`). Both say something true that the pressure
+sentence would get wrong.
+
+## How a row is marked
+
+- **PROVEN** — the test exists, and removing the behaviour makes it fail. That is the only mark that
+  counts as a gate.
+- **TEST** — a test exists that names the behaviour, but nobody has yet taken the behaviour away and
+  watched the test fail. It may be a gate; it has not been shown to be one.
+- **NONE** — no test pins this line. The line is covered by reading the code, which is not coverage.
+
+## The 46 rows
+
+| # | Surface | The behaviour that must hold | Code | The sentence the person sees | The test that fails without it | Gate |
+|---|---|---|---|---|---|---|
+| 1 | Image | A picture that was attempted and did not come out says so, and says image generation is on | pre_route:image_direct_failed | حاولت أعمل الصورة، بس ما طلعتش المرة دي. توليد الصور شغال، فجرّب تطلبها تاني بعد شوية. | agent/image_attempt_test.ts::the failure sentence says the feature is on and never that it is switched off | TEST |
+| 2 | DB write | An answer that could not be stored is still shown, and the turn records that it was not saved | - | (the answer itself) | agent/assistant_message_store_test.ts::an answer that cannot be stored is reported once, and nothing is claimed | TEST |
+| 3 | Stream | A staged turn shows progress while it works, not one block of text at the end | - | (no sentence: progress rows) | NONE | NONE |
+| 4 | Reviewer | A reviewer reply that is not the required verdict never passes for a review, and the turn says it went unreviewed | invalid_reviewer_verdict | (the draft, plus the unreviewed notice) | agent/loop_wiring_test.ts::wiring: an unusable reviewer reply leaves a readable cause without costing health | TEST |
+| 5 | Reviewer | A rejected draft is withheld in one sentence, and the sentence is not the pressure sentence | review_rejected | مش هبعتلك إجابة مش متأكد منها. جرّب تسأل بطريقة تانية. | agent/withheld_test.ts::the withheld sentence is not the pressure sentence, and names nothing about what broke | TEST |
+| 6 | Planner | A planner that names a skill which is not live says one sentence, and the token stays in the log | plan_failed | مش قادر أخطط للطلب دلوقتي. ما اتعملش أي حاجة. | agent/staged_loop_test.ts::row 6: a planner that names a skill which is not live says one sentence, and the token stays in the log | PROVEN |
+| 7 | Planner | A plan with no steps asks one question instead of reporting on nothing | plan_empty | (the question) | agent/staged_loop_test.ts::a plan with no steps asks one question instead of reporting on nothing | TEST |
+| 8 | Model catalog | A restricted model answers in his own words, in Arabic | model_restricted | الاختيار اللي عملته مش متاح دلوقتي، جرّب تختار حاجة تانية أو سيبها على التلقائي. | agent/loop_wiring_test.ts::wiring: a restricted model answers in his words, not the gateway's | TEST |
+| 9 | Model catalog | The same request already in flight says so in Arabic and does not send twice | request_in_progress | الطلب ده بيتنفذ بالفعل. | agent/loop_wiring_test.ts::wiring: an old credit hold answers in his words, not the gateway's | TEST |
+| 10 | DB / money | A request too big for one hold says so, with no number and no price | credit_reservation_invalid | الطلب ده كبير أكتر من إني أنفذه مرة واحدة، قسّمه لأجزاء أصغر وجرّب تاني. | agent/loop_wiring_test.ts::wiring: a bad reservation answers in his words, not the gateway's | TEST |
+| 11 | Client | A stream that breaks after some tokens keeps the partial text and says it stopped early | stream_incomplete | (the partial text, plus one line that it stopped early) | NONE | NONE |
+| 12 | Client | A stream that closes with no closing event is retried once, and the retry is not silent | stream_incomplete | انقطع تدفق الرد قبل اكتماله. لم يُحفظ رد مساعد كامل. | apps/mobile/src/features/chat/chat-retry.test.ts (plumbing only: no test pins this sentence) | NONE |
+| 13 | Agent loop | A report stage that throws after tools ran gets a second, shorter attempt at the answer | report_failed | (the answer, or the honest account of what ran) | NONE | NONE |
+| 14 | Agent loop | A report that claims success while a step failed is cut, and the failure is said | agent_incomplete | (the honest answer) | agent/staged_loop_test.ts::a partial turn whose report leaves the failure out gets the loop's own failure words | TEST |
+| 15 | Agent loop | The wall clock running out mid-turn says what was done and what was not | timed_out | الوقت خلص في نص الشغل. + اللي اتعمل + اللي ما اتعملش | agent/staged_loop_test.ts::row 15: the wall clock that runs out mid-turn says what it got to | TEST |
+| 16 | Agent loop | The wall clock already out before the first stage says nothing was done | timed_out | الوقت خلص قبل ما أبدأ. ما اتعملش أي حاجة. | agent/staged_loop_test.ts::row 16: the wall clock that has already run out says nothing was done | TEST |
+| 17 | Agent loop | The action cap stops the loop and names the step it did not run, with no count | action_cap | (the loop's own words, with no number) | agent/staged_loop_test.ts::row 17: the action cap names the cap and stops before the step that would exceed it | TEST |
+| 18 | Agent loop | The model-call cap in understand and in plan each say what did not happen | model_cap | مش قادر أفهم الطلب دلوقتي. / مش قادر أخطط للطلب دلوقتي. ما اتعملش أي حاجة. | agent/staged_loop_test.ts::row 18: the model-call cap in understand and in plan each say what did not happen | TEST |
+| 19 | Planner | A planner call that throws answers in the same words as a cap, and runs nothing | plan_failed | مش قادر أخطط للطلب دلوقتي. ما اتعملش أي حاجة. | agent/staged_loop_test.ts::row 19: a planner that throws answers in the same words as a cap, and runs nothing | TEST |
+| 20 | Planner (non-staged) | Two invalid planner replies in a row fall back to the direct answer | planner_fallback | معلش، ماحصلتش على رد في المرة دي. جرب تسألني تاني بعد شوية. | agent/planner_fallback_test.ts::a planner reply refused as <shape> ends in a plain answer, not a dead end | TEST |
+| 21 | Planner | A decision that names a tool which does not exist says the tool is not available | unknown_tool | مش هعمل حاجة دلوقتي: الأداة اللي الطلب محتاجها مش متاحة عندي. | agent/agent_reply_test.ts::a planner failure never reaches the person as the answer | TEST |
+| 22 | Agent loop | A loop that throws outside its own handling answers in the staged-turn sentence | staged_turn_error | في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية. | agent/staged_turn_test.ts::a failure inside the loop is honest words, never an empty answer | TEST |
+| 23 | Tool call | A skill that throws is a failed step, and its own error text never reaches the answer | tool_failed | (the honest account of what ran) | agent/staged_loop_test.ts::row 23: a skill that throws is a failed step, and its own error text stays out of the answer | TEST |
+| 24 | Tool call | A skill that refuses for permission keeps its refusal sentence and is never turned into a success | skill_refused | (the family's refusal words) | skills/families/*_test.ts (refusal tests) | TEST |
+| 25 | Tool call | A skill that refuses for no channel says what it could not do and claims no success | no_channel | (entry.words) + ما اتنفّذش حاجة، ومش هعتبرها نجحت. | agent/staged_loop_test.ts::row 25: a refusal for no channel says what it could not do and never claims success | TEST |
+| 26 | Tool call | A prepared draft asks for his yes and carries the exact words | needs_approval | (the draft) + لو موافق على ده بالظبط، قول لي وأنا أكمّل. | agent/staged_loop_test.ts::row 26: a prepared draft asks for his yes, carries the words, and names the exact step | TEST |
+| 27 | Tool call | A write skill with no approval in hand stops at the preview and runs nothing | approval_required | (the preview sentence) | agent/staged_loop_test.ts::a write without a bound approval stops and never claims it happened | TEST |
+| 28 | Tool result | A connector read that worked and a summary that failed says exactly that | summary_failed | قدرت أقرأ من Gmail، بس ماقدرتش أطلع لك خلاصة موثوقة من اللي رجع. ماقولتش أي حاجة من عندي. | agent/agent_reply_test.ts::row 28: a read that worked and a summary that failed says exactly that, and names the toolkit | TEST |
+| 29 | Tool result | A connector write that the connector confirmed and a reply that failed says exactly that | reply_failed | Gmail أكد إن العملية اتنفذت، بس ماقدرتش أكتب لك رد موثوق بعدها. | agent/agent_reply_test.ts::row 29: a write the connector confirmed and a reply that failed says exactly that | TEST |
+| 30 | Tool result | A tool result that is not JSON is reported unreadable, not as nothing ran | evidence_unreadable | (the answer, told its evidence could not be read) | agent/evidence_state_test.ts::a result that is not JSON is reported unreadable, not empty | TEST |
+| 31 | Tool result | Evidence over the size limit is cut, and the answer is told it was cut | evidence_truncated | (the answer, told its evidence was cut) | agent/evidence_state_test.ts::a result that does not fit is stored as a parseable envelope, not a sliced string | TEST |
+| 32 | Tool result | A search that ran and an answer that says searching is impossible is rebuilt from the rows | search_answer_replaced | (the answer built from the rows) | NONE | NONE |
+| 33 | Persona | A long answer that drifts into فصحى gets one repair, and the guard's verdict is recorded | persona_drift | (the repaired answer, or the answer as it stands) | _shared/egyptian_persona.test.ts (the guard only: the failed-repair fallback is not pinned) | TEST |
+| 34 | Persona | An answer that names a model or its vendor is replaced before it is stored or streamed | answer_named_model | (the identity answer) | agent/loop_wiring_test.ts::wiring: the answer is filtered before it is stored or streamed, and the filter can see the evidence | TEST |
+| 35 | Stream | 90 s with no bytes ends the turn and says the reply timed out | model_timeout | انتهت مهلة الرد قبل اكتمال التدفق. | NONE | NONE |
+| 36 | Stream | A connection that never opens ends the turn and says the connection timed out | stream_error | انتهت مهلة الاتصال بخدمة الدردشة. | NONE | NONE |
+| 37 | Stream | An SSE error event never shows the server's own text to the person | stream_error | في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية. | NONE | NONE |
+| 38 | Client | Pressing stop mid-answer keeps the partial text and says he stopped it | - | (the partial text) + one line that he stopped it | NONE | NONE |
+| 39 | Client | Offline says the message could not be sent, and the optimistic bubble is removed | - | تعذر إرسال الرسالة. تحقق من الاتصال وحاول مجددًا. | NONE | NONE |
+| 40 | Client | A failed attachment upload names the file and the reason in Arabic | upload_failed | (the upload-failure sentence) | apps/mobile/src/features/chat/upload-failure.test.ts | TEST |
+| 41 | Client | A retry that also fails says it failed, in one of our own sentences | stream_incomplete | تعذر إكمال الرد بعد إعادة المحاولة. يمكنك المحاولة مرة أخرى. | apps/mobile/src/features/chat/retry-failure.test.ts::never prints the platform's own English after an Arabic prefix | TEST |
+| 42 | DB / money | A credit hold still open after a completed turn leaves a row, and the turn is not called settled | credit_hold_still_open | (the answer itself) | agent/loop_wiring_test.ts::wiring: a hold still open after the retries leaves a row, on both billing paths | TEST |
+| 43 | DB / money | A reservation that fails says the request could not be prepared, with no number and no price | credit_reservation_rejected | حصلت مشكلة وأنا بجهّز الطلب ده، فمش قادر أكمّله دلوقتي. جرّب تاني بعد شوية. | agent/loop_wiring_test.ts::wiring: a bad reservation answers in his words, not the gateway's | TEST |
+| 44 | Model catalog | No eligible model says the request cannot be done right now, and never mentions settings | no_eligible_model | مش قادر أعمل الطلب ده دلوقتي، جرّب تاني بعد شوية. | _shared/turn_failure_test.ts::a failure shows the sentence, and a refusal keeps its own words | TEST |
+| 45 | Model catalog | A catalog or health query that fails shows the one sentence and records the cause | model_catalog_unavailable / model_health_unavailable | في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية. | _shared/turn_failure_test.ts::every failure code the router returns is classified on purpose | TEST |
+| 46 | Model catalog | Every candidate failing shows the one sentence, in Arabic, at the server | model_no_response | في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية. | _shared/turn_failure_test.ts::the agent loop's dead end is the same sentence | TEST |
+
+## Where every code lands
+
+Every failure code the router can answer with has a place in the table above. This is that mapping, so
+a code added to `turn_failure.ts` cannot appear in the product without a row here.
+
+| Code | Where it lands |
+|---|---|
+| `planner_failed` | row 19 |
+| `stream_finalize_error` | row 12 |
+| `unhandled_router_error` | row 22 |
+| `insufficient_credits` | row 43 (the balance is named, with no number) |
+| `credit_reservation_unavailable` | row 43 |
+| `legacy_credit_hold_conflict` | row 9 |
+| `manual_model_unavailable` | row 8 |
+| `suly_profile_disabled` | row 44 |
+| `profile_capability_unavailable` | row 44 |
+| `request_already_ended` | row 9 |
+| `suly_profile_unavailable` | row 45 |
+| `profile_context_unavailable` | row 45 |
+| `chat_route_unavailable` | row 45 |
+| `answer_leaked_identifier` | row 5 |
+| `chat_provider_unavailable` | row 46 |
+| `all_workers_failed` | row 46 |
+
+## The ten lines with no test
+
+Rows 3, 11, 12, 13, 32, 35, 36, 37, 38, 39. Each one is a line where the person either sees nothing
+while the system works, or sees words nobody pinned:
+
+- **3** — a staged turn sends one text event at the end (`index.ts`, `sseTextResponse(staged.text, …)`)
+  and the wall clock is 45 s. Nothing on the wire while it works, and no test that would notice.
+- **11** — a broken stream stores the partial text with `status: "sent"` and no marker (`chat.tsx`).
+- **12** — a stream that closes with no closing event retries 1.5 s later, silently (`chat.tsx`).
+  `chat-retry.test.ts` tests the plumbing, not the sentence and not the silence.
+- **13** — a report stage that throws after tools ran falls back to `honestAnswer(ledger)`
+  (`staged_loop.ts`); `report_failed` appears in no test.
+- **32** — a search that ran and an answer that denies it is rebuilt from the rows
+  (`index.ts`, `composeSearchAnswer`); `search_answer_replaced` appears in no test.
+- **35 / 36 / 37** — the three stream endings in `sse-transport.ts` (idle 90 s, connect 90 s, an SSE
+  `error` event whose `event.message` is thrown verbatim). There is no test file for this module.
+- **38 / 39** — stop pressed mid-answer, and offline: both in `chat.tsx`, neither pinned.
+
+## What is not yet true
+
+- The rows marked **TEST** have a test that names the behaviour. Until each one is shown to fail with
+  the behaviour removed, it is a claim, not a gate. That pass is the work still open in this file.
+- The row tests live in files the CI workflow does not run: `verify-agent-queue.yml` names 22 test
+  files and none of them are the row tests (`staged_loop_test.ts`, `loop_wiring_test.ts`,
+  `withheld_test.ts`, `evidence_state_test.ts`, `turn_failure_test.ts`, `image_attempt_test.ts`).
+  Adding them is a workflow-file change, which needs a token with workflow scope.
