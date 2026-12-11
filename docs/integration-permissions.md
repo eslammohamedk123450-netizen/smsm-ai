@@ -8,6 +8,11 @@ this class of decision, so the six numbered lines and the two hard rules below a
 defaults. He corrects by number; every default is marked in code (`ourDefault: true`) with the
 question it answers, so a correction is a one-line change plus its test.
 
+Corrected 2026-12-11 against the live code: the client now sends the approved payload, Google
+Calendar is wired through Composio, and the `gmail.send`-only slug limit is stated with what it
+actually does to a Drive or GitHub write. The two gaps that are still open are named below and are
+not doc work.
+
 Rules: `supabase/functions/_shared/integration_policy.ts`. Tests: `integration_policy_test.ts`.
 
 ---
@@ -38,7 +43,7 @@ trimmed, string arrays sorted, so field order or a stray space can never fake a 
 `payloadUnchanged()` compares, and the gate refuses with `payload_changed_since_approval` when they
 differ. Tests cover a changed recipient, one added sentence, one more guest and a bigger amount.
 
-**Status: wired on the server, not yet sent by the client.** The write path now has a second route,
+**Status: wired on both sides.** The write path has a second route,
 `runComposioApprovedWriteTask`, that takes the payload instead of the free text:
 
 1. the action comes from the classifier rule for the request, not from a search over the words;
@@ -50,14 +55,22 @@ differ. Tests cover a changed recipient, one added sentence, one more guest and 
 5. the tool slug is fixed per action (`APPROVED_WRITE_SLUGS`), and an action with no verified slug
    refuses with `no_approved_write_path` rather than running from free text.
 
-Today only `gmail.send` has a verified slug (`GMAIL_SEND_MESSAGE`, the one write slug this codebase
-allowlists by exact name). The remaining gap is the client: it still sends only
-`connector_approval_request_id` and `connector_approval_original_text`
-(`apps/mobile/src/features/chat/chat-service.ts:407`), so no `connector_approval_payload` arrives and
-the free-text route still runs. Until it does, the live guarantee is narrower: the approval is bound
-to the exact request id and the exact original text (`_shared/connector_approval.ts`, migration
-`049`), so the words that run are the words he approved, but a tool that composes its own fields is
-not yet pinned to the card.
+`gmail.send` is still the only action with a verified slug (`GMAIL_SEND_MESSAGE`, the one write slug
+this codebase allowlists by exact name), and that limit has a visible consequence: a Drive or GitHub
+write that arrives with a payload is refused with `no_approved_write_path` and the Arabic line saying
+the approved path has to be built first, instead of being executed from free text. Those two
+families need their slugs before a card can carry them anywhere.
+
+The client now sends the payload. `apps/mobile/src/features/chat/chat-service.ts` puts
+`connector_approval_payload` on the request next to `connector_approval_request_id`,
+`connector_approval_original_text`, `connector_approval_object` and `connector_confirm_object`, and
+`ai-router` reads the payload and calls `runComposioApprovedWriteTask` when it is present, so the
+card is the thing that runs.
+
+What is still open: nothing forces a client to send it. A write that arrives without a payload falls
+through to `runComposioWriteTask` on the free text, where only the request id and the original text
+bind it (`_shared/connector_approval.ts`, migration `049`). The guarantee holds for every client that
+sends the payload; the server does not yet refuse a payload-less write.
 
 ### The contract both sides build to
 
@@ -237,7 +250,7 @@ Three properties follow, and the code keeps all three:
 | Revoke access, change an existing permission, open a public link | ask, then a second confirmation | A permission change is allowed, and a public link cannot be un-copied once people have it, so the question names the file. |
 | Delete, remove | ask, then a second confirmation | It removes his data, and a shared file disappears for everyone it was shared with, so the question names the file. |
 
-### Google Calendar (declared, not connected yet)
+### Google Calendar (wired through Composio)
 
 | Action | Outcome | Why |
 | --- | --- | --- |
@@ -328,7 +341,7 @@ settings, his credentials, and a session signed in as him.
 | Google Drive | Wired through Composio: read and write tools, allowlisted slugs, one-shot approval. `drive.delete` and `drive.permissions` are destructive asks and need the second confirmation. |
 | GitHub | Wired through Composio: read and write tools, allowlisted slugs, one-shot approval. `github.merge` and `github.fork` are destructive asks and need the second confirmation. |
 | Web | Wired: `web.search` (Tavily) and page reading for skills. No form and no payment path exists, so `web.pay` and `web.form` are doctrine with nothing behind them. |
-| Google Calendar | **Not connected.** No calendar toolkit, no calendar tool, no calendar capability. The calendar rows are the rule for the day it is connected; until then the agent cannot create an event or invite anyone. |
+| Google Calendar | Wired through Composio: `googlecalendar` is in `COMPOSIO_TOOLKITS`, and `ai-router/skills/families/calendar.ts` carries the skills with the three tiers, registered through `skills/all.ts`. Listing, search and availability are act; create, update and delete are approve; sharing a calendar or deleting one is hand_back. Every skill refuses and says so when no calendar account is connected, and each write forces `send_updates="none"` and `create_meeting_room=false` so Composio's own defaults cannot email people. |
 
 ### Quarantined, not deleted
 
@@ -423,6 +436,23 @@ Run the suite:
 deno test --node-modules-dir=auto --allow-env --allow-net --allow-read \
   supabase/functions/_shared/integration_policy_test.ts
 ```
+
+## Someone else's accounts and deposited keys
+
+Everything above is about his accounts. A key handed over by someone else is not his account, and
+none of the lines above decide it. Three rules, and they are the ones the code and the peer channel
+already follow:
+
+- A peer's Instinct may hand us API keys for services it administers. We hold those keys as data. We
+  use them for the work he asked for, and a key is never permission to act on that person's account.
+- We change nothing on someone else's account and we never present their account as ours. Anything of
+  that kind goes back to their Instinct to decide and to do, under their own user's authority.
+- Their keys are theirs to revoke at any time, with no conversation. When a key stops working the
+  work stops and says so; nothing retries around it.
+
+The hand-back rule for credentials is about his own credentials: an agent never types his password
+and never opens a session as him. That rule does not turn a peer's deposited key into his credential,
+and it does not make us a party to that peer's account.
 
 ## Changing the policy
 
