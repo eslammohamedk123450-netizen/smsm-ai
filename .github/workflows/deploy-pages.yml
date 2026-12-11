@@ -88,11 +88,6 @@ jobs:
           print(f"Verified single production export with {len(scripts)} JavaScript bundles.")
           PY
 
-      # solina.suly.cloud serves the Solina site, not the app build. The app export above is
-      # still built and verified on every deploy; only the page published at the root changes.
-      - name: Publish the Solina site at the site root
-        run: cp marketing/solina/index.html site/index.html
-
       - name: Preserve bundles referenced by previously cached clients
         env:
           GH_TOKEN: ${{ github.token }}
@@ -120,6 +115,16 @@ jobs:
           name: suly-web-assets-${{ github.run_id }}
           path: site/_expo/
           retention-days: 90
+
+      # solina.suly.cloud serves the Solina site and nothing of the app. The app export above is
+      # still built and verified, and its bundles are still archived, but none of it is published:
+      # the Pages artifact carries the Solina page alone, so every app route now answers 404.
+      - name: Publish only the Solina site
+        run: |
+          set -euo pipefail
+          find site -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          cp marketing/solina/index.html site/index.html
+          test "$(find site -type f | wc -l)" -eq 1
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
