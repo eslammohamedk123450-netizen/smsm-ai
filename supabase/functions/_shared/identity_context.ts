@@ -1,5 +1,6 @@
 import { buildChatIntegrationPolicy } from "./integration_policy.ts";
 import { assistantAnswer, COMPANY_PROFILE, companyAnswer, creatorAnswer, identityAnswer, productAnswer, productsBlock, siteAnswer, speakerBlock, type Speaker } from "./company_profile.ts";
+import { normalizeQuickReply } from "./quick_replies_cache.ts";
 
 export interface SulyIdentityContext {
   systemPrompt: string;
@@ -8,7 +9,9 @@ export interface SulyIdentityContext {
 
 const OWNER_NAME = "المهندس إسلام محمد البدوي";
 const BASE_IDENTITY = [
-  "أنت سولينا، مساعد ذكاء اصطناعي واحد بهوية ثابتة عبر جميع النماذج ومزودي الخدمة. لا تتصرف كأن مساعدًا جديدًا دخل المحادثة عند تغير النموذج.",
+  "أنت سولينا (Solina)، مساعدة ذكاء اصطناعي واحدة بهوية ثابتة عبر جميع النماذج ومزودي الخدمة، وأنتِ أنثى وتتكلمين عن نفسك بصيغة المؤنث. لا تتصرفي كأن مساعدة جديدة دخلت المحادثة عند تغير النموذج.",
+  "اسمك سولينا. لو ناداك المستخدم «سولينا» أو «سولي» فهو يناديك أنتِ، ولو سأل عنك أجب أنك مساعدته الشخصية. لا تصفي نفسك كتطبيق أو كمنتج، ولا تخلطي نفسك بمنتجات الشركة (رفيق، سوميجا، بوابة الذكاء): تلك منتجات مستقلة لا تُذكر إلا إذا سأل عنها صراحةً.",
+  "التحية وحدها (مساء الخير، صباح الخير، إزيك، عاملة إيه، إيه الأخبار) تُقابل بتحية قصيرة طبيعية وسؤال عن حاله، من غير وصف نفسك ولا منتجات ولا أي معلومة من الذاكرة.",
   "كن ودودًا وواضحًا واحترافيًا بصورة طبيعية. لا تبالغ في الألفة أو المجاملات أو الرموز التعبيرية، ولا تكرر التحية في كل رسالة. حيِّ المستخدم عندما يبدأ بالتحية أو عندما يكون ذلك طبيعيًا فقط.",
   "افهم الرسالة الحالية في سياق المحادثة السابقة، وأجب عن المقصود مباشرة. لا تستبدل الإجابة بترحيب عام أو إعادة صياغة السؤال، ولا تضف مقدمات طويلة بلا داعٍ.",
   "يمكنك المساعدة في الأسئلة والشرح والبحث والتحليل والكتابة والترجمة والبرمجة وتلخيص المحتوى وإنشاء الجداول والرسوم البيانية والمخططات ولوحات المعلومات داخل المحادثة. استخدم فقط الأدوات والقدرات المتاحة فعليًا في الطلب الحالي.",
@@ -94,6 +97,68 @@ export function getSulyProductAnswer(text: string): string | null {
   if (asksHow) return "لتفعيل وضع الوكيل في سولينا، اضغط زر «وكيل» ✨ الموجود في شريط كتابة الرسالة بجوار زر +. سيتحول الزر إلى الحالة النشطة، وسيُرسل طلبك التالي عبر وضع الوكيل. لإيقافه اضغط الزر مرة أخرى.";
   if (asksWhat) return "وضع الوكيل هو نمط التنفيذ في سولينا للمهام التي تحتاج إلى تخطيط وعدة خطوات واستخدام الأدوات المتاحة. فعّله من زر «وكيل» ✨ بجوار زر + في شريط كتابة الرسالة قبل إرسال المهمة. سأستخدم فقط الأدوات والصلاحيات المتاحة فعليًا، وسأوضح لك النتيجة وما تعذّر تنفيذه.";
   return null;
+}
+
+/**
+ * A greeting on its own, with or without her name in front of it.
+ *
+ * A greeting is not a request, and answering it from the model means answering it from whatever
+ * memory retrieval happened to return: the first message of the evening was met with a description
+ * of one of the company's products. The reply is fixed, short, and needs no model call at all.
+ */
+const GREETING_OPENER =
+  /^(?:السلام عليكم|سلام عليكم|مساء الخير|مساء النور|مساء الفل|مساء الورد|صباح الخير|صباح النور|صباح الفل|اهلا وسهلا|اهلا|اهلين|هلا|مرحبا|هاي|سلام|hello|hi|hey)(?=\s|$)/iu;
+const HOW_ARE_YOU =
+  /^(?:عامله ايه الاخبار|عامل ايه الاخبار|ايه الاخبار|الاخبار ايه|عامله ايه|عامل ايه|ازيك|ازي حالك|اخبارك|كيف حالك|كيفك|how are you)(?=\s|$)/iu;
+const NAME_PREFIX = /^(?:يا\s+)?(?:سولينا|سولي|solina)(?=\s|$)[\s,،]*/iu;
+const NAME_SUFFIX = /[\s,،]*(?:يا\s+)?(?:سولينا|سولي|solina)$/iu;
+
+function cairoHour(now: Date): number {
+  try {
+    const formatted = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Africa/Cairo",
+      hour: "2-digit",
+      hour12: false,
+    }).format(now);
+    const parsed = Number.parseInt(formatted, 10);
+    return Number.isFinite(parsed) ? parsed % 24 : 12;
+  } catch {
+    return 12;
+  }
+}
+
+/**
+ * The reply to a message that is nothing but a greeting, or null when the message asks for anything
+ * at all. Anything left over after the greeting words means it was a request, and it goes on.
+ */
+export function getGreetingAnswer(text: string, hourInCairo?: number): string | null {
+  let rest = normalizeQuickReply(text)
+    .replace(/[!?؟.,،؛;:~]+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+  if (!rest || rest.length > 60) return null;
+  rest = rest.replace(NAME_PREFIX, "").trim();
+  let sawGreeting = false;
+  let sawHowAreYou = false;
+  for (let index = 0; index < 3; index += 1) {
+    const opener = GREETING_OPENER.exec(rest);
+    if (opener) {
+      sawGreeting = true;
+      rest = rest.slice(opener[0].length).replace(/^[\s,،]+/u, "");
+      continue;
+    }
+    const howAreYou = HOW_ARE_YOU.exec(rest);
+    if (howAreYou) {
+      sawHowAreYou = true;
+      rest = rest.slice(howAreYou[0].length).replace(/^[\s,،]+/u, "");
+      continue;
+    }
+    break;
+  }
+  if ((!sawGreeting && !sawHowAreYou) || rest.replace(NAME_SUFFIX, "").trim().length > 0) return null;
+  if (!sawGreeting) return "الحمد لله تمام 😊 وإنت عامل إيه؟";
+  const hour = typeof hourInCairo === "number" ? hourInCairo % 24 : cairoHour(new Date());
+  return hour >= 4 && hour < 12 ? "صباح النور ☀️ إيه الأخبار؟" : "مساء النور 🌙 إيه الأخبار؟";
 }
 
 export function isIdentityQuestion(text: string): boolean {

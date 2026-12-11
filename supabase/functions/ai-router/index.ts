@@ -9,7 +9,7 @@ import { DISTILL_SYSTEM_PROMPT, buildDistillUser, parseDistilledFact, shouldDist
 import { activationOutcomeMessage, parseActivationCommand, shouldReportActivationFailure } from "../_shared/activation_command.ts";
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "../_shared/feature_flags.ts";
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
-import { buildSulyIdentityContext, getIdentityAnswer, getSulyProductAnswer, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
+import { buildSulyIdentityContext, getGreetingAnswer, getIdentityAnswer, getSulyProductAnswer, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks } from "../_shared/user_identity.ts";
@@ -1485,6 +1485,18 @@ async function handleRequest(req: Request): Promise<Response> {
         }, `feature_activation:${activation.outcome}`, activationSucceeded ? "success" : "error");
       }
     }
+  }
+
+  // A greeting is answered before anything is retrieved: a greeting on its own is not a request,
+  // and answering it from model memory is how the first message of an evening came back as a
+  // description of a product. Chat mode is included on purpose - it is the mode that carries the
+  // memory block, so it is the mode the fault showed up in. Execution mode is left alone so a real
+  // task is never swallowed.
+  const greetingAnswer = !internalBrainCall && executionMode !== "agent" && trustedAttachments.length === 0
+    ? getGreetingAnswer(latestUserMessage)
+    : null;
+  if (greetingAnswer) {
+    return respondDeterministically(greetingAnswer, { billing: null }, "greeting");
   }
 
   // Feature questions remain ordinary SULY conversations. Access to private
