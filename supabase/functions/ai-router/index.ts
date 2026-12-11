@@ -9,7 +9,7 @@ import { DISTILL_SYSTEM_PROMPT, buildDistillUser, parseDistilledFact, shouldDist
 import { activationOutcomeMessage, parseActivationCommand, shouldReportActivationFailure } from "../_shared/activation_command.ts";
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "../_shared/feature_flags.ts";
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
-import { buildSulyIdentityContext, carriesChannelNote, doubtfulTranscriptDirective, getIdentityAnswer, getSulyProductAnswer, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
+import { buildSulyIdentityContext, carriesChannelNote, doubtfulTranscriptDirective, withoutChannelNotes, getIdentityAnswer, getSulyProductAnswer, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks } from "../_shared/user_identity.ts";
@@ -71,7 +71,7 @@ import { agentReplyFor, agentReplyIsFailure } from "./agent/agent_reply.ts";
 import { directAnswerMessages } from "./agent/direct_answer.ts";
 import { learnFromStagedTurn } from "./agent/turn_learning.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
-import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "../_shared/tool_need.ts";
+import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion, isShortSocialMessage } from "../_shared/tool_need.ts";
 import { listUserVaultEntries } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey } from "../_shared/service_keys.ts";
 import { OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode, showsPressure, turnFailureRow, type TurnFailure } from "../_shared/turn_failure.ts";
@@ -1265,6 +1265,15 @@ async function handleRequest(req: Request): Promise<Response> {
   // will say it does not exist. Answer those questions on the server, or say the feature exists and
   // hand off to Agent mode. See docs/architecture/plain-chat-has-no-tools.md.
   const basicChatOnly = !internalBrainCall && executionMode === "chat";
+  // A short social turn - a hello, a thank you, "how are you" - does not need the memory layers,
+  // the learned skills or the feature context. Carrying them costs seconds on the model and buys
+  // nothing for "مساء الخير": the greeting that took 6.66s carried 6,805 input tokens. Anything that
+  // might ask for work keeps the full context: a verb that needs a tool, a digit, a link, a file.
+  const cleanedTurn = withoutChannelNotes(originalUserInstruction).trim();
+  const shortSocialTurn = !internalBrainCall
+    && executionMode !== "agent"
+    && trustedAttachments.length === 0
+    && isShortSocialMessage(cleanedTurn);
   const requestedConnector = executionMode === "agent" && !internalBrainCall ? detectedConnectorRequest : null;
   const requestedMultiReadToolkits = executionMode === "agent" && !internalBrainCall ? detectedMultiReadToolkits : null;
   // Calendar is reached through its named skills, never through the natural-language connector
@@ -2709,12 +2718,12 @@ async function handleRequest(req: Request): Promise<Response> {
   // turned a spoken hello into a recital of his own product notes. The turn still answers, with the
   // note and a directive instead of retrieved memory.
   const doubtfulVoiceTurn = !internalBrainCall && carriesChannelNote(originalUserInstruction);
-  const memoryState = internalBrainCall || doubtfulVoiceTurn
+  const memoryState = internalBrainCall || doubtfulVoiceTurn || shortSocialTurn
     ? { embedding: null, memories: [] }
     : await prepareAgentMemory(supabase, user.id, latestUserMessage);
   // Global layers: the same vector memory and feature context are shared by
   // every feature, so anything added later inherits them for free.
-  const taskMemory = internalBrainCall || basicChatOnly || doubtfulVoiceTurn ? { memories: [], embedding: null } : await searchTaskMemories({
+  const taskMemory = internalBrainCall || basicChatOnly || doubtfulVoiceTurn || shortSocialTurn ? { memories: [], embedding: null } : await searchTaskMemories({
     supabase,
     userId: user.id,
     query: latestUserMessage,
@@ -2722,7 +2731,7 @@ async function handleRequest(req: Request): Promise<Response> {
     matchCount: 4,
     embedding: memoryState.embedding,
   });
-  const learnedSkills = internalBrainCall || basicChatOnly ? [] : await searchLearnedSkills(supabase, user.id, latestUserMessage);
+  const learnedSkills = internalBrainCall || basicChatOnly || shortSocialTurn ? [] : await searchLearnedSkills(supabase, user.id, latestUserMessage);
   const learnedSkillsContext = buildLearnedSkillsContext(learnedSkills);
   const recentUserMessages = messages.filter((message) => message.role === "user").slice(-3).map((message) => message.content);
   const needsFeatureResources = isFeatureResourceRequest(latestUserMessage, recentUserMessages);
@@ -2764,17 +2773,23 @@ async function handleRequest(req: Request): Promise<Response> {
     ].join("\n")
     : null;
   const doubtfulDirective = doubtfulTranscriptDirective(originalUserInstruction);
+  // The layers a short social turn does not need. Identity and persona always travel; what is
+  // dropped here is the context that only a request would use.
+  const turnFeatureContext = shortSocialTurn ? null : featureSystemContext;
+  const turnDeliveryDirective = shortSocialTurn ? null : deliveryDirective;
+  const turnVaultInstruction = shortSocialTurn ? null : vaultChatInstruction();
+  const turnLearnedSkills = shortSocialTurn ? null : learnedSkillsContext;
   const contextBlocks = (basicChatOnly
-    ? [...personalContextBlocks, memoryBlock, doubtfulDirective, deliveryDirective, featureSystemContext, vaultChatInstruction(), egyptGrounding?.block ?? null]
+    ? [...personalContextBlocks, memoryBlock, doubtfulDirective, turnDeliveryDirective, turnFeatureContext, turnVaultInstruction, egyptGrounding?.block ?? null]
     : [
       ...personalContextBlocks,
       buildMemoryContext(taskMemory.memories),
       memoryBlock,
       doubtfulDirective,
-      learnedSkillsContext,
-      deliveryDirective,
+      turnLearnedSkills,
+      turnDeliveryDirective,
       egyptGrounding?.block ?? null,
-      featureSystemContext,
+      turnFeatureContext,
     ]).filter((block): block is string => typeof block === "string" && block.length > 0);
   if (contextBlocks.length > 0) {
     const context = contextBlocks.join("\n\n");

@@ -47,3 +47,18 @@ export function shouldRefuseNoToolCompletion(input: {
 /** What the person reads when that happens: no claim, no apology theatre, and a way forward. */
 export const NO_TOOL_WORDS =
   "مش هأقول إني عملت حاجة وأنا ما نفّذتش ولا أداة. الطلب ده محتاج أداة، والأدوات المتاحة ما نفّذتش أي خطوة عليه دلوقتي. جرب تبعته تاني، أو قول لي لو تحب نعمله بطريقة تانية.";
+
+/**
+ * A turn that is only social: a hello, a thank you, "how are you".
+ *
+ * The router uses this to skip the memory layers, the learned skills and the feature context that a
+ * request would use. A hello carried 6,805 input tokens and took 6.66s; none of that context could
+ * change the answer. Anything that might be a request keeps the full context: a verb that needs a
+ * tool, a digit, a handle, a link.
+ */
+export function isShortSocialMessage(message: string): boolean {
+  const text = message.trim();
+  if (!text || text.length > 40) return false;
+  if (/[0-9@]|https?:\/\//u.test(text)) return false;
+  return !needsToolWork(text);
+}

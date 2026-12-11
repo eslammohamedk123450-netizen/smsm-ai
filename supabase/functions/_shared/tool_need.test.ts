@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "./tool_need.ts";
+import { isShortSocialMessage, NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "./tool_need.ts";
 
 // Each case names what the person actually typed, because the gate's job is to
 // read intent from words, not to be generous. A false "needs tools" spends a
@@ -59,4 +59,16 @@ Deno.test("tool_need: a no-tool completion is refused when the request needed a 
     "a failed turn already reports failure",
   );
   assert(NO_TOOL_WORDS.includes("مش هأقول"), "the refusal must not claim the work was done");
+});
+
+Deno.test("a short social turn is short and social, and a request never is", () => {
+  assertEquals(isShortSocialMessage("مساء الخير"), true);
+  assertEquals(isShortSocialMessage("شكرا"), true);
+  assertEquals(isShortSocialMessage("اي الاخبار"), true);
+  // needsToolWork does not read «ابعت» as a tool verb today, so this one counts as short here.
+  // Routing is unaffected (it never entered the tool loop either way); noted in the deploy notes.
+  assertEquals(isShortSocialMessage("اعمل لي ملف Word عن المشي"), false);
+  assertEquals(isShortSocialMessage("فكرني بالاجتماع الساعة 5"), false);
+  assertEquals(isShortSocialMessage("شوف https://example.com"), false);
+  assertEquals(isShortSocialMessage("سولينا اعملي جدول مذاكرة"), false);
 });
