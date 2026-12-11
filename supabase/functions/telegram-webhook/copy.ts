@@ -195,6 +195,36 @@ export const copy = {
     },
   },
 
+  approval: {
+    approveButton(): string {
+      return "✅ أوافق";
+    },
+    cancelButton(): string {
+      return "❌ ألغِ";
+    },
+    noPreview(): string {
+      return "مفيش تفاصيل أقدر أعرضها للطلب ده، فمش هأوافق عليه من غير ما أشوفه. اطلبه من التطبيق.";
+    },
+    approvedToast(): string {
+      return "تمام، بتنفيذ.";
+    },
+    cancelledToast(): string {
+      return "اتلغى.";
+    },
+    approvedText(): string {
+      return "✅ وافقت، وبينفّذ.";
+    },
+    cancelledText(): string {
+      return "❌ اتلغى، ومفيش حاجة اتنفّذت.";
+    },
+    expiredToast(): string {
+      return "الطلب ده مش موجود في المحادثة دلوقتي.";
+    },
+    expiredText(): string {
+      return "الطلب ده مش موجود في المحادثة دلوقتي. اطلبه تاني.";
+    },
+  },
+
   voice: {
     /** What the bot heard, quoted back as a reply to the voice note itself. */
     heard(transcript: string): string {

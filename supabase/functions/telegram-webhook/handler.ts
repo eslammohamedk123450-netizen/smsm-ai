@@ -49,6 +49,57 @@ import { type ParsedUpdate, parseUpdate } from "./updates.ts";
 /** A single answer never carries more files than this. */
 const MAX_FILES_PER_ANSWER = 3;
 
+/** The two button prefixes. Telegram caps callback data at 64 bytes; a uuid and a prefix fit. */
+const APPROVE_PREFIX = "ap:";
+const CANCEL_PREFIX = "no:";
+
+/** How many preview lines are shown. Beyond this the message stops being readable on a phone. */
+const MAX_PREVIEW_LINES = 14;
+
+/** A preview value as one readable line: a string as it is, anything else as compact text. */
+function previewValue(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) {
+    return value.map((entry) => previewValue(entry)).filter(Boolean).join("، ");
+  }
+  if (value && typeof value === "object") {
+    return Object.entries(value as Record<string, unknown>)
+      .map(([key, inner]) => `${key}: ${previewValue(inner)}`)
+      .filter((line) => !line.endsWith(": "))
+      .join("\n");
+  }
+  return "";
+}
+
+/**
+ * The preview, as the person reads it before saying yes.
+ *
+ * Every line comes from the router's own preview object; nothing is composed here and no model
+ * summarises it. A preview that cannot be rendered still shows the agent's own sentence, because a
+ * write must never be approved blind.
+ */
+export function approvalMessage(
+  text: string,
+  approval: { tool: string | null; preview: Record<string, unknown> | null },
+): string {
+  const lines: string[] = [];
+  const preview = approval.preview;
+  if (preview) {
+    for (const [key, value] of Object.entries(preview)) {
+      const rendered = previewValue(value);
+      if (!rendered) continue;
+      lines.push(`• ${key}: ${rendered}`);
+      if (lines.length >= MAX_PREVIEW_LINES) break;
+    }
+  }
+  const header = text.trim() || "الطلب ده محتاج موافقتك قبل ما يتنفّذ.";
+  if (lines.length === 0) {
+    return `${header}\n\n${copy.approval.noPreview()}`;
+  }
+  return `${header}\n\n${lines.join("\n")}`;
+}
+
 /**
  * What a file with no caption says to the agent.
  *
@@ -583,6 +634,8 @@ export function createHandler(
         filename: string;
         resourceType: MediaResourceType;
       };
+      /** Set on the tap that approves a preview: the request id and the words it covered. */
+      approval?: { requestId: string; originalText: string };
     } = {},
   ): Promise<void> {
     let conversationId = await ensureConversation(link, chatId, message);
@@ -636,6 +689,7 @@ export function createHandler(
             history,
             message: options.agentMessage ?? message,
             mediaAssetIds,
+            approval: options.approval,
           },
         );
       } finally {
@@ -690,6 +744,7 @@ export function createHandler(
           history: [],
           message: options.agentMessage ?? message,
           mediaAssetIds,
+          approval: options.approval,
         },
       );
     }
@@ -700,6 +755,22 @@ export function createHandler(
       );
       await telegram.sendText(chatId, failureText(result.code), {
         markdown: false,
+      });
+      return;
+    }
+
+    // A write the agent stopped before running is shown with what it would do, and a tap on the
+    // button below it is the owner's approval. Nothing here widens what the router asked for: the
+    // preview and the two identifiers travel back exactly as they arrived.
+    if (result.approval) {
+      const approval = result.approval;
+      const body = approvalMessage(result.text, approval);
+      await telegram.sendText(chatId, body, {
+        markdown: false,
+        buttons: [
+          { text: copy.approval.approveButton(), callbackData: `${APPROVE_PREFIX}${approval.requestId}` },
+          { text: copy.approval.cancelButton(), callbackData: `${CANCEL_PREFIX}${approval.requestId}` },
+        ],
       });
       return;
     }
@@ -1215,10 +1286,82 @@ export function createHandler(
   async function handleCallback(update: ParsedUpdate): Promise<void> {
     const callbackQueryId = update.callbackQueryId;
     if (!callbackQueryId) return;
+    const data = update.callbackData ?? "";
+    if (data.startsWith(APPROVE_PREFIX) || data.startsWith(CANCEL_PREFIX)) {
+      await handleApprovalTap(update, callbackQueryId, data);
+      return;
+    }
     log(
       `telegram: ignored a callback_query from chat ${update.chatId}: the link button no longer exists`,
     );
     await telegram.answerCallbackQuery(callbackQueryId, copy.staleButton());
+  }
+
+  /**
+   * A tap on an approval.
+   *
+   * The button carries the request id of the turn that asked, and the words that turn covered are
+   * found in the conversation itself, so nothing has to be stored to make a tap work. A tap is the
+   * owner's approval only because the chat is his own linked account: an unlinked chat is refused,
+   * and a request whose words are no longer in the thread is treated as expired rather than guessed.
+   */
+  async function handleApprovalTap(
+    update: ParsedUpdate,
+    callbackQueryId: string,
+    data: string,
+  ): Promise<void> {
+    const approve = data.startsWith(APPROVE_PREFIX);
+    const requestId = data.slice(APPROVE_PREFIX.length).trim();
+    const chatId = update.chatId ?? 0;
+    const telegramUserId = update.telegramUserId ?? 0;
+    const messageId = update.messageId;
+    const link = await store.getLink(telegramUserId);
+    if (!link) {
+      await telegram.answerCallbackQuery(callbackQueryId, copy.refusal());
+      return;
+    }
+    const conversationId = await store.getConversationId(chatId);
+    const history = conversationId
+      ? await store.recentMessages(conversationId, MAX_HISTORY_MESSAGES)
+      : [];
+    const covered = history.find((row) => row.id === requestId && row.role === "user");
+    if (!covered) {
+      log(`telegram: approval ${requestId} in chat ${chatId} is no longer in the thread`);
+      await telegram.answerCallbackQuery(callbackQueryId, copy.approval.expiredToast());
+      if (messageId) {
+        await editQuietly(chatId, messageId, copy.approval.expiredText());
+      }
+      return;
+    }
+    if (!approve) {
+      await telegram.answerCallbackQuery(callbackQueryId, copy.approval.cancelledToast());
+      if (messageId) {
+        await editQuietly(chatId, messageId, copy.approval.cancelledText());
+      }
+      return;
+    }
+    await telegram.answerCallbackQuery(callbackQueryId, copy.approval.approvedToast());
+    if (messageId) {
+      await editQuietly(chatId, messageId, copy.approval.approvedText());
+    }
+    await withTyping(chatId, () =>
+      answer(link, chatId, telegramUserId, covered.content, {
+        replyToMessageId: messageId ?? undefined,
+        approval: { requestId, originalText: covered.content },
+      }));
+  }
+
+  /** Edits the button message in place. A message Telegram will not edit is not worth a failure. */
+  async function editQuietly(
+    chatId: number,
+    messageId: number,
+    text: string,
+  ): Promise<void> {
+    try {
+      await telegram.editMessageText(chatId, messageId, text);
+    } catch (error) {
+      log(`telegram: could not edit message ${messageId}: ${(error as Error).message}`);
+    }
   }
 
   /**

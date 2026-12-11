@@ -29,6 +29,9 @@ export type ConsumeResult =
   | { ok: false; reason: "unknown" | "expired" | "used" | "too_many_attempts" };
 
 export interface ChatMessageRow {
+  /** The message's own id. In this channel the user message id is also the request id, which is
+   *  what an approval is bound to, so the id is how a tapped approval finds the words it covers. */
+  id: string;
   role: "user" | "assistant";
   content: string;
 }
@@ -483,15 +486,16 @@ export class SupabaseStore implements TelegramStore {
     conversationId: string,
     limit: number,
   ): Promise<ChatMessageRow[]> {
-    const rows = await this.request<{ role: string; content: string }[]>(
+    const rows = await this.request<{ id: string; role: string; content: string }[]>(
       "recentMessages",
-      `/suly_messages?conversation_id=eq.${conversationId}&select=role,content&order=created_at.desc&limit=${limit}`,
+      `/suly_messages?conversation_id=eq.${conversationId}&select=id,role,content&order=created_at.desc&limit=${limit}`,
     );
     return (rows ?? [])
       .slice()
       .reverse()
       .filter((row) => row.role === "user" || row.role === "assistant")
       .map((row) => ({
+        id: String(row.id ?? ""),
         role: row.role as "user" | "assistant",
         content: String(row.content ?? ""),
       }));
@@ -705,7 +709,7 @@ export class MemoryStore implements TelegramStore {
       String(this.counter).padStart(12, "0")
     }`;
     const list = this.messages.get(conversationId) ?? [];
-    list.push({ role: "user", content });
+    list.push({ id, role: "user", content });
     this.messages.set(conversationId, list);
     return id;
   }

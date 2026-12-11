@@ -25,8 +25,21 @@ export type AgentFailureCode =
   | "network"
   | "unknown";
 
+/**
+ * A write the agent stopped before running, with everything a tap needs.
+ *
+ * The router builds this and binds it to one request id and the exact user text it covered. Sending
+ * it back is the whole of an approval: the channel never composes or widens it.
+ */
+export interface AgentApproval {
+  tool: string | null;
+  preview: Record<string, unknown> | null;
+  requestId: string;
+  originalText: string;
+}
+
 export type AgentAnswer =
-  | { ok: true; text: string; model: string | null }
+  | { ok: true; text: string; model: string | null; approval: AgentApproval | null }
   | { ok: false; code: AgentFailureCode; detail: string; retryable: boolean };
 
 export interface AgentInput {
@@ -41,6 +54,13 @@ export interface AgentInput {
    * message. The router verifies each id before it reads a byte, so a bad id is refused there.
    */
   mediaAssetIds?: string[];
+  /**
+   * The approval being sent back, when this turn is the tap on a preview.
+   *
+   * The request id travels as the request id, and the covered text travels as the covered text, so
+   * the router's own binding check passes for exactly the thing he saw and nothing else.
+   */
+  approval?: { requestId: string; originalText: string };
 }
 
 export interface AgentDeps {
@@ -65,11 +85,21 @@ export function buildAgentBody(input: AgentInput): Record<string, unknown> {
   const mediaAssetIds = (input.mediaAssetIds ?? []).filter((id) =>
     UUID_PATTERN.test(id)
   );
+  const approvalRequestId = input.approval && UUID_PATTERN.test(input.approval.requestId)
+    ? input.approval.requestId
+    : null;
   return {
     conversation_id: input.conversationId,
     user_message_id: input.userMessageId,
-    request_id: requestIdFor(input.userMessageId),
-    messages: [...input.history, { role: "user", content: input.message }],
+    // An approval is bound to the request id of the turn that asked, so that is the id that goes
+    // back; a fresh turn keeps the rule that the user message id is the request id.
+    request_id: approvalRequestId ?? requestIdFor(input.userMessageId),
+    // Only the two fields the router accepts travel: a history row also carries its own id now, and
+    // an id has no business in the request body.
+    messages: [
+      ...input.history.map((row) => ({ role: row.role, content: row.content })),
+      { role: "user", content: input.message },
+    ],
     routing_mode: "auto",
     model_profile_key: "auto",
     execution_mode: "auto",
@@ -77,6 +107,12 @@ export function buildAgentBody(input: AgentInput): Record<string, unknown> {
     // Only a real uuid travels: the router refuses the whole request on a malformed id, and a
     // file that failed to register must not turn the message into an error.
     ...(mediaAssetIds.length ? { media_asset_ids: mediaAssetIds.slice(0, 5) } : {}),
+    ...(approvalRequestId
+      ? {
+        connector_approval_request_id: approvalRequestId,
+        connector_approval_original_text: input.approval!.originalText,
+      }
+      : {}),
   };
 }
 
@@ -106,6 +142,30 @@ interface RouterPayload {
   error?: unknown;
   agent_status?: unknown;
   model_identifier?: unknown;
+  approval?: unknown;
+}
+
+/**
+ * The approval envelope, read from the router's own field and never from the words.
+ *
+ * It is trusted only when it names a request id and the exact text it covered, because those two are
+ * what the router checks when the envelope comes back. Anything short of that is no approval.
+ */
+export function approvalFromPayload(payload: RouterPayload): AgentApproval | null {
+  const raw = payload.approval;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const requestId = typeof record.request_id === "string" ? record.request_id.trim() : "";
+  const originalText = typeof record.original_text === "string" ? record.original_text : "";
+  if (!UUID_PATTERN.test(requestId) || originalText.trim().length === 0) return null;
+  return {
+    tool: typeof record.tool === "string" ? record.tool : null,
+    preview: record.preview && typeof record.preview === "object" && !Array.isArray(record.preview)
+      ? record.preview as Record<string, unknown>
+      : null,
+    requestId,
+    originalText,
+  };
 }
 
 export async function askAgent(
@@ -160,7 +220,12 @@ export async function askAgent(
     const model = typeof payload.model_identifier === "string"
       ? payload.model_identifier
       : null;
-    return { ok: true, text: content, model };
+    return {
+      ok: true,
+      text: content,
+      model,
+      approval: approvalFromPayload(payload),
+    };
   }
 
   const errorText = typeof payload.error === "string" ? payload.error : "";

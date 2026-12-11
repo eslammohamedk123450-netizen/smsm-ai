@@ -45,7 +45,12 @@ Deno.test("the request body is the app's chat request, field for field", () => {
     userEmail: "user@example.com",
     conversationId: "11111111-1111-4111-8111-111111111111",
     userMessageId: "22222222-2222-4222-8222-222222222222",
-    history: [{ role: "user", content: "قبل كده" }, {
+    history: [{
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      role: "user",
+      content: "قبل كده",
+    }, {
+      id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
       role: "assistant",
       content: "أيوه",
     }],
@@ -105,6 +110,7 @@ Deno.test("a good answer comes back as text", async () => {
     ok: true,
     text: "أهلاً بيك",
     model: "gemini-2.5-flash",
+    approval: null,
   });
 });
 

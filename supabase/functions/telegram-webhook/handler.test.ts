@@ -1496,3 +1496,158 @@ Deno.test("a linked chat is not moved to another account by a code", async () =>
   assertEquals((await harness.store.getLink(TELEGRAM_USER_ID))?.userId, USER_ID);
   assertIncludes(harness.telegram.lastText, "حسابك مربوط");
 });
+
+// ---------------------------------------------------------------------------------------------
+// Approvals: a write the agent stopped before running, and the tap that lets it go.
+// ---------------------------------------------------------------------------------------------
+
+const APPROVAL_REQUEST_ID = "11111111-1111-4111-8111-111111111111";
+
+function approvalBody(text = "الطلب ده محتاج موافقتك قبل ما أبعته."): Response {
+  return new Response(
+    JSON.stringify({
+      response: {
+        choices: [{ message: { role: "assistant", content: text } }],
+      },
+      agent_status: "needs_confirmation",
+      approval: {
+        tool: "connected_app.write",
+        preview: {
+          to: "someone@example.com",
+          subject: "تقرير الأسبوع",
+          body: "النص اللي هيتبعت زي ما هو.",
+        },
+        request_id: APPROVAL_REQUEST_ID,
+        original_text: "ابعت إيميل التقرير لسامي",
+      },
+    }),
+    { status: 200 },
+  );
+}
+
+Deno.test("a write that needs approval shows what it would send, with two buttons", async () => {
+  const harness = makeHarness({ router: () => approvalBody() });
+  await harness.linkAccount();
+  harness.telegram.sent.length = 0;
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 90,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      text: "ابعت إيميل التقرير لسامي",
+    }),
+  );
+
+  const shown = harness.telegram.sent.at(-1)!;
+  // The words he approves are the preview's own: the recipient, the subject and the body.
+  assertIncludes(shown.text, "someone@example.com");
+  assertIncludes(shown.text, "تقرير الأسبوع");
+  assertIncludes(shown.text, "النص اللي هيتبعت زي ما هو");
+  assertEquals(shown.buttons.length, 2);
+  assertEquals(shown.buttons[0].callbackData, `ap:${APPROVAL_REQUEST_ID}`);
+  assertEquals(shown.buttons[1].callbackData, `no:${APPROVAL_REQUEST_ID}`);
+});
+
+Deno.test("a tap on approve sends the same request id and the same words back", async () => {
+  const harness = makeHarness({ router: () => approvalBody() });
+  await harness.linkAccount();
+  const ask = telegramUpdate({
+    updateId: 91,
+    chatId: CHAT_ID,
+    userId: TELEGRAM_USER_ID,
+    text: "ابعت إيميل التقرير لسامي",
+  });
+  await harness.webhook(ask);
+  const firstCall = harness.routerCalls.at(-1)!;
+  const requestId = firstCall.body.request_id as string;
+
+  await harness.webhook(
+    telegramCallback({
+      updateId: 92,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      messageId: 501,
+      data: `ap:${requestId}`,
+    }),
+  );
+
+  const approvalCall = harness.routerCalls.at(-1)!;
+  assertEquals(approvalCall.body.connector_approval_request_id, requestId);
+  assertEquals(
+    approvalCall.body.connector_approval_original_text,
+    "ابعت إيميل التقرير لسامي",
+  );
+  assertEquals(approvalCall.body.request_id, requestId);
+  // The button message is rewritten so the same approval cannot be tapped twice.
+  assertIncludes(harness.telegram.edits.at(-1)!.text, "وافقت");
+  assertEquals(harness.telegram.answered.at(-1)!.text, "تمام، بتنفيذ.");
+});
+
+Deno.test("a tap on cancel runs nothing and says so", async () => {
+  const harness = makeHarness({ router: () => approvalBody() });
+  await harness.linkAccount();
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 93,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      text: "ابعت إيميل التقرير لسامي",
+    }),
+  );
+  const callsBefore = harness.routerCalls.length;
+  const requestId = harness.routerCalls.at(-1)!.body.request_id as string;
+  await harness.webhook(
+    telegramCallback({
+      updateId: 94,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      messageId: 502,
+      data: `no:${requestId}`,
+    }),
+  );
+
+  assertEquals(harness.routerCalls.length, callsBefore);
+  assertIncludes(harness.telegram.edits.at(-1)!.text, "اتلغى");
+});
+
+Deno.test("a chat that is not linked cannot approve anything", async () => {
+  const harness = makeHarness({ router: () => approvalBody() });
+  // No linkAccount: this is a stranger's chat.
+  await harness.webhook(
+    telegramCallback({
+      updateId: 95,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      messageId: 503,
+      data: `ap:${APPROVAL_REQUEST_ID}`,
+    }),
+  );
+  assertEquals(harness.routerCalls.length, 0);
+  assertEquals(harness.telegram.edits.length, 0);
+});
+
+Deno.test("an approval whose words are no longer in the thread is expired, not guessed", async () => {
+  const harness = makeHarness({ router: () => approvalBody() });
+  await harness.linkAccount();
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 96,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      text: "ابعت إيميل التقرير لسامي",
+    }),
+  );
+  const callsBefore = harness.routerCalls.length;
+  await harness.webhook(
+    telegramCallback({
+      updateId: 97,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      messageId: 504,
+      data: "ap:22222222-2222-4222-8222-222222222222",
+    }),
+  );
+
+  assertEquals(harness.routerCalls.length, callsBefore);
+  assertIncludes(harness.telegram.edits.at(-1)!.text, "مش موجود في المحادثة");
+});
