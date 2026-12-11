@@ -870,6 +870,12 @@ export function createHandler(
       );
       return;
     }
+    if (!heard.text.trim()) {
+      // Nothing usable was heard: one warm line, and the router is never called with an empty turn.
+      log(`telegram: empty transcript for chat ${chatId}`);
+      await telegram.sendText(chatId, copy.voice.silent(), { markdown: false });
+      return;
+    }
     log(
       `telegram: heard ${heard.text.length} chars from chat ${chatId} (confidence ${
         heard.confidence ?? "n/a"
