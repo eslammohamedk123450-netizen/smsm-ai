@@ -36,6 +36,7 @@ import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModels
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
 import { resolveRoutingMode } from "./agent/routing_mode.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
+import { needsToolWork } from "../_shared/tool_need.ts";
 import { resolveSulyProfileKey } from "./agent/suly_profile_routing.ts";
 import { getAgentReservationCallCount } from "./agent/agent_budget_policy.ts";
 import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentProfile, type AgentProfile } from "./agent/agent_profiles.ts";
@@ -831,6 +832,9 @@ async function handleRequest(req: Request): Promise<Response> {
     hasConnectorRequest: Boolean(detectedConnectorRequest || detectedMultiReadToolkits),
     hasAttachments: trustedAttachments.length > 0,
     requiresLiveSearch: shouldSearchWeb,
+    // A request for a file, a picture, a page or a montage is work, not a question. Without this
+    // the public path stayed on direct chat for all of them, where no skill is offered at all.
+    needsSkillWork: needsToolWork(latestUserMessage),
     internalBrainCall,
   });
   const basicChatOnly = !internalBrainCall && executionMode === "chat";

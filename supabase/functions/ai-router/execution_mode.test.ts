@@ -1,3 +1,4 @@
+import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { resolveExecutionMode, resolvePublicExecutionMode, resolveRequestExecutionMode } from "./execution_mode.ts";
 
 const base = {
@@ -111,4 +112,45 @@ Deno.test("the internal Brain worker keeps its Agent path", () => {
   if (resolveRequestExecutionMode({ ...base, internalBrainCall: true, requestedMode: "chat" }) !== "chat") {
     throw new Error("an internal Brain worker that asks for chat must stay chat");
   }
+});
+
+Deno.test("a request for work enters Agent mode, so its skills are reachable at all", () => {
+  // Before this, a public request entered Agent mode only for a connected app or a live search, so
+  // "توليد صور" and "اعمل لي ملف وورد" stayed on the direct path where no skill is offered, and
+  // came back as words saying it could not be done.
+  const asked = resolveRequestExecutionMode({
+    requestedMode: "auto",
+    intent: "simple_task",
+    hasConnectorRequest: false,
+    hasAttachments: false,
+    requiresLiveSearch: false,
+    internalBrainCall: false,
+    needsSkillWork: true,
+  });
+  assertEquals(asked, "agent");
+
+  const question = resolveRequestExecutionMode({
+    requestedMode: "auto",
+    intent: "chat",
+    hasConnectorRequest: false,
+    hasAttachments: false,
+    requiresLiveSearch: false,
+    internalBrainCall: false,
+    needsSkillWork: false,
+  });
+  assertEquals(question, "chat");
+
+  // A caller who says "chat" keeps chat, whatever the message asks for.
+  assertEquals(
+    resolveRequestExecutionMode({
+      requestedMode: "chat",
+      intent: "complex_task",
+      hasConnectorRequest: false,
+      hasAttachments: false,
+      requiresLiveSearch: false,
+      internalBrainCall: false,
+      needsSkillWork: true,
+    }),
+    "chat",
+  );
 });
