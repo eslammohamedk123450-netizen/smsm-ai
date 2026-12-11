@@ -24,7 +24,10 @@ import {
 } from "../../../_shared/user_vault.ts";
 
 /** Where the web app lives when the function has no explicit base configured. */
-const FALLBACK_WEB_BASE = "https://eslammohamedk123450-netizen.github.io/smsm-ai";
+// The site that actually serves the capture and permission pages. The env var
+// (SULY_PUBLIC_WEB_BASE_URL) still wins when it is set; this is what a link points at
+// when nobody set it, and the old GitHub Pages host answers 404 for both routes.
+const FALLBACK_WEB_BASE = "https://solina.suly.cloud";
 
 const NOT_PROVISIONED =
   "خزنة الأسرار لسه مش مفعّلة على السيرفر، فما عملتش حاجة. محتاجة الميجريشن بتاعتها تتطبق الأول، وبعدها أقدر أعملك رابط.";
