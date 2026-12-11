@@ -2700,6 +2700,7 @@ async function handleRequest(req: Request): Promise<Response> {
   const memoryState = internalBrainCall
     ? { embedding: null, memories: [] }
     : await prepareAgentMemory(supabase, user.id, latestUserMessage);
+  const memoryDebug = memoryState.debug ?? null;
   // Global layers: the same vector memory and feature context are shared by
   // every feature, so anything added later inherits them for free.
   const taskMemory = internalBrainCall || basicChatOnly ? { memories: [], embedding: null } : await searchTaskMemories({
@@ -5515,6 +5516,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         : null,
       model_calls: modelInvocationCount,
       total_ms: Date.now() - startedAt,
+      memory_debug: memoryDebug,
       persona: describeEgyptianDrift(detectEgyptianDrift(content)),
       ...(internalBrainCall ? { usage: { input_tokens: plannerInputTokens + summarizerInputTokens + reviewerInputTokens, output_tokens: plannerOutputTokens + summarizerOutputTokens + reviewerOutputTokens } } : {}),
       billing,

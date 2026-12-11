@@ -1,6 +1,8 @@
 export type AgentMemoryState = {
   embedding: number[] | null;
   memories: string[];
+  /** What the recall actually did, for one diagnostic turn. Never user-facing copy. */
+  debug?: Record<string, unknown>;
 };
 
 type EmbeddingProvider = {
@@ -116,9 +118,14 @@ export async function prepareAgentMemory(
   userId: string,
   queryText: string,
 ): Promise<AgentMemoryState> {
-  const unavailable: AgentMemoryState = { embedding: null, memories: [] };
+  const debug: Record<string, unknown> = { state: "pending" };
+  const unavailable = (state: string, extra?: Record<string, unknown>): AgentMemoryState => ({
+    embedding: null,
+    memories: [],
+    debug: { ...debug, ...(extra ?? {}), state },
+  });
   const text = queryText.trim().slice(0, 8000);
-  if (!text) return unavailable;
+  if (!text) return unavailable("empty_query");
 
   try {
     const { data: providers, error: providerError } = await supabase
@@ -129,7 +136,8 @@ export async function prepareAgentMemory(
       .order("priority", { ascending: false })
       .limit(10);
     if (providerError) throw new Error(`embedding provider lookup failed: ${providerError.message}`);
-    if (!Array.isArray(providers) || providers.length === 0) return unavailable;
+    debug.providers = Array.isArray(providers) ? providers.map((row: any) => row.provider_type) : [];
+    if (!Array.isArray(providers) || providers.length === 0) return unavailable("no_provider");
 
     let embedding: number[] | null = null;
     let lastError: unknown = null;
@@ -139,12 +147,13 @@ export async function prepareAgentMemory(
         break;
       } catch (error) {
         lastError = error;
+        debug.embedding_error = error instanceof Error ? error.message : String(error);
       }
     }
     if (!embedding) {
       const message = lastError instanceof Error ? lastError.message : String(lastError ?? "no compatible embedding provider");
       console.warn("Long-term memory is unavailable for this request:", message);
-      return unavailable;
+      return unavailable("embedding_failed", { reason: message });
     }
 
     // Use the service-side overload, which takes an explicit user_id and checks it.
@@ -154,15 +163,23 @@ export async function prepareAgentMemory(
     });
     if (memoryError) throw new Error(`memory search failed: ${memoryError.message}`);
 
-    const memories = (Array.isArray(rows) ? rows : [])
+    const allRows = Array.isArray(rows) ? rows : [];
+    debug.embedded_dims = embedding.length;
+    debug.rows = allRows.length;
+    debug.top_similarity = allRows.reduce((best: number, row: any) => {
+      const value = Number(row?.similarity);
+      return Number.isFinite(value) && value > best ? value : best;
+    }, 0);
+    debug.keys = allRows.slice(0, 5).map((row: any) => row?.memory_key ?? null);
+    const memories = allRows
       .filter((row: any) => typeof row?.content === "string" && Number(row?.similarity) >= 0.7)
       .slice(0, 5)
       .map((row: any) => row.content as string);
-    return { embedding, memories };
+    return { embedding, memories, debug: { ...debug, kept: memories.length, state: "ok" } };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.warn("Long-term memory is unavailable for this request:", message);
-    return unavailable;
+    return unavailable("error", { reason: message });
   }
 }
 
