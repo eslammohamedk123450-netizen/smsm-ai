@@ -46,6 +46,23 @@ test("a doubtful transcript is marked, and is told to ask instead of reciting", 
   assert.ok(directive.includes("منتجات التطبيق"));
 });
 
+test("the served prompt carries the behaviour rules, not a self-description", () => {
+  const prompt = buildSulyIdentityContext(false, { isOwner: false }).systemPrompt;
+  for (const rule of [
+    "متعرّفش بنفسك",              // 1: no introduction
+    "ممنوع «زي ما قلت قبل كده»",   // 2: assumes familiarity, never announces it
+    "مش بقائمة قدرات",            // 3: answer for his situation
+    "فكرة واحدة في الرسالة",       // 4: short
+    "ممنوع تقدّم تخمين كأنه حقيقة", // 5: look it up, never guess
+    "قول إنها فشلت وليه",          // 6: say it failed and why
+    "سؤال واحد في المرة",          // 7: one question, with a recommendation
+    "متشرحش نفسك",                // 8: never explains herself
+    "الصدق مش استثناء",            // the honesty exception stays
+  ]) {
+    assert.ok(prompt.includes(rule), rule);
+  }
+});
+
 test("Agent guidance reflects the actual execution mode", () => {
   const inactive = buildSulyIdentityContext(false);
   assert.ok(inactive.systemPrompt.includes("كتلة agent"));
