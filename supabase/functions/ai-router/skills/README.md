@@ -75,11 +75,13 @@ passing test is blocked, not registered.
 
 ```bash
 # the gate: runs every skill test, writes registry-gate.ts, VERIFY.md and QUEUE.md
-deno run --allow-read --allow-write --allow-run --allow-env --allow-net \
+# --node-modules-dir=auto is not optional in a clean checkout: the PDF writer imports npm:fflate,
+# and without the flag the run dies before it reaches a single test.
+deno run --node-modules-dir=auto --allow-read --allow-write --allow-run --allow-env --allow-net \
   supabase/functions/ai-router/skills/verify/run.ts
 
 # the same run without writing, and a failure when the committed gate is stale
-deno run --allow-read --allow-write --allow-run --allow-env --allow-net \
+deno run --node-modules-dir=auto --allow-read --allow-write --allow-run --allow-env --allow-net \
   supabase/functions/ai-router/skills/verify/run.ts --check
 
 # the layer itself: builds a real .docx, .xlsx, .pptx and .pdf through the ported builders,
