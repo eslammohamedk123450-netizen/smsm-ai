@@ -228,6 +228,9 @@ export const DOCUMENT_SKILLS: SkillSpec[] = [
         if (parsed.protocol !== "https:") throw new Error("pdf_url_not_https");
         const response = await fetch(parsed.toString(), { redirect: "follow" });
         if (!response.ok) throw new Error(`pdf_fetch_${response.status}`);
+        // The url was checked before the call, so the redirect target is checked after it: an https
+        // link that bounces to plain http is not a file we fetch.
+        if (response.url && !response.url.startsWith("https://")) throw new Error("pdf_url_not_https");
         const bytes = new Uint8Array(await response.arrayBuffer());
         if (bytes.length > 25 * 1024 * 1024) throw new Error("pdf_too_large");
         return bytes;
