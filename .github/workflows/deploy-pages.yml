@@ -1,9 +1,12 @@
 # The publish rule, and it lives here so that no lane has to be told it:
 #
-#   A push to release/v1 builds and verifies. It does not publish.
-#   solina.suly.cloud changes only from a release marker: a commit on release/v1
-#   that touches nothing outside .publish/. That commit is the owner's word, the
-#   commit under it is what gets published, and any other push is refused loudly.
+#   A push to release/v1 builds and verifies. It does not publish by itself.
+#   solina.suly.cloud publishes only from a release marker: a commit on release/v1
+#   that touches nothing outside .publish/, adds or changes .publish/approve, and
+#   whose .publish/approve contains exactly the word publish.
+#   The marker is the owner's word; the commit directly under it is the only
+#   revision that gets built and published, and the run verifies that the live
+#   bytes are the bytes of that revision.
 #
 # Green CI is not a publish. A merge is not a publish. Only the marker is.
 name: Deploy SULY Production
@@ -29,9 +32,40 @@ jobs:
   build:
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/release/v1'
     runs-on: ubuntu-latest
+    outputs:
+      target: ${{ steps.release.outputs.target }}
+      bytes: ${{ steps.bytes.outputs.bytes }}
     steps:
       - name: Checkout production source
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Resolve the revision under release
+        id: release
+        run: |
+          set -euo pipefail
+          target="$(git rev-parse HEAD)"
+          if git rev-parse HEAD^ >/dev/null 2>&1; then
+            changed="$(git diff --name-only HEAD^ HEAD || true)"
+            outside="$(printf '%s\n' "$changed" | grep -vE '^\.publish/' | grep -v '^$' || true)"
+            status="$(git show --name-status --format= HEAD | awk '$2 == ".publish/approve" {print $1}')"
+            word=""
+            if git cat-file -e HEAD:.publish/approve 2>/dev/null; then
+              word="$(git show HEAD:.publish/approve | tr -d '[:space:]')"
+            fi
+            if [ -z "$outside" ] && [ -n "$changed" ] && printf '%s' "$status" | grep -qxE 'A|M' && [ "$word" = "publish" ]; then
+              target="$(git rev-parse HEAD^)"
+            fi
+          fi
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+          echo "Event revision $(git rev-parse HEAD); revision under release $target"
+
+      - name: Build the revision under release, not the event revision
+        run: |
+          set -euo pipefail
+          git checkout --detach "${{ steps.release.outputs.target }}"
+          echo "Building $(git rev-parse HEAD) $(git log -1 --format=%s)"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -155,6 +189,16 @@ jobs:
           test ! -d site/_expo
           test ! -f site/login.html
 
+      - name: Record the exact bytes of this revision
+        id: bytes
+        run: |
+          set -euo pipefail
+          listing="$(cd site && find . -type f | sed 's|^\./||' | sort | xargs sha256sum)"
+          echo "bytes<<BYTES" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$listing" >> "$GITHUB_OUTPUT"
+          echo "BYTES" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$listing"
+
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
         with:
@@ -180,7 +224,7 @@ jobs:
           echo "::notice title=Publish held::This run built and verified ${GITHUB_SHA}. Publishing needs a release marker commit on release/v1."
 
   deploy:
-    # The only job that reaches the domain, and only from a release marker commit.
+    # The only job that reaches the domain, and only from a valid release marker.
     if: github.event_name == 'push' && github.ref == 'refs/heads/release/v1'
     environment:
       name: github-pages
@@ -188,7 +232,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: build
     steps:
-      - name: Checkout the commit being published
+      - name: Checkout the release
         uses: actions/checkout@v4
         with:
           fetch-depth: 2
@@ -196,41 +240,86 @@ jobs:
       - name: Release marker
         run: |
           set -euo pipefail
-          if ! git rev-parse HEAD^ >/dev/null 2>&1; then
-            echo "::error title=Publish blocked::Publishing is blocked. This commit has no parent, so it cannot carry a release marker."
+          summary() { printf '%s\n' "$@" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; }
+          block() {
+            echo "::error title=Publish blocked::$1"
+            summary "### Publish blocked, nothing reached the domain" "" "$1" ""
             exit 1
+          }
+
+          if ! git rev-parse HEAD^ >/dev/null 2>&1; then
+            block "Publishing is blocked. This commit has no parent, so it cannot carry a release marker."
           fi
+
           changed="$(git diff --name-only HEAD^ HEAD || true)"
           outside="$(printf '%s\n' "$changed" | grep -vE '^\.publish/' | grep -v '^$' || true)"
           if [ -n "$outside" ] || [ -z "$changed" ]; then
-            echo "::error title=Publish blocked::Publishing is blocked. The newest commit on release/v1 is not a release marker: it changes ${outside:-nothing}."
-            {
-              echo "### Publish blocked, nothing reached the domain"
-              echo ""
-              echo "\`solina.suly.cloud\` publishes only from a release marker commit: a commit on"
-              echo "\`release/v1\` that changes nothing outside \`.publish/\`."
-              echo ""
-              echo "The newest commit \`${GITHUB_SHA}\` changes files outside \`.publish/\`:"
-              echo ""
-              printf '%s\n' "$outside" | sed 's/^/- /'
-              echo ""
-              echo "**To release:** create the file \`.publish/approve\` on \`release/v1\` with the"
-              echo "word \`publish\` and commit it. That commit is the marker; the site is published"
-              echo "from the commit under it, so nothing else can ride along."
-            } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-            exit 1
+            summary "The newest commit ${GITHUB_SHA} changes files outside .publish/:" "" "$(printf '%s\n' "$outside" | sed 's/^/- /')"
+            block "Publishing is blocked. The newest commit on release/v1 is not a release marker: it changes ${outside:-nothing}."
           fi
-          marker_status="$(git show --name-status --format= HEAD | awk '$2 == ".publish/approve" {print $1}')"
-          case "$marker_status" in
-            A|M) ;;
-            *)
-              echo "::error title=Publish blocked::Publishing is blocked. This commit touches only .publish/ but does not add or change .publish/approve."
-              exit 1
-              ;;
-          esac
+
+          status="$(git show --name-status --format= HEAD | awk '$2 == ".publish/approve" {print $1}')"
+          if ! printf '%s' "$status" | grep -qxE 'A|M'; then
+            block "Publishing is blocked. This commit touches only .publish/ but does not add or change .publish/approve."
+          fi
+
+          if ! git cat-file -e HEAD:.publish/approve 2>/dev/null; then
+            block "Publishing is blocked. .publish/approve is not in this commit."
+          fi
+          word="$(git show HEAD:.publish/approve | tr -d '[:space:]')"
+          if [ "$word" != "publish" ]; then
+            summary ".publish/approve must contain exactly the word publish." "" "It contains ${word}, so nothing was published."
+            block "Publishing is blocked. .publish/approve contains ${word} and not the word publish."
+          fi
+
+          marker_target="$(git rev-parse HEAD^)"
+          if [ "$marker_target" != "${{ needs.build.outputs.target }}" ]; then
+            block "Publishing is blocked. The build job built ${{ needs.build.outputs.target }}, but the marker releases ${marker_target}."
+          fi
           echo "Release marker found: $(git log -1 --format='%h %s')"
-          echo "Publishing the tree of $(git rev-parse --short HEAD^) as released by that marker."
+          echo "Publishing $(git rev-parse --short "$marker_target"), the revision under the marker, and nothing else."
 
       - name: Deploy SULY production site
         id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: Verify the live bytes are the bytes of the released revision
+        run: |
+          set -euo pipefail
+          expected="${{ needs.build.outputs.bytes }}"
+          if [ -z "$expected" ]; then
+            echo "::error title=Nothing to verify::The build job recorded no bytes for the released revision."
+            exit 1
+          fi
+          base="https://solina.suly.cloud"
+          for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            mismatch=0
+            report=""
+            while read -r sha path; do
+              [ -z "${path:-}" ] && continue
+              case "$path" in
+                index.html) url="$base/";;
+                *) url="$base/${path%index.html}";;
+              esac
+              got="$(curl -fsS --max-time 20 "${url}?cb=${RANDOM}${RANDOM}${attempt}" | sha256sum | cut -d' ' -f1)"
+              if [ "$got" != "$sha" ]; then
+                mismatch=1
+                report="${report}- ${url} expected ${sha:0:12} got ${got:0:12}"$'\n'
+              fi
+            done <<< "$expected"
+            if [ "$mismatch" -eq 0 ]; then
+              echo "Live bytes match $(echo "$expected" | wc -l) files of $(git rev-parse --short "${{ needs.build.outputs.target }}")."
+              exit 0
+            fi
+            echo "Attempt ${attempt}: the site is not serving the released revision yet."
+            sleep 10
+          done
+          {
+            echo "### The live site does not match the released revision"
+            echo ""
+            echo "Expected from ${{ needs.build.outputs.target }}:"
+            echo ""
+            printf '%s' "$report"
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          echo "::error title=Live bytes differ::The deployed site is not the revision the marker released."
+          exit 1
