@@ -115,6 +115,27 @@ jobs:
           fi
           echo "Edge Function bundles match the current source."
 
+  skills-gate:
+    name: The skills gate matches a fresh run
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      # The generator runs the skill tests itself and compares the committed fingerprints with what
+      # a fresh run produces. It fails when they differ, which is what a hand-edited gate looks like.
+      - name: Regenerate the gate and compare
+        run: |
+          cd supabase/functions
+          deno install --node-modules-dir=auto
+          cd ../..
+          deno run --allow-read --allow-write --allow-run --allow-env --allow-net --node-modules-dir=auto \
+            supabase/functions/ai-router/skills/verify/run.ts --check
+
   media-billing:
     name: Currency-safe media billing tests
     runs-on: ubuntu-latest
