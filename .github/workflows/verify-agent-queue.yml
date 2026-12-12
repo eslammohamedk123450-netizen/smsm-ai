@@ -130,6 +130,8 @@ jobs:
       - name: Run Agent and scheduler regression tests
         run: |
           deno test --node-modules-dir=auto supabase/functions/ai-router/agent/orchestrator.test.ts
+          deno test --node-modules-dir=auto supabase/functions/ai-router/agent/leak_guard_test.ts
+          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/loop_wiring_test.ts
           deno test --node-modules-dir=auto supabase/functions/ai-router/resilience.test.ts
           deno test --node-modules-dir=auto supabase/functions/ai-router/openai_compat_stream.test.ts
           deno test --node-modules-dir=auto supabase/functions/ai-router/agent/agent_profiles.test.ts
