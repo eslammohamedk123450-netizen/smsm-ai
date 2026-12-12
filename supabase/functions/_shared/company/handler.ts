@@ -1,0 +1,110 @@
+/**
+ * The company request handler, separated from the HTTP glue so it can be run
+ * against a memory store in a test.
+ *
+ * Three actions and no more: create a company, read its state, send it a task.
+ * The handler owns no prompt and no model call. A department's work arrives
+ * through `runDepartment`, which in production is one ordinary agent request
+ * with the department's brief, so the company spends the user's credits the
+ * same way any other turn does and adds no second billing path.
+ */
+
+import { createMemoryBoard } from "../agent_team/board.ts";
+import { joinTeamResults } from "../agent_team/team_run.ts";
+import type { MemberRunInput } from "../agent_team/team_run.ts";
+import type { MemberOutcome } from "../agent_team/types.ts";
+import { buildCompany, CompanyInputError } from "./roster.ts";
+import { routeCompanyTask } from "./routing.ts";
+import { runCompanyTask } from "./run.ts";
+import type { Company, CompanyTaskResult } from "./types.ts";
+
+export type CompanyStore = {
+  loadCompany(userId: string): Promise<Company | null>;
+  saveCompany(userId: string, company: Company): Promise<void>;
+  listTasks(userId: string, limit: number): Promise<CompanyTaskResult[]>;
+  saveTask(userId: string, task: CompanyTaskResult): Promise<void>;
+};
+
+export type DepartmentRunner = (input: {
+  company: Company;
+  departmentKey: string;
+  brief: string;
+}) => Promise<{ content: string; calls: number; error?: string }>;
+
+export type CompanyResponse = { status: number; body: Record<string, unknown> };
+
+function fail(status: number, message: string): CompanyResponse {
+  return { status, body: { error: message } };
+}
+
+export async function handleCompanyRequest(input: {
+  body: Record<string, unknown>;
+  userId: string;
+  store: CompanyStore;
+  runDepartment: DepartmentRunner;
+  now?: () => string;
+}): Promise<CompanyResponse> {
+  const { body, userId, store, runDepartment } = input;
+  const action = typeof body.action === "string" ? body.action : "";
+
+  if (action === "create") {
+    try {
+      const company = buildCompany({ name: body.name, field: body.field });
+      await store.saveCompany(userId, company);
+      return { status: 200, body: { company } };
+    } catch (error) {
+      if (error instanceof CompanyInputError) return fail(400, error.message);
+      throw error;
+    }
+  }
+
+  if (action === "state") {
+    const company = await store.loadCompany(userId);
+    if (!company) return { status: 200, body: { company: null, tasks: [] } };
+    const tasks = await store.listTasks(userId, 20);
+    return { status: 200, body: { company, tasks } };
+  }
+
+  if (action === "task") {
+    const company = await store.loadCompany(userId);
+    if (!company) return fail(409, "اعمل الشركة الأول، وبعدها ابعت المهمة.");
+
+    const objective = typeof body.objective === "string" ? body.objective.trim() : "";
+    try {
+      routeCompanyTask(company, objective);
+    } catch (error) {
+      if (error instanceof CompanyInputError) return fail(400, error.message);
+      throw error;
+    }
+
+    const task = await runCompanyTask({
+      company,
+      objective,
+      userId,
+      deps: {
+        board: createMemoryBoard(),
+        runMember: async (memberInput: MemberRunInput): Promise<MemberOutcome> => {
+          const departmentKey = memberInput.member.id.replace(/^dept:/, "");
+          const result = await runDepartment({ company, departmentKey, brief: memberInput.slot.brief });
+          return {
+            memberId: memberInput.member.id,
+            memberName: memberInput.member.name,
+            slotKey: memberInput.slot.slotKey,
+            status: result.error ? "failed" : "completed",
+            content: result.content,
+            calls: result.calls,
+            artifactKey: `part:${memberInput.slot.slotKey}`,
+            ...(result.error ? { error: result.error } : {}),
+          };
+        },
+        join: joinTeamResults,
+        now: input.now,
+      },
+    });
+
+    await store.saveTask(userId, task);
+    return { status: 200, body: { task } };
+  }
+
+  return fail(400, "action غير معروف. المتاح: create, state, task.");
+}

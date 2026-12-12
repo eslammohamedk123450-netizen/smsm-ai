@@ -1,0 +1,133 @@
+import { buildCompany } from "./roster.ts";
+import { reviewCompanyWork } from "./review_gate.ts";
+import type { JoinedResult, MemberOutcome } from "../agent_team/types.ts";
+
+/**
+ * The reviewer is the only thing between a department and him, so every check
+ * here is a defect that was actually seen in work like this: a price that was
+ * asked for and never written, a placeholder left in, a formal reply to a
+ * request for Egyptian, two prices in one page, a department that never
+ * answered, and a technical name leaking into the text.
+ */
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+const company = buildCompany({ name: "سولي", field: "متجر ملابس" });
+
+function outcome(content: string, memberId = "dept:marketing", memberName = "سلمى · التسويق"): MemberOutcome {
+  return {
+    memberId,
+    memberName,
+    slotKey: memberId,
+    status: content ? "completed" : "failed",
+    content,
+    calls: 1,
+    artifactKey: memberId,
+  };
+}
+
+function joined(body: string): JoinedResult {
+  return { title: "مهمة", body, answer: body, attribution: [], caveat: null };
+}
+
+Deno.test("clean work passes, and the line says who read it", () => {
+  const verdict = reviewCompanyWork({
+    company,
+    objective: "اعمل خطة تسويق للشهر الجاي",
+    joined: joined("خطة الشهر: 3 منشورات في الأسبوع، أولها عن العرض الجديد، والقياس على عدد الرسائل."),
+    outcomes: [outcome("خطة الشهر: 3 منشورات في الأسبوع، أولها عن العرض الجديد، والقياس على عدد الرسائل.")],
+  });
+  assert(verdict.verdict === "approve", `expected approve, got ${verdict.verdict}`);
+  assert(verdict.line.includes(company.reviewer.name), "the approve line does not name the reviewer");
+  assert(verdict.findings.length === 0, "a clean deliverable produced findings");
+});
+
+Deno.test("a placeholder left in the text is refused", () => {
+  const verdict = reviewCompanyWork({
+    company,
+    objective: "اعمل خطة تسويق",
+    joined: joined("خطة الشهر: منشورات عن [اسم المنتج]، والقياس على الرسائل."),
+    outcomes: [outcome("خطة الشهر: منشورات عن [اسم المنتج]، والقياس على الرسائل.")],
+  });
+  assert(verdict.verdict === "revise", "a placeholder was accepted");
+  assert(verdict.findings.some((finding) => finding.code === "placeholder"), "the placeholder was not named");
+});
+
+Deno.test("a price that was asked for and never written is refused", () => {
+  const verdict = reviewCompanyWork({
+    company,
+    objective: "قولي سعر الباكدج الشهري",
+    joined: joined("الباكدج الشهري فيه منشورات وإدارة صفحات."),
+    outcomes: [outcome("الباكدج الشهري فيه منشورات وإدارة صفحات.")],
+  });
+  assert(verdict.verdict === "revise", "a missing price was accepted");
+  assert(verdict.findings.some((finding) => finding.code === "missing_price"), "the missing price was not named");
+});
+
+Deno.test("a number that is not a price is not a price", () => {
+  const verdict = reviewCompanyWork({
+    company,
+    objective: "قولي سعر الباكدج الشهري",
+    joined: joined("الباكدج فيه 4 منشورات وإدارة صفحة ورد على الرسائل."),
+    outcomes: [outcome("الباكدج فيه 4 منشورات وإدارة صفحة ورد على الرسائل.")],
+  });
+  assert(verdict.verdict === "revise", "a count was accepted as a price");
+  assert(verdict.findings.some((finding) => finding.code === "missing_price"), "the missing price was not named");
+});
+
+Deno.test("formal Arabic is refused when he asked for Egyptian", () => {
+  const verdict = reviewCompanyWork({
+    company,
+    objective: "اكتب الرد بالعامية المصرية",
+    joined: joined("يرجى منكم العلم بأنه يمكنكم التواصل معنا في أي وقت."),
+    outcomes: [outcome("يرجى منكم العلم بأنه يمكنكم التواصل معنا في أي وقت.")],
+  });
+  assert(verdict.verdict === "revise", "formal Arabic passed a request for Egyptian");
+  assert(verdict.findings.some((finding) => finding.code === "dialect"), "the dialect mismatch was not named");
+});
+
+Deno.test("two prices in one deliverable is a contradiction, not a choice", () => {
+  const verdict = reviewCompanyWork({
+    company,
+    objective: "اعمل عرض سعر للباكدج",
+    joined: joined("الباكدج الشهري بـ 1500 جنيه، والسنوي بـ 12000 جنيه."),
+    outcomes: [outcome("الباكدج الشهري بـ 1500 جنيه، والسنوي بـ 12000 جنيه.")],
+  });
+  assert(verdict.findings.some((finding) => finding.code === "contradiction"), "two prices were accepted as one");
+});
+
+Deno.test("a department that never answered stops the delivery", () => {
+  const verdict = reviewCompanyWork({
+    company,
+    objective: "خطة تسويق وموقع",
+    joined: joined("خطة التسويق جاهزة."),
+    outcomes: [outcome("خطة التسويق جاهزة."), outcome("", "dept:development", "يوسف · التطوير")],
+  });
+  assert(verdict.verdict === "revise", "a missing department was accepted");
+  const empty = verdict.findings.find((finding) => finding.code === "empty_part");
+  assert(empty, "the missing department was not named");
+  assert(empty.note.includes("يوسف"), "the finding does not say who did not answer");
+});
+
+Deno.test("a technical name from inside the system is refused", () => {
+  const verdict = reviewCompanyWork({
+    company,
+    objective: "اعمل خطة تسويق",
+    joined: joined("الشغل اتسجل على slotKey dept:marketing وخلص."),
+    outcomes: [outcome("الشغل اتسجل على slotKey dept:marketing وخلص.")],
+  });
+  assert(verdict.findings.some((finding) => finding.code === "internal_leak"), "an internal name leaked to him");
+});
+
+Deno.test("the refusal is one line he can act on, and it names the reviewer", () => {
+  const verdict = reviewCompanyWork({
+    company,
+    objective: "اعمل خطة تسويق",
+    joined: joined("TODO"),
+    outcomes: [outcome("TODO")],
+  });
+  assert(verdict.line.includes(company.reviewer.name), "the refusal does not say who stopped it");
+  assert(verdict.line.split("\n").length === 1, "the refusal is more than one line");
+});

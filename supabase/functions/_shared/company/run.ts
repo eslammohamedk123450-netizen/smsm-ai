@@ -1,0 +1,178 @@
+/**
+ * One task through the company: route it, run the departments that own it,
+ * then let the reviewer hold it or let it through.
+ *
+ * The order matters. Routing happens before any call is spent, so a task that
+ * fits nobody costs nothing and waits for the manager instead of being worked
+ * by a department that would only be guessing. The reviewer runs after the
+ * join, so she reads one deliverable, not three sections, and she can only
+ * ever hold or approve: she cannot rewrite the work herself.
+ */
+
+import { TeamBudget } from "../agent_team/budget.ts";
+import { runTeamTask } from "../agent_team/team_run.ts";
+import type { JoinInput, MemberRunInput } from "../agent_team/team_run.ts";
+import type { JoinedResult, MemberOutcome, TeamBoard } from "../agent_team/types.ts";
+import { reviewCompanyWork } from "./review_gate.ts";
+import { CompanyInputError } from "./roster.ts";
+import { routeCompanyTask } from "./routing.ts";
+import { companyTeamFor } from "./team.ts";
+import type { Company, CompanyTaskResult, CompanyTaskStatus, DepartmentKey, DepartmentWork, Stage } from "./types.ts";
+
+export type CompanyRunDeps = {
+  /** Where the run records who did what. A memory board in tests, the team board in production. */
+  board: TeamBoard;
+  /** Runs one department's part through the central agent loop. */
+  runMember(input: MemberRunInput): Promise<MemberOutcome>;
+  /** The only speaker: one deliverable, not one section per department. */
+  join(input: JoinInput): JoinedResult | Promise<JoinedResult>;
+  now?: () => string;
+};
+
+function workOf(company: Company, outcomes: MemberOutcome[]): DepartmentWork[] {
+  return outcomes.map((outcome) => {
+    const key = (outcome.slotKey.replace(/^dept:/, "") as DepartmentKey);
+    const department = company.departments.find((candidate) => candidate.key === key);
+    return {
+      departmentKey: key,
+      departmentName: department?.name ?? outcome.memberName,
+      agentName: department?.agentName ?? outcome.memberName,
+      status: outcome.status,
+      content: outcome.content,
+      calls: outcome.calls,
+      ...(outcome.error ? { error: outcome.error } : {}),
+    };
+  });
+}
+
+export async function runCompanyTask(input: {
+  company: Company;
+  objective: string;
+  userId: string;
+  taskId?: string;
+  deps: CompanyRunDeps;
+}): Promise<CompanyTaskResult> {
+  const { company, deps } = input;
+  const objective = typeof input.objective === "string" ? input.objective.trim() : "";
+  if (!objective) throw new CompanyInputError("اكتب المهمة الأول، سطر واحد يكفي.");
+
+  const at = deps.now ?? (() => new Date().toISOString());
+  const taskId = input.taskId ?? `task_${Math.random().toString(16).slice(2, 10)}`;
+  const route = routeCompanyTask(company, objective);
+  const stages: Stage[] = [{
+    kind: "routed",
+    label: route.triage
+      ? `${company.manager.name} خد المهمة، مفيش قسم واضح`
+      : `راحت على ${company.departments.find((d) => d.key === route.departmentKeys[0])?.name}`,
+    at: at(),
+  }];
+
+  if (route.triage) {
+    return {
+      id: taskId,
+      companyId: company.id,
+      objective,
+      route,
+      status: "triage",
+      stages,
+      work: [],
+      answer: [
+        `${company.manager.name} خد المهمة بدل ما قسم يخمّن.`,
+        "حدد القسم اللي المفروض يمسكها، أو اكتب المهمة بشكل أوضح وأنا أبعتاها.",
+      ].join("\n"),
+      review: null,
+      caveat: "المهمة مستنية قرار المدير، ومحدش اشتغل عليها.",
+      budget: { total: 0, spent: 0, remaining: 0 },
+    };
+  }
+
+  const team = companyTeamFor(company, {
+    departmentKeys: route.departmentKeys,
+    objective,
+    userId: input.userId,
+  });
+  const budget = new TeamBudget({ totalCalls: team.budgetCalls, memberCount: route.departmentKeys.length });
+
+  const run = await runTeamTask({
+    runId: `${taskId}`,
+    team,
+    task: objective,
+    deps: {
+      board: deps.board,
+      budget,
+      runMember: deps.runMember,
+      join: deps.join,
+    },
+  });
+
+  for (const outcome of run.outcomes) {
+    const department = company.departments.find((candidate) => outcome.slotKey === `dept:${candidate.key}`);
+    stages.push({
+      kind: "working",
+      label: `${department?.agentName ?? outcome.memberName} ${outcome.status === "completed" ? "خلّص شغله" : "ما خلصش"}`,
+      at: at(),
+      departmentKey: department?.key,
+      note: outcome.error,
+    });
+  }
+
+  // What he reads is the joined body plus who did what. The footer names the
+  // agent and the department, never the internal slot key, because the reviewer
+  // checks the text he actually reads and an internal name in it is a defect.
+  const work = workOf(company, run.outcomes);
+  const attribution = work.length
+    ? `شارك فيه: ${work.map((item) => `${item.agentName} · ${item.departmentName}`).join(" · ")}`
+    : "";
+  const deliverable = [run.joined.body.trim(), attribution].filter(Boolean).join("\n\n");
+
+  const review = reviewCompanyWork({
+    company,
+    objective,
+    joined: { ...run.joined, body: deliverable },
+    outcomes: run.outcomes,
+    conflicts: run.conflicts,
+  });
+  stages.push({
+    kind: "review",
+    label: `${company.reviewer.name}: ${review.verdict === "approve" ? "التسليم عدّى" : "التسليم موقوف"}`,
+    at: at(),
+  });
+
+  const status: CompanyTaskStatus = run.status === "failed"
+    ? "failed"
+    : (review.verdict === "approve" ? "done" : "held");
+
+  stages.push({
+    kind: "closed",
+    label: status === "done" ? "التسليم جاهز" : (status === "held" ? "مستني تعديل قبل التسليم" : "الشغل وقف"),
+    at: at(),
+  });
+
+  const answer = status === "done"
+    ? [deliverable, "", review.line].join("\n")
+    : [
+        status === "held" ? "الشغل مش هيتسلم كده." : "الشغل وقف قبل ما يخلص.",
+        `${company.reviewer.name} وقفته، والسبب:`,
+        ...review.findings.map((finding) => `- ${finding.note}`),
+        "",
+        "الشغل اللي وصل:",
+        deliverable || "(مفيش)",
+      ].join("\n");
+
+  const caveats = [run.joined.caveat, status === "held" ? "التسليم موقوف لحد ما التعديل يتم." : null]
+    .filter((line): line is string => Boolean(line));
+
+  return {
+    id: taskId,
+    companyId: company.id,
+    objective,
+    route,
+    status,
+    stages,
+    work,
+    answer: answer.trim(),
+    review,
+    caveat: caveats.length ? caveats.join(" ") : null,
+    budget: run.budget,
+  };
+}

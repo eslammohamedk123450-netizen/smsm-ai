@@ -1,0 +1,107 @@
+/**
+ * The reviewer's read of a finished job.
+ *
+ * She reads the deliverable and the request, never the conversation, and never
+ * a part she wrote. Every check here is something a person would actually send
+ * back: a price that was asked for and is missing, a placeholder left in, a
+ * formal reply to a request for Egyptian, a department that never answered, two
+ * departments contradicting each other in the same deliverable.
+ *
+ * The checks are deterministic so they can be tested and so the same job gets
+ * the same verdict twice. A model reviewer can replace the judgement later; it
+ * cannot remove these checks.
+ */
+
+import { normalizeText } from "./text.ts";
+import type { Company, ReviewFinding, ReviewVerdict } from "./types.ts";
+import type { Conflict, JoinedResult, MemberOutcome } from "../agent_team/types.ts";
+
+const PLACEHOLDER = /\[[^\]]{1,60}\]|\bTODO\b|\bTBD\b|lorem ipsum|\bxxx+\b/i;
+const FORMAL_MARKERS = ["يرجى", "يُرجى", "نرجو", "يمكنكم", "فضلا", "السادة", "بناء على", "نود ان", "نتشرف", "بخصوص"];
+const DIALECT_REQUEST = ["عاميه", "عامية", "مصري", "بلدي", "colloquial", "egyptian"];
+const PRICE_REQUEST = ["سعر", "بكام", "تكلفه", "تكلفة", "ميزانيه", "ميزانية", "price", "cost", "budget", "quote"];
+/** A number with a currency after it. "4 منشورات" is not a price. */
+const PRICE_VALUE = /\d[\d.,]*\s*(?:جنيه|ج\.م|ريال|درهم|دولار|يورو|EGP|SAR|AED|USD|EUR|\$)/i;
+const INTERNAL_LEAK = /dept:|jobKey|slotKey|artifact_key|memberId|member_id|"\{|\bundefined\b/i;
+const MAX_DELIVERABLE_CHARS = 6000;
+
+function mentions(haystack: string, needles: string[]): boolean {
+  return needles.some((needle) => haystack.includes(needle));
+}
+
+export function reviewCompanyWork(input: {
+  company: Company;
+  objective: string;
+  joined: JoinedResult;
+  outcomes: MemberOutcome[];
+  conflicts?: Conflict[];
+}): ReviewVerdict {
+  const { company, joined, outcomes } = input;
+  const body = joined.body.trim();
+  const request = normalizeText(input.objective);
+  const findings: ReviewFinding[] = [];
+
+  const silent = outcomes.filter((outcome) => !outcome.content.trim());
+  for (const outcome of silent) {
+    findings.push({
+      code: "empty_part",
+      note: `${outcome.memberName} مردّش بأي شغل، والتسليم فيه جزء ناقص.`,
+    });
+  }
+
+  if (body && PLACEHOLDER.test(body)) {
+    findings.push({ code: "placeholder", note: "في مكان فاضي في التسليم زي [كذا] أو TODO، ده مش تسليم." });
+  }
+
+  if (mentions(request, PRICE_REQUEST) && body && !PRICE_VALUE.test(body)) {
+    findings.push({ code: "missing_price", note: "الطلب فيه سعر أو تكلفة، والتسليم مفيهوش أي رقم." });
+  }
+
+  if (mentions(request, DIALECT_REQUEST) && body && mentions(normalizeText(body), FORMAL_MARKERS)) {
+    findings.push({ code: "dialect", note: "الطلب كان بالعامية والرد فيه لغة رسمية." });
+  }
+
+  if (body.length > MAX_DELIVERABLE_CHARS) {
+    findings.push({
+      code: "too_long",
+      note: `التسليم ${body.length} حرف، وده طويل أكتر من اللي حد هيقرأه في مهمة واحدة.`,
+    });
+  }
+
+  if (body && INTERNAL_LEAK.test(body)) {
+    findings.push({ code: "internal_leak", note: "في التسليم اسم تقني من جوه النظام، مش من كلام الناس." });
+  }
+
+  // Two prices in one deliverable is two departments contradicting each other in
+  // front of him, which is the defect he would notice before any other.
+  const prices = [...body.matchAll(/(\d[\d.,]*)\s*(?:جنيه|ج\.م|ريال|درهم|دولار|يورو|EGP|SAR|AED|USD|EUR|\$)/gi)]
+    .map((match) => match[1].replace(/[.,]$/, ""));
+  const distinctPrices = [...new Set(prices)];
+  if (distinctPrices.length > 1) {
+    findings.push({
+      code: "contradiction",
+      note: `التسليم فيه أكتر من سعر: ${distinctPrices.slice(0, 3).join(" و")}. لازم سعر واحد.`,
+    });
+  }
+
+  for (const conflict of input.conflicts ?? []) {
+    const names = conflict.members
+      .map((memberId) => outcomes.find((outcome) => outcome.memberId === memberId)?.memberName ?? memberId)
+      .join(" و");
+    findings.push({ code: "contradiction", note: `${names} كتبوا نفس الحاجة بشكلين مختلفين، ولازم يتفقوا قبل التسليم.` });
+  }
+
+  if (!findings.length) {
+    return {
+      verdict: "approve",
+      findings,
+      line: `${company.reviewer.name} قريت التسليم، ومفيش حاجة توقفه.`,
+    };
+  }
+
+  return {
+    verdict: "revise",
+    findings,
+    line: `${company.reviewer.name} وقفت التسليم: ${findings[0].note}`,
+  };
+}
