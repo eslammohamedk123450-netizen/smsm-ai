@@ -176,7 +176,7 @@ jobs:
             echo "**To release this build:** create the file \`.publish/approve\` on \`release/v1\`"
             echo "with the word \`publish\` and commit it. That commit is the marker, and the site is"
             echo "published from the commit under it. Any other commit is refused by the deploy job."
-          } >> "$GITHUB_STEP_SUMMARY"
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           echo "::notice title=Publish held::This run built and verified ${GITHUB_SHA}. Publishing needs a release marker commit on release/v1."
 
   deploy:
@@ -217,9 +217,17 @@ jobs:
               echo "**To release:** create the file \`.publish/approve\` on \`release/v1\` with the"
               echo "word \`publish\` and commit it. That commit is the marker; the site is published"
               echo "from the commit under it, so nothing else can ride along."
-            } >> "$GITHUB_STEP_SUMMARY"
+            } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
             exit 1
           fi
+          marker_status="$(git show --name-status --format= HEAD | awk '$2 == ".publish/approve" {print $1}')"
+          case "$marker_status" in
+            A|M) ;;
+            *)
+              echo "::error title=Publish blocked::Publishing is blocked. This commit touches only .publish/ but does not add or change .publish/approve."
+              exit 1
+              ;;
+          esac
           echo "Release marker found: $(git log -1 --format='%h %s')"
           echo "Publishing the tree of $(git rev-parse --short HEAD^) as released by that marker."
 
