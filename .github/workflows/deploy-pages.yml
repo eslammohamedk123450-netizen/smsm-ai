@@ -1,3 +1,12 @@
+# The publish rule, and it lives here so that no lane has to be told it:
+#
+#   A push to release/v1 builds and verifies. It never publishes.
+#   solina.suly.cloud changes only when this workflow is dispatched on release/v1,
+#   which is a deliberate act by the owner, and the deploy job is bound to the
+#   github-pages environment so that an owner approval is recorded against the
+#   exact commit being published.
+#
+# Green CI is not a publish. A merge is not a publish. Only the dispatch is.
 name: Deploy SULY Production
 
 on:
@@ -157,8 +166,25 @@ jobs:
         with:
           path: site
 
+      - name: Say plainly that this run published nothing
+        run: |
+          set -euo pipefail
+          {
+            echo "### Build only. solina.suly.cloud was not touched."
+            echo ""
+            echo "A push to release/v1 builds and verifies. It does not publish."
+            echo "Publishing is a separate, deliberate act by the owner of this repository:"
+            echo ""
+            echo "1. Actions -> Deploy SULY Production -> Run workflow, on branch release/v1."
+            echo "2. Approve the github-pages deployment for that run, if it asks."
+            echo ""
+            echo "Commit built: \`${GITHUB_SHA}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Publish held::This run built and verified ${GITHUB_SHA} and published nothing. Publishing is a dispatch by the owner."
+
   deploy:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    # A dispatch, not a push. Nothing else reaches the domain.
+    if: github.event_name == 'workflow_dispatch'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
