@@ -26,6 +26,8 @@ import { TASK_SKILLS } from "./families/tasks.ts";
 import { MAIL_SKILLS } from "./families/mail.ts";
 import { DEVICE_SKILLS } from "./families/device.ts";
 import { GOALS_SKILLS } from "./families/goals.ts";
+import { MENA_SKILLS } from "./families/mena.ts";
+import { UX_COPY_SKILLS } from "./families/ux_copy.ts";
 
 const FAMILIES: SkillSpec[][] = [
   WRITING_SKILLS,
@@ -50,6 +52,8 @@ const FAMILIES: SkillSpec[][] = [
   MAIL_SKILLS,
   DEVICE_SKILLS,
   GOALS_SKILLS,
+  MENA_SKILLS,
+  UX_COPY_SKILLS,
 ];
 
 const byId = new Map<string, SkillSpec>();
