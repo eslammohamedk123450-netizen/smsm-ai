@@ -20,6 +20,8 @@ export interface Sheet {
   rows: (string | number)[][];
   widths?: number[];
   rtl?: boolean;
+  /** Rows pinned at the top, so a long table keeps its header in view. 0 or absent = none. */
+  freeze?: number;
 }
 
 function sheetXml(sh: Sheet): string {
@@ -31,6 +33,11 @@ function sheetXml(sh: Sheet): string {
           .map((v, ci) => {
             const ref = col(ci) + (ri + 1);
             const st = ri === 0 ? ' s="1"' : ' s="2"';
+            // A cell that starts with "=" is a formula, not a string that looks like one: the sheet
+            // must recalculate when its inputs change, which is the whole point of a spreadsheet.
+            if (typeof v === 'string' && v.startsWith('=') && v.length > 1) {
+              return `<c r="${ref}"${st}><f>${esc(v.slice(1))}</f></c>`;
+            }
             return typeof v === 'number'
               ? `<c r="${ref}"${st}><v>${v}</v></c>`
               : `<c r="${ref}"${st} t="inlineStr"><is><t xml:space="preserve">${esc(String(v))}</t></is></c>`;
@@ -45,7 +52,11 @@ function sheetXml(sh: Sheet): string {
   return (
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
-    `<sheetViews><sheetView rightToLeft="${sh.rtl === false ? 0 : 1}" workbookViewId="0"/></sheetViews>` +
+    `<sheetViews><sheetView rightToLeft="${sh.rtl === false ? 0 : 1}" workbookViewId="0">` +
+    (sh.freeze && sh.freeze > 0
+      ? `<pane ySplit="${sh.freeze}" topLeftCell="A${sh.freeze + 1}" activePane="bottomLeft" state="frozen"/>`
+      : '') +
+    `</sheetView></sheetViews>` +
     (cols ? `<cols>${cols}</cols>` : '') +
     `<sheetData>${rows}</sheetData></worksheet>`
   );

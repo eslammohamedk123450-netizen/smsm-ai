@@ -63,7 +63,9 @@ export const DOCUMENT_SKILLS: SkillSpec[] = [
         required: ["name", "rows"],
         properties: {
           name: str("اسم الورقة"),
-          rows: arr("صفوف الخلايا، كل صف مصفوفة نصوص أو أرقام", { type: "string" }),
+          rows: arr("صفوف الخلايا، كل صف مصفوفة نصوص أو أرقام. خلية تبدأ بـ = تُكتب معادلة حقيقية", { type: "string" }),
+          widths: arr("عرض الأعمدة بالنقاط، عمود لكل رقم", { type: "number" }),
+          freeze_header: { type: "boolean", description: "ثبّت صف العنوان في الأعلى عند التمرير." },
         },
       }),
     },
@@ -82,6 +84,10 @@ export const DOCUMENT_SKILLS: SkillSpec[] = [
             ),
           ),
           rtl: true,
+          widths: Array.isArray(sheet?.widths)
+            ? sheet.widths.map((value: any) => Number(value)).filter((value: number) => Number.isFinite(value) && value > 0).slice(0, 60)
+            : undefined,
+          freeze: sheet?.freeze_header === true ? 1 : 0,
         }))
         .filter((sheet) => sheet.rows.length > 0);
       if (sheets.length === 0) return fail("لا توجد صفوف لبناء الجدول. اطلب البيانات من المستخدم.", "no_rows");
