@@ -29,6 +29,9 @@ export const DOCUMENT_SKILLS: SkillSpec[] = [
     props: {
       title: str("عنوان المستند"),
       content: str("نص المستند كاملاً بصيغة Markdown مبسطة"),
+      page_size: { type: "string", enum: ["a4", "letter"], description: "حجم الورق. الافتراضي a4." },
+      orientation: { type: "string", enum: ["portrait", "landscape"], description: "اتجاه الصفحة. الافتراضي portrait." },
+      toc: { type: "boolean", description: "أضف فهرس محتويات حقيقياً يملأه Word من العناوين." },
     },
     required: ["title", "content"],
     priceKey: "word",
@@ -38,7 +41,11 @@ export const DOCUMENT_SKILLS: SkillSpec[] = [
       const title = String(input.title ?? "").trim();
       const content = String(input.content ?? "");
       if (!content.trim()) return fail("لا يوجد نص لبناء المستند. اطلب النص من المستخدم.", "no_content");
-      const bytes = word(title || "مستند", content);
+      const bytes = word(title || "مستند", content, {
+        pageSize: input.page_size === "letter" ? "letter" : "a4",
+        orientation: input.orientation === "landscape" ? "landscape" : "portrait",
+        toc: input.toc === true,
+      });
       const file = await store(ctx, bytes, cleanName(title, "docx"), WORD_MIME);
       const result: SkillResult = {
         ok: true,

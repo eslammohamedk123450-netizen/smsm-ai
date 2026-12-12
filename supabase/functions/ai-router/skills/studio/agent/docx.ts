@@ -102,7 +102,15 @@ const NSW = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 
 /** Build a .docx from markdown: headings (# to ###), **bold**, *italic*, bulleted and numbered
  *  lists and pipe tables become real Word structure; no raw markup reaches the file. */
-export function buildDocx(title: string, content: string): Uint8Array {
+export interface DocxOptions {
+  /** "a4" (the default here) or "letter". */
+  pageSize?: "a4" | "letter";
+  orientation?: "portrait" | "landscape";
+  /** A real Word table-of-contents field, filled by Word when the file opens. */
+  toc?: boolean;
+}
+
+export function buildDocx(title: string, content: string, options: DocxOptions = {}): Uint8Array {
   const SIZE = 11;
   const FONT = 'Arial';
   const blocks = parseBlocks(
@@ -181,11 +189,25 @@ export function buildDocx(title: string, content: string): Uint8Array {
   });
   const body = [bodyXml];
 
+  // A4 is 210x297mm in twentieths of a point; US Letter is 8.5x11in. Landscape swaps the two and
+  // says so, because Word honours the orient flag over the numbers.
+  const letter = options.pageSize === "letter";
+  const portraitWidth = letter ? 12240 : 11906;
+  const portraitHeight = letter ? 15840 : 16838;
+  const landscape = options.orientation === "landscape";
+  const pageXml = landscape
+    ? `<w:pgSz w:w="${portraitHeight}" w:h="${portraitWidth}" w:orient="landscape"/>`
+    : `<w:pgSz w:w="${portraitWidth}" w:h="${portraitHeight}"/>`;
+  // A contents page is a field, not a hand-written list: Word fills it from the heading levels when
+  // the file opens, so it stays right after an edit. The instruction is the standard TOC switch set.
+  const tocXml = options.toc === true
+    ? `<w:p><w:pPr><w:bidi/></w:pPr><w:fldSimple w:instr=" TOC \\o &quot;1-3&quot; \\h \\z \\u "><w:r><w:rPr><w:b/><w:sz w:val="24"/></w:rPr><w:t>فهرس المحتويات</w:t></w:r></w:fldSimple></w:p>`
+    : '';
   const documentXml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
-    `<w:body>${body.join('')}` +
-    `<w:sectPr><w:footerReference w:type="default" r:id="rId4"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/><w:bidi/></w:sectPr>` +
+    `<w:body>${tocXml}${body.join('')}` +
+    `<w:sectPr><w:footerReference w:type="default" r:id="rId4"/>${pageXml}<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/><w:bidi/></w:sectPr>` +
     `</w:body></w:document>`;
 
   const contentTypes =
@@ -196,6 +218,7 @@ export function buildDocx(title: string, content: string): Uint8Array {
     `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>` +
     `<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>` +
     (numbering ? `<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>` : '') +
+    `<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>` +
     `<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>` +
     `<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>` +
     `</Types>`;
@@ -233,6 +256,7 @@ export function buildDocx(title: string, content: string): Uint8Array {
     `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
     (numbering ? `<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>` : '') +
     `<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>` +
+    `<Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>` +
     `</Relationships>`;
   const esc = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const coreXml =
@@ -248,6 +272,12 @@ export function buildDocx(title: string, content: string): Uint8Array {
     'word/_rels/document.xml.rels': enc.encode(docRels),
     'word/styles.xml': enc.encode(stylesXml),
     'word/footer1.xml': enc.encode(footerXml),
+    // updateFields tells Word to compute the contents field when the file opens; without it the
+    // reader sees the placeholder until they right-click and update it.
+    'word/settings.xml': enc.encode(
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<w:settings xmlns:w="${NSW}"><w:updateFields w:val="${options.toc === true ? "true" : "false"}"/></w:settings>`,
+    ),
     ...(numbering ? { 'word/numbering.xml': enc.encode(numbering) } : {}),
     'docProps/core.xml': enc.encode(coreXml),
   });
