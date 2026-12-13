@@ -11,6 +11,7 @@ import { useAppLocale } from "../../src/theme/LocaleProvider";
 import type { ThemePalette } from "../../src/theme/colors";
 import { chatService, type ChatMessage } from "../../src/features/chat/chat-service";
 import { retryFailureNotice } from "../../src/features/chat/retry-failure";
+import { noticeFor, sendFailureNotice } from "../../src/features/chat/send-failure";
 import { AttachmentUploadError, attachmentUploadFailedNotice } from "../../src/features/chat/upload-failure";
 import { getStudioIntent } from "../../src/features/chat/image-generation";
 import { chatStreamManager } from "../../src/features/chat/chat-stream-manager";
@@ -191,7 +192,7 @@ export default function ChatPage() {
       setMessages(saved);
       try { const feedback = await chatService.getMessageFeedback(saved.map((message) => message.id)); if (active) setFeedbackByMessage(feedback); } catch { /* feedback is optional to rendering */ }
     }).catch((cause) => {
-      if (active) setError(cause instanceof Error ? cause.message : isArabic ? "تعذر تحميل المحادثة." : "Could not load conversation.");
+      if (active) setError(noticeFor(cause, isArabic, { ar: "تعذر تحميل المحادثة.", en: "Could not load conversation." }));
     }).finally(() => {
       if (active) setIsLoading(false);
     });
@@ -468,7 +469,9 @@ export default function ChatPage() {
           } else if (!streamCompleted) {
             setMessages((current) => current.filter((item) => item.id !== STREAMING_ID));
           }
-          setError(cause instanceof Error ? cause.message : isArabic ? "تعذر إرسال الرسالة. تحقق من الاتصال وحاول مجددًا." : "Could not send the message. Check your connection and try again.");
+          // The reason is kept only when it is one of our own sentences: a rejected fetch carries
+          // the platform's English, and that used to be printed here verbatim (row 39).
+          setError(sendFailureNotice(cause instanceof Error ? cause.message : "", isArabic));
           void logFrictionEvent({ eventKind: "action_failed", screenKey: "chat", featureKey: "chat", stepKey: "send_message", errorCode: "send_failed", conversationId });
         }
       } finally {
@@ -539,7 +542,7 @@ export default function ChatPage() {
           setRetryFailure(failed);
           void logFrictionEvent({ eventKind: "action_failed", screenKey: "chat", featureKey: "chat", stepKey: "send_message", errorCode: "retry_failed", conversationId: failed.conversationId });
         } else {
-          setError(cause instanceof Error ? cause.message : isArabic ? "تعذر تحميل الرد. أعد تحميل المحادثة." : "Could not load the response. Reload the conversation.");
+          setError(noticeFor(cause, isArabic, { ar: "تعذر تحميل الرد. أعد تحميل المحادثة.", en: "Could not load the response. Reload the conversation." }));
         }
       } finally {
         if (abortRef.current === controller) abortRef.current = null;
@@ -579,7 +582,7 @@ export default function ChatPage() {
       }
       await sendText(approval.content, undefined, approval.writeApproval ?? undefined);
     } catch (cause) {
-      show(cause instanceof Error ? cause.message : isArabic ? "تعذّر إكمال الاتصال، ولم يبدأ الطلب." : "Could not complete the connection. The request did not start.", "error");
+      show(noticeFor(cause, isArabic, { ar: "تعذّر إكمال الاتصال، ولم يبدأ الطلب.", en: "Could not complete the connection. The request did not start." }), "error");
     } finally {
       if (!keepApprovalOpen) preflightLock.current = false;
       setIsSending(false);
@@ -666,9 +669,7 @@ export default function ChatPage() {
         await reloadMessages(conversationKey);
       } catch (cause) {
         setMessages((current) => current.filter((item) => item.id !== STREAMING_ID));
-        setError(cause instanceof Error && cause.message.trim()
-          ? cause.message
-          : isArabic ? "تعذر تنفيذ الإجراء الموافق عليه. لم يتم تأكيد أي إرسال." : "Could not run the approved action. Nothing was confirmed as sent.");
+        setError(noticeFor(cause, isArabic, { ar: "تعذر تنفيذ الإجراء الموافق عليه. لم يتم تأكيد أي إرسال.", en: "Could not run the approved action. Nothing was confirmed as sent." }));
       } finally {
         setIsSending(false);
         setActiveTaskLabel(null);
@@ -690,7 +691,7 @@ export default function ChatPage() {
     try { await chatService.setMessageFeedback(messageId, value); }
     catch (cause) {
       setFeedbackByMessage((current) => { const next = { ...current }; if (previous) next[messageId] = previous; else delete next[messageId]; return next; });
-      show(cause instanceof Error ? cause.message : isArabic ? "تعذّر حفظ التقييم. حاول مرة أخرى." : "Could not save the rating. Try again.", "error");
+      show(noticeFor(cause, isArabic, { ar: "تعذّر حفظ التقييم. حاول مرة أخرى.", en: "Could not save the rating. Try again." }), "error");
     }
   };
 
@@ -773,7 +774,7 @@ export default function ChatPage() {
       await reloadMessages(conversationId);
     } catch (cause) {
       setMessages((current) => current.filter((item) => item.id !== STREAMING_ID));
-      setError(cause instanceof Error ? cause.message : isArabic ? "تعذرت إعادة توليد الرد." : "Could not regenerate the response.");
+      setError(noticeFor(cause, isArabic, { ar: "تعذرت إعادة توليد الرد.", en: "Could not regenerate the response." }));
     } finally {
       abortRef.current = null;
       setIsSending(false);

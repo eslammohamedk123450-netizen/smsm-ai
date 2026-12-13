@@ -59,8 +59,14 @@ describe("the send-failure branch: the sentence describes what he actually has",
     expect(noticeAt).toBeGreaterThan(guardAt);
   });
 
-  it("row 39: offline says the message could not be sent, in his words", () => {
-    expect(elseBranch).toContain("تعذر إرسال الرسالة. تحقق من الاتصال وحاول مجددًا.");
+  it("row 39: the offline sentence is the one the branch actually reaches", () => {
+    // The old version of this case asserted the Arabic string was present in the branch, which it
+    // was - after `cause instanceof Error ? cause.message :`, a branch a rejected fetch never
+    // reaches, because a fetch rejection is an Error. The sentence now lives in send-failure.ts and
+    // is applied to every reason, and send-failure.test.ts drives it with a real fetch failure.
+    const notice = readFileSync(join(__dirname, "send-failure.ts"), "utf8");
+    expect(notice).toContain("تعذر إرسال الرسالة. تحقق من الاتصال وحاول مجددًا.");
+    expect(elseBranch).toContain("sendFailureNotice(");
   });
 
   it("removes the empty bubble when no text arrived, instead of describing nothing", () => {
