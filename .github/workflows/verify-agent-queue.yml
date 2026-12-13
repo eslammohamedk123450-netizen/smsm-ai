@@ -93,7 +93,54 @@ jobs:
         run: npm ci
       - name: Typecheck mobile application
         run: npm run typecheck
-      # Run every mobile unit test before exporting any platform bundle.
+
+      # node types are on for the app so its wiring tests can read source files. That also makes
+      # node globals visible everywhere, which is how a real app file ends up importing node:fs by
+      # accident and only failing on a device. This guard keeps that theoretical. It is written to
+      # fail loudly when it cannot see the tree, because a check that cannot fail is not a check.
+      - name: No app source imports a node module
+        working-directory: .
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          roots = [pathlib.Path("apps/mobile/src"), pathlib.Path("apps/mobile/app")]
+          for root in roots:
+              if not root.is_dir():
+                  sys.exit(f"::error title=Guard is blind::expected {root} and it is not there, so this guard proves nothing")
+
+          modules = {
+              "fs", "path", "os", "net", "crypto", "util", "stream", "child_process",
+              "http", "https", "zlib", "events", "buffer", "url", "worker_threads",
+              "tls", "dns", "readline", "vm", "assert", "fs/promises", "node",
+          }
+          specifier = re.compile(r"""(?:from|require\()\s*\(?\s*['"](?:node:[^'"]+|""" + "|".join(sorted(modules)) + r""")['"]""")
+          globals_ = re.compile(r"\bBuffer\.|\bprocess\.(?:exit|argv|platform|cwd)\b")
+
+          bad = []
+          checked = 0
+          for root in roots:
+              for path in sorted(root.rglob("*")):
+                  if path.suffix not in (".ts", ".tsx"):
+                      continue
+                  if path.name.endswith((".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx")):
+                      continue
+                  checked += 1
+                  text = path.read_text(encoding="utf-8", errors="replace")
+                  for number, line in enumerate(text.splitlines(), 1):
+                      if specifier.search(line) or globals_.search(line):
+                          bad.append(f"{path}:{number}: {line.strip()}")
+
+          if checked == 0:
+              sys.exit("::error title=Guard is blind::the guard found no app source files to read, so it proves nothing")
+          if bad:
+              print("::error title=Node module in app source::App source must not use node modules or node globals. These do:")
+              print("\n".join(bad))
+              sys.exit(1)
+          print(f"Checked {checked} app source files: no node modules, no node globals.")
+          PY
+
       - name: Run full mobile Jest regression suite
         run: npm test -- --runInBand
       - name: Export static Expo web app
