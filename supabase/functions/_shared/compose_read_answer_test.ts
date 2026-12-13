@@ -68,3 +68,20 @@ Deno.test("the composed answer survives the exit filter unchanged", () => {
     assert(served !== READ_WORKED_NO_ANSWER, "the composed answer fell back to the empty-read sentence");
   }
 });
+
+Deno.test("every composed shape survives the exit filter unchanged", () => {
+  // The whole point of composing from the rows: nothing for the plumbing filter to find, so the
+  // person never lands on the empty-read sentence, on any of the shapes he sends.
+  const asked = [
+    "هاتلي آخر إيميل وصلني، وعايز أعرف مين اللي بعته والموضوع",
+    "هات آخر ٣ رسائل",
+    "لخصلي آخر ٣ إيميلات وصلوني في فقرة واحدة",
+  ];
+  for (const request of asked) {
+    const answer = composeConnectorReadAnswer("gmail", request, TEN)!;
+    const served = plainReplyAfterRead(answer);
+    assert(served === answer, `the filter rewrote the answer for ${request}: ${served}`);
+    assert(served !== READ_WORKED_NO_ANSWER, `the answer for ${request} fell back to the empty-read sentence`);
+  }
+});
+import { plainReplyAfterRead, READ_WORKED_NO_ANSWER } from "./plumbing.ts";

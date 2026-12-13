@@ -213,6 +213,15 @@ export function composeConnectorReadAnswer(toolkit: ComposioToolkitKey, request:
     return `${line}${wantsBody ? body(only) : ""}`;
   }
   const shown = records.slice(0, 3);
+  const facts = (record: Record<string, string>): string => `${from(record)}${title(record)}${day(record)}`.trim();
+  // He asked for a paragraph, so he gets one: same facts, one sentence, no bullets. A list is the
+  // right shape for "give me the last three", not for "summarise them in one paragraph".
+  if (/(?:فقرة|لخص|لخّص|ملخص|تلخيص|summary|summari[sz]e)/iu.test(request)) {
+    const parts = shown.map((record) => facts(record)).filter(Boolean);
+    if (parts.length === 0) return null;
+    const more = records.length > shown.length ? ` وغيرهم ${records.length - shown.length}` : "";
+    return `عندك ${records.length} ${noun === "رسالة" ? "رسائل" : "عناصر"}${more}: ${parts.join("، و")}.`;
+  }
   const lines = shown.map((record) => `- ${noun}${from(record)}${title(record)}${day(record)}`);
   return `عندك ${records.length} ${noun === "رسالة" ? "رسائل" : "عناصر"}:\n${lines.join("\n")}${records.length > shown.length ? `\nو${records.length - shown.length} غيرهم.` : ""}`;
 }
@@ -556,9 +565,14 @@ export function connectorSearchQuery(toolkit: ComposioToolkitKey, request: strin
 const ARABIC_DIGITS = "٠١٢٣٤٥٦٧٨٩";
 function requestedGmailResultLimit(request: string): number {
   const normalized = request.replace(/[٠-٩]/g, (digit) => String(ARABIC_DIGITS.indexOf(digit)));
-  const numeric = normalized.match(/\b(?:last|latest|first|top|آخر|اخر)\s*(\d{1,2})\b/iu)?.[1]
+  // No \b before the Arabic alternatives: \b is defined on ASCII word characters, so «آخر ٣» in the
+  // middle of a sentence has no boundary in front of it and the number was never read. That is how
+  // «لخصلي آخر ٣ إيميلات» was answered with ten messages on v298.
+  const numeric = normalized.match(/(?:\b(?:last|latest|first|top)|(?:آخر|اخر))\s*(\d{1,2})\b/iu)?.[1]
     ?? normalized.match(/\b(\d{1,2})\s*(?:emails?|messages?|رسائل?|إيميلات?|ايميلات?)\b/iu)?.[1];
   const parsed = numeric ? Number(numeric) : 0;
+  // The dual form carries its number inside the word: «هات آخر إيميلين» is two, not one.
+  if (!parsed && /(?:إيميلين|ايميلين|رسالتين|ايميلتين|إيميلتين)/u.test(normalized)) return 2;
   // The dual form carries its number inside the word: «هات آخر إيميلين» is two, not one.
   if (!parsed && /(?:إيميلين|ايميلين|رسالتين|ايميلتين|إيميلتين)/u.test(normalized)) return 2;
   if (!parsed && /\bemail\b|\bmessage\b|إيميل(?!ات)|ايميل(?!ات)|رسالة(?!s)/iu.test(normalized)) return 1;
