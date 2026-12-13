@@ -1251,3 +1251,62 @@ Deno.test("«موافق» with nothing waiting is ordinary conversation", async 
   const call = harness.routerCalls.at(-1)!;
   assertEquals(call.body.connector_approval_request_id, undefined);
 });
+
+// ---------------------------------------------------------------------------
+// A message a background job finished
+// ---------------------------------------------------------------------------
+
+function deliverRequest(body: Record<string, unknown>, token: string) {
+  return new Request("https://project.supabase.co/functions/v1/telegram-webhook/deliver", {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+Deno.test("a job's report is delivered into the same chat and stored in the same thread", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  const link = (await harness.store.getLink(TELEGRAM_USER_ID))!;
+  const response = await harness.handler(deliverRequest({
+    chat_id: CHAT_ID,
+    telegram_user_id: TELEGRAM_USER_ID,
+    user_id: link.userId,
+    conversation_id: "3f0a1e2c-1111-4222-8333-444455556666",
+    text: "خلصت. المستودع فيه ٣ مشاكل: …",
+  }, "service-role-key"));
+  assertEquals(response.status, 200);
+  assertIncludes(harness.telegram.lastText, "خلصت. المستودع فيه");
+  assertEquals(harness.store.deliveredMessages.at(-1)?.conversationId, "3f0a1e2c-1111-4222-8333-444455556666");
+});
+
+Deno.test("a delivery without our service token is refused and sends nothing", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  const before = harness.telegram.sent.length;
+  const response = await harness.handler(deliverRequest({
+    chat_id: CHAT_ID,
+    telegram_user_id: TELEGRAM_USER_ID,
+    user_id: USER_ID,
+    text: "تقرير",
+  }, "not-our-key"));
+  assertEquals(response.status, 401);
+  assertEquals(harness.telegram.sent.length, before);
+});
+
+Deno.test("a delivery into someone else's chat is refused", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  const before = harness.telegram.sent.length;
+  const response = await harness.handler(deliverRequest({
+    chat_id: CHAT_ID,
+    telegram_user_id: TELEGRAM_USER_ID,
+    user_id: "another-account",
+    text: "تقرير",
+  }, "service-role-key"));
+  assertEquals(response.status, 403);
+  assertEquals(harness.telegram.sent.length, before);
+});

@@ -68,6 +68,12 @@ export interface TelegramStore {
     conversationId: string | null,
   ): Promise<void>;
   createConversation(userId: string, title: string): Promise<string>;
+  /** A message a background job delivered, stored in the same conversation so the thread stays whole. */
+  saveAssistantMessage(
+    conversationId: string,
+    userId: string,
+    content: string,
+  ): Promise<void>;
   saveUserMessage(
     conversationId: string,
     userId: string,
@@ -358,6 +364,27 @@ export class SupabaseStore implements TelegramStore {
     return String(id);
   }
 
+  async saveAssistantMessage(
+    conversationId: string,
+    userId: string,
+    content: string,
+  ): Promise<void> {
+    await this.request(
+      "saveAssistantMessage",
+      "/suly_messages",
+      {
+        method: "POST",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({
+          conversation_id: conversationId,
+          user_id: userId,
+          role: "assistant",
+          content,
+        }),
+      },
+    );
+  }
+
   async saveUserMessage(
     conversationId: string,
     userId: string,
@@ -448,6 +475,13 @@ export class MemoryStore implements TelegramStore {
 
   async getLink(telegramUserId: number): Promise<LinkRecord | null> {
     return this.links.get(telegramUserId) ?? null;
+  }
+
+  /** Delivered job messages, kept so a test can read what the chat would have stored. */
+  readonly deliveredMessages: { conversationId: string; userId: string; content: string }[] = [];
+
+  async saveAssistantMessage(conversationId: string, userId: string, content: string): Promise<void> {
+    this.deliveredMessages.push({ conversationId, userId, content });
   }
 
   /** Stopped writes, as a test sets them up: nothing here touches a database. */

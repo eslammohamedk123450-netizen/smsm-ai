@@ -1300,6 +1300,53 @@ export function createHandler(
     );
   }
 
+  /**
+   * A message a background job finished.
+   *
+   * The job never speaks to Telegram itself: it hands the words here, and this writes them into the same
+   * conversation and sends them through the same path a live answer takes - same filters, same split,
+   * same chat. The text is the job's stored result; nothing is recomposed at delivery time, because a
+   * report that is rebuilt here would be a guess about what the job found.
+   *
+   * Authenticated with the service role key, which only our own functions hold. A caller that is not
+   * one of ours gets 401 and nothing is sent.
+   */
+  async function handleDeliver(request: Request): Promise<Response> {
+    const authorization = request.headers.get("authorization") ?? "";
+    const presented = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+    if (!config.serviceRoleKey || !secretsMatch(config.serviceRoleKey, presented)) {
+      log("telegram: refused a delivery with a wrong or missing service token");
+      return json({ ok: false, error: "unauthorized" }, 401);
+    }
+    const body = await request.json().catch(() => ({})) as Record<string, unknown>;
+    const chatId = Number(body.chat_id);
+    const userId = typeof body.user_id === "string" ? body.user_id : "";
+    const text = typeof body.text === "string" ? body.text.trim() : "";
+    const conversationId = typeof body.conversation_id === "string" ? body.conversation_id : null;
+    if (!Number.isFinite(chatId) || !userId || !text) {
+      return json({ ok: false, error: "chat_id, user_id and text are required" }, 400);
+    }
+    // The job names the person it ran for. The chat must belong to that same account, or this endpoint
+    // would be a way to post into someone else's chat with our own key.
+    const telegramUserId = Number(body.telegram_user_id ?? chatId);
+    const link = await store.getLink(telegramUserId).catch(() => null);
+    if (!link || link.userId !== userId) {
+      log(`telegram: refused a delivery for a chat that belongs to another account`);
+      return json({ ok: false, error: "chat belongs to another account" }, 403);
+    }
+    const delivered = forDelivery(text);
+    if (!delivered.trim()) return json({ ok: false, error: "nothing to deliver" }, 422);
+    if (conversationId) {
+      await store.saveAssistantMessage(conversationId, userId, delivered).catch((error) => {
+        log(`telegram: delivered but could not store the message: ${(error as Error).message}`);
+      });
+    }
+    const chunks = splitMessage(delivered, TELEGRAM_MAX_MESSAGE_CHARS);
+    const sent: number[] = [];
+    for (const chunk of chunks) sent.push(...await telegram.sendText(chatId, chunk));
+    return json({ ok: true, sent });
+  }
+
   async function handleWebhook(request: Request): Promise<Response> {
     if (!status.configured) {
       log(`telegram: update received while not configured (${status.reason})`);
@@ -1367,6 +1414,9 @@ export function createHandler(
     }
     if (method === "POST" && path === "/link/complete") {
       return await completeLink(request);
+    }
+    if (method === "POST" && path === "/deliver") {
+      return await handleDeliver(request);
     }
     if (method === "POST" && (path === "/" || path === "/webhook")) {
       return await handleWebhook(request);
