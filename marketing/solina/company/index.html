@@ -24,7 +24,11 @@ body{
   font-family:'PlexAr','Plex',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
   font-size:15px;line-height:1.35;
   -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;
-  padding-bottom:120px;
+  /* The nav is a fixed pill: 44px tall, 34px off the bottom, so it covers the
+     last 78px of whatever the viewport is showing. This is that 78px plus a
+     comfortable margin, so the last row of any page can be scrolled clear of it
+     instead of ending underneath it. */
+  padding-bottom:132px;
 }
 .wrap{max-width:560px;margin:0 auto}
 
@@ -176,7 +180,8 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
   .wrap{max-width:640px}
   header{height:60px}
   header .brand{font-size:19px}
-  body{padding-top:20px;padding-bottom:150px;font-size:16px}
+  /* Same rule at the wide breakpoint, where the nav sits 44px off the bottom. */
+  body{padding-top:20px;padding-bottom:168px;font-size:16px}
   h2{font-size:16px;padding-bottom:14px}
   .sec{margin-top:60px}
   .row{padding:16px var(--pad)}

@@ -78,9 +78,10 @@ function recordTask(company: Company, task: CompanyTaskResult): void {
   ];
 }
 
-function scriptedWork(member: MemberRunInput): string {
+function scriptedWork(member: MemberRunInput, companyName: string): string {
   const key = member.member.id.replace("dept:", "");
   const objective = member.task;
+  const name = companyName ? ` (${companyName})` : "";
   switch (key) {
     case "marketing":
       return [
@@ -88,7 +89,7 @@ function scriptedWork(member: MemberRunInput): string {
         "- أختار عرض واحد واضح وأبنيه على القنوات اللي فيها عميل فعلاً.",
         "- أجهز 3 منشورات ورسالة واحدة للعملاء القدام.",
         "الشغل:",
-        `خطة تسويق: ${objective}`,
+        `خطة تسويق${name}: ${objective}`,
         "- الجمهور: اللي بيطلب أونلاين وبيتابع الحساب.",
         "- القنوات: 3 منشورات في الأسبوع، ورسالة واحدة للعملاء القدام.",
         "- الرسالة: العرض في أول سطر، والسعر في آخر سطر.",
@@ -158,7 +159,7 @@ function scriptedWork(member: MemberRunInput): string {
   }
 }
 
-function previewDeps(): CompanyRunDeps {
+function previewDeps(companyName = ""): CompanyRunDeps {
   return {
     board: createMemoryBoard(),
     runMember: async (input: MemberRunInput): Promise<MemberOutcome> => {
@@ -173,7 +174,7 @@ function previewDeps(): CompanyRunDeps {
         memberName: input.member.name,
         slotKey: input.slot.slotKey,
         status: "completed",
-        content: scriptedWork(input),
+        content: scriptedWork(input, companyName),
         calls: 1,
         artifactKey: `part:${input.slot.slotKey}`,
       };
@@ -182,7 +183,7 @@ function previewDeps(): CompanyRunDeps {
   };
 }
 
-const SHIM = (empty: boolean, scroll: number, open: string, fresh: boolean, pick: number) => `<script>
+const SHIM = (empty: boolean, scroll: number, open: string, fresh: boolean, pick: number, bottom: boolean) => `<script>
 (function(){
   var realFetch = window.fetch.bind(window);
   var fake = { access_token: 'preview', user: { id: 'preview-user' } };
@@ -218,7 +219,8 @@ const SHIM = (empty: boolean, scroll: number, open: string, fresh: boolean, pick
       badge.style.cssText = 'margin-inline-start:8px;font:500 9.5px/1 sans-serif;background:#8A5316;color:#fff;border-radius:999px;padding:3px 8px;white-space:nowrap';
       brand.appendChild(badge);
     }
-    if (${scroll} > 0) window.scrollTo(0, ${scroll});
+    if (${bottom}) window.scrollTo(0, document.documentElement.scrollHeight);
+    else if (${scroll} > 0) window.scrollTo(0, ${scroll});
     if (${JSON.stringify(open)}) {
       var button = document.querySelector('[data-persona="' + ${JSON.stringify(open)} + '"]');
       if (button) button.click();
@@ -236,9 +238,9 @@ const SHIM = (empty: boolean, scroll: number, open: string, fresh: boolean, pick
 </script>
 <span id="preview-badge"></span>`;
 
-async function page(empty: boolean, scroll: number, open: string, fresh: boolean, pick: number): Promise<Response> {
+async function page(empty: boolean, scroll: number, open: string, fresh: boolean, pick: number, bottom: boolean): Promise<Response> {
   const html = await Deno.readTextFile(PAGE);
-  const injected = html.replace("</nav>", "</nav>\n" + SHIM(empty, scroll, open, fresh, pick));
+  const injected = html.replace("</nav>", "</nav>\n" + SHIM(empty, scroll, open, fresh, pick, bottom));
   return new Response(injected, { headers: { "Content-Type": "text/html; charset=utf-8" } });
 }
 
@@ -294,7 +296,7 @@ async function api(request: Request): Promise<Response> {
       company: world.company,
       objective: String(body.objective ?? ""),
       userId: "preview-user",
-      deps: previewDeps(),
+      deps: previewDeps(world.company.name),
     });
     world.tasks.unshift(task);
     recordTask(world.company, task);
@@ -333,12 +335,12 @@ async function seed(): Promise<void> {
     "اعمل خطة تسويق للشهر الجاي للعرض الجديد",
     "اعمل عرض سعر للباكدج الشهري",
   ]) {
-    const task = await runCompanyTask({ company: cafe, objective, userId: "preview-user", deps: previewDeps() });
+    const task = await runCompanyTask({ company: cafe, objective, userId: "preview-user", deps: previewDeps(cafe.name) });
     worlds.get(cafe.id)?.tasks.unshift(task);
     recordTask(cafe, task);
   }
   for (const objective of ["صمم لوجو وهوية بصرية للعميل الجديد", "اعمل خطة محتوى للحساب"]) {
-    const task = await runCompanyTask({ company: studio, objective, userId: "preview-user", deps: previewDeps() });
+    const task = await runCompanyTask({ company: studio, objective, userId: "preview-user", deps: previewDeps(studio.name) });
     worlds.get(studio.id)?.tasks.unshift(task);
     recordTask(studio, task);
   }
@@ -375,6 +377,7 @@ Deno.serve({ port: PORT }, async (request) => {
       url.searchParams.get("open") ?? "",
       url.searchParams.has("new"),
       Number(url.searchParams.get("switch") ?? -1),
+      url.searchParams.has("bottom"),
     );
   }
   return new Response("not found", { status: 404 });
