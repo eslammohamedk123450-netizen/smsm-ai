@@ -51,6 +51,9 @@ header .dots i{display:block;width:2.5px;height:2.5px;border-radius:50%;backgrou
   padding:10px 12px;cursor:pointer;
 }
 .menu button:hover{background:rgba(58,50,48,.04)}
+.menu .menuitem{display:block;text-align:right;font:inherit;font-size:12px;color:var(--ink);text-decoration:none;border-radius:9px;padding:10px 12px}
+.menu .menuitem:hover{background:rgba(58,50,48,.04)}
+.menu .menuitem.on{background:rgba(58,50,48,.06);font-weight:600}
 
 .sec{margin-top:60px}
 .sec:first-of-type{margin-top:26px}
@@ -211,12 +214,11 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
   <header>
     <span class="brand">Solina</span>
     <button class="dots" id="menuBtn" aria-label="المزيد"><i></i><i></i><i></i></button>
-    <div class="menu" id="menu" hidden><button id="signOut">تسجيل الخروج</button></div>
+    <div class="menu" id="menu" hidden><a class="menuitem" href="/tasks/" data-page="tasks">المهام</a><button id="signOut">تسجيل الخروج</button></div>
   </header>
   <main id="root"></main>
 </div>
 <nav id="nav" hidden>
-  <a class="navi" href="/tasks/" data-page="tasks" aria-label="المهام"><svg class="li" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 6.5h10M9.5 12h10M9.5 17.5h10"/><path d="M4.6 6.2l1.2 1.2 2-2.2M4.6 11.7l1.2 1.2 2-2.2M4.6 17.2l1.2 1.2 2-2.2"/></svg></a>
   <a class="navi" href="/goals/" data-page="goals" aria-label="أهدافي"><svg class="li" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.4"/><circle cx="12" cy="12" r="4.3"/><circle cx="12" cy="12" r="1.1"/></svg></a>
   <a class="navi" href="/logins/" data-page="logins" aria-label="الخزنة"><svg class="li" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.6" cy="16.2" r="3.6"/><path d="M10.2 13.6 20 3.8M17.2 6.6l2.4 2.4M14.6 9.2l2.4 2.4"/></svg></a>
   <a class="navi" href="/people/" data-page="people" aria-label="الناس اللي معاك"><svg class="li" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.4"/><path d="M5.4 20.2v-.8a5 5 0 0 1 5-5h3.2a5 5 0 0 1 5 5v.8"/></svg></a>
@@ -1436,6 +1438,13 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
     for (var i = 0; i < items.length; i++) {
       if (items[i].getAttribute('data-page') === PAGE) { items[i].classList.add('on'); }
       else { items[i].classList.remove('on'); }
+    }
+    /* The bar holds four destinations and المزيد; a page that is not one of the four is marked
+       inside the sheet it is opened from, so the person can see where they are. */
+    var sheet = document.querySelectorAll('.menu [data-page]');
+    for (var j = 0; j < sheet.length; j++) {
+      if (sheet[j].getAttribute('data-page') === PAGE) { sheet[j].classList.add('on'); }
+      else { sheet[j].classList.remove('on'); }
     }
   }
 

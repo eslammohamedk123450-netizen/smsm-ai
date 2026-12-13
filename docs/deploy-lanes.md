@@ -1,0 +1,40 @@
+# Deploy lanes: who may deploy a shared runtime function
+
+Written after the 02:00 outage on 13 Dec 2026, when a feature lane deployed `ai-router` itself.
+
+## The rule
+
+1. **One lane deploys each shared runtime function.** `ai-router`, `brain-router`,
+   `agent-task-scheduler`, `agent-task-worker`, `telegram-webhook`, `media-gateway` and the rest of
+   the shared functions belong to the deploy lane. No other lane calls a function deploy endpoint,
+   whatever credentials it happens to hold.
+2. **A feature lane ends at a pushed branch with green tests.** Its deliverable is the commit plus a
+   one-line deploy request: which function, which commit, what changed, and how to verify it. The
+   deploy lane deploys, verifies, and reports the version it left running.
+3. **Nothing is deployed as a pre-bundled artifact.** Functions deploy from source so the platform
+   bundles them. `supabase/deploy-artifacts/*.bundle.js` exists so CI can prove the bundle still
+   builds; it is not a deployable file. A pre-bundled file uploaded through the API boots locally
+   under Deno and then fails on the platform with `BOOT_ERROR`, which is exactly how the router went
+   down.
+4. **A broken deploy is undone, not fixed forward.** Roll back to the last version that served,
+   confirm it answers, and only then work out why. Restoring the source of the previous commit
+   through the CLI is the rollback that worked.
+
+## What went wrong, in one paragraph
+
+The tasks lane needed new skills inside `ai-router`, treated "merged" as "deployed", and pushed the
+committed bundle into the function through the management API. The bundle does not boot on the
+platform, so the app chat and the bot were dead for about ten minutes, and the attempts to fix it
+forward made it worse. The fix was to deploy the previous commit's source and verify with one real
+request.
+
+## The deploy that works
+
+```bash
+# from a tree that holds only what the function needs: drop *.test.ts, tests/ and fixtures/
+SUPABASE_ACCESS_TOKEN=… npx supabase@2 functions deploy <slug> --project-ref <ref> --use-api
+```
+
+Then verify with a real signed-in call before saying it is live. `deno_version` in
+`supabase/config.toml` must be the numeric form the CLI accepts (`deno_version = 2`); the old string
+form stops the CLI before it reads anything else.
