@@ -1,0 +1,285 @@
+// The five scopes: what each turn carries, what it must never carry, and the rule
+// that keeps a fixed break from being fixed twice.
+//
+// The fake below is the store's contract as `suly_memory_context` returns it, not its
+// implementation: one jsonb object with the five slices. The real store is migration
+// 20261213220000_memory_scopes.sql.
+
+import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert@1";
+import {
+  buildMemoryBlock,
+  companyIntent,
+  EMPTY_MEMORY_CONTEXT,
+  identityIntent,
+  type MemoryContext,
+  readMemoryContext,
+  recordWorkFix,
+  relevance,
+  setWorkState,
+  workFixFromCommit,
+  workIntent,
+} from "./memory_scopes.ts";
+
+function context(overrides: Partial<MemoryContext> = {}): MemoryContext {
+  return {
+    ...EMPTY_MEMORY_CONTEXT,
+    self: [
+      { aspect: "name", statement: "اسمك سولينا، وبتتكلمي مصري." },
+      { aspect: "boundary", statement: "متعرفيش نفسك كبوت شركة." },
+    ],
+    person: [
+      {
+        id: "p1",
+        content: "أنا ساكن في طنطا",
+        kind: "fact",
+        title: null,
+        surface: "telegram",
+        importance: 4,
+        updated_at: "2026-12-12T00:00:00Z",
+      },
+      {
+        id: "p2",
+        content: "بحب القهوة السادة",
+        kind: "preference",
+        title: null,
+        surface: "app",
+        importance: 4,
+        updated_at: "2026-12-11T00:00:00Z",
+      },
+    ],
+    conversation: [
+      {
+        id: "c1",
+        content: "طلب منّي: ظبط لي صفحة الأسعار",
+        kind: "task",
+        title: "صفحة الأسعار",
+        surface: "telegram",
+        importance: 3,
+        updated_at: "2026-12-13T10:00:00Z",
+      },
+    ],
+    work: {
+      state: [{
+        area: "telegram",
+        current_state: "الرسائل الصوتية داخلة وخارجة",
+        open_items: ["فجوة 2.79 ثانية قبل الراوتر"],
+        updated_at: "2026-12-13T18:00:00Z",
+      }],
+      entries: [
+        {
+          id: "w1",
+          area: "telegram",
+          title: "كود ربط الحساب مش بيتقري",
+          symptom: "الكود بيترفض في البوت",
+          cause: "حروف متشابهة في الكود",
+          fix: "أبجدية ٣٠ رمز من غير الحروف المتشابهة",
+          rule: "الكود قصير يتكتب من الموبايل",
+          state: "fixed",
+          commit_ref: "926118be",
+          deploy_slug: "telegram-webhook",
+          deploy_version: 47,
+          hits: 2,
+          last_seen_at: "2026-12-13T18:30:00Z",
+        },
+      ],
+    },
+    company: [{
+      subject: "company",
+      fact: "Suly Technologies اتأسست 2025",
+      source: "suly.cloud",
+      importance: 4,
+    }],
+    ...overrides,
+  };
+}
+
+Deno.test("identity and capabilities are on every turn", () => {
+  const { block, included } = buildMemoryBlock(context(), {
+    query: "مساء الخير",
+    capabilities: ["GitHub"],
+  });
+  assert(block);
+  assertStringIncludes(block!, "[عن نفسها]");
+  assertStringIncludes(block!, "GitHub");
+  assert(included.includes("self"));
+});
+
+Deno.test("a company fact is never volunteered", () => {
+  const greeting = buildMemoryBlock(context(), { query: "صباح الخير" });
+  assertEquals(greeting.included.includes("company"), false);
+  assert(!greeting.block!.includes("Suly Technologies"));
+  assert(greeting.dropped.includes("company"));
+
+  const asked = buildMemoryBlock(context(), { query: "إيه منتجات الشركة؟" });
+  assert(asked.included.includes("company"));
+  assertStringIncludes(asked.block!, "Suly Technologies");
+});
+
+Deno.test("where did we get to reads the work state, not the whole log", () => {
+  const { block, included } = buildMemoryBlock(context(), {
+    query: "فين وصلنا؟",
+  });
+  assert(included.includes("work"));
+  assertStringIncludes(block!, "الرسائل الصوتية داخلة وخارجة");
+  assertStringIncludes(block!, "فجوة 2.79 ثانية قبل الراوتر");
+});
+
+Deno.test("a break that came back says so out loud", () => {
+  const { block } = buildMemoryBlock(context(), {
+    query: "الكود مش بيتقري تاني",
+  });
+  assertStringIncludes(block!, "كود ربط الحساب مش بيتقري");
+  assertStringIncludes(block!, "العلاج");
+  assertStringIncludes(block!, "القاعدة");
+  assertStringIncludes(block!, "حصل قبل كده");
+});
+
+Deno.test("an unrelated question carries no work entry", () => {
+  const { block, dropped } = buildMemoryBlock(context(), {
+    query: "اكتبي لي رسالة لصاحبي",
+  });
+  assert(dropped.includes("work"));
+  assert(!block!.includes("كود ربط الحساب"));
+});
+
+Deno.test("asked whether you know me, she does not recite the record", () => {
+  const { block } = buildMemoryBlock(context(), { query: "تعرفيني؟" });
+  assertStringIncludes(block!, "متقرايش السجل");
+  const personSection = block!.split("[الشخص]")[1]?.split("\n\n")[0] ?? "";
+  const personLines = personSection.split("\n").filter((line) =>
+    line.startsWith("- ")
+  );
+  assertEquals(personLines.length <= 2, true);
+});
+
+Deno.test("relevance prefers the whole question over a single word", () => {
+  assertEquals(relevance("كود الربط", "كود الربط مش شغال"), 2);
+  assertEquals(relevance("الربط", "كود الربط مش شغال"), 2);
+  assertEquals(relevance("الكود الربط", "كود الربط مش شغال"), 1);
+  assertEquals(relevance("قهوة", "كود الربط مش شغال"), 0);
+});
+
+Deno.test("intent words", () => {
+  assert(workIntent("فين وصلنا في الشغل؟"));
+  assert(workIntent("اللينك مش شغال"));
+  assert(!workIntent("اكتبي قصيدة"));
+  assert(companyIntent("مين مؤسس سولي؟"));
+  assert(!companyIntent("ظبط لي الملف"));
+  assert(identityIntent("فاكرني؟"));
+  assert(!identityIntent("ظبط لي الملف"));
+});
+
+Deno.test("the block stays inside its budget", () => {
+  const many = context({
+    person: Array.from({ length: 12 }, (_, index) => ({
+      id: `p${index}`,
+      content: `حاجة قالها رقم ${index} وطولها مش قليل خالص عشان تاخد مساحة`,
+      kind: "fact",
+      title: null,
+      surface: "app",
+      importance: 5,
+      updated_at: "2026-12-12T00:00:00Z",
+    })),
+  });
+  const { block } = buildMemoryBlock(many, {
+    query: "حاجة قالها",
+    maxChars: 600,
+  });
+  assert(block!.length <= 600);
+});
+
+Deno.test("readMemoryContext maps the five slices and survives a missing one", async () => {
+  const supabase = {
+    rpc(name: string) {
+      assertEquals(name, "suly_memory_context");
+      return Promise.resolve({
+        data: {
+          person: [{
+            id: "p1",
+            content: "أنا ساكن في طنطا",
+            kind: "fact",
+            importance: 4,
+          }],
+          work: {
+            state: [],
+            entries: [{
+              id: "w1",
+              title: "حاجة اتكسرت",
+              state: "fixed",
+              hits: 3,
+            }],
+          },
+          self: [{ aspect: "name", statement: "سولينا" }],
+        },
+        error: null,
+      });
+    },
+  };
+  const read = await readMemoryContext(supabase, "user-1", "فين وصلنا");
+  assertEquals(read.person.length, 1);
+  assertEquals(read.work.entries[0].hits, 3);
+  assertEquals(read.company.length, 0);
+  assertEquals(read.conversation.length, 0);
+});
+
+Deno.test("a store failure is an empty memory, never a thrown turn", async () => {
+  const supabase = {
+    rpc: () => Promise.resolve({ data: null, error: { message: "boom" } }),
+  };
+  const read = await readMemoryContext(supabase, "user-1", "أي حاجة");
+  assertEquals(read.person.length, 0);
+  assertEquals(read.self.length, 0);
+});
+
+Deno.test("recordWorkFix sends the row the store expects", async () => {
+  let seen: Record<string, unknown> | null = null;
+  const supabase = {
+    rpc(name: string, params: Record<string, unknown>) {
+      assertEquals(name, "suly_work_record");
+      seen = params;
+      return Promise.resolve({ data: "row-1", error: null });
+    },
+  };
+  const id = await recordWorkFix(supabase, {
+    title: "الكود مش بيتقري",
+    area: "telegram",
+    rule: "الكود قصير",
+    commitRef: "926118be",
+  });
+  assertEquals(id, "row-1");
+  assertEquals(seen!.p_rule, "الكود قصير");
+  assertEquals(seen!.p_area, "telegram");
+});
+
+Deno.test("setWorkState reports whether the store took it", async () => {
+  const ok = { rpc: () => Promise.resolve({ data: true, error: null }) };
+  assertEquals(
+    await setWorkState(ok, { area: "telegram", currentState: "شغال" }),
+    true,
+  );
+  const bad = {
+    rpc: () => Promise.resolve({ data: null, error: { message: "no" } }),
+  };
+  assertEquals(
+    await setWorkState(bad, { area: "telegram", currentState: "شغال" }),
+    false,
+  );
+});
+
+Deno.test("a commit becomes a work row without anyone typing it again", () => {
+  const row = workFixFromCommit(
+    "fix(telegram): the code alphabet drops the look-alike letters\n\nA five-character code was refused because O and 0 were both in it.\n\nRule: الكود قصير يتكتب من الموبايل، ومن غير حروف تتلخبط",
+    {
+      commitRef: "926118be",
+      deploySlug: "telegram-webhook",
+      deployVersion: 47,
+    },
+  );
+  assert(row);
+  assertEquals(row!.area, "telegram");
+  assertEquals(row!.title, "the code alphabet drops the look-alike letters");
+  assertStringIncludes(row!.cause!, "O and 0");
+  assertStringIncludes(row!.rule!, "الكود قصير");
+  assertEquals(row!.deployVersion, 47);
+  assertEquals(workFixFromCommit(""), null);
+});

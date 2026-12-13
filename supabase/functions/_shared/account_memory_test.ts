@@ -233,3 +233,18 @@ Deno.test("caller-supplied keys are namespaced and stable", () => {
   assert(memoryKeyFor("site", "x").startsWith("site-"));
   assert(memoryKeyFor("tool", "x") !== memoryKeyFor("site", "x"));
 });
+
+Deno.test("a fact about the person and a task line land in different scopes", async () => {
+  const store = fakeStore();
+  const scopes: string[] = [];
+  const spy = {
+    rpc(name: string, params: Record<string, unknown>) {
+      if (name === "suly_account_memory_write") scopes.push(String(params.p_scope ?? ""));
+      return store.supabase.rpc(name, params);
+    },
+  };
+  await rememberTurn(spy as any, { userId: "u1", request: "أنا ساكن في طنطا", surface: "telegram" });
+  await rememberTurn(spy as any, { userId: "u1", request: "ظبط لي ملف الأسعار", surface: "telegram", didWork: true });
+  assertEquals(scopes[0], "person");
+  assertEquals(scopes[1], "conversation");
+});

@@ -26,7 +26,7 @@ const LABELS: Array<{ key: ComposioToolkitKey; label: string }> = [
   { key: "github", label: "GitHub" },
 ];
 
-const cache = new Map<string, { at: number; block: string }>();
+const cache = new Map<string, { at: number; block: string; state: ConnectionState | null }>();
 
 /** Test seam: forget every cached answer. */
 export function clearConnectionCache(): void {
@@ -58,6 +58,15 @@ export function connectionBlock(state: ConnectionState | null): string {
   ].join("\n");
 }
 
+export function connectionCapabilities(state: ConnectionState | null): string[] {
+  if (!state) return [];
+  return LABELS.filter(({ key }) => state[key]?.connected === true).map(({ label }) => label);
+}
+
+export function lastConnectionState(userId: string): ConnectionState | null {
+  return cache.get(userId)?.state ?? null;
+}
+
 export interface ConnectionContextOptions {
   userId: string;
   /** The live read, injected so a test never touches the provider. */
@@ -74,13 +83,14 @@ export async function connectionContextFor(options: ConnectionContextOptions): P
   if (cached && now() - cached.at < ttl) return cached.block;
 
   let block: string;
+  let state: ConnectionState | null = null;
   try {
-    const state = await options.readState();
+    state = await options.readState();
     block = connectionBlock(state);
   } catch {
     // Not cached: a failed read must be retried on the next turn rather than remembered.
     return connectionBlock(null);
   }
-  cache.set(options.userId, { at: now(), block });
+  cache.set(options.userId, { at: now(), block, state });
   return block;
 }

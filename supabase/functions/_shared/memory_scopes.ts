@@ -1,0 +1,628 @@
+// Five memories, and the rule for what each turn is allowed to carry.
+//
+// `account_memory.ts` answers "what does this account know". This module answers the
+// question that comes after it: of everything the account knows, the project has
+// recorded and the company has published, what belongs in *this* turn's prompt.
+//
+// The scopes and where they live (migration 20261213220000_memory_scopes.sql):
+//
+//   الشخص        person        agent_memories, scope 'person'        private to the account
+//   الكلام       conversation  agent_memories, scope 'conversation'  private to the account
+//   الشغل        work          suly_work_log + suly_work_state       the project's own record
+//   الشركة       company       suly_company_memory                   shared, never volunteered
+//   عن نفسها     self          suly_self_memory                      shared, carried every turn
+//
+// Two rules decide the block, and both are tested:
+//
+//   1. Her identity and what she can do today are on every turn. Without them she
+//      introduces herself differently on the app, the bot and the site.
+//   2. Company memory is never volunteered. A fact about Suly enters the prompt only
+//      when the message asks about Suly - otherwise "شركة" would leak into a greeting.
+//
+// The work slice is the strongest of the five, and the reason is what it holds: not
+// "what broke" but the cause, the fix and the rule that stops it breaking again. A
+// work row that has been seen more than once is a repeat, and the block says so out
+// loud, because the failure the owner keeps naming is a second agent re-fixing a
+// break that was already fixed and written down.
+
+import { containsSensitiveText } from "./prompt_keys.ts";
+
+export type MemoryScope =
+  | "person"
+  | "conversation"
+  | "work"
+  | "company"
+  | "self";
+
+export interface PersonMemory {
+  id: string;
+  content: string;
+  kind: string;
+  title: string | null;
+  surface: string | null;
+  importance: number;
+  updated_at: string | null;
+}
+
+export interface WorkEntry {
+  id: string;
+  area: string | null;
+  title: string;
+  symptom: string | null;
+  cause: string | null;
+  fix: string | null;
+  rule: string | null;
+  state: string;
+  commit_ref: string | null;
+  deploy_slug: string | null;
+  deploy_version: number | null;
+  hits: number;
+  last_seen_at: string | null;
+}
+
+export interface WorkStateRow {
+  area: string;
+  current_state: string;
+  open_items: string[] | null;
+  updated_at: string | null;
+}
+
+export interface CompanyFact {
+  subject: string;
+  fact: string;
+  source: string | null;
+  importance: number;
+}
+
+export interface SelfFact {
+  aspect: string;
+  statement: string;
+}
+
+export interface MemoryContext {
+  person: PersonMemory[];
+  conversation: PersonMemory[];
+  work: { state: WorkStateRow[]; entries: WorkEntry[] };
+  company: CompanyFact[];
+  self: SelfFact[];
+}
+
+export const EMPTY_MEMORY_CONTEXT: MemoryContext = {
+  person: [],
+  conversation: [],
+  work: { state: [], entries: [] },
+  company: [],
+  self: [],
+};
+
+function text(value: unknown, max = 2000): string {
+  return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+function list<T>(value: unknown, map: (row: any) => T | null): T[] {
+  if (!Array.isArray(value)) return [];
+  return value.map(map).filter((row): row is T => row !== null);
+}
+
+/** The read path. One call, five slices, already ranked and bounded by the store. */
+export async function readMemoryContext(
+  supabase: any,
+  userId: string,
+  query: string,
+  options: { limit?: number } = {},
+): Promise<MemoryContext> {
+  if (!userId) return EMPTY_MEMORY_CONTEXT;
+  try {
+    const { data, error } = await supabase.rpc("suly_memory_context", {
+      p_user_id: userId,
+      p_query: text(query, 500),
+      p_limit: Math.min(40, Math.max(1, Math.trunc(options.limit ?? 12))),
+    });
+    if (error) throw new Error(error.message);
+    const raw = (data ?? {}) as Record<string, unknown>;
+    const work = (raw.work ?? {}) as Record<string, unknown>;
+    return {
+      person: list<PersonMemory>(raw.person, (row) => {
+        const content = text(row?.content);
+        if (!row?.id || !content) return null;
+        return {
+          id: String(row.id),
+          content,
+          kind: text(row.kind, 24) || "fact",
+          title: row.title ? text(row.title, 200) : null,
+          surface: row.surface ? text(row.surface, 24) : null,
+          importance: Number(row.importance ?? 3),
+          updated_at: typeof row.updated_at === "string"
+            ? row.updated_at
+            : null,
+        };
+      }),
+      conversation: list<PersonMemory>(raw.conversation, (row) => {
+        const content = text(row?.content);
+        if (!row?.id || !content) return null;
+        return {
+          id: String(row.id),
+          content,
+          kind: text(row.kind, 24) || "task",
+          title: row.title ? text(row.title, 200) : null,
+          surface: row.surface ? text(row.surface, 24) : null,
+          importance: Number(row.importance ?? 3),
+          updated_at: typeof row.updated_at === "string"
+            ? row.updated_at
+            : null,
+        };
+      }),
+      work: {
+        state: list<WorkStateRow>(work.state, (row) => {
+          const current = text(row?.current_state, 600);
+          if (!row?.area || !current) return null;
+          return {
+            area: text(row.area, 40),
+            current_state: current,
+            open_items: Array.isArray(row.open_items)
+              ? row.open_items.map((item: unknown) => text(item, 200)).filter(
+                Boolean,
+              )
+              : null,
+            updated_at: typeof row.updated_at === "string"
+              ? row.updated_at
+              : null,
+          };
+        }),
+        entries: list<WorkEntry>(work.entries, (row) => {
+          const title = text(row?.title, 300);
+          if (!row?.id || !title) return null;
+          return {
+            id: String(row.id),
+            area: row.area ? text(row.area, 40) : null,
+            title,
+            symptom: row.symptom ? text(row.symptom, 400) : null,
+            cause: row.cause ? text(row.cause, 400) : null,
+            fix: row.fix ? text(row.fix, 400) : null,
+            rule: row.rule ? text(row.rule, 400) : null,
+            state: text(row.state, 16) || "fixed",
+            commit_ref: row.commit_ref ? text(row.commit_ref, 40) : null,
+            deploy_slug: row.deploy_slug ? text(row.deploy_slug, 40) : null,
+            deploy_version:
+              row.deploy_version === null || row.deploy_version === undefined
+                ? null
+                : Number(row.deploy_version),
+            hits: Math.max(1, Number(row.hits ?? 1)),
+            last_seen_at: typeof row.last_seen_at === "string"
+              ? row.last_seen_at
+              : null,
+          };
+        }),
+      },
+      company: list<CompanyFact>(raw.company, (row) => {
+        const fact = text(row?.fact, 600);
+        if (!fact) return null;
+        return {
+          subject: text(row.subject, 60) || "company",
+          fact,
+          source: row.source ? text(row.source, 120) : null,
+          importance: Number(row.importance ?? 3),
+        };
+      }),
+      self: list<SelfFact>(raw.self, (row) => {
+        const statement = text(row?.statement, 600);
+        if (!statement) return null;
+        return { aspect: text(row.aspect, 24) || "character", statement };
+      }),
+    };
+  } catch (error) {
+    console.warn(
+      "Memory context is unavailable for this request:",
+      error instanceof Error ? error.message : String(error),
+    );
+    return EMPTY_MEMORY_CONTEXT;
+  }
+}
+
+/** Whole question, then any word of three letters or more. Same rule the store uses. */
+export function relevance(query: string, body: string): number {
+  const q = text(query, 500).toLowerCase();
+  const b = text(body, 4000).toLowerCase();
+  if (!q || !b) return 0;
+  if (q.length >= 3 && b.includes(q)) return 2;
+  const words = q.split(/\s+/).filter((word) => word.length >= 3);
+  return words.some((word) => b.includes(word)) ? 1 : 0;
+}
+
+/** "فين وصلنا؟" - the question the work slice exists to answer. */
+const WORK_INTENT = new RegExp(
+  [
+    "فين\\s+وصلنا",
+    "وصلنا\\s+لفين",
+    "فين\\s+وقفنا",
+    "وقفنا\\s+فين",
+    "إيه\\s+اللي\\s+حصل",
+    "ايه\\s+اللي\\s+حصل",
+    "إيه\\s+الوضع",
+    "ايه\\s+الوضع",
+    "الحالة\\s+إيه",
+    "الحالة\\s+ايه",
+    "آخر\\s+حاجة",
+    "اخر\\s+حاجة",
+    "إيه\\s+اللي\\s+اتعمل",
+    "ايه\\s+اللي\\s+اتعمل",
+    "إيه\\s+اللي\\s+خلص",
+    "ايه\\s+اللي\\s+خلص",
+    "كان\\s+اتصلح",
+    "اتصلح\\s+قبل",
+    "حصل\\s+قبل\\s+كده",
+    "رجعت\\s+تاني",
+    "رجع\\s+تاني",
+    "بيكسر",
+    "بايظ",
+    "باظ",
+    "مش\\s+شغال",
+    "مش\\s+بيشتغل",
+    "مش\\s+بتشتغل",
+    "وقع",
+    "بيفشل",
+    "فشل",
+    "error",
+    "crash",
+    "broke",
+    "broken",
+    "regression",
+    "where\\s+did\\s+we",
+    "status",
+    "fix",
+    "bug",
+  ].join("|"),
+  "i",
+);
+
+export function workIntent(query: string): boolean {
+  return WORK_INTENT.test(text(query, 500));
+}
+
+/** Only a message that is actually about Suly may carry a Suly fact. */
+const COMPANY_INTENT = new RegExp(
+  [
+    "سولي",
+    "سولينا",
+    "الشركة",
+    "شركتك",
+    "شركتكم",
+    "رفيق",
+    "رافي",
+    "سوميجا",
+    "سوميغا",
+    "بوابة",
+    "المنتجات",
+    "منتجاتكم",
+    "منتج",
+    "المؤسس",
+    "مؤسس",
+    "أسست",
+    "اتأسست",
+    "إيميل",
+    "ايميل",
+    "تواصل",
+    "الدعم",
+    "suly",
+    "rafeeq",
+    "somega",
+    "company",
+    "product",
+    "gateway",
+    "support@",
+    "info@",
+  ].join("|"),
+  "i",
+);
+
+export function companyIntent(query: string): boolean {
+  return COMPANY_INTENT.test(text(query, 500));
+}
+
+/** "تعرفيني؟" - the one question where a memory must not be recited. */
+const IDENTITY_INTENT =
+  /(?:تعرفيني|تعرفني|فاكرني|فاكر\s+إني|فاكر\s+اني|بتفتكرني|تفتكرني|عارفني|عرفني\s+نفسي|مين\s+أنا|مين\s+انا|do\s+you\s+know\s+me|remember\s+me)/i;
+
+export function identityIntent(query: string): boolean {
+  return IDENTITY_INTENT.test(text(query, 500));
+}
+
+export interface MemoryBlockOptions {
+  query: string;
+  surface?: string | null;
+  /** What this account can actually use right now, from the connection table. */
+  capabilities?: string[];
+  /** The account's own name, when the turn already knows it. */
+  accountName?: string | null;
+  maxChars?: number;
+}
+
+export interface MemoryBlockResult {
+  block: string | null;
+  included: MemoryScope[];
+  dropped: MemoryScope[];
+}
+
+const SELF_LABEL: Record<string, string> = {
+  name: "اسمك",
+  character: "طبعك",
+  boundary: "خط أحمر",
+  capability: "بتعرفي تعملي",
+  limit: "لسه مش بتعرفي",
+};
+
+/**
+ * The block the router puts in the prompt. It is built from the five slices and the
+ * turn's own words, and it says which slice each line came from so a wrong line can be
+ * traced to its table instead of being argued about.
+ */
+export function buildMemoryBlock(
+  context: MemoryContext,
+  options: MemoryBlockOptions,
+): MemoryBlockResult {
+  const query = text(options.query, 500);
+  const maxChars = Math.max(
+    400,
+    Math.min(4000, Math.trunc(options.maxChars ?? 1800)),
+  );
+  const included: MemoryScope[] = [];
+  const dropped: MemoryScope[] = [];
+  const sections: string[] = [];
+  const selfLines = context.self
+    .filter((fact) => !containsSensitiveText(fact.statement))
+    .map((fact) =>
+      `- ${SELF_LABEL[fact.aspect] ?? fact.aspect}: ${fact.statement}`
+    );
+  if (options.capabilities && options.capabilities.length > 0) {
+    selfLines.push(
+      `- الخدمات المربوطة على الحساب دلوقتي: ${
+        options.capabilities.join("، ")
+      }`,
+    );
+  }
+  if (selfLines.length > 0) {
+    included.push("self");
+    sections.push(`[عن نفسها]\n${selfLines.join("\n")}`);
+  } else {
+    dropped.push("self");
+  }
+
+  const personScored = context.person
+    .map((memory) => ({
+      memory,
+      score: relevance(query, `${memory.title ?? ""} ${memory.content}`),
+    }))
+    .filter((row) => row.score > 0 || row.memory.importance >= 4)
+    .sort((a, b) =>
+      b.score - a.score || b.memory.importance - a.memory.importance
+    );
+  const asksWhoAmI = identityIntent(query);
+  const personLimit = asksWhoAmI ? 2 : 5;
+  const personLines = personScored.slice(0, personLimit).map(({ memory }) =>
+    `- ${memory.content}`
+  );
+  if (personLines.length > 0) {
+    included.push("person");
+    sections.push(
+      asksWhoAmI
+        ? `[الشخص] هو سأل إذا كنتي فاكراه. متقرايش السجل عليه: الاسم الأول، وحاجة عادية واحدة على الأكثر، وبعدها سكوت.\n${
+          personLines.join("\n")
+        }`
+        : `[الشخص] حاجات هو قالها بنفسه قبل كده. استخدميها كخلفية، ومتنطقيش بها من غير مناسبة.\n${
+          personLines.join("\n")
+        }`,
+    );
+  } else {
+    dropped.push("person");
+  }
+
+  const conversationLines = context.conversation.slice(0, 3).map((memory) =>
+    `- ${memory.content}`
+  );
+  if (conversationLines.length > 0) {
+    included.push("conversation");
+    sections.push(
+      `[الكلام] خيط الكلام اللي قبله، عشان متبدأيش من الصفر:\n${
+        conversationLines.join("\n")
+      }`,
+    );
+  } else {
+    dropped.push("conversation");
+  }
+
+  const workRelevant = workIntent(query);
+  const matchedWork = context.work.entries
+    .map((entry) => ({
+      entry,
+      score: relevance(
+        query,
+        [entry.title, entry.symptom, entry.cause, entry.rule, entry.area]
+          .filter(Boolean).join(" "),
+      ),
+    }))
+    .filter((row) => row.score > 0);
+  const openWork = context.work.entries.filter((entry) =>
+    entry.state === "open" || entry.state === "watching"
+  );
+  if (workRelevant || matchedWork.length > 0) {
+    included.push("work");
+    const stateLines = workRelevant
+      ? context.work.state.slice(0, 6).map((row) => {
+        const open = row.open_items && row.open_items.length > 0
+          ? ` — مفتوح: ${row.open_items.join("؛ ")}`
+          : "";
+        return `- ${row.area}: ${row.current_state}${open}`;
+      })
+      : [];
+    const picked = [...matchedWork.map((row) => row.entry), ...openWork]
+      .filter((entry, index, all) =>
+        all.findIndex((other) => other.id === entry.id) === index
+      )
+      .slice(0, 3);
+    const entryLines = picked.map((entry) => {
+      const parts = [`- ${entry.title}`];
+      if (entry.cause) parts.push(`السبب: ${entry.cause}`);
+      if (entry.fix) parts.push(`العلاج: ${entry.fix}`);
+      if (entry.rule) parts.push(`القاعدة: ${entry.rule}`);
+      if (entry.commit_ref) {
+        parts.push(
+          `(${entry.deploy_slug ?? "commit"} ${entry.commit_ref}${
+            entry.deploy_version ? ` v${entry.deploy_version}` : ""
+          })`,
+        );
+      }
+      return parts.join(" | ");
+    });
+    const repeats = picked.filter((entry) => entry.hits > 1);
+    const repeatLine = repeats.length > 0
+      ? `\nده حصل قبل كده (${
+        repeats.map((entry) => `${entry.title} ×${entry.hits}`).join("، ")
+      }): اقرا العلاج اللي اتسجل قبل ما تبدأ من الأول.`
+      : "";
+    sections.push(
+      `[الشغل] سجل المشروع: كل حاجة اتكسرت، سببها، علاجها، والقاعدة اللي طلعت منها.\n` +
+        `${[...stateLines, ...entryLines].join("\n")}${repeatLine}`,
+    );
+  } else {
+    dropped.push("work");
+  }
+
+  if (companyIntent(query)) {
+    included.push("company");
+    const lines = context.company.slice(0, 10).map((fact) => `- ${fact.fact}`);
+    sections.push(
+      `[الشركة] حقائق الشركة، من مصدرها، ومتقولهاش غير لما السؤال عنها:\n${
+        lines.join("\n")
+      }`,
+    );
+  } else {
+    dropped.push("company");
+  }
+
+  if (sections.length === 0) return { block: null, included, dropped };
+
+  const header = options.surface
+    ? `دي ذاكرة سولينا لهذا الحساب. الرسالة جاية من: ${options.surface}. استخدمي اللي يخص السؤال بس، ومتقرايش السجل على حد.`
+    : "دي ذاكرة سولينا لهذا الحساب. استخدمي اللي يخص السؤال بس، ومتقرايش السجل على حد.";
+
+  let block = `${header}\n${sections.join("\n\n")}`;
+  if (block.length > maxChars) {
+    block = `${block.slice(0, maxChars - 1).trimEnd()}…`;
+  }
+  return { block, included, dropped };
+}
+
+export interface WorkFixInput {
+  title: string;
+  area?: string | null;
+  symptom?: string | null;
+  cause?: string | null;
+  fix?: string | null;
+  rule?: string | null;
+  state?: "open" | "fixed" | "reverted" | "watching";
+  commitRef?: string | null;
+  deploySlug?: string | null;
+  deployVersion?: number | null;
+  files?: string[] | null;
+  tags?: string[] | null;
+  project?: string;
+}
+
+/** One call per fix. The deploy script calls it, so the record is written by the work. */
+export async function recordWorkFix(
+  supabase: any,
+  input: WorkFixInput,
+): Promise<string | null> {
+  const title = text(input.title, 300);
+  if (title.length < 4) return null;
+  try {
+    const { data, error } = await supabase.rpc("suly_work_record", {
+      p_title: title,
+      p_area: input.area ? text(input.area, 40) : null,
+      p_symptom: input.symptom ? text(input.symptom, 800) : null,
+      p_cause: input.cause ? text(input.cause, 800) : null,
+      p_fix: input.fix ? text(input.fix, 800) : null,
+      p_rule: input.rule ? text(input.rule, 800) : null,
+      p_state: input.state ?? "fixed",
+      p_commit_ref: input.commitRef ? text(input.commitRef, 40) : null,
+      p_deploy_slug: input.deploySlug ? text(input.deploySlug, 40) : null,
+      p_deploy_version: input.deployVersion ?? null,
+      p_files: input.files ?? null,
+      p_tags: input.tags ?? null,
+      p_project: input.project ?? "solina",
+    });
+    if (error) throw new Error(error.message);
+    return typeof data === "string" ? data : null;
+  } catch (error) {
+    console.warn(
+      "Could not record the work row:",
+      error instanceof Error ? error.message : String(error),
+    );
+    return null;
+  }
+}
+
+export async function setWorkState(
+  supabase: any,
+  input: {
+    area: string;
+    currentState: string;
+    openItems?: string[] | null;
+    updatedBy?: string | null;
+    project?: string;
+  },
+): Promise<boolean> {
+  try {
+    const { data, error } = await supabase.rpc("suly_work_state_set", {
+      p_area: text(input.area, 40),
+      p_current_state: text(input.currentState, 600),
+      p_open_items: input.openItems ?? null,
+      p_updated_by: input.updatedBy ?? null,
+      p_project: input.project ?? "solina",
+    });
+    if (error) throw new Error(error.message);
+    return data === true;
+  } catch (error) {
+    console.warn(
+      "Could not record where the work got to:",
+      error instanceof Error ? error.message : String(error),
+    );
+    return false;
+  }
+}
+
+/**
+ * A commit subject and body, read into a work row: `fix(telegram): ...` names the area,
+ * a `Rule:` trailer is the rule it produced, and the body's first paragraph is the cause.
+ * This is what makes the log automatic - the deploy script feeds it the commit.
+ */
+export function workFixFromCommit(
+  message: string,
+  meta: {
+    commitRef?: string | null;
+    deploySlug?: string | null;
+    deployVersion?: number | null;
+  } = {},
+): WorkFixInput | null {
+  const lines = String(message ?? "").split(/\r?\n/);
+  const subject = text(lines[0], 300);
+  if (subject.length < 6) return null;
+  const head = /^([a-z]+)(?:\(([^)]+)\))?!?:\s*(.+)$/i.exec(subject);
+  const area = head?.[2] ? text(head[2], 40) : null;
+  const title = head?.[3] ? text(head[3], 300) : subject;
+  const body = lines.slice(1).join("\n");
+  const rule = /^\s*Rule:\s*(.+)$/im.exec(body)?.[1];
+  const causeLine = body
+    .split(/\n\s*\n/)
+    .map((paragraph) => text(paragraph, 400))
+    .find((paragraph) => paragraph.length > 12 && !/^Rule:/i.test(paragraph));
+  return {
+    title,
+    area,
+    cause: causeLine ?? null,
+    rule: rule ? text(rule, 800) : null,
+    commitRef: meta.commitRef ?? null,
+    deploySlug: meta.deploySlug ?? null,
+    deployVersion: meta.deployVersion ?? null,
+  };
+}

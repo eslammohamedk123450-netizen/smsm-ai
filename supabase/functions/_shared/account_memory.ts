@@ -39,6 +39,12 @@ export interface RememberAccountMemoryInput {
   userId: string;
   content: string;
   kind?: MemoryKind;
+  /**
+   * Which of the two per-account scopes this belongs to. A fact about the person is
+   * `person`; what was asked for and done is `conversation`, which keeps the thread
+   * without letting a task line outrank an identity fact in the prompt.
+   */
+  scope?: "person" | "conversation";
   title?: string | null;
   surface?: string | null;
   sourceRef?: string | null;
@@ -89,6 +95,7 @@ export async function rememberAccountMemory(
       p_source_ref: input.sourceRef ? clean(input.sourceRef, 120) : null,
       p_importance: Math.min(5, Math.max(1, Math.trunc(input.importance ?? 3))),
       p_memory_key: input.memoryKey ? clean(input.memoryKey, 80) : null,
+      p_scope: input.scope === "conversation" ? "conversation" : "person",
     });
     if (error) throw new Error(error.message);
     return typeof data === "string" ? data : null;
@@ -267,6 +274,8 @@ export async function rememberTurn(
     userId: input.userId,
     content: distilled.content,
     kind: distilled.kind,
+    // A task line is the thread, not the person: that is what the conversation slice is for.
+    scope: distilled.kind === "task" ? "conversation" : "person",
     title: distilled.title,
     surface: input.surface,
     sourceRef: input.conversationId ?? null,
