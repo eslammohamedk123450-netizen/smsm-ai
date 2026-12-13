@@ -3,6 +3,19 @@ import { assert, assertEquals } from "jsr:@std/assert";
 import { composeConnectorReadAnswer } from "./composio.ts";
 import { plainReplyAfterRead, READ_WORKED_NO_ANSWER } from "./plumbing.ts";
 
+// Ten messages, so a request that names a number can be checked against it.
+const TEN = {
+  successful: true,
+  data: {
+    messages: Array.from({ length: 10 }, (_, i) => ({
+      sender: `s${i} <s${i}@example.com>`,
+      subject: `subject ${i}`,
+      messageTimestamp: `2026-12-${String(13 - i).padStart(2, "0")}T10:00:00Z`,
+      preview: { body: `body ${i}` },
+    })),
+  },
+};
+
 const GMAIL_RESULT = {
   data: {
     messages: [
@@ -84,4 +97,3 @@ Deno.test("every composed shape survives the exit filter unchanged", () => {
     assert(served !== READ_WORKED_NO_ANSWER, `the answer for ${request} fell back to the empty-read sentence`);
   }
 });
-import { plainReplyAfterRead, READ_WORKED_NO_ANSWER } from "./plumbing.ts";

@@ -45,6 +45,7 @@ import { fingerprintAiRequest, isCompletedAiRequestClaim, requestClaimHttpStatus
 import { isAdmittedProfile } from "../_shared/admission.ts";
 import { consumeDailyQuota } from "../_shared/daily_quota.ts";
 import { isConnectorApprovalBoundToRequest } from "../_shared/connector_approval.ts";
+import { buildConnectorSummaryMessages, connectorSummaryRequested, groundSummaryInRecords, type ConnectorRecord } from "../_shared/connector_summary.ts";
 import { buildPlannerIntegrationPolicy, classifyIntegrationRequest, evaluateIntegrationGate, type IntegrationKey } from "../_shared/integration_policy.ts";
 import { connectReply, freshSiteConnectLink, notConnectedTurnReply } from "../_shared/connect_link.ts";
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
@@ -3859,6 +3860,11 @@ async function handleRequest(req: Request): Promise<Response> {
     let connectorReadCompleted = false;
     // The answer to a read, composed from the rows it returned (see composeConnectorReadAnswer).
     let connectorReadAnswer: string | null = null;
+    // The rows behind that answer, so the content summary reads the same records and nothing else.
+    let connectorReadRecords: ConnectorRecord[] = [];
+    // True when what he reads came from those rows: the truncation note below speaks about "the
+    // tool's result", and a sentence about the tool is exactly what a composed answer never carries.
+    let servedFromConnectorRows = false;
     let connectorWriteCompleted = false;
     // The tier decides what may even be offered to the planner. A hand-back action (delete, share,
     // invite, spend, account settings) is never offered, whatever the approval state says, and an
@@ -4615,6 +4621,13 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             ))
             .filter((line): line is string => Boolean(line));
           if (composed.length > 0) connectorReadAnswer = composed.join("\n\n");
+          connectorReadRecords = sources
+            .filter((source) => source.status === "read")
+            .flatMap((source) => shapedConnectorRecords(
+              parseComposioToolkit(source.toolkit) ?? "gmail",
+              latestUserMessage,
+              source.result,
+            ));
           if (completedReads === 0) operationalReply = "لم أتمكن من التحقق من نتائج قراءة أي خدمة من الخدمات المطلوبة. تحقق من ربط الحسابات ثم أعد المحاولة.";
           return { status: completedReads === requested.length ? "executed" : completedReads > 0 ? "partial" : "failed", sources };
         } catch (error) {
@@ -4706,6 +4719,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             else {
               connectorReadCompleted = true;
               connectorReadAnswer = composeConnectorReadAnswer(toolkit, latestUserMessage, result) ?? connectorReadAnswer;
+              connectorReadRecords = shapedConnectorRecords(toolkit, latestUserMessage, result);
             }
           } else connectorWriteCompleted = true;
           return {
@@ -5742,8 +5756,49 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // A read that completed is answered from its own rows, with the tool invisible. This is not a
     // fallback: the composed sentence is the answer, so there is no narration for a later guard to
     // strip and no empty-read sentence to land on. A real failure keeps its own sentence instead.
+    // A read that completed is answered from its own rows, with the tool invisible. This is not a
+    // fallback: the composed sentence is the answer, so there is no narration for a later guard to
+    // strip and no empty-read sentence to land on. A real failure keeps its own sentence instead.
     if (connectorReadCompleted && connectorReadAnswer && !operationalReply && withheldBy === null) {
       content = connectorReadAnswer;
+      servedFromConnectorRows = true;
+    }
+    // When he asks what the messages say, not only who sent them, the summary is its own bounded step:
+    // one call, the records as its only source, and a guard that drops any sentence naming something
+    // they do not contain. A summary that fails the guard is not edited into shape; the composed answer
+    // above stands, because it is true by construction.
+    if (connectorSummaryRequested(latestUserMessage) && connectorReadRecords.length > 0 && !operationalReply && withheldBy === null) {
+      const summaryMessages = buildConnectorSummaryMessages(latestUserMessage, connectorReadRecords);
+      const summaryRequestMessages = providerMessagesForModel(summaryMessages as ChatMessage[], []);
+      let summaryServed = false;
+      for (const pool of summarizerPools) {
+        if (summaryServed) break;
+        for (const baseCandidate of pool.candidates.slice(0, 2)) {
+          if (summaryServed) break;
+          const candidate: Candidate = {
+            ...baseCandidate,
+            requestMessages: summaryRequestMessages,
+            usageStepKey: "connector_summary",
+            temperature: 0.1,
+            maxTokens: 700,
+            inputTokens: 0,
+            outputTokens: 0,
+          };
+          const step = await collectStep(candidate, pool.timeoutMs, 8000);
+          const ready = step.ready;
+          if (!ready || !step.collected) continue;
+          const written = step.collected.content.trim();
+          const verdict = groundSummaryInRecords(written, connectorReadRecords);
+          if (!verdict.ok) {
+            await recordAttempt(ready, "error", Date.now() - ready.startedAtMs, "ungrounded_summary", verdict.reason ?? null);
+            continue;
+          }
+          await recordAttempt(ready, "success", Date.now() - ready.startedAtMs);
+          content = written;
+          summaryServed = true;
+          servedFromConnectorRows = true;
+        }
+      }
     }
     // The three states the answer must never hide, appended after every other rewrite so no
     // summarizer, reviewer or guard can drop them: an unreviewed draft, a tool result the reader
@@ -5781,7 +5836,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       content = WITHHELD_TEXT;
     }
     if (!agentCancellationObserved) {
-      const notes = honestyNotes({ reviewUnavailable: reviewUnavailable && withheldBy === null, entries: agentEvidence, truncated: evidenceTruncated });
+      const notes = honestyNotes({ reviewUnavailable: reviewUnavailable && withheldBy === null, entries: agentEvidence, truncated: evidenceTruncated && !servedFromConnectorRows });
       if (notes.length > 0) content = `${content.trimEnd()}\n\n${notes.join("\n")}`;
     }
     const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, selected?.model.id ?? null, content, {
@@ -6684,6 +6739,7 @@ Deno.serve(async (req: Request) => {
 import {
   buildConnectorAnalysisContext,
   composeConnectorReadAnswer,
+  shapedConnectorRecords,
   ComposioRequestError,
   detectComposioMultiReadRequest,
   detectComposioToolkitRequestFromConversation,

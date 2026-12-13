@@ -226,6 +226,11 @@ export function composeConnectorReadAnswer(toolkit: ComposioToolkitKey, request:
   return `عندك ${records.length} ${noun === "رسالة" ? "رسائل" : "عناصر"}:\n${lines.join("\n")}${records.length > shown.length ? `\nو${records.length - shown.length} غيرهم.` : ""}`;
 }
 
+/** The rows the composed answer was written from, for the bounded content-summary step. */
+export function shapedConnectorRecords(toolkit: ComposioToolkitKey, request: string, result: unknown): Array<Record<string, string>> {
+  return (shapeComposioReadResult(toolkit, request, result).records ?? []) as Array<Record<string, string>>;
+}
+
 export function parseComposioToolkit(value: unknown): ComposioToolkitKey | null {
   if (typeof value !== "string") return null;
   return TOOLKIT_KEYS.includes(value.trim().toLowerCase() as ComposioToolkitKey)
