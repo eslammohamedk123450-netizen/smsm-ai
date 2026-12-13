@@ -6,7 +6,7 @@
 import { buildMailCards, mailApprovalKeyboard } from "./mail_approval.ts";
 import { createMailApproval } from "./mail_approval_store.ts";
 
-type Client = { from: (table: string) => any; rpc: (name: string, args?: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }> };
+type Client = { from: (table: string) => any; rpc: (name: string, args?: Record<string, unknown>) => Promise<{ data: unknown; error: { message?: string } | null }> };
 
 export interface PostMailCardInput {
   supabase: Client;
