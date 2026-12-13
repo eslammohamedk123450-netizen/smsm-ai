@@ -30,14 +30,21 @@ function world(options: { link: "ok" | "fail" } = { link: "ok" }) {
     // The account list: nothing linked.
     return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
   }) as typeof fetch;
+  const tokens: { userId: string }[] = [];
   const supabase = {
-    rpc: (name: string) => {
+    rpc: (name: string, args?: Record<string, unknown>) => {
       if (name === "suly_service_get_composio_api_key") return Promise.resolve({ data: "ck_test", error: null });
+      if (name === "suly_mint_connect_token") {
+        if (options.link === "fail") return Promise.resolve({ data: null, error: { message: "no token" } });
+        tokens.push({ userId: String(args?.p_user_id ?? "") });
+        return Promise.resolve({ data: `tok-${tokens.length}`, error: null });
+      }
       return Promise.resolve({ data: null, error: { message: "unexpected rpc" } });
     },
   };
   return {
     calls,
+    tokens,
     supabase,
     linkCalls: () => calls.filter((call) => call.url.includes("/connected_accounts/link")),
     restore: () => { globalThis.fetch = realFetch; },
@@ -52,17 +59,19 @@ Deno.test("a request that needs the mailbox with nothing linked comes back with 
     const out = await runSkill("gmail.search", { query: "is:unread" }, ctxFor(w, "user-1"));
     assertEquals(out.ok, false);
     assertEquals(out.refused, "gmail_not_connected");
-    assert(out.text.includes("https://backend.composio.dev/api/v3/s/link-1"), out.text);
+    // Our own page, carrying a single-use token. The vendor's sign-in address is plumbing and never
+    // reaches him: it landed in his chat as connect.composio.dev on 13 Dec, which is why this holds.
+    assert(out.text.includes("https://solina.suly.cloud/connect/gmail?t=tok-1"), out.text);
+    assert(!out.text.includes("composio"), "no vendor domain in the sentence");
     assert(out.text.includes("مش مربوط"), "the reply still says the account is not linked");
-    assert(out.text.includes("تسجيل الدخول"), "the reply says the link opens the provider's sign-in");
+    assert(out.text.includes("صفحة الربط"), "the reply says what to open");
     // Nothing a person reads names the app, the provider or an internal id. The link is the
     // provider's own address, so the wording is checked with the url taken out.
     assert(!/gmail|composio|toolkit/i.test(out.text.replace(/https?:\/\/\S+/g, "")), out.text);
     // What the turn will send is exactly this text: the router takes it from the skill result, so a
     // planner that paraphrases cannot drop the link.
     assertEquals(notConnectedTurnReply(out.refused, out.text), out.text);
-    const link = w.linkCalls()[0];
-    assertEquals(link?.body?.user_id, "user-1", "the link is minted for the signed-in user");
+    assertEquals(w.tokens.map((t) => t.userId), ["user-1"], "the token is minted for the signed-in user");
   } finally { w.restore(); }
 });
 
@@ -71,10 +80,10 @@ Deno.test("each turn mints its own link for its own user; nothing is cached or s
   try {
     const first = await runSkill("gmail.search", { query: "is:unread" }, ctxFor(w, "user-1"));
     const second = await runSkill("gmail.search", { query: "is:unread" }, ctxFor(w, "user-2"));
-    assert(first.text.includes("link-1"), first.text);
-    assert(second.text.includes("link-2"), second.text);
-    assert(!first.text.includes("link-2"));
-    assertEquals(w.linkCalls().map((call) => call.body?.user_id), ["user-1", "user-2"]);
+    assert(first.text.includes("t=tok-1"), first.text);
+    assert(second.text.includes("t=tok-2"), second.text);
+    assert(!first.text.includes("t=tok-2"));
+    assertEquals(w.tokens.map((t) => t.userId), ["user-1", "user-2"]);
   } finally { w.restore(); }
 });
 
@@ -86,8 +95,8 @@ Deno.test("when no link can be prepared the reply says so and carries no url at 
     assertEquals(out.refused, "gmail_not_connected");
     assert(!out.text.includes("http"), out.text);
     assert(out.text.includes("مش مربوط"), out.text);
-    assert(out.text.includes("التطبيقات المتصلة"), "it points at the screen that still works");
-    assertEquals(w.linkCalls().length, 1);
+    assert(out.text.includes("صفحة الحساب"), "it says where to connect");
+    assertEquals(w.linkCalls().length, 0, "and no vendor link is minted for the reply at all");
   } finally { w.restore(); }
 });
 

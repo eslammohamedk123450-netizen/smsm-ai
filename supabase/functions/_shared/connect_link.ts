@@ -6,6 +6,7 @@
 // here authors a URL. It is minted per request for the signed-in user, never stored or reused across
 // people, and a failure returns no link at all rather than a placeholder.
 import { createComposioConnectLink, type ComposioToolkitKey } from "./composio.ts";
+import { isOurUrl, stripForeignLinks } from "./outbound_links.ts";
 
 export const CONNECT_DONE_URL = "https://solina.suly.cloud/connect/done/";
 
@@ -29,9 +30,12 @@ export async function freshConnectLink(apiKey: string, toolkit: ComposioToolkitK
  */
 export function connectReply(url: string | null): string {
   const head = "الحساب لسه مش مربوط، فمش هقدر أنفذ الطلب ده دلوقتي.";
-  return url
-    ? `${head} اللينك ده بيفتح صفحة تسجيل الدخول عند الخدمة نفسها، وبعد ما تخلص هيرجعك هنا:\n${url}`
-    : `${head} مقدرتش أجهّز لينك الدخول دلوقتي؛ جرّب من صفحة التطبيقات المتصلة.`;
+  // Only our own page is ever handed over. A vendor's sign-in URL is plumbing, and a person who
+  // reads it in a chat with a friend is reading our machinery, not a message from her.
+  if (url && isOurUrl(url)) {
+    return `${head} افتح صفحة الربط دي، وبعد ما تخلص هترجع هنا:\n${url}`;
+  }
+  return `${head} اربط من صفحة الحساب، وبعدها أنفذ الطلب على طول.`;
 }
 
 /**
@@ -39,10 +43,21 @@ export function connectReply(url: string | null): string {
  * sentence when it carries the link, otherwise the plain sentence. It takes only the skill result, so
  * a planner that paraphrases or drops the link cannot change what the person receives.
  */
-export function notConnectedTurnReply(refused: string | undefined, skillText: string): string | null {
+export function notConnectedTurnReply(
+  refused: string | undefined,
+  skillText: string,
+  ourUrl: string | null = null,
+): string | null {
   if (!refused || !/_not_connected$/.test(refused)) return null;
   const text = skillText.trim();
-  return /https:\/\/\S+/.test(text) ? text : connectReply(null);
+  // A skill's own finished sentence is used only when it carries our link. A sentence with no link
+  // at all is not a sentence he should read: it is a skill's own wording, often in English, and the
+  // person gets the finished plain sentence instead.
+  const urls = text.match(/https?:\/\/\S+/gi) ?? [];
+  if (urls.length === 0) return connectReply(ourUrl);
+  const kept = stripForeignLinks(text);
+  if (!kept || kept !== text) return connectReply(ourUrl);
+  return kept;
 }
 
 /** The link a person taps: our own page, which exchanges a single-use token for the vendor's sign-in

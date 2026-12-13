@@ -79,34 +79,42 @@ Deno.test("freshConnectLink: no link at all when the provider fails or answers w
   assertEquals(await freshConnectLink("ck_test", "gmail", "  "), null);
 });
 
-Deno.test("connectReply: says it is not linked, carries the link only when there is one", () => {
-  const withLink = connectReply("https://backend.composio.dev/api/v3/s/link-abc");
-  assert(withLink.includes("https://backend.composio.dev/api/v3/s/link-abc"));
-  assert(withLink.includes("مش مربوط"));
-  assert(withLink.includes("تسجيل الدخول"));
+Deno.test("connectReply: only our own page is ever carried, never a vendor link", () => {
+  // The vendor's sign-in address is plumbing. It is not a sentence a friend says, and on 13 Dec it
+  // landed in his chat as connect.composio.dev.
+  const vendor = connectReply("https://backend.composio.dev/api/v3/s/link-abc");
+  assert(!vendor.includes("composio"), "a vendor url is never sent");
+  assert(!vendor.includes("http"), "and nothing replaces it");
+  assert(vendor.includes("مش مربوط"));
+  assert(vendor.includes("صفحة الحساب"));
+
+  const ours = connectReply("https://solina.suly.cloud/connect/gmail?t=tok123");
+  assert(ours.includes("https://solina.suly.cloud/connect/gmail?t=tok123"), "our own page is carried");
+
   const without = connectReply(null);
   assert(!without.includes("http"), "a failed link must not put a placeholder in the reply");
   assert(without.includes("مش مربوط"));
-  assert(without.includes("التطبيقات المتصلة"));
-  // Nothing a person reads names the app, the provider or an internal id. The link is the
-  // provider's own address, so the wording is checked with the url taken out.
-  for (const text of [withLink, without]) {
+  assert(without.includes("صفحة الحساب"));
+  for (const text of [vendor, without]) {
     assert(!/gmail|composio|toolkit|auth_config/i.test(text.replace(/https?:\/\/\S+/g, "")), text);
   }
 });
 
-Deno.test("notConnectedTurnReply: the turn sends the skill's own sentence, so a paraphrase cannot drop the link", () => {
-  const skillText = connectReply("https://backend.composio.dev/api/v3/s/link-abc");
-  // Only the skill result reaches this function, never the planner's wording, and it is sent as is.
-  assertEquals(notConnectedTurnReply("gmail_not_connected", skillText), skillText);
-  assert(notConnectedTurnReply("gmail_not_connected", skillText)!.includes("https://backend.composio.dev/api/v3/s/link-abc"));
-  // A skill that could not mint a link still gets the finished plain sentence, never a half one.
+Deno.test("notConnectedTurnReply: a skill sentence is sent only when every link in it is ours", () => {
+  const vendorSentence = "الحساب مش مربوط، افتح https://backend.composio.dev/api/v3/s/link-abc";
+  const replaced = notConnectedTurnReply("gmail_not_connected", vendorSentence);
+  assert(replaced !== null && !replaced.includes("composio"), String(replaced));
+  assert(replaced!.includes("صفحة الحساب"), "the plain sentence says where to connect");
+
+  const ourSentence = "الحساب مش مربوط. افتح صفحة الربط دي:\nhttps://solina.suly.cloud/connect/gmail?t=tok123";
+  assertEquals(notConnectedTurnReply("gmail_not_connected", ourSentence), ourSentence);
+
   const plain = notConnectedTurnReply("gmail_not_connected", "No mailbox is linked for this user.");
   assert(plain !== null && !plain.includes("http"), String(plain));
-  assert(plain!.includes("التطبيقات المتصلة"));
-  // Anything that is not a missing-app refusal keeps the normal path.
-  assertEquals(notConnectedTurnReply("tool_failed", skillText), null);
-  assertEquals(notConnectedTurnReply(undefined, skillText), null);
-  // The same rule for another app: one mechanism, not a Gmail special case.
-  assertEquals(notConnectedTurnReply("github_not_connected", skillText), skillText);
+  assert(plain!.includes("صفحة الحساب"));
+
+  assertEquals(notConnectedTurnReply("tool_failed", vendorSentence), null);
+  assertEquals(notConnectedTurnReply(undefined, vendorSentence), null);
+  assertEquals(notConnectedTurnReply("github_not_connected", ourSentence), ourSentence);
 });
+

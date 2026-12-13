@@ -4,7 +4,7 @@
 import type { SkillSpec } from "../types.ts";
 import { fail, str } from "../types.ts";
 import { readComposioApiKey } from "../../../_shared/composio.ts";
-import { connectReply, freshConnectLink, freshSiteConnectLink } from "../../../_shared/connect_link.ts";
+import { connectReply, freshSiteConnectLink } from "../../../_shared/connect_link.ts";
 import { gmailExecutorFor } from "./executor.ts";
 import { postMailCard } from "../../../_shared/mail_card_post.ts";
 import { runGmailSkill } from "./run.ts";
@@ -250,17 +250,11 @@ export const GMAIL_SKILL_SPECS: SkillSpec[] = [
     if (out.refused === "gmail_not_connected") {
       // The same mechanism every connected app uses: one fresh link for the signed-in user, minted
       // for this turn and never stored, or the plain sentence when none can be prepared.
-      // Our own page first: he taps solina.suly.cloud, and the vendor's domain only appears in the
-      // redirect that page performs. The provider link stays as the fallback when no token can be
-      // minted, because a link that works matters more than whose domain it carries.
-      let url: string | null = await freshSiteConnectLink(ctx.supabase, "gmail", ctx.userId);
-      if (!url) {
-        try {
-          url = await freshConnectLink(await readComposioApiKey(ctx.supabase), "gmail", ctx.userId);
-        } catch {
-          url = null; // no provider key on the server: the sentence says where to connect instead
-        }
-      }
+      // Our own page only. The vendor's sign-in URL used to be the fallback here, on the reasoning
+      // that a link that works beats whose domain it carries; it does not, because a vendor domain
+      // in a chat is our machinery in his face. With no token minted, the sentence says where to
+      // connect and no link is sent.
+      const url: string | null = await freshSiteConnectLink(ctx.supabase, "gmail", ctx.userId);
       return { ok: false, text: connectReply(url), data: null, refused: out.refused };
     }
     if (out.ok && skill.tier == "draft") {

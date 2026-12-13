@@ -46,7 +46,8 @@ import { isAdmittedProfile } from "../_shared/admission.ts";
 import { consumeDailyQuota } from "../_shared/daily_quota.ts";
 import { isConnectorApprovalBoundToRequest } from "../_shared/connector_approval.ts";
 import { buildPlannerIntegrationPolicy, classifyIntegrationRequest, evaluateIntegrationGate, type IntegrationKey } from "../_shared/integration_policy.ts";
-import { connectReply, freshConnectLink, notConnectedTurnReply } from "../_shared/connect_link.ts";
+import { connectReply, freshSiteConnectLink, notConnectedTurnReply } from "../_shared/connect_link.ts";
+import { stripForeignLinks } from "../_shared/outbound_links.ts";
 import { lookupQuickReply, storeQuickReply } from "../_shared/quick_replies_cache.ts";
 import {
   buildWorkerBrief,
@@ -345,8 +346,40 @@ type ReadyCandidate = Candidate & {
 };
 type AttemptRecorder = (candidate: Candidate, status: AttemptStatus, durationMs: number, errorCode?: string | null, errorReason?: string | null, stage?: "started" | "finished") => Promise<void>;
 
+/**
+ * The reply a person reads, with every link that is not ours taken out.
+ *
+ * One rule, one function (outbound_links.ts), applied at the exit: the chat answer is the only part
+ * of a response this touches, and our own storage is allowed because a file he asked for lives
+ * there. A vendor's sign-in URL is plumbing, and on 13 Dec one landed in his chat as
+ * connect.composio.dev.
+ */
+function withoutForeignLinks(body: unknown): unknown {
+  const record = body as Record<string, unknown> | null;
+  const response = record?.response as Record<string, unknown> | undefined;
+  const choices = response?.choices as Array<Record<string, unknown>> | undefined;
+  const message = Array.isArray(choices) ? choices[0]?.message as Record<string, unknown> | undefined : undefined;
+  if (!record || !response || !message || typeof message.content !== "string") return body;
+  const storageHost = (() => {
+    try {
+      return [new URL(Deno.env.get("SUPABASE_URL") ?? "").hostname.toLowerCase()];
+    } catch {
+      return [];
+    }
+  })();
+  const clean = stripForeignLinks(message.content, storageHost);
+  if (clean === message.content) return body;
+  return {
+    ...record,
+    response: {
+      ...response,
+      choices: [{ ...choices![0], message: { ...message, content: clean } }, ...choices!.slice(1)],
+    },
+  };
+}
+
 function jsonResponse(body: unknown, status = 200, req?: Request): Response {
-  return new Response(JSON.stringify(body), {
+  return new Response(JSON.stringify(withoutForeignLinks(body)), {
     status,
     headers: { ...corsHeadersFor(req ?? new Request("https://localhost")), "Content-Type": "application/json; charset=utf-8" },
   });
@@ -4561,8 +4594,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           }
           if ("unavailable" in outcome) {
             operationalReply = outcome.unavailable === "not_connected"
-              // Not linked: hand back the provider's own sign-in link for this user, not a screen to hunt for.
-              ? connectReply(await freshConnectLink(apiKey, toolkit, user.id))
+              // Not linked: our own connect page for this user, never the provider's sign-in URL.
+              ? connectReply(await freshSiteConnectLink({
+                rpc: (name: string, args?: Record<string, unknown>) =>
+                  Promise.resolve(supabase.rpc(name, args)).then((r) => ({
+                    data: (r as { data: unknown }).data,
+                    error: (r as { error: unknown }).error,
+                  })),
+              }, toolkit, user.id))
               : outcome.unavailable === "ambiguous_account"
                 ? `ما نفذتش الإجراء على ${connectorWords(toolkit)}: فيه أكتر من حساب نشط ومحددتش أي واحد. حدد الحساب وأنا أعيده.`
                 : outcome.unavailable === "no_approved_write_path"
