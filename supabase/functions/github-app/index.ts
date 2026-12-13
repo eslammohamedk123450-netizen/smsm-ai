@@ -81,9 +81,14 @@ Deno.serve(async (request: Request) => {
     });
     return json(200, {
       ok: true,
+      // The identity part is reported on its own, so it can be checked even now that an app is
+      // registered and the full gate answers already_configured for everyone.
+      owner: caller.userId !== null && caller.userId === OWNER_USER_ID,
+      admitted: caller.admitted,
+      signed_in: caller.userId !== null,
+      configured,
       allowed: decision.allowed,
       reason: decision.allowed ? null : decision.reason,
-      configured,
     }, request);
   }
 
