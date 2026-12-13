@@ -14,6 +14,8 @@ function makeProvider(options: { email?: string | null; expiresIn?: number; veri
   const provider = createSessionProvider({
     supabaseUrl: "https://project.supabase.co",
     serviceRoleKey: "service-role-key",
+    // These tests count auth calls; the Postgres cache has its own tests below.
+    persistSessions: false,
     now: () => clock,
     fetchImpl: (url, init) => {
       calls.push({
@@ -103,4 +105,102 @@ Deno.test("a failed verify surfaces as a SessionError too", async () => {
     assert(error instanceof SessionError, "expected a SessionError");
     assertEquals(error.code, "verify_failed");
   }
+});
+
+/** A provider whose only fetch is the session table, plus whatever the test adds. */
+function makePersistedProvider(options: {
+  row?: { access_token: string; expires_at: string } | null;
+  clock?: number;
+}) {
+  const calls: Recorded[] = [];
+  const clock = options.clock ?? 1_800_000_000_000;
+  const provider = createSessionProvider({
+    supabaseUrl: "https://project.supabase.co",
+    serviceRoleKey: "service-role-key",
+    now: () => clock,
+    fetchImpl: (url, init) => {
+      calls.push({
+        url,
+        method: String(init?.method ?? "GET"),
+        headers: (init?.headers ?? {}) as Record<string, string>,
+        body: init?.body
+          ? JSON.parse(String(init.body)) as Record<string, unknown>
+          : {},
+      });
+      if (url.includes("/rest/v1/telegram_user_sessions")) {
+        if (String(init?.method ?? "GET") === "POST") {
+          return Promise.resolve(new Response("", { status: 201 }));
+        }
+        return Promise.resolve(Response.json(options.row ? [options.row] : []));
+      }
+      if (url.endsWith("/auth/v1/admin/generate_link")) {
+        return Promise.resolve(Response.json({ hashed_token: "hash-123" }));
+      }
+      if (url.endsWith("/auth/v1/verify")) {
+        return Promise.resolve(
+          Response.json({ access_token: "minted-token", expires_in: 3600 }),
+        );
+      }
+      return Promise.resolve(Response.json({}, { status: 404 }));
+    },
+  });
+  return { provider, calls, clock };
+}
+
+Deno.test("a live session row is used instead of minting again", async () => {
+  const base = 1_800_000_000_000;
+  const { provider, calls } = makePersistedProvider({
+    clock: base,
+    row: {
+      access_token: "stored-token",
+      expires_at: new Date(base + 1_800_000).toISOString(),
+    },
+  });
+  const session = await provider.forUser("user-1", "person@example.com");
+  assertEquals(session.accessToken, "stored-token");
+  assertEquals(calls.length, 1, "one select, no auth round trips");
+  assertIncludes(calls[0].url, "/rest/v1/telegram_user_sessions");
+});
+
+Deno.test("an expired row mints, and the fresh session is written back", async () => {
+  const base = 1_800_000_000_000;
+  const { provider, calls } = makePersistedProvider({
+    clock: base,
+    row: {
+      access_token: "stale-token",
+      expires_at: new Date(base - 1000).toISOString(),
+    },
+  });
+  const session = await provider.forUser("user-1", "person@example.com");
+  assertEquals(session.accessToken, "minted-token");
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const write = calls.find((call) =>
+    call.method === "POST" && call.url.includes("telegram_user_sessions")
+  );
+  assert(write, "the minted session must be written for the next message");
+  assertEquals(write!.body.access_token, "minted-token");
+  assertEquals(write!.body.user_id, "user-1");
+});
+
+Deno.test("a cache that cannot be read still answers the message", async () => {
+  const provider = createSessionProvider({
+    supabaseUrl: "https://project.supabase.co",
+    serviceRoleKey: "service-role-key",
+    fetchImpl: (url) => {
+      if (url.includes("/rest/v1/telegram_user_sessions")) {
+        return Promise.resolve(new Response("nope", { status: 403 }));
+      }
+      if (url.endsWith("/auth/v1/admin/generate_link")) {
+        return Promise.resolve(Response.json({ hashed_token: "hash-123" }));
+      }
+      if (url.endsWith("/auth/v1/verify")) {
+        return Promise.resolve(
+          Response.json({ access_token: "minted-token", expires_in: 3600 }),
+        );
+      }
+      return Promise.resolve(Response.json({}, { status: 404 }));
+    },
+  });
+  const session = await provider.forUser("user-1", "person@example.com");
+  assertEquals(session.accessToken, "minted-token");
 });

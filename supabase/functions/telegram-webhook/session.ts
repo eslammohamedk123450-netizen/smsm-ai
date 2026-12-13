@@ -41,6 +41,19 @@ interface SessionProviderOptions {
   now?: () => number;
   /** Re-mint this many seconds before the token actually expires. */
   refreshSkewSeconds?: number;
+  /**
+   * Keep the minted session in Postgres, not only in this isolate.
+   *
+   * The edge runtime shuts an isolate down within seconds of its last request, so the
+   * in-memory cache almost never survives between two of a person's messages: every message
+   * paid the two auth round trips again, and that mint was 1.4-3.7s of the 4.5-9.8s a
+   * Telegram answer took on 13 Dec. One select against a row keyed by user id replaces it.
+   *
+   * The table is service-role only (no policy, no grants), a row expires with its token, and
+   * a failed read or write falls through to minting, so the cache can never be the reason a
+   * message goes unanswered. Tests that count auth calls turn it off.
+   */
+  persistSessions?: boolean;
 }
 
 interface AuthEnvelope {
@@ -63,6 +76,56 @@ export function createSessionProvider(
   const now = options.now ?? (() => Date.now());
   const skew = (options.refreshSkewSeconds ?? 60) * 1000;
   const cache = new Map<string, UserSession>();
+  const persist = options.persistSessions !== false;
+  const sessionTable = () => `${base}/rest/v1/telegram_user_sessions`;
+
+  /** The session this project last minted for that account, if it is still worth using. */
+  async function readStored(userId: string): Promise<UserSession | null> {
+    if (!persist) return null;
+    try {
+      const response = await fetchImpl(
+        `${sessionTable()}?user_id=eq.${
+          encodeURIComponent(userId)
+        }&select=access_token,expires_at&limit=1`,
+        { headers: authHeaders() },
+      );
+      if (!response.ok) return null;
+      const rows = (await response.json().catch(() => null)) as
+        | { access_token?: string; expires_at?: string }[]
+        | null;
+      const row = Array.isArray(rows) ? rows[0] : null;
+      if (!row?.access_token) return null;
+      const expiresAt = Date.parse(String(row.expires_at ?? ""));
+      if (!Number.isFinite(expiresAt) || expiresAt - skew <= now()) return null;
+      return { accessToken: String(row.access_token), expiresAt };
+    } catch {
+      return null;
+    }
+  }
+
+  async function writeStored(
+    userId: string,
+    session: UserSession,
+  ): Promise<void> {
+    if (!persist) return;
+    try {
+      await fetchImpl(sessionTable(), {
+        method: "POST",
+        headers: {
+          ...authHeaders(),
+          Prefer: "resolution=merge-duplicates,return=minimal",
+        },
+        body: JSON.stringify({
+          user_id: userId,
+          access_token: session.accessToken,
+          expires_at: new Date(session.expiresAt).toISOString(),
+          updated_at: new Date(now()).toISOString(),
+        }),
+      });
+    } catch {
+      // The next message mints again; there is nothing to report to the person.
+    }
+  }
 
   const authHeaders = (): Record<string, string> => ({
     apikey: key,
@@ -113,6 +176,12 @@ export function createSessionProvider(
     async forUser(userId: string, email: string | null): Promise<UserSession> {
       const cached = cache.get(userId);
       if (cached && cached.expiresAt - skew > now()) return cached;
+
+      const stored = await readStored(userId);
+      if (stored) {
+        cache.set(userId, stored);
+        return stored;
+      }
 
       const address = email && email.includes("@")
         ? email
@@ -167,6 +236,9 @@ export function createSessionProvider(
         : now() + expiresInSeconds * 1000;
       const session: UserSession = { accessToken, expiresAt };
       cache.set(userId, session);
+      // Not awaited: the answer must not wait on a cache write, and the isolate stays alive
+      // for the rest of the turn anyway.
+      void writeStored(userId, session);
       return session;
     },
   };

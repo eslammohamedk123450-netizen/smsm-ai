@@ -50,6 +50,7 @@ export interface SentMessage {
 
 export class FakeTelegram {
   readonly sent: SentMessage[] = [];
+  readonly edits: { chatId: number; messageId: number; text: string }[] = [];
   readonly actions: { chatId: number; action: string }[] = [];
   readonly answeredCallbacks: { callbackQueryId: string; text?: string }[] = [];
   downloads = new Map<string, Uint8Array>();
@@ -74,6 +75,15 @@ export class FakeTelegram {
       })),
     });
     return [this.sent.length];
+  }
+
+  async editText(
+    chatId: number,
+    messageId: number,
+    text: string,
+  ): Promise<boolean> {
+    this.edits.push({ chatId, messageId, text });
+    return true;
   }
 
   async sendChatAction(chatId: number, action = "typing"): Promise<void> {

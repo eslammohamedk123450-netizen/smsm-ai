@@ -333,7 +333,11 @@ Deno.test("after linking, a message goes to the real agent as the linked user", 
   assertEquals(call.authorization, `Bearer ${GOOD_TOKEN}`);
   assertEquals(call.apikey, "anon-key");
   assertEquals(call.body.execution_mode, "auto");
-  assertEquals(call.body.stream, false);
+  assertEquals(
+    call.body.stream,
+    true,
+    "the answer is asked for in pieces so it can be painted as it is written",
+  );
   const messages = call.body.messages as { role: string; content: string }[];
   assertEquals(messages.at(-1), {
     role: "user",
@@ -667,4 +671,129 @@ Deno.test("the bot calls itself Solina everywhere a person can see it", async ()
   const html = await page.text();
   assertIncludes(html, "Solina");
   assertNotIncludes(html, "smsm-ai");
+});
+
+function streamedRouter(frames: Record<string, unknown>[]): Response {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const frame of frames) {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
+      }
+      controller.close();
+    },
+  });
+  return new Response(body, {
+    status: 200,
+    headers: { "Content-Type": "text/event-stream; charset=utf-8" },
+  });
+}
+
+Deno.test("the answer is painted while it is written, then replaced by all of it", async () => {
+  const harness = makeHarness({
+    router: () =>
+      streamedRouter([
+        { chunk: "تمام يا Admin، أنا هنا ومستنياك" },
+        { chunk: " تقولي محتاج إيه." },
+        { done: true, model: "gpt-6-luna" },
+      ]),
+  });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.sent.length = 0;
+  harness.telegram.edits.length = 0;
+
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 21,
+      text: "ازيك",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+
+  const first = harness.telegram.sent[0];
+  assert(first, "the first piece is sent before the answer finishes");
+  assertEquals(first.text, "تمام يا Admin، أنا هنا ومستنياك");
+  const lastEdit = harness.telegram.edits.at(-1);
+  assert(lastEdit, "the painted message is replaced by the whole answer");
+  assertEquals(
+    lastEdit!.text,
+    "تمام يا Admin، أنا هنا ومستنياك تقولي محتاج إيه.",
+  );
+});
+
+Deno.test("a task line from the router never appears in the chat", async () => {
+  const harness = makeHarness({
+    router: () =>
+      streamedRouter([
+        { task: "تجهيز الرد", status: "running" },
+        { chunk: "حاضر يا Admin." },
+        { done: true },
+      ]),
+  });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.sent.length = 0;
+
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 22,
+      text: "قول حاضر",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+
+  const said = harness.telegram.sent.map((message) => message.text).join("\n");
+  assertIncludes(said, "حاضر يا Admin.");
+  assertNotIncludes(said, "تجهيز الرد");
+});
+
+function brokenStreamedRouter(chunk: string): Response {
+  const encoder = new TextEncoder();
+  // The first frame is handed over, then the connection dies on the next read - which is what a
+  // dropped stream looks like from inside the reader: one good frame, then a throw.
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(
+        encoder.encode(`data: ${JSON.stringify({ chunk })}\n\n`),
+      );
+    },
+    pull(controller) {
+      controller.error(new Error("the connection died mid-answer"));
+    },
+  });
+  return new Response(body, {
+    status: 200,
+    headers: { "Content-Type": "text/event-stream; charset=utf-8" },
+  });
+}
+
+Deno.test("a stream that dies mid-answer leaves the partial and says it failed", async () => {
+  const harness = makeHarness({
+    router: () => brokenStreamedRouter("تمام يا Admin، أنا هنا ومستنياك تقولي"),
+  });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.sent.length = 0;
+  harness.telegram.edits.length = 0;
+
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 91,
+      text: "ازيك",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+
+  const lastEdit = harness.telegram.edits.at(-1);
+  assert(lastEdit, "the painted message is edited, not abandoned");
+  assertIncludes(lastEdit!.text, "تمام يا Admin، أنا هنا ومستنياك تقولي");
+  assertIncludes(lastEdit!.text, copy.failure.network());
+  assert(
+    lastEdit!.text.trim() !== "تمام يا Admin، أنا هنا ومستنياك تقولي",
+    "half an answer is never left looking finished",
+  );
 });

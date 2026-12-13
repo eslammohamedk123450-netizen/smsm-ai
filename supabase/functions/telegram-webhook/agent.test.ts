@@ -1,12 +1,13 @@
 import {
   type AgentDeps,
   askAgent,
+  askAgentStream,
   buildAgentBody,
   requestIdFor,
 } from "./agent.ts";
 import { readConfig } from "./config.ts";
 import type { SessionProvider } from "./session.ts";
-import { assertEquals } from "./test_support.ts";
+import { assert, assertEquals } from "./test_support.ts";
 
 const env = (key: string): string | undefined => ({
   SUPABASE_URL: "https://project.supabase.co",
@@ -198,4 +199,131 @@ Deno.test("a network failure is retryable", async () => {
     assertEquals(answer.code, "network");
     assertEquals(answer.retryable, true);
   }
+});
+
+function sseResponse(frames: Record<string, unknown>[]): Response {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const frame of frames) {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
+      }
+      controller.close();
+    },
+  });
+  return new Response(body, {
+    status: 200,
+    headers: { "Content-Type": "text/event-stream; charset=utf-8" },
+  });
+}
+
+const streamInput = {
+  userId: "user-1",
+  userEmail: "user@example.com",
+  conversationId: "11111111-1111-4111-8111-111111111111",
+  userMessageId: "22222222-2222-4222-8222-222222222222",
+  history: [],
+  message: "ازيك",
+};
+
+Deno.test("a streamed answer is reported as it grows, then returned whole", async () => {
+  const seen: string[] = [];
+  let sentBody: Record<string, unknown> = {};
+  const answer = await askAgentStream(
+    deps((_url, init) => {
+      sentBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      return Promise.resolve(sseResponse([
+        { chunk: "أهلاً" },
+        { chunk: " يا Admin" },
+        { chunk: "، أنا تمام." },
+        { done: true, model: "gpt-6-luna" },
+      ]));
+    }),
+    streamInput,
+    { onText: (text) => seen.push(text) },
+  );
+  assertEquals(seen, ["أهلاً", "أهلاً يا Admin", "أهلاً يا Admin، أنا تمام."]);
+  assertEquals(answer, {
+    ok: true,
+    text: "أهلاً يا Admin، أنا تمام.",
+    model: "gpt-6-luna",
+  });
+  assertEquals(sentBody.stream, true, "the ask is the same ask, in pieces");
+});
+
+Deno.test("a task line is not text, and never reaches the chat", async () => {
+  const seen: string[] = [];
+  const answer = await askAgentStream(
+    deps(() =>
+      Promise.resolve(sseResponse([
+        { task: "تجهيز الرد", status: "running" },
+        { chunk: "حاضر." },
+        { done: true },
+      ]))
+    ),
+    streamInput,
+    { onText: (text) => seen.push(text) },
+  );
+  assertEquals(seen, ["حاضر."]);
+  assertEquals(answer, { ok: true, text: "حاضر.", model: null });
+});
+
+Deno.test("the router's own sentence ends a streamed failure", async () => {
+  const answer = await askAgentStream(
+    deps(() =>
+      Promise.resolve(sseResponse([
+        { error: "حصلت مشكلة عندي، جرب تاني.", code: "stream_error", done: true },
+      ]))
+    ),
+    streamInput,
+  );
+  assert(!answer.ok, "a stream that ended in an error is not an answer");
+  if (!answer.ok) {
+    assertEquals(answer.sentence, "حصلت مشكلة عندي، جرب تاني.");
+    assertEquals(answer.routerCode, "stream_error");
+  }
+});
+
+function brokenStream(chunk: string): Response {
+  const encoder = new TextEncoder();
+  // The first frame is handed over, then the connection dies on the next read - which is what a
+  // dropped stream looks like from inside the reader: one good frame, then a throw.
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(
+        encoder.encode(`data: ${JSON.stringify({ chunk })}\n\n`),
+      );
+    },
+    pull(controller) {
+      controller.error(new Error("the connection died mid-answer"));
+    },
+  });
+  return new Response(body, {
+    status: 200,
+    headers: { "Content-Type": "text/event-stream; charset=utf-8" },
+  });
+}
+
+Deno.test("a stream that breaks after text is a failure that keeps the text", async () => {
+  const answer = await askAgentStream(
+    deps(() => Promise.resolve(brokenStream("تمام يا Admin، أنا"))),
+    streamInput,
+    {},
+  );
+  assertEquals(answer.ok, false, "a broken stream is not a finished answer");
+  if (answer.ok) return;
+  assertEquals(answer.code, "network");
+  assertEquals(answer.partial, "تمام يا Admin، أنا");
+  assertEquals(answer.retryable, true);
+});
+
+Deno.test("a stream that breaks before any text is a plain failure", async () => {
+  const answer = await askAgentStream(
+    deps(() => Promise.resolve(brokenStream(""))),
+    streamInput,
+    {},
+  );
+  assertEquals(answer.ok, false);
+  if (answer.ok) return;
+  assertEquals(answer.partial, undefined);
 });

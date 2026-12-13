@@ -31,6 +31,8 @@ export type ConsumeResult =
 export interface ChatMessageRow {
   role: "user" | "assistant";
   content: string;
+  /** The row's id, when the store knows it: it lets a caller leave one message out. */
+  id?: string;
 }
 
 export interface TelegramStore {
@@ -70,6 +72,7 @@ export interface TelegramStore {
   recentMessages(
     conversationId: string,
     limit: number,
+    excludeId?: string,
   ): Promise<ChatMessageRow[]>;
 }
 
@@ -352,18 +355,23 @@ export class SupabaseStore implements TelegramStore {
   async recentMessages(
     conversationId: string,
     limit: number,
+    excludeId?: string,
   ): Promise<ChatMessageRow[]> {
-    const rows = await this.request<{ role: string; content: string }[]>(
+    const rows = await this.request<
+      { id?: string; role: string; content: string }[]
+    >(
       "recentMessages",
-      `/suly_messages?conversation_id=eq.${conversationId}&select=role,content&order=created_at.desc&limit=${limit}`,
+      `/suly_messages?conversation_id=eq.${conversationId}&select=id,role,content&order=created_at.desc&limit=${limit}`,
     );
     return (rows ?? [])
       .slice()
       .reverse()
       .filter((row) => row.role === "user" || row.role === "assistant")
+      .filter((row) => !excludeId || row.id !== excludeId)
       .map((row) => ({
         role: row.role as "user" | "assistant",
         content: String(row.content ?? ""),
+        ...(row.id ? { id: String(row.id) } : {}),
       }));
   }
 }
@@ -503,7 +511,7 @@ export class MemoryStore implements TelegramStore {
       String(this.counter).padStart(12, "0")
     }`;
     const list = this.messages.get(conversationId) ?? [];
-    list.push({ role: "user", content });
+    list.push({ role: "user", content, id });
     this.messages.set(conversationId, list);
     return id;
   }
@@ -511,7 +519,10 @@ export class MemoryStore implements TelegramStore {
   async recentMessages(
     conversationId: string,
     limit: number,
+    excludeId?: string,
   ): Promise<ChatMessageRow[]> {
-    return (this.messages.get(conversationId) ?? []).slice(-limit);
+    return (this.messages.get(conversationId) ?? [])
+      .filter((row) => !excludeId || row.id !== excludeId)
+      .slice(-limit);
   }
 }

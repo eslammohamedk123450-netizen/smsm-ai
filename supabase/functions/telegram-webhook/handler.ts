@@ -12,11 +12,16 @@
  * agent answer must not turn into a duplicate answer.
  */
 
-import { type AgentAnswer, type AgentFailureCode, askAgent } from "./agent.ts";
+import {
+  type AgentAnswer,
+  type AgentFailureCode,
+  askAgentStream,
+} from "./agent.ts";
 import {
   bootStatus,
   type ChannelConfig,
   TELEGRAM_MAX_INBOUND_FILE_BYTES,
+  TELEGRAM_MAX_MESSAGE_CHARS,
 } from "./config.ts";
 import { copy } from "./copy.ts";
 import { renderCallbackPage, renderLinkPage } from "./linking.ts";
@@ -26,6 +31,7 @@ import type { FetchLike, TelegramClient } from "./telegram_api.ts";
 import { createDeviceApprovals } from "./device-approval.ts";
 import { createMailApprovals, parseMailCallback } from "./mail-approval.ts";
 import { sendApprovedDraft } from "../_shared/mail_approval_send.ts";
+import { splitMessage } from "./split.ts";
 import { type ParsedUpdate, parseUpdate } from "./updates.ts";
 
 export interface HandlerDeps {
@@ -49,6 +55,19 @@ const MAX_HISTORY_MESSAGES = 19;
 const MAX_EXTRACTED_CHARS = 12_000;
 const TYPING_INTERVAL_MS = 4500;
 const SEEN_UPDATES_LIMIT = 500;
+/**
+ * How the answer is painted while it is being written.
+ *
+ * The first message goes out as soon as there is enough of a sentence to read, or shortly
+ * after the first piece lands if the answer turns out to be short. After that the same
+ * message is rewritten, no more than once every PAINT_INTERVAL_MS and only when a useful
+ * amount of new text has arrived: Telegram counts edits against the same per-chat limit as
+ * sends, and an edit per token would be throttled into a stall.
+ */
+const FIRST_PAINT_CHARS = 24;
+const FIRST_PAINT_WAIT_MS = 700;
+const PAINT_INTERVAL_MS = 1300;
+const PAINT_MIN_GROWTH = 24;
 
 const TEXT_EXTENSIONS = new Set([
   "txt",
@@ -260,6 +279,8 @@ export function createHandler(
   }
 
   function failureText(result: Extract<AgentAnswer, { ok: false }>): string {
+    // A streamed turn can end with the router's own sentence; that is what the person reads.
+    if (result.sentence) return result.sentence;
     // A code the router named reads the same sentence it reads in the app; the status is only the
     // fallback for a reply that carried no code.
     if (result.routerCode) return copy.failureForRouterCode(result.routerCode);
@@ -273,17 +294,58 @@ export function createHandler(
     message: string,
   ): Promise<void> {
     let conversationId = await ensureConversation(link, chatId, message);
-    const history: ChatMessageRow[] = await store.recentMessages(
-      conversationId,
-      MAX_HISTORY_MESSAGES,
-    );
-    let userMessageId = await store.saveUserMessage(
-      conversationId,
-      link.userId,
-      message,
-    );
 
-    let result = await askAgent(
+    // The insert and the history read run together. The row the insert just wrote is left
+    // out of the history by its id, so his own message is never sent to the router twice.
+    let [userMessageId, rows] = await Promise.all([
+      store.saveUserMessage(conversationId, link.userId, message),
+      store.recentMessages(conversationId, MAX_HISTORY_MESSAGES + 1),
+    ]);
+    let history: ChatMessageRow[] = rows
+      .filter((row) => row.id !== userMessageId)
+      .slice(-MAX_HISTORY_MESSAGES);
+
+    // The answer is painted into the chat as it is written. Before this, nothing at all was
+    // sent until the whole answer existed: the person watched a typing hint for 4.5-9.8s.
+    // The words are the model's, unchanged; only their arrival time is different.
+    let liveMessageId: number | null = null;
+    let painted = "";
+    let paintedAt = 0;
+    let firstPieceAt = 0;
+    let paintChain: Promise<void> = Promise.resolve();
+
+    const paint = async (text: string, force = false): Promise<void> => {
+      const clean = text.trim();
+      if (!clean || clean === painted) return;
+      const at = now();
+      if (liveMessageId === null) {
+        const waited = firstPieceAt > 0 ? at - firstPieceAt : 0;
+        if (
+          !force && clean.length < FIRST_PAINT_CHARS &&
+          waited < FIRST_PAINT_WAIT_MS
+        ) return;
+        const ids = await telegram.sendText(chatId, clean, { markdown: false });
+        liveMessageId = ids[0] ?? null;
+      } else {
+        if (
+          !force &&
+          (at - paintedAt < PAINT_INTERVAL_MS ||
+            clean.length - painted.length < PAINT_MIN_GROWTH)
+        ) return;
+        await telegram.editText(chatId, liveMessageId, clean, {
+          markdown: false,
+        });
+      }
+      painted = clean;
+      paintedAt = at;
+    };
+
+    const schedulePaint = (text: string): void => {
+      if (firstPieceAt === 0) firstPieceAt = now();
+      paintChain = paintChain.then(() => paint(text)).catch(() => {});
+    };
+
+    let result = await askAgentStream(
       { config, session, fetchImpl, now },
       {
         userId: link.userId,
@@ -293,6 +355,7 @@ export function createHandler(
         history,
         message,
       },
+      { onText: schedulePaint },
     );
 
     if (!result.ok && result.code === "conversation") {
@@ -311,7 +374,8 @@ export function createHandler(
         link.userId,
         message,
       );
-      result = await askAgent(
+      history = [];
+      result = await askAgentStream(
         { config, session, fetchImpl, now },
         {
           userId: link.userId,
@@ -321,16 +385,44 @@ export function createHandler(
           history: [],
           message,
         },
+        { onText: schedulePaint },
       );
     }
+
+    // Every paint scheduled while the answer was arriving has landed before the final one,
+    // so the last edit never races an earlier, shorter one.
+    await paintChain;
 
     if (!result.ok) {
       log(
         `telegram: agent failed for chat ${chatId}: ${result.code} ${result.detail}`,
       );
-      await telegram.sendText(chatId, failureText(result), {
-        markdown: false,
-      });
+      const sentence = failureText(result);
+      // A stream that broke after text arrived keeps what the person already read, with the
+      // failure sentence under it. Losing the partial would be worse, and showing it alone would
+      // present half an answer as a whole one.
+      const partial = (result.partial ?? "").trim();
+      const failedText = partial ? `${partial}\n\n${sentence}` : sentence;
+      if (
+        liveMessageId !== null &&
+        await telegram.editText(chatId, liveMessageId, failedText, {
+          markdown: false,
+        })
+      ) return;
+      await telegram.sendText(chatId, failedText, { markdown: false });
+      return;
+    }
+
+    // The final text replaces the painted one with its real formatting; anything past
+    // Telegram's limit goes out as its own message, exactly as before.
+    const chunks = splitMessage(result.text, TELEGRAM_MAX_MESSAGE_CHARS);
+    if (
+      liveMessageId !== null && chunks.length > 0 &&
+      await telegram.editText(chatId, liveMessageId, chunks[0], {
+        markdown: true,
+      })
+    ) {
+      for (const chunk of chunks.slice(1)) await telegram.sendText(chatId, chunk);
       return;
     }
     await telegram.sendText(chatId, result.text);

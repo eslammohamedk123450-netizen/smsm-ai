@@ -32,6 +32,14 @@ export type AgentAnswer =
     code: AgentFailureCode;
     /** The failure as the router names it, when it named one. It decides the words, not the status. */
     routerCode: string | null;
+    /** The sentence the router already wrote for the person, when it sent one. */
+    sentence?: string;
+    /**
+     * Text that had already reached us when the stream broke. It is kept so the person is not left
+     * with half a sentence that looks finished: the handler shows it with the failure sentence
+     * under it, which says plainly that the answer did not complete.
+     */
+    partial?: string;
     detail: string;
     retryable: boolean;
   };
@@ -185,4 +193,198 @@ export async function askAgent(
     detail: `router ${response.status}: ${errorText || "no answer text"}`,
     retryable,
   };
+}
+
+/**
+ * The same ask, read as it is written.
+ *
+ * The router answers a streamed request in pieces: one frame per stretch of text as the
+ * model produces it, then a closing frame. Nothing about the request changes except
+ * `stream`, so the same router, model chain, tools and rows are used - what changes is that
+ * the person reads the first line while the rest is still being written instead of watching
+ * a typing hint for the whole turn.
+ *
+ * A frame the reader cannot parse is not an answer, so it is skipped rather than guessed at.
+ * If the answer never arrives and the router sent a sentence instead, that sentence is the
+ * one the person reads.
+ */
+export interface AgentStreamHandlers {
+  /** The whole answer so far, each time new text lands. */
+  onText?: (textSoFar: string) => void;
+}
+
+interface StreamFrame {
+  chunk?: unknown;
+  done?: unknown;
+  error?: unknown;
+  code?: unknown;
+  model?: unknown;
+}
+
+export async function askAgentStream(
+  deps: AgentDeps,
+  input: AgentInput,
+  handlers: AgentStreamHandlers = {},
+): Promise<AgentAnswer> {
+  const fetchImpl = deps.fetchImpl ??
+    ((url: string, init?: RequestInit) => fetch(url, init));
+  let session;
+  try {
+    session = await deps.session.forUser(input.userId, input.userEmail);
+  } catch (error) {
+    return {
+      ok: false,
+      code: "auth",
+      routerCode: null,
+      detail: (error as Error).message,
+      retryable: true,
+    };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), deps.timeoutMs ?? 150_000);
+  let response: Response;
+  try {
+    response = await fetchImpl(deps.config.agentUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${session.accessToken}`,
+        apikey: deps.config.anonKey,
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+        "x-solina-surface": "telegram",
+      },
+      body: JSON.stringify({ ...buildAgentBody(input), stream: true }),
+      signal: controller.signal,
+    });
+  } catch (cause) {
+    clearTimeout(timer);
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    return { ok: false, code: "network", routerCode: null, detail, retryable: true };
+  }
+  clearTimeout(timer);
+
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!response.ok || !contentType.includes("event-stream")) {
+    // A refusal that never opened a stream reads exactly like the unstreamed path, and so
+    // does a router that answers whole to a request that asked for pieces.
+    const payload = (await response.json().catch(() => ({}))) as RouterPayload;
+    const whole = payload.response?.choices?.[0]?.message?.content;
+    if (response.ok && typeof whole === "string" && whole.trim().length > 0) {
+      return {
+        ok: true,
+        text: whole,
+        model: typeof payload.model_identifier === "string"
+          ? payload.model_identifier
+          : null,
+      };
+    }
+    const errorText = typeof payload.error === "string" ? payload.error : "";
+    const { code, retryable } = failureForStatus(response.status, errorText);
+    return {
+      ok: false,
+      code,
+      routerCode: typeof payload.code === "string" && payload.code.trim()
+        ? payload.code.trim()
+        : null,
+      detail: `router ${response.status}: ${errorText || "no answer text"}`,
+      retryable,
+    };
+  }
+
+  const reader = response.body?.getReader();
+  if (!reader) {
+    return {
+      ok: false,
+      code: "network",
+      routerCode: null,
+      detail: "the router opened a stream with no body",
+      retryable: true,
+    };
+  }
+
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let text = "";
+  let model: string | null = null;
+  let sentence: string | null = null;
+  let errorCode: string | null = null;
+  let finished = false;
+
+  const take = (frame: StreamFrame) => {
+    if (typeof frame.chunk === "string" && frame.chunk.length > 0) {
+      text += frame.chunk;
+      handlers.onText?.(text);
+    }
+    if (typeof frame.error === "string" && frame.error.trim().length > 0) {
+      sentence = frame.error.trim();
+      errorCode = typeof frame.code === "string" ? frame.code : null;
+    }
+    if (typeof frame.model === "string" && frame.model) model = frame.model;
+    if (frame.done === true) finished = true;
+  };
+
+  try {
+    while (!finished) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let split = buffer.indexOf("\n\n");
+      while (split >= 0) {
+        const frame = buffer.slice(0, split);
+        buffer = buffer.slice(split + 2);
+        for (const line of frame.split("\n")) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) continue;
+          const payload = trimmed.slice(5).trim();
+          if (!payload || payload === "[DONE]") continue;
+          try {
+            take(JSON.parse(payload) as StreamFrame);
+          } catch {
+            // A frame this reader cannot read is not text to show.
+          }
+        }
+        split = buffer.indexOf("\n\n");
+      }
+    }
+  } catch (cause) {
+    try {
+      await reader.cancel();
+    } catch {
+      // already gone
+    }
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    // A break before any text is an ordinary failure. A break after text is a partial answer, and
+    // it is reported as a failure carrying that text rather than as a finished answer - otherwise
+    // the last thing the person sees is a sentence that stops mid-thought with nothing to say so.
+    return {
+      ok: false,
+      code: "network",
+      routerCode: null,
+      detail,
+      retryable: true,
+      ...(text.trim().length === 0 ? {} : { partial: text }),
+    };
+  }
+
+  if (sentence) {
+    return {
+      ok: false,
+      code: "model",
+      routerCode: errorCode,
+      sentence,
+      detail: sentence,
+      retryable: true,
+    };
+  }
+  if (text.trim().length === 0) {
+    return {
+      ok: false,
+      code: "model",
+      routerCode: null,
+      detail: "the stream ended with no answer text",
+      retryable: true,
+    };
+  }
+  return { ok: true, text, model };
 }

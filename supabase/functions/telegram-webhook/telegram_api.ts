@@ -270,6 +270,65 @@ export class TelegramClient {
     return sent;
   }
 
+  /**
+   * Rewrites a message already in the chat, so an answer can grow in place while it is
+   * being written. Never throws: a failed edit leaves the previous text on screen, and the
+   * caller still has the final delivery to fall back on.
+   */
+  async editText(
+    chatId: number,
+    messageId: number,
+    text: string,
+    options: { markdown?: boolean } = {},
+  ): Promise<boolean> {
+    const useMarkdown = options.markdown !== false;
+    await this.waitForChat(chatId);
+    const payload: Record<string, unknown> = {
+      chat_id: chatId,
+      message_id: messageId,
+      text: useMarkdown ? toTelegramHtml(text) : text,
+    };
+    if (useMarkdown) {
+      payload.parse_mode = "HTML";
+      payload.link_preview_options = { is_disabled: true };
+    }
+    try {
+      await this.call("editMessageText", payload);
+      return true;
+    } catch (error) {
+      const description = error instanceof TelegramApiError
+        ? error.description
+        : String(error);
+      // Telegram says this when the text it already holds is the text being written; the
+      // person is looking at the right thing either way.
+      if (/message is not modified/i.test(description)) return true;
+      if (
+        useMarkdown && error instanceof TelegramApiError &&
+        isEntityParseError(description)
+      ) {
+        try {
+          await this.call("editMessageText", {
+            chat_id: chatId,
+            message_id: messageId,
+            text,
+          });
+          return true;
+        } catch (plainError) {
+          this.logger(
+            `telegram: editMessageText failed: ${
+              (plainError as Error).message
+            }`,
+          );
+          return false;
+        }
+      }
+      this.logger(
+        `telegram: editMessageText failed: ${(error as Error).message}`,
+      );
+      return false;
+    }
+  }
+
   /** Telegram caps bot uploads at 50 MB; anything larger is refused here, not there. */
   async sendDocument(
     chatId: number,
