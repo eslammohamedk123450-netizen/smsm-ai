@@ -236,7 +236,6 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
 .gateterms{margin:14px 0 0;padding:0;font-size:11px;line-height:1.8;color:var(--ink2);text-align:right}
 .gateerr{margin:12px 0 0;padding:0;text-align:right}
 .gatefoot{display:flex;gap:10px;justify-content:center;margin:16px 0 0;font-size:12px;color:var(--ink2)}
-.tgopen{margin:14px 0 0}
 .gatefoot a{color:var(--ink2);text-decoration:none}
 .gatefoot a:hover{text-decoration:underline}
 body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f7faff 45%,#fff 100%)}
@@ -268,7 +267,7 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
 <body data-page="account">
 <div class="wrap">
   <header>
-    <span class="brand">Solina</span>
+    <span class="brand">سولينا</span>
     <button class="dots" id="menuBtn" aria-label="المزيد"><i></i><i></i><i></i></button>
     <div class="menu" id="menu" hidden><button id="signOut">تسجيل الخروج</button></div>
   </header>
@@ -460,11 +459,6 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
       + '<p class="fineprint" id="inviteNote" dir="rtl" hidden></p>'
       + '<p class="fineprint" dir="rtl">بالمتابعة أنت توافق على <a href="/terms/">شروط الاستخدام</a> و<a href="/privacy/">سياسة الخصوصية</a>.</p>'
       + '</section>'
-      + '<a class="row tgopen" href="https://t.me/solinassistantbot" target="_blank" rel="noopener">'
-      + '<span class="ic tg">' + ICONS.brandTG + '</span>'
-      + '<span class="t" dir="rtl"><span class="k">افتح سولينا على تيليجرام</span>'
-      + '<span class="v">بتكلمها هناك، واللي بتقوله بيوصلك هنا.</span></span>'
-      + ICONS.chev + '</a>'
       + '<div class="gatefoot" dir="rtl"><a href="/privacy/">سياسة الخصوصية</a><span>·</span><a href="/terms/">شروط الاستخدام</a></div>'
       + '</section>';
     checkInviteNote(document.getElementById('inviteNote'));
