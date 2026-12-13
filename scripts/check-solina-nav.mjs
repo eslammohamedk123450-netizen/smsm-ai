@@ -97,7 +97,10 @@ const FORWARDERS = new Set(['invite', 'vault', 'vault-permission']);
 // /link/ is the Telegram link landing page: it is reached from a chat message, carries one form and
 // no shell, and is served by the site rather than the function precisely because it must not render
 // as source. Named here so the exception is a decision, not an oversight.
-const STANDALONE = new Set(['connect', 'link']);
+// /privacy/ and /terms/ are the two pages a person reads before signing in, and a reviewer reads
+// without signing in at all. No bar and no sheet on purpose: a legal page with a bottom nav is a
+// page that invites you to leave it.
+const STANDALONE = new Set(['connect', 'link', 'privacy', 'terms']);
 
 // The four destinations live in the bar, so they must not be rows. Every other page must be one:
 // a page that exists and has no row is a page the reader cannot reach.
