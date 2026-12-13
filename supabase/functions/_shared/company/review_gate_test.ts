@@ -66,6 +66,24 @@ Deno.test("a price that was asked for and never written is refused", () => {
   assert(verdict.findings.some((finding) => finding.code === "missing_price"), "the missing price was not named");
 });
 
+Deno.test("a delivery template cannot pass the reviewer", () => {
+  // The shape a desk actually returned on 14 Dec: every fact left as a blank for someone else.
+  const template = [
+    "السعر: [الرقم] جنيه للقطعة.",
+    "الوزن: [الوزن] جم/م².",
+    "المقاسات: [القائمة].",
+    "اللي محتاج حد ينفذه: تعبئة الأسعار والأرقام الفعلية.",
+  ].join("\n");
+  const verdict = reviewCompanyWork({
+    company,
+    objective: "اعمل عرض سعر لقميص قطن صيفي واكتب وصف قصير له بالأرقام",
+    joined: joined(template),
+    outcomes: [outcome(template)],
+  });
+  assert(verdict.verdict === "revise", "a form with empty places was accepted as a delivery");
+  assert(verdict.findings.some((finding) => finding.code === "placeholder"), "the empty places were not named");
+});
+
 Deno.test("a price written in Arabic-Indic digits is a price", () => {
   const verdict = reviewCompanyWork({
     company,

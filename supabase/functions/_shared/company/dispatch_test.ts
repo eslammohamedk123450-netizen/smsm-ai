@@ -39,12 +39,61 @@ Deno.test("a department's brief tells it to deliver what it can and name what it
   assert(brief.includes("متقولش إنك نشرت"), "the brief does not forbid claiming an action it did not take");
 });
 
+Deno.test("a department's brief forbids handing back a template", () => {
+  // A real part came back as «السعر: [الرقم] جنيه … الوزن: [الوزن] …» and the reviewer held it. The
+  // brief is where that is prevented: a missing fact is proposed with a real value, not left blank.
+  const brief = partObjective(company, "sales", "اعمل عرض سعر لقميص قطن صيفي واكتب وصف قصير له بالأرقام");
+  assert(brief.includes("متسيبش مكان فاضي"), "the brief does not forbid leaving a blank");
+  assert(brief.includes("اقترح قيمة حقيقية"), "the brief does not say to propose a real value");
+  assert(brief.includes("إنها مقترحة"), "the brief does not say to mark the value as a proposal");
+  assert(brief.includes("مش عندي المعلومة"), "the brief gives no sentence for a fact it does not have");
+});
+
 Deno.test("a queued task starts as working, with the departments already named", () => {
   assert(queued.status === "working", `expected working, got ${queued.status}`);
   assert(queued.stages[0].kind === "routed", "the queued task has no routing stage");
   assert(queued.stages.filter((stage) => stage.kind === "working").length === route.departmentKeys.length, "a department has no stage");
   assert(queued.answer.includes("التسويق"), "the queued answer does not say where the work started");
   assert(queued.review === null, "a queued task carries a review it did not run");
+});
+
+Deno.test("a desk that proposes real values closes the task done, in its own words, with no blank left", () => {
+  // The whole path he reads, simulated without a model: the brief's rule is what a desk must follow,
+  // and this is the shape of a reply that follows it. If a template could close as done, the brief
+  // change would be cosmetic.
+  const priceObjective = "اعمل عرض سعر لقميص قطن صيفي واكتب وصف قصير له بالأرقام";
+  const priceRoute = routeCompanyTask(company, priceObjective);
+  const priceTask = queuedTask({ company, taskId: "task_2", objective: priceObjective, route: priceRoute, at: "2026-12-14T01:10:00.000Z" });
+  const reply = [
+    "الخطة:",
+    "أحدد سعر للقطعة على أساس الخامة والموسم، وأكتب وصف قصير يقول الخامة والمقاسات.",
+    "الشغل:",
+    "السعر المقترح: 120 جنيه للقطعة، وده مقترح لأن القميص قطن صيفي خفيف والمنافسة في السوق بين 100 و150.",
+    "الوصف: قميص قطن صيفي خفيف، مناسب للشغل والخروج، متوفر بمقاسات من M لـ XL.",
+    "اللي محتاج حد ينفذه: نشر العرض على صفحة المتجر.",
+  ].join("\n");
+  const closed = settleQueuedTask({
+    company,
+    task: priceTask,
+    parts: [{ departmentKey: priceRoute.departmentKeys[0], status: "completed", content: reply, calls: 2 }],
+    at: "2026-12-14T01:10:20.000Z",
+  });
+  assert(closed, "a finished desk did not close the task");
+  assert(closed.status === "done", `expected done, got ${closed.status}`);
+  assert(closed.answer.includes("السعر المقترح: 120 جنيه"), "the desk's own words did not reach him");
+  assert(!/\[[^\]]+\]/.test(closed.answer), "a blank reached him");
+  const order = orderFromTask({ task: priceTask, company, userId: "user-1", at: "2026-12-14T01:10:00.000Z" });
+  const rows = assignmentsFromTask({
+    task: priceTask,
+    company,
+    userId: "user-1",
+    briefFor: (key) => partObjective(company, key, priceObjective),
+    at: "2026-12-14T01:10:00.000Z",
+  });
+  const settled = applyTaskToDaybook({ order, assignments: rows, task: closed, at: "2026-12-14T01:10:20.000Z" });
+  const assignment = settled.assignments.find((row) => row.departmentKey === priceRoute.departmentKeys[0]);
+  assert(assignment?.did.includes("120"), "the day book's did lost the work");
+  assert(!/\[[^\]]+\]/.test(assignment.did), "the day book's did carries a blank");
 });
 
 Deno.test("a task is not closed while a department is still running", () => {
