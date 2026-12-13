@@ -39,7 +39,9 @@ deploy_flags=(--project-ref "$REF" --use-api --yes)
 [ "$JWT" = "nojwt" ] && deploy_flags+=(--no-verify-jwt)
 
 for attempt in 1 2 3 4; do
-  out="$(cd "$WORK" && "$CLI" functions deploy "$SLUG" "${deploy_flags[@]}" 2>&1 | tail -2)"
+  # `|| true` because the CLI exits non-zero on a 500, and under `set -e` a failing command
+  # substitution kills the script before the retry line is ever reached.
+  out="$(cd "$WORK" && "$CLI" functions deploy "$SLUG" "${deploy_flags[@]}" 2>&1 | tail -2 || true)"
   echo "attempt $attempt: $(echo "$out" | tr '\n' ' ' | cut -c1-140)"
   echo "$out" | grep -qi 'Deployed Functions' && break
   # A concurrent deploy means another lane is mid-flight: stop rather than fight it.
