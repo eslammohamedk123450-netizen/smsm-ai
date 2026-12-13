@@ -309,6 +309,14 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
     });
   }
 
+  // The area a fix landed in, in his words. The latin code stays searchable - it is how the
+  // commits and the deploy log name it - but it is never the heading he reads.
+  var AREA_LABEL = {
+    telegram: 'تلجرام', router: 'الراوتر', deploy: 'النشر', memory: 'الذاكرة',
+    migrations: 'الهجرات', process: 'غلطات مننا', composio: 'الاتصالات', site: 'الموقع'
+  };
+  function areaName(area) { return AREA_LABEL[String(area || '').toLowerCase()] || String(area || ''); }
+
   var STATE_LABEL = { open: 'مفتوح', watching: 'تحت المراقبة', fixed: 'اتصلح', reverted: 'اتشال' };
   var STATE_CLASS = { open: 's-open', watching: 's-watch', fixed: 's-fixed', reverted: 's-rev' };
 
@@ -345,7 +353,7 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
 
   function rowCard(row) {
     var meta = [];
-    if (row.area) meta.push(row.area);
+    if (row.area) meta.push(areaName(row.area));
     meta.push(STATE_LABEL[row.state] || row.state);
     if (row.hits > 1) meta.push('اتكررت ' + digits(row.hits) + ' مرات');
     if (row.last_seen_at) meta.push(day(row.last_seen_at));
@@ -401,7 +409,7 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
           ? ' — مفتوح: ' + s.open_items.join('؛ ')
           : '';
         html += '<div class="panel workcard" dir="rtl"><div class="row rowoff"><span class="t">'
-          + '<span class="k">' + esc(s.area) + '</span>'
+          + '<span class="k">' + esc(areaName(s.area)) + '</span>'
           + '<span class="v">' + esc(day(s.updated_at)) + '</span></span></div>'
           + '<div class="logline"><span class="n">' + esc(s.current_state + open_items) + '</span></div></div>';
       });
