@@ -147,10 +147,12 @@ function previewDeps(): CompanyRunDeps {
   return {
     board: createMemoryBoard(),
     runMember: async (input: MemberRunInput): Promise<MemberOutcome> => {
-      // The scripted department takes a moment on purpose: with an instant
-      // reply the day book would report every desk as finishing in a second,
-      // which is a fixture artifact and not something he should ever see.
-      await new Promise((resolve) => setTimeout(resolve, 2200));
+      // The scripted department takes a moment on purpose, and a different
+      // moment per department: an instant reply would report every desk as
+      // finishing in a second, and one constant would report every desk at the
+      // same duration. Both are fixture artifacts, not something he should see.
+      const stagger = [...input.slot.slotKey].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % 4;
+      await new Promise((resolve) => setTimeout(resolve, 1200 + stagger * 900));
       return {
         memberId: input.member.id,
         memberName: input.member.name,
