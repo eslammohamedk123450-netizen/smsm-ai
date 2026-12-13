@@ -5770,15 +5770,22 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // A read that completed is answered from its own rows, with the tool invisible. This is not a
     // fallback: the composed sentence is the answer, so there is no narration for a later guard to
     // strip and no empty-read sentence to land on. A real failure keeps its own sentence instead.
-    if (connectorReadCompleted && connectorReadAnswer && !operationalReply && withheldBy === null) {
+    // The composed answer is not a draft, so no gate that judges drafts may keep it off the screen.
+    // Measured on the round-three harness, 00:20: the reviewer rejected the planner's paragraph on a
+    // mail question, withheldBy was set, and this block skipped — so the person got the withheld
+    // sentence for a read whose rows were sitting right there. A rejection of the model's words says
+    // nothing about the rows.
+    if (connectorReadCompleted && connectorReadAnswer && !operationalReply) {
       content = connectorReadAnswer;
       servedFromConnectorRows = true;
+      withheldBy = null;
+      agentFailureReason = null;
     }
     // When he asks what the messages say, not only who sent them, the summary is its own bounded step:
     // one call, the records as its only source, and a guard that drops any sentence naming something
     // they do not contain. A summary that fails the guard is not edited into shape; the composed answer
     // above stands, because it is true by construction.
-    if (connectorSummaryRequested(latestUserMessage) && connectorReadRecords.length > 0 && !operationalReply && withheldBy === null) {
+    if (connectorSummaryRequested(latestUserMessage) && connectorReadRecords.length > 0 && !operationalReply) {
       const summaryMessages = buildConnectorSummaryMessages(latestUserMessage, connectorReadRecords);
       const summaryRequestMessages = providerMessagesForModel(summaryMessages as ChatMessage[], []);
       let summaryServed = false;
