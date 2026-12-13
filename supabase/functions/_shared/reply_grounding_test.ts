@@ -3,10 +3,10 @@
 // prompt is not evidence that the reply a person reads changed.
 
 import { assert, assertEquals } from "jsr:@std/assert";
-import { EMPTY_REPLY, fixCodeSwitch, plainReply } from "./plumbing.ts";
+import { EMPTY_REPLY, fixCodeSwitch, guardLoadExcuse, plainReply } from "./plumbing.ts";
 import { distillTurnMemory } from "./account_memory.ts";
 import { companyAnswer, creatorAnswer } from "./company_profile.ts";
-import { LIVE_SOURCE_ANSWER, sentenceForCode } from "./turn_failure.ts";
+import { LIVE_SOURCE_ANSWER, PRESSURE_ANSWER, sentenceForCode } from "./turn_failure.ts";
 
 const FOUNDER_FULL_NAME = "إسلام محمد البدوي";
 
@@ -64,4 +64,14 @@ Deno.test("a live-source question refuses, will not guess, and offers what it ca
   assert(!sentence.includes("هبحثلك"), "it promised a search plain chat cannot do");
   // Every other failure still gets the one sentence, not this one.
   assert(sentenceForCode("model_no_response") !== LIVE_SOURCE_ANSWER);
+});
+
+Deno.test("a completed turn never delivers a load excuse", () => {
+  // The exact reply a completed turn produced for the train question on 13 Dec.
+  const whatHeRead = "في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية.";
+  assertEquals(guardLoadExcuse(whatHeRead), LIVE_SOURCE_ANSWER);
+  const ordinary = "تصبح على خير، نوم هادي.";
+  assertEquals(guardLoadExcuse(ordinary), ordinary);
+  const longer = "الخدمة كانت في ضغط قبل كده، بس دلوقتي تمام.";
+  assertEquals(guardLoadExcuse(longer), longer);
 });

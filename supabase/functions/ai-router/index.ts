@@ -48,7 +48,7 @@ import { isConnectorApprovalBoundToRequest } from "../_shared/connector_approval
 import { buildPlannerIntegrationPolicy, classifyIntegrationRequest, evaluateIntegrationGate, type IntegrationKey } from "../_shared/integration_policy.ts";
 import { connectReply, freshSiteConnectLink, notConnectedTurnReply } from "../_shared/connect_link.ts";
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
-import { plainReply, stripControlBlocks } from "../_shared/plumbing.ts";
+import { guardLoadExcuse, plainReply, stripControlBlocks } from "../_shared/plumbing.ts";
 
 // COLD START: MEASURED ON 13 DEC 2026. DO NOT TRY TO FIX THIS WITH A KEEP-WARM PING.
 //
@@ -381,7 +381,9 @@ function withoutForeignLinks(body: unknown): unknown {
       return [];
     }
   })();
-  const clean = stripForeignLinks(plainReply(stripControlBlocks(message.content)), storageHost);
+  // A completed turn never tells him the service is under pressure: that sentence belongs to a real
+  // failure, and a failure carries it in the error field, not in a choice the model wrote.
+  const clean = guardLoadExcuse(stripForeignLinks(plainReply(stripControlBlocks(message.content)), storageHost));
   if (clean === message.content) return body;
   return {
     ...record,

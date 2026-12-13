@@ -1,3 +1,5 @@
+import { LIVE_SOURCE_ANSWER, PRESSURE_ANSWER } from "./turn_failure.ts";
+
 // Our machinery, kept out of his mouth.
 //
 // On 13 Dec a reply he read was: «مش هقول اني عملت حاجة وانا ما نفذتش ولا أداة، الطلب ده محتاج أداة
@@ -106,4 +108,22 @@ const AGENT_CARD = /```agent[\s\S]*?(```|$)/gi;
 export function stripControlBlocks(text: string): string {
   if (!text || !text.includes("```agent")) return text;
   return text.replace(AGENT_CARD, "").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/**
+ * A load excuse on a turn that succeeded.
+ *
+ * On 13 Dec «عايز أعرف ميعاد القطار بكرة» came back completed, route free_race, no error code, and the
+ * reply was «في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية.» The model wrote it; nothing failed. A real
+ * failure carries that sentence in the error field and never reaches this filter, so anything this
+ * sees is a sentence a model chose on a turn that worked.
+ *
+ * It is replaced with the live-source answer: she cannot see live data, she will not invent it, and
+ * she offers the sources and a link he can send. A refusal with an offer reads as competence.
+ */
+export function guardLoadExcuse(text: string): string {
+  const clean = String(text ?? "").trim();
+  if (!clean) return text;
+  if (clean === PRESSURE_ANSWER || clean.startsWith(PRESSURE_ANSWER)) return LIVE_SOURCE_ANSWER;
+  return text;
 }

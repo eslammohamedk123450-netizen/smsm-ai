@@ -304,7 +304,7 @@ Deno.test("/link says where the code comes from, and the old URL path still work
   assertEquals(body.ok, true);
 });
 
-Deno.test("the linking page is served and carries no secrets from the bot", async () => {
+Deno.test("the link page is the site's, and the hop carries no secrets from the bot", async () => {
   const harness = makeHarness();
   const secret = await harness.startLinking();
   const response = await harness.handler(
@@ -312,13 +312,15 @@ Deno.test("the linking page is served and carries no secrets from the bot", asyn
       `https://project.supabase.co/functions/v1/telegram-webhook/link?t=${secret}`,
     ),
   );
-  const html = await response.text();
-  assertEquals(response.status, 200);
-  assertIncludes(html, "ربط حساب Solina");
-  assertIncludes(html, "/auth/v1/authorize?provider=google");
-  assertIncludes(html, "/link/complete");
-  assertNotIncludes(html, "123:token");
-  assertNotIncludes(html, "service-role-key");
+  // The page itself moved to the site, so the bot answers with the hop and nothing else. The code
+  // travels in the query because that is the whole point of the link; the bot's token must not.
+  assertEquals(response.status, 302);
+  const location = response.headers.get("Location") ?? "";
+  assertIncludes(location, "https://solina.suly.cloud/link/");
+  assertIncludes(location, `t=${secret}`);
+  assertNotIncludes(location, "123:token");
+  assertNotIncludes(location, "service-role-key");
+  assertEquals(await response.text(), "");
 });
 
 Deno.test("a wrong password leaves the link usable", async () => {
@@ -703,16 +705,16 @@ Deno.test("the bot calls itself Solina everywhere a person can see it", async ()
   );
   assertNotIncludes(harness.telegram.lastText, "smsm-ai");
 
-  // And so does the page the link opens.
+  // And so does the hop the link makes: it lands on the site's own address, never on the old name.
   const secret = await harness.startLinking();
   const page = await harness.handler(
     new Request(
       `https://project.supabase.co/functions/v1/telegram-webhook/link?t=${secret}`,
     ),
   );
-  const html = await page.text();
-  assertIncludes(html, "Solina");
-  assertNotIncludes(html, "smsm-ai");
+  const location = page.headers.get("Location") ?? "";
+  assertIncludes(location, "solina.suly.cloud");
+  assertNotIncludes(location, "smsm-ai");
 });
 
 function streamedRouter(frames: Record<string, unknown>[]): Response {
