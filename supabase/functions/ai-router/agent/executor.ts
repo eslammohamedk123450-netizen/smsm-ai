@@ -7,7 +7,7 @@
 // _shared/integration_policy.ts first. A test fails if any file starts importing it.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { normalizeFeatureKey } from "../../_shared/prompt_keys.ts";
-import { searchTaskMemories, storeTaskMemory } from "../../_shared/task_memory.ts";
+import { readAccountMemory, rememberAccountMemory } from "../../_shared/account_memory.ts";
 import { getFeatureContext } from "../../_shared/feature_flags.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
@@ -198,25 +198,21 @@ async function memorySearch(args: any, userId?: string) {
   const owner = requireUser(userId);
   const query = String(args.query ?? "").trim();
   if (!query) throw new Error("query is required");
-  const { memories } = await searchTaskMemories({
-    supabase,
-    userId: owner,
-    query,
-    featureKey: args.feature_key ? normalizeFeatureKey(args.feature_key) : null,
-    matchCount: clampInt(args.limit, 5, 1, 10),
+  // The account's memory, the same one the router reads and the site page shows.
+  const memories = await readAccountMemory(supabase, owner, query, {
+    limit: clampInt(args.limit, 5, 1, 10),
   });
   return {
     query,
     count: memories.length,
     memories: memories.map((memory) => ({
       id: memory.id,
-      feature: memory.featureKey,
-      kind: memory.taskKind,
+      kind: memory.kind,
       title: memory.title,
       content: memory.content,
-      similarity: Number(memory.similarity.toFixed(3)),
-      source: memory.sourceRef,
-      created_at: memory.createdAt,
+      importance: memory.importance,
+      surface: memory.surface,
+      created_at: memory.created_at,
     })),
   };
 }
@@ -320,15 +316,13 @@ async function taskMemorySave(args: any, userId?: string) {
   const owner = requireUser(userId);
   const content = String(args.content ?? "").trim();
   if (content.length < 12) throw new Error("content is too short to be remembered");
-  const id = await storeTaskMemory({
-    supabase,
+  const id = await rememberAccountMemory(supabase, {
     userId: owner,
-    featureKey: normalizeFeatureKey(args.feature_key ?? "general"),
-    taskKind: String(args.task_kind ?? "note").slice(0, 80),
-    title: args.title ? String(args.title) : null,
     content,
+    kind: "note",
+    title: args.title ? String(args.title) : null,
+    surface: "worker",
     importance: 3,
-    metadata: { source: "agent_tool" },
   });
   if (!id) throw new Error("Memory could not be stored.");
   return { saved: true, id };

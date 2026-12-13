@@ -135,6 +135,9 @@ export async function askAgent(
         apikey: deps.config.anonKey,
         "Content-Type": "application/json",
         Accept: "application/json",
+        // The router records which surface taught the account something. The memory
+        // itself belongs to the account, so this only labels where it came from.
+        "x-solina-surface": "telegram",
       },
       body: JSON.stringify(buildAgentBody(input)),
       signal: controller.signal,

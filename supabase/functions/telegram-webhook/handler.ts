@@ -333,6 +333,45 @@ export function createHandler(
     await telegram.sendText(chatId, result.text);
   }
 
+  /**
+   * What the account remembers, read straight from the one store the router writes.
+   * Service-role on the server side, and the user id comes from the link row, never
+   * from the message. A failure returns null so the bot says it could not read it
+   * rather than pretending the account remembers nothing.
+   */
+  async function readAccountMemory(
+    userId: string,
+    limit = 15,
+  ): Promise<{ content: string; kind: string; surface: string | null }[] | null> {
+    try {
+      const response = await fetchImpl(
+        `${config.supabaseUrl}/rest/v1/rpc/suly_account_memory_read`,
+        {
+          method: "POST",
+          headers: {
+            apikey: config.serviceRoleKey,
+            Authorization: `Bearer ${config.serviceRoleKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ p_user_id: userId, p_query: "", p_limit: limit }),
+        },
+      );
+      if (!response.ok) return null;
+      const rows = await response.json();
+      if (!Array.isArray(rows)) return null;
+      return rows
+        .filter((row: any) => typeof row?.content === "string" && row.content.trim())
+        .map((row: any) => ({
+          content: String(row.content).trim(),
+          kind: String(row.kind ?? "note"),
+          surface: typeof row.surface === "string" ? row.surface : null,
+        }));
+    } catch (error) {
+      log(`telegram: memory read failed: ${(error as Error).message}`);
+      return null;
+    }
+  }
+
   async function describeAttachment(
     attachment: NonNullable<ParsedUpdate["attachment"]>,
   ): Promise<string | null> {
@@ -396,6 +435,15 @@ export function createHandler(
         }
         await store.setConversationId(chatId, telegramUserId, null);
         await telegram.sendText(chatId, copy.newConversation(), {
+          markdown: false,
+        });
+        return;
+      case "memory":
+        if (!link) {
+          await telegram.sendText(chatId, copy.refusal(), { markdown: false });
+          return;
+        }
+        await telegram.sendText(chatId, copy.memory(await readAccountMemory(link.userId)), {
           markdown: false,
         });
         return;

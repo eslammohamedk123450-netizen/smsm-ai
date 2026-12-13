@@ -1,9 +1,8 @@
 // What a staged turn still has to teach the product.
 //
 // A staged turn returns before the racing engine, so persistLearning never ran for it: no learned
-// skill, no quick reply, no task memory, no semantic cache entry. The memory swap replaces chat
-// memory on purpose (it writes through the store instead), but those four are not the swap's to
-// drop. Losing the cache is the expensive one - every repeated question costs a model call twice -
+// skill, no quick reply, no memory, no semantic cache entry. The memory write is the account's one
+// store (the same one every surface reads), not a second chat-memory layer. Losing the cache is the expensive one - every repeated question costs a model call twice -
 // and losing the other two is a quiet regression: the account stops getting better at him and
 // nobody notices for a month.
 //
@@ -13,7 +12,7 @@
 import { extractExplicitSkillLearningRequest, storeLearnedSkillCandidate } from "../../_shared/learned_skills.ts";
 import { lookupSemanticCache, storeSemanticCache } from "../../_shared/semantic_cache.ts";
 import { storeQuickReply } from "../../_shared/quick_replies_cache.ts";
-import { storeTaskMemory } from "../../_shared/task_memory.ts";
+import { rememberTurn } from "../../_shared/account_memory.ts";
 
 export interface StagedTurnLearningInput {
   supabase: any;
@@ -24,6 +23,8 @@ export interface StagedTurnLearningInput {
   answer: string;
   /** The intent the router read from his message: only a chat turn feeds quick replies. */
   intent: string;
+  /** Which surface asked: app, telegram or site. Recorded on the memory this turn writes. */
+  surface?: string;
   embedding?: number[] | null;
   modelIdentifier?: string | null;
   providerType?: string | null;
@@ -36,7 +37,7 @@ export interface StagedTurnLearningInput {
 export interface StagedTurnLearningStores {
   storeLearnedSkillCandidate: typeof storeLearnedSkillCandidate;
   storeQuickReply: typeof storeQuickReply;
-  storeTaskMemory: typeof storeTaskMemory;
+  rememberTurn: typeof rememberTurn;
   lookupSemanticCache: typeof lookupSemanticCache;
   storeSemanticCache: typeof storeSemanticCache;
 }
@@ -44,7 +45,7 @@ export interface StagedTurnLearningStores {
 const REAL_STORES: StagedTurnLearningStores = {
   storeLearnedSkillCandidate,
   storeQuickReply,
-  storeTaskMemory,
+  rememberTurn,
   lookupSemanticCache,
   storeSemanticCache,
 };
@@ -106,19 +107,17 @@ export async function learnFromStagedTurn(input: StagedTurnLearningInput): Promi
     });
   }
 
-  // 3. The cross-feature task memory.
-  await step("task_memory", async () => {
-    await stores.storeTaskMemory({
-      supabase: input.supabase,
+  // 3. The account's one memory, the same store every surface reads.
+  await step("account_memory", async () => {
+    await stores.rememberTurn(input.supabase, {
       userId: input.userId,
-      featureKey: input.featureKey,
-      taskKind: "chat_request",
-      title: request.slice(0, 120),
-      content: `طلب المستخدم: ${request}\n\nالرد: ${answer}`.slice(0, 4000),
-      embedding: input.embedding ?? null,
-      sourceRef: input.conversationId,
-      importance: 3,
-      metadata: { model: input.modelIdentifier ?? null, route },
+      request,
+      answer,
+      surface: input.surface ?? "app",
+      conversationId: input.conversationId,
+      // A staged turn is an agent turn: it ran a loop to get its answer, so the request
+      // is worth one task line even when the person's words were not a personal fact.
+      didWork: true,
     });
   });
 
