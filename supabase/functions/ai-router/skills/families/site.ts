@@ -297,22 +297,4 @@ export function planOf(raw: string): { title: string; css: string; pages: Array<
  * reach it, so it is declared `hand_back` and kept out of the live surface until there is a reviewed
  * route with a public path, a domain and a confirmation that names the address.
  */
-export const SITE_CATALOG_ONLY: SkillSpec[] = [
-  {
-    id: "site.publish",
-    title: "نشر موقع على الإنترنت",
-    family: "site",
-    description: "ينشر صفحة موقع على عنوان عام يقدر أي حد يفتحه.",
-    runner: "job",
-    effect: "write",
-    tier: "hand_back",
-    props: { path: str("مسار الصفحة اللي اتبنت"), address: str("العنوان المطلوب") },
-    required: ["path", "address"],
-    priceKey: "website_publish",
-    source: "not built: needs a public storage path, a domain and a confirmation naming the address",
-    status: "needs_adaptation",
-    needs: ["public bucket path for published pages", "domain or subdomain mapping", "an approval that names the exact address"],
-    notes:
-      "Studio's site builder published behind a consent-and-price gate. The storage this platform hands a skill is private and signed for an hour, so publishing is not a smaller version of building: it is a different act with its own surface.",
-  },
-];
+

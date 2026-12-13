@@ -102,27 +102,4 @@ export const MONTAGE_SKILLS: SkillSpec[] = [
 ];
 
 /** Catalogued but not registered until the queue and the Daytona key exist on this account. */
-export const MONTAGE_CATALOG_ONLY: SkillSpec[] = [
-  {
-    id: "montage.render",
-    title: "تنفيذ مونتاج",
-    family: "montage",
-    description: "ينفّذ مونتاج فيديو حقيقياً على Daytona ويعيد رابط MP4.",
-    runner: "job",
-    effect: "read",
-    props: {
-      title: str("عنوان الفيلم"),
-      timeline: arr("المقاطع", { type: "object" }),
-    },
-    required: ["timeline"],
-    priceKey: "montage",
-    source: "supabase/functions/montage/index.ts + montage-worker/index.ts + _shared/montage/*",
-    status: "needs_adaptation",
-    needs: [
-      "DAYTONA_API_KEY for the account that holds the suly-montage-v1 snapshot (Polt's account today)",
-      "a montage_jobs queue on this project's credit model (Studio used profiles.credit_balance)",
-      "the montage + montage-worker functions deployed",
-    ],
-    notes: "Renderer code is ported verbatim and type-checked; only the queue and the charge are missing. A render is minutes long, so it must not run inside a request.",
-  },
-];
+

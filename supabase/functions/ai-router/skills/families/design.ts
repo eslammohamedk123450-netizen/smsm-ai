@@ -14,7 +14,6 @@ const SVG_MIME = "image/svg+xml";
 const safeName = (s: string, fallback: string) => (s.replace(/[\\/:*?"<>|\n\r\t]/g, " ").trim().slice(0, 60) || fallback);
 
 
-
 export const INFOGRAPHIC_PROMPT = (text: string) =>
   "أنت مصمم إنفوجرافيك. حوّل طلب المستخدم التالي إلى JSON داخل كتلة ```json واحدة فقط وبلا أي شرح خارجها.\n" +
   "اختر الشكل الأنسب من هذه الأشكال الثلاثة:\n" +
@@ -158,20 +157,4 @@ export const DESIGN_SKILLS: SkillSpec[] = [
 ];
 
 /** Catalogued but not registered: the website builder is a staged job behind a consent-and-price gate. */
-export const DESIGN_CATALOG_ONLY: SkillSpec[] = [
-  {
-    id: "design.website",
-    title: "بناء موقع",
-    family: "design",
-    description: "يبني صفحة موقع من وصف المستخدم.",
-    runner: "job",
-    effect: "read",
-    props: { text: str("وصف الموقع") },
-    required: ["text"],
-    priceKey: "website",
-    source: "supabase/functions/site-builder/index.ts (975 lines) + agent/bridge.ts#build_website",
-    status: "needs_adaptation",
-    needs: ["site_builder_jobs table", "preview + publish storage paths", "the consent-and-price gate in bridge.ts"],
-    notes: "Studio served this inside the chat with a quoted price, a consent gate and a 100s abort. Porting it without that gate would charge and publish unasked.",
-  },
-];
+
