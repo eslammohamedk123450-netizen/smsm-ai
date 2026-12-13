@@ -600,3 +600,58 @@ export function mayServeStage(modelIdentifier: string | null | undefined, role: 
   if (TOOL_LISTING_ROLES.includes(role) && attemptsToolsUnasked(modelIdentifier)) return false;
   return true;
 }
+
+// ---------------------------------------------------------------------------
+// Loading the order, without letting one job decide the fate of the other four.
+//
+// The router asks suly_service_model_order for every job in one batch and used to fail the
+// whole turn - a 500 to the person - if any single one of them errored. Measured
+// 2026-12-10: the resolver raises EMPTY_JOB when a job has no enabled, resolvable model,
+// so a job nobody can serve would have taken down plain chat as well.
+//
+// The order is a preference, not a gate: orderModelsByRoute already falls back to catalog
+// priority for a role with no assignment. So the right response to a failed job is to drop
+// that job's preference and keep the turn, and to say in the log which job was dropped and
+// why. Only the catalog itself failing - models or providers - still stops the turn, because
+// without it there is nothing to route to.
+// ---------------------------------------------------------------------------
+
+export interface OrderResultLike {
+  /** The rows the resolver returned, when it returned any. Unread here: this decides fate, not content. */
+  data?: unknown;
+  error?: { code?: string | null; message?: string | null } | null;
+}
+
+export interface DroppedOrderJob {
+  job: string;
+  code: string;
+  message: string;
+}
+
+/** The jobs whose order call failed, in the order they were asked for. */
+export function droppedOrderJobs(jobs: readonly string[], results: readonly OrderResultLike[]): DroppedOrderJob[] {
+  const dropped: DroppedOrderJob[] = [];
+  jobs.forEach((job, index) => {
+    const error = results[index]?.error;
+    if (!error) return;
+    dropped.push({
+      job,
+      code: String(error.code ?? ""),
+      message: String(error.message ?? ""),
+    });
+  });
+  return dropped;
+}
+
+/**
+ * Whether the turn can go on. A failed order call never stops it; a failed catalog does,
+ * because there is then no model to route to at all.
+ */
+export function orderLoadDecision(
+  catalogError: { message?: string | null } | null | undefined,
+  jobs: readonly string[],
+  results: readonly OrderResultLike[],
+): { proceed: boolean; dropped: DroppedOrderJob[] } {
+  const dropped = droppedOrderJobs(jobs, results);
+  return { proceed: !catalogError, dropped };
+}

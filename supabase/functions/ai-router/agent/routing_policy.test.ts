@@ -6,6 +6,8 @@ import {
   canServeRole,
   capabilityForTool,
   describeRoutingConflicts,
+  droppedOrderJobs,
+  orderLoadDecision,
   gateCapability,
   gateToolSurface,
   isAvailableNow,
@@ -287,4 +289,46 @@ Deno.test("a model that calls a tool nobody offered does not get the stage that 
   assert(mayServeStage("openai/gpt-oss-120b", "summarizer"), "the summarizer prompt never mentions tools");
   assert(mayServeStage("openai/gpt-oss-120b", "chat"), "plain chat offers no tools at all");
   assert(mayServeStage("qwen/qwen3.8-27b", "planner"), "a model that returns text keeps the planner");
+});
+
+Deno.test("one job's order failing drops that job and keeps the turn", () => {
+  // Measured 2026-12-10: the resolver raises EMPTY_JOB for a job with no enabled, resolvable
+  // model, and the router used to answer the whole turn with a 500 because it checked every
+  // order call together. A job nobody can serve must not decide the fate of the other four.
+  const jobs = ["chat", "planner", "worker", "reviewer", "summarizer"];
+  const results = [
+    { data: [], error: null },
+    { data: [], error: null },
+    { data: [], error: null },
+    { data: [], error: { code: "P0001", message: "EMPTY_JOB: no enabled, resolvable model exists for job reviewer" } },
+    { data: [], error: null },
+  ];
+  const decision = orderLoadDecision(null, jobs, results);
+  assert(decision.proceed, "a failed order call must not stop the turn");
+  assert(decision.dropped.length === 1, "exactly the failing job is dropped");
+  assert(decision.dropped[0].job === "reviewer", "the dropped job is named");
+  assert(decision.dropped[0].code === "P0001", "the code travels with it, so the log says why");
+});
+
+Deno.test("the catalog failing still stops the turn", () => {
+  // Without models or providers there is nothing to route to, so this one still refuses.
+  const decision = orderLoadDecision({ message: "permission denied for table ai_models" }, ["chat"], [{ data: [], error: null }]);
+  assert(!decision.proceed, "a failed catalog stops the turn");
+});
+
+Deno.test("every failing job is named, in the order it was asked for", () => {
+  const jobs = ["chat", "planner", "worker"];
+  const results = [
+    { error: { code: "P0001", message: "EMPTY_JOB: chat" } },
+    { error: null },
+    { error: { code: "57014", message: "canceling statement due to statement timeout" } },
+  ];
+  const dropped = droppedOrderJobs(jobs, results);
+  assert(dropped.length === 2, "both failures are reported");
+  assert(dropped[0].job === "chat" && dropped[1].job === "worker", "the order is the order they were asked in");
+});
+
+Deno.test("a clean batch drops nothing and proceeds", () => {
+  const decision = orderLoadDecision(null, ["chat", "planner"], [{ data: [], error: null }, { data: [], error: null }]);
+  assert(decision.proceed && decision.dropped.length === 0, "nothing is dropped when nothing failed");
 });

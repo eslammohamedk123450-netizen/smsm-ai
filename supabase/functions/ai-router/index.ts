@@ -105,7 +105,7 @@ import { resolveSulyProfileKey } from "./agent/suly_profile_routing.ts";
 import { getAgentReservationCallCount } from "./agent/agent_budget_policy.ts";
 import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentProfile, type AgentProfile } from "./agent/agent_profiles.ts";
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput, type RegisteredTool } from "./agent/tool_registry.ts";
-import { describeRoutingConflicts, gateCapability, gateToolSurface, mayServeStage } from "./agent/routing_policy.ts";
+import { describeRoutingConflicts, gateCapability, gateToolSurface, mayServeStage, orderLoadDecision } from "./agent/routing_policy.ts";
 import { plannerSkillTools, SKILL_STEP_LABELS } from "./agent/skill_tools.ts";
 import { stagedStreamResponse } from "./agent/staged_stream.ts";
 import { asksForHeadline, classifyPreRoute, documentFailureReply, guardPageClaims, imageUnavailableReply, lastUrlInContext, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, refersToPage, wantsLinkRead } from "./agent/pre_route.ts";
@@ -2165,9 +2165,20 @@ async function handleRequest(req: Request): Promise<Response> {
     supabase.from("ai_providers").select("id,name,provider_type,base_url,enabled,timeout_seconds,api_key_vault_id").limit(100),
     ...ROUTE_ROLES.map((role) => supabase.rpc("suly_service_model_order", { p_job: role })),
   ]);
-  const orderError = orderResults.find((result: any) => result?.error)?.error;
-  if (modelsError || providersError || orderError) {
-    console.error("Could not load routing catalog:", modelsError?.message ?? providersError?.message ?? orderError?.message);
+  // The order is a preference, not a gate. One job whose order call failed used to take the
+  // whole turn down with it - a 500 to the person asking a plain question - and the resolver
+  // raises EMPTY_JOB for a job with no enabled, resolvable model, so a job nobody could serve
+  // decided the fate of the other four. Measured 2026-12-10: the raise is reachable, it has
+  // simply never fired yet. The failing job loses its preference and keeps its candidates in
+  // catalog order (orderModelsByRoute falls back to priority when a role has no assignment);
+  // only the catalog failing stops the turn, because then there is nothing to route to.
+  const catalogError = modelsError ?? providersError ?? null;
+  const orderDecision = orderLoadDecision(catalogError, ROUTE_ROLES, orderResults as Array<{ error?: { code?: string | null; message?: string | null } | null }>);
+  if (orderDecision.dropped.length > 0) {
+    console.error(JSON.stringify({ fn: "ai-router", order_jobs_dropped: orderDecision.dropped }));
+  }
+  if (!orderDecision.proceed) {
+    console.error("Could not load routing catalog:", catalogError?.message ?? "");
     return await failedResponse(jsonResponse({ error: "Could not load the model routing catalog." }, 500, req), "model_catalog_unavailable");
   }
   const { data: healthRows, error: healthError } = await supabase
