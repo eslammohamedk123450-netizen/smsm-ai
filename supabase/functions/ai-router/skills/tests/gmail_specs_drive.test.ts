@@ -25,8 +25,17 @@ const VALIDATION_CODES = new Set([
 ]);
 
 /** The dispatcher's per-skill validation refuses with "missing:<field>". */
+/**
+ * The codes a real run may refuse with.
+ *
+ * A send that has no recorded draft refuses with draft_not_recorded before any card is posted: that
+ * refusal comes from the family's own run, not from a stub, and the merge with release/v1 is where it
+ * appeared. A code that is not here means the run never reached its own tool.
+ */
+const FAMILY_CODES = new Set(["draft_not_recorded"]);
+
 function isDispatcherRefusal(code: string): boolean {
-  return VALIDATION_CODES.has(code) || code.startsWith("missing:");
+  return VALIDATION_CODES.has(code) || FAMILY_CODES.has(code) || code.startsWith("missing:");
 }
 
 const realFetch = globalThis.fetch;
