@@ -1,0 +1,76 @@
+#!/bin/bash
+# Deploy one edge function from a named commit, and record what was deployed.
+#
+#   scripts/deploy-function.sh <sha> <slug> [verify|nojwt] [lane] [note]
+#
+# The source is the tree of <sha>, path supabase/functions/<slug>. Nothing else is ever the source:
+# a branch someone calls "the live head" is not, and neither is the committed pre-bundled artifact.
+#
+# Every successful deploy writes one row to public.deploy_log: the slug, the sha it was built from,
+# the version the platform assigned, the lane and the time. That row is the only durable answer to
+# "what is live and from where" - the shell that ran the deploy does not survive the hour.
+set -euo pipefail
+
+SHA="${1:?sha required}"
+SLUG="${2:?slug required}"
+JWT="${3:-verify}"
+LANE="${4:-deploy-lane}"
+NOTE="${5:-}"
+REF="${SUPABASE_PROJECT_REF:-razvryvazmqvvqkzetuo}"
+FUNCTIONS_TOKEN_FILE="${SUPABASE_ACCESS_TOKEN_FILE:-/home/sandbox/.vault/supabase-edge-functions-token-d56d11/password}"
+MANAGEMENT_TOKEN_FILE="${SUPABASE_MANAGEMENT_TOKEN_FILE:-/home/sandbox/.vault/supabase-personal-access-token-5c4bfa/password}"
+CLI="${SUPABASE_CLI:-$HOME/.npm/_npx/b96a6bd565c470ce/node_modules/.bin/supabase}"
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+git archive "$SHA" supabase/functions | tar -x -C "$WORK"
+find "$WORK/supabase/functions" -name '*.test.ts' -o -name '*_test.ts' | xargs -r rm -f
+rm -rf "$WORK/supabase/functions/node_modules"
+
+if [ "$JWT" = "nojwt" ]; then
+  printf 'project_id = "%s"\n\n[functions.%s]\nverify_jwt = false\n' "$REF" "$SLUG" > "$WORK/supabase/config.toml"
+else
+  printf 'project_id = "%s"\n' "$REF" > "$WORK/supabase/config.toml"
+fi
+
+export SUPABASE_ACCESS_TOKEN="$(cat "$FUNCTIONS_TOKEN_FILE")"
+deploy_flags=(--project-ref "$REF" --use-api --yes)
+[ "$JWT" = "nojwt" ] && deploy_flags+=(--no-verify-jwt)
+
+for attempt in 1 2 3 4; do
+  out="$(cd "$WORK" && "$CLI" functions deploy "$SLUG" "${deploy_flags[@]}" 2>&1 | tail -2)"
+  echo "attempt $attempt: $(echo "$out" | tr '\n' ' ' | cut -c1-140)"
+  echo "$out" | grep -qi 'Deployed Functions' && break
+  # A concurrent deploy means another lane is mid-flight: stop rather than fight it.
+  echo "$out" | grep -qi 'concurrently' && { echo "409 concurrent - stopping"; exit 1; }
+  [ "$attempt" = 4 ] && exit 1
+  sleep 4
+done
+
+# What the platform says is live now: the version is the platform's, never the one we hoped for.
+read -r VERSION STATUS <<<"$(curl -s -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+  "https://api.supabase.com/v1/projects/$REF/functions" |
+  python3 -c "
+import json,sys
+slug=sys.argv[1]
+for f in json.load(sys.stdin):
+    if f['slug']==slug: print(f['version'], f['status']); break
+" "$SLUG")"
+echo "$SLUG v$VERSION $STATUS from $SHA"
+
+# One row per deploy. A failure to write it is loud but does not undo a deploy that already landed.
+MGMT="$(cat "$MANAGEMENT_TOKEN_FILE")"
+body="$(python3 -c "
+import json,sys
+sql = ('insert into public.deploy_log (slug, sha, version, lane, note) values (' +
+       \"'\" + sys.argv[1] + \"', '\" + sys.argv[2] + \"', \" + sys.argv[3] + ', ' +
+       \"'\" + sys.argv[4] + \"', '\" + sys.argv[5].replace(\"'\", \"''\") + \"')\")
+print(json.dumps({'query': sql}))
+" "$SLUG" "$SHA" "${VERSION:-0}" "$LANE" "$NOTE")"
+code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $MGMT" \
+  -H 'content-type: application/json' -d "$body" \
+  "https://api.supabase.com/v1/projects/$REF/database/query")"
+if [ "$code" != "200" ] && [ "$code" != "201" ]; then
+  echo "WARNING: deploy landed but the deploy_log row did not ($code). Record it by hand." >&2
+fi
