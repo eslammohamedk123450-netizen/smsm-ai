@@ -67,3 +67,21 @@ Deno.test("coverage: provider adapters stay unaware of the layer, so a new adapt
     assert(!text.includes("egyptian_persona"), `${adapter.name} must not carry its own persona copy`);
   }
 });
+
+Deno.test("coverage: the image and document stack is not loaded on the chat path", async () => {
+  // pdf.js pulls a canvas native binding and polyfills DOMMatrix/Path2D/ImageData the moment it is
+  // parsed. Imported at the top of this file it was paid on every cold start, for messages that
+  // never open a document: 151ms of boot, on a turn measured at 2.79s before the router even ran.
+  const text = await source(ROUTER);
+  const eager = text
+    .split("\n")
+    .filter((line) => /^import .*media_content\.ts/.test(line));
+  assert(
+    eager.length === 0,
+    `media_content must not be imported at the top of the router: ${eager.join(" | ")}`,
+  );
+  assert(
+    text.includes('await import("../_shared/media_content.ts")'),
+    "it must still be loaded, lazily, on the turn that carries an attachment",
+  );
+});

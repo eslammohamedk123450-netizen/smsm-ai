@@ -24,7 +24,6 @@ import { buildLearnedSkillsContext, extractExplicitSkillLearningRequest, makeSki
 import { normalizeFeatureKey } from "../_shared/prompt_keys.ts";
 import { capabilityDeclaredByAnyModel, capabilityForMime, supportsModelCapabilities, type ModelCapability } from "../_shared/model_capabilities.ts";
 import { collectSourceDates, extractSourceDate, newestEvidenceDateFromEvidence, type SourceDate } from "../_shared/source_dates.ts";
-import { extractDocxText, extractPdfText, fetchCloudinaryBytes, MAX_EXTRACTED_DOCUMENT_CHARS, MediaProcessingError } from "../_shared/media_content.ts";
 import { cloudinaryAuthenticatedDeliveryUrl } from "../_shared/cloudinary_delivery.ts";
 import { lookupSemanticCache, recordCacheHit, storeSemanticCache } from "../_shared/semantic_cache.ts";
 import {
@@ -1093,6 +1092,11 @@ async function handleRequest(req: Request): Promise<Response> {
   const mediaAssetIds = [...new Set(requestedAssetIds as string[])];
   const trustedAttachments: TrustedChatAttachment[] = [];
   if (mediaAssetIds.length) {
+    // Loaded here, not at the top of the file. This module pulls in pdf.js, which tries to load a
+    // canvas native binding and polyfill DOMMatrix, Path2D and ImageData the moment it is parsed.
+    // That cost was paid on every cold start - including every plain chat message, which will never
+    // open a document. The image stack is now paid only by the turn that actually carries a file.
+    const media = await import("../_shared/media_content.ts");
     const userMessageId = typeof body.user_message_id === "string" ? body.user_message_id : "";
     if (!conversationId || !uuidPattern.test(userMessageId)) return jsonResponse({ error: "تعذر ربط المرفق برسالة المحادثة." }, 400);
     const { data: userMessage, error: userMessageError } = await supabase.from("suly_messages")
@@ -1125,28 +1129,28 @@ async function handleRequest(req: Request): Promise<Response> {
       }
       if (!deliveryUrl) return jsonResponse({ error: "تعذر تجهيز المرفق للمعالجة." }, 503);
       const downloadAttachmentBytes = async (limit: number): Promise<Uint8Array> => {
-        if (storageProvider !== "supabase") return fetchCloudinaryBytes(deliveryUrl!, limit);
+        if (storageProvider !== "supabase") return media.fetchCloudinaryBytes(deliveryUrl!, limit);
         const { data: file, error: downloadError } = await supabase.storage.from(String(asset.bucket)).download(String(asset.object_key));
-        if (downloadError || !file) throw new MediaProcessingError("media_download_failed", "تعذر تنزيل المرفق بأمان.");
-        if (file.size > limit) throw new MediaProcessingError("media_too_large", "حجم الملف أكبر من الحد المستخدم للتحليل.");
+        if (downloadError || !file) throw new media.MediaProcessingError("media_download_failed", "تعذر تنزيل المرفق بأمان.");
+        if (file.size > limit) throw new media.MediaProcessingError("media_too_large", "حجم الملف أكبر من الحد المستخدم للتحليل.");
         return new Uint8Array(await file.arrayBuffer());
       };
       const attachment: TrustedChatAttachment = { id: String(asset.id), capability, url: deliveryUrl, filename };
       if (capability === "pdf") {
         try {
           const bytes = await downloadAttachmentBytes(maxBytes);
-          attachment.extractedText = await extractPdfText(bytes, Math.min(MAX_EXTRACTED_DOCUMENT_CHARS, 12000));
+          attachment.extractedText = await media.extractPdfText(bytes, Math.min(media.MAX_EXTRACTED_DOCUMENT_CHARS, 12000));
         } catch (error) {
-          if (error instanceof MediaProcessingError) return jsonResponse({ error: error.message }, error.code === "media_too_large" ? 413 : 415);
+          if (error instanceof media.MediaProcessingError) return jsonResponse({ error: error.message }, error.code === "media_too_large" ? 413 : 415);
           return jsonResponse({ error: "تعذر تجهيز PDF للتحليل." }, 502);
         }
       } else if (capability === "word") {
         if (!/\.docx$/i.test(filename)) return jsonResponse({ error: "يدعم تحليل Word حاليًا ملفات DOCX؛ صيغة DOC القديمة تحتاج محولًا إضافيًا." }, 415);
         try {
           const bytes = await downloadAttachmentBytes(maxBytes);
-          attachment.extractedText = extractDocxText(bytes, Math.min(MAX_EXTRACTED_DOCUMENT_CHARS, 12000));
+          attachment.extractedText = media.extractDocxText(bytes, Math.min(media.MAX_EXTRACTED_DOCUMENT_CHARS, 12000));
         } catch (error) {
-          if (error instanceof MediaProcessingError) return jsonResponse({ error: error.message }, error.code === "media_too_large" ? 413 : 415);
+          if (error instanceof media.MediaProcessingError) return jsonResponse({ error: error.message }, error.code === "media_too_large" ? 413 : 415);
           return jsonResponse({ error: "تعذر تجهيز ملف Word للتحليل." }, 502);
         }
       } else if (capability === "chat") {
@@ -1154,9 +1158,9 @@ async function handleRequest(req: Request): Promise<Response> {
           const bytes = await downloadAttachmentBytes(maxBytes);
           const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/\0/g, "").trim();
           if (!text) return jsonResponse({ error: "الملف النصي فارغ أو غير قابل للقراءة." }, 415);
-          attachment.extractedText = text.slice(0, Math.min(MAX_EXTRACTED_DOCUMENT_CHARS, 12000));
+          attachment.extractedText = text.slice(0, Math.min(media.MAX_EXTRACTED_DOCUMENT_CHARS, 12000));
         } catch (error) {
-          if (error instanceof MediaProcessingError) return jsonResponse({ error: error.message }, error.code === "media_too_large" ? 413 : 415);
+          if (error instanceof media.MediaProcessingError) return jsonResponse({ error: error.message }, error.code === "media_too_large" ? 413 : 415);
           return jsonResponse({ error: "تعذر تجهيز الملف النصي للتحليل." }, 415);
         }
       } else if (capability === "video") {
