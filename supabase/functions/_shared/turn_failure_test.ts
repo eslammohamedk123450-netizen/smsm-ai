@@ -308,3 +308,16 @@ Deno.test("a failure sentence says what happened and offers the retry", async ()
   assert(unknown.includes("أداة"), unknown);
   assertEquals(failureSentenceFor("a_code_nobody_defined"), generic);
 });
+
+Deno.test("the train question is answered with where the time lives, not with a sentence about her", async () => {
+  const { liveSourceAnswer } = await import("./turn_failure.ts");
+  const asked = "عايز أعرف ميعاد القطار بكرة الصبح من طنطا للقاهرة";
+  const answer = liveSourceAnswer(asked);
+  assert(answer.includes("القطارات"), answer);
+  assert(answer.includes("https://www.enr.gov.eg/En/TrainSchedule.aspx"), answer);
+  assert(answer.includes("مش هخترعلك ميعاد"), answer);
+  assert(!answer.includes("في ضغط"), answer);
+  // A question with no named official source falls back to the generic sentence, not to an invented one.
+  const other = liveSourceAnswer("عايز أعرف سعر الدولار النهاردة");
+  assertEquals(other, (await import("./turn_failure.ts")).LIVE_SOURCE_ANSWER);
+});

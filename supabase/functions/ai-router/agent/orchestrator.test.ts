@@ -82,7 +82,9 @@ Deno.test("read tool results are added as untrusted evidence before the next pla
   assert(observedEvidence, "the second planning turn must receive explicitly untrusted tool evidence");
 });
 
-Deno.test("one repeat of a read gets its own result back, and the second repeat is stopped", async () => {
+Deno.test("the second identical read is the dead end", async () => {
+  // Changed 13 Dec: one nudge used to come first, and the train question spent 35 seconds reaching a
+  // dead end the second call had already shown. The second identical call now ends the turn.
   const tool: AgentTool = {
     name: "vault.list",
     description: "List the vault",
@@ -90,25 +92,22 @@ Deno.test("one repeat of a read gets its own result back, and the second repeat 
     available: true,
   };
   let executions = 0;
-  const planningHistories: string[] = [];
+  let plans = 0;
   const result = await runAgentLoop({
     messages: [{ role: "user", content: "إيه اللي في الخزنة بتاعتي" }],
     tools: [tool],
     maxSteps: 3,
-    plan: async (history) => {
-      planningHistories.push(history.map((message) => message.content).join("\n"));
+    plan: async () => {
+      plans += 1;
       return { action: "tool", tool: "vault.list", input: {} };
     },
-    execute: async () => { executions += 1; return { entries: [{ label: "مفتاح بوابة الموديل", uses: 42 }] }; },
+    execute: async () => { executions += 1; return { entries: [{ label: "مفتاح بوابة الموديل" }] }; },
   });
 
-  assertEqual(result.status, "failed", "a second repeat still fails closed");
+  assertEqual(result.status, "failed", "a second identical call still fails closed");
   assert(result.status === "failed" && result.reason === "repeated_tool", "failure reason should identify repeated tool call");
   assertEqual(executions, 1, "the repeated tool call must not execute twice");
-  assertEqual(planningHistories.length, 3, "the loop plans once more after the nudge");
-  const nudged = planningHistories[2] ?? "";
-  assert(nudged.includes("has already run in this turn"), "the repeat is told plainly that the call already ran");
-  assert(nudged.includes("مفتاح بوابة الموديل"), "the model gets the tool's own result, not a summary of it");
+  assertEqual(plans, 2, "the loop plans the repeat, and that repeat is the end");
 });
 
 // Row 54 of the failure matrix: the loop that runs out of steps ends at the dead end. It was the one
@@ -136,60 +135,53 @@ Deno.test("the step cap ends the loop at the dead end instead of a silent stop",
   assertEqual(planned, 2, "the loop planned exactly as many times as the cap allows");
 });
 
-Deno.test("a nudged repeat closes its step row instead of leaving it running", async () => {
+Deno.test("the dead-end step is reported as failed, not left running", async () => {
   const tool: AgentTool = {
     name: "vault.list",
     description: "List the vault",
     effect: "read",
     available: true,
   };
-  let planningCalls = 0;
   const reported: Array<{ index: number; status: string }> = [];
   const result = await runAgentLoop({
     messages: [{ role: "user", content: "إيه اللي في الخزنة بتاعتي" }],
     tools: [tool],
     maxSteps: 4,
-    plan: async () => {
-      planningCalls += 1;
-      if (planningCalls <= 2) return { action: "tool", tool: "vault.list", input: {} };
-      return { action: "respond", answer: "الخزنة فيها سر واحد." };
-    },
+    plan: async () => ({ action: "tool", tool: "vault.list", input: {} }),
     execute: async () => ({ entries: [{ label: "مفتاح بوابة الموديل" }] }),
     onStep: (step) => { reported.push({ index: step.index, status: step.status }); },
   });
 
-  assertEqual(result.status, "completed", "the turn finishes after the nudge");
-  const nudgedStep = reported.filter((step) => step.index === 1).at(-1);
-  assert(Boolean(nudgedStep), "the nudged step must be reported to the caller");
-  assertEqual(nudgedStep?.status, "completed", "a nudged step is closed, not left running");
+  assertEqual(result.status, "failed", "the turn ends at the dead end");
+  const last = reported.at(-1);
+  assert(Boolean(last), "the dead-end step must be reported to the caller");
+  assertEqual(last?.status, "failed", "the step that ended the turn is failed, not running");
 });
 
-Deno.test("a read repeated once is answered from the result in hand", async () => {
+Deno.test("a third search in one turn is a dead end", async () => {
+  // Three searches with slightly different words are the same dead end as one repeated call.
   const tool: AgentTool = {
-    name: "vault.list",
-    description: "List the vault",
+    name: "web.search",
+    description: "Search the web",
     effect: "read",
     available: true,
   };
   let executions = 0;
-  let planningCalls = 0;
+  const queries = ["مواعيد القطارات طنطا القاهرة", "قطار طنطا القاهرة بكرة", "ميعاد قطار من طنطا"];
+  let index = 0;
   const result = await runAgentLoop({
-    messages: [{ role: "user", content: "إيه اللي في الخزنة بتاعتي" }],
+    messages: [{ role: "user", content: "عايز أعرف ميعاد القطار بكرة الصبح من طنطا للقاهرة" }],
     tools: [tool],
-    maxSteps: 4,
-    plan: async () => {
-      planningCalls += 1;
-      if (planningCalls === 1) return { action: "tool", tool: "vault.list", input: {} };
-      if (planningCalls === 2) return { action: "tool", tool: "vault.list", input: {} };
-      return { action: "respond", answer: "الخزنة فيها سر واحد: مفتاح بوابة الموديل." };
-    },
-    execute: async () => { executions += 1; return { entries: [{ label: "مفتاح بوابة الموديل" }] }; },
+    maxSteps: 5,
+    plan: async () => ({ action: "tool", tool: "web.search", input: { query: queries[Math.min(index++, queries.length - 1)] } }),
+    execute: async () => { executions += 1; return { results: [] }; },
   });
 
-  assertEqual(result.status, "completed", "the turn finishes instead of dying with the answer in hand");
-  assertEqual(executions, 1, "the tool still runs only once");
-  assert(result.status === "completed" && result.answer.includes("مفتاح بوابة الموديل"), "the answer comes from the tool's own result");
+  assertEqual(result.status, "failed", "a third search ends the turn");
+  assert(result.status === "failed" && result.reason === "repeated_tool", `unexpected reason: ${result.status === "failed" ? result.reason : result.status}`);
+  assertEqual(executions, 2, "two searches run, the third never does");
 });
+
 
 Deno.test("a repeated write is never nudged and fails at once", async () => {
   const tool: AgentTool = {

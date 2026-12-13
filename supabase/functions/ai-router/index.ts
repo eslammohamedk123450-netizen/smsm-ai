@@ -93,7 +93,7 @@ import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mod
 import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "../_shared/tool_need.ts";
 import { listUserVaultEntries, listUserVaultLabelAddresses } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey } from "../_shared/service_keys.ts";
-import { failureSentenceFor, OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode, showsPressure, turnFailureRow, type TurnFailure } from "../_shared/turn_failure.ts";
+import { failureSentenceFor, liveSourceAnswer, OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode, showsPressure, turnFailureRow, type TurnFailure } from "../_shared/turn_failure.ts";
 import { createRefusalGate, guardRefusalTurn } from "../_shared/refusal.ts";
 import { gatewayModelsAllowedFor, isGatewayProvider, resolveGatewayKey, type GatewayKey } from "./gateway_key.ts";
 import { buildModelLogRows, type ModelAttempt } from "./agent/model_log.ts";
@@ -5262,7 +5262,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // The sentence comes from the one door, which writes the cause before returning it. `content`
     // already holds the same string from `agentReplyFor`; taking it from the door keeps the two in
     // step if either ever changes, and leaves no path where the row and the sentence disagree.
+    // A live-source question that ran out of road is not a failure to report about ourselves: it is a
+    // question with an answer that lives somewhere official. The turn says so, names the place, and
+    // records the cause as a live-source ending rather than a pressure row.
+    if (failureCause && shouldSearchWeb && completedToolSteps > 0 && (failureCause.reason === "repeated_tool" || failureCause.reason === "max_steps")) {
+      failureCause = { ...failureCause, reason: "live_source_unavailable" };
+    }
     if (failureCause) content = await pressureAnswer(failureCause);
+    if (failureCause?.reason === "live_source_unavailable") content = liveSourceAnswer(latestUserMessage);
     let summarizerCandidateUsed: ReadyCandidate | null = null;
     let summarizerInputTokens = 0;
     let summarizerOutputTokens = 0;

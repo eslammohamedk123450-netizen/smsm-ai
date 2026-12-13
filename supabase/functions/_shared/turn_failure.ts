@@ -129,6 +129,22 @@ export const PRESSURE_CODES: ReadonlySet<string> = new Set([
 export const LIVE_SOURCE_ANSWER =
   "مش قادرة أشوف المواعيد الحية دلوقتي، ومش هخترعلك ميعاد. أقدر أقولك المصادر الرسمية اللي تتأكد منها، أو ابعتلي لينك أو جدول وأنا أقراه وألخصهولك.";
 
+/**
+ * The same answer, with the place the answer actually lives named for the question asked.
+ *
+ * He asked for a train time three times on 13 Dec and got a sentence about her own limits. A refusal
+ * that names the official page is something he can act on; a refusal alone is a wall. Only sources
+ * checked against the live site are named here, and a question with no named source falls back to the
+ * sentence above rather than inventing one.
+ */
+export function liveSourceAnswer(question: string): string {
+  const asked = String(question ?? "");
+  if (/قطار|قطارات|سكة\s*حديد|سكه\s*حديد|محطة|محطه|train/i.test(asked)) {
+    return "مش قادرة أشوف مواعيد القطارات الحية دلوقتي، ومش هخترعلك ميعاد. المواعيد الرسمية على موقع هيئة السكك الحديدية المصرية: https://www.enr.gov.eg/En/TrainSchedule.aspx — تختار محطة القيام والوصول والتاريخ، وتشوف الأوقات المتاحة. ولو بعتلي صورة الجدول أو اللينك، أقراه وألخصهولك.";
+  }
+  return LIVE_SOURCE_ANSWER;
+}
+
 export const OWNED_SENTENCES: Readonly<Record<string, string>> = {
   live_source_unavailable: LIVE_SOURCE_ANSWER,
   insufficient_credits: "رصيدك مش كافي للطلب ده.",

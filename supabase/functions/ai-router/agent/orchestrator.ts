@@ -114,7 +114,12 @@ const MAX_TOOL_RESULT_CHARS = 16000;
 // A read that already returned in this turn may be asked for once more: the model gets the tool's
 // own result back and one instruction to answer from it. The count is a number on purpose - one
 // nudge, then the repeat is fatal exactly as it was before. A write is never nudged.
-const MAX_READ_REPEAT_NUDGES = 1;
+// 0: the second identical call ends the turn. It used to allow one nudge first, and on 13 Dec the
+// train question spent 35 seconds and three searches to reach the same dead end the second call
+// already showed. Same tool, same input, no progress is a dead end the first time it repeats.
+const MAX_READ_REPEAT_NUDGES = 0;
+/** How many times one turn may run a web search before the loop calls it a dead end. */
+const MAX_SEARCH_RUNS = 2;
 const MAX_STEPS = 5;
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -244,6 +249,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   // Rebuilt per step, because the offered surface can be re-gated on the model that plans it.
   const toolsNow = (): AgentTool[] => (options.toolsFor ? options.toolsFor() : options.tools);
   const executed = new Set<string>();
+  let searchRuns = 0;
   // The result each completed call returned, so a repeat can be answered from the thing itself
   // rather than from a summary of it or from the model's own earlier reading of it.
   const toolResults = new Map<string, unknown>();
@@ -397,6 +403,19 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       return { status: "failed", reason: "repeated_tool", steps };
     }
 
+    // A search that keeps coming back with nothing is a dead end even when the words change a little:
+    // on 13 Dec the train question ran three searches in 35 seconds and then repeated one of them.
+    // Two is enough to learn a source has nothing for this question.
+    if (tool.name === "web.search") {
+      searchRuns += 1;
+      if (searchRuns > MAX_SEARCH_RUNS) {
+        await options.onToolRejected?.(tool.name, decision.input, "repeated_tool");
+        const step: AgentLoopStep = { index, kind: "error", tool: tool.name, status: "failed" };
+        steps.push(step);
+        await options.onStep?.(step);
+        return { status: "failed", reason: "repeated_tool", steps };
+      }
+    }
     if (executed.has(fingerprint)) {
       // The model asked for a call it already made. When that call is a read and its result is in
       // hand, a repeat usually means it did not use the result, so the result itself goes back with

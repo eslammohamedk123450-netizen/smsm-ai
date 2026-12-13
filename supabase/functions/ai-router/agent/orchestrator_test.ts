@@ -197,3 +197,11 @@ Deno.test("stops with the validated payload, not the raw input", async () => {
     if (preview.recipient_email !== "a@b.co" || preview.to !== undefined) throw new Error("the card must show the validated payload, not the raw input");
   }
 });
+
+Deno.test("the second identical call is the dead end", async () => {
+  // Measured 13 Dec: the train question made three identical searches and spent 35 seconds to reach a
+  // dead end the second call had already shown. One nudge is now none.
+  const source = await Deno.readTextFile(new URL("./orchestrator.ts", import.meta.url));
+  const value = /const MAX_READ_REPEAT_NUDGES = (\d+);/.exec(source)?.[1];
+  if (value !== "0") throw new Error(`the repeat threshold is ${value}, not 0`);
+});
