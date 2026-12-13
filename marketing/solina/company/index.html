@@ -201,6 +201,7 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
 .sheet-card .row .t{flex:1 1 auto;min-width:0;display:flex;flex-direction:column}
 .sheet-card .row .k{font-size:12px;font-weight:500;line-height:1.3}
 .sheet-card .row.on{background:rgba(58,50,48,.06)}
+.sheet-sep{height:1px;background:rgba(58,50,48,.08);margin:10px 20px}
 .sheet-title{font-size:11px;color:#8B8885;padding:12px 20px 6px;text-align:right}
 </style>
 
@@ -369,16 +370,22 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
 <div class="sheet" id="sheet" hidden>
   <div class="sheet-card" dir="rtl">
     <div class="sheet-title">القائمة</div>
+    <div class="sheet-title">سولينا</div>
+    <a class="row" href="/connections/" data-page="connections"><span class="t"><span class="k">الاتصالات</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="row" href="/skills/" data-page="skills"><span class="t"><span class="k">المهارات</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="row" href="/memory/" data-page="memory"><span class="t"><span class="k">ذاكرة سولينا</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
     <a class="row" href="/logins/" data-page="logins"><span class="t"><span class="k">الخزنة</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <div class="sheet-title">شغلك</div>
+    <a class="row" href="/company/" data-page="company"><span class="t"><span class="k">شركاتي</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="row" href="/tasks/" data-page="tasks"><span class="t"><span class="k">مهامي المجدولة</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="row" href="/goals/" data-page="goals"><span class="t"><span class="k">أهدافي</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <div class="sheet-title">حسابك</div>
     <a class="row" href="/people/" data-page="people"><span class="t"><span class="k">الناس اللي معاك</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
     <a class="row" href="/invites/" data-page="invites"><span class="t"><span class="k">الدعوات</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
     <a class="row" href="/account/" data-page="account"><span class="t"><span class="k">الحساب</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
-    <a class="row" href="/company/" data-page="company" aria-current="page"><span class="t"><span class="k">الشركة</span><span class="v">شركة بتشتغل لوحدها، وتقرير بآخر اليوم</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
-    <a class="row" href="/tasks/" data-page="tasks"><span class="t"><span class="k">المهام</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
-    <a class="row" href="/goals/" data-page="goals"><span class="t"><span class="k">أهدافي</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
-    <a class="row" href="/memory/" data-page="memory"><span class="t"><span class="k">ذاكرة سولينا</span><span class="v">اللي فاكره عنك، تعدّله أو تمسحه.</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
-    <a class="row" href="/contributions/" data-page="contributions"><span class="t"><span class="k">ساهم في التغذية</span><span class="v">ضيف مهارة من لينك، وشوف مهارات الناس</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
-    <a class="row" href="/work/" data-page="work"><span class="t"><span class="k">أعمال حقيقية</span><span class="v">شغل اتعمل فعلاً، مش أمثلة</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <div class="sheet-sep"></div>
+    <a class="row" href="/contributions/" data-page="contributions"><span class="t"><span class="k">ساهم في التغذية</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="row" href="/work/" data-page="work"><span class="t"><span class="k">أعمال حقيقية</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
     <button class="row" data-act="signout"><span class="t"><span class="k">تسجيل الخروج</span></span></button>
   </div>
 </div>
@@ -466,6 +473,10 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
     var m = error && error.message ? String(error.message) : '';
     S.error = /[\u0600-\u06FF]/.test(m) ? m : 'مش عارف أكمل دلوقتي. جرّب تاني.';
     S.busy = false;
+    /* A session that has gone is not an error to sit on: it is the signed-out screen, with the line
+       saying why and the way back in. Posting into a 401 and leaving him on a dead shell is what this
+       page did before. */
+    if (S.error.indexOf('الجلسة') === 0) { renderSignIn(); return; }
     render();
   }
 
@@ -479,12 +490,18 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       + '  <h1 class="co-h1">الشركة</h1>'
       + '  <p class="co-lead">ادخل الأول، وبعدها تعمل شركتك وتوزّع الشغل على أقسامها.</p>'
       + '  <button class="co-btn co-primary" id="google">الدخول بجوجل</button>'
+      + (S.error ? '  <p class="co-err" dir="rtl">' + esc(S.error) + '</p>' : '')
       + '  <p class="co-fineprint">بندخل بنفس الحساب اللي بتستخدمه في سولينا.</p>'
       + '</section>';
     document.getElementById('google').onclick = function () {
       sb.auth.signInWithOAuth({
         provider: 'google',
-        options: { redirectTo: location.origin + '/company/' }
+        options: {
+          /* The stamp makes the return leg a URL the browser has never cached, and the prompt makes
+             Google ask which account even when only one is live. */
+          redirectTo: location.origin + '/company/?login=' + Date.now(),
+          queryParams: { prompt: 'select_account' }
+        }
       });
     };
   }
