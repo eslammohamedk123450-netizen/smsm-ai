@@ -17,3 +17,8 @@ comment on column public.suly_friction_events.request_id is
 create index if not exists suly_friction_events_request_idx
   on public.suly_friction_events (request_id, created_at desc)
   where request_id is not null;
+
+-- The ledger row, so the migration is recorded as applied the way every other one is.
+insert into supabase_migrations.schema_migrations (version, name)
+values ('20261213200000', 'friction_request_id')
+on conflict (version) do nothing;
