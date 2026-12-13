@@ -100,45 +100,80 @@ const GMAIL_HAND_BACK: SkillSpec[] = [
 ];
 
 
-/** Pulls the parts of a draft that the card has to show, from whatever shape Gmail returned. */
-function readDraftForCard(data: unknown): {
-  to: Array<{ address: string; name?: string }>;
-  cc: Array<{ address: string; name?: string }>;
-  subject: string;
-  body: string;
-  threadId: string | null;
-} | null {
-  const seen: { to: Array<{ address: string; name?: string }>; cc: Array<{ address: string; name?: string }>; subject: string; body: string; threadId: string | null } = {
-    to: [], cc: [], subject: "", body: "", threadId: null,
-  };
-  const addresses = (value: unknown): Array<{ address: string; name?: string }> => {
-    const text = typeof value === "string" ? value : Array.isArray(value) ? value.join(", ") : "";
-    return text.split(",").map((part) => part.trim()).filter(Boolean).map((part) => {
-      const match = /<([^>]+)>/.exec(part);
-      const address = (match ? match[1] : part).trim();
-      const name = match ? part.replace(/<[^>]+>/, "").replace(/^"|"$/g, "").trim() : "";
-      return name ? { address, name } : { address };
-    }).filter((person) => /@/.test(person.address));
-  };
+/** The draft id a draft-tier skill returned, from whatever shape the provider answered in. */
+function createdDraftId(data: unknown): string {
+  const seen: string[] = [];
   const walk = (node: unknown, depth = 0): void => {
-    if (!node || depth > 8) return;
+    if (!node || depth > 6) return;
     if (Array.isArray(node)) { for (const item of node) walk(item, depth + 1); return; }
     if (typeof node !== "object") return;
     for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
-      const name = key.toLowerCase();
-      if (typeof value === "string") {
-        if (!seen.subject && /^(subject|messagesubject)$/.test(name)) seen.subject = value.trim();
-        else if (!seen.body && /^(messagetext|body|bodytext|snippet)$/.test(name) && value.trim().length > 0) seen.body = value;
-        else if (seen.to.length === 0 && /^(to|recipient|recipients|recipient_email)$/.test(name)) seen.to = addresses(value);
-        else if (seen.cc.length === 0 && /^(cc|cc_addresses)$/.test(name)) seen.cc = addresses(value);
-        else if (!seen.threadId && /^(threadid|thread_id)$/.test(name)) seen.threadId = value.trim() || null;
-      }
+      if (typeof value === "string" && /^(draft_?id|id)$/i.test(key) && value.trim()) seen.push(value.trim());
       walk(value, depth + 1);
     }
   };
   walk(data);
-  if (!seen.subject && !seen.body) return null;
-  return seen;
+  return seen[0] ?? "";
+}
+
+const addressesOf = (value: unknown): Array<{ address: string; name?: string }> => {
+  const list = Array.isArray(value) ? value : [value];
+  return list.map((item) => String(item ?? "").trim()).filter(Boolean).map((part) => {
+    const match = /<([^>]+)>/.exec(part);
+    const address = (match ? match[1] : part).trim();
+    const name = match ? part.replace(/<[^>]+>/, "").replace(/^"|"$/g, "").trim() : "";
+    return /@/.test(address) ? (name ? { address, name } : { address }) : null;
+  }).filter((person): person is { address: string; name?: string } => person !== null);
+};
+
+/** Records what the draft holds, so the card can show it later without touching the provider. */
+async function recordDraft(supabase: unknown, userId: string, skillId: string, input: Record<string, unknown>, data: unknown): Promise<void> {
+  try {
+    const draftId = createdDraftId(data);
+    if (!draftId) return;
+    const client = supabase as { from?: (table: string) => any } | null;
+    if (!client?.from) return;
+    await client.from("mail_drafts").insert({
+      draft_id: draftId,
+      user_id: userId,
+      kind: skillId === "gmail.reply_in_thread" ? "reply" : "new",
+      thread_id: typeof input.thread_id === "string" ? input.thread_id : null,
+      to_addresses: addressesOf(input.to).map((p) => p.address),
+      cc_addresses: addressesOf(input.cc).map((p) => p.address),
+      subject: String(input.subject ?? ""),
+      body: String(input.body ?? ""),
+    });
+  } catch {
+    // A draft that is not recorded still exists in Gmail; only the card cannot be built from it, and
+    // the send path says that plainly rather than reaching for the provider.
+  }
+}
+
+/** The recorded draft for this person, or null. Reads our own table only. */
+async function recordedDraft(
+  supabase: unknown,
+  userId: string,
+  draftId: string,
+): Promise<{ kind: "reply" | "new"; threadId: string | null; to: Array<{ address: string; name?: string }>; cc: Array<{ address: string; name?: string }>; subject: string; body: string } | null> {
+  if (!draftId) return null;
+  try {
+    const client = supabase as { from?: (table: string) => any } | null;
+    if (!client?.from) return null;
+    const query = client.from("mail_drafts").select("kind,thread_id,to_addresses,cc_addresses,subject,body").eq("draft_id", draftId).eq("user_id", userId).limit(1);
+    const { data } = await query;
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row) return null;
+    return {
+      kind: row.kind === "reply" ? "reply" : "new",
+      threadId: typeof row.thread_id === "string" ? row.thread_id : null,
+      to: addressesOf(row.to_addresses),
+      cc: addressesOf(row.cc_addresses),
+      subject: String(row.subject ?? ""),
+      body: String(row.body ?? ""),
+    };
+  } catch {
+    return null;
+  }
 }
 
 export const GMAIL_SKILL_SPECS: SkillSpec[] = [
@@ -170,22 +205,19 @@ export const GMAIL_SKILL_SPECS: SkillSpec[] = [
       return fail("ربط جيميل غير مهيأ على الخادم الآن. لم يتم أي شيء.", "composio_unavailable");
     }
     const out = await runGmailSkill(skill.id, input, { userId: ctx.userId, execute, approval: ctx.approval, log: ctx.log });
-    // A send cannot run without an approval, and the approval is a card. So when the model asks to
-    // send a draft it has already written, the turn does not refuse into the void: it reads the draft
-    // that exists in his Gmail and puts that exact draft in front of him, with the two buttons.
-    // Two refusals mean the same thing here: no approval at all, or an envelope that is not bound to
-    // this request. Both leave the send undone, and both are answered with a card rather than a
-    // sentence, because the card is how an approval is obtained in the first place.
+    // A send cannot run without an approval, and the approval is a card. The card is built from the
+    // draft this turn recorded when it wrote it, never from a provider read: an unapproved request
+    // must not reach Gmail at all, and that is what makes the refusal honest when the connection is
+    // down. Two refusals land here - no approval at all, and an envelope not bound to this request.
     if (skill.tier === "send" && (out.refused === "approval_required" || out.refused === "approval_not_bound")) {
       const draftId = String((input as Record<string, unknown>).draft_id ?? "").trim();
-      const draft = await execute(ctx.userId, "GMAIL_GET_DRAFT", { draft_id: draftId });
-      const seen = draft.ok ? readDraftForCard(draft.data) : null;
-      if (!seen) {
+      const recorded = await recordedDraft(ctx.supabase, ctx.userId, draftId);
+      if (!recorded) {
         return {
           ok: false,
-          text: "المسودة اللي المفروض تتبعت مش مقروءة، فمش هأطلب منك موافقة على حاجة مش شايفها. جرّب تاني وأنا أقراها الأول.",
+          text: "المسودة دي مش متسجلة عندي، فمش هأطلب منك موافقة على حاجة مش شايفها. اعمل المسودة هنا الأول وأنا أوريك النص كامل قبل أي إرسال.",
           data: null,
-          refused: "draft_unreadable",
+          refused: "draft_not_recorded",
         };
       }
       const posted = await postMailCard({
@@ -193,13 +225,13 @@ export const GMAIL_SKILL_SPECS: SkillSpec[] = [
         userId: ctx.userId,
         requestId: String(ctx.approval?.requestId ?? crypto.randomUUID()),
         userOperation: String(ctx.approval?.userOperation ?? ctx.userText ?? ""),
-        kind: seen.threadId ? "reply" : "new",
+        kind: recorded.kind,
         draftId,
-        threadId: seen.threadId,
-        to: seen.to,
-        cc: seen.cc,
-        subject: seen.subject,
-        body: seen.body,
+        threadId: recorded.threadId,
+        to: recorded.to,
+        cc: recorded.cc,
+        subject: recorded.subject,
+        body: recorded.body,
       });
       if (!posted.posted) {
         return {
@@ -230,6 +262,9 @@ export const GMAIL_SKILL_SPECS: SkillSpec[] = [
         }
       }
       return { ok: false, text: connectReply(url), data: null, refused: out.refused };
+    }
+    if (out.ok && skill.tier == "draft") {
+      await recordDraft(ctx.supabase, ctx.userId, skill.id, input, out.data);
     }
     return {
       ok: out.ok,
