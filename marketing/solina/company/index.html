@@ -420,10 +420,31 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
+  /* A call with nothing behind it is not a call. Signed out - or signed in with a token
+     the server will not take - the page asks for a sign-in instead of firing a request that
+     can only come back as an error in a language he did not choose. */
+  function needsSignIn(message) {
+    var error = new Error(message || 'الصفحة دي بتحتاج تدخل حسابك الأول.');
+    error.needsSignIn = true;
+    return error;
+  }
+
+  /* The server's own words reach him only when they are his words. An English provider
+     sentence is a bug report, not a message, and it belongs in the console. */
+  function readableError(response, data) {
+    var said = data && typeof data.error === 'string' ? data.error : '';
+    if (/[\u0600-\u06FF]/.test(said)) return new Error(said);
+    console.error('company call failed:', response && response.status, said || (data && data.message) || '');
+    if (response && (response.status === 401 || response.status === 403)) return needsSignIn();
+    if (response && response.status >= 500) return new Error('السيرفر مش راضي يرد دلوقتي، جرّب تاني بعد شوي.');
+    return new Error('مش عارف أوصل للسيرفر دلوقتي، جرّب تاني بعد شوي.');
+  }
+
   function api(body) {
     return sb.auth.getSession().then(function (result) {
       var session = result && result.data ? result.data.session : null;
-      var token = session ? session.access_token : '';
+      var token = session && session.access_token ? session.access_token : '';
+      if (!token) throw needsSignIn();
       return fetch(CFG.url + '/functions/v1/company', {
         method: 'POST',
         headers: {
@@ -435,7 +456,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       });
     }).then(function (response) {
       return response.json().catch(function () { return {}; }).then(function (data) {
-        if (!response.ok) throw new Error(data && data.error ? data.error : 'مش عارف أوصل للسيرفر دلوقتي.');
+        if (!response.ok) throw readableError(response, data);
         return data;
       });
     });
@@ -447,13 +468,18 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
   }
 
   function fail(error) {
+    if (error && error.needsSignIn) {
+      S.busy = false;
+      renderSignIn('انتهت الجلسة أو الحساب مش مسجّل دخول. ادخل تاني وكمّل من هنا.');
+      return;
+    }
     S.error = error && error.message ? error.message : String(error);
     S.busy = false;
     render();
   }
 
   // ---------- signed out ----------
-  function renderSignIn() {
+  function renderSignIn(notice) {
     if (menuBtn) menuBtn.hidden = true;
     if (menu) menu.hidden = true;
     root.innerHTML = ''
@@ -461,6 +487,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       + '<section class="co-card co-center">'
       + '  <h1 class="co-h1">الشركة</h1>'
       + '  <p class="co-lead">ادخل الأول، وبعدها تعمل شركتك وتوزّع الشغل على أقسامها.</p>'
+      + (notice ? '  <p class="co-err">' + esc(notice) + '</p>' : '')
       + '  <button class="co-btn co-primary" id="google">الدخول بجوجل</button>'
       + '  <p class="co-fineprint">بندخل بنفس الحساب اللي بتستخدمه في سولينا.</p>'
       + '</section>';
