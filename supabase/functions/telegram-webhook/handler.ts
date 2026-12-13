@@ -27,6 +27,7 @@ import { copy } from "./copy.ts";
 import { renderCallbackPage, renderLinkPage } from "./linking.ts";
 import type { SessionProvider } from "./session.ts";
 import { hearVoice } from "./voice_in.ts";
+import { stripForeignLinks } from "../_shared/outbound_links.ts";
 import { speakAnswer, wantsVoice } from "./voice_out.ts";
 import type { ChatMessageRow, LinkRecord, TelegramStore } from "./store.ts";
 import type { FetchLike, TelegramClient } from "./telegram_api.ts";
@@ -414,7 +415,7 @@ export function createHandler(
       log(
         `telegram: agent failed for chat ${chatId}: ${result.code} ${result.detail}`,
       );
-      const sentence = failureText(result);
+      const sentence = forDelivery(failureText(result));
       // A stream that broke after text arrived keeps what the person already read, with the
       // failure sentence under it. Losing the partial would be worse, and showing it alone would
       // present half an answer as a whole one.
@@ -433,7 +434,8 @@ export function createHandler(
     // The final text replaces the painted one with its real formatting; anything past
     // Telegram's limit goes out as its own message, exactly as before.
     const answerText = await deliverFiles(chatId, result.text, link.userId);
-    const chunks = splitMessage(answerText, TELEGRAM_MAX_MESSAGE_CHARS);
+    const delivered = forDelivery(answerText);
+    const chunks = splitMessage(delivered, TELEGRAM_MAX_MESSAGE_CHARS);
     if (
       liveMessageId !== null && chunks.length > 0 &&
       await telegram.editText(chatId, liveMessageId, chunks[0], {
@@ -443,7 +445,7 @@ export function createHandler(
       for (const chunk of chunks.slice(1)) await telegram.sendText(chatId, chunk);
       return result.text;
     }
-    await telegram.sendText(chatId, answerText);
+    await telegram.sendText(chatId, delivered);
     return result.text;
   }
 
@@ -780,6 +782,29 @@ export function createHandler(
       ? `${update.text}\n\n${heard.marker}`
       : heard.marker;
     await answer(link, chatId, update.telegramUserId as number, message);
+  }
+
+  /**
+   * The hosts a reply may link to: our own site, plus this project's storage, where a file he asked
+   * for actually lives. Everything else is a vendor's domain and is not sent to him.
+   */
+  const linkHosts = (() => {
+    try {
+      return [new URL(config.supabaseUrl).hostname.toLowerCase()];
+    } catch {
+      return [];
+    }
+  })();
+
+  /**
+   * A reply as he receives it: every link that is not ours is taken out before it is sent.
+   *
+   * A skill can return a provider's sign-in URL, and a vendor domain in a chat with a friend is our
+   * plumbing in his face. The connect page is ours, the file he asked for is on our storage, and
+   * anything else is dropped.
+   */
+  function forDelivery(text: string): string {
+    return stripForeignLinks(text, linkHosts);
   }
 
   /**

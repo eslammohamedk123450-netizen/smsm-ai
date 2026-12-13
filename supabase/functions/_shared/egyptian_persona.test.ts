@@ -232,6 +232,55 @@ Deno.test("persona: the address matches the person, and never flips mid-answer",
   );
 });
 
+Deno.test("13 Dec 18:45: knowing him is warmth, not a file read", () => {
+  // He asked «تعرفيني» and read back his triple name, his company and a gift for his mother.
+  assert(
+    EGYPTIAN_PERSONA_LAYER.includes("مش زي ملف مفتوح"),
+    "the layer must say that knowing him is answered like a friend, not a record",
+  );
+  assert(
+    EGYPTIAN_PERSONA_LAYER.includes("ممنوع الاسم الثلاثي"),
+    "the full triple name is forbidden",
+  );
+  assert(
+    EGYPTIAN_PERSONA_LAYER.includes("عيلته"),
+    "a stored fact about his family is forbidden unless the conversation is about it",
+  );
+  assert(
+    EGYPTIAN_PERSONA_LAYER.includes("ممنوع تذكر هدية أو عيد ميلاد"),
+    "a gift, a birthday or a relative is never the proof that she remembers him",
+  );
+  assert(
+    !EGYPTIAN_PERSONA_LAYER.includes("كنت بتدور على حاجة لوالدتك"),
+    "the example must not teach the very sentence the rule forbids",
+  );
+  assert(
+    EGYPTIAN_PERSONA_LAYER.includes("فاكرة إنك بتحب نتكلم بالليل"),
+    "the example shows one ordinary thing, not a family detail",
+  );
+});
+
+Deno.test("13 Dec 18:46: a slip is fixed silently, never out loud", () => {
+  assert(
+    EGYPTIAN_PERSONA_LAYER.includes("التصحيح الذاتي"),
+    "the layer must have a rule about correcting herself",
+  );
+  assert(
+    EGYPTIAN_PERSONA_LAYER.includes("قصدي"),
+    "the layer must forbid the out-loud correction by name",
+  );
+});
+
+Deno.test("13 Dec 18:46: the company is سولي in her mouth", () => {
+  assert(
+    EGYPTIAN_PERSONA_LAYER.includes("سولي"),
+    "the layer must give the Arabic name of the company",
+  );
+  assert(
+    EGYPTIAN_PERSONA_LAYER.includes("كارت شخصي"),
+    "the layer must forbid the business-card phrasing",
+  );
+});
 Deno.test("persona: it answers the feeling first, keeps one idea per sentence, and is not staff", () => {
   // 13 Dec 18:12: he wrote «يا حبي وحشتيني» and read back «وإنت كمان يا Admin، منوّر الكلام 😊 إيه أخبارك؟».
   assert(
