@@ -217,16 +217,23 @@ export async function sendCompanyReport(
   input: {
     company: Company;
     userId: string;
+    /** The day being reported. A prebuilt report supplies its own; a builder is given this one. */
+    day?: string;
     /** The message, when it is already built. */
     report?: DailyReport;
-    /** Built only after the claim is won, so a losing tick reads nothing. */
-    buildReport?: () => Promise<DailyReport>;
+    /** Built only after the claim is won, and told which day was claimed, so the two cannot split. */
+    buildReport?: (day: string) => Promise<DailyReport>;
     telegram?: ReportSender;
     now?: Date;
   },
 ): Promise<{ sent: boolean; reason?: string; app: DeliveryOutcome; telegram: DeliveryOutcome }> {
   const now = input.now ?? new Date();
-  const day = input.report?.day ?? cairoClock(now).day;
+  const day = input.day ?? input.report?.day ?? cairoClock(now).day;
+  // One day, from one place. A report built for a different day than the one
+  // claimed would be filed under the wrong date and nobody would see it happen.
+  if (input.report && input.report.day !== day) {
+    return { sent: false, reason: "day_mismatch", app: { delivered: false }, telegram: { delivered: false } };
+  }
   const claimId = await claimDailyReport(client, { companyId: input.company.id, userId: input.userId, day });
   if (!claimId) {
     return { sent: false, reason: "already_claimed", app: { delivered: false }, telegram: { delivered: false } };
@@ -235,7 +242,7 @@ export async function sendCompanyReport(
   let report = input.report ?? null;
   if (!report && input.buildReport) {
     try {
-      report = await input.buildReport();
+      report = await input.buildReport(day);
     } catch (error) {
       await releaseDailyReport(client, claimId);
       return { sent: false, reason: `build_failed: ${(error as Error).message.slice(0, 80)}`, app: { delivered: false }, telegram: { delivered: false } };
@@ -244,6 +251,10 @@ export async function sendCompanyReport(
   if (!report) {
     await releaseDailyReport(client, claimId);
     return { sent: false, reason: "no_report", app: { delivered: false }, telegram: { delivered: false } };
+  }
+  if (report.day !== day) {
+    await releaseDailyReport(client, claimId);
+    return { sent: false, reason: "day_mismatch", app: { delivered: false }, telegram: { delivered: false } };
   }
 
   const title = `الشركة · ${input.company.name}`;
