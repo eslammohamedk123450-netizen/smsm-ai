@@ -110,3 +110,23 @@ in the branch's report; the production turn needs an `ai-router` deploy.
 - Work rows are written by deploys today. A turn that *breaks* something has no row
   until it is fixed; the next step is a row from the failure path, which needs the
   router's failure reason, not just its message.
+
+## The seam with the account store
+
+Two lanes own one read, so the line is drawn in the database rather than in a promise:
+
+- **The project log owns** `suly_work_log`, `suly_work_state`, `suly_project_rules`,
+  `suly_work_record`, `suly_work_state_set`, `suly_work_list_self` and
+  `public.suly_work_slice(user, query, limit)`.
+- **The account store owns** `agent_memories`, its scopes, `suly_memory_write`,
+  `suly_account_memory_write` and `suly_memory_context`.
+
+`suly_work_slice` returns `{state, entries}` - the same two things `suly_memory_context`
+used to build inline - and the project-admin gate is inside it, so a caller cannot
+forget it. For the owner and for a customer account, across three queries, its output is
+byte-identical to the inline version it replaces: swapping the call in is not a behaviour
+change.
+
+`agent_memories.scope` and the fact that `suly_account_memory_write` delegates rather
+than writing directly are load-bearing for the account scopes; if they change, the
+person and conversation slices stop being separable.
