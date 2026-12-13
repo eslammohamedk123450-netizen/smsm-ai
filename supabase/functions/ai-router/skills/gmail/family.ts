@@ -188,8 +188,8 @@ export const GMAIL_SKILL_SPECS: SkillSpec[] = [
       const posted = await postMailCard({
         supabase: ctx.supabase as never,
         userId: ctx.userId,
-        requestId: String(ctx.requestId ?? ""),
-        userOperation: String(ctx.userOperation ?? input.__user_operation ?? ""),
+        requestId: String(ctx.approval?.requestId ?? crypto.randomUUID()),
+        userOperation: String(ctx.approval?.userOperation ?? ctx.userText ?? ""),
         kind: seen.threadId ? "reply" : "new",
         draftId,
         threadId: seen.threadId,
