@@ -26,6 +26,7 @@ import {
 import { copy } from "./copy.ts";
 import { renderCallbackPage, renderLinkPage } from "./linking.ts";
 import type { SessionProvider } from "./session.ts";
+import { hearVoice } from "./voice_in.ts";
 import type { ChatMessageRow, LinkRecord, TelegramStore } from "./store.ts";
 import type { FetchLike, TelegramClient } from "./telegram_api.ts";
 import { createDeviceApprovals } from "./device-approval.ts";
@@ -541,6 +542,38 @@ export function createHandler(
     }
   }
 
+  /**
+   * The vault's rpc, in the shape the media module expects.
+   *
+   * A key is read here and spent on one transcription request; its value is never logged, returned
+   * or put in a message. A failed call is an error the caller turns into one Arabic sentence.
+   */
+  async function vaultRpc(
+    fn: string,
+    args: Record<string, unknown>,
+  ): Promise<{ data: unknown; error: { message?: string } | null }> {
+    try {
+      const response = await fetchImpl(
+        `${config.supabaseUrl}/rest/v1/rpc/${fn}`,
+        {
+          method: "POST",
+          headers: {
+            apikey: config.serviceRoleKey,
+            Authorization: `Bearer ${config.serviceRoleKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(args),
+        },
+      );
+      if (!response.ok) {
+        return { data: null, error: { message: await response.text() } };
+      }
+      return { data: await response.json(), error: null };
+    } catch (error) {
+      return { data: null, error: { message: (error as Error).message } };
+    }
+  }
+
   async function describeAttachment(
     attachment: NonNullable<ParsedUpdate["attachment"]>,
   ): Promise<string | null> {
@@ -667,6 +700,10 @@ export function createHandler(
       });
       return;
     }
+    if (attachment.kind === "voice" || attachment.kind === "audio") {
+      await withTyping(chatId, () => answerVoice(update, link, attachment));
+      return;
+    }
     if (attachment.kind !== "document") {
       await telegram.sendText(chatId, copy.attachment.media(), {
         markdown: false,
@@ -691,6 +728,56 @@ export function createHandler(
       chatId,
       () => answer(link, chatId, update.telegramUserId as number, message),
     );
+  }
+
+  /**
+   * A recording: the words are heard first, then answered like any other message.
+   *
+   * The answer path is the same one a typed message takes, so history, the session and the router
+   * see no difference except the marker that says the words came from a recording. A recording
+   * that cannot be heard gets one Arabic sentence and the turn ends there - no empty message is
+   * ever sent to the router in its place.
+   */
+  async function answerVoice(
+    update: ParsedUpdate,
+    link: LinkRecord,
+    attachment: NonNullable<ParsedUpdate["attachment"]>,
+  ): Promise<void> {
+    const chatId = update.chatId as number;
+    const download = await telegram.downloadFile(attachment.fileId);
+    if (!download.ok) {
+      log(`telegram: voice download failed: ${download.error}`);
+      await telegram.sendText(chatId, copy.attachment.unreadable(), {
+        markdown: false,
+      });
+      return;
+    }
+
+    const heard = await hearVoice({
+      bytes: download.file.bytes,
+      mime: attachment.mimeType,
+      filename: attachment.fileName,
+      userId: link.userId,
+      rpc: vaultRpc,
+      // The channel's fetch takes a string; the media module's takes a string, URL or Request.
+      fetchImpl: (input, init) => fetchImpl(String(input), init),
+    });
+
+    if (!heard.ok) {
+      log(`telegram: voice not heard: ${attachment.kind}`);
+      await telegram.sendText(
+        chatId,
+        heard.failure ?? copy.attachment.unreadable(),
+        { markdown: false },
+      );
+      return;
+    }
+
+    log(`telegram: voice heard, ${heard.text.length} chars, ${heard.seconds ?? 0}s`);
+    const message = update.text
+      ? `${update.text}\n\n${heard.marker}`
+      : heard.marker;
+    await answer(link, chatId, update.telegramUserId as number, message);
   }
 
   /**

@@ -1,0 +1,125 @@
+/**
+ * Voice in: a recording he sent becomes words the assistant can answer.
+ *
+ * The Telegram channel has only ever refused a voice note, because a voice note is a file and the
+ * handler could read files only as text. The words in a recording are not in the file as text, so
+ * the file is transcribed first and the answer path is handed the same thing it always gets: a
+ * message. Nothing downstream knows the difference.
+ *
+ * Three things this file will not do:
+ *
+ *  - It never names the provider to the person. A failure is one Arabic sentence from
+ *    media_generation.ts, and the status code goes to the caller's log.
+ *  - It never logs, returns or echoes the key. The key comes from the vault through
+ *    media_generation.ts, is spent on one request, and stays in that request.
+ *  - It never guesses what was said. An empty transcript is a failure with a sentence, not a
+ *    message that says "[رسالة صوتية]" with nothing in it.
+ */
+import {
+  MediaError,
+  mediaFailureText,
+  resolveMediaKey,
+  transcribe,
+} from "../_shared/media_generation.ts";
+
+export type FetchLike = (
+  input: string | URL | Request,
+  init?: RequestInit,
+) => Promise<Response>;
+
+/** The one database call this module needs: the vault's own rpc. */
+export type VaultRpc = (
+  fn: string,
+  args: Record<string, unknown>,
+) => Promise<{ data: unknown; error: { message?: string } | null }>;
+
+/** A recording longer than this is cut, not refused: the beginning is what he asked about. */
+export const MAX_TRANSCRIPT_CHARS = 4000;
+
+export interface VoiceInResult {
+  ok: boolean;
+  /** What was said, when it was heard. */
+  text: string;
+  /** What the answer path receives instead of the recording. */
+  marker: string;
+  /** Length of the recording, when the provider reports it. */
+  seconds: number | null;
+  /** One Arabic sentence for the person when the recording could not be heard. */
+  failure: string | null;
+}
+
+/**
+ * How the words are handed on.
+ *
+ * The line is deliberately plain: it says the message came as a recording, so a reply that refers
+ * to "what you wrote" reads as a mistake. It is not an instruction to the model and it is not a
+ * place to hide anything - the transcript follows it word for word.
+ */
+export function voiceMarker(transcript: string): string {
+  return `[رسالة صوتية من صاحب الحساب، مفرّغة إلى نص]\n${transcript}`;
+}
+
+function failed(sentence: string): VoiceInResult {
+  return { ok: false, text: "", marker: "", seconds: null, failure: sentence };
+}
+
+/**
+ * Hear one recording.
+ *
+ * The key is resolved first, so a missing key is reported as a missing key rather than as a failed
+ * transcription, and no request is made with an empty credential.
+ */
+export async function hearVoice(input: {
+  bytes: Uint8Array;
+  mime: string | null;
+  filename: string | null;
+  userId: string;
+  rpc: VaultRpc;
+  env?: { get: (key: string) => string | undefined };
+  fetchImpl?: FetchLike;
+}): Promise<VoiceInResult> {
+  if (!input.bytes?.length) {
+    return failed(mediaFailureText(new MediaError("no_source", "voice_no_audio")));
+  }
+
+  let resolved = null;
+  try {
+    resolved = await resolveMediaKey(
+      { rpc: input.rpc },
+      input.userId,
+      "speechIn",
+      input.env ?? Deno.env,
+    );
+  } catch {
+    resolved = null;
+  }
+  if (!resolved) {
+    return failed(mediaFailureText(new MediaError("key_missing", "voice_no_key")));
+  }
+
+  let heard;
+  try {
+    heard = await transcribe({
+      bytes: input.bytes,
+      filename: input.filename ?? "voice.ogg",
+      mime: input.mime ?? "audio/ogg",
+      key: resolved.key,
+      fetchImpl: input.fetchImpl,
+    });
+  } catch (error) {
+    return failed(mediaFailureText(error));
+  }
+
+  const text = heard.text.trim().slice(0, MAX_TRANSCRIPT_CHARS).trim();
+  if (!text) {
+    return failed(mediaFailureText(new MediaError("bad_response", "voice_empty")));
+  }
+
+  return {
+    ok: true,
+    text,
+    marker: voiceMarker(text),
+    seconds: heard.seconds,
+    failure: null,
+  };
+}
