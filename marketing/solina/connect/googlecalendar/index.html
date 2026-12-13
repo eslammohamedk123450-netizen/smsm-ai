@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>سولينا · ربط التطبيق</title>
+<style>
+  :root { --blue:#2563eb; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --ok:#0f9d58; --warn:#b45309; }
+  * { box-sizing: border-box; }
+  body {
+    margin:0; min-height:100vh;
+    font-family:"Segoe UI","Noto Kufi Arabic","Tahoma",system-ui,-apple-system,sans-serif;
+    color:var(--ink); background:linear-gradient(180deg,#e8f1ff 0%,#f7faff 45%,#fff 100%);
+    display:flex; align-items:center; justify-content:center; padding:32px 16px;
+  }
+  .card { width:100%; max-width:520px; background:#fff; border:1px solid var(--line); border-radius:18px;
+          padding:32px 28px; box-shadow:0 18px 40px -28px rgba(15,23,42,.35); }
+  .brand { display:flex; align-items:center; gap:10px; margin-bottom:22px; }
+  .mark { width:34px; height:34px; border-radius:10px; background:var(--blue); color:#fff;
+          display:flex; align-items:center; justify-content:center; font-weight:700; font-size:18px; }
+  .name { font-weight:700; font-size:17px; }
+  h1 { font-size:20px; margin:0 0 10px; }
+  p { margin:0 0 12px; color:var(--muted); line-height:1.7; font-size:15px; }
+  .state { margin-top:18px; padding:14px 16px; border-radius:12px; font-size:15px; line-height:1.6; }
+  .state.work { background:#eff6ff; color:#1e3a8a; }
+  .state.bad { background:#fff7ed; color:var(--warn); }
+  .state.good { background:#ecfdf5; color:#065f46; }
+  .foot { margin-top:22px; font-size:13px; color:#94a3b8; }
+  .bar { height:4px; border-radius:4px; background:var(--line); overflow:hidden; margin-top:14px; display:none; }
+  .bar i { display:block; height:100%; width:40%; background:var(--blue); border-radius:4px;
+           animation:slide 1.1s ease-in-out infinite; }
+  @keyframes slide { 0%{transform:translateX(-60%)} 100%{transform:translateX(240%)} }
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="brand"><div class="mark">S</div><div class="name">سولينا</div></div>
+  <h1>ربط التطبيق بحسابك</h1>
+  <p>هتفتح صفحة الدخول عند الخدمة نفسها، وبعد ما تخلص هترجع لسولينا. مفيش بيانات بتتخزن عندنا من الخطوة دي.</p>
+  <div class="bar" id="bar"><i></i></div>
+  <div class="state work" id="state" role="status" aria-live="polite">بنجهّز اللينك…</div>
+  <div class="foot">لو الصفحة دي مش متوقعة، اقفلها ومتقربش اللينك تاني.</div>
+</main>
+<script>
+(function () {
+  var APP = "googlecalendar";
+  var ENDPOINT = "https://razvryvazmqvvqkzetuo.supabase.co/functions/v1/connect-exchange";
+  var state = document.getElementById("state");
+  var bar = document.getElementById("bar");
+  function say(text, kind) { state.textContent = text; state.className = "state " + (kind || "work"); }
+  function stop() { bar.style.display = "none"; }
+  var params = new URLSearchParams(window.location.search);
+  var token = (params.get("t") || "").trim();
+  if (!token) {
+    say("اللينك ده ناقص. اطلب من سولينا لينك جديد وهيتبعتلك على طول.", "bad");
+    return;
+  }
+  bar.style.display = "block";
+  var done = false;
+  var timer = setTimeout(function () {
+    if (done) return;
+    done = true; stop();
+    say("الخدمة بتأخر في الرد. اقفل الصفحة وجرّب اللينك تاني، أو اطلب من سولينا لينك جديد.", "bad");
+  }, 15000);
+
+  fetch(ENDPOINT, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ token: token, app: APP })
+  }).then(function (response) {
+    return response.json();
+  }).then(function (body) {
+    if (done) return;
+    done = true; clearTimeout(timer); stop();
+    if (body && body.ok === true && typeof body.url === "string") {
+      say("تمام، بنوديك على صفحة الدخول…", "good");
+      window.location.replace(body.url);
+      return;
+    }
+    var reason = (body && body.reason) || "unavailable";
+    var words = {
+      unknown: "اللينك ده مش معروف عندنا. اطلب لينك جديد من سولينا.",
+      used: "اللينك ده اتستخدم قبل كده، واللينك بيشتغل مرة واحدة بس. اطلب واحد جديد.",
+      expired: "اللينك ده انتهت صلاحيته، واللينك بيعيش عشر دقايق. اطلب واحد جديد.",
+      bad_token: "اللينك ده مش مظبوط. اطلب لينك جديد من سولينا.",
+      unknown_app: "التطبيق ده مش متاح للربط من الصفحة دي.",
+      unavailable: "حصلت مشكلة عندنا وإحنا بنجهّز اللينك. جرّب تاني بعد شوية."
+    };
+    say(words[reason] || words.unavailable, "bad");
+  }).catch(function () {
+    if (done) return;
+    done = true; clearTimeout(timer); stop();
+    say("مش قادر أوصل للسيرفر دلوقتي. اتأكد من النت وجرّب تاني.", "bad");
+  });
+})();
+</script>
+</body>
+</html>

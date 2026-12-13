@@ -42,3 +42,25 @@ export function notConnectedTurnReply(refused: string | undefined, skillText: st
   const text = skillText.trim();
   return /https:\/\/\S+/.test(text) ? text : connectReply(null);
 }
+
+/** The link a person taps: our own page, which exchanges a single-use token for the vendor's sign-in
+ *  URL and redirects. The vendor's domain never appears in the message he receives. */
+export function siteConnectUrl(toolkit: string, token: string): string {
+  return `https://solina.suly.cloud/connect/${encodeURIComponent(toolkit)}?t=${encodeURIComponent(token)}`;
+}
+
+/** Mints a single-use token for this user and app and returns the link that carries it, or null. */
+export async function freshSiteConnectLink(
+  supabase: { rpc: (name: string, args?: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }> } | null,
+  toolkit: string,
+  userId: string,
+): Promise<string | null> {
+  if (!supabase?.rpc || !userId.trim()) return null;
+  try {
+    const { data, error } = await supabase.rpc("suly_mint_connect_token", { p_user_id: userId, p_app: toolkit });
+    if (error || typeof data !== "string" || !data.trim()) return null;
+    return siteConnectUrl(toolkit, data.trim());
+  } catch {
+    return null;
+  }
+}
