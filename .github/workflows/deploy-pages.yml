@@ -160,25 +160,27 @@ jobs:
 
       # solina.suly.cloud serves the Solina site and nothing of the app. The app export above is
       # still built and verified, and its bundles are still archived, but none of it is published:
-      # the Pages artifact carries four pages and three forwarders, and no app route.
-      # One page per thing: / is the account, /logins the vault, /people the connections and
-      # /invites the invites, each its own file so the bottom bar is a real link and not a scroll.
-      # The forwarders stay where they are because every link the agent mints points at them:
-      # /vault and /vault-permission put a minted token on the page, /invite forwards an older
-      # ?code= link. The guard below is what keeps the app export out.
+      # the Pages artifact carries the pages under marketing/solina and no app route.
+      # One page per thing: / is the account, /logins the vault, /people the connections,
+      # /invites the invites and /contributions the contributed skills, each its own file so the
+      # bottom bar is a real link and not a scroll. The forwarders stay where they are because
+      # every link the agent mints points at them: /vault and /vault-permission put a minted token
+      # on the page, /invite forwards an older ?code= link.
+      # The list of pages is the tree, not a copy of it: a page ships by existing under
+      # marketing/solina, so adding one is a page and not an edit to this file. The guard below is
+      # what keeps the app export out.
       - name: Publish the Solina site and its forwarders
         run: |
           set -euo pipefail
           find site -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-          mkdir -p site/invite site/vault site/vault-permission site/logins site/people site/invites
-          cp marketing/solina/index.html site/index.html
-          cp marketing/solina/logins/index.html site/logins/index.html
-          cp marketing/solina/people/index.html site/people/index.html
-          cp marketing/solina/invites/index.html site/invites/index.html
-          cp marketing/solina/invite/index.html site/invite/index.html
-          cp marketing/solina/vault/index.html site/vault/index.html
-          cp marketing/solina/vault-permission/index.html site/vault-permission/index.html
-          test "$(find site -type f | wc -l)" -eq 7
+          pages="$(cd marketing/solina && find . -name index.html -type f | sed 's|^\./||' | sort)"
+          test -n "$pages"
+          while IFS= read -r page; do
+            mkdir -p "site/$(dirname "$page")"
+            cp "marketing/solina/$page" "site/$page"
+          done <<< "$pages"
+          expected="$(printf '%s\n' "$pages" | wc -l | tr -d ' ')"
+          test "$(find site -type f | wc -l)" -eq "$expected"
           test -f site/index.html
           test -f site/logins/index.html
           test -f site/people/index.html
@@ -188,6 +190,7 @@ jobs:
           test -f site/vault-permission/index.html
           test ! -d site/_expo
           test ! -f site/login.html
+          printf 'published %s pages:\n%s\n' "$expected" "$pages"
 
       - name: Record the exact bytes of this revision
         id: bytes
