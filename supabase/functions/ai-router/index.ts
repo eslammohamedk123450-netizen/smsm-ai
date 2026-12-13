@@ -8,6 +8,7 @@ import { buildAccountMemoryBlock, readAccountMemory, rememberTurn, surfaceFromRe
 import { activationOutcomeMessage, parseActivationCommand, shouldReportActivationFailure } from "../_shared/activation_command.ts";
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "../_shared/feature_flags.ts";
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
+import { inviteContextFor } from "../_shared/invite_context.ts";
 import { buildSulyIdentityContext, getGreetingAnswer, getIdentityAnswer, getSulyProductAnswer, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
 import { asksForSensitivePaste, findUnrunActionClaim, sensitivePasteReply, unrunActionReply } from "../_shared/action_claims.ts";
@@ -2768,6 +2769,9 @@ async function handleRequest(req: Request): Promise<Response> {
     ? await getFeatureContext(supabase, user.id)
     : { features: {} };
   const featureSystemContext = needsFeatureResources ? buildFeatureSystemContext(featureContext) : null;
+  // Invite and earn: the person's own link, what is left of their allowance and who came in through
+  // it, read from the same row their page reads. Only a message about inviting pays for the read.
+  const inviteSystemContext = internalBrainCall ? null : await inviteContextFor(supabase, user.id, latestUserMessage);
   // Per-user identity and what he works on were loaded above the staged block, so the staged path
   // and this one ask the same question from the same list (see `productLabels`).
   // A request for a file or about a link carries the exact tool to use, so the planner cannot answer
@@ -2799,7 +2803,7 @@ async function handleRequest(req: Request): Promise<Response> {
   }).catch(() => null);
 
   const contextBlocks = (basicChatOnly
-    ? [...personalContextBlocks, accountMemoryBlock, connectionContext, deliveryDirective, featureSystemContext, vaultChatInstruction(), egyptGrounding?.block ?? null]
+    ? [...personalContextBlocks, accountMemoryBlock, connectionContext, deliveryDirective, featureSystemContext, inviteSystemContext, vaultChatInstruction(), egyptGrounding?.block ?? null]
     : [
       ...personalContextBlocks,
       accountMemoryBlock,
@@ -2808,6 +2812,7 @@ async function handleRequest(req: Request): Promise<Response> {
       deliveryDirective,
       egyptGrounding?.block ?? null,
       featureSystemContext,
+      inviteSystemContext,
     ]).filter((block): block is string => typeof block === "string" && block.length > 0);
   if (contextBlocks.length > 0) {
     const context = contextBlocks.join("\n\n");

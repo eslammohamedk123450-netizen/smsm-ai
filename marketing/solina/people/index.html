@@ -379,7 +379,12 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
       + '<p class="fineprint" dir="rtl">بالمتابعة أنت توافق على <a href="https://suly.cloud/terms" target="_blank" rel="noopener">شروط الاستخدام</a> و<a href="https://suly.cloud/privacy" target="_blank" rel="noopener">سياسة الخصوصية</a>.</p>'
       + '</section>';
     document.getElementById('googleBtn').addEventListener('click', function () {
-      var back = location.origin + location.pathname;
+      /* The invite code rides on the return address, not only in this browser's storage: a person
+         who opens the link in a private window, or whose storage is cleared while Google is open,
+         still comes back with the code that ties their new account to the person who invited them.
+         That tie is the whole reason the link exists. */
+      var carried = parkedInvite() || inviteFromUrl();
+      var back = location.origin + location.pathname + (carried ? '?invite=' + encodeURIComponent(carried) : '');
       sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: back } }).then(function (r) {
         if (r && r.error) showNote('تعذّر بدء تسجيل الدخول. جرّب تاني.');
       });
@@ -631,7 +636,7 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
     } else if (PAGE === 'logins') {
       out += section('تسجيلات الدخول', loginRows, { plus: 'addLogin', cls: 'logins' });
     } else if (PAGE === 'invites') {
-      out += section('الدعوات', inviteSectionRows(data.invites), { plus: 'newInvite', cls: 'invites' });
+      out += section('دعوة واكسب', inviteSectionRows(data.invites), { plus: 'newInvite', cls: 'invites' });
     } else if (PAGE === 'people') {
       out += section('الناس اللي معاك', peopleRows(data), { cls: 'people' });
     }
@@ -788,83 +793,104 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
     }
   }
 
+  /* One line about the reward, in one place. While INVITE_REWARD.live is false there is no money,
+     no balance and no unit in this product: an invite is a free door into a beta, and the only thing
+     it pays back today is another person here. The day Solina is paid, this becomes true and the
+     server-side seam (suly_invite_reward_on_join) starts writing what each join earned. */
+  var INVITE_REWARD = {
+    live: false,
+    line: 'الدعوات مجانية دلوقتي. لما سولينا تبقى بفلوس، كل اللي يدخل بلينك هيتحسبلك.'
+  };
+
+  function inviteShareText(link) {
+    return 'سولينا، مساعدتك الشخصية. ادخل من اللينك ده: ' + link;
+  }
+
   function inviteSectionRows(inv) {
     /* Nothing loaded is not the same as nothing left: a failed read says so instead of showing 0. */
     if (!inv) return [noteLine('تعذّر تحميل الدعوات.')];
     var rows = [];
-    var bits = [];
-    if (inv.joined !== null && inv.joined !== undefined) bits.push(inv.joined + ' انضموا');
-    if (inv.open !== null && inv.open !== undefined) bits.push(inv.open + ' رابط مفتوح');
-    var left = (inv.left === null || inv.left === undefined) ? '—' : inv.left;
-    rows.push(
-      '<div class="row">'
-      + '<span class="li-wrap">' + GIFT + '</span>'
-      + '<span class="t" dir="rtl"><span class="k">دعوات متبقية</span>'
-      + '<span class="v">' + esc(bits.length ? bits.join(' · ') : '—') + '</span></span>'
-      + '<span class="pill">' + left + '</span>'
-      + '</div>'
-    );
-    if (S.inviteLink) {
+    var left = (inv.left === null || inv.left === undefined) ? null : inv.left;
+    var joined = inv.joined || 0;
+    var link = inv.link || (inv.code ? inviteLinkFor(inv.code) : null);
+
+    /* The link first: it is the thing a person came to this page for. */
+    if (link) {
       rows.push(
         '<div class="row">'
         + '<span class="li-wrap">' + ICONS.lock + '</span>'
-        + '<span class="t" dir="rtl"><span class="k">الرابط جاهز — ابعته لأي حد</span>'
-        + '<span class="v ltr">' + esc(S.inviteLink) + '</span></span>'
-        + '<button class="pill" data-act="copy" data-link="' + esc(S.inviteLink) + '">' + (S.inviteCopied ? 'اتنسخ' : 'انسخ') + '</button>'
+        + '<span class="t" dir="rtl"><span class="k">لينكك</span>'
+        + '<span class="v ltr">' + esc(link) + '</span></span>'
+        + '<button class="pill" data-act="copy" data-link="' + esc(link) + '">' + (S.inviteCopied ? 'اتنسخ' : 'انسخ') + '</button>'
+        + '<a class="pill" href="https://wa.me/?text=' + encodeURIComponent(inviteShareText(link)) + '" target="_blank" rel="noopener">واتساب</a>'
         + '</div>'
       );
     }
+
+    /* What is left, and how many came in. One line, two numbers. */
+    var head = [];
+    head.push(left === null ? '—' : (left === 1 ? 'دعوة واحدة فاضلة' : left + ' دعوات فاضلة'));
+    head.push(joined === 0 ? 'لسه محدش دخل' : (joined === 1 ? 'واحد دخل بلينك' : joined + ' دخلوا بلينك'));
+    rows.push(
+      '<div class="row">'
+      + '<span class="li-wrap">' + GIFT + '</span>'
+      + '<span class="t" dir="rtl"><span class="k">رصيدك</span>'
+      + '<span class="v">' + esc(head.join(' · ')) + '</span></span>'
+      + '<span class="pill">' + (left === null ? '—' : left) + '</span>'
+      + '</div>'
+    );
+
     if (S.inviteNote) rows.push(noteLine(S.inviteNote));
+
+    /* Why there is no link yet, said plainly instead of an empty page. */
+    if (!link) {
+      rows.push(noteLine(left === 0
+        ? 'مفيش دعوات على حسابك دلوقتي. الدعوات بتتفتح على دفعات، وهتلاقي لينكك هنا أول ما تتاح.'
+        : 'تعذّر تجهيز لينكك. افتح الصفحة تاني بعد شوية.'));
+    } else if (left === 0) {
+      rows.push(noteLine('استخدمت كل دعواتك. كل واحد دخل بلينك بياخد دعوات من عندنا، فالشجرة بتكبر لوحدها.'));
+    }
+
+    /* Who came in, newest first. A name and a day: nothing about them that they did not bring. */
     var list = inv.rows || [];
-    var joinedRows = [], openRows = [];
+    var joinedRows = [];
     for (var i = 0; i < list.length; i++) {
       var it = list[i];
-      if (it.joined_at) {
-        var name = it.joined_name || it.joined_email || 'حساب جديد';
-        var meta = [];
-        if (it.joined_name && it.joined_email) meta.push(it.joined_email);
-        if (it.joined_at) meta.push(stamp(it.joined_at));
-        joinedRows.push(
-          '<div class="row">'
-          + '<span class="li-wrap">' + ICONS.user + '</span>'
-          + '<span class="t" dir="rtl"><span class="k">' + esc(name) + '</span>'
-          + '<span class="v">' + esc(meta.join(' · ')) + '</span></span>'
-          + '<span class="pill">' + (it.seen_at ? 'دخل' : 'جديد') + '</span>'
-          + '</div>'
-        );
-      } else if (!it.accepted_at) {
-        var link = inviteLinkFor(it.code);
-        openRows.push(
-          '<div class="row">'
-          + '<span class="li-wrap">' + ICONS.lock + '</span>'
-          + '<span class="t" dir="rtl"><span class="k">رابط مفتوح</span>'
-          + '<span class="v ltr">' + esc(it.code) + '</span></span>'
-          + '<button class="pill" data-act="copy" data-link="' + esc(link) + '">' + (S.inviteCopied && S.inviteLink === link ? 'اتنسخ' : 'انسخ') + '</button>'
-          + '</div>'
-        );
-      }
+      if (!it.joined_at) continue;
+      var name = it.joined_name || it.joined_email || 'حساب جديد';
+      var meta = [];
+      if (it.joined_name && it.joined_email) meta.push(it.joined_email);
+      if (it.joined_at) meta.push(stamp(it.joined_at));
+      joinedRows.push(
+        '<div class="row">'
+        + '<span class="li-wrap">' + ICONS.user + '</span>'
+        + '<span class="t" dir="rtl"><span class="k">' + esc(name) + '</span>'
+        + '<span class="v">' + esc(meta.join(' · ')) + '</span></span>'
+        + '<span class="pill">' + (it.seen_at ? 'دخل' : 'جديد') + '</span>'
+        + '</div>'
+      );
     }
     if (joinedRows.length) rows = rows.concat(joinedRows);
-    if (openRows.length) rows = rows.concat(openRows);
-    if (!joinedRows.length && !openRows.length && !S.inviteNote) {
-      rows.push(noteLine('لسه محدش دخل بلينك، ومفيش روابط مفتوحة.'));
-    }
+
+    /* The reward, said honestly: not live yet, and it will be counted per join when it is. */
+    if (!INVITE_REWARD.live) rows.push(noteLine(INVITE_REWARD.line));
+
     return rows;
   }
 
+  /* The one tap that matters: make the link if the person has none, then copy it. It never mints a
+     second link - a person has one link, and the allowance is what caps how many can use it. */
   function makeInvite() {
     if (S.inviteBusy) return;
-    S.inviteBusy = true; S.inviteNote = null; S.inviteLink = null;
+    S.inviteBusy = true; S.inviteNote = null;
     var btn = document.getElementById('newInvite');
     if (btn) btn.disabled = true;
-    sb.rpc('suly_create_invite', { p_note: null }).then(function (r) {
+    sb.rpc('suly_my_invite_link').then(function (r) {
       S.inviteBusy = false;
       var row = Array.isArray(r.data) ? r.data[0] : r.data;
-      if (r.error) { S.inviteNote = 'تعذّر عمل رابط الدعوة. جرّب تاني.'; renderAccount(); return; }
+      if (r.error) { S.inviteNote = 'تعذّر تجهيز لينكك. جرّب تاني.'; renderAccount(); return; }
       if (!row || !row.code) {
-        S.inviteNote = row && row.reason === 'all_links_open'
-          ? 'كل دعواتك محجوزة في روابط لسه مفتوحة. لو واحد منهم دخل، الرصيد بيقل ويفتح مكان.'
-          : 'مبقاش عندك رصيد دعوات. الرصيد بيتجدد لما حد يدعوك.';
+        S.inviteNote = 'مفيش دعوات على حسابك دلوقتي. أول ما تتاح هتلاقي لينكك هنا.';
         renderAccount();
         return;
       }
@@ -873,7 +899,7 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
       reload();
     }).catch(function () {
       S.inviteBusy = false;
-      S.inviteNote = 'تعذّر عمل رابط الدعوة. جرّب تاني.';
+      S.inviteNote = 'تعذّر تجهيز لينكك. جرّب تاني.';
       renderAccount();
     });
   }
@@ -1687,6 +1713,14 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
         data.invites.joined = joined;
         data.invites.open = open;
         data.invites.rows = list;
+      }).catch(function () {}),
+      sb.rpc('suly_my_invite_link').then(function (r) {
+        var row = r.error ? null : (Array.isArray(r.data) ? r.data[0] : r.data);
+        if (!row || !row.code) return;
+        data.invites = data.invites || { left: null, joined: null, open: null, unseen: 0, rows: [] };
+        data.invites.code = row.code;
+        data.invites.link = inviteLinkFor(row.code);
+        if (row.reason === 'no_invites') data.invites.left = 0;
       }).catch(function () {}),
       sb.rpc('suly_connection_requests_self').then(function (r) {
         if (r.error || !Array.isArray(r.data)) return;
