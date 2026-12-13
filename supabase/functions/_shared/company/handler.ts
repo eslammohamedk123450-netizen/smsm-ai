@@ -194,7 +194,16 @@ export async function handleCompanyRequest(input: {
       return { status: 202, body: { task: queued } };
     }
 
-    const task = await runCompanyTask({
+    // The same key, the same order - in this path too. A preview and a queue
+    // that disagree about a retry would disagree about the day book as well.
+    const inlineKey = normalizeIdempotencyKey(body.idempotencyKey);
+    const inlineId = inlineKey ? await taskIdForKey(inlineKey) : "";
+    if (inlineId) {
+      const known = (await store.listTasks(userId, 50)).find((candidate) => candidate.id === inlineId);
+      if (known) return { status: 200, body: { task: known } };
+    }
+
+    const finished = await runCompanyTask({
       company,
       objective,
       userId,
@@ -219,6 +228,7 @@ export async function handleCompanyRequest(input: {
       },
     });
 
+    const task = inlineId ? { ...finished, id: inlineId } : finished;
     await store.saveTask(userId, task);
     if (input.writeDaybook) {
       await input.writeDaybook({ company, task, userId, at: clock() });

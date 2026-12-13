@@ -27,6 +27,7 @@ import { buildDailyReport } from "../supabase/functions/_shared/company/report.t
 import { normalizedTime, resumeSchedule, stopSchedule } from "../supabase/functions/_shared/company/schedules.ts";
 import type { CompanySchedule } from "../supabase/functions/_shared/company/schedules.ts";
 import { addEmployeeSkill, hireEmployee, suggestEmployees } from "../supabase/functions/_shared/company/hiring.ts";
+import { handleCompanyRequest } from "../supabase/functions/_shared/company/handler.ts";
 import { runCompanyTask } from "../supabase/functions/_shared/company/run.ts";
 import type { CompanyRunDeps } from "../supabase/functions/_shared/company/run.ts";
 import { createMemoryBoard } from "../supabase/functions/_shared/agent_team/board.ts";
@@ -249,6 +250,21 @@ async function page(empty: boolean, scroll: number, open: string, fresh: boolean
   return new Response(injected, { headers: { "Content-Type": "text/html; charset=utf-8" } });
 }
 
+/** The handler's view of one preview company, backed by the in-memory world. */
+function previewStore(world: World) {
+  return {
+    loadCompany: async () => world.company,
+    saveCompany: async (_userId: string, company: typeof world.company) => { world.company = company; },
+    listTasks: async (_userId: string, limit: number) => world.tasks.slice(0, limit),
+    // Saving the same task twice is one task, as the table's primary key makes it.
+    saveTask: async (_userId: string, task: (typeof world.tasks)[number]) => {
+      const at = world.tasks.findIndex((existing) => existing.id === task.id);
+      if (at >= 0) world.tasks[at] = task;
+      else world.tasks.unshift(task);
+    },
+  };
+}
+
 async function api(request: Request): Promise<Response> {
   const body = await request.json().catch(() => ({}));
   const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), {
@@ -402,15 +418,25 @@ async function api(request: Request): Promise<Response> {
       ? worlds.get(body.companyId)
       : current()) ?? null;
     if (!world) return json({ error: "اعمل الشركة الأول." }, 400);
-    const task = await runCompanyTask({
-      company: world.company,
-      objective: String(body.objective ?? ""),
+    // The order goes through the same handler the deployed function uses, so
+    // what this preview proves is the path that ships: routing, the day book
+    // write, the idempotency key and the reviewer's refusal all come from that
+    // one place. A preview that runs its own path teaches the wrong thing.
+    const response = await handleCompanyRequest({
+      body,
       userId: "preview-user",
-      deps: previewDeps(world.company.name),
+      store: previewStore(world),
+      runDepartment: async (input) => {
+        const outcome = await previewDeps(world.company.name).runMember({
+          member: { id: `dept:${input.departmentKey}`, name: input.departmentKey, persona: "", tools: [] } as never,
+          slot: { slotKey: input.departmentKey, brief: input.brief } as never,
+        });
+        return { content: outcome.content, calls: outcome.calls };
+      },
+      now: () => new Date().toISOString(),
+      writeDaybook: async ({ company, task }) => { recordTask(company, task); },
     });
-    world.tasks.unshift(task);
-    recordTask(world.company, task);
-    return json({ task });
+    return json(response.body, response.status);
   }
 
   return json({ error: "action غير معروف" }, 400);
