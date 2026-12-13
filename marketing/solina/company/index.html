@@ -424,7 +424,6 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
     return sb.auth.getSession().then(function (result) {
       var session = result && result.data ? result.data.session : null;
       var token = session ? session.access_token : '';
-      if (!token) return Promise.reject(new Error('الجلسة مش موجودة. سجّل دخول تاني.'));
       return fetch(CFG.url + '/functions/v1/company', {
         method: 'POST',
         headers: {
@@ -447,11 +446,8 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
     render();
   }
 
-  /* Our own sentences are Arabic; a provider's are not. If what came back has no Arabic in it, it is
-     not something written for this page, so it never gets printed - the generic line does instead. */
   function fail(error) {
-    var m = error && error.message ? String(error.message) : '';
-    S.error = /[\u0600-\u06FF]/.test(m) ? m : 'مش عارف أكمل دلوقتي. جرّب تاني.';
+    S.error = error && error.message ? error.message : String(error);
     S.busy = false;
     render();
   }
@@ -1057,7 +1053,6 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
     else renderSignIn();
   }
 
-  var booted = false;
   sb.auth.getSession().then(function (result) {
     var session = result && result.data ? result.data.session : null;
     if (!session) { renderSignIn(); return; }
@@ -1077,20 +1072,8 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       sb.auth.signOut().then(function () { location.reload(); });
     });
     document.body.setAttribute('data-signed-in', '1');
-    booted = true;
     loadState();
   }).catch(function () { renderSignIn(); });
-
-  /* This page used to check the session once at load and never again, so a session that arrived a
-     moment later - a sign-in finishing, a token refreshed in another tab - left it showing a
-     signed-out page while the rest of the site knew better. Same session, same storage, one opinion. */
-  sb.auth.onAuthStateChange(function (event, session) {
-    if (event === 'SIGNED_IN' && session && booted) {
-      document.body.setAttribute('data-signed-in', '1');
-      loadState();
-    }
-    if (event === 'SIGNED_OUT') { renderSignIn(); }
-  });
 })();
 
 </script>

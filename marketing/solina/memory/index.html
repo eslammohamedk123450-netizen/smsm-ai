@@ -217,9 +217,6 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
 .sheet .row[aria-current="page"] .k{font-weight:600;color:var(--accent)}
 .fineprint a{color:#5C403E;text-decoration:underline;text-underline-offset:2px}
 .whatline{font-size:15px;line-height:1.7;color:var(--ink);margin:0 0 8px;padding:0 var(--pad);text-align:left}
-.tgcode{display:block;font:600 26px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.18em;color:var(--ink);text-align:center;padding:6px 0 2px}
-.tgpanel{flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:0 var(--pad) 14px}
-.tgpanel .fineprint{margin:0;padding:0;text-align:center}
 </style>
 </head>
 <body data-page="memory">
@@ -288,11 +285,6 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
     gateNote: null,    /* the refusal line the invite wall is showing */
     gateCode: null,    /* the code the wall tried, kept so it stays in the field */
     gateBusy: false,
-    tgCode: null,      /* the code this screen is showing, once the server made one */
-    tgCodeUntil: '',   /* its expiry as a clock time */
-    tgBusy: false,
-    tgState: null,     /* { active, until } from the server, or null until asked */
-    tgStateBusy: false,
     invites: null,     /* { left, joined, open, unseen, rows } once loaded */
     inviteLink: null,  /* the link just made, waiting to be copied */
     inviteNote: null,  /* what the invites section is saying */
@@ -578,9 +570,6 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
     var meta = (session && session.user && session.user.user_metadata) || {};
     var email = (session && session.user && session.user.email) || null;
     var tg = data.tg || {};
-    /* The account page asks once whether a code is still live, so a refresh can say how long
-       is left instead of pretending there is nothing to show. */
-    if (PAGE === 'account' && !tg.linked) loadTgCodeState();
 
     var CLOCK = '<svg class="li" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.6"/><path d="M12 7.6v4.9l3.1 1.9"/></svg>';
 
@@ -591,39 +580,19 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
       + '<span class="t" dir="rtl"><span class="k">تيليجرام</span>'
       + (tg.linked
           ? valueLine(tg.username ? '@' + tg.username : (tg.first_name || 'مرتبط'))
-          : '<span class="v">اربط تيليجرام عشان تكلم سولينا من هناك</span>')
+          : '<span class="v">غير مربوط</span>')
       + '</span>'
-      + (tg.linked ? ICONS.chev : '<span class="pill">اربط</span>')
+      + (tg.linked ? ICONS.chev : '<span class="pill">إضافة</span>')
       + '</button>'
     );
     if (S.open === 'tg') {
-      var tgPanel = '';
-      if (tg.linked) {
-        tgPanel = S.confirm
+      contactRows.push('<div class="panel" dir="rtl">'
+        + (S.confirm
           ? '<span class="q">تفصل تيليجرام عن حسابك؟</span>'
-            + '<span class="fineprint" dir="rtl">مش هيوصلنا حاجة من تيليجرام لحد ما تربطه تاني.</span>'
             + '<button class="danger" data-act="tgunlink">تأكيد الفصل</button>'
             + '<button data-act="cancel" data-i="tg">إلغاء</button>'
-          : '<button class="danger" data-act="tgfask">فصل تيليجرام</button>';
-      } else if (S.tgCode) {
-        /* The code is the whole point of this panel: big enough to read off one screen and type on
-           another, with its expiry in words and the one instruction. */
-        tgPanel = '<span class="q">كود الربط</span>'
-          + '<span class="tgcode" dir="ltr">' + esc(S.tgCode) + '</span>'
-          + (S.tgCodeUntil ? '<span class="fineprint" dir="rtl">صالح لحد ' + esc(S.tgCodeUntil) + '</span>' : '')
-          + '<span class="fineprint" dir="rtl">ابعت الكود ده لسولينا في تيليجرام.</span>'
-          + '<a class="pill" href="https://t.me/' + BOT + '" target="_blank" rel="noopener">افتح تيليجرام</a>';
-      } else if (S.tgBusy) {
-        tgPanel = '<span class="fineprint" dir="rtl">بجهّز كود…</span>';
-      } else if (S.tgState && S.tgState.active) {
-        tgPanel = '<span class="fineprint" dir="rtl">الكود صالح لحد ' + esc(S.tgState.until) + '</span>'
-          + '<button data-act="tgmint">اعمل كود جديد</button>';
-      } else {
-        tgPanel = '<button data-act="tgmint">اعمل كود</button>';
-      }
-      /* Linked keeps the row layout it had; the code panel stacks, because a code and its
-         expiry read badly side by side. */
-      contactRows.push('<div class="panel' + (tg.linked ? '' : ' tgpanel') + '" dir="rtl">' + tgPanel + '</div>');
+          : '<button class="danger" data-act="tgfask">فصل الحساب</button>')
+        + '</div>');
     }
     if (S.note && S.noteAt === 'contact') contactRows.push(noteLine(S.note));
     contactRows.push(
@@ -711,12 +680,8 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
     /* --- telegram --- */
     var tgRow = root.querySelector('[data-act="tg"]');
     if (tgRow) tgRow.addEventListener('click', function () {
-      S.confirm = false;
-      S.open = S.open === 'tg' ? null : 'tg';
-      renderAccount();
-      /* Not linked: the row opens the code panel, and if there is no live code it makes one, so
-         linking starts with one tap rather than three. */
-      if (S.open === 'tg' && !tg.linked && !S.tgCode && !(S.tgState && S.tgState.active)) mintLinkCode();
+      if (!tg.linked) { window.open('https://t.me/' + BOT, '_blank', 'noopener'); return; }
+      S.open = S.open === 'tg' ? null : 'tg'; S.confirm = false; renderAccount();
     });
 
     /* --- name --- */
@@ -749,7 +714,6 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
         if (act === 'del') { deleteSlot(i); }
         if (act === 'update') { updateSlot(i); }
         if (act === 'tgfask') { S.confirm = true; renderAccount(); }
-        if (act === 'tgmint') { mintLinkCode(); }
         if (act === 'tgunlink') { unlinkTelegram(); }
         if (act === 'askyes') { answerAsk(el.getAttribute('data-id'), true); }
         if (act === 'askno') { answerAsk(el.getAttribute('data-id'), false); }
@@ -1765,56 +1729,11 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
     }).catch(function () { S.note = 'تعذّر الحذف.'; S.noteAt = 'vault'; renderAccount(); });
   }
 
-  /* ---------------- telegram link code ---------------- */
-  /* Six characters, read off this screen and typed in the bot chat. The code itself is the
-     server's; this page only shows it, and the server decides when it dies. */
-  function clockAr(iso) {
-    if (!iso) return '';
-    var d = new Date(iso);
-    if (isNaN(d.getTime())) return '';
-    var two = function (n) { return (n < 10 ? '0' : '') + n; };
-    var digits = '٠١٢٣٤٥٦٧٨٩';
-    var ar = function (s) { return s.replace(/[0-9]/g, function (c) { return digits[+c]; }); };
-    return ar(two(d.getHours())) + ':' + ar(two(d.getMinutes()));
-  }
-
-  function loadTgCodeState() {
-    if (S.tgStateBusy || S.tgState !== null) return;
-    S.tgStateBusy = true;
-    sb.rpc('suly_telegram_link_code_state').then(function (r) {
-      S.tgStateBusy = false;
-      var row = r && !r.error ? (Array.isArray(r.data) ? r.data[0] : r.data) : null;
-      S.tgState = row && row.active ? { active: true, until: clockAr(row.expires_at) } : { active: false };
-      if (S.open === 'tg') renderAccount();
-    }).catch(function () {
-      S.tgStateBusy = false;
-      S.tgState = { active: false };
-    });
-  }
-
-  function mintLinkCode() {
-    S.tgBusy = true; S.note = null; renderAccount();
-    sb.rpc('suly_telegram_link_code_create').then(function (r) {
-      S.tgBusy = false;
-      var row = r && !r.error ? (Array.isArray(r.data) ? r.data[0] : r.data) : null;
-      if (!row || !row.code) {
-        S.note = 'مش قادر أعمل كود دلوقتي. جرّب تاني.'; S.noteAt = 'contact'; renderAccount(); return;
-      }
-      S.tgCode = String(row.code);
-      S.tgCodeUntil = clockAr(row.expires_at);
-      S.tgState = { active: true, until: S.tgCodeUntil };
-      renderAccount();
-    }).catch(function () {
-      S.tgBusy = false;
-      S.note = 'مش قادر أعمل كود دلوقتي. جرّب تاني.'; S.noteAt = 'contact'; renderAccount();
-    });
-  }
-
   function unlinkTelegram() {
     sb.rpc('suly_telegram_unlink_self').then(function (r) {
       S.open = null; S.confirm = false;
       if (r.error) { S.note = 'تعذّر الفصل. جرّب تاني.'; S.noteAt = 'contact'; renderAccount(); return; }
-      S.note = 'اتفصل تيليجرام. دوس على الصف عشان تربطه تاني.'; S.noteAt = 'contact'; reload();
+      S.note = 'اتفصل تيليجرام.'; S.noteAt = 'contact'; reload();
     }).catch(function () { S.note = 'تعذّر الفصل.'; S.noteAt = 'contact'; renderAccount(); });
   }
 
