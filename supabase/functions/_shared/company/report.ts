@@ -18,6 +18,8 @@
  */
 
 import type { DayBook, DeskStatus, OrderStatus } from "./daybook.ts";
+import { capLine, spendBlocked } from "./spend.ts";
+import type { SpendState } from "./spend.ts";
 
 /** The page's order words. Kept in step with the page by a test. */
 export const ORDER_WORDS: Record<OrderStatus, string> = {
@@ -51,6 +53,8 @@ export type DailyReport = {
   needsHim: string[];
   /** True when the day was too long for one message and details were dropped. */
   shortened: boolean;
+  /** True when the day's spend cap stopped the company, with the line that says so. */
+  capped: boolean;
 };
 
 function clean(text: string | null | undefined): string {
@@ -104,7 +108,12 @@ function orderBlock(order: DayBook["orders"][number], withWork: boolean): string
   return [head, ...desks].join("\n");
 }
 
-function compose(day: DayBook, withWork: boolean): string {
+function capNote(spend?: SpendState): string | null {
+  if (!spend) return null;
+  return spendBlocked(spend) ? capLine(spend) : null;
+}
+
+function compose(day: DayBook, withWork: boolean, spend?: SpendState): string {
   const lines: string[] = [`تقرير الشركة · ${day.day}`, day.headline];
   if (day.orders.length) lines.push("", ...day.orders.map((order) => orderBlock(order, withWork)).join("\n\n").split("\n"));
   else lines.push("", "مفيش أمر دخل الشركة النهاردة، ومفيش قسم اشتغل.");
@@ -116,6 +125,8 @@ function compose(day: DayBook, withWork: boolean): string {
     lines.push("", "محتاج قرارك:");
     for (const order of waiting) lines.push(`- ${clean(order.objective)} — ${clean(order.managerNote)}`);
   }
+  const capped = capNote(spend);
+  if (capped) lines.push("", capped);
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
@@ -126,20 +137,21 @@ function compose(day: DayBook, withWork: boolean): string {
  * then the desks of the orders it can fit, and says so - it never drops a
  * reviewer's reason, because that is the part he has to act on.
  */
-export function buildDailyReport(day: DayBook): DailyReport {
+export function buildDailyReport(day: DayBook, options: { spend?: SpendState } = {}): DailyReport {
   const title = `تقرير الشركة · ${day.day}`;
+  const capped = !!capNote(options.spend);
   const needsHim = day.orders
     .filter((order) => order.status === "triage")
     .map((order) => `${clean(order.objective)} — ${clean(order.managerNote)}`);
 
-  const full = compose(day, true);
+  const full = compose(day, true, options.spend);
   if (full.length <= REPORT_LIMIT) {
-    return { day: day.day, title, headline: day.headline, text: full, needsHim, shortened: false };
+    return { day: day.day, title, headline: day.headline, text: full, needsHim, shortened: false, capped };
   }
 
-  const compact = compose(day, false);
+  const compact = compose(day, false, options.spend);
   if (compact.length <= REPORT_LIMIT) {
-    return { day: day.day, title, headline: day.headline, text: compact, needsHim, shortened: true };
+    return { day: day.day, title, headline: day.headline, text: compact, needsHim, shortened: true, capped };
   }
 
   // Still too long: keep the headline, the stopped desks and the decision he
@@ -165,6 +177,8 @@ export function buildDailyReport(day: DayBook): DailyReport {
     kept.push("", "محتاج قرارك:");
     for (const order of waiting) kept.push(`- ${clean(order.objective)} — ${clean(order.managerNote)}`);
   }
+  const cappedNote = capNote(options.spend);
+  if (cappedNote) kept.push("", cappedNote);
   const text = kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
-  return { day: day.day, title, headline: day.headline, text, needsHim, shortened: true };
+  return { day: day.day, title, headline: day.headline, text, needsHim, shortened: true, capped };
 }

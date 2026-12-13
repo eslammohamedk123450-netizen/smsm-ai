@@ -111,6 +111,7 @@ function report(overrides: Partial<DailyReport> = {}): DailyReport {
     text: "تقرير الشركة · 2026-12-13\nالنهاردة 1 أمر، 1 خلص.",
     needsHim: [],
     shortened: false,
+    capped: false,
     ...overrides,
   };
 }

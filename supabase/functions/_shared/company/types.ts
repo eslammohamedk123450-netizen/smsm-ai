@@ -68,6 +68,8 @@ export type Company = {
   /** Who keeps two departments off the same sentence. */
   coordinator: CompanyOfficer;
   departments: Department[];
+  /** What the company may spend in a day before it stops. Absent means the default. */
+  dailyCap?: number;
   createdAt: string;
 };
 
