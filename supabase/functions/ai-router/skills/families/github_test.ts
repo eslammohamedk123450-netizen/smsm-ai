@@ -160,12 +160,27 @@ Deno.test("github.search_repos sends the words and a bounded page through the na
   assertEquals(data.repos[0].private, true);
 });
 
-Deno.test("github.search_repos refuses an empty query and calls nothing", async () => {
-  const h = harness({});
-  const result = await runSkill("github.search_repos", { q: "   " }, h.ctx);
-  assertEquals(result.ok, false);
-  assertEquals(result.refused, "no_query");
-  assertEquals(h.calls.length, 0);
+Deno.test("github.search_repos with no words answers his own repos, newest first", async () => {
+  // «هات آخر ريبو ليا» carries no search word. The tool used to refuse it (no_query) while his GitHub
+  // was connected, and the turn ended in "I stopped" (13 Dec 01:13, request fa2aa535).
+  const h = harness({
+    GITHUB_GET_THE_AUTHENTICATED_USER: () => ({ login: "eslammohamedk123450-netizen" }),
+    GITHUB_SEARCH_REPOSITORIES: () => ({
+      items: [
+        { ...REPO_PAYLOAD, full_name: "eslammohamedk123450-netizen/old-one", updated_at: "2026-01-02T00:00:00Z" },
+        { ...REPO_PAYLOAD, full_name: "eslammohamedk123450-netizen/newest-one", updated_at: "2026-12-13T00:00:00Z" },
+      ],
+    }),
+  });
+  const result = await runSkill("github.search_repos", {}, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  const search = executeCall(h.calls, "GITHUB_SEARCH_REPOSITORIES");
+  assert(search, "the search must run for his own repos too");
+  assertEquals(argsOf(search).q, "user:eslammohamedk123450-netizen");
+  const lines = result.text.split("\n");
+  assert(lines[0].includes("آخر ريبوهاتك"), `the heading says whose repos: ${lines[0]}`);
+  assert(lines[1].includes("newest-one"), `the newest repo comes first: ${lines[1]}`);
+  assert(lines[1].includes("2026-12-13"), `the line carries the last update: ${lines[1]}`);
 });
 
 Deno.test("github.read_file decodes the base64 GitHub answers with and returns the text", async () => {

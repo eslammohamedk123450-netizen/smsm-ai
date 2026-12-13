@@ -105,11 +105,12 @@ function positiveInt(value: unknown): number | null {
   return Math.trunc(number);
 }
 
-function repoLine(repo: RepoSummary): string {
+function repoLine(repo: RepoSummary, withDate = false): string {
   const visibility = repo.private ? "خاص" : "عام";
   const stars = repo.stars === null ? "" : ` — ${repo.stars} نجمة`;
   const description = repo.description ? ` — ${repo.description}` : "";
-  return `- ${repo.fullName || "(بدون اسم)"} (${visibility}${stars})${description}`;
+  const updated = withDate && repo.updatedAt ? ` — آخر تحديث ${repo.updatedAt.slice(0, 10)}` : "";
+  return `- ${repo.fullName || "(بدون اسم)"} (${visibility}${stars})${description}${updated}`;
 }
 
 function issueLine(issue: IssueSummary): string {
@@ -162,17 +163,32 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     tier: "act",
     toolPath: "github:GITHUB_SEARCH_REPOSITORIES",
     props: {
-      q: str("كلمة البحث بصيغة GitHub، زي smsm-ai أو user:eslammohamedk123450-netizen"),
+      q: str("كلمة البحث بصيغة GitHub، زي smsm-ai أو user:eslammohamedk123450-netizen. سيبها فاضية لو السؤال عن ريبوهاته هو."),
       per_page: int("عدد النتائج (1-30)"),
     },
-    required: ["q"],
+    required: [],
     source: "supabase/functions/ai-router/skills/lib/github_rest.ts#GITHUB_ROUTES",
     status: "ported_needs_key",
     needs: ["a connected GitHub account"],
     notes: "قراءة فقط: تعمل لوحدها. البحث على كل GitHub، ولو عايز ريبوهاته بس يضيف user:اسم الحساب.",
     run: async (input, ctx) => {
-      const query = String(input.q ?? "").trim();
-      if (!query) return fail("محتاج الكلمة اللي أدور بيها.", "no_query");
+      // «هات آخر ريبو ليا» has no search word in it, and it does not need one: the answer is his own
+      // repositories, newest first. Asking for a query he never said made the tool unusable for the
+      // question he actually asks (13 Dec 01:13: whoami worked, the search was refused, and he got
+      // "I stopped" instead of a repository).
+      let query = String(input.q ?? "").trim();
+      const mine = query.length === 0;
+      if (mine) {
+        let who: unknown;
+        try {
+          who = await runGithubTool(ctx as GithubContext, "GITHUB_GET_THE_AUTHENTICATED_USER", {});
+        } catch (error) {
+          return refusal(error);
+        }
+        const login = identityOf(who).login;
+        if (!login) return fail("الحساب المتصل مش راجع باسم حساب، فمش هخمّن ريبوهات مين. جرّب تاني بعد شوية.", "unknown_account");
+        query = `user:${login}`;
+      }
       let payload: unknown;
       try {
         payload = await runGithubTool(ctx as GithubContext, "GITHUB_SEARCH_REPOSITORIES", {
@@ -182,15 +198,19 @@ export const GITHUB_SKILLS: SkillSpec[] = [
       } catch (error) {
         return refusal(error);
       }
-      const repos = recordList(payload, ["items", "repositories", "repos", "result"]).map(normalizeRepo)
+      const found = recordList(payload, ["items", "repositories", "repos", "result"]).map(normalizeRepo)
         .filter((repo) => repo.fullName);
+      // Newest first, because "last" is what he asked for and GitHub's default order is best match.
+      const repos = mine
+        ? [...found].sort((left, right) => (right.updatedAt ?? "").localeCompare(left.updatedAt ?? ""))
+        : found;
       const head = repos.length === 0
-        ? `مفيش ريبو ظهر لـ «${query}».`
-        : `لقيت ${repos.length} ريبو لـ «${query}».`;
+        ? (mine ? "مفيش ريبوهات ظاهرة على الحساب المتصل." : `مفيش ريبو ظهر لـ «${query}».`)
+        : (mine ? `آخر ريبوهاتك على GitHub:` : `لقيت ${repos.length} ريبو لـ «${query}».`);
       return {
         ok: true,
-        text: repos.length === 0 ? head : `${head}\n${repos.map(repoLine).join("\n")}`,
-        data: { query, repos },
+        text: repos.length === 0 ? head : `${head}\n${repos.map((repo) => repoLine(repo, mine)).join("\n")}`,
+        data: { query, repos, mine },
       };
     },
   },

@@ -4942,7 +4942,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         return await executeToolImplementation(tool, input);
       }
       if (!validateToolInput(registeredTool, input)) {
-        throw new Error("tool_not_registered_or_invalid_input");
+        // The tool exists and the input is wrong, which is a different thing from a tool that does not
+        // exist. Saying "not registered" told the planner nothing it could act on: on 13 Dec it called
+        // github.search_repos with no arguments, got that sentence, called it again the same way, and
+        // the turn ended in "I stopped" while his GitHub was connected all along.
+        throw new Error(`tool_input_invalid:${tool}:${missingToolFields(registeredTool, input).join(",") || "shape"}`);
       }
       if (registeredTool.effect !== "write" || !internalBrainCall || !agentJobId || !agentWorkerId || !agentWorkerAttempt) {
         return await executeToolImplementation(tool, input);
@@ -6883,8 +6887,17 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: sentence, code: "unhandled_router_error" }, 500, req);
   }
 });
+/** Which required fields a tool call left out, so the planner can fix the call instead of repeating it. */
+function missingToolFields(tool: { inputSchema?: Record<string, unknown> }, input: Record<string, unknown>): string[] {
+  const required = Array.isArray(tool.inputSchema?.required) ? tool.inputSchema!.required as unknown[] : [];
+  return required.filter((key): key is string => typeof key === "string" && input[key] === undefined);
+}
+
 /** Did a read actually bring something back? An empty mailbox keeps the surface open. */
 function connectorReadLanded(tool: string, result: unknown): boolean {
+  // Who the account is, or whether it is connected, is not a read of the person's data: hiding the
+  // real read tools after it is how «هات آخر ريبو ليا» lost its search tool right after whoami.
+  if (/(?:whoami|status|connect)/i.test(tool)) return false;
   const record = result as { data?: { records?: unknown; messages?: unknown; threads?: unknown }; result?: { records?: unknown }; ok?: boolean } | null;
   const records = record?.data?.records ?? record?.result?.records;
   if (Array.isArray(records)) return records.length > 0;
@@ -6895,6 +6908,7 @@ function connectorReadLanded(tool: string, result: unknown): boolean {
 
 /** A read tool for the same service: the connector read, or the typed executor's own tools. */
 function sameServiceReadTool(name: string, toolkit: string | null): boolean {
+  if (/(?:whoami|status|connect)/i.test(name)) return false;
   if (name === "connected_app.read" || name === "connected_app.read_multiple") return true;
   if (!toolkit) return false;
   if (!name.startsWith(`${toolkit}.`)) return false;

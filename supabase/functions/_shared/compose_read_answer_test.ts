@@ -57,6 +57,26 @@ Deno.test("a year in a newsletter is not a code, and no code is said plainly", (
   assert(answer.includes("مافيش فيهم كود"), `say there is no code: ${answer}`);
 });
 
+Deno.test("a CI notification that says verify is not a code", () => {
+  // 13 Dec: «Edge» was handed to him as his verification code, read out of a GitHub CI notification.
+  // The loose word "verify" made a run name into a code mail, and [A-Z0-9] with the case-insensitive
+  // flag matched an ordinary word. A code mail says code, passcode, otp, كود or رمز, and a code
+  // carries a digit.
+  const subject = "Run failed: Verify Edge Function deployment artifacts - release/v1 (383c583)";
+  const body = "Verify Edge Function deployment artifacts workflow run";
+  assertEquals(findCode(body, subject), null, "a run name is not a code");
+  assertEquals(
+    findCode("Your one-time code is 481920. It expires in 10 minutes.", "Your verification code"),
+    "481920",
+    "a mail that says code still reads",
+  );
+  assertEquals(
+    findCode("Enter 739201 to confirm your sign-in.", "Sign-in to your account"),
+    "739201",
+    "a sign-in mail that says confirm with digits still reads",
+  );
+});
+
 Deno.test("Arabic counts are counts, not numbers with a singular noun", () => {
   assertEquals(counted(1, "رسالة"), "رسالة واحدة");
   assertEquals(counted(2, "رسالة"), "رسالتين");

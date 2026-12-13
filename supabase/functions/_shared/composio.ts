@@ -340,13 +340,28 @@ export function readText(raw: string, limit: number): string {
  */
 export function findCode(raw: string, subject = ""): string | null {
   const text = String(raw ?? "");
-  const named = /(?:code|رمز|كود|otp|verification|verify|تأكيد|تحقق)/iu.test(`${subject} ${text}`);
-  if (!named) return null;
-  const near = /(?:code|رمز|كود|otp|verification|verify|تأكيد|تحقق)[^0-9A-Za-z\u0621-\u064a]{0,40}([0-9\u0660-\u0669]{4,8}|[A-Z0-9]{4,8}\b)/iu.exec(text);
+  const subjectText = String(subject ?? "");
+  // A mail is about a code only when it says so with the word for a code. "Verify Edge Function
+  // deployment artifacts" is a CI notification, not a code: on 13 Dec 01:15 the loose word "verify"
+  // let a run name through and she handed him «Edge» as his code.
+  const saysCode = /\b(?:code|passcode|otp)\b|(?:verification|security|login|one[- ]time)\s+code|كود|رمز/iu.test(`${subjectText} ${text}`);
+  // Sign-in mails often say "enter 739201 to confirm your sign-in" and never use the word code. The
+  // confirm words plus a bare five-to-eight digit token is a code mail; a year or a price is not.
+  const bareDigits = /(?:^|[^0-9])([0-9\u0660-\u0669]{5,8})(?:[^0-9]|$)/u.exec(text)?.[1] ?? null;
+  const saysConfirm = /(?:sign[ -]?in|log[ -]?in|confirm|verify your|تأكيد|تحقق|الدخول)/iu.test(`${subjectText} ${text}`);
+  if (!saysCode && !(saysConfirm && bareDigits)) return null;
+  // A code carries a digit. With the case-insensitive flag, [A-Z0-9] matched ordinary words, which is
+  // how "Edge" became a code; the lookahead keeps the letter tolerance and drops the words.
+  const candidate = /(?=[A-Za-z0-9]{4,8}(?:[^A-Za-z0-9]|$))(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{4,8}/u;
+  const near = /(?:code|passcode|otp|كود|رمز)[^0-9A-Za-z\u0621-\u064a]{0,40}([0-9\u0660-\u0669]{4,8}|(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{4,8})/iu.exec(text);
   if (near?.[1]) return near[1];
-  // The word is in the mail and the number stands alone in the body: that number is the code.
-  const bare = /(?:^|[^0-9])([0-9\u0660-\u0669]{4,8})(?:[^0-9]|$)/u.exec(text);
-  return bare?.[1] ?? null;
+  // The word is in the mail and a digit-bearing token stands alone in the body: that token is the code.
+  if (!saysCode && bareDigits) return bareDigits;
+  const tokens = text.split(/[^A-Za-z0-9]+/u).filter(Boolean);
+  for (const token of tokens) {
+    if (candidate.test(token)) return token;
+  }
+  return null;
 }
 
 /** The rows the composed answer was written from, for the bounded content-summary step. */
