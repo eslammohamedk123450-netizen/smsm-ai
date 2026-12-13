@@ -1,19 +1,15 @@
 // The connected-account path for the GitHub skills.
 //
-// His own connected GitHub account is the only credential these skills use. There is no shared
-// deployment token and no fallback: when the account is not connected the skill refuses in words,
-// so nothing he asks for can land in a repository that is not his.
+// His own GitHub account is the only credential these skills use: our own app, installed on the
+// repositories he ticked, with the token we stored in Vault when he authorized it. There is no
+// shared deployment token and no fallback, so nothing he asks for can land in a repository that is
+// not his.
 //
 // The tool that runs is named by the skill (`GITHUB_LIST_REPOSITORY_ISSUES`), never chosen by a
-// model from a natural-language description, and `runComposioTool` refuses any slug outside the
-// reviewed list in `_shared/composio.ts`. Merging, releasing, forking, deleting a branch and
-// changing repository settings have no slug there at all.
-import {
-  isComposioAccountActive,
-  listComposioAccounts,
-  readComposioApiKey,
-  runComposioTool,
-} from "../../../_shared/composio.ts";
+// model from a natural-language description, and `githubRequestFor` has a route only for the
+// reviewed actions. Merging, releasing, forking, deleting a branch and changing repository settings
+// have no route at all.
+import { readGithubConnection, runGithubRest } from "./github_rest.ts";
 
 export type GithubFailure =
   | "not_connected"
@@ -33,35 +29,16 @@ export interface GithubContext {
   userId?: string;
 }
 
-type RpcClient = { rpc?: (name: string) => Promise<{ data: unknown; error: unknown }> };
+type RpcClient = { rpc?: (name: string, args?: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }> };
 
-async function apiKeyFor(ctx: GithubContext): Promise<string> {
-  const supabase = ctx.supabase as RpcClient | null | undefined;
-  if (!supabase?.rpc) throw new GithubError("no_connection_service");
-  try {
-    return await readComposioApiKey(supabase as { rpc: Function });
-  } catch {
-    throw new GithubError("no_connection_service");
-  }
-}
-
-/** True when this person has exactly one active GitHub connection. */
+/** True when this person has an active GitHub connection of ours. */
 export async function githubConnection(ctx: GithubContext): Promise<{ connected: boolean; accounts: number }> {
-  const supabase = ctx.supabase as RpcClient | null | undefined;
-  if (!supabase?.rpc) return { connected: false, accounts: 0 };
-  let apiKey: string;
-  try {
-    apiKey = await apiKeyFor(ctx);
-  } catch {
-    return { connected: false, accounts: 0 };
-  }
-  const accounts = await listComposioAccounts(apiKey, String(ctx.userId ?? ""), "github");
-  const active = accounts.filter((account) => isComposioAccountActive(account));
-  return { connected: active.length === 1, accounts: active.length };
+  const connection = await readGithubConnection(ctx.supabase as RpcClient | null | undefined, String(ctx.userId ?? ""));
+  return { connected: connection.ok, accounts: connection.ok ? 1 : 0 };
 }
 
 /**
- * Executes one named GitHub tool on this person's connected account.
+ * Executes one reviewed GitHub action on this person's connected account.
  * Throws GithubError so a skill can turn each failure into its own sentence.
  */
 export async function runGithubTool(
@@ -69,10 +46,9 @@ export async function runGithubTool(
   slug: string,
   args: Record<string, unknown>,
 ): Promise<unknown> {
-  const apiKey = await apiKeyFor(ctx);
-  const userId = String(ctx.userId ?? "");
-  if (!userId) throw new GithubError("not_connected");
-  const outcome = await runComposioTool(apiKey, userId, "github", slug, args);
+  const connection = await readGithubConnection(ctx.supabase as RpcClient | null | undefined, String(ctx.userId ?? ""));
+  if (!connection.ok) throw new GithubError(connection.unavailable);
+  const outcome = await runGithubRest(connection.connection.accessToken, slug, args);
   if (!outcome.ok) throw new GithubError(outcome.unavailable);
   return outcome.result;
 }

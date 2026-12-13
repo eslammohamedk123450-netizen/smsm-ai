@@ -1,0 +1,252 @@
+// Our own GitHub connection, with no vendor in the middle.
+//
+// A GitHub App that belongs to the person, installed on the repositories he ticks, authorized by
+// him, and used by the GitHub skills with the token we store. Everything secret about the app lives
+// in Supabase Vault (see the 20261213140000 migration); this module only ever holds values in
+// memory for the length of one request.
+//
+// Two rules the code keeps:
+//   * a code that comes back is exchanged server-side with the client secret, and the state that
+//     came with it must be one we minted - the callback never trusts a bare `code`;
+//   * a disconnect revokes at GitHub first and only then marks the row revoked, so a row that says
+//     revoked cannot describe access that is still live.
+
+export const GITHUB_API = "https://api.github.com";
+export const GITHUB_OAUTH_TOKEN_URL = "https://github.com/login/oauth/access_token";
+export const SITE = "https://solina.suly.cloud";
+export const CONNECT_CALLBACK_URL = `${SITE}/connect/github/callback/`;
+export const APP_READY_URL = `${SITE}/connect/github/app-ready/`;
+
+/** The permissions the app asks for, and nothing beside them. Metadata read is implicit for every
+ *  GitHub App and is not a settable key, so it is not listed. */
+export const APP_PERMISSIONS: Record<string, "read" | "write"> = {
+  contents: "write",
+  issues: "write",
+  pull_requests: "write",
+  actions: "read",
+};
+
+export interface GithubAppConfig {
+  configured: boolean;
+  appId: string;
+  slug: string;
+  clientId: string;
+  clientSecret: string;
+  privateKey: string;
+  webhookSecret: string | null;
+}
+
+type RpcClient = { rpc: (name: string, args?: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }> };
+
+/** The app registration, secrets included, for the length of one server call. */
+export async function readGithubApp(service: RpcClient): Promise<GithubAppConfig | null> {
+  const { data, error } = await service.rpc("suly_github_app_config");
+  if (error) return null;
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row || typeof row !== "object") return null;
+  const record = row as Record<string, unknown>;
+  if (record.configured !== true) return null;
+  const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
+  const config: GithubAppConfig = {
+    configured: true,
+    appId: text(record.app_id),
+    slug: text(record.slug),
+    clientId: text(record.client_id),
+    clientSecret: text(record.client_secret),
+    privateKey: typeof record.private_key === "string" ? record.private_key : "",
+    webhookSecret: typeof record.webhook_secret === "string" && record.webhook_secret.trim() ? record.webhook_secret.trim() : null,
+  };
+  if (!config.appId || !config.clientId || !config.clientSecret || !config.privateKey) return null;
+  return config;
+}
+
+function base64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function pemToPkcs8(pem: string): ArrayBuffer {
+  const body = pem
+    .replace(/-----BEGIN [A-Z ]+-----/g, "")
+    .replace(/-----END [A-Z ]+-----/g, "")
+    .replace(/\s+/g, "");
+  const binary = atob(body);
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes.buffer;
+}
+
+/** A ten-minute app JWT (RS256), the credential GitHub accepts for app-level calls. */
+export async function appJwt(appId: string, privateKeyPem: string, nowSeconds = Math.floor(Date.now() / 1000)): Promise<string> {
+  const header = base64Url(new TextEncoder().encode(JSON.stringify({ alg: "RS256", typ: "JWT" })));
+  const payload = base64Url(new TextEncoder().encode(JSON.stringify({
+    iat: nowSeconds - 60,
+    exp: nowSeconds + 540,
+    iss: appId,
+  })));
+  const key = await crypto.subtle.importKey(
+    "pkcs8",
+    pemToPkcs8(privateKeyPem),
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5",
+    key,
+    new TextEncoder().encode(`${header}.${payload}`),
+  );
+  return `${header}.${payload}.${base64Url(new Uint8Array(signature))}`;
+}
+
+export interface GithubUserToken {
+  accessToken: string;
+  refreshToken: string | null;
+  expiresAt: string | null;
+  scope: string;
+}
+
+/** Trades the code GitHub sent to our callback for the person's user token. Server-side only. */
+export async function exchangeCodeForToken(config: GithubAppConfig, code: string): Promise<GithubUserToken | null> {
+  const response = await fetch(GITHUB_OAUTH_TOKEN_URL, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({
+      client_id: config.clientId,
+      client_secret: config.clientSecret,
+      code,
+      redirect_uri: CONNECT_CALLBACK_URL,
+    }),
+  });
+  if (!response.ok) return null;
+  const body = await response.json().catch(() => null) as Record<string, unknown> | null;
+  if (!body || typeof body.access_token !== "string" || !body.access_token.trim()) return null;
+  const expiresIn = Number(body.expires_in);
+  return {
+    accessToken: body.access_token.trim(),
+    refreshToken: typeof body.refresh_token === "string" && body.refresh_token.trim() ? body.refresh_token.trim() : null,
+    expiresAt: Number.isFinite(expiresIn) && expiresIn > 0 ? new Date(Date.now() + expiresIn * 1000).toISOString() : null,
+    scope: typeof body.scope === "string" ? body.scope : "",
+  };
+}
+
+export interface GithubIdentity {
+  id: string;
+  login: string;
+}
+
+/** Who the token belongs to, read from GitHub rather than taken from anything the browser sent. */
+export async function readGithubIdentity(accessToken: string): Promise<GithubIdentity | null> {
+  const response = await fetch(`${GITHUB_API}/user`, {
+    headers: {
+      accept: "application/vnd.github+json",
+      authorization: `Bearer ${accessToken}`,
+      "x-github-api-version": "2022-11-28",
+    },
+  });
+  if (!response.ok) return null;
+  const body = await response.json().catch(() => null) as Record<string, unknown> | null;
+  if (!body) return null;
+  const id = body.id === undefined || body.id === null ? "" : String(body.id);
+  const login = typeof body.login === "string" ? body.login.trim() : "";
+  if (!id || !login) return null;
+  return { id, login };
+}
+
+/** The installation this person's token can act through, when GitHub did not hand us the id. */
+export async function readInstallationId(accessToken: string): Promise<string | null> {
+  const response = await fetch(`${GITHUB_API}/user/installations?per_page=10`, {
+    headers: {
+      accept: "application/vnd.github+json",
+      authorization: `Bearer ${accessToken}`,
+      "x-github-api-version": "2022-11-28",
+    },
+  });
+  if (!response.ok) return null;
+  const body = await response.json().catch(() => null) as Record<string, unknown> | null;
+  const installations = body && Array.isArray(body.installations) ? body.installations : [];
+  const first = installations[0] as Record<string, unknown> | undefined;
+  const id = first?.id;
+  return id === undefined || id === null ? null : String(id);
+}
+
+/** Revokes the user token at GitHub. Basic auth with the app's own client id and secret. */
+export async function revokeUserToken(config: GithubAppConfig, accessToken: string): Promise<boolean> {
+  const credentials = btoa(`${config.clientId}:${config.clientSecret}`);
+  const response = await fetch(`${GITHUB_API}/applications/${encodeURIComponent(config.clientId)}/token`, {
+    method: "DELETE",
+    headers: {
+      accept: "application/vnd.github+json",
+      authorization: `Basic ${credentials}`,
+      "content-type": "application/json",
+      "x-github-api-version": "2022-11-28",
+    },
+    body: JSON.stringify({ access_token: accessToken }),
+  });
+  return response.status === 204 || response.status === 404;
+}
+
+/** Removes the app's installation, which is what actually ends the repository access. */
+export async function deleteInstallation(config: GithubAppConfig, installationId: string): Promise<boolean> {
+  const jwt = await appJwt(config.appId, config.privateKey);
+  const response = await fetch(`${GITHUB_API}/app/installations/${encodeURIComponent(installationId)}`, {
+    method: "DELETE",
+    headers: {
+      accept: "application/vnd.github+json",
+      authorization: `Bearer ${jwt}`,
+      "x-github-api-version": "2022-11-28",
+    },
+  });
+  return response.status === 204 || response.status === 404;
+}
+
+/** The manifest the setup page POSTs to GitHub. Every field here is one we chose deliberately. */
+export function appManifest(): Record<string, unknown> {
+  return {
+    name: "سولينا",
+    url: `${SITE}/`,
+    description: "سولينا — ربط حساب GitHub",
+    redirect_url: APP_READY_URL,
+    callback_urls: [CONNECT_CALLBACK_URL],
+    setup_url: CONNECT_CALLBACK_URL,
+    public: false,
+    request_oauth_on_install: true,
+    default_permissions: APP_PERMISSIONS,
+    default_events: [],
+  };
+}
+
+export interface ManifestConversion {
+  appId: string;
+  slug: string;
+  clientId: string;
+  clientSecret: string;
+  privateKey: string;
+  webhookSecret: string | null;
+}
+
+/** The one-hour exchange that turns the manifest code into the app's real credentials. */
+export async function convertManifest(code: string): Promise<ManifestConversion | null> {
+  const response = await fetch(`${GITHUB_API}/app-manifests/${encodeURIComponent(code)}/conversions`, {
+    method: "POST",
+    headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },
+  });
+  if (!response.ok) return null;
+  const body = await response.json().catch(() => null) as Record<string, unknown> | null;
+  if (!body) return null;
+  const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
+  const appId = body.id === undefined || body.id === null ? "" : String(body.id);
+  const clientId = text(body.client_id);
+  const clientSecret = text(body.client_secret);
+  const privateKey = typeof body.pem === "string" ? body.pem : "";
+  if (!appId || !clientId || !clientSecret || !privateKey) return null;
+  return {
+    appId,
+    slug: text(body.slug),
+    clientId,
+    clientSecret,
+    privateKey,
+    webhookSecret: text(body.webhook_secret) || null,
+  };
+}
