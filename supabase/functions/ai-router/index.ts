@@ -6207,6 +6207,30 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       ask: (instruction) => askPlainly([winner], instruction),
     });
     content = refusal.text;
+    // Plain chat has no tools at all, so it is the path where a reply can claim work that never ran
+    // or ask him to paste a secret. Same two checks as the agent path, ungated: there is no evidence
+    // here to gate on, by definition.
+    if (asksForSensitivePaste(content)) {
+      content = sensitivePasteReply();
+      void recordTurnFailure({
+        requestId: billingTaskId,
+        step: "serve",
+        reason: "asked_for_secrets",
+        modelIdentifier: winner.model.model_identifier,
+        detail: "reply asked him to paste a secret or his mail",
+      });
+    }
+    const plainUnrunClaim = findUnrunActionClaim(content);
+    if (plainUnrunClaim) {
+      content = unrunActionReply();
+      void recordTurnFailure({
+        requestId: billingTaskId,
+        step: "serve",
+        reason: "unrun_action_claim",
+        modelIdentifier: winner.model.model_identifier,
+        detail: `claim:${plainUnrunClaim.phrase}`.slice(0, 200),
+      });
+    }
     if (refusal.outcome) {
       void recordTurnFailure({
         requestId: billingTaskId,
