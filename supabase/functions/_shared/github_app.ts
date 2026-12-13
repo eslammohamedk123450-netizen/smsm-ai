@@ -264,6 +264,99 @@ export async function deleteInstallation(config: GithubAppConfig, installationId
   return response.status === 204 || response.status === 404;
 }
 
+export interface InstallationToken {
+  token: string;
+  expiresAt: string | null;
+}
+
+/**
+ * An installation token: the app acting as itself on the repositories the person ticked.
+ *
+ * This is the credential that answers "what can you actually reach", because it carries exactly the
+ * installation's own reach - not the user's, and not ours. Minted per call and never stored: it
+ * expires within the hour and a stored copy would be a second, silent way in.
+ */
+export async function createInstallationToken(config: GithubAppConfig, installationId: string): Promise<InstallationToken | null> {
+  const id = installationId.trim();
+  if (!id || !/^[0-9]+$/.test(id)) return null;
+  const jwt = await appJwt(config.appId, config.privateKey);
+  const response = await fetch(`${GITHUB_API}/app/installations/${encodeURIComponent(id)}/access_tokens`, {
+    method: "POST",
+    headers: {
+      accept: "application/vnd.github+json",
+      authorization: `Bearer ${jwt}`,
+      "x-github-api-version": "2022-11-28",
+      "content-type": "application/json",
+    },
+    body: "{}",
+  });
+  if (!response.ok) return null;
+  const body = await response.json().catch(() => null) as Record<string, unknown> | null;
+  const token = body && typeof body.token === "string" ? body.token.trim() : "";
+  if (!token) return null;
+  return { token, expiresAt: body && typeof body.expires_at === "string" ? body.expires_at : null };
+}
+
+export interface InstallationRepository {
+  fullName: string;
+  private: boolean;
+  /** The installation's own permission on this repository, as GitHub reports it. */
+  permissions: { admin: boolean; maintain: boolean; push: boolean; triage: boolean; pull: boolean };
+}
+
+export interface InstallationScope {
+  /** "all" or "selected": whether the installation was given every repo or a picked list. */
+  selection: string | null;
+  repositories: InstallationRepository[];
+}
+
+/**
+ * The repositories this installation can actually reach, read with the installation's own token.
+ *
+ * The person asks «إيه اللي عندك صلاحية عليه» and the honest answer is this list, from GitHub. A
+ * zero-length list is not a broken connection: it means the app is installed but no repository was
+ * ticked, and the caller says exactly that.
+ */
+export async function listInstallationRepositories(config: GithubAppConfig, installationId: string): Promise<InstallationScope | null> {
+  const installation = await createInstallationToken(config, installationId);
+  if (!installation) return null;
+  const repositories: InstallationRepository[] = [];
+  let selection: string | null = null;
+  for (let page = 1; page <= 5; page += 1) {
+    const response = await fetch(`${GITHUB_API}/installation/repositories?per_page=100&page=${page}`, {
+      headers: {
+        accept: "application/vnd.github+json",
+        authorization: `Bearer ${installation.token}`,
+        "x-github-api-version": "2022-11-28",
+      },
+    });
+    if (!response.ok) return null;
+    const body = await response.json().catch(() => null) as Record<string, unknown> | null;
+    if (!body) return null;
+    if (selection === null && typeof body.repository_selection === "string") selection = body.repository_selection;
+    const pageRows = Array.isArray(body.repositories) ? body.repositories : [];
+    for (const entry of pageRows) {
+      const repo = entry as Record<string, unknown>;
+      const permissions = (repo.permissions ?? {}) as Record<string, unknown>;
+      const fullName = typeof repo.full_name === "string" ? repo.full_name.trim() : "";
+      if (!fullName) continue;
+      repositories.push({
+        fullName,
+        private: repo.private === true,
+        permissions: {
+          admin: permissions.admin === true,
+          maintain: permissions.maintain === true,
+          push: permissions.push === true,
+          triage: permissions.triage === true,
+          pull: permissions.pull === true,
+        },
+      });
+    }
+    if (pageRows.length < 100) break;
+  }
+  return { selection, repositories };
+}
+
 /** The manifest the setup page POSTs to GitHub. Every field here is one we chose deliberately. */
 export function appManifest(): Record<string, unknown> {
   return {

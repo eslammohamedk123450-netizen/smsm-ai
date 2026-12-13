@@ -869,7 +869,7 @@ Deno.test("github.open_pull_request reads it back and never calls it done on bra
 // ---------------------------------------------------------------------------
 
 Deno.test("every GitHub skill declares a tier, and the tier matches what it is allowed to do", () => {
-  assertEquals(GITHUB_SKILLS.length, 24);
+  assertEquals(GITHUB_SKILLS.length, 25);
   const tiers = { act: 0, approve: 0, hand_back: 0 };
   for (const skill of GITHUB_SKILLS) {
     assert(skill.tier, `${skill.id} has no tier`);
@@ -879,6 +879,14 @@ Deno.test("every GitHub skill declares a tier, and the tier matches what it is a
       assertEquals(skill.toolPath, undefined, `${skill.id} hands back and must not name a tool`);
       assertEquals(skill.effect, "read");
       assertEquals(skill.requiresApproval ?? false, false);
+    } else if (!skill.toolPath) {
+      // One skill reads through the GitHub App itself rather than through a reviewed route: the
+      // installation's own token, then its repository list. Its endpoints are pinned by name in
+      // github_scope_test.ts (/app/installations/<id>/access_tokens, /installation/repositories), and
+      // it may only be a read. A skill that reaches a GITHUB_* route still has to be on GITHUB_ROUTES.
+      assertEquals(skill.id, "github.connection_scope", `${skill.id} reaches a tool with no toolPath`);
+      assertEquals(skill.effect, "read", `${skill.id} reads through the app and must not write`);
+      assert(String(skill.source).includes("github_scope.ts"), `${skill.id} must name the app reader it uses`);
     } else {
       assert(skill.toolPath, `${skill.id} reaches a tool with no toolPath`);
       // One call, or two in sequence: either way every slug a skill names must be on the reviewed
@@ -896,17 +904,17 @@ Deno.test("every GitHub skill declares a tier, and the tier matches what it is a
       assertEquals(skill.effect, "read", skill.id);
     }
   }
-  assertEquals(tiers, { act: 13, approve: 4, hand_back: 7 });
+  assertEquals(tiers, { act: 14, approve: 4, hand_back: 7 });
 });
 
-Deno.test("the planner sees twenty-four GitHub skills and only the four writes are gated", () => {
+Deno.test("the planner sees twenty-five GitHub skills and only the four writes are gated", () => {
   const tools = skillAgentTools().filter((tool) => tool.name.startsWith("github."));
-  assertEquals(tools.length, 24);
+  assertEquals(tools.length, 25);
   assertEquals(
     tools.filter((tool) => tool.requiresApproval === true).map((tool) => tool.name).sort(),
     ["github.comment", "github.commit_file", "github.open_issue", "github.open_pull_request"],
   );
-  assertEquals(SKILLS.filter((skill) => skill.family === "github").length, 24);
+  assertEquals(SKILLS.filter((skill) => skill.family === "github").length, 25);
 });
 
 Deno.test("the agent loop stops every GitHub write until the person approves it", async () => {

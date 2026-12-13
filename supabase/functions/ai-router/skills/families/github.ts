@@ -52,6 +52,7 @@ import {
   type RepoSummary,
   type WorkflowRunSummary,
 } from "../lib/github_api.ts";
+import { readGithubScope, repositoryLine } from "../lib/github_scope.ts";
 
 const NOT_CONNECTED =
   "محتاج تربط حساب GitHub بتاعك الأول عشان أقدر أشتغل على الريبوهات. اربطه من شاشة التطبيقات المتصلة، وبعدها ارجع لي.";
@@ -152,6 +153,51 @@ export const GITHUB_SKILLS: SkillSpec[] = [
   // -------------------------------------------------------------------------
   // act: reads, alone
   // -------------------------------------------------------------------------
+  {
+    id: "github.connection_scope",
+    title: "إيه اللي عندي صلاحية عليه على GitHub",
+    family: "github",
+    description:
+      "يقول بالظبط إيه الريبوهات اللي تطبيق سولينا على GitHub عنده وصول ليها، ومستوى الوصول في كل واحد. استخدمها لما يسأل «إيه اللي عندك صلاحية عليه» أو «واصل لأي ريبو» أو يشك إن الربط مش شغال.",
+    runner: "llm",
+    effect: "read",
+    tier: "act",
+    props: {},
+    required: [],
+    source: "supabase/functions/ai-router/skills/lib/github_scope.ts#readGithubScope",
+    status: "ported_needs_key",
+    needs: ["a connected GitHub account with the app installed"],
+    notes:
+      "قراءة فقط: السؤال لـ GitHub نفسه بتوكن التثبيت، فالإجابة هي الوصول الحقيقي مش تخمين. ريبو صفر معناه التطبيق متثبت ومفيش ريبو مختار، ومش معناه إن الربط بايظ.",
+    run: async (_input, ctx) => {
+      const scope = await readGithubScope(ctx as { supabase?: unknown; userId?: string });
+      if (!scope.ok) {
+        if (scope.unavailable === "not_connected") return fail(NOT_CONNECTED, "not_connected");
+        if (scope.unavailable === "no_installation") {
+          return fail("الربط موجود، بس التطبيق نفسه لسه متثبتش على حسابك، فمفيش ريبو أقدر أوصله. ابدأ الربط من صفحة الاتصالات واختار الريبو.", "no_installation");
+        }
+        if (scope.unavailable === "app_not_configured") return fail(NO_SERVICE, "app_not_configured");
+        return fail(TOOL_FAILED, "request_failed");
+      }
+      const repositories = scope.repositories;
+      if (repositories.length === 0) {
+        return {
+          ok: true,
+          text:
+            "التطبيق متثبت على حسابك، بس مفيش ولا ريبو مختار عليه، فمفيش حاجة أقدر أقرأها دلوقتي. ده مش عطل في الربط: تختار الريبو من إعدادات التطبيق على GitHub وأنا أقرأه على طول.",
+          data: { selection: scope.selection, repositories },
+        };
+      }
+      const head = repositories.length === 1
+        ? "عندي وصول لريبو واحد:"
+        : `عندي وصول لـ ${repositories.length} ريبو:`;
+      return {
+        ok: true,
+        text: `${head}\n${repositories.map(repositoryLine).join("\n")}`,
+        data: { selection: scope.selection, repositories },
+      };
+    },
+  },
   {
     id: "github.search_repos",
     title: "بحث في ريبوهات GitHub",
