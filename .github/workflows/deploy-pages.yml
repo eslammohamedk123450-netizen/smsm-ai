@@ -113,9 +113,9 @@ jobs:
       - name: Export production web app
         working-directory: apps/mobile
         env:
-          # GitHub Pages serves this project site under /smsm-ai, so the export
-          # must emit asset URLs under that path instead of the host root.
-          EXPO_PUBLIC_WEB_BASE_URL: ""
+          # The app export is published under /app (see the publish step), so its asset URLs and
+          # the links it mints carry that base. The Solina site stays at the root.
+          EXPO_PUBLIC_WEB_BASE_URL: "/app"
           EXPO_PUBLIC_SUPABASE_URL: https://razvryvazmqvvqkzetuo.supabase.co
           EXPO_PUBLIC_SUPABASE_ANON_KEY: sb_publishable_t5xrzZNN6Uj9zhhBLUYQVg_mj7qPjQL
           EXPO_PUBLIC_EDGE_FUNCTION_BASE_URL: https://razvryvazmqvvqkzetuo.supabase.co/functions/v1
@@ -129,7 +129,7 @@ jobs:
 
       - name: Verify production export
         env:
-          EXPO_PUBLIC_WEB_BASE_URL: ""
+          EXPO_PUBLIC_WEB_BASE_URL: "/app"
         run: |
           set -euo pipefail
           test -f site/index.html
@@ -194,6 +194,12 @@ jobs:
       - name: Publish the Solina site and its forwarders
         run: |
           set -euo pipefail
+          # The app export is what the one-time hand-off page needs, and it was being deleted here.
+          # Keep it aside, build the site from the tree as before, then publish the app under /app:
+          # its assets, and exactly one route. Every other app route stays 404, which is what
+          # 0b28f898 established and what this keeps.
+          rm -rf /tmp/app-export
+          cp -R site /tmp/app-export
           find site -mindepth 1 -maxdepth 1 -exec rm -rf {} +
           # The site is the tree. A page ships by existing under marketing/solina, and an asset
           # ships the same way, so adding /work/ with its video is two files and no edit here.
@@ -204,9 +210,12 @@ jobs:
             cp "marketing/solina/$file" "site/$file"
           done <<< "$files"
           expected="$(printf '%s\n' "$files" | wc -l | tr -d ' ')"
-          test "$(find site -type f | wc -l)" -eq "$expected"
           # The count equality above is the app-export guard: only files from the tree are copied,
           # so an _expo bundle or an app route cannot be present without the count disagreeing.
+          # /app is the one exception, and it is counted on its own below rather than allowed to
+          # drift into this number.
+          tree_count="$(find site -type f -not -path 'site/app/*' | wc -l | tr -d ' ')"
+          test "$tree_count" -eq "$expected"
           test -f site/index.html
           # A page that loses its asset still counts, so /work/ is asserted by name: once the page
           # is in the tree, a missing video must fail the build rather than publish a page whose
@@ -217,7 +226,23 @@ jobs:
               exit 1
             }
           fi
-          printf 'published %s files:\n%s\n' "$expected" "$files"
+          # The app export goes under /app: the assets the hand-off page loads, and that one route.
+          # Nothing else from the export is copied, so /app, /app/vault, /app/auth and the rest are
+          # still absent and still 404.
+          test -f /tmp/app-export/vault-handoff.html
+          test -d /tmp/app-export/_expo
+          mkdir -p site/app/vault-handoff
+          cp -R /tmp/app-export/_expo site/app/_expo
+          if [ -d /tmp/app-export/assets ]; then cp -R /tmp/app-export/assets site/app/assets; fi
+          cp /tmp/app-export/vault-handoff.html site/app/vault-handoff/index.html
+          test -f site/app/vault-handoff/index.html
+          # The page must load its own bundles from /app, or it is a page that renders nothing.
+          grep -q '/app/_expo/static/js/web/' site/app/vault-handoff/index.html || {
+            echo "::error title=/app/vault-handoff has no bundles::the hand-off page does not reference /app/_expo, so it would load nothing."
+            exit 1
+          }
+          app_count="$(find site/app -type f | wc -l | tr -d ' ')"
+          printf 'published %s files from the tree, and %s app files under /app:\n%s\n' "$expected" "$app_count" "$files"
 
       - name: Record the exact bytes of this revision
         id: bytes
