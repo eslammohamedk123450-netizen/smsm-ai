@@ -305,9 +305,11 @@ function cleanField(raw: unknown): string {
 }
 
 function personaOf(template: DepartmentTemplate, name: string, field: string, profile: SectorProfile): string {
+  // The sheet prints the department's owns line in its own field above the
+  // persona, so the persona does not repeat it: the duplicate he saw was the
+  // same sentence twice, not the name and the field.
   return [
     `${template.agentName}، ${template.name} في ${name}، شركة في مجال ${field}.`,
-    template.owns,
     template.cares,
     template.habit,
     template.market(profile),

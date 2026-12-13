@@ -298,9 +298,13 @@ export function buildDayView(input: {
 export function headlineFor(counts: DayBook["counts"]): string {
   if (counts.orders === 0) return "النهاردة مفيش شغل في الشركة.";
   const parts = [`النهاردة ${counts.orders} ${counts.orders === 1 ? "أمر" : "أوامر"}`];
-  if (counts.done) parts.push(`${counts.done} خلص`);
-  if (counts.running) parts.push(`${counts.running} شغال`);
-  if (counts.held) parts.push(`${counts.held} متوقف`);
-  if (counts.waiting) parts.push(`${counts.waiting} مستني قرارك`);
+  // The counts count orders, so they carry the order words - the same words the
+  // order rows and the 8pm message use. The desk words (خلص / شغال / متوقف) belong
+  // to a desk, and mixing the two made the headline describe orders in the
+  // language of desks.
+  if (counts.done) parts.push(`${counts.done} اتسلّم`);
+  if (counts.running) parts.push(`${counts.running} بتشتغل`);
+  if (counts.held) parts.push(`${counts.held} موقوف`);
+  if (counts.waiting) parts.push(`${counts.waiting} مستنية المدير`);
   return `${parts.join("، ")}.`;
 }
