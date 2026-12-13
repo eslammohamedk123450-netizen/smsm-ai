@@ -13,7 +13,7 @@ import { bootStatus, readConfig } from "./config.ts";
 import { createHandler } from "./handler.ts";
 import { createSessionProvider } from "./session.ts";
 import { SupabaseStore } from "./store.ts";
-import { TelegramClient } from "./telegram_api.ts";
+import { BOT_PROFILE, TelegramClient } from "./telegram_api.ts";
 
 const config = readConfig((key) => Deno.env.get(key));
 const status = bootStatus(config);
@@ -42,6 +42,14 @@ const telegram = new TelegramClient({
   token: config.botToken ?? "",
   logger,
 });
+
+// The card Telegram shows for the bot, set from here so the token never leaves the function.
+// Once per isolate, and only the fields that differ.
+if (status.configured) {
+  void telegram.ensureProfile(BOT_PROFILE).catch((error) =>
+    logger(`telegram: bot profile failed: ${(error as Error).message}`)
+  );
+}
 
 interface EdgeRuntimeLike {
   waitUntil?: (task: Promise<unknown>) => void;

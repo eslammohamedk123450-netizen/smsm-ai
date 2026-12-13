@@ -97,6 +97,30 @@ interface ApiEnvelope {
 const defaultSleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
+/** What the bot's own card says. One copy, and it is the first thing a stranger reads. */
+export interface BotProfile {
+  name: string;
+  shortDescription: string;
+  description: string;
+}
+
+/**
+ * The words on Telegram's card.
+ *
+ * The card used to read «سولينا، مساعد Suly على تليجرام», which he called «ملخبط الكلام». No
+ * English brand in the middle of an Arabic line, no URL (Telegram strips it), and nothing she
+ * cannot do today: no voice notes, no photos, no files she cannot read yet.
+ */
+export const BOT_PROFILE: BotProfile = {
+  name: "سولينا",
+  shortDescription: "مساعدتك الشخصية: بترد عليك، بتفكر معاك، وبتكتب معاك بالمصري.",
+  description: [
+    "أنا سولينا، مساعدتك الشخصية على تليجرام.",
+    "بكتب معاك بالمصري، وبفكر معاك في أي حاجة: شغل، دراسة، رسايل، أفكار.",
+    "قولّي إنت مين، ونبدأ.",
+  ].join("\n"),
+};
+
 export class TelegramClient {
   private readonly apiBase: string;
   private readonly token: string;
@@ -268,6 +292,49 @@ export class TelegramClient {
       if (typeof messageId === "number") sent.push(messageId);
     }
     return sent;
+  }
+
+  /**
+   * What Telegram shows on the bot's own card: the name, the line under it, and the paragraph
+   * before Start.
+   *
+   * Set from inside the function, once per isolate, and only when a value actually differs - so
+   * nobody ever handles the bot token to change three strings, and a cold start costs three reads
+   * and no writes. A failure is logged and never affects serving.
+   */
+  async ensureProfile(profile: BotProfile): Promise<void> {
+    const current = async (method: string): Promise<Record<string, unknown>> => {
+      try {
+        const result = await this.call(method, {});
+        return (result ?? {}) as Record<string, unknown>;
+      } catch (error) {
+        this.logger(
+          `telegram: ${method} failed: ${(error as Error).message}`,
+        );
+        return {};
+      }
+    };
+    const wanted: Array<[string, string, unknown]> = [
+      ["setMyName", "name", profile.name],
+      ["setMyShortDescription", "short_description", profile.shortDescription],
+      ["setMyDescription", "description", profile.description],
+    ];
+    for (const [method, field, value] of wanted) {
+      const read = method === "setMyName"
+        ? await current("getMyName")
+        : await current(
+          method === "setMyShortDescription"
+            ? "getMyShortDescription"
+            : "getMyDescription",
+        );
+      if (String(read[field] ?? "") === String(value)) continue;
+      try {
+        await this.call(method, { [field]: value });
+        this.logger(`telegram: ${method} applied`);
+      } catch (error) {
+        this.logger(`telegram: ${method} failed: ${(error as Error).message}`);
+      }
+    }
   }
 
   /**
