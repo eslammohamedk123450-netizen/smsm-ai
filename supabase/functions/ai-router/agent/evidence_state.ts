@@ -27,10 +27,14 @@ export const SINGLE_READ_CHAR_LIMIT = 8000;
 export const REVIEW_UNAVAILABLE_NOTE = "الإجابة دي ما اتراجعتش مراجعة مستقلة قبل ما تتبعت، فاعتبرها مسودة محتاجة تأكيد.";
 
 /** A tool ran and its result could not be read. */
-export const EVIDENCE_UNREADABLE_NOTE = "خطوة أداة اشتغلت فعلًا، بس نتيجتها ما اتقريتش عندي، فالإجابة دي مش مبنية عليها.";
+// These two sentences are ours, and they are read by the same exit filter that keeps our machinery out
+// of his mouth: the unreadable note used to say «خطوة أداة», which that filter turns into the apology
+// sentence, so an honest note about a cut result replaced the whole answer. They are worded without a
+// single machinery word now, and a test holds them to it.
+export const EVIDENCE_UNREADABLE_NOTE = "خطوة القراءة اشتغلت فعلًا، بس نتيجتها ما وصلتش ليّ، فالإجابة دي مش مبنية عليها.";
 
 /** Evidence was cut to fit. */
-export const EVIDENCE_TRUNCATED_NOTE = "نتيجة الأداة كانت أطول من المساحة المتاحة، فاتقري جزء منها بس، وممكن يكون فيه تفاصيل ناقصة.";
+export const EVIDENCE_TRUNCATED_NOTE = "النتيجة كانت أطول من المساحة المتاحة، فقريت جزء منها بس، وممكن يكون فيه تفاصيل ناقصة.";
 
 /**
  * Fit one tool result into the budget.

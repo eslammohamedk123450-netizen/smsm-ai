@@ -124,12 +124,38 @@ export function fixCodeSwitch(text: string): string {
  * ours. A whole-sentence replacement is deliberate - a sentence with "أداة" taken out of it still
  * reads like a machine apologising.
  */
+/**
+ * A line that is data, not the agent talking.
+ *
+ * His own mail says "Verify Edge Function deployment artifacts" and "supabase" in it. The filter below
+ * exists to stop the agent narrating our machinery; it must not read his mail as our machinery. On
+ * 13 Dec the composed answer to "summarise my last five emails" was five correct lines, and on the
+ * Telegram delivery path the whole reply was replaced with the apology sentence because two of his
+ * GitHub notifications contain the words "Edge Function" (checked against the stored answer, 01:18).
+ * A list item, or the line under it, is quoted material: the words in it are his, not ours.
+ */
+function isDataLine(line: string): boolean {
+  // What the mail says, named as such.
+  if (/^\s*مكتوب فيها:/u.test(line)) return true;
+  // The line under an item, indented.
+  if (/^\s{3,}\S/u.test(line)) return true;
+  // A numbered or bulleted item that quotes the mail's own subject.
+  return /^\s*(?:\d+[.)]|[-•*])/u.test(line) && /«[^»]{2,}»/u.test(line);
+}
+
+/** Whether the machinery words are only inside data lines. */
+function plumbingIsOnlyData(text: string): boolean {
+  const lines = text.split("\n");
+  return lines.some((line) => hasPlumbing(line) && isDataLine(line))
+    && !lines.some((line) => hasPlumbing(line) && !isDataLine(line));
+}
+
 export function plainReply(text: string): string {
   // Silence is never a reply.
   if (!text) return EMPTY_REPLY;
   const clean = text.trim();
   if (!clean) return EMPTY_REPLY;
-  if (hasPlumbing(clean)) return PLAIN_FAILURE;
+  if (hasPlumbing(clean) && !plumbingIsOnlyData(clean)) return PLAIN_FAILURE;
   return fixCodeSwitch(text);
 }
 

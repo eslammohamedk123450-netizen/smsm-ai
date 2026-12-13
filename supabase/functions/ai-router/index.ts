@@ -5505,7 +5505,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     if (loopResult.status === "completed" && !operationalReply && !agentCancellationObserved && !(await checkAgentCancellation())) {
       taskUpdates.push({ task: reviewTask, status: "running" });
       for (let reviewAttempt = 0; reviewAttempt < 2; reviewAttempt += 1) {
-        const skipModelReview = freshnessPreRetry;
+        // An answer the composer built out of the rows is the rows: a reviewer adds seconds and no
+        // evidence there, and on 13 Dec it rejected the composed paragraph on a mail question and
+        // withheld the whole turn. The honesty guards and the machinery filter still run on it below;
+        // what is skipped is one model reading a list it cannot improve.
+        const answerIsTheRows = connectorReadCompleted && !!connectorReadAnswer && !operationalReply;
+        const skipModelReview = freshnessPreRetry || answerIsTheRows;
         freshnessPreRetry = false;
         reviewPassUsed = reviewAttempt + 1;
         const figureCheck = figureRefusal();
