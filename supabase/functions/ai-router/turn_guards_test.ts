@@ -23,8 +23,10 @@ async function source(): Promise<string> {
 Deno.test("wiring: admission is read from the profile row and refused before any work", async () => {
   const text = await source();
   // The column has to be read at all, or the predicate has nothing to look at.
+  // The lookup may grow columns; what it may never do is stop reading admitted_at.
+  const profileSelect = text.match(/\.select\("is_banned, full_name[^"]*"\)/)?.[0] ?? "";
   check(
-    text.includes('.select("is_banned, full_name, admitted_at")'),
+    profileSelect.includes("admitted_at"),
     "the profile lookup does not read admitted_at, so the admission guard can only ever pass",
   );
   const guard = text.indexOf("if (!isAdmittedProfile(profile))");
