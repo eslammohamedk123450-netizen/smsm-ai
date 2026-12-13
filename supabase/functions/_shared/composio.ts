@@ -37,6 +37,9 @@ const CONNECTOR_FIELD_ALIASES = [
   "from", "sender", "sender_email", "author", "owner", "to", "subject", "title",
   "date", "timestamp", "created_at", "updated_at", "body", "content", "snippet",
   "message", "text", "id", "url", "html_body",
+  // The vendor's Gmail message keeps the body under `preview` and the time under
+  // `messageTimestamp`; without these two the collector dropped both before shaping.
+  "preview", "messagetimestamp", "messagetext",
 ];
 
 function collectConnectorRecords(value: unknown, output: Array<Record<string, unknown>> = [], depth = 0): Array<Record<string, unknown>> {
@@ -69,24 +72,48 @@ function scalarField(value: unknown, maxChars = 500): string | null {
   return null;
 }
 
+/** The vendor's Gmail message keeps the useful text under `preview` and the time under
+ *  `messageTimestamp`, neither of which is a field name the alias table knows. Without this a read
+ *  that returned one real email reached the planner as a sender and a subject with no body and no
+ *  date, and the planner answered that it could not find any email at all (13 Dec, 18:21). */
+function augmentConnectorRecord(record: Record<string, unknown>): Record<string, unknown> {
+  const augmented: Record<string, unknown> = { ...record };
+  const preview = record.preview && typeof record.preview === "object" && !Array.isArray(record.preview)
+    ? asRecord(record.preview)
+    : null;
+  if (preview) {
+    if (augmented.body === undefined && typeof preview.body === "string") augmented.body = preview.body;
+    if (augmented.subject === undefined && typeof preview.subject === "string") augmented.subject = preview.subject;
+  }
+  if (augmented.date === undefined && typeof record.messageTimestamp === "string") augmented.date = record.messageTimestamp;
+  if (augmented.body === undefined && typeof record.messageText === "string" && record.messageText.trim()) {
+    augmented.body = record.messageText;
+  }
+  return augmented;
+}
+
 function normalizeConnectorRecord(record: Record<string, unknown>): Record<string, string> {
   const aliases: Record<string, string[]> = {
     id: ["id", "message_id", "thread_id"],
     sender: ["from", "sender", "sender_email", "author"],
     owner: ["owner", "repository", "repo"],
     title: ["subject", "title", "name"],
-    date: ["date", "timestamp", "created_at", "updated_at"],
-    content: ["body", "content", "snippet", "message", "text", "html_body"],
+    date: ["date", "timestamp", "created_at", "updated_at", "messagetimestamp"],
+    content: ["body", "content", "snippet", "message", "text", "html_body", "messagetext", "preview"],
     url: ["url", "html_url", "web_url"],
     status: ["status", "delivery_status"],
   };
   const normalized: Record<string, string> = {};
   for (const [field, names] of Object.entries(aliases)) {
-    for (const [key, value] of Object.entries(record)) {
+    for (const [key, value] of Object.entries(augmentConnectorRecord(record))) {
       if (names.includes(key.toLowerCase())) {
         const text = scalarField(value, field === "content" ? 700 : field === "title" ? 300 : 200);
-        if (text) normalized[field] = text;
-        break;
+        // An empty field must not shadow a later populated alias: the vendor sends messageText as ""
+        // on most Gmail messages and keeps the real text in preview.body.
+        if (text) {
+          normalized[field] = text;
+          break;
+        }
       }
     }
   }
