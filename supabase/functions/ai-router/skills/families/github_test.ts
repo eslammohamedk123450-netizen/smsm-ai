@@ -1,24 +1,25 @@
 // One test per GitHub skill, plus the rules that hold across the family.
 //
 // The tests drive the real registry, the real runner and the real connected-account path. Only the
-// network is stubbed, so the tool slug and the exact arguments each skill sends are asserted as
-// they would leave the function.
+// network is stubbed, so the route and the exact arguments each skill sends are asserted as they
+// would leave the function.
 //
-// The Composio helpers call `fetch` themselves, so each harness installs its stub as the global
-// fetch for the duration of the test; every test builds its own harness, and nothing here needs a
-// real network. A test that reaches an unstubbed call throws instead of silently passing.
+// GitHub is ours now: the connection is read from our own store and the request goes to
+// api.github.com with that token. Each harness installs its stub as the global fetch for the
+// duration of the test; every test builds its own harness, and nothing here needs a real network.
+// A test that reaches an unstubbed route throws instead of silently passing.
 import { assert, assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { GITHUB_SKILLS } from "./github.ts";
 import { SKILLS, skillAgentTools } from "../registry.ts";
 import { runSkill } from "../runner.ts";
 import { runAgentLoop } from "../../agent/orchestrator.ts";
 import { runGithubTool, splitRepo } from "../lib/github_api.ts";
-import { isComposioExplicitTool } from "../../../_shared/composio.ts";
+import { GITHUB_ROUTES, slugForCall } from "../lib/github_rest.ts";
 import type { SkillContext } from "../types.ts";
 
 const QA_UID = "d3bf43e3-2032-4b96-90cf-e5328dff58e7";
-const COMPOSIO_KEY = "qa-composio-key";
-const COMPOSIO_HOST = "https://backend.composio.dev/api";
+const GITHUB_HOST = "https://api.github.com";
+const CONNECTED_TOKEN = "gho_qa-connected-token";
 const REPO = { owner: "eslammohamedk123450-netizen", repo: "smsm-ai" };
 
 type Call = { url: string; method: string; body: string | null };
@@ -40,9 +41,51 @@ interface HarnessOptions {
 
 type Handler = (args: Record<string, unknown>) => unknown;
 
+/** The path values a route carries, recovered from the URL that was called. */
+function pathArgs(slug: string, pathname: string): Record<string, unknown> {
+  const route = GITHUB_ROUTES[slug];
+  const template = route.path.split("/");
+  const actual = pathname.split("/");
+  const out: Record<string, unknown> = {};
+  template.forEach((part, index) => {
+    if (part === "{path}") {
+      out.path = decodeURIComponent(actual.slice(index).join("/"));
+      return;
+    }
+    if (!part.startsWith("{")) return;
+    const key = part.slice(1, -1);
+    const value = decodeURIComponent(actual[index] ?? "");
+    if (key === "number") {
+      // The skills name this argument after what it addresses, not "number".
+      out[slug.includes("PULL_REQUEST") ? "pull_number" : "issue_number"] = Number(value);
+      return;
+    }
+    out[key] = value;
+  });
+  return out;
+}
+
+function mergeArgs(call: Call): Record<string, unknown> {
+  const url = new URL(call.url);
+  const slug = slugForCall(call.method, url.pathname);
+  const args: Record<string, unknown> = slug ? pathArgs(slug, url.pathname) : {};
+  for (const [key, value] of url.searchParams) {
+    args[key] = /^-?\d+$/.test(value) ? Number(value) : value === "true" ? true : value === "false" ? false : value;
+  }
+  if (call.body) {
+    try {
+      const parsed = JSON.parse(call.body) as Record<string, unknown>;
+      for (const [key, value] of Object.entries(parsed)) args[key] = value;
+    } catch {
+      // A body that is not JSON contributes nothing.
+    }
+  }
+  return args;
+}
+
 function harness(handlers: Record<string, Handler>, options: HarnessOptions = {}) {
   const calls: Call[] = [];
-  const accounts = options.accounts ?? 1;
+  const connected = options.accounts ?? 1;
   const httpFetch = async (input: string | URL | Request, init: RequestInit = {}) => {
     const call: Call = {
       url: String(input),
@@ -50,38 +93,43 @@ function harness(handlers: Record<string, Handler>, options: HarnessOptions = {}
       body: typeof init.body === "string" ? init.body : null,
     };
     calls.push(call);
-    if (call.url.includes("/v3.1/connected_accounts")) {
-      return json({ items: Array.from({ length: accounts }, (_value, index) => connectedAccount(index)) });
+    if (!call.url.startsWith(GITHUB_HOST)) {
+      return json({ message: `unexpected host ${call.url}` }, 404);
     }
-    const match = /\/v3\.1\/tools\/execute\/([A-Z_]+)$/.exec(call.url);
-    if (match) {
-      const handler = handlers[match[1]];
-      const args = call.body ? (JSON.parse(call.body).arguments ?? {}) : {};
-      if (!handler) return json({ successful: false, error: `unexpected tool ${match[1]}` });
-      return json({ successful: true, data: handler(args) });
-    }
-    return null;
+    const pathname = new URL(call.url).pathname;
+    const slug = slugForCall(call.method, pathname);
+    if (!slug) return json({ message: `unexpected route ${call.method} ${pathname}` }, 404);
+    const handler = handlers[slug];
+    if (!handler) return json({ message: `unexpected tool ${slug}` }, 404);
+    return json(handler(mergeArgs(call)));
   };
   (globalThis as unknown as { fetch: typeof fetch }).fetch = httpFetch as unknown as typeof fetch;
+  const connectionRow = connected > 0
+    ? [{ connected: true, login: "eslammohamedk123450-netizen", github_user_id: "1", access_token: CONNECTED_TOKEN, installation_id: "42", token_expires_at: null, permissions: {} }]
+    : [];
   const ctx = {
     supabase: options.connectionService === false
       ? {}
-      : { rpc: async (name: string) => (name === "suly_service_get_composio_api_key" ? { data: COMPOSIO_KEY, error: null } : { data: null, error: { message: "unknown" } }) },
+      : {
+        rpc: async (name: string) => (name === "suly_github_connection_read"
+          ? { data: connectionRow, error: null }
+          : { data: null, error: { message: "unknown" } }),
+      },
     userId: QA_UID,
   } as unknown as SkillContext;
   return { ctx, calls };
 }
 
 function executeCalls(calls: Call[]): Call[] {
-  return calls.filter((call) => call.url.includes("/tools/execute/"));
+  return calls.filter((call) => call.url.startsWith(GITHUB_HOST));
 }
 
 function executeCall(calls: Call[], slug: string): Call | undefined {
-  return calls.find((call) => call.url.endsWith(`/v3.1/tools/execute/${slug}`));
+  return calls.find((call) => slugForCall(call.method, new URL(call.url).pathname) === slug);
 }
 
 function argsOf(call: Call): Record<string, unknown> {
-  return JSON.parse(String(call.body)).arguments ?? {};
+  return mergeArgs(call);
 }
 
 const REPO_PAYLOAD = {
@@ -294,7 +342,8 @@ Deno.test("github.commit_file commits to the working branch and names it in the 
   const args = argsOf(executeCall(h.calls, "GITHUB_CREATE_OR_UPDATE_FILE_CONTENTS")!);
   assertEquals(args.branch, "feat/skills-github");
   assertEquals(args.path, "docs/github.md");
-  assertEquals(args.content, "# GitHub\n");
+  // GitHub takes the file as base64; the text the skill holds must survive the encoding.
+  assertEquals(new TextDecoder().decode(Uint8Array.from(atob(String(args.content)), (char) => char.charCodeAt(0))), "# GitHub\n");
   assertEquals(args.message, "docs: add github notes");
   assertEquals(args.author__name, undefined, "a commit must not be made to look like someone else's");
   assertEquals(args.committer__name, undefined);
@@ -819,10 +868,10 @@ Deno.test("every GitHub skill declares a tier, and the tier matches what it is a
       assert(skill.toolPath, `${skill.id} reaches a tool with no toolPath`);
       // One call, or two in sequence: either way every slug a skill names must be on the reviewed
       // list, or the skill is declaring a call it cannot actually make.
-      const slugs = [...String(skill.toolPath).matchAll(/composio:(GITHUB_[A-Z_]+)/g)].map((match) => match[1]);
+      const slugs = [...String(skill.toolPath).matchAll(/github:(GITHUB_[A-Z_]+)/g)].map((match) => match[1]);
       assert(slugs.length > 0, `${skill.id}: ${skill.toolPath}`);
       for (const slug of slugs) {
-        assertEquals(isComposioExplicitTool("github", slug), true, `${skill.id} names ${slug}, which is not on the reviewed list`);
+        assert(GITHUB_ROUTES[slug] !== undefined, `${skill.id} names ${slug}, which has no route`);
       }
     }
     if (skill.tier === "approve") {
@@ -920,11 +969,13 @@ Deno.test("a GitHub skill refuses when his account is not connected, and calls n
   assertEquals(executeCalls(h.calls).length, 0);
 });
 
-Deno.test("two connected accounts refuse rather than guessing which one is his", async () => {
-  const h = harness({}, { accounts: 2 });
+Deno.test("the store can only hold one active connection, so nothing has to guess between two", async () => {
+  // The unique index `github_connections_one_active` makes the old ambiguous-account case
+  // impossible; a revoked connection reads as not connected rather than as a second account.
+  const h = harness({}, { accounts: 0 });
   const result = await runSkill("github.open_issue", { ...REPO, title: "إيشو" }, h.ctx);
   assertEquals(result.ok, false);
-  assertEquals(result.refused, "ambiguous_account");
+  assertEquals(result.refused, "not_connected");
   assertEquals(executeCalls(h.calls).length, 0);
 });
 
@@ -937,14 +988,14 @@ Deno.test("a missing connection service is said in words, not as a tool failure"
   assertEquals(h.calls.length, 0);
 });
 
-Deno.test("every GitHub call goes to the connected-account service, never a shared deployment token", async () => {
+Deno.test("every GitHub call carries his own token to GitHub, never a shared deployment token", async () => {
   const h = harness({
     GITHUB_GET_A_REPOSITORY: () => REPO_PAYLOAD,
     GITHUB_CREATE_OR_UPDATE_FILE_CONTENTS: () => ({ commit: { sha: "abc" } }),
   });
   await runSkill("github.commit_file", { ...REPO, branch: "feat/x", path: "a.md", content: "ن", message: "m" }, h.ctx);
   assert(h.calls.length > 0);
-  for (const call of h.calls) assert(call.url.startsWith(COMPOSIO_HOST), `unexpected host in ${call.url}`);
+  for (const call of h.calls) assert(call.url.startsWith(GITHUB_HOST), `unexpected host in ${call.url}`);
 });
 
 Deno.test("a repository name that is not a plain owner/repo is refused before any call", async () => {

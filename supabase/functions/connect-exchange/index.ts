@@ -26,7 +26,6 @@ const APPS: Record<string, ComposioToolkitKey> = {
   gmail: "gmail",
   googledrive: "googledrive",
   googlecalendar: "googlecalendar",
-  github: "github",
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

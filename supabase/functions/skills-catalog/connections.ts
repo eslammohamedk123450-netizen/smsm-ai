@@ -10,7 +10,7 @@
 import { COMPOSIO_TOOLKITS, isComposioAccountActive, listComposioAccounts, readComposioApiKey } from "../_shared/composio.ts";
 import type { ConnectionState } from "./catalog.ts";
 
-export type RpcClient = { rpc: (name: string) => Promise<{ data: unknown; error: unknown }> };
+export type RpcClient = { rpc: (name: string, args?: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }> };
 
 function isToolkit(value: string): value is keyof typeof COMPOSIO_TOOLKITS {
   return Object.hasOwn(COMPOSIO_TOOLKITS, value);
@@ -35,6 +35,19 @@ export async function probeConnections(
     return {};
   }
   const entries = await Promise.all(wanted.map(async (toolkit) => {
+    // GitHub is ours now: the connection is the GitHub App he installed, and the vendor knows
+    // nothing about it. Asking Composio here would report a connected account as missing.
+    if (toolkit === "github") {
+      try {
+        const { data, error } = await service.rpc("suly_github_connection_status", { p_user_id: userId });
+        if (error) return [toolkit, "unknown"] as const;
+        const row = (Array.isArray(data) ? data[0] : data) as { connected?: boolean } | null;
+        const state: ConnectionState = row?.connected === true ? "connected" : "none";
+        return [toolkit, state] as const;
+      } catch {
+        return [toolkit, "unknown"] as const;
+      }
+    }
     try {
       const accounts = await listComposioAccounts(apiKey, userId, toolkit);
       const state: ConnectionState = accounts.some((account) => isComposioAccountActive(account)) ? "connected" : "none";

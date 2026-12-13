@@ -2,7 +2,8 @@
 // can print, never as a thrown request or an invented connection.
 //
 // The Composio stub is the one the calendar and Drive tests already use, so what this file fakes is
-// exactly what the skills see at runtime.
+// exactly what the skills see at runtime. GitHub is ours now: it is answered by our own connection
+// store, so the stub here also answers `suly_github_connection_status`.
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { harness, QA_UID } from "../ai-router/skills/families/composio_harness.ts";
 import { probeConnections, type RpcClient } from "./connections.ts";
@@ -16,17 +17,44 @@ function accountCalls(calls: Array<{ url: string }>): string[] {
     .map((call) => new URL(call.url).searchParams.get("toolkit_slugs") ?? "");
 }
 
-Deno.test("the probe asks about each toolkit once, never once per skill", async () => {
+/** A connection service that answers for our own GitHub store as well as for Composio. */
+function service(composioKey: string | null, githubConnected: boolean | "error" = false): RpcClient {
+  return {
+    rpc: async (name: string) => {
+      if (name === "suly_service_get_composio_api_key") {
+        return composioKey === null
+          ? { data: null, error: { message: "missing" } }
+          : { data: composioKey, error: null };
+      }
+      if (name === "suly_github_connection_status") {
+        if (githubConnected === "error") return { data: null, error: { message: "boom" } };
+        return { data: githubConnected ? [{ connected: true, login: "octo", installation_id: "1", connected_at: null }] : [], error: null };
+      }
+      return { data: null, error: { message: "unknown" } };
+    },
+  };
+}
+
+Deno.test("the probe asks each toolkit's own owner once, never once per skill", async () => {
   const h = harness({}, { accounts: 1 });
-  const states = await probeConnections(h.ctx.supabase as unknown as RpcClient, QA_UID, TOOLKITS);
+  const states = await probeConnections(service("qa-composio-key", true), QA_UID, TOOLKITS);
   assertEquals(states, { github: "connected", googlecalendar: "connected", googledrive: "connected" });
   const asked = accountCalls(h.calls).sort();
-  assertEquals(asked, ["github", "googlecalendar", "googledrive"]);
+  // GitHub is asked of our own store, so it never appears in a Composio call.
+  assertEquals(asked, ["googlecalendar", "googledrive"]);
+});
+
+Deno.test("GitHub is read from our own connection store, and its answer is believed", async () => {
+  const h = harness({}, { accounts: 1 });
+  assertEquals(await probeConnections(service("qa-composio-key", true), QA_UID, ["github"]), { github: "connected" });
+  assertEquals(await probeConnections(service("qa-composio-key", false), QA_UID, ["github"]), { github: "none" });
+  assertEquals(await probeConnections(service("qa-composio-key", "error"), QA_UID, ["github"]), { github: "unknown" });
+  assertEquals(accountCalls(h.calls), [], "GitHub must not be asked of Composio at all");
 });
 
 Deno.test("an account that is not connected comes back as none", async () => {
-  const h = harness({}, { accounts: 0 });
-  const states = await probeConnections(h.ctx.supabase as unknown as RpcClient, QA_UID, TOOLKITS);
+  harness({}, { accounts: 0 });
+  const states = await probeConnections(service("qa-composio-key", false), QA_UID, TOOLKITS);
   assertEquals(states, { github: "none", googlecalendar: "none", googledrive: "none" });
 });
 
@@ -36,7 +64,7 @@ Deno.test("a failing Composio call is reported as unknown, not as a missing acco
   (globalThis as unknown as { fetch: typeof fetch }).fetch = (async () =>
     new Response("upstream down", { status: 503 })) as unknown as typeof fetch;
   try {
-    const states = await probeConnections({ rpc: async () => ({ data: "qa-composio-key", error: null }) }, QA_UID, TOOLKITS);
+    const states = await probeConnections(service("qa-composio-key", "error"), QA_UID, TOOLKITS);
     assertEquals(states, { github: "unknown", googlecalendar: "unknown", googledrive: "unknown" });
   } finally {
     (globalThis as unknown as { fetch: typeof fetch }).fetch = original;
@@ -45,13 +73,13 @@ Deno.test("a failing Composio call is reported as unknown, not as a missing acco
 
 Deno.test("without the Composio key nothing is claimed either way", async () => {
   harness({}, { accounts: 1 });
-  const states = await probeConnections({ rpc: async () => ({ data: null, error: { message: "missing" } }) }, QA_UID, TOOLKITS);
+  const states = await probeConnections(service(null, true), QA_UID, TOOLKITS);
   assertEquals(states, {});
 });
 
 Deno.test("without a signed-in caller nothing is claimed either way", async () => {
   harness({}, { accounts: 1 });
-  assertEquals(await probeConnections({ rpc: async () => ({ data: "qa-composio-key", error: null }) }, null, TOOLKITS), {});
+  assertEquals(await probeConnections(service("qa-composio-key", true), null, TOOLKITS), {});
   assertEquals(await probeConnections(null, QA_UID, TOOLKITS), {});
 });
 
