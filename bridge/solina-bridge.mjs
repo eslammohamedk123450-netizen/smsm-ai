@@ -42,7 +42,7 @@ function argList(name) {
   return out;
 }
 
-const RELAY = (argValue("relay", process.env.SOLINA_RELAY ?? "https://solina.suly.cloud/api/device")).replace(/\/+$/, "");
+const RELAY = (argValue("relay", process.env.SOLINA_RELAY ?? "https://razvryvazmqvvqkzetuo.supabase.co/functions/v1/device-relay")).replace(/\/+$/, "");
 const DEVICE_NAME = argValue("name", os.hostname());
 const NO_BROWSER = process.argv.includes("--no-open");
 const RESET = process.argv.includes("--reset");
