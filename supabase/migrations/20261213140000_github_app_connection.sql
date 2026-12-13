@@ -6,7 +6,10 @@
 --   * a one-time state row per handshake, so a code that arrives at our callback is one we asked for;
 --   * one active connection per person, whose access token is in Vault and whose revocation is a
 --     row update plus a real revoke at GitHub, never a silent delete.
-begin;
+--
+-- No `begin;` and no `commit;` in this file on purpose: the runner owns the transaction. A trailing
+-- `commit;` turns a validation that meant to roll back into a deploy, which is exactly what happened
+-- the first time this file was checked against the database.
 
 create table if not exists public.github_app (
   id boolean primary key default true check (id = true),
@@ -394,5 +397,3 @@ grant execute on function public.suly_github_connection_save(uuid, text, text, t
 grant execute on function public.suly_github_connection_status(uuid) to service_role;
 grant execute on function public.suly_github_connection_read(uuid) to service_role;
 grant execute on function public.suly_github_connection_mark_revoked(uuid) to service_role;
-
-commit;
