@@ -33,6 +33,7 @@ import { NO_TOOL_WORDS } from "../_shared/tool_need.ts";
 import { OWNED_SENTENCES, PRESSURE_ANSWER } from "../_shared/turn_failure.ts";
 import { PLAIN_FAILURE, plainReply, stripControlBlocks } from "../_shared/plumbing.ts";
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
+import { stripUnsupportedAttribution } from "../_shared/attribution_guard.ts";
 import { speakAnswer, wantsVoice } from "./voice_out.ts";
 import type { ChatMessageRow, LinkRecord, TelegramStore } from "./store.ts";
 import type { FetchLike, TelegramClient } from "./telegram_api.ts";
@@ -543,7 +544,12 @@ export function createHandler(
     // The final text replaces the painted one with its real formatting; anything past
     // Telegram's limit goes out as its own message, exactly as before.
     const answerText = await deliverFiles(chatId, result.text, link.userId);
-    const delivered = forDelivery(answerText);
+    // His own messages in this conversation, so nothing is attributed to him that he did not say.
+    const hisWords = history
+      .filter((row) => row.role === "user")
+      .map((row) => (typeof row.content === "string" ? row.content : ""))
+      .join("\n");
+    const delivered = forDelivery(answerText, hisWords);
     // A write the router stopped is a card, not a sentence: what he already read, one plain line about
     // what will happen, and the two buttons. Nothing has run at this point, and the buttons carry only
     // a decision and the request id.
@@ -972,10 +978,15 @@ export function createHandler(
    * plumbing in his face. The connect page is ours, the file he asked for is on our storage, and
    * anything else is dropped.
    */
-  function forDelivery(text: string): string {
-    // Two rules, in order: a sentence that talks about our machinery is replaced, and every link
-    // that is not ours comes out. Both are the same functions the router uses.
-    return stripForeignLinks(plainReply(stripControlBlocks(text)), linkHosts);
+  function forDelivery(text: string, hisWords = ""): string {
+    // Three rules, in order: a sentence that talks about our machinery is replaced, anything
+    // attributed to him that his own messages do not carry comes out, and every link that is not ours
+    // is dropped. The first and last are the functions the router uses; the middle one exists because
+    // she composes these sentences, and a rule without a guard is only a hope.
+    return stripForeignLinks(
+      plainReply(stripUnsupportedAttribution(stripControlBlocks(text), hisWords)),
+      linkHosts,
+    );
   }
 
   /**
