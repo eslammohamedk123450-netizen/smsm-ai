@@ -1136,5 +1136,14 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
 })();
 
 </script>
+<script>
+  if ('serviceWorker' in navigator) {
+    /* updateViaCache none: the worker script is itself served with a ten-minute cache, and a
+       cached copy of it would hold the old worker - and the old pages - for that long. */
+    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
+      .then(function (reg) { if (reg && reg.update) { reg.update().catch(function () {}); } })
+      .catch(function () {});
+  }
+</script>
 </body>
 </html>

@@ -1081,6 +1081,15 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
     Array.prototype.forEach.call(root.querySelectorAll('[data-service]'), function (el) {
       el.addEventListener('click', function () { connectService(el.getAttribute('data-service')); });
     });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-github]'), function (el) {
+      el.addEventListener('click', function () { connectGithub(); });
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-githubfask]'), function (el) {
+      el.addEventListener('click', function () { S.svcConfirm = 'github'; refreshServicesView(); });
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-githubunlink]'), function (el) {
+      el.addEventListener('click', function () { disconnectGithub(); });
+    });
     Array.prototype.forEach.call(root.querySelectorAll('[data-svcfask]'), function (el) {
       el.addEventListener('click', function () { S.svcConfirm = el.getAttribute('data-svcfask'); renderAccount(); });
     });
@@ -2045,19 +2054,25 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
   function serviceRow(key, s) {
     var label = SERVICE_LABELS[key] || key;
     var st = serviceState(s);
+    /* GitHub's three actions go to our own function; the Google ones still go through the connected
+       apps service. The attribute names carry which, so the wiring does not guess. */
+    var gh = key === 'github';
+    var attr = gh ? 'data-github' : 'data-service';
+    var fask = gh ? 'data-githubfask' : 'data-svcfask';
+    var unlink = gh ? 'data-githubunlink' : 'data-svcunlink';
     var act;
     if (S.svcConfirm === key) {
-      act = '<button class="danger" data-svcunlink="' + esc(key) + '">تأكيد الفصل</button>'
+      act = '<button class="danger" ' + unlink + '="' + esc(key) + '">تأكيد الفصل</button>'
         + '<button data-act="cancel" data-i="svc">إلغاء</button>';
     } else if (st.kind === 'on') {
-      act = '<button class="pill" data-svcfask="' + esc(key) + '">افصل</button>';
+      act = '<button class="pill" ' + fask + '="' + esc(key) + '">افصل</button>';
     } else if (st.kind === 'off') {
-      act = '<button class="pill" data-service="' + esc(key) + '">اربط تاني</button>';
+      act = '<button class="pill" ' + attr + '="' + esc(key) + '">اربط تاني</button>';
     } else if (st.kind === 'partial') {
       /* An account exists and is not active: the useful action is to finish it, not to start over. */
-      act = '<button class="pill" data-service="' + esc(key) + '">كمّل الربط</button>';
+      act = '<button class="pill" ' + attr + '="' + esc(key) + '">كمّل الربط</button>';
     } else {
-      act = '<button class="pill" data-service="' + esc(key) + '">اربط</button>';
+      act = '<button class="pill" ' + attr + '="' + esc(key) + '">اربط</button>';
     }
     return '<div class="row">'
       + '<span class="t" dir="rtl"><span class="k">' + esc(label) + '</span>'
@@ -2092,10 +2107,12 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
     Object.keys(map).forEach(function (k) { if (keys.indexOf(k) < 0) keys.push(k); });
     if (!keys.length) return [noteLine('مفيش خدمات متاحة للحساب ده.')];
     var rows = keys.map(function (k) { return serviceRow(k, map[k]); });
-    /* One line for the two things a person needs before pressing anything: the three Google rows
-       are one connection in practice, and the screen that opens next is the provider's, not ours. */
-    rows.push('<p class="fineprint" dir="rtl">ربط جوجل مرة واحدة بيغطي Gmail وDrive والتقويم. '
-      + 'ولما تدوس ربط، الصفحة اللي بتفتح صفحة Composio عند المزوّد، مش صفحة سولينا.</p>');
+    /* Two things a person should not have to wonder about: why the list is only this long, and why
+       the Google button opens a screen that is not ours. Said plainly, without apologising for
+       either. GitHub's own sentence ships with the change that makes it true. */
+    rows.push('<p class="fineprint" dir="rtl">دي كل الخدمات اللي سولينا بتوصلها دلوقتي. '
+      + 'GitHub بيفتح صفحة تطبيقنا على GitHub نفسها، باسم سولينا. '
+      + 'وجوجل بيمر على Composio لحد ما تطبيق جوجل بتاعنا يخلص التحقق، والتحقق ده بياخد وقت.</p>');
     return rows;
   }
 
@@ -2122,6 +2139,65 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
           return b;
         });
       });
+    });
+  }
+
+  /* GitHub is ours now: its state, its connect and its disconnect come from github-connect, which
+     reads the caller's session and never a user id from the page. Nothing here mints a token. */
+  function githubCall(action) {
+    return sb.auth.getSession().then(function (r) {
+      var live = r && r.data ? r.data.session : null;
+      if (!live || !live.access_token) throw noSession();
+      return fetch(CFG.url + '/functions/v1/github-connect?action=' + action, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + live.access_token,
+          'apikey': CFG.key
+        },
+        body: '{}'
+      }).then(function (res) {
+        if (res.status === 401) throw noSession();
+        return res.json().catch(function () { return {}; });
+      });
+    });
+  }
+
+  /* null means "we could not ask", which is not the same as "not connected": the row keeps whatever
+     it already had rather than claiming an answer we do not have. */
+  function loadGithubState() {
+    return githubCall('status').then(function (b) {
+      if (!b || b.ok !== true) return null;
+      if (b.connected === true) {
+        return { connected: true, id: b.installation_id || 'github', login: b.login || null, own: true };
+      }
+      return { connected: false, id: null, login: null, own: true };
+    }).catch(function () { return null; });
+  }
+
+  function connectGithub() {
+    S.svcBusy = true; S.note = null; refreshServicesView();
+    githubCall('start_self').then(function (b) {
+      S.svcBusy = false;
+      if (b && b.ok === true && typeof b.url === 'string' && b.url) { location.href = b.url; return; }
+      S.note = 'مش قادر أبدأ ربط GitHub دلوقتي. جرّب تاني.'; S.noteAt = 'contact'; refreshServicesView();
+    }).catch(function () {
+      S.svcBusy = false;
+      S.note = 'مش قادر أبدأ ربط GitHub دلوقتي. جرّب تاني.'; S.noteAt = 'contact'; refreshServicesView();
+    });
+  }
+
+  function disconnectGithub() {
+    S.svcConfirm = null; S.svcBusy = true; refreshServicesView();
+    githubCall('disconnect').then(function (b) {
+      S.svcBusy = false;
+      if (!b || b.ok !== true) {
+        S.note = 'مش قادر أفصل GitHub دلوقتي. جرّب تاني.'; S.noteAt = 'contact'; refreshServicesView(); return;
+      }
+      S.note = 'اتفصل GitHub.'; S.noteAt = 'contact'; reload();
+    }).catch(function () {
+      S.svcBusy = false;
+      S.note = 'مش قادر أفصل GitHub دلوقتي. جرّب تاني.'; S.noteAt = 'contact'; refreshServicesView();
     });
   }
 
@@ -2226,10 +2302,18 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
   function loadServices() {
     if (S.servicesBusy) return;
     S.servicesBusy = true;
-    serviceCall({ action: 'status' }).then(function (body) {
+    /* Two sources, one list: the connected apps service answers for the three Google toolkits, and
+       github-connect answers for GitHub, because GitHub is our own app and never went through the
+       other one. */
+    var toolkits = serviceCall({ action: 'status' }).then(function (body) {
+      return (body && body.service_ready === true && body.toolkits) ? body.toolkits : null;
+    });
+    Promise.all([toolkits, loadGithubState()]).then(function (res) {
       S.servicesBusy = false;
-      S.services = (body && body.service_ready === true && body.toolkits) ? body.toolkits : null;
-      S.svcFail = S.services ? null : 'failed';
+      var map = res[0];
+      if (map && res[1]) map.github = res[1];
+      S.services = map;
+      S.svcFail = map ? null : 'failed';
       renderConnectionsPage();
     }).catch(function (err) {
       S.servicesBusy = false;
@@ -2593,7 +2677,13 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
 </script>
 <script>
 (function () {
-  if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js').catch(function () {}); }
+  if ('serviceWorker' in navigator) {
+    /* updateViaCache none: the worker script is itself served with a ten-minute cache, and a
+       cached copy of it would hold the old worker - and the old pages - for that long. */
+    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
+      .then(function (reg) { if (reg && reg.update) { reg.update().catch(function () {}); } })
+      .catch(function () {});
+  }
   var b = document.getElementById('menuBtn'), s = document.getElementById('sheet');
   if (!b || !s) return;
   b.addEventListener('click', function (e) { e.stopPropagation(); s.hidden = !s.hidden; });

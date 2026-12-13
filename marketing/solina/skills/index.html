@@ -2553,7 +2553,13 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
 </script>
 <script>
 (function () {
-  if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js').catch(function () {}); }
+  if ('serviceWorker' in navigator) {
+    /* updateViaCache none: the worker script is itself served with a ten-minute cache, and a
+       cached copy of it would hold the old worker - and the old pages - for that long. */
+    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
+      .then(function (reg) { if (reg && reg.update) { reg.update().catch(function () {}); } })
+      .catch(function () {});
+  }
   var b = document.getElementById('menuBtn'), s = document.getElementById('sheet');
   if (!b || !s) return;
   b.addEventListener('click', function (e) { e.stopPropagation(); s.hidden = !s.hidden; });

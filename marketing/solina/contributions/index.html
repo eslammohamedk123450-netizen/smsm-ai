@@ -835,5 +835,14 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
   setTimeout(function () { if (!settled) renderSignIn(); }, 5000);
 })();
 </script>
+<script>
+  if ('serviceWorker' in navigator) {
+    /* updateViaCache none: the worker script is itself served with a ten-minute cache, and a
+       cached copy of it would hold the old worker - and the old pages - for that long. */
+    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
+      .then(function (reg) { if (reg && reg.update) { reg.update().catch(function () {}); } })
+      .catch(function () {});
+  }
+</script>
 </body>
 </html>

@@ -1,15 +1,24 @@
 // The GitHub connection a person makes on our own domain, with our own app.
 //
 // POST ?action=start       { token }                                  -> { ok, url }
+// POST ?action=start_self  (no body)                                  -> { ok, url }
 // POST ?action=callback    { code, state, installation_id? }         -> { ok, login }
-// POST ?action=status      { user_id }                               -> { ok, connected, login }
-// POST ?action=disconnect  { user_id }                               -> { ok, ... }
+// POST ?action=status      (no body)                                  -> { ok, connected, login }
+// POST ?action=disconnect  (no body)                                  -> { ok, ... }
 //
 // `start` redeems a single-use connect token minted for one person and one app, then sends the
-// browser to GitHub's own install and authorize screens. `callback` accepts a code only when the
-// state that came with it is one we minted, exchanges it server-side, and stores the token in
-// Vault. `disconnect` revokes at GitHub first and marks the row revoked only after that worked, so
-// the row can never say "revoked" about access that is still live.
+// browser to GitHub's own install and authorize screens. `start_self` is the same start for a page
+// that already holds the person's own session: the token exists because a message has no session to
+// carry, and a caller who has one does not need it. `callback` accepts a code only when the state
+// that came with it is one we minted, exchanges it server-side, and stores the token in Vault.
+// `disconnect` revokes at GitHub first and marks the row revoked only after that worked, so the row
+// can never say "revoked" about access that is still live.
+//
+// `start_self`, `status` and `disconnect` read the person from the caller's own Authorization
+// header. They never read a user id from the body: an id in the body is chosen by whoever is
+// calling, and the project's publishable key is itself a valid JWT, so a body-supplied id is an
+// unauthenticated claim to be someone else. Before this, `status` answered for any user id handed
+// to it and `disconnect` would revoke a stranger's connection.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { corsHeadersForRequest, handleCorsPreflight } from "../_shared/cors.ts";
@@ -51,14 +60,49 @@ async function readBody(request: Request): Promise<Body | null> {
   }
 }
 
+/**
+ * The person making this request, from their own token. Null means the caller is not a signed-in
+ * person - the publishable key is a JWT too, so it passes the gateway and fails here, which is the
+ * point of checking here.
+ */
+async function callerUserId(request: Request): Promise<string | null> {
+  const userJwt = request.headers.get("Authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
+  if (!userJwt) return null;
+  const { data, error } = await service.auth.getUser(userJwt);
+  if (error) return null;
+  const id = data?.user?.id;
+  return typeof id === "string" && UUID.test(id) ? id : null;
+}
+
+/** Where the browser goes for this person: the install screen, or the authorize screen without a slug. */
+async function beginConnect(userId: string): Promise<{ ok: true; url: string } | { ok: false; reason: string }> {
+  const config = await readGithubApp(service);
+  if (!config) return { ok: false, reason: "not_configured" };
+
+  const { data: state, error: stateError } = await service.rpc("suly_github_state_create", { p_kind: "connect", p_user_id: userId });
+  if (stateError || typeof state !== "string" || !state.trim()) {
+    console.log(JSON.stringify({ fn: "github-connect", stage: "state", error: String(stateError?.message ?? "").slice(0, 120) }));
+    return { ok: false, reason: "unavailable" };
+  }
+
+  const url = config.slug
+    ? `https://github.com/apps/${encodeURIComponent(config.slug)}/installations/new?state=${encodeURIComponent(state.trim())}`
+    : `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(config.clientId)}&redirect_uri=${encodeURIComponent(CONNECT_CALLBACK_URL)}&state=${encodeURIComponent(state.trim())}`;
+  return { ok: true, url };
+}
+
 Deno.serve(async (request: Request) => {
   const preflight = handleCorsPreflight(request);
   if (preflight) return preflight;
   if (request.method !== "POST") return json(405, { ok: false, reason: "method_not_allowed" }, request);
 
   const action = new URL(request.url).searchParams.get("action") ?? "start";
-  const body = await readBody(request);
-  if (!body) return json(400, { ok: false, reason: "bad_request" }, request);
+  // The actions that identify the caller by token read nothing from the body, so an empty one is
+  // not an error for them; a body that is present but unreadable still is.
+  const bodyless = action === "start_self" || action === "status" || action === "disconnect";
+  const parsed = await readBody(request);
+  if (!parsed && !bodyless) return json(400, { ok: false, reason: "bad_request" }, request);
+  const body: Body = parsed ?? {};
 
   if (action === "start") {
     const token = typeof body.token === "string" ? body.token.trim() : "";
@@ -75,21 +119,20 @@ Deno.serve(async (request: Request) => {
     const userId = String(claim.user_id ?? "");
     if (!userId) return json(200, { ok: false, reason: "unavailable" }, request);
 
-    const config = await readGithubApp(service);
-    if (!config) return json(200, { ok: false, reason: "not_configured" }, request);
-
-    const { data: state, error: stateError } = await service.rpc("suly_github_state_create", { p_kind: "connect", p_user_id: userId });
-    if (stateError || typeof state !== "string" || !state.trim()) {
-      console.log(JSON.stringify({ fn: "github-connect", stage: "state", error: String(stateError?.message ?? "").slice(0, 120) }));
-      return json(200, { ok: false, reason: "unavailable" }, request);
-    }
-
     // The install screen is where he picks the repositories, and with request_oauth_on_install the
     // authorization follows it. Without a slug we can only send him to the authorize screen.
-    const url = config.slug
-      ? `https://github.com/apps/${encodeURIComponent(config.slug)}/installations/new?state=${encodeURIComponent(state.trim())}`
-      : `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(config.clientId)}&redirect_uri=${encodeURIComponent(CONNECT_CALLBACK_URL)}&state=${encodeURIComponent(state.trim())}`;
-    return json(200, { ok: true, url }, request);
+    const started = await beginConnect(userId);
+    return json(200, started, request);
+  }
+
+  // The same start for a page that holds the person's own session. No token is minted: the token
+  // exists so a message can carry a credential a page already has, and the state row this creates
+  // is already bound to the user id and spent once.
+  if (action === "start_self") {
+    const userId = await callerUserId(request);
+    if (!userId) return json(401, { ok: false, reason: "unauthorized" }, request);
+    const started = await beginConnect(userId);
+    return json(200, started, request);
   }
 
   if (action === "callback") {
@@ -138,8 +181,8 @@ Deno.serve(async (request: Request) => {
   }
 
   if (action === "status") {
-    const userId = typeof body.user_id === "string" ? body.user_id.trim() : "";
-    if (!UUID.test(userId)) return json(400, { ok: false, reason: "bad_request" }, request);
+    const userId = await callerUserId(request);
+    if (!userId) return json(401, { ok: false, reason: "unauthorized" }, request);
     const { data, error } = await service.rpc("suly_github_connection_status", { p_user_id: userId });
     if (error) return json(200, { ok: false, reason: "unavailable" }, request);
     const row = (Array.isArray(data) ? data[0] : data) as { connected?: boolean; login?: string; installation_id?: string } | null;
@@ -152,8 +195,8 @@ Deno.serve(async (request: Request) => {
   }
 
   if (action === "disconnect") {
-    const userId = typeof body.user_id === "string" ? body.user_id.trim() : "";
-    if (!UUID.test(userId)) return json(400, { ok: false, reason: "bad_request" }, request);
+    const userId = await callerUserId(request);
+    if (!userId) return json(401, { ok: false, reason: "unauthorized" }, request);
 
     const config = await readGithubApp(service);
     const { data, error } = await service.rpc("suly_github_connection_read", { p_user_id: userId });
