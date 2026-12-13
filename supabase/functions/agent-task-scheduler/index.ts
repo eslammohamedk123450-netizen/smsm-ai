@@ -475,6 +475,10 @@ async function processJob(job: QueueJob, ctx: RunContext): Promise<void> {
         user_id: task.userId,
         worker_id: ctx.workerId,
         worker_attempt: job.attempt_count,
+        // A company part is written work, and the router has to be told so by the component that
+        // actually dispatches it: the scheduler is the brain_task dispatcher, so the mark is set
+        // here from the job's own payload rather than only in the worker.
+        company_part: task.companyPart === true,
         internal_worker: true,
       }),
       signal: controller.signal,
