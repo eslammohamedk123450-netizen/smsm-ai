@@ -49,6 +49,7 @@ import { buildConnectorSummaryMessages, connectorSummaryRequested, groundSummary
 import { buildPlannerIntegrationPolicy, classifyIntegrationRequest, evaluateIntegrationGate, type IntegrationKey } from "../_shared/integration_policy.ts";
 import { connectReply, freshSiteConnectLink, notConnectedTurnReply } from "../_shared/connect_link.ts";
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
+import { companyActionFor, companyFailureLine, companyOrderBody, companyStateBody, dayReport, orderAcceptedLine, orderObjectiveFrom } from "../_shared/company_chat.ts";
 import { READ_PATH_PROBE_SETTING, readPathProbeOn, readPathProbeRow } from "../_shared/read_path_probe.ts";
 import { guardLoadExcuse, plainReply, plainReplyAfterRead, stripControlBlocks } from "../_shared/plumbing.ts";
 
@@ -931,6 +932,10 @@ async function handleRequest(req: Request): Promise<Response> {
   const internalBrainCall = req.headers.get("x-suly-internal-brain-key") === serviceRoleKey
     && normalizeFeatureKey(body.feature_key) === "brain_system";
   let user: { id: string };
+  // The person's own bearer token, forwarded to the company function when he runs the company from
+  // the chat: the company resolves its owner from a real user token, and a service-role call finds no
+  // owner at all.
+  let callerToken: string | null = null;
   // The account name comes from the verified account record, never from the
   // request body, so a caller cannot claim to be someone else.
   let accountMetadataName: string | null = null;
@@ -940,6 +945,7 @@ async function handleRequest(req: Request): Promise<Response> {
     user = { id: internalUserId };
   } else {
     const userJwt = req.headers.get("Authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
+    callerToken = userJwt ?? null;
     if (!userJwt) return jsonResponse({ error: "A signed-in user's Bearer access token is required." }, 401);
     const { data: authData, error: authError } = await supabase.auth.getUser(userJwt);
     if (authError || !authData.user) return jsonResponse({ error: "Invalid or expired user access token." }, 401);
@@ -1703,6 +1709,47 @@ async function handleRequest(req: Request): Promise<Response> {
     : null;
   if (identityAnswer) {
     return respondDeterministically(identityAnswer, { billing: null }, "identity_question");
+  }
+
+  // Running the company from the chat. Two actions, both deterministic: the order is his own sentence
+  // (only the addressing is stripped) and the report is the day book's own words. No model writes
+  // either, because the failure that matters here is claiming a desk finished when the book says held.
+  const companyAction = !internalBrainCall && callerToken ? companyActionFor(latestUserMessage) : null;
+  if (companyAction && callerToken) {
+    const companyBody = companyAction === "order"
+      ? companyOrderBody(orderObjectiveFrom(latestUserMessage), billingTaskId, null)
+      : companyStateBody(null);
+    let status: number | null = null;
+    let payload: Record<string, unknown> = {};
+    try {
+      const response = await fetch(`${supabaseUrl}/functions/v1/company`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${callerToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify(companyBody),
+      });
+      status = response.status;
+      payload = asRecord(await response.json().catch(() => ({})));
+    } catch (error) {
+      console.error("company_chat_failed:", error instanceof Error ? error.message : String(error));
+    }
+    if (companyAction === "order") {
+      const task = asRecord(payload.task);
+      const accepted = status === 202 || status === 200;
+      const line = accepted
+        ? orderAcceptedLine({ route: asRecord(task.route) as { departmentKeys?: string[]; triage?: boolean } })
+        : companyFailureLine(status, typeof payload.error === "string" ? payload.error : null);
+      return respondDeterministically(line, { billing: null }, accepted ? "company_order" : "company_order_refused");
+    }
+    const company = asRecord(payload.company);
+    if (status === 200 && Object.keys(company).length > 0) {
+      const line = dayReport(asRecord(payload.day) as never, typeof company.name === "string" ? company.name : null);
+      return respondDeterministically(line, { billing: null }, "company_state");
+    }
+    return respondDeterministically(
+      companyFailureLine(status, typeof payload.error === "string" ? payload.error : null),
+      { billing: null },
+      "company_state_unavailable",
+    );
   }
 
   // The deterministic pre-route, before any model chooses a tool. Two requests have one right
