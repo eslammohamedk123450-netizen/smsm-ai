@@ -18,6 +18,15 @@ import type { FetchLike } from "./telegram_api.ts";
 export interface UserSession {
   accessToken: string;
   expiresAt: number;
+  /**
+   * The token that renews this session without minting a new one.
+   *
+   * Stored so an expired row is still usable. On 13 Dec the row held only an access token with an
+   * hour's life, so an hour after his last message every harness run died with "Invalid or expired
+   * user access token" and the bot itself had to mint from scratch on the next message. A refresh
+   * token turns both into one cheap call that also rotates itself.
+   */
+  refreshToken?: string;
 }
 
 export interface SessionProvider {
@@ -58,6 +67,7 @@ interface SessionProviderOptions {
 
 interface AuthEnvelope {
   access_token?: string;
+  refresh_token?: string;
   expires_in?: number;
   expires_at?: number;
   hashed_token?: string;
@@ -86,17 +96,21 @@ export function createSessionProvider(
       const response = await fetchImpl(
         `${sessionTable()}?user_id=eq.${
           encodeURIComponent(userId)
-        }&select=access_token,expires_at&limit=1`,
+        }&select=access_token,expires_at,refresh_token&limit=1`,
         { headers: authHeaders() },
       );
       if (!response.ok) return null;
       const rows = (await response.json().catch(() => null)) as
-        | { access_token?: string; expires_at?: string }[]
+        | { access_token?: string; expires_at?: string; refresh_token?: string | null }[]
         | null;
       const row = Array.isArray(rows) ? rows[0] : null;
       if (!row?.access_token) return null;
       const expiresAt = Date.parse(String(row.expires_at ?? ""));
-      if (!Number.isFinite(expiresAt) || expiresAt - skew <= now()) return null;
+      const refreshToken = row.refresh_token ? String(row.refresh_token) : undefined;
+      // An expired row that carries a refresh token is still worth reading: the caller renews it
+      // instead of minting a brand new session.
+      if (!Number.isFinite(expiresAt)) return null;
+      if (expiresAt - skew <= now()) return refreshToken ? { accessToken: String(row.access_token), expiresAt, refreshToken } : null;
       const accessToken = String(row.access_token);
       // A row is not proof the session is alive: a sign-out on the site, or any revocation,
       // kills the session server-side while the token keeps a valid expiry. That happened on
@@ -106,7 +120,38 @@ export function createSessionProvider(
         void forgetStored(userId);
         return null;
       }
-      return { accessToken, expiresAt };
+      return { accessToken, expiresAt, refreshToken };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Renew an expired session with its refresh token, and store the rotated one.
+   *
+   * One auth call, no admin magic link, no new session: the person's own session continues. When the
+   * refresh is refused (signed out on the site, revoked, rotated elsewhere) this returns null and the
+   * caller mints, which is the old path and still correct.
+   */
+  async function refreshStored(userId: string, refreshToken: string): Promise<UserSession | null> {
+    try {
+      const { status, payload } = await post("/auth/v1/token?grant_type=refresh_token", {
+        refresh_token: refreshToken,
+      });
+      if (status >= 400 || !payload.access_token) return null;
+      const expiresInSeconds = Number(payload.expires_in ?? 3600);
+      const expiresAt = payload.expires_at
+        ? Number(payload.expires_at) * 1000
+        : now() + expiresInSeconds * 1000;
+      const session: UserSession = {
+        accessToken: payload.access_token,
+        expiresAt,
+        // A rotating refresh token: keep the new one, fall back to the old if the server did not send one.
+        refreshToken: payload.refresh_token ?? refreshToken,
+      };
+      cache.set(userId, session);
+      void writeStored(userId, session);
+      return session;
     } catch {
       return null;
     }
@@ -152,6 +197,7 @@ export function createSessionProvider(
           user_id: userId,
           access_token: session.accessToken,
           expires_at: new Date(session.expiresAt).toISOString(),
+          refresh_token: session.refreshToken ?? null,
           updated_at: new Date(now()).toISOString(),
         }),
       });
@@ -212,8 +258,12 @@ export function createSessionProvider(
 
       const stored = await readStored(userId);
       if (stored) {
-        cache.set(userId, stored);
-        return stored;
+        if (stored.expiresAt - skew > now()) {
+          cache.set(userId, stored);
+          return stored;
+        }
+        const renewed = stored.refreshToken ? await refreshStored(userId, stored.refreshToken) : null;
+        if (renewed) return renewed;
       }
 
       const address = email && email.includes("@")
@@ -267,7 +317,11 @@ export function createSessionProvider(
       const expiresAt = verified.payload.expires_at
         ? Number(verified.payload.expires_at) * 1000
         : now() + expiresInSeconds * 1000;
-      const session: UserSession = { accessToken, expiresAt };
+      const session: UserSession = {
+        accessToken,
+        expiresAt,
+        refreshToken: verified.payload.refresh_token ? String(verified.payload.refresh_token) : undefined,
+      };
       cache.set(userId, session);
       // Not awaited: the answer must not wait on a cache write, and the isolate stays alive
       // for the rest of the turn anyway.

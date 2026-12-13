@@ -109,7 +109,9 @@ Deno.test("a failed verify surfaces as a SessionError too", async () => {
 
 /** A provider whose only fetch is the session table, plus whatever the test adds. */
 function makePersistedProvider(options: {
-  row?: { access_token: string; expires_at: string } | null;
+  row?: { access_token: string; expires_at: string; refresh_token?: string | null } | null;
+  /** What /auth/v1/token?grant_type=refresh_token answers. */
+  refresh?: { status?: number; access_token?: string; refresh_token?: string } | null;
   clock?: number;
   /** Whether the project still holds the session behind a stored token. */
   alive?: boolean;
@@ -148,6 +150,18 @@ function makePersistedProvider(options: {
           ),
         );
       }
+      if (url.includes("/auth/v1/token?grant_type=refresh_token")) {
+        if (!options.refresh) return Promise.resolve(Response.json({}, { status: 400 }));
+        const status = options.refresh.status ?? 200;
+        return Promise.resolve(
+          Response.json(
+            status === 200
+              ? { access_token: options.refresh.access_token ?? "renewed-token", refresh_token: options.refresh.refresh_token ?? "rotated-refresh", expires_in: 3600 }
+              : { error: "invalid_grant" },
+            { status },
+          ),
+        );
+      }
       if (url.endsWith("/auth/v1/admin/generate_link")) {
         return Promise.resolve(Response.json({ hashed_token: "hash-123" }));
       }
@@ -161,6 +175,46 @@ function makePersistedProvider(options: {
   });
   return { provider, calls, clock };
 }
+
+Deno.test("an expired row renews itself instead of minting a new session", async () => {
+  const base = 1_800_000_000_000;
+  const { provider, calls } = makePersistedProvider({
+    clock: base,
+    alive: true,
+    row: {
+      access_token: "dead-token",
+      expires_at: new Date(base - 60_000).toISOString(),
+      refresh_token: "stored-refresh",
+    },
+    refresh: { access_token: "renewed-token", refresh_token: "rotated-refresh" },
+  });
+  const session = await provider.forUser("user-1", "person@example.com");
+  assertEquals(session.accessToken, "renewed-token");
+  assertEquals(session.refreshToken, "rotated-refresh");
+  assertEquals(calls.filter((call) => call.url.includes("grant_type=refresh_token")).length, 1);
+  assertEquals(calls.filter((call) => call.url.endsWith("/auth/v1/admin/generate_link")).length, 0);
+  assertEquals(calls.filter((call) => call.url.endsWith("/auth/v1/verify")).length, 0);
+  const write = calls.filter((call) => call.method === "POST" && call.url.includes("/rest/v1/telegram_user_sessions")).pop();
+  assert(write !== undefined, "the renewed session was not stored");
+  assertEquals(write!.body.refresh_token, "rotated-refresh");
+});
+
+Deno.test("a refused refresh falls back to minting, so a message is never lost", async () => {
+  const base = 1_800_000_000_000;
+  const { provider, calls } = makePersistedProvider({
+    clock: base,
+    alive: true,
+    row: {
+      access_token: "dead-token",
+      expires_at: new Date(base - 60_000).toISOString(),
+      refresh_token: "revoked-refresh",
+    },
+    refresh: { status: 400 },
+  });
+  const session = await provider.forUser("user-1", "person@example.com");
+  assertEquals(session.accessToken, "minted-token");
+  assertEquals(calls.filter((call) => call.url.endsWith("/auth/v1/admin/generate_link")).length, 1);
+});
 
 Deno.test("a live session row is used instead of minting again", async () => {
   const base = 1_800_000_000_000;
