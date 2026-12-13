@@ -9,8 +9,10 @@
 // The drawer is also asserted by name, not only for sameness: a drawer that loses a row everywhere
 // at once would still match every page. And a page that exists with no row in the drawer is a page
 // the reader cannot reach.
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
 
 const ROOT = process.argv[2] || 'marketing/solina';
 const CANON_PAGE = process.env.CANON_PAGE || 'contributions';
@@ -105,9 +107,38 @@ const allPages = pages(ROOT)
   .filter((p) => !FORWARDERS.has(relative(ROOT, p).split('/')[0]) && !STANDALONE.has(relative(ROOT, p).split('/')[0]))
   .map(route);
 
+// A page that renders nothing is the worst thing this site can produce, and a syntax error in any
+// one script block does exactly that - the browser stops at the first parse error and draws an empty
+// body. So every block on every page is parsed here, not just the last one, and not by hand.
+const SYNTAX_DIR = mkdtempSync(join(tmpdir(), 'solina-syntax-'));
+function checkScriptBlocks(file) {
+  const html = readFileSync(file, 'utf8');
+  const blocks = [...html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  const problems = [];
+  blocks.forEach((body, i) => {
+    if (!body.trim()) return;
+    const tmp = join(SYNTAX_DIR, `block-${i}.js`);
+    writeFileSync(tmp, body);
+    const run = spawnSync(process.execPath, ['--check', tmp], { encoding: 'utf8' });
+    if (run.status !== 0) {
+      const first = (run.stderr || '').split('\n').find((l) => /Error/.test(l)) || 'syntax error';
+      problems.push(`script block ${i + 1} of ${blocks.length} does not parse: ${first.trim()}`);
+    }
+  });
+  return problems;
+}
+
 let bad = 0;
 for (const page of pages(ROOT)) {
   const top = relative(ROOT, page).split('/')[0];
+  /* Every page, including the ones that carry no drawer: a page that does not parse renders blank,
+     and that is worse than a page with the wrong menu. */
+  const syntax = checkScriptBlocks(page);
+  if (syntax.length) {
+    bad++;
+    console.log(`FAIL ${relative('.', page)}\n  - ${syntax.join('\n  - ')}`);
+    continue;
+  }
   if (FORWARDERS.has(top)) { console.log(`skip ${relative('.', page)} (forwarder)`); continue; }
   if (STANDALONE.has(top)) { console.log(`skip ${relative('.', page)} (standalone page)`); continue; }
   const html = readFileSync(page, 'utf8');
@@ -130,6 +161,7 @@ for (const page of pages(ROOT)) {
   else console.log(`ok   ${where}`);
 }
 
+rmSync(SYNTAX_DIR, { recursive: true, force: true });
 function fail(msg) { console.error(msg); process.exit(1); }
 if (bad) { console.error(`\n${bad} page(s) carry a drawer that is not the canonical one.`); process.exit(1); }
 console.log(`\nEvery page inside the app carries the canonical drawer: ${DRAWER.length} rows in the order the reader reaches them.`);
