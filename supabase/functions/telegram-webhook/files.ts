@@ -12,7 +12,8 @@
  * found on the web is left exactly as the agent wrote it.
  */
 
-const MARKDOWN_LINK = /\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g;
+// A link is either a URL or our own file reference: both are written as [label](target).
+const MARKDOWN_LINK = /\[([^\]]*)\]\(((?:https?:\/\/|solina-file:)[^\s)]+)\)/g;
 const BARE_URL = /https?:\/\/[^\s<>()]+/g;
 
 const FILE_EXTENSION =
@@ -23,8 +24,11 @@ const EXPIRY_NOTE =
   /\s*[\(\[]\s*(?:الرابط\s+)?(?:صالح|ينتهي|صلاحية)[^\)\]]*[\)\]]/g;
 
 export interface FileLink {
+  /** Where the bytes are fetched from. */
   url: string;
   label: string | null;
+  /** The target as it was written in the answer, so the line can be stripped whatever it resolves to. */
+  source?: string;
 }
 
 export interface DownloadOutcome {
@@ -58,12 +62,46 @@ function looksLikeFile(url: string, label: string | null): boolean {
  * Every link in the answer that points at a file on our own storage.
  * Ordered by where it appears, deduplicated by URL.
  */
-export function extractFileLinks(text: string, storageHost: string): FileLink[] {
+/**
+ * Our own file reference, as a fetchable URL.
+ *
+ * The router hands a built file over as `[name](solina-file:<encoded path>)` - our own scheme, because
+ * the app fetches it with the person's session and no expiry ever reaches a screen. The channel only
+ * understood storage URLs, so every file handed over by path was dropped: the answer arrived with a
+ * link that does nothing, which is what "I asked twice and got nothing" looked like from his side.
+ */
+const FILE_REF_SCHEME = "solina-file:";
+
+function objectUrlFor(ref: string, objectBase: string): string | null {
+  const encoded = ref.slice(FILE_REF_SCHEME.length);
+  let path = "";
+  try {
+    path = decodeURIComponent(encoded);
+  } catch {
+    return null;
+  }
+  // A reference that climbs out of its own prefix is not one of ours.
+  if (!path || path.includes("..") || path.startsWith("/")) return null;
+  return `${objectBase.replace(/\/+$/, "")}/${path.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+export function extractFileLinks(
+  text: string,
+  storageHost: string,
+  objectBase = "",
+): FileLink[] {
   const host = storageHost.toLowerCase();
   const found: FileLink[] = [];
   const seen = new Set<string>();
 
   const consider = (url: string, label: string | null): void => {
+    if (objectBase && url.startsWith(FILE_REF_SCHEME)) {
+      const resolved = objectUrlFor(url, objectBase);
+      if (!resolved || seen.has(resolved)) return;
+      seen.add(resolved);
+      found.push({ url: resolved, label: label?.trim() || null, source: url });
+      return;
+    }
     if (seen.has(url)) return;
     if (hostOf(url) !== host) return;
     if (!looksLikeFile(url, label)) return;
@@ -99,7 +137,8 @@ export function fileNameFor(link: FileLink): string {
 
 /** Removes one link from the text, leaving the words around it alone. */
 export function stripFileLink(text: string, link: FileLink): string {
-  const escaped = link.url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const target = link.source ?? link.url;
+  const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   let out = text.replace(
     new RegExp(`\\[([^\\]]*)\\]\\(${escaped}\\)`, "g"),
     (_whole, label: string) => label,
@@ -122,13 +161,15 @@ export async function downloadFile(
   options: {
     fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>;
     maxBytes: number;
+    /** Sent with the request: our own bucket is private, so the object needs the service role. */
+    headers?: Record<string, string>;
   },
 ): Promise<DownloadOutcome> {
   const doFetch = options.fetchImpl ??
     ((input: string, init?: RequestInit) => fetch(input, init));
   let response: Response;
   try {
-    response = await doFetch(url);
+    response = await doFetch(url, options.headers ? { headers: options.headers } : undefined);
   } catch (error) {
     return {
       ok: false,
