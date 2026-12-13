@@ -1,6 +1,6 @@
 # Failure matrix — one chat turn, from send to answer
 
-**Rows: 46. Proven by removal: 46. Test named, not yet proven by removal: 0. No test at all: 0.**
+**Rows: 56. Proven by removal: 56. Test named, not yet proven by removal: 0. No test at all: 0.**
 
 Checked against `release/v1` at `0b28f898` on 11 Dec 2026, 03:45 EET.
 
@@ -43,7 +43,7 @@ sentence would get wrong.
   watched the test fail. It may be a gate; it has not been shown to be one.
 - **NONE** — no test pins this line. The line is covered by reading the code, which is not coverage.
 
-## The 46 rows
+## The 56 rows
 
 | # | Surface | The behaviour that must hold | Code | The sentence the person sees | The test that fails without it | Gate |
 |---|---|---|---|---|---|---|
@@ -93,6 +93,16 @@ sentence would get wrong.
 | 44 | Model catalog | No eligible model says the request cannot be done right now, and never mentions settings | no_eligible_model | مش قادر أعمل الطلب ده دلوقتي، جرّب تاني بعد شوية. | _shared/turn_failure_test.ts::a failure shows the sentence, and a refusal keeps its own words | PROVEN |
 | 45 | Model catalog | A catalog or health query that fails shows the one sentence and records the cause | model_catalog_unavailable / model_health_unavailable | في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية. | _shared/turn_failure_test.ts::every failure code the router returns is classified on purpose | PROVEN |
 | 46 | Model catalog | Every candidate failing shows the one sentence, in Arabic, at the server | model_no_response | في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية. | _shared/turn_failure_test.ts::the agent loop's dead end is the same sentence | PROVEN |
+| 47 | Security | An account that signed in but was never invited reads the door sentence, never the pressure sentence | admission_required | الحساب ده لسه محتاج دعوة قبل ما يشتغل. اطلب دعوة من حد جوه سولينا، وأول ما تقبلها هيفتح لك كل حاجة. | _shared/turn_failure_test.ts::the four door sentences are pinned word for word, not derived from their own table | PROVEN |
+| 48 | DB / money | The daily message cap says when it resets and carries no number | daily_quota_exceeded | وصلت لحد الرسايل المسموح بيها النهاردة. العدّاد بيرجع بعد نص الليل بتوقيت القاهرة. | _shared/turn_failure_test.ts::the four door sentences are pinned word for word, not derived from their own table | PROVEN |
+| 49 | DB / money | The daily image cap is its own sentence, counted apart from messages | daily_image_quota_exceeded | وصلت لحد الصور المسموح بيها النهاردة. العدّاد بيرجع بعد نص الليل بتوقيت القاهرة. | _shared/turn_failure_test.ts::the four door sentences are pinned word for word, not derived from their own table | PROVEN |
+| 50 | Client | The person stopping their own turn reads that it was stopped, and writes no cause row | client_cancelled | الطلب اتوقف بناءً على طلبك. | _shared/turn_failure_test.ts::the four door sentences are pinned word for word, not derived from their own table | PROVEN |
+| 51 | DB / money | A claim that cannot be taken shows the one sentence and records the claim step | request_claim_unavailable | في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية. | _shared/turn_failure_test.ts::the sentence has one door, and a cause row has one writer | PROVEN |
+| 52 | DB / money | The same request id used for a different turn shows the one sentence, never a second answer | request_id_conflict | في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية. | _shared/turn_failure_test.ts::the sentence has one door, and a cause row has one writer | PROVEN |
+| 53 | Agent loop | A loop that repeats the same tool call ends at the dead end, and the tool does not run twice | repeated_tool | في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية. | ai-router/agent/orchestrator.test.ts::one repeat of a read gets its own result back, and the second repeat is stopped | PROVEN |
+| 54 | Agent loop | The step cap ends the loop at the dead end instead of a silent stop | max_steps | في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية. | ai-router/agent/orchestrator.test.ts::the step cap ends the loop at the dead end instead of a silent stop | PROVEN |
+| 55 | Planner | A decision the loop cannot use ends at the dead end, and its reason stays in the step row | invalid_decision | في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية. | ai-router/agent/planner_fallback_test.ts::a planner reply refused as <shape> ends in a plain answer, not a dead end | PROVEN |
+| 56 | DB / money | The service's own daily budget could not be read, so the turn says the one sentence and records the cause | daily_quota_unavailable | في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية. | _shared/turn_failure_test.ts::every failure code the router returns is classified on purpose | PROVEN |
 
 **Row 3 is not done, and neither are rows 11 and 38.** Their marks are for the code and the call site:
 the module, the wiring, the helper and the branch are pinned by tests that fail when the behaviour is
@@ -125,6 +135,16 @@ a code added to `turn_failure.ts` cannot appear in the product without a row her
 | `answer_leaked_identifier` | row 5 |
 | `chat_provider_unavailable` | row 46 |
 | `all_workers_failed` | row 46 |
+| `admission_required` | row 47 |
+| `daily_quota_exceeded` | row 48 |
+| `daily_image_quota_exceeded` | row 49 |
+| `client_cancelled` | row 50 |
+| `request_claim_unavailable` | row 51 |
+| `request_id_conflict` | row 52 |
+| `repeated_tool` | row 53 |
+| `max_steps` | row 54 |
+| `invalid_decision` | row 55 |
+| `daily_quota_unavailable` | row 56 |
 
 ## The five lines that had no test, and what now holds them
 

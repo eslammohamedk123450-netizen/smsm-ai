@@ -111,6 +111,31 @@ Deno.test("one repeat of a read gets its own result back, and the second repeat 
   assert(nudged.includes("مفتاح بوابة الموديل"), "the model gets the tool's own result, not a summary of it");
 });
 
+// Row 54 of the failure matrix: the loop that runs out of steps ends at the dead end. It was the one
+// failure code in the router with no test behind it at all.
+Deno.test("the step cap ends the loop at the dead end instead of a silent stop", async () => {
+  const tools: AgentTool[] = [
+    { name: "vault.list", description: "List the vault", effect: "read", available: true },
+    { name: "drive.search", description: "Search Drive", effect: "read", available: true },
+    { name: "gmail.search", description: "Search mail", effect: "read", available: true },
+  ];
+  const order = ["vault.list", "drive.search", "gmail.search"];
+  let planned = 0;
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "دور على الملف في كل حاجة" }],
+    tools,
+    maxSteps: 2,
+    // A different tool each time, so the loop is stopped by the cap and not by the repeat guard.
+    plan: async () => ({ action: "tool" as const, tool: order[planned++ % order.length], input: {} }),
+    execute: async () => ({ ok: true }),
+  });
+
+  assertEqual(result.status, "failed", "a capped loop is a failure, not an answer");
+  assert(result.status === "failed" && result.reason === "max_steps", `unexpected reason: ${result.status === "failed" ? result.reason : result.status}`);
+  assertEqual(result.steps.length, 2, "the cap is the number of steps that ran, not more");
+  assertEqual(planned, 2, "the loop planned exactly as many times as the cap allows");
+});
+
 Deno.test("a nudged repeat closes its step row instead of leaving it running", async () => {
   const tool: AgentTool = {
     name: "vault.list",
