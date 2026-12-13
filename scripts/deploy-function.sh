@@ -44,7 +44,8 @@ for attempt in 1 2 3 4; do
   echo "$out" | grep -qi 'Deployed Functions' && break
   # A concurrent deploy means another lane is mid-flight: stop rather than fight it.
   echo "$out" | grep -qi 'concurrently' && { echo "409 concurrent - stopping"; exit 1; }
-  [ "$attempt" = 4 ] && exit 1
+  # Under `set -e` a bare `[ ... ] && exit 1` aborts the script on the first failed attempt.
+  if [ "$attempt" = 4 ]; then exit 1; fi
   sleep 4
 done
 
