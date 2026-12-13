@@ -21,7 +21,7 @@ export const copy = {
     return [
       hello,
       "البوت ده هو Solina على تليجرام: نفس الوكيل اللي في التطبيق، بنفس ذاكرة حسابك ومهاراته، من غير ما تفتح التطبيق.",
-      "محتاج تربط حسابك مرة واحدة قبل ما أقدر أرد عليك. ابعت /link وهبعتلك لينك آمن تفتحه وتسجّل دخول بحساب Solina.",
+      "محتاج تربط حسابك مرة واحدة قبل ما أقدر أرد عليك. افتح صفحة حسابك على solina.suly.cloud، في صف تيليجرام اضغط «اعمل كود»، وابعتهولي هنا زي ما هو. ولو مش عارف، ابعت /link وأنا أقولك.",
     ].join(LINE);
   },
 
@@ -29,6 +29,52 @@ export const copy = {
     return `تمام، حسابك مربوط${
       email ? ` (${email})` : ""
     }. ابعت اللي عايزه.${LINE}/new لمحادثة جديدة، /help للقائمة، /unlink لفصل الحساب.`;
+  },
+
+  /**
+   * Linking by code: the site mints it, he types it here.
+   *
+   * One copy of each sentence, and the site prints the same three the bot prints, so the words he
+   * reads on the screen and in the chat cannot drift apart.
+   */
+  code: {
+    /**
+     * The first thing he reads from her after linking, so it is the first line of the
+     * relationship and not a receipt: who she is, what she does with him, and one question that
+     * invites him to say something. No name (he has not given one), no menu, no reception desk.
+     */
+    linked(): string {
+      return [
+        "أهلاً بيك. أنا سولينا، مساعدتك الشخصية — بكتب معاك، بقرأ ملفاتك، وبفكر معاك في أي حاجة.",
+        "وإنت إيه اللي شاغلك دلوقتي؟",
+      ].join("\n\n");
+    },
+    howTo(): string {
+      return "افتح صفحة حسابك على solina.suly.cloud، في صف تيليجرام اضغط «اعمل كود»، وابعتهولي هنا زي ما هو.";
+    },
+    unknown(remaining: number): string {
+      const left = remaining <= 0
+        ? "\nقفلت المحاولات ربع ساعة. بعدها اعمل كود جديد."
+        : remaining <= 2
+        ? `\nفاضل ${remaining === 1 ? "محاولة واحدة" : `${remaining} محاولات`}.`
+        : "";
+      return `الكود ده مش موجود. اتأكد منه من صفحة حسابك على solina.suly.cloud.${left}`;
+    },
+    expired(): string {
+      return "الكود ده خلص وقته (١٠ دقايق). اعمل واحد جديد من صفحة حسابك.";
+    },
+    used(): string {
+      return "الكود ده اتستخدم قبل كده. اعمل واحد جديد من صفحة حسابك.";
+    },
+    locked(minutes: number): string {
+      return `جربت كتير. استنى ${minutes} دقيقة وبعدها اعمل كود جديد.`;
+    },
+    alreadyLinked(): string {
+      return "حسابك متوصل خلاص. لو عايز تفصل: /unlink.";
+    },
+    group(): string {
+      return "الربط بيتعمل في الشات الخاص بس. ابعتلي الكود هنا لوحدنا.";
+    },
   },
 
   linkIssued(url: string, ttlMinutes: number): string {

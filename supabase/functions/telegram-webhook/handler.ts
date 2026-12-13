@@ -29,6 +29,7 @@ import type { SessionProvider } from "./session.ts";
 import type { ChatMessageRow, LinkRecord, TelegramStore } from "./store.ts";
 import type { FetchLike, TelegramClient } from "./telegram_api.ts";
 import { createDeviceApprovals } from "./device-approval.ts";
+import { createCodeLinking, normalizeLinkCode } from "./code_link.ts";
 import { createMailApprovals, parseMailCallback } from "./mail-approval.ts";
 import { sendApprovedDraft } from "../_shared/mail_approval_send.ts";
 import {
@@ -160,6 +161,14 @@ export function createHandler(
   // The device approvals (ربط الكمبيوتر): a pressed button or a typed «موافق» lands here.
   // It reads and writes device_bridge_* with the service role, keyed to the account the
   // Telegram user is linked to.
+  // Linking by code: the site mints it, he types it, the account is linked here.
+  const codeLinking = createCodeLinking({
+    url: config.supabaseUrl,
+    serviceRoleKey: config.serviceRoleKey,
+    fetchImpl,
+    now: () => now(),
+  });
+
   const deviceApprovals = createDeviceApprovals({
     url: config.supabaseUrl,
     serviceRoleKey: config.serviceRoleKey,
@@ -561,7 +570,14 @@ export function createHandler(
     const command = update.command as { name: string; args: string };
 
     switch (command.name) {
-      case "start":
+      case "start": {
+        // t.me/<bot>?start=CODE: Telegram opens the chat with the code already in the box, so the
+        // person presses send and is linked. The same code path as a pasted message.
+        const startCode = command.args ? normalizeLinkCode(command.args) : null;
+        if (startCode) {
+          await handleLinkCode(update, link, startCode);
+          return;
+        }
         await telegram.sendText(
           chatId,
           link
@@ -569,6 +585,7 @@ export function createHandler(
             : copy.startUnlinked(update.firstName),
         );
         return;
+      }
       case "link":
         if (link) {
           await telegram.sendText(
@@ -577,7 +594,9 @@ export function createHandler(
           );
           return;
         }
-        await issueLink(chatId, telegramUserId);
+        // The code path is the one he asked for: the site mints, he types. The URL flow stays
+        // wired underneath until the code path has been seen working live.
+        await telegram.sendText(chatId, copy.code.howTo(), { markdown: false });
         return;
       case "unlink":
         if (!link) {
@@ -742,6 +761,12 @@ export function createHandler(
       await handleCommand(update, link);
       return;
     }
+    // A message that is nothing but a code is a linking attempt, and it never reaches the model.
+    const code = update.text ? normalizeLinkCode(update.text) : null;
+    if (code) {
+      await handleLinkCode(update, link, code);
+      return;
+    }
     if (!link) {
       // The one thing this channel must never do: answer a stranger as if they
       // were the account holder.
@@ -784,6 +809,51 @@ export function createHandler(
         () => answer(link, chatId, telegramUserId, update.text as string),
       );
     }
+  }
+
+  /**
+   * A code typed in the chat. The site minted it for an account; this is where the chat becomes
+   * that account. One use, ten minutes, and a lock after five wrong tries.
+   */
+  async function handleLinkCode(
+    update: ParsedUpdate,
+    link: LinkRecord | null,
+    code: string,
+  ): Promise<void> {
+    const chatId = update.chatId as number;
+    const telegramUserId = update.telegramUserId as number;
+    if (update.chatType !== "private") {
+      await telegram.sendText(chatId, copy.code.group(), { markdown: false });
+      return;
+    }
+    if (link) {
+      await telegram.sendText(chatId, copy.code.alreadyLinked(), {
+        markdown: false,
+      });
+      return;
+    }
+    const outcome = await codeLinking.redeem({
+      telegramUserId,
+      chatId,
+      code,
+      username: update.username,
+      firstName: update.firstName,
+    });
+    if (outcome.kind === "linked") {
+      // The chat starts a new thread for the account it just became.
+      await store.setConversationId(chatId, telegramUserId, null);
+      await telegram.sendText(chatId, copy.code.linked(), { markdown: false });
+      return;
+    }
+    const words = outcome.kind === "unknown"
+      ? copy.code.unknown(outcome.remaining)
+      : outcome.kind === "expired"
+      ? copy.code.expired()
+      : outcome.kind === "used"
+      ? copy.code.used()
+      : copy.code.locked(outcome.minutes);
+    log(`telegram: a code was refused for chat ${chatId}: ${outcome.kind}`);
+    await telegram.sendText(chatId, words, { markdown: false });
   }
 
   async function verifySession(
