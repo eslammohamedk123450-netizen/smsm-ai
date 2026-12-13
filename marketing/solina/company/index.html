@@ -1073,7 +1073,6 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
               + (today.row.durationMs != null ? '<p class="co-dur">' + esc(durationText(today.row.durationMs)) + '</p>' : '')
             : '<p class="co-idle">مفيش شغل للقسم ده النهاردة.</p>')
         + '<h4 class="of-h4">الفريق</h4>'
-        + '<div class="co-person"><div class="co-person-head"><b>' + esc(department.agentName) + '</b><span>مسؤول القسم</span></div></div>'
         + (hiredIn(department.key).length
             ? hiredIn(department.key).map(function (person) {
                 return '<div class="co-person">'
@@ -1090,7 +1089,9 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
                   + '  </div>'
                   + '</div>';
               }).join('')
-            : '<p class="co-idle">مفيش حد متوظف معاه لسه.</p>')
+            : (department.agentName
+                ? '<p class="co-idle">القسم شغال بمسؤوله ' + esc(department.agentName) + '، ومفيش حد متوظف معاه لسه.</p>'
+                : '<p class="co-idle">مفيش حد متوظف في القسم ده لسه.</p>'))
         + '<div class="of-sheetrow">'
         + '  <input id="hireCount" type="number" min="1" max="6" value="' + esc(S.suggestCount) + '" aria-label="عدد الناس">'
         + '  <button class="co-btn" data-suggest="' + esc(department.key) + '">' + (S.busy ? 'بشتغل...' : 'اقترح ناس') + '</button>'
