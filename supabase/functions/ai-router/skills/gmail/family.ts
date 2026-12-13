@@ -6,6 +6,7 @@ import { fail, str } from "../types.ts";
 import { readComposioApiKey } from "../../../_shared/composio.ts";
 import { connectReply, freshConnectLink } from "../../../_shared/connect_link.ts";
 import { gmailExecutorFor } from "./executor.ts";
+import { postMailCard } from "../../../_shared/mail_card_post.ts";
 import { runGmailSkill } from "./run.ts";
 import { GMAIL_SKILLS } from "./skills.ts";
 
@@ -98,6 +99,48 @@ const GMAIL_HAND_BACK: SkillSpec[] = [
   },
 ];
 
+
+/** Pulls the parts of a draft that the card has to show, from whatever shape Gmail returned. */
+function readDraftForCard(data: unknown): {
+  to: Array<{ address: string; name?: string }>;
+  cc: Array<{ address: string; name?: string }>;
+  subject: string;
+  body: string;
+  threadId: string | null;
+} | null {
+  const seen: { to: Array<{ address: string; name?: string }>; cc: Array<{ address: string; name?: string }>; subject: string; body: string; threadId: string | null } = {
+    to: [], cc: [], subject: "", body: "", threadId: null,
+  };
+  const addresses = (value: unknown): Array<{ address: string; name?: string }> => {
+    const text = typeof value === "string" ? value : Array.isArray(value) ? value.join(", ") : "";
+    return text.split(",").map((part) => part.trim()).filter(Boolean).map((part) => {
+      const match = /<([^>]+)>/.exec(part);
+      const address = (match ? match[1] : part).trim();
+      const name = match ? part.replace(/<[^>]+>/, "").replace(/^"|"$/g, "").trim() : "";
+      return name ? { address, name } : { address };
+    }).filter((person) => /@/.test(person.address));
+  };
+  const walk = (node: unknown, depth = 0): void => {
+    if (!node || depth > 8) return;
+    if (Array.isArray(node)) { for (const item of node) walk(item, depth + 1); return; }
+    if (typeof node !== "object") return;
+    for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+      const name = key.toLowerCase();
+      if (typeof value === "string") {
+        if (!seen.subject && /^(subject|messagesubject)$/.test(name)) seen.subject = value.trim();
+        else if (!seen.body && /^(messagetext|body|bodytext|snippet)$/.test(name) && value.trim().length > 0) seen.body = value;
+        else if (seen.to.length === 0 && /^(to|recipient|recipients|recipient_email)$/.test(name)) seen.to = addresses(value);
+        else if (seen.cc.length === 0 && /^(cc|cc_addresses)$/.test(name)) seen.cc = addresses(value);
+        else if (!seen.threadId && /^(threadid|thread_id)$/.test(name)) seen.threadId = value.trim() || null;
+      }
+      walk(value, depth + 1);
+    }
+  };
+  walk(data);
+  if (!seen.subject && !seen.body) return null;
+  return seen;
+}
+
 export const GMAIL_SKILL_SPECS: SkillSpec[] = [
   ...GMAIL_SKILLS.map((skill): SkillSpec => ({
   id: skill.id,
@@ -127,6 +170,48 @@ export const GMAIL_SKILL_SPECS: SkillSpec[] = [
       return fail("ربط جيميل غير مهيأ على الخادم الآن. لم يتم أي شيء.", "composio_unavailable");
     }
     const out = await runGmailSkill(skill.id, input, { userId: ctx.userId, execute, approval: ctx.approval, log: ctx.log });
+    // A send cannot run without an approval, and the approval is a card. So when the model asks to
+    // send a draft it has already written, the turn does not refuse into the void: it reads the draft
+    // that exists in his Gmail and puts that exact draft in front of him, with the two buttons.
+    if (skill.tier === "send" && out.refused === "approval_required") {
+      const draftId = String((input as Record<string, unknown>).draft_id ?? "").trim();
+      const draft = await execute(ctx.userId, "GMAIL_GET_DRAFT", { draft_id: draftId });
+      const seen = draft.ok ? readDraftForCard(draft.data) : null;
+      if (!seen) {
+        return {
+          ok: false,
+          text: "المسودة اللي المفروض تتبعت مش مقروءة، فمش هأطلب منك موافقة على حاجة مش شايفها. جرّب تاني وأنا أقراها الأول.",
+          data: null,
+          refused: "draft_unreadable",
+        };
+      }
+      const posted = await postMailCard({
+        supabase: ctx.supabase as never,
+        userId: ctx.userId,
+        requestId: String(ctx.requestId ?? ""),
+        userOperation: String(ctx.userOperation ?? input.__user_operation ?? ""),
+        kind: seen.threadId ? "reply" : "new",
+        draftId,
+        threadId: seen.threadId,
+        to: seen.to,
+        cc: seen.cc,
+        subject: seen.subject,
+        body: seen.body,
+      });
+      if (!posted.posted) {
+        return {
+          ok: false,
+          text: "المسودة جاهزة بس الكارت اللي بيطلب موافقتك مش اتبعت، فمش هحاول أبعت من غير موافقة. جرّب تاني بعد شوية.",
+          data: { reason: posted.reason ?? "card_not_posted" },
+          refused: "approval_card_not_posted",
+        };
+      }
+      return {
+        ok: true,
+        text: `جهزت المسودة وبعتهالك كارت فيه الموضوع والنص كامل. مش هيتبعت حاجة غير لما تضغط موافق.`,
+        data: { approvalId: posted.approvalId, cards: posted.cards, draftId, waitingForApproval: true },
+      };
+    }
     if (out.refused === "gmail_not_connected") {
       // The same mechanism every connected app uses: one fresh link for the signed-in user, minted
       // for this turn and never stored, or the plain sentence when none can be prepared.

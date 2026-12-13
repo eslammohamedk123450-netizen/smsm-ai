@@ -24,6 +24,8 @@ import type { SessionProvider } from "./session.ts";
 import type { ChatMessageRow, LinkRecord, TelegramStore } from "./store.ts";
 import type { FetchLike, TelegramClient } from "./telegram_api.ts";
 import { createDeviceApprovals } from "./device-approval.ts";
+import { createMailApprovals, parseMailCallback } from "./mail-approval.ts";
+import { sendApprovedDraft } from "../_shared/mail_approval_send.ts";
 import { type ParsedUpdate, parseUpdate } from "./updates.ts";
 
 export interface HandlerDeps {
@@ -138,6 +140,26 @@ export function createHandler(
     serviceRoleKey: config.serviceRoleKey,
     fetchImpl,
     now: () => new Date(now()),
+  });
+
+  // The mail approvals: a pressed button on a message card lands here, and this is the only place a
+  // message leaves the product. The claim is single-use in Postgres, and the send is the draft the
+  // card showed, never text assembled at tap time.
+  const mailApprovals = createMailApprovals({
+    url: config.supabaseUrl,
+    serviceRoleKey: config.serviceRoleKey,
+    fetchImpl,
+    now: () => new Date(now()),
+    sendDraft: async (draftId: string, userId: string) => {
+      const response = await fetchImpl(`${config.supabaseUrl.replace(/\/+$/, "")}/rest/v1/rpc/suly_service_get_composio_api_key`, {
+        method: "POST",
+        headers: { apikey: config.serviceRoleKey, Authorization: `Bearer ${config.serviceRoleKey}`, "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const apiKey = response.ok ? String(await response.json() ?? "") : "";
+      if (!apiKey) return { ok: false as const, reason: "composio_not_configured" };
+      return await sendApprovedDraft(apiKey, userId, draftId);
+    },
   });
   const background = deps.background ?? ((task: Promise<void>) => {
     task.catch((error) =>
@@ -473,6 +495,34 @@ export function createHandler(
     await telegram.sendText(chatId, result.reply, { markdown: false });
   }
 
+  /**
+   * A mail approval button. The button carries only an approval id and a yes/no; who pressed it comes
+   * from the Telegram user. The claim is single-use, so a double tap answers "already decided" and
+   * sends nothing, and a send that fails says so instead of going quiet.
+   */
+  async function handleMailCallback(update: ParsedUpdate): Promise<void> {
+    const chatId = update.chatId as number;
+    const parsed = parseMailCallback(update.callbackData);
+    if (!parsed || !update.telegramUserId) {
+      await telegram.answerCallbackQuery(update.callbackId ?? "", "مش فاهم الطلب ده");
+      return;
+    }
+    let result;
+    try {
+      result = await mailApprovals.decide({
+        telegramUserId: update.telegramUserId,
+        approvalId: parsed.approvalId,
+        decision: parsed.decision,
+      });
+    } catch (error) {
+      log(`telegram: mail decision failed: ${(error as Error).message}`);
+      await telegram.answerCallbackQuery(update.callbackId ?? "", "حصلت مشكلة");
+      return;
+    }
+    await telegram.answerCallbackQuery(update.callbackId ?? "", result.reply);
+    await telegram.sendText(chatId, result.reply, { markdown: false });
+  }
+
   async function handleUpdate(update: ParsedUpdate): Promise<void> {
     const chatId = update.chatId;
     const telegramUserId = update.telegramUserId;
@@ -494,7 +544,9 @@ export function createHandler(
       return;
     }
     if (update.kind === "callback_query") {
-      await handleDeviceCallback(update);
+      // Two kinds of card can be pressed in this chat, and each answers only its own buttons.
+      if (parseMailCallback(update.callbackData)) await handleMailCallback(update);
+      else await handleDeviceCallback(update);
       return;
     }
     if (update.text) {
