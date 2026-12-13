@@ -184,3 +184,20 @@ Deno.test("a turn with no file is not a delivered file, whatever its words say",
   const linkOnly = fileLinkLine({ name: "a.docx", url: "https://example.invalid/a.docx" }, true);
   assertStringIncludes(linkOnly, "https://example.invalid/a.docx");
 });
+
+Deno.test("a polite request and a مستند are file requests too", () => {
+  // Both of these asked for a Word file and both came back as plain text: the make-words were only the
+  // imperative ones, and the nouns were ملف and the English words. A person who says "ممكن تعمل لي
+  // مستند" is asking for the same file as one who says "اعمللي ملف".
+  for (const ask of [
+    "ممكن تعمل لي مستند وورد فيه خطة العمل",
+    "محتاج مستند",
+    "تعملي ملف وورد بالخطة؟",
+    "سويللي مستند عن المشروع",
+  ]) {
+    assertEquals(requestedFileKind(ask), "docx", ask);
+  }
+  // A file kind with no make-word is still not a file request: "الوورد فيه مشكلة" is a question.
+  assertEquals(requestedFileKind("الوورد فيه مشكلة"), null);
+  assertEquals(requestedFileKind("ازاي تعمل قهوة"), null);
+});

@@ -52,8 +52,18 @@ const KIND_PATTERNS: Array<{ kind: FileKind; pattern: RegExp }> = [
   { kind: "pptx", pattern: /(?:\bpptx?\b|power\s?point|باوربوينت|بوربوينت|بوار\s?بوينت|عرض\s+تقديمي|سلايدات)/iu },
 ];
 
+/**
+ * The words that make a message a request to make something.
+ *
+ * "ممكن تعمل لي مستند وورد" and "محتاج مستند" both asked for a Word file and both came back as plain
+ * text, because the only make-words were the imperative ones (اعمل، اكتب) and the only nouns were ملف
+ * and the English ones. A person asking politely, or asking for a مستند, was not recognised as asking
+ * for a file at all. The polite and continuous forms, and the other nouns for the same thing, are here
+ * now. The file-kind pattern still has to match too, so a sentence with one of these words and no file
+ * kind is not a file request.
+ */
 const MAKE_WORDS =
-  /(?:اعمل|اعملي|اكتب|اكتبلي|أنشئ|انشئ|أنشيء|إنشاء|انشاء|جهز|جهّز|حضّر|حضر|صمم|ابني|ولّد|ولد|حوّل|حول|صدّر|صدر|ملف|\bcreate\b|\bmake\b|\bwrite\b|\bgenerate\b|\bexport\b|\bbuild\b|\bdraft\b|\bfile\b|\bdocument\b|\bsave\b|\bdownload\b)/iu;
+  /(?:اعمل|اعملي|اعمليلي|تعمل|تعملي|تعمليلي|نعمل|عمل|سوي|سوّي|سويللي|اكتب|اكتبلي|تكتب|أنشئ|انشئ|أنشيء|إنشاء|انشاء|جهز|جهّز|جهزلي|جهّزلي|حضّر|حضر|حضّرلي|صمم|ابني|ولّد|ولد|حوّل|حول|صدّر|صدر|ملف|مستند|ورق|\bcreate\b|\bmake\b|\bwrite\b|\bgenerate\b|\bexport\b|\bbuild\b|\bdraft\b|\bfile\b|\bdocument\b|\bsave\b|\bdownload\b)/iu;
 
 /** The file kind the person is asking for, or null when the message is not asking for a file. */
 export function requestedFileKind(userText: string): FileKind | null {
