@@ -1594,7 +1594,12 @@ async function handleRequest(req: Request): Promise<Response> {
   // Per-user request control: a rolling count in a window, with a polite refusal
   // instead of a failure. A cleared limit (0) means unlimited, and a missing settings
   // function means no control rather than a lockout.
-  if (!internalBrainCall) {
+  //
+  // A conversation flagged is_test is exempt, on the same narrow rule as the daily quota: the flag
+  // is read from that conversation's own row, for this user, above. Without this the harness spent
+  // his hourly allowance and locked him out of his own bot twice tonight (17:21 and 18:08), and he
+  // was told the connection was broken when it was the test traffic.
+  if (!internalBrainCall && !conversationIsTest) {
     const budget = await supabase.rpc("suly_service_user_request_budget", { p_user_id: user.id });
     const row = Array.isArray(budget.data) ? budget.data[0] : budget.data;
     if (!budget.error && row) {

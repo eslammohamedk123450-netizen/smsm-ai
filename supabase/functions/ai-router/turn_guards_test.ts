@@ -141,3 +141,21 @@ Deno.test("wiring: a spent allowance keeps its own words, and an unreadable one 
     "the app and the bot have no sentence for an account that was never invited",
   );
 });
+
+Deno.test("wiring: a test conversation is exempt from the hourly allowance on the same narrow rule", async () => {
+  const text = await source();
+  // The exemption must be attached to the flag read from that conversation's own row.
+  check(
+    text.includes('.from("suly_conversations").select("id,is_test")'),
+    "nothing reads is_test, so a test conversation cannot be told from his own",
+  );
+  const budget = text.indexOf('supabase.rpc("suly_service_user_request_budget"');
+  check(budget > 0, "the hourly allowance is not checked at all, so one person can spend every key");
+  const guardLine = text.slice(text.lastIndexOf("if (", budget), budget);
+  check(
+    guardLine.includes("!conversationIsTest"),
+    "the hourly allowance does not exempt a test conversation, so the harness locks him out of his own bot",
+  );
+  const flag = text.indexOf("conversationIsTest = ");
+  check(flag > 0 && flag < budget, "the test flag is read after the allowance is spent, so the exemption can never apply");
+});
