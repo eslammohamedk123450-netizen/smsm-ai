@@ -32,6 +32,7 @@ import { SITE_CRAFT_SKILLS } from "./families/site_craft.ts";
 import { PRODUCT_SKILLS } from "./families/product.ts";
 import { MOBILE_SKILLS } from "./families/mobile.ts";
 import { CRAFT_SKILLS } from "./families/craft.ts";
+import { OPS_SKILLS } from "./families/ops.ts";
 
 const FAMILIES: SkillSpec[][] = [
   WRITING_SKILLS,
@@ -62,6 +63,7 @@ const FAMILIES: SkillSpec[][] = [
   PRODUCT_SKILLS,
   MOBILE_SKILLS,
   CRAFT_SKILLS,
+  OPS_SKILLS,
 ];
 
 const byId = new Map<string, SkillSpec>();
