@@ -356,10 +356,13 @@ export function createRelay(options = {}) {
     if (now() > pairing.expires_at) return bad(410, "expired", "this code expired; start the program again");
     if (pairing.device_id) return json(200, { status: "linked", device: publicDevice(await store.getDevice(pairing.device_id)) });
 
+    // The machine named itself when it asked for the code; the page may name it instead.
+    // Optional and cosmetic: an empty or silly value falls back to what the bridge sent.
+    const asked = typeof payload.device_name === "string" ? payload.device_name.trim().slice(0, 60) : "";
     const device = {
       id: store.id("dev"),
       user_id: who.user_id,
-      name: pairing.device_name,
+      name: asked || pairing.device_name,
       platform: pairing.platform,
       bridge_version: pairing.bridge_version,
       // Empty until the machine collects its token on the next poll: a device nobody claimed

@@ -81,6 +81,38 @@
   .state.err { color: #b91c1c; }
   .fine { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; line-height: 1.75; }
   .fine b { color: var(--ink); font-weight: 600; }
+  .steps { grid-template-columns: minmax(0, 1fr); }
+  .step { min-width: 0; }
+  .step > div { min-width: 0; }
+  .dlrow { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 8px 0 8px; }
+  .dlbtn {
+    display: block; text-align: center; text-decoration: none;
+    border: 1px solid #c7dbff; background: var(--blue-soft); color: var(--blue);
+    border-radius: 10px; padding: 10px 12px; font-size: 13.5px; font-weight: 600;
+  }
+  .manual {
+    display: flex; align-items: center; gap: 8px;
+    background: var(--ink); border-radius: 10px; padding: 9px 11px; margin-top: 6px; overflow: hidden;
+  }
+  .manual code {
+    flex: 1; min-width: 0; color: #e2e8f0; font-family: ui-monospace, Consolas, monospace;
+    font-size: 11px; direction: ltr; text-align: left; line-height: 1.5;
+    white-space: normal; overflow-wrap: anywhere; max-height: 50px; overflow-y: auto;
+  }
+  .manual button {
+    flex: none; border: 0; background: #1e293b; color: #e2e8f0; border-radius: 7px;
+    padding: 6px 9px; font-size: 11.5px; cursor: pointer; font-family: inherit;
+  }
+  .field { margin-bottom: 12px; }
+  .field label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 5px; }
+  .field input {
+    width: 100%; border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px;
+    font-size: 14px; font-family: inherit; color: var(--ink); background: #fff;
+  }
+  #codeInput {
+    direction: ltr; text-align: center; letter-spacing: 4px; font-weight: 700;
+    font-family: ui-monospace, Consolas, monospace; text-transform: uppercase;
+  }
   .hidden { display: none !important; }
 </style>
 </head>
@@ -100,13 +132,51 @@
      data-ar="بعد الربط أقدر أشتغل على جهازك لما تطلب مني: أقرأ ملف، أجيب لك معلومة من الجهاز، أو أنفّذ أمر. أي حاجة فيها تغيير على جهازك مش هتتنفّذ غير لما توافق عليها في الشات."
      data-en="Once connected, I can work on your computer when you ask: read a file, get something from the machine, or run a command. Anything that changes your computer only runs after you approve it in the chat.">بعد الربط أقدر أشتغل على جهازك لما تطلب مني: أقرأ ملف، أجيب لك معلومة من الجهاز، أو أنفّذ أمر. أي حاجة فيها تغيير على جهازك مش هتتنفّذ غير لما توافق عليها في الشات.</p>
 
+  <div class="steps">
+    <div class="step">
+      <div class="n">1</div>
+      <div>
+        <b data-ar="نزّل البرنامج على الجهاز" data-en="Get the program onto this computer">نزّل البرنامج على الجهاز</b>
+        <div class="dlrow">
+          <a class="dlbtn" href="download/solina-setup.bat" download
+             data-ar="ويندوز" data-en="Windows">ويندوز</a>
+          <a class="dlbtn" href="download/solina-setup.sh" download
+             data-ar="ماك ولينكس" data-en="macOS / Linux">ماك ولينكس</a>
+        </div>
+        <div class="manual">
+          <code id="manualLine">curl -fsSL https://solina.suly.cloud/connect/download/solina-setup.sh | sh</code>
+          <button id="copyManual" type="button" data-ar="انسخ" data-en="Copy">انسخ</button>
+        </div>
+        <div style="color:var(--muted);font-size:12px;line-height:1.6;margin-top:6px"
+             data-ar="السطر ده لماك ولينكس. على ويندوز نزّل الملف ودوس عليه دوبل كليك. مفيش حاجة بتتثبت على النظام، ولا محتاج صلاحيات أدمن."
+             data-en="That line is for macOS and Linux. On Windows, download the file and double-click it. Nothing is installed system-wide and nothing needs admin rights.">السطر ده لماك ولينكس. على ويندوز نزّل الملف ودوس عليه دوبل كليك. مفيش حاجة بتتثبت على النظام، ولا محتاج صلاحيات أدمن.</div>
+      </div>
+    </div>
+    <div class="step">
+      <div class="n">2</div>
+      <div>
+        <b data-ar="البرنامج بيطلع لك كود" data-en="The program shows a code">البرنامج بيطلع لك كود</b>
+        <div style="color:var(--muted);font-size:12.5px;line-height:1.6"
+             data-ar="زي ABCD-EFGH. حطه تحت، ولو عايز غيّر اسم الجهاز اللي هيظهر لك في الشات."
+             data-en="Something like ABCD-EFGH. Paste it below, and rename the machine if you want the chat to call it something else.">زي ABCD-EFGH. حطه تحت، ولو عايز غيّر اسم الجهاز اللي هيظهر لك في الشات.</div>
+      </div>
+    </div>
+  </div>
+
   <div id="pendingView">
+    <div class="field">
+      <label for="codeInput" data-ar="كود الربط" data-en="Pairing code">كود الربط</label>
+      <input id="codeInput" autocomplete="off" spellcheck="false" placeholder="ABCD-EFGH" maxlength="9">
+    </div>
+    <div class="field">
+      <label for="nameInput" data-ar="اسم الجهاز (اختياري)" data-en="Device name (optional)">اسم الجهاز (اختياري)</label>
+      <input id="nameInput" autocomplete="off" maxlength="60" placeholder="">
+    </div>
     <div class="device">
       <span class="dot"></span>
       <span id="deviceLine">…</span>
     </div>
-    <div class="code" id="codeLine">····-····</div>
-    <button class="primary" id="connectBtn" disabled
+    <button class="primary" id="connectBtn"
       data-ar="اربط الجهاز ده" data-en="Connect this computer">اربط الجهاز ده</button>
     <div class="state" id="stateLine"></div>
   </div>
@@ -130,7 +200,6 @@
 <script>
 (() => {
   const params = new URLSearchParams(location.search);
-  const code = params.get("code") || "";
   const $ = (id) => document.getElementById(id);
 
   // The relay lives on the project's functions URL; served from the site, the page has to name
@@ -168,18 +237,44 @@
   $("ar").onclick = () => setLang("ar");
   $("en").onclick = () => setLang("en");
 
-  if (!code) {
-    $("codeLine").textContent = "—";
-    $("deviceLine").textContent = "مفيش كود في الرابط. ابدأ البرنامج تاني.";
-    return;
-  }
-  $("codeLine").textContent = code;
+  const codeInput = $("codeInput");
+  const nameInput = $("nameInput");
 
+  /** ABCD-EFGH, whatever the person pasted: spaces, lowercase and dashes forgiven. */
+  function normalise(value) {
+    const clean = String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    return clean.length > 4 ? clean.slice(0, 4) + "-" + clean.slice(4, 8) : clean;
+  }
+  function say(text, kind) {
+    $("stateLine").className = kind ? "state " + kind : "state";
+    $("stateLine").textContent = text;
+  }
+
+  let code = normalise(params.get("code") || "");
+  codeInput.value = code;
   let linked = false;
-  async function poll() {
-    if (linked) return;
+  let polling = false;
+
+  codeInput.oninput = () => { codeInput.value = codeInput.value.toUpperCase(); };
+  codeInput.onblur = () => {
+    code = normalise(codeInput.value);
+    codeInput.value = code;
+    if (code.length === 9) startPolling();
+    else $("connectBtn").disabled = true;
+  };
+
+  async function startPolling() {
+    if (polling || linked || code.length !== 9) return;
+    polling = true;
     try {
       const res = await fetch(API + "/v1/pair/status?code=" + encodeURIComponent(code), { cache: "no-store" });
+      if (res.status === 404) {
+        polling = false;
+        $("deviceLine").textContent = "—";
+        $("connectBtn").disabled = true;
+        say("الكود ده مش موجود. اتأكد منه، أو ابدأ البرنامج من جديد عشان تاخد كود جديد.", "err");
+        return;
+      }
       const data = await res.json();
       if (data.status === "pending") {
         $("deviceLine").textContent = (data.device_name || "جهاز") + (data.platform ? " · " + data.platform : "");
@@ -189,45 +284,63 @@
         $("pendingView").classList.add("hidden");
         $("doneView").classList.remove("hidden");
         $("doneLine").textContent = (data.device && data.device.name) || "جهازك";
+        return;
       } else if (data.status === "expired") {
-        $("stateLine").className = "state err";
-        $("stateLine").textContent = "الكود انتهت صلاحيته. ابدأ البرنامج من جديد.";
+        polling = false;
         $("connectBtn").disabled = true;
+        say("الكود انتهت صلاحيته. ابدأ البرنامج من جديد وخد كود جديد.", "err");
         return;
       }
-    } catch { /* keep polling */ }
-    setTimeout(poll, 2000);
+    } catch { /* keep polling: a dropped request is not an answer */ }
+    setTimeout(() => { polling = false; startPolling(); }, 2000);
   }
-  poll();
+
+  if (code.length === 9) startPolling();
+  else say("حط الكود اللي البرنامج طلعه فوق.", null);
+
+  $("copyManual").onclick = async () => {
+    const line = $("manualLine").textContent;
+    try {
+      await navigator.clipboard.writeText(line);
+      say("اتنسخ ✓", "ok");
+    } catch {
+      say("مقدرتش أنسخ لوحده. حدد السطر وانسخه بإيدك.", "err");
+    }
+  };
 
   $("connectBtn").onclick = async () => {
+    code = normalise(codeInput.value);
+    codeInput.value = code;
+    if (code.length !== 9) {
+      say("الكود ناقص. شكله زي ABCD-EFGH.", "err");
+      return;
+    }
     $("connectBtn").disabled = true;
-    $("stateLine").className = "state";
-    $("stateLine").textContent = "بيتم الربط…";
+    say("بيتم الربط…", null);
     const token = sessionToken();
     if (!token) {
-      $("stateLine").className = "state err";
-      $("stateLine").textContent = "سجّل دخول بحسابك الأول من التطبيق، وبعدين ارجع للصفحة دي.";
+      say("سجّل دخول بحسابك الأول من التطبيق، وبعدين ارجع للصفحة دي.", "err");
       $("connectBtn").disabled = false;
       return;
     }
+    const payload = { code };
+    const wanted = nameInput.value.trim();
+    if (wanted) payload.device_name = wanted;
     const res = await fetch(API + "/v1/pair/confirm", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: "Bearer " + token },
-      body: JSON.stringify({ code }),
+      body: JSON.stringify(payload),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      $("stateLine").className = "state err";
-      $("stateLine").textContent = res.status === 401
+      say(res.status === 401
         ? "الجلسة انتهت. سجّل دخول تاني من التطبيق وارجع."
-        : (data.message || "مقدرتش أربط. جرّب تاني.");
+        : (data.message || "مقدرتش أربط. جرّب تاني."), "err");
       $("connectBtn").disabled = false;
       return;
     }
-    $("stateLine").className = "state ok";
-    $("stateLine").textContent = "تم ✓";
-    poll();
+    say("تم ✓", "ok");
+    startPolling();
   };
 })();
 </script>
