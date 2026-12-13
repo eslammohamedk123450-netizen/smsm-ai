@@ -91,7 +91,9 @@ const FORWARDERS = new Set(['invite', 'vault', 'vault-permission']);
 // /connect/ is the device pairing screen, /link/ is the Telegram link landing page, /privacy/ and
 // /terms/ are read before signing in, /work/ is the public showcase with its own header and its own
 // way in. None of them carries the drawer, and each is named here so the exception is a decision.
-const STANDALONE = new Set(['connect', 'link', 'privacy', 'terms', 'work']);
+// /vault-handoff/ is opened by whoever was handed a one-time key and is not signed in at all, so it
+// carries its own single-purpose design and no drawer.
+const STANDALONE = new Set(['connect', 'link', 'privacy', 'terms', 'work', 'vault-handoff']);
 
 // The door. / is where a stranger lands and where the sign-in redirect returns, so it carries the
 // chrome, but it is not somewhere the drawer sends the reader.

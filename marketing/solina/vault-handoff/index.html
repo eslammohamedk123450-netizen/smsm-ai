@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>سولينا · استلام مفتاح</title>
+<!--
+  The page a person opens to receive a key somebody deposited for them.
+
+  Why it exists: the vault mints a single-use handoff token (32 bytes, one open, sixty minutes) and
+  the only way to hand it over used to be a message carrying the token itself, which is exactly what
+  must not happen. This page turns the token into a link, and the key is shown once, here, to whoever
+  holds the link.
+
+  The two functions it calls are the only ones in the vault family that answer without a session,
+  because the recipient is by definition not the account holder: suly_vault_preview_handoff says what
+  the link is for and whether it is still good, and suly_vault_open_handoff spends it. Preview is
+  safe to call on load; open is only called from a press, because it cannot be undone.
+
+  The token never stays in the address bar: it is moved into the fragment before anything else runs,
+  and the fragment is not sent in a request line or written to a server log.
+-->
+<style>
+  :root { --blue:#2563eb; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --warn:#b45309; }
+  * { box-sizing: border-box; }
+  body {
+    margin:0; min-height:100vh;
+    font-family:"Segoe UI","Noto Kufi Arabic","Tahoma",system-ui,-apple-system,sans-serif;
+    color:var(--ink); background:linear-gradient(180deg,#e8f1ff 0%,#f7faff 45%,#fff 100%);
+    display:flex; align-items:center; justify-content:center; padding:32px 16px;
+  }
+  .card { width:100%; max-width:520px; background:#fff; border:1px solid var(--line); border-radius:18px;
+          padding:30px 26px; box-shadow:0 18px 40px -28px rgba(15,23,42,.35); }
+  .brand { display:flex; align-items:center; gap:10px; margin-bottom:22px; }
+  .mark { width:34px; height:34px; display:block; }
+  .name { font-weight:700; font-size:17px; }
+  h1 { font-size:20px; margin:0 0 10px; line-height:1.5; }
+  p { margin:0 0 12px; color:var(--muted); line-height:1.75; font-size:15px; }
+  .state { margin-top:6px; padding:14px 16px; border-radius:12px; font-size:15px; line-height:1.7; }
+  .state.work { background:#eff6ff; color:#1e3a8a; }
+  .state.bad { background:#fff7ed; color:var(--warn); }
+  .state.good { background:#ecfdf5; color:#065f46; }
+  .facts { margin:14px 0 0; font-size:14px; color:var(--muted); line-height:1.9; }
+  .facts b { color:var(--ink); font-weight:600; }
+  button.go {
+    width:100%; margin-top:18px; border:0; border-radius:12px; background:var(--blue); color:#fff;
+    font:600 15px/1 "Segoe UI","Noto Kufi Arabic",Tahoma,system-ui,sans-serif; padding:15px 18px; cursor:pointer;
+  }
+  button.go[disabled] { opacity:.55; cursor:default; }
+  .keybox { margin-top:16px; border:1px solid var(--line); border-radius:12px; background:#f8fafc; padding:14px 16px; }
+  .keybox .label { font-size:13px; color:var(--muted); margin-bottom:8px; }
+  .keybox .value {
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:14px; line-height:1.7;
+    color:var(--ink); word-break:break-all; direction:ltr; text-align:left; white-space:pre-wrap;
+  }
+  .keybox button {
+    margin-top:12px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink);
+    font:500 13px/1 "Segoe UI","Noto Kufi Arabic",Tahoma,system-ui,sans-serif; padding:10px 14px; cursor:pointer;
+  }
+  .foot { margin-top:20px; font-size:13px; color:#94a3b8; line-height:1.8; }
+</style>
+<link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+</head>
+<body>
+<main class="card">
+  <div class="brand"><img class="mark" src="/icons/icon-192.png" alt="سولينا" width="34" height="34"><div class="name">سولينا</div></div>
+  <h1>استلام مفتاح</h1>
+  <p>اللينك ده بيفتح مفتاح واحد، مرة واحدة بس. لو مش متأكد إنه ليك، اقفل الصفحة ومتفتحوش.</p>
+  <div class="state work" id="state" role="status" aria-live="polite">بنجهّز اللينك…</div>
+  <div class="facts" id="facts" hidden></div>
+  <div id="action"></div>
+  <div class="foot" id="foot">المفتاح بيظهر مرة واحدة بس. بعد ما تقفله مش هنقدر نعرضه تاني، ولا حد عندنا يقدر يطلعه.</div>
+</main>
+<script>
+(function () {
+  var CFG = {
+    url: 'https://razvryvazmqvvqkzetuo.supabase.co',
+    key: 'sb_publishable_t5xrzZNN6Uj9zhhBLUYQVg_mj7qPjQL'
+  };
+  var stateEl = document.getElementById('state');
+  var factsEl = document.getElementById('facts');
+  var actionEl = document.getElementById('action');
+  var footEl = document.getElementById('foot');
+
+  function say(text, kind) {
+    stateEl.textContent = text;
+    stateEl.className = 'state ' + (kind || 'work');
+  }
+  function facts(rows) {
+    if (!rows || !rows.length) { factsEl.hidden = true; factsEl.innerHTML = ''; return; }
+    factsEl.innerHTML = rows.map(function (r) {
+      return '<div>' + r[0] + ' <b>' + r[1] + '</b></div>';
+    }).join('');
+    factsEl.hidden = false;
+  }
+  function clearAction() { actionEl.innerHTML = ''; }
+
+  /* The token arrives in the query string because that is how the app mints the link, and it moves
+     into the fragment before the first call: a fragment is never sent in a request line, so it stays
+     out of server logs and out of the Referer of anything this page might load. */
+  var search = (location.search || '').match(/[?&]token=([^&]+)/);
+  var hash = (location.hash || '').match(/[#&]handoff=([^&]+)/);
+  var token = '';
+  if (search) {
+    token = decodeURIComponent(search[1]).replace(/[^A-Za-z0-9_\-]/g, '');
+    try { history.replaceState(null, '', location.pathname + (token ? '#handoff=' + encodeURIComponent(token) : '')); } catch (e) {}
+  } else if (hash) {
+    token = decodeURIComponent(hash[1]).replace(/[^A-Za-z0-9_\-]/g, '');
+  }
+
+  if (!token) {
+    say('اللينك ده ناقص. اطلب من اللي بعتهولك يبعتلك لينك جديد.', 'bad');
+    footEl.hidden = true;
+    return;
+  }
+
+  function rpc(name, args) {
+    return fetch(CFG.url + '/rest/v1/rpc/' + name, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'apikey': CFG.key,
+        'Authorization': 'Bearer ' + CFG.key
+      },
+      body: JSON.stringify(args)
+    }).then(function (res) {
+      return res.text().then(function (text) {
+        var body = null;
+        try { body = text ? JSON.parse(text) : null; } catch (e) { body = null; }
+        return { ok: res.ok, status: res.status, body: body };
+      });
+    });
+  }
+
+  function row(body) {
+    var r = Array.isArray(body) ? body[0] : body;
+    return r && typeof r === 'object' ? r : null;
+  }
+
+  function clock(value) {
+    var d = new Date(value);
+    if (isNaN(d.getTime())) return '';
+    try {
+      return d.toLocaleString('ar-EG', {
+        timeZone: 'Africa/Cairo', day: 'numeric', month: 'long',
+        hour: 'numeric', minute: '2-digit'
+      });
+    } catch (e) {
+      return d.toISOString();
+    }
+  }
+
+  function explain(state, label, expiresAt) {
+    if (state === 'opened') {
+      say('اللينك ده اتفتح قبل كده.', 'bad');
+      facts([['المفتاح', label || '—']]);
+      footEl.textContent = 'المفتاح بيظهر مرة واحدة بس، فاللينك مش بيفتح تاني. لو مش انت اللي فتحته، قول لصاحب الحساب يوقف المفتاح ده ويطلع غيره.';
+      return;
+    }
+    if (state === 'expired') {
+      say('اللينك ده انتهت صلاحيته.', 'bad');
+      facts([['المفتاح', label || '—'], ['كان شغال لحد', clock(expiresAt)]]);
+      footEl.textContent = 'اللينك بيعيش ساعة واحدة من وقت ما اتعمل. اطلب من صاحب الحساب لينك جديد.';
+      return;
+    }
+    say('اللينك ده مش معروف عندنا.', 'bad');
+    footEl.textContent = 'اتأكد إنك نسخت اللينك كامل، أو اطلب لينك جديد من اللي بعتهولك.';
+  }
+
+  function showKey(label, value) {
+    say('المفتاح اتفتح.', 'good');
+    facts([['المفتاح', label || '—']]);
+    clearAction();
+    var box = document.createElement('div');
+    box.className = 'keybox';
+    var lab = document.createElement('div');
+    lab.className = 'label';
+    lab.textContent = 'انسخه دلوقتي';
+    var val = document.createElement('div');
+    val.className = 'value';
+    val.textContent = value;
+    var copy = document.createElement('button');
+    copy.type = 'button';
+    copy.textContent = 'انسخ المفتاح';
+    copy.addEventListener('click', function () {
+      var done = function () { copy.textContent = 'اتنسخ'; };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(value).then(done).catch(function () { pick(); });
+        return;
+      }
+      pick();
+      function pick() {
+        var range = document.createRange();
+        range.selectNodeContents(val);
+        var sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        try { document.execCommand('copy'); done(); } catch (e) { copy.textContent = 'اختاره وانسخه بإيدك'; }
+      }
+    });
+    box.appendChild(lab);
+    box.appendChild(val);
+    box.appendChild(copy);
+    actionEl.appendChild(box);
+    footEl.textContent = 'ده المفتاح. مش هنعرضه تاني ولا نقدر نطلعه بعد كده، فلو محتاجه بعدين خزّنه في مكان آمن.';
+  }
+
+  rpc('suly_vault_preview_handoff', { p_token: token }).then(function (res) {
+    var r = row(res.body);
+    if (!res.ok || !r) {
+      say('معرفناش نقرا اللينك دلوقتي. جرّب تحدّث الصفحة.', 'bad');
+      return;
+    }
+    var st = r.state;
+    if (st !== 'open') { explain(st, r.label, r.expires_at); return; }
+
+    say('اللينك شغال، والمفتاح لسه متفتحش.', 'work');
+    facts([['المفتاح', r.label || '—'], ['شغال لحد', clock(r.expires_at)]]);
+    var btn = document.createElement('button');
+    btn.className = 'go';
+    btn.type = 'button';
+    btn.textContent = 'اعرض المفتاح';
+    btn.addEventListener('click', function () {
+      btn.disabled = true;
+      btn.textContent = 'بنفتح…';
+      rpc('suly_vault_open_handoff', { p_token: token }).then(function (out) {
+        var o = row(out.body);
+        if (out.ok && o && typeof o.secret_value === 'string') { showKey(o.label, o.secret_value); return; }
+        var msg = (out.body && (out.body.message || out.body.error)) || '';
+        var text = String(msg);
+        if (/already_opened/.test(text)) { explain('opened', r.label, r.expires_at); return; }
+        if (/expired/.test(text)) { explain('expired', r.label, r.expires_at); return; }
+        if (/invalid/.test(text)) { explain('invalid', r.label, r.expires_at); return; }
+        if (/secret_missing/.test(text)) {
+          say('المفتاح ده مش موجود عند صاحب الحساب دلوقتي.', 'bad');
+          footEl.textContent = 'ممكن يكون اتشال أو اتغيّر بعد ما اللينك اتعمل. قول لصاحب الحساب يطلع لينك جديد.';
+          return;
+        }
+        btn.disabled = false;
+        btn.textContent = 'جرّب تاني';
+        say('حصلت مشكلة وإحنا بنفتح المفتاح.', 'bad');
+        footEl.textContent = 'اللينك لسه شغال. جرّب تاني، ولو فضلت المشكلة اطلب لينك جديد.';
+      }).catch(function () {
+        btn.disabled = false;
+        btn.textContent = 'جرّب تاني';
+        say('مش قادرين نوصل للسيرفر دلوقتي.', 'bad');
+        footEl.textContent = 'اتأكد من النت وجرّب تاني. اللينك لسه شغال.';
+      });
+    });
+    actionEl.appendChild(btn);
+  }).catch(function () {
+    say('مش قادرين نوصل للسيرفر دلوقتي.', 'bad');
+    footEl.textContent = 'اتأكد من النت وحدّث الصفحة. اللينك لسه شغال.';
+  });
+})();
+</script>
+</body>
+</html>
