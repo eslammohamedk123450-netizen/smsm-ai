@@ -113,7 +113,15 @@ tool the company does not have is refused before any call is spent.
 against a memory store; `supabase/functions/company/index.ts` is the thin HTTP
 and Supabase glue. Persistence is two tables, `company_rosters` and
 `company_tasks`, owner-only under RLS, written by the function with the service
-role (`20261213030000_virtual_company.sql`).
+role (`20261213040000_virtual_company.sql`, with a rollback beside it).
+
+The migration is additive and idempotent on purpose, because it will be applied
+to a live project that already holds his data: it creates two tables and touches
+nothing that exists, every create is guarded, both policies are dropped before
+they are created, and the status constraint is dropped and re-added so an older
+definition is healed rather than left behind. Six checks read the SQL and assert
+that, including one that the statuses in the constraint are exactly the statuses
+the TypeScript type allows.
 
 ## Looking at it without deploying
 
@@ -129,9 +137,10 @@ prose. `?empty=1` shows the create screen, `?open=<department>` opens a persona,
 
 ## Tests
 
-    deno test --no-check supabase/functions/_shared/company/*_test.ts
+    deno test --allow-read --no-check supabase/functions/_shared/company/*_test.ts
 
-49 tests. Every rule was also proven by removing it and watching its test go red:
+55 tests, six of them reading the migration itself. Every rule was also proven
+by removing it and watching its test go red:
 the field dropped from a persona, triage handing the task to a department, the
 reviewer put back in the division, the price check removed, and a refused
 deliverable reported as done.
