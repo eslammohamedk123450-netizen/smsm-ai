@@ -423,6 +423,14 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
   function renderSignIn() {
     nav.hidden = true;
     menuBtn.hidden = true;
+    /* One render of the gate per mount. A second render replaces the host Google's button was drawn
+       into, and from then on the tap lands on an iframe whose instance is not the live one - which is
+       what a dead button looks like. The only dynamic thing on this screen is the invite note, and
+       that is written into its element by id. */
+    if (document.getElementById('googleBtn')) {
+      checkInviteNote(document.getElementById('inviteNote'));
+      return;
+    }
     root.innerHTML =
       '<section class="sec auth">'
       + '<p class="whatline" dir="rtl">سولينا مساعدتك الشخصية: بتفتكر اللي بتقوله، وبتخلّص اللي بتطلبه.</p>'
