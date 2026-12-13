@@ -213,6 +213,7 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
 .sheet-title{font-size:11px;color:var(--ink2);padding:12px var(--pad) 6px;text-align:right}
 .sheet .row[aria-current="page"] .k{font-weight:600;color:var(--accent)}
 .fineprint a{color:#5C403E;text-decoration:underline;text-underline-offset:2px}
+.whatline{font-size:15px;line-height:1.7;color:var(--ink);margin:0 0 8px;padding:0 var(--pad);text-align:left}
 </style>
 </head>
 <body data-page="account">
@@ -370,6 +371,7 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
     menuBtn.hidden = true;
     root.innerHTML =
       '<section class="sec auth">'
+      + '<p class="whatline" dir="rtl">سولينا مساعدتك الشخصية: بتفتكر اللي بتقوله، وبتخلّص اللي بتطلبه.</p>'
       + '<p class="lead" dir="rtl">سجّل دخولك عشان تشوف حسابك وبياناتك في سولينا.</p>'
       + '<button class="row authrow" id="googleBtn">'
       + '<span class="ic google">' + ICONS.brandGG4 + '</span>'

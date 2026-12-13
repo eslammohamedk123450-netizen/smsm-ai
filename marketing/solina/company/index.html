@@ -192,6 +192,7 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
   .row{transition:background .12s ease}
   .row:hover{background:rgba(58,50,48,.022)}
 }
+.co-what{font-size:15px;line-height:1.7;color:var(--ink);margin:0 0 10px;padding:0 2px;text-align:right}
 </style>
 
 <style>
@@ -389,6 +390,8 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
 
   var root = document.getElementById('root');
   var nav = document.getElementById('nav');
+  var menuBtn = document.getElementById('menuBtn');
+  var menu = document.getElementById('menu');
 
   var S = {
     company: null,
@@ -451,7 +454,10 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
 
   // ---------- signed out ----------
   function renderSignIn() {
+    if (menuBtn) menuBtn.hidden = true;
+    if (menu) menu.hidden = true;
     root.innerHTML = ''
+      + '<p class="co-what" dir="rtl">سولينا مساعدتك الشخصية: بتفتكر اللي بتقوله، وبتخلّص اللي بتطلبه.</p>'
       + '<section class="co-card co-center">'
       + '  <h1 class="co-h1">الشركة</h1>'
       + '  <p class="co-lead">ادخل الأول، وبعدها تعمل شركتك وتوزّع الشغل على أقسامها.</p>'
@@ -1027,10 +1033,44 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
     }).catch(fail);
   }
 
+  /* The signed-out card is drawn before the session check finishes, the way the shell pages do it.
+     Waiting on getSession() alone left this page as an empty header when that call was slow or
+     stuck, which reads as a broken site rather than as a sign-in. The signed-in render still waits
+     for the real session, and a return from Google is left alone so the card does not flash first. */
+  function hasStoredSession() {
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (/^sb-.*-auth-token/.test(k) && localStorage.getItem(k)) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  var onCallback = /[?&](code|error)=/.test(location.search || '') || /access_token=/.test(location.hash || '');
+  if (!onCallback) {
+    if (hasStoredSession()) root.innerHTML = '<p class="co-what" dir="rtl">بجيب شركتك…</p>';
+    else renderSignIn();
+  }
+
   sb.auth.getSession().then(function (result) {
     var session = result && result.data ? result.data.session : null;
     if (!session) { renderSignIn(); return; }
     if (nav) { nav.hidden = false; nav.removeAttribute('hidden'); }
+    /* The dots in the header were drawn on this page and never wired, so they did nothing at all.
+       Signed out they are hidden above; signed in they open the one thing they carry, sign-out. */
+    if (menuBtn) {
+      menuBtn.hidden = false;
+      menuBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (menu) menu.hidden = !menu.hidden;
+      });
+      document.addEventListener('click', function () { if (menu) menu.hidden = true; });
+    }
+    var signOutBtn = document.getElementById('signOut');
+    if (signOutBtn) signOutBtn.addEventListener('click', function () {
+      sb.auth.signOut().then(function () { location.reload(); });
+    });
     document.body.setAttribute('data-signed-in', '1');
     loadState();
   }).catch(function () { renderSignIn(); });
