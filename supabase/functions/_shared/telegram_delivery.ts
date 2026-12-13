@@ -50,9 +50,25 @@ export function buildTaskMessage(title: string, text: string): string {
   return `${message.slice(0, TELEGRAM_MAX_MESSAGE_CHARS - 1).trimEnd()}…`;
 }
 
+/** Any message to the person's linked chat, with the text exactly as given. */
+export async function deliverMessage(
+  deps: DeliverReportDeps,
+  input: { userId: string; text: string },
+): Promise<DeliverReportResult> {
+  return sendToLinkedChat(deps, input.userId, input.text);
+}
+
 export async function deliverTaskReport(
   deps: DeliverReportDeps,
   input: DeliverReportInput,
+): Promise<DeliverReportResult> {
+  return sendToLinkedChat(deps, input.userId, buildTaskMessage(input.taskTitle, input.text));
+}
+
+async function sendToLinkedChat(
+  deps: DeliverReportDeps,
+  userId: string,
+  message: string,
 ): Promise<DeliverReportResult> {
   if (!deps.botToken) return { delivered: false, reason: "not_configured" };
 
@@ -61,7 +77,7 @@ export async function deliverTaskReport(
     link = await deps.supabase
       .from("telegram_links")
       .select("telegram_user_id")
-      .eq("user_id", input.userId)
+      .eq("user_id", userId)
       .limit(1);
   } catch {
     return { delivered: false, reason: "not_linked" };
@@ -89,7 +105,9 @@ export async function deliverTaskReport(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         chat_id: chatId,
-        text: buildTaskMessage(input.taskTitle, input.text),
+        text: message.length > TELEGRAM_MAX_MESSAGE_CHARS
+          ? `${message.slice(0, TELEGRAM_MAX_MESSAGE_CHARS - 1).trimEnd()}…`
+          : message,
         link_preview_options: { is_disabled: true },
       }),
     });

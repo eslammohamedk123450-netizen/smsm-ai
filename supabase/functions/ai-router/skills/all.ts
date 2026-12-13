@@ -22,6 +22,7 @@ import { DRIVE_SKILLS } from "./families/drive.ts";
 import { VAULT_SKILLS } from "./families/vault.ts";
 import { MEDIA_SKILLS, MEDIA_CATALOG_ONLY } from "./families/media.ts";
 import { TASK_SKILLS } from "./families/tasks.ts";
+import { MAIL_SKILLS } from "./families/mail.ts";
 import { DEVICE_SKILLS } from "./families/device.ts";
 import { GOALS_SKILLS } from "./families/goals.ts";
 
@@ -44,6 +45,7 @@ const FAMILIES: SkillSpec[][] = [
   VAULT_SKILLS,
   MEDIA_SKILLS,
   TASK_SKILLS,
+  MAIL_SKILLS,
   DEVICE_SKILLS,
   GOALS_SKILLS,
 ];
