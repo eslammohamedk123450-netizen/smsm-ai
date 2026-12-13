@@ -1,0 +1,315 @@
+<!--
+  PROPOSAL, NOT THE PRODUCT. Four static screens at 430x932, rendered and checked
+  as pixels before they were sent. No interaction is built here, and the data
+  model is untouched: the figures, names and statuses come from the same roster
+  and the same day book the live page renders.
+
+  The honesty rule this mock is held to: every figure is a real agent and every
+  light is a real status. A desk with nothing today is dimmed and says so, not
+  animated to look busy. A room where everyone looks busy is the failure mode of
+  this whole idea, and it is the thing he would notice in a week.
+
+  The meeting room is labelled a preview because meetings are not built yet; the
+  three officers are the ones who exist, and the department chairs stay empty
+  until a meeting has real attendees.
+
+  A decision recorded here so it does not read as an oversight later: the home
+  screen should NOT be the office. A room you cannot act in, on the screen he
+  opens first, becomes wallpaper within a week. If he overrules it, the reason
+  stays written down and it was a decision, not a miss.
+
+  What makes screen 3 land is not the illustration: it is that every pixel on it
+  is driven by a real status.
+-->
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>مقترح · الشركة كأنها مكان</title>
+<style>
+  :root{
+    --bg:#F5F0E9; --card:#FFFFFF; --ink:#3A3230; --muted:#7C716C;
+    --line:rgba(58,50,48,.10); --line2:rgba(58,50,48,.18);
+    --wood:#C9A227; --brown:#6B4A3A; --ok:#2F6B4F; --wait:#8A7F79; --hold:#A4462F;
+    --floor:#EFE7DA; --floor2:#E7DCCA;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:#DED6CB;color:var(--ink);
+    font-family:"SF Arabic","Noto Naskh Arabic","Segoe UI",Tahoma,Arial,sans-serif}
+  .label{height:30px;line-height:30px;font-size:12.5px;color:#4A403C;padding:0 10px;letter-spacing:.2px}
+  .phone{width:430px;height:932px;background:var(--bg);position:relative;overflow:hidden;margin:0 0 20px}
+  .top{height:58px;display:flex;align-items:center;justify-content:space-between;padding:0 18px;
+    position:sticky;top:0;background:linear-gradient(#F5F0E9 70%,rgba(245,240,233,0))}
+  .brand{font-weight:700;font-size:17px}
+  .brand span{font-weight:400;font-size:13px;color:var(--muted);margin-inline-start:8px}
+  .dots{display:flex;gap:3px}
+  .dots i{width:3px;height:3px;border-radius:50%;background:#6B6360;display:block}
+  h1{font-size:19px;margin:4px 18px 2px}
+  .sub{font-size:12.5px;color:var(--muted);margin:0 18px 12px}
+
+  /* ---------- screen 1: companies ---------- */
+  .tiles{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:0 18px}
+  .tile{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;min-height:150px;
+    display:flex;flex-direction:column;justify-content:space-between}
+  .tile.wide{grid-column:1 / -1;min-height:186px}
+  .tile .mark{width:52px;height:52px;border-radius:14px;display:flex;align-items:center;justify-content:center;
+    background:linear-gradient(160deg,#F3E6CE,#E9D7B6);border:1px solid rgba(107,74,58,.14)}
+  .tile .nm{font-weight:700;font-size:15px;margin-top:10px}
+  .tile .mt{font-size:12px;color:var(--muted);margin-top:3px;line-height:1.6}
+  .pill{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;border-radius:999px;padding:3px 9px;
+    border:1px solid var(--line2);color:var(--muted);background:#FBF8F4}
+  .pill b{font-weight:600;color:var(--ink)}
+  .dot{width:7px;height:7px;border-radius:50%;display:inline-block}
+  .dot.ok{background:var(--ok)} .dot.wait{background:var(--wait)} .dot.hold{background:var(--hold)}
+  .add{align-items:center;justify-content:center;text-align:center;border-style:dashed;color:var(--muted)}
+  .add .plus{font-size:26px;line-height:1;color:#8B817B}
+
+  /* ---------- screen 2: floor plan ---------- */
+  .plan{margin:0 14px;border:1px solid var(--line2);border-radius:18px;background:var(--floor);
+    padding:12px;position:relative}
+  .hint{margin:14px 18px 0;font-size:12px;color:var(--muted);line-height:1.7}
+  .hint b{color:var(--ink);font-weight:600}
+  .plan .corridor{position:absolute;inset:auto 12px 12px 12px;height:34px;border-radius:10px;
+    background:repeating-linear-gradient(90deg,#E3D8C6 0 10px,#EADFCD 10px 20px);opacity:.7}
+  .floor{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;position:relative;z-index:1}
+  .room{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:9px 8px;min-height:104px;
+    display:flex;flex-direction:column;justify-content:space-between}
+  .room .dr{display:flex;align-items:center;justify-content:space-between;gap:4px}
+  .room .dept{font-size:11.5px;font-weight:600;line-height:1.25}
+  .room .who{font-size:11px;color:var(--muted);margin-top:2px}
+  .room .st{font-size:10.5px;color:var(--muted);margin-top:6px;line-height:1.45}
+  .room .bar{height:4px;border-radius:3px;background:#EFE9E1;margin-top:7px;overflow:hidden}
+  .room .bar i{display:block;height:100%;border-radius:3px}
+  .room.act{background:#FFFDF9;border-color:rgba(47,107,79,.28);box-shadow:0 1px 0 rgba(47,107,79,.10) inset}
+  .legend{display:flex;gap:14px;padding:12px 20px 0;font-size:11.5px;color:var(--muted)}
+  .legend span{display:flex;align-items:center;gap:5px}
+
+  /* ---------- screen 3: open floor ---------- */
+  .office{margin:0 14px;border-radius:18px;background:
+      radial-gradient(120% 90% at 50% 0%,#F4ECDD 0%,var(--floor2) 60%,#E2D6C1 100%);
+    border:1px solid var(--line2);padding:12px 12px 14px;position:relative}
+  .office .meetrow{display:flex;justify-content:flex-start;margin:0 0 10px;position:relative;z-index:1}
+  .office .wall{position:absolute;inset:10px;border:1px solid rgba(58,50,48,.07);border-radius:12px;pointer-events:none}
+  .desks{display:grid;grid-template-columns:1fr 1fr;gap:8px 8px;position:relative;z-index:1}
+  .desk{background:rgba(255,255,255,.78);border:1px solid var(--line);border-radius:12px;padding:7px 8px 6px;
+    backdrop-filter:blur(1px)}
+  .desk.idle{opacity:.62}
+  .desk .fig{height:52px;display:flex;align-items:flex-end;justify-content:center;position:relative}
+  .desk .laptop{position:relative;z-index:2;margin-top:-14px}
+  .desk .laptop .scr{width:66px;margin:0 auto;height:22px;border-radius:4px 4px 2px 2px;background:#2E2A28;display:flex;flex-direction:column;justify-content:center;gap:3px;padding:0 6px}
+  .desk .laptop .scr i{display:block;height:2px;border-radius:2px;background:rgba(245,240,233,.45)}
+  .desk .laptop .scr i.s{background:rgba(126,214,168,.85)}
+  .desk .laptop .scr i.h{background:rgba(226,138,110,.85)}
+  .desk .laptop .base{width:80px;margin:0 auto;height:4px;border-radius:0 0 4px 4px;background:#C9C0B6}
+  .desk .nm{font-size:11.5px;font-weight:600;margin-top:5px;display:flex;align-items:center;gap:5px}
+  .desk .st{font-size:10.5px;color:var(--muted);margin-top:2px;line-height:1.4;height:15px;overflow:hidden;
+    white-space:nowrap;text-overflow:ellipsis}
+  .desk.blocked{background:rgba(255,246,242,.9);border-color:rgba(164,70,47,.24)}
+  .desk.busy{background:rgba(250,255,251,.9);border-color:rgba(47,107,79,.22)}
+  .meet a{display:inline-flex;align-items:center;gap:8px;background:#FFFDF9;border:1px solid var(--line2);
+    border-radius:10px;padding:7px 11px;font-size:11.5px;color:var(--ink);text-decoration:none}
+
+  /* ---------- screen 4: meeting room ---------- */
+  .roomwrap{margin:0 14px;border-radius:18px;border:1px solid var(--line2);position:relative;min-height:600px;
+    background:radial-gradient(100% 80% at 50% 10%,#F6EEE0,#E8DCC8 70%,#DED1B9);padding:16px 12px 14px}
+  .chip{position:absolute;top:12px;left:12px;font-size:11px;background:#FFF8E6;border:1px solid #E6D6A8;
+    color:#6B5720;border-radius:999px;padding:4px 10px}
+  .board{display:flex;justify-content:center;gap:6px;margin-top:26px}
+  .board .seat{width:104px;text-align:center}
+  .board .seat .fig{height:56px;display:flex;justify-content:center;align-items:flex-end}
+  .board .seat .nm{font-size:11.5px;font-weight:600;margin-top:3px}
+  .board .seat .rl{font-size:10px;color:var(--muted)}
+  .tabletop{margin:6px 8px 0;height:86px;border-radius:44px;background:linear-gradient(180deg,#F3E3C6,#E4CDA5);
+    border:1px solid rgba(107,74,58,.25);box-shadow:0 14px 24px rgba(58,50,48,.12);position:relative}
+  .tabletop .plate{position:absolute;top:14px;width:58px;height:14px;border-radius:4px;background:#FFFDF7;
+    border:1px solid rgba(107,74,58,.18)}
+  .below{display:flex;justify-content:center;gap:26px;margin-top:-6px}
+  .below .seat{width:104px;text-align:center}
+  .below .seat .plate{height:16px;border-radius:5px;background:#FFFDF7;border:1px solid var(--line2);width:74px;margin:0 auto}
+  .below .seat .nm{font-size:11px;color:var(--muted);font-weight:500;margin-top:5px}
+  .below .seat .rl{font-size:9.5px;color:#9A908A;margin-top:1px}
+  .nowline{position:static;margin-top:14px;background:#FFFDF9;border:1px solid var(--line);
+    border-radius:12px;padding:9px 11px;font-size:11.5px;color:var(--muted);line-height:1.6}
+  .nowline b{color:var(--ink);font-weight:600}
+</style>
+</head>
+<body>
+
+<!-- ============ 1 ============ -->
+<div class="label">1 · شركاتي — يقعد على أيقونة الشركة ويدخل</div>
+<div class="phone">
+  <div class="top"><div class="brand">شركاتي<span>بيت القهوة وشركاتك</span></div><div class="dots"><i></i><i></i><i></i></div></div>
+  <h1>شركاتك</h1>
+  <p class="sub">كل شركة باب. تفتحه تلاقي اللي جواه شغال.</p>
+  <div class="tiles">
+    <div class="tile wide">
+      <div style="display:flex;align-items:center;gap:12px">
+        <div class="mark">
+          <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true">
+            <rect x="4" y="11" width="22" height="15" rx="2.5" fill="#6B4A3A" opacity=".82"/>
+            <rect x="7" y="15" width="5" height="5" rx="1" fill="#F5F0E9"/>
+            <rect x="18" y="15" width="5" height="5" rx="1" fill="#F5F0E9"/>
+            <path d="M3 12 15 4l12 8" stroke="#3A3230" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div>
+          <div class="nm" style="margin-top:0">بيت القهوة</div>
+          <div class="mt">كافيه ومحمصة · ٩ أقسام · ٣ منهم اشتغلوا النهاردة</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <span class="pill"><span class="dot ok"></span><b>١ خلص</b></span>
+        <span class="pill"><span class="dot wait"></span><b>١ شغال</b></span>
+        <span class="pill"><span class="dot hold"></span><b>١ متوقف</b></span>
+      </div>
+    </div>
+    <div class="tile add" style="grid-column:1 / -1;min-height:104px">
+      <div class="plus">+</div>
+      <div class="mt">ابني شركة تانية</div>
+    </div>
+  </div>
+  <div style="margin:18px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px 14px">
+    <div style="font-size:11.5px;color:var(--muted)">آخر حاجة حصلت في بيت القهوة</div>
+    <div style="font-size:13px;margin-top:5px;line-height:1.6">سلمى خلّصت خطة العرض، والمراجع وقف عرض السعر عشان مفيهوش رقم.</div>
+  </div>
+  <p class="sub" style="margin-top:10px">الحالة اللي على الأيقونة هي حالة النهاردة نفسها، مش رقم متخزّن.</p>
+</div>
+
+<!-- ============ 2 ============ -->
+<div class="label">2 · بيت القهوة — الدور: تسعة أوض، كل أوضة لواحد</div>
+<div class="phone">
+  <div class="top"><div class="brand">بيت القهوة<span>الدور</span></div><div class="dots"><i></i><i></i><i></i></div></div>
+  <h1>الدور</h1>
+  <p class="sub">كل أوضة قسم، وجواها الشخص اللي بيعمله. اللي شغال بيفتح نوره.</p>
+  <div class="plan">
+    <div class="floor" id="floor"></div>
+    <div style="margin-top:10px;height:26px;border-radius:8px;background:repeating-linear-gradient(90deg,#E3D8C6 0 9px,#EADFCD 9px 18px);opacity:.75"></div>
+    <div style="text-align:center;font-size:10.5px;color:var(--muted);margin-top:6px">الممر</div>
+  </div>
+  <p class="hint">اضغط على <b>أوضة</b> تدخلها. النور الأخضر معناه إن القسم ده سلّم شغل النهاردة، والأحمر إن المراجع وقف شغله، والرمادي إنه مستني.</p>
+  <div class="legend">
+    <span><i class="dot ok"></i> خلص شغل</span>
+    <span><i class="dot wait"></i> مستني</span>
+    <span><i class="dot hold"></i> موقوف</span>
+    <span><i class="dot" style="background:#D8D0C6"></i> فاضي النهاردة</span>
+  </div>
+</div>
+
+<!-- ============ 3 ============ -->
+<div class="label">3 · المكتب — كل واحد على كمبيوتره، والشاشة بتقول هو بيعمل إيه</div>
+<div class="phone">
+  <div class="top"><div class="brand">بيت القهوة<span>المكتب</span></div><div class="dots"><i></i><i></i><i></i></div></div>
+  <h1>المكتب</h1>
+  <p class="sub">٩ كراسي. اللي قاعد على كمبيوتره شغال، واللي واقف على الشاشة سبب.</p>
+  <div class="office">
+    <div class="wall"></div>
+    <div class="meetrow"><a href="#" class="meet-link" style="display:inline-flex;align-items:center;gap:8px;background:#FFFDF9;border:1px solid var(--line2);border-radius:10px;padding:7px 11px;font-size:11.5px;color:var(--ink);text-decoration:none">قاعة الاجتماعات · مفيش اجتماع دلوقتي ←</a></div>
+    <div class="desks" id="desks"></div>
+  </div>
+</div>
+
+<!-- ============ 4 ============ -->
+<div class="label">4 · قاعة الاجتماعات — المدير والمراجع والمنسق، والأقسام بتنضم لما يبقى فيه اجتماع</div>
+<div class="phone">
+  <div class="top"><div class="brand">بيت القهوة<span>قاعة الاجتماعات</span></div><div class="dots"><i></i><i></i><i></i></div></div>
+  <h1>قاعة الاجتماعات</h1>
+  <p class="sub">القاعة بتتنفس مع الاجتماع: الكراسي بتتملي لما يبقى فيه شغل محتاج قرار.</p>
+  <div class="roomwrap">
+    <div class="chip">معاينة · الاجتماعات نفسها لسه مش متبنية</div>
+    <div class="board">
+      <div class="seat"><div class="fig"></div><div class="nm">ماهر</div><div class="rl">المدير</div></div>
+      <div class="seat"><div class="fig"></div><div class="nm">ليلى</div><div class="rl">المراجع</div></div>
+      <div class="seat"><div class="fig"></div><div class="nm">سيف</div><div class="rl">المنسق</div></div>
+    </div>
+    <div class="tabletop">
+      <span class="plate" style="right:34px"></span>
+      <span class="plate" style="right:50%;transform:translateX(50%)"></span>
+      <span class="plate" style="left:34px"></span>
+    </div>
+    <div class="below">
+      <div class="seat"><div class="plate"></div><div class="nm">التسويق</div><div class="rl">بتنضم لو فيه شغل</div></div>
+      <div class="seat"><div class="plate"></div><div class="nm">المبيعات</div><div class="rl">بتنضم لو فيه شغل</div></div>
+    </div>
+    <div class="nowline">دلوقتي: <b>مفيش اجتماع شغال.</b> آخر حاجة عدّت من هنا: أمر «اعمل عرض سعر للباكدج الشهري» — المراجع وقفه، والأمر مستني المبيعات تكمّل السعر.</div>
+  </div>
+</div>
+</div>
+
+<script>
+const DEPTS = [
+  {key:"marketing",  name:"التسويق",        who:"سلمى",  state:"ok",   line:"خلّصت خطة العرض · ٢ ثانية"},
+  {key:"sales",      name:"المبيعات",       who:"كريم",  state:"hold", line:"واقف · المراجع طلب سعر في التسليم"},
+  {key:"support",    name:"خدمة العملاء",   who:"نور",   state:"idle", line:"مفيش شغل النهاردة"},
+  {key:"design",     name:"التصميم",        who:"مريم",  state:"idle", line:"مفيش شغل النهاردة"},
+  {key:"development",name:"التطوير",        who:"يوسف",  state:"wait", line:"مستني · اتبعتله جزء من أمر"},
+  {key:"accounts",   name:"الحسابات",       who:"هشام",  state:"idle", line:"مفيش شغل النهاردة"},
+  {key:"hr",         name:"الموارد البشرية", who:"دينا",  state:"idle", line:"مفيش شغل النهاردة"},
+  {key:"legal",      name:"العقود والقانون", who:"طارق",  state:"idle", line:"مفيش شغل النهاردة"},
+  {key:"admin",      name:"الإدارة",        who:"رانيا", state:"idle", line:"مفيش شغل النهاردة"}
+];
+const COLOR = {ok:"var(--ok)", wait:"var(--wait)", hold:"var(--hold)", idle:"#D8D0C6"};
+
+/* a flat figure: pose differs by state, so the room reads at a glance */
+function figure(state, who, size){
+  const shirt = state === "hold" ? "#B9765F" : state === "ok" ? "#5C7F6A" : state === "wait" ? "#8C8377" : "#A99E92";
+  const skin = "#E8C39E";
+  const hair = "#3A2E28";
+  const arms = state === "ok"
+    ? `<path d="M20 43c2 6 6 9 12 9s10-3 12-9" stroke="${shirt}" stroke-width="6.5" fill="none" stroke-linecap="round"/>`
+    : state === "hold"
+      ? `<path d="M20 45c2 4 6 6 12 6s10-2 12-6" stroke="${shirt}" stroke-width="6.5" fill="none" stroke-linecap="round"/>`
+      : `<path d="M20 44c2 5 6 8 12 8s10-3 12-8" stroke="${shirt}" stroke-width="6.5" fill="none" stroke-linecap="round"/>`;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true">
+    <ellipse cx="32" cy="60" rx="17" ry="3.4" fill="rgba(58,50,48,.10)"/>
+    <path d="M20 60V44c0-7 5-11 12-11s12 4 12 11v16z" fill="${shirt}"/>
+    ${arms}
+    <circle cx="32" cy="24" r="11" fill="${skin}"/>
+    <path d="M21 22c0-7 5-11 11-11s11 4 11 11c-2-4-6-5-11-5s-9 1-11 5z" fill="${hair}"/>
+    <circle cx="28" cy="24" r="1.15" fill="#3A2E28"/><circle cx="36" cy="24" r="1.15" fill="#3A2E28"/>
+    ${state === "hold" ? `<path d="M28 29c2 1.6 6 1.6 8 0" stroke="#8E3E28" stroke-width="1.3" fill="none" stroke-linecap="round"/>` : `<path d="M29 29c1.6 1.2 4.4 1.2 6 0" stroke="#8A6B52" stroke-width="1.2" fill="none" stroke-linecap="round"/>`}
+  </svg>`;
+}
+
+const floorEl = document.getElementById("floor");
+if (floorEl) floorEl.innerHTML = DEPTS.map(d => `
+  <div class="room ${d.state === "ok" || d.state === "hold" ? "act" : ""}">
+    <div>
+      <div class="dr"><span class="dept">${d.name}</span><i class="dot" style="background:${COLOR[d.state]}"></i></div>
+      <div class="who">${d.who}</div>
+    </div>
+    <div class="st">${d.line}</div>
+    <div class="bar"><i style="width:${d.state === "idle" ? 0 : d.state === "wait" ? 34 : 100}%;background:${COLOR[d.state]}"></i></div>
+  </div>`).join("");
+
+const desksEl = document.getElementById("desks");
+if (desksEl) desksEl.innerHTML = DEPTS.map(d => `
+  <div class="desk ${d.state === "hold" ? "blocked" : d.state === "ok" ? "busy" : d.state === "idle" ? "idle" : ""}">
+    <div class="fig">${figure(d.state, d.who, 56)}</div>
+    <div class="laptop">
+      <div class="scr"><i class="${d.state === "ok" ? "s" : d.state === "hold" ? "h" : ""}"></i><i style="width:60%"></i></div>
+      <div class="base"></div>
+    </div>
+    <div class="nm"><i class="dot" style="background:${COLOR[d.state]}"></i>${d.who} · ${d.name}</div>
+    <div class="st">${d.line}</div>
+  </div>`).join("");
+
+const SEATS = [
+  {nm:"ماهر",  rl:"المدير",  state:"ok",  cls:"", x:"50%", y:"6%",  t:"translateX(-50%)"},
+  {nm:"ليلى",  rl:"المراجع", state:"ok",  cls:"", x:"6%",  y:"38%", t:""},
+  {nm:"سيف",   rl:"المنسق",  state:"ok",  cls:"", x:"94%", y:"38%", t:"translateX(-100%)"},
+  {nm:"التسويق", rl:"بتنضم لو فيه شغل", state:"idle", cls:"empty", x:"18%", y:"74%", t:""},
+  {nm:"المبيعات", rl:"بتنضم لو فيه شغل", state:"idle", cls:"empty", x:"82%", y:"74%", t:"translateX(-100%)"}
+];
+document.querySelectorAll(".board .fig").forEach((el) => { el.innerHTML = figure("ok", "", 52); });
+const seatsEl = document.getElementById("seats");
+if (seatsEl) seatsEl.innerHTML = SEATS.map(s => `
+  <div class="seat ${s.cls}" style="left:${s.x};top:${s.y};transform:${s.t}">
+    <div class="fig">${s.cls ? "" : figure(s.state, s.nm, 52)}</div>
+    <div class="plate"></div>
+    <div class="nm">${s.nm}</div>
+    <div class="rl">${s.rl}</div>
+  </div>`).join("");
+</script>
+</body>
+</html>
