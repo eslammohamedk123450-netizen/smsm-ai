@@ -3,6 +3,7 @@ import {
   askAgent,
   askAgentStream,
   buildAgentBody,
+  isRepeatedChunk,
   requestIdFor,
 } from "./agent.ts";
 import { readConfig } from "./config.ts";
@@ -249,6 +250,38 @@ Deno.test("a streamed answer is reported as it grows, then returned whole", asyn
     model: "gpt-6-luna",
   });
   assertEquals(sentBody.stream, true, "the ask is the same ask, in pieces");
+});
+
+Deno.test("a sentence the router sends twice is written once", async () => {
+  // 13 Dec: he read the same phrase twice inside one answer. Whether the repaint came from her or
+  // from our streaming paint, the chat must not show it twice.
+  const seen: string[] = [];
+  const phrase = "أنا هنا معاك، قولي إيه اللي حصل";
+  const answer = await askAgentStream(
+    deps(() =>
+      Promise.resolve(sseResponse([
+        { chunk: "تمام. " },
+        { chunk: phrase },
+        { chunk: phrase },
+        { done: true },
+      ]))
+    ),
+    streamInput,
+    { onText: (text) => seen.push(text) },
+  );
+  assertEquals(answer, { ok: true, text: `تمام. ${phrase}`, model: null });
+  assertEquals(seen, ["تمام. ", `تمام. ${phrase}`], "the repaint never reaches the paint");
+});
+
+Deno.test("a short repeat is still new words, and the threshold is the only line", () => {
+  const phrase = "أنا هنا معاك";
+  assert(!isRepeatedChunk("", phrase), "nothing has been said yet");
+  assert(isRepeatedChunk(`تمام. ${phrase}`, phrase), "a phrase the answer ends with is a repaint");
+  assert(!isRepeatedChunk("تمام. حاضر", "حاضر"), "a word under 12 characters is not a repaint");
+  assert(
+    !isRepeatedChunk(phrase, `تمام. ${phrase}`),
+    "a chunk the answer does not end with is new words",
+  );
 });
 
 Deno.test("a task line is not text, and never reaches the chat", async () => {

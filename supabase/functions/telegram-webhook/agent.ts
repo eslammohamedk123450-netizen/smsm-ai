@@ -213,6 +213,21 @@ export interface AgentStreamHandlers {
   onText?: (textSoFar: string) => void;
 }
 
+/** A repaint this long is the router sending words it already sent, not new words. */
+const REPEATED_CHUNK_MIN = 12;
+
+/**
+ * True when a chunk is a repaint of the answer's own tail.
+ *
+ * He read one phrase twice inside a single answer. The router can send a sentence again after it
+ * has already sent it, and appending it a second time doubles it in the chat. A chunk long enough
+ * to be a phrase rather than a word, that the accumulated answer already ends with, is the same
+ * words arriving again, so it is dropped instead of appended.
+ */
+export function isRepeatedChunk(accumulated: string, chunk: string): boolean {
+  return chunk.length >= REPEATED_CHUNK_MIN && accumulated.endsWith(chunk);
+}
+
 interface StreamFrame {
   chunk?: unknown;
   done?: unknown;
@@ -313,8 +328,10 @@ export async function askAgentStream(
 
   const take = (frame: StreamFrame) => {
     if (typeof frame.chunk === "string" && frame.chunk.length > 0) {
-      text += frame.chunk;
-      handlers.onText?.(text);
+      if (!isRepeatedChunk(text, frame.chunk)) {
+        text += frame.chunk;
+        handlers.onText?.(text);
+      }
     }
     if (typeof frame.error === "string" && frame.error.trim().length > 0) {
       sentence = frame.error.trim();
