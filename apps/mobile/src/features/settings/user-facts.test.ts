@@ -81,7 +81,10 @@ test("a new fact is written through the one store, and read back from it", async
 });
 
 test("no call ever names an account: the store answers for the signed-in one", async () => {
-  const { client, calls } = fakeClient({ suly_memory_add_self: { data: "mem-9" } });
+  const { client, calls } = fakeClient({
+    suly_memory_add_self: { data: "mem-9" },
+    suly_memory_delete_self: { data: true },
+  });
   await addUserFact(USER_A, "شغال على سولي", client);
   await deleteUserFact(USER_A, "mem-9", client);
   for (const call of calls) {
