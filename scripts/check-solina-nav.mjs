@@ -94,7 +94,10 @@ if (gotRows !== wantRows)
 const FORWARDERS = new Set(['invite', 'vault', 'vault-permission']);
 // /connect/ is the device pairing screen: it is reached from a QR code, carries its own single
 // purpose design and no shell. Named here so the exception is a decision and not an oversight.
-const STANDALONE = new Set(['connect']);
+// /link/ is the Telegram link landing page: it is reached from a chat message, carries one form and
+// no shell, and is served by the site rather than the function precisely because it must not render
+// as source. Named here so the exception is a decision, not an oversight.
+const STANDALONE = new Set(['connect', 'link']);
 
 // The four destinations live in the bar, so they must not be rows. Every other page must be one:
 // a page that exists and has no row is a page the reader cannot reach.

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>سولينا · إتمام الربط</title>
+<!--
+  Where Google (or the email/password form on /link/) lands.
+
+  It exists on our own domain for one reason: the redirect has to point at
+  solina.suly.cloud, not at the functions domain, or the person never sees a page.
+
+  Same rule as /link/: no wording and no decisions here. The access token goes to
+  telegram-webhook /link/complete, and whatever it answers is what the person reads,
+  including the refusal for an account that was never admitted.
+-->
+<style>
+  :root { --blue: #2563eb; --ink: #0f172a; --muted: #64748b; --line: #e2e8f0; --ok: #0f9d58; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; padding: 24px 16px;
+    font-family: "Segoe UI", "Noto Kufi Arabic", "Tahoma", system-ui, -apple-system, sans-serif;
+    color: var(--ink);
+    background: linear-gradient(180deg, #e8f1ff 0%, #f7faff 45%, #ffffff 100%);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .card {
+    width: 100%; max-width: 420px; background: #fff;
+    border: 1px solid var(--line); border-radius: 18px; padding: 28px 24px;
+    box-shadow: 0 18px 40px -28px rgba(15, 23, 42, .35);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
+  .mark {
+    width: 34px; height: 34px; border-radius: 10px; background: var(--blue); color: #fff;
+    display: grid; place-items: center; font-weight: 700; font-size: 17px;
+  }
+  .brand b { font-size: 17px; }
+  h1 { font-size: 20px; margin: 0 0 10px; line-height: 1.45; }
+  .status { font-size: 14.5px; line-height: 1.8; color: var(--muted); }
+  .status.ok { color: var(--ok); }
+  .status.err { color: #b91c1c; }
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="brand"><div class="mark">S</div><b>Solina</b></div>
+  <h1 id="title">بنجهّز الربط…</h1>
+  <div class="status" id="status" role="status" aria-live="polite"></div>
+</main>
+
+<script>
+  const FN = "https://razvryvazmqvvqkzetuo.supabase.co/functions/v1/telegram-webhook";
+
+  const titleEl = document.getElementById("title");
+  const statusEl = document.getElementById("status");
+
+  function show(title, message, kind) {
+    titleEl.textContent = title;
+    statusEl.textContent = message || "";
+    statusEl.className = "status" + (kind ? " " + kind : "");
+  }
+
+  // Supabase's implicit flow returns the session in the fragment, which never reaches a server.
+  const frag = new URLSearchParams(location.hash.replace(/^#/, ""));
+  const query = new URLSearchParams(location.search);
+  const t = (query.get("t") || frag.get("t") || "").trim();
+  const accessToken = frag.get("access_token") || "";
+  const providerError = frag.get("error_description") || query.get("error_description") || "";
+
+  if (!t) {
+    show("اللينك ناقص", "افتح اللينك اللي وصلك من البوت كامل، أو ابعت /link في تليجرام وهيبعتلك واحد جديد.", "err");
+  } else if (providerError) {
+    show("الربط ما تمّش", providerError, "err");
+  } else if (!accessToken) {
+    show("الربط ما تمّش", "مفيش جلسة في اللينك. ابعت /link في تليجرام وجرّب تاني.", "err");
+  } else {
+    fetch(FN + "/link/complete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ t: t, access_token: accessToken }),
+    })
+      .then(function (response) {
+        return response.json().catch(function () { return {}; }).then(function (payload) {
+          return { ok: response.ok && payload.ok === true, payload: payload };
+        });
+      })
+      .then(function (result) {
+        if (result.ok) {
+          show("تم الربط", "ارجع لتليجرام وهتلاقي رسالة تأكيد.", "ok");
+        } else {
+          show("الربط ما تمّش", result.payload.message || "جرّب تبعت /link تاني في تليجرام.", "err");
+        }
+        // The token is spent; do not leave it in the address bar.
+        history.replaceState(null, "", location.pathname);
+      })
+      .catch(function () {
+        show("الربط ما تمّش", "مش قادر أوصل للسيرفر. جرّب تاني بعد شوية.", "err");
+      });
+  }
+</script>
+</body>
+</html>

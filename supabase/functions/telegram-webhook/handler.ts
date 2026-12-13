@@ -171,8 +171,11 @@ export function createHandler(
   const chatQueues = new Map<number, Promise<void>>();
   const status = bootStatus(config);
 
+  // The page lives on our own domain. Supabase's gateway serves every function route as
+  // text/plain with a sandbox CSP, so a page served from /functions/v1 renders as HTML source
+  // with no working button. The function keeps the data endpoints; the page is the site's.
   const linkUrl = (secret: string): string =>
-    `${config.publicBaseUrl}/link?t=${encodeURIComponent(secret)}`;
+    `https://solina.suly.cloud/link/?t=${encodeURIComponent(secret)}`;
 
   function rememberUpdate(updateId: number): boolean {
     if (seenUpdates.has(updateId)) return false;
@@ -825,7 +828,14 @@ export function createHandler(
         },
       });
     }
-    if (method === "GET" && path === "/link") return renderLink(request);
+    if (method === "GET" && path === "/link") {
+      // Links already sitting in old chats point at this route. Send the reader to the page
+      // instead of the source code, carrying the token through untouched.
+      return new Response(null, {
+        status: 302,
+        headers: { Location: `https://solina.suly.cloud/link/${url.search}` },
+      });
+    }
     if (method === "GET" && path === "/link/callback") {
       return renderCallback(request);
     }
