@@ -64,6 +64,31 @@ const canonItems = items(canonNav);
 if (canonItems.links !== 4 || canonItems.buttons !== 1)
   fail(`canonical bar is ${canonItems.links} links + ${canonItems.buttons} button, the rule is 4 + 1`);
 
+// What the bar and the sheet must say, not just that the pages agree with each other. Sameness
+// alone passes three publishes nobody wants: a sheet that loses a row everywhere at once, a bar
+// that swaps one destination for another link, and a page deleted together with its row - in all
+// three every remaining page still matches every other page. So the bar and the sheet are also
+// asserted by name, against the list the reader actually has to be able to reach.
+const BAR = ['/logins/', '/people/', '/invites/', '/'];      // the four destinations, in bar order
+const SHEET = [
+  ['/tasks/', 'المهام'],
+  ['/goals/', 'أهدافي'],
+  ['/memory/', 'ذاكرة سولينا'],
+  ['/contributions/', 'ساهم في التغذية'],
+  ['/work/', 'أعمال حقيقية'],
+];
+
+const barHrefs = [...canonNav.matchAll(/<a class="navi"[^>]*href="([^"]+)"/g)].map((m) => m[1]);
+if (barHrefs.join(' ') !== BAR.join(' '))
+  fail(`canonical bar links are ${barHrefs.join(' ') || '(none)'}, the rule is ${BAR.join(' ')}`);
+
+const sheetRows = [...canonSheet.matchAll(/<a class="row"[^>]*href="([^"]+)"[^>]*>[\s\S]*?<span class="k">([^<]*)<\/span>/g)]
+  .map((m) => [m[1], m[2]]);
+const wantRows = SHEET.map((r) => r.join(' ')).join(' | ');
+const gotRows = sheetRows.map((r) => r.join(' ')).join(' | ');
+if (gotRows !== wantRows)
+  fail(`canonical sheet rows are: ${gotRows || '(none)'}\nthe rule is: ${wantRows}`);
+
 // The forwarders are not pages: they take a minted token and send the reader on.
 const FORWARDERS = new Set(['invite', 'vault', 'vault-permission']);
 // /connect/ is the device pairing screen: it is reached from a QR code, carries its own single
@@ -73,6 +98,13 @@ const STANDALONE = new Set(['connect']);
 // The four destinations live in the bar, so they must not be rows. Every other page must be one:
 // a page that exists and has no row is a page the reader cannot reach.
 const DESTINATIONS = new Set(['/', '/logins/', '/people/', '/invites/']);
+
+// A page the sheet points at has to exist. Without this, deleting a page and its row together
+// passes: the remaining pages still all match the canonical one.
+const presentRoutes = new Set(pages(ROOT).map(route));
+for (const [href] of SHEET)
+  if (!presentRoutes.has(href))
+    fail(`page ${href} is in the sheet rule but not in the tree`);
 
 const allPages = pages(ROOT)
   .filter((p) => !FORWARDERS.has(relative(ROOT, p).split('/')[0]) && !STANDALONE.has(relative(ROOT, p).split('/')[0]))
@@ -118,4 +150,4 @@ for (const page of pages(ROOT)) {
 
 function fail(msg) { console.error(msg); process.exit(1); }
 if (bad) { console.error(`\n${bad} page(s) carry a bar or sheet that is not the canonical one.`); process.exit(1); }
-console.log('\nEvery page carries the canonical bar and sheet.');
+console.log(`\nEvery page carries the canonical bar and sheet: ${BAR.length} bar links and ${SHEET.length} rows, in the order the reader reaches them.`);
