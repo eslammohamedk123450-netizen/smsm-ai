@@ -12,6 +12,8 @@ import { buildSulyIdentityContext, getIdentityAnswer, getSulyProductAnswer, IDEN
 import { filterModelMentions } from "../_shared/identity_filter.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks } from "../_shared/user_identity.ts";
+import { loadAgentPersona, loadGoalsForPrompt } from "../_shared/goals.ts";
+import { buildGoalsPrompt, buildPersonaPrompt, personaIdentityAnswer } from "../_shared/goals_context.ts";
 import { loadStatedFacts } from "../_shared/user_facts.ts";
 import { loadSkillCostGate } from "../_shared/skill_cost_gate.ts";
 import { buildDeliveryDirective } from "../_shared/file_and_link_intent.ts";
@@ -1288,9 +1290,16 @@ async function handleRequest(req: Request): Promise<Response> {
   let selectedProfileKey: string | null = null;
   const maxOutputChars = outputLimitForRequest(mind.intent, latestUserMessage, maxTokens);
   const streamRequested = body.stream === true;
+  // The name and personality this person gave his own agent, read once here and used in two
+  // places: the identity block below, and the answer to "انت مين؟" further down. A person who
+  // named his agent hears that name; a person who did not gets plain Solina, exactly as before.
+  const agentPersona = await loadAgentPersona(supabase, user.id);
   const identityContext = buildSulyIdentityContext(executionMode === "agent", { isOwner: speakerIsOwner, name: profile.full_name ?? null });
   const userMetadata = identityContext.userMetadata;
-  let systemPrompt = identityContext.systemPrompt;
+  // The persona block goes after the identity rules, never instead of them: it changes what the
+  // agent is called and how it talks, and the product's own rules stay where they are.
+  const personaPromptBlock = buildPersonaPrompt(agentPersona);
+  let systemPrompt = [identityContext.systemPrompt, personaPromptBlock].filter(Boolean).join("\n\n");
   let workspaceId: string | null = null;
   const updateWorkspace = async (status: "planning" | "executing" | "reviewing" | "waiting_approval" | "retrying" | "completed" | "failed" | "cancelled", finalResult?: Record<string, unknown>) => {
     if (!workspaceId) return;
@@ -1495,7 +1504,7 @@ async function handleRequest(req: Request): Promise<Response> {
     return respondDeterministically(productAnswer, { billing: null }, "verified_product_knowledge");
   }
 
-  const identityAnswer = !internalBrainCall && trustedAttachments.length === 0 ? getIdentityAnswer(latestUserMessage) : null;
+  const identityAnswer = !internalBrainCall && trustedAttachments.length === 0 ? getIdentityAnswer(latestUserMessage, personaIdentityAnswer(agentPersona)) : null;
   if (identityAnswer) {
     return respondDeterministically(identityAnswer, { billing: null }, "identity_question");
   }
@@ -1834,7 +1843,13 @@ async function handleRequest(req: Request): Promise<Response> {
   // person into every reply. Profile first, metadata only as the fallback.
   const profileName = typeof profile.full_name === "string" && profile.full_name.trim() ? profile.full_name : null;
   const accountName = profileName ?? accountMetadataName;
-  const personalContextBlocks = buildPersonalContextBlocks(accountName, statedFacts);
+  // His goals, from the same rows «أهدافي» on the site reads: the numbers travel with the prompt so
+  // an ordinary question about progress needs no tool call, and the writing still goes through the
+  // goals skills. Only when he has goals: an account with none is not given a block about them.
+  const goalsForPrompt = await loadGoalsForPrompt(supabase, user.id);
+  const goalsPromptBlock = goalsForPrompt.length > 0 ? buildGoalsPrompt(goalsForPrompt) : "";
+  const personalContextBlocks = [...buildPersonalContextBlocks(accountName, statedFacts), goalsPromptBlock]
+    .filter((block) => block.length > 0);
   // What he works on, in his own words, from the profile context this turn already carries. The
   // question a vague search asks offers these instead of asking him to produce a name he does not
   // have. Empty for an account that has written nothing, and the question then stays open.

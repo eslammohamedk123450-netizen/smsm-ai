@@ -211,6 +211,13 @@ export const FAMILY_OFFERS: Record<string, { intent: RegExp; skills: ReadonlyArr
       "github.pr_diff",
     ],
   },
+  goals: {
+    // «أهدافي», the daily check-in, and the name he gave his agent. The words are the ones he uses
+    // for the feature, not the tool ids, so "عايز أوصل لـ ٥٠٠ كلمة" is matched by "أوصل" and by the
+    // goal words around it rather than by a name nobody says.
+    intent: /(أهداف|اهداف|هدف|أوصل|اوصل|وصلت|متابع|أتابع|اتابع|تابعت|check\s*-?\s*in|streak|ستريك|تقدم|اسمك|سمّيك|سميك|أناديك|اناديك|ناديك|شخصيتك|شخصية\s*(?:ال)?وكيل|persona)/iu,
+    skills: ["goals.list", "goals.create", "goals.update", "goals.checkin", "persona.get", "persona.set"],
+  },
   vault: {
     intent: /(?:خزنت[يه]|الخزنة|خزنة\s*(?:ال)?أسرار|\bvault\b)|(?:ضيف|ضيّف|أضف|اضف|حط|احفظ|خزّن|خزن|سجّل|سجل|خد|store|save|add|put)\s+(?:لي\s+|please\s+)?(?:ال)?(?:مفتاح|سر|باسورد|كلمة\s*السر|توكن|رمز|api\s*key|key|secret|token|password|credential)[^\n]{0,24}?(?:ده|دي|دول|هذا|هذه|بتاعي|بتاعى|الجديد|الجديدة|جديد|جديدة|this|that|these|my|new)|(?:ضيف|ضيّف|أضف|اضف|حط|احفظ|خزّن|خزن|سجّل|سجل|خد|store|save|add|put)\s+(?:لي\s+|please\s+)?(?:ده|دي|دول|هذا|هذه|بتاعي|بتاعى|الجديد|الجديدة|جديد|جديدة|this|that|these|my|new)\s+(?:مفتاح|سر|باسورد|كلمة\s*السر|توكن|رمز|api\s*key|key|secret|token|password|credential)|(?:اعرض|وريني|ورّيني|قولي|هات|list|show)\s+(?:لي\s+|my\s+|the\s+)?(?:ال)?(?:مفاتيح|أسرار|اسرار|secrets|keys|tokens|credentials)/iu,
     skills: ["vault.list", "vault.request_secret", "vault.request_permission"],

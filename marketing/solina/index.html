@@ -187,6 +187,23 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
   .row{transition:background .12s ease}
   .row:hover{background:rgba(58,50,48,.022)}
 }
+
+/* أهدافي: a goal is a row that opens; the bar is where he is, not a chart. */
+.goalbar{display:block;align-self:flex-end;direction:ltr;height:5px;border-radius:3px;background:rgba(58,50,48,.09);overflow:hidden;margin-top:7px;width:100%;max-width:220px}
+.goalbar>i{display:block;height:100%;border-radius:3px;background:#3A3230;opacity:.72}
+.goalrow .t .k,.goalrow .t .v{white-space:normal}
+.goalbox{padding:0 var(--pad) 16px 60px;color:var(--ink2);font-size:11.5px;line-height:1.65;text-align:left}
+.goalbox .q{display:block;margin-bottom:8px}
+.goalbox .line{display:flex;gap:8px;align-items:baseline}
+.goalbox input.edit{font-size:12px;margin:2px 0 6px}
+.goalbox .pair{display:flex;gap:10px}
+.goalbox .pair>label{flex:1 1 0;display:block}
+.goalbox .cap{display:block;font-size:10.5px;color:var(--ink2);margin-bottom:2px}
+.goalbox button.pill{margin:6px 6px 0 0}
+.logline{display:flex;gap:8px;align-items:baseline;padding:6px 0;border-top:1px solid var(--line)}
+.logline .d{flex:0 0 auto;font-size:10.5px;color:var(--ink2)}
+.logline .n{flex:1 1 auto;font-size:11.5px;color:var(--ink)}
+.logline .v{flex:0 0 auto;font-size:10.5px;color:var(--ink2)}
 </style>
 </head>
 <body data-page="account">
@@ -200,6 +217,7 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
 </div>
 <nav id="nav" hidden>
   <a class="navi" href="/tasks/" data-page="tasks" aria-label="المهام"><svg class="li" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 6.5h10M9.5 12h10M9.5 17.5h10"/><path d="M4.6 6.2l1.2 1.2 2-2.2M4.6 11.7l1.2 1.2 2-2.2M4.6 17.2l1.2 1.2 2-2.2"/></svg></a>
+  <a class="navi" href="/goals/" data-page="goals" aria-label="أهدافي"><svg class="li" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.4"/><circle cx="12" cy="12" r="4.3"/><circle cx="12" cy="12" r="1.1"/></svg></a>
   <a class="navi" href="/logins/" data-page="logins" aria-label="الخزنة"><svg class="li" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.6" cy="16.2" r="3.6"/><path d="M10.2 13.6 20 3.8M17.2 6.6l2.4 2.4M14.6 9.2l2.4 2.4"/></svg></a>
   <a class="navi" href="/people/" data-page="people" aria-label="الناس اللي معاك"><svg class="li" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.4"/><path d="M5.4 20.2v-.8a5 5 0 0 1 5-5h3.2a5 5 0 0 1 5 5v.8"/></svg></a>
   <a class="navi" href="/invites/" data-page="invites" aria-label="الدعوات"><svg class="li" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M19.4 12.2v8.1H4.6v-8.1"/><rect x="2.9" y="7.2" width="18.2" height="5" rx="1"/><path d="M12 7.2v13.1"/><path d="M12 7.2H8.1a2.45 2.45 0 1 1 0-4.9c2.7 0 3.9 4.9 3.9 4.9Z"/><path d="M12 7.2h3.9a2.45 2.45 0 1 0 0-4.9c-2.7 0-3.9 4.9-3.9 4.9Z"/></svg></a>
@@ -254,7 +272,14 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
     connConfirm: null, /* { kind: 'remove' | 'withdraw', id } waiting on a yes */
     connBusy: false,
     gateBusy: false,
-    perm: null        /* the permission request being answered, once loaded */
+    perm: null,       /* the permission request being answered, once loaded */
+    goalOpen: null,   /* the goal whose row is open */
+    goalDetail: null, /* that goal with its check-ins, once loaded */
+    goalNote: null,   /* what the goal screen is saying */
+    goalNoteAt: null, /* the goal id, or 'page' */
+    goalNoteDraft: '',
+    goalAdding: false,
+    personaEdit: null /* 'name' | 'trait' while one of them is being edited */
   };
 
   function esc(s) {
@@ -487,6 +512,8 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
     nav.hidden = false;
     menuBtn.hidden = false;
     markPage();
+    /* أهدافي is its own page and its own renderer; the account renderer stays what it was. */
+    if (PAGE === 'goals') { renderGoalsPage(); return; }
     var meta = (session && session.user && session.user.user_metadata) || {};
     var email = (session && session.user && session.user.email) || null;
     var tg = data.tg || {};
@@ -581,6 +608,7 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
     if (PAGE === 'account') {
       out += section('كونتاكت سولينا', contactRows);
       out += section('معلومات الحساب', fieldRows, { cls: 'fields' });
+      out += section('الوكيل بتاعي', personaRows(data), { cls: 'persona' });
       out += '<div class="panel" dir="rtl"><button class="danger" id="signOutRow">تسجيل الخروج</button></div>';
     } else if (PAGE === 'logins') {
       out += section('تسجيلات الدخول', loginRows, { plus: 'addLogin', cls: 'logins' });
@@ -665,6 +693,28 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
         renderAccount();
       });
     });
+    /* --- الوكيل بتاعي --- */
+    var pNameEdit = document.getElementById('personaNameEdit');
+    if (pNameEdit) pNameEdit.addEventListener('click', function () {
+      S.personaEdit = S.personaEdit === 'name' ? null : 'name'; S.note = null; renderAccount();
+      var f = document.getElementById('personaName'); if (f) f.focus();
+    });
+    var pNameSave = document.getElementById('personaNameSave');
+    if (pNameSave) pNameSave.addEventListener('click', function () {
+      var f = document.getElementById('personaName');
+      savePersona('name', f ? f.value.trim() : '');
+    });
+    var pTraitEdit = document.getElementById('personaTraitEdit');
+    if (pTraitEdit) pTraitEdit.addEventListener('click', function () {
+      S.personaEdit = S.personaEdit === 'trait' ? null : 'trait'; S.note = null; renderAccount();
+      var f = document.getElementById('personaTrait'); if (f) f.focus();
+    });
+    var pTraitSave = document.getElementById('personaTraitSave');
+    if (pTraitSave) pTraitSave.addEventListener('click', function () {
+      var f = document.getElementById('personaTrait');
+      savePersona('trait', f ? f.value.trim() : '');
+    });
+
     var newLabel = document.getElementById('newLabel');
     if (newLabel) newLabel.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') { e.preventDefault(); addSlot(); }
@@ -1120,6 +1170,265 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
      icon before anything else runs, and a link is a real navigation the browser can go back from.
      The hash keeps its other job: #vault= and #permission= still open the token screens full screen.
   */
+  /* ---------------- أهدافي ----------------
+     A goal is a row that opens: what he wants, where he is against it, and one tap for today.
+     Every row here is the caller's own, read through suly_goals_self and written through
+     suly_goal_* — the same rows the bot reads and writes, so the two can never drift apart.
+     The daily check-in is one row per goal per day: tapping twice the same day updates that day.
+  */
+  var TARGET = '<svg class="li" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.4"/><circle cx="12" cy="12" r="4.3"/><circle cx="12" cy="12" r="1.1"/></svg>';
+
+  function num(v) {
+    if (v === null || v === undefined || v === '') return '';
+    var n = Number(v);
+    if (!isFinite(n)) return '';
+    return String(Math.round(n * 100) / 100);
+  }
+  function goalPct(goal) {
+    if (goal && Number(goal.target_value) > 0) {
+      return Math.min(100, Math.round((Number(goal.current_value || 0) / Number(goal.target_value)) * 100));
+    }
+    return null;
+  }
+  function goalLine(goal) {
+    var parts = [];
+    if (Number(goal.target_value) > 0) {
+      parts.push(num(goal.current_value) + ' من ' + num(goal.target_value) + (goal.unit ? ' ' + goal.unit : ''));
+      var pct = goalPct(goal);
+      if (pct !== null) parts.push(pct + '%');
+    } else if (Number(goal.current_value) > 0) {
+      parts.push(num(goal.current_value) + (goal.unit ? ' ' + goal.unit : ''));
+    }
+    if (goal.streak > 1) parts.push('متتابع ' + goal.streak + ' يوم');
+    if (goal.status === 'done') parts.push('خلص');
+    if (goal.status === 'paused') parts.push('واقف');
+    if (!parts.length) parts.push('من غير رقم تحدده');
+    return parts.join(' · ');
+  }
+  function goalBar(goal) {
+    var pct = goalPct(goal);
+    if (pct === null) return '';
+    return '<span class="goalbar"><i style="width:' + pct + '%"></i></span>';
+  }
+  function goalDetailBox(goal) {
+    var detail = S.goalDetail && S.goalDetail.id === goal.id ? S.goalDetail : null;
+    var out = '<div class="goalbox" dir="rtl">';
+    if (goal.detail) out += '<span class="q">' + esc(goal.detail) + '</span>';
+    out += '<span class="q">' + esc(goalLine(goal)) + ' · اتسجلت ' + Number(goal.checkin_count || 0) + ' متابعة'
+      + (goal.last_checkin_day ? '، آخرها ' + esc(stamp(goal.last_checkin_day)) : '') + '.</span>';
+    if (S.goalNote && S.goalNoteAt === goal.id) out += '<span class="q" style="color:#8A5A52">' + esc(S.goalNote) + '</span>';
+    out += '<div class="pair">'
+      + '<label><span class="cap">' + (goal.checked_in_today ? 'تعدّل اللي عملته النهاردة' : 'اللي عملته النهاردة') + '</span>'
+      + '<input class="edit" id="goalNote" dir="rtl" placeholder="مثال: عشر دقايق مراجعة" value="' + esc(S.goalNoteDraft || '') + '" /></label>'
+      + '<label><span class="cap">الرقم' + (goal.unit ? ' (' + esc(goal.unit) + ')' : '') + '</span>'
+      + '<input class="edit" id="goalValue" inputmode="decimal" placeholder="' + esc(num(goal.current_value)) + '" /></label>'
+      + '</div>'
+      + '<button class="pill" id="goalCheckin">' + (goal.checked_in_today ? 'تحديث متابعة النهاردة' : 'سجّل متابعة النهاردة') + '</button>';
+    if (goal.status === 'done') {
+      out += '<button class="pill" data-goalact="reopen" data-id="' + esc(goal.id) + '">رجّعه شغّال</button>';
+    } else {
+      out += '<button class="pill" data-goalact="done" data-id="' + esc(goal.id) + '">خلّصته</button>';
+      out += '<button class="pill" data-goalact="' + (goal.status === 'paused' ? 'resume' : 'pause') + '" data-id="' + esc(goal.id) + '">'
+        + (goal.status === 'paused' ? 'رجّعه شغّال' : 'وقّفه مؤقتًا') + '</button>';
+    }
+    var log = (detail && detail.checkins) || [];
+    if (log.length) {
+      out += '<span class="q" style="margin-top:10px">آخر المتابعات</span>';
+      for (var i = 0; i < Math.min(log.length, 6); i++) {
+        out += '<div class="logline"><span class="d">' + esc(stamp(log[i].day)) + '</span>'
+          + '<span class="n">' + esc(log[i].note || 'من غير ملاحظة') + '</span>'
+          + (log[i].value !== null && log[i].value !== undefined ? '<span class="v">' + esc(num(log[i].value)) + '</span>' : '')
+          + '</div>';
+      }
+    }
+    out += '</div>';
+    return out;
+  }
+  function goalRow(goal) {
+    var html = '<button class="row goalrow" data-goal="' + esc(goal.id) + '">'
+      + '<span class="li-wrap">' + TARGET + '</span>'
+      + '<span class="t" dir="rtl"><span class="k">' + esc(goal.title) + '</span>'
+      + '<span class="v">' + esc(goalLine(goal)) + '</span>' + goalBar(goal) + '</span>'
+      + (goal.status === 'done' ? '<span class="pill">خلص ✓</span>'
+          : goal.status === 'paused' ? '<span class="pill">واقف</span>'
+          : goal.checked_in_today ? '<span class="pill">النهاردة ✓</span>' : '<span class="pill">متابعة</span>')
+      + '</button>';
+    if (S.goalOpen === goal.id) html += goalDetailBox(goal);
+    return html;
+  }
+  function goalSummary(activeCount, todayCount, doneCount) {
+    var parts = [];
+    if (activeCount === 0) parts.push('مفيش هدف شغّال دلوقتي');
+    else if (activeCount === 1) parts.push('هدف واحد شغّال');
+    else if (activeCount === 2) parts.push('هدفين شغّالين');
+    else parts.push(activeCount + ' أهداف شغّالة');
+    if (activeCount > 0) {
+      if (todayCount === 0) parts.push('ولا واحد منهم اتسجلت متابعته النهاردة');
+      else if (todayCount === 1) parts.push('وواحد منهم اتسجلت متابعته النهاردة');
+      else parts.push('و' + todayCount + ' منهم اتسجلت متابعتهم النهاردة');
+    }
+    if (doneCount === 1) parts.push('وواحد خلص');
+    else if (doneCount > 1) parts.push('و' + doneCount + ' خلصوا');
+    return parts.join('، ') + '.';
+  }
+  function renderGoalsPage() {
+    var goals = (S.data && S.data.goals) || [];
+    var active = [], finished = [], today = 0, i;
+    for (i = 0; i < goals.length; i++) {
+      if (goals[i].checked_in_today) today++;
+      if (goals[i].status === 'done') finished.push(goals[i]); else active.push(goals[i]);
+    }
+    var rows = [];
+    if (goals.length) {
+      rows.push('<div class="goalbox" dir="rtl" style="padding-left:var(--pad)"><span class="q">'
+        + goalSummary(active.length, today, finished.length) + '</span></div>');
+    }
+    if (S.goalNote && S.goalNoteAt === 'page') rows.push(noteLine(S.goalNote));
+    if (!goals.length) {
+      rows.push('<div class="goalbox" dir="rtl" style="padding-left:var(--pad)"><span class="q">لسه مفيش أهداف. قول للبوت عايز توصل لإيه وهو يسجّلها، أو ابدأ من هنا.</span></div>');
+    }
+    for (i = 0; i < active.length; i++) rows.push(goalRow(active[i]));
+    if (finished.length) {
+      rows.push('<div class="goalbox" dir="rtl" style="padding-left:var(--pad)"><span class="q">خلصت</span></div>');
+      for (i = 0; i < finished.length; i++) rows.push(goalRow(finished[i]));
+    }
+    if (S.goalAdding) {
+      rows.push('<div class="goalbox" dir="rtl" style="padding-left:var(--pad)">'
+        + '<label><span class="cap">عايز توصل لإيه؟</span><input class="edit" id="goalTitle" dir="rtl" placeholder="مثال: أتعلم إنجليزي" /></label>'
+        + '<div class="pair">'
+        + '<label><span class="cap">الرقم (اختياري)</span><input class="edit" id="goalTarget" inputmode="decimal" placeholder="500" /></label>'
+        + '<label><span class="cap">الوحدة</span><input class="edit" id="goalUnit" dir="rtl" placeholder="كلمة" /></label>'
+        + '</div>'
+        + '<button class="pill" id="goalCreate">أضف الهدف</button>'
+        + '</div>');
+    }
+    root.innerHTML = section('أهدافي', rows, { plus: 'goalAdd', cls: 'goals' });
+
+    var addBtn = document.getElementById('goalAdd');
+    if (addBtn) addBtn.addEventListener('click', function () {
+      S.goalAdding = !S.goalAdding; S.goalNote = null; renderGoalsPage();
+      var f = document.getElementById('goalTitle'); if (f) f.focus();
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('.goalrow'), function (el) {
+      el.addEventListener('click', function () {
+        var id = el.getAttribute('data-goal');
+        if (S.goalOpen === id) { S.goalOpen = null; S.goalNote = null; renderGoalsPage(); return; }
+        S.goalOpen = id; S.goalNote = null; S.goalNoteDraft = ''; S.goalDetail = null;
+        renderGoalsPage();
+        sb.rpc('suly_goal_self', { p_goal_id: id }).then(function (r) {
+          if (r && !r.error && r.data && r.data.id) { S.goalDetail = r.data; renderGoalsPage(); }
+        }).catch(function () {});
+      });
+    });
+    var checkinBtn = document.getElementById('goalCheckin');
+    if (checkinBtn) checkinBtn.addEventListener('click', function () {
+      var noteEl = document.getElementById('goalNote');
+      var valueEl = document.getElementById('goalValue');
+      var note = noteEl ? noteEl.value.trim() : '';
+      var raw = valueEl ? valueEl.value.trim() : '';
+      var value = raw === '' ? null : Number(raw);
+      if (value !== null && !isFinite(value)) { S.goalNote = 'الرقم لازم يكون رقم.'; S.goalNoteAt = S.goalOpen; renderGoalsPage(); return; }
+      checkinBtn.disabled = true; checkinBtn.textContent = '...';
+      sb.rpc('suly_goal_checkin', { p_goal_id: S.goalOpen, p_note: note || null, p_value: value }).then(function (r) {
+        if (r.error) { S.goalNote = 'تعذّر تسجيل المتابعة. جرّب تاني.'; S.goalNoteAt = S.goalOpen; renderGoalsPage(); return; }
+        if (r.data && r.data.id) S.goalDetail = r.data;
+        S.goalNote = 'اتسجلت متابعة النهاردة.'; S.goalNoteAt = S.goalOpen; S.goalNoteDraft = '';
+        loadGoals(function () { renderGoalsPage(); });
+      }).catch(function () {
+        S.goalNote = 'تعذّر تسجيل المتابعة.'; S.goalNoteAt = S.goalOpen; renderGoalsPage();
+      });
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-goalact]'), function (el) {
+      el.addEventListener('click', function () {
+        var act = el.getAttribute('data-goalact');
+        var id = el.getAttribute('data-id');
+        var status = act === 'done' ? 'done' : act === 'pause' ? 'paused' : 'active';
+        el.disabled = true;
+        sb.rpc('suly_goal_update', { p_goal_id: id, p_status: status }).then(function (r) {
+          if (r.error) { S.goalNote = 'تعذّر تحديث الهدف. جرّب تاني.'; S.goalNoteAt = id; renderGoalsPage(); return; }
+          if (r.data && r.data.id) S.goalDetail = r.data;
+          S.goalNote = null;
+          loadGoals(function () { renderGoalsPage(); });
+        }).catch(function () { S.goalNote = 'تعذّر تحديث الهدف.'; S.goalNoteAt = id; renderGoalsPage(); });
+      });
+    });
+    var createBtn = document.getElementById('goalCreate');
+    if (createBtn) createBtn.addEventListener('click', function () {
+      var titleEl = document.getElementById('goalTitle');
+      var targetEl = document.getElementById('goalTarget');
+      var unitEl = document.getElementById('goalUnit');
+      var title = titleEl ? titleEl.value.trim() : '';
+      if (!title) { S.goalNote = 'اكتب الهدف الأول.'; S.goalNoteAt = 'page'; renderGoalsPage(); return; }
+      var target = targetEl && targetEl.value.trim() !== '' ? Number(targetEl.value.trim()) : null;
+      if (target !== null && (!isFinite(target) || target <= 0)) { S.goalNote = 'الرقم لازم يكون رقم أكبر من صفر.'; S.goalNoteAt = 'page'; renderGoalsPage(); return; }
+      var unit = unitEl ? unitEl.value.trim() : '';
+      createBtn.disabled = true; createBtn.textContent = '...';
+      sb.rpc('suly_goal_create', { p_title: title, p_unit: unit || null, p_target: target }).then(function (r) {
+        if (r.error) { S.goalNote = 'تعذّر إضافة الهدف. جرّب تاني.'; S.goalNoteAt = 'page'; renderGoalsPage(); return; }
+        S.goalAdding = false; S.goalNote = null;
+        if (r.data && r.data.id) { S.goalOpen = r.data.id; S.goalDetail = null; }
+        loadGoals(function () { renderGoalsPage(); });
+      }).catch(function () { S.goalNote = 'تعذّر إضافة الهدف.'; S.goalNoteAt = 'page'; renderGoalsPage(); });
+    });
+  }
+
+  function loadGoals(done) {
+    sb.rpc('suly_goals_self').then(function (r) {
+      if (Array.isArray(r.data)) { S.data = S.data || {}; S.data.goals = r.data; }
+      if (done) done();
+    }).catch(function () { if (done) done(); });
+  }
+
+  /* ---------------- الوكيل بتاعي ----------------
+     The name and personality he gave his own agent. It is stored on his account, so the bot he
+     talks to in Telegram answers to the same name — and Solina stays the product underneath.
+  */
+  function personaRows(data) {
+    var p = data.persona || {};
+    var rows = [];
+    rows.push(
+      '<div class="row">'
+      + '<span class="li-wrap">' + ICONS.user + '</span>'
+      + '<span class="t" dir="rtl"><span class="k">اسمه عندك</span>'
+      + '<span class="v" id="personaNameVal">' + esc(p.name || 'سولينا') + '</span></span>'
+      + '<button class="pill" id="personaNameEdit">تعديل</button>'
+      + '</div>'
+    );
+    if (S.personaEdit === 'name') {
+      rows.push('<div class="panel" dir="rtl">'
+        + '<input class="edit" id="personaName" dir="rtl" maxlength="40" value="' + esc(p.name || '') + '" placeholder="ناديه إيه؟" />'
+        + '<button class="pill" id="personaNameSave">حفظ</button></div>');
+    }
+    rows.push(
+      '<div class="row">'
+      + '<span class="li-wrap">' + TARGET + '</span>'
+      + '<span class="t" dir="rtl"><span class="k">شخصيته</span>'
+      + '<span class="v" id="personaTraitVal">' + esc(p.personality || 'زي ما هي') + '</span></span>'
+      + '<button class="pill" id="personaTraitEdit">تعديل</button>'
+      + '</div>'
+    );
+    if (S.personaEdit === 'trait') {
+      rows.push('<div class="panel" dir="rtl">'
+        + '<input class="edit" id="personaTrait" dir="rtl" maxlength="600" value="' + esc(p.personality || '') + '" placeholder="مثال: هادية وبتحب الاختصار" />'
+        + '<button class="pill" id="personaTraitSave">حفظ</button></div>');
+    }
+    if (S.note && S.noteAt === 'persona') rows.push(noteLine(S.note));
+    rows.push('<div class="goalbox" dir="rtl" style="padding-left:var(--pad)"><span class="q">الاسم والشخصية بيتحفظوا في حسابك، فالبوت بيكلمك بيهم في أي مكان تفتح فيه سولينا. سولينا هو المنتج، والاسم ده اسمه عندك.</span></div>');
+    return rows;
+  }
+
+  function savePersona(field, value) {
+    var args = { p_name: null, p_personality: null };
+    if (field === 'name') args.p_name = value; else args.p_personality = value;
+    sb.rpc('suly_agent_persona_set', args).then(function (r) {
+      if (r.error) { S.note = 'تعذّر حفظ التغيير. جرّب تاني.'; S.noteAt = 'persona'; S.personaEdit = null; renderAccount(); return; }
+      S.data = S.data || {};
+      S.data.persona = r.data || {};
+      S.personaEdit = null; S.note = null;
+      renderAccount();
+    }).catch(function () { S.note = 'تعذّر حفظ التغيير.'; S.noteAt = 'persona'; S.personaEdit = null; renderAccount(); });
+  }
+
   var PAGE = (document.body && document.body.getAttribute('data-page')) || 'account';
 
   function markPage() {
@@ -1320,7 +1629,7 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
 
   /* ---------------- data ---------------- */
   async function loadAccount(session) {
-    var data = { name: null, tg: { linked: false, username: null, first_name: null }, vault: [] };
+    var data = { name: null, tg: { linked: false, username: null, first_name: null }, vault: [], goals: [], persona: null };
     var meta = (session.user && session.user.user_metadata) || {};
     data.name = meta.full_name || meta.name || null;
     await Promise.all([
@@ -1365,6 +1674,12 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
       sb.rpc('suly_my_connection_asks').then(function (r) {
         if (r.error || !Array.isArray(r.data)) return;
         data.connSent = r.data;
+      }).catch(function () {}),
+      sb.rpc('suly_goals_self').then(function (r) {
+        if (Array.isArray(r.data)) data.goals = r.data;
+      }).catch(function () {}),
+      sb.rpc('suly_agent_persona_self').then(function (r) {
+        if (r.data && typeof r.data === 'object') data.persona = r.data;
       }).catch(function () {})
     ]);
     /* Seen is cleared on the server but kept in this render, so the person who opens the page

@@ -60,13 +60,20 @@ export function buildSulyIdentityContext(agentModeActive = false, speaker: Speak
   return { systemPrompt: instructions.filter(Boolean).join("\n\n"), userMetadata };
 }
 
-export function getIdentityAnswer(text: string): string | null {
+/**
+ * The answer to "من أنت؟". `namedAnswer` is what a person who named his own agent should hear
+ * instead: the product is still Solina, but the agent he talks to answers to the name he gave it.
+ * It replaces only the identity sentence; whose assistant it is, who made it and what it does are
+ * product facts and do not change with a name.
+ */
+export function getIdentityAnswer(text: string, namedAnswer?: string | null): string | null {
+  const selfAnswer = typeof namedAnswer === "string" && namedAnswer.trim() ? namedAnswer : IDENTITY_ANSWER;
   const normalized = text.normalize("NFKC").trim().replace(/[؟?!.,،؛;:]+$/u, "").replace(/\s+/gu, " ");
   const comparable = normalized.toLocaleLowerCase("en");
-  if (/^(?:من\s+أنت|من\s+انت|من\s+تكون|انت\s+مين|انتي\s+مين|مين\s+انت|مين\s+انتي|انت\s+إيه|انت\s+ايه|اسمك\s+إيه|اسمك\s+ايه|عرف\s+بنفسك|عرفنا\s+بنفسك)$/u.test(normalized)) return IDENTITY_ANSWER;
+  if (/^(?:من\s+أنت|من\s+انت|من\s+تكون|انت\s+مين|انتي\s+مين|مين\s+انت|مين\s+انتي|انت\s+إيه|انت\s+ايه|اسمك\s+إيه|اسمك\s+ايه|عرف\s+بنفسك|عرفنا\s+بنفسك)$/u.test(normalized)) return selfAnswer;
   // A question about what it is built on is still a question about who it is, and the answer names
   // no model, no provider and no version.
-  if (/(?:مبني\s+على|مبنى\s+على|شغال\s+ب|شغال\s+على|مبني\s+ب|اسم\s+الموديل|الموديل\s+إيه|الموديل\s+ايه|موديل\s+إيه|موديل\s+ايه|أنهي\s+موديل|انهي\s+موديل|which\s+(?:model|llm)|what\s+(?:model|llm)|built\s+on|based\s+on)/iu.test(comparable)) return IDENTITY_ANSWER;
+  if (/(?:مبني\s+على|مبنى\s+على|شغال\s+ب|شغال\s+على|مبني\s+ب|اسم\s+الموديل|الموديل\s+إيه|الموديل\s+ايه|موديل\s+إيه|موديل\s+ايه|أنهي\s+موديل|انهي\s+موديل|which\s+(?:model|llm)|what\s+(?:model|llm)|built\s+on|based\s+on)/iu.test(comparable)) return selfAnswer;
   // Whose assistant it is: the answer is the person's own assistant, and the company is named as
   // who made it, never as its owner.
   const asksAboutItself = /(?:^|\s)(?:انت|انتي|أنت|إنت|انتم|انتو|are\s+you)(?:\s|$)/iu.test(comparable);

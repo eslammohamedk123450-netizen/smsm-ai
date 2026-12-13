@@ -171,7 +171,7 @@ jobs:
         run: |
           set -euo pipefail
           find site -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-          mkdir -p site/invite site/vault site/vault-permission site/logins site/people site/invites site/tasks
+          mkdir -p site/invite site/vault site/vault-permission site/logins site/people site/invites site/tasks site/goals
           cp marketing/solina/index.html site/index.html
           cp marketing/solina/logins/index.html site/logins/index.html
           cp marketing/solina/people/index.html site/people/index.html
@@ -180,7 +180,8 @@ jobs:
           cp marketing/solina/vault/index.html site/vault/index.html
           cp marketing/solina/vault-permission/index.html site/vault-permission/index.html
           cp marketing/solina/tasks/index.html site/tasks/index.html
-          test "$(find site -type f | wc -l)" -eq 8
+          cp marketing/solina/goals/index.html site/goals/index.html
+          test "$(find site -type f | wc -l)" -eq 9
           test -f site/index.html
           test -f site/logins/index.html
           test -f site/people/index.html
@@ -189,6 +190,7 @@ jobs:
           test -f site/vault/index.html
           test -f site/vault-permission/index.html
           test -f site/tasks/index.html
+          test -f site/goals/index.html
           test ! -d site/_expo
           test ! -f site/login.html
 
