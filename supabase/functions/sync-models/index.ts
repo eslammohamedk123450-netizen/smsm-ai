@@ -10,6 +10,7 @@
 // and never written to a column readable by `authenticated`.
 
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { providerErrorSummary } from "./provider_error.ts";
 import { handleCorsPreflight, withCors } from "../_shared/cors.ts";
 
 const corsHeaders = {
@@ -103,10 +104,12 @@ async function discoverModels(providerType: string, baseUrl: string, apiKey: str
       if (cursor) pageUrl.searchParams.set(cursorParam, cursor);
       const response = await fetch(pageUrl.toString(), { method: "GET", headers, signal: controller.signal });
       if (!response.ok) {
-        const errorBody = (await response.text().catch(() => "")).replace(/AIza[\w-]+/gi, "[redacted]").slice(0, 240);
+        // The provider's own message, not a 240-character cut of its body: the cut used
+        // to land inside the JSON and hand the admin braces instead of the reason.
+        const reason = providerErrorSummary(await response.text().catch(() => ""));
         return {
           identifiers,
-          warning: `رفض المزود طلب النماذج (HTTP ${response.status})${errorBody ? `: ${errorBody}` : "."}`,
+          warning: `رفض المزود طلب النماذج (HTTP ${response.status})${reason ? `: ${reason}` : "."}`,
         };
       }
       const payload = asRecord(await response.json());
