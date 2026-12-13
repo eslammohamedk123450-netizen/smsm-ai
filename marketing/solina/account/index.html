@@ -105,6 +105,10 @@ a.row{color:inherit;text-decoration:none}
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .t .v{font-size:11px;font-weight:400;color:var(--ink2);line-height:1.3;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.t .parts{font-size:11px;font-weight:400;color:var(--ink2);line-height:1.45;
+  white-space:normal;margin-top:2px}
+.t .parts .on{color:var(--ink);font-weight:500}
+.t .parts .off{color:var(--ink2)}
 
 .chev{flex:0 0 auto;color:var(--chev);opacity:.85}
 .mini{display:flex;color:#8B8885;flex:0 0 auto;margin-right:2px}
@@ -359,6 +363,7 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
     capture: null,     /* token being captured */
     saved: false,
     admitted: null,    /* true, false, or null when the check itself failed */
+    admitFail: null,   /* why it is null: 'no_session' or 'failed' */
     gateNote: null,    /* the refusal line the invite wall is showing */
     gateCode: null,    /* the code the wall tried, kept so it stays in the field */
     gateBusy: false,
@@ -801,14 +806,32 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
     if (out) out.addEventListener('click', function () { signOutNow(); });
   }
 
-  function renderGateUnknown() {
+  function renderGateUnknown(reason) {
     menuBtn.hidden = true;
+    if (reason === 'no_session') {
+      /* The check never left the building because there was no usable session. Asking him to retry
+         would ask him to do the same failing thing, so this offers the sign-in instead. */
+      root.innerHTML =
+        '<section class="sec auth">'
+        + '<h2><span class="h2t" dir="rtl">مش لاقيين جلستك</span></h2>'
+        + '<p class="fineprint" dir="rtl">دخولك مش موجود على الجهاز ده دلوقتي، فمش قادرين نسأل عن حالة حسابك. سجّل دخولك بنفس حساب جوجل وهنكمّل من مكانا.</p>'
+        + '<a class="row authrow" href="' + AUTH_HREF + '">'
+        + '<span class="ic google">' + ICONS.brandGG4 + '</span>'
+        + '<span class="t" dir="rtl"><span class="k">تسجيل الدخول</span>'
+        + '<span class="v">بجوجل، وترجع هنا</span></span>'
+        + ICONS.chev + '</a>'
+        + '<p class="fineprint" dir="rtl">لو لسه شايف الرسالة دي بعد الدخول، جرّب تحدّث الصفحة.</p>'
+        + '</section>';
+      return;
+    }
+    /* The check was made and did not answer. Nothing of his has been shown or changed, and saying
+       which of those is true is the point of the line. */
     root.innerHTML =
       '<section class="sec auth">'
       + '<h2><span class="h2t" dir="rtl">معرفناش نتأكد من حالة الحساب</span></h2>'
-      + '<p class="fineprint" dir="rtl">الخدمة اللي بتتحقق من الدعوة مش بترد دلوقتي. حسابك زي ما هو، ولسه مش عارفين ندخّلك ولا لأ، فبنستنى ردها.</p>'
-      + '<div class="act"><button class="pill big" id="gateRetry">حاول تاني</button></div>'
-      + '<div class="act"><button class="pill" id="gateSignOut">خروج من الحساب</button></div>'
+      + '<p class="fineprint" dir="rtl">سألنا عن حالة حسابك والخدمة ما ردّتش. يعني لسه مش عارفين إن كان الحساب مفتوح ولا محتاج دعوة، ومفيش حاجة من حسابك بتتعرض لحد ما نعرف، ومفيش حاجة اتغيّرت فيه.</p>'
+      + '<div class="act"><button class="pill big" id="gateRetry">جرّب تاني</button></div>'
+      + '<div class="act"><button class="pill" id="gateSignOut">خروج ودخول تاني</button></div>'
       + '</section>';
     var retry = document.getElementById('gateRetry');
     if (retry) retry.addEventListener('click', function () { show(S.session, false); });
@@ -816,10 +839,25 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
     if (out) out.addEventListener('click', function () { signOutNow(); });
   }
 
+  /* Two different failures looked the same on screen: no usable session, and a check that was made
+     and did not answer. PostgREST tells them apart - a request with no user token is refused with
+     42501, a stale one with PGRST301 - so the screen can say which one happened and offer the way
+     out that fits. */
   function checkAdmission(done) {
-    sb.rpc('suly_am_i_admitted').then(function (r) {
-      done(r.error ? null : (r.data === true));
-    }).catch(function () { done(null); });
+    sb.auth.getSession().then(function (s) {
+      var live = s && s.data ? s.data.session : null;
+      if (!live || !live.access_token) { done(null, 'no_session'); return; }
+      return sb.rpc('suly_am_i_admitted').then(function (r) {
+        if (!r.error) { done(r.data === true, null); return; }
+        var code = String(r.error.code || '');
+        var msg = String(r.error.message || '');
+        if (code === '42501' || code === 'PGRST301' || /jwt|permission denied/i.test(msg)) {
+          done(null, 'no_session');
+          return;
+        }
+        done(null, 'failed');
+      });
+    }).catch(function () { done(null, 'failed'); });
   }
 
   function acceptInviteCode(raw) {
@@ -1048,7 +1086,9 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
     });
     Array.prototype.forEach.call(root.querySelectorAll('[data-svcunlink]'), function (el) {
       el.addEventListener('click', function () {
-        disconnectGroup(el.getAttribute('data-svcunlink'));
+        var k = el.getAttribute('data-svcunlink');
+        var s = (S.services || {})[k] || {};
+        disconnectService(k, s.id || '');
       });
     });
 
@@ -1987,56 +2027,41 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
     github: 'GitHub',
     googlecalendar: 'Google Calendar'
   };
+  /* The page shows every service the app can connect, one row each, because "which of them is on"
+     is the question it exists to answer. The function reports these four toolkits; a service the
+     server does not offer cannot appear here, so the list cannot promise YouTube or anything else
+     the app has no connector for. */
+  var SERVICE_ORDER = ['gmail', 'googledrive', 'googlecalendar', 'github'];
 
-  /* The Google toolkits are one connection in practice: connecting Google once turns all three
-     connected, so three rows asking for the same click would be three rows of noise. They are one
-     row. Anything the server names that is not in a group still gets its own row, so a toolkit added
-     there appears without a site change. */
-  var SERVICE_GROUPS = [
-    { key: 'google', label: 'Google', covers: ['gmail', 'googledrive', 'googlecalendar'] },
-    { key: 'github', label: 'GitHub', covers: ['github'] }
-  ];
-
-  function serviceGroupRows(map) {
-    var rows = [];
-    var used = {};
-    SERVICE_GROUPS.forEach(function (g) {
-      var present = g.covers.filter(function (k) { return Object.prototype.hasOwnProperty.call(map, k); });
-      if (!present.length) return;
-      present.forEach(function (k) { used[k] = true; });
-      var connected = present.filter(function (k) { return map[k] && map[k].connected === true; });
-      var disabled = present.filter(function (k) { return map[k] && map[k].is_disabled === true; });
-      var state;
-      if (disabled.length) state = 'مرتبط بس متوقف';
-      else if (connected.length === present.length) state = 'مرتبط';
-      else if (connected.length) state = 'مرتبط جزئيًا';
-      else state = 'مش مرتبط';
-      rows.push(serviceRow(g.key, g.label, state, present, connected, disabled.length > 0));
-    });
-    Object.keys(map).forEach(function (k) {
-      if (used[k]) return;
-      var s = map[k] || {};
-      var state = s.is_disabled === true ? 'مرتبط بس متوقف' : (s.connected === true ? 'مرتبط' : 'مش مرتبط');
-      rows.push(serviceRow(k, SERVICE_LABELS[k] || k, state, [k], s.connected === true ? [k] : [], s.is_disabled === true));
-    });
-    return rows;
+  /* What a row says, and what it offers, follow from the same two fields the function returns:
+     whether an account exists at all, and whether that account is active. */
+  function serviceState(s) {
+    if (!s || !s.id) return { word: 'مش مربوط', kind: 'none' };
+    if (s.connected === true) return { word: 'مربوط', kind: 'on' };
+    if (s.is_disabled === true) return { word: 'مربوط بس متوقف', kind: 'off' };
+    return { word: 'مربوط جزئيًا', kind: 'partial' };
   }
 
-  function serviceRow(key, label, state, covers, connected, disabled) {
+  function serviceRow(key, s) {
+    var label = SERVICE_LABELS[key] || key;
+    var st = serviceState(s);
     var act;
-    if (disabled) {
-      act = '<button class="pill" data-service="' + esc(covers[0]) + '">اربط تاني</button>';
-    } else if (connected.length) {
-      act = S.svcConfirm === key
-        ? '<button class="danger" data-svcunlink="' + esc(key) + '">تأكيد الفصل</button>'
-          + '<button data-act="cancel" data-i="svc">إلغاء</button>'
-        : '<button class="pill" data-svcfask="' + esc(key) + '">افصل</button>';
+    if (S.svcConfirm === key) {
+      act = '<button class="danger" data-svcunlink="' + esc(key) + '">تأكيد الفصل</button>'
+        + '<button data-act="cancel" data-i="svc">إلغاء</button>';
+    } else if (st.kind === 'on') {
+      act = '<button class="pill" data-svcfask="' + esc(key) + '">افصل</button>';
+    } else if (st.kind === 'off') {
+      act = '<button class="pill" data-service="' + esc(key) + '">اربط تاني</button>';
+    } else if (st.kind === 'partial') {
+      /* An account exists and is not active: the useful action is to finish it, not to start over. */
+      act = '<button class="pill" data-service="' + esc(key) + '">كمّل الربط</button>';
     } else {
-      act = '<button class="pill" data-service="' + esc(covers[0]) + '">اربط</button>';
+      act = '<button class="pill" data-service="' + esc(key) + '">اربط</button>';
     }
     return '<div class="row">'
       + '<span class="t" dir="rtl"><span class="k">' + esc(label) + '</span>'
-      + '<span class="v">' + state + '</span></span>'
+      + '<span class="v">' + st.word + '</span></span>'
       + act
       + '</div>';
   }
@@ -2061,43 +2086,17 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
         + '<span class="v">بنجيب حالة الخدمات من جديد</span></span>'
         + ICONS.chev + '</button>'];
     }
-    var rows = serviceGroupRows(map);
-    if (!rows.length) return [noteLine('مفيش خدمات متاحة للحساب ده.')];
+    var keys = SERVICE_ORDER.filter(function (k) {
+      return Object.prototype.hasOwnProperty.call(map, k);
+    });
+    Object.keys(map).forEach(function (k) { if (keys.indexOf(k) < 0) keys.push(k); });
+    if (!keys.length) return [noteLine('مفيش خدمات متاحة للحساب ده.')];
+    var rows = keys.map(function (k) { return serviceRow(k, map[k]); });
+    /* One line for the two things a person needs before pressing anything: the three Google rows
+       are one connection in practice, and the screen that opens next is the provider's, not ours. */
+    rows.push('<p class="fineprint" dir="rtl">ربط جوجل مرة واحدة بيغطي Gmail وDrive والتقويم. '
+      + 'ولما تدوس ربط، الصفحة اللي بتفتح صفحة Composio عند المزوّد، مش صفحة سولينا.</p>');
     return rows;
-  }
-
-  /* Which toolkits a group covers, so disconnect can reach every connected one of them. */
-  function serviceCovers(key, map) {
-    for (var i = 0; i < SERVICE_GROUPS.length; i++) {
-      if (SERVICE_GROUPS[i].key === key) {
-        return SERVICE_GROUPS[i].covers.filter(function (k) {
-          return Object.prototype.hasOwnProperty.call(map, k);
-        });
-      }
-    }
-    return [key];
-  }
-
-  function disconnectGroup(key) {
-    var map = S.services || {};
-    var targets = serviceCovers(key, map).filter(function (k) {
-      return map[k] && map[k].connected === true;
-    });
-    if (!targets.length) { S.svcConfirm = null; renderAccount(); return; }
-    S.svcConfirm = null; S.svcBusy = true; renderAccount();
-    Promise.all(targets.map(function (k) {
-      return serviceCall({ action: 'disconnect', toolkit: k, account_id: (map[k] && map[k].id) || '' });
-    })).then(function (results) {
-      S.svcBusy = false;
-      var ok = results.every(function (b) { return b && b.disconnected === true; });
-      S.note = ok ? 'اتفصلت الخدمة.' : 'مش قادر أفصل الخدمة دلوقتي. جرّب تاني.';
-      S.noteAt = 'contact';
-      if (ok) { reload(); return; }
-      renderAccount();
-    }).catch(function () {
-      S.svcBusy = false;
-      S.note = 'مش قادر أفصل الخدمة دلوقتي. جرّب تاني.'; S.noteAt = 'contact'; refreshServicesView();
-    });
   }
 
   /* Two different failures were being reported as one: nobody signed in, and a call that was made
@@ -2274,8 +2273,14 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
     Array.prototype.forEach.call(root.querySelectorAll('[data-svcfask]'), function (el) {
       el.addEventListener('click', function () { S.svcConfirm = el.getAttribute('data-svcfask'); renderConnectionsPage(); });
     });
+    /* One row is one service now, so disconnecting a row disconnects that service and not a group
+       of three that share a consent screen. */
     Array.prototype.forEach.call(root.querySelectorAll('[data-svcunlink]'), function (el) {
-      el.addEventListener('click', function () { disconnectGroup(el.getAttribute('data-svcunlink')); });
+      el.addEventListener('click', function () {
+        var k = el.getAttribute('data-svcunlink');
+        var s = (S.services || {})[k] || {};
+        disconnectService(k, s.id || '');
+      });
     });
   }
 
@@ -2485,8 +2490,9 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
       }).catch(function () {});
     }
     /* Nothing behind the sign-in opens until the account answers for itself. */
-    checkAdmission(function (admitted) {
+    checkAdmission(function (admitted, reason) {
       S.admitted = admitted;
+      S.admitFail = reason || null;
       if (admitted === false) {
         var parked = parkedInvite();
         if (parked) { acceptInviteCode(parked); return; }
@@ -2494,7 +2500,7 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
         renderInviteWall();
         return;
       }
-      if (admitted === null) { renderGateUnknown(); return; }
+      if (admitted === null) { renderGateUnknown(S.admitFail); return; }
       clearParkedInvite();
       if (token) { openCapture(token); return; }
       if (permToken) { openPermission(permToken); return; }
