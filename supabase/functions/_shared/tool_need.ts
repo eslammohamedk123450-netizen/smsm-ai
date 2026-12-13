@@ -134,7 +134,19 @@ export function shouldRefuseNoToolCompletion(input: {
   status: string;
   toolStepsCompleted: number;
   toolWorkRequired: boolean;
+  /**
+   * True when the answer itself is the deliverable: a company desk writing its part.
+   *
+   * The rule below exists because a chat request for work ("اعمليلي بوست") answered in prose is a
+   * promise nobody kept. A desk's part is the opposite case: its brief asks it to write the work,
+   * and the written text is what the reviewer reads and what the person receives. Measured on
+   * 14 Dec: two company orders came back as the refusal sentence although the desk had written its
+   * part, because the brief names work ("جهّز") and no tool ran. Only an authenticated internal
+   * Brain call can set this, and the claim checks on the reply still run.
+   */
+  writtenDeliverable?: boolean;
 }): boolean {
+  if (input.writtenDeliverable === true) return false;
   return input.status === "completed" && input.toolWorkRequired && input.toolStepsCompleted === 0;
 }
 

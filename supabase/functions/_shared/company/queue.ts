@@ -40,6 +40,10 @@ export async function queueCompanyParts(
         objective: partObjective(input.company, key, input.task.objective),
         company_task_id: input.task.id,
         department_key: key,
+        // The part is written work, and the router has to know that: without this flag a brief that
+        // names work ("جهّز") and a reply written without a tool is replaced with the refusal
+        // sentence, which is how two real orders came back as «ما نفّذتش الطلب ده».
+        company_part: true,
       },
       maxAttempts: 2,
     });

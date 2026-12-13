@@ -30,6 +30,15 @@ Deno.test("a department's brief carries its persona and its own part only", () =
   assert(brief.includes("قسمك بس"), "the brief does not limit the department to its own part");
 });
 
+Deno.test("a department's brief tells it to deliver what it can and name what it cannot", () => {
+  const brief = partObjective(company, "sales", "اقترح سعر للمنتج بالأرقام واكتب وصف قصير له");
+  // The desk must not read a part it cannot finish as a reason to refuse the whole order, and it
+  // must not claim an action it did not take.
+  assert(brief.includes("سلّم الجزء اللي تقدر عليه كامل"), "the brief does not ask for the part it can finish");
+  assert(brief.includes("اللي محتاج حد ينفذه"), "the brief gives no place to name the part it cannot do");
+  assert(brief.includes("متقولش إنك نشرت"), "the brief does not forbid claiming an action it did not take");
+});
+
 Deno.test("a queued task starts as working, with the departments already named", () => {
   assert(queued.status === "working", `expected working, got ${queued.status}`);
   assert(queued.stages[0].kind === "routed", "the queued task has no routing stage");

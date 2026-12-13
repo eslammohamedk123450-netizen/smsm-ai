@@ -91,6 +91,7 @@ async function processOne(url: string, serviceKey: string, userId: string, userJ
         task_id: taskId,
         job_id: job.id,
         user_id: userId,
+        company_part: task.companyPart,
         worker_id: workerId,
         worker_attempt: job.attempt_count,
         internal_worker: true,

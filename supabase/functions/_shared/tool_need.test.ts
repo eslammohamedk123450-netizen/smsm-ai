@@ -81,6 +81,18 @@ Deno.test("tool_need: a no-tool completion is refused when the request needed a 
     false,
     "a failed turn already reports failure",
   );
+  // A company desk's part is written work: the answer is what the reviewer reads, so it is never
+  // replaced with the refusal sentence just because no tool ran.
+  assertEquals(
+    shouldRefuseNoToolCompletion({ status: "completed", toolStepsCompleted: 0, toolWorkRequired: true, writtenDeliverable: true }),
+    false,
+    "a desk whose deliverable is the written answer must not be refused for running no tool",
+  );
+  assertEquals(
+    shouldRefuseNoToolCompletion({ status: "completed", toolStepsCompleted: 0, toolWorkRequired: true, writtenDeliverable: false }),
+    true,
+    "a chat turn that promised work still needs its tool",
+  );
   assert(
     NO_TOOL_WORDS.includes("مش هقول إني عملته"),
     "the refusal must not claim the work was done",

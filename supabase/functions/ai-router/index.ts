@@ -931,6 +931,11 @@ async function handleRequest(req: Request): Promise<Response> {
   catch { return jsonResponse({ error: "Request body must be valid JSON." }, 400); }
   const internalBrainCall = req.headers.get("x-suly-internal-brain-key") === serviceRoleKey
     && normalizeFeatureKey(body.feature_key) === "brain_system";
+  // A company department's part is written work: the answer is the deliverable the reviewer reads,
+  // not a promise that a tool did something. Only an authenticated internal Brain call can say so,
+  // so no public request can switch the rule off for itself, and the claim checks on the reply
+  // (findUnrunActionClaim, guardFileClaims) still run on a desk's part.
+  const writtenDeliverable = internalBrainCall && body.company_part === true;
   let user: { id: string };
   // The person's own bearer token, forwarded to the company function when he runs the company from
   // the chat: the company resolves its owner from a real user token, and a service-role call finds no
@@ -5079,7 +5084,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         });
       },
       confirmedWrite,
-      toolWorkRequired: () => needsToolWork(latestUserMessage),
+      toolWorkRequired: () => !writtenDeliverable && needsToolWork(latestUserMessage),
       plan,
       execute,
       validateWrite(tool, input) {
@@ -5313,7 +5318,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // model can produce a friendly sentence without doing any of the work, and that sentence must
     // never be shown as a result: it is the same broken promise as a file link that does not exist.
     const toolStepsCompleted = completedToolSteps;
-    const noToolCompletion = shouldRefuseNoToolCompletion({ status: loopResult.status, toolStepsCompleted, toolWorkRequired: needsToolWork(latestUserMessage) });
+    const noToolCompletion = shouldRefuseNoToolCompletion({
+      status: loopResult.status,
+      toolStepsCompleted,
+      toolWorkRequired: needsToolWork(latestUserMessage),
+      writtenDeliverable,
+    });
     if (noToolCompletion) {
       content = NO_TOOL_WORDS;
       // Honest words, not a failure of the service: this one keeps its own sentence and writes no

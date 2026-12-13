@@ -38,6 +38,9 @@ async function main(req: Request): Promise<Response> {
   const objective = cleanText(body.objective ?? body.message);
   if (!objective || objective.length > 50000) return json({ error: "objective is required and must be <= 50000 characters" }, 400);
   const taskId = cleanText(body.task_id) || crypto.randomUUID();
+  // A company department's part is written work. The worker sets this from the queued job's own
+  // payload, and the router needs it to tell a desk's deliverable apart from a chat promise.
+  const companyPart = body.company_part === true;
   if (!/^[0-9a-f-]{36}$/i.test(taskId)) return json({ error: "task_id must be a UUID" }, 400);
 
   // All Brain tasks must use the queued central Agent path. The legacy
@@ -198,6 +201,7 @@ async function main(req: Request): Promise<Response> {
         agent_worker_id: workerId,
         agent_worker_attempt: workerAttempt,
         execution_mode: "agent",
+        company_part: companyPart,
         routing_mode: "auto",
         stream: false,
         max_tokens: 4096,

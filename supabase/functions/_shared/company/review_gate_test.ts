@@ -66,6 +66,26 @@ Deno.test("a price that was asked for and never written is refused", () => {
   assert(verdict.findings.some((finding) => finding.code === "missing_price"), "the missing price was not named");
 });
 
+Deno.test("a price written in Arabic-Indic digits is a price", () => {
+  const verdict = reviewCompanyWork({
+    company,
+    objective: "اقترح سعر للمنتج بالأرقام واكتب وصف قصير له",
+    joined: joined("السعر المقترح ١٢٠ جنيه للقطعة، والوصف: قميص قطن صيفي خفيف."),
+    outcomes: [outcome("السعر المقترح ١٢٠ جنيه للقطعة، والوصف: قميص قطن صيفي خفيف.")],
+  });
+  assert(verdict.verdict === "approve", "a price written in Arabic-Indic digits was held as missing");
+});
+
+Deno.test("two prices written in Arabic-Indic digits are still a contradiction", () => {
+  const verdict = reviewCompanyWork({
+    company,
+    objective: "اعمل عرض سعر للباكدج",
+    joined: joined("الشهري ١٥٠٠ جنيه، والسنوي ١٢٠٠٠ جنيه."),
+    outcomes: [outcome("الشهري ١٥٠٠ جنيه، والسنوي ١٢٠٠٠ جنيه.")],
+  });
+  assert(verdict.findings.some((finding) => finding.code === "contradiction"), "two Arabic-Indic prices were accepted as one");
+});
+
 Deno.test("a number that is not a price is not a price", () => {
   const verdict = reviewCompanyWork({
     company,

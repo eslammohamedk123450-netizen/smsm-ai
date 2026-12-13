@@ -11,7 +11,22 @@ Deno.test("Brain task payload accepts valid owner, UUID and trimmed objective", 
     id: jobId,
     user_id: owner,
     payload: { user_id: owner, task_id: taskId, objective: "  build a feature  " },
-  }), { userId: owner, taskId, jobId, objective: "build a feature" });
+  }), { userId: owner, taskId, jobId, objective: "build a feature", companyPart: false });
+});
+
+Deno.test("Brain task payload carries the company-part flag the worker forwards", () => {
+  const parsed = readBrainTaskPayload({
+    id: jobId,
+    user_id: owner,
+    payload: { user_id: owner, task_id: taskId, objective: "اكتب الجزء بتاعك", company_part: true },
+  });
+  assertEquals(parsed?.companyPart, true);
+  const plain = readBrainTaskPayload({
+    id: jobId,
+    user_id: owner,
+    payload: { user_id: owner, task_id: taskId, objective: "build a feature", company_part: "yes" },
+  });
+  assertEquals(plain?.companyPart, false);
 });
 
 Deno.test("Brain task payload rejects cross-user identity", () => {

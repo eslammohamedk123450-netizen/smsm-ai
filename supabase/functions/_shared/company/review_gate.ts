@@ -29,6 +29,21 @@ function mentions(haystack: string, needles: string[]): boolean {
   return needles.some((needle) => haystack.includes(needle));
 }
 
+/**
+ * The digits a person actually writes.
+ *
+ * A price written «١٢٠ جنيه» is a price, and the checks below read numbers, so the Arabic-Indic and
+ * Persian digits are mapped to ASCII before anything is matched. Measured on 14 Dec: the desk writes
+ * in Egyptian and the objective it was given carried «١٢٠», so a delivery that did carry the figure
+ * could still be held for carrying none.
+ */
+function asciiDigits(text: string): string {
+  return text
+    .replace(/[\u0660-\u0669]/g, (digit) => String(digit.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (digit) => String(digit.charCodeAt(0) - 0x06F0))
+    .replace(/\u066B/g, ".");
+}
+
 export function reviewCompanyWork(input: {
   company: Company;
   objective: string;
@@ -53,7 +68,8 @@ export function reviewCompanyWork(input: {
     findings.push({ code: "placeholder", note: "في مكان فاضي في التسليم زي [كذا] أو TODO، ده مش تسليم." });
   }
 
-  if (mentions(request, PRICE_REQUEST) && body && !PRICE_VALUE.test(body)) {
+  const numeric = asciiDigits(body);
+  if (mentions(request, PRICE_REQUEST) && body && !PRICE_VALUE.test(numeric)) {
     findings.push({ code: "missing_price", note: "الطلب فيه سعر أو تكلفة، والتسليم مفيهوش أي رقم." });
   }
 
@@ -74,7 +90,7 @@ export function reviewCompanyWork(input: {
 
   // Two prices in one deliverable is two departments contradicting each other in
   // front of him, which is the defect he would notice before any other.
-  const prices = [...body.matchAll(/(\d[\d.,]*)\s*(?:جنيه|ج\.م|ريال|درهم|دولار|يورو|EGP|SAR|AED|USD|EUR|\$)/gi)]
+  const prices = [...numeric.matchAll(/(\d[\d.,]*)\s*(?:جنيه|ج\.م|ريال|درهم|دولار|يورو|EGP|SAR|AED|USD|EUR|\$)/gi)]
     .map((match) => match[1].replace(/[.,]$/, ""));
   const distinctPrices = [...new Set(prices)];
   if (distinctPrices.length > 1) {
