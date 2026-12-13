@@ -20,7 +20,7 @@
 
 import { fingerprint } from "./text.ts";
 import { CompanyInputError, departmentOf } from "./roster.ts";
-import type { Company, DepartmentKey } from "./types.ts";
+import type { Company, Department, DepartmentKey } from "./types.ts";
 
 export type Employee = {
   id: string;
@@ -90,6 +90,21 @@ function pick<T>(list: T[], seed: number): T {
 }
 
 /**
+ * What a desk can call its people. A department he typed himself has no entry
+ * in the tables above, and its roles are made from its own name rather than
+ * from a department it is not.
+ */
+function rolesFor(department: Department): string[] {
+  const known = ROLES[department.key];
+  return known && known.length ? known : [`مسؤول ${department.name}`, `عضو ${department.name}`, `متابع ${department.name}`];
+}
+
+/** Catalog skills a desk can hand a new person. A department he typed claims none. */
+function extraSkillsFor(department: Department): string[] {
+  return EXTRA_SKILLS[department.key] ?? [];
+}
+
+/**
  * The people to offer for one desk. `count` is how many he said he needs; a
  * request for more than the pools hold wraps rather than failing, because a
  * repeated name is obvious and an empty list is not.
@@ -124,12 +139,12 @@ export function suggestEmployees(
     taken.add(name);
     const skills = [
       ...department.skills.slice(0, 2),
-      ...EXTRA_SKILLS[department.key].slice(0, 1),
+      ...extraSkillsFor(department).slice(0, 1),
     ];
     out.push({
       id: `emp_${fingerprint(`${company.id}|${department.key}|${index}|${name}`)}`,
       name,
-      role: pick(ROLES[department.key], seed + index),
+      role: pick(rolesFor(department), seed + index),
       departmentKey: department.key,
       skills: [...new Set(skills)],
       status: "suggested",

@@ -11,7 +11,8 @@
  *   deno run --allow-net --allow-read scripts/company-preview.ts
  */
 
-import { buildCompany } from "../supabase/functions/_shared/company/roster.ts";
+import { addDepartment, buildCompany } from "../supabase/functions/_shared/company/roster.ts";
+import { normalizeText } from "../supabase/functions/_shared/company/text.ts";
 import { queuedTask } from "../supabase/functions/_shared/company/dispatch.ts";
 import { routeCompanyTask } from "../supabase/functions/_shared/company/routing.ts";
 import { partObjective } from "../supabase/functions/_shared/company/dispatch.ts";
@@ -318,11 +319,29 @@ async function api(request: Request): Promise<Response> {
     const world = (typeof body.companyId === "string" && body.companyId ? worlds.get(body.companyId) : current()) ?? null;
     if (!world) return json({ error: "اعمل الشركة الأول." }, 400);
     try {
-      const suggestions = suggestEmployees(world.company, {
-        departmentKey: String(body.departmentKey ?? "") as never,
+      // Same rule as the handler: a department he typed by name is added to the
+      // company before anybody is suggested for it.
+      const typed = typeof body.departmentName === "string" ? body.departmentName.trim() : "";
+      const picked = typeof body.departmentKey === "string" ? body.departmentKey.trim() : "";
+      let target = world.company;
+      let departmentKey = picked;
+      if (!departmentKey && typed) {
+        const existing = world.company.departments.find(
+          (department) => department.key === typed || normalizeText(department.name) === normalizeText(typed),
+        );
+        if (existing) {
+          departmentKey = existing.key;
+        } else {
+          target = addDepartment(world.company, { name: typed });
+          departmentKey = target.departments[target.departments.length - 1].key;
+          world.company = target;
+        }
+      }
+      const suggestions = suggestEmployees(target, {
+        departmentKey,
         count: typeof body.count === "number" ? body.count : 1,
       });
-      return json({ suggestions });
+      return json({ suggestions, company: target });
     } catch (error) {
       return json({ error: (error as Error).message }, 400);
     }

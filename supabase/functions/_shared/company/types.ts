@@ -13,16 +13,15 @@
 import type { MemberOutcomeStatus, TeamMember } from "../agent_team/types.ts";
 import type { Employee } from "./hiring.ts";
 
-export type DepartmentKey =
-  | "marketing"
-  | "sales"
-  | "support"
-  | "design"
-  | "development"
-  | "accounts"
-  | "hr"
-  | "legal"
-  | "admin";
+/**
+ * A department's key: one of the nine the roster builds, or a department he
+ * typed himself (`dept_<hash>`). It is a string, not a union of nine, because
+ * a company can have work that fits none of the nine and a person should not
+ * have to file it under the nearest one. Everything that reads a key reads it
+ * from the company's own departments, so a key that is not in the roster is
+ * still a key that resolves.
+ */
+export type DepartmentKey = string;
 
 /** The market the company works in. Derived from the field he types, never asked twice. */
 export type CompanySector =

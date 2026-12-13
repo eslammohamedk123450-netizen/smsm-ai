@@ -86,6 +86,15 @@ const DEPARTMENT_ORDER: DepartmentKey[] = [
   "marketing", "sales", "support", "design", "development", "accounts", "hr", "legal", "admin",
 ];
 
+/**
+ * The nine come first in his order. A department he typed himself is not in the
+ * list, and `indexOf` would put it at -1, ahead of every desk he named.
+ */
+function orderOf(key: DepartmentKey): number {
+  const at = DEPARTMENT_ORDER.indexOf(key);
+  return at < 0 ? DEPARTMENT_ORDER.length : at;
+}
+
 /** His day, not the server's. */
 export function dayInCairo(iso: string): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -259,7 +268,7 @@ export function buildDayView(input: {
     closedAt: order.closedAt,
     desks: input.assignments
       .filter((row) => row.orderId === order.id)
-      .map((row) => ({ ...row, departmentOrder: DEPARTMENT_ORDER.indexOf(row.departmentKey) }))
+      .map((row) => ({ ...row, departmentOrder: orderOf(row.departmentKey) }))
       .sort((a, b) => a.departmentOrder - b.departmentOrder),
   }));
 
