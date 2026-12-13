@@ -1,4 +1,4 @@
-import { composioRequest, composioToolCatalogParams, connectorSearchQuery, detectComposioMultiReadRequest, detectComposioToolkitRequest, detectComposioToolkitRequestFromConversation, hasExplicitComposioExecutionSuccess, hasVerifiableComposioReadResult, isComposioToolAllowed, isGmailTaglessToolAllowlisted, isMultiToolkitComposioRequest, shapeComposioReadResult } from "./composio.ts";
+import { ComposioRequestError, composioRequest, composioToolCatalogParams, connectorSearchQuery, detectComposioMultiReadRequest, detectComposioToolkitRequest, detectComposioToolkitRequestFromConversation, hasExplicitComposioExecutionSuccess, hasVerifiableComposioReadResult, isComposioToolAllowed, isGmailTaglessToolAllowlisted, isMultiToolkitComposioRequest, shapeComposioReadResult } from "./composio.ts";
 
 Deno.test("allows only the exact Gmail fallback tool names without Composio tags", () => {
   if (!isGmailTaglessToolAllowlisted("GMAIL_GET_MESSAGE", "read")) throw new Error("GMAIL_GET_MESSAGE should be allowed as a tagless read");
@@ -163,4 +163,22 @@ Deno.test("a refused Composio call names the field, and never the payload", asyn
   if (String(named).includes("his private mail")) throw new Error(`the payload leaked into the error: ${named}`);
   const quiet = await answer(400, { data: { subject: "his private mail" } });
   if (String(quiet) !== "Composio returned HTTP 400.") throw new Error(`a body with no error field should name only the status: ${quiet}`);
+});
+
+Deno.test("a refused call says which call broke, as a field not a sentence", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (() => Promise.resolve(new Response(JSON.stringify({ error: { message: "Invalid arguments", slug: "BAD_REQUEST" } }), { status: 400 }))) as typeof fetch;
+  let caught: unknown = null;
+  try {
+    await composioRequest("key", "/v3.1/tools/execute/GMAIL_FETCH_EMAILS", { method: "POST", body: "{}" });
+  } catch (error) {
+    caught = error;
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  if (!(caught instanceof ComposioRequestError)) throw new Error("the error did not carry its fields");
+  const refused = caught as ComposioRequestError;
+  if (refused.status !== 400) throw new Error(`wrong status: ${refused.status}`);
+  if (refused.call !== "POST /v3.1/tools/execute/GMAIL_FETCH_EMAILS") throw new Error(`wrong call: ${refused.call}`);
+  if (!refused.reason.includes("Invalid arguments")) throw new Error(`wrong reason: ${refused.reason}`);
 });

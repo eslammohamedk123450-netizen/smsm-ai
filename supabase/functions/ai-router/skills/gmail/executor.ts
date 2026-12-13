@@ -24,8 +24,9 @@ export function composioGmailExecutor(apiKey: string): Execute {
         body: JSON.stringify({
           user_id: userId,
           ...(accountId ? { connected_account_id: accountId } : {}),
+          // arguments, never text: the vendor's execute endpoint takes one or the other and
+          // refuses both. toolkit_versions is not a field of this endpoint at all.
           arguments: args,
-          toolkit_versions: "latest",
         }),
       });
       if (!hasExplicitComposioExecutionSuccess(res)) return { ok: false, error: "tool_did_not_confirm_success" };

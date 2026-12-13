@@ -4683,11 +4683,29 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           };
         } catch (error) {
           console.error("Agent connector operation failed:", error instanceof Error ? error.message : String(error));
-          // Connected, but the call failed: say exactly that. "خدمة التكامل" is our machinery, and
-          // the old sentence also denied the connection the status block reports two turns later.
-          // What we know, and no promise that it will fix itself: this read has never once succeeded,
-          // so «جرّب تاني بعد شوية» was a status we had not earned. The vendor's reason is logged above.
-          operationalReply = `${connectorWords(toolkit)} متصل، بس محاولة القراءة نفسها اترفضت. مش هقولك جرّب تاني كأنه هيتصلح لوحده، ولو اتكرر هقولك السبب اللي عندي بالظبط.`;
+          // Every connector failure that reaches a person also reaches us, with the vendor's own words
+          // and the call that broke. One row per distinct failure, keyed by a fingerprint, so a fault
+          // that repeats every message is one line with a rising count rather than a flood. Recording
+          // never blocks the reply: a failed write is logged and the person still gets the sentence.
+          const refused = error instanceof ComposioRequestError ? error : null;
+          const failingCall = refused?.call ?? "unknown";
+          const vendorStatus = refused?.status ?? null;
+          const vendorReason = (refused?.reason ?? (error instanceof Error ? error.message : String(error))).slice(0, 200);
+          try {
+            await supabase.rpc("suly_record_connector_failure", {
+              p_fingerprint: `${toolkit}|${failingCall}|${vendorStatus ?? 0}|${vendorReason}`.slice(0, 300),
+              p_toolkit: toolkit,
+              p_call: failingCall,
+              p_status: vendorStatus,
+              p_reason: vendorReason,
+            });
+          } catch (recordError) {
+            console.error("Could not record the connector failure:", recordError instanceof Error ? recordError.message : String(recordError));
+          }
+          // His own rule, in his words: the service is not available right now, we already have the
+          // reason, and we will fix it. It does not blame him and it does not promise that a retry
+          // will help, which is what «جرّب تاني بعد شوية» promised for three days.
+          operationalReply = "الخدمة مش متاحة دلوقتي، ووصلنا إشعار بالسبب وهنصلحه.";
           return { status: "failed", reason: "connector_operational_error" };
         }
       }
@@ -6623,6 +6641,7 @@ Deno.serve(async (req: Request) => {
 });
 import {
   buildConnectorAnalysisContext,
+  ComposioRequestError,
   detectComposioMultiReadRequest,
   detectComposioToolkitRequestFromConversation,
   getComposioConnectionStatus,

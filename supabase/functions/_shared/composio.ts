@@ -154,6 +154,27 @@ function apiUrl(path: string, params?: Record<string, string>): string {
  * Reads only the top-level `message`/`slug` and the same two fields inside `error`, which describe the
  * request we sent. Anything under `data` is the person's mail or files and is never read here.
  */
+/**
+ * A refused vendor call, carrying what is needed to name it later.
+ *
+ * The message alone was not enough: «Composio returned HTTP 400.» could be any of the three calls the
+ * read path makes, and it took a night to narrow it by hand. The call, the status and the vendor's own
+ * reason travel as fields, so the failure can be recorded and routed without parsing a sentence.
+ */
+export class ComposioRequestError extends Error {
+  readonly status: number;
+  readonly call: string;
+  readonly reason: string;
+
+  constructor(status: number, call: string, reason: string) {
+    super(`Composio returned HTTP ${status}${reason ? `: ${reason}` : ""}.`);
+    this.name = "ComposioRequestError";
+    this.status = status;
+    this.call = call;
+    this.reason = reason;
+  }
+}
+
 async function composioErrorDetail(response: Response): Promise<string> {
   try {
     const body = await response.json();
@@ -191,7 +212,8 @@ export async function composioRequest(apiKey: string, path: string, init: Reques
     // call or the field, and the person was told to try again later. Keep the message and the slug,
     // capped, and never the data field.
     const detail = await composioErrorDetail(response);
-    throw new Error(`Composio returned HTTP ${response.status}${detail ? `: ${detail}` : ""}.`);
+    const method = String(init.method ?? "GET").toUpperCase();
+    throw new ComposioRequestError(response.status, `${method} ${path.split("?")[0]}`, detail);
   }
   const body: unknown = await response.json();
   return asRecord(body);
