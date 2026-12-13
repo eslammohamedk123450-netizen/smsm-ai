@@ -312,12 +312,16 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
   var STATE_LABEL = { open: 'مفتوح', watching: 'تحت المراقبة', fixed: 'اتصلح', reverted: 'اتشال' };
   var STATE_CLASS = { open: 's-open', watching: 's-watch', fixed: 's-fixed', reverted: 's-rev' };
 
+  // Every other date on the site is written the way he reads it: Arabic month, Arabic digits.
+  var MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+  function digits(value) {
+    return String(value).replace(/[0-9]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'.charAt(+d); });
+  }
   function day(iso) {
     if (!iso) return '';
     var d = new Date(iso);
     if (isNaN(d)) return '';
-    var two = function (n) { return (n < 10 ? '0' : '') + n; };
-    return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
+    return digits(d.getDate()) + ' ' + MONTHS[d.getMonth()] + ' ' + digits(d.getFullYear());
   }
 
   function line(label, text, cls) {
@@ -343,7 +347,7 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
     var meta = [];
     if (row.area) meta.push(row.area);
     meta.push(STATE_LABEL[row.state] || row.state);
-    if (row.hits > 1) meta.push('اتكررت ' + row.hits + ' مرات');
+    if (row.hits > 1) meta.push('اتكررت ' + digits(row.hits) + ' مرات');
     if (row.last_seen_at) meta.push(day(row.last_seen_at));
     return '<article class="panel workcard ' + (STATE_CLASS[row.state] || '') + '" dir="rtl">'
       + '<div class="row rowoff"><span class="t"><span class="k">' + esc(row.title) + '</span>'
@@ -387,7 +391,7 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
     var html = '<section class="sec" dir="rtl">'
       + '<div class="lead">كل حاجة اتكسرت، سببها، علاجها، والقاعدة اللي طلعت منها. الأحدث فوق، والمفتوح قبل المقفول.</div>'
       + '<div class="panel noteline"><span class="q">'
-      + esc(rows.length + ' صف في السجل · ' + open.length + ' لسه مفتوح · ' + fixed.length + ' اتصلح')
+      + esc(digits(rows.length) + ' صف في السجل · ' + digits(open.length) + ' لسه مفتوح · ' + digits(fixed.length) + ' اتصلح')
       + '</span></div>';
 
     if (states.length) {
