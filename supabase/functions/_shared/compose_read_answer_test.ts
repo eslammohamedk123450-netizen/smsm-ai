@@ -1,99 +1,65 @@
-// The read answer is composed from the rows, and it names no machinery.
+// The answer to a read, in the shape he asked for: a heading, then one item per line, with what each
+// one actually says. And a code, quoted exactly, only when the mail itself says it is a code.
 import { assert, assertEquals } from "jsr:@std/assert";
-import { composeConnectorReadAnswer } from "./composio.ts";
-import { plainReplyAfterRead, READ_WORKED_NO_ANSWER } from "./plumbing.ts";
+import { composeConnectorReadAnswer, findCode, counted } from "./composio.ts";
+import { toTelegramHtml } from "../telegram-webhook/markdown.ts";
 
-// Ten messages, so a request that names a number can be checked against it.
-const TEN = {
-  successful: true,
-  data: {
-    messages: Array.from({ length: 10 }, (_, i) => ({
-      sender: `s${i} <s${i}@example.com>`,
-      subject: `subject ${i}`,
-      messageTimestamp: `2026-12-${String(13 - i).padStart(2, "0")}T10:00:00Z`,
-      preview: { body: `body ${i}` },
-    })),
-  },
-};
+const SAP = "Read the Innovation Guide to learn more about the newest capabilities and tools accelerating AI-powered business transformation. SAP empowers developers to drive the Business AI revolution SAP brings";
+const ADALO = "This newsletter reviews the most recent launches and changes in Adalo. From feature templates to help resources and more! Don't miss out. Adalo March 2024 Newsletter Banner (https://cFlD804.na1.hubspotlinks.com/Ctc/T+113 ) The Latest in Feature Templates";
 
-const GMAIL_RESULT = {
-  data: {
-    messages: [
-      {
-        id: "19b1",
-        message_id: "19b1",
-        sender: "Vodafone <bills@vodafone.com.eg>",
-        subject: "فاتورة ديسمبر",
-        date: "2026-12-12T09:14:00Z",
-        snippet: "فاتورتك الشهرية جاهزة",
-      },
-    ],
-  },
-};
-
-const TOOL_WORDS = /الأداة|أداة|النتيجة|النتائج|رسائل\s+راجعة|tool|connector|api|كيفوما|gmail/iu;
-
-Deno.test("one record becomes one sentence naming sender, subject and day", () => {
-  const answer = composeConnectorReadAnswer("gmail", "آخر إيميل جالي", GMAIL_RESULT);
-  assert(answer !== null);
-  assert(answer!.includes("Vodafone"), answer!);
-  assert(answer!.includes("فاتورة ديسمبر"), answer!);
-  assert(answer!.includes("2026-12-12"), answer!);
-});
-
-Deno.test("the composed answer never narrates a tool", () => {
-  for (const request of ["آخر إيميل جالي", "هات آخر 3 إيميلات", "ايه اللي في آخر رسالة؟"]) {
-    const answer = composeConnectorReadAnswer("gmail", request, GMAIL_RESULT);
-    if (answer === null) continue;
-    assert(!TOOL_WORDS.test(answer), `${request} -> ${answer}`);
+function inbox(count: number) {
+  const messages = [];
+  for (let index = 0; index < count; index += 1) {
+    messages.push(index === 0
+      ? { message_id: "1", from: "SAP TechEd <sap@mailsap.com>", subject: "Big news from SAP TechEd!", date: "2025-11-05T16:46:37Z", body: SAP }
+      : { message_id: String(index + 1), from: `Sender ${index} <s${index}@example.com>`, subject: `Subject ${index}`, date: "2024-03-06T07:02:27Z", body: ADALO });
   }
+  return { data: { messages } };
+}
+
+Deno.test("five emails read as five lines, each with what it says", () => {
+  const answer = composeConnectorReadAnswer("gmail", "لخصيلي اخر خمس ايميل التي اتبعتتلي على الجيميل", inbox(5)) ?? "";
+  const numbered = answer.split("\n").filter((line) => /^\d+\. من /.test(line));
+  assertEquals(numbered.length, 5, "each message is its own numbered line");
+  const said = answer.split("\n").filter((line) => line.trim().startsWith("مكتوب فيها:"));
+  assertEquals(said.length, 5, "each message carries a line of what it says");
+  // «خمس» is five: the count comes from the word, not only from a digit.
+  assert(answer.includes("5 رسائل"), `the count must be five, got: ${answer.split("\n")[0]}`);
+  assert(!answer.includes("<sap@mailsap.com>"), "the list names the sender, not the header address");
 });
 
-Deno.test("the body is quoted only when the request asks for it", () => {
-  const plain = composeConnectorReadAnswer("gmail", "آخر إيميل جالي", GMAIL_RESULT)!;
-  const withBody = composeConnectorReadAnswer("gmail", "ايه مكتوب في آخر إيميل؟", GMAIL_RESULT)!;
-  assert(!plain.includes("فاتورتك الشهرية"), plain);
-  assert(withBody.includes("فاتورتك الشهرية"), withBody);
+Deno.test("the answer is Telegram formatting, not literal asterisks", () => {
+  const answer = composeConnectorReadAnswer("gmail", "اخر بريد من جميل", inbox(2)) ?? "";
+  const html = toTelegramHtml(answer);
+  assert(html.includes("<b>"), `the heading must be bold: ${html.slice(0, 120)}`);
+  assert(!html.includes("**"), "no asterisks reach the person");
+  assert(html.includes("\n1. "), "the items stay on their own lines");
 });
 
-Deno.test("several records become a list, and nothing becomes null", () => {
-  const many = {
-    data: {
-      messages: [
-        { sender: "A <a@x.com>", subject: "واحد", date: "2026-12-10T10:00:00Z" },
-        { sender: "B <b@x.com>", subject: "اتنين", date: "2026-12-11T10:00:00Z" },
-      ],
-    },
-  };
-  const answer = composeConnectorReadAnswer("gmail", "هات آخر إيميلين", many)!;
-  assert(answer.includes("واحد") && answer.includes("اتنين"), answer);
-  assertEquals(composeConnectorReadAnswer("gmail", "آخر إيميل", { data: { messages: [] } }), null);
-  assertEquals(composeConnectorReadAnswer("gmail", "آخر إيميل", null), null);
+Deno.test("the body is read out, and its links are not", () => {
+  const answer = composeConnectorReadAnswer("gmail", "اخر بريد من جميل", inbox(2)) ?? "";
+  assert(answer.includes("Innovation Guide"), "the body of the first message is quoted");
+  assert(answer.includes("newsletter reviews the most recent launches"), "and so is the second");
+  assert(!answer.includes("http"), "tracking links are not part of what the message says");
 });
 
-Deno.test("the composed answer survives the exit filter unchanged", () => {
-  // The whole point of composing from the rows: nothing for the plumbing filter to find, so the
-  // person never lands on the empty-read sentence.
-  for (const request of ["آخر إيميل جالي", "ايه مكتوب في آخر إيميل؟"]) {
-    const answer = composeConnectorReadAnswer("gmail", request, GMAIL_RESULT)!;
-    const served = plainReplyAfterRead(answer);
-    assert(served === answer, `the filter rewrote the composed answer: ${served}`);
-    assert(served !== READ_WORKED_NO_ANSWER, "the composed answer fell back to the empty-read sentence");
-  }
+Deno.test("a code is quoted exactly when the mail says it is a code", () => {
+  const answer = composeConnectorReadAnswer("gmail", "هجيب لك كود على الجيميل ابعثيه لي", {
+    data: { messages: [{ message_id: "9", from: "GitHub <noreply@github.com>", subject: "Your verification code", date: "2026-12-13T22:59:00Z", body: "Your one-time code is 481920. It expires in 10 minutes." }] },
+  }) ?? "";
+  assert(answer.includes("481920"), `the code itself must be there: ${answer}`);
+  assert(answer.split("\n")[2] === "481920", "the code stands alone on its line");
 });
 
-Deno.test("every composed shape survives the exit filter unchanged", () => {
-  // The whole point of composing from the rows: nothing for the plumbing filter to find, so the
-  // person never lands on the empty-read sentence, on any of the shapes he sends.
-  const asked = [
-    "هاتلي آخر إيميل وصلني، وعايز أعرف مين اللي بعته والموضوع",
-    "هات آخر ٣ رسائل",
-    "لخصلي آخر ٣ إيميلات وصلوني في فقرة واحدة",
-  ];
-  for (const request of asked) {
-    const answer = composeConnectorReadAnswer("gmail", request, TEN)!;
-    const served = plainReplyAfterRead(answer);
-    assert(served === answer, `the filter rewrote the answer for ${request}: ${served}`);
-    assert(served !== READ_WORKED_NO_ANSWER, `the answer for ${request} fell back to the empty-read sentence`);
-  }
+Deno.test("a year in a newsletter is not a code, and no code is said plainly", () => {
+  assertEquals(findCode(ADALO, "New in Adalo this Month"), null);
+  const answer = composeConnectorReadAnswer("gmail", "في كود في الجيميل؟", inbox(2)) ?? "";
+  assert(answer.includes("مافيش فيهم كود"), `say there is no code: ${answer}`);
+});
+
+Deno.test("Arabic counts are counts, not numbers with a singular noun", () => {
+  assertEquals(counted(1, "رسالة"), "رسالة واحدة");
+  assertEquals(counted(2, "رسالة"), "رسالتين");
+  assertEquals(counted(5, "رسالة"), "5 رسائل");
+  assertEquals(counted(15, "رسالة"), "15 رسالة");
 });

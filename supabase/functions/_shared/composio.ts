@@ -182,48 +182,149 @@ export function composeConnectorReadAnswer(toolkit: ComposioToolkitKey, request:
   const shaped = shapeComposioReadResult(toolkit, request, result);
   const records = (shaped.records ?? []) as Array<Record<string, string>>;
   if (records.length === 0) return null;
-  const wantsBody = /(?:مكتوب|محتوى|نص|ايه\s+فيه|فيه\s+ايه|اقرا|اقرأ|content|body)/iu.test(request);
-  const body = (record: Record<string, string>): string => {
-    const text = (record.content ?? "").replace(/\s+/gu, " ").trim();
-    if (!text) return "";
-    const cut = text.length > 140 ? `${text.slice(0, 140).trimEnd()}…` : text;
-    return ` مكتوب فيها: ${cut}`;
+
+  const noun = toolkit === "gmail" ? "رسالة" : toolkit === "googledrive" ? "ملف" : "عنصر";
+  const heading = `**${sourceName(toolkit)}: ${counted(records.length, noun)}**`;
+  const senderFull = (record: Record<string, string>): string => (record.sender ?? record.owner ?? "").trim();
+  // «SAP TechEd <sap@mailsap.com>» is a header; «SAP TechEd» is the sender. The address is kept for the
+  // code answer, where he needs to judge whether the mail is really from who it says.
+  const sender = (record: Record<string, string>): string => {
+    const full = senderFull(record);
+    const named = /^([^<]{2,80})<[^>]+>/u.exec(full)?.[1]?.trim();
+    return named || full;
   };
-  const day = (record: Record<string, string>): string => {
+  const subject = (record: Record<string, string>): string => (record.title ?? "").trim();
+  const when = (record: Record<string, string>): string => {
     const raw = (record.date ?? "").trim();
     if (!raw) return "";
     const iso = /^(\d{4}-\d{2}-\d{2})/.exec(raw);
-    return ` بتاريخ ${iso ? iso[1] : raw.slice(0, 40)}`;
+    return iso ? iso[1] : raw.slice(0, 40);
   };
-  const noun = toolkit === "gmail" ? "رسالة" : toolkit === "googledrive" ? "ملف" : "عنصر";
-  const from = (record: Record<string, string>): string => {
-    const sender = (record.sender ?? record.owner ?? "").trim();
-    return sender ? ` من ${sender}` : "";
+  const factsWithSender = (record: Record<string, string>, who: string): string => {
+    const parts: string[] = [];
+    if (who) parts.push(`من ${who}`);
+    if (subject(record)) parts.push(`«${subject(record)}»`);
+    if (when(record)) parts.push(`بتاريخ ${when(record)}`);
+    return parts.join("، ");
   };
-  const title = (record: Record<string, string>): string => {
-    const name = (record.title ?? "").trim();
-    return name ? ` بعنوان «${name}»` : "";
+  const facts = (record: Record<string, string>): string => {
+    const parts: string[] = [];
+    if (sender(record)) parts.push(`من ${sender(record)}`);
+    if (subject(record)) parts.push(`«${subject(record)}»`);
+    if (when(record)) parts.push(`بتاريخ ${when(record)}`);
+    return parts.join("، ");
   };
-  if (records.length === 1) {
-    const only = records[0];
-    const sender = (only.sender ?? only.owner ?? "").trim();
-    const name = (only.title ?? "").trim();
-    if (!sender && !name && !only.content) return null;
-    const line = `عندك ${noun}${from(only)}${title(only)}${day(only)}.`;
-    return `${line}${wantsBody ? body(only) : ""}`;
+  // What the message actually says. He asked why the content was not shown, and "the sender and the
+  // subject" is not the mail: the body is in the tool result already, so it is read out here.
+  const says = (record: Record<string, string>, limit = 200): string => readText(record.content ?? "", limit);
+
+  // A code is the reason he asked for the mail to be opened at all: «هجيب لك كود على الجيميل ابعثيه لي».
+  // The code is quoted exactly as it appears, and when there is none the answer says so plainly.
+  if (WANTS_CODE.test(request)) {
+    for (const record of records) {
+      const code = findCode(record.content ?? "", subject(record));
+      if (!code) continue;
+      const said = says(record, 160);
+      return [
+        `**الكود**`,
+        ``,
+        code,
+        ``,
+        factsWithSender(record, senderFull(record)),
+        ...(said ? [`مكتوب فيها: ${said}`] : []),
+      ].join("\n").trim();
+    }
+    const first = records[0];
+    return [
+      `**مفيش كود**`,
+      ``,
+      `قريت ${counted(records.length, noun)} في ${sourceName(toolkit)} ومافيش فيهم كود. آخر واحدة ${facts(first)}.`,
+    ].join("\n");
   }
-  const shown = records.slice(0, 3);
-  const facts = (record: Record<string, string>): string => `${from(record)}${title(record)}${day(record)}`.trim();
-  // He asked for a paragraph, so he gets one: same facts, one sentence, no bullets. A list is the
-  // right shape for "give me the last three", not for "summarise them in one paragraph".
-  if (/(?:فقرة|لخص|لخّص|ملخص|تلخيص|summary|summari[sz]e)/iu.test(request)) {
-    const parts = shown.map((record) => facts(record)).filter(Boolean);
+
+  // One paragraph is the right shape only when he asks for one.
+  if (WANTS_PARAGRAPH.test(request)) {
+    const parts = records.map((record) => facts(record)).filter(Boolean);
     if (parts.length === 0) return null;
-    const more = records.length > shown.length ? ` وغيرهم ${records.length - shown.length}` : "";
-    return `عندك ${records.length} ${noun === "رسالة" ? "رسائل" : "عناصر"}${more}: ${parts.join("، و")}.`;
+    const each = records.map((record) => says(record, 120)).filter(Boolean);
+    return `**${sourceName(toolkit)}: ${counted(records.length, noun)}**\n\nعندك ${counted(records.length, noun)}: ${parts.join("، و")}.${each.length ? ` ${each.join(" ")}` : ""}`;
   }
-  const lines = shown.map((record) => `- ${noun}${from(record)}${title(record)}${day(record)}`);
-  return `عندك ${records.length} ${noun === "رسالة" ? "رسائل" : "عناصر"}:\n${lines.join("\n")}${records.length > shown.length ? `\nو${records.length - shown.length} غيرهم.` : ""}`;
+
+  // A list is a list: one item per line, and what it says on the line under it. Five emails read as
+  // five lines, never as one sentence with commas in it.
+  const perItem = records.length > 3 ? 150 : 200;
+  const lines: string[] = [heading, ""];
+  records.forEach((record, index) => {
+    lines.push(`${index + 1}. ${facts(record) || noun}`);
+    const said = says(record, perItem);
+    lines.push(said ? `   مكتوب فيها: ${said}` : `   مفيش نص ظاهر في ${noun === "رسالة" ? "الرسالة دي" : "الملف ده"}`);
+    if (index < records.length - 1) lines.push("");
+  });
+  if (shaped.truncated) lines.push("", `وفيه غيرهم في ${sourceName(toolkit)}، قوللي لو عايز أشوفهم.`);
+  return lines.join("\n").trim();
+}
+
+/** The app's name as he says it. */
+function sourceName(toolkit: ComposioToolkitKey): string {
+  if (toolkit === "gmail") return "جيميلك";
+  if (toolkit === "googledrive") return "درايفك";
+  return "الحساب";
+}
+
+/** Arabic counts: one, two, a few, and the rest. «٣ رسائل» never reads as «3 رسالة». */
+export function counted(count: number, noun: string): string {
+  const forms: Record<string, [string, string, string, string]> = {
+    "رسالة": ["رسالة واحدة", "رسالتين", "رسائل", "رسالة"],
+    "ملف": ["ملف واحد", "ملفين", "ملفات", "ملف"],
+    "عنصر": ["عنصر واحد", "عنصرين", "عناصر", "عنصر"],
+  };
+  const [one, two, few, many] = forms[noun] ?? [noun, noun, noun, noun];
+  if (count === 1) return one;
+  if (count === 2) return two;
+  if (count >= 3 && count <= 10) return `${count} ${few}`;
+  return `${count} ${many}`;
+}
+
+const WANTS_CODE = /(?:كود|رمز|code|otp|verification|verify)/iu;
+const WANTS_PARAGRAPH = /(?:فقرة|فقره|paragraph)/iu;
+
+/**
+ * The text of one message, as a person would read it.
+ *
+ * The bodies come back with tracking links and newsletter furniture in them. Links are removed
+ * (they are not what the message says), the whitespace is collapsed, and the cut lands on a word.
+ */
+export function readText(raw: string, limit: number): string {
+  const cleaned = String(raw ?? "")
+    .replace(/https?:\/\/\S+/giu, " ")
+    .replace(/<[^>]{1,200}>/gu, " ")
+    .replace(/\(\s*\)/gu, " ")
+    .replace(/&(?:nbsp|amp|quot|#39|lt|gt);/giu, " ")
+    .replace(/[\u200b-\u200f\u202a-\u202e]/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+  if (cleaned.length <= limit) return cleaned;
+  const cut = cleaned.slice(0, limit);
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${(lastSpace > limit * 0.6 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`;
+}
+
+/**
+ * A code in a mail, exactly as it appears there, or nothing.
+ *
+ * Nothing is the answer far more often than a code is: a bare four-digit number is a year or a price,
+ * and quoting one as a code is the kind of invention this answer must never make. So a code is only a
+ * code when the mail itself says it is one - the word for it in the subject or beside the number.
+ */
+export function findCode(raw: string, subject = ""): string | null {
+  const text = String(raw ?? "");
+  const named = /(?:code|رمز|كود|otp|verification|verify|تأكيد|تحقق)/iu.test(`${subject} ${text}`);
+  if (!named) return null;
+  const near = /(?:code|رمز|كود|otp|verification|verify|تأكيد|تحقق)[^0-9A-Za-z\u0621-\u064a]{0,40}([0-9\u0660-\u0669]{4,8}|[A-Z0-9]{4,8}\b)/iu.exec(text);
+  if (near?.[1]) return near[1];
+  // The word is in the mail and the number stands alone in the body: that number is the code.
+  const bare = /(?:^|[^0-9])([0-9\u0660-\u0669]{4,8})(?:[^0-9]|$)/u.exec(text);
+  return bare?.[1] ?? null;
 }
 
 /** The rows the composed answer was written from, for the bounded content-summary step. */
@@ -442,10 +543,37 @@ export async function getComposioConnectionStatus(
   return result;
 }
 
+/**
+ * A request to write in Arabic names the thing it writes.
+ *
+ * The bare verb is not enough: «هجيب لك كود على الجيميل ابعثيه لي» means "send it to me, here", and it
+ * was read as a request to send mail - the surface offered a write, the write path asked for approval,
+ * and he got an approval card for a read (request 779e836c, 13 Dec 01:10). So a write is a verb with a
+ * mail or file beside it, a reply, or the word for a draft. A reply counts on its own: replying is
+ * always a write, whoever the object is.
+ */
+const WRITE_OBJECT = "(?:رسالة|رساله|بريد|إيميل|ايميل|إيميلات|ايميلات|رسائل|ملف|ملفات|مسودة|مسوده|درافت|issue|pull request)";
+export const ARABIC_WRITE_REQUEST = new RegExp(
+  `(?:ابعت|ابعث|أرسل|ارسل|اكتب|انشئ|أنشئ|عدّل|عدل|احذف|امسح|ارفع|شارك|غيّر|غير|انقل|ادمج|حوّل|حول|أرشف|ارشف|انسخ|صنّف|صنف|انشر)[^\\n]{0,30}${WRITE_OBJECT}`
+  + `|(?:رد|ردّ)\\s*(?:على|عليه|عليها|عليهم)|اعمل[^\\n]{0,20}(?:issue|رسالة|ملف)`,
+  "iu",
+);
+
+/**
+ * «ابعتلي آخر إيميل» is "show me the last email", not "send one".
+ *
+ * The verb is attached to «لي»: the mail is the thing he wants to see, not the thing being sent. Those
+ * phrases come out before the write test, so the read words that follow decide.
+ */
+function arabicWriteRequest(value: string): boolean {
+  const cleaned = value.replace(/(?:ابعت|ابعث|أرسل|ارسل)(?:لي|هالي|هاليها|هم\s*لي|ها\s*لي|ه\s*لي)/gu, " ");
+  return ARABIC_WRITE_REQUEST.test(cleaned);
+}
+
 export function detectComposioToolkitRequest(text: string): { toolkit: ComposioToolkitKey; intent: "read" | "write" } | null {
   const value = text.toLocaleLowerCase();
   const hasReadRequest = /\b(show|search|find|list|get|read|summari[sz]e|check|review|fetch|open|look up|what|which|who|when|latest|recent|name|size|files?|connected|status|linked)\b|ابحث|دور|هات|جيب|اعرض|اعرضلي|أظهر|اظهر|اقرأ|لخص|لخّص|راجع|افحص|تحقق|وريني|شوف|استخرج|آخر|اخر|وصلني|وصلتني|وصل|رسالة|رسائل|محتوى|مين|اسم|حجم|أسماء|اسماء|عدد|ملفات|موجودة|الموجودة|متصل|مرتبط|مربوط|حالة/iu.test(value);
-  const hasWriteRequest = /\b(send|forward|reply|create|update|edit|delete|remove|write|commit|push|merge|star|unstar|invite|upload|share|move|rename|archive|label|schedule|copy|close|reopen|comment|fork|publish)\b|ابعت|ابعث|أرسل|ارسل|اكتب|انشئ|أنشئ|عدّل|عدل|احذف|امسح|ارفع|شارك|غيّر|غير|انقل|ادمج|حوّل|حول|أرشف|ارشف|انسخ|صنّف|صنف|انشر|اعمل.*(?:issue|رسالة|ملف)|مسودة|مسوده|درافت|\bdraft\b|(?:ابعت|ابعث|أرسل|ارسل|ردّ|رد)\s*(?:على\s*)?(?:رسالة|بريد|إيميل)/iu.test(value);
+  const hasWriteRequest = /\b(send|forward|reply|create|update|edit|delete|remove|write|commit|push|merge|star|unstar|invite|upload|share|move|rename|archive|label|schedule|copy|close|reopen|comment|fork|publish)\b|مسودة|مسوده|درافت|\bdraft\b/iu.test(value) || arabicWriteRequest(value);
   // Calendar is named with its own vocabulary: "مواعيدي بكرة" carries none of the generic read
   // verbs, so it needs its own mention and action words. It is detected here only so such a request
   // enters Agent mode and reaches the calendar skills; no intent-picked connector ever runs it.
@@ -467,7 +595,7 @@ export function detectComposioToolkitRequest(text: string): { toolkit: ComposioT
 export function detectComposioMultiReadRequest(text: string): ComposioToolkitKey[] | null {
   const value = text.toLocaleLowerCase();
   const hasReadRequest = /\b(show|search|find|list|get|read|summari[sz]e|check|review|fetch|open|look up|what|which|who|when|latest|recent|name|size|files?|connected|status|linked)\b|ابحث|دور|هات|جيب|اعرض|اعرضلي|أظهر|اظهر|اقرأ|لخص|لخّص|راجع|افحص|تحقق|وريني|شوف|استخرج|آخر|اخر|وصلني|وصلتني|وصل|رسالة|رسائل|محتوى|مين|اسم|حجم|أسماء|اسماء|عدد|ملفات|موجودة|الموجودة|متصل|مرتبط|مربوط|حالة/iu.test(value);
-  const hasWriteRequest = /\b(send|forward|reply|create|update|edit|delete|remove|write|commit|push|merge|star|unstar|invite|upload|share|move|rename|archive|label|schedule|copy|close|reopen|comment|fork|publish)\b|ابعت|ابعث|أرسل|ارسل|اكتب|انشئ|أنشئ|عدّل|عدل|احذف|امسح|ارفع|شارك|غيّر|غير|انقل|ادمج|حوّل|حول|أرشف|ارشف|انسخ|صنّف|صنف|انشر|اعمل.*(?:issue|رسالة|ملف)|مسودة|مسوده|درافت|\bdraft\b|(?:ابعت|ابعث|أرسل|ارسل|ردّ|رد)\s*(?:على\s*)?(?:رسالة|بريد|إيميل)/iu.test(value);
+  const hasWriteRequest = /\b(send|forward|reply|create|update|edit|delete|remove|write|commit|push|merge|star|unstar|invite|upload|share|move|rename|archive|label|schedule|copy|close|reopen|comment|fork|publish)\b|مسودة|مسوده|درافت|\bdraft\b/iu.test(value) || arabicWriteRequest(value);
   if (!hasReadRequest || hasWriteRequest) return null;
   const toolkits: ComposioToolkitKey[] = [];
   if (/\b(gmail|google mail|inbox|email|e-mail)\b|جيميل|جى ميل|جميل|بريدي|البريد|إيميلي|ايميلي|إيميل|ايميل|الايميل|الإيميل|رسائلي/iu.test(value)) toolkits.push("gmail");
@@ -575,7 +703,17 @@ function requestedGmailResultLimit(request: string): number {
   // «لخصلي آخر ٣ إيميلات» was answered with ten messages on v298.
   const numeric = normalized.match(/(?:\b(?:last|latest|first|top)|(?:آخر|اخر))\s*(\d{1,2})\b/iu)?.[1]
     ?? normalized.match(/\b(\d{1,2})\s*(?:emails?|messages?|رسائل?|إيميلات?|ايميلات?)\b/iu)?.[1];
-  const parsed = numeric ? Number(numeric) : 0;
+  const word = /(?:آخر|اخر|last|latest|first|top)\s+(واحد|واحدة|اتنين|اثنين|إثنين|تلاتة|ثلاثة|تلات|ثلاث|اربعة|أربعة|اربع|أربع|خمسة|خمس|ستة|ست|سبعة|سبع|تمانية|ثمانية|تمان|ثمان|تسعة|تسع|عشرة|عشر|عشرين)\b/iu.exec(normalized)?.[1]
+    ?? /(واحد|واحدة|اتنين|اثنين|إثنين|تلاتة|ثلاثة|تلات|ثلاث|اربعة|أربعة|اربع|أربع|خمسة|خمس|ستة|ست|سبعة|سبع|تمانية|ثمانية|تمان|ثمان|تسعة|تسع|عشرة|عشر|عشرين)\s+(?:ايميل|إيميل|ايميلات|إيميلات|رسالة|رسائل|ميلات|messages|emails)/iu.exec(normalized)?.[1];
+  const ARABIC_NUMBERS: Record<string, number> = {
+    "واحد": 1, "واحدة": 1, "اتنين": 2, "اثنين": 2, "إثنين": 2,
+    "تلاتة": 3, "ثلاثة": 3, "تلات": 3, "ثلاث": 3,
+    "اربعة": 4, "أربعة": 4, "اربع": 4, "أربع": 4,
+    "خمسة": 5, "خمس": 5, "ستة": 6, "ست": 6,
+    "سبعة": 7, "سبع": 7, "تمانية": 8, "ثمانية": 8, "تمان": 8, "ثمان": 8,
+    "تسعة": 9, "تسع": 9, "عشرة": 10, "عشر": 10, "عشرين": 20,
+  };
+  const parsed = numeric ? Number(numeric) : (word ? (ARABIC_NUMBERS[word] ?? 0) : 0);
   // The dual form carries its number inside the word: «هات آخر إيميلين» is two, not one.
   if (!parsed && /(?:إيميلين|ايميلين|رسالتين|ايميلتين|إيميلتين)/u.test(normalized)) return 2;
   // The dual form carries its number inside the word: «هات آخر إيميلين» is two, not one.

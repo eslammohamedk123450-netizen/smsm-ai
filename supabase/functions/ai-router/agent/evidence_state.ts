@@ -13,6 +13,16 @@ export type EvidenceEntry = { tool: string; result: string };
 /** The total characters of tool results the loop will carry into the answer. */
 export const EVIDENCE_CHAR_LIMIT = 24000;
 
+/**
+ * What one read is allowed to hand the model.
+ *
+ * The total budget was the only bound, so a single tool result could take all of it: on 13 Dec a
+ * gmail.unread returned 178,904 characters - every unread message in full - for a question about five
+ * of them, and the turn was answered from a cut record. A connector or skill read gets its own smaller
+ * room, so a flood crowds out nothing but itself.
+ */
+export const SINGLE_READ_CHAR_LIMIT = 8000;
+
 /** The answer was never independently reviewed. */
 export const REVIEW_UNAVAILABLE_NOTE = "الإجابة دي ما اتراجعتش مراجعة مستقلة قبل ما تتبعت، فاعتبرها مسودة محتاجة تأكيد.";
 

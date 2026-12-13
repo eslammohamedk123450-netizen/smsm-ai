@@ -4147,6 +4147,11 @@ async function handleRequest(req: Request): Promise<Response> {
     // model's own text ends up denying a search that ran.
     const searchRowsFromEvidence: Array<{ title?: unknown; url?: unknown; content?: unknown; published_date?: unknown }> = [];
     let agentEvidenceChars = 0;
+    // One read per mailbox per turn. On 13 Dec a gmail question read the mailbox twice - the connector
+    // read, then gmail.unread - and the second one returned 178,904 characters of unread mail that cut
+    // the first read out of the evidence. After the first read lands with something in it, the read
+    // tools for that service leave the surface and the answer is composed from what she already has.
+    let mailboxReadLanded = false;
     let evidenceTruncated = false;
     // Dates are what make a "freshest source" instruction bite, so the post-tool
     // prompt gets an explicit newest-first digest instead of a vague preference.
@@ -5134,6 +5139,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           },
         });
         await recordToolExecution(tool, input, result, "completed");
+        if (!mailboxReadLanded && connectorReadLanded(tool, result)) {
+          mailboxReadLanded = true;
+          policyTools = policyTools.map((candidate) =>
+            sameServiceReadTool(candidate.name, connectorRequest?.toolkit ?? null)
+              ? { ...candidate, available: false }
+              : candidate
+          );
+        }
         if (tool === "web.search") {
           const rows = (result as { data?: { results?: unknown } } | null)?.data?.results;
           if (Array.isArray(rows) && rows.length > 0) {
@@ -5148,7 +5161,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           // reviewer, the summarizer and the honesty notes read: a skill result that only reached the
           // planner left the reviewer looking at an empty evidence list, and it approved a refusal
           // that said no tool had returned anything while vault.list had just returned the vault.
-          const bounded = boundEvidenceResult(tool, skillSerialized, agentEvidenceChars);
+          const bounded = boundEvidenceResult(tool, skillSerialized, agentEvidenceChars, SINGLE_READ_CHAR_LIMIT);
           if (bounded.truncated) evidenceTruncated = true;
           if (bounded.entry) {
             agentEvidence.push(bounded.entry);
@@ -5176,7 +5189,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // A cut result is recorded as a parseable envelope, and the answer is told its evidence was
         // cut. Slicing the JSON string instead left invalid JSON, the reader then reported nothing,
         // and the answer was written as if the tool never ran.
-        const bounded = boundEvidenceResult(tool, serialized, agentEvidenceChars);
+        const bounded = boundEvidenceResult(tool, serialized, agentEvidenceChars, SINGLE_READ_CHAR_LIMIT);
         if (bounded.truncated) evidenceTruncated = true;
         if (!bounded.entry) return;
         agentEvidence.push(bounded.entry);
@@ -6866,6 +6879,24 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: sentence, code: "unhandled_router_error" }, 500, req);
   }
 });
+/** Did a read actually bring something back? An empty mailbox keeps the surface open. */
+function connectorReadLanded(tool: string, result: unknown): boolean {
+  const record = result as { data?: { records?: unknown; messages?: unknown; threads?: unknown }; result?: { records?: unknown }; ok?: boolean } | null;
+  const records = record?.data?.records ?? record?.result?.records;
+  if (Array.isArray(records)) return records.length > 0;
+  if (record?.ok !== true) return false;
+  const rows = record.data?.messages ?? record.data?.threads;
+  return Array.isArray(rows) && rows.length > 0;
+}
+
+/** A read tool for the same service: the connector read, or the typed executor's own tools. */
+function sameServiceReadTool(name: string, toolkit: string | null): boolean {
+  if (name === "connected_app.read" || name === "connected_app.read_multiple") return true;
+  if (!toolkit) return false;
+  if (!name.startsWith(`${toolkit}.`)) return false;
+  return !/(?:send|write|reply|draft|delete|archive|label|star|trash|move)/i.test(name);
+}
+
 import {
   buildConnectorAnalysisContext,
   composeConnectorReadAnswer,
@@ -6894,7 +6925,7 @@ import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from
 import { answerFreshnessDate, asksForFigure, liveFactFigureDate, liveFactNewestEvidence, liveFactRetry, newestSubjectFigure, type LiveRetryPlan } from "./agent/live_retry.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { isToolCallRejection, noToolsBody, withNoToolsInstruction } from "./agent/provider_retry.ts";
-import { boundedReviewerEvidence, boundEvidenceResult, evidenceIssues, honestyNotes } from "./agent/evidence_state.ts";
+import { boundedReviewerEvidence, boundEvidenceResult, evidenceIssues, honestyNotes, SINGLE_READ_CHAR_LIMIT } from "./agent/evidence_state.ts";
 import { parseReviewerVerdict } from "./agent/review_verdict.ts";
 import { chainDeadline, nextCandidateBudget } from "./agent/chain_budget.ts";
 import { figureGuard } from "./agent/figure_guard.ts";
