@@ -159,3 +159,16 @@ Deno.test("wiring: a test conversation is exempt from the hourly allowance on th
   const flag = text.indexOf("conversationIsTest = ");
   check(flag > 0 && flag < budget, "the test flag is read after the allowance is spent, so the exemption can never apply");
 });
+
+Deno.test("wiring: a connector request is not swallowed by the product description", async () => {
+  const text = await source();
+  const product = text.indexOf("getSulyProductAnswer(latestUserMessage)");
+  check(product > 0, "the product answer moved; this test can no longer see it");
+  const gate = text.slice(text.lastIndexOf("const productAnswer", product), product);
+  check(
+    gate.includes("!detectedConnectorRequest"),
+    "a message asking for a connector action is answered with the product description instead of being run",
+  );
+  const detection = text.indexOf("const detectedConnectorRequest = ");
+  check(detection > 0 && detection < product, "the connector detection runs after the product answer, so the gate can never see it");
+});

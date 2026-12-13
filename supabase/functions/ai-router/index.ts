@@ -1674,7 +1674,13 @@ async function handleRequest(req: Request): Promise<Response> {
   // Feature questions remain ordinary SULY conversations. Access to private
   // resources is still enforced server-side: getFeatureContext only returns
   // resources for features activated by this authenticated user.
-  const productAnswer = !internalBrainCall && trustedAttachments.length === 0 ? getSulyProductAnswer(latestUserMessage) : null;
+  // A message that names a connected app and asks for something done to it is a task, not a question
+  // about the product. On 13 Dec «اعمل مسودة إيميل لنفسي عنوانها تجربة سولينا» was answered with the
+  // app description in 0.7s because the draft subject contained the product name, so no tool was ever
+  // offered. Detection already ran above; a connector request takes precedence over the blurb.
+  const productAnswer = !internalBrainCall && !detectedConnectorRequest && trustedAttachments.length === 0
+    ? getSulyProductAnswer(latestUserMessage)
+    : null;
   if (productAnswer) {
     return respondDeterministically(productAnswer, { billing: null }, "verified_product_knowledge");
   }
