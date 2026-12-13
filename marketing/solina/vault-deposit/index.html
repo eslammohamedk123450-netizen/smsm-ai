@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>سولينا · إضافة مفاتيح</title>
+<!--
+  The page a person opens to put keys into somebody's vault.
+
+  Why it exists: a deposit permit is a link, not a message. The holder of the token adds one key at a
+  time - service, a name for it, the value - and gets a receipt number back for each one. The page is
+  repeatable on purpose: a person pasting a dozen keys should not reload between them.
+
+  Two rules govern the value field, and they are the reason this file is careful:
+  the value goes into the request and out of the DOM. It is never echoed after a successful add, never
+  kept in the page's state, and a failed add keeps it only because losing a long key to a network blip
+  is worse than holding it for one more press.
+
+  Both calls live behind DEPOSIT at the top of the script. When the data lane ships the functions, the
+  swap is those two bodies and nothing else.
+
+  It carries the canonical drawer so it looks like the rest of the site, and it is deliberately not a
+  row in that drawer: it is a page for a visitor with a token, not a destination for the account holder.
+-->
+<style>
+:root{--bg:#FCFCF9; --ink:#3A3230; --ink2:#8B8885; --chev:#6E6A67;
+  --line:rgba(58,50,48,.10);
+  --nav:#4D3433; --nav-on:#5C403E; --nav-ic:#B9A6A3; --nav-ic-on:#F3EAE8;
+  --wa:#2BE353; --tg:#3AABE1;
+  --pad:20px; --icon:30px;}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{font-family:'PlexAr','Plex',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+  font-size:15px;line-height:1.35;
+  -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;
+  padding-bottom:120px;}
+.wrap{max-width:560px;margin:0 auto}
+header{position:sticky;top:0;z-index:20;background:var(--bg);
+  height:52px;display:flex;align-items:center;justify-content:center;}
+header .brand{display:inline-flex;align-items:center;gap:7px;font-family:'Plex','PlexAr',sans-serif;font-size:18px;font-weight:500;letter-spacing:.1px}
+header .brandmark{width:20px;height:20px;display:block;flex:0 0 auto}
+header .dots{position:absolute;right:16px;top:50%;transform:translateY(-50%);
+  display:flex;gap:3.5px;align-items:center;padding:8px;
+  background:none;border:0;cursor:pointer;}
+.row{position:relative;display:flex;align-items:center;gap:11px;
+  padding:15px var(--pad);min-height:60px;}
+.row::before{content:"";position:absolute;top:0;left:var(--pad);right:var(--pad);
+  border-top:1px dotted var(--line);}
+.row:first-of-type::before{display:none}
+button.row{width:100%;font:inherit;text-align:left;background:none;border:0;cursor:pointer}
+a.row{color:inherit;text-decoration:none}
+.t{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:0;text-align:left}
+.t .k{font-size:12px;font-weight:500;color:var(--ink);line-height:1.28;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.t .v{font-size:11px;font-weight:400;color:var(--ink2);line-height:1.3;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pill{flex:0 0 auto;font-family:'PlexAr',sans-serif;font-size:12px;font-weight:500;
+  color:var(--ink);background:#fff;border:1px solid rgba(58,50,48,.10);
+  border-radius:10px;padding:9px 8px;line-height:1.15;cursor:pointer;}
+.wrap{max-width:640px}
+header{height:60px}
+header .brand{font-size:19px}
+body{padding-top:20px;padding-bottom:150px;font-size:16px}
+.row{padding:16px var(--pad)}
+.t .k{font-size:13px}
+.t .v{font-size:12px}
+.row{transition:background .12s ease}
+.sheet{position:fixed;inset:0;z-index:35;background:rgba(58,50,48,.26);display:flex;align-items:stretch;justify-content:flex-start}
+.sheet[hidden]{display:none}
+.sheet-card{width:min(82vw,320px);max-width:none;height:100%;display:flex;flex-direction:column;overflow:hidden;background:var(--bg);border-radius:0;padding:10px 0 18px;box-shadow:-14px 0 34px rgba(58,50,48,.18);animation:drawer .16s ease-out}
+.sheet-scroll{flex:1 1 auto;overflow-y:auto}
+.sheet-foot{flex:none;border-top:1px solid rgba(58,50,48,.08);background:inherit}
+.sheet-sep{height:1px;background:rgba(58,50,48,.08);margin:10px 20px}
+.sheet-title{font-size:11px;color:var(--ink2);padding:12px var(--pad) 6px;text-align:right}
+/* The card, on the app's own ground. */
+.card { max-width: 480px; margin: 18px auto 0; background: #fff; border: 1px solid var(--line);
+        border-radius: 18px; padding: 22px 18px; box-shadow: 0 18px 40px -30px rgba(58,50,48,.35); }
+.card h1 { font-size: 19px; margin: 0 0 8px; line-height: 1.5; }
+.card p { margin: 0 0 10px; color: var(--ink2); line-height: 1.8; font-size: 14px; }
+.state { margin-top: 6px; padding: 13px 15px; border-radius: 12px; font-size: 14px; line-height: 1.7; }
+.state.work { background: #f3f6fb; color: #2b3f63; }
+.state.bad { background: #fdf4ec; color: #9a4b12; }
+.state.good { background: #eff7f0; color: #2f5c3a; }
+.facts { margin: 12px 0 0; font-size: 13px; color: var(--ink2); line-height: 1.9; }
+.facts b { color: var(--ink); font-weight: 600; }
+form { margin-top: 14px; }
+.field { margin-bottom: 12px; }
+.field label { display: block; font-size: 12.5px; color: var(--ink2); margin-bottom: 6px; }
+.field input, .field textarea {
+  width: 100%; border: 1px solid var(--line); border-radius: 11px; background: #faf9f7;
+  color: var(--ink); font: 14px/1.6 'PlexAr','Plex',-apple-system,sans-serif; padding: 12px 13px;
+}
+.field textarea { min-height: 96px; resize: vertical; direction: ltr; text-align: left;
+  font-family: ui-monospace,SFMono-Regular,Menlo,monospace; font-size: 13.5px; }
+.field input.value-ltr { direction: ltr; text-align: left; }
+.field input:focus, .field textarea:focus { outline: 2px solid rgba(77,52,51,.18); outline-offset: 1px; }
+button.go { width: 100%; margin-top: 4px; border: 0; border-radius: 12px; background: var(--nav);
+  color: #fff; font: 600 15px/1 'PlexAr','Plex',-apple-system,sans-serif; padding: 15px 18px; cursor: pointer; }
+button.go[disabled] { opacity: .55; cursor: default; }
+.foot { margin-top: 18px; font-size: 12.5px; color: var(--ink2); line-height: 1.8; }
+.receipt { font-family: ui-monospace,SFMono-Regular,Menlo,monospace; font-size: 13px; direction: ltr; }
+.hint { margin: 6px 0 0; font-size: 12px; color: var(--ink2); line-height: 1.6; }
+.ferr { margin: 6px 0 0; font-size: 12.5px; color: #9a4b12; line-height: 1.6; }
+.field.bad input, .field.bad textarea { border-color: rgba(154,75,18,.55); background: #fdf9f4; }
+</style>
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#FCFCF9">
+<link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+</head>
+<body data-page="vault-deposit">
+<div class="wrap">
+  <header>
+    <span class="brand"><img class="brandmark" src="/icons/icon-192.png" alt="" width="20" height="20">سولينا</span>
+    <button class="dots" id="menuBtn" aria-label="المزيد"><i></i><i></i><i></i></button>
+  </header>
+  <main id="root">
+  <section class="card" dir="rtl">
+    <h1>إضافة مفاتيح للخزنة</h1>
+    <p>الصفحة دي بتضيف مفاتيح لخزنة صاحب الحساب، مفتاح واحد في المرة. المفتاح بيتسجل باسم الخدمة، ومش بيظهر تاني بعد ما تضيفه.</p>
+    <div class="state work" id="state" role="status" aria-live="polite">بنجهّز الصفحة…</div>
+    <div class="facts" id="facts" hidden></div>
+    <form id="form" hidden autocomplete="off">
+      <div class="field" id="wService">
+        <label for="fService">اسم الخدمة</label>
+        <input id="fService" name="service" type="text" dir="rtl" maxlength="120" placeholder="مثال: بنك، جيميل، راوتر البيت">
+        <p class="ferr" id="eService" hidden></p>
+      </div>
+      <div class="field" id="wAccount">
+        <label for="fAccount">اسم للمفتاح</label>
+        <input id="fAccount" name="account" type="text" dir="rtl" maxlength="120" placeholder="مثال: فيزا الراجحي">
+        <p class="ferr" id="eAccount" hidden></p>
+      </div>
+      <div class="field" id="wValue">
+        <label for="fValue">المفتاح</label>
+        <textarea id="fValue" name="value" spellcheck="false" placeholder="الصق المفتاح هنا"></textarea>
+        <p class="hint">من 8 لـ 16384 حرف.</p>
+        <p class="ferr" id="eValue" hidden></p>
+      </div>
+      <button class="go" id="submit" type="submit">أضف المفتاح</button>
+    </form>
+    <div class="foot" id="foot">بعد كل مفتاح بيطلعلك رقم إيصال. احتفظ بيه لو صاحب الحساب سأل عن مفتاح معيّن.</div>
+  </section>
+  </main>
+</div>
+<div class="sheet" id="sheet" hidden>
+  <div class="sheet-card" dir="rtl">
+    <div class="sheet-scroll">
+    <div class="sheet-title">القائمة</div>
+    <div class="sheet-title">سولينا</div>
+    <a class="row" href="/connections/" data-page="connections"><span class="t"><span class="k">الاتصالات</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="row" href="/skills/" data-page="skills"><span class="t"><span class="k">المهارات</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="row" href="/memory/" data-page="memory"><span class="t"><span class="k">ذاكرة سولينا</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="row" href="/worklog/" data-page="worklog"><span class="t"><span class="k">سجل الشغل</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="row" href="/logins/" data-page="logins"><span class="t"><span class="k">الخزنة</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <div class="sheet-title">شغلك</div>
+    <a class="row" href="/company/" data-page="company"><span class="t"><span class="k">شركاتي</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="row" href="/tasks/" data-page="tasks"><span class="t"><span class="k">مهامي المجدولة</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="row" href="/goals/" data-page="goals"><span class="t"><span class="k">أهدافي</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <div class="sheet-title">حسابك</div>
+    <a class="row" href="/people/" data-page="people"><span class="t"><span class="k">الناس اللي معاك</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="row" href="/invites/" data-page="invites"><span class="t"><span class="k">الدعوات</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="row" href="/account/" data-page="account"><span class="t"><span class="k">الحساب</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <div class="sheet-sep"></div>
+    <a class="row" href="/contributions/" data-page="contributions"><span class="t"><span class="k">ساهم في التغذية</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="row" href="/work/" data-page="work"><span class="t"><span class="k">أعمال حقيقية</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    </div>
+    <div class="sheet-foot">
+    <button class="row" data-act="signout"><span class="t"><span class="k">تسجيل الخروج</span></span></button>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  var CFG = {
+    url: 'https://razvryvazmqvvqkzetuo.supabase.co',
+    key: 'sb_publishable_t5xrzZNN6Uj9zhhBLUYQVg_mj7qPjQL'
+  };
+
+  function rpc(name, args) {
+    return fetch(CFG.url + '/rest/v1/rpc/' + name, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'apikey': CFG.key,
+        'Authorization': 'Bearer ' + CFG.key
+      },
+      body: JSON.stringify(args)
+    }).then(function (res) {
+      return res.text().then(function (text) {
+        var body = null;
+        try { body = text ? JSON.parse(text) : null; } catch (e) { body = null; }
+        return { ok: res.ok, status: res.status, body: body };
+      });
+    });
+  }
+
+  /* ---- the two calls this page makes ------------------------------------------------------
+     suly_vault_deposit_session(p_token) returns { label, deposited, ceiling, valid, expires_at }.
+     suly_vault_deposit_form(p_token, p_service, p_account, p_value, p_note) returns the receipt
+     uuid. Nothing else on this page talks to the server. */
+  var DEPOSIT = {
+    session: function (token) {
+      return rpc('suly_vault_deposit_session', { p_token: token });
+    },
+    submit: function (token, f) {
+      return rpc('suly_vault_deposit_form', {
+        p_token: token,
+        p_service: f.service,
+        p_account: f.account,
+        p_value: f.value,
+        p_note: null
+      });
+    }
+  };
+  /* ---------------------------------------------------------------------------------------- */
+
+  var stateEl = document.getElementById('state');
+  var factsEl = document.getElementById('facts');
+  var formEl = document.getElementById('form');
+  var footEl = document.getElementById('foot');
+  var submitEl = document.getElementById('submit');
+  var fService = document.getElementById('fService');
+  var fAccount = document.getElementById('fAccount');
+  var fValue = document.getElementById('fValue');
+  var WRAP = { service: 'wService', account: 'wAccount', value: 'wValue' };
+  var FERR = { service: 'eService', account: 'eAccount', value: 'eValue' };
+
+  var session = null;   /* { label, deposited, ceiling } - never the value, never a key */
+  var busy = false;
+
+  function say(text, kind) { stateEl.textContent = text; stateEl.className = 'state ' + (kind || 'work'); }
+  function facts(rows) {
+    if (!rows || !rows.length) { factsEl.hidden = true; factsEl.innerHTML = ''; return; }
+    factsEl.innerHTML = rows.map(function (r) { return '<div>' + r[0] + ' <b>' + r[1] + '</b></div>'; }).join('');
+    factsEl.hidden = false;
+  }
+  function clearFieldErrors() {
+    Object.keys(FERR).forEach(function (k) {
+      var e = document.getElementById(FERR[k]);
+      e.hidden = true; e.textContent = '';
+      document.getElementById(WRAP[k]).className = 'field';
+    });
+  }
+  function fieldError(which, text) {
+    var e = document.getElementById(FERR[which]);
+    e.textContent = text; e.hidden = false;
+    document.getElementById(WRAP[which]).className = 'field bad';
+  }
+
+  /* PostgREST raises the vault's own errors as 500s, so the sentence comes from the code and the
+     message, never from the HTTP status. */
+  function failOf(res) {
+    var o = asObject(res.body) || {};
+    var all = String(o.code || '') + ' ' + String(o.message || o.reason || o.detail || '').toLowerCase();
+    if (/service and account are required/.test(all)) return 'need_both';
+    if (/value too short/.test(all)) return 'short';
+    if (/value too long/.test(all)) return 'long';
+    if (/value (is )?required|value is missing/.test(all)) return 'no_value';
+    if (/deposit_key_invalid/.test(all)) return 'unknown';
+    if (/deposit_key_revoked/.test(all) || /revok/.test(all)) return 'revoked';
+    if (/deposit_token_expired/.test(all) || /expired/.test(all)) return 'expired';
+    if (/deposit_ceiling_reached/.test(all) || /ceiling|full/.test(all)) return 'full';
+    if (/deposit_token_required/.test(all) || /required/.test(all)) return 'missing';
+    if (/invalid/.test(all)) return 'unknown';
+    return '';
+  }
+
+  /* The link itself is no good: there is nothing to fill in, so the form goes away and the
+     sentence says what to do next. */
+  function linkGone(kind) {
+    formEl.hidden = true;
+    facts(null);
+    if (kind === 'expired') {
+      say('اللينك ده انتهت صلاحيته.', 'bad');
+      footEl.textContent = 'اللينك بيعيش سبع أيام من وقت ما اتعمل. اطلب من صاحب الحساب لينك جديد.';
+    } else if (kind === 'revoked') {
+      say('اللينك ده اتلغى.', 'bad');
+      footEl.textContent = 'صاحب الحساب لغى اللينك ده أو الحساب نفسه، فمش هينفع نضيف عليه حاجة. اطلب منه لينك جديد.';
+    } else if (kind === 'full') {
+      say('الخزنة وصلت للحد الأقصى.', 'bad');
+      footEl.textContent = 'اللينك ده مخصص لعدد معيّن من المفاتيح، ووصلناه. لو محتاج تضيف أكتر، اطلب من صاحب الحساب يطلع لينك جديد.';
+    } else if (kind === 'missing') {
+      say('اللينك ده ناقص.', 'bad');
+      footEl.textContent = 'اطلب من صاحب الحساب يبعتلك اللينك كامل تاني.';
+    } else {
+      say('اللينك ده مش معروف عندنا.', 'bad');
+      footEl.textContent = 'اتأكد إنك نسخت اللينك كامل، أو اطلب من صاحب الحساب يبعتلك لينك جديد.';
+    }
+  }
+
+  var search = (location.search || '').match(/[?&]token=([^&]+)/);
+  var hash = (location.hash || '').match(/[#&]deposit=([^&]+)/);
+  var token = '';
+  if (search) {
+    token = decodeURIComponent(search[1]).replace(/[^A-Za-z0-9_\-]/g, '');
+    try { history.replaceState(null, '', location.pathname + (token ? '#deposit=' + encodeURIComponent(token) : '')); } catch (e) {}
+  } else if (hash) {
+    token = decodeURIComponent(hash[1]).replace(/[^A-Za-z0-9_\-]/g, '');
+  }
+
+  if (!token) { linkGone('missing'); return; }
+
+  function asObject(raw) {
+    var d = Array.isArray(raw) ? raw[0] : raw;
+    if (typeof d === 'string') { try { d = JSON.parse(d); } catch (e) { d = null; } }
+    return d && typeof d === 'object' ? d : null;
+  }
+  function firstNumber(d, keys) {
+    for (var i = 0; i < keys.length; i++) {
+      var v = d[keys[i]];
+      if (typeof v === 'number' && isFinite(v)) return v;
+      if (typeof v === 'string' && /^[0-9]+$/.test(v)) return parseInt(v, 10);
+    }
+    return null;
+  }
+
+  function readSession(raw) {
+    var d = asObject(raw);
+    if (!d) return null;
+    return {
+      label: d.label || '',
+      deposited: firstNumber(d, ['deposited', 'count']),
+      ceiling: firstNumber(d, ['ceiling']),
+      valid: d.valid !== false
+    };
+  }
+
+  function showOpen() {
+    var bits = [];
+    if (session.label) bits.push(['الخزنة', session.label]);
+    if (session.deposited !== null && session.ceiling !== null) bits.push(['اتضاف', session.deposited + ' من ' + session.ceiling]);
+    else if (session.deposited !== null) bits.push(['اتضاف', String(session.deposited)]);
+    if (session.ceiling !== null && session.deposited !== null && session.deposited >= session.ceiling) {
+      linkGone('full');
+      return;
+    }
+    facts(bits);
+    formEl.hidden = false;
+  }
+
+  DEPOSIT.session(token).then(function (res) {
+    var s = readSession(res.body);
+    if (res.ok && s && s.valid) {
+      session = s;
+      say('اللينك شغال. الصق مفتاح واحد في المرة.', 'work');
+      showOpen();
+      fService.focus();
+      return;
+    }
+    var kind = failOf(res);
+    if (!kind && !res.ok) {
+      say('مش قادرين نقرا اللينك دلوقتي. حدّث الصفحة وجرّب تاني.', 'bad');
+      footEl.textContent = 'لو الكلام ده اتكرر، ابعت لصاحب الحساب صورة الشاشة دي.';
+      return;
+    }
+    linkGone(kind);
+  }).catch(function () {
+    say('مش قادرين نوصل للسيرفر دلوقتي.', 'bad');
+    footEl.textContent = 'اتأكد من النت وحدّث الصفحة. اللينك لسه شغال.';
+  });
+
+  formEl.addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (busy) return;
+    clearFieldErrors();
+    var fields = {
+      service: fService.value.trim(),
+      account: fAccount.value.trim(),
+      value: fValue.value.trim()
+    };
+    var bad = false;
+    if (!fields.service) { fieldError('service', 'اكتب اسم الخدمة.'); bad = true; }
+    if (!fields.account) { fieldError('account', 'اكتب اسم للمفتاح.'); bad = true; }
+    if (!fields.value) { fieldError('value', 'الصق المفتاح.'); bad = true; }
+    else if (fields.value.length < 8) { fieldError('value', 'المفتاح أقصر من 8 حروف. اتأكد إنك نسخته كامل.'); bad = true; }
+    else if (fields.value.length > 16384) { fieldError('value', 'المفتاح أطول من 16384 حرف. اتأكد إنك ملكّش حاجة زيادة معاه.'); bad = true; }
+    if (bad) { say('لسه فيه خانة محتاجة تصليح. شوف تحت الخانة.', 'bad'); return; }
+
+    busy = true;
+    submitEl.disabled = true;
+    submitEl.textContent = 'بنضيف…';
+    function done() { busy = false; submitEl.disabled = false; submitEl.textContent = 'أضف المفتاح'; }
+
+    DEPOSIT.submit(token, fields).then(function (res) {
+      done();
+      var receipt = '';
+      var body = res.body;
+      if (typeof body === 'string') receipt = body;
+      else {
+        var o = asObject(body);
+        if (o) receipt = o.receipt || o.id || o.uuid || '';
+      }
+
+      if (res.ok && receipt) {
+        /* Success: the value leaves the DOM here and is not kept anywhere. */
+        fValue.value = '';
+        fService.value = '';
+        fAccount.value = '';
+        if (session && session.deposited !== null) session.deposited = session.deposited + 1;
+        say('اتضاف المفتاح.', 'good');
+        facts([['رقم الإيصال', '<span class="receipt">' + String(receipt).replace(/[<>&]/g, '') + '</span>'],
+               ['اتضاف', session && session.deposited !== null ? String(session.deposited) + (session.ceiling !== null ? ' من ' + session.ceiling : '') : '—']]);
+        footEl.textContent = 'تقدر تضيف مفتاح تاني من نفس الصفحة. احتفظ برقم الإيصال ده.';
+        fService.focus();
+        return;
+      }
+
+      /* A failed add keeps what they typed: losing a long key to a blip is worse than holding it. */
+      var kind = failOf(res);
+      if (kind === 'need_both') {
+        fieldError('service', 'اكتب اسم الخدمة.'); fieldError('account', 'اكتب اسم للمفتاح.');
+        say('ناقص اسم الخدمة أو اسم المفتاح. شوف تحت الخانة.', 'bad');
+      } else if (kind === 'short') {
+        fieldError('value', 'المفتاح أقصر من 8 حروف. اتأكد إنك نسخته كامل.');
+        say('المفتاح ناقص. شوف تحت الخانة.', 'bad');
+      } else if (kind === 'long') {
+        fieldError('value', 'المفتاح أطول من 16384 حرف. اتأكد إنك ملكّش حاجة زيادة معاه.');
+        say('المفتاح أطول من المسموح. شوف تحت الخانة.', 'bad');
+      } else if (kind === 'no_value') {
+        fieldError('value', 'الصق المفتاح.');
+        say('خانة المفتاح فاضية. شوف تحت الخانة.', 'bad');
+      } else if (kind === 'expired' || kind === 'revoked' || kind === 'full' || kind === 'missing' || kind === 'unknown') {
+        linkGone(kind);
+        return;
+      } else {
+        say('مش قادرين نضيف المفتاح دلوقتي.', 'bad');
+        footEl.textContent = 'اللي كتبته لسه في الخانات. جرّب تاني.';
+      }
+    }).catch(function () {
+      done();
+      say('مش قادرين نوصل للسيرفر دلوقتي.', 'bad');
+      footEl.textContent = 'اللي كتبته لسه في الخانات. اتأكد من النت وجرّب تاني.';
+    });
+  });
+})();
+</script>
+<script>
+(function () {
+  var b = document.getElementById('menuBtn'), s = document.getElementById('sheet');
+  if (!b || !s) return;
+  b.addEventListener('click', function (e) { e.stopPropagation(); s.hidden = !s.hidden; });
+  s.addEventListener('click', function (e) { if (e.target === s) s.hidden = true; });
+  document.addEventListener('click', function () { s.hidden = true; });
+})();
+</script>
+</body>
+</html>

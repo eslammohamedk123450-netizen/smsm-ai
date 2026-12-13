@@ -93,13 +93,14 @@ const FORWARDERS = new Set(['invite', 'vault', 'vault-permission']);
 // /terms/ are read before signing in, /work/ is the public showcase with its own header and its own
 // way in. None of them carries the drawer, and each is named here so the exception is a decision.
 //
-// One page is standalone and still carries the drawer: /vault-handoff/ is opened by whoever was handed
+// Two pages are standalone and still carry the drawer: /vault-handoff/ and /vault-deposit/ are opened by
+// whoever holds a one-time token, so they look like the site
 // a one-time key, so it looks like the site, but it is deliberately not a row in the drawer - a menu
 // entry that lands everyone else on "this link is incomplete" is a dead end. Its drawer is still
 // checked against the canonical one below; only the row requirement is waived.
-const STANDALONE = new Set(['connect', 'link', 'privacy', 'terms', 'work', 'vault-handoff']);
+const STANDALONE = new Set(['connect', 'link', 'privacy', 'terms', 'work', 'vault-handoff', 'vault-deposit']);
 // Standalone pages that carry the canonical drawer and are checked for it, but have no row of their own.
-const DRAWER_WITHOUT_ROW = new Set(['vault-handoff']);
+const DRAWER_WITHOUT_ROW = new Set(['vault-handoff', 'vault-deposit']);
 
 // The door. / is where a stranger lands and where the sign-in redirect returns, so it carries the
 // chrome, but it is not somewhere the drawer sends the reader.
