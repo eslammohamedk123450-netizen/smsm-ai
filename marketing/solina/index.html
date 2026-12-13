@@ -215,6 +215,7 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
 .fineprint a{color:#5C403E;text-decoration:underline;text-underline-offset:2px}
 .whatline{font-size:15px;line-height:1.7;color:var(--ink);margin:0 0 8px;padding:0 var(--pad);text-align:left}
 </style>
+<script src="https://accounts.google.com/gsi/client?hl=ar"></script>
 </head>
 <body data-page="account">
 <div class="wrap">
@@ -258,6 +259,11 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
     key: 'sb_publishable_t5xrzZNN6Uj9zhhBLUYQVg_mj7qPjQL'
   };
   var BOT = 'solinassistantbot';
+
+  /* The Google client we own (Google Auth Platform -> Clients -> "Solina Web", in the
+     Suly-stor project), so the consent screen names our domain and not the project ref.
+     Not a secret. */
+  var GOOGLE_CLIENT_ID = '591891186654-dsr3uq0ikcr2selji9016bj97au1cp7u.apps.googleusercontent.com';  // replaced below
 
   var sb = window.supabase.createClient(CFG.url, CFG.key, {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' }
@@ -381,17 +387,54 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
       + '<p class="fineprint" id="inviteNote" dir="rtl" hidden></p>'
       + '<p class="fineprint" dir="rtl">بالمتابعة أنت توافق على <a href="https://suly.cloud/terms" target="_blank" rel="noopener">شروط الاستخدام</a> و<a href="https://suly.cloud/privacy" target="_blank" rel="noopener">سياسة الخصوصية</a>.</p>'
       + '</section>';
-    document.getElementById('googleBtn').addEventListener('click', function () {
-      /* The invite code rides on the return address, not only in this browser's storage: a person
-         who opens the link in a private window, or whose storage is cleared while Google is open,
-         still comes back with the code that ties their new account to the person who invited them.
-         That tie is the whole reason the link exists. */
-      var carried = parkedInvite() || inviteFromUrl();
-      var back = location.origin + location.pathname + (carried ? '?invite=' + encodeURIComponent(carried) : '');
-      sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: back } }).then(function (r) {
-        if (r && r.error) showNote('تعذّر بدء تسجيل الدخول. جرّب تاني.');
+    /* Google Identity Services, not a redirect. The page receives an ID token and Supabase turns it
+       into a normal session, so the invite code never has to be carried anywhere: it stays in this
+       tab's address bar and storage, and the admission check and invite accept that already run on
+       onAuthStateChange do exactly what they did before.
+       The old redirect flow is gone on purpose: its callback page lives on the functions domain,
+       which serves HTML as text/plain, so that path could not finish for anyone. */
+    (function mountGoogle() {
+      var host = document.getElementById('googleBtn');
+      if (!window.google || !google.accounts || !google.accounts.id) {
+        host.addEventListener('click', function () {
+          showNote('تعذّر بدء تسجيل الدخول. جرّب تاني.');
+        });
+        return;
+      }
+      google.accounts.id.initialize({
+        client_id: GOOGLE_CLIENT_ID,
+        ux_mode: 'popup',
+        auto_select: false,
+        cancel_on_tap_outside: true,
+        callback: function (response) {
+          if (!response || !response.credential) {
+            showNote('تعذّر بدء تسجيل الدخول. جرّب تاني.');
+            return;
+          }
+          sb.auth.signInWithIdToken({ provider: 'google', token: response.credential })
+            .then(function (r) {
+              if (r && r.error) showNote('تعذّر إتمام تسجيل الدخول. جرّب تاني.');
+            });
+        }
       });
-    });
+      /* Google's button is drawn transparent over the row we already have: the row keeps the design,
+         the click lands on Google's own button, and the row's overflow keeps Google's extra width
+         inside the card. Google ignores the width we ask for and renders at about the viewport
+         width, which is why it is clipped rather than sized.
+         THIS IS THE FRAGILE PART. If the row ever stops opening the popup, look here first: check
+         that the overlay still contains a div[role=button], that the row still clips it, and that
+         nothing above it has become a stacking context. The fallback is to drop the overlay and let
+         Google's button stand alone. */
+      host.style.position = 'relative';
+      host.style.overflow = 'hidden';
+      var overlay = document.createElement('div');
+      overlay.style.cssText = 'position:absolute;inset:0;opacity:0;';
+      host.appendChild(overlay);
+      google.accounts.id.renderButton(overlay, {
+        type: 'standard', theme: 'outline', size: 'large', text: 'continue_with',
+        shape: 'pill', logo_alignment: 'center', width: 300
+      });
+    })();
     checkInviteNote(document.getElementById('inviteNote'));
   }
 
