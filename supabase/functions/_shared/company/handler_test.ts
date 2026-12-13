@@ -1,4 +1,3 @@
-import { buildCompany } from "./roster.ts";
 import { buildDayView } from "./daybook.ts";
 import { handleCompanyRequest } from "./handler.ts";
 import type { CompanyStore, DepartmentRunner } from "./handler.ts";
