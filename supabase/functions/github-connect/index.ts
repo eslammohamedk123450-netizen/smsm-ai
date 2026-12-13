@@ -4,6 +4,7 @@
 // POST ?action=start_self  (no body)                                  -> { ok, url }
 // POST ?action=callback    { code, state, installation_id? }         -> { ok, login }
 // POST ?action=status      (no body)                                  -> { ok, connected, login }
+// POST ?action=scope       (no body)                                  -> { ok, selection, repositories }
 // POST ?action=disconnect  (no body)                                  -> { ok, ... }
 //
 // `start` redeems a single-use connect token minted for one person and one app, then sends the
@@ -26,10 +27,12 @@ import {
   CONNECT_CALLBACK_URL,
   deleteInstallation,
   exchangeCodeForToken,
+  listInstallationRepositories,
   readGithubApp,
   readGithubIdentity,
   readInstallationId,
   revokeUserToken,
+  type InstallationRepository,
 } from "../_shared/github_app.ts";
 
 const ALLOWED_METHODS = "POST, OPTIONS";
@@ -99,7 +102,7 @@ Deno.serve(async (request: Request) => {
   const action = new URL(request.url).searchParams.get("action") ?? "start";
   // The actions that identify the caller by token read nothing from the body, so an empty one is
   // not an error for them; a body that is present but unreadable still is.
-  const bodyless = action === "start_self" || action === "status" || action === "disconnect";
+  const bodyless = action === "start_self" || action === "status" || action === "disconnect" || action === "scope";
   const parsed = await readBody(request);
   if (!parsed && !bodyless) return json(400, { ok: false, reason: "bad_request" }, request);
   const body: Body = parsed ?? {};
@@ -191,6 +194,46 @@ Deno.serve(async (request: Request) => {
       connected: row?.connected === true,
       login: row?.login ?? null,
       installation_id: row?.installation_id ?? null,
+    }, request);
+  }
+
+  // What the app can actually reach, from GitHub. This is the one route any other surface should
+  // read an access claim from: the row we store says "connected" and nothing about repositories, so
+  // a caller that answers "you have access to X" any other way is guessing.
+  if (action === "scope") {
+    const userId = await callerUserId(request);
+    if (!userId) return json(401, { ok: false, reason: "unauthorized" }, request);
+
+    const { data: row, error: rowError } = await service.rpc("suly_github_connection_read", { p_user_id: userId });
+    if (rowError) return json(200, { ok: false, reason: "unavailable" }, request);
+    const connection = (Array.isArray(row) ? row[0] : row) as { connected?: boolean; installation_id?: string | null } | null;
+    if (connection?.connected !== true) return json(200, { ok: false, reason: "not_connected" }, request);
+    const installationId = typeof connection.installation_id === "string" ? connection.installation_id : "";
+    if (!installationId) return json(200, { ok: false, reason: "no_installation" }, request);
+
+    const config = await readGithubApp(service);
+    if (!config) return json(200, { ok: false, reason: "not_configured" }, request);
+
+    const scope = await listInstallationRepositories(config, installationId);
+    if (!scope) return json(200, { ok: false, reason: "request_failed" }, request);
+
+    const level = (permissions: InstallationRepository["permissions"]): string =>
+      permissions.admin ? "admin"
+        : permissions.maintain ? "maintain"
+          : permissions.push ? "write"
+            : permissions.triage ? "triage"
+              : permissions.pull ? "read"
+                : "none";
+
+    return json(200, {
+      ok: true,
+      selection: scope.selection,
+      repositories: scope.repositories.map((repository) => ({
+        full_name: repository.fullName,
+        private: repository.private,
+        level: level(repository.permissions),
+        permissions: repository.permissions,
+      })),
     }, request);
   }
 
