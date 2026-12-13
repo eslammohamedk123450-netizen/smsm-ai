@@ -4,6 +4,7 @@ import {
   buildPersonalContextBlocks,
   buildStatedFactsPrompt,
   buildUserIdentityPrompt,
+  isRoleName,
   cacheScopeForPersonalContext,
   MAX_STATED_FACTS,
   normalizeAccountName,
@@ -118,4 +119,21 @@ test("personal prompts cannot share a cached answer with another account", async
   // no personal context keeps the shared namespace it had before.
   assert.equal(cacheScopeForPersonalContext(buildPersonalContextBlocks(USER_A.name, USER_A.facts)), "user");
   assert.equal(cacheScopeForPersonalContext(buildPersonalContextBlocks(null, [])), "global");
+});
+
+test("a role word on the account is not a name, and is never a form of address", () => {
+  for (const role of ["Admin", "admin", "Owner", "User", "Test", "admin_test", "أدمن", "مستخدم", "مدير"]) {
+    assert.equal(isRoleName(role), true, `${role} is a role word`);
+    const prompt = buildUserIdentityPrompt(role);
+    assert.ok(prompt.includes("كلمة دور"), `${role} must be described as a role`);
+    assert.ok(!prompt.includes("نادِه بالاسم ده"), `${role} must never be offered as a name`);
+    assert.ok(prompt.includes("ما تناديهوش بالكلمة دي"), `${role} must be forbidden as a vocative`);
+    assert.ok(prompt.includes("وما تخترعش اسم"), "no invented name is allowed instead");
+  }
+  for (const name of ["سمسم", "إسلام", "Mona"]) {
+    assert.equal(isRoleName(name), false, `${name} is a name`);
+    assert.ok(buildUserIdentityPrompt(name).includes("نادِه بالاسم ده"));
+  }
+  assert.equal(isRoleName(""), true);
+  assert.equal(isRoleName(null), true);
 });
