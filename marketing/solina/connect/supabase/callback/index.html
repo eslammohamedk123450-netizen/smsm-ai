@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>سولينا · إتمام ربط Supabase</title>
+<style>
+  :root { --blue:#2563eb; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --ok:#0f9d58; --warn:#b45309; }
+  * { box-sizing: border-box; }
+  body {
+    margin:0; min-height:100vh;
+    font-family:"Segoe UI","Noto Kufi Arabic","Tahoma",system-ui,-apple-system,sans-serif;
+    color:var(--ink); background:linear-gradient(180deg,#e8f1ff 0%,#f7faff 45%,#fff 100%);
+    display:flex; align-items:center; justify-content:center; padding:32px 16px;
+  }
+  .card { width:100%; max-width:520px; background:#fff; border:1px solid var(--line); border-radius:18px;
+          padding:32px 28px; box-shadow:0 18px 40px -28px rgba(15,23,42,.35); }
+  .brand { display:flex; align-items:center; gap:10px; margin-bottom:22px; }
+  .mark { width:34px; height:34px; display:block; }
+  .name { font-weight:700; font-size:17px; }
+  h1 { font-size:20px; margin:0 0 10px; }
+  p { margin:0 0 12px; color:var(--muted); line-height:1.7; font-size:15px; }
+  .state { margin-top:18px; padding:14px 16px; border-radius:12px; font-size:15px; line-height:1.6; }
+  .state.work { background:#eff6ff; color:#1e3a8a; }
+  .state.bad { background:#fff7ed; color:var(--warn); }
+  .state.good { background:#ecfdf5; color:#065f46; }
+  .foot { margin-top:22px; font-size:13px; color:#94a3b8; }
+  .bar { height:4px; border-radius:4px; background:var(--line); overflow:hidden; margin-top:14px; display:none; }
+  .bar i { display:block; height:100%; width:40%; background:var(--blue); border-radius:4px;
+           animation:slide 1.1s ease-in-out infinite; }
+  button { width:100%; margin-top:14px; padding:13px 16px; border-radius:12px; border:0;
+           background:var(--blue); color:#fff; font-size:16px; font-weight:600; cursor:pointer;
+           font-family:inherit; }
+  button:disabled { opacity:.6; cursor:default; }
+  code { background:#f1f5f9; padding:2px 6px; border-radius:6px; font-size:13px; }
+  @keyframes slide { 0%{transform:translateX(-60%)} 100%{transform:translateX(240%)} }
+</style>
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+</head>
+<body>
+<main class="card">
+  <div class="brand"><img class="mark" src="/icons/icon-192.png" alt="سولينا" width="34" height="34"><div class="name">سولينا</div></div>
+  <h1>بنكمّل ربط Supabase</h1>
+  <p>رجعت من Supabase. بنأكد الإذن وبنخزّنه في مكانه الآمن، وبعدها هترجع لسولينا.</p>
+  <div class="bar" id="bar"><i></i></div>
+  <div class="state work" id="state" role="status" aria-live="polite">بنتأكد من الإذن…</div>
+  <div class="foot">صفحة سولينا هي اللي بتقولك إن الربط تم، مش الصفحة دي.</div>
+</main>
+<script>
+(function () {
+  var ENDPOINT = "https://razvryvazmqvvqkzetuo.supabase.co/functions/v1/supabase-connect?action=callback";
+  var DONE = "https://solina.suly.cloud/connect/done/";
+  var state = document.getElementById("state");
+  var bar = document.getElementById("bar");
+  function say(text, kind) { state.textContent = text; state.className = "state " + (kind || "work"); }
+  function stop() { bar.style.display = "none"; }
+  var params = new URLSearchParams(window.location.search);
+  var code = (params.get("code") || "").trim();
+  var stateValue = (params.get("state") || "").trim();
+  if (!stateValue) {
+    say("رجعت من GitHub من غير علامة الطلب بتاعنا، فمش هكمل. ابدأ الربط من صفحة سولينا تاني.", "bad");
+    return;
+  }
+  if (!code) {
+    /* Supabase sends error=access_denied and the state when the person cancels on its consent
+       screen. That is a choice, not a failure, so it gets its own sentence. */
+    if ((params.get("error") || "") === "access_denied") {
+      say("إنت لغيت الموافقة في Supabase، فمفيش ربط تم. تقدر تجرب تاني وقت ما تحب.", "bad");
+      return;
+    }
+    say("Supabase رجّعك من غير إذن الدخول، فمفيش ربط تم. ابدأ من صفحة سولينا تاني ووافق على الصلاحيات.", "bad");
+    return;
+  }
+  bar.style.display = "block";
+  var done = false;
+  var timer = setTimeout(function () {
+    if (done) return;
+    done = true; stop();
+    say("السيرفر اتأخر في الرد، والربط ممكن يكون تم. افتح سولينا واسألها عن حالة GitHub قبل ما تجرّب تاني.", "bad");
+  }, 15000);
+
+  fetch(ENDPOINT, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: code, state: stateValue })
+  }).then(function (response) {
+    return response.json();
+  }).then(function (body) {
+    if (done) return;
+    done = true; clearTimeout(timer); stop();
+    if (body && body.ok === true) {
+      say("تم. راجع صفحة سولينا وهيأكدلك حالة الربط من عندها.", "good");
+      window.location.replace(DONE);
+      return;
+    }
+    var reason = (body && body.reason) || "unavailable";
+    var words = {
+      unknown: "علامة الطلب دي مش معروفة عندنا، فمش هكمل ربط. ابدأ من صفحة سولينا تاني.",
+      used: "علامة الطلب دي اتستخدمت قبل كده. ابدأ من صفحة سولينا تاني.",
+      expired: "علامة الطلب دي انتهت صلاحيتها. ابدأ من صفحة سولينا تاني.",
+      authorization_missing: "Supabase رجّعك من غير إذن الدخول، فمفيش ربط تم.",
+      exchange_failed: "Supabase رفض تبديل الكود، فمفيش ربط تم. جرّب تاني.",
+      not_configured: "ربط Supabase لسه مش متجهّز عندنا.",
+      store_failed: "الإذن اتاخد من Supabase بس مقدرتش أخزّنه، فجرّب تربط تاني.",
+      unavailable: "حصلت مشكلة عندنا وإحنا بنكمّل الربط. جرّب تاني بعد شوية."
+    };
+    say(words[reason] || words.unavailable, "bad");
+  }).catch(function () {
+    if (done) return;
+    done = true; clearTimeout(timer); stop();
+    say("مش قادر أوصل للسيرفر دلوقتي. اتأكد من النت وجرّب تاني.", "bad");
+  });
+})();
+</script>
+</body>
+</html>

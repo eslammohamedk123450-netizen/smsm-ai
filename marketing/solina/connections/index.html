@@ -1079,6 +1079,15 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
       });
     });
 
+    Array.prototype.forEach.call(root.querySelectorAll('[data-supabase]'), function (el) {
+      el.addEventListener('click', function () { connectSupabase(); });
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-supabasefask]'), function (el) {
+      el.addEventListener('click', function () { S.svcConfirm = el.getAttribute('data-supabasefask'); renderConnectionsPage(); });
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-supabaseunlink]'), function (el) {
+      el.addEventListener('click', function () { disconnectSupabase(); });
+    });
     Array.prototype.forEach.call(root.querySelectorAll('[data-service]'), function (el) {
       el.addEventListener('click', function () { connectService(el.getAttribute('data-service')); });
     });
@@ -2035,13 +2044,14 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
     gmail: 'Gmail',
     googledrive: 'Google Drive',
     github: 'GitHub',
+    supabase: 'Supabase',
     googlecalendar: 'Google Calendar'
   };
   /* The page shows every service the app can connect, one row each, because "which of them is on"
      is the question it exists to answer. The function reports these four toolkits; a service the
      server does not offer cannot appear here, so the list cannot promise YouTube or anything else
      the app has no connector for. */
-  var SERVICE_ORDER = ['gmail', 'googledrive', 'googlecalendar', 'github'];
+  var SERVICE_ORDER = ['gmail', 'googledrive', 'googlecalendar', 'github', 'supabase'];
 
   /* What a row says, and what it offers, follow from the same two fields the function returns:
      whether an account exists at all, and whether that account is active. */
@@ -2061,9 +2071,12 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
     /* GitHub's three actions go to our own function; the Google ones still go through the connected
        apps service. The attribute names carry which, so the wiring does not guess. */
     var gh = key === 'github';
-    var attr = gh ? 'data-github' : 'data-service';
-    var fask = gh ? 'data-githubfask' : 'data-svcfask';
-    var unlink = gh ? 'data-githubunlink' : 'data-svcunlink';
+    /* Supabase is the second service of ours: its row, its connect and its disconnect go to
+       supabase-connect, never to the connected apps service. */
+    var sbx = key === 'supabase';
+    var attr = gh ? 'data-github' : (sbx ? 'data-supabase' : 'data-service');
+    var fask = gh ? 'data-githubfask' : (sbx ? 'data-supabasefask' : 'data-svcfask');
+    var unlink = gh ? 'data-githubunlink' : (sbx ? 'data-supabaseunlink' : 'data-svcunlink');
     var act;
     if (S.svcConfirm === key) {
       act = '<button class="danger" ' + unlink + '="' + esc(key) + '">تأكيد الفصل</button>'
@@ -2209,6 +2222,64 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
     });
   }
 
+  /* Supabase is ours as well: a button, our own OAuth app, and the person's consent screen. The
+     function reads the caller from their session, so nothing here mints or carries an id. */
+  function supabaseCall(action) {
+    return sb.auth.getSession().then(function (r) {
+      var live = r && r.data ? r.data.session : null;
+      if (!live || !live.access_token) throw noSession();
+      return fetch(CFG.url + '/functions/v1/supabase-connect?action=' + action, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + live.access_token,
+          'apikey': CFG.key
+        },
+        body: '{}'
+      }).then(function (res) {
+        if (res.status === 401) throw noSession();
+        return res.json().catch(function () { return {}; });
+      });
+    });
+  }
+
+  /* null is "we could not ask", which is not "not connected". */
+  function loadSupabaseState() {
+    return supabaseCall('status').then(function (b) {
+      if (!b || b.ok !== true) return { unknown: true };
+      return { connected: b.connected === true, id: b.connected === true ? 'supabase' : null, own: true };
+    }).catch(function () { return { unknown: true }; });
+  }
+
+  function connectSupabase() {
+    S.svcBusy = true; S.note = null; refreshServicesView();
+    supabaseCall('start_self').then(function (b) {
+      S.svcBusy = false;
+      if (b && b.ok === true && typeof b.url === 'string' && b.url) { location.href = b.url; return; }
+      S.note = b && b.reason === 'not_configured'
+        ? 'ربط Supabase لسه مش متجهّز عندنا. قول لسولينا وهيظبطه.'
+        : 'مش قادر أبدأ ربط Supabase دلوقتي. جرّب تاني.';
+      S.noteAt = 'contact'; refreshServicesView();
+    }).catch(function () {
+      S.svcBusy = false;
+      S.note = 'مش قادر أبدأ ربط Supabase دلوقتي. جرّب تاني.'; S.noteAt = 'contact'; refreshServicesView();
+    });
+  }
+
+  function disconnectSupabase() {
+    S.svcConfirm = null; S.svcBusy = true; refreshServicesView();
+    supabaseCall('disconnect').then(function (b) {
+      S.svcBusy = false;
+      if (!b || b.ok !== true) {
+        S.note = 'مش قادر أفصل Supabase دلوقتي. جرّب تاني.'; S.noteAt = 'contact'; refreshServicesView(); return;
+      }
+      S.note = 'اتفصل Supabase.'; S.noteAt = 'contact'; reload();
+    }).catch(function () {
+      S.svcBusy = false;
+      S.note = 'مش قادر أفصل Supabase دلوقتي. جرّب تاني.'; S.noteAt = 'contact'; refreshServicesView();
+    });
+  }
+
   function connectService(key) {
     S.svcBusy = true; S.note = null; renderAccount();
     serviceCall({ action: 'connect', toolkit: key }).then(function (body) {
@@ -2316,10 +2387,10 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
     var toolkits = serviceCall({ action: 'status' }).then(function (body) {
       return (body && body.service_ready === true && body.toolkits) ? body.toolkits : null;
     });
-    Promise.all([toolkits, loadGithubState()]).then(function (res) {
+    Promise.all([toolkits, loadGithubState(), loadSupabaseState()]).then(function (res) {
       S.servicesBusy = false;
       var map = res[0];
-      if (map) { delete map.github; map.github = res[1]; }
+      if (map) { delete map.github; map.github = res[1]; map.supabase = res[2]; }
       S.services = map;
       S.svcFail = map ? null : 'failed';
       renderConnectionsPage();
