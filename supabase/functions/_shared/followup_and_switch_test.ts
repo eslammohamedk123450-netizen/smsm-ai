@@ -26,3 +26,12 @@ Deno.test("a short follow-up keeps the thread's tools, a new topic does not", ()
   assert(rule.includes("words.length > 8"), "a long message never inherits the last turn's tools");
   assert(rule.includes("المفروض"), "his «المفروض كده اتصل» is a continuation");
 });
+
+Deno.test("no answer sends him to an agent-mode button that the app does not have", async () => {
+  const { getSulyProductAnswer } = await import("./identity_context.ts");
+  for (const question of ["فين وضع الوكيل", "ازاي تفعيل وضع الوكيل", "يعني ايه وضع الوكيل"]) {
+    const answer = getSulyProductAnswer(question) ?? "";
+    if (answer.includes("زر «وكيل»")) throw new Error(`still names a button: ${answer}`);
+    if (!answer.includes("مفيش زرار")) throw new Error(`must say there is no switch: ${answer}`);
+  }
+});

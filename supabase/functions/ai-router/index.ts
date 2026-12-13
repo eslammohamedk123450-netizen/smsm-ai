@@ -4157,6 +4157,11 @@ async function handleRequest(req: Request): Promise<Response> {
     // the first read out of the evidence. After the first read lands with something in it, the read
     // tools for that service leave the surface and the answer is composed from what she already has.
     let mailboxReadLanded = false;
+    // True once this turn is answered by the rows themselves. It keeps the two notes that judge a
+    // model's draft off a list the model did not write: on 13 Dec 01:23 a correct five-email answer
+    // carried «الإجابة دي ما اتراجعتش مراجعة مستقلة» and «النتيجة كانت أطول من المساحة المتاحة» under
+    // it, and both sentences were ours, not the mail's.
+    let answerIsTheRows = false;
     let evidenceTruncated = false;
     // Dates are what make a "freshest source" instruction bite, so the post-tool
     // prompt gets an explicit newest-first digest instead of a vague preference.
@@ -4931,6 +4936,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       return value ?? null;
     };
     const execute = async (tool: string, input: Record<string, unknown>): Promise<unknown> => {
+      // Removing a tool from the surface is a suggestion; this is the rule. A model that repeats a read
+      // it already made used to run it: on 13 Dec 01:23 gmail.unread ran right after the connector read
+      // of the same mailbox and returned 178,904 characters of unread mail, which cut the evidence.
+      if (mailboxReadLanded && sameServiceReadTool(tool, connectorRequest?.toolkit ?? null)) {
+        throw new Error(`tool_read_already_ran:${tool}`);
+      }
       const registeredTool = getRegisteredTool(tool);
       // A skill name is not in the built-in registry. It is resolved by id inside
       // executeToolImplementation, which validates the skill's own schema and hands it to runSkill, so
@@ -5514,7 +5525,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // evidence there, and on 13 Dec it rejected the composed paragraph on a mail question and
         // withheld the whole turn. The honesty guards and the machinery filter still run on it below;
         // what is skipped is one model reading a list it cannot improve.
-        const answerIsTheRows = connectorReadCompleted && !!connectorReadAnswer && !operationalReply;
+        answerIsTheRows = connectorReadCompleted && !!connectorReadAnswer && !operationalReply;
         const skipModelReview = freshnessPreRetry || answerIsTheRows;
         freshnessPreRetry = false;
         reviewPassUsed = reviewAttempt + 1;
@@ -5997,7 +6008,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       content = WITHHELD_TEXT;
     }
     if (!agentCancellationObserved) {
-      const notes = honestyNotes({ reviewUnavailable: reviewUnavailable && withheldBy === null, entries: agentEvidence, truncated: evidenceTruncated && !servedFromConnectorRows });
+      const notes = honestyNotes({
+        reviewUnavailable: reviewUnavailable && withheldBy === null && !answerIsTheRows,
+        entries: agentEvidence,
+        truncated: evidenceTruncated && !servedFromConnectorRows && !answerIsTheRows,
+      });
       if (notes.length > 0) content = `${content.trimEnd()}\n\n${notes.join("\n")}`;
     }
     const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, selected?.model.id ?? null, content, {

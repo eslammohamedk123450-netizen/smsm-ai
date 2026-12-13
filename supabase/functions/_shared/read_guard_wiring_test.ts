@@ -20,3 +20,13 @@ Deno.test("one read cannot take the whole evidence budget", () => {
   const calls = SOURCE.match(/boundEvidenceResult\([^)]*SINGLE_READ_CHAR_LIMIT\)/g) ?? [];
   assert(calls.length === 2, `both evidence paths pass the single-read bound, found ${calls.length}`);
 });
+
+Deno.test("a read that already ran cannot run again, whatever the surface says", () => {
+  assert(SOURCE.includes("if (mailboxReadLanded && sameServiceReadTool(tool, connectorRequest?.toolkit ?? null))"), "the execute path refuses a second read");
+  assert(SOURCE.includes("tool_read_already_ran:"), "and the refusal names itself");
+});
+
+Deno.test("a composed answer carries neither the review note nor the truncation note", () => {
+  assert(SOURCE.includes("reviewUnavailable: reviewUnavailable && withheldBy === null && !answerIsTheRows"), "the review note is off for the rows");
+  assert(SOURCE.includes("truncated: evidenceTruncated && !servedFromConnectorRows && !answerIsTheRows"), "and so is the truncation note");
+});

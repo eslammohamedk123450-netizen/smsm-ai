@@ -122,8 +122,13 @@ export function getSulyProductAnswer(text: string): string | null {
   if (!mentionsAgent) return null;
   const asksHow = /(?:ازاي|إزاي|كيف|كيفية|أين|فين|مكان|how|where|enable|activate|turn\s+on|تفعيل|تشغيل|أفعل|افعل)/iu.test(normalized);
   const asksWhat = /(?:يعني\s+(?:ايه|إيه)|ما\s+هو|ماهو|اشرح|what\s+is|explain)/iu.test(normalized);
-  if (asksHow) return "لتفعيل وضع الوكيل في سولينا، اضغط زر «وكيل» ✨ الموجود في شريط كتابة الرسالة بجوار زر +. سيتحول الزر إلى الحالة النشطة، وسيُرسل طلبك التالي عبر وضع الوكيل. لإيقافه اضغط الزر مرة أخرى.";
-  if (asksWhat) return "وضع الوكيل هو نمط التنفيذ في سولينا للمهام التي تحتاج إلى تخطيط وعدة خطوات واستخدام الأدوات المتاحة. فعّله من زر «وكيل» ✨ بجوار زر + في شريط كتابة الرسالة قبل إرسال المهمة. سأستخدم فقط الأدوات والصلاحيات المتاحة فعليًا، وسأوضح لك النتيجة وما تعذّر تنفيذه.";
+  // There is no agent-mode button. Both answers used to send him to one: «زر «وكيل» ✨ بجوار زر + في
+  // شريط كتابة الرسالة». The composer has no such control - ChatComposer takes onSend, disabled,
+  // isStreaming, onCancel and basicMode, and every screen sends execution_mode "auto" - so on 13 Dec he
+  // was told to look for a switch that does not exist and asked twice where it was. What is true is
+  // that the router decides per message whether a task needs tools.
+  if (asksHow) return "مفيش زرار بتشغّله. سولينا بتقرر لوحدها لكل رسالة: لو الطلب محتاج خطوات أو أدوات أنا بنفّذه على طول، ولو محتاج منك حاجة بقولها لك في سطر. ابعت طلبك زي ما هو وأنا أتصرف.";
+  if (asksWhat) return "وضع الوكيل هو إن سولينا تنفّذ المهمة بنفسها: تخطّط، وتستخدم الأدوات والصلاحيات المتاحة فعليًا، وتقولك النتيجة وإيه اللي ما اتعملش. مفيش زرار ليه — بيدخل لوحده لما الطلب يحتاجه، فابعت المهمة زي ما هي.";
   return null;
 }
 
