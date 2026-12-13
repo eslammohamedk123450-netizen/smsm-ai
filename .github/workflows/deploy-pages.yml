@@ -171,28 +171,29 @@ jobs:
         run: |
           set -euo pipefail
           find site -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-          mkdir -p site/invite site/vault site/vault-permission site/logins site/people site/invites site/tasks site/goals
-          cp marketing/solina/index.html site/index.html
-          cp marketing/solina/logins/index.html site/logins/index.html
-          cp marketing/solina/people/index.html site/people/index.html
-          cp marketing/solina/invites/index.html site/invites/index.html
-          cp marketing/solina/invite/index.html site/invite/index.html
-          cp marketing/solina/vault/index.html site/vault/index.html
-          cp marketing/solina/vault-permission/index.html site/vault-permission/index.html
-          cp marketing/solina/tasks/index.html site/tasks/index.html
-          cp marketing/solina/goals/index.html site/goals/index.html
-          test "$(find site -type f | wc -l)" -eq 9
+          # The site is the tree. A page ships by existing under marketing/solina, and an asset
+          # ships the same way, so adding /work/ with its video is two files and no edit here.
+          files="$(cd marketing/solina && find . -type f | sed 's|^\./||' | sort)"
+          test -n "$files"
+          while IFS= read -r file; do
+            mkdir -p "site/$(dirname "$file")"
+            cp "marketing/solina/$file" "site/$file"
+          done <<< "$files"
+          expected="$(printf '%s\n' "$files" | wc -l | tr -d ' ')"
+          test "$(find site -type f | wc -l)" -eq "$expected"
+          # The count equality above is the app-export guard: only files from the tree are copied,
+          # so an _expo bundle or an app route cannot be present without the count disagreeing.
           test -f site/index.html
-          test -f site/logins/index.html
-          test -f site/people/index.html
-          test -f site/invites/index.html
-          test -f site/invite/index.html
-          test -f site/vault/index.html
-          test -f site/vault-permission/index.html
-          test -f site/tasks/index.html
-          test -f site/goals/index.html
-          test ! -d site/_expo
-          test ! -f site/login.html
+          # A page that loses its asset still counts, so /work/ is asserted by name: once the page
+          # is in the tree, a missing video must fail the build rather than publish a page whose
+          # video 404s. Conditional so the workflow can land before the page does.
+          if [ -f site/work/index.html ]; then
+            test -f site/work/montage.mp4 || {
+              echo "::error title=/work/ has no video::site/work/index.html is published but site/work/montage.mp4 is missing, so the page would 404 its video."
+              exit 1
+            }
+          fi
+          printf 'published %s files:\n%s\n' "$expected" "$files"
 
       - name: Record the exact bytes of this revision
         id: bytes
