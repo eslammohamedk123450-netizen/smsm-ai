@@ -199,7 +199,7 @@ export async function handleCompanyRequest(input: {
     const inlineKey = normalizeIdempotencyKey(body.idempotencyKey);
     const inlineId = inlineKey ? await taskIdForKey(inlineKey) : "";
     if (inlineId) {
-      const known = (await store.listTasks(userId, 50)).find((candidate) => candidate.id === inlineId);
+      const known = (await store.listTasks(userId, company.id, 50)).find((candidate) => candidate.id === inlineId);
       if (known) return { status: 200, body: { task: known } };
     }
 
