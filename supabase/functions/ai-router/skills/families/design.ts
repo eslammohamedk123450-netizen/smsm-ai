@@ -14,14 +14,20 @@ const SVG_MIME = "image/svg+xml";
 const safeName = (s: string, fallback: string) => (s.replace(/[\\/:*?"<>|\n\r\t]/g, " ").trim().slice(0, 60) || fallback);
 
 
-
-const INFOGRAPHIC_PROMPT = (text: string) =>
+export const INFOGRAPHIC_PROMPT = (text: string) =>
   "أنت مصمم إنفوجرافيك. حوّل طلب المستخدم التالي إلى JSON داخل كتلة ```json واحدة فقط وبلا أي شرح خارجها.\n" +
   "اختر الشكل الأنسب من هذه الأشكال الثلاثة:\n" +
   '1) رسم بياني: {"kind":"chart","title":"العنوان","chart":{"type":"bar","labels":["أ","ب"],"datasets":[{"label":"السلسلة","data":[1,2]}]}}\n' +
   "   والنوع type واحد من: bar أو line أو pie أو doughnut.\n" +
   '2) بطاقات أرقام: {"kind":"stats","title":"العنوان","items":[{"value":"95%","label":"الوصف","note":"توضيح اختياري"}]}\n' +
   '3) خطوات أو مراحل: {"kind":"steps","title":"العنوان","steps":[{"title":"المرحلة","text":"الوصف"}]}\n' +
+  "اختيار نوع الرسم: المقارنة بين فئات = أعمدة (bar). التغير مع الوقت = خط (line). " +
+  "النصيب من الكل = pie أو doughnut فقط لو الأجزاء 5 أو أقل، وإلا أعمدة. " +
+  "ترتيب الفروع أو الفئات = أعمدة مرتّبة من الأكبر للأصغر.\n" +
+  "قواعد الرسم: محور بقيمة ووحدة مكتوبة (جنيه، %، عدد)، ولا تبدأ المحور من غير الصفر لو ده يوهم بفرق أكبر من الحقيقة، " +
+  "ورسم واحد لسؤال واحد، ومن غير مؤثرات ثلاثية الأبعاد.\n" +
+  "لو الطلب لوحة متابعة: من 3 إلى 6 بطاقات أرقام في الأعلى، كل رقم معه خط أساس يقارن بيه (الشهر اللي فات أو المستهدف)، " +
+  "وتحتها رسم واحد لكل سؤال، والفلاتر فوق الرسوم مش جانبها.\n" +
   "القواعد: العربية الفصحى، من 3 إلى 6 عناصر، والأرقام من نص المستخدم فقط ولا تخترع أرقاماً غير موجودة.\n" +
   "طلب المستخدم:\n«" + text + "»";
 
@@ -151,20 +157,4 @@ export const DESIGN_SKILLS: SkillSpec[] = [
 ];
 
 /** Catalogued but not registered: the website builder is a staged job behind a consent-and-price gate. */
-export const DESIGN_CATALOG_ONLY: SkillSpec[] = [
-  {
-    id: "design.website",
-    title: "بناء موقع",
-    family: "design",
-    description: "يبني صفحة موقع من وصف المستخدم.",
-    runner: "job",
-    effect: "read",
-    props: { text: str("وصف الموقع") },
-    required: ["text"],
-    priceKey: "website",
-    source: "supabase/functions/site-builder/index.ts (975 lines) + agent/bridge.ts#build_website",
-    status: "needs_adaptation",
-    needs: ["site_builder_jobs table", "preview + publish storage paths", "the consent-and-price gate in bridge.ts"],
-    notes: "Studio served this inside the chat with a quoted price, a consent gate and a 100s abort. Porting it without that gate would charge and publish unasked.",
-  },
-];
+

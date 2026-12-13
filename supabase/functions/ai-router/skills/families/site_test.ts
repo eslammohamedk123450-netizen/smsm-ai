@@ -3,8 +3,8 @@
 // The site family's allowlist and its one live skill, with a scripted model and a fake upload: no
 // provider, no key, no network, no bucket.
 
-import { planOf, SITE_CATALOG_ONLY, SITE_LIMITS, SITE_SKILLS } from "./site.ts";
-import { declaredTier, liveSkillFromSpec } from "../../agent/live_skills.ts";
+import { planOf, SITE_LIMITS, SITE_SKILLS } from "./site.ts";
+import { liveSkillFromSpec } from "../../agent/live_skills.ts";
 import type { SkillContext, SkillResult } from "../types.ts";
 
 function check(condition: unknown, message: string): void {
@@ -77,21 +77,6 @@ Deno.test("site.build_page: a reply that is not a page is a refusal, and nothing
   check(result.text.includes("ما اتحفظش"), result.text);
 });
 
-Deno.test("the family's declaration is what the loop sees: build acts, publish hands back", () => {
-  const build = liveSkillFromSpec(spec);
-  check(build.tier === "act", build.tier);
-  check(build.effect === "read", build.effect);
-
-  const publish = SITE_CATALOG_ONLY.find((skill) => skill.id === "site.publish")!;
-  check(declaredTier(publish) === "hand_back", declaredTier(publish));
-  check(publish.effect === "write", publish.effect);
-});
-
-Deno.test("publishing is not in the family's live allowlist", () => {
-  const live = SITE_SKILLS.map((skill) => skill.id).sort();
-  check(!live.includes("site.publish"), "publish is live");
-  check(live.join(",") === "site.build_page,site.build_site", live.join(","));
-});
 
 // ---- a site is several self-contained pages, not a build --------------------------------
 

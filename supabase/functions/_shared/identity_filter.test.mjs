@@ -46,7 +46,7 @@ test("a product question is answered from the site's own line, never invented", 
 });
 
 test("she is the person's assistant, and the company is what she knows", () => {
-  assert.ok(identityAnswer().startsWith("أنا سولينا، مساعدك"));
+  assert.ok(identityAnswer().startsWith("أنا سولينا، مساعدتك"));
   assert.ok(!identityAnswer().includes("مساعدة"));
   assert.ok(assistantAnswer().includes("مساعدك"));
   assert.ok(assistantAnswer().includes("مش بوت شركة"));

@@ -44,6 +44,7 @@ export const MONTAGE_SKILLS: SkillSpec[] = [
     effect: "read",
     props: {
       title: str("عنوان الفيلم"),
+      target_seconds: { type: "number", description: "المدة المستهدفة بالثواني، إن حددها المستخدم." },
       timeline: arr("المقاطع بالترتيب", {
         type: "object",
         required: ["type", "file", "seconds"],
@@ -51,6 +52,7 @@ export const MONTAGE_SKILLS: SkillSpec[] = [
           type: str("video أو image"),
           file: str("اسم الملف"),
           seconds: { type: "number", description: "مدة المقطع بالثواني" },
+          caption: str("النص المكتوب على المقطع، إن وُجد"),
         },
       }),
     },
@@ -60,6 +62,33 @@ export const MONTAGE_SKILLS: SkillSpec[] = [
     status: "ported",
     run: async (input) => {
       const plan = planMontage(input as MontagePlanInput);
+      // Two rules from the upstream video-animatic linter that this plan model can actually enforce.
+      // Its other checks need layers, colours and flash events we do not carry: contrast (4.5:1) and
+      // flashes per second (WCAG 2.3.1) cannot be judged from a list of clips and durations, and a
+      // rule that cannot run is not a rule.
+      //
+      // A caption needs time to be read: Arabic reads at about twelve characters a second on screen,
+      // so a caption longer than that per second leaves before anyone finishes it.
+      const timeline = Array.isArray(input.timeline) ? input.timeline as Array<Record<string, unknown>> : [];
+      for (const shot of timeline) {
+        const caption = typeof shot.caption === "string" ? shot.caption.trim() : "";
+        if (!caption) continue;
+        const seconds = Number(shot.seconds);
+        if (!Number.isFinite(seconds) || seconds <= 0) continue;
+        const needed = Math.ceil(caption.length / 12);
+        if (needed > seconds) {
+          plan.problems.push(
+            `النص على ${String(shot.file ?? "المقطع")} محتاج ${needed} ثانية عشان يتقرأ، والمقطع ${seconds} ثانية بس.`,
+          );
+        }
+      }
+      // A film that runs past its target is a planning mistake, not a taste question.
+      const target = Number(input.target_seconds);
+      if (Number.isFinite(target) && target > 0 && plan.seconds > target * 1.1) {
+        plan.problems.push(
+          `المدة النهائية ${plan.seconds} ثانية أطول من المستهدف ${target} ثانية. اختصر المقاطع أو ارفع المستهدف.`,
+        );
+      }
       if (plan.problems.length) {
         return fail(`الخطة لا تصلح للتنفيذ: ${plan.problems.join(" ")}`, "invalid_plan");
       }
@@ -73,27 +102,4 @@ export const MONTAGE_SKILLS: SkillSpec[] = [
 ];
 
 /** Catalogued but not registered until the queue and the Daytona key exist on this account. */
-export const MONTAGE_CATALOG_ONLY: SkillSpec[] = [
-  {
-    id: "montage.render",
-    title: "تنفيذ مونتاج",
-    family: "montage",
-    description: "ينفّذ مونتاج فيديو حقيقياً على Daytona ويعيد رابط MP4.",
-    runner: "job",
-    effect: "read",
-    props: {
-      title: str("عنوان الفيلم"),
-      timeline: arr("المقاطع", { type: "object" }),
-    },
-    required: ["timeline"],
-    priceKey: "montage",
-    source: "supabase/functions/montage/index.ts + montage-worker/index.ts + _shared/montage/*",
-    status: "needs_adaptation",
-    needs: [
-      "DAYTONA_API_KEY for the account that holds the suly-montage-v1 snapshot (Polt's account today)",
-      "a montage_jobs queue on this project's credit model (Studio used profiles.credit_balance)",
-      "the montage + montage-worker functions deployed",
-    ],
-    notes: "Renderer code is ported verbatim and type-checked; only the queue and the charge are missing. A render is minutes long, so it must not run inside a request.",
-  },
-];
+

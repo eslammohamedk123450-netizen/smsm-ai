@@ -451,29 +451,4 @@ export const MEDIA_SKILLS: SkillSpec[] = [
  * to pay for seconds of rendered video - so it is listed with what it needs and runs nothing. The
  * planner never sees it; the catalog shows it greyed with the plain reason.
  */
-export const MEDIA_CATALOG_ONLY: SkillSpec[] = [
-  {
-    id: "media.video_generate",
-    title: "توليد فيديو",
-    family: "media",
-    description:
-      "تولّد فيديو قصير من وصف المستخدم أو من صورة. محتاجة مزوّد فيديو مدفوع وميزانية معلومة قبل التنفيذ.",
-    runner: "job",
-    effect: "read",
-    tier: "act",
-    props: {
-      prompt: str("وصف الفيديو المطلوب"),
-      seconds: { type: "integer", description: "مدة الفيديو بالثواني" },
-    },
-    required: ["prompt"],
-    priceKey: "video_standard",
-    source: "supabase/functions/generation-worker/index.ts (Studio video path)",
-    status: "needs_adaptation",
-    needs: [
-      "a video provider account and a budget per render, chosen by the owner",
-      "a queue for renders of a minute or more, so a chat turn never waits on one",
-    ],
-    notes:
-      "The provider offers video models on the same account that answers for images, but a render costs money per second and takes minutes. That is the owner's decision, not a lane's.",
-  },
-];
+

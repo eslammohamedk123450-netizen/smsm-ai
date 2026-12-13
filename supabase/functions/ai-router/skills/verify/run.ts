@@ -81,25 +81,34 @@ function parseJunit(xml: string): Case[] {
   return cases;
 }
 
-/** The family lanes keep their tests beside the family they prove, not in `tests/`. They count for
- *  the gate exactly like `tests/` does: a test named `<id>: ...` registers that skill. */
-const LANE_TEST_FILES = [
-  "families/github_test.ts",
-  "families/content.test.ts",
-  "families/site_test.ts",
-  "families/integrations_test.ts",
-  "gmail/gmail.test.ts",
-  "gmail/reads.test.ts",
-  "gmail/reads2.test.ts",
-  "gmail/wiring.test.ts",
-];
+/**
+ * Every test file in the skills tree runs, found by walking it, not by a hand-written list.
+ *
+ * The list this replaces had eight names and quietly missed two real test files (gmail/connect and
+ * gmail/shapes), so thirteen tests counted for nothing at registration. A list that must be
+ * remembered is a list that will be wrong; the glob cannot forget.
+ */
+const TEST_FILE_PATTERN = /(?:\.test|_test)\.ts$/;
+const TEST_FILE_SKIP = new Set(["node_modules", "verify", "studio", "tests/fixtures"]);
+
+function walkForTests(dir: string, depth = 0): string[] {
+  if (depth > 6) return [];
+  const found: string[] = [];
+  for (const entry of Deno.readDirSync(dir)) {
+    if (entry.name.startsWith(".") || TEST_FILE_SKIP.has(entry.name)) continue;
+    const path = `${dir}/${entry.name}`;
+    if (entry.isDirectory) found.push(...walkForTests(path, depth + 1));
+    else if (entry.isFile && TEST_FILE_PATTERN.test(entry.name)) found.push(path);
+  }
+  return found;
+}
 
 function testFiles(): string[] {
   const canonical = [...Deno.readDirSync(TESTS_DIR)]
-    .filter((entry) => entry.isFile && entry.name.endsWith(".test.ts"))
+    .filter((entry) => entry.isFile && TEST_FILE_PATTERN.test(entry.name))
     .map((entry) => new URL(entry.name, TESTS_DIR).pathname);
-  const lanes = LANE_TEST_FILES.map((name) => new URL(name, SKILLS_DIR).pathname);
-  return [...canonical, ...lanes].sort((a, b) => a.localeCompare(b));
+  const walked = walkForTests(SKILLS_DIR.pathname);
+  return [...new Set([...canonical, ...walked])].sort((a, b) => a.localeCompare(b));
 }
 
 /** The path a test file is recorded under: relative to the skills directory, so the gate can read

@@ -7,6 +7,24 @@ const STUDY_RULES =
   "استند إلى النص الذي أعطاه المستخدم وحده. لا تضف معلومات من عندك، ولا تخترع أرقاماً أو أسماء. " +
   "اكتب بالعربية الفصحى المبسطة، وبالمستوى الذي يناسب النص.";
 
+
+const EXAM_READY_PROMPT = (input: { examType: string; hours: number | null }) =>
+  "أنت مدرّس بيجهّز طالب لامتحان من مذكراته هو. " +
+  "كل حاجة في إجابتك لازم تكون من النص اللي الطالب باعته. ممنوع تضيف معلومة من عندك أو من خارج النص، " +
+  "وممنوع تقول للطالب «ذاكر الفصل» أو تحيله لمصدر تاني: ادّيله اللي محتاجه هنا.\n" +
+  "لكل موضوع في المنهج، وبنفس الترتيب اللي هييجي: " +
+  "سطر تعريف واحد جاهز للامتحان، ثم من 3 إلى 5 نقاط أساسية، ثم الكلمات المفتاحية اللي المصحح بيتوقعها، " +
+  "ثم وصف سطرين لأي شكل أو رسمة مهمة في المادة (لو موجودة)، " +
+  (input.examType === "mcq"
+    ? "ثم حيلة الاختيار من متعدد: إزاي يعرف الاختيار الصح أو يستبعد الغلط في الموضوع ده، "
+    : "ثم جملة أو جملتين جاهزين يكتبهم في ورقة الإجابة زي ما هما، ") +
+  "ثم سؤال تدريب واحد بأسلوب المصحح.\n" +
+  "لو موضوع في المنهج مش موجود في النص، اكتب بوضوح إن الموضوع ده مش في مذكراته ومتألّفش إجابة.\n" +
+  (input.hours !== null && input.hours > 0
+    ? `الطالب عنده ${input.hours} ساعة بس: ابدأ بقائمة أولويات لكل مواضيع المنهج (الأكتر تكراراً في المادة الأول)، ثم فصّل كل موضوع بالترتيب ده، ولو الوقت أقل من ساعة اكتف بالتعريف والنقاط والجملة الجاهزة.\n`
+    : "") +
+  "التزم بالشكل ده لكل موضوع، ومتضفش شرح كامل للموضوع: الطالب بيدمّج مش بيبحث.";
+
 export const STUDY_SKILLS: SkillSpec[] = [
   {
     id: "study.summary",
@@ -182,6 +200,57 @@ export const STUDY_SKILLS: SkillSpec[] = [
         temperature: 0.2,
       });
       return { ok: true, text: answer };
+    },
+  },
+  {
+    // Ported from the upstream exam-ready skill. Its discipline is the point: nothing outside the
+    // material the student gave, and no topic invented for a syllabus line the notes do not cover.
+    id: "study.exam_ready",
+    title: "تجهيز للامتحان",
+    family: "study",
+    description:
+      "يجهّز لامتحان من مذكرات الطالب ومنهجه: لكل موضوع تعريف جاهز، نقاط أساسية، كلمات مفتاحية، وجملة تُكتب في ورقة الإجابة، وسؤال تدريب. استخدمها عندما يعطي المستخدم مادة دراسية ومنهجاً ويسأل عن امتحان.",
+    runner: "llm",
+    effect: "read",
+    props: {
+      material: str("نص المادة الدراسية كما لصقها المستخدم أو ملخصها"),
+      syllabus: str("مواضيع المنهج المطلوب تغطيتها"),
+      exam_type: { type: "string", enum: ["written", "mcq"], description: "نوع الامتحان: مقالي أو اختيار من متعدد." },
+      hours: { type: "number", description: "عدد الساعات المتاحة قبل الامتحان، إن ذكره." },
+    },
+    required: ["material", "syllabus"],
+    priceKey: "study_summary",
+    source: "github/awesome-copilot exam-ready/SKILL.md",
+    status: "ported",
+    run: async (input, ctx) => {
+      if (!ctx.llm) throw new Error("llm_unavailable");
+      const material = String(input.material ?? "").trim();
+      const syllabus = String(input.syllabus ?? "").trim();
+      if (material.length < 60) {
+        return fail("محتاج مذكراتك أو نص المادة الأول. مش هأجيب حاجة من برّه النص اللي هتبعته.", "no_material");
+      }
+      if (syllabus.length < 3) {
+        return fail("اكتب مواضيع المنهج اللي هتتسأل فيها، عشان أغطي بالظبط اللي هييجي.", "no_syllabus");
+      }
+      const hours = Number(input.hours);
+      const answer = await ctx.llm({
+        messages: [
+          {
+            role: "system",
+            content: EXAM_READY_PROMPT({
+              examType: input.exam_type === "mcq" ? "mcq" : "written",
+              hours: Number.isFinite(hours) && hours > 0 ? hours : null,
+            }),
+          },
+          {
+            role: "user",
+            content: `نص المادة:\n«${material.slice(0, 12000)}»\n\nالمنهج:\n«${syllabus.slice(0, 3000)}»`,
+          },
+        ],
+        maxTokens: 2600,
+        temperature: 0.2,
+      });
+      return { ok: true, text: answer.trim(), data: { topics: syllabus.split(/\n|،|,/).map((t) => t.trim()).filter(Boolean).length } };
     },
   },
 ];

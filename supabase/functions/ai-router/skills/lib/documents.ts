@@ -14,8 +14,8 @@ export const EXCEL_MIME = "application/vnd.openxmlformats-officedocument.spreads
 export const SLIDES_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 export const PDF_MIME = "application/pdf";
 
-export function word(title: string, content: string): Uint8Array {
-  return buildDocx(title, content);
+export function word(title: string, content: string, options?: { pageSize?: "a4" | "letter"; orientation?: "portrait" | "landscape"; toc?: boolean }): Uint8Array {
+  return buildDocx(title, content, options ?? {});
 }
 
 export function excel(sheets: Sheet[]): Uint8Array {
