@@ -107,13 +107,19 @@ Deno.test("a retried send with the same key writes one order and queues one set 
 
   const first = await send();
   const retry = await send();
-  assert(first.status === 202 && retry.status === 202, `a send failed: ${first.status}/${retry.status}`);
-  const firstId = (first.body.task as CompanyTaskResult).id;
-  const retryId = (retry.body.task as CompanyTaskResult).id;
-  assert(firstId === retryId, `the retry made a second task: ${firstId} then ${retryId}`);
+  assert(first.status === 202 && retry.status === 200, `a send failed: ${first.status}/${retry.status}`);
+  const firstTask = first.body.task as CompanyTaskResult;
+  const retryTask = retry.body.task as CompanyTaskResult;
+  assert(firstTask.id === retryTask.id, `the retry made a second task: ${firstTask.id} then ${retryTask.id}`);
   assert(memory.tasks.length === 1, `the retry left ${memory.tasks.length} tasks`);
-  assert(queued.length === 2 && queued.every((id) => id === firstId), "the retry queued parts for another task");
-  assert(daybook.length === 2 && daybook.every((id) => id === firstId), "the retry wrote another order to the day book");
+  assert(queued.length === 1 && queued[0] === firstTask.id, "the retry queued the parts a second time");
+  assert(daybook.length === 1 && daybook[0] === firstTask.id, "the retry wrote the order to the day book again");
+  // The replay hands back the order as it stands. A retry that rebuilds it moves
+  // the stages to the retry's clock, and the day book reads those stages.
+  assert(
+    JSON.stringify(retryTask.stages) === JSON.stringify(firstTask.stages),
+    `the retry moved the stages: ${JSON.stringify(firstTask.stages)} then ${JSON.stringify(retryTask.stages)}`,
+  );
 
   const otherOccurrence = await handleCompanyRequest({
     body: {
@@ -128,7 +134,7 @@ Deno.test("a retried send with the same key writes one order and queues one set 
     queueParts: async ({ task }) => { queued.push(task.id); return task.route.departmentKeys.length; },
     writeDaybook: async ({ task }) => { daybook.push(task.id); },
   });
-  assert((otherOccurrence.body.task as CompanyTaskResult).id !== firstId, "tomorrow's send collapsed into today's order");
+  assert((otherOccurrence.body.task as CompanyTaskResult).id !== firstTask.id, "tomorrow's send collapsed into today's order");
   assert(memory.tasks.length === 2, `expected two orders for two occurrences, got ${memory.tasks.length}`);
 });
 

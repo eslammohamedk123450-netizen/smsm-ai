@@ -176,9 +176,15 @@ export async function handleCompanyRequest(input: {
       // connection - sends an idempotency key, and the task id is derived from
       // it, so the retry lands on the same order instead of a second one.
       const key = normalizeIdempotencyKey(body.idempotencyKey);
+      const taskId = key ? await taskIdForKey(key) : freshTaskId();
+      // A replay is the order as it stands, not a second write of it. Saving the
+      // rebuilt task would move its stages to the retry's clock, and the day book
+      // reads those stages for the desk's own timing.
+      const known = (await store.listTasks(userId, company.id, 50)).find((candidate) => candidate.id === taskId);
+      if (known) return { status: 200, body: { task: known } };
       const queued = queuedTask({
         company,
-        taskId: key ? await taskIdForKey(key) : freshTaskId(),
+        taskId,
         objective,
         route,
         at,

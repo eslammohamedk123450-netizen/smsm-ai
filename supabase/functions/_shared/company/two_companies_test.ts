@@ -251,7 +251,7 @@ export async function runFixture() {
   const key = occurrenceKeyFor(schedule, AT);
   const first = await send(w, { action: "task", companyId: cafe.id, objective: schedule.objective, idempotencyKey: key });
   const retry = await send(w, { action: "task", companyId: cafe.id, objective: schedule.objective, idempotencyKey: key });
-  assert(first.status === 202 && retry.status === 202, "the scheduled occurrence was not accepted");
+  assert(first.status === 202 && retry.status === 200, "the scheduled occurrence was not accepted, or its replay was not recognised");
   const firstId = (first.body.task as CompanyTaskResult).id;
   const retryId = (retry.body.task as CompanyTaskResult).id;
   assert(firstId === retryId, "a retried occurrence sent a second order");
