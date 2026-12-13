@@ -223,11 +223,11 @@ export async function getOrCreateManagedAuthConfig(apiKey: string, toolkit: Comp
   throw new Error(`Composio did not return a connection configuration for ${COMPOSIO_TOOLKITS[toolkit].displayName}.`);
 }
 
-export async function createComposioConnectLink(apiKey: string, toolkit: ComposioToolkitKey, userId: string): Promise<{ redirectUrl: string; connectedAccountId: string | null }> {
+export async function createComposioConnectLink(apiKey: string, toolkit: ComposioToolkitKey, userId: string, callbackUrl?: string): Promise<{ redirectUrl: string; connectedAccountId: string | null }> {
   const authConfigId = await getOrCreateManagedAuthConfig(apiKey, toolkit);
   const body = await composioRequest(apiKey, "/v3.1/connected_accounts/link", {
     method: "POST",
-    body: JSON.stringify({ auth_config_id: authConfigId, user_id: userId }),
+    body: JSON.stringify({ auth_config_id: authConfigId, user_id: userId, ...(callbackUrl ? { callback_url: callbackUrl } : {}) }),
   });
   const redirectUrl = typeof body.redirect_url === "string" ? body.redirect_url : "";
   let parsed: URL;

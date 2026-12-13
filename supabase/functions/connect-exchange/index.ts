@@ -13,6 +13,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { handleCorsPreflight, corsHeadersForRequest } from "../_shared/cors.ts";
 import { createComposioConnectLink, type ComposioToolkitKey } from "../_shared/composio.ts";
+import { CONNECT_DONE_URL } from "../_shared/connect_link.ts";
 
 const ALLOWED_METHODS = "POST, OPTIONS";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
@@ -71,7 +72,7 @@ Deno.serve(async (request: Request) => {
   }
 
   try {
-    const { redirectUrl } = await createComposioConnectLink(apiKey, app, String(claim.user_id ?? ""));
+    const { redirectUrl } = await createComposioConnectLink(apiKey, app, String(claim.user_id ?? ""), CONNECT_DONE_URL);
     const parsed = new URL(redirectUrl);
     if (parsed.protocol !== "https:") return json(200, { ok: false, reason: "unavailable" }, request);
     return json(200, { ok: true, url: parsed.toString() }, request);

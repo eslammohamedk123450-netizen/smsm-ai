@@ -7,11 +7,13 @@
 // people, and a failure returns no link at all rather than a placeholder.
 import { createComposioConnectLink, type ComposioToolkitKey } from "./composio.ts";
 
+export const CONNECT_DONE_URL = "https://solina.suly.cloud/connect/done/";
+
 /** A fresh sign-in link for this user and this app, or null when one could not be prepared. */
 export async function freshConnectLink(apiKey: string, toolkit: ComposioToolkitKey, userId: string): Promise<string | null> {
   if (!apiKey.trim() || !userId.trim()) return null;
   try {
-    const { redirectUrl } = await createComposioConnectLink(apiKey, toolkit, userId);
+    const { redirectUrl } = await createComposioConnectLink(apiKey, toolkit, userId, CONNECT_DONE_URL);
     const parsed = new URL(redirectUrl);
     // The provider's link is the only thing that belongs in a reply: https, and nothing else.
     return parsed.protocol === "https:" ? parsed.toString() : null;
