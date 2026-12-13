@@ -60,6 +60,7 @@ export async function postMailCard(input: PostMailCardInput): Promise<PostMailCa
     to: input.to.map((p) => p.address),
     subject: input.subject,
     body: input.body,
+    telegramChatId: Number(chatId),
   });
   if (!("id" in created)) return { posted: false, reason: created.error };
 
@@ -74,7 +75,11 @@ export async function postMailCard(input: PostMailCardInput): Promise<PostMailCa
     return { posted: false, reason };
   };
 
-  const token = input.botToken ?? "";
+  // The bot token is a project secret, so it is read from the environment when the caller does not
+  // pass one. A card that cannot be posted is not an approval, so nothing is left pending.
+  const env = (globalThis as { Deno?: { env?: { get: (key: string) => string | undefined } } }).Deno?.env;
+  const processEnv = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+  const token = input.botToken ?? env?.get("TELEGRAM_BOT_TOKEN") ?? processEnv?.TELEGRAM_BOT_TOKEN ?? "";
   if (!token) return await abandon("no_bot_token");
   const doFetch = input.fetchImpl ?? fetch;
 

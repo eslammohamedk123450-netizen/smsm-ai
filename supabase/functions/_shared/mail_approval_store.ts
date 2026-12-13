@@ -16,6 +16,8 @@ export interface MailApprovalInput {
   subject: string;
   body: string;
   telegramMessageId?: number | null;
+  /** The chat the card was posted in. A tap from any other chat cannot answer this card. */
+  telegramChatId?: number | null;
   ttlMinutes?: number;
 }
 
@@ -47,6 +49,7 @@ export async function createMailApproval(supabase: Client, input: MailApprovalIn
     body: input.body,
     body_length: input.body.length,
     telegram_message_id: input.telegramMessageId ?? null,
+    telegram_chat_id: input.telegramChatId ?? null,
     expires_at: new Date(Date.now() + ttl * 60_000).toISOString(),
   }).select("id").single();
   if (error) return { error: fail(error) };
@@ -55,8 +58,9 @@ export async function createMailApproval(supabase: Client, input: MailApprovalIn
 }
 
 /** One tap, one claim. `claimed: false` means nothing may be sent by this tap. */
-export async function claimMailApproval(supabase: Client, id: string, userId: string, decision: "approved" | "denied"): Promise<MailClaim> {
-  const { data, error } = await supabase.rpc("mail_send_claim", { p_id: id, p_user_id: userId, p_decision: decision });
+export async function claimMailApproval(supabase: Client, id: string, userId: string, decision: "approved" | "denied", chatId?: number | string | null): Promise<MailClaim> {
+  const numericChat = chatId === undefined || chatId === null || chatId === "" ? null : Number(chatId);
+  const { data, error } = await supabase.rpc("mail_send_claim", { p_id: id, p_user_id: userId, p_decision: decision, p_chat_id: Number.isFinite(numericChat as number) ? numericChat : null });
   if (error) return { claimed: false };
   const row = (data ?? {}) as Record<string, unknown>;
   if (row.claimed !== true) return { claimed: false };

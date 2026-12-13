@@ -513,6 +513,7 @@ export function createHandler(
         telegramUserId: update.telegramUserId,
         approvalId: parsed.approvalId,
         decision: parsed.decision,
+        chatId: update.chatId ?? null,
       });
     } catch (error) {
       log(`telegram: mail decision failed: ${(error as Error).message}`);

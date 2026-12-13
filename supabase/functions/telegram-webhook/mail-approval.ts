@@ -89,7 +89,7 @@ export function createMailApprovals(options: MailApprovalOptions) {
     return rows[0]?.user_id ?? null;
   }
 
-  async function decide(input: { telegramUserId: number | string; approvalId: string; decision: "approved" | "denied" }): Promise<MailDecisionResult> {
+  async function decide(input: { telegramUserId: number | string; approvalId: string; decision: "approved" | "denied"; chatId?: number | string | null }): Promise<MailDecisionResult> {
     if (!UUID.test(input.approvalId)) return { ok: false, reply: "الكارت ده مش موجود." };
 
     const userId = await accountFor(input.telegramUserId);
@@ -104,10 +104,14 @@ export function createMailApprovals(options: MailApprovalOptions) {
     if (row.status !== "pending") return { ok: false, reply: "الكارت ده اتقرر خلاص." };
 
     // The claim is the gate: one UPDATE out of 'pending', so a second tap gets nothing.
+    // The chat is part of the gate: the same person pressing the same id in another chat claims
+    // nothing, because the card was posted in one place.
+    const numericChat = input.chatId === undefined || input.chatId === null || input.chatId === "" ? null : Number(input.chatId);
     const claim = await rpc<{ claimed: boolean; draft_id?: string; subject?: string }>("mail_send_claim", {
       p_id: input.approvalId,
       p_user_id: userId,
       p_decision: input.decision,
+      p_chat_id: Number.isFinite(numericChat as number) ? numericChat : null,
     });
     if (!claim?.claimed) return { ok: false, reply: "الكارت ده اتقرر خلاص." };
     if (input.decision === "denied") return { ok: true, reply: MAIL_DENIED_WORDS };

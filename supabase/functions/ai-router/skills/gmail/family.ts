@@ -173,7 +173,10 @@ export const GMAIL_SKILL_SPECS: SkillSpec[] = [
     // A send cannot run without an approval, and the approval is a card. So when the model asks to
     // send a draft it has already written, the turn does not refuse into the void: it reads the draft
     // that exists in his Gmail and puts that exact draft in front of him, with the two buttons.
-    if (skill.tier === "send" && out.refused === "approval_required") {
+    // Two refusals mean the same thing here: no approval at all, or an envelope that is not bound to
+    // this request. Both leave the send undone, and both are answered with a card rather than a
+    // sentence, because the card is how an approval is obtained in the first place.
+    if (skill.tier === "send" && (out.refused === "approval_required" || out.refused === "approval_not_bound")) {
       const draftId = String((input as Record<string, unknown>).draft_id ?? "").trim();
       const draft = await execute(ctx.userId, "GMAIL_GET_DRAFT", { draft_id: draftId });
       const seen = draft.ok ? readDraftForCard(draft.data) : null;

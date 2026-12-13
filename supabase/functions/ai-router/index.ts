@@ -4254,6 +4254,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           llm: (options) => skillLlm.providerCompletion(supabase, options),
           upload: skillStorage.mediaUploader(supabase, user.id),
           log: (event) => console.log(JSON.stringify({ fn: "ai-router", skill: true, ...event })),
+          // The person's own message for this turn. A skill that has to record what an approval was
+          // for stores this, so the row carries his words rather than a summary of them.
+          userText: latestUserMessage,
           // The client's approval envelope for this request. Only a skill that sends or changes
           // something consumes it.
           approval: {
