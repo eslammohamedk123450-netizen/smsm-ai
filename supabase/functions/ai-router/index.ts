@@ -51,6 +51,7 @@ import { connectReply, freshSiteConnectLink, notConnectedTurnReply } from "../_s
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
 import { companyActionFor, companyFailureLine, companyOrderBody, companyStateBody, dayReport, orderAcceptedLine, orderObjectiveFrom } from "../_shared/company_chat.ts";
 import { stripVoiceMarker } from "../_shared/voice_marker.ts";
+import { dropRepeatedOffer } from "../_shared/next_step_offer.ts";
 import { READ_PATH_PROBE_SETTING, readPathProbeOn, readPathProbeRow } from "../_shared/read_path_probe.ts";
 import { guardLoadExcuse, plainReply, plainReplyAfterRead, stripControlBlocks } from "../_shared/plumbing.ts";
 
@@ -1351,6 +1352,8 @@ async function handleRequest(req: Request): Promise<Response> {
     return jsonResponse({ error: sentence, code: errorCode }, status, req);
   };
   const previousUserMessages = messages.filter((message) => message.role === "user").slice(0, -1).map((message) => message.content);
+  // What she said last turn, for the one rule that needs it: never two offers in a row.
+  const previousAssistantReply = messages.filter((message) => message.role === "assistant").at(-1)?.content ?? null;
 
   // The free-launch cap, spent once per fresh turn. A replay returned above with the answer it already
   // has, so reaching this line means this turn is new and is about to cost the owner a provider call.
@@ -5826,6 +5829,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       ? { ...selected, inputTokens: plannerInputTokens + summarizerInputTokens, outputTokens: plannerOutputTokens + summarizerOutputTokens }
       : null;
     content = guardFileClaims(content, producedFiles, latestUserMessage).text;
+    // One offer is a next step; two in a row is a tic. If the previous reply already closed with an
+    // offer he did not take, this one ends where its answer ends.
+    content = dropRepeatedOffer(content, previousAssistantReply);
     // A reply may not ask him to paste a secret or read his mail, and it may not say a thing
     // happened when no tool ran this turn. Same two checks the live router carried.
     if (asksForSensitivePaste(content)) {
