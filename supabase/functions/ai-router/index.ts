@@ -10,6 +10,7 @@ import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureConte
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
 import { buildSulyIdentityContext, getIdentityAnswer, getSulyProductAnswer, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
+import { asksForSensitivePaste, findUnrunActionClaim, sensitivePasteReply, unrunActionReply } from "../_shared/action_claims.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks } from "../_shared/user_identity.ts";
 import { loadAgentPersona, loadGoalsForPrompt } from "../_shared/goals.ts";
@@ -5387,6 +5388,31 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       ? { ...selected, inputTokens: plannerInputTokens + summarizerInputTokens, outputTokens: plannerOutputTokens + summarizerOutputTokens }
       : null;
     content = guardFileClaims(content, producedFiles, latestUserMessage).text;
+    // Two checks the live router carried and this tree did not: a reply may not ask him to paste a
+    // secret or read his mail, and it may not say a thing happened when no tool ran this turn.
+    if (asksForSensitivePaste(content)) {
+      content = sensitivePasteReply();
+      void recordTurnFailure({
+        requestId: billingTaskId,
+        step: "serve",
+        reason: "asked_for_secrets",
+        modelIdentifier: summarizerCandidateUsed?.model.model_identifier ?? "",
+        detail: "reply asked him to paste a secret or his mail",
+      });
+    }
+    if (agentEvidence.length === 0) {
+      const unrunClaim = findUnrunActionClaim(content);
+      if (unrunClaim) {
+        content = unrunActionReply();
+        void recordTurnFailure({
+          requestId: billingTaskId,
+          step: "serve",
+          reason: "unrun_action_claim",
+          modelIdentifier: summarizerCandidateUsed?.model.model_identifier ?? "",
+          detail: `claim:${unrunClaim.phrase}`.slice(0, 200),
+        });
+      }
+    }
     // The hard filter, after every other rewrite: a reply that names a model or the company that
     // made it loses those sentences here, and an answer that was only about the model becomes the
     // identity answer instead of a redaction.
