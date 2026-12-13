@@ -78,6 +78,22 @@ Deno.test("the request body is the app's chat request, field for field", () => {
   ]);
 });
 
+Deno.test("a tap is its own request and names the approval it is spending", () => {
+  const approvalRequestId = "44444444-4444-4444-8444-444444444444";
+  const body = buildAgentBody({
+    conversationId: "11111111-1111-4111-8111-111111111111",
+    userEmail: null,
+    userMessageId: "22222222-2222-4222-8222-222222222222",
+    history: [],
+    message: "ابعت لأحمد: موعدنا بكرة",
+    approval: { requestId: approvalRequestId, originalText: "ابعت لأحمد: موعدنا بكرة" },
+  });
+  // The row this turn claims is its own: reusing the earlier id made the router replay the question.
+  assertEquals(body.request_id, "22222222-2222-4222-8222-222222222222");
+  assertEquals(body.connector_approval_request_id, approvalRequestId);
+  assertEquals(body.connector_approval_original_text, "ابعت لأحمد: موعدنا بكرة");
+});
+
 Deno.test("a retried message keeps its request id", () => {
   assertEquals(
     requestIdFor("33333333-3333-4333-8333-333333333333"),

@@ -91,9 +91,12 @@ export function buildAgentBody(input: AgentInput): Record<string, unknown> {
   return {
     conversation_id: input.conversationId,
     user_message_id: input.userMessageId,
-    // An approval is bound to the request id of the turn that asked, so that is the id that goes
-    // back; a fresh turn keeps the rule that the user message id is the request id.
-    request_id: approvalRequestId ?? requestIdFor(input.userMessageId),
+    // A tap is its own request, so it claims its own row: the router consumes the approval against
+    // the row that is running, and a finished row is never re-opened. Sending the earlier turn's id
+    // back made the tap a replay of the question instead of an answer to it. The approval it spends
+    // travels beside the id, by name, and the router reads what it covers from what that earlier turn
+    // stored: nothing here composes or widens it.
+    request_id: requestIdFor(input.userMessageId),
     // Only the two fields the router accepts travel: a history row also carries its own id now, and
     // an id has no business in the request body.
     messages: [

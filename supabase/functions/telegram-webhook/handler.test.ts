@@ -1548,7 +1548,7 @@ Deno.test("a write that needs approval shows what it would send, with two button
   assertEquals(shown.buttons[1].callbackData, `no:${APPROVAL_REQUEST_ID}`);
 });
 
-Deno.test("a tap on approve sends the same request id and the same words back", async () => {
+Deno.test("a tap on approve is its own request and names the approval it spends", async () => {
   const harness = makeHarness({ router: () => approvalBody() });
   await harness.linkAccount();
   const ask = telegramUpdate({
@@ -1577,7 +1577,13 @@ Deno.test("a tap on approve sends the same request id and the same words back", 
     approvalCall.body.connector_approval_original_text,
     "ابعت إيميل التقرير لسامي",
   );
-  assertEquals(approvalCall.body.request_id, requestId);
+  // The tap claims its own row: the router consumes the approval against a request that is running,
+  // and a finished row is never re-opened. What the approval covers is read from what the asking turn
+  // stored, so the tap does not resend the card.
+  assert(
+    approvalCall.body.request_id !== requestId,
+    "the tap reused the finished request id instead of claiming its own row",
+  );
   // The button message is rewritten so the same approval cannot be tapped twice.
   assertIncludes(harness.telegram.edits.at(-1)!.text, "وافقت");
   assertEquals(harness.telegram.answered.at(-1)!.text, "تمام، بتنفيذ.");
