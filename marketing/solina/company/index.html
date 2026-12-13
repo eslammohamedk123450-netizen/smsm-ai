@@ -195,6 +195,7 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
 }
 .co-what{font-size:15px;line-height:1.7;color:var(--ink);margin:0 0 10px;padding:0 2px;text-align:right}
 .sheet{position:fixed;inset:0;z-index:35;background:rgba(58,50,48,.26);display:flex;align-items:stretch;justify-content:flex-start}
+.sheet[hidden]{display:none}
 .sheet-card{width:min(82vw,320px);max-width:none;height:100%;overflow-y:auto;background:#FCFCF9;border-radius:0;padding:10px 0 18px;box-shadow:-14px 0 34px rgba(58,50,48,.18);animation:drawer .16s ease-out}
 @keyframes drawer{from{transform:translateX(16px);opacity:.7}to{transform:none;opacity:1}}
 .sheet-card button.row{width:100%;background:none;border:0;font:inherit;text-align:right;cursor:pointer;color:#3A3230}
@@ -351,6 +352,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
 .co-tab.new{border-style:dashed;color:var(--ink2)}
 .co-tab:disabled{opacity:.55;cursor:default}
 .sheet{position:fixed;inset:0;z-index:35;background:rgba(58,50,48,.26);display:flex;align-items:stretch;justify-content:flex-start}
+.sheet[hidden]{display:none}
 .sheet-card{width:min(82vw,320px);max-width:none;height:100%;overflow-y:auto;background:#FCFCF9;border-radius:0;padding:10px 0 18px;box-shadow:-14px 0 34px rgba(58,50,48,.18);animation:drawer .16s ease-out}
 @keyframes drawer{from{transform:translateX(16px);opacity:.7}to{transform:none;opacity:1}}
 .sheet-card button.row{width:100%;background:none;border:0;font:inherit;text-align:right;cursor:pointer;color:#3A3230}
@@ -425,6 +427,11 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
 
   var root = document.getElementById('root');
   var menuBtn = document.getElementById('menuBtn');
+  /* The sheet the button opens, and the header the signed-in render shows. Neither was ever bound:
+     `menu` and `nav` were read as if they were, so the signed-out screen threw before it drew
+     anything and a signed-in load fell into the sign-in card through the boot catch. */
+  var menu = document.getElementById('sheet');
+  var nav = document.querySelector('.wrap > header');
 
   var S = {
     company: null,
@@ -453,11 +460,31 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
+  /* A call with nothing behind it is not a call. Signed out - or signed in with a token
+     the server will not take - the page asks for a sign-in instead of firing a request that
+     can only come back as an error in a language he did not choose. */
+  function needsSignIn(message) {
+    var error = new Error(message || 'الصفحة دي بتحتاج تدخل حسابك الأول.');
+    error.needsSignIn = true;
+    return error;
+  }
+
+  /* The server's own words reach him only when they are his words. An English provider
+     sentence is a bug report, not a message, and it belongs in the console. */
+  function readableError(response, data) {
+    var said = data && typeof data.error === 'string' ? data.error : '';
+    if (/[\u0600-\u06FF]/.test(said)) return new Error(said);
+    console.error('company call failed:', response && response.status, said || (data && data.message) || '');
+    if (response && (response.status === 401 || response.status === 403)) return needsSignIn();
+    if (response && response.status >= 500) return new Error('السيرفر مش راضي يرد دلوقتي، جرّب تاني بعد شوي.');
+    return new Error('مش عارف أوصل للسيرفر دلوقتي، جرّب تاني بعد شوي.');
+  }
+
   function api(body) {
     return sb.auth.getSession().then(function (result) {
       var session = result && result.data ? result.data.session : null;
-      var token = session ? session.access_token : '';
-      if (!token) return Promise.reject(new Error('الجلسة مش موجودة. سجّل دخول تاني.'));
+      var token = session && session.access_token ? session.access_token : '';
+      if (!token) throw needsSignIn();
       return fetch(CFG.url + '/functions/v1/company', {
         method: 'POST',
         headers: {
@@ -469,7 +496,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       });
     }).then(function (response) {
       return response.json().catch(function () { return {}; }).then(function (data) {
-        if (!response.ok) throw new Error(data && data.error ? data.error : 'مش عارف أوصل للسيرفر دلوقتي.');
+        if (!response.ok) throw readableError(response, data);
         return data;
       });
     });
@@ -483,6 +510,11 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
   /* Our own sentences are Arabic; a provider's are not. If what came back has no Arabic in it, it is
      not something written for this page, so it never gets printed - the generic line does instead. */
   function fail(error) {
+    if (error && error.needsSignIn) {
+      S.busy = false;
+      renderSignIn('انتهت الجلسة أو الحساب مش مسجّل دخول. ادخل تاني وكمّل من هنا.');
+      return;
+    }
     var m = error && error.message ? String(error.message) : '';
     S.error = /[\u0600-\u06FF]/.test(m) ? m : 'مش عارف أكمل دلوقتي. جرّب تاني.';
     S.busy = false;
@@ -494,7 +526,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
   }
 
   // ---------- signed out ----------
-  function renderSignIn() {
+  function renderSignIn(notice) {
     if (menuBtn) menuBtn.hidden = true;
     if (menu) menu.hidden = true;
     root.innerHTML = ''
@@ -502,6 +534,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       + '<section class="co-card co-center">'
       + '  <h1 class="co-h1">الشركة</h1>'
       + '  <p class="co-lead">ادخل الأول، وبعدها تعمل شركتك وتوزّع الشغل على أقسامها.</p>'
+      + (notice ? '  <p class="co-err">' + esc(notice) + '</p>' : '')
       + '  <button class="co-btn co-primary" id="google">الدخول بجوجل</button>'
       + (S.error ? '  <p class="co-err" dir="rtl">' + esc(S.error) + '</p>' : '')
       + '  <p class="co-fineprint">بندخل بنفس الحساب اللي بتستخدمه في سولينا.</p>'
