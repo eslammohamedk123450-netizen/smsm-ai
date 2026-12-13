@@ -432,3 +432,39 @@ Deno.test("the reservation covers every member's capped share plus one join call
   const tight = getTeamReservationCallCount(team({ budgetCalls: 3 }));
   assert(tight === 3, `ceiling must bound the reservation, got ${tight}`);
 });
+
+Deno.test("the footer names people, never an internal slot key", async () => {
+  const board = createMemoryBoard();
+  const result = await runTeamTask({
+    runId: "run-footer",
+    team: team({
+      members: [
+        member({ id: "salma", name: "سلمى", jobKey: "dept:marketing", job: "خطة التسويق" }),
+        member({ id: "omar", name: "عمر", jobKey: "dept:copy", job: "اكتب النسخة" }),
+      ],
+    }),
+    task: "جهز خطة إطلاق",
+    deps: {
+      board,
+      budget: new TeamBudget({ totalCalls: 8, memberCount: 2 }),
+      join: joinTeamResults,
+      runMember: async ({ member: current }) => ({
+        memberId: current.id,
+        memberName: current.name,
+        slotKey: current.jobKey,
+        status: "completed",
+        content: `${current.name} خلص شغله.`,
+        calls: 1,
+      }),
+    },
+  });
+
+  assert(result.joined.answer.includes("سلمى") && result.joined.answer.includes("عمر"),
+    "the footer must name both people");
+  assert(!result.joined.answer.includes("dept:"),
+    "the footer must not carry an internal slot key in front of the user");
+  assert(!result.joined.answer.includes("→"),
+    "the footer must not print the slot arrow");
+  assert(result.joined.attribution.some((item) => item.slotKey === "dept:marketing"),
+    "the structured attribution still carries the slot key for the board");
+});

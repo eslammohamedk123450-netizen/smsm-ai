@@ -406,7 +406,9 @@ export function joinTeamResults(input: JoinInput): JoinedResult {
     lines.push(caveat, "");
   }
   if (contributors.length) {
-    lines.push(`شارك فيه: ${contributors.map((item) => `${item.memberName} → ${item.slotKey}`).join(" · ")}`);
+    // Names only. A slot key is the machine's word for the job (dept:marketing), and a person
+    // reading the footer must never see it. The structured attribution still carries it.
+    lines.push(`شارك فيه: ${contributors.map((item) => item.memberName).join(" · ")}`);
   } else {
     lines.push(`الفريق: ${team.name}`);
   }
