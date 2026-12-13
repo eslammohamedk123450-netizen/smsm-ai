@@ -44,14 +44,16 @@ const BASE = {
   embedding: [0.1, 0.2, 0.3],
 };
 
-Deno.test("a staged turn still writes the cache and the task memory", async () => {
+Deno.test("a staged turn still writes the cache and the account memory", async () => {
   const { client, calls } = recordingClient();
-  const result = await learnFromStagedTurn({ ...BASE, supabase: client });
+  const result = await learnFromStagedTurn({ ...BASE, supabase: client, surface: "telegram" });
 
-  assertEquals(calls.some((call) => call.includes("suly_task_memory_store")), true, calls.join(","));
+  // The memory write goes to the one account store, not to a per-feature table.
+  assertEquals(calls.some((call) => call.includes("suly_account_memory_write")), true, calls.join(","));
+  assertEquals(calls.some((call) => call.includes("suly_task_memory_store")), false, calls.join(","));
   assertEquals(calls.some((call) => call.includes("suly_semantic_cache_store")), true, calls.join(","));
   assertEquals(result.failed, []);
-  assertEquals(result.ran.includes("task_memory"), true, JSON.stringify(result));
+  assertEquals(result.ran.includes("account_memory"), true, JSON.stringify(result));
   assertEquals(result.ran.includes("semantic_cache"), true, JSON.stringify(result));
 });
 
@@ -91,7 +93,7 @@ Deno.test("one store being down never takes the other three with it", async () =
     supabase: client,
     stores: {
       // A store that throws, the way a database that is down would.
-      storeTaskMemory: (() => { throw new Error("task memory is down"); }) as never,
+      rememberTurn: (() => { throw new Error("memory is down"); }) as never,
       storeLearnedSkillCandidate: async () => null,
       storeQuickReply: (await import("../../_shared/quick_replies_cache.ts")).storeQuickReply,
       lookupSemanticCache: (await import("../../_shared/semantic_cache.ts")).lookupSemanticCache,
@@ -99,7 +101,7 @@ Deno.test("one store being down never takes the other three with it", async () =
     },
   });
 
-  assertEquals(result.failed, [{ step: "task_memory", reason: "task memory is down" }]);
+  assertEquals(result.failed, [{ step: "account_memory", reason: "memory is down" }]);
   // The cache write still happened, and so did the quick reply: the four are not a chain.
   assertEquals(calls.some((call) => call.includes("suly_semantic_cache_store")), true, calls.join(","));
   assertEquals(calls.some((call) => call.includes("suly_quick_reply_store")), true, calls.join(","));

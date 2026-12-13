@@ -75,10 +75,39 @@ export const copy = {
       "• المحادثة بتكمل من رسالة لرسالة، وتلاقيها في التطبيق في «المحادثات» باسم «تليجرام · …».",
       "• الملفات النصية (txt, md, csv, json) بقراها وأرد عليها.",
       "",
-      "الأوامر: /new محادثة جديدة · /account الحساب المربوط · /unlink فصل الحساب · /help القائمة دي",
+      "الأوامر: /new محادثة جديدة · /memory اللي فاكره عنك · /account الحساب المربوط · /unlink فصل الحساب · /help القائمة دي",
       "",
       "حدود تليجرام اللي شغال بيها: 4096 حرف في الرسالة (الردود الطويلة بتتقسم على رسايل)، رسالة واحدة كل ثانية، وملفات لحد 20 ميجا داخلة و50 ميجا خارجة.",
     ].join("\n");
+  },
+
+  /** What the account remembers, as the bot shows it. One list, the same one the site shows. */
+  memory(rows: { content: string; kind: string; surface: string | null }[] | null): string {
+    if (rows === null) {
+      return "مش قادر أقرا الذاكرة دلوقتي. جرّب تاني بعد شوية.";
+    }
+    if (rows.length === 0) {
+      return [
+        "لسه فاضية: معنديش حاجة محفوظة عنك.",
+        "أي حاجة تقولها عن نفسك (اسمك، شغلك، حاجة بتحبها) بفتكرها وأستخدمها في التطبيق والموقع كمان.",
+      ].join(LINE);
+    }
+    const KIND: Record<string, string> = {
+      fact: "حقيقة",
+      preference: "تفضيل",
+      event: "حصل",
+      task: "مهمة",
+      note: "ملاحظة",
+    };
+    const lines = rows.slice(0, 15).map((row, index) =>
+      `${index + 1}. [${KIND[row.kind] ?? row.kind}] ${row.content}`
+    );
+    return [
+      "ده اللي فاكره عنك (نفس الذاكرة اللي في التطبيق والموقع):",
+      ...lines,
+      rows.length > 15 ? `وفيه ${rows.length - 15} كمان.` : "",
+      "عايز تعدّل أو تمسح حاجة؟ من صفحة الذاكرة في حسابك على الموقع. أي حاجة جديدة تقولها هنا بتتضاف لوحدها.",
+    ].filter(Boolean).join(LINE);
   },
 
   unknownCommand(): string {
