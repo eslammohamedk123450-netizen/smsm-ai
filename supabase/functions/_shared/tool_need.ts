@@ -60,7 +60,10 @@ export const FAMILY_TERMS: Record<string, RegExp> = {
   drive: /(درايف|drive|فولدر|فولدرات|مجلد|مجلدات)/iu,
   // github.*
   github:
-    /(جيت\s*هاب|جيتهاب|github|ريبو|ريبوز|ريبوزيتوري|برانش|branch|كوميت|commit|بول\s*ريكوست|pull\s*request|ريليز)/iu,
+    // «المستوضع» is how his voice note spells «المستودع»: without it the message never needed a tool,
+    // the turn stayed in plain chat with no GitHub surface, and she answered that the repository names
+    // were not reaching her (13 Dec 01:20).
+    /(جيت\s*هاب|جيتهاب|github|ريبو|ريبوز|ريبوزيتوري|مستودع|مستوضع|مستودعات|برانش|branch|كوميت|commit|بول\s*ريكوست|pull\s*request|ريليز)/iu,
   // gmail.* and mail.*
   gmail: MAIL_TERMS,
   mail: MAIL_TERMS,

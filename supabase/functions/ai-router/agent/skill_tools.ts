@@ -201,7 +201,10 @@ export const FAMILY_OFFERS: Record<string, { intent: RegExp; skills: ReadonlyArr
     skills: ["drive.search", "drive.read_file", "drive.search_content", "drive.download", "drive.file_metadata"],
   },
   github: {
-    intent: /(جيت\s*هاب|جيتهاب|ريبو|ريبوزيتوري|repository|\brepo\b|برانش|\bbranch\b|بول\s*ريكوست|pull\s*request|\bcommit\b)/iu,
+    // «المستوضع» is how his voice note spells «المستودع» (13 Dec 01:20), and with none of these
+    // words matching, the turn never reached GitHub at all: no tool, no repo list, and a prompt line
+    // telling him to flip a switch in the app.
+    intent: /(جيت\s*هاب|جيتهاب|ريبو|ريبوزيتوري|repository|\brepo\b|مستودع|مستوضع|مستودعات|برانش|\bbranch\b|بول\s*ريكوست|pull\s*request|\bcommit\b)/iu,
     skills: [
       "github.search_repos",
       "github.read_file",

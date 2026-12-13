@@ -1430,7 +1430,12 @@ async function handleRequest(req: Request): Promise<Response> {
     internalBrainCall,
     // Chat is the only surface now, so the router decides per message whether the
     // tool loop is needed at all instead of the client asking for a mode.
-    needsSkillWork: needsToolWork(stripVoiceMarker(latestUserMessage)),
+    // A short follow-up in a thread that was already about a service stays in that thread: «شوفي كده»
+    // and «المفروض كده اتصل» were both follow-ups to a GitHub request, both fell back to plain chat,
+    // and one of them ended in a sentence pointing at an app switch (13 Dec 01:10 and 01:20).
+    needsSkillWork: needsToolWork(stripVoiceMarker(latestUserMessage))
+      || (isShortContinuation(stripVoiceMarker(latestUserMessage))
+        && previousUserMessages.slice(-2).some((previous) => needsToolWork(stripVoiceMarker(previous)))),
     // A request for a recording is answered in chat: the same test the channel uses to decide it
     // will speak the reply decides that the reply must come from here.
     voiceRequest: wantsVoice(latestUserMessage),
@@ -6892,6 +6897,22 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: sentence, code: "unhandled_router_error" }, 500, req);
   }
 });
+/**
+ * A short message that continues the previous one.
+ *
+ * Not every short message: «تمام» is a reply, not a request. These are the words he uses to push the
+ * same request forward - and the message has to be short, so a new topic in a long sentence never
+ * inherits the last one's tools.
+ */
+function isShortContinuation(text: string): boolean {
+  const clean = text.trim();
+  if (!clean) return false;
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length > 8) return false;
+  return /(?:^|\s)(?:طيب|المفروض|لسه|لسة|كمان|وكمان|كمل|كمّل|وبعدين|شوفي كده|شوف كده|ايوه|أيوه|جرّب|جرب|وبعد|وبعدين)(?:\s|$)/u.test(clean)
+    || /(?:^|\s)(?:المستوضع|المستودع|الريبو)(?:\s|$)/u.test(clean);
+}
+
 /** Which required fields a tool call left out, so the planner can fix the call instead of repeating it. */
 function missingToolFields(tool: { inputSchema?: Record<string, unknown> }, input: Record<string, unknown>): string[] {
   const required = Array.isArray(tool.inputSchema?.required) ? tool.inputSchema!.required as unknown[] : [];

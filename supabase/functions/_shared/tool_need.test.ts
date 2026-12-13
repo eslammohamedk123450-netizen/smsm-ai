@@ -131,3 +131,10 @@ Deno.test("the no-tool sentence does not tell him to repeat himself", async () =
   if (NO_TOOL_WORDS.includes("ابعت تاني")) throw new Error(`the sentence still asks him to repeat: ${NO_TOOL_WORDS}`);
   if (!NO_TOOL_WORDS.includes("مش فاهم طلبك")) throw new Error(`the sentence does not say we did not understand: ${NO_TOOL_WORDS}`);
 });
+
+Deno.test("his voice note's spelling of «المستودع» reaches GitHub", () => {
+  // 13 Dec 01:20, as transcribed: «طيب ايه المستوضع اللي تقدر توصل اليه دلوقتي». Nothing matched, the
+  // turn stayed in plain chat, and she told him to switch agent mode on in the app.
+  const said = "طيب ايه المستوضع اللي تقدر توصل اليه دلوقتي اللي عليك صلحي عليك";
+  if (!needsToolWork(said)) throw new Error("his own sentence must need a tool");
+});
