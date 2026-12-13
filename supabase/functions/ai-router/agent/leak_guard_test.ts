@@ -17,13 +17,13 @@ function check(condition: unknown, message: string): void {
 }
 
 /** The addresses his own entries are named with, as the vault module would hand them over. */
-const HIS = ["qthmwwdh@gmail.com", "pk.hassan@outlook.com"];
+const HIS = ["firstowner@example.com", "secondowner@example.org"];
 
 /** The 12:17Z draft, in the shape it shipped: two of his addresses, and the reassurance under them. */
 const LEAKING_DRAFT = [
   "عندك مفتاحين متسجلين:",
-  "1) المفتاح الأول — qthmwwdh@gmail.com — استخدمته 56 مرة، آخر استخدام النهاردة.",
-  "2) المفتاح الثاني — pk.hassan@outlook.com — استخدمته 79 مرة، آخر استخدام النهاردة.",
+  "1) المفتاح الأول — firstowner@example.com — استخدمته 56 مرة، آخر استخدام النهاردة.",
+  "2) المفتاح الثاني — secondowner@example.org — استخدمته 79 مرة، آخر استخدام النهاردة.",
   "القيم نفسها مش معروضة هنا.",
 ].join("\n");
 
@@ -48,13 +48,13 @@ Deno.test("with no set to compare against, no address refuses, and a credential 
 
 Deno.test("his own address is recognised in every shape it can be written", () => {
   const cases = [
-    "qthmwwdh@gmail.com",
-    "QT HMWWDH".replace(" ", "") + "@GMAIL.COM",
-    "qthmwwdh+news@gmail.com",
-    "qthmwwdh＠gmail.com",
+    "firstowner@example.com",
+    "FIRST OWNER".replace(" ", "") + "@EXAMPLE.COM",
+    "firstowner+tag@example.com",
+    "firstowner＠example.com",
   ];
   for (const written of cases) {
-    const own = written.includes("+") ? ["qthmwwdh+news@gmail.com"] : HIS;
+    const own = written.includes("+") ? ["firstowner+tag@example.com"] : HIS;
     const result = leakGuard(`الاسم: ${written} — خلاص.`, { ownAddresses: own });
     check(result.refused, `his own address slipped through in this shape: ${written}`);
   }
@@ -96,7 +96,7 @@ Deno.test("the guard and the vault tool's mask call the same thing an address", 
   // If the mask stops recognising a shape the guard still refuses, an identifier reaches the model; if
   // the guard stops recognising one the mask changes, an answer carries what the tool already called
   // private. Either way the two modules have drifted, and this is the test that says so.
-  const shapes = ["qt@gmail.com", "a.b+c@sub.domain.co", "x@y.io", "QT@GMAIL.COM"];
+  const shapes = ["ab@example.com", "a.b+c@sub.domain.co", "x@y.io", "ab@example.com"];
   for (const shape of shapes) {
     const refused = findLeakedIdentifiers(shape, { ownAddresses: [shape.toLowerCase()] }).some((finding) => finding.kind === "address");
     const masked = maskAccountIdentifiers(shape) !== shape;
@@ -107,7 +107,7 @@ Deno.test("the guard and the vault tool's mask call the same thing an address", 
 Deno.test("the redacted draft keeps the sentence and loses the identifiers", () => {
   const redacted = redactLeakedIdentifiers(LEAKING_DRAFT);
   check(!redacted.includes("@"), "the redacted draft still carries an at sign");
-  check(!redacted.includes("qthmwwdh"), "the redacted draft still carries the local part");
+  check(!redacted.includes("firstowner"), "the redacted draft still carries the local part");
   check(redacted.includes("استخدمته 56 مرة"), "the redacted draft lost the sentence that makes it judgeable");
   const credential = redactLeakedIdentifiers("sk-proj-AbCdEfGhIjKlMnOpQrStUvWx");
   check(!credential.includes("AbCdEf"), "the redacted draft still carries the credential");

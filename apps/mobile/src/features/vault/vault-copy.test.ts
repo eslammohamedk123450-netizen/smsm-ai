@@ -26,9 +26,9 @@ describe("what the vault screen is allowed to say", () => {
 describe("the counters on the vault screen", () => {
   it("treats a second deposit for the same service on the same account as a duplicate", () => {
     const deposits = [
-      { depositId: "a", state: "pending", service: "speechify", account: "yopy04910@gmail.com", createdAt: "2026-12-09T20:51:00Z" },
-      { depositId: "b", state: "pending", service: "speechify", account: "yopy04910@gmail.com", createdAt: "2026-12-09T20:52:00Z" },
-      { depositId: "c", state: "pending", service: "speechify", account: "iftfkgygy55@gmail.com", createdAt: "2026-12-09T20:53:00Z" },
+      { depositId: "a", state: "pending", service: "speechify", account: "speechify.one@example.com", createdAt: "2026-12-09T20:51:00Z" },
+      { depositId: "b", state: "pending", service: "speechify", account: "speechify.one@example.com", createdAt: "2026-12-09T20:52:00Z" },
+      { depositId: "c", state: "pending", service: "speechify", account: "speechify.two@example.com", createdAt: "2026-12-09T20:53:00Z" },
     ];
     const split = splitDeposits(deposits);
     expect(split.pendingWaiting).toBe(2);
@@ -51,9 +51,9 @@ describe("the counters on the vault screen", () => {
 
   it("does not offer a key he already adopted, and keeps adopted and discarded rows as history", () => {
     const deposits = [
-      { depositId: "old", state: "adopted", service: "tavily", account: "pkpl8116@gmail.com", createdAt: "2026-12-09T20:50:00Z" },
-      { depositId: "new", state: "pending", service: "tavily", account: "pkpl8116@gmail.com", createdAt: "2026-12-09T21:00:00Z" },
-      { depositId: "gone", state: "discarded", service: "sentry", account: "pkpl8116@gmail.com", createdAt: "2026-12-09T21:01:00Z" },
+      { depositId: "old", state: "adopted", service: "tavily", account: "tavily.one@example.com", createdAt: "2026-12-09T20:50:00Z" },
+      { depositId: "new", state: "pending", service: "tavily", account: "tavily.one@example.com", createdAt: "2026-12-09T21:00:00Z" },
+      { depositId: "gone", state: "discarded", service: "sentry", account: "tavily.one@example.com", createdAt: "2026-12-09T21:01:00Z" },
     ];
     const split = splitDeposits(deposits);
     expect(split.pendingWaiting).toBe(0);
@@ -62,12 +62,12 @@ describe("the counters on the vault screen", () => {
   });
 
   it("does not offer a key he adopted after the deposit arrived", () => {
-    // The live case: two speechify deposits on iftfkgygy55 arrived at 21:14, and the same key was
+    // The live case: two speechify deposits on one account arrived at 21:14, and the same key was
     // adopted at 21:22. The deposit is not a decision - adopting it fails, the name is his.
     const deposits = [
-      { depositId: "early", state: "pending", service: "speechify", account: "iftfkgygy55@gmail.com", createdAt: "2026-12-09T21:14:49Z" },
-      { depositId: "later", state: "pending", service: "speechify", account: "iftfkgygy55@gmail.com", createdAt: "2026-12-09T21:14:59Z" },
-      { depositId: "adopted", state: "adopted", service: "speechify", account: "iftfkgygy55@gmail.com", createdAt: "2026-12-09T21:22:30Z" },
+      { depositId: "early", state: "pending", service: "speechify", account: "speechify.two@example.com", createdAt: "2026-12-09T21:14:49Z" },
+      { depositId: "later", state: "pending", service: "speechify", account: "speechify.two@example.com", createdAt: "2026-12-09T21:14:59Z" },
+      { depositId: "adopted", state: "adopted", service: "speechify", account: "speechify.two@example.com", createdAt: "2026-12-09T21:22:30Z" },
     ];
     const split = splitDeposits(deposits);
     expect(split.pendingWaiting).toBe(0);
@@ -97,13 +97,13 @@ describe("the counters on the vault screen", () => {
       createdAt: "2026-12-09T20:51:00Z",
     });
     const deposits = Array.from({ length: 45 }, (_unused, index) => row(`svc${index}`, `acct${index}@example`));
-    // speechify on iftfkgygy55: already adopted once, and two more arrived - both are duplicates
-    deposits.push(row("speechify", "iftfkgygy55@gmail.com", "adopted", "adopted-1"));
-    deposits.push(row("speechify", "iftfkgygy55@gmail.com", "pending", "dup-1"));
-    deposits.push(row("speechify", "iftfkgygy55@gmail.com", "pending", "dup-2"));
-    // speechify on yopy04910: two arrived on one account - the first is real, the second is not
-    deposits.push(row("speechify", "yopy04910@gmail.com", "pending", "live-1"));
-    deposits.push(row("speechify", "yopy04910@gmail.com", "pending", "dup-3"));
+    // speechify on one account: already adopted once, and two more arrived - both are duplicates
+    deposits.push(row("speechify", "speechify.two@example.com", "adopted", "adopted-1"));
+    deposits.push(row("speechify", "speechify.two@example.com", "pending", "dup-1"));
+    deposits.push(row("speechify", "speechify.two@example.com", "pending", "dup-2"));
+    // speechify on another account: two arrived on one account - the first is real, the second is not
+    deposits.push(row("speechify", "speechify.one@example.com", "pending", "live-1"));
+    deposits.push(row("speechify", "speechify.one@example.com", "pending", "dup-3"));
     expect(deposits.filter((deposit) => deposit.state === "pending").length).toBe(49);
 
     const split = splitDeposits(deposits);

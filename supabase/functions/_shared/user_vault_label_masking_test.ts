@@ -15,7 +15,7 @@ import {
 } from "./user_vault.ts";
 
 const WEB_BASE = "https://example.test/smsm-ai";
-const RAW_LABEL = "tavily — someone@gmail.com";
+const RAW_LABEL = "tavily — third.owner@example.com";
 const SECOND_RAW = "agnes — other.person+work@mail.example.co.uk";
 
 function readsAsAddress(text: string): boolean {

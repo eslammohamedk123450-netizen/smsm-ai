@@ -63,7 +63,7 @@ select public.suly_admin_register_provider_key(
   '<admin user id>',
   12,                                   -- ai_providers.id
   'جيميل ١',                            -- label, unique per provider
-  'first@gmail.com',                    -- account hint, no secret
+  'provider.five@example.com',                    -- account hint, no secret
   '<the provider key>',
   array['gpt-5', 'gpt-5-mini'],         -- models this key may serve; empty = all
   10                                    -- priority, lower serves first

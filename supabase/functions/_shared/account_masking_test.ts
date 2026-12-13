@@ -54,10 +54,10 @@ Deno.test("masking leaves everything that is not an address alone", () => {
 });
 
 Deno.test("two entries on the same domain stay distinguishable, and masking is idempotent", () => {
-  const one = maskAccountIdentifiers("tavily — qthmwwdh@gmail.com");
-  const two = maskAccountIdentifiers("agnes — pkpl8116@gmail.com");
+  const one = maskAccountIdentifiers("tavily — first.owner@example.com");
+  const two = maskAccountIdentifiers("agnes — second.owner@example.com");
   assert(one !== two, "two entries on the same domain must not collapse into the same text");
-  assert(one.includes("gmail") && two.includes("gmail"), "both keep the domain word");
+  assert(one.includes("example") && two.includes("example"), "both keep the domain word");
   assertEquals(maskAccountIdentifiers(one), one, "masking twice must equal masking once");
   assertEquals(maskAccountIdentifiers(two), two, "masking twice must equal masking once");
 });
@@ -65,12 +65,12 @@ Deno.test("two entries on the same domain stay distinguishable, and masking is i
 Deno.test("the tool's own listing builder carries no address, in every grant state", async () => {
   const { vaultListingLines } = await import("../ai-router/skills/families/vault.ts");
   const entries = [
-    { slot_key: "k1", label: "tavily — someone@gmail.com", allowed_actions: ["read"], uses_count: 79, max_uses: 500, last_used_at: "2026-12-10T09:00:00Z" },
+    { slot_key: "k1", label: "tavily — third.owner@example.com", allowed_actions: ["read"], uses_count: 79, max_uses: 500, last_used_at: "2026-12-10T09:00:00Z" },
     { slot_key: "k2", label: "agnes — other.person+work@mail.example.co.uk", allowed_actions: [], uses_count: 0, max_uses: 500, last_used_at: null },
     { slot_key: "k3", label: "مفتاح بوابة الموديل", allowed_actions: ["read"], uses_count: 3, max_uses: 500, last_used_at: null },
   ];
   const grants = [
-    { label: "tavily — someone@gmail.com", actionKey: "vault.use", scope: "once", usesCount: 1, usesLimit: 1, status: "active" },
+    { label: "tavily — third.owner@example.com", actionKey: "vault.use", scope: "once", usesCount: 1, usesLimit: 1, status: "active" },
     { label: "agnes — other.person+work@mail.example.co.uk", actionKey: "vault.use", scope: "always", usesCount: 0, usesLimit: 100, status: "revoked" },
   ];
   const text = vaultListingLines(entries, grants).join("\n");
