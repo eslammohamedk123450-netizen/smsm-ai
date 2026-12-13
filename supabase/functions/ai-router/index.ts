@@ -4,7 +4,8 @@ import { corsHeadersForRequest } from "../_shared/cors.ts";
 import { buildAgentUsageLedgerRecord } from "./agent_usage_ledger.ts";
 import { persistAssistantText } from "./agent/assistant_message_store.ts";
 import { settleCreditHold } from "./agent/credit_settlement.ts";
-import { buildAccountMemoryBlock, readAccountMemory, rememberTurn, surfaceFromRequest } from "../_shared/account_memory.ts";
+import { rememberTurn, surfaceFromRequest } from "../_shared/account_memory.ts";
+import { buildMemoryBlock, EMPTY_MEMORY_CONTEXT, readMemoryContext } from "../_shared/memory_scopes.ts";
 import { activationOutcomeMessage, parseActivationCommand, shouldReportActivationFailure } from "../_shared/activation_command.ts";
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "../_shared/feature_flags.ts";
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
@@ -2870,14 +2871,26 @@ async function handleRequest(req: Request): Promise<Response> {
     billingReserved = true;
   }
 
-  // The account's one memory. Read in every mode and on every surface, including plain
-  // chat, because plain chat is what the app and the bot actually run: a fact said there
-  // has to be known everywhere. The read is lexical and recency-based, so it does not
-  // depend on an embedding provider being reachable - which none of the live providers is.
+  // The account's memory, in its five scopes: who he is, what was said, where the work got
+  // to, what the company is, and who she is. Read in every mode and on every surface,
+  // including plain chat, because plain chat is what the app and the bot actually run.
+  //
+  // What goes into the prompt is decided by `buildMemoryBlock`, not by the store: her
+  // identity and what this account can use today are on every turn, the company slice only
+  // on a turn that asks about the company, and the work slice only when the message is
+  // about the work or names something the log has seen before. The read itself is lexical
+  // and recency-based, so it does not depend on an embedding provider being reachable.
   const accountMemories = internalBrainCall
-    ? []
-    : await readAccountMemory(supabase, user.id, latestUserMessage, { limit: 12 });
-  const accountMemoryBlock = buildAccountMemoryBlock(accountMemories, turnSurface);
+    ? EMPTY_MEMORY_CONTEXT
+    : await readMemoryContext(supabase, user.id, latestUserMessage, { limit: 12 });
+  const memorySelection = internalBrainCall
+    ? { block: null as string | null }
+    : buildMemoryBlock(accountMemories, {
+      query: latestUserMessage,
+      surface: turnSurface,
+      capabilities: connectionCapabilities(lastConnectionState(user.id)),
+    });
+  const accountMemoryBlock = memorySelection.block;
   const learnedSkills = internalBrainCall || basicChatOnly ? [] : await searchLearnedSkills(supabase, user.id, latestUserMessage);
   const learnedSkillsContext = buildLearnedSkillsContext(learnedSkills);
   const recentUserMessages = messages.filter((message) => message.role === "user").slice(-3).map((message) => message.content);
@@ -4189,11 +4202,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // message, so the memory block appended for the answer model never reached the decision
         // that asks the person to repeat themselves. Carried here instead, at step 0, in the same
         // words the answer model gets.
-        ...(step === 0 && accountMemories.length > 0
+        ...(step === 0 && accountMemories.person.length > 0
           ? [
             [
               "Things this person told you before, in their own words. When their request refers to something they told you earlier, the answer is here: use it, and do not ask them to repeat what they already said.",
-              ...accountMemories.map((memory, index) => `${index + 1}. ${memory.content}`),
+              ...accountMemories.person.map((memory, index) => `${index + 1}. ${memory.content}`),
             ].join("\n"),
           ]
           : []),
@@ -6583,7 +6596,7 @@ import {
 import { argumentRefusalReply, buildApprovalPreview, prepareApprovedPayload, previewEnvelope, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
 import { isWebSearchRequest, planWebSearch, readTavilyApiKey, runTavilySearch } from "../_shared/tavily.ts";
 import { isConcreteSearchQuery, searchIntentGate } from "../_shared/search_intent.ts";
-import { connectionContextFor } from "./connection_context.ts";
+import { connectionCapabilities, connectionContextFor, lastConnectionState } from "./connection_context.ts";
 import { productChoices } from "./agent/product_choices.ts";
 import { chatRouteCanWrite, deliveredFile, deliverViaSkill, fileRouteInstruction, guardFileClaims, hasSandboxLink, isArabic, removeSandboxLinks, requestedFileKind, type RealFile } from "./file_delivery.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
