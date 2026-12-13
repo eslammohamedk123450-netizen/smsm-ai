@@ -32,7 +32,7 @@ for (const row of rows) {
   }
 }
 // The mapping table under "Where every code lands": a code that is a second name for a row already
-// in the table, so the table stays 46 lines while every code still has a place.
+// in the table, so the table stays at one line per behaviour while every code has a place.
 const mapStart = lines.findIndex((line) => line.startsWith("## Where every code lands"));
 if (mapStart >= 0) {
   for (const line of lines.slice(mapStart)) {
@@ -41,8 +41,8 @@ if (mapStart >= 0) {
   }
 }
 
-Deno.test("the matrix exists and carries 46 rows", () => {
-  check(rows.length === 46, `the matrix has ${rows.length} rows, not 46`);
+Deno.test("the matrix exists and carries its 56 rows", () => {
+  check(rows.length === 56, `the matrix has ${rows.length} rows, not 56`);
 });
 
 Deno.test("every row carries a surface, a behaviour and a sentence", () => {

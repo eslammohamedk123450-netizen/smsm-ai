@@ -4,7 +4,7 @@
 // Run with: deno test --allow-all --node-modules-dir=auto supabase/functions/_shared/turn_failure_test.ts
 
 import { assertEquals, assert } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { OWNED_CODES, OWNED_SENTENCES, PRESSURE_ANSWER, PRESSURE_CODES, redactForLog, showsPressure, turnFailureRow } from "./turn_failure.ts";
+import { OWNED_CODES, OWNED_SENTENCES, PRESSURE_ANSWER, PRESSURE_CODES, redactForLog, sentenceForCode, showsPressure, turnFailureRow } from "./turn_failure.ts";
 import { STAGED_TURN_ERROR } from "../ai-router/agent/staged_flag.ts";
 
 const ROUTER = new URL("../ai-router/index.ts", import.meta.url);
@@ -34,6 +34,22 @@ Deno.test("a failure shows the sentence, and a refusal keeps its own words", () 
   assertEquals(showsPressure("something_new"), true);
   assertEquals(showsPressure(""), false);
   assertEquals(showsPressure(null), false);
+});
+
+// Rows 47 to 50 of the matrix: four sentences a person reaches by a route that is not a failure of
+// the service. They were only ever checked by iterating the table they live in, which cannot catch a
+// deleted entry: remove one and the loop simply stops testing it. Pinned word for word instead.
+Deno.test("the four door sentences are pinned word for word, not derived from their own table", () => {
+  const expected: Record<string, string> = {
+    admission_required: "الحساب ده لسه محتاج دعوة قبل ما يشتغل. اطلب دعوة من حد جوه سولينا، وأول ما تقبلها هيفتح لك كل حاجة.",
+    daily_quota_exceeded: "وصلت لحد الرسايل المسموح بيها النهاردة. العدّاد بيرجع بعد نص الليل بتوقيت القاهرة.",
+    daily_image_quota_exceeded: "وصلت لحد الصور المسموح بيها النهاردة. العدّاد بيرجع بعد نص الليل بتوقيت القاهرة.",
+    client_cancelled: "الطلب اتوقف بناءً على طلبك.",
+  };
+  for (const [code, sentence] of Object.entries(expected)) {
+    assertEquals(sentenceForCode(code), sentence, `${code} no longer says its own sentence`);
+    assertEquals(showsPressure(code), false, `${code} fell back to the pressure sentence`);
+  }
 });
 
 Deno.test("no refusal sentence names a provider, a quota, a price or a count", () => {
@@ -265,5 +281,8 @@ Deno.test("the sentence has one door, and a cause row has one writer", async () 
   const doors = (source.match(/await pressureAnswer\(|await pressureAnswerIn\(/g) ?? []).length;
   assert(doors >= 9, `only ${doors} producers take the door`);
   assert(source.includes('reason: "request_claim_unavailable"'), "the claim gate still returns without a cause");
+  // The same gate answers a reused request id: both codes go through the door, so neither can reach
+  // the person with no row behind it.
+  assert(source.includes('"request_id_conflict"'), "a reused request id can answer without the door");
   assert(source.includes("lastResortClient()"), "the last resort can still answer with no row");
 });

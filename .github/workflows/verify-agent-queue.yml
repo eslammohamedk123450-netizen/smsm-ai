@@ -29,6 +29,7 @@ on:
       - "supabase/functions/_shared/ai_request_idempotency.ts"
       - "supabase/functions/ai-router/agent/model_eligibility.ts"
       - "supabase/functions/ai-router/execution_mode.ts"
+      - "docs/testing/failure-matrix.md"
       - "supabase/migrations/**"
       - "supabase/tests/**"
       - "supabase/config.toml"
@@ -60,6 +61,7 @@ on:
       - "supabase/functions/_shared/ai_request_idempotency.ts"
       - "supabase/functions/ai-router/agent/model_eligibility.ts"
       - "supabase/functions/ai-router/execution_mode.ts"
+      - "docs/testing/failure-matrix.md"
       - "supabase/migrations/**"
       - "supabase/config.toml"
       - ".github/workflows/verify-agent-queue.yml"
@@ -179,6 +181,23 @@ jobs:
           deno test --node-modules-dir=auto supabase/functions/ai-router/agent/orchestrator.test.ts
           deno test --node-modules-dir=auto supabase/functions/ai-router/agent/leak_guard_test.ts
           deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/loop_wiring_test.ts
+          # The failure-matrix row tests. Each row of docs/testing/failure-matrix.md names one of
+          # these, and each was proven by removing the behaviour and watching it fail. They were
+          # written before they ran here, which is a claim of coverage rather than coverage; this is
+          # the line that makes the claim true on every push.
+          deno test --allow-read --node-modules-dir=auto supabase/functions/_shared/failure_matrix_test.ts
+          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/staged_loop_test.ts
+          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/head_test.ts
+          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/withheld_test.ts
+          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/evidence_state_test.ts
+          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/image_attempt_test.ts
+          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/search_answer_test.ts
+          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/planner_fallback_test.ts
+          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/agent_reply_test.ts
+          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/staged_turn_test.ts
+          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/assistant_message_store_test.ts
+          deno test --allow-read --node-modules-dir=auto supabase/functions/_shared/turn_failure_test.ts
+          deno test --allow-read --node-modules-dir=auto supabase/functions/_shared/egyptian_persona.test.ts
           deno test --node-modules-dir=auto supabase/functions/ai-router/resilience.test.ts
           deno test --node-modules-dir=auto supabase/functions/ai-router/openai_compat_stream.test.ts
           deno test --node-modules-dir=auto supabase/functions/ai-router/agent/agent_profiles.test.ts

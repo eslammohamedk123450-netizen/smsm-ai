@@ -550,12 +550,17 @@ Deno.test("the real registry surface hides the catalog-only skills and refuses t
   const blocked = blockedSkills().map((skill) => skill.id);
 
   check(live.includes("writing.proofread"), "a live skill is missing from the surface");
-  check(blocked.includes("design.website"), "the catalog-only list no longer carries design.website");
-  check(!live.includes("design.website"), "a catalog-only skill is offered to the planner");
   check(liveSkills().length === live.length, "the surface and liveSkills() disagree");
+  // This test used to name design.website as the catalog-only skill. That list is empty on purpose
+  // now (all.ts): its four entries pointed at workers this tree does not have. So the assertion is
+  // the invariant rather than one id - nothing on that list may be offered, and a non-live id must
+  // be refused rather than run - and it holds whether the list is empty or grows again.
+  for (const id of blocked) {
+    check(!live.includes(id), `a catalog-only skill is offered to the planner: ${id}`);
+  }
 
-  const refused = await surface.run("design.website", {});
-  check(refused.ok === false && refused.refused === "not_live", "a blocked skill was allowed to run by id");
+  const refused = await surface.run(blocked[0] ?? "design.website", {});
+  check(refused.ok === false && refused.refused === "not_live", "a non-live skill was allowed to run by id");
 });
 
 Deno.test("the dispatcher runs a real skill through the registry's own runner", async () => {
