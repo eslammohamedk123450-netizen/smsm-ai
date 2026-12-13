@@ -66,15 +66,49 @@ function base64Url(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function pemToPkcs8(pem: string): ArrayBuffer {
+/** DER length: one byte below 128, otherwise 0x80|n then n big-endian bytes. */
+function derLength(length: number): number[] {
+  if (length < 0x80) return [length];
+  const bytes: number[] = [];
+  let remaining = length;
+  while (remaining > 0) {
+    bytes.unshift(remaining & 0xff);
+    remaining >>= 8;
+  }
+  return [0x80 | bytes.length, ...bytes];
+}
+
+/**
+ * GitHub hands back a PKCS#1 RSA private key ("BEGIN RSA PRIVATE KEY"), and WebCrypto only imports
+ * PKCS#8. This wraps the PKCS#1 body in the PKCS#8 envelope rather than converting the key itself:
+ *
+ *   SEQUENCE { INTEGER 0, SEQUENCE { OID rsaEncryption, NULL }, OCTET STRING <pkcs1> }
+ *
+ * A key that already arrives as PKCS#8 is passed through untouched.
+ */
+export function pemToPkcs8(pem: string): ArrayBuffer {
   const body = pem
     .replace(/-----BEGIN [A-Z ]+-----/g, "")
     .replace(/-----END [A-Z ]+-----/g, "")
     .replace(/\s+/g, "");
   const binary = atob(body);
-  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-  return bytes.buffer;
+  const raw = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let index = 0; index < binary.length; index += 1) raw[index] = binary.charCodeAt(index);
+  if (pem.includes("BEGIN PRIVATE KEY")) return raw.buffer;
+
+  const algorithmIdentifier = [0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00];
+  const version = [0x02, 0x01, 0x00];
+  const octetHeader = [0x04, ...derLength(raw.length)];
+  const bodyLength = version.length + algorithmIdentifier.length + octetHeader.length + raw.length;
+  const wrapped = new Uint8Array(new ArrayBuffer(1 + derLength(bodyLength).length + bodyLength));
+  let offset = 0;
+  wrapped[offset++] = 0x30;
+  for (const byte of derLength(bodyLength)) wrapped[offset++] = byte;
+  for (const byte of version) wrapped[offset++] = byte;
+  for (const byte of algorithmIdentifier) wrapped[offset++] = byte;
+  for (const byte of octetHeader) wrapped[offset++] = byte;
+  wrapped.set(raw, offset);
+  return wrapped.buffer;
 }
 
 /** A ten-minute app JWT (RS256), the credential GitHub accepts for app-level calls. */
@@ -184,7 +218,9 @@ export async function revokeUserToken(config: GithubAppConfig, accessToken: stri
     },
     body: JSON.stringify({ access_token: accessToken }),
   });
-  return response.status === 204 || response.status === 404;
+  // 204 is done, 404 is "not a token of mine any more", 401 is "this token is already dead":
+  // all three mean the access this token carried is gone, which is what a disconnect promises.
+  return response.status === 204 || response.status === 404 || response.status === 401;
 }
 
 /** Removes the app's installation, which is what actually ends the repository access. */
