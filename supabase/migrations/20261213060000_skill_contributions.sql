@@ -12,40 +12,104 @@
 --      proof. A playbook that did not pass has no learned skill row at all.
 --   3. `state` is the lifecycle a person sees: drafted (fetched and validated, not proven),
 --      proven (its test ran and passed), failed (its test ran and failed, with the reason).
+--
+-- Idempotent on purpose. Every create is guarded, every constraint this file adds is dropped and
+-- re-added by name inside a block, and the policies are dropped before they are created, so a
+-- rerun heals an older definition of the same file instead of failing on it.
 
 begin;
 
 -- A contributed skill is a learned skill with a different source. The lifecycle is unchanged.
-alter table public.user_learned_skills drop constraint if exists user_learned_skills_source_kind_check;
-alter table public.user_learned_skills add constraint user_learned_skills_source_kind_check
-  check (source_kind in ('conversation','agent_task','contribution'));
+-- The check is dropped and re-added by name: an older definition that allowed only the two original
+-- sources would refuse every contribution row, and that failure would land on a live project.
+do $$
+begin
+  if to_regclass('public.user_learned_skills') is null then
+    raise notice 'user_learned_skills is missing; skipping the source_kind check';
+    return;
+  end if;
+  alter table public.user_learned_skills drop constraint if exists user_learned_skills_source_kind_check;
+  alter table public.user_learned_skills add constraint user_learned_skills_source_kind_check
+    check (source_kind in ('conversation', 'agent_task', 'contribution'));
+end $$;
 
 create table if not exists public.skill_contributions (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
-  name text not null check (char_length(btrim(name)) between 3 and 120),
-  description text not null check (char_length(btrim(description)) between 10 and 1200),
+  name text not null,
+  description text not null,
   when_to_use text not null default '',
   trigger_example text not null default '',
   steps jsonb not null default '[]'::jsonb,
   tools text[] not null default '{}'::text[],
-  source_kind text not null check (source_kind in ('repo','folder','file')),
-  source_url text not null,
+  source_kind text not null default 'file',
+  source_url text not null default '',
   source_ref text not null default '',
   source_path text not null default '',
   source_sha text not null default '',
-  content_hash text not null default '' check (content_hash = '' or content_hash ~ '^[a-f0-9]{64}$'),
-  bytes integer not null default 0 check (bytes >= 0),
-  state text not null default 'drafted' check (state in ('drafted','proven','failed')),
+  content_hash text not null default '',
+  bytes integer not null default 0,
+  state text not null default 'drafted',
   refusal_code text,
   refusal_detail text,
   proof jsonb,
   learned_skill_id uuid references public.user_learned_skills(id) on delete set null,
-  visibility text not null default 'community' check (visibility in ('private','community')),
+  visibility text not null default 'community',
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  unique (user_id, content_hash)
+  updated_at timestamptz not null default now()
 );
+
+-- The values below are the ones the contributions function writes. Each is dropped and re-added by
+-- name so that a rerun replaces an older definition instead of leaving a constraint that refuses a
+-- value the code legitimately writes.
+do $$
+begin
+  alter table public.skill_contributions drop constraint if exists skill_contributions_name_check;
+  alter table public.skill_contributions add constraint skill_contributions_name_check
+    check (char_length(btrim(name)) between 3 and 120);
+
+  alter table public.skill_contributions drop constraint if exists skill_contributions_description_check;
+  alter table public.skill_contributions add constraint skill_contributions_description_check
+    check (char_length(btrim(description)) between 10 and 1200);
+
+  -- source_kind: the three shapes a pasted link can be. The function writes link.kind, which is one
+  -- of these three and nothing else.
+  alter table public.skill_contributions drop constraint if exists skill_contributions_source_kind_check;
+  alter table public.skill_contributions add constraint skill_contributions_source_kind_check
+    check (source_kind in ('repo', 'folder', 'file'));
+
+  -- state: drafted (stored, not proven), proven (proof passed), failed (proof ran and failed).
+  alter table public.skill_contributions drop constraint if exists skill_contributions_state_check;
+  alter table public.skill_contributions add constraint skill_contributions_state_check
+    check (state in ('drafted', 'proven', 'failed'));
+
+  -- visibility: community is the default the page states out loud; private is the opt-out.
+  alter table public.skill_contributions drop constraint if exists skill_contributions_visibility_check;
+  alter table public.skill_contributions add constraint skill_contributions_visibility_check
+    check (visibility in ('private', 'community'));
+
+  -- content_hash: empty until a draft is stored, then the sha256 the fetcher computed (lowercase).
+  alter table public.skill_contributions drop constraint if exists skill_contributions_content_hash_check;
+  alter table public.skill_contributions add constraint skill_contributions_content_hash_check
+    check (content_hash = '' or content_hash ~ '^[a-f0-9]{64}$');
+
+  alter table public.skill_contributions drop constraint if exists skill_contributions_bytes_check;
+  alter table public.skill_contributions add constraint skill_contributions_bytes_check
+    check (bytes >= 0);
+end $$;
+
+-- One row per person per file: pasting the same file twice is the same contribution, not two.
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'skill_contributions_user_id_content_hash_key'
+       and conrelid = 'public.skill_contributions'::regclass
+  ) then
+    alter table public.skill_contributions
+      add constraint skill_contributions_user_id_content_hash_key unique (user_id, content_hash);
+  end if;
+end $$;
 
 create index if not exists skill_contributions_owner_idx
   on public.skill_contributions (user_id, created_at desc);

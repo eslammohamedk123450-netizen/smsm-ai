@@ -69,7 +69,7 @@ between leaves a pending row that no turn sees.
 - `supabase/functions/_shared/contributions/` — link, fetch, parse, tools, proof, store, flow, tests,
   and `demo.ts` (a real run against real links).
 - `supabase/functions/contributions/` — the function the page calls: `draft` and `prove`.
-- `supabase/migrations/20261213020000_skill_contributions.sql` — the table, the owner policies, and
+- `supabase/migrations/20261213060000_skill_contributions.sql` — the table, the owner policies, and
   three functions: my contributions, everyone's proven ones (name only, never a user id), and
   discard (which archives the learned skill with it).
 - `marketing/solina/contributions/index.html` — the page: the paste form, the draft, the proof
