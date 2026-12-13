@@ -13,6 +13,8 @@ export async function logFrictionEvent(input: {
   errorCode?: string;
   durationMs?: number;
   conversationId?: string | null;
+  /** The turn this event belongs to. A failure the client decided alone has no other link to one. */
+  requestId?: string | null;
 }): Promise<void> {
   try {
     const { error } = await supabase.from("suly_friction_events").insert({
@@ -23,6 +25,7 @@ export async function logFrictionEvent(input: {
       error_code: input.errorCode?.replace(/[^a-z0-9_]/g, "_").slice(0, 60) || null,
       duration_ms: typeof input.durationMs === "number" ? Math.max(0, Math.min(Math.floor(input.durationMs), 3_600_000)) : null,
       conversation_id: input.conversationId ?? null,
+      request_id: input.requestId ? String(input.requestId).slice(0, 120) : null,
     });
     if (error && __DEV__) console.warn("Friction event was not saved.");
   } catch {
