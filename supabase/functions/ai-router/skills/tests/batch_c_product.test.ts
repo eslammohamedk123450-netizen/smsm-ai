@@ -13,7 +13,7 @@ const CASES: Record<string, { ask: string; markers: string[] }> = {
   "product.sprint_plan": { ask: "طلب تجريبي", markers: ["السعة الحقيقية", "P0", "الفائض"] },
   "product.stakeholder_update": { ask: "طلب تجريبي", markers: ["تصعيد خطر", "الخلاصة أولاً", "الجمهور يحدد"] },
   "product.brand_review": { ask: "طلب تجريبي", markers: ["قبل/بعد", "المصطلحات المعتمدة", "الخطورة"] },
-  "product.summarize_meeting": { ask: "طلب تجريبي", markers: ["غير محدد", "القرارات", "المهام"] },
+  "product.summarize_meeting": { ask: "طلب تجريبي", markers: ["غير محدد", "القرارات", "المهام", "اتغير بين اجتماع واجتماع"] },
   "product.roadmap": { ask: "طلب تجريبي", markers: ["الآن/بعد كده/لاحقاً", "مفيش سعة زيادة"] },
   "product.metrics_review": { ask: "طلب تجريبي", markers: ["المستهدف", "موسمية", "تلات أفعال"] },
   "product.brainstorming": { ask: "طلب تجريبي", markers: ["تلات افتراضات", "بدائل مختلفة فعلاً", "سؤال واحد قوي"] },
