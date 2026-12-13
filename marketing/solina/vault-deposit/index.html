@@ -274,21 +274,31 @@ button.go[disabled] { opacity: .55; cursor: default; }
 
   /* The link itself is no good: there is nothing to fill in, so the form goes away and the
      sentence says what to do next. */
-  function linkGone(kind) {
+  function linkGone(kind, s) {
     formEl.hidden = true;
     facts(null);
     if (kind === 'expired') {
       say('اللينك ده انتهت صلاحيته.', 'bad');
       footEl.textContent = 'اللينك بيعيش سبع أيام من وقت ما اتعمل. اطلب من صاحب الحساب لينك جديد.';
     } else if (kind === 'revoked') {
+      /* A cancelled link still names its party, so this is not the same thing as a link we have
+         never seen: the person can see which vault it was, and that asking for a new link works. */
       say('اللينك ده اتلغى.', 'bad');
-      footEl.textContent = 'صاحب الحساب لغى اللينك ده أو الحساب نفسه، فمش هينفع نضيف عليه حاجة. اطلب منه لينك جديد.';
+      if (s && s.label) {
+        var bits = [['الخزنة', s.label]];
+        if (s.deposited !== null && s.ceiling !== null) bits.push(['اتضاف', s.deposited + ' من ' + s.ceiling]);
+        facts(bits);
+      }
+      footEl.textContent = 'صاحب الحساب لغى اللينك ده، فمش هينفع نضيف عليه حاجة. اطلب منه لينك جديد للخزنة دي.';
     } else if (kind === 'full') {
       say('الخزنة وصلت للحد الأقصى.', 'bad');
       footEl.textContent = 'اللينك ده مخصص لعدد معيّن من المفاتيح، ووصلناه. لو محتاج تضيف أكتر، اطلب من صاحب الحساب يطلع لينك جديد.';
+    } else if (kind === 'incomplete') {
+      say('اللينك شكله ناقص.', 'bad');
+      footEl.textContent = 'اللينك 64 حرف. اتأكد إنك نسخته كله من غير ما ينقص حرف، أو اطلب من صاحب الحساب يبعتهولك تاني.';
     } else if (kind === 'missing') {
-      say('اللينك ده ناقص.', 'bad');
-      footEl.textContent = 'اطلب من صاحب الحساب يبعتلك اللينك كامل تاني.';
+      say('مفيش لينك في الصفحة.', 'bad');
+      footEl.textContent = 'اطلب من صاحب الحساب يبعتلك اللينك كامل.';
     } else {
       say('اللينك ده مش معروف عندنا.', 'bad');
       footEl.textContent = 'اتأكد إنك نسخت اللينك كامل، أو اطلب من صاحب الحساب يبعتلك لينك جديد.';
@@ -306,6 +316,9 @@ button.go[disabled] { opacity: .55; cursor: default; }
   }
 
   if (!token) { linkGone('missing'); return; }
+  /* A hand-copied link usually loses a character. That failure comes back from the server exactly
+     like a link that never existed, so the shape is kept here to tell the two apart. */
+  var shapeOk = /^[0-9a-f]{64}$/i.test(token);
 
   function asObject(raw) {
     var d = Array.isArray(raw) ? raw[0] : raw;
@@ -328,6 +341,7 @@ button.go[disabled] { opacity: .55; cursor: default; }
       label: d.label || '',
       deposited: firstNumber(d, ['deposited', 'count']),
       ceiling: firstNumber(d, ['ceiling']),
+      expires: d.expires_at ? Date.parse(d.expires_at) : null,
       valid: d.valid !== false
     };
   }
@@ -355,12 +369,25 @@ button.go[disabled] { opacity: .55; cursor: default; }
       return;
     }
     var kind = failOf(res);
-    if (!kind && !res.ok) {
+    /* The server answers three different things: valid, valid-false-with-a-party (cancelled), and
+       valid-false-with-nothing (never existed). Only the last one is unknown to us. */
+    if (s && s.label) {
+      /* The session answer carries no reason code, so a labelled link that is not valid is one of
+         three things, and only its own numbers tell them apart: past its seven days, at the ceiling,
+         or cancelled. Cancelled is the only one that means the owner did something. */
+      var pastDue = s.expires !== null && s.expires <= Date.now();
+      var atCeiling = s.deposited !== null && s.ceiling !== null && s.deposited >= s.ceiling;
+      linkGone(pastDue || kind === 'expired' ? 'expired' : (atCeiling || kind === 'full' ? 'full' : 'revoked'), s);
+      return;
+    }
+    if (!shapeOk && (kind === 'unknown' || kind === '')) { linkGone('incomplete'); return; }
+    if (kind) { linkGone(kind); return; }
+    if (!res.ok) {
       say('مش قادرين نقرا اللينك دلوقتي. حدّث الصفحة وجرّب تاني.', 'bad');
       footEl.textContent = 'لو الكلام ده اتكرر، ابعت لصاحب الحساب صورة الشاشة دي.';
       return;
     }
-    linkGone(kind);
+    linkGone(shapeOk ? 'unknown' : 'incomplete');
   }).catch(function () {
     say('مش قادرين نوصل للسيرفر دلوقتي.', 'bad');
     footEl.textContent = 'اتأكد من النت وحدّث الصفحة. اللينك لسه شغال.';
@@ -427,7 +454,7 @@ button.go[disabled] { opacity: .55; cursor: default; }
         fieldError('value', 'الصق المفتاح.');
         say('خانة المفتاح فاضية. شوف تحت الخانة.', 'bad');
       } else if (kind === 'expired' || kind === 'revoked' || kind === 'full' || kind === 'missing' || kind === 'unknown') {
-        linkGone(kind);
+        linkGone(kind, session);
         return;
       } else {
         say('مش قادرين نضيف المفتاح دلوقتي.', 'bad');
