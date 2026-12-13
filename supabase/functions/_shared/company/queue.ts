@@ -49,6 +49,8 @@ type PartJobRow = {
   payload: Record<string, unknown> | null;
   result: Record<string, unknown> | null;
   error_code: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
 };
 
 function partsFromJobs(jobs: PartJobRow[]): QueuedPart[] {
@@ -63,6 +65,8 @@ function partsFromJobs(jobs: PartJobRow[]): QueuedPart[] {
       content,
       ...(job.error_code ? { error: job.error_code } : {}),
       calls: typeof result.steps_completed === "number" ? result.steps_completed : 1,
+      startedAt: job.started_at ?? null,
+      finishedAt: job.completed_at ?? null,
     };
   });
 }
@@ -94,7 +98,7 @@ export async function settleOpenCompanyTasks(
 
     const { data: jobs } = await client
       .from("agent_task_jobs")
-      .select("status,payload,result,error_code")
+      .select("status,payload,result,error_code,started_at,completed_at")
       .eq("user_id", row.user_id)
       .filter("payload->>company_task_id", "eq", task.id);
 

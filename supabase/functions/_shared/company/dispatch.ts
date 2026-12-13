@@ -27,6 +27,9 @@ export type QueuedPart = {
   content: string;
   error?: string;
   calls?: number;
+  /** The queue's own claim and completion times, so a duration is measurable. */
+  startedAt?: string | null;
+  finishedAt?: string | null;
 };
 
 /**
@@ -177,12 +180,15 @@ export function settleQueuedTask(input: {
   const stages: Stage[] = [routedStage(company, task.route, at)];
   for (const outcome of outcomes) {
     const department = company.departments.find((candidate) => outcome.slotKey === `dept:${candidate.key}`);
+    const part = parts.find((candidate) => candidate.departmentKey === department?.key);
     stages.push({
       kind: "working",
       label: `${department?.agentName ?? outcome.memberName} ${outcome.status === "completed" ? "خلّص شغله" : "ما خلصش"}`,
       at,
       departmentKey: department?.key,
       note: outcome.error,
+      startedAt: part?.startedAt ?? null,
+      finishedAt: part?.finishedAt ?? null,
     });
   }
 

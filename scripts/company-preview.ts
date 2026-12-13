@@ -146,15 +146,21 @@ function scriptedWork(member: MemberRunInput): string {
 function previewDeps(): CompanyRunDeps {
   return {
     board: createMemoryBoard(),
-    runMember: async (input: MemberRunInput): Promise<MemberOutcome> => ({
-      memberId: input.member.id,
-      memberName: input.member.name,
-      slotKey: input.slot.slotKey,
-      status: "completed",
-      content: scriptedWork(input),
-      calls: 1,
-      artifactKey: `part:${input.slot.slotKey}`,
-    }),
+    runMember: async (input: MemberRunInput): Promise<MemberOutcome> => {
+      // The scripted department takes a moment on purpose: with an instant
+      // reply the day book would report every desk as finishing in a second,
+      // which is a fixture artifact and not something he should ever see.
+      await new Promise((resolve) => setTimeout(resolve, 2200));
+      return {
+        memberId: input.member.id,
+        memberName: input.member.name,
+        slotKey: input.slot.slotKey,
+        status: "completed",
+        content: scriptedWork(input),
+        calls: 1,
+        artifactKey: `part:${input.slot.slotKey}`,
+      };
+    },
     join: joinTeamResults,
   };
 }

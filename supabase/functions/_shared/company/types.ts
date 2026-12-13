@@ -94,6 +94,14 @@ export type Stage = {
   at: string;
   departmentKey?: DepartmentKey;
   note?: string;
+  /**
+   * When the desk actually started and finished, taken from the queue's own
+   * claim and completion times. `at` alone is the moment the stage was written,
+   * which for a queued part is the settle time and would report every run as
+   * instant.
+   */
+  startedAt?: string | null;
+  finishedAt?: string | null;
 };
 
 export type ReviewFindingCode =

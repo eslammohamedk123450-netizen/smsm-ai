@@ -183,6 +183,9 @@ export async function runCompanyTask(input: {
   });
   const budget = new TeamBudget({ totalCalls: team.budgetCalls, memberCount: route.departmentKeys.length });
 
+  // The clock starts before the departments run, not after: a stage written
+  // after the work would report every turn as instant.
+  const workStartedAt = at();
   const run = await runTeamTask({
     runId: `${taskId}`,
     team,
@@ -198,6 +201,8 @@ export async function runCompanyTask(input: {
       at: at(),
       departmentKey: department?.key,
       note: outcome.error,
+      startedAt: workStartedAt,
+      finishedAt: at(),
     });
   }
 

@@ -177,10 +177,16 @@ export function assignmentsFromTask(input: {
   });
 }
 
-function stageTime(stages: Stage[], kind: Stage["kind"], departmentKey?: DepartmentKey): string | null {
+function stageTime(
+  stages: Stage[],
+  kind: Stage["kind"],
+  departmentKey?: DepartmentKey,
+  edge: "at" | "startedAt" | "finishedAt" = "at",
+): string | null {
   const stage = stages.find((candidate) => candidate.kind === kind
     && (departmentKey === undefined || candidate.departmentKey === departmentKey));
-  return stage?.at ?? null;
+  if (!stage) return null;
+  return stage[edge] ?? (edge === "at" ? stage.at : null);
 }
 
 /**
@@ -205,8 +211,13 @@ export function applyTaskToDaybook(input: {
   const assignments = input.assignments.map((row) => {
     const work = task.work.find((item) => item.departmentKey === row.departmentKey);
     if (!work) return row;
-    const started = row.startedAt ?? stageTime(task.stages, "working", row.departmentKey) ?? input.at;
-    const finished = work.status === "completed" || work.status === "failed" ? input.at : null;
+    const started = stageTime(task.stages, "working", row.departmentKey, "startedAt")
+      ?? row.startedAt
+      ?? stageTime(task.stages, "working", row.departmentKey)
+      ?? input.at;
+    const finished = work.status === "completed" || work.status === "failed"
+      ? (stageTime(task.stages, "working", row.departmentKey, "finishedAt") ?? input.at)
+      : null;
     const durationMs = finished ? Math.max(0, new Date(finished).getTime() - new Date(started).getTime()) : null;
     const held = task.review?.verdict === "revise";
     const split = splitReply(work.content);

@@ -1,6 +1,7 @@
 import { buildCompany } from "./roster.ts";
 import { routeCompanyTask } from "./routing.ts";
 import { partObjective, partsSettled, queuedTask, settleQueuedTask } from "./dispatch.ts";
+import { applyTaskToDaybook, assignmentsFromTask, orderFromTask } from "./daybook.ts";
 import type { QueuedPart } from "./dispatch.ts";
 
 /**
@@ -65,6 +66,35 @@ Deno.test("a part that came back unfinished holds the task instead of closing it
   const closed = settleQueuedTask({ company, task: queued, parts });
   assert(closed?.status === "held", `expected held, got ${closed?.status}`);
   assert(closed.review?.verdict === "revise", "held work has no refusal behind it");
+});
+
+Deno.test("a desk's duration is measured by the queue, not by when we settled", () => {
+  const parts: QueuedPart[] = [{
+    departmentKey: "marketing",
+    status: "completed",
+    content: "الخطة:\n- أعمل 3 منشورات\nالشغل:\nخطة الشهر جاهزة.",
+    startedAt: "2026-12-13T19:00:00.000Z",
+    finishedAt: "2026-12-13T19:02:30.000Z",
+  }];
+  const closed = settleQueuedTask({ company, task: queued, parts, at: "2026-12-13T19:03:00.000Z" });
+  assert(closed, "a settled task did not close");
+  const stage = closed.stages.find((candidate) => candidate.kind === "working");
+  assert(stage?.startedAt === "2026-12-13T19:00:00.000Z", `wrong start: ${stage?.startedAt}`);
+  assert(stage?.finishedAt === "2026-12-13T19:02:30.000Z", `wrong finish: ${stage?.finishedAt}`);
+
+  const order = orderFromTask({ task: closed, company, userId: "user-1", at: "2026-12-13T19:00:00.000Z" });
+  const rows = assignmentsFromTask({
+    task: closed,
+    company,
+    userId: "user-1",
+    briefFor: () => "بريف",
+    at: "2026-12-13T19:00:00.000Z",
+  });
+  const folded = applyTaskToDaybook({ order, assignments: rows, task: closed, at: "2026-12-13T19:03:00.000Z" });
+  assert(
+    folded.assignments[0].durationMs === 150000,
+    `the day book reports ${folded.assignments[0].durationMs}ms instead of the two and a half minutes the desk took`,
+  );
 });
 
 Deno.test("a department that failed is not reported as a finished job", () => {
