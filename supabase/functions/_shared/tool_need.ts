@@ -17,6 +17,11 @@ const FILE_TERMS = /(ملف|مستند|docx|pdf|word|excel|xlsx|pptx|powerpoint|
 // A pasted link is work: plain chat has no tool that can open it, so a link answered there is
 // always a refusal ("I cannot open external links") for something the platform can actually read.
 const LINK_TERMS = /https?:\/\/[^\s<>"')\]]+/iu;
+// Mail is work even when the sentence has no action verb: "لخص لي آخر خمس إيميلات" asks for the
+// contents of a mailbox, and prose cannot read one. Without this the router either sends no tool
+// list at all, or sends one and lets a made-up summary stand, because the guard below only fires
+// when this function says the turn needed work.
+const MAIL_TERMS = /(إيميل|ايميل|إيميلات|ايميلات|بريد|بريدي|إنبوكس|انبوكس|inbox|مرفقات|مرفق|مسودة|مسودات)/iu;
 const ACTION_VERBS = /(اعمل|أعمل|اعملي|نفّذ|نفذ|جهّز|جهز|حضّر|حضر|سوّي|سوي|أنشئ|انشئ|أنشأ|طلع\s*لي|هات\s*لي|ابعت\s*لي|create|make|generate|build|draft|prepare)/iu;
 
 /** True when the message asks for work a skill, a file or a connector has to do. */
@@ -26,6 +31,7 @@ export function needsToolWork(message: string): boolean {
   if (VAULT_TERMS.test(text)) return true;
   if (FILE_TERMS.test(text)) return true;
   if (LINK_TERMS.test(text)) return true;
+  if (MAIL_TERMS.test(text)) return true;
   return ACTION_VERBS.test(text);
 }
 
