@@ -1704,7 +1704,12 @@ async function handleRequest(req: Request): Promise<Response> {
   // Same rule as the product card above: getIdentityAnswer falls through to productAnswer on a bare
   // mention of the app's name, so a task that happens to contain that name («مسودة عنوانها تجربة
   // سولينا») was answered with the product description instead of being run. 13 Dec, second try.
-  const identityAnswer = !internalBrainCall && !detectedToolkitRequest && trustedAttachments.length === 0
+  // A company question is not a question about the company card. «الشركة عملت ايه النهاردة؟» is the day
+  // book, and the identity answer below reads «الشركة» and answers with the founding year and the founder
+  // — which is what he got on v310, the first time this shipped. The intent is computed here so the card
+  // steps aside for it.
+  const companyIntent = !internalBrainCall && callerToken ? companyActionFor(latestUserMessage) : null;
+  const identityAnswer = !internalBrainCall && !detectedToolkitRequest && trustedAttachments.length === 0 && !companyIntent
     ? getIdentityAnswer(latestUserMessage, personaIdentityAnswer(agentPersona))
     : null;
   if (identityAnswer) {
@@ -1714,7 +1719,7 @@ async function handleRequest(req: Request): Promise<Response> {
   // Running the company from the chat. Two actions, both deterministic: the order is his own sentence
   // (only the addressing is stripped) and the report is the day book's own words. No model writes
   // either, because the failure that matters here is claiming a desk finished when the book says held.
-  const companyAction = !internalBrainCall && callerToken ? companyActionFor(latestUserMessage) : null;
+  const companyAction = companyIntent;
   if (companyAction && callerToken) {
     const companyBody = companyAction === "order"
       ? companyOrderBody(orderObjectiveFrom(latestUserMessage), billingTaskId, null)

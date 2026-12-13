@@ -70,3 +70,15 @@ Deno.test("a failed call says so and offers the retry, and the server's own refu
   assert(companyFailureLine(402).includes("حد الصرف"));
   assertEquals(companyFailureLine(400, "الجملة دي مش واضحة كطلب."), "الجملة دي مش واضحة كطلب.");
 });
+
+Deno.test("the company card does not answer a company question", () => {
+  // What v310 did on the first live try: «الشركة عملت ايه النهاردة؟» got the founding year and the
+  // founder. The intent has to be known before the identity answer is considered.
+  const state = "الشركة عملت ايه النهاردة؟";
+  assertEquals(companyActionFor(state), "state");
+  const order = "ابعت للشركة فكرة إعلان للعيد";
+  assertEquals(companyActionFor(order), "order");
+  // A question about the company itself is still the card's, and it must stay that way.
+  assertEquals(companyActionFor("مين صاحب الشركة؟"), null);
+  assertEquals(companyActionFor("الشركة اتأسست سنة كام؟"), null);
+});
