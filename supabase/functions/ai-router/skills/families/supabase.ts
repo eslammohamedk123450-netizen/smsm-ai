@@ -1,8 +1,8 @@
-// Supabase: the person's own projects, read with the token he put in his vault.
+// Supabase: the person's own projects, read with the OAuth grant he gave by pressing a button.
 //
 // Two read skills and nothing else. The Management API can create projects, run SQL and delete
-// things; none of that is here. A token scoped to read cannot do it either, which is why the first
-// token we ask for is read-only and the write decision comes later, on its own.
+// things; none of that is here. The grant he approves is a read grant, and a write decision would be
+// a separate scope and a separate ask.
 import { fail, type SkillResult, type SkillSpec } from "../types.ts";
 import {
   listOrganizations,
@@ -13,9 +13,9 @@ import {
 } from "../lib/supabase_rest.ts";
 
 const NOT_CONNECTED =
-  "محتاج توكن Supabase في الخزنة الأول. أعملك رابط تحطه فيه مرة واحدة، وبعدها أقرأ مشاريعك بنفسي من غير ما تكتبه في المحادثة.";
+  "محتاج نربط Supabase الأول. من صفحة الاتصالات، اضغط «اربط Supabase» ووافق على الشاشة اللي هتفتح، وبعدها أقرأ مشاريعك على طول.";
 const TOKEN_REFUSED =
-  "Supabase رفض التوكن: يا إما اتلغي، يا إما مش معاه صلاحية projects_read. اعمل توكن جديد واختار قراءة المشاريع، وحطه في الخزنة وأنا أقرأ على طول.";
+  "Supabase رفض الإذن: يا إما اتلغى من عندك، يا إما مش معاه صلاحية قراءة المشاريع. اضغط «اربط Supabase» تاني وأنا أقرأ على طول.";
 const RATE_LIMITED = "Supabase طالب أهدى شوية دلوقتي (حد الطلبات). جرّب بعد دقيقة وأنا أقرأ.";
 const REQUEST_FAILED = "Supabase مش راضي يرد دلوقتي، فما قريتش حاجة. جرّب تاني بعد شوية.";
 
@@ -67,7 +67,7 @@ export const SUPABASE_SKILLS: SkillSpec[] = [
     required: [],
     source: "supabase/functions/ai-router/skills/lib/supabase_rest.ts#listProjects",
     status: "ported_needs_key",
-    needs: ["a Supabase personal access token in the vault"],
+    needs: ["a connected Supabase account"],
     notes: "قراءة فقط: بتقرأ أسماء المشاريع وحالتها، ومش بتنشئ ولا بتمسح ولا بتشغل SQL.",
     run: async (_input, ctx) => {
       try {
@@ -97,7 +97,7 @@ export const SUPABASE_SKILLS: SkillSpec[] = [
     required: [],
     source: "supabase/functions/ai-router/skills/lib/supabase_rest.ts#listOrganizations",
     status: "ported_needs_key",
-    needs: ["a Supabase personal access token in the vault"],
+    needs: ["a connected Supabase account"],
     notes: "قراءة فقط.",
     run: async (_input, ctx) => {
       try {

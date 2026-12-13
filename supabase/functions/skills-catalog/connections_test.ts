@@ -89,7 +89,17 @@ Deno.test("without a signed-in caller nothing is claimed either way", async () =
 Deno.test("the toolkits the catalog asks about come from the registry, and exclude ones it never checks", () => {
   // The Gmail rows now carry a connected-account need and consult it, so gmail belongs in the probe:
   // without it every Gmail row would be offered as available with no mailbox linked.
-  assertEquals(requiredConnectionToolkits(), ["github", "gmail", "googlecalendar", "googledrive"]);
+  // Supabase joined them: it is connected with our own OAuth app, and its rows must turn on only
+  // when that grant exists, so it is probed like the others (against our store, not the vendor).
+  assertEquals(requiredConnectionToolkits(), ["github", "gmail", "googlecalendar", "googledrive", "supabase"]);
+});
+
+Deno.test("GitHub is answered even when the vendor key is missing entirely", async () => {
+  // GitHub does not depend on the vendor's key: if it did, retiring the vendor for GitHub would
+  // turn his connected app into "could not check" the moment that key went away.
+  harness({}, { accounts: 1 });
+  assertEquals(await probeConnections(service(null, true), QA_UID, ["github"]), { github: "connected" });
+  assertEquals(await probeConnections(service(null, false), QA_UID, ["github"]), { github: "none" });
 });
 
 Deno.test("GitHub is answered even when the vendor key is missing entirely", async () => {

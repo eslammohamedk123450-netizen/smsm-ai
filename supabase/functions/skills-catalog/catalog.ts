@@ -167,6 +167,9 @@ const TOOLKIT_BY_ACCOUNT: Array<{ toolkit: string; pattern: RegExp }> = [
   { toolkit: "googlecalendar", pattern: /calendar/i },
   { toolkit: "googledrive", pattern: /drive/i },
   { toolkit: "gmail", pattern: /gmail/i },
+  // Supabase is connected with our own OAuth app, not the vendor, but the row still turns on only
+  // when that grant exists - so it is a toolkit here like the others, answered by our own store.
+  { toolkit: "supabase", pattern: /supabase/i },
 ];
 
 /** The Composio toolkit a "connected ... account" need names, or null when it names none. */

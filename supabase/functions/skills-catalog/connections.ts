@@ -25,7 +25,9 @@ export async function probeConnections(
   userId: string | null,
   toolkits: string[],
 ): Promise<Record<string, ConnectionState>> {
-  const wanted = toolkits.filter(isToolkit);
+  // GitHub and Supabase are our own apps and are not vendor toolkits at all, so they are admitted
+  // here by name while the vendor's three still come through isToolkit.
+  const wanted: string[] = toolkits.filter((toolkit) => toolkit === "supabase" || isToolkit(toolkit));
   if (!service || !userId || wanted.length === 0) return {};
   // GitHub is ours now: the connection is the GitHub App he installed, and the vendor knows
   // nothing about it. Asking Composio here would report a connected account as missing.
@@ -39,8 +41,22 @@ export async function probeConnections(
       })
       .catch(() => "unknown" as ConnectionState)
     : null;
-  const google = wanted.filter((toolkit) => toolkit !== "github");
-  const entries: Array<[string, ConnectionState]> = github ? [["github", github]] : [];
+  // Supabase is our own OAuth app too: the grant lives in our store and the vendor knows nothing
+  // about it, so its row is answered from the connection we saved, never from Composio.
+  const supabase = wanted.includes("supabase")
+    ? await Promise.resolve()
+      .then(() => service.rpc("suly_supabase_connection_read", { p_user_id: userId }))
+      .then(({ data, error }) => {
+        if (error) return "unknown" as ConnectionState;
+        const row = (Array.isArray(data) ? data[0] : data) as { connected?: boolean } | null;
+        return (row?.connected === true ? "connected" : "none") as ConnectionState;
+      })
+      .catch(() => "unknown" as ConnectionState)
+    : null;
+  const google = wanted.filter((toolkit) => toolkit !== "github" && toolkit !== "supabase");
+  const entries: Array<[string, ConnectionState]> = [];
+  if (github) entries.push(["github", github]);
+  if (supabase) entries.push(["supabase", supabase]);
   if (google.length > 0) {
     let apiKey: string;
     try {
@@ -52,7 +68,7 @@ export async function probeConnections(
     }
     const googleEntries = await Promise.all(google.map(async (toolkit): Promise<[string, ConnectionState]> => {
       try {
-        const accounts = await listComposioAccounts(apiKey, userId, toolkit);
+        const accounts = await listComposioAccounts(apiKey, userId, toolkit as never);
         return [toolkit, accounts.some((account) => isComposioAccountActive(account)) ? "connected" : "none"];
       } catch {
         return [toolkit, "unknown"];

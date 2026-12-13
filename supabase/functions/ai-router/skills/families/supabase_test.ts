@@ -1,7 +1,7 @@
 // Supabase reads: the token comes from the person's vault, the request goes to the Management API,
 // and each refusal is its own sentence. The stub is the network; everything else is the real path.
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { SUPABASE_ACTION, SUPABASE_API, SUPABASE_SLOT } from "../lib/supabase_rest.ts";
+import { SUPABASE_API, SUPABASE_CONNECTION_RPC } from "../lib/supabase_rest.ts";
 import { SUPABASE_SKILLS } from "./supabase.ts";
 import type { SkillSpec } from "../types.ts";
 
@@ -10,7 +10,12 @@ const UID = "d3bf43e3-2032-4b96-90cf-e5328dff58e7";
 
 type Call = { url: string; auth: string };
 
-function context(options: { token?: string | null; reply?: (url: string) => { status?: number; body: unknown } } = {}) {
+function context(options: {
+  token?: string | null;
+  expiresAt?: string | null;
+  refreshToken?: string | null;
+  reply?: (url: string) => { status?: number; body: unknown };
+} = {}) {
   const calls: Call[] = [];
   const token = options.token === undefined ? TOKEN : options.token;
   const httpFetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
@@ -27,14 +32,23 @@ function context(options: { token?: string | null; reply?: (url: string) => { st
     userId: UID,
     httpFetch,
     supabase: {
-      rpc: (name: string, args: Record<string, unknown> = {}) => {
-        if (name !== "suly_service_vault_use_secret") return Promise.resolve({ data: null, error: { message: "unknown" } });
-        if (args.p_slot_key !== SUPABASE_SLOT || args.p_action_key !== SUPABASE_ACTION) {
-          return Promise.resolve({ data: null, error: { message: "action_not_permitted" } });
+      rpc: (name: string) => {
+        // The grant he approved by pressing the button, read from our own store.
+        if (name === SUPABASE_CONNECTION_RPC) {
+          return Promise.resolve({
+            data: token === null
+              ? [{ connected: false }]
+              : [{ connected: true, access_token: token, refresh_token: options.refreshToken ?? null, token_expires_at: options.expiresAt ?? null }],
+            error: null,
+          });
         }
-        return token === null
-          ? Promise.resolve({ data: null, error: { message: "secret_missing" } })
-          : Promise.resolve({ data: token, error: null });
+        if (name === "suly_supabase_app_config") {
+          return Promise.resolve({
+            data: [{ configured: true, client_id: "c", client_secret: "s", redirect_uri: "https://solina.suly.cloud/connect/supabase/callback" }],
+            error: null,
+          });
+        }
+        return Promise.resolve({ data: null, error: { message: "unknown" } });
       },
     },
   };
@@ -42,15 +56,14 @@ function context(options: { token?: string | null; reply?: (url: string) => { st
 }
 
 // Type-only change from the deploy lane: SkillSpec.run is optional, so every call below was a
-// type-check error and the registry gate would refuse every skill as infra_failed. The helper now
-// hands back an entry whose run is known to exist. No assertion in this file changed.
+// type-check error and the registry gate would refuse every skill as infra_failed.
 function skill(id: string): SkillSpec & { run: NonNullable<SkillSpec["run"]> } {
   const found = SUPABASE_SKILLS.find((entry) => entry.id === id);
   if (!found || !found.run) throw new Error(`missing skill ${id}`);
   return { ...found, run: found.run };
 }
 
-Deno.test("supabase.list_projects: projects are read with the vault token, and the token stays out of the answer", async () => {
+Deno.test("supabase.list_projects: projects are read with the approved grant, and the token stays out of the answer", async () => {
   const { ctx, calls } = context({
     reply: () => ({
       body: [
@@ -70,12 +83,33 @@ Deno.test("supabase.list_projects: projects are read with the vault token, and t
   assert(!result.text.includes(TOKEN), "the token must never be in the answer");
 });
 
-Deno.test("supabase.list_projects: no token is a sentence, and nothing is asked of Supabase", async () => {
+Deno.test("supabase.list_projects: no connection is a sentence, and nothing is asked of Supabase", async () => {
   const { ctx, calls } = context({ token: null });
   const result = await skill("supabase.list_projects").run({}, ctx as never);
   assertEquals(result.ok, false);
   assertEquals(result.refused, "not_connected");
   assertEquals(calls.length, 0);
+});
+
+Deno.test("supabase.list_projects: an expired grant is refreshed once and the request runs on the new token", async () => {
+  const { ctx, calls } = context({
+    token: "sbp_old",
+    refreshToken: "sbp_refresh",
+    expiresAt: new Date(Date.now() - 60_000).toISOString(),
+    reply: (url) => url.includes("/oauth/token")
+      ? { body: { access_token: "sbp_new", refresh_token: "sbp_refresh_2", expires_in: 3600 } }
+      : { body: [{ ref: "razvryvazmqvvqkzetuo", name: "Solina", region: "eu-central-1", status: "ACTIVE_HEALTHY" }] },
+  });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = ctx.httpFetch as typeof fetch;
+  try {
+    const result = await skill("supabase.list_projects").run({}, ctx as never);
+    assertEquals(result.ok, true, JSON.stringify(result));
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert(calls.some((call) => call.url.includes("/oauth/token")), "the stale grant was not refreshed");
+  assertEquals(calls[calls.length - 1].auth, "Bearer sbp_new", "the request must carry the refreshed token");
 });
 
 Deno.test("supabase.list_projects: a refused token, a rate limit and a server error are three sentences", async () => {

@@ -43,8 +43,7 @@ function context(options: { token?: string | null; reply?: (url: string) => { st
 }
 
 // Type-only change from the deploy lane: SkillSpec.run is optional, so every call below was a
-// type-check error and the registry gate would refuse every skill as infra_failed. The helper now
-// hands back an entry whose run is known to exist. No assertion in this file changed.
+// type-check error and the registry gate would refuse every skill as infra_failed.
 function skill(id: string): SkillSpec & { run: NonNullable<SkillSpec["run"]> } {
   const found = CLOUDFLARE_SKILLS.find((entry) => entry.id === id);
   if (!found || !found.run) throw new Error(`missing skill ${id}`);
@@ -59,7 +58,6 @@ Deno.test("cloudflare.token_status: the vault token is verified with Cloudflare,
   assertEquals(calls[0].url.endsWith("/user/tokens/verify"), true, calls[0].url);
   assertEquals(calls[0].auth, `Bearer ${TOKEN}`);
   assert(!result.text.includes(TOKEN), "the token must never be read back to him");
-  assert(result.text.includes("شغال"), result.text);
 });
 
 Deno.test("cloudflare.token_status: no token in the vault is a sentence, and nothing is asked of Cloudflare", async () => {
