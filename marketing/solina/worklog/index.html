@@ -455,7 +455,10 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
         render();
         return;
       }
-      sb.rpc('suly_work_slice', { p_query: '', p_limit: 6 }).then(function (w) {
+      // The self form: the account is whoever is signed in, and the project-admin gate is
+      // inside the function. The router's version takes a user id because it already
+      // authenticated one; a page must never pass one.
+      sb.rpc('suly_work_slice_self', { p_query: '', p_limit: 6 }).then(function (w) {
         S.state = (w && !w.error && w.data && Array.isArray(w.data.state)) ? w.data.state : [];
         render();
       }).catch(function () { S.state = []; render(); });
