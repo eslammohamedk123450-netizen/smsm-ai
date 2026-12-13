@@ -23,6 +23,7 @@ import { VAULT_SKILLS } from "./families/vault.ts";
 import { MEDIA_SKILLS, MEDIA_CATALOG_ONLY } from "./families/media.ts";
 import { TASK_SKILLS } from "./families/tasks.ts";
 import { DEVICE_SKILLS } from "./families/device.ts";
+import { GOALS_SKILLS } from "./families/goals.ts";
 
 const FAMILIES: SkillSpec[][] = [
   WRITING_SKILLS,
@@ -44,6 +45,7 @@ const FAMILIES: SkillSpec[][] = [
   MEDIA_SKILLS,
   TASK_SKILLS,
   DEVICE_SKILLS,
+  GOALS_SKILLS,
 ];
 
 const byId = new Map<string, SkillSpec>();

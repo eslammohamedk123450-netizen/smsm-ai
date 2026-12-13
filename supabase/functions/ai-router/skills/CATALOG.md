@@ -4,7 +4,7 @@ Every skill that came out of the Studio source, with where it came from and whet
 call it today. Generated from `registry.ts` (`skillCatalog()`), so this table cannot drift from the
 code: re-run `deno run --allow-read --allow-write --allow-env --node-modules-dir=auto _gen_catalog.ts`.
 
-Registered (test passed): **114**. Blocked by the gate: **0**. Catalogued but not wired: **4**.
+Registered (test passed): **127**. Blocked by the gate: **0**. Catalogued but not wired: **4**.
 
 | # | skill | family | runner | status | state | Studio source | needs |
 |---|-------|--------|--------|--------|-------|----------------|-------|
@@ -122,7 +122,20 @@ Registered (test passed): **114**. Blocked by the gate: **0**. Catalogued but no
 | 112 | `media.image_edit` | media | docgen | native | live | `supabase/functions/image-generator/index.ts + services/image-edit.js (Studio)` | AGNES_API_KEY |
 | 113 | `media.text_to_speech` | media | docgen | native | live | `supabase/functions/voice/index.ts (action=tts) — provider call rebuilt in _shared/media_generation.ts` | SPEECHIFY_API_KEY |
 | 114 | `media.transcribe` | media | docgen | native | live | `supabase/functions/voice/index.ts (action=stt) — provider call rebuilt in _shared/media_generation.ts` | GROQ_API_KEY |
-| 115 | `design.website` | design | job | needs_adaptation | catalog_only | `supabase/functions/site-builder/index.ts (975 lines) + agent/bridge.ts#build_website` | site_builder_jobs table; preview + publish storage paths; the consent-and-price gate in bridge.ts |
-| 116 | `montage.render` | montage | job | needs_adaptation | catalog_only | `supabase/functions/montage/index.ts + montage-worker/index.ts + _shared/montage/*` | DAYTONA_API_KEY for the account that holds the suly-montage-v1 snapshot (Polt's account today); a montage_jobs queue on this project's credit model (Studio used profiles.credit_balance); the montage + montage-worker functions deployed |
-| 117 | `site.publish` | site | job | needs_adaptation | catalog_only | `not built: needs a public storage path, a domain and a confirmation naming the address` | public bucket path for published pages; domain or subdomain mapping; an approval that names the exact address |
-| 118 | `media.video_generate` | media | job | needs_adaptation | catalog_only | `supabase/functions/generation-worker/index.ts (Studio video path)` | a video provider account and a budget per render, chosen by the owner; a queue for renders of a minute or more, so a chat turn never waits on one |
+| 115 | `task.create` | tasks | llm | native | live | `native: supabase/migrations/20261213020000_user_tasks_and_scheduling.sql` | user tasks migration applied |
+| 116 | `task.list` | tasks | llm | native | live | `native: supabase/migrations/20261213020000_user_tasks_and_scheduling.sql` | user tasks migration applied |
+| 117 | `task.set_state` | tasks | llm | native | live | `native: supabase/migrations/20261213020000_user_tasks_and_scheduling.sql` | user tasks migration applied |
+| 118 | `task.run_now` | tasks | llm | native | live | `native: supabase/migrations/20261213020000_user_tasks_and_scheduling.sql` | user tasks migration applied |
+| 119 | `device.list` | device | docgen | native | live | `supabase/functions/_shared/device_bridge/core.mjs` | — |
+| 120 | `device.read_file` | device | docgen | native | live | `supabase/functions/_shared/device_bridge/core.mjs` | — |
+| 121 | `device.info` | device | docgen | native | live | `supabase/functions/_shared/device_bridge/core.mjs` | — |
+| 122 | `goals.list` | goals | llm | native | live | `native: supabase/migrations/20261213020000_goals_and_agent_persona.sql` | goals migration applied |
+| 123 | `goals.create` | goals | llm | native | live | `native: supabase/migrations/20261213020000_goals_and_agent_persona.sql` | goals migration applied |
+| 124 | `goals.update` | goals | llm | native | live | `native: supabase/migrations/20261213020000_goals_and_agent_persona.sql` | goals migration applied |
+| 125 | `goals.checkin` | goals | llm | native | live | `native: supabase/migrations/20261213020000_goals_and_agent_persona.sql` | goals migration applied |
+| 126 | `persona.get` | goals | llm | native | live | `native: supabase/migrations/20261213020000_goals_and_agent_persona.sql` | goals migration applied |
+| 127 | `persona.set` | goals | llm | native | live | `native: supabase/migrations/20261213020000_goals_and_agent_persona.sql` | goals migration applied |
+| 128 | `design.website` | design | job | needs_adaptation | catalog_only | `supabase/functions/site-builder/index.ts (975 lines) + agent/bridge.ts#build_website` | site_builder_jobs table; preview + publish storage paths; the consent-and-price gate in bridge.ts |
+| 129 | `montage.render` | montage | job | needs_adaptation | catalog_only | `supabase/functions/montage/index.ts + montage-worker/index.ts + _shared/montage/*` | DAYTONA_API_KEY for the account that holds the suly-montage-v1 snapshot (Polt's account today); a montage_jobs queue on this project's credit model (Studio used profiles.credit_balance); the montage + montage-worker functions deployed |
+| 130 | `site.publish` | site | job | needs_adaptation | catalog_only | `not built: needs a public storage path, a domain and a confirmation naming the address` | public bucket path for published pages; domain or subdomain mapping; an approval that names the exact address |
+| 131 | `media.video_generate` | media | job | needs_adaptation | catalog_only | `supabase/functions/generation-worker/index.ts (Studio video path)` | a video provider account and a budget per render, chosen by the owner; a queue for renders of a minute or more, so a chat turn never waits on one |
