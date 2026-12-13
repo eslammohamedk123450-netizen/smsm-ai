@@ -1,0 +1,162 @@
+/**
+ * The 8pm report: today's day book, said out loud.
+ *
+ * It takes the day book itself - the same object the page renders - and turns
+ * it into a message. It does not query anything and it does not summarise a
+ * second way: if the report and the page ever disagree, one of them is wrong
+ * and he cannot tell which, so there is only one source and this is a view of
+ * it, like the page.
+ *
+ * Two rules it is built to:
+ * - A stopped desk says why, in the reviewer's own words. "واحد متوقف" without
+ *   the reason is a report he has to go and investigate.
+ * - A desk whose start we never saw says no duration, and a day with no work
+ *   says so in one line rather than showing empty rows.
+ *
+ * The status words are the page's words. A test reads the page and compares,
+ * so the two cannot drift apart quietly.
+ */
+
+import type { DayBook, DeskStatus, OrderStatus } from "./daybook.ts";
+
+/** The page's order words. Kept in step with the page by a test. */
+export const ORDER_WORDS: Record<OrderStatus, string> = {
+  working: "بتشتغل",
+  done: "اتسلّم",
+  held: "موقوف",
+  triage: "مستنية المدير",
+  failed: "وقف",
+};
+
+/** The page's desk words. Kept in step with the page by a test. */
+export const DESK_WORDS: Record<DeskStatus, string> = {
+  queued: "مستني",
+  running: "شغال",
+  done: "خلص",
+  held: "متوقف",
+  failed: "وقف",
+};
+
+/** Telegram refuses a longer message, so the report is built to fit one. */
+export const REPORT_LIMIT = 4096;
+
+export type DailyReport = {
+  day: string;
+  /** The message's first line, so he knows what he is reading before he reads it. */
+  title: string;
+  /** The page's own headline sentence, character for character. */
+  headline: string;
+  text: string;
+  /** Orders the manager is waiting on him for, each in the manager's words. */
+  needsHim: string[];
+  /** True when the day was too long for one message and details were dropped. */
+  shortened: boolean;
+};
+
+function clean(text: string | null | undefined): string {
+  return String(text ?? "").replace(/\s+/g, " ").trim();
+}
+
+/** The first line of a long delivery, cut at a word, for the message. */
+function firstLine(text: string, limit: number): string {
+  const value = clean(text);
+  if (value.length <= limit) return value;
+  const cut = value.slice(0, limit);
+  const at = cut.lastIndexOf(" ");
+  return `${(at > limit * 0.6 ? cut.slice(0, at) : cut).trimEnd()}…`;
+}
+
+/** The page's duration words, so a desk reads the same in both places. */
+export function durationWord(ms: number | null): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return "";
+  if (ms < 60000) return `${Math.max(1, Math.round(ms / 1000))} ثانية`;
+  return `${Math.round(ms / 60000)} دقيقة`;
+}
+
+/**
+ * A desk as one line. A stopped desk leads with the reviewer's words; when the
+ * reviewer wrote nothing, the line says that rather than hiding it.
+ */
+export function deskLine(desk: DayBook["orders"][number]["desks"][number], withWork: boolean): string {
+  const who = `${clean(desk.agentName)} · ${clean(desk.departmentName)}`;
+  const word = DESK_WORDS[desk.status] ?? DESK_WORDS.queued;
+  const duration = durationWord(desk.durationMs);
+  const head = duration ? `${word} (${duration})` : word;
+  if (desk.status === "held" || desk.status === "failed") {
+    const reason = clean(desk.reviewNote);
+    return reason ? `${who}: ${head} — المراجع قال: ${reason}` : `${who}: ${head} — مفيش سبب متسجل عند المراجع`;
+  }
+  const work = withWork ? firstLine(desk.did, 140) : "";
+  return work ? `${who}: ${head} — ${work}` : `${who}: ${head}`;
+}
+
+function orderBlock(order: DayBook["orders"][number], withWork: boolean): string {
+  const head = `${order.time} · ${clean(order.objective)} · ${ORDER_WORDS[order.status] ?? ORDER_WORDS.failed}`;
+  const desks = order.desks.map((desk) => `  ${deskLine(desk, withWork)}`);
+  return [head, ...desks].join("\n");
+}
+
+function compose(day: DayBook, withWork: boolean): string {
+  const lines: string[] = [`تقرير الشركة · ${day.day}`, day.headline];
+  if (day.orders.length) lines.push("", ...day.orders.map((order) => orderBlock(order, withWork)).join("\n\n").split("\n"));
+  else lines.push("", "مفيش أمر دخل الشركة النهاردة، ومفيش قسم اشتغل.");
+  if (day.idleDesks.length) {
+    lines.push("", `أقسام مفيش لها شغل النهاردة: ${day.idleDesks.map((desk) => desk.name).join("، ")}.`);
+  }
+  const waiting = day.orders.filter((order) => order.status === "triage");
+  if (waiting.length) {
+    lines.push("", "محتاج قرارك:");
+    for (const order of waiting) lines.push(`- ${clean(order.objective)} — ${clean(order.managerNote)}`);
+  }
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/**
+ * The report for one day, built only from the day book.
+ *
+ * When the day is too long for one message it drops the work excerpts first,
+ * then the desks of the orders it can fit, and says so - it never drops a
+ * reviewer's reason, because that is the part he has to act on.
+ */
+export function buildDailyReport(day: DayBook): DailyReport {
+  const title = `تقرير الشركة · ${day.day}`;
+  const needsHim = day.orders
+    .filter((order) => order.status === "triage")
+    .map((order) => `${clean(order.objective)} — ${clean(order.managerNote)}`);
+
+  const full = compose(day, true);
+  if (full.length <= REPORT_LIMIT) {
+    return { day: day.day, title, headline: day.headline, text: full, needsHim, shortened: false };
+  }
+
+  const compact = compose(day, false);
+  if (compact.length <= REPORT_LIMIT) {
+    return { day: day.day, title, headline: day.headline, text: compact, needsHim, shortened: true };
+  }
+
+  // Still too long: keep the headline, the stopped desks and the decision he
+  // owes, and name how many orders did not fit rather than cutting silently.
+  const kept: string[] = [`تقرير الشركة · ${day.day}`, day.headline, ""];
+  const dropped: string[] = [];
+  for (const order of day.orders) {
+    const stopped = order.desks.filter((desk) => desk.status === "held" || desk.status === "failed");
+    const block = orderBlock(order, false);
+    const stoppedOnly = stopped.length
+      ? [`${order.time} · ${clean(order.objective)} · ${ORDER_WORDS[order.status] ?? ORDER_WORDS.failed}`,
+        ...stopped.map((desk) => `  ${deskLine(desk, false)}`)].join("\n")
+      : "";
+    const candidate = stopped.length ? stoppedOnly : block;
+    if (kept.join("\n").length + candidate.length + 2 < REPORT_LIMIT - 400) kept.push("", candidate);
+    else dropped.push(clean(order.objective));
+  }
+  if (dropped.length) {
+    kept.push("", `مفيش مكان في الرسالة لـ ${dropped.length} أمر، التفاصيل كلها على الصفحة: ${dropped.slice(0, 3).join("، ")}${dropped.length > 3 ? "…" : ""}.`);
+  }
+  const waiting = day.orders.filter((order) => order.status === "triage");
+  if (waiting.length) {
+    kept.push("", "محتاج قرارك:");
+    for (const order of waiting) kept.push(`- ${clean(order.objective)} — ${clean(order.managerNote)}`);
+  }
+  const text = kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return { day: day.day, title, headline: day.headline, text, needsHim, shortened: true };
+}

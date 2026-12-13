@@ -23,6 +23,7 @@ import {
   orderFromTask,
 } from "../supabase/functions/_shared/company/daybook.ts";
 import type { AssignmentRow, OrderRow } from "../supabase/functions/_shared/company/daybook.ts";
+import { buildDailyReport } from "../supabase/functions/_shared/company/report.ts";
 import { runCompanyTask } from "../supabase/functions/_shared/company/run.ts";
 import type { CompanyRunDeps } from "../supabase/functions/_shared/company/run.ts";
 import { createMemoryBoard } from "../supabase/functions/_shared/agent_team/board.ts";
@@ -298,6 +299,22 @@ Deno.serve({ port: PORT }, async (request) => {
   if (request.method === "POST" && url.pathname === "/functions/v1/company") return await api(request);
   if (url.pathname === "/" ) return Response.redirect(`http://localhost:${PORT}/company/`, 302);
   if (url.pathname === "/company" ) return Response.redirect(`http://localhost:${PORT}/company/`, 302);
+  if (url.pathname === "/company/report/" || url.pathname === "/company/report") {
+    // The 8pm message, exactly as it would be sent, so it can be read here
+    // before anyone is sent anything.
+    const view = store.company
+      ? buildDayView({
+          day: dayInCairo(new Date().toISOString()),
+          orders: store.orders,
+          assignments: store.assignments,
+          departments: store.company.departments.map((department) => ({ key: department.key, name: department.name })),
+        })
+      : null;
+    const report = view ? buildDailyReport(view) : null;
+    return new Response(report ? report.text : "مفيش شركة في البريفيو.", {
+      headers: { "Content-Type": "text/plain; charset=utf-8" },
+    });
+  }
   if (url.pathname === "/company/" ) {
     return await page(
       url.searchParams.has("empty"),

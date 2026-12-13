@@ -1,0 +1,173 @@
+import { buildDailyReport, DESK_WORDS, ORDER_WORDS, REPORT_LIMIT } from "./report.ts";
+import type { DayBook, DayDesk, DayOrder } from "./daybook.ts";
+
+/**
+ * The 8pm report is the day book said out loud, so these tests hold it to the
+ * same object the page reads and to the two things that make a report worth
+ * reading: a stopped desk says why in the reviewer's words, and a desk whose
+ * start we never saw claims no duration. They also hold the report to the
+ * page's own words, by reading the page.
+ */
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+function desk(overrides: Partial<DayDesk> = {}): DayDesk {
+  return {
+    id: "task_1:marketing",
+    orderId: "task_1",
+    companyId: "company_1",
+    userId: "user_1",
+    day: "2026-12-13",
+    departmentKey: "marketing",
+    departmentName: "التسويق",
+    agentName: "سلمى",
+    brief: "بريف",
+    organised: "- 3 منشورات",
+    did: "خطة الشهر جاهزة.",
+    status: "done",
+    reviewNote: null,
+    startedAt: "2026-12-13T17:00:00.000Z",
+    finishedAt: "2026-12-13T17:03:00.000Z",
+    durationMs: 180000,
+    departmentOrder: 0,
+    ...overrides,
+  };
+}
+
+function order(overrides: Partial<DayOrder> = {}): DayOrder {
+  return {
+    id: "task_1",
+    objective: "اعمل خطة تسويق للشهر الجاي",
+    managerNote: "ماهر: التسويق هي المسؤولة.",
+    status: "done",
+    createdAt: "2026-12-13T17:00:00.000Z",
+    time: "19:00",
+    closedAt: "2026-12-13T17:03:00.000Z",
+    desks: [desk()],
+    ...overrides,
+  };
+}
+
+function day(overrides: Partial<DayBook> = {}): DayBook {
+  const orders = overrides.orders ?? [order()];
+  return {
+    day: "2026-12-13",
+    headline: "النهاردة 1 أمر، 1 خلص.",
+    counts: { orders: orders.length, done: 1, held: 0, running: 0, waiting: 0 },
+    orders,
+    idleDesks: [{ key: "accounts", name: "الحسابات" }],
+    ...overrides,
+  };
+}
+
+Deno.test("the report's headline is the page's headline, character for character", () => {
+  const view = day({ headline: "النهاردة 4 أوامر، 1 خلص، 1 شغال، 1 متوقف، 1 مستني قرارك." });
+  const report = buildDailyReport(view);
+  assert(report.headline === view.headline, "the report has its own headline");
+  assert(report.text.includes(view.headline), "the headline is not in the message");
+});
+
+Deno.test("a stopped desk says why, in the reviewer's words, not just that it stopped", () => {
+  const reason = "الطلب فيه سعر والتسليم مفيهوش رقم.";
+  const view = day({
+    orders: [order({ status: "held", desks: [desk({ status: "held", reviewNote: reason })] })],
+  });
+  const report = buildDailyReport(view);
+  assert(report.text.includes(reason), `the reviewer's reason is missing from the message:\n${report.text}`);
+  assert(report.text.includes("المراجع قال"), "the message does not say whose words these are");
+  const line = report.text.split("\n").find((row) => row.includes("متوقف"));
+  assert(line !== undefined && line.includes(reason), `the stopped desk line has no reason: ${line}`);
+});
+
+Deno.test("a stopped desk with no reason written says that, instead of looking like a bare status", () => {
+  const view = day({ orders: [order({ status: "held", desks: [desk({ status: "held", reviewNote: null })] })] });
+  const report = buildDailyReport(view);
+  assert(report.text.includes("مفيش سبب متسجل"), `an empty reason passed silently:\n${report.text}`);
+});
+
+Deno.test("an order the manager is waiting on him for is named as his decision, in the manager's words", () => {
+  const managerNote = "ماهر: ده شغل المبيعات، والطلب فيه سعر فمحتاج قرارك فيه.";
+  const view = day({
+    headline: "النهاردة 1 أمر، 1 مستني قرارك.",
+    orders: [order({ status: "triage", managerNote, desks: [] })],
+  });
+  const report = buildDailyReport(view);
+  assert(report.needsHim.length === 1, `wrong decision count: ${report.needsHim.length}`);
+  assert(report.text.includes("محتاج قرارك"), "the message never asks him for the decision");
+  assert(report.text.includes(managerNote), "the manager's words are not in the message");
+});
+
+Deno.test("a day with no work is one line, not empty rows", () => {
+  const view = day({
+    headline: "النهاردة مفيش شغل في الشركة.",
+    counts: { orders: 0, done: 0, held: 0, running: 0, waiting: 0 },
+    orders: [],
+    idleDesks: [{ key: "accounts", name: "الحسابات" }, { key: "sales", name: "المبيعات" }],
+  });
+  const report = buildDailyReport(view);
+  assert(report.text.includes("مفيش شغل"), "the message does not say the day was empty");
+  assert(!report.text.includes("·  "), "an empty order row survived");
+  assert(report.text.includes("الحسابات") && report.text.includes("المبيعات"), "the idle desks are not named");
+  assert(report.text.split("\n").filter((line) => line.startsWith("- ")).length === 0, "an empty bullet survived");
+});
+
+Deno.test("a desk whose start we never saw claims no duration", () => {
+  const view = day({
+    orders: [order({ status: "working", desks: [desk({ status: "queued", durationMs: null, startedAt: null, finishedAt: null, did: "" })] })],
+  });
+  const report = buildDailyReport(view);
+  assert(!/\d+ (ثانية|دقيقة)/.test(report.text), `a desk without a start got a duration:\n${report.text}`);
+});
+
+Deno.test("a desk that took three minutes reads as three minutes", () => {
+  const view = day({ orders: [order({ desks: [desk({ durationMs: 180000 })] })] });
+  const report = buildDailyReport(view);
+  assert(report.text.includes("3 دقيقة"), `wrong duration in the message:\n${report.text}`);
+});
+
+Deno.test("the report uses the page's own words for every status", async () => {
+  const html = await Deno.readTextFile(new URL("../../../../marketing/solina/company/index.html", import.meta.url));
+  const block = (name: string): string => {
+    const start = html.indexOf(`var ${name} = {`);
+    assert(start >= 0, `the page has no ${name} table any more`);
+    return html.slice(start, html.indexOf("};", start));
+  };
+  const pairs = (text: string): Record<string, string> => {
+    const found: Record<string, string> = {};
+    for (const match of text.matchAll(/(\w+):\s*\{\s*label:\s*'([^']+)'/g)) found[match[1]] = match[2];
+    return found;
+  };
+  const pageDesk = pairs(block("DESK"));
+  const pageOrder = pairs(block("STATUS"));
+  for (const [key, word] of Object.entries(DESK_WORDS)) {
+    assert(pageDesk[key] === word, `the page calls a desk "${pageDesk[key]}" and the report calls it "${word}"`);
+  }
+  for (const [key, word] of Object.entries(ORDER_WORDS)) {
+    assert(pageOrder[key] === word, `the page calls an order "${pageOrder[key]}" and the report calls it "${word}"`);
+  }
+});
+
+Deno.test("a busy day still fits one message and never drops a reviewer's reason", () => {
+  const orders = Array.from({ length: 14 }, (_, index) => {
+    const reason = `سبب الرفض رقم ${index + 1}: التسليم ناقص.`;
+    return order({
+      id: `task_${index + 1}`,
+      objective: `أمر رقم ${index + 1} بموضوع طويل شوية عن الشغل اللي مطلوب النهاردة`,
+      status: index % 3 === 0 ? "held" : "done",
+      desks: [
+        desk({ id: `task_${index + 1}:marketing`, orderId: `task_${index + 1}`, status: index % 3 === 0 ? "held" : "done", reviewNote: index % 3 === 0 ? reason : null, did: "شغل طويل ".repeat(60) }),
+        desk({ id: `task_${index + 1}:sales`, orderId: `task_${index + 1}`, departmentKey: "sales", departmentName: "المبيعات", agentName: "كريم", did: "شغل تاني ".repeat(40) }),
+      ],
+    });
+  });
+  const report = buildDailyReport(day({ orders }));
+  assert(report.text.length <= REPORT_LIMIT, `the message is ${report.text.length} characters, over the limit`);
+  assert(report.shortened, "a shortened report does not say it was shortened");
+  const reasons = orders.flatMap((item) => item.desks.map((itemDesk) => itemDesk.reviewNote).filter((note): note is string => !!note));
+  for (const reason of reasons) {
+    assert(report.text.includes(reason), `a reviewer's reason was dropped to fit the message: ${reason}`);
+  }
+  assert(report.text.startsWith("تقرير الشركة · 2026-12-13"), "the message lost its first line");
+});
