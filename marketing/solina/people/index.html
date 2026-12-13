@@ -214,9 +214,9 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
 .sheet .row[aria-current="page"] .k{font-weight:600;color:var(--accent)}
 .fineprint a{color:#5C403E;text-decoration:underline;text-underline-offset:2px}
 .whatline{font-size:15px;line-height:1.7;color:var(--ink);margin:0 0 8px;padding:0 var(--pad);text-align:left}
-.tgcode{display:block;font:600 26px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.18em;color:var(--ink);text-align:center;padding:6px 0 2px}
-.tgpanel{flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:0 var(--pad) 14px}
-.tgpanel .fineprint{margin:0;padding:0;text-align:center}
+.tgfallback{display:flex;flex-direction:column;align-items:center;gap:2px;padding:0 var(--pad) 10px}
+.tgfallback .fineprint{margin:0;padding:0;text-align:center;font-size:10.5px}
+.tgcode{display:block;font:600 15px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.16em;color:var(--ink2);text-align:center;padding:2px 0 0}
 </style>
 </head>
 <body data-page="people">
@@ -290,6 +290,7 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
     tgBusy: false,
     tgState: null,     /* { active, until } from the server, or null until asked */
     tgStateBusy: false,
+    tgTried: false,   /* a mint was attempted; do not keep retrying on every render */
     invites: null,     /* { left, joined, open, unseen, rows } once loaded */
     inviteLink: null,  /* the link just made, waiting to be copied */
     inviteNote: null,  /* what the invites section is saying */
@@ -576,50 +577,46 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
     var tg = data.tg || {};
     /* The account page asks once whether a code is still live, so a refresh can say how long
        is left instead of pretending there is nothing to show. */
-    if (PAGE === 'account' && !tg.linked) loadTgCodeState();
+    if (PAGE === 'account' && !tg.linked && !S.tgCode && !S.tgBusy && !S.tgTried) mintLinkCode();
 
     var CLOCK = '<svg class="li" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.6"/><path d="M12 7.6v4.9l3.1 1.9"/></svg>';
 
     var contactRows = [];
-    contactRows.push(
-      '<button class="row" data-act="tg">'
-      + '<span class="ic tg">' + ICONS.brandTG + '</span>'
+    var tgInner = '<span class="ic tg">' + ICONS.brandTG + '</span>'
       + '<span class="t" dir="rtl"><span class="k">تيليجرام</span>'
       + (tg.linked
           ? valueLine(tg.username ? '@' + tg.username : (tg.first_name || 'مرتبط'))
           : '<span class="v">اربط تيليجرام عشان تكلم سولينا من هناك</span>')
       + '</span>'
-      + (tg.linked ? ICONS.chev : '<span class="pill">اربط</span>')
-      + '</button>'
+      + ((tg.linked || S.tgCode) ? ICONS.chev : '<span class="pill">اربط</span>');
+    /* One tap. The row itself is the deep link and it carries the code, so Telegram opens on the bot
+       with its own START button waiting - nothing to type, nothing to copy. The row is a button only
+       while there is no code to carry. */
+    contactRows.push(
+      (!tg.linked && S.tgCode)
+        ? '<a class="row" href="https://t.me/' + BOT + '?start=' + encodeURIComponent(S.tgCode) + '" target="_blank" rel="noopener">' + tgInner + '</a>'
+        : '<button class="row" data-act="tg">' + tgInner + '</button>'
     );
-    if (S.open === 'tg') {
-      var tgPanel = '';
-      if (tg.linked) {
-        tgPanel = S.confirm
+    /* The code stays on the page, small, for the browser that will not open the deep link. It is the
+       fallback, not the instruction. */
+    if (!tg.linked && S.tgCode) {
+      contactRows.push('<div class="tgfallback" dir="rtl">'
+        + '<span class="fineprint">أو ابعت الكود ده لو الزرار مش فتح</span>'
+        + '<span class="tgcode" dir="ltr">' + esc(S.tgCode) + '</span>'
+        + (S.tgCodeUntil ? '<span class="fineprint">صالح لحد ' + esc(S.tgCodeUntil) + '</span>' : '')
+        + '</div>');
+    } else if (!tg.linked && S.tgState && S.tgState.active) {
+      contactRows.push('<div class="tgfallback" dir="rtl"><span class="fineprint">في كود شغال لحد ' + esc(S.tgState.until) + '</span></div>');
+    }
+    if (S.open === 'tg' && tg.linked) {
+      contactRows.push('<div class="panel" dir="rtl">'
+        + (S.confirm
           ? '<span class="q">تفصل تيليجرام عن حسابك؟</span>'
             + '<span class="fineprint" dir="rtl">مش هيوصلنا حاجة من تيليجرام لحد ما تربطه تاني.</span>'
             + '<button class="danger" data-act="tgunlink">تأكيد الفصل</button>'
             + '<button data-act="cancel" data-i="tg">إلغاء</button>'
-          : '<button class="danger" data-act="tgfask">فصل تيليجرام</button>';
-      } else if (S.tgCode) {
-        /* The code is the whole point of this panel: big enough to read off one screen and type on
-           another, with its expiry in words and the one instruction. */
-        tgPanel = '<span class="q">كود الربط</span>'
-          + '<span class="tgcode" dir="ltr">' + esc(S.tgCode) + '</span>'
-          + (S.tgCodeUntil ? '<span class="fineprint" dir="rtl">صالح لحد ' + esc(S.tgCodeUntil) + '</span>' : '')
-          + '<span class="fineprint" dir="rtl">ابعت الكود ده لسولينا في تيليجرام.</span>'
-          + '<a class="pill" href="https://t.me/' + BOT + '" target="_blank" rel="noopener">افتح تيليجرام</a>';
-      } else if (S.tgBusy) {
-        tgPanel = '<span class="fineprint" dir="rtl">بجهّز كود…</span>';
-      } else if (S.tgState && S.tgState.active) {
-        tgPanel = '<span class="fineprint" dir="rtl">الكود صالح لحد ' + esc(S.tgState.until) + '</span>'
-          + '<button data-act="tgmint">اعمل كود جديد</button>';
-      } else {
-        tgPanel = '<button data-act="tgmint">اعمل كود</button>';
-      }
-      /* Linked keeps the row layout it had; the code panel stacks, because a code and its
-         expiry read badly side by side. */
-      contactRows.push('<div class="panel' + (tg.linked ? '' : ' tgpanel') + '" dir="rtl">' + tgPanel + '</div>');
+          : '<button class="danger" data-act="tgfask">فصل تيليجرام</button>')
+        + '</div>');
     }
     if (S.note && S.noteAt === 'contact') contactRows.push(noteLine(S.note));
     contactRows.push(
@@ -1663,22 +1660,28 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
     });
   }
 
+  function tgMintFailed() {
+    S.tgBusy = false;
+    S.tgTried = true;
+    S.note = 'مش قادر أعمل كود دلوقتي. جرّب تاني.'; S.noteAt = 'contact';
+    /* A code from an earlier attempt may still be live; the server knows, so ask before saying
+       there is nothing to show. */
+    loadTgCodeState();
+    renderAccount();
+  }
+
   function mintLinkCode() {
     S.tgBusy = true; S.note = null; renderAccount();
     sb.rpc('suly_telegram_link_code_create').then(function (r) {
       S.tgBusy = false;
       var row = r && !r.error ? (Array.isArray(r.data) ? r.data[0] : r.data) : null;
-      if (!row || !row.code) {
-        S.note = 'مش قادر أعمل كود دلوقتي. جرّب تاني.'; S.noteAt = 'contact'; renderAccount(); return;
-      }
+      if (!row || !row.code) { tgMintFailed(); return; }
+      S.tgTried = true;
       S.tgCode = String(row.code);
       S.tgCodeUntil = clockAr(row.expires_at);
       S.tgState = { active: true, until: S.tgCodeUntil };
       renderAccount();
-    }).catch(function () {
-      S.tgBusy = false;
-      S.note = 'مش قادر أعمل كود دلوقتي. جرّب تاني.'; S.noteAt = 'contact'; renderAccount();
-    });
+    }).catch(function () { tgMintFailed(); });
   }
 
   function unlinkTelegram() {
