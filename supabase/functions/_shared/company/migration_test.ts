@@ -14,7 +14,7 @@ const MIGRATIONS = [
   {
     name: "the company tables",
     sql: new URL("../../../migrations/20261213040000_virtual_company.sql", import.meta.url),
-    rollback: new URL("../../../migrations/20261213040000_virtual_company_rollback.sql", import.meta.url),
+    rollback: new URL("../../../rollbacks/20261213040000_virtual_company_rollback.sql", import.meta.url),
     owns: ["company_rosters", "company_tasks"],
     typeFile: new URL("./types.ts", import.meta.url),
     typeName: "CompanyTaskStatus",
@@ -23,7 +23,7 @@ const MIGRATIONS = [
   {
     name: "the day book",
     sql: new URL("../../../migrations/20261213070000_virtual_company_daybook.sql", import.meta.url),
-    rollback: new URL("../../../migrations/20261213070000_virtual_company_daybook_rollback.sql", import.meta.url),
+    rollback: new URL("../../../rollbacks/20261213070000_virtual_company_daybook_rollback.sql", import.meta.url),
     owns: ["company_orders", "company_assignments"],
     typeFile: new URL("./daybook.ts", import.meta.url),
     typeName: "OrderStatus",
