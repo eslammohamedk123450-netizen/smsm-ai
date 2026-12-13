@@ -4,6 +4,8 @@
 // These tests are about the wire: what arrives first, and in what order.
 
 import { stagedStreamResponse, sseEvents, WORKING_LINE } from "./staged_stream.ts";
+import { STAGED_TURN_ERROR } from "./staged_flag.ts";
+import { failureSentenceFor } from "../../_shared/turn_failure.ts";
 
 function check(condition: unknown, message: string): void {
   if (!condition) throw new Error(message);
@@ -53,7 +55,7 @@ Deno.test("row 3: a turn that fails after the stream opened sends the one senten
   const events = sseEvents(await response.text());
   const last = events[events.length - 1];
   check(events[0].status === "running", "the stream did not open with the working line");
-  check(last.error === "في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية.", `the failure did not send the one sentence: ${JSON.stringify(last)}`);
+  check(last.error === failureSentenceFor("stream_error"), `the failure did not send the stream sentence: ${JSON.stringify(last)}`);
   check(last.code === "stream_error", `the failure lost its code: ${JSON.stringify(last)}`);
   check(last.done === true, "a failed stream did not close");
 });

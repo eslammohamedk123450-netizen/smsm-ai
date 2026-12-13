@@ -93,7 +93,7 @@ import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mod
 import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "../_shared/tool_need.ts";
 import { listUserVaultEntries, listUserVaultLabelAddresses } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey } from "../_shared/service_keys.ts";
-import { OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode, showsPressure, turnFailureRow, type TurnFailure } from "../_shared/turn_failure.ts";
+import { failureSentenceFor, OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode, showsPressure, turnFailureRow, type TurnFailure } from "../_shared/turn_failure.ts";
 import { createRefusalGate, guardRefusalTurn } from "../_shared/refusal.ts";
 import { gatewayModelsAllowedFor, isGatewayProvider, resolveGatewayKey, type GatewayKey } from "./gateway_key.ts";
 import { buildModelLogRows, type ModelAttempt } from "./agent/model_log.ts";
@@ -121,7 +121,7 @@ import { resolveSulyProfileKey } from "./agent/suly_profile_routing.ts";
 import { getAgentReservationCallCount } from "./agent/agent_budget_policy.ts";
 import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentProfile, type AgentProfile } from "./agent/agent_profiles.ts";
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput, type RegisteredTool } from "./agent/tool_registry.ts";
-import { describeRoutingConflicts, gateCapability, gateToolSurface, mayServeStage, orderLoadDecision } from "./agent/routing_policy.ts";
+import { describeRoutingConflicts, gateCapability, gateToolSurface, keepConnectorToolsAvailable, mayServeStage, orderLoadDecision } from "./agent/routing_policy.ts";
 import { plannerSkillTools, SKILL_STEP_LABELS } from "./agent/skill_tools.ts";
 import { stagedStreamResponse } from "./agent/staged_stream.ts";
 import { asksForHeadline, classifyPreRoute, documentFailureReply, guardPageClaims, imageUnavailableReply, lastUrlInContext, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, refersToPage, wantsLinkRead } from "./agent/pre_route.ts";
@@ -904,7 +904,7 @@ async function pressureAnswerIn(
   failure: Omit<TurnFailure, "requestId"> & { requestId?: string | null },
 ): Promise<string> {
   await writeTurnFailure(ctx, { requestId: failure.requestId ?? null, ...failure });
-  return PRESSURE_ANSWER;
+  return failureSentenceFor(failure.reason);
 }
 
 /** A service-role client for the last-resort path, which has no request scope to borrow one from. */
@@ -3990,11 +3990,7 @@ async function handleRequest(req: Request): Promise<Response> {
           gate_model: modelIdentifier,
         }));
       }
-      const gatedByName = new Map(surface.tools.map((tool) => [tool.name, tool]));
-      return agentTools.map((tool) => {
-        const gate = gatedByName.get(tool.name);
-        return gate && !gate.available ? { ...tool, available: false } : tool;
-      });
+      return keepConnectorToolsAvailable(agentTools, connectorRequest, surface.tools);
     };
     /** The surface the step being planned is offered, kept in step with the attempt that ran. */
     let policyTools: AgentTool[] = gatedSurfaceFor(raceCandidates[0]?.model?.model_identifier ?? null);

@@ -414,6 +414,38 @@ export function gateToolSurface(
   return { tools: gated, blocked: gated.filter((tool) => !tool.available) };
 }
 
+/**
+ * The connector tools a turn keeps, whatever the capability gate says about the model.
+ *
+ * Measured 13 Dec 18:45: a read turn built its surface on a model identifier that was null, the gate
+ * answered model_unknown, and every tool needing a model was closed — leaving the image tools and
+ * nothing else. The planner still asked for connected_app.read, the loop answered unknown_tool, and
+ * the person read "the service is under pressure" for a tool we had hidden from our own planner.
+ *
+ * What makes a connector tool safe is its executor, not the gate: it refuses unless the service and
+ * the intent match the words in the message, a write needs an approval bound to the request, and a
+ * read changes nothing. So when the turn carries a connector request, its tool stays on the surface.
+ */
+export function keepConnectorToolsAvailable<T extends { name: string }>(
+  tools: ReadonlyArray<T>,
+  request: { toolkit: string; intent: "read" | "write" } | null,
+  gated: ReadonlyArray<{ name: string; available: boolean }>,
+): T[] {
+  const gateByName = new Map(gated.map((entry) => [entry.name, entry]));
+  return tools.map((tool) => {
+    const gate = gateByName.get(tool.name);
+    const connectorTool = request
+      && (tool.name === "connected_app.read" || tool.name === "connected_app.write" || tool.name === "connected_app.read_multiple");
+    if (connectorTool) {
+      const wanted = tool.name === "connected_app.read_multiple"
+        ? true
+        : request!.intent === (tool.name === "connected_app.write" ? "write" : "read");
+      if (wanted) return { ...tool, available: true };
+    }
+    return gate && !gate.available ? { ...tool, available: false } : tool;
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Execution boundary: when the agent acts, when it prepares, when it asks
 // ---------------------------------------------------------------------------

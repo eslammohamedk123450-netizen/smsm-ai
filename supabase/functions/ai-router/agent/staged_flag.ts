@@ -20,7 +20,7 @@ export const STAGED_LOOP_SWITCH = "STAGED_LOOP_USERS";
  * Kept as a literal because this module stays dependency-free: index.ts imports it on every request.
  * `turn_failure_test.ts` fails if this and PRESSURE_ANSWER ever drift apart.
  */
-export const STAGED_TURN_ERROR = "في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية.";
+export const STAGED_TURN_ERROR = "الرد اتقطع قبل ما يخلص، فمش هبعتلك نص ناقص. تحب أعيد المحاولة؟";
 
 /**
  * How a staged turn is recorded on the request row.

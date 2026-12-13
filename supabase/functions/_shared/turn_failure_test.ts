@@ -95,8 +95,12 @@ Deno.test("a cancel is the person's own ending, not the service's failure", () =
   assertEquals(PRESSURE_CODES.has("client_cancelled"), false);
 });
 
-Deno.test("the staged turn's failure words are the same sentence", () => {
-  assertEquals(STAGED_TURN_ERROR, PRESSURE_ANSWER);
+Deno.test("the staged turn's failure words are honest and offer the retry", () => {
+  // It used to be the same generic sentence. Now it says what happened to that turn: the reply was cut
+  // off, so no half answer goes out, and the retry is offered.
+  assert(STAGED_TURN_ERROR.includes("اتقطع"), STAGED_TURN_ERROR);
+  assert(STAGED_TURN_ERROR.includes("تحب أعيد المحاولة"), STAGED_TURN_ERROR);
+  assert(!STAGED_TURN_ERROR.includes("في ضغط على الخدمة"), STAGED_TURN_ERROR);
 });
 
 Deno.test("the agent loop's dead end is the same sentence", async () => {
@@ -272,7 +276,10 @@ Deno.test("every cause row names a model, and says so when there truly was none"
 Deno.test("the sentence has one door, and a cause row has one writer", async () => {
   const source = await Deno.readTextFile(ROUTER);
   // The import and the door's own return. A producer that builds the sentence itself fails here.
-  assertEquals((source.match(/PRESSURE_ANSWER/g) ?? []).length, 2, "the sentence is produced outside the one door");
+  // One occurrence: the import. The door produces the sentence through failureSentenceFor, which is
+  // the only place a code becomes words, so no producer can build its own.
+  assertEquals((source.match(/PRESSURE_ANSWER/g) ?? []).length, 1, "the sentence is produced outside the one door");
+  assert(source.includes("return failureSentenceFor(failure.reason);"), "the door stopped choosing the sentence by cause");
   // The full row and its minimum fallback, both inside writeTurnFailure.
   assertEquals((source.match(/from\("suly_turn_failures"\)/g) ?? []).length, 2, "a cause row is written outside the one writer");
   // Every path the rule names takes the door: the claim gate, the claim error, the failedResponse
@@ -285,4 +292,19 @@ Deno.test("the sentence has one door, and a cause row has one writer", async () 
   // the person with no row behind it.
   assert(source.includes('"request_id_conflict"'), "a reused request id can answer without the door");
   assert(source.includes("lastResortClient()"), "the last resort can still answer with no row");
+});
+
+Deno.test("a failure sentence says what happened and offers the retry", async () => {
+  const { FAILURE_SENTENCES: sentences, failureSentenceFor, PRESSURE_ANSWER: generic } = await import("./turn_failure.ts");
+  // The sentence he read at 18:45 for a tool we had hidden is gone from every entry, including the
+  // generic one, and every entry offers the retry.
+  for (const [code, sentence] of Object.entries({ ...sentences, generic })) {
+    assert(!sentence.includes("في ضغط على الخدمة"), `${code} still blames the service: ${sentence}`);
+    assert(!sentence.includes("الخدمة"), `${code} still speaks about the service: ${sentence}`);
+    assert(/تحب أعيد المحاولة|تحب أكمّل/.test(sentence), `${code} does not offer the retry: ${sentence}`);
+  }
+  // The cause he actually hit names what happened: the tool was not there to run.
+  const unknown = failureSentenceFor("unknown_tool");
+  assert(unknown.includes("أداة"), unknown);
+  assertEquals(failureSentenceFor("a_code_nobody_defined"), generic);
 });

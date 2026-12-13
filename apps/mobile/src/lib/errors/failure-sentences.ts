@@ -12,7 +12,7 @@
 // `supabase/functions/_shared/turn_failure.ts`, and a test fails if the two ever disagree.
 
 /** The sentence for a failure with no entry of its own. Also the sentence for a broken turn. */
-export const GENERIC_FAILURE_SENTENCE = "في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية.";
+export const GENERIC_FAILURE_SENTENCE = "الطلب ما اتنفذش، ومش هديك جواب مش متأكد منه. تحب أعيد المحاولة؟";
 
 /**
  * The rule behind this table, so nobody collapses it back:
@@ -30,6 +30,9 @@ export const GENERIC_FAILURE_SENTENCE = "في ضغط على الخدمة دلو�
  * not, reads the generic sentence.
  */
 export const FAILURE_SENTENCES: Readonly<Record<string, string>> = {
+  // A question that needed a live source and had none: says what she cannot do, refuses to guess, and
+  // offers only what is true today. Kept in step with the server's LIVE_SOURCE_ANSWER.
+  live_source_unavailable: "مش قادرة أشوف المواعيد الحية دلوقتي، ومش هخترعلك ميعاد. أقدر أقولك المصادر الرسمية اللي تتأكد منها، أو ابعتلي لينك أو جدول وأنا أقراه وألخصهولك.",
   insufficient_credits: "رصيدك مش كافي للطلب ده.",
   credit_reservation_rejected: "حصلت مشكلة وأنا بجهّز الطلب ده، فمش قادر أكمّله دلوقتي. جرّب تاني بعد شوية.",
   credit_reservation_unavailable: "حصلت مشكلة وأنا بجهّز الطلب ده، فمش قادر أكمّله دلوقتي. جرّب تاني بعد شوية.",

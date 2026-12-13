@@ -12,8 +12,43 @@
 // true that they can act on, so they keep their own words. KEPT_CODES lists them, so a reader can
 // see the line was drawn on purpose rather than by omission.
 
-/** The one sentence a person reads when anything fails inside a turn. */
-export const PRESSURE_ANSWER = "في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية.";
+/**
+ * What a person reads when a turn ends without an answer.
+ *
+ * It used to be one sentence for everything: «في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية.» That
+ * sentence told him our problem was his to wait out, and on 13 Dec it was shown for a turn where
+ * nothing was under pressure at all: the planner asked for a tool the turn had not offered it. So the
+ * sentence now says what actually happened, in his dialect, offers the retry, and never blames the
+ * service, the connection or him.
+ */
+export const PRESSURE_ANSWER = "الطلب ما اتنفذش، ومش هديك جواب مش متأكد منه. تحب أعيد المحاولة؟";
+
+/**
+ * The same rule, per cause. A person who reads «مفيش رد جه في الوقت المتاح» knows the retry is worth
+ * trying; a person who reads "the service is under pressure" learns to stop asking.
+ */
+export const FAILURE_SENTENCES: Readonly<Record<string, string>> = {
+  // The tool the task needed was not in the surface the turn offered its planner.
+  unknown_tool: "المهمة دي محتاجة أداة مش كانت متاحة في اللحظة دي، فمش هديك جواب من غير ما أنفّذها. تحب أعيد المحاولة؟",
+  invalid_decision: "الطلب ما وصلش لخطوة تنفيذ سليمة، فمش هديك جواب مش مبني على تنفيذ. تحب أعيد المحاولة؟",
+  planner_failed: "ما قدرتش أرتّب خطوات الطلب، فمش هديك جواب من غير تنفيذ. تحب أعيد المحاولة؟",
+  agent_incomplete: "الطلب ما اكتملش، فمش هديك جواب ناقص. تحب أعيد المحاولة؟",
+  model_no_response: "مفيش رد جه في الوقت المتاح، فمفيش جواب أقدر أديه. تحب أعيد المحاولة؟",
+  model_timeout: "الرد اتأخر أكتر من الوقت المتاح، فمش هبعتلك نص ناقص. تحب أعيد المحاولة؟",
+  stream_error: "الرد اتقطع وأنا بكتبه، فمش هبعتلك نص ناقص. تحب أعيد المحاولة؟",
+  stream_incomplete: "الرد اتقطع وأنا بكتبه، فمش هبعتلك نص ناقص. تحب أعيد المحاولة؟",
+  stream_finalize_error: "الرد اتقطع وأنا ببعته، فمش هبعتلك نص ناقص. تحب أعيد المحاولة؟",
+  review_rejected: "اللي اتكتب مكنش مبني على حاجة أتأكد منها، فمش هبعته. تحب أعيد المحاولة؟",
+  answer_leaked_identifier: "اللي اتكتب كان فيه حاجة من حسابك مش المفروض تظهر، فمش هبعته. تحب أعيد المحاولة؟",
+  repeated_tool: "لقيت نفسي بعيد نفس الخطوة من غير ما أتقدّم، فوقفت. تحب أعيد المحاولة بطريقة تانية؟",
+  max_steps: "الطلب طلع أطول من الخطوات المسموح بيها، فوقفت عند آخر خطوة. تحب أكمّل من مكاني؟",
+};
+
+/** The sentence for a failure code, or the one sentence when the cause has none of its own. */
+export function failureSentenceFor(code: string | null | undefined): string {
+  const key = String(code ?? "").trim();
+  return FAILURE_SENTENCES[key] ?? PRESSURE_ANSWER;
+}
 
 /**
  * The failures that show the sentence. Each one is a failure of the turn itself: nothing the person

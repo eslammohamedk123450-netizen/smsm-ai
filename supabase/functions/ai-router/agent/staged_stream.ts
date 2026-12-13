@@ -13,7 +13,7 @@
 
 import { formatSseDataEvent } from "../openai_compat_stream.ts";
 import { corsHeadersForRequest } from "../../_shared/cors.ts";
-import { PRESSURE_ANSWER } from "../../_shared/turn_failure.ts";
+import { failureSentenceFor } from "../../_shared/turn_failure.ts";
 
 /**
  * The first line on the wire, before any work has happened.
@@ -58,7 +58,7 @@ export function stagedStreamResponse<T>(parts: StagedStreamParts<T>): Response {
         // The turn itself failed after the stream had already opened: the person reads the one
         // sentence, and the cause is the router's to write, not this module's.
         console.error(JSON.stringify({ fn: "ai-router", staged_stream_failed: String(error).slice(0, 300) }));
-        send({ error: PRESSURE_ANSWER, code: "stream_error", done: true });
+        send({ error: failureSentenceFor("stream_error"), code: "stream_error", done: true });
       } finally {
         controller.close();
       }
