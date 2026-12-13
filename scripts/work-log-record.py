@@ -10,6 +10,17 @@ leaving its cause and its rule behind. Nobody has to remember to write it down.
 
 The row comes from the commit: `fix(telegram): ...` names the area, the first
 paragraph of the body is the cause, and a `Rule:` trailer is the rule it produced.
+
+Two trailers keep the log in his language instead of ours:
+
+    عنوان: كود ربط الحساب مش بيتقري
+    Rule: الكود قصير يتكتب من الموبايل
+
+`عنوان:` (or `Title:`) replaces the English commit subject as the row's title. A
+commit subject is written for the repository; the log is read by the owner, and an
+English subject in an Arabic log is our machinery showing in his interface. The
+subject is still the fallback, so a commit without the trailer is recorded, just
+less readable.
 A commit with no body still gets a row (title and sha), because "this shipped and
 nobody said why" is itself worth seeing.
 """
@@ -50,6 +61,14 @@ def main():
     subject = lines[0].strip()
     body = "\n".join(lines[1:]).strip()
 
+    def trailer(names):
+        for line in body.splitlines():
+            low = line.strip().lower()
+            for name in names:
+                if low.startswith(name):
+                    return line.split(":", 1)[1].strip()
+        return None
+
     head = subject.split(":", 1)
     area = None
     title = subject
@@ -62,12 +81,11 @@ def main():
         if rest:
             title = rest
 
+    # The owner reads this log; a commit subject is written for the repository.
+    title = trailer(["عنوان:", "title:"]) or title
     rule = None
     cause = None
-    for line in body.splitlines():
-        if line.strip().lower().startswith("rule:"):
-            rule = line.split(":", 1)[1].strip()
-            break
+    rule = trailer(["rule:", "قاعدة:"])
     for paragraph in [p.strip() for p in body.split("\n\n")]:
         if len(paragraph) > 12 and not paragraph.lower().startswith("rule:"):
             cause = " ".join(paragraph.split())
