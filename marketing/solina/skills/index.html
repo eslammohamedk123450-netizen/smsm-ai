@@ -33,7 +33,8 @@ header{
   position:sticky;top:0;z-index:20;background:var(--bg);
   height:52px;display:flex;align-items:center;justify-content:center;
 }
-header .brand{font-family:'Plex','PlexAr',sans-serif;font-size:18px;font-weight:500;letter-spacing:.1px}
+header .brand{display:inline-flex;align-items:center;gap:7px;font-family:'Plex','PlexAr',sans-serif;font-size:18px;font-weight:500;letter-spacing:.1px}
+header .brandmark{width:20px;height:20px;display:block;flex:0 0 auto}
 header .dots{
   position:absolute;right:16px;top:50%;transform:translateY(-50%);
   display:flex;gap:3.5px;align-items:center;padding:8px;
@@ -210,9 +211,11 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
 .logline .v{flex:0 0 auto;font-size:10.5px;color:var(--ink2)}
 .sheet{position:fixed;inset:0;z-index:35;background:rgba(58,50,48,.26);display:flex;align-items:stretch;justify-content:flex-start}
 .sheet[hidden]{display:none}
-.sheet-card{width:min(82vw,320px);max-width:none;height:100%;overflow-y:auto;background:var(--bg);border-radius:0;padding:10px 0 18px;box-shadow:-14px 0 34px rgba(58,50,48,.18);animation:drawer .16s ease-out}
+.sheet-card{width:min(82vw,320px);max-width:none;height:100%;display:flex;flex-direction:column;overflow:hidden;background:var(--bg);border-radius:0;padding:10px 0 18px;box-shadow:-14px 0 34px rgba(58,50,48,.18);animation:drawer .16s ease-out}
 @keyframes drawer{from{transform:translateX(16px);opacity:.7}to{transform:none;opacity:1}}
 .sheet-card button.row{width:100%;background:none;border:0;font:inherit;text-align:right;cursor:pointer;color:var(--ink)}
+.sheet-scroll{flex:1 1 auto;overflow-y:auto}
+.sheet-foot{flex:none;border-top:1px solid rgba(58,50,48,.08);background:inherit}
 .sheet-sep{height:1px;background:rgba(58,50,48,.08);margin:10px 20px}
 .sheet-title{font-size:11px;color:var(--ink2);padding:12px var(--pad) 6px;text-align:right}
 .sheet .row[aria-current="page"] .k{font-weight:600;color:var(--accent)}
@@ -227,7 +230,7 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
 .sec.auth.gate{padding:0 var(--pad);margin-top:30px}
 .gatecard{max-width:420px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:26px 22px;box-shadow:0 18px 40px -28px rgba(15,23,42,.35)}
 .gatebrand{display:flex;align-items:center;gap:10px;margin-bottom:16px}
-.gatemark{width:34px;height:34px;border-radius:10px;background:#2563eb;color:#fff;display:grid;place-items:center;font-weight:700;font-size:17px}
+.gatemark{width:34px;height:34px;display:block}
 .gatebrand b{font-size:17px;letter-spacing:.2px}
 .gatetitle{font-size:22px;margin:0 0 8px;line-height:1.35;font-weight:600;text-align:right}
 .gatesent{margin:0 0 16px;color:var(--ink2);font-size:14px;line-height:1.85;text-align:right}
@@ -266,17 +269,23 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
 .tgfallback .fineprint{margin:0;padding:0;text-align:center;font-size:10.5px}
 .tgcode{display:block;font:600 15px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.16em;color:var(--ink2);text-align:center;padding:2px 0 0}
 </style>
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#FCFCF9">
+<link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 </head>
 <body data-page="skills">
 <div class="wrap">
   <header>
-    <span class="brand">سولينا</span>
+    <span class="brand"><img class="brandmark" src="/icons/icon-192.png" alt="" width="20" height="20">سولينا</span>
     <button class="dots" id="menuBtn" aria-label="المزيد"><i></i><i></i><i></i></button>
       </header>
   <main id="root"></main>
 </div>
 <div class="sheet" id="sheet" hidden>
   <div class="sheet-card" dir="rtl">
+    <div class="sheet-scroll">
     <div class="sheet-title">القائمة</div>
     <div class="sheet-title">سولينا</div>
     <a class="row" href="/connections/" data-page="connections"><span class="t"><span class="k">الاتصالات</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
@@ -294,7 +303,10 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
     <div class="sheet-sep"></div>
     <a class="row" href="/contributions/" data-page="contributions"><span class="t"><span class="k">ساهم في التغذية</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
     <a class="row" href="/work/" data-page="work"><span class="t"><span class="k">أعمال حقيقية</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    </div>
+    <div class="sheet-foot">
     <button class="row" data-act="signout"><span class="t"><span class="k">تسجيل الخروج</span></span></button>
+    </div>
   </div>
 </div>
 <script>var ICONS = {"user": "<svg class=\"li\" width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"8\" r=\"3.6\"/><path d=\"M4.8 20.5v-1.2a5.2 5.2 0 0 1 5.2-5.2h4a5.2 5.2 0 0 1 5.2 5.2v1.2\"/></svg>", "phone": "<svg class=\"li\" width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"7\" y=\"2.5\" width=\"10\" height=\"19\" rx=\"2.2\"/><path d=\"M11 18.4h2\"/></svg>", "waLine": "<svg class=\"li\" width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20.5 11.6a8.4 8.4 0 0 1-12.3 7.5L3.5 20.5l1.4-4.6A8.4 8.4 0 1 1 20.5 11.6Z\"/></svg>", "at": "<svg class=\"li\" width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"3.8\"/><path d=\"M15.8 8.2v5.1a2.8 2.8 0 0 0 5.6 0v-1.3a9.4 9.4 0 1 0-3.7 7.5\"/></svg>", "lock": "<svg class=\"li\" width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"4.2\" y=\"10.6\" width=\"15.6\" height=\"10.4\" rx=\"2.2\"/><path d=\"M7.8 10.6V7.4a4.2 4.2 0 0 1 8.4 0v3.2\"/></svg>", "card": "<svg class=\"li\" width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"2.6\" y=\"5\" width=\"18.8\" height=\"14\" rx=\"2.4\"/><path d=\"M2.6 10h18.8\"/></svg>", "copy": "<svg class=\"li\" width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"9\" y=\"9\" width=\"11.5\" height=\"11.5\" rx=\"2.2\"/><path d=\"M6.4 15H5.6A2.1 2.1 0 0 1 3.5 12.9V5.6A2.1 2.1 0 0 1 5.6 3.5h7.3A2.1 2.1 0 0 1 15 5.6v.8\"/></svg>", "chev": "<svg class=\"chev\" width=\"6\" height=\"11\" viewBox=\"0 0 9 15\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M1.4 1.6 7.2 7.5 1.4 13.4\"/></svg>", "plus": "<svg class=\"li\" width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 5.2v13.6M5.2 12h13.6\"/></svg>", "key": "<svg class=\"li\" width=\"21\" height=\"21\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"7.6\" cy=\"16.2\" r=\"3.6\"/><path d=\"M10.2 13.6 20 3.8M17.2 6.6l2.4 2.4M14.6 9.2l2.4 2.4\"/></svg>", "person": "<svg class=\"li\" width=\"21\" height=\"21\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"8\" r=\"3.4\"/><path d=\"M5.4 20.2v-.8a5 5 0 0 1 5-5h3.2a5 5 0 0 1 5 5v.8\"/></svg>", "gift": "<svg class=\"li\" width=\"21\" height=\"21\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M19.4 12.2v8.1H4.6v-8.1\"/><rect x=\"2.9\" y=\"7.2\" width=\"18.2\" height=\"5\" rx=\"1\"/><path d=\"M12 7.2v13.1\"/><path d=\"M12 7.2H8.1a2.45 2.45 0 1 1 0-4.9c2.7 0 3.9 4.9 3.9 4.9Z\"/><path d=\"M12 7.2h3.9a2.45 2.45 0 1 0 0-4.9c-2.7 0-3.9 4.9-3.9 4.9Z\"/></svg>", "gear": "<svg class=\"li\" width=\"21\" height=\"21\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z\"/></svg>", "brandWA": "<svg viewBox=\"0 0 24 24\" fill=\"#fff\"><path d=\"M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z\"/></svg>", "brandTG": "<svg viewBox=\"0 0 24 24\" fill=\"#fff\"><path d=\"M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z\"/></svg>", "brandGH": "<svg viewBox=\"0 0 24 24\" fill=\"currentColor\"><path d=\"M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12\"/></svg>", "brandGG": "<svg viewBox=\"0 0 24 24\" fill=\"currentColor\"><path d=\"M12.48 10.92v3.28h7.84c-.24 1.84-.853 3.187-1.787 4.133-1.147 1.147-2.933 2.4-6.053 2.4-4.827 0-8.6-3.893-8.6-8.72s3.773-8.72 8.6-8.72c2.6 0 4.507 1.027 5.907 2.347l2.307-2.307C18.747 1.44 16.133 0 12.48 0 5.867 0 .307 5.387.307 12s5.56 12 12.173 12c3.573 0 6.267-1.173 8.373-3.36 2.16-2.16 2.84-5.213 2.84-7.667 0-.76-.053-1.467-.173-2.053H12.48z\"/></svg>", "brandGG4": "<svg viewBox=\"0 0 48 48\"><path fill=\"#EA4335\" d=\"M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z\"/><path fill=\"#4285F4\" d=\"M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z\"/><path fill=\"#FBBC05\" d=\"M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z\"/><path fill=\"#34A853\" d=\"M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z\"/></svg>", "brandSB": "<svg viewBox=\"0 0 24 24\" fill=\"#3ECF8E\"><path d=\"M11.9 1.036c-.015-.986-1.26-1.41-1.874-.637L.764 12.05C-.33 13.427.65 15.455 2.409 15.455h9.579l.113 7.51c.014.985 1.259 1.408 1.873.636l9.262-11.653c1.093-1.375.113-3.403-1.645-3.403h-9.642z\"/></svg>"};</script>
@@ -357,6 +369,8 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
     tgTried: false,   /* a mint was attempted; do not keep retrying on every render */
     svcConfirm: null, /* the service whose disconnect is waiting on a yes */
     svcBusy: false,
+    installReady: false, /* the browser says this can be installed */
+    installEvent: null,
     skills: null,      /* the catalog, once the skills function answers */
     skillsBusy: false,
     skillOpen: null,   /* the family whose skills are showing */
@@ -509,7 +523,7 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
   function obCard(inner) {
     return '<section class="sec auth gate">'
       + '<div class="gatecard" dir="rtl">'
-      + '<div class="gatebrand"><span class="gatemark">S</span><b>Solina</b></div>'
+      + '<div class="gatebrand"><img class="gatemark" src="/icons/icon-192.png" alt="" width="34" height="34"><b>Solina</b></div>'
       + inner
       + '</div></section>';
   }
@@ -949,6 +963,9 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
       out += section('كونتاكت سولينا', contactRows);
       out += section('معلومات الحساب', fieldRows, { cls: 'fields' });
       out += section('الوكيل بتاعي', personaRows(data), { cls: 'persona' });
+      if (S.installReady) {
+        out += '<div class="panel" dir="rtl"><button class="pill" id="installBtn"><img src="/icons/favicon-32.png" alt="" width="16" height="16" style="vertical-align:-3px;margin-left:6px;border-radius:4px">ثبّت سولينا على جهازك</button></div>';
+      }
       out += '<div class="panel" dir="rtl"><button class="danger" id="signOutRow">تسجيل الخروج</button></div>';
     } else if (PAGE === 'logins') {
       out += section('تسجيلات الدخول', loginRows, { plus: 'addLogin', cls: 'logins' });
@@ -958,6 +975,15 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
       out += section('الناس اللي معاك', peopleRows(data), { cls: 'people' });
     }
     root.innerHTML = out;
+
+    var installBtn = document.getElementById('installBtn');
+    if (installBtn) installBtn.addEventListener('click', function () {
+      if (!S.installEvent) return;
+      S.installEvent.prompt();
+      S.installEvent = null;
+      S.installReady = false;
+      renderAccount();
+    });
 
     var signOutRow = document.getElementById('signOutRow');
     if (signOutRow) signOutRow.addEventListener('click', function () { signOutNow(); });
@@ -2459,6 +2485,21 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
     if (event === 'SIGNED_OUT') { S.data = null; renderSignIn(); }
   });
 
+
+  /* Installable, quietly. The browser decides whether this can be installed and only then does the
+     line appear; it is one row on the account page, not a modal that interrupts what he is doing. */
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault();
+    S.installEvent = e;
+    S.installReady = true;
+    if (PAGE === 'account' && S.session) renderAccount();
+  });
+  window.addEventListener('appinstalled', function () {
+    S.installEvent = null;
+    S.installReady = false;
+    if (PAGE === 'account' && S.session) renderAccount();
+  });
+
   function hasStoredSession() {
     try {
       for (var i = 0; i < localStorage.length; i++) {
@@ -2512,6 +2553,7 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
 </script>
 <script>
 (function () {
+  if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js').catch(function () {}); }
   var b = document.getElementById('menuBtn'), s = document.getElementById('sheet');
   if (!b || !s) return;
   b.addEventListener('click', function (e) { e.stopPropagation(); s.hidden = !s.hidden; });

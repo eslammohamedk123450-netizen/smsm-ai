@@ -1,0 +1,18 @@
+{
+  "name": "سولينا",
+  "short_name": "سولينا",
+  "description": "سولينا مساعدتك الشخصية: بتفتكر اللي بتقوله، وبتخلّص اللي بتطلبه.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/account/?src=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FCFCF9",
+  "theme_color": "#FCFCF9",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
