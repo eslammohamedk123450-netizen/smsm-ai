@@ -21,12 +21,16 @@ const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 
 const service = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false } });
 
-/** The apps a link may be minted for. An app that is not here has no page and no exchange. */
+/** The apps a link may be minted for. An app that is not here has no page and no exchange.
+ *
+ * GitHub is absent on purpose. Its connection is our own GitHub App: the page at
+ * /connect/github/ calls `github-connect`, which sends the browser to GitHub's install screen and
+ * stores the token in our vault. Minting a vendor link for GitHub here could only produce a
+ * connection the github skills would never read. */
 const APPS: Record<string, ComposioToolkitKey> = {
   gmail: "gmail",
   googledrive: "googledrive",
   googlecalendar: "googlecalendar",
-  github: "github",
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

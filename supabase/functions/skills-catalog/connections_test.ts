@@ -71,10 +71,13 @@ Deno.test("a failing Composio call is reported as unknown, not as a missing acco
   }
 });
 
-Deno.test("without the Composio key nothing is claimed either way", async () => {
+Deno.test("without the Composio key the Google rows are unclaimed, and GitHub is still answered", async () => {
+  // GitHub is our own app, so its row must not depend on a key that belongs to the vendor: if it
+  // did, retiring the vendor for GitHub would turn his connected app into "could not check" the
+  // moment that key went away.
   harness({}, { accounts: 1 });
   const states = await probeConnections(service(null, true), QA_UID, TOOLKITS);
-  assertEquals(states, {});
+  assertEquals(states, { github: "connected" });
 });
 
 Deno.test("without a signed-in caller nothing is claimed either way", async () => {
@@ -87,4 +90,12 @@ Deno.test("the toolkits the catalog asks about come from the registry, and exclu
   // The Gmail rows now carry a connected-account need and consult it, so gmail belongs in the probe:
   // without it every Gmail row would be offered as available with no mailbox linked.
   assertEquals(requiredConnectionToolkits(), ["github", "gmail", "googlecalendar", "googledrive"]);
+});
+
+Deno.test("GitHub is answered even when the vendor key is missing entirely", async () => {
+  // GitHub does not depend on the vendor's key: if it did, retiring the vendor for GitHub would
+  // turn his connected app into "could not check" the moment that key went away.
+  harness({}, { accounts: 1 });
+  assertEquals(await probeConnections(service(null, true), QA_UID, ["github"]), { github: "connected" });
+  assertEquals(await probeConnections(service(null, false), QA_UID, ["github"]), { github: "none" });
 });

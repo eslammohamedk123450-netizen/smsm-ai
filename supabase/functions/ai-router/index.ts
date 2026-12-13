@@ -1444,8 +1444,8 @@ async function handleRequest(req: Request): Promise<Response> {
   // memory this turn writes, so the account can see where it learned something, and it
   // changes nothing about what the agent knows: the memory belongs to the account.
   const turnSurface = surfaceFromRequest(req);
-  const requestedConnector = executionMode === "agent" && !internalBrainCall ? detectedConnectorRequest : null;
-  const requestedMultiReadToolkits = executionMode === "agent" && !internalBrainCall ? detectedMultiReadToolkits : null;
+  const requestedConnector = executionMode === "agent" && !internalBrainCall ? retireOwnAppConnector(detectedConnectorRequest) : null;
+  const requestedMultiReadToolkits = executionMode === "agent" && !internalBrainCall ? retireOwnAppToolkits(detectedMultiReadToolkits) : null;
   // Calendar is reached through its named skills, never through the natural-language connector
   // path, so it is excluded from the connector capabilities here. Its own capability is added
   // below only when a model actually declares one.
@@ -3059,7 +3059,7 @@ async function handleRequest(req: Request): Promise<Response> {
   // and the bot answers that it cannot see a connection while an active one exists.
   const connectionContext = await connectionContextFor({
     userId: user.id,
-    readState: async () => getComposioConnectionStatus(await readComposioApiKey(supabase), user.id),
+    readState: async () => readConnectionState(supabase, user.id),
   }).catch(() => null);
 
   const contextBlocks = (basicChatOnly
@@ -4632,27 +4632,24 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         throw new Error("tool_not_registered_or_invalid_input");
       }
       if (tool === "connected_app.status") {
-        try {
-          const apiKey = await readComposioApiKey(supabase);
-          const composioStatus = await getComposioConnectionStatus(apiKey, user.id);
-          const gmail = composioStatus.gmail;
-          return {
-            status: "executed",
-            gmail: {
-              ...gmail,
-              source: gmail.connected ? "composio" : "none",
-              composio: gmail,
-            },
-            googledrive: composioStatus.googledrive,
-            github: composioStatus.github,
-          };
-        } catch {
-          return {
-            status: "executed",
-            gmail: { connected: false, source: "none", email: null },
-            composio_configured: false,
-          };
-        }
+        // Each app is asked of whoever owns its connection: the vendor for Google, our own store for
+        // GitHub. A key that is missing from the answer means the read failed, which is not the same
+        // as "not connected" and is reported as null rather than as false.
+        const state = await readConnectionState(supabase, user.id);
+        const gmail = state.gmail;
+        return {
+          status: "executed",
+          gmail: {
+            connected: gmail?.connected ?? null,
+            source: gmail?.connected === true ? "composio" : gmail ? "none" : "unknown",
+          },
+          googledrive: { connected: state.googledrive?.connected ?? null },
+          googlecalendar: { connected: state.googlecalendar?.connected ?? null },
+          github: {
+            connected: state.github?.connected ?? null,
+            source: "github-app",
+          },
+        };
       }
       if (tool === "connected_app.read_multiple") {
         const requested = requestedMultiReadToolkits ?? [];
@@ -4714,6 +4711,13 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       if (tool === "connected_app.read" || tool === "connected_app.write") {
         const expectedIntent = tool === "connected_app.read" ? "read" : "write";
         const toolkit = parseComposioToolkit(input.toolkit);
+        // GitHub is our own app. The vendor holds no GitHub account for anyone, so this path can
+        // only answer "not connected" about a connection that exists, and hand out a connect link
+        // for an app the person already installed. No reply is set: the planner sees the rejection
+        // and reaches for a github skill, which runs on the token we stored for our own app.
+        if (toolkit && isOwnAppToolkit(toolkit)) {
+          return { status: "rejected", reason: "own_app_is_not_a_vendor_connector" };
+        }
         if (!connectorRequest || connectorRequest.intent !== expectedIntent || toolkit !== connectorRequest.toolkit) {
           operationalReply = "لم أنفذ الإجراء: طلب الأداة لا يطابق الخدمة ونوع العملية المحددين في رسالة المستخدم.";
           return { status: "rejected", reason: "request_tool_mismatch" };
@@ -6904,7 +6908,6 @@ import {
   ComposioRequestError,
   detectComposioMultiReadRequest,
   detectComposioToolkitRequestFromConversation,
-  getComposioConnectionStatus,
   hasVerifiableComposioReadResult,
   isMultiToolkitComposioRequest,
   parseComposioToolkit,
@@ -6917,6 +6920,8 @@ import { argumentRefusalReply, buildApprovalPreview, prepareApprovedPayload, pre
 import { isWebSearchRequest, planWebSearch, readTavilyApiKey, runTavilySearch } from "../_shared/tavily.ts";
 import { isConcreteSearchQuery, searchIntentGate } from "../_shared/search_intent.ts";
 import { connectionCapabilities, connectionContextFor, lastConnectionState } from "./connection_context.ts";
+import { readConnectionState } from "./connection_state.ts";
+import { isOwnAppToolkit, retireOwnAppConnector, retireOwnAppToolkits } from "./connector_retirement.ts";
 import { productChoices } from "./agent/product_choices.ts";
 import { chatRouteCanWrite, deliveredFile, deliverViaSkill, fileRouteInstruction, guardFileClaims, hasSandboxLink, isArabic, removeSandboxLinks, requestedFileKind, type RealFile } from "./file_delivery.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";

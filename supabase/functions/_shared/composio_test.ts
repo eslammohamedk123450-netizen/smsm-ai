@@ -1,4 +1,4 @@
-import { ComposioRequestError, composioRequest, composioToolCatalogParams, connectorSearchQuery, detectComposioMultiReadRequest, detectComposioToolkitRequest, detectComposioToolkitRequestFromConversation, hasExplicitComposioExecutionSuccess, hasVerifiableComposioReadResult, isComposioToolAllowed, isGmailTaglessToolAllowlisted, isMultiToolkitComposioRequest, shapeComposioReadResult } from "./composio.ts";
+import { ComposioRequestError, composioRequest, createComposioConnectLink, disconnectComposioAccount, getComposioConnectionStatus, runComposioReadOnlyTask, runComposioWriteTask, composioToolCatalogParams, connectorSearchQuery, detectComposioMultiReadRequest, detectComposioToolkitRequest, detectComposioToolkitRequestFromConversation, hasExplicitComposioExecutionSuccess, hasVerifiableComposioReadResult, isComposioToolAllowed, isGmailTaglessToolAllowlisted, isMultiToolkitComposioRequest, shapeComposioReadResult } from "./composio.ts";
 
 Deno.test("allows only the exact Gmail fallback tool names without Composio tags", () => {
   if (!isGmailTaglessToolAllowlisted("GMAIL_GET_MESSAGE", "read")) throw new Error("GMAIL_GET_MESSAGE should be allowed as a tagless read");
@@ -191,4 +191,49 @@ Deno.test("a request to draft mail is a write request, not a conversation", () =
   if (!read || read.toolkit !== "gmail" || read.intent !== "read") throw new Error(`a read request changed intent: ${JSON.stringify(read)}`);
   const plain = detectComposioToolkitRequest("اعمل مسودة في دفتر");
   if (plain !== null) throw new Error(`a draft outside a connected app became a connector call: ${JSON.stringify(plain)}`);
+});
+
+Deno.test("the vendor refuses GitHub by name, before any network call", async () => {
+  // GitHub is our own app. Every vendor entry point that takes a toolkit must refuse it, so a
+  // stale caller cannot reach a leftover vendor-side account for it.
+  const realFetch = globalThis.fetch;
+  let called = 0;
+  globalThis.fetch = (async () => {
+    called += 1;
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  }) as unknown as typeof fetch;
+  const failures: string[] = [];
+  try {
+    for (const attempt of [
+      () => createComposioConnectLink("qa-key", "github", "user-1"),
+      () => runComposioReadOnlyTask("qa-key", "user-1", "github", "list my repositories"),
+      () => runComposioWriteTask("qa-key", "user-1", "github", "create an issue"),
+      () => disconnectComposioAccount("qa-key", "user-1", "github", "ca-github-0"),
+    ]) {
+      try {
+        await attempt();
+        failures.push("a github call reached the vendor");
+      } catch (error) {
+        if (!(error instanceof Error) || !error.message.includes("our own app")) {
+          failures.push(`wrong refusal: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  if (failures.length > 0) throw new Error(failures.join("; "));
+  if (called !== 0) throw new Error(`the vendor was called ${called} time(s) for github`);
+});
+
+Deno.test("the vendor's connection status never claims github is not connected", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ items: [] }), { status: 200, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
+  try {
+    const status = await getComposioConnectionStatus("qa-key", "user-1");
+    if (status.github.status !== "retired") throw new Error(`github was reported as ${JSON.stringify(status.github)}`);
+    if (status.gmail.connected !== false) throw new Error("gmail should read as not connected for an empty account list");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

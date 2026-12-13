@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { handleCorsPreflight, withCors } from "../_shared/cors.ts";
 import {
+  COMPOSIO_RETIRED_TOOLKITS,
   COMPOSIO_TOOLKITS,
   createComposioConnectLink,
   disconnectComposioAccount,
@@ -12,6 +13,7 @@ import {
   runComposioReadOnlyTask,
   detectComposioToolkitRequest,
 } from "../_shared/composio.ts";
+import { readGithubConnectionState } from "../_shared/github_app.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -56,6 +58,13 @@ async function handleCompositoIntegrationRequest(req: Request): Promise<Response
 
   const action = typeof body.action === "string" ? body.action : "";
 
+  // GitHub is our own app and never the vendor's. This endpoint stays the transport for the three
+  // Google toolkits; a github request here would mint a connection the github skills never read,
+  // so it is refused by name rather than answered with a state that belongs to another app.
+  if (typeof body.toolkit === "string" && COMPOSIO_RETIRED_TOOLKITS.has(body.toolkit.trim().toLowerCase())) {
+    return jsonResponse({ error: "GitHub is connected through our own app, not this service.", error_code: "own_app" }, 422);
+  }
+
   try {
     const apiKey = await readComposioApiKey(supabase);
 
@@ -63,6 +72,8 @@ async function handleCompositoIntegrationRequest(req: Request): Promise<Response
       const accounts = await listComposioAccounts(apiKey, user.id);
       const byToolkit: Record<string, JsonRecord | null> = {};
       for (const key of Object.keys(COMPOSIO_TOOLKITS) as (keyof typeof COMPOSIO_TOOLKITS)[]) {
+        // GitHub's state is not the vendor's to report: the page reads it from github-connect.
+        if (COMPOSIO_RETIRED_TOOLKITS.has(key)) continue;
         const match = accounts
           .filter((account) => String(asRecord(account.toolkit).slug ?? account.appName ?? "").toLowerCase() === COMPOSIO_TOOLKITS[key].slug)
           .sort((a, b) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")))[0] ?? null;
@@ -76,6 +87,19 @@ async function handleCompositoIntegrationRequest(req: Request): Promise<Response
       if (!task || task.length > 50000) return jsonResponse({ error: "A task description of 1 to 50000 characters is required." }, 422);
       const request = detectComposioToolkitRequest(task);
       if (!request) return jsonResponse({ action, required: false });
+      // GitHub is answered by the github skills on our own app's token. Nothing here can prepare a
+      // vendor connection for it, so the answer is the skills path and the real state from our store.
+      if (request.toolkit === "github") {
+        const github = await readGithubConnectionState(supabase, user.id);
+        return jsonResponse({
+          action,
+          required: false,
+          toolkit: request.toolkit,
+          intent: request.intent,
+          connected: github ? github.connected : null,
+          skills_path: "github",
+        });
+      }
       // Calendar runs through the named calendar skills on the person's own connected account, not
       // through the natural-language connector, so no connector approval flow applies to it. The
       // account state is still reported so a client can prompt a connect.

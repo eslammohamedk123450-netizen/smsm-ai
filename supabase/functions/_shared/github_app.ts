@@ -165,6 +165,33 @@ export async function exchangeCodeForToken(config: GithubAppConfig, code: string
   };
 }
 
+export interface GithubConnectionState {
+  connected: boolean;
+  login: string | null;
+}
+
+/**
+ * Whether this person has our app connected, read from our own store.
+ *
+ * `null` means the read failed, which is not the same as "not connected": a broken call must not
+ * become a sentence about the person's own account, and must never produce a connect link for an
+ * app he has already installed.
+ */
+export async function readGithubConnectionState(service: RpcClient, userId: string): Promise<GithubConnectionState | null> {
+  if (!userId.trim()) return null;
+  try {
+    const { data, error } = await service.rpc("suly_github_connection_status", { p_user_id: userId });
+    if (error) return null;
+    const row = (Array.isArray(data) ? data[0] : data) as { connected?: boolean; login?: string | null } | null;
+    return {
+      connected: row?.connected === true,
+      login: typeof row?.login === "string" && row.login.trim() ? row.login.trim() : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export interface GithubIdentity {
   id: string;
   login: string;

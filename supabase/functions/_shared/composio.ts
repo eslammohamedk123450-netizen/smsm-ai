@@ -10,6 +10,25 @@ export const COMPOSIO_TOOLKITS = {
 
 export type ComposioToolkitKey = keyof typeof COMPOSIO_TOOLKITS;
 
+/**
+ * Apps that no longer go through the vendor at all.
+ *
+ * GitHub is our own GitHub App now: the person installs it, the token lands in our vault, and the
+ * github skills call api.github.com directly. The vendor holds no GitHub account for anyone, so any
+ * call here that still named github could only fail or, worse, act on a stale vendor-side account
+ * left over from before the move. Keeping the label in COMPOSIO_TOOLKITS (other modules use it as
+ * the toolkit vocabulary) while refusing every call is what makes the retirement fail closed rather
+ * than merely unused.
+ */
+export const COMPOSIO_RETIRED_TOOLKITS: ReadonlySet<string> = new Set(["github"]);
+
+/** Throws for a retired toolkit: a call that must never reach the vendor. */
+function refuseRetiredToolkit(toolkit: string): void {
+  if (COMPOSIO_RETIRED_TOOLKITS.has(toolkit)) {
+    throw new Error("This app is connected through our own app, not the vendor.");
+  }
+}
+
 const COMPOSIO_API = "https://backend.composio.dev/api";
 const TOOLKIT_KEYS = Object.keys(COMPOSIO_TOOLKITS) as ComposioToolkitKey[];
 
@@ -473,6 +492,7 @@ export async function getOrCreateManagedAuthConfig(apiKey: string, toolkit: Comp
 }
 
 export async function createComposioConnectLink(apiKey: string, toolkit: ComposioToolkitKey, userId: string, callbackUrl?: string): Promise<{ redirectUrl: string; connectedAccountId: string | null }> {
+  refuseRetiredToolkit(toolkit);
   const authConfigId = await getOrCreateManagedAuthConfig(apiKey, toolkit);
   const body = await composioRequest(apiKey, "/v3.1/connected_accounts/link", {
     method: "POST",
@@ -498,6 +518,7 @@ export async function listComposioAccounts(apiKey: string, userId: string, toolk
 }
 
 export async function disconnectComposioAccount(apiKey: string, userId: string, toolkit: ComposioToolkitKey, connectedAccountId: string): Promise<void> {
+  refuseRetiredToolkit(toolkit);
   const accountId = connectedAccountId.trim();
   if (!accountId || accountId.length > 200) throw new Error("Invalid connected account ID.");
   const accounts = await listComposioAccounts(apiKey, userId, toolkit);
@@ -531,6 +552,13 @@ export async function getComposioConnectionStatus(
   const accounts = await listComposioAccounts(apiKey, userId);
   const result = {} as Record<ComposioToolkitKey, { connected: boolean; accountId: string | null; status: string | null }>;
   for (const key of TOOLKIT_KEYS) {
+    // A retired toolkit has no vendor-side state to report, and reporting it as "not connected"
+    // would be a false claim about the person's own account. Its status says so, and every caller
+    // that needs the real answer reads it from our own store instead.
+    if (COMPOSIO_RETIRED_TOOLKITS.has(key)) {
+      result[key] = { connected: false, accountId: null, status: "retired" };
+      continue;
+    }
     const match = accounts
       .filter((acc) => String(asRecord(acc.toolkit).slug ?? acc.appName ?? "").toLowerCase() === COMPOSIO_TOOLKITS[key].slug)
       .sort((a, b) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")))[0] ?? null;
@@ -740,6 +768,7 @@ export async function runComposioReadOnlyTask(
   toolkit: ComposioToolkitKey,
   naturalLanguageTask: string,
 ): Promise<{ toolSlug: string; result: unknown } | { unavailable: "not_connected" | "no_read_tool" }> {
+  refuseRetiredToolkit(toolkit);
   const accounts = await listComposioAccounts(apiKey, userId, toolkit);
   const activeAccount = accounts.find((account) => isComposioAccountActive(account));
   if (!activeAccount) return { unavailable: "not_connected" };
@@ -781,6 +810,7 @@ export async function runComposioWriteTask(
   toolkit: ComposioToolkitKey,
   naturalLanguageTask: string,
 ): Promise<{ toolSlug: string; result: unknown } | { unavailable: "not_connected" | "no_write_tool" | "ambiguous_account" }> {
+  refuseRetiredToolkit(toolkit);
   const accounts = await listComposioAccounts(apiKey, userId, toolkit);
   const activeAccounts = accounts.filter((account) => isComposioAccountActive(account));
   if (activeAccounts.length === 0) return { unavailable: "not_connected" };
@@ -860,6 +890,7 @@ export async function runComposioTool(
   args: Record<string, unknown>,
 ): Promise<ComposioToolOutcome> {
   if (!isComposioExplicitTool(toolkit, slug)) return { ok: false, unavailable: "tool_not_allowed" };
+  if (COMPOSIO_RETIRED_TOOLKITS.has(toolkit)) return { ok: false, unavailable: "tool_not_allowed" };
 
   const accounts = await listComposioAccounts(apiKey, userId, toolkit);
   const activeAccounts = accounts.filter((account) => isComposioAccountActive(account));
@@ -923,6 +954,7 @@ export async function runComposioApprovedWriteTask(
   beforeExecute?: () => Promise<{ ok: true } | { ok: false; reason: string; reply: string }>,
 ): Promise<ApprovedWriteOutcome> {
   const prepared = prepareApprovedPayload(action, approvedPayload);
+  if (COMPOSIO_RETIRED_TOOLKITS.has(toolkit)) return { unavailable: "no_approved_write_path" };
   if (!prepared.ok) {
     const refused = prepared.reason === "unknown_field"
       ? "unknown_field"

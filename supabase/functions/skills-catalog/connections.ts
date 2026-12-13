@@ -27,34 +27,38 @@ export async function probeConnections(
 ): Promise<Record<string, ConnectionState>> {
   const wanted = toolkits.filter(isToolkit);
   if (!service || !userId || wanted.length === 0) return {};
-  let apiKey: string;
-  try {
-    apiKey = await readComposioApiKey(service);
-  } catch {
-    // No key means nothing can be checked at all; every row falls back to its own wording.
-    return {};
-  }
-  const entries = await Promise.all(wanted.map(async (toolkit) => {
-    // GitHub is ours now: the connection is the GitHub App he installed, and the vendor knows
-    // nothing about it. Asking Composio here would report a connected account as missing.
-    if (toolkit === "github") {
-      try {
-        const { data, error } = await service.rpc("suly_github_connection_status", { p_user_id: userId });
-        if (error) return [toolkit, "unknown"] as const;
+  // GitHub is ours now: the connection is the GitHub App he installed, and the vendor knows
+  // nothing about it. Asking Composio here would report a connected account as missing.
+  const github = wanted.includes("github")
+    ? await Promise.resolve()
+      .then(() => service.rpc("suly_github_connection_status", { p_user_id: userId }))
+      .then(({ data, error }) => {
+        if (error) return "unknown" as ConnectionState;
         const row = (Array.isArray(data) ? data[0] : data) as { connected?: boolean } | null;
-        const state: ConnectionState = row?.connected === true ? "connected" : "none";
-        return [toolkit, state] as const;
-      } catch {
-        return [toolkit, "unknown"] as const;
-      }
-    }
+        return (row?.connected === true ? "connected" : "none") as ConnectionState;
+      })
+      .catch(() => "unknown" as ConnectionState)
+    : null;
+  const google = wanted.filter((toolkit) => toolkit !== "github");
+  const entries: Array<[string, ConnectionState]> = github ? [["github", github]] : [];
+  if (google.length > 0) {
+    let apiKey: string;
     try {
-      const accounts = await listComposioAccounts(apiKey, userId, toolkit);
-      const state: ConnectionState = accounts.some((account) => isComposioAccountActive(account)) ? "connected" : "none";
-      return [toolkit, state] as const;
+      apiKey = await readComposioApiKey(service);
     } catch {
-      return [toolkit, "unknown"] as const;
+      // No key means nothing can be checked for the Google toolkits at all; each of them falls
+      // back to its own wording. GitHub's answer above stands on its own and is not affected.
+      return Object.fromEntries(entries);
     }
-  }));
+    const googleEntries = await Promise.all(google.map(async (toolkit): Promise<[string, ConnectionState]> => {
+      try {
+        const accounts = await listComposioAccounts(apiKey, userId, toolkit);
+        return [toolkit, accounts.some((account) => isComposioAccountActive(account)) ? "connected" : "none"];
+      } catch {
+        return [toolkit, "unknown"];
+      }
+    }));
+    entries.push(...googleEntries);
+  }
   return Object.fromEntries(entries);
 }
