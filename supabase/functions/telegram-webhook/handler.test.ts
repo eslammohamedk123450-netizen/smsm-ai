@@ -257,6 +257,19 @@ function makeHarness(options: {
       }
       return Promise.resolve(new Response(null, { status: inviteState.status }));
     }
+    if (url.includes("/storage/v1/object/suly-media/")) {
+      // Our own bucket, read by path with the service role: the file the router handed over.
+      otherCalls.push(url);
+      if (options.storage === null) {
+        return Promise.resolve(new Response("nope", { status: 404 }));
+      }
+      return Promise.resolve(
+        new Response(
+          (options.storage ?? new Uint8Array([80, 75, 3, 4])) as unknown as BodyInit,
+          { status: 200, headers: { "content-type": "application/octet-stream" } },
+        ),
+      );
+    }
     if (url.includes("/storage/v1/object/sign/")) {
       if (options.storage === null) {
         return Promise.resolve(new Response("nope", { status: 403 }));
@@ -1690,4 +1703,37 @@ Deno.test("an approval whose words are no longer in the thread is expired, not g
 
   assertEquals(harness.routerCalls.length, callsBefore);
   assertIncludes(harness.telegram.edits.at(-1)!.text, "مش موجود في المحادثة");
+});
+
+Deno.test("a file handed over by path is sent as the file itself", async () => {
+  // The router references a built file as [name](solina-file:<encoded path>). The channel understood
+  // only storage URLs, so that reference was dropped and the person got a link that does nothing -
+  // which is what "I asked for a Word file twice and got nothing" looked like from his side.
+  const path = "user-1/skills/chat/abc/خطة.docx";
+  const harness = makeHarness({
+    answer: `الملف جاهز: خطة.docx\n[خطة.docx](solina-file:${encodeURIComponent(path)})`,
+  });
+  await ask(harness, "اعمللي ملف وورد");
+
+  const document = harness.telegram.documents.at(-1);
+  assertEquals(document?.filename, "خطة.docx");
+  assertEquals(document?.byteLength, 4);
+  assert(
+    harness.otherCalls.some((url) =>
+      url.includes("/storage/v1/object/suly-media/user-1/skills/chat/abc/")
+    ),
+    `the object key must come from the answer, not be rebuilt: ${harness.otherCalls.join(",")}`,
+  );
+  assertNotIncludes(harness.telegram.sent.at(-1)?.text ?? "", "solina-file:", "the dead reference stayed in the text");
+});
+
+Deno.test("a path reference that cannot be fetched is said plainly, never left as a link", async () => {
+  const harness = makeHarness({
+    answer: "[خطة.docx](solina-file:user-1%2Fskills%2Fchat%2Fabc%2Fgone.docx)",
+    storage: null,
+  });
+  await ask(harness, "اعمللي ملف وورد");
+
+  assertEquals(harness.telegram.documents.length, 0);
+  assertNotIncludes(harness.telegram.sent.at(-1)?.text ?? "", "solina-file:", "the dead reference stayed in the text");
 });

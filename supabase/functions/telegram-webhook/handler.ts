@@ -475,6 +475,27 @@ export function createHandler(
   })();
 
   /**
+   * Where an object of ours is fetched from, and with what.
+   *
+   * A file handed over as `solina-file:<path>` lives in our private bucket, so the channel reads it with
+   * the service role and sends the bytes as the file itself. The key comes from the answer the router
+   * produced - nothing here rebuilds a path from a file name.
+   */
+  const objectBase = (() => {
+    try {
+      return `${new URL(config.supabaseUrl).origin}/storage/v1/object/suly-media`;
+    } catch {
+      return "";
+    }
+  })();
+  const objectHeaders: Record<string, string> = config.serviceRoleKey
+    ? {
+      apikey: config.serviceRoleKey,
+      Authorization: `Bearer ${config.serviceRoleKey}`,
+    }
+    : {};
+
+  /**
    * A file the agent made arrives as a file.
    *
    * The router leaves a signed URL in the answer; a signed URL expires and it
@@ -500,7 +521,7 @@ export function createHandler(
     chatId: number,
     text: string,
   ): Promise<string> {
-    const links = extractFileLinks(text, storageHost);
+    const links = extractFileLinks(text, storageHost, objectBase);
     if (links.length === 0) return text;
 
     let remaining = text;
@@ -510,6 +531,7 @@ export function createHandler(
       const download = await downloadFile(file.url, {
         fetchImpl,
         maxBytes: TELEGRAM_MAX_OUTBOUND_FILE_BYTES,
+        headers: objectHeaders,
       });
       if (!download.ok) {
         log(
