@@ -355,6 +355,7 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
     adding: false,
     pending: null,     /* capture url just issued */
     note: null,
+    svcFail: null,     /* why the services call did not answer: 'no_session' or 'failed' */
     capture: null,     /* token being captured */
     saved: false,
     admitted: null,    /* true, false, or null when the check itself failed */
@@ -2043,8 +2044,23 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
   function serviceRows(data) {
     var map = data.services;
     /* No map means the call did not answer. Saying so is honest; drawing rows that all say
-       "not connected" would be a lie about his account. */
-    if (!map) return [noteLine('معرفناش نجيب حالة الخدمات دلوقتي.')];
+       "not connected" would be a lie about his account. Which of the two it was decides what the
+       line offers: a sign-in if nobody is signed in, a retry if the call failed. */
+    if (!map) {
+      if (S.svcFail === 'no_session') {
+        return [noteLine('مش مسجّل دخول، فمش قادرين نعرض حالة الخدمات.')
+          + '<a class="row authrow" href="' + AUTH_HREF + '">'
+          + '<span class="ic google">' + ICONS.brandGG4 + '</span>'
+          + '<span class="t" dir="rtl"><span class="k">تسجيل الدخول</span>'
+          + '<span class="v">بجوجل، وترجع هنا</span></span>'
+          + ICONS.chev + '</a>'];
+      }
+      return [noteLine('تعذّر تحميل حالة الخدمات دلوقتي.')
+        + '<button class="row" data-act="svcretry">'
+        + '<span class="t" dir="rtl"><span class="k">جرّب تاني</span>'
+        + '<span class="v">بنجيب حالة الخدمات من جديد</span></span>'
+        + ICONS.chev + '</button>'];
+    }
     var rows = serviceGroupRows(map);
     if (!rows.length) return [noteLine('مفيش خدمات متاحة للحساب ده.')];
     return rows;
@@ -2084,10 +2100,15 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
     });
   }
 
+  /* Two different failures were being reported as one: nobody signed in, and a call that was made
+     and did not answer. The first needs a sign-in, the second needs a retry, so the error carries
+     which one it was. */
+  function noSession() { var e = new Error('no session'); e.code = 'no_session'; return e; }
+
   function serviceCall(body) {
     return sb.auth.getSession().then(function (r) {
       var live = r && r.data ? r.data.session : null;
-      if (!live || !live.access_token) throw new Error('no session');
+      if (!live || !live.access_token) throw noSession();
       return fetch(CFG.url + '/functions/v1/composito-integration', {
         method: 'POST',
         headers: {
@@ -2096,7 +2117,12 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
           'apikey': CFG.key
         },
         body: JSON.stringify(body)
-      }).then(function (res) { return res.json().catch(function () { return {}; }); });
+      }).then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (b) {
+          if (res.status === 401) throw noSession();
+          return b;
+        });
+      });
     });
   }
 
@@ -2204,10 +2230,12 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
     serviceCall({ action: 'status' }).then(function (body) {
       S.servicesBusy = false;
       S.services = (body && body.service_ready === true && body.toolkits) ? body.toolkits : null;
+      S.svcFail = S.services ? null : 'failed';
       renderConnectionsPage();
-    }).catch(function () {
+    }).catch(function (err) {
       S.servicesBusy = false;
       S.services = null;
+      S.svcFail = (err && err.code === 'no_session') ? 'no_session' : 'failed';
       renderConnectionsPage();
     });
   }
@@ -2234,6 +2262,12 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
   }
 
   function wireServiceRows() {
+    Array.prototype.forEach.call(root.querySelectorAll('[data-act="svcretry"]'), function (el) {
+      el.addEventListener('click', function () {
+        S.services = undefined; S.svcFail = null;
+        if (PAGE === 'connections') { renderConnectionsPage(); } else { renderAccount(); }
+      });
+    });
     Array.prototype.forEach.call(root.querySelectorAll('[data-service]'), function (el) {
       el.addEventListener('click', function () { connectService(el.getAttribute('data-service')); });
     });
