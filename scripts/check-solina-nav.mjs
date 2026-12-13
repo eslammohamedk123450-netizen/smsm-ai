@@ -69,7 +69,7 @@ if (canonItems.links !== 4 || canonItems.buttons !== 1)
 // that swaps one destination for another link, and a page deleted together with its row - in all
 // three every remaining page still matches every other page. So the bar and the sheet are also
 // asserted by name, against the list the reader actually has to be able to reach.
-const BAR = ['/logins/', '/people/', '/invites/', '/'];      // the four destinations, in bar order
+const BAR = ['/logins/', '/people/', '/invites/', '/account/'];  // the four destinations, in bar order
 const SHEET = [
   ['/company/', 'الشركة'],
   ['/tasks/', 'المهام'],
@@ -104,7 +104,12 @@ const STANDALONE = new Set(['connect', 'link', 'privacy', 'terms']);
 
 // The four destinations live in the bar, so they must not be rows. Every other page must be one:
 // a page that exists and has no row is a page the reader cannot reach.
-const DESTINATIONS = new Set(['/', '/logins/', '/people/', '/invites/']);
+const DESTINATIONS = new Set(['/account/', '/logins/', '/people/', '/invites/']);
+
+// The door. / is where a stranger lands and where the sign-in redirect returns, so it has to carry
+// the chrome, but it is not somewhere the reader goes from the sheet - reaching / from inside the
+// app would just be the account page by another address. Exempt from the row rule, nothing else.
+const ENTRY = new Set(['/']);
 
 // A page the sheet points at has to exist. Without this, deleting a page and its row together
 // passes: the remaining pages still all match the canonical one.
@@ -147,7 +152,7 @@ for (const page of pages(ROOT)) {
     const rows = [...psheet.matchAll(/<a [^>]*class="row"[^>]*href="([^"]+)"/g)].map(m => m[1]);
     for (const href of rows)
       if (DESTINATIONS.has(href)) problems.push(`row ${href} is a destination, it belongs in the bar`);
-    const missing = allPages.filter((r) => !DESTINATIONS.has(r) && !rows.includes(r));
+    const missing = allPages.filter((r) => !DESTINATIONS.has(r) && !ENTRY.has(r) && !rows.includes(r));
     for (const href of missing) problems.push(`page ${href} exists but has no row in the sheet`);
   }
 
