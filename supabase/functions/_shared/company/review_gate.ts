@@ -22,11 +22,59 @@ const DIALECT_REQUEST = ["عاميه", "عامية", "مصري", "بلدي", "co
 const PRICE_REQUEST = ["سعر", "بكام", "تكلفه", "تكلفة", "ميزانيه", "ميزانية", "price", "cost", "budget", "quote"];
 /** A number with a currency after it. "4 منشورات" is not a price. */
 const PRICE_VALUE = /\d[\d.,]*\s*(?:جنيه|ج\.م|ريال|درهم|دولار|يورو|EGP|SAR|AED|USD|EUR|\$)/i;
+/** The same figure, matched with its currency, for reading the prices a delivery carries. */
+const pricePattern = (): RegExp => /(\d[\d.,]*)\s*(?:جنيه|ج\.م|ريال|درهم|دولار|يورو|EGP|SAR|AED|USD|EUR|\$)/gi;
 const INTERNAL_LEAK = /dept:|jobKey|slotKey|artifact_key|memberId|member_id|"\{|\bundefined\b/i;
 const MAX_DELIVERABLE_CHARS = 6000;
 
 function mentions(haystack: string, needles: string[]): boolean {
   return needles.some((needle) => haystack.includes(needle));
+}
+
+/**
+ * The frames that make a figure context rather than a second offer.
+ *
+ * Measured on 14 Dec: an honest offer read «السعر المقترح: 120 جنيه (مقترح لأن سعر القطن الصيفي في
+ * السوق المصري بين 100 و150 جنيه…)» and the contradiction check held it for carrying 120 and 150.
+ * One price with its reasoning is one price. A market range, a comparison, a cost or an older price
+ * is how a person justifies an offer, and a gate that forbids the justification would hold every
+ * honest offer he ever gets. So only figures whose own clause names no such frame count as offers.
+ */
+const CONTEXT_CUES: RegExp[] = [
+  /(?:^|\s)بين(?:\s|$)/u, // a range: بين 100 و150
+  /يتراوح/u,
+  /السوق/u,
+  /(?:^|\s)سوق(?:\s|$)/u,
+  /منافس/u, // competitors
+  /متوسط/u, // average
+  /تكلف/u, // cost
+  /سابق/u, // a previous price
+  /قبل\s+(?:كده|كدا|ذلك)/u,
+  /مقارن/u, // compared with
+  /أرخص/u,
+  /أغلي|أغلى/u,
+  /\brange\b/iu,
+  /\bmarket\b/iu,
+  /\bcompetitor/iu,
+  /\baverage\b/iu,
+  /\bcost/iu,
+  /\bprevious\b/iu,
+  /\bcompared\b/iu,
+];
+
+/** The delivery cut where a person would cut it: sentences, lines, commas, parentheses. */
+function clausesOf(text: string): string[] {
+  return text.split(/[.!؟\n؛،]+|[()]/u).map((part) => part.trim()).filter(Boolean);
+}
+
+/** The prices this delivery offers as its own, ignoring the figures it uses to justify them. */
+function offeredPrices(numeric: string): string[] {
+  const offered: string[] = [];
+  for (const clause of clausesOf(numeric)) {
+    if (CONTEXT_CUES.some((cue) => cue.test(clause))) continue;
+    for (const match of clause.matchAll(pricePattern())) offered.push(match[1].replace(/[.,]$/, ""));
+  }
+  return offered;
 }
 
 /**
@@ -89,10 +137,9 @@ export function reviewCompanyWork(input: {
   }
 
   // Two prices in one deliverable is two departments contradicting each other in
-  // front of him, which is the defect he would notice before any other.
-  const prices = [...numeric.matchAll(/(\d[\d.,]*)\s*(?:جنيه|ج\.م|ريال|درهم|دولار|يورو|EGP|SAR|AED|USD|EUR|\$)/gi)]
-    .map((match) => match[1].replace(/[.,]$/, ""));
-  const distinctPrices = [...new Set(prices)];
+  // front of him, which is the defect he would notice before any other. A figure the
+  // delivery frames as context is not an offer, so it is not a second price.
+  const distinctPrices = [...new Set(offeredPrices(numeric))];
   if (distinctPrices.length > 1) {
     findings.push({
       code: "contradiction",

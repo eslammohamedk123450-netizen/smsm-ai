@@ -126,6 +126,47 @@ Deno.test("formal Arabic is refused when he asked for Egyptian", () => {
   assert(verdict.findings.some((finding) => finding.code === "dialect"), "the dialect mismatch was not named");
 });
 
+Deno.test("one price with its reasoning is one price, not a contradiction", () => {
+  // The delivery that came back on 14 Dec, in the words it came back in. The market range is how the
+  // desk justifies the offer, and holding that would hold every honest offer he ever gets.
+  const body = [
+    "الخطة:",
+    "أحدد سعر للقطعة على أساس الخامة والموسم، وأكتب وصف قصير يقول الخامة والمقاسات.",
+    "الشغل:",
+    "السعر المقترح: 120 جنيه (مقترح لأن سعر القطن الصيفي في السوق المصري بين 100 و150 جنيه)، والوزن 180 جم/م²، والمقاسات من M لـ XL، والتسليم في 5 أيام، والكمية 50 قطعة.",
+    "اللي محتاج حد ينفذه: تعبئة الطلب ونشره على صفحة المتجر.",
+  ].join("\n");
+  const verdict = reviewCompanyWork({
+    company,
+    objective: "اعمل عرض سعر لقميص قطن صيفي واكتب وصف قصير له بالأرقام",
+    joined: joined(body),
+    outcomes: [outcome(body)],
+  });
+  assert(verdict.verdict === "approve", `one price with its reason was held: ${JSON.stringify(verdict.findings)}`);
+});
+
+Deno.test("a market range outside the brackets is still not a second offer", () => {
+  const body = "السعر المقترح 120 جنيه للقطعة، وسعر السوق بين 100 و150 جنيه، والوصف: قميص قطن صيفي خفيف.";
+  const verdict = reviewCompanyWork({
+    company,
+    objective: "اعمل عرض سعر لقميص قطن صيفي واكتب وصف قصير له بالأرقام",
+    joined: joined(body),
+    outcomes: [outcome(body)],
+  });
+  assert(verdict.verdict === "approve", `a market range was read as a second price: ${JSON.stringify(verdict.findings)}`);
+});
+
+Deno.test("two prices offered as its own is a contradiction, not a choice", () => {
+  const body = "السعر 120 جنيه للقطعة. السعر النهائي 150 جنيه للقطعة. الوصف: قميص قطن صيفي خفيف.";
+  const verdict = reviewCompanyWork({
+    company,
+    objective: "اعمل عرض سعر لقميص قطن صيفي واكتب وصف قصير له بالأرقام",
+    joined: joined(body),
+    outcomes: [outcome(body)],
+  });
+  assert(verdict.findings.some((finding) => finding.code === "contradiction"), "two competing offers were accepted as one");
+});
+
 Deno.test("two prices in one deliverable is a contradiction, not a choice", () => {
   const verdict = reviewCompanyWork({
     company,
