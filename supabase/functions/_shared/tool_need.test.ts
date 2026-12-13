@@ -1,5 +1,12 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "./tool_need.ts";
+import {
+  FAMILY_TERMS,
+  NO_TOOL_WORDS,
+  NOT_REACHED_FROM_CHAT,
+  needsToolWork,
+  shouldRefuseNoToolCompletion,
+} from "./tool_need.ts";
+import { skillCatalog } from "../ai-router/skills/registry.ts";
 
 // Each case names what the person actually typed, because the gate's job is to
 // read intent from words, not to be generous. A false "needs tools" spends a
@@ -15,6 +22,22 @@ const ASKS_FOR_WORK: Array<[string, string]> = [
   ["a vault question in English", "what is in my vault?"],
   ["a link with a verb", "لخص لي https://example.com/article"],
   ["a link on its own", "https://example.com/article"],
+  // His own words, from the Telegram chat on 13 Dec and from how he asks for things. Each one
+  // used to reach plain chat, which has no tools at all, so the honest-sounding answer was that
+  // the feature does not exist while the skill sat in the registry.
+  ["a voice note", "ابعتيلي صوت"],
+  ["an image", "اعملي صورة عن البحر"],
+  ["a reminder", "فكرني بكرة الصبح الساعة تسعة"],
+  ["his day", "عندي إيه بكرة؟"],
+  ["his mail", "شوف الجيميل عندي"],
+  ["his drive", "حمّل الملف من الدرايف"],
+  ["a search", "ابحثلي عن سعر تذكرة القطار"],
+  ["an invoice", "لخص الفاتورة دي"],
+  ["a translation", "ترجم الكلام ده للمصري"],
+  ["his computer", "الجهاز شغال؟"],
+  ["his commits", "مين عمل كوميت امبارح؟"],
+  ["a goal", "حط لي هدف الشهر ده"],
+  ["his calendar", "ضيف ميعاد عندي يوم الخميس"],
 ];
 
 const STAYS_DIRECT: Array<[string, string]> = [
@@ -59,4 +82,24 @@ Deno.test("tool_need: a no-tool completion is refused when the request needed a 
     "a failed turn already reports failure",
   );
   assert(NO_TOOL_WORDS.includes("مش هأقول"), "the refusal must not claim the work was done");
+});
+
+Deno.test("tool_need: every family of skills has a way in, or a written reason why not", () => {
+  const families = [
+    ...new Set(skillCatalog().map((row) => String(row.family))),
+  ].sort();
+  for (const family of families) {
+    const reached = Object.hasOwn(FAMILY_TERMS, family);
+    const excused = Object.hasOwn(NOT_REACHED_FROM_CHAT, family);
+    assert(
+      reached || excused,
+      `the "${family}" family has no words a person can use to reach it: add it to FAMILY_TERMS, or to NOT_REACHED_FROM_CHAT with the reason`,
+    );
+  }
+  for (const family of Object.keys(FAMILY_TERMS)) {
+    assert(
+      families.includes(family),
+      `FAMILY_TERMS names "${family}", which is not a family in the registry any more`,
+    );
+  }
 });

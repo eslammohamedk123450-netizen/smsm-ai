@@ -217,3 +217,17 @@ Deno.test("a repair is kept only when it passes the guard, and dropped when it d
   assert(!acceptEgyptianRepair("", original), "an empty repair is dropped");
   assert(!acceptEgyptianRepair("   ", original), "a blank repair is dropped");
 });
+
+Deno.test("persona: the address matches the person, and never flips mid-answer", () => {
+  // He wrote «حبي» on 13 Dec and the answer came back «أنا معاكي» - feminine address to a man.
+  for (const needle of ["معاك", "قولّي إنت", "معاكي", "إنتي"]) {
+    assert(
+      EGYPTIAN_PERSONA_LAYER.includes(needle),
+      `the layer must say how to address the person (missing ${needle})`,
+    );
+  }
+  assert(
+    EGYPTIAN_PERSONA_LAYER.includes("ممنوع تخلط الاتنين"),
+    "the layer must forbid mixing the two addresses in one answer",
+  );
+});

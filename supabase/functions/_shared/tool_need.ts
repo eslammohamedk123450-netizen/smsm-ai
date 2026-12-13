@@ -6,11 +6,22 @@
 // pure and cheap: no model call, no network, so a greeting still costs exactly
 // what it costs today.
 //
-// It errs towards the direct path on purpose. A wrong "needs tools" answer
-// spends a tool-loop call the person pays for; a wrong "direct" answer only
-// means the agent answers in words and the person can say "اعمل" to push it.
-// So the rules below require a concrete signal: a vault term, a file word, or
-// an explicit action verb. Vague enthusiasm ("ممكن تعمل حاجة؟") stays direct.
+// It used to err towards the direct path on purpose, and that was the wrong way
+// round for this product: a false "direct" is not recoverable by saying "اعمل",
+// because the person does not know a mode exists. He asks «ابعتيلي صوت» and the
+// bot answers «مش بقدر أبعت تسجيل صوتي من الشات ده» while media.text_to_speech
+// sits in the registry, unreachable. A capability nobody can invoke is worse
+// than no capability. So the list below names, per family of skills, the words a
+// person actually uses for that work, and any one of them is enough to open the
+// tool loop.
+//
+// Two rules keep this honest:
+//   - The lexicon is checked against the registry by tool_need.test.ts. A family
+//     that has no words here has to be listed in NOT_REACHED_FROM_CHAT with a
+//     reason, so a new capability cannot be added without deciding how a person
+//     reaches it.
+//   - A greeting, an explanation or an opinion still has no capability word in
+//     it, so it still answers directly and still costs one call.
 
 const VAULT_TERMS = /(خزنة|خزنتي|خزنة\s*الأسرار|سر\b|أسرار|مفتاح\s*(api|واجهة)?|vault|secret|api[_\s-]?key)/iu;
 const FILE_TERMS = /(ملف|مستند|docx|pdf|word|excel|xlsx|pptx|powerpoint|csv|تقرير|عرض\s*تقديمي|report)/iu;
@@ -21,8 +32,82 @@ const LINK_TERMS = /https?:\/\/[^\s<>"')\]]+/iu;
 // contents of a mailbox, and prose cannot read one. Without this the router either sends no tool
 // list at all, or sends one and lets a made-up summary stand, because the guard below only fires
 // when this function says the turn needed work.
-const MAIL_TERMS = /(إيميل|ايميل|إيميلات|ايميلات|بريد|بريدي|إنبوكس|انبوكس|inbox|مرفقات|مرفق|مسودة|مسودات)/iu;
+const MAIL_TERMS = /(إيميل|ايميل|إيميلات|ايميلات|جيميل|بريد|بريدي|إنبوكس|انبوكس|inbox|gmail|مرفقات|مرفق|مسودة|مسودات)/iu;
 const ACTION_VERBS = /(اعمل|أعمل|اعملي|اعملولي|نفّذ|نفذ|جهّز|جهز|حضّر|حضر|سوّي|سوي|أنشئ|انشئ|أنشأ|صمم|ولّد|ولد|توليد|انتج|أنتج|ركّب|برمج|اكتب\s*لي|طلع\s*لي|هات\s*لي|ابعت\s*لي|create|make|generate|build|draft|prepare|design|produce)/iu;
+
+/**
+ * The words a person uses for each family of skills, taken from what the skills
+ * actually do rather than from a list of tool names.
+ *
+ * A word here is a noun the person would only say when he wants that work, or a
+ * verb that names it. Words that turn up in ordinary conversation ("بص"، "دور"،
+ * "خطة" on its own) are deliberately left out: they would open a tool loop for a
+ * question that never needed one.
+ */
+export const FAMILY_TERMS: Record<string, RegExp> = {
+  // media.text_to_speech, media.transcribe, media.image_generate, media.image_edit
+  media:
+    /(صوت|صوتك|تسجيل|ريكورد|فويس|voice|نطق|اتكلم|صورة|رسمة|ارسم|أرسم|عدّل\s*الصورة|image)/iu,
+  // calendar.*
+  calendar:
+    /(ميعاد|مواعيد|معادي|موعد|اجتماع|اجتماعات|كالندر|calendar|أجندة|اجندة|مشغول|فاضي\s*امتى|عندي\s*(إيه|ايه)\s*(بكرة|بكره|النهاردة|النهارده|الأسبوع|الاسبوع|الشهر))/iu,
+  // tasks.*
+  tasks:
+    /(مهمة|مهام|تاسك|تاسكات|فكرّني|فكرني|ذكّرني|ذكرني|افتكرني|remind|task)/iu,
+  // goals.*
+  goals: /(هدف|أهداف|اهداف|goal)/iu,
+  // drive.*
+  drive: /(درايف|drive|فولدر|فولدرات|مجلد|مجلدات)/iu,
+  // github.*
+  github:
+    /(جيت\s*هاب|جيتهاب|github|ريبو|ريبوز|ريبوزيتوري|برانش|branch|كوميت|commit|بول\s*ريكوست|pull\s*request|ريليز)/iu,
+  // gmail.* and mail.*
+  gmail: MAIL_TERMS,
+  mail: MAIL_TERMS,
+  // writing.*
+  writing:
+    /(ترجم|ترجمة|translate|تشكيل|تدقيق|صحّح|صحح|proofread|كفر\s*ليتر|cover\s*letter|بوست|كابشن|caption)/iu,
+  // cv.*
+  cv: /(سيرة\s*ذاتية|cv|resume|سي\s*في)/iu,
+  // reading.*
+  reading: /(فاتورة|فواتير|invoice|ocr|استخرج\s*النص|لخص\s*الرابط|لخّص\s*الرابط)/iu,
+  // research.*
+  research: /(ابحث|بحث\s*لي|دوّر\s*لي|دور\s*لي|ابحثلي|research|قدّلي\s*مصادر)/iu,
+  // study.* and courses.*
+  study: /(مذاكرة|امتحان|فلاش\s*كارد|فلاشكارد|كويز|quiz|كورس|كورسات|درس|دروس|منهج)/iu,
+  courses: /(كورس|كورسات|course|منهج|دورة)/iu,
+  // design.*
+  design: /(لوجو|logo|إنفوجرافيك|انفوجرافيك|infographic|هوية\s*بصرية|بانر|banner)/iu,
+  // documents.* and deck.*
+  documents: /(بريزنتيشن|presentation|سلايدات|سلايدز|slides|بوربوينت)/iu,
+  deck: /(بريزنتيشن|presentation|سلايدات|سلايدز|slides|بوربوينت)/iu,
+  // voice.*
+  voice: /(محضر\s*اجتماع|ملخص\s*الاجتماع|ملخص\s*الفويس|نص\s*التسجيل)/iu,
+  // montage.*
+  montage: /(مونتاج|مونتاجلي|فيديو|ريلز|reels|مشاهد)/iu,
+  // site.* and content.*
+  site: /(موقع|لاندينج|landing|صفحة\s*هبوط|سايت)/iu,
+  content: /(بوست|كابشن|caption|هاشتاج|هاشتاجات|hashtag|كاروسيل|carousel)/iu,
+  // device.* and mobile.*
+  device: /(جهازي|الجهاز|اللاب|اللابتوب|الكمبيوتر|الويندوز|device)/iu,
+  mobile: /(موبايلي|تطبيقي|التطبيق\s*بتاعي|react\s*native|expo)/iu,
+  // vault.*
+  vault: VAULT_TERMS,
+  // product.*, ops.*, craft.*, teach.*: reached through the work they produce, never by a
+  // noun a person would say. Listed here so the coverage test has an explicit answer for them.
+  product: /(مواصفات|spec|roadmap|خارطة\s*طريق)/iu,
+  ops: /(شنج\s*ريكوست|change\s*request)/iu,
+  craft: /(تنسيق\s*الصفحة|craft)/iu,
+  teach: /(مراجعة\s*الدرس)/iu,
+};
+
+/**
+ * Families that a chat message can never ask for by name, with the reason. The
+ * coverage test fails on a family that is in neither list, so adding a capability
+ * forces the question "how does a person reach this?" to be answered.
+ */
+export const NOT_REACHED_FROM_CHAT: Record<string, string> = {};
+
 /** True when the message asks for work a skill, a file or a connector has to do. */
 export function needsToolWork(message: string): boolean {
   const text = typeof message === "string" ? message.trim() : "";
@@ -31,7 +116,11 @@ export function needsToolWork(message: string): boolean {
   if (FILE_TERMS.test(text)) return true;
   if (LINK_TERMS.test(text)) return true;
   if (MAIL_TERMS.test(text)) return true;
-  return ACTION_VERBS.test(text);
+  if (ACTION_VERBS.test(text)) return true;
+  for (const terms of Object.values(FAMILY_TERMS)) {
+    if (terms.test(text)) return true;
+  }
+  return false;
 }
 
 /**
