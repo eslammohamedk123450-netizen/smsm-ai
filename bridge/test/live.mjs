@@ -16,7 +16,11 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const REF = "razvryvazmqvvqkzetuo";
 const RELAY = `https://${REF}.supabase.co/functions/v1/device-relay`;
-const USER_ID = "f980820b-f59d-453c-9df8-2b9afc695c74"; // the account the bot is linked to
+// The QA account, deliberately: this check posts a real approval card, and the relay sends it to
+// whatever Telegram account the user has linked. Seeding it under the owner's account put a test
+// card in his chat at 02:07 and left a button that answered "no such job" when he pressed it. An
+// account with no telegram_links row gets the same card with nowhere to send it.
+const USER_ID = "d3bf43e3-2032-4b96-90cf-e5328dff58e7";
 const HOME = "/tmp/solina-live/home";
 const PAT = (await readFile(process.env.SOLINA_PAT_FILE, "utf8")).trim();
 
