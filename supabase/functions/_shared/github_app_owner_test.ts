@@ -67,6 +67,19 @@ Deno.test("a signed-in stranger is not the owner", () => {
   assertEquals(decision, { allowed: false, reason: "owner_only" });
 });
 
+// Planted failure 4: an owner id that is not an admitted profile.
+// Remove the `if (!input.callerAdmitted) return deny("owner_only")` line and this test fails: a
+// session carrying the owner's id but no admitted row would be treated as the owner.
+Deno.test("the owner's id with no admitted profile is refused", () => {
+  const decision = registrationGate("finish", {
+    configured: false,
+    ownerUserId: OWNER,
+    callerUserId: OWNER,
+    callerAdmitted: false,
+  });
+  assertEquals(decision, { allowed: false, reason: "owner_only" });
+});
+
 Deno.test("the owner's own admitted session is allowed while nothing is registered", () => {
   const decision = registrationGate("start", {
     configured: false,
