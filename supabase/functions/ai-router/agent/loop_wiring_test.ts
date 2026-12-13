@@ -194,6 +194,22 @@ Deno.test("wiring: a bad reservation answers in his words, not the gateway's", a
   sentenceIsArabic(OWNED_SENTENCES.credit_reservation_invalid, "credit_reservation_invalid");
 });
 
+// Row 43 of the matrix. Row 10 and row 43 were sharing the one "bad reservation" test, so only one of
+// the two was pinned. This is row 43's own: the reservation itself coming back not-success, which is
+// not the same site as the safety-limit refusal in row 10.
+Deno.test("wiring: a refused reservation answers in his words, not the gateway's", async () => {
+  const text = await source();
+  check(
+    /error: insufficient \? OWNED_SENTENCES\.insufficient_credits : OWNED_SENTENCES\.credit_reservation_rejected/.test(text),
+    "the refused reservation no longer returns an owned sentence",
+  );
+  check(
+    /insufficient \? "insufficient_credits" : "credit_reservation_rejected"/.test(text),
+    "the refused reservation no longer carries its own code, so the app cannot pick the sentence",
+  );
+  sentenceIsArabic(OWNED_SENTENCES.credit_reservation_rejected, "credit_reservation_rejected");
+});
+
 Deno.test("wiring: a rejected verdict serves the withheld sentence, not a sentence about pressure", async () => {
   const text = await source();
   const reject = text.indexOf('withheldBy = "reviewer";');

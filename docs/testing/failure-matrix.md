@@ -2,7 +2,7 @@
 
 **Rows: 56. Proven by removal: 56. Test named, not yet proven by removal: 0. No test at all: 0.**
 
-Checked against `release/v1` at `0b28f898` on 11 Dec 2026, 03:45 EET.
+Checked against `release/v1` at `8e640218` on 13 Dec 2026, 17:45 EET.
 
 This file is the matrix, in the repo, in the form the quality gate asked for: every line of a turn
 that can fail, the behaviour that must hold, the sentence the person reads, and the test that fails
@@ -89,7 +89,7 @@ sentence would get wrong.
 | 40 | Client | A failed attachment upload names the file and the reason in Arabic | upload_failed | (the upload-failure sentence) | apps/mobile/src/features/chat/upload-failure.test.ts | PROVEN |
 | 41 | Client | A retry that also fails says it failed, in one of our own sentences | stream_incomplete | تعذر إكمال الرد بعد إعادة المحاولة. يمكنك المحاولة مرة أخرى. | apps/mobile/src/features/chat/retry-failure.test.ts::never prints the platform's own English after an Arabic prefix | PROVEN |
 | 42 | DB / money | A credit hold still open after a completed turn leaves a row, and the turn is not called settled | credit_hold_still_open | (the answer itself) | agent/loop_wiring_test.ts::wiring: a hold still open after the retries leaves a row, on both billing paths | PROVEN |
-| 43 | DB / money | A reservation that fails says the request could not be prepared, with no number and no price | credit_reservation_rejected | حصلت مشكلة وأنا بجهّز الطلب ده، فمش قادر أكمّله دلوقتي. جرّب تاني بعد شوية. | agent/loop_wiring_test.ts::wiring: a bad reservation answers in his words, not the gateway's | PROVEN |
+| 43 | DB / money | A reservation that fails says the request could not be prepared, with no number and no price | credit_reservation_rejected | حصلت مشكلة وأنا بجهّز الطلب ده، فمش قادر أكمّله دلوقتي. جرّب تاني بعد شوية. | agent/loop_wiring_test.ts::wiring: a refused reservation answers in his words, not the gateway's | PROVEN |
 | 44 | Model catalog | No eligible model says the request cannot be done right now, and never mentions settings | no_eligible_model | مش قادر أعمل الطلب ده دلوقتي، جرّب تاني بعد شوية. | _shared/turn_failure_test.ts::a failure shows the sentence, and a refusal keeps its own words | PROVEN |
 | 45 | Model catalog | A catalog or health query that fails shows the one sentence and records the cause | model_catalog_unavailable / model_health_unavailable | في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية. | _shared/turn_failure_test.ts::every failure code the router returns is classified on purpose | PROVEN |
 | 46 | Model catalog | Every candidate failing shows the one sentence, in Arabic, at the server | model_no_response | في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية. | _shared/turn_failure_test.ts::the agent loop's dead end is the same sentence | PROVEN |
