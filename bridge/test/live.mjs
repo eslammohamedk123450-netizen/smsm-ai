@@ -2,6 +2,11 @@
 //
 //   node bridge/test/live.mjs
 //
+// A live check must never be able to write into a real person's chat: a card that cannot work
+// looks exactly like a broken feature, and the person has no way to tell the difference. So this
+// check seeds its device under an account with no telegram_links row, and the approval card it
+// produces has nowhere to be delivered.
+//
 // It seeds one device row through the SQL endpoint (the machine half needs no user session),
 // starts the bridge against the deployed function, and runs two jobs: a safe read that returns
 // by itself, and a shell command that must wait for an approval before it runs. Everything it

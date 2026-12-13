@@ -24,6 +24,7 @@ import type { SessionProvider } from "./session.ts";
 import type { ChatMessageRow, LinkRecord, TelegramStore } from "./store.ts";
 import type { FetchLike, TelegramClient } from "./telegram_api.ts";
 import { createDeviceApprovals } from "./device-approval.ts";
+import { createVoiceNotes } from "./voice_note.ts";
 import { type ParsedUpdate, parseUpdate } from "./updates.ts";
 
 export interface HandlerDeps {
@@ -34,6 +35,8 @@ export interface HandlerDeps {
   fetchImpl?: FetchLike;
   now?: () => number;
   logger?: (line: string) => void;
+  /** Reads the function's environment. Injectable so a test never needs --allow-env. */
+  env?: (key: string) => string | undefined;
   /** Runs a task after the response is sent. Edge functions use waitUntil. */
   background?: (task: Promise<void>) => void;
 }
@@ -133,6 +136,14 @@ export function createHandler(
   // The device approvals (ربط الكمبيوتر): a pressed button or a typed «موافق» lands here.
   // It reads and writes device_bridge_* with the service role, keyed to the account the
   // Telegram user is linked to.
+  // A voice note becomes the person's text before the turn ever sees it.
+  const voiceNotes = createVoiceNotes({
+    url: config.supabaseUrl,
+    serviceRoleKey: config.serviceRoleKey,
+    fetchImpl: (input, init) => fetchImpl(String(input), init),
+    envKey: () => (deps.env ?? ((key: string) => Deno.env.get(key)))("GROQ_API_KEY") ?? null,
+  });
+
   const deviceApprovals = createDeviceApprovals({
     url: config.supabaseUrl,
     serviceRoleKey: config.serviceRoleKey,
@@ -422,6 +433,33 @@ export function createHandler(
       await telegram.sendText(chatId, copy.attachment.photo(), {
         markdown: false,
       });
+      return;
+    }
+    // A voice note is how he talks to the bot. It is heard, and then the turn runs on the
+    // words he said, exactly as if he had typed them.
+    if (attachment.kind === "voice" || attachment.kind === "audio") {
+      const downloaded = await telegram.downloadFile(attachment.fileId);
+      if (!downloaded.ok) {
+        await telegram.sendText(chatId, copy.attachment.voiceFailed(), { markdown: false });
+        return;
+      }
+      const heard = await voiceNotes.transcribeFor({
+        userId: link.userId,
+        bytes: downloaded.file.bytes,
+        mime: attachment.mimeType,
+        filename: attachment.fileName,
+      });
+      if (!heard.ok) {
+        const line = heard.reason === "empty" || heard.reason === "too_large"
+          ? copy.attachment.voiceEmpty()
+          : copy.attachment.voiceFailed();
+        await telegram.sendText(chatId, line, { markdown: false });
+        return;
+      }
+      await withTyping(
+        chatId,
+        () => answer(link, chatId, update.telegramUserId as number, heard.text),
+      );
       return;
     }
     if (attachment.kind !== "document") {

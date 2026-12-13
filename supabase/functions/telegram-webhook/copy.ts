@@ -148,6 +148,14 @@ export const copy = {
     empty(): string {
       return "الملف فاضي.";
     },
+    /** A voice note that could not be heard. One sentence, and the way forward. */
+    voiceFailed(): string {
+      return "مقدرتش أسمع الرسالة الصوتية دي. ممكن تكتبها؟";
+    },
+    /** The note was heard but had no words in it (silence, or music). */
+    voiceEmpty(): string {
+      return "الرسالة الصوتية دي مفيهاش كلام أقدر أسمعه. جرّب تسجّلها تاني أو اكتبها.";
+    },
   },
 
   linkPage: {
