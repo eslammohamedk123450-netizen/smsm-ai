@@ -120,6 +120,23 @@ function makeHarness(options: {
         ),
       );
     }
+    if (url.endsWith("/rest/v1/rpc/suly_service_vault_use_secret")) {
+      return Promise.resolve(
+        new Response(JSON.stringify("speech-key"), { status: 200 }),
+      );
+    }
+    if (url === "https://api.sws.speechify.com/v1/audio/speech") {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            audio_data: btoa("voice-bytes"),
+            audio_format: "mp3",
+            speech_marks: [{ start: 0, end: 1200, value: "x" }],
+          }),
+          { status: 200 },
+        ),
+      );
+    }
     otherCalls.push(url);
     return Promise.resolve(
       new Response(JSON.stringify({ ok: false }), { status: 404 }),
@@ -774,6 +791,61 @@ Deno.test("a task line from the router never appears in the chat", async () => {
   assertNotIncludes(said, "تجهيز الرد");
 });
 
+Deno.test("a voice request is answered, and the answer is also spoken", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.sent.length = 0;
+
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 41,
+      text: "ابعتيلي صوت",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+
+  assertEquals(harness.routerCalls.length, 1);
+  assertEquals(
+    harness.telegram.lastText,
+    "ده رد الوكيل.",
+    "the words are the same words a typed answer gets",
+  );
+  assertEquals(
+    harness.telegram.voices.length,
+    1,
+    "one recording goes out after the answer",
+  );
+  assertEquals(harness.telegram.voices[0].mime, "audio/mpeg");
+  assert(
+    harness.telegram.voices[0].bytes > 0,
+    "the recording has audio in it, not an empty file",
+  );
+});
+
+Deno.test("an ordinary message is not spoken", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.sent.length = 0;
+
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 42,
+      text: "ازيك",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+
+  assertEquals(harness.telegram.lastText, "ده رد الوكيل.");
+  assertEquals(
+    harness.telegram.voices.length,
+    0,
+    "nothing is spoken unless he asks for a voice",
+  );
+});
 function brokenStreamedRouter(chunk: string): Response {
   const encoder = new TextEncoder();
   // The first frame is handed over, then the connection dies on the next read - which is what a

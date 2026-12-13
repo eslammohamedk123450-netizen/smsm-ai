@@ -27,6 +27,7 @@ import { copy } from "./copy.ts";
 import { renderCallbackPage, renderLinkPage } from "./linking.ts";
 import type { SessionProvider } from "./session.ts";
 import { hearVoice } from "./voice_in.ts";
+import { speakAnswer, wantsVoice } from "./voice_out.ts";
 import type { ChatMessageRow, LinkRecord, TelegramStore } from "./store.ts";
 import type { FetchLike, TelegramClient } from "./telegram_api.ts";
 import { createDeviceApprovals } from "./device-approval.ts";
@@ -235,16 +236,16 @@ export function createHandler(
     return next;
   }
 
-  async function withTyping(
+  async function withTyping<T>(
     chatId: number,
-    work: () => Promise<void>,
-  ): Promise<void> {
+    work: () => Promise<T>,
+  ): Promise<T> {
     await telegram.sendChatAction(chatId);
     const timer = setInterval(() => {
       void telegram.sendChatAction(chatId);
     }, TYPING_INTERVAL_MS);
     try {
-      await work();
+      return await work();
     } finally {
       clearInterval(timer);
     }
@@ -308,7 +309,7 @@ export function createHandler(
     chatId: number,
     telegramUserId: number,
     message: string,
-  ): Promise<void> {
+  ): Promise<string | null> {
     let conversationId = await ensureConversation(link, chatId, message);
 
     // The insert and the history read run together. The row the insert just wrote is left
@@ -424,9 +425,9 @@ export function createHandler(
         await telegram.editText(chatId, liveMessageId, failedText, {
           markdown: false,
         })
-      ) return;
+      ) return null;
       await telegram.sendText(chatId, failedText, { markdown: false });
-      return;
+      return null;
     }
 
     // The final text replaces the painted one with its real formatting; anything past
@@ -440,9 +441,10 @@ export function createHandler(
       })
     ) {
       for (const chunk of chunks.slice(1)) await telegram.sendText(chatId, chunk);
-      return;
+      return result.text;
     }
     await telegram.sendText(chatId, answerText);
+    return result.text;
   }
 
   /**
@@ -781,6 +783,45 @@ export function createHandler(
   }
 
   /**
+   * The answer, spoken.
+   *
+   * The typed answer has already landed, so a failure here is not the answer failing: it is the
+   * recording failing, and it says only that, in one sentence, without naming anyone.
+   */
+  async function sendSpoken(
+    chatId: number,
+    link: LinkRecord,
+    reply: string | null,
+  ): Promise<void> {
+    if (!reply || !reply.trim()) return;
+    const spoken = await speakAnswer({
+      text: reply,
+      userId: link.userId,
+      rpc: vaultRpc,
+      fetchImpl: (input, init) => fetchImpl(String(input), init),
+    });
+    if (!spoken.ok) {
+      log(`telegram: answer not spoken: ${spoken.failure ?? ""}`);
+      await telegram.sendText(
+        chatId,
+        spoken.failure ?? copy.attachment.unreadable(),
+        { markdown: false },
+      );
+      return;
+    }
+    try {
+      await telegram.sendVoice(
+        chatId,
+        spoken.bytes,
+        spoken.mime,
+        spoken.seconds ?? undefined,
+      );
+    } catch (error) {
+      log(`telegram: sendVoice failed: ${(error as Error).message}`);
+    }
+  }
+
+  /**
    * A device approval button. The button carries only a job id and a yes/no; who pressed it
    * comes from the Telegram user, and that user is resolved to an account before anything is
    * decided. The card is left in place and the outcome arrives as its own message, so what was
@@ -891,10 +932,14 @@ export function createHandler(
           return;
         }
       }
-      await withTyping(
+      const said = update.text as string;
+      const reply = await withTyping(
         chatId,
-        () => answer(link, chatId, telegramUserId, update.text as string),
+        () => answer(link, chatId, telegramUserId, said),
       );
+      // He asked for a voice, so the answer he already got is also spoken. The words are the same
+      // words: this adds the recording, it does not produce a second answer.
+      if (wantsVoice(said)) await sendSpoken(chatId, link, reply);
     }
   }
 

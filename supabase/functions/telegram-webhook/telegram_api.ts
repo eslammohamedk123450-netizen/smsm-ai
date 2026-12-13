@@ -432,6 +432,63 @@ export class TelegramClient {
     }
   }
 
+  /**
+   * One recording as a voice message.
+   *
+   * The Bot API plays .OGG/OPUS, .MP3 and .M4A as a voice message, so the provider's own mp3 is
+   * sent as it comes back: no transcoder in the edge runtime. The duration is passed when it is
+   * known, because the client draws the waveform from it.
+   */
+  async sendVoice(
+    chatId: number,
+    bytes: Uint8Array,
+    mime: string,
+    seconds?: number,
+    caption?: string,
+  ): Promise<void> {
+    if (bytes.byteLength > TELEGRAM_MAX_OUTBOUND_FILE_BYTES) {
+      throw new Error("file exceeds the 50 MB bot upload limit");
+    }
+    if (!bytes.byteLength) throw new Error("an empty voice message is not sent");
+    await this.waitForChat(chatId);
+    const form = new FormData();
+    form.set("chat_id", String(chatId));
+    if (caption) form.set("caption", caption.slice(0, 1024));
+    if (seconds && seconds > 0) {
+      form.set("duration", String(Math.max(1, Math.round(seconds))));
+    }
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const extension = mime === "audio/ogg" ? "ogg" : mime === "audio/wav" ? "wav" : "mp3";
+    form.set("voice", new Blob([copy], { type: mime }), `voice.${extension}`);
+    const response = await this.fetchImpl(this.endpoint("sendVoice"), {
+      method: "POST",
+      body: form,
+    });
+    const envelope = (await response.json().catch(() => ({}))) as ApiEnvelope;
+    if (!response.ok || envelope.ok === false) {
+      throw new TelegramApiError(
+        "sendVoice",
+        response.status,
+        this.redact(String(envelope.description ?? response.statusText)),
+        null,
+      );
+    }
+    // What the client was actually given. The method's own contract says mp3 plays as a voice
+    // message, but whether this file landed as one is Telegram's decision, not ours: the returned
+    // Message carries `voice` when it did and `audio` or `document` when it did not. One line, so
+    // the difference can be read from the log instead of guessed from a phone.
+    const sent = (envelope.result ?? {}) as Record<string, unknown>;
+    const landed = sent.voice
+      ? "voice"
+      : sent.audio
+      ? "audio"
+      : sent.document
+      ? "document"
+      : "unknown";
+    this.logger(`telegram: sendVoice landed as ${landed}`);
+  }
+
   /** Downloads a user's file, refusing anything over Telegram's 20 MB bot limit. */
   async downloadFile(
     fileId: string,

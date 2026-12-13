@@ -121,6 +121,22 @@ export class FakeTelegram {
     this.documents.push({ chatId, filename, byteLength: bytes.byteLength });
   }
 
+  readonly voices: {
+    chatId: number;
+    mime: string;
+    seconds?: number;
+    bytes: number;
+  }[] = [];
+
+  async sendVoice(
+    chatId: number,
+    bytes: Uint8Array,
+    mime: string,
+    seconds?: number,
+  ): Promise<void> {
+    this.voices.push({ chatId, mime, seconds, bytes: bytes.byteLength });
+  }
+
   get lastText(): string {
     return this.sent.at(-1)?.text ?? "";
   }
