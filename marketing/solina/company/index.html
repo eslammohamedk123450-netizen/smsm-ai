@@ -1036,6 +1036,17 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       + '<p class="co-text">' + esc(value) + '</p></details>';
   }
 
+  /* A persona made before the roster stopped repeating the owns line still opens with that
+     sentence, and the sheet prints the owns line in its own field above. Drop the repeat rather
+     than the whole persona, so the sheet never shows one sentence twice. */
+  function personaWithoutOwns(persona, owns) {
+    var line = String(owns || '').trim();
+    var text = String(persona || '');
+    if (!line) return text;
+    var kept = text.split(/(?<=\.)\s+/).filter(function (sentence) { return sentence.trim() !== line; });
+    return kept.join(' ');
+  }
+
   function renderSheet() {
     var open = S.sheet;
     if (!open) return '';
@@ -1049,7 +1060,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       title = department.name + ' · ' + department.agentName;
       body = ''
         + '<p class="co-lead">' + esc(department.owns) + '</p>'
-        + longText('', department.persona)
+        + longText('', personaWithoutOwns(department.persona, department.owns))
         + '<h4 class="of-h4">النهاردة</h4>'
         + (today
             ? '<p class="of-state s-' + (DESK[today.row.status] || DESK.queued).cls + '">'
@@ -1062,6 +1073,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
               + (today.row.durationMs != null ? '<p class="co-dur">' + esc(durationText(today.row.durationMs)) + '</p>' : '')
             : '<p class="co-idle">مفيش شغل للقسم ده النهاردة.</p>')
         + '<h4 class="of-h4">الفريق</h4>'
+        + '<div class="co-person"><div class="co-person-head"><b>' + esc(department.agentName) + '</b><span>مسؤول القسم</span></div></div>'
         + (hiredIn(department.key).length
             ? hiredIn(department.key).map(function (person) {
                 return '<div class="co-person">'
@@ -1078,7 +1090,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
                   + '  </div>'
                   + '</div>';
               }).join('')
-            : '<p class="co-idle">مفيش حد متوظف في القسم ده لسه — القسم شغال بمسؤوله.</p>')
+            : '<p class="co-idle">مفيش حد متوظف معاه لسه.</p>')
         + '<div class="of-sheetrow">'
         + '  <input id="hireCount" type="number" min="1" max="6" value="' + esc(S.suggestCount) + '" aria-label="عدد الناس">'
         + '  <button class="co-btn" data-suggest="' + esc(department.key) + '">' + (S.busy ? 'بشتغل...' : 'اقترح ناس') + '</button>'
