@@ -78,7 +78,24 @@ export const PRESSURE_CODES: ReadonlySet<string> = new Set([
  * The app carries the same sentences in `apps/mobile/src/lib/errors/failure-sentences.ts`, and a test
  * fails if the two ever disagree.
  */
+/**
+ * What she says when the question needed a live source and there was none.
+ *
+ * On 13 Dec «عايز أعرف ميعاد القطار بكرة» came back as «في ضغط على الخدمة دلوقتي» - a load excuse for a
+ * question that had nothing to do with load. A refusal that offers something reads as competence; a
+ * refusal alone reads as a wall. This one says what she cannot do, refuses to guess, and offers only
+ * what is true today: naming the official sources, and reading a link or a table he sends. It does
+ * not offer "I will search", because plain chat has no live search and an offer she cannot keep is
+ * worse than the refusal.
+ *
+ * Approved by the owner on 13 Dec. It becomes reachable when a turn that needed a live source and got
+ * none records this code instead of falling through to PRESSURE_CODES; until then nothing produces it.
+ */
+export const LIVE_SOURCE_ANSWER =
+  "مش قادرة أشوف المواعيد الحية دلوقتي، ومش هخترعلك ميعاد. أقدر أقولك المصادر الرسمية اللي تتأكد منها، أو ابعتلي لينك أو جدول وأنا أقراه وألخصهولك.";
+
 export const OWNED_SENTENCES: Readonly<Record<string, string>> = {
+  live_source_unavailable: LIVE_SOURCE_ANSWER,
   insufficient_credits: "رصيدك مش كافي للطلب ده.",
   credit_reservation_rejected: "حصلت مشكلة وأنا بجهّز الطلب ده، فمش قادر أكمّله دلوقتي. جرّب تاني بعد شوية.",
   credit_reservation_unavailable: "حصلت مشكلة وأنا بجهّز الطلب ده، فمش قادر أكمّله دلوقتي. جرّب تاني بعد شوية.",
