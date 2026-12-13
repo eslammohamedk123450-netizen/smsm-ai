@@ -166,7 +166,7 @@ Deno.test("wiring: a connector request is not swallowed by the product descripti
   check(product > 0, "the product answer moved; this test can no longer see it");
   const gate = text.slice(text.lastIndexOf("const productAnswer", product), product);
   check(
-    gate.includes("!detectedConnectorRequest"),
+    gate.includes("!detectedToolkitRequest"),
     "a message asking for a connector action is answered with the product description instead of being run",
   );
   const detection = text.indexOf("const detectedConnectorRequest = ");
@@ -179,7 +179,7 @@ Deno.test("wiring: the identity answer does not swallow a connector request eith
   check(at > 0, "the identity answer moved; this test can no longer see it");
   const gate = text.slice(text.lastIndexOf("const identityAnswer", at), at);
   check(
-    gate.includes("!detectedConnectorRequest"),
+    gate.includes("!detectedToolkitRequest"),
     "a connector request is answered from the identity card, which falls through to the product description",
   );
 });

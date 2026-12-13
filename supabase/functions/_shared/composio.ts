@@ -162,6 +162,55 @@ export function buildConnectorAnalysisContext(toolkit: ComposioToolkitKey, userR
   };
 }
 
+/**
+ * The answer to a read, written from the rows themselves.
+ *
+ * On 13 Dec the read worked and the answer was thrown away: the model wrote about the tool, the exit
+ * stripped the sentence that narrated it, and nothing was left. The fix is not a better filter, it is
+ * not narrating in the first place: the reply is composed here, out of the shaped records, so the tool
+ * has no way into the sentence and there is nothing to strip and nothing to fall back from.
+ *
+ * Returns null when there is nothing to say, and the turn keeps its own failure sentence.
+ */
+export function composeConnectorReadAnswer(toolkit: ComposioToolkitKey, request: string, result: unknown): string | null {
+  const shaped = shapeComposioReadResult(toolkit, request, result);
+  const records = (shaped.records ?? []) as Array<Record<string, string>>;
+  if (records.length === 0) return null;
+  const wantsBody = /(?:مكتوب|محتوى|نص|ايه\s+فيه|فيه\s+ايه|اقرا|اقرأ|content|body)/iu.test(request);
+  const body = (record: Record<string, string>): string => {
+    const text = (record.content ?? "").replace(/\s+/gu, " ").trim();
+    if (!text) return "";
+    const cut = text.length > 140 ? `${text.slice(0, 140).trimEnd()}…` : text;
+    return ` مكتوب فيها: ${cut}`;
+  };
+  const day = (record: Record<string, string>): string => {
+    const raw = (record.date ?? "").trim();
+    if (!raw) return "";
+    const iso = /^(\d{4}-\d{2}-\d{2})/.exec(raw);
+    return ` بتاريخ ${iso ? iso[1] : raw.slice(0, 40)}`;
+  };
+  const noun = toolkit === "gmail" ? "رسالة" : toolkit === "googledrive" ? "ملف" : "عنصر";
+  const from = (record: Record<string, string>): string => {
+    const sender = (record.sender ?? record.owner ?? "").trim();
+    return sender ? ` من ${sender}` : "";
+  };
+  const title = (record: Record<string, string>): string => {
+    const name = (record.title ?? "").trim();
+    return name ? ` بعنوان «${name}»` : "";
+  };
+  if (records.length === 1) {
+    const only = records[0];
+    const sender = (only.sender ?? only.owner ?? "").trim();
+    const name = (only.title ?? "").trim();
+    if (!sender && !name && !only.content) return null;
+    const line = `عندك ${noun}${from(only)}${title(only)}${day(only)}.`;
+    return `${line}${wantsBody ? body(only) : ""}`;
+  }
+  const shown = records.slice(0, 3);
+  const lines = shown.map((record) => `- ${noun}${from(record)}${title(record)}${day(record)}`);
+  return `عندك ${records.length} ${noun === "رسالة" ? "رسائل" : "عناصر"}:\n${lines.join("\n")}${records.length > shown.length ? `\nو${records.length - shown.length} غيرهم.` : ""}`;
+}
+
 export function parseComposioToolkit(value: unknown): ComposioToolkitKey | null {
   if (typeof value !== "string") return null;
   return TOOLKIT_KEYS.includes(value.trim().toLowerCase() as ComposioToolkitKey)
@@ -504,6 +553,8 @@ function requestedGmailResultLimit(request: string): number {
   const numeric = normalized.match(/\b(?:last|latest|first|top|آخر|اخر)\s*(\d{1,2})\b/iu)?.[1]
     ?? normalized.match(/\b(\d{1,2})\s*(?:emails?|messages?|رسائل?|إيميلات?|ايميلات?)\b/iu)?.[1];
   const parsed = numeric ? Number(numeric) : 0;
+  // The dual form carries its number inside the word: «هات آخر إيميلين» is two, not one.
+  if (!parsed && /(?:إيميلين|ايميلين|رسالتين|ايميلتين|إيميلتين)/u.test(normalized)) return 2;
   if (!parsed && /\bemail\b|\bmessage\b|إيميل(?!ات)|ايميل(?!ات)|رسالة(?!s)/iu.test(normalized)) return 1;
   return Math.max(1, Math.min(50, Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 10));
 }

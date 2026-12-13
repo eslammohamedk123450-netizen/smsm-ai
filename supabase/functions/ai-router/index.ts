@@ -1678,7 +1678,7 @@ async function handleRequest(req: Request): Promise<Response> {
   // about the product. On 13 Dec «اعمل مسودة إيميل لنفسي عنوانها تجربة سولينا» was answered with the
   // app description in 0.7s because the draft subject contained the product name, so no tool was ever
   // offered. Detection already ran above; a connector request takes precedence over the blurb.
-  const productAnswer = !internalBrainCall && !detectedConnectorRequest && trustedAttachments.length === 0
+  const productAnswer = !internalBrainCall && !detectedToolkitRequest && trustedAttachments.length === 0
     ? getSulyProductAnswer(latestUserMessage)
     : null;
   if (productAnswer) {
@@ -1688,7 +1688,7 @@ async function handleRequest(req: Request): Promise<Response> {
   // Same rule as the product card above: getIdentityAnswer falls through to productAnswer on a bare
   // mention of the app's name, so a task that happens to contain that name («مسودة عنوانها تجربة
   // سولينا») was answered with the product description instead of being run. 13 Dec, second try.
-  const identityAnswer = !internalBrainCall && !detectedConnectorRequest && trustedAttachments.length === 0
+  const identityAnswer = !internalBrainCall && !detectedToolkitRequest && trustedAttachments.length === 0
     ? getIdentityAnswer(latestUserMessage, personaIdentityAnswer(agentPersona))
     : null;
   if (identityAnswer) {
@@ -3857,6 +3857,8 @@ async function handleRequest(req: Request): Promise<Response> {
       ? "لم أنفذ الطلب المختلط بين الخدمات؛ القراءة من عدة خدمات مدعومة فقط إذا كان الطلب قراءةً بحتة، أما الإرسال أو التعديل فيجب أن يكون طلبًا منفصلًا مع موافقة صريحة."
       : null;
     let connectorReadCompleted = false;
+    // The answer to a read, composed from the rows it returned (see composeConnectorReadAnswer).
+    let connectorReadAnswer: string | null = null;
     let connectorWriteCompleted = false;
     // The tier decides what may even be offered to the planner. A hand-back action (delete, share,
     // invite, spend, account settings) is never offered, whatever the approval state says, and an
@@ -4604,6 +4606,15 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             }
           }
           connectorReadCompleted = completedReads > 0;
+          const composed = sources
+            .filter((source) => source.status === "read")
+            .map((source) => composeConnectorReadAnswer(
+              parseComposioToolkit(source.toolkit) ?? "gmail",
+              latestUserMessage,
+              source.result,
+            ))
+            .filter((line): line is string => Boolean(line));
+          if (composed.length > 0) connectorReadAnswer = composed.join("\n\n");
           if (completedReads === 0) operationalReply = "لم أتمكن من التحقق من نتائج قراءة أي خدمة من الخدمات المطلوبة. تحقق من ربط الحسابات ثم أعد المحاولة.";
           return { status: completedReads === requested.length ? "executed" : completedReads > 0 ? "partial" : "failed", sources };
         } catch (error) {
@@ -4692,7 +4703,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           const result = outcome.result ?? null;
           if (expectedIntent === "read") {
             if (!hasVerifiableComposioReadResult(result)) operationalReply = `اتأكدت إن ${connectorWords(toolkit)} متصل وجبت البيانات، لكن اللي رجع مش قابل للتحقق؛ فمش هأأكد محتوى الإيميل أو الملفات من غير دليل.`;
-            else connectorReadCompleted = true;
+            else {
+              connectorReadCompleted = true;
+              connectorReadAnswer = composeConnectorReadAnswer(toolkit, latestUserMessage, result) ?? connectorReadAnswer;
+            }
           } else connectorWriteCompleted = true;
           return {
             status: "executed",
@@ -5725,6 +5739,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         agentFailureReason = agentFailureReason ?? "search_answer_replaced";
       }
     }
+    // A read that completed is answered from its own rows, with the tool invisible. This is not a
+    // fallback: the composed sentence is the answer, so there is no narration for a later guard to
+    // strip and no empty-read sentence to land on. A real failure keeps its own sentence instead.
+    if (connectorReadCompleted && connectorReadAnswer && !operationalReply && withheldBy === null) {
+      content = connectorReadAnswer;
+    }
     // The three states the answer must never hide, appended after every other rewrite so no
     // summarizer, reviewer or guard can drop them: an unreviewed draft, a tool result the reader
     // could not read, and evidence that was cut to fit.
@@ -6663,6 +6683,7 @@ Deno.serve(async (req: Request) => {
 });
 import {
   buildConnectorAnalysisContext,
+  composeConnectorReadAnswer,
   ComposioRequestError,
   detectComposioMultiReadRequest,
   detectComposioToolkitRequestFromConversation,
