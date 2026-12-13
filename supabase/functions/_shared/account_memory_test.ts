@@ -36,7 +36,7 @@ function fakeStore() {
   let next = 0;
   const supabase = {
     rpc(name: string, params: Record<string, unknown>) {
-      if (name === "suly_account_memory_write") {
+      if (name === "suly_memory_write") {
         const content = String(params.p_content ?? "").trim();
         const key = String(params.p_memory_key ?? content.toLowerCase());
         const existing = rows.find((row) =>
@@ -239,7 +239,7 @@ Deno.test("a fact about the person and a task line land in different scopes", as
   const scopes: string[] = [];
   const spy = {
     rpc(name: string, params: Record<string, unknown>) {
-      if (name === "suly_account_memory_write") scopes.push(String(params.p_scope ?? ""));
+      if (name === "suly_memory_write") scopes.push(String(params.p_scope ?? ""));
       return store.supabase.rpc(name, params);
     },
   };
