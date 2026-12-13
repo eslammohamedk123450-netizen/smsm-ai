@@ -151,6 +151,9 @@ export default function ChatPage() {
   const lock = useRef(false);
   const preflightLock = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
+  // The turn's request id, so a failure the client decides alone can still be joined to its turn
+  // (suly_friction_events.request_id). The server knows it; before this the screen did not.
+  const requestIdRef = useRef<string | null>(null);
   const cancelAgentExecution = useCallback((userMessageId: string) => {
     if (!abortRef.current) return;
     setCancelPendingMessageId(userMessageId);
@@ -357,6 +360,9 @@ export default function ChatPage() {
           writeApproval,
           mediaAsset: uploadedAsset,
           signal: controller.signal,
+          onRequestId(requestId) {
+            requestIdRef.current = requestId;
+          },
           async onUserSaved(message) {
             setActiveTaskMessageId(message.id);
             savedUserMessage = true;
@@ -407,7 +413,7 @@ export default function ChatPage() {
           else setMessages((current) => current.filter((item) => item.id !== STREAMING_ID));
           setError(null);
           setRetryFailure(null);
-          if (savedUserMessage) void logFrictionEvent({ eventKind: "response_stopped", screenKey: "chat", featureKey: "chat", stepKey: "response", conversationId });
+          if (savedUserMessage) void logFrictionEvent({ eventKind: "response_stopped", screenKey: "chat", featureKey: "chat", stepKey: "response", conversationId, requestId: requestIdRef.current });
         } else if (savedUserMessage && savedUserMessageId && id && !streamCompleted && !writeApproval) {
           setMessages((current) => current.filter((item) => item.id !== STREAMING_ID));
           // The user message is already persisted. Retry only assistant
@@ -450,7 +456,7 @@ export default function ChatPage() {
             // the platform's English, and that used to be printed after an Arabic prefix.
             setError(retryFailureNotice(retryCause instanceof Error ? retryCause.message : "", isArabic));
             setRetryFailure({ conversationId: id, userMessageId: savedUserMessageId });
-            void logFrictionEvent({ eventKind: "action_failed", screenKey: "chat", featureKey: "chat", stepKey: "send_failed_after_retry", errorCode: "send_failed_after_retry", conversationId: id });
+            void logFrictionEvent({ eventKind: "action_failed", screenKey: "chat", featureKey: "chat", stepKey: "send_failed_after_retry", errorCode: "send_failed_after_retry", conversationId: id, requestId: requestIdRef.current });
           }
         } else {
           // The sentence describes what he actually has. Text that arrived and never completed is
@@ -472,7 +478,7 @@ export default function ChatPage() {
           // The reason is kept only when it is one of our own sentences: a rejected fetch carries
           // the platform's English, and that used to be printed here verbatim (row 39).
           setError(sendFailureNotice(cause instanceof Error ? cause.message : "", isArabic));
-          void logFrictionEvent({ eventKind: "action_failed", screenKey: "chat", featureKey: "chat", stepKey: "send_message", errorCode: "send_failed", conversationId });
+          void logFrictionEvent({ eventKind: "action_failed", screenKey: "chat", featureKey: "chat", stepKey: "send_message", errorCode: "send_failed", conversationId, requestId: requestIdRef.current });
         }
       } finally {
         if (optimisticMessageIdRef.current === optimisticMessageId) optimisticMessageIdRef.current = null;
@@ -540,7 +546,7 @@ export default function ChatPage() {
         } else if (!streamCompleted) {
           setError(null);
           setRetryFailure(failed);
-          void logFrictionEvent({ eventKind: "action_failed", screenKey: "chat", featureKey: "chat", stepKey: "send_message", errorCode: "retry_failed", conversationId: failed.conversationId });
+          void logFrictionEvent({ eventKind: "action_failed", screenKey: "chat", featureKey: "chat", stepKey: "send_message", errorCode: "retry_failed", conversationId: failed.conversationId, requestId: requestIdRef.current });
         } else {
           setError(noticeFor(cause, isArabic, { ar: "تعذر تحميل الرد. أعد تحميل المحادثة.", en: "Could not load the response. Reload the conversation." }));
         }

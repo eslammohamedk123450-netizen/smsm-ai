@@ -42,6 +42,12 @@ sentence would get wrong.
 - **TEST** — a test exists that names the behaviour, but nobody has yet taken the behaviour away and
   watched the test fail. It may be a gate; it has not been shown to be one.
 - **NONE** — no test pins this line. The line is covered by reading the code, which is not coverage.
+- **The pattern to watch for, three times over:** a test that passes because it never walks the real
+  path. Row 39 asserted an Arabic sentence sat after a guard a rejected fetch never reaches; rows 47 to
+  50 were checked by looping over the table the sentences live in, so a deleted entry simply stopped
+  being tested; and row 43 shared row 10's test, so one of the two was never pinned at all. In each
+  case the mark was honest by the rule above and still wrong about the product. If a test cannot fail
+  when the behaviour is taken away, the row is not marked.
 
 ## The 56 rows
 
