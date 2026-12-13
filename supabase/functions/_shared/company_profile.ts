@@ -99,14 +99,19 @@ export function assistantAnswer(profile: CompanyProfile = COMPANY_PROFILE): stri
 
 /** Who made it, when that is the question. */
 export function creatorAnswer(profile: CompanyProfile = COMPANY_PROFILE): string {
-  return `اتعملت في ${profile.companyName}، والمؤسس ${profile.founderName}. الشركة بدأت سنة ${profile.founded}، وموقعها ${profile.site}.`;
+  return `اتعملت في ${profile.companyName}، والمؤسس ${firstNameOf(profile.founderName)}. الشركة بدأت سنة ${profile.founded}.`;
 }
 
-/** The company, from the card. */
+/**
+ * The company, from the card.
+ *
+ * On 13 Dec «مين صاحب الشركة؟» got the three-part name back, then the services, the products and the
+ * site in one paragraph: a card read aloud. His full name is a record, not an answer, and reciting it
+ * is the one thing the persona rules forbid outright. The first name answers the question; anything
+ * more is there when he asks for it.
+ */
 export function companyAnswer(profile: CompanyProfile = COMPANY_PROFILE): string {
-  const names = profile.products.map((product) => product.name).join("، ");
-  return `${profile.companyName} شركة تأسست سنة ${profile.founded}، ومؤسسها ${profile.founderName}. بتقدّم ${profile.services.join("، ")}. ومنتجاتها ${names}.
-الموقع: ${profile.site}`;
+  return `${profile.companyName} شركة اتأسست سنة ${profile.founded}، ومؤسسها ${firstNameOf(profile.founderName)}. لو عايز تعرف حاجة محددة عن خدماتها أو منتجاتها، اسألني عنها وأنا أقولها.`;
 }
 
 /** The site link, when it is asked for. */

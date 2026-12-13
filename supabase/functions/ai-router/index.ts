@@ -49,6 +49,7 @@ import { buildPlannerIntegrationPolicy, classifyIntegrationRequest, evaluateInte
 import { connectReply, freshSiteConnectLink, notConnectedTurnReply } from "../_shared/connect_link.ts";
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
 import { plainReply, stripControlBlocks } from "../_shared/plumbing.ts";
+import { buildWorkLogBlock, cairoDayLabel, readWorkLog } from "../_shared/work_log.ts";
 import { wantsVoice } from "../_shared/voice_request.ts";
 import { lookupQuickReply, storeQuickReply } from "../_shared/quick_replies_cache.ts";
 import {
@@ -2902,6 +2903,9 @@ async function handleRequest(req: Request): Promise<Response> {
       capabilities: connectionCapabilities(lastConnectionState(user.id)),
     });
   const accountMemoryBlock = memorySelection.block;
+  // What was fixed today, read from the work log itself. He asks this in his own words, so the
+  // block carries the title and the plain sentence for each fix, and nothing else.
+  const workLogBlock = internalBrainCall ? null : buildWorkLogBlock(await readWorkLog(supabase), cairoDayLabel());
   const learnedSkills = internalBrainCall || basicChatOnly ? [] : await searchLearnedSkills(supabase, user.id, latestUserMessage);
   const learnedSkillsContext = buildLearnedSkillsContext(learnedSkills);
   const recentUserMessages = messages.filter((message) => message.role === "user").slice(-3).map((message) => message.content);
@@ -2944,10 +2948,11 @@ async function handleRequest(req: Request): Promise<Response> {
   }).catch(() => null);
 
   const contextBlocks = (basicChatOnly
-    ? [...personalContextBlocks, accountMemoryBlock, connectionContext, deliveryDirective, featureSystemContext, inviteSystemContext, vaultChatInstruction(), egyptGrounding?.block ?? null]
+    ? [...personalContextBlocks, accountMemoryBlock, workLogBlock, connectionContext, deliveryDirective, featureSystemContext, inviteSystemContext, vaultChatInstruction(), egyptGrounding?.block ?? null]
     : [
       ...personalContextBlocks,
       accountMemoryBlock,
+      workLogBlock,
       learnedSkillsContext,
       connectionContext,
       deliveryDirective,

@@ -184,6 +184,20 @@ export interface DistilledMemory {
 const EXPLICIT_REMEMBER =
   /(?:^|\s)(?:افتكر|افتكري|فكرني|فكّرني|خلي بالك|خلى بالك|سجل عندك|سجّلها|سجلها|متنساش|ما تنساش|متنساني|remember\s+(?:that|this)|don'?t forget|keep in mind|note that)(?:\s|$|:|،|,)/i;
 
+/**
+ * Asking to find something out is not a fact about the person.
+ *
+ * On 13 Dec a row read «عايز أعرف ميعاد القطار بكرة» and was stored as a preference. It was a
+ * request for information, and the next day the agent handed it back to him as something he had
+ * wanted - a memory he never gave. A request to know something teaches nothing durable.
+ */
+const INFORMATION_ASK =
+  /(?:أعرف|اعرف|أسأل|اسأل|تشوفي|تشوف|تجبلي|تجيبلي|تقولي|قولّي|قولي|وريني|ورّيني|فكرني|فكّرني)/i;
+
+/** A moment, not a durable fact: what is true about tomorrow is not true about him. */
+const TIME_BOUND =
+  /(?:بكرة|بكره|النهاردة|النهارده|امبارح|إمبارح|دلوقتي|حالًا|حالا|الليلة|بعد\s+شوية|الأسبوع\s+الجاي|الاسبوع\s+الجاي|tomorrow|today|yesterday|tonight)/i;
+
 /** A statement about the person, not a question and not small talk. */
 const FIRST_PERSON =
   /(?:^|\s)(?:أنا|انا|إحنا|احنا|بحب|بكره|مش\s+بحب|عايز|عاوز|محتاج|محتاجة|اسمي|شغلي|بشتغل|بدرس|ساكن|عندي|بتكلم|نفسي|خطتي|هدفي|هدفى|my\s+name\s+is|i\s+am|i'?m|i\s+live|i\s+work|i\s+like|i\s+love|i\s+hate|i\s+need|i\s+want|i'?m\s+planning|my\s+goal)(?:\s|$)/i;
@@ -218,6 +232,9 @@ export function distillTurnMemory(input: DistillTurnInput): DistilledMemory | nu
   if (request.length < MIN_CONTENT) return null;
   if (containsSensitiveText(request)) return null;
   if (SMALL_TALK.test(request)) return null;
+  // A request to find something out - including «فكرني إيه اللي قلتلك عليه امبارح» - is a question
+  // asked of the agent, not a fact about the person, so it is not stored at all.
+  if (INFORMATION_ASK.test(request)) return null;
 
   if (EXPLICIT_REMEMBER.test(request)) {
     const content = stripRememberCommand(request);
@@ -227,7 +244,7 @@ export function distillTurnMemory(input: DistillTurnInput): DistilledMemory | nu
   }
 
   const isQuestion = /[?؟]\s*$/.test(request);
-  if (!isQuestion && FIRST_PERSON.test(request) && request.length <= 400) {
+  if (!isQuestion && FIRST_PERSON.test(request) && request.length <= 400 && !INFORMATION_ASK.test(request) && !TIME_BOUND.test(request)) {
     const preference = /(?:بحب|بكره|مش\s+بحب|عايز|عاوز|نفسي|أفضل|افضل|i\s+like|i\s+love|i\s+hate|i\s+prefer|i\s+want)/i.test(request);
     return {
       content: request,

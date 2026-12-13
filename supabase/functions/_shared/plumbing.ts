@@ -43,14 +43,53 @@ export function hasPlumbing(text: string): boolean {
 }
 
 /**
+ * What a person reads when the turn produced no words at all.
+ *
+ * On 13 Dec a booking turn came back 200 with an empty body. In Telegram that is a message with no
+ * answer, which reads as being ignored. Silence is never a valid reply: an empty reply becomes this
+ * sentence, at the exit, on every surface.
+ */
+export const EMPTY_REPLY =
+  "معلش، مش عارفة أرد على ده دلوقتي. جرّب تقوله بطريقة تانية، ولو اتكرر قوللي.";
+
+/**
+ * An English word inside an Arabic sentence.
+ *
+ * On 13 Dec a reply read «جوجل درايف لسه مش متوصّل بحسابي، فمش able أفتحه». He talks Egyptian Arabic;
+ * a sentence that breaks into English is not his voice, and it is not a wording preference to leave
+ * to the model. Only words with an exact Egyptian equivalent are here - a brand, a product name or a
+ * link stays as it is.
+ */
+const CODE_SWITCH: ReadonlyArray<[RegExp, string]> = [
+  [/\bable\b/gi, "قادرة"],
+  [/\bok(?:ay)?\b/gi, "تمام"],
+  [/\bsorry\b/gi, "آسفة"],
+  [/\bplease\b/gi, "لو سمحت"],
+  [/\bthanks?\b/gi, "شكرًا"],
+  [/\bdeal\b/gi, "اتفقنا"],
+  [/\bcool\b/gi, "تمام"],
+];
+
+/** Replaces an English word that has an exact Egyptian equivalent, and leaves everything else alone. */
+export function fixCodeSwitch(text: string): string {
+  if (!text) return text;
+  let out = text;
+  for (const [pattern, arabic] of CODE_SWITCH) out = out.replace(pattern, arabic);
+  return out;
+}
+
+/**
  * The reply a person may read: unchanged when it is only about his work, replaced when it is about
  * ours. A whole-sentence replacement is deliberate - a sentence with "أداة" taken out of it still
  * reads like a machine apologising.
  */
 export function plainReply(text: string): string {
+  // Silence is never a reply.
+  if (!text) return EMPTY_REPLY;
   const clean = text.trim();
-  if (!clean) return clean;
-  return hasPlumbing(clean) ? PLAIN_FAILURE : text;
+  if (!clean) return EMPTY_REPLY;
+  if (hasPlumbing(clean)) return PLAIN_FAILURE;
+  return fixCodeSwitch(text);
 }
 
 /**
