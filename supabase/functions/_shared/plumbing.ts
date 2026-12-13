@@ -1,0 +1,54 @@
+// Our machinery, kept out of his mouth.
+//
+// On 13 Dec a reply he read was: «مش هقول اني عملت حاجة وانا ما نفذتش ولا أداة، الطلب ده محتاج أداة
+// والأدوات المتاحة ما نفذتش أي خطوة عالية عليه دلوقتي...». That was not the constant in tool_need.ts -
+// the model wrote it, in its own words, feminine, with the vocabulary of an internal dashboard. So
+// rewriting the constant fixed nothing on that path: the words a person reads come from a model, and
+// a model will describe the inside of the system unless something stands at the exit and stops it.
+//
+// This is that something. It runs on the reply a person is about to read, and it asks one question:
+// does this sentence talk about tools, providers, endpoints or status codes? If it does, the person
+// gets one plain sentence instead. Nothing here inspects a prompt or an argument, and nothing is
+// removed from a sentence that is only about his own work - a developer saying "API" is talking about
+// his job, not about us.
+
+/** The words that only exist inside our machinery, never in a friendship. */
+const PLUMBING_PATTERNS: ReadonlyArray<RegExp> = [
+  /أدوات/i,
+  /أداة/,
+  /\btools?\b/i,
+  /\btool[_\s]?call/i,
+  /\bendpoint/i,
+  /\bprovider\b/i,
+  /\bstatus\s*code/i,
+  /\bHTTP\s*[45]\d\d\b/i,
+  /\b[45]\d\d\s*(internal server|bad request|unauthorized|forbidden|error)/i,
+  /\bstack\s*trace/i,
+  /\bsupabase\b/i,
+  /\bedge function\b/i,
+  /\bRPC\b/,
+];
+
+/**
+ * What he reads instead. It says the request did not happen, does not claim otherwise, and gives him
+ * one way forward - without a single word about what we run underneath.
+ */
+export const PLAIN_FAILURE =
+  "معلش، حصلت مشكلة وأنا بنفّذ الطلب ده، وما اتنفذش. جرّب تاني بعد شوية، ولو اتكرر قوللي وأنا أشوفه بطريقة تانية.";
+
+/** Whether a reply talks about the inside of the system. */
+export function hasPlumbing(text: string): boolean {
+  if (!text) return false;
+  return PLUMBING_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+/**
+ * The reply a person may read: unchanged when it is only about his work, replaced when it is about
+ * ours. A whole-sentence replacement is deliberate - a sentence with "أداة" taken out of it still
+ * reads like a machine apologising.
+ */
+export function plainReply(text: string): string {
+  const clean = text.trim();
+  if (!clean) return clean;
+  return hasPlumbing(clean) ? PLAIN_FAILURE : text;
+}

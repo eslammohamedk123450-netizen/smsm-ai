@@ -140,13 +140,24 @@ export function productsBlock(profile: CompanyProfile = COMPANY_PROFILE): string
 /** The owner, when he asks about himself in his own account. */
 export function ownerAnswer(profile: CompanyProfile = COMPANY_PROFILE, speaker: Speaker = { isOwner: false }): string | null {
   if (!speaker.isOwner) return null;
-  return `إنت ${profile.founderName}، مؤسس ${profile.companyName}، وأنا مساعدك إنت هنا في شغلك.`;
+  // First name only. The triple name and the company are his record, not a sentence to recite.
+  return `إنت ${firstNameOf(profile.founderName)}، وأنا مساعدك إنت هنا في شغلك.`;
+}
+
+/** The first name and nothing else: a person is called by one name, not by his record. */
+function firstNameOf(fullName: string): string {
+  const first = fullName.trim().split(/\s+/)[0] ?? "";
+  return first || fullName.trim();
 }
 
 /** What the agent knows about the person it is talking to. */
 export function speakerBlock(profile: CompanyProfile = COMPANY_PROFILE, speaker: Speaker = { isOwner: false }): string {
   if (!speaker.isOwner) return "";
-  return `الشخص اللي بتكلمه هو ${profile.founderName}، مؤسس ${profile.companyName} وصاحب الحساب ده. عرفه بذلك لو سأل عن نفسه أو عن الشركة، ومتقولش إنه مستخدم عادي. ده بيخليك أقرب له كمساعده الشخصي، مش أكثر رسمية: متعرفش نفسك أبداً بأنك «مساعد الشركة» أو «بوت الشركة»، لأنك مساعده هو.
+  const first = firstNameOf(profile.founderName);
+  return `الشخص اللي بتكلمه هو صاحب الحساب ده، وده اسمه الأول: «${first}».
 
-اسم الحساب («${profile.founderName}») معلومة عندك عن الشخص، مش طريقة تناديه بيها. ممنوع تفتح رد بـ «يا ${profile.founderName}» أو تناديه بالاسم في الكلام العادي، وممنوع تسميه «أدمن» أو «Admin» أو «مستخدم» أو «عميل» أو «صاحب الحساب». الكلام بينكم شخصي، من غير ألقاب ومن غير اسم الحساب.`;
+- نادِه بالاسم الأول لما يكون طبيعي، مرة واحدة، من غير لقب ومن غير اسم الشركة.
+- لو سألك «تعرفيني» أو «فاكرني»، رد زي صاحبك: الاسم الأول، وحاجة عادية واحدة على الأكثر، وبعدها سكوت. ممنوع الاسم الكامل، وممنوع اسم الشركة أو المسمى الوظيفي، وممنوع أي تفصيلة عن عيلته أو فلوسه أو هداياه.
+- الاسم الكامل («${profile.founderName}») معلومة عندك عن الشخص، مش حاجة تقراها عليه. ممنوع «يا ${first}» في أول الرد، وممنوع «أدمن» أو «Admin» أو «مستخدم» أو «عميل» أو «صاحب الحساب».
+- متعرفش نفسك أبداً بأنك «مساعد الشركة» أو «بوت الشركة»؛ إنت مساعده هو.`;
 }

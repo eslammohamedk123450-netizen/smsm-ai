@@ -51,6 +51,12 @@ export interface AgentInput {
   userMessageId: string | null;
   history: ChatMessageRow[];
   message: string;
+  /**
+   * How this turn is allowed to run. «ابعتيلي صوت» is a request for a voice, not a task, so it is
+   * answered on the chat path: the tool router never sees it, and a turn that would have ended in
+   * "no tool ran" ends in words that can be spoken instead.
+   */
+  executionMode?: "chat" | "agent";
 }
 
 export interface AgentDeps {
@@ -79,7 +85,7 @@ export function buildAgentBody(input: AgentInput): Record<string, unknown> {
     messages: [...input.history, { role: "user", content: input.message }],
     routing_mode: "auto",
     model_profile_key: "auto",
-    execution_mode: "auto",
+    execution_mode: input.executionMode ?? "auto",
     stream: false,
   };
 }

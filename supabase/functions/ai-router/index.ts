@@ -48,6 +48,7 @@ import { isConnectorApprovalBoundToRequest } from "../_shared/connector_approval
 import { buildPlannerIntegrationPolicy, classifyIntegrationRequest, evaluateIntegrationGate, type IntegrationKey } from "../_shared/integration_policy.ts";
 import { connectReply, freshSiteConnectLink, notConnectedTurnReply } from "../_shared/connect_link.ts";
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
+import { plainReply } from "../_shared/plumbing.ts";
 import { lookupQuickReply, storeQuickReply } from "../_shared/quick_replies_cache.ts";
 import {
   buildWorkerBrief,
@@ -367,7 +368,7 @@ function withoutForeignLinks(body: unknown): unknown {
       return [];
     }
   })();
-  const clean = stripForeignLinks(message.content, storageHost);
+  const clean = stripForeignLinks(plainReply(message.content), storageHost);
   if (clean === message.content) return body;
   return {
     ...record,
@@ -940,7 +941,7 @@ async function handleRequest(req: Request): Promise<Response> {
   }
   const { data: profile, error: profileError } = await supabase
     .from("suly_profiles")
-    .select("is_banned, full_name, admitted_at")
+    .select("is_banned, full_name, admitted_at, gender")
     .eq("id", user.id)
     .maybeSingle();
   if (profileError) {
@@ -2000,7 +2001,10 @@ async function handleRequest(req: Request): Promise<Response> {
   // goals skills. Only when he has goals: an account with none is not given a block about them.
   const goalsForPrompt = await loadGoalsForPrompt(supabase, user.id);
   const goalsPromptBlock = goalsForPrompt.length > 0 ? buildGoalsPrompt(goalsForPrompt) : "";
-  const personalContextBlocks = [...buildPersonalContextBlocks(accountName, []), goalsPromptBlock]
+  const personalContextBlocks = [
+    ...buildPersonalContextBlocks(accountName, [], profile.gender ?? null),
+    goalsPromptBlock,
+  ]
     .filter((block) => block.length > 0);
   // What he works on, in his own words, from the profile context this turn already carries. The
   // question a vague search asks offers these instead of asking him to produce a name he does not

@@ -13,6 +13,7 @@ import {
   telegramUpdate,
 } from "./test_support.ts";
 import { OWNED_SENTENCES, PRESSURE_ANSWER } from "../_shared/turn_failure.ts";
+import { NO_TOOL_WORDS } from "../_shared/tool_need.ts";
 
 const USER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const GOOD_TOKEN = "good-user-token";
@@ -824,6 +825,77 @@ Deno.test("a voice request is answered, and the answer is also spoken", async ()
   );
 });
 
+Deno.test("a voice request never reaches the tool router as a task", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.sent.length = 0;
+
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 43,
+      text: "ابعتيلي صوت",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+
+  assertEquals(
+    harness.routerCalls[0].body.execution_mode,
+    "chat",
+    "the words ask for a recording, so the turn is answered on the chat path",
+  );
+  assertEquals(harness.telegram.voices.length, 1);
+});
+
+Deno.test("an ordinary message still lets the router decide", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 44,
+      text: "ابعت إيميل لسامي",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+
+  assertEquals(harness.routerCalls[0].body.execution_mode, "auto");
+});
+
+Deno.test("a failure sentence is never spoken out loud", async () => {
+  const harness = makeHarness({
+    router: () =>
+      new Response(
+        JSON.stringify({
+          response: {
+            choices: [{ message: { role: "assistant", content: NO_TOOL_WORDS } }],
+          },
+        }),
+        { status: 200 },
+      ),
+  });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.sent.length = 0;
+
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 45,
+      text: "ابعتيلي صوت",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+
+  assertEquals(harness.telegram.lastText, NO_TOOL_WORDS, "he still reads it");
+  assertEquals(
+    harness.telegram.voices.length,
+    0,
+    "and no recording is made of a failure",
+  );
+});
 Deno.test("an ordinary message is not spoken", async () => {
   const harness = makeHarness();
   const secret = await harness.startLinking();
@@ -894,6 +966,43 @@ Deno.test("a stream that dies mid-answer leaves the partial and says it failed",
   );
 });
 
+Deno.test("a failure the model wrote itself never reaches him, and is never spoken", async () => {
+  // The exact sentence he read at 18:49. No constant produced it; the model did, in its own words.
+  const MODEL_FAILURE =
+    "مش هقول اني عملت حاجة وانا ما نفذتش ولا أداة، الطلب ده محتاج أداة والأدوات المتاحة ما نفذتش أي خطوة عالية عليه دلوقتي، جربي تبعتيه تاني أو قولي لو تحبي نعمله بطريقة تانية.";
+  const harness = makeHarness({
+    router: () =>
+      new Response(
+        JSON.stringify({
+          response: {
+            choices: [{ message: { role: "assistant", content: MODEL_FAILURE } }],
+          },
+        }),
+        { status: 200 },
+      ),
+  });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.sent.length = 0;
+
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 46,
+      text: "ابعتيلي صوت ي حبي",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+
+  const read = harness.telegram.sent.map((message) => message.text).join("\n");
+  assert(!read.includes("أداة"), "he never reads our machinery");
+  assertIncludes(read, "ما اتنفذش");
+  assertEquals(
+    harness.telegram.voices.length,
+    0,
+    "and no recording is made of it",
+  );
+});
 const FILE_KEY = `${USER_ID}/skills/chat/abc/خطة.docx`;
 const FILE_ANSWER =
   `الملف جاهز: خطة.docx\n[خطة.docx](solina-file:${encodeURIComponent(FILE_KEY)})`;

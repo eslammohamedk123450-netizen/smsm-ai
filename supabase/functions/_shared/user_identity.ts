@@ -154,8 +154,45 @@ export function buildStatedFactsPrompt(rawFacts: unknown): string {
  * person who has not entered anything, so an anonymous-ish account gets the
  * same prompt as before.
  */
-export function buildPersonalContextBlocks(rawName: unknown, rawFacts: unknown): string[] {
-  return [buildUserIdentityPrompt(rawName), buildStatedFactsPrompt(rawFacts)]
+/**
+ * Which pronoun he gets.
+ *
+ * The persona says "masculine when it is unclear", and the model still wrote «جربي تبعتيه تاني» to
+ * a man twice in one evening. A rule inside a long layer is advice; a block that states the fact is
+ * harder to drift from, so the address is stated here, once, next to the name.
+ */
+export function buildGenderPrompt(rawGender: unknown): string {
+  const gender = typeof rawGender === "string" ? rawGender.trim().toLowerCase() : "";
+  if (gender === "female") {
+    return [
+      "صاحب الحساب ست.",
+      "خاطبها بالمؤنث في كل جملة موجهة لها: «معاكي»، «قولّي إنتي»، «تحبي»، «جرّبي»، «خدتي بالك».",
+      "ممنوع المذكر في أي جملة ليها، وممنوع خلط الصيغتين في نفس الرد.",
+    ].join("\n");
+  }
+  if (gender === "male") {
+    return [
+      "صاحب الحساب راجل.",
+      "خاطبه بالمذكر في كل جملة موجهة له: «معاك»، «قولّي إنت»، «تحب»، «جرّب»، «خدت بالك».",
+      "ممنوع المؤنث في أي جملة ليه، وممنوع خلط الصيغتين في نفس الرد.",
+    ].join("\n");
+  }
+  return [
+    "جنس صاحب الحساب مش مسجّل، والافتراضي في الكلام معاه المذكر.",
+    "خاطبه بالمذكر: «معاك»، «قولّي إنت»، «تحب»، «جرّب». ممنوع المؤنث، وممنوع خلط الصيغتين في نفس الرد.",
+    "لو هو قال بنفسه إنه ست، حوّل الخطاب للمؤنث من الرسالة اللي بعدها.",
+  ].join("\n");
+}
+
+export function buildPersonalContextBlocks(rawName: unknown, rawFacts: unknown, rawGender?: unknown): string[] {
+  const nameBlock = buildUserIdentityPrompt(rawName);
+  // The address rides with the name block: an account with nothing on it gets no personal context
+  // at all, which is the contract the cache and the "nothing entered" test depend on.
+  return [
+    nameBlock,
+    nameBlock ? buildGenderPrompt(rawGender) : "",
+    buildStatedFactsPrompt(rawFacts),
+  ]
     .filter((block) => block.length > 0);
 }
 

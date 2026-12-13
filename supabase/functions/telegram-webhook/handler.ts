@@ -27,6 +27,9 @@ import { copy } from "./copy.ts";
 import { renderCallbackPage, renderLinkPage } from "./linking.ts";
 import type { SessionProvider } from "./session.ts";
 import { hearVoice } from "./voice_in.ts";
+import { NO_TOOL_WORDS } from "../_shared/tool_need.ts";
+import { OWNED_SENTENCES, PRESSURE_ANSWER } from "../_shared/turn_failure.ts";
+import { PLAIN_FAILURE, plainReply } from "../_shared/plumbing.ts";
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
 import { speakAnswer, wantsVoice } from "./voice_out.ts";
 import type { ChatMessageRow, LinkRecord, TelegramStore } from "./store.ts";
@@ -310,6 +313,7 @@ export function createHandler(
     chatId: number,
     telegramUserId: number,
     message: string,
+    options: { executionMode?: "chat" | "agent" } = {},
   ): Promise<string | null> {
     let conversationId = await ensureConversation(link, chatId, message);
 
@@ -372,6 +376,7 @@ export function createHandler(
         userMessageId,
         history,
         message,
+        executionMode: options.executionMode,
       },
       { onText: schedulePaint },
     );
@@ -402,6 +407,7 @@ export function createHandler(
           userMessageId,
           history: [],
           message,
+          executionMode: options.executionMode,
         },
         { onText: schedulePaint },
       );
@@ -804,7 +810,22 @@ export function createHandler(
    * anything else is dropped.
    */
   function forDelivery(text: string): string {
-    return stripForeignLinks(text, linkHosts);
+    // Two rules, in order: a sentence that talks about our machinery is replaced, and every link
+    // that is not ours comes out. Both are the same functions the router uses.
+    return stripForeignLinks(plainReply(text), linkHosts);
+  }
+
+  /**
+   * Whether a reply is one of the channel's own failure sentences rather than an answer.
+   */
+  function isFailureText(text: string): boolean {
+    const clean = text.trim();
+    if (!clean) return true;
+    if (clean === NO_TOOL_WORDS.trim() || clean === PRESSURE_ANSWER.trim()) return true;
+    for (const sentence of Object.values(OWNED_SENTENCES)) {
+      if (typeof sentence === "string" && clean === sentence.trim()) return true;
+    }
+    return false;
   }
 
   /**
@@ -819,17 +840,26 @@ export function createHandler(
     reply: string | null,
   ): Promise<void> {
     if (!reply || !reply.trim()) return;
-    const spoken = await speakAnswer({
-      text: reply,
+    // A failure is never spoken. A recording is made of an answer and nothing else.
+    const spoken = forDelivery(reply);
+    if (
+      isFailureText(reply) || isFailureText(spoken) ||
+      spoken.trim() === PLAIN_FAILURE.trim()
+    ) {
+      log("telegram: answer not spoken, it is a failure sentence");
+      return;
+    }
+    const audio = await speakAnswer({
+      text: spoken,
       userId: link.userId,
       rpc: vaultRpc,
       fetchImpl: (input, init) => fetchImpl(String(input), init),
     });
-    if (!spoken.ok) {
-      log(`telegram: answer not spoken: ${spoken.failure ?? ""}`);
+    if (!audio.ok) {
+      log(`telegram: answer not spoken: ${audio.failure ?? ""}`);
       await telegram.sendText(
         chatId,
-        spoken.failure ?? copy.attachment.unreadable(),
+        audio.failure ?? copy.attachment.unreadable(),
         { markdown: false },
       );
       return;
@@ -837,9 +867,9 @@ export function createHandler(
     try {
       await telegram.sendVoice(
         chatId,
-        spoken.bytes,
-        spoken.mime,
-        spoken.seconds ?? undefined,
+        audio.bytes,
+        audio.mime,
+        audio.seconds ?? undefined,
       );
     } catch (error) {
       log(`telegram: sendVoice failed: ${(error as Error).message}`);
@@ -958,13 +988,23 @@ export function createHandler(
         }
       }
       const said = update.text as string;
+      // A voice request is answered on the chat path: the words are a request for a recording, not
+      // a task for the tool router, and routing them was how a failed turn got spoken out loud.
+      const asked = wantsVoice(said);
       const reply = await withTyping(
         chatId,
-        () => answer(link, chatId, telegramUserId, said),
+        () =>
+          answer(
+            link,
+            chatId,
+            telegramUserId,
+            said,
+            asked ? { executionMode: "chat" } : {},
+          ),
       );
       // He asked for a voice, so the answer he already got is also spoken. The words are the same
       // words: this adds the recording, it does not produce a second answer.
-      if (wantsVoice(said)) await sendSpoken(chatId, link, reply);
+      if (asked) await sendSpoken(chatId, link, reply);
     }
   }
 

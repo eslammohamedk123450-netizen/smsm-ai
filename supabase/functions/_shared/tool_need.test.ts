@@ -81,7 +81,16 @@ Deno.test("tool_need: a no-tool completion is refused when the request needed a 
     false,
     "a failed turn already reports failure",
   );
-  assert(NO_TOOL_WORDS.includes("مش هأقول"), "the refusal must not claim the work was done");
+  assert(
+    NO_TOOL_WORDS.includes("مش هقول إني عملته"),
+    "the refusal must not claim the work was done",
+  );
+  for (const word of ["أداة", "الأدوات", "tool"]) {
+    assert(
+      !NO_TOOL_WORDS.includes(word),
+      `the refusal must not name our machinery: ${word}`,
+    );
+  }
 });
 
 Deno.test("tool_need: every family of skills has a way in, or a written reason why not", () => {

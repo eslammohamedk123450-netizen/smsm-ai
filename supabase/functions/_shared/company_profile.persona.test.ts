@@ -50,8 +50,10 @@ Deno.test("speakerBlock: the account name is information, never a form of addres
   // 13 Dec 18:12: «يا حبي وحشتيني» came back «وإنت كمان يا Admin، منوّر الكلام 😊 إيه أخبارك؟».
   const block = speakerBlock(undefined, { isOwner: true });
   assert(block.length > 0, "the owner is told who they are");
-  assert(block.includes("مش طريقة تناديه"), "the block must say the name is not a form of address");
-  assert(block.includes("ممنوع تفتح رد بـ"), "the block must forbid opening with the name");
+  // The newest speaker block says the same thing in its own words: the full name is information he
+  // holds, not a line he reads out, and opening a reply with the first name is forbidden.
+  assert(block.includes("مش حاجة تقراها عليه"), "the block must say the name is not a form of address");
+  assert(block.includes("ممنوع «يا "), "the block must forbid opening with the name");
   for (const word of ["أدمن", "Admin", "مستخدم", "عميل", "صاحب الحساب"]) {
     assert(block.includes(word), `the block must name the staff word it forbids (missing ${word})`);
   }
