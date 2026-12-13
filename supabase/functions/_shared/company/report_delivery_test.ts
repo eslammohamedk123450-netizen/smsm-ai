@@ -1,5 +1,6 @@
 import {
   cairoClock,
+  reportRequestId,
   claimDailyReport,
   deliverToAppChat,
   reportWindowOpen,
@@ -228,4 +229,22 @@ Deno.test("a report that cannot be built gives the claim back", async () => {
   });
   assert(!result.sent && String(result.reason).startsWith("build_failed"), `wrong reason: ${result.reason}`);
   assert(state.reports.length === 0, "a failed build kept the day's claim, so the report would never go out");
+});
+
+Deno.test("the report id is a uuid, the same for a company and day and different across days", async () => {
+  const one = await reportRequestId("company-1", "2026-12-13");
+  const same = await reportRequestId("company-1", "2026-12-13");
+  const otherDay = await reportRequestId("company-1", "2026-12-14");
+  const otherCompany = await reportRequestId("company-2", "2026-12-13");
+  assert(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(one), `not a version 5 uuid: ${one}`);
+  assert(one === same, "the same company and day produced two ids, so the second copy would be allowed");
+  assert(one !== otherDay && one !== otherCompany, "a different day or company reused the id");
+});
+
+Deno.test("the idempotency id reaches the message table as a uuid, never as the readable string", async () => {
+  const { client, state } = fakeClient();
+  await deliverToAppChat(client, { userId: "user-1", companyId: "company-1", day: "2026-12-13", title: "الشركة · بيت القهوة", text: report().text });
+  const written = String(state.messages[0].request_id ?? "");
+  assert(/^[0-9a-f-]{36}$/.test(written), `request_id is not a uuid: ${written}`);
+  assert(written === await reportRequestId("company-1", "2026-12-13"), "the written id is not the day's report id");
 });

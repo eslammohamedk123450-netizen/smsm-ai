@@ -170,8 +170,11 @@ How that is kept: `company_reports` holds one row per company per day (unique
 first tick wins and every later tick sees the row and returns. A test asserts a
 losing tick reads the day zero times. The app chat message is an ordinary
 assistant message in a conversation titled "الشركة · <اسم الشركة>", written with
-the same columns the answer writer fills and keyed by the request id
-`company-report:<company>:<day>`, so even a lost claim cannot produce two copies.
+the same columns the answer writer fills. Its request id is a name-derived
+(version 5) uuid built from the company and the day - the column is a uuid, not
+text, so the readable form never reaches it - and the same company and day
+always derive the same id, which the unique index refuses the second time. Even
+a lost claim therefore cannot produce two copies.
 Telegram gets the same words through the existing `deliverMessage`, and a
 missing link records `not_linked` without stopping the app chat.
 

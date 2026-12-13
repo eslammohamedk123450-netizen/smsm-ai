@@ -98,6 +98,43 @@ export async function recordReportOutcome(
   }
 }
 
+/**
+ * The idempotency id, as a uuid.
+ *
+ * `suly_messages.request_id` is a uuid column, not text, so the day's report id
+ * cannot be the readable string it wants to be. A uuid derived from the company
+ * and the day keeps the property anyway: the same company and day always
+ * produce the same id, so the unique index on that column refuses the second
+ * copy even if the claim were lost. A name-derived (version 5) uuid is stable
+ * across runs and servers, which a random one would not be.
+ */
+const REPORT_NAMESPACE = "1b4e28ba-2fa1-11d2-883f-0016d3cca427";
+
+function uuidBytes(uuid: string): Uint8Array {
+  const hex = uuid.replace(/-/g, "");
+  const bytes = new Uint8Array(16);
+  for (let index = 0; index < 16; index += 1) bytes[index] = parseInt(hex.slice(index * 2, index * 2 + 2), 16);
+  return bytes;
+}
+
+export async function uuidV5(namespace: string, name: string): Promise<string> {
+  const space = uuidBytes(namespace);
+  const nameBytes = new TextEncoder().encode(name);
+  const input = new Uint8Array(space.length + nameBytes.length);
+  input.set(space, 0);
+  input.set(nameBytes, space.length);
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-1", input));
+  hash[6] = (hash[6] & 0x0f) | 0x50;
+  hash[8] = (hash[8] & 0x3f) | 0x80;
+  const hex = [...hash.slice(0, 16)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+/** The report for this company and day, as the uuid the message table wants. */
+export async function reportRequestId(companyId: string, day: string): Promise<string> {
+  return await uuidV5(REPORT_NAMESPACE, `company-report:${companyId}:${day}`);
+}
+
 /** The conversation the company's reports live in, made once and reused. */
 async function conversationFor(
   client: CompanyReportClient,
@@ -133,7 +170,7 @@ export async function deliverToAppChat(
   client: CompanyReportClient,
   input: { userId: string; companyId: string; day: string; title: string; text: string },
 ): Promise<DeliveryOutcome & { conversationId?: string | null }> {
-  const requestId = `company-report:${input.companyId}:${input.day}`;
+  const requestId = await reportRequestId(input.companyId, input.day);
   try {
     const already = await client
       .from("suly_messages")
