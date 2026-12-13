@@ -666,6 +666,26 @@ export function createHandler(
       return json({ ok: false, message: copy.linkPage.badSession() }, 401);
     }
 
+    // Invite-only, on the server. A Google account that signed in without an invite exists, and
+    // without this line it could tie a Telegram chat to itself and start asking the agent questions
+    // on his keys. Asked before the link is spent, so a person who is admitted a minute later can use
+    // the same link instead of asking for a new one.
+    let admitted: boolean;
+    try {
+      admitted = await store.isAdmitted(user.userId);
+    } catch (error) {
+      log(
+        `telegram: admission could not be read for a link: ${
+          (error as Error).message
+        }`,
+      );
+      return json({ ok: false, message: copy.linkPage.admissionUnavailable() }, 503);
+    }
+    if (!admitted) {
+      log(`telegram: refused a link for an account that was never invited`);
+      return json({ ok: false, message: copy.linkPage.notAdmitted() }, 403);
+    }
+
     const consumed = await store.consumeLinkRequest(secret);
     if (!consumed.ok) {
       const message = consumed.reason === "expired"

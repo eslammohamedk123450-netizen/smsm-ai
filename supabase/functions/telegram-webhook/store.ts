@@ -37,6 +37,14 @@ export interface TelegramStore {
   getLink(telegramUserId: number): Promise<LinkRecord | null>;
   saveLink(link: LinkRecord): Promise<void>;
   deleteLink(telegramUserId: number): Promise<void>;
+  /**
+   * Whether this account was admitted by an invite.
+   *
+   * The bot asks before it writes a link, because a Google account that signed in without an invite
+   * exists and would otherwise be able to tie a Telegram chat to itself and start spending the
+   * owner's keys. The app's own check protects a screen; this is the door behind it.
+   */
+  isAdmitted(userId: string): Promise<boolean>;
   countLinkRequestsSince(
     telegramUserId: number,
     sinceIso: string,
@@ -190,6 +198,16 @@ export class SupabaseStore implements TelegramStore {
       `/telegram_links?telegram_user_id=eq.${telegramUserId}`,
       { method: "DELETE" },
     );
+  }
+
+  /** Reads the one column the admission line is drawn on. A missing row is a no, not an error. */
+  async isAdmitted(userId: string): Promise<boolean> {
+    const rows = await this.request<{ admitted_at?: string | null }[]>(
+      "isAdmitted",
+      `/suly_profiles?id=eq.${encodeURIComponent(userId)}&select=admitted_at&limit=1`,
+    );
+    const admittedAt = rows[0]?.admitted_at;
+    return typeof admittedAt === "string" ? admittedAt.trim().length > 0 : Boolean(admittedAt);
   }
 
   async countLinkRequestsSince(
@@ -373,9 +391,20 @@ export class MemoryStore implements TelegramStore {
   private readonly messages = new Map<string, ChatMessageRow[]>();
   private readonly now: () => number;
   private counter = 0;
+  /** Accounts this fake refuses, and whether the question itself fails. Both empty means everyone
+   *  is admitted, so a test that is not about admission does not have to set it up. */
+  readonly deniedAdmission = new Set<string>();
+  admissionError: string | null = null;
 
   constructor(now: () => number = () => Date.now()) {
     this.now = now;
+  }
+
+  async isAdmitted(userId: string): Promise<boolean> {
+    if (this.admissionError) {
+      throw new StoreError("isAdmitted", this.admissionError);
+    }
+    return !this.deniedAdmission.has(userId);
   }
 
   async getLink(telegramUserId: number): Promise<LinkRecord | null> {

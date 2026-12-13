@@ -1,0 +1,124 @@
+// supabase/functions/ai-router/turn_guards_test.ts
+//
+// The router cannot be run in a test: it is a Deno.serve entry that talks to Supabase, a dozen
+// providers and the network. So the only way to know a guard is in the path is to read the path, the
+// way agent/loop_wiring_test.ts does for the review loop. Each assertion below is one of the two
+// defects this file exists for, and each one is a regression a green unit test would not catch on its
+// own: a guard that is correct and never called is a guard that is not there.
+//
+// Run with: deno test --allow-read supabase/functions/ai-router/turn_guards_test.ts
+
+import { OWNED_SENTENCES, showsPressure } from "../_shared/turn_failure.ts";
+
+const ROUTER = new URL("./index.ts", import.meta.url);
+
+function check(condition: unknown, message: string): void {
+  if (!condition) throw new Error(message);
+}
+
+async function source(): Promise<string> {
+  return await Deno.readTextFile(ROUTER);
+}
+
+Deno.test("wiring: admission is read from the profile row and refused before any work", async () => {
+  const text = await source();
+  // The column has to be read at all, or the predicate has nothing to look at.
+  check(
+    text.includes('.select("is_banned, full_name, admitted_at")'),
+    "the profile lookup does not read admitted_at, so the admission guard can only ever pass",
+  );
+  const guard = text.indexOf("if (!isAdmittedProfile(profile))");
+  check(guard > 0, "an account that was never invited is not refused");
+  check(
+    text.includes('code: "admission_required"'),
+    "the refusal does not travel as admission_required, so the app and the bot cannot say it in words",
+  );
+  check(text.includes("}, 403, req);"), "the admission refusal is not a 403");
+  // Order matters: the wall has to come before the claim, before any model is picked, and before a
+  // single token is spent on the owner's keys.
+  const claim = text.indexOf('supabase.rpc("suly_claim_ai_request"');
+  const modelWork = text.indexOf("const mind = classifyIntent(latestUserMessage);");
+  check(claim > 0 && modelWork > 0, "the claim or the intent step moved; this test can no longer see the order");
+  check(guard < claim, "the admission guard runs after the request is claimed");
+  check(guard < modelWork, "the admission guard runs after the turn has started working");
+});
+
+Deno.test("wiring: the daily cap is spent once per fresh turn, after the claim", async () => {
+  const text = await source();
+  check(
+    text.includes("const quota = await consumeDailyQuota("),
+    "suly_consume_daily_quota is never called, so free means unlimited and it spends his keys",
+  );
+  const claim = text.indexOf('supabase.rpc("suly_claim_ai_request"');
+  const quota = text.indexOf("await consumeDailyQuota(");
+  const modelWork = text.indexOf("const mind = classifyIntent(latestUserMessage);");
+  check(claim > 0 && quota > claim, "the cap is spent before the request is claimed, so a replay spends it twice");
+  check(quota < modelWork, "the cap is checked after the turn has started working, so a refused turn still costs");
+  // The kind is a message here: the image counter is spent where an image is generated.
+  check(text.includes('"message",'), "the quota call does not name the kind it spends");
+});
+
+Deno.test("wiring: an image spends the image allowance where the picture is made", async () => {
+  // Two doors produce a picture: the studio calls image-generator, the chat calls the router's own
+  // media skill. Both have to spend the same counter, or one of them is unlimited.
+  const generator = await Deno.readTextFile(
+    new URL("../image-generator/index.ts", import.meta.url),
+  );
+  const studioCall = generator.indexOf('consumeDailyQuota((fn, args) => service.rpc(fn, args), userId, "image")');
+  check(studioCall > 0, "the studio's image endpoint spends no image allowance");
+  const existingAsset = generator.indexOf('if (existingAsset) {');
+  check(
+    existingAsset > 0 && studioCall > existingAsset,
+    "the studio spends an image before checking whether this request already produced one",
+  );
+  check(
+    generator.includes('"daily_image_quota_exceeded"'),
+    "the studio's refusal does not name the image allowance, so the person reads a generic failure",
+  );
+
+  const text = await source();
+  const chatImage = text.indexOf('consumeDailyQuota(\n          (fn, args) => supabase.rpc(fn, args),\n          user.id,\n          "image",');
+  const generate = text.indexOf("await runImageAttempt(() => runDirectSkill(direct.skill, input));");
+  check(chatImage > 0, "a picture asked for in chat spends no image allowance");
+  check(generate > 0 && chatImage < generate, "the chat spends the image after the picture has been made");
+  check(
+    Boolean(OWNED_SENTENCES.daily_image_quota_exceeded),
+    "the app and the bot have no sentence for a spent image allowance",
+  );
+});
+
+Deno.test("wiring: a spent allowance keeps its own words, and an unreadable one is a failure", async () => {  const text = await source();
+  // Both branches have to be the live conditions, not a placeholder that reads the same.
+  check(
+    text.includes('if (!quota.ok && quota.reason === "unavailable") {'),
+    "an unreadable quota no longer stops the turn, so a failure of ours would spend on a cap nobody read",
+  );
+  check(
+    text.includes("if (!quota.ok) {"),
+    "a spent allowance no longer stops the turn, so the cap is a counter and not a cap",
+  );
+  check(
+    text.includes('"daily_quota_exceeded"'),
+    "a spent allowance is not named, so the person reads the pressure sentence for their own limit",
+  );
+  check(
+    text.includes('"daily_quota_unavailable"'),
+    "a quota that could not be read is not named as a failure, so the turn would go on and spend",
+  );
+  check(
+    !showsPressure("daily_quota_exceeded"),
+    "the spent-allowance code shows the pressure sentence instead of telling the person what happened",
+  );
+  check(
+    showsPressure("daily_quota_unavailable"),
+    "the unreadable-quota code speaks for itself, so a service failure would be blamed on the person",
+  );
+  check(
+    Boolean(OWNED_SENTENCES.daily_quota_exceeded),
+    "the app and the bot have no sentence for a spent allowance",
+  );
+  check(
+    Boolean(OWNED_SENTENCES.admission_required),
+    "the app and the bot have no sentence for an account that was never invited",
+  );
+});

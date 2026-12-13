@@ -3,6 +3,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { handleCorsPreflight, withCors } from "../_shared/cors.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { actualChargeCredits, actualCostUsd, providerEndpointAllowed } from "./cost.ts";
+import { consumeDailyQuota } from "../_shared/daily_quota.ts";
+import { sentenceForCode } from "../_shared/turn_failure.ts";
 
 declare const EdgeRuntime: {
   waitUntil(promise: Promise<unknown>): void;
@@ -209,6 +211,7 @@ async function handleImageGeneratorRequest(req: Request): Promise<Response> {
   const { data: profile, error: profileError } = await service.from("suly_profiles").select("is_banned").eq("id", userId).maybeSingle();
   if (profileError || !profile) return json(403, { error: "تعذر التحقق من حسابك." });
   if (profile.is_banned) return json(403, { error: "هذا الحساب موقوف." });
+
   const { data: existingAsset } = await service.from("global_media_assets").select("id,message_id,metadata")
     .eq("user_id", userId).contains("metadata", { request_id: requestId }).maybeSingle();
   if (existingAsset) {
@@ -229,6 +232,16 @@ async function handleImageGeneratorRequest(req: Request): Promise<Response> {
     if (existingJob.status === "failed" || existingJob.status === "cancelled" || existingJob.status === "completed") {
       return json(409, { error: "هذا الطلب انتهى أو لم تعد نتيجته متاحة. ابدأ طلبًا جديدًا لإعادة المحاولة.", request_id: requestId });
     }
+  }
+
+  // The image half of the free-launch cap, spent where a picture is actually produced. It sits after
+  // the two idempotency checks above, so a repeated request for the same picture returns the one that
+  // already exists instead of spending a second image.
+  const quota = await consumeDailyQuota((fn, args) => service.rpc(fn, args), userId, "image");
+  if (!quota.ok) {
+    const code = quota.reason === "unavailable" ? "daily_quota_unavailable" : "daily_image_quota_exceeded";
+    if (quota.reason === "unavailable") console.error("image quota could not be consumed:", quota.detail);
+    return json(quota.reason === "unavailable" ? 503 : 429, { error: sentenceForCode(code), code });
   }
 
   let modelQuery = service.from("suly_media_generation_models")

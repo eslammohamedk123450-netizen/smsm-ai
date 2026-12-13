@@ -16,8 +16,8 @@ export const copy = {
     const hello = firstName ? `أهلاً ${firstName}.` : "أهلاً.";
     return [
       hello,
-      "البوت ده هو smsm-ai على تليجرام: نفس الوكيل اللي في التطبيق، بنفس ذاكرة حسابك ومهاراته، من غير ما تفتح التطبيق.",
-      "محتاج تربط حسابك مرة واحدة قبل ما أقدر أرد عليك. ابعت /link وهبعتلك لينك آمن تفتحه وتسجّل دخول بحساب smsm-ai.",
+      "البوت ده هو Solina على تليجرام: نفس الوكيل اللي في التطبيق، بنفس ذاكرة حسابك ومهاراته، من غير ما تفتح التطبيق.",
+      "محتاج تربط حسابك مرة واحدة قبل ما أقدر أرد عليك. ابعت /link وهبعتلك لينك آمن تفتحه وتسجّل دخول بحساب Solina.",
     ].join(LINE);
   },
 
@@ -46,7 +46,7 @@ export const copy = {
   refusal(): string {
     return [
       "مش هقدر أرد على الرسالة دي قبل ما أعرف مين حضرتك.",
-      "البوت ده بيشتغل على حساب smsm-ai واحد بس. ابعت /link وهبعتلك لينك تربط بيه حسابك.",
+      "البوت ده بيشتغل على حساب Solina واحد بس. ابعت /link وهبعتلك لينك تربط بيه حسابك.",
     ].join(LINE);
   },
 
@@ -189,6 +189,14 @@ export const copy = {
     },
     badSession(): string {
       return "الدخول مكتملش. ارجع لتليجرام وابعت /link تاني.";
+    },
+    /** An account that signed in without an invite. It says what to do, not that something broke. */
+    notAdmitted(): string {
+      return "الحساب ده لسه محتاج دعوة قبل ما يشتغل. اطلب دعوة من حد جوه سولينا، وأول ما تقبلها افتح اللينك ده تاني وهيكمل الربط.";
+    },
+    /** The admission question could not be asked. Refusing is the safe side, and it says so plainly. */
+    admissionUnavailable(): string {
+      return "مش قادر أتأكد من حالة الحساب دلوقتي، فمش هربطه وأنا مش متأكد. جرّب تاني بعد شوية.";
     },
     internal(): string {
       return "حصلت مشكلة عندنا وأنا بربط الحساب. جرّب تاني بعد شوية.";

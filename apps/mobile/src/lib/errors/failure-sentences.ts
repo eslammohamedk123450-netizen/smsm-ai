@@ -42,6 +42,14 @@ export const FAILURE_SENTENCES: Readonly<Record<string, string>> = {
   profile_capability_unavailable: "المستوى اللي عندك مش شامل الحاجة دي، اختار مستوى أعلى أو غيّر طلبك.",
   request_in_progress: "الطلب ده بيتنفذ بالفعل.",
   request_already_ended: "الطلب ده خلص خلاص، ابعت طلب جديد.",
+  // An account that signed in with Google but was never invited is not a failure of the service: it
+  // is a door that has not been opened yet, and the sentence says how it opens.
+  admission_required: "الحساب ده لسه محتاج دعوة قبل ما يشتغل. اطلب دعوة من حد جوه سولينا، وأول ما تقبلها هيفتح لك كل حاجة.",
+  // The free-launch cap. It names the reset and no number: the number is a setting the owner changes
+  // without a rebuild, so a sentence that carried it would go stale the day he changes it.
+  daily_quota_exceeded: "وصلت لحد الرسايل المسموح بيها النهاردة. العدّاد بيرجع بعد نص الليل بتوقيت القاهرة.",
+  // The same cap, counted apart because a picture costs what fifty messages do not.
+  daily_image_quota_exceeded: "وصلت لحد الصور المسموح بيها النهاردة. العدّاد بيرجع بعد نص الليل بتوقيت القاهرة.",
   // A person stopping their own turn is not a failure of the service, so it never reads the sentence
   // and writes no cause row: there is nothing to record about a turn somebody chose to end. It used to
   // be an exception inside the failure path, which is how it ended up one edit away from telling

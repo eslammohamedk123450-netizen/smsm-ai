@@ -1,6 +1,7 @@
 import { readConfig } from "./config.ts";
 import { createHandler, secretsMatch } from "./handler.ts";
 import { MemoryStore } from "./store.ts";
+import { copy } from "./copy.ts";
 import type { SessionProvider } from "./session.ts";
 import type { TelegramClient } from "./telegram_api.ts";
 import {
@@ -271,7 +272,7 @@ Deno.test("the linking page is served and carries no secrets from the bot", asyn
   );
   const html = await response.text();
   assertEquals(response.status, 200);
-  assertIncludes(html, "ربط حساب smsm-ai");
+  assertIncludes(html, "ربط حساب Solina");
   assertIncludes(html, "/auth/v1/authorize?provider=google");
   assertIncludes(html, "/link/complete");
   assertNotIncludes(html, "123:token");
@@ -600,4 +601,70 @@ Deno.test("one chat's messages never reach another chat's thread", async () => {
   );
   assertIncludes(harness.telegram.lastText, "مش هقدر أرد");
   assertEquals(harness.routerCalls.length, 1);
+});
+
+Deno.test("an account that was never invited cannot link the bot, and the link survives it", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+
+  // The account exists: it signed in with Google, and no invite was ever accepted for it.
+  harness.store.deniedAdmission.add(USER_ID);
+  const refused = await harness.completeLink(GOOD_TOKEN, secret);
+  assertEquals(refused.status, 403);
+  const body = await refused.json() as Record<string, unknown>;
+  assertEquals(body.ok, false);
+  assertEquals(body.message, copy.linkPage.notAdmitted());
+
+  // Nothing was written: the chat is still a stranger to the bot, so it cannot answer for him.
+  assertEquals(await harness.store.getLink(TELEGRAM_USER_ID), null);
+
+  // And the link was not spent refusing them: the same link works the moment they are admitted.
+  harness.store.deniedAdmission.delete(USER_ID);
+  const accepted = await harness.completeLink(GOOD_TOKEN, secret);
+  assertEquals(accepted.status, 200);
+  assertEquals((await harness.store.getLink(TELEGRAM_USER_ID))?.userId, USER_ID);
+});
+
+Deno.test("an admission that cannot be read refuses the link instead of admitting it", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  harness.store.admissionError = "profile read failed";
+
+  const response = await harness.completeLink(GOOD_TOKEN, secret);
+  assertEquals(response.status, 503);
+  const body = await response.json() as Record<string, unknown>;
+  assertEquals(body.ok, false);
+  assertEquals(body.message, copy.linkPage.admissionUnavailable());
+  assertEquals(await harness.store.getLink(TELEGRAM_USER_ID), null);
+
+  // The failure did not spend the link either: the retry after it clears links normally.
+  harness.store.admissionError = null;
+  const retried = await harness.completeLink(GOOD_TOKEN, secret);
+  assertEquals(retried.status, 200);
+});
+
+Deno.test("the bot calls itself Solina everywhere a person can see it", async () => {
+  const harness = makeHarness();
+
+  await harness.webhook(telegramUpdate({ text: "/start", firstName: "Samsam" }));
+  const greeting = harness.telegram.lastText;
+  assertIncludes(greeting, "Solina");
+  assertNotIncludes(greeting, "smsm-ai");
+
+  // The refusal an unlinked stranger reads carries the same name.
+  await harness.webhook(
+    telegramUpdate({ updateId: 60, text: "ازيك", chatId: 999001, userId: 888001 }),
+  );
+  assertNotIncludes(harness.telegram.lastText, "smsm-ai");
+
+  // And so does the page the link opens.
+  const secret = await harness.startLinking();
+  const page = await harness.handler(
+    new Request(
+      `https://project.supabase.co/functions/v1/telegram-webhook/link?t=${secret}`,
+    ),
+  );
+  const html = await page.text();
+  assertIncludes(html, "Solina");
+  assertNotIncludes(html, "smsm-ai");
 });

@@ -376,7 +376,7 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
       + '<span class="t" dir="rtl"><span class="k">المتابعة بحساب جوجل</span>'
       + '<span class="v">سجّل دخولك وابدأ</span></span>'
       + ICONS.chev + '</button>'
-      + (parkedInvite() ? '<p class="fineprint" dir="rtl">الدعوة اللي فتحتها محفوظة، وهتتقبل بعد ما تسجّل الدخول.</p>' : '')
+      + '<p class="fineprint" id="inviteNote" dir="rtl" hidden></p>'
       + '<p class="fineprint" dir="rtl">بالمتابعة أنت توافق على <a href="https://suly.cloud/terms" target="_blank" rel="noopener">شروط الاستخدام</a> و<a href="https://suly.cloud/privacy" target="_blank" rel="noopener">سياسة الخصوصية</a>.</p>'
       + '</section>';
     document.getElementById('googleBtn').addEventListener('click', function () {
@@ -385,6 +385,7 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
         if (r && r.error) showNote('تعذّر بدء تسجيل الدخول. جرّب تاني.');
       });
     });
+    checkInviteNote(document.getElementById('inviteNote'));
   }
 
   function showNote(msg) {
@@ -443,6 +444,28 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
     no_invites: 'صاحب الدعوة مبقى عنده دعوات. اطلب منه دعوة جديدة لما تتاح له.',
     unavailable: 'حصلت مشكلة واحنا بنقبل الدعوة. جرّب تاني بعد شوية.'
   };
+
+  /* The line under the Google button used to promise before anything was checked: a link whose code
+     was wrong, used up or expired still read «محفوظة، وهتتقبل». The code is now asked about the moment
+     it is read, so the page says what it knows. A code the database knows is kept for after sign-in;
+     one it does not know is refused here, in the same words the wall uses, instead of one screen later. */
+  var INVITE_PROMISE = 'الدعوة اللي فتحتها محفوظة، وهتتقبل بعد ما تسجّل الدخول.';
+  var INVITE_UNCHECKED = 'الكود اللي فتحته محفوظ، وهنشوف لو مظبوط بعد ما تسجّل الدخول.';
+  function checkInviteNote(el) {
+    if (!el) return;
+    var code = parkedInvite() || inviteFromUrl();
+    if (!code) { el.hidden = true; return; }
+    sb.rpc('suly_invite_code_state', { p_code: code }).then(function (r) {
+      var state = r.error ? null : String(r.data || '');
+      if (state === 'valid') el.textContent = INVITE_PROMISE;
+      else if (state && INVITE_REFUSALS[state]) el.textContent = INVITE_REFUSALS[state];
+      else el.textContent = INVITE_UNCHECKED;
+      el.hidden = false;
+    }).catch(function () {
+      el.textContent = INVITE_UNCHECKED;
+      el.hidden = false;
+    });
+  }
 
   function signOutNow() {
     menu.hidden = true;

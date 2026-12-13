@@ -45,6 +45,10 @@ export const PRESSURE_CODES: ReadonlySet<string> = new Set([
   // The claim gate: a request that could not be claimed used to answer in English and write nothing.
   "request_claim_unavailable",
   "request_id_conflict",
+  // The daily cap could not be read. That is our side failing, not the person's allowance, so it shows
+  // the one sentence and writes a cause: naming the cap here would send him to wait for a reset that
+  // is not the reason.
+  "daily_quota_unavailable",
   // The agent loop's own failure reasons, which reach the person as codes. `repeated_tool` was the
   // one that mattered: two turns showed the sentence on the morning of Dec 10 while the code sat
   // outside this list, so every count taken from the list was short by exactly the turns people saw.
@@ -87,6 +91,15 @@ export const OWNED_SENTENCES: Readonly<Record<string, string>> = {
   profile_capability_unavailable: "المستوى اللي عندك مش شامل الحاجة دي، اختار مستوى أعلى أو غيّر طلبك.",
   request_in_progress: "الطلب ده بيتنفذ بالفعل.",
   request_already_ended: "الطلب ده خلص خلاص، ابعت طلب جديد.",
+  // An account that signed in with Google but was never invited is not a failure of the service: it
+  // is a door that has not been opened yet, and the sentence says how it opens. It read as an error
+  // for nobody before, because nothing asked the question outside the app shell.
+  admission_required: "الحساب ده لسه محتاج دعوة قبل ما يشتغل. اطلب دعوة من حد جوه سولينا، وأول ما تقبلها هيفتح لك كل حاجة.",
+  // The free-launch cap. It names the reset and no number: the number is a setting the owner changes
+  // without a rebuild, so a sentence that carried it would go stale the day he changes it.
+  daily_quota_exceeded: "وصلت لحد الرسايل المسموح بيها النهاردة. العدّاد بيرجع بعد نص الليل بتوقيت القاهرة.",
+  // The same cap, counted apart because a picture costs what fifty messages do not.
+  daily_image_quota_exceeded: "وصلت لحد الصور المسموح بيها النهاردة. العدّاد بيرجع بعد نص الليل بتوقيت القاهرة.",
   // A person stopping their own turn is not a failure of the service, so it never reads the sentence
   // and writes no cause row: there is nothing to record about a turn somebody chose to end. It used to
   // be an exception inside the failure path, which is how it ended up one edit away from telling

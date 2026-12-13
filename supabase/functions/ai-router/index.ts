@@ -42,6 +42,8 @@ import { buildMindPolicy, classifyIntent } from "../_shared/intent_classifier.ts
 import { OutputGuard } from "../_shared/output_guard.ts";
 import { InternalMarkerSanitizer } from "../_shared/internal_marker_sanitizer.ts";
 import { fingerprintAiRequest, isCompletedAiRequestClaim, requestClaimHttpStatus } from "../_shared/ai_request_idempotency.ts";
+import { isAdmittedProfile } from "../_shared/admission.ts";
+import { consumeDailyQuota } from "../_shared/daily_quota.ts";
 import { isConnectorApprovalBoundToRequest } from "../_shared/connector_approval.ts";
 import { buildPlannerIntegrationPolicy, classifyIntegrationRequest, evaluateIntegrationGate, type IntegrationKey } from "../_shared/integration_policy.ts";
 import { connectReply, freshConnectLink, notConnectedTurnReply } from "../_shared/connect_link.ts";
@@ -905,7 +907,7 @@ async function handleRequest(req: Request): Promise<Response> {
   }
   const { data: profile, error: profileError } = await supabase
     .from("suly_profiles")
-    .select("is_banned, full_name")
+    .select("is_banned, full_name, admitted_at")
     .eq("id", user.id)
     .maybeSingle();
   if (profileError) {
@@ -914,6 +916,13 @@ async function handleRequest(req: Request): Promise<Response> {
   }
   if (!profile) return jsonResponse({ error: "Application profile is missing. Sign out and sign in again." }, 403);
   if (profile.is_banned) return jsonResponse({ error: "This account is suspended." }, 403);
+  // Invite-only, enforced where the keys are spent rather than only in the app shell. An account that
+  // signed in with Google and was never invited exists; without this line it could ask the agent
+  // anything on his provider keys, and the app's own check would never see it. The bot asks the same
+  // question before it writes a link, so a stranger cannot tie a chat to an account either.
+  if (!isAdmittedProfile(profile)) {
+    return jsonResponse({ error: sentenceForCode("admission_required"), code: "admission_required" }, 403, req);
+  }
   // The owner of the account is the founder, and the agent knows who it is talking to.
   const { data: ownerRow } = await supabase.from("suly_admins").select("user_id").eq("user_id", user.id).maybeSingle();
   const speakerIsOwner = Boolean(ownerRow);
@@ -1262,6 +1271,34 @@ async function handleRequest(req: Request): Promise<Response> {
     return jsonResponse({ error: sentence, code: errorCode }, status, req);
   };
   const previousUserMessages = messages.filter((message) => message.role === "user").slice(0, -1).map((message) => message.content);
+
+  // The free-launch cap, spent once per fresh turn. A replay returned above with the answer it already
+  // has, so reaching this line means this turn is new and is about to cost the owner a provider call.
+  // The count is the database's, keyed to the Cairo day, so the app, the bot and the site all spend
+  // the same allowance instead of each keeping a tally.
+  const quota = await consumeDailyQuota(
+    (fn, args) => supabase.rpc(fn, args),
+    user.id,
+    "message",
+  );
+  if (!quota.ok && quota.reason === "unavailable") {
+    // Our side could not answer. The turn stops here rather than spending on an allowance nobody
+    // checked, and the person reads the one sentence while the cause is written down.
+    console.error("Daily quota could not be consumed:", quota.detail);
+    return await failedResponse(
+      jsonResponse({ error: sentenceForCode("daily_quota_unavailable") }, 503, req),
+      "daily_quota_unavailable",
+      { step: "serve", detail: `quota_unavailable: ${quota.detail}` },
+    );
+  }
+  if (!quota.ok) {
+    // Their own allowance, so the refusal keeps its own words: it says the cap is spent and when it
+    // resets, and nothing about providers, models or counts.
+    return await failedResponse(
+      jsonResponse({ error: sentenceForCode("daily_quota_exceeded") }, 429, req),
+      "daily_quota_exceeded",
+    );
+  }
   // Tool need is detected before the execution path is chosen, so a public
   // request that needs a connected app can enter Agent mode instead of being
   // forced onto the direct chat path.
@@ -1676,6 +1713,28 @@ async function handleRequest(req: Request): Promise<Response> {
       const input = direct ? direct.build(latestUserMessage, preRouteContext) : null;
       const readiness: MediaReadiness = direct && input ? await mediaServiceReadiness(direct.service) : "off";
       if (direct && input && readiness === "ready") {
+        // The image half of the same cap. This turn already spent one message above; a picture is the
+        // expensive half, so it is counted apart, where the picture is actually about to be made.
+        const imageQuota = await consumeDailyQuota(
+          (fn, args) => supabase.rpc(fn, args),
+          user.id,
+          "image",
+        );
+        if (!imageQuota.ok) {
+          const code = imageQuota.reason === "unavailable"
+            ? "daily_quota_unavailable"
+            : "daily_image_quota_exceeded";
+          if (imageQuota.reason === "unavailable") {
+            console.error("Daily image quota could not be consumed:", imageQuota.detail);
+          }
+          return respondDeterministically(
+            sentenceForCode(code),
+            { billing: null, pre_route: "image_quota", quota: imageQuota.reason },
+            "pre_route:image_quota",
+            "error",
+            [],
+          );
+        }
         steps.push({ task: arabicImage ? "توليد الصورة" : "Generating the image", status: "running" });
         // A skill that throws and a skill that answers with no file are the same failure to the
         // person, so both come back in one shape and get one sentence (agent/image_attempt.ts).
