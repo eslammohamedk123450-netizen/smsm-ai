@@ -150,6 +150,17 @@ Deno.test("the report uses the page's own words for every status", async () => {
   }
 });
 
+Deno.test("a department with a lead never says nobody works in it", async () => {
+  const html = await Deno.readTextFile(new URL("../../../../marketing/solina/company/index.html", import.meta.url));
+  // On 14 Dec the desk sheet showed كريم delivering the order and, four lines down, that nobody was
+  // employed in his department. A department with an agent is staffed by that agent; the line about
+  // an empty department belongs only to a department that has no agent at all.
+  assert(!html.includes("مفيش حد متوظف في القسم ده لسه — القسم شغال بمسؤوله."), "the page still calls a staffed department empty");
+  assert(html.includes("ومفيش حد متوظف معاه لسه"), "the page no longer names the lead the department runs on");
+  const sheet = html.slice(html.indexOf("open.kind === 'desk'"), html.indexOf("open.kind === 'desk'") + 6000);
+  assert(sheet.includes("department.agentName"), "the team line is not conditioned on the department having an agent");
+});
+
 Deno.test("a busy day still fits one message and never drops a reviewer's reason", () => {
   const orders = Array.from({ length: 14 }, (_, index) => {
     const reason = `سبب الرفض رقم ${index + 1}: التسليم ناقص.`;

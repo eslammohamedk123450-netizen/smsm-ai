@@ -81,6 +81,10 @@ Deno.test("a desk that proposes real values closes the task done, in its own wor
   assert(closed, "a finished desk did not close the task");
   assert(closed.status === "done", `expected done, got ${closed.status}`);
   assert(closed.answer.includes("السعر المقترح: 120 جنيه"), "the desk's own words did not reach him");
+  // The budget is what was left, not a zero written in: a delivered order must not carry the
+  // "budget ran out before the work finished" caveat about money it never spent.
+  assert(closed.budget.remaining === Math.max(0, closed.budget.total - closed.budget.spent), "the remaining budget is not the arithmetic");
+  assert(!(closed.caveat ?? "").includes("ميزانية"), `a delivered order carried a budget caveat: ${closed.caveat}`);
   assert(!/\[[^\]]+\]/.test(closed.answer), "a blank reached him");
   const order = orderFromTask({ task: priceTask, company, userId: "user-1", at: "2026-12-14T01:10:00.000Z" });
   const rows = assignmentsFromTask({
@@ -93,7 +97,7 @@ Deno.test("a desk that proposes real values closes the task done, in its own wor
   const settled = applyTaskToDaybook({ order, assignments: rows, task: closed, at: "2026-12-14T01:10:20.000Z" });
   const assignment = settled.assignments.find((row) => row.departmentKey === priceRoute.departmentKeys[0]);
   assert(assignment?.did.includes("120"), "the day book's did lost the work");
-  assert(!/\[[^\]]+\]/.test(assignment.did), "the day book's did carries a blank");
+  assert(!/\[[^\]]+\]/.test(assignment!.did), "the day book's did carries a blank");
 });
 
 Deno.test("a task is not closed while a department is still running", () => {

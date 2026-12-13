@@ -26,6 +26,8 @@ export const FAMILY_LABELS: Array<{ key: string; labelAr: string; labelEn: strin
   { key: "montage", labelAr: "المونتاج", labelEn: "Montage" },
   { key: "media", labelAr: "الصور والصوت", labelEn: "Media" },
   { key: "github", labelAr: "GitHub", labelEn: "GitHub" },
+  { key: "cloudflare", labelAr: "Cloudflare", labelEn: "Cloudflare" },
+  { key: "supabase", labelAr: "Supabase", labelEn: "Supabase" },
   { key: "gmail", labelAr: "جيميل", labelEn: "Gmail" },
   { key: "calendar", labelAr: "التقويم", labelEn: "Calendar" },
   { key: "drive", labelAr: "الملفات", labelEn: "Drive" },

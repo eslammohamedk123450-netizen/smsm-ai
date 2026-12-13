@@ -396,7 +396,12 @@ export function joinTeamResults(input: JoinInput): JoinedResult {
   if (conflicts.length) {
     caveats.push(`في تعارض على: ${conflicts.map((conflict) => conflict.artifactKey).join("، ")}.`);
   }
-  if (budget.remaining <= 0) {
+  // A spent budget is only a caveat when it actually cut the work short. A team that used every
+  // call it had and still finished owes nobody an excuse: on 14 Dec a delivered company order
+  // carried this sentence with nothing missing from it, which reads as a claim about his money
+  // that is simply not true.
+  const cutShort = outcomes.some((outcome) => outcome.status === "partial" || !outcome.content.trim());
+  if (budget.remaining <= 0 && cutShort) {
     caveats.push("ميزانية التشغيل خلصت قبل ما الشغل يكمل.");
   }
   const caveat = caveats.length ? caveats.join(" ") : null;

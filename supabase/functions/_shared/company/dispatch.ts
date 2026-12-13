@@ -191,10 +191,14 @@ export function settleQueuedTask(input: {
     objective: task.objective,
     userId: "settle",
   });
+  // What is left is arithmetic, not a constant. It used to be written as 0 on every
+  // closed task, and the join reads a zero balance as "the budget ran out before the
+  // work finished" - so a delivered order carried a caveat about money it never spent.
+  const spent = outcomes.reduce((sum, outcome) => sum + outcome.calls, 0);
   const budget = {
     total: task.budget.total,
-    spent: outcomes.reduce((sum, outcome) => sum + outcome.calls, 0),
-    remaining: 0,
+    spent,
+    remaining: Math.max(0, task.budget.total - spent),
   };
   const joined = joinTeamResults({ team, task: task.objective, outcomes, conflicts: [], budget });
   const stages: Stage[] = [routedStage(company, task.route, at)];

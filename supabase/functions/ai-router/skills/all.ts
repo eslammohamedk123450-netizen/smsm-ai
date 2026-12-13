@@ -17,6 +17,8 @@ import { MONTAGE_SKILLS } from "./families/montage.ts";
 import { CONTENT_SKILLS } from "./families/content.ts";
 import { SITE_SKILLS } from "./families/site.ts";
 import { GITHUB_SKILLS } from "./families/github.ts";
+import { CLOUDFLARE_SKILLS } from "./families/cloudflare.ts";
+import { SUPABASE_SKILLS } from "./families/supabase.ts";
 import { GMAIL_SKILL_SPECS } from "./gmail/family.ts";
 import { CALENDAR_SKILLS } from "./families/calendar.ts";
 import { DRIVE_SKILLS } from "./families/drive.ts";
@@ -50,6 +52,8 @@ const FAMILIES: SkillSpec[][] = [
   CONTENT_SKILLS,
   SITE_SKILLS,
   GITHUB_SKILLS,
+  CLOUDFLARE_SKILLS,
+  SUPABASE_SKILLS,
   GMAIL_SKILL_SPECS,
   CALENDAR_SKILLS,
   DRIVE_SKILLS,
