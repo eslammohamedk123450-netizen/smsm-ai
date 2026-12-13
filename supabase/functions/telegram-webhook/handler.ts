@@ -29,7 +29,7 @@ import type { SessionProvider } from "./session.ts";
 import { hearVoice } from "./voice_in.ts";
 import { NO_TOOL_WORDS } from "../_shared/tool_need.ts";
 import { OWNED_SENTENCES, PRESSURE_ANSWER } from "../_shared/turn_failure.ts";
-import { PLAIN_FAILURE, plainReply } from "../_shared/plumbing.ts";
+import { PLAIN_FAILURE, plainReply, stripControlBlocks } from "../_shared/plumbing.ts";
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
 import { speakAnswer, wantsVoice } from "./voice_out.ts";
 import type { ChatMessageRow, LinkRecord, TelegramStore } from "./store.ts";
@@ -812,7 +812,7 @@ export function createHandler(
   function forDelivery(text: string): string {
     // Two rules, in order: a sentence that talks about our machinery is replaced, and every link
     // that is not ours comes out. Both are the same functions the router uses.
-    return stripForeignLinks(plainReply(text), linkHosts);
+    return stripForeignLinks(plainReply(stripControlBlocks(text)), linkHosts);
   }
 
   /**

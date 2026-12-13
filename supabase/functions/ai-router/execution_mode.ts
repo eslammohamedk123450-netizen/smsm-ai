@@ -11,6 +11,8 @@ export interface ExecutionModeDecisionInput {
   internalBrainCall: boolean;
   /** The message asks for work a skill, a file or a connector has to do. */
   needsSkillWork?: boolean;
+  /** The message asks for a recording of the answer. It is answered in chat, and nothing else. */
+  voiceRequest?: boolean;
 }
 
 /**
@@ -21,6 +23,9 @@ export interface ExecutionModeDecisionInput {
  */
 export function resolveExecutionMode(input: ExecutionModeDecisionInput): ExecutionMode {
   if (input.requestedMode === "chat") return "chat";
+  // A request for a recording is answered in words. Routing it as a task made the task fail, and the
+  // failure was then spoken out loud, so this wins over every other reason to open the tool loop.
+  if (input.voiceRequest) return "chat";
   if (input.requestedMode !== "auto") return "agent";
   if (input.internalBrainCall) return "agent";
   if (input.hasConnectorRequest || input.hasAttachments || input.requiresLiveSearch) return "agent";
@@ -33,6 +38,8 @@ export interface PublicExecutionModeInput {
   requiresLiveSearch: boolean;
   /** The message asks for work a skill, a file or a connector has to do (see _shared/tool_need.ts). */
   needsSkillWork?: boolean;
+  /** The message asks for a recording of the answer. */
+  voiceRequest?: boolean;
 }
 
 /**
@@ -43,6 +50,7 @@ export interface PublicExecutionModeInput {
  */
 export function resolvePublicExecutionMode(input: PublicExecutionModeInput): ExecutionMode {
   if (input.requestedMode === "chat") return "chat";
+  if (input.voiceRequest) return "chat";
   // An explicit agent request is honoured whatever the triggers say: the caller is
   // asking for the tool loop, which is how the registered skills are reachable.
   // "auto" and a missing mode keep the tool gate below unchanged.
@@ -59,6 +67,7 @@ export function resolveRequestExecutionMode(input: ExecutionModeDecisionInput): 
   if (input.internalBrainCall) return resolveExecutionMode(input);
   return resolvePublicExecutionMode({
     requestedMode: input.requestedMode,
+    voiceRequest: input.voiceRequest,
     hasConnectorRequest: input.hasConnectorRequest,
     requiresLiveSearch: input.requiresLiveSearch,
     needsSkillWork: input.needsSkillWork,

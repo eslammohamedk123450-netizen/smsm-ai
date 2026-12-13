@@ -113,6 +113,28 @@ Deno.test("the internal Brain worker keeps its Agent path", () => {
   }
 });
 
+Deno.test("a request for a recording is answered in chat, whatever else is true", () => {
+  const base = {
+    requestedMode: "auto" as const,
+    intent: "simple_task" as const,
+    hasConnectorRequest: true,
+    hasAttachments: false,
+    requiresLiveSearch: false,
+    internalBrainCall: false,
+    needsSkillWork: true,
+  };
+  // On 13 Dec «ابعتيلي صوت» went to the tool loop, the loop failed, and the failure was spoken.
+  if (resolveExecutionMode({ ...base, voiceRequest: true }) !== "chat") {
+    throw new Error("a voice request must not open the tool loop");
+  }
+  if (resolveRequestExecutionMode({ ...base, voiceRequest: true }) !== "chat") {
+    throw new Error("the public path must agree with the internal one");
+  }
+  // And it does not change anything for an ordinary request.
+  if (resolveExecutionMode({ ...base, voiceRequest: false }) !== "agent") {
+    throw new Error("a request that needs a skill still runs as a task");
+  }
+});
 Deno.test("execution_mode: skill work on a public request enters the agent path", () => {
   // Chat is the only surface, so a request that needs a skill, a file or a
   // connector runs the tool loop even when the client sent no mode at all.

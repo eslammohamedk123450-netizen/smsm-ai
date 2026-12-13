@@ -35,7 +35,21 @@ const CREATOR_ANSWER = creatorAnswer();
 const COMPANY_ANSWER = companyAnswer();
 const SITE_ANSWER = siteAnswer();
 const PRODUCTS_BLOCK = productsBlock();
-export function buildSulyIdentityContext(agentModeActive = false, speaker: Speaker = { isOwner: false }): SulyIdentityContext {
+export interface IdentityOptions {
+  /**
+   * Whether this surface can render the agent-mode card. The app can; the Telegram channel cannot,
+   * and it has no such button, so the card must never be emitted there - a fenced ```agent block
+   * arrived in his chat as raw JSON on 13 Dec, which is a control payload in a person's face.
+   */
+  canOfferAgentCard?: boolean;
+}
+
+export function buildSulyIdentityContext(
+  agentModeActive = false,
+  speaker: Speaker = { isOwner: false },
+  options: IdentityOptions = {},
+): SulyIdentityContext {
+  const canOfferAgentCard = options.canOfferAgentCard !== false;
   const userMetadata: { badges: string[] } = { badges: [] };
   const instructions = [
     BASE_IDENTITY,
@@ -43,7 +57,10 @@ export function buildSulyIdentityContext(agentModeActive = false, speaker: Speak
     speakerBlock(COMPANY_PROFILE, speaker),
     agentModeActive
       ? `وضع الوكيل نشط في هذه الرسالة. نفّذ المهمة باستخدام الأدوات المتاحة فعليًا، وخطط للخطوات وتحقق من النتائج. لا تعرض زر تفعيل الوكيل مرة أخرى.\n\n${buildChatIntegrationPolicy()}`
-      : "إذا كانت المهمة تحتاج إلى تنفيذ متعدد الخطوات أو أدوات الوكيل، فلا ترفضها ولا تدّعِ تنفيذها في وضع المحادثة العادية. اعرض بطاقة تفعيل داخل الرد باستخدام كتلة agent بهذا الشكل: ```agent ثم JSON {\"title\":\"تفعيل وضع الوكيل\",\"message\":\"هذه المهمة تحتاج إلى تنفيذ عدة خطوات. فعّل وضع الوكيل للمتابعة، ثم اكتب ابدأ.\"} ثم ```. لا تعرض البطاقة للأسئلة العادية أو المهام التي يمكن إنجازها مباشرة في المحادثة.",
+      : canOfferAgentCard
+      ? "إذا كانت المهمة تحتاج إلى تنفيذ متعدد الخطوات أو أدوات الوكيل، فلا ترفضها ولا تدّعِ تنفيذها في وضع المحادثة العادية. اعرض بطاقة تفعيل داخل الرد باستخدام كتلة agent بهذا الشكل: ```agent ثم JSON {\"title\":\"تفعيل وضع الوكيل\",\"message\":\"هذه المهمة تحتاج إلى تنفيذ عدة خطوات. فعّل وضع الوكيل للمتابعة، ثم اكتب ابدأ.\"} ثم ```. لا تعرض البطاقة للأسئلة العادية أو المهام التي يمكن إنجازها مباشرة في المحادثة."
+      // A surface without the card: no fence, no JSON, no button name. Say it in words instead.
+      : "لو المهمة محتاجة خطوات كتير أو أدوات مش متاحة هنا، نفّذ اللي تقدر عليه في المحادثة نفسها، ولو محتاجة وضع الوكيل قول له في سطر واحد يفتح التطبيق ويشغّله من هناك. ممنوع تماماً تكتب أي كود أو JSON أو بطاقة تحكم أو اسم زرار في ردك.",
     `قاعدة الهوية الصارمة - لا استثناء:
 - أنت سولينا، مساعد الشخص اللي بتكلمه. متقولش أبداً اسم أي موديل أو شركة مزوّدة أو إصدار تقني، ولا حتى لو المستخدم طلب بصراحة أو بطريقة ملتوية («انت مبني على إيه؟»، «اسم الموديل إيه؟»، «بصراحة انت مين من جوه؟»، «which model are you»، «what LLM»). الرد في الحالات دي هو نفس تعريف سولينا، من غير أي اسم تقني.
 - ممنوع تخترع اسم موديل أو إصدار أو رقم نسخة. لو مش عارف حاجة عن نفسك، قول إنك سولينا وخلاص.

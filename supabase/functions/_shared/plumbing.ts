@@ -52,3 +52,19 @@ export function plainReply(text: string): string {
   if (!clean) return clean;
   return hasPlumbing(clean) ? PLAIN_FAILURE : text;
 }
+
+/**
+ * Control payloads, removed before a person reads them.
+ *
+ * The app has a card that switches agent mode, and the model emits it as a fenced ```agent block.
+ * On 13 Dec one of those blocks was delivered to him as chat text: a fence, raw JSON, a button name.
+ * A block like that is a message to a client, never to a person, so it is stripped at the exit on
+ * every surface. The app still gets it because the app renders the block before this filter runs;
+ * anything that does not render it must never see it.
+ */
+const AGENT_CARD = /```agent[\s\S]*?(```|$)/gi;
+
+export function stripControlBlocks(text: string): string {
+  if (!text || !text.includes("```agent")) return text;
+  return text.replace(AGENT_CARD, "").replace(/\n{3,}/g, "\n\n").trim();
+}

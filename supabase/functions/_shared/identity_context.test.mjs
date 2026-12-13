@@ -148,3 +148,13 @@ test("the component blocks the surface renders as cards are still asked for", ()
     assert.ok(prompt.includes("كتلة agent") || prompt.includes("وضع الوكيل نشط"), `agent=${agentMode}: the agent card is gone`);
   }
 });
+
+// 13 Dec 19:21: a fenced ```agent block reached his Telegram chat as raw JSON.
+test("a surface without the agent card is never told to emit one", () => {
+  const telegram = buildSulyIdentityContext(false, { isOwner: true, name: "Admin" }, { canOfferAgentCard: false });
+  const joined = JSON.stringify(telegram);
+  assert.equal(joined.includes("```agent"), false, "no card instruction on a surface with no card");
+  assert.equal(joined.includes("ممنوع تماماً"), true, "and a plain rule against any code or JSON");
+  const app = buildSulyIdentityContext(false, { isOwner: true, name: "Admin" });
+  assert.equal(JSON.stringify(app).includes("```agent"), true, "the app still gets the card it can render");
+});

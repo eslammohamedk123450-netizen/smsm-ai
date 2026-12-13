@@ -1,5 +1,5 @@
-import { hasPlumbing, PLAIN_FAILURE, plainReply } from "./plumbing.ts";
-import { assert, assertEquals } from "../telegram-webhook/test_support.ts";
+import { hasPlumbing, PLAIN_FAILURE, plainReply, stripControlBlocks } from "./plumbing.ts";
+import { assert, assertEquals, assertIncludes } from "../telegram-webhook/test_support.ts";
 
 /** The sentence he actually read at 18:49, written by the model, not by our constant. */
 const WHAT_HE_READ =
@@ -46,6 +46,18 @@ Deno.test("the plain sentence is honest and gives one way forward", () => {
   }
 });
 
+Deno.test("13 Dec 19:21: a control card never reaches a person", () => {
+  const leaked = 'حجز الطاولة محتاج خطوات.\n```agent {"title":"تفعيل وضع الوكيل","message":"فعّل وضع الوكيل."}```\nبعدها اكتب ابدأ.';
+  const clean = stripControlBlocks(leaked);
+  assert(!clean.includes("```"), "no fence survives");
+  assert(!clean.includes("تفعيل وضع الوكيل"), "no card payload survives");
+  assertIncludes(clean, "حجز الطاولة محتاج خطوات");
+  assertIncludes(clean, "بعدها اكتب ابدأ");
+  const unclosed = 'تمام.\n```agent {"title":"x"}';
+  assertEquals(stripControlBlocks(unclosed), "تمام.");
+  const plain = "الميعاد بكرة الساعة سبعة.";
+  assertEquals(stripControlBlocks(plain), plain);
+});
 Deno.test("a number that is only a price is not a status code", () => {
   const price = "الاشتراك 500 جنيه في الشهر، وبيتجدد كل أول شهر.";
   assertEquals(hasPlumbing(price), false, "a price is not a failure code");

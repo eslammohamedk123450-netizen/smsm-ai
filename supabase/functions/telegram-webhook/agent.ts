@@ -86,6 +86,8 @@ export function buildAgentBody(input: AgentInput): Record<string, unknown> {
     routing_mode: "auto",
     model_profile_key: "auto",
     execution_mode: input.executionMode ?? "auto",
+    // This channel has no agent-mode card, so the router must not be told to emit one.
+    surface: "telegram",
     stream: false,
   };
 }

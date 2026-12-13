@@ -29,21 +29,7 @@ export type VaultRpc = (
   args: Record<string, unknown>,
 ) => Promise<{ data: unknown; error: { message?: string } | null }>;
 
-/**
- * A voice request: a word for a recording, and a word for asking for one.
- *
- * Both are needed. «الصوت مش شغال» has the first and not the second and must stay a conversation
- * about the problem; «ابعتيلي صوت» and «قوليها بصوتك» have both and are a request.
- */
-const VOICE_WORD = /(صوت|صوتك|صوتي|صوتيه|صوتية|فويس|voice|vocal)/i;
-const ASKING_WORD =
-  /(ابعت|ابعتها|ابعتلي|ابعتلى|ابعتيه|عايز|عاوز|ممكن|قولي|قولى|قولها|قولها|سمعني|سمعنى|اتكلمي|send|say|read|speak)/i;
-
-export function wantsVoice(text: string): boolean {
-  const clean = text.trim();
-  if (!clean) return false;
-  return VOICE_WORD.test(clean) && ASKING_WORD.test(clean);
-}
+export { wantsVoice } from "../_shared/voice_request.ts";
 
 /** The provider's ceiling, with room for the sentence that is cut at the end. */
 export const MAX_SPOKEN_CHARS = Math.min(MAX_TTS_CHARS, 1400);

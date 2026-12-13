@@ -47,7 +47,8 @@ import { isConnectorApprovalBoundToRequest } from "../_shared/connector_approval
 import { buildPlannerIntegrationPolicy, classifyIntegrationRequest, evaluateIntegrationGate, type IntegrationKey } from "../_shared/integration_policy.ts";
 import { connectReply, freshSiteConnectLink, notConnectedTurnReply } from "../_shared/connect_link.ts";
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
-import { plainReply } from "../_shared/plumbing.ts";
+import { plainReply, stripControlBlocks } from "../_shared/plumbing.ts";
+import { wantsVoice } from "../_shared/voice_request.ts";
 import { lookupQuickReply, storeQuickReply } from "../_shared/quick_replies_cache.ts";
 import {
   buildWorkerBrief,
@@ -367,7 +368,7 @@ function withoutForeignLinks(body: unknown): unknown {
       return [];
     }
   })();
-  const clean = stripForeignLinks(plainReply(message.content), storageHost);
+  const clean = stripForeignLinks(plainReply(stripControlBlocks(message.content)), storageHost);
   if (clean === message.content) return body;
   return {
     ...record,
@@ -1375,6 +1376,9 @@ async function handleRequest(req: Request): Promise<Response> {
     // Chat is the only surface now, so the router decides per message whether the
     // tool loop is needed at all instead of the client asking for a mode.
     needsSkillWork: needsToolWork(latestUserMessage),
+    // A request for a recording is answered in chat: the same test the channel uses to decide it
+    // will speak the reply decides that the reply must come from here.
+    voiceRequest: wantsVoice(latestUserMessage),
   });
   // Plain chat is not the agent with fewer tools: it has none. The loop below is never entered and
   // no tool list is sent, so a feature that exists only as a tool is invisible here and the model
@@ -1412,7 +1416,14 @@ async function handleRequest(req: Request): Promise<Response> {
   // places: the identity block below, and the answer to "انت مين؟" further down. A person who
   // named his agent hears that name; a person who did not gets plain Solina, exactly as before.
   const agentPersona = await loadAgentPersona(supabase, user.id);
-  const identityContext = buildSulyIdentityContext(executionMode === "agent", { isOwner: speakerIsOwner, name: profile.full_name ?? null });
+  // The Telegram channel has no agent-mode button, so it never gets the card instruction: the block
+  // it produces is a message to a client and reached him as raw JSON once already.
+  const surface = typeof body.surface === "string" ? body.surface : "app";
+  const identityContext = buildSulyIdentityContext(
+    executionMode === "agent",
+    { isOwner: speakerIsOwner, name: profile.full_name ?? null },
+    { canOfferAgentCard: surface !== "telegram" },
+  );
   const userMetadata = identityContext.userMetadata;
   // The persona block goes after the identity rules, never instead of them: it changes what the
   // agent is called and how it talks, and the product's own rules stay where they are.
@@ -4633,7 +4644,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           };
         } catch (error) {
           console.error("Agent connector operation failed:", error instanceof Error ? error.message : String(error));
-          operationalReply = `تعذر إكمال الطلب على ${connectorWords(toolkit)} بسبب خطأ في خدمة التكامل. مش هأأكد إن العملية نجحت؛ تحقق من صفحة التكاملات ثم أعد المحاولة.`;
+          // Connected, but the call failed: say exactly that. "خدمة التكامل" is our machinery, and
+          // the old sentence also denied the connection the status block reports two turns later.
+          operationalReply = `${connectorWords(toolkit)} مربوط، بس مش قادر أوصل دلوقتي. جرّب تاني بعد شوية، ولو اتكرر قوللي.`;
           return { status: "failed", reason: "connector_operational_error" };
         }
       }

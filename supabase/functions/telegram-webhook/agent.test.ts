@@ -61,6 +61,7 @@ Deno.test("the request body is the app's chat request, field for field", () => {
     "request_id",
     "routing_mode",
     "stream",
+    "surface",
     "user_message_id",
   ]);
   assertEquals(body.execution_mode, "auto");
