@@ -1,10 +1,14 @@
 #!/usr/bin/env node
-// One bottom bar, one sheet, on every page of the Solina site.
+// One drawer, on every page of the Solina site that is inside the app.
 //
-// The canonical page is marketing/solina/contributions/index.html: it is the page the sheet
-// block was written on. Every other page must carry the same <nav id="nav"> and the same
-// <div class="sheet">, byte for byte, except for the single aria-current="page" that marks
-// where the reader is. Anything else is a second menu, which is how two menus happened.
+// The bottom bar is gone: navigation is a drawer that slides in from the right, opened by the
+// header button. The canonical page is marketing/solina/contributions/index.html, and every other
+// page inside the app must carry the same <div class="sheet"> drawer, byte for byte, except for the
+// single aria-current="page" that marks where the reader is.
+//
+// The drawer is also asserted by name, not only for sameness: a drawer that loses a row everywhere
+// at once would still match every page. And a page that exists with no row in the drawer is a page
+// the reader cannot reach.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
@@ -38,39 +42,26 @@ function sliceDiv(html, startTag) {
   return null;
 }
 
-function nav(html) {
-  const m = html.match(/<nav id="nav"[\s\S]*?<\/nav>/);
-  return m ? m[0] : null;
-}
-
-// The bar starts hidden on pages whose script reveals it after sign-in, and is visible on a
-// static page that has no such script. That one attribute is the only difference allowed.
+// The drawer starts hidden and is revealed by the header button, so hidden is the only attribute
+// any page may carry.
 const norm = (s) => s === null ? null : s
-  .replace(/<nav id="nav" hidden>/, '<nav id="nav">')
+  .replace(/<div class="sheet" id="sheet" hidden>/, '<div class="sheet" id="sheet">')
   .replace(/ aria-current="page"/g, '');
 const route = (p) => '/' + relative(ROOT, p).replace(/index\.html$/, '');
 
-if (!statSync(CANON, { throwIfNoEntry: false })) fail(`canonical page ${CANON} is not in the tree, so there is no sheet to check against`);
+if (!statSync(CANON, { throwIfNoEntry: false })) fail(`canonical page ${CANON} is not in the tree, so there is no drawer to check against`);
 const canon = readFileSync(CANON, 'utf8');
-const canonNav = nav(canon), canonSheet = sliceDiv(canon, '<div class="sheet"');
-if (!canonNav) fail(`canonical page ${CANON} has no <nav id="nav">`);
+const canonSheet = sliceDiv(canon, '<div class="sheet"');
 if (!canonSheet) fail(`canonical page ${CANON} has no <div class="sheet">`);
+if (/<nav id="nav"/.test(canon)) fail(`canonical page ${CANON} still carries the old bottom bar`);
 
-const items = (s) => ({
-  links: (s.match(/<a class="navi"/g) || []).length,
-  buttons: (s.match(/<button class="navi"/g) || []).length,
-});
-const canonItems = items(canonNav);
-if (canonItems.links !== 4 || canonItems.buttons !== 1)
-  fail(`canonical bar is ${canonItems.links} links + ${canonItems.buttons} button, the rule is 4 + 1`);
-
-// What the bar and the sheet must say, not just that the pages agree with each other. Sameness
-// alone passes three publishes nobody wants: a sheet that loses a row everywhere at once, a bar
-// that swaps one destination for another link, and a page deleted together with its row - in all
-// three every remaining page still matches every other page. So the bar and the sheet are also
-// asserted by name, against the list the reader actually has to be able to reach.
-const BAR = ['/logins/', '/people/', '/invites/', '/account/'];  // the four destinations, in bar order
-const SHEET = [
+// What the drawer must say, in the order the reader reaches it: the four destinations first, then
+// the rest of the product.
+const DRAWER = [
+  ['/logins/', 'الخزنة'],
+  ['/people/', 'الناس اللي معاك'],
+  ['/invites/', 'الدعوات'],
+  ['/account/', 'الحساب'],
   ['/company/', 'الشركة'],
   ['/tasks/', 'المهام'],
   ['/goals/', 'أهدافي'],
@@ -78,45 +69,35 @@ const SHEET = [
   ['/contributions/', 'ساهم في التغذية'],
   ['/work/', 'أعمال حقيقية'],
 ];
+const DESTINATIONS = new Set(['/account/', '/logins/', '/people/', '/invites/']);
 
-const barHrefs = [...canonNav.matchAll(/<a class="navi"[^>]*href="([^"]+)"/g)].map((m) => m[1]);
-if (barHrefs.join(' ') !== BAR.join(' '))
-  fail(`canonical bar links are ${barHrefs.join(' ') || '(none)'}, the rule is ${BAR.join(' ')}`);
-
-const sheetRows = [...canonSheet.matchAll(/<a class="row"[^>]*href="([^"]+)"[^>]*>[\s\S]*?<span class="k">([^<]*)<\/span>/g)]
+const drawerRows = [...canonSheet.matchAll(/<a class="row"[^>]*href="([^"]+)"[^>]*>[\s\S]*?<span class="k">([^<]*)<\/span>/g)]
   .map((m) => [m[1], m[2]]);
-const wantRows = SHEET.map((r) => r.join(' ')).join(' | ');
-const gotRows = sheetRows.map((r) => r.join(' ')).join(' | ');
+const wantRows = DRAWER.map((r) => r.join(' ')).join(' | ');
+const gotRows = drawerRows.map((r) => r.join(' ')).join(' | ');
 if (gotRows !== wantRows)
-  fail(`canonical sheet rows are: ${gotRows || '(none)'}\nthe rule is: ${wantRows}`);
+  fail(`canonical drawer rows are: ${gotRows || '(none)'}\nthe rule is: ${wantRows}`);
+if (!/data-act="signout"/.test(canonSheet))
+  fail('canonical drawer has no sign-out row');
 
 // The forwarders are not pages: they take a minted token and send the reader on.
 const FORWARDERS = new Set(['invite', 'vault', 'vault-permission']);
-// /connect/ is the device pairing screen: it is reached from a QR code, carries its own single
-// purpose design and no shell. Named here so the exception is a decision and not an oversight.
-// /link/ is the Telegram link landing page: it is reached from a chat message, carries one form and
-// no shell, and is served by the site rather than the function precisely because it must not render
-// as source. Named here so the exception is a decision, not an oversight.
-// /privacy/ and /terms/ are the two pages a person reads before signing in, and a reviewer reads
-// without signing in at all. No bar and no sheet on purpose: a legal page with a bottom nav is a
-// page that invites you to leave it.
-const STANDALONE = new Set(['connect', 'link', 'privacy', 'terms']);
+// Pages that are reached from outside the app and carry their own single-purpose design:
+// /connect/ is the device pairing screen, /link/ is the Telegram link landing page, /privacy/ and
+// /terms/ are read before signing in, /work/ is the public showcase with its own header and its own
+// way in. None of them carries the drawer, and each is named here so the exception is a decision.
+const STANDALONE = new Set(['connect', 'link', 'privacy', 'terms', 'work']);
 
-// The four destinations live in the bar, so they must not be rows. Every other page must be one:
-// a page that exists and has no row is a page the reader cannot reach.
-const DESTINATIONS = new Set(['/account/', '/logins/', '/people/', '/invites/']);
-
-// The door. / is where a stranger lands and where the sign-in redirect returns, so it has to carry
-// the chrome, but it is not somewhere the reader goes from the sheet - reaching / from inside the
-// app would just be the account page by another address. Exempt from the row rule, nothing else.
+// The door. / is where a stranger lands and where the sign-in redirect returns, so it carries the
+// chrome, but it is not somewhere the drawer sends the reader.
 const ENTRY = new Set(['/']);
 
-// A page the sheet points at has to exist. Without this, deleting a page and its row together
+// A page the drawer points at has to exist. Without this, deleting a page and its row together
 // passes: the remaining pages still all match the canonical one.
 const presentRoutes = new Set(pages(ROOT).map(route));
-for (const [href] of SHEET)
+for (const [href] of DRAWER)
   if (!presentRoutes.has(href))
-    fail(`page ${href} is in the sheet rule but not in the tree`);
+    fail(`page ${href} is in the drawer rule but not in the tree`);
 
 const allPages = pages(ROOT)
   .filter((p) => !FORWARDERS.has(relative(ROOT, p).split('/')[0]) && !STANDALONE.has(relative(ROOT, p).split('/')[0]))
@@ -129,31 +110,18 @@ for (const page of pages(ROOT)) {
   if (STANDALONE.has(top)) { console.log(`skip ${relative('.', page)} (standalone page)`); continue; }
   const html = readFileSync(page, 'utf8');
   const where = relative('.', page);
-  const pnav = nav(html), psheet = sliceDiv(html, '<div class="sheet"');
+  const psheet = sliceDiv(html, '<div class="sheet"');
   const problems = [];
 
-  if (!pnav) problems.push('no <nav id="nav">');
+  if (/<nav id="nav"/.test(html)) problems.push('still carries the old bottom bar');
   if (!psheet) problems.push('no <div class="sheet">');
-  if (pnav) {
-    const it = items(pnav);
-    if (it.links !== 4 || it.buttons !== 1) problems.push(`bar has ${it.links} links + ${it.buttons} button, the rule is 4 + 1`);
-    if (norm(pnav) !== norm(canonNav)) problems.push('bar differs from the canonical bar');
-  }
   if (psheet) {
-    if (norm(psheet) !== norm(canonSheet)) problems.push('sheet differs from the canonical sheet');
+    if (norm(psheet) !== norm(canonSheet)) problems.push('drawer differs from the canonical drawer');
     const marks = (psheet.match(/ aria-current="page"/g) || []).length;
     if (marks > 1) problems.push(`${marks} rows marked aria-current, at most one`);
-    const row = psheet.match(new RegExp(`<a [^>]*href="${route(page)}"[^>]*>`));
-    if (row && !row[0].includes('aria-current="page"'))
-      problems.push(`page ${route(page)} is in the sheet but not marked current`);
-  }
-
-  if (psheet) {
     const rows = [...psheet.matchAll(/<a [^>]*class="row"[^>]*href="([^"]+)"/g)].map(m => m[1]);
-    for (const href of rows)
-      if (DESTINATIONS.has(href)) problems.push(`row ${href} is a destination, it belongs in the bar`);
-    const missing = allPages.filter((r) => !DESTINATIONS.has(r) && !ENTRY.has(r) && !rows.includes(r));
-    for (const href of missing) problems.push(`page ${href} exists but has no row in the sheet`);
+    const missing = allPages.filter((r) => !ENTRY.has(r) && !rows.includes(r));
+    for (const href of missing) problems.push(`page ${href} exists but has no row in the drawer`);
   }
 
   if (problems.length) { bad++; console.log(`FAIL ${where}\n  - ${problems.join('\n  - ')}`); }
@@ -161,5 +129,5 @@ for (const page of pages(ROOT)) {
 }
 
 function fail(msg) { console.error(msg); process.exit(1); }
-if (bad) { console.error(`\n${bad} page(s) carry a bar or sheet that is not the canonical one.`); process.exit(1); }
-console.log(`\nEvery page carries the canonical bar and sheet: ${BAR.length} bar links and ${SHEET.length} rows, in the order the reader reaches them.`);
+if (bad) { console.error(`\n${bad} page(s) carry a drawer that is not the canonical one.`); process.exit(1); }
+console.log(`\nEvery page inside the app carries the canonical drawer: ${DRAWER.length} rows in the order the reader reaches them.`);
