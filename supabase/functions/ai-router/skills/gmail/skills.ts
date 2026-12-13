@@ -17,15 +17,22 @@ const COMPOSE_PROPS = {
   cc: strList("Optional cc addresses."),
 };
 
+/** A planner may hand over one address as a string even where the schema asks for a list. Both are
+ *  accepted here: the alternative is a crash inside the executor on an input the skill itself passed
+ *  validation, which is the one failure a person sees as the bot breaking rather than refusing. */
+const asList = (value: unknown): string[] =>
+  Array.isArray(value) ? value.map(clean).filter(Boolean) : clean(value) ? [clean(value)] : [];
+
 function composeArguments(input: Record<string, unknown>): Record<string, unknown> {
+  const to = asList(input.to);
   const args: Record<string, unknown> = {
-    recipient_email: clean((input.to as unknown[])[0]),
+    recipient_email: to[0] ?? "",
     subject: clean(input.subject),
     body: clean(input.body),
   };
-  const rest = (input.to as unknown[]).slice(1).map(clean).filter(Boolean);
+  const rest = to.slice(1);
   if (rest.length) args.extra_recipients = rest;
-  const cc = Array.isArray(input.cc) ? input.cc.map(clean).filter(Boolean) : [];
+  const cc = asList(input.cc);
   if (cc.length) args.cc = cc;
   return args;
 }
