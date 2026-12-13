@@ -11,6 +11,7 @@
  */
 
 import type { MemberOutcomeStatus, TeamMember } from "../agent_team/types.ts";
+import type { Employee } from "./hiring.ts";
 
 export type DepartmentKey =
   | "marketing"
@@ -68,6 +69,12 @@ export type Company = {
   /** Who keeps two departments off the same sentence. */
   coordinator: CompanyOfficer;
   departments: Department[];
+  /**
+   * The people who sit at the desks. Absent on a company made before hiring
+   * existed, which is why every reader goes through `employeesOf` rather than
+   * touching the field.
+   */
+  employees?: Employee[];
   /** What the company may spend in a day before it stops. Absent means the default. */
   dailyCap?: number;
   createdAt: string;

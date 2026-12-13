@@ -26,6 +26,7 @@ import type { AssignmentRow, OrderRow } from "../supabase/functions/_shared/comp
 import { buildDailyReport } from "../supabase/functions/_shared/company/report.ts";
 import { normalizedTime, resumeSchedule, stopSchedule } from "../supabase/functions/_shared/company/schedules.ts";
 import type { CompanySchedule } from "../supabase/functions/_shared/company/schedules.ts";
+import { addEmployeeSkill, hireEmployee, suggestEmployees } from "../supabase/functions/_shared/company/hiring.ts";
 import { runCompanyTask } from "../supabase/functions/_shared/company/run.ts";
 import type { CompanyRunDeps } from "../supabase/functions/_shared/company/run.ts";
 import { createMemoryBoard } from "../supabase/functions/_shared/agent_team/board.ts";
@@ -297,6 +298,45 @@ async function api(request: Request): Promise<Response> {
     return json({ company });
   }
 
+  if (body.action === "hiring.suggest") {
+    const world = (typeof body.companyId === "string" && body.companyId ? worlds.get(body.companyId) : current()) ?? null;
+    if (!world) return json({ error: "اعمل الشركة الأول." }, 400);
+    try {
+      const suggestions = suggestEmployees(world.company, {
+        departmentKey: String(body.departmentKey ?? "") as never,
+        count: typeof body.count === "number" ? body.count : 1,
+      });
+      return json({ suggestions });
+    } catch (error) {
+      return json({ error: (error as Error).message }, 400);
+    }
+  }
+
+  if (body.action === "hiring.hire") {
+    const world = (typeof body.companyId === "string" && body.companyId ? worlds.get(body.companyId) : current()) ?? null;
+    if (!world) return json({ error: "اعمل الشركة الأول." }, 400);
+    try {
+      world.company = hireEmployee(world.company, { employee: (body.employee ?? {}) as never });
+      return json({ company: world.company });
+    } catch (error) {
+      return json({ error: (error as Error).message }, 400);
+    }
+  }
+
+  if (body.action === "hiring.skill") {
+    const world = (typeof body.companyId === "string" && body.companyId ? worlds.get(body.companyId) : current()) ?? null;
+    if (!world) return json({ error: "اعمل الشركة الأول." }, 400);
+    try {
+      world.company = addEmployeeSkill(world.company, {
+        employeeId: String(body.employeeId ?? ""),
+        skill: String(body.skill ?? ""),
+      });
+      return json({ company: world.company });
+    } catch (error) {
+      return json({ error: (error as Error).message }, 400);
+    }
+  }
+
   if (body.action === "schedule.create") {
     const world = (typeof body.companyId === "string" && body.companyId ? worlds.get(body.companyId) : current()) ?? null;
     if (!world) return json({ error: "اعمل الشركة الأول." }, 400);
@@ -409,6 +449,12 @@ async function seed(): Promise<void> {
     worlds.get(cafe.id)?.tasks.unshift(task);
     recordTask(cafe, task);
   }
+  // One person hired at the cafe, so the section shows somebody on the payroll
+  // next to somebody still only suggested.
+  const [cafeOffer] = suggestEmployees(cafe, { departmentKey: "marketing", count: 1 });
+  const cafeWorld = worlds.get(cafe.id);
+  if (cafeWorld) cafeWorld.company = hireEmployee(cafeWorld.company, { employee: cafeOffer });
+
   const now = new Date().toISOString();
   clocks.set(cafe.id, [
     {

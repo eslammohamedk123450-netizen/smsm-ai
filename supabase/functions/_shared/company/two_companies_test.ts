@@ -24,6 +24,7 @@ import type { CompanyStore } from "./handler.ts";
 import { buildCompany } from "./roster.ts";
 import { buildDailyReport } from "./report.ts";
 import { companyToolScopes } from "./roster.ts";
+import { hireEmployee, hiredIn, suggestEmployees } from "./hiring.ts";
 import { DEFAULT_DAILY_CAP_CREDITS, capRefusal, spendState } from "./spend.ts";
 import { occurrenceKeyFor, stopSchedule } from "./schedules.ts";
 import type { CompanySchedule } from "./schedules.ts";
@@ -185,9 +186,37 @@ export async function runFixture() {
     }
   }
 
+  // --- one hire each: a person, not a diagram -----------------------------
+  // The suggested names come from the company's own roster, so the two
+  // companies cannot be offered the same person as their own hire.
+  // The cafe hires the name it was offered; the studio hires a person he typed
+  // himself, which is the other way in.
+  const [cafeOffer] = suggestEmployees(cafe, { departmentKey: "marketing", count: 1, at: AT });
+  const cafeHired = hireEmployee(cafe, { employee: cafeOffer, at: AT });
+  const studioHired = hireEmployee(studio, {
+    employee: { name: "مريم", role: "مصمم جرافيك", departmentKey: "design", skills: ["design.social_post"] },
+    at: AT,
+  });
+  w.companies = w.companies.map((row) => (row.id === cafe.id ? cafeHired : row.id === studio.id ? studioHired : row));
+  const cafeNow = w.companies.find((row) => row.id === cafe.id)!;
+  const studioNow = w.companies.find((row) => row.id === studio.id)!;
+  assert(hiredIn(cafeNow).length === 1 && hiredIn(studioNow).length === 1, "a company did not keep its hire");
+  assert(hiredIn(cafeNow)[0].id !== hiredIn(studioNow)[0].id, "the two companies share an employee row");
+  assert(hiredIn(cafeNow)[0].departmentKey === "marketing", "the cafe's hire is not in the desk it was for");
+  assert(hiredIn(studioNow)[0].departmentKey === "design", "the studio's hire is not in the desk it was for");
+  // The brief for the cafe's marketing desk names the person he hired; the
+  // studio's marketing desk has nobody hired, so it still addresses the lead.
+  const cafeBrief = partObjective(cafeNow, "marketing", "اعمل خطة تسويق");
+  const studioBrief = partObjective(studioNow, "marketing", "اعمل خطة تسويق");
+  assert(cafeBrief.includes(hiredIn(cafeNow)[0].name), "the cafe's brief does not name its hire");
+  assert(!studioBrief.includes(hiredIn(cafeNow)[0].name), "the studio's brief names the cafe's hire");
+  assert(studioBrief.includes(studioNow.departments.find((d) => d.key === "marketing")!.agentName),
+    "the studio's marketing desk should still address its lead, since nobody is hired there");
+  assert(!cafeBrief.includes(studioNow.name), "the cafe's brief mentions the studio");
+
   // --- one order each, queued and then worked from recorded actions --------
-  const cafeOrder = await send(w, { action: "task", companyId: cafe.id, objective: "اعمل خطة تسويق للشهر الجاي" });
-  const studioOrder = await send(w, { action: "task", companyId: studio.id, objective: "صمم لوجو وهوية بصرية" });
+  const cafeOrder = await send(w, { action: "task", companyId: cafeNow.id, objective: "اعمل خطة تسويق للشهر الجاي" });
+  const studioOrder = await send(w, { action: "task", companyId: studioNow.id, objective: "صمم لوجو وهوية بصرية" });
   assert(cafeOrder.status === 202 && studioOrder.status === 202, "an order was not queued");
   assert(w.ranInline === 0, "a department ran inside the request instead of being queued");
   assert(w.parts.length === 2, `the queue was given ${w.parts.length} parts for two orders`);

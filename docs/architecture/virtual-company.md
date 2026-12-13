@@ -60,7 +60,7 @@ Not real yet, and not hidden behind the page:
   decides: the page puts the objective back in the box for an edit and a resend.
   Automatic revision (only the departments whose part was refused) is the next
   step, and it belongs in `agent_team` where the review rounds live.
-- **The switcher and the clock are built but not published.** One row above the org: his
+- **The switcher, the clock and hiring are built but not published.** One row above the org: his
   companies as pills, the one he is in marked, and "+ شركة جديدة" opening the
   same create form he already knows with a way back. A person with one company
   sees the same row with one pill, so the screen does not change shape the day
@@ -244,9 +244,38 @@ empty reason in his words. "شغّله تاني" clears the reason, because a ru
 schedule has none. Adding one takes an objective and a time, and the time is
 read the way he types it (20:00, 8:05 PM).
 
+## Hiring: the people at the desks
+
+The roster gives every department a lead. That is the org, not the staff: he
+asked to say how many people he needs and what for, be offered names, roles and
+skills, pick, and hire - and to add people and skills himself afterwards.
+
+- A hire is an `Employee` inside a department: name, role, department, skills,
+  `status` (`suggested` until hired), and when. It lives on the company's own
+  roster (`companies.roster.employees`), so a person can never be read or reached
+  from another company, and hiring never touches the departments: the lead stays
+  the lead, routing still lands on a department.
+- `suggestEmployees` is deterministic on (company, department, index), so the
+  same request offers the same people. It never offers a name the company
+  already uses for its manager, reviewer, coordinator or a department lead -
+  a hire called سلمى in a company whose marketing lead is سلمى makes "who did
+  this" unanswerable.
+- `partObjective` names the person doing the part once one is hired: "إنت هبة،
+  مسؤول محتوى في التسويق عند سلمى، في بيت القهوة". With nobody hired it still
+  addresses the lead, because that is who actually writes the part.
+- `addEmployeeSkill` adds one skill to a hire, and refuses an employee id that is
+  not in this company.
+
+Honest limits: the skills on an employee are recorded, not a permission
+boundary - a department's tool scopes still come from the roster, so hiring
+someone does not widen what the company can reach. There is no payroll, no
+per-person cost, and no per-person history yet; the day book still credits the
+desk.
+
 ## The shapes
 
-    Company  { id, name, field, sector, manager, reviewer, coordinator, departments[9] }
+    Company  { id, name, field, sector, manager, reviewer, coordinator, departments[9], employees?[] }
+    Employee { id, name, role, departmentKey, skills[], status: suggested|hired, hiredAt }
     Department { key, name, agentName, owns, persona, skills[], toolScopes[], keywords[] }
     RouteDecision { departmentKeys[], triage, reason, confidence, considered[] }
     CompanyTaskResult { id, objective, route, status, stages[], work[], answer, review, caveat, budget }
@@ -268,6 +297,9 @@ tool the company does not have is refused before any call is spent.
     { action: "schedule.create", companyId, objective, atTime } -> { schedule }
     { action: "schedule.stop", companyId, scheduleId, reason }  -> { schedule } | 400 with the refusal
     { action: "schedule.resume", companyId, scheduleId }        -> { resumed }
+    { action: "hiring.suggest", companyId, departmentKey, count } -> { suggestions }
+    { action: "hiring.hire", companyId, employee }               -> { company }
+    { action: "hiring.skill", companyId, employeeId, skill }     -> { company }
 
 `companyId` is optional everywhere: without it the handler opens the company he
 touched last, which is what the page shows today. With it, every read and write
@@ -376,7 +408,10 @@ book that was recorded - all in memory, with scripted departments, so nothing is
 fetched and nothing is spent.
 
 It is one test on purpose, because it is one property: two companies stay apart
-across hires, tasks, permissions, spend and the report. The cafe's report carries
+across hires, tasks, permissions, spend and the report. Each company hires its
+own person - the cafe takes the name it was offered, the studio takes one he
+typed - and the brief for a desk with a hire names that person while a desk
+without one still names its lead. The cafe's report carries
 the cafe's order and not the studio's, the studio's carries its own, the
 retried occurrence leaves one order rather than two, a company at its cap queues
 nothing while the other still sends, and no department ran inside a request.

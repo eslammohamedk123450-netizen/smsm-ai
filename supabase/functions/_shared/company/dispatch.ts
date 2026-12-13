@@ -16,6 +16,7 @@ import { joinTeamResults } from "../agent_team/team_run.ts";
 import type { MemberOutcome } from "../agent_team/types.ts";
 import { departmentOf } from "./roster.ts";
 import { orderCost } from "./spend.ts";
+import { employeeFor } from "./hiring.ts";
 import { closeCompanyTask, routedStage } from "./run.ts";
 import { companyTeamFor } from "./team.ts";
 import type { Company, CompanyTaskResult, DepartmentKey, Stage } from "./types.ts";
@@ -40,8 +41,15 @@ export type QueuedPart = {
  */
 export function partObjective(company: Company, departmentKey: DepartmentKey, objective: string): string {
   const department = departmentOf(company, departmentKey);
+  // The desk is the lead's, but the person doing the part is whoever he hired
+  // for it: a brief that names the wrong person is a brief he cannot hold
+  // anyone to.
+  const hire = employeeFor(company, departmentKey);
+  const who = hire
+    ? `إنت ${hire.name}، ${hire.role} في ${department.name} عند ${department.agentName}، في ${company.name}، شركة في مجال ${company.field}.`
+    : `إنت ${department.agentName}، ${department.name} في ${company.name}، شركة في مجال ${company.field}.`;
   return [
-    `إنت ${department.agentName}، ${department.name} في ${company.name}، شركة في مجال ${company.field}.`,
+    who,
     `شغلك: ${department.owns}`,
     `شخصيتك: ${department.persona}`,
     `المهمة اللي جاية من ${company.manager.name}: ${objective.trim()}`,

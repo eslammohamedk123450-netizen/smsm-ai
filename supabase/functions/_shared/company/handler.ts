@@ -27,6 +27,8 @@ import { routeCompanyTask } from "./routing.ts";
 import { runCompanyTask } from "./run.ts";
 import { orderCost, spendRefusal, spendState } from "./spend.ts";
 import { normalizedTime } from "./schedules.ts";
+import { addEmployeeSkill, hireEmployee, suggestEmployees } from "./hiring.ts";
+import type { Employee } from "./hiring.ts";
 import type { CompanySchedule } from "./schedules.ts";
 import type { SpendState } from "./spend.ts";
 import type { Company, CompanyTaskResult } from "./types.ts";
@@ -224,6 +226,54 @@ export async function handleCompanyRequest(input: {
     return { status: 200, body: { task } };
   }
 
+  if (action === "hiring.suggest") {
+    const company = await store.loadCompany(userId, requestedCompanyId || undefined);
+    if (!company) return fail(409, "اعمل الشركة الأول، وبعدها وظّف.");
+    try {
+      const suggestions = suggestEmployees(company, {
+        departmentKey: String(body.departmentKey ?? "") as never,
+        count: typeof body.count === "number" ? body.count : 1,
+        at: clock(),
+      });
+      return { status: 200, body: { suggestions } };
+    } catch (error) {
+      if (error instanceof CompanyInputError) return fail(400, error.message);
+      throw error;
+    }
+  }
+
+  if (action === "hiring.hire") {
+    const company = await store.loadCompany(userId, requestedCompanyId || undefined);
+    if (!company) return fail(409, "اعمل الشركة الأول، وبعدها وظّف.");
+    try {
+      const employee = body.employee as Partial<Employee> | undefined;
+      const hired = hireEmployee(company, { employee: employee ?? {}, at: clock() });
+      // The hire is saved on the company row it belongs to, so it can never be
+      // read or reached from another company.
+      const saved = await store.saveCompany(userId, hired);
+      return { status: 200, body: { company: saved } };
+    } catch (error) {
+      if (error instanceof CompanyInputError) return fail(400, error.message);
+      throw error;
+    }
+  }
+
+  if (action === "hiring.skill") {
+    const company = await store.loadCompany(userId, requestedCompanyId || undefined);
+    if (!company) return fail(409, "اعمل الشركة الأول، وبعدها وظّف.");
+    try {
+      const updated = addEmployeeSkill(company, {
+        employeeId: String(body.employeeId ?? ""),
+        skill: String(body.skill ?? ""),
+      });
+      const saved = await store.saveCompany(userId, updated);
+      return { status: 200, body: { company: saved } };
+    } catch (error) {
+      if (error instanceof CompanyInputError) return fail(400, error.message);
+      throw error;
+    }
+  }
+
   if (action === "schedule.create") {
     const company = await store.loadCompany(userId, requestedCompanyId || undefined);
     if (!company) return fail(409, "اعمل الشركة الأول، وبعدها حدد ميعاد.");
@@ -278,5 +328,5 @@ export async function handleCompanyRequest(input: {
     return { status: 200, body: { resumed: scheduleId } };
   }
 
-  return fail(400, "action غير معروف. المتاح: create, companies, state, task, schedule.create, schedule.stop, schedule.resume.");
+  return fail(400, "action غير معروف. المتاح: create, companies, state, task, hiring.suggest, hiring.hire, hiring.skill, schedule.create, schedule.stop, schedule.resume.");
 }

@@ -4,6 +4,7 @@ import type { CompanyStore, DepartmentRunner } from "./handler.ts";
 import { DEFAULT_DAILY_CAP_CREDITS } from "./spend.ts";
 import { resumeSchedule, stopSchedule } from "./schedules.ts";
 import type { CompanySchedule } from "./schedules.ts";
+import { hiredIn } from "./hiring.ts";
 import type { Company, CompanyTaskResult } from "./types.ts";
 
 /**
@@ -446,4 +447,64 @@ Deno.test("one company cannot stop the other company's schedule", async () => {
     body: { action: "state", companyId: cafe.id }, userId: "user-1", store, runDepartment: runner, schedules,
   });
   assert((state.body.schedules as CompanySchedule[])[0].status === "active", "the cafe's schedule was stopped from the studio");
+});
+
+Deno.test("hiring: suggestions come for the desk he named, and a desk that does not exist is refused", async () => {
+  const store = memoryStore();
+  const company = await createCompany(store);
+  const good = await handleCompanyRequest({
+    body: { action: "hiring.suggest", companyId: company.id, departmentKey: "design", count: 2 },
+    userId: "user-1", store, runDepartment: runner,
+  });
+  assert(good.status === 200, `expected 200, got ${good.status}`);
+  const suggestions = good.body.suggestions as Array<{ departmentKey: string; name: string }>;
+  assert(suggestions.length === 2, `asked for 2, got ${suggestions.length}`);
+  assert(suggestions.every((person) => person.departmentKey === "design"), "a suggestion left the desk it was asked for");
+
+  const bad = await handleCompanyRequest({
+    body: { action: "hiring.suggest", companyId: company.id, departmentKey: "kitchen" },
+    userId: "user-1", store, runDepartment: runner,
+  });
+  assert(bad.status === 400, `an unknown desk was accepted: ${bad.status}`);
+});
+
+Deno.test("hiring: a hire is saved on his company, and the other company never sees it", async () => {
+  const store = memoryStore();
+  const cafe = await createCompany(store, "بيت القهوة", "كافيه");
+  const studio = await createCompany(store, "استوديو نور", "تصميم");
+  const hired = await handleCompanyRequest({
+    body: { action: "hiring.hire", companyId: cafe.id, employee: { name: "هبة", role: "مسؤول محتوى", departmentKey: "marketing" } },
+    userId: "user-1", store, runDepartment: runner,
+  });
+  assert(hired.status === 200, `expected 200, got ${hired.status}`);
+  assert(hiredIn(hired.body.company as Company).length === 1, "the hire was not saved");
+
+  const cafeState = await handleCompanyRequest({ body: { action: "state", companyId: cafe.id }, userId: "user-1", store, runDepartment: runner });
+  const studioState = await handleCompanyRequest({ body: { action: "state", companyId: studio.id }, userId: "user-1", store, runDepartment: runner });
+  assert(hiredIn(cafeState.body.company as Company).length === 1, "the cafe lost its hire on the next read");
+  assert(hiredIn(studioState.body.company as Company).length === 0, "the studio can see the cafe's hire");
+});
+
+Deno.test("hiring: a skill goes to a hire in this company, and nowhere else", async () => {
+  const store = memoryStore();
+  const cafe = await createCompany(store, "بيت القهوة", "كافيه");
+  const studio = await createCompany(store, "استوديو نور", "تصميم");
+  const cafeHired = await handleCompanyRequest({
+    body: { action: "hiring.hire", companyId: cafe.id, employee: { name: "هبة", departmentKey: "marketing" } },
+    userId: "user-1", store, runDepartment: runner,
+  });
+  const employeeId = hiredIn(cafeHired.body.company as Company)[0].id;
+
+  const added = await handleCompanyRequest({
+    body: { action: "hiring.skill", companyId: cafe.id, employeeId, skill: "content.plan_month" },
+    userId: "user-1", store, runDepartment: runner,
+  });
+  assert(added.status === 200, `expected 200, got ${added.status}`);
+  assert(hiredIn(added.body.company as Company)[0].skills.includes("content.plan_month"), "the skill was not saved");
+
+  const crossed = await handleCompanyRequest({
+    body: { action: "hiring.skill", companyId: studio.id, employeeId, skill: "design.social_post" },
+    userId: "user-1", store, runDepartment: runner,
+  });
+  assert(crossed.status === 400, `another company's employee was reachable: ${crossed.status}`);
 });

@@ -296,6 +296,19 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
 .co-more summary{font-size:10px;color:var(--chev);cursor:pointer;margin-top:2px}
 .co-review{font-size:11px;color:#8A5316;line-height:1.7;margin:7px 0 0}
 .co-idle{font-size:11px;color:var(--ink2);line-height:1.7;margin:11px 0 0}
+.co-hire-form{display:grid;grid-template-columns:1fr 78px;gap:8px;margin-top:10px}
+.co-hire-suggestions{margin-top:12px;border-top:1px solid var(--line);padding-top:11px}
+.co-hire-suggestions .co-label{margin:0 0 8px}
+.co-hire-form select,.co-hire-form input{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;padding:9px 11px;font:inherit;font-size:12px;background:#fff}
+.co-person{display:grid;gap:5px;border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+.co-person:first-of-type{border-top:0;padding-top:0;margin-top:0}
+.co-person-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.co-person-head b{font-size:12.5px}
+.co-person-head span{font-size:11px;color:var(--ink2)}
+.co-person .co-chips{margin:0}
+.co-skill-add{display:grid;grid-template-columns:1fr auto;gap:7px;margin-top:5px}
+.co-skill-add input{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;padding:7px 10px;font:inherit;font-size:11.5px;background:#fff}
+.co-skill-add .co-btn{margin-top:0;padding:7px 12px;font-size:11.5px}
 .co-sched{display:grid;gap:6px;border-top:1px solid var(--line);padding-top:11px;margin-top:11px}
 .co-sched:first-of-type{border-top:0;padding-top:0;margin-top:0}
 .co-sched-head{display:flex;align-items:center;gap:8px}
@@ -378,6 +391,10 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
     // button opens a field rather than stopping on the first tap.
     stopOpen: null,
     schedules: [],
+    // Hiring: what he asked for, what was offered, and which desk.
+    suggestFor: 'marketing',
+    suggestCount: 1,
+    suggestions: [],
     // true while he is filling the new-company form, so the switcher can be
     // left open underneath instead of the page forgetting where he was.
     creating: false
@@ -690,6 +707,65 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       + '</section>';
   }
 
+  // ---------- the team ----------
+  // The roster gives every department a lead. This is where he says how many
+  // people he needs, is offered names, roles and skills, and hires - and where
+  // a hired person gets one more skill.
+  function renderTeam() {
+    var company = S.company;
+    var people = company.employees || [];
+    var hired = people.filter(function (person) { return person.status === 'hired'; });
+    var options = company.departments.map(function (department) {
+      return '<option value="' + esc(department.key) + '"' + (S.suggestFor === department.key ? ' selected' : '') + '>'
+        + esc(department.name) + '</option>';
+    }).join('');
+
+    var hiredRows = hired.map(function (person) {
+      var department = company.departments.filter(function (d) { return d.key === person.departmentKey; })[0];
+      return ''
+        + '<div class="co-person">'
+        + '  <div class="co-person-head"><b>' + esc(person.name) + '</b><span>' + esc(person.role)
+        + ' · ' + esc(department ? department.name : person.departmentKey) + '</span></div>'
+        + '  <div class="co-chips">' + (person.skills.length
+              ? person.skills.map(function (skill) { return '<span class="co-chip">' + esc(skill.split('.').pop().replace(/_/g, ' ')) + '</span>'; }).join('')
+              : '<span class="co-chip">مفيش مهارات مسجلة</span>') + '</div>'
+        + '  <div class="co-skill-add">'
+        + '    <input id="skill-' + esc(person.id) + '" type="text" maxlength="60" placeholder="مهارة جديدة، مثال: content.plan_month">'
+        + '    <button class="co-btn" data-skill="' + esc(person.id) + '">أضف</button>'
+        + '  </div>'
+        + '</div>';
+    }).join('');
+
+    var offers = S.suggestions.map(function (person) {
+      return ''
+        + '<div class="co-person">'
+        + '  <div class="co-person-head"><b>' + esc(person.name) + '</b><span>' + esc(person.role) + '</span></div>'
+        + '  <div class="co-chips">' + person.skills.map(function (skill) {
+              return '<span class="co-chip">' + esc(skill.split('.').pop().replace(/_/g, ' ')) + '</span>';
+            }).join('') + '</div>'
+        + '  <div class="co-sched-actions"><button class="co-btn" data-hire="' + esc(person.id) + '">وظّفه</button></div>'
+        + '</div>';
+    }).join('');
+
+    return ''
+      + '<section class="co-card">'
+      + '  <h2 class="co-h2">الفريق</h2>'
+      + '  <p class="co-lead">اختار القسم وعدد الناس اللي محتاجهم، وهنقترح أسماء وأدوار ومهارات. توظّف اللي يعجبك، وتقدر تضيف مهارة لأي حد بعدين.</p>'
+      + (hired.length
+          ? hiredRows
+          : '<p class="co-idle">مفيش حد متوظف لسه — الأقسام كلها شغالة بمسؤوليها.</p>')
+      + '  <div class="co-hire-form">'
+      + '    <select id="hireDept">' + options + '</select>'
+      + '    <input id="hireCount" type="number" min="1" max="6" value="' + esc(S.suggestCount) + '">'
+      + '  </div>'
+      + '  <button class="co-btn" id="suggest">' + (S.busy ? 'بشتغل...' : 'اقترح ناس') + '</button>'
+      + (S.suggestions.length
+          ? '<div class="co-hire-suggestions"><p class="co-label">اللي اقترحناه</p>' + offers + '</div>'
+          : '')
+      + errorLine()
+      + '</section>';
+  }
+
   // ---------- the company's clock ----------
   // A schedule sends on its own, so the two things this section has to make
   // obvious are when it runs and why it stopped. The reason is never optional:
@@ -788,6 +864,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       + renderComposer()
       + renderSchedules()
       + renderDepartments(counts)
+      + renderTeam()
       + renderManager()
       + '<section class="co-tasks">' + S.tasks.map(taskCard).join('') + '</section>';
     wire();
@@ -813,6 +890,44 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
     });
     var fresh = document.getElementById('newCompany');
     if (fresh) fresh.onclick = function () { S.creating = true; S.error = ''; render(); };
+
+    var suggestButton = document.getElementById('suggest');
+    if (suggestButton) suggestButton.onclick = function () {
+      var dept = document.getElementById('hireDept');
+      var countBox = document.getElementById('hireCount');
+      S.suggestFor = dept ? dept.value : S.suggestFor;
+      S.suggestCount = countBox ? Math.max(1, Math.min(6, Number(countBox.value) || 1)) : 1;
+      S.error = '';
+      setBusy(true);
+      api({ action: 'hiring.suggest', companyId: S.company.id, departmentKey: S.suggestFor, count: S.suggestCount })
+        .then(function (data) { S.suggestions = data.suggestions || []; setBusy(false); })
+        .catch(fail);
+    };
+    document.querySelectorAll('[data-hire]').forEach(function (button) {
+      button.onclick = function () {
+        var id = button.getAttribute('data-hire');
+        var person = S.suggestions.filter(function (candidate) { return candidate.id === id; })[0];
+        if (!person) return;
+        S.error = '';
+        setBusy(true);
+        api({ action: 'hiring.hire', companyId: S.company.id, employee: person })
+          .then(function () { S.suggestions = []; loadState(S.company.id); })
+          .catch(fail);
+      };
+    });
+    document.querySelectorAll('[data-skill]').forEach(function (button) {
+      button.onclick = function () {
+        var id = button.getAttribute('data-skill');
+        var box = document.getElementById('skill-' + id);
+        var skill = box ? box.value.trim() : '';
+        if (!skill) { S.error = 'اكتب المهارة الأول.'; render(); return; }
+        S.error = '';
+        setBusy(true);
+        api({ action: 'hiring.skill', companyId: S.company.id, employeeId: id, skill: skill })
+          .then(function () { loadState(S.company.id); })
+          .catch(fail);
+      };
+    });
 
     document.querySelectorAll('[data-stop]').forEach(function (button) {
       button.onclick = function () {
