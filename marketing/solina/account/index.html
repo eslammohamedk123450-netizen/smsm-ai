@@ -2044,11 +2044,14 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
 
   /* What a row says, and what it offers, follow from the same two fields the function returns:
      whether an account exists at all, and whether that account is active. */
+  /* Every row answers the same two questions in plain words: does it work right now, and what do I
+     press. There is no third state for a person to decode - a connection that exists and cannot work
+     says so, and the button is whatever finishes or replaces it. */
   function serviceState(s) {
+    if (s && s.unknown === true) return { word: 'معرفناش نسأل عنه دلوقتي', kind: 'unknown' };
     if (!s || !s.id) return { word: 'مش مربوط', kind: 'none' };
     if (s.connected === true) return { word: 'مربوط', kind: 'on' };
-    if (s.is_disabled === true) return { word: 'مربوط بس متوقف', kind: 'off' };
-    return { word: 'مربوط جزئيًا', kind: 'partial' };
+    return { word: 'مربوط، بس مش قادر يشتغل', kind: 'broken' };
   }
 
   function serviceRow(key, s) {
@@ -2066,11 +2069,12 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
         + '<button data-act="cancel" data-i="svc">إلغاء</button>';
     } else if (st.kind === 'on') {
       act = '<button class="pill" ' + fask + '="' + esc(key) + '">افصل</button>';
-    } else if (st.kind === 'off') {
-      act = '<button class="pill" ' + attr + '="' + esc(key) + '">اربط تاني</button>';
-    } else if (st.kind === 'partial') {
-      /* An account exists and is not active: the useful action is to finish it, not to start over. */
-      act = '<button class="pill" ' + attr + '="' + esc(key) + '">كمّل الربط</button>';
+    } else if (st.kind === 'broken') {
+      /* A connection that exists and cannot work is fixed by finishing or renewing it, so that is the
+         only button: nothing here asks him to reason about why it is broken. */
+      act = '<button class="pill" ' + attr + '="' + esc(key) + '">اربط من جديد</button>';
+    } else if (st.kind === 'unknown') {
+      act = '<button class="pill" data-svcretry="1">جرّب تاني</button>';
     } else {
       act = '<button class="pill" ' + attr + '="' + esc(key) + '">اربط</button>';
     }
@@ -2165,14 +2169,17 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
 
   /* null means "we could not ask", which is not the same as "not connected": the row keeps whatever
      it already had rather than claiming an answer we do not have. */
+  /* GitHub's row is answered by our own function and by nothing else. Falling back to the connected
+     apps service would put its half-finished record on the row and read as a state he has to decode,
+     so a failed call says it could not ask. */
   function loadGithubState() {
     return githubCall('status').then(function (b) {
-      if (!b || b.ok !== true) return null;
+      if (!b || b.ok !== true) return { unknown: true };
       if (b.connected === true) {
         return { connected: true, id: b.installation_id || 'github', login: b.login || null, own: true };
       }
       return { connected: false, id: null, login: null, own: true };
-    }).catch(function () { return null; });
+    }).catch(function () { return { unknown: true }; });
   }
 
   function connectGithub() {
@@ -2311,7 +2318,7 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
     Promise.all([toolkits, loadGithubState()]).then(function (res) {
       S.servicesBusy = false;
       var map = res[0];
-      if (map && res[1]) map.github = res[1];
+      if (map) { delete map.github; map.github = res[1]; }
       S.services = map;
       S.svcFail = map ? null : 'failed';
       renderConnectionsPage();
@@ -2345,7 +2352,7 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
   }
 
   function wireServiceRows() {
-    Array.prototype.forEach.call(root.querySelectorAll('[data-act="svcretry"]'), function (el) {
+    Array.prototype.forEach.call(root.querySelectorAll('[data-act="svcretry"],[data-svcretry]'), function (el) {
       el.addEventListener('click', function () {
         S.services = undefined; S.svcFail = null;
         if (PAGE === 'connections') { renderConnectionsPage(); } else { renderAccount(); }
