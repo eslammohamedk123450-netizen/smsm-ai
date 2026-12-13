@@ -317,7 +317,11 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
      leg to a URL it already has cached would load the old page - the one whose client cannot read the
      tokens it is being handed. A URL that has never been seen always loads the page that can. */
   var AUTH_HREF = CFG.url + '/auth/v1/authorize?provider=google&redirect_to='
-    + encodeURIComponent(location.origin + '/?login=' + Date.now());
+    + encodeURIComponent(location.origin + '/?login=' + Date.now())
+    /* Always ask which Google account. With one account live in the browser, Google skips the
+       chooser and signs in silently, which is fine for him and wrong for the person with a work
+       account and a personal one: their Solina account would attach to whichever is default. */
+    + '&prompt=select_account';
 
   var sb = window.supabase.createClient(CFG.url, CFG.key, {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' }
@@ -501,7 +505,7 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
   function obCard(inner) {
     return '<section class="sec auth gate">'
       + '<div class="gatecard" dir="rtl">'
-      + '<div class="gatebrand"><span class="gatemark">S</span><b>Solina</b></div>'
+      + '<div class="gatebrand"><span class="gatemark">S</span><b>سولينا</b></div>'
       + inner
       + '</div></section>';
   }
