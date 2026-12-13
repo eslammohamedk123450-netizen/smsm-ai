@@ -44,6 +44,42 @@ export const FAILURE_SENTENCES: Readonly<Record<string, string>> = {
   max_steps: "الطلب طلع أطول من الخطوات المسموح بيها، فوقفت عند آخر خطوة. تحب أكمّل من مكاني؟",
 };
 
+/**
+ * The endings that can follow a search which came back with nothing usable.
+ *
+ * The turn that asks for a live fact runs its searches, and then one of these ends it. Any of them,
+ * for this question, means the same thing to the person: we could not get the live answer, so tell him
+ * where the answer lives. Measured 13 Dec: the train turn ended as repeated_tool and the mapping fired,
+ * and then the serve gate relabelled the ending answer_denied_held_evidence and replaced the sentence
+ * with a refusal — which is why the list is here, complete, with a test per label.
+ */
+export const LIVE_SOURCE_ENDING_CODES: ReadonlySet<string> = new Set([
+  // The loop itself stopping
+  "repeated_tool",
+  "max_steps",
+  "invalid_decision",
+  "unknown_tool",
+  "planner_failed",
+  "agent_incomplete",
+  // The answer stage refusing what was written
+  "review_rejected",
+  "answer_leaked_identifier",
+  "answer_denied_held_evidence",
+  "evidence_denial",
+  // The model or the stream giving out
+  "model_no_response",
+  "model_timeout",
+  "stream_error",
+  "stream_incomplete",
+  "stream_finalize_error",
+  "all_workers_failed",
+]);
+
+/** True when this ending, after a search that found nothing, is a live-source ending. */
+export function isLiveSourceEnding(code: string | null | undefined): boolean {
+  return LIVE_SOURCE_ENDING_CODES.has(String(code ?? "").trim());
+}
+
 /** The sentence for a failure code, or the one sentence when the cause has none of its own. */
 export function failureSentenceFor(code: string | null | undefined): string {
   const key = String(code ?? "").trim();

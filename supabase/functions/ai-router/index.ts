@@ -93,7 +93,7 @@ import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mod
 import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "../_shared/tool_need.ts";
 import { listUserVaultEntries, listUserVaultLabelAddresses } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey } from "../_shared/service_keys.ts";
-import { failureSentenceFor, liveSourceAnswer, OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode, showsPressure, turnFailureRow, type TurnFailure } from "../_shared/turn_failure.ts";
+import { failureSentenceFor, isLiveSourceEnding, liveSourceAnswer, OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode, showsPressure, turnFailureRow, type TurnFailure } from "../_shared/turn_failure.ts";
 import { createRefusalGate, guardRefusalTurn } from "../_shared/refusal.ts";
 import { gatewayModelsAllowedFor, isGatewayProvider, resolveGatewayKey, type GatewayKey } from "./gateway_key.ts";
 import { buildModelLogRows, type ModelAttempt } from "./agent/model_log.ts";
@@ -5265,7 +5265,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // A live-source question that ran out of road is not a failure to report about ourselves: it is a
     // question with an answer that lives somewhere official. The turn says so, names the place, and
     // records the cause as a live-source ending rather than a pressure row.
-    if (failureCause && shouldSearchWeb && completedToolSteps > 0 && (failureCause.reason === "repeated_tool" || failureCause.reason === "max_steps")) {
+    if (failureCause && shouldSearchWeb && completedToolSteps > 0 && isLiveSourceEnding(failureCause.reason)) {
       failureCause = { ...failureCause, reason: "live_source_unavailable" };
     }
     if (failureCause) content = await pressureAnswer(failureCause);
@@ -5826,7 +5826,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // No gate may serve a sentence that denies data the same turn already holds. This is the check
     // that would have stopped the vault turn at 12:38: the tool returned thirty-five secrets, the
     // planner's next call died, and the answer said it could not see the vault.
-    if (withheldBy === null && !agentCancellationObserved && deniesHeldEvidence(content, agentEvidence.map((entry) => ({ tool: entry.tool, result: entry.result })))) {
+    // The live-source sentence says what it cannot see, and the evidence-denial gate read that as a
+    // draft denying data the turn holds: on 13 Dec it replaced the sentence that names the railway's
+    // own schedule page with «مش هبعتلك إجابة مش متأكد منها». The door's own sentence is not a draft,
+    // so it is not judged as one.
+    const servedByFailureDoor = failureCause?.reason === "live_source_unavailable";
+    if (!servedByFailureDoor && withheldBy === null && !agentCancellationObserved && deniesHeldEvidence(content, agentEvidence.map((entry) => ({ tool: entry.tool, result: entry.result })))) {
       withheldBy = "evidence_denial";
       await recordTurnFailure({
         requestId: billingTaskId,

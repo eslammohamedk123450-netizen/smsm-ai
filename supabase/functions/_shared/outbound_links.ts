@@ -15,6 +15,21 @@ export const OUR_HOSTS: ReadonlySet<string> = new Set([
   "suly.cloud",
 ]);
 
+/**
+ * Official sources, which are not plumbing.
+ *
+ * The rule above removes a link because it is our machinery showing: a vendor's sign-in page, a
+ * provider's dashboard. An official schedule page is the opposite — it is where the answer lives, and
+ * a refusal that names it is the only kind he can act on. So these hosts are allowed by name, added
+ * one at a time after the page was checked against the live site.
+ *
+ * enr.gov.eg: the Egyptian National Railways train schedule, checked 13 Dec 2026 (Trip Date and
+ * Departure Station fields on the page). It is named in liveSourceAnswer for train questions.
+ */
+export const OFFICIAL_SOURCE_HOSTS: ReadonlySet<string> = new Set([
+  "enr.gov.eg",
+]);
+
 const URL_PATTERN = /https?:\/\/[^\s<>"'«»)\]]+/gi;
 
 function hostOf(raw: string): string | null {
@@ -38,7 +53,7 @@ export function isOurUrl(
 ): boolean {
   const host = hostOf(raw.trim());
   if (!host) return false;
-  const allowed = new Set<string>([...OUR_HOSTS, ...extraHosts]);
+  const allowed = new Set<string>([...OUR_HOSTS, ...OFFICIAL_SOURCE_HOSTS, ...extraHosts]);
   if (allowed.has(host)) return true;
   // A subdomain of one of ours is still ours.
   for (const entry of allowed) {

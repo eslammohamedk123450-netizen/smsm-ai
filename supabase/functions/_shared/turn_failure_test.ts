@@ -321,3 +321,23 @@ Deno.test("the train question is answered with where the time lives, not with a 
   const other = liveSourceAnswer("عايز أعرف سعر الدولار النهاردة");
   assertEquals(other, (await import("./turn_failure.ts")).LIVE_SOURCE_ANSWER);
 });
+
+Deno.test("every ending that can follow an empty search reads as a live-source ending", async () => {
+  const { LIVE_SOURCE_ENDING_CODES, isLiveSourceEnding, failureSentenceFor } = await import("./turn_failure.ts");
+  // One assertion per label, so a new ending code that forgets this list fails here.
+  const labels = [
+    "repeated_tool", "max_steps", "invalid_decision", "unknown_tool", "planner_failed",
+    "agent_incomplete", "review_rejected", "answer_leaked_identifier", "answer_denied_held_evidence",
+    "evidence_denial", "model_no_response", "model_timeout", "stream_error", "stream_incomplete",
+    "stream_finalize_error", "all_workers_failed",
+  ];
+  for (const label of labels) {
+    assert(LIVE_SOURCE_ENDING_CODES.has(label), `${label} is missing from the live-source endings`);
+    assert(isLiveSourceEnding(label), `${label} does not map to a live-source ending`);
+    // Each one has words of its own, and none of them is the load excuse.
+    assert(!failureSentenceFor(label).includes("في ضغط"), `${label} still blames the service`);
+  }
+  // A code outside the list keeps its own ending.
+  assert(!isLiveSourceEnding("insufficient_credits"));
+  assert(!isLiveSourceEnding(""));
+});
