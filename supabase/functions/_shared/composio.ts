@@ -37,9 +37,10 @@ const CONNECTOR_FIELD_ALIASES = [
   "from", "sender", "sender_email", "author", "owner", "to", "subject", "title",
   "date", "timestamp", "created_at", "updated_at", "body", "content", "snippet",
   "message", "text", "id", "url", "html_body",
-  // The vendor's Gmail message keeps the body under `preview` and the time under
-  // `messageTimestamp`; without these two the collector dropped both before shaping.
-  "preview", "messagetimestamp", "messagetext",
+  // The vendor's Gmail message keeps the time under `messageTimestamp`; without this the collector
+  // dropped it before shaping. `preview` is carried along with its parent message instead, below,
+  // because recursing into it would turn one message into two records.
+  "messagetimestamp", "messagetext",
 ];
 
 function collectConnectorRecords(value: unknown, output: Array<Record<string, unknown>> = [], depth = 0): Array<Record<string, unknown>> {
@@ -53,9 +54,14 @@ function collectConnectorRecords(value: unknown, output: Array<Record<string, un
   if (keys.some((key) => CONNECTOR_FIELD_ALIASES.includes(key.toLowerCase()))) {
     const selected: Record<string, unknown> = {};
     for (const key of keys) if (CONNECTOR_FIELD_ALIASES.includes(key.toLowerCase())) selected[key] = record[key];
+    // `preview` belongs to this message, not to a record of its own: copy it and never recurse into it.
+    if (record.preview && typeof record.preview === "object") selected.preview = record.preview;
     output.push(selected);
   }
-  for (const child of Object.values(record)) collectConnectorRecords(child, output, depth + 1);
+  for (const [key, child] of Object.entries(record)) {
+    if (key.toLowerCase() === "preview") continue;
+    collectConnectorRecords(child, output, depth + 1);
+  }
   return output;
 }
 
