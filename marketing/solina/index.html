@@ -214,6 +214,10 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
 .sheet .row[aria-current="page"] .k{font-weight:600;color:var(--accent)}
 .fineprint a{color:#5C403E;text-decoration:underline;text-underline-offset:2px}
 .whatline{font-size:15px;line-height:1.7;color:var(--ink);margin:0 0 8px;padding:0 var(--pad);text-align:left}
+.authrow.is-waiting{opacity:.55}
+.authrow.is-waiting .k{color:var(--ink2)}
+/* TEMPORARY: the literal sign-in error under the Google row. Remove with showSignInError(). */
+.gateerr{color:#8A5A52}
 </style>
 <script src="https://accounts.google.com/gsi/client?hl=ar"></script>
 </head>
@@ -372,6 +376,9 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
   }
 
   /* ---------------- signed out ---------------- */
+  /* One Google Identity Services instance per page load. See mountGoogle(). */
+  var GIS_READY = false;
+
   function renderSignIn() {
     nav.hidden = true;
     menuBtn.hidden = true;
@@ -384,6 +391,7 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
       + '<span class="t" dir="rtl"><span class="k">المتابعة بحساب جوجل</span>'
       + '<span class="v">سجّل دخولك وابدأ</span></span>'
       + ICONS.chev + '</button>'
+      + '<p class="fineprint gateerr" id="signInError" dir="rtl" hidden></p>'
       + '<p class="fineprint" id="inviteNote" dir="rtl" hidden></p>'
       + '<p class="fineprint" dir="rtl">بالمتابعة أنت توافق على <a href="https://suly.cloud/terms" target="_blank" rel="noopener">شروط الاستخدام</a> و<a href="https://suly.cloud/privacy" target="_blank" rel="noopener">سياسة الخصوصية</a>.</p>'
       + '</section>';
@@ -395,28 +403,68 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
        which serves HTML as text/plain, so that path could not finish for anyone. */
     (function mountGoogle() {
       var host = document.getElementById('googleBtn');
+      var label = host.querySelector('.k');
+      var READY_LABEL = 'المتابعة بحساب جوجل';
+      function showSignInError(text) {
+        var el = document.getElementById('signInError');
+        if (!el) return;
+        el.textContent = 'تعذّر إتمام تسجيل الدخول · ' + text;
+        el.hidden = false;
+      }
+      function waitingNote() { showSignInError('لسه بنجهّز تسجيل الدخول، جرّب تاني بعد لحظة'); }
+      function setWaiting(on) {
+        if (on) {
+          host.classList.add('is-waiting');
+          host.setAttribute('aria-busy', 'true');
+          if (label) label.textContent = 'بنجهّز تسجيل الدخول…';
+          host.addEventListener('click', waitingNote);
+        } else {
+          host.classList.remove('is-waiting');
+          host.removeAttribute('aria-busy');
+          if (label) label.textContent = READY_LABEL;
+          host.removeEventListener('click', waitingNote);
+        }
+      }
       if (!window.google || !google.accounts || !google.accounts.id) {
         host.addEventListener('click', function () {
-          showNote('تعذّر بدء تسجيل الدخول. جرّب تاني.');
+          showSignInError('Google Identity Services did not load');
         });
         return;
       }
-      google.accounts.id.initialize({
+      /* initialize() is page-global, not per render: calling it again on every renderSignIn leaves
+         GIS holding the last instance and warning that "only the last initialized instance will be
+         used", which is how a drawn button and its callback end up on different instances. It runs
+         once per load now; a re-render only re-draws the button into the host it just created. */
+      if (!GIS_READY) google.accounts.id.initialize({
         client_id: GOOGLE_CLIENT_ID,
         ux_mode: 'popup',
         auto_select: false,
         cancel_on_tap_outside: true,
         callback: function (response) {
-          if (!response || !response.credential) {
-            showNote('تعذّر بدء تسجيل الدخول. جرّب تاني.');
-            return;
+          /* TEMPORARY (2026-12-13): the literal error, on the page, while the Google sign-in
+             failure is open. A person could not see why it failed and neither could we. Remove
+             this block and showSignInError() once it is closed. */
+          try {
+            if (!response || !response.credential) {
+              showSignInError('no credential returned by Google');
+              return;
+            }
+            sb.auth.signInWithIdToken({ provider: 'google', token: response.credential })
+              .then(function (r) {
+                if (!r || !r.error) return;
+                showSignInError([
+                  r.error.message || '',
+                  r.error.status ? '(' + r.error.status + ')' : '',
+                  r.error.code || ''
+                ].filter(Boolean).join(' '));
+              })
+              .catch(function (e) { showSignInError(String((e && e.message) || e)); });
+          } catch (e) {
+            showSignInError(String((e && e.message) || e));
           }
-          sb.auth.signInWithIdToken({ provider: 'google', token: response.credential })
-            .then(function (r) {
-              if (r && r.error) showNote('تعذّر إتمام تسجيل الدخول. جرّب تاني.');
-            });
         }
       });
+      GIS_READY = true;
       /* Google's button is drawn transparent over the row we already have: the row keeps the design,
          the click lands on Google's own button, and the row's overflow keeps Google's extra width
          inside the card. Google ignores the width we ask for and renders at about the viewport
@@ -430,10 +478,23 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
       var overlay = document.createElement('div');
       overlay.style.cssText = 'position:absolute;inset:0;opacity:0;';
       host.appendChild(overlay);
+      setWaiting(true);
       google.accounts.id.renderButton(overlay, {
         type: 'standard', theme: 'outline', size: 'large', text: 'continue_with',
         shape: 'pill', logo_alignment: 'center', width: 300
       });
+      /* The row is painted before Google's button is: GIS inserts an empty iframe and fills it a
+         moment later (measured on the live page at 390: first paint 112-148ms, an iframe that is
+         0x0, and only by about a second an iframe that is 320x44 and under the finger). In that
+         window the row looks finished and does nothing, so it says it is getting ready until the
+         point the finger needs returns an iframe. */
+      (function whenReady(n) {
+        var r = host.getBoundingClientRect();
+        var el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        if (el && el.tagName === 'IFRAME') { setWaiting(false); return; }
+        if (n > 700) { setWaiting(false); return; }
+        setTimeout(function () { whenReady(n + 1); }, 20);
+      })(0);
     })();
     checkInviteNote(document.getElementById('inviteNote'));
   }
