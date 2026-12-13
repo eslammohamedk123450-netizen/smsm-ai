@@ -27,7 +27,7 @@ const METADATA_FIELDS = "id,name,mimeType,size,modifiedTime,createdTime,webViewL
 const MAX_TREE_DEPTH = 4;
 const MAX_TREE_ENTRIES = 80;
 const NOT_CONNECTED =
-  "محتاج أربط جوجل درايف بتاعك الأول عشان أقدر أوصل لملفاتك. اربطه من شاشة التطبيقات المتصلة، وبعدها ارجع لي.";
+  "محتاج أربط جوجل درايف بتاعك الأول عشان أقدر أوصل لملفاتك. اربطه من صفحة الربط اللي هبعتهالك، وبعدها ارجع لي.";
 const TOOL_FAILED = "جوجل درايف رفض الطلب أو مش راضي يرد دلوقتي، فما عملتش حاجة. جرّب تاني بعد شوية.";
 
 const GOOGLE_NATIVE_EXPORTS: Record<string, string> = {

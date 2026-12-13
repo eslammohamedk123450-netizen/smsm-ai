@@ -55,7 +55,7 @@ import {
 import { readGithubScope, repositoryLine } from "../lib/github_scope.ts";
 
 const NOT_CONNECTED =
-  "محتاج تربط حساب GitHub بتاعك الأول عشان أقدر أشتغل على الريبوهات. اربطه من شاشة التطبيقات المتصلة، وبعدها ارجع لي.";
+  "محتاج تربط حساب GitHub بتاعك الأول عشان أقدر أشتغل على الريبوهات. اربطه من صفحة الربط اللي هبعتهالك، وبعدها ارجع لي.";
 const AMBIGUOUS_ACCOUNT =
   "فيه أكتر من حساب GitHub متصل، ومش عارف أشتغل على أنهي واحد. سيب حساب واحد متصل وجرب تاني.";
 const NO_SERVICE =

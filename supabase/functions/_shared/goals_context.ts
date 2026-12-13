@@ -78,5 +78,5 @@ export function buildPersonaPrompt(persona: AgentPersona | null | undefined): st
 export function personaIdentityAnswer(persona: AgentPersona | null | undefined): string | null {
   const name = persona?.name?.trim() ?? "";
   if (!name) return null;
-  return `أنا ${name}، مساعدك في سولينا. أنا هنا عشان أساعدك إنت في اللي تحتاجه: الكتابة والبحث والتحليل والبرمجة والملفات، وبنفّذ المهام من التطبيق لما تفعّل وضع الوكيل.`;
+  return `أنا ${name}، مساعدك في سولينا. أنا هنا عشان أساعدك إنت في اللي تحتاجه: الكتابة والبحث والتحليل والبرمجة والملفات، وبنفّذ المهام بنفسي على تليجرام والموقع.`;
 }

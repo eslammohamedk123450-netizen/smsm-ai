@@ -355,7 +355,7 @@ export function gateCapability(capability: CapabilityKey, facts: CapabilityFacts
         capability,
         allowed: false,
         code: "no_peer_transport",
-        insteadAr: "مفيش قناة تواصل بين الوكلاء في التطبيق ده، فمش هبعت لحد عنك. هكتبلك الرسالة جاهزة، وتبعتهلها إنت.",
+        insteadAr: "مفيش قناة تواصل بين الوكلاء على السطح ده، فمش هبعت لحد عنك. هكتبلك الرسالة جاهزة، وتبعتهلها إنت.",
       };
     }
     case "web_search": {

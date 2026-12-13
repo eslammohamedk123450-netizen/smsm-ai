@@ -89,7 +89,7 @@ export interface Speaker {
  * bot instead of the assistant of the person it is talking to.
  */
 export function identityAnswer(profile: CompanyProfile = COMPANY_PROFILE): string {
-  return `أنا ${profile.agentName}، مساعدتك الشخصية. أنا هنا عشان أساعدك إنت في اللي تحتاجه: الكتابة والبحث والتحليل والبرمجة والملفات، وبنفّذ المهام من التطبيق لما تفعّل وضع الوكيل.`;
+  return `أنا ${profile.agentName}، مساعدتك الشخصية. أنا هنا عشان أساعدك إنت في اللي تحتاجه: الكتابة والبحث والتحليل والبرمجة والملفات، وبنفّذ المهام بنفسي على تليجرام والموقع.`;
 }
 
 /** "Whose assistant are you?" The company is named as who made it, never as who it belongs to. */
@@ -126,7 +126,7 @@ export function productAnswer(question: string, profile: CompanyProfile = COMPAN
   if (!product) return null;
   if (!product.what) return `${product.name} من منتجات ${profile.companyName}.`;
   if (product.unpublished) return `${product.name}: ${product.what} لسه مش منشور، فمفيش تفاصيل أكتر عنه متاحة دلوقتي.`;
-  if (product.name === profile.agentName) return `${product.name} هو التطبيق اللي بتكلمني منه: ${product.what}`;
+  if (product.name === profile.agentName) return `${product.name} هو المساعد اللي بتكلمه على تليجرام والموقع: ${product.what}`;
   return `${product.name}: ${product.what}`;
 }
 

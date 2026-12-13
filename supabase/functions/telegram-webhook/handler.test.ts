@@ -266,7 +266,7 @@ Deno.test("/start greets, says what this is in one line, and offers the linking 
   );
   const text = harness.telegram.lastText;
   assertIncludes(text, "Samsam");
-  assertIncludes(text, "نفس الوكيل اللي في التطبيق");
+  assertIncludes(text, "نفس الوكيل، بنفس ذاكرة حسابك");
   assertIncludes(text, "/link");
   assertEquals(harness.routerCalls.length, 0);
 });
@@ -588,7 +588,7 @@ Deno.test("a photo is refused in plain words rather than silently dropped", asyn
     file_size: 5000,
   }];
   await harness.webhook(update);
-  assertIncludes(harness.telegram.lastText, "الصور مش مدعومة");
+  assertIncludes(harness.telegram.lastText, "مش قادرة أستقبل صور");
   assertEquals(harness.routerCalls.length, 0);
 });
 
