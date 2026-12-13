@@ -12,5 +12,8 @@
   "devDependencies": {
     "esbuild": "0.28.2",
     "@electric-sql/pglite": "^0.3.14"
+  },
+  "bin": {
+    "solina-bridge": "bridge/solina-bridge.mjs"
   }
 }
