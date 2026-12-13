@@ -21,6 +21,10 @@ import {
 import { gmailExecutorFor } from "../ai-router/skills/gmail/executor.ts";
 import { GMAIL_READ_SLUGS } from "../ai-router/skills/gmail/skills.ts";
 import { createSessionProvider, type SessionProvider } from "../telegram-webhook/session.ts";
+// The company's tasks ride on this queue: their departments are ordinary
+// brain_task jobs, and a company task is closed here once every part is in.
+// This is the one point of coordination with the company lane; it adds no timer.
+import { settleOpenCompanyTasks } from "../_shared/company/queue.ts";
 
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
@@ -569,6 +573,15 @@ Deno.serve(async (req: Request) => {
   if (error) return json({ error: "Could not claim queued tasks" }, 503);
 
   const jobs = (data ?? []) as QueueJob[];
+  const settleCompanyTasks = async () => {
+    try {
+      const result = await settleOpenCompanyTasks(admin, 5);
+      if (result.settled > 0) console.info("Company tasks settled:", result.settled, "still working:", result.stillWorking);
+    } catch {
+      console.error("Company settle pass failed");
+    }
+  };
+
   const reconcileTerminalBilling = async () => {
     // Also reconcile terminal jobs created by exhausted leases or a prior
     // worker interruption. Unknown provider usage remains held for late reports.
@@ -581,6 +594,7 @@ Deno.serve(async (req: Request) => {
 
   if (!jobs.length) {
     EdgeRuntime.waitUntil(reconcileTerminalBilling());
+    EdgeRuntime.waitUntil(settleCompanyTasks());
     return json({ accepted: true, claimed: 0, queued_tasks: Number(queuedTasks ?? 0), status: "idle" }, 200);
   }
 
@@ -596,6 +610,7 @@ Deno.serve(async (req: Request) => {
   EdgeRuntime.waitUntil((async () => {
     await processBatch(jobs, ctx);
     await reconcileTerminalBilling();
+    await settleCompanyTasks();
   })());
   return json({ accepted: true, claimed: jobs.length, queued_tasks: Number(queuedTasks ?? 0), status: "processing" }, 202);
 });

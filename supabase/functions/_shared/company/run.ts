@@ -7,17 +7,23 @@
  * by a department that would only be guessing. The reviewer runs after the
  * join, so she reads one deliverable, not three sections, and she can only
  * ever hold or approve: she cannot rewrite the work herself.
+ *
+ * `closeCompanyTask` is the half that turns finished parts into the thing he
+ * reads. It is shared with the queued path (`dispatch.ts`), where the parts are
+ * worked by the task queue after the page is gone, so both paths produce the
+ * same deliverable, the same review and the same words.
  */
 
 import { TeamBudget } from "../agent_team/budget.ts";
 import { runTeamTask } from "../agent_team/team_run.ts";
 import type { JoinInput, MemberRunInput } from "../agent_team/team_run.ts";
-import type { JoinedResult, MemberOutcome, TeamBoard } from "../agent_team/types.ts";
+import type { Conflict, JoinedResult, MemberOutcome } from "../agent_team/types.ts";
+import type { TeamBoard } from "../agent_team/board.ts";
 import { reviewCompanyWork } from "./review_gate.ts";
 import { CompanyInputError } from "./roster.ts";
 import { routeCompanyTask } from "./routing.ts";
 import { companyTeamFor } from "./team.ts";
-import type { Company, CompanyTaskResult, CompanyTaskStatus, DepartmentKey, DepartmentWork, Stage } from "./types.ts";
+import type { Company, CompanyTaskResult, CompanyTaskStatus, DepartmentKey, DepartmentWork, RouteDecision, Stage } from "./types.ts";
 
 export type CompanyRunDeps = {
   /** Where the run records who did what. A memory board in tests, the team board in production. */
@@ -29,7 +35,7 @@ export type CompanyRunDeps = {
   now?: () => string;
 };
 
-function workOf(company: Company, outcomes: MemberOutcome[]): DepartmentWork[] {
+export function workOf(company: Company, outcomes: MemberOutcome[]): DepartmentWork[] {
   return outcomes.map((outcome) => {
     const key = (outcome.slotKey.replace(/^dept:/, "") as DepartmentKey);
     const department = company.departments.find((candidate) => candidate.key === key);
@@ -43,6 +49,96 @@ function workOf(company: Company, outcomes: MemberOutcome[]): DepartmentWork[] {
       ...(outcome.error ? { error: outcome.error } : {}),
     };
   });
+}
+
+export type CloseInput = {
+  company: Company;
+  objective: string;
+  route: RouteDecision;
+  taskId: string;
+  outcomes: MemberOutcome[];
+  conflicts: Conflict[];
+  joined: JoinedResult;
+  budget: { total: number; spent: number; remaining: number };
+  /** The stages already watched, ending with the last department's work. */
+  stages: Stage[];
+  /** True when the run itself broke, not when a department came back thin. */
+  runFailed: boolean;
+  at: () => string;
+};
+
+export function closeCompanyTask(input: CloseInput): CompanyTaskResult {
+  const { company, objective, route, outcomes, joined } = input;
+
+  // What he reads is the joined body plus who did what. The footer names the
+  // agent and the department, never the internal slot key, because the reviewer
+  // checks the text he actually reads and an internal name in it is a defect.
+  const work = workOf(company, outcomes);
+  const attribution = work.length
+    ? `شارك فيه: ${work.map((item) => `${item.agentName} · ${item.departmentName}`).join(" · ")}`
+    : "";
+  const deliverable = [joined.body.trim(), attribution].filter(Boolean).join("\n\n");
+
+  const review = reviewCompanyWork({
+    company,
+    objective,
+    joined: { ...joined, body: deliverable },
+    outcomes,
+    conflicts: input.conflicts,
+  });
+  const stages = [...input.stages, {
+    kind: "review" as const,
+    label: `${company.reviewer.name}: ${review.verdict === "approve" ? "التسليم عدّى" : "التسليم موقوف"}`,
+    at: input.at(),
+  }];
+
+  const status: CompanyTaskStatus = input.runFailed
+    ? "failed"
+    : (review.verdict === "approve" ? "done" : "held");
+
+  stages.push({
+    kind: "closed",
+    label: status === "done" ? "التسليم جاهز" : (status === "held" ? "مستني تعديل قبل التسليم" : "الشغل وقف"),
+    at: input.at(),
+  });
+
+  const answer = status === "done"
+    ? [deliverable, "", review.line].join("\n")
+    : [
+        status === "held" ? "الشغل مش هيتسلم كده." : "الشغل وقف قبل ما يخلص.",
+        `${company.reviewer.name} وقفته، والسبب:`,
+        ...review.findings.map((finding) => `- ${finding.note}`),
+        "",
+        "الشغل اللي وصل:",
+        deliverable || "(مفيش)",
+      ].join("\n");
+
+  const caveats = [joined.caveat, status === "held" ? "التسليم موقوف لحد ما التعديل يتم." : null]
+    .filter((line): line is string => Boolean(line));
+
+  return {
+    id: input.taskId,
+    companyId: company.id,
+    objective,
+    route,
+    status,
+    stages,
+    work,
+    answer: answer.trim(),
+    review,
+    caveat: caveats.length ? caveats.join(" ") : null,
+    budget: input.budget,
+  };
+}
+
+export function routedStage(company: Company, route: RouteDecision, at: string): Stage {
+  return {
+    kind: "routed",
+    label: route.triage
+      ? `${company.manager.name} خد المهمة، مفيش قسم واضح`
+      : `راحت على ${company.departments.find((d) => d.key === route.departmentKeys[0])?.name}`,
+    at,
+  };
 }
 
 export async function runCompanyTask(input: {
@@ -59,13 +155,7 @@ export async function runCompanyTask(input: {
   const at = deps.now ?? (() => new Date().toISOString());
   const taskId = input.taskId ?? `task_${Math.random().toString(16).slice(2, 10)}`;
   const route = routeCompanyTask(company, objective);
-  const stages: Stage[] = [{
-    kind: "routed",
-    label: route.triage
-      ? `${company.manager.name} خد المهمة، مفيش قسم واضح`
-      : `راحت على ${company.departments.find((d) => d.key === route.departmentKeys[0])?.name}`,
-    at: at(),
-  }];
+  const stages: Stage[] = [routedStage(company, route, at())];
 
   if (route.triage) {
     return {
@@ -97,12 +187,7 @@ export async function runCompanyTask(input: {
     runId: `${taskId}`,
     team,
     task: objective,
-    deps: {
-      board: deps.board,
-      budget,
-      runMember: deps.runMember,
-      join: deps.join,
-    },
+    deps: { board: deps.board, budget, runMember: deps.runMember, join: deps.join },
   });
 
   for (const outcome of run.outcomes) {
@@ -116,63 +201,17 @@ export async function runCompanyTask(input: {
     });
   }
 
-  // What he reads is the joined body plus who did what. The footer names the
-  // agent and the department, never the internal slot key, because the reviewer
-  // checks the text he actually reads and an internal name in it is a defect.
-  const work = workOf(company, run.outcomes);
-  const attribution = work.length
-    ? `شارك فيه: ${work.map((item) => `${item.agentName} · ${item.departmentName}`).join(" · ")}`
-    : "";
-  const deliverable = [run.joined.body.trim(), attribution].filter(Boolean).join("\n\n");
-
-  const review = reviewCompanyWork({
+  return closeCompanyTask({
     company,
     objective,
-    joined: { ...run.joined, body: deliverable },
+    route,
+    taskId,
     outcomes: run.outcomes,
     conflicts: run.conflicts,
-  });
-  stages.push({
-    kind: "review",
-    label: `${company.reviewer.name}: ${review.verdict === "approve" ? "التسليم عدّى" : "التسليم موقوف"}`,
-    at: at(),
-  });
-
-  const status: CompanyTaskStatus = run.status === "failed"
-    ? "failed"
-    : (review.verdict === "approve" ? "done" : "held");
-
-  stages.push({
-    kind: "closed",
-    label: status === "done" ? "التسليم جاهز" : (status === "held" ? "مستني تعديل قبل التسليم" : "الشغل وقف"),
-    at: at(),
-  });
-
-  const answer = status === "done"
-    ? [deliverable, "", review.line].join("\n")
-    : [
-        status === "held" ? "الشغل مش هيتسلم كده." : "الشغل وقف قبل ما يخلص.",
-        `${company.reviewer.name} وقفته، والسبب:`,
-        ...review.findings.map((finding) => `- ${finding.note}`),
-        "",
-        "الشغل اللي وصل:",
-        deliverable || "(مفيش)",
-      ].join("\n");
-
-  const caveats = [run.joined.caveat, status === "held" ? "التسليم موقوف لحد ما التعديل يتم." : null]
-    .filter((line): line is string => Boolean(line));
-
-  return {
-    id: taskId,
-    companyId: company.id,
-    objective,
-    route,
-    status,
-    stages,
-    work,
-    answer: answer.trim(),
-    review,
-    caveat: caveats.length ? caveats.join(" ") : null,
+    joined: run.joined,
     budget: run.budget,
-  };
+    stages,
+    runFailed: run.status === "failed",
+    at,
+  });
 }

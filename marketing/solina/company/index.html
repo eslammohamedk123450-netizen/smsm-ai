@@ -243,6 +243,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
 .co-pill{flex:0 0 auto;font-size:10.5px;border-radius:999px;padding:4px 9px;border:1px solid var(--line);color:var(--ink2);white-space:nowrap}
 .co-pill.co-ok{background:#EAF6EC;border-color:#BFE3C6;color:#1F6B34}
 .co-pill.co-warn{background:#FBF0E4;border-color:#EBD3B4;color:#8A5316}
+.co-pill.co-work{background:#E8F1FB;border-color:#C3D9F0;color:#1F4E7A}
 .co-pill.co-wait{background:#EFEFF7;border-color:#D5D5E8;color:#43436B}
 .co-pill.co-bad{background:#FBEAEA;border-color:#EBC4C4;color:#8B2626}
 .co-route{font-size:11.5px;color:var(--ink2);line-height:1.75;margin:7px 0 0}
@@ -469,6 +470,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
   }
 
   var STATUS = {
+    working: { label: 'بتشتغل', cls: 'co-work' },
     done: { label: 'اتسلّم', cls: 'co-ok' },
     held: { label: 'موقوف', cls: 'co-warn' },
     triage: { label: 'مستنية المدير', cls: 'co-wait' },
@@ -523,6 +525,16 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       + '</section>';
   }
 
+  var pollTimer = null;
+  function schedulePoll() {
+    var running = S.tasks.some(function (task) { return task.status === 'working'; });
+    if (!running || pollTimer) return;
+    pollTimer = setTimeout(function () {
+      pollTimer = null;
+      loadState();
+    }, 20000);
+  }
+
   function render() {
     if (!S.company) { renderCreate(); return; }
     var counts = {};
@@ -536,6 +548,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       + renderManager()
       + '<section class="co-tasks">' + S.tasks.map(taskCard).join('') + '</section>';
     wire();
+    schedulePoll();
   }
 
   function wire() {

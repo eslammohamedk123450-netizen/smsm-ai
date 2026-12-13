@@ -12,6 +12,8 @@
  */
 
 import { buildCompany } from "../supabase/functions/_shared/company/roster.ts";
+import { queuedTask } from "../supabase/functions/_shared/company/dispatch.ts";
+import { routeCompanyTask } from "../supabase/functions/_shared/company/routing.ts";
 import { runCompanyTask } from "../supabase/functions/_shared/company/run.ts";
 import type { CompanyRunDeps } from "../supabase/functions/_shared/company/run.ts";
 import { createMemoryBoard } from "../supabase/functions/_shared/agent_team/board.ts";
@@ -198,6 +200,19 @@ async function api(request: Request): Promise<Response> {
 
 async function seed(): Promise<void> {
   store.company = buildCompany({ name: "بيت القهوة", field: "كافيه ومحمصة قهوة" });
+  // One task in the state the production server returns the moment the parts
+  // are queued: the departments are working in the background and the page is
+  // free to close.
+  const queuedObjective = "جهز خطة تسويق وموقع للمتجر";
+  const queuedRoute = routeCompanyTask(store.company, queuedObjective);
+  store.tasks.push(queuedTask({
+    company: store.company,
+    taskId: "task_preview_queued",
+    objective: queuedObjective,
+    route: queuedRoute,
+    at: new Date().toISOString(),
+  }));
+
   for (const objective of [
     "اعمل خطة تسويق للشهر الجاي للعرض الجديد",
     "اعمل عرض سعر للباكدج الشهري",

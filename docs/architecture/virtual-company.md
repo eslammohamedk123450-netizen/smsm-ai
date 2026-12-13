@@ -45,11 +45,11 @@ Real, and covered by tests in `supabase/functions/_shared/company/`:
 
 Not real yet, and not hidden behind the page:
 
-- **A department's work is one agent request, not a long-running agent.** In
-  production the department's brief is sent to `ai-router` with the user's own
-  token, so credits, tools and approvals are the existing ones. That means a
-  department answers in one turn; it does not keep working after the page
-  closes, and nothing schedules it.
+- **A department's work is one agent turn, not a long-running agent.** In
+  production the department's brief is queued as a `brain_task` and runs through
+  `ai-router` with the user's own token, so credits, tools and approvals are the
+  existing ones. The task survives the page, but a department still answers in
+  one turn: it does not come back for a second pass on its own.
 - **The persona is prompt text, not a profile row.** `agent_profiles` exists and
   injects role guidance, but it selects by role, not by department, so a
   department's persona travels inside its brief. Making it a real profile is a
@@ -61,12 +61,40 @@ Not real yet, and not hidden behind the page:
 - **One company per person.** No teams of people, no sharing, no cross-user
   review.
 
+## The departments keep working after the page closes
+
+The first version ran a department inside the request that sent the task, which
+made the company a form: close the tab and nothing moves. That is fixed by
+riding on the task queue the product already runs.
+
+- Sending a task routes it, saves it as `working`, and queues one ordinary
+  `brain_task` job per department (`queueCompanyParts`). The job's payload
+  carries the company task id, the department key, and the department's brief
+  (`partObjective`), which is the only thing that department's turn knows: the
+  persona, its own part, and the rule that it writes its part and nothing else.
+- The worker runs it like any other turn, so credits, tools and approvals are
+  the ones that already exist. A retried request cannot queue a department
+  twice: the idempotency key is the company task and the department.
+- The company task closes in `settleOpenCompanyTasks`, which the existing
+  `agent-task-scheduler` tick calls: it reads the parts of every `working`
+  company task, and once all of them are terminal it joins, reviews and writes
+  the result with the same `closeCompanyTask` the inline path uses. Half-finished
+  work is left alone, not closed.
+- The page polls while anything is `working`, so a task he sent and walked away
+  from is finished when he comes back.
+
+The one point of coordination with the tasks lane is a few lines in
+`supabase/functions/agent-task-scheduler/index.ts` (`settleCompanyTasks`, called
+on both the idle and the busy path). No new timer, no second queue, no change to
+the worker.
+
 ## The shapes
 
     Company  { id, name, field, sector, manager, reviewer, coordinator, departments[9] }
     Department { key, name, agentName, owns, persona, skills[], toolScopes[], keywords[] }
     RouteDecision { departmentKeys[], triage, reason, confidence, considered[] }
     CompanyTaskResult { id, objective, route, status, stages[], work[], answer, review, caveat, budget }
+    status: working | done | held | triage | failed
 
 `skills` are real ids from the skills catalog (`content.write_post`,
 `site.build_page`, `document.excel`, ...), so a department can only claim a skill
@@ -103,7 +131,7 @@ prose. `?empty=1` shows the create screen, `?open=<department>` opens a persona,
 
     deno test --no-check supabase/functions/_shared/company/*_test.ts
 
-41 tests. Every rule was also proven by removing it and watching its test go red:
+49 tests. Every rule was also proven by removing it and watching its test go red:
 the field dropped from a persona, triage handing the task to a department, the
 reviewer put back in the division, the price check removed, and a refused
 deliverable reported as done.

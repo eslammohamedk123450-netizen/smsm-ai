@@ -1,0 +1,113 @@
+/**
+ * The Supabase side of the queued path: enqueue a department's turn, and settle
+ * company tasks whose parts have all come back.
+ *
+ * `settleOpenCompanyTasks` is what the task scheduler calls on its tick, so a
+ * company task closes without the page open and without a timer of its own.
+ */
+
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { enqueueAgentTask } from "../agent_task_queue.ts";
+import { partObjective, settleQueuedTask } from "./dispatch.ts";
+import type { QueuedPart, QueuedPartStatus } from "./dispatch.ts";
+import type { Company, CompanyTaskResult, DepartmentKey } from "./types.ts";
+
+export const COMPANY_PART_JOB_TYPE = "brain_task";
+
+/**
+ * Queue one ordinary agent turn per department. The idempotency key is the
+ * company task and the department, so a retried request cannot queue the same
+ * department twice.
+ */
+export async function queueCompanyParts(
+  client: SupabaseClient,
+  input: { userId: string; company: Company; task: CompanyTaskResult },
+): Promise<number> {
+  let queued = 0;
+  for (const key of input.task.route.departmentKeys) {
+    await enqueueAgentTask(client, {
+      userId: input.userId,
+      jobType: COMPANY_PART_JOB_TYPE,
+      idempotencyKey: `company:${input.task.id}:${key}`.slice(0, 200),
+      payload: {
+        user_id: input.userId,
+        task_id: crypto.randomUUID(),
+        objective: partObjective(input.company, key, input.task.objective),
+        company_task_id: input.task.id,
+        department_key: key,
+      },
+      maxAttempts: 2,
+    });
+    queued += 1;
+  }
+  return queued;
+}
+
+type PartJobRow = {
+  status: string;
+  payload: Record<string, unknown> | null;
+  result: Record<string, unknown> | null;
+  error_code: string | null;
+};
+
+function partsFromJobs(jobs: PartJobRow[]): QueuedPart[] {
+  return jobs.map((job) => {
+    const payload = job.payload ?? {};
+    const result = job.result ?? {};
+    const content = typeof result.response === "string" ? result.response : "";
+    return {
+      departmentKey: String(payload.department_key ?? "") as DepartmentKey,
+      status: (job.status === "queued" || job.status === "running" || job.status === "completed"
+        || job.status === "failed" || job.status === "cancelled" ? job.status : "failed") as QueuedPartStatus,
+      content,
+      ...(job.error_code ? { error: job.error_code } : {}),
+      calls: typeof result.steps_completed === "number" ? result.steps_completed : 1,
+    };
+  });
+}
+
+/** Close every company task whose departments have all come back. */
+export async function settleOpenCompanyTasks(
+  client: SupabaseClient,
+  limit = 5,
+): Promise<{ settled: number; stillWorking: number }> {
+  const { data: rows, error } = await client
+    .from("company_tasks")
+    .select("id,user_id,result")
+    .eq("status", "working")
+    .order("created_at", { ascending: true })
+    .limit(Math.max(1, Math.min(limit, 20)));
+  if (error || !rows?.length) return { settled: 0, stillWorking: 0 };
+
+  let settled = 0;
+  let stillWorking = 0;
+  for (const row of rows) {
+    const task = row.result as CompanyTaskResult;
+    const { data: companyRow } = await client
+      .from("company_rosters")
+      .select("company")
+      .eq("user_id", row.user_id)
+      .maybeSingle();
+    const company = (companyRow?.company as Company | undefined) ?? null;
+    if (!company) continue;
+
+    const { data: jobs } = await client
+      .from("agent_task_jobs")
+      .select("status,payload,result,error_code")
+      .eq("user_id", row.user_id)
+      .filter("payload->>company_task_id", "eq", task.id);
+
+    const parts = partsFromJobs((jobs ?? []) as PartJobRow[]);
+    const closed = settleQueuedTask({ company, task, parts });
+    if (!closed) {
+      stillWorking += 1;
+      continue;
+    }
+    const { error: writeError } = await client
+      .from("company_tasks")
+      .update({ status: closed.status, result: closed })
+      .eq("id", closed.id);
+    if (!writeError) settled += 1;
+  }
+  return { settled, stillWorking };
+}

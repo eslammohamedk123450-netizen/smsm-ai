@@ -13,6 +13,7 @@ import { createMemoryBoard } from "../agent_team/board.ts";
 import { joinTeamResults } from "../agent_team/team_run.ts";
 import type { MemberRunInput } from "../agent_team/team_run.ts";
 import type { MemberOutcome } from "../agent_team/types.ts";
+import { queuedTask } from "./dispatch.ts";
 import { buildCompany, CompanyInputError } from "./roster.ts";
 import { routeCompanyTask } from "./routing.ts";
 import { runCompanyTask } from "./run.ts";
@@ -31,6 +32,9 @@ export type DepartmentRunner = (input: {
   brief: string;
 }) => Promise<{ content: string; calls: number; error?: string }>;
 
+/** Hands the departments' parts to the task queue, so the work survives the page. */
+export type CompanyQueue = (input: { userId: string; company: Company; task: CompanyTaskResult }) => Promise<number>;
+
 export type CompanyResponse = { status: number; body: Record<string, unknown> };
 
 function fail(status: number, message: string): CompanyResponse {
@@ -42,6 +46,12 @@ export async function handleCompanyRequest(input: {
   userId: string;
   store: CompanyStore;
   runDepartment: DepartmentRunner;
+  /**
+   * Set in production: the parts go to the task queue and the settle pass closes
+   * the task. Unset in the preview and in tests, where the departments run
+   * inside this request.
+   */
+  queueParts?: CompanyQueue;
   now?: () => string;
 }): Promise<CompanyResponse> {
   const { body, userId, store, runDepartment } = input;
@@ -70,11 +80,26 @@ export async function handleCompanyRequest(input: {
     if (!company) return fail(409, "اعمل الشركة الأول، وبعدها ابعت المهمة.");
 
     const objective = typeof body.objective === "string" ? body.objective.trim() : "";
+    let route;
     try {
-      routeCompanyTask(company, objective);
+      route = routeCompanyTask(company, objective);
     } catch (error) {
       if (error instanceof CompanyInputError) return fail(400, error.message);
       throw error;
+    }
+
+    if (input.queueParts && !route.triage) {
+      const at = (input.now ?? (() => new Date().toISOString()))();
+      const queued = queuedTask({
+        company,
+        taskId: `task_${crypto.randomUUID().slice(0, 8)}`,
+        objective,
+        route,
+        at,
+      });
+      await store.saveTask(userId, queued);
+      await input.queueParts({ userId, company, task: queued });
+      return { status: 202, body: { task: queued } };
     }
 
     const task = await runCompanyTask({

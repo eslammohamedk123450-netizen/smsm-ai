@@ -124,7 +124,12 @@ export type DepartmentWork = {
   error?: string;
 };
 
-export type CompanyTaskStatus = "done" | "held" | "triage" | "failed";
+/**
+ * `working` is a task whose departments are queued or running outside this
+ * request: the page closes, the queue keeps going, and the settle pass closes
+ * the task when every part is in.
+ */
+export type CompanyTaskStatus = "working" | "done" | "held" | "triage" | "failed";
 
 export type CompanyTaskResult = {
   id: string;

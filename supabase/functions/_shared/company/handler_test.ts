@@ -116,6 +116,37 @@ Deno.test("a department that throws is a failed task, not a quiet success", asyn
   assert(task.answer.length > 0, "a failed task has nothing to read");
 });
 
+Deno.test("with a queue, the parts go to the scheduler and the page is free", async () => {
+  const store = memoryStore();
+  await handleCompanyRequest({
+    body: { action: "create", name: "بيت القهوة", field: "كافيه" },
+    userId: "user-1",
+    store,
+    runDepartment: runner,
+  });
+  let queuedFor = "";
+  let ranInline = 0;
+  const response = await handleCompanyRequest({
+    body: { action: "task", objective: "اعمل خطة تسويق للشهر الجاي" },
+    userId: "user-1",
+    store,
+    runDepartment: async () => {
+      ranInline += 1;
+      return { content: "x", calls: 1 };
+    },
+    queueParts: async ({ task }) => {
+      queuedFor = task.route.departmentKeys.join(",");
+      return task.route.departmentKeys.length;
+    },
+  });
+  assert(response.status === 202, `expected 202, got ${response.status}`);
+  const task = response.body.task as CompanyTaskResult;
+  assert(task.status === "working", `expected working, got ${task.status}`);
+  assert(queuedFor === "marketing", `queued for ${queuedFor}`);
+  assert(ranInline === 0, "the department ran inside the request as well as being queued");
+  assert(store.tasks.length === 1, "the queued task was not saved");
+});
+
 Deno.test("an unknown action is refused", async () => {
   const response = await handleCompanyRequest({ body: { action: "delete" }, userId: "user-1", store: memoryStore(), runDepartment: runner });
   assert(response.status === 400, `expected 400, got ${response.status}`);

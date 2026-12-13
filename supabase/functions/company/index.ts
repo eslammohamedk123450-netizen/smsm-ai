@@ -4,6 +4,7 @@ import { handleCorsPreflight, withCors } from "../_shared/cors.ts";
 import { handleCompanyRequest } from "../_shared/company/handler.ts";
 import type { CompanyStore, DepartmentRunner } from "../_shared/company/handler.ts";
 import type { Company, CompanyTaskResult } from "../_shared/company/types.ts";
+import { queueCompanyParts } from "../_shared/company/queue.ts";
 
 /**
  * The company endpoint the site's /company/ page talks to.
@@ -117,6 +118,9 @@ Deno.serve(async (request: Request) => {
             userId: authData.user.id,
             store: supabaseStore(admin, authData.user.id),
             runDepartment: aiRouterRunner({ supabaseUrl, userJwt }),
+            // The departments' parts go to the task queue, so the work keeps
+            // going after the page closes and the scheduler settles the task.
+            queueParts: (queued) => queueCompanyParts(admin, queued),
           });
           response = json(result.body, result.status);
         }
