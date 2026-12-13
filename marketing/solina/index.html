@@ -580,6 +580,10 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
     if (PAGE === 'account') {
       out += section('كونتاكت سولينا', contactRows);
       out += section('معلومات الحساب', fieldRows, { cls: 'fields' });
+      out += section('مهارات الناس', ['<a class="row" href="/contributions/">'
+        + '<span class="t" dir="rtl"><span class="k">ساهم في التغذية</span>'
+        + '<span class="v">ضيف مهارة من لينك GitHub، وشوف مهارات الناس</span></span>'
+        + ICONS.chev + '</a>'], { cls: 'contrib' });
       out += '<div class="panel" dir="rtl"><button class="danger" id="signOutRow">تسجيل الخروج</button></div>';
     } else if (PAGE === 'logins') {
       out += section('تسجيلات الدخول', loginRows, { plus: 'addLogin', cls: 'logins' });
@@ -587,10 +591,6 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
       out += section('الدعوات', inviteSectionRows(data.invites), { plus: 'newInvite', cls: 'invites' });
     } else if (PAGE === 'people') {
       out += section('الناس اللي معاك', peopleRows(data), { cls: 'people' });
-      out += section('مهارات الناس', ['<a class="row" href="/contributions/">'
-        + '<span class="t" dir="rtl"><span class="k">ساهم في التغذية</span>'
-        + '<span class="v">ضيف مهارة من لينك GitHub، وشوف مهارات الناس</span></span>'
-        + ICONS.chev + '</a>'], { cls: 'contrib' });
     }
     root.innerHTML = out;
 
