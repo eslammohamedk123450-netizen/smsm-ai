@@ -127,3 +127,32 @@ export function guardLoadExcuse(text: string): string {
   if (clean === PRESSURE_ANSWER || clean.startsWith(PRESSURE_ANSWER)) return LIVE_SOURCE_ANSWER;
   return text;
 }
+
+/**
+ * What a person reads when the read worked and the answer did not.
+ *
+ * Not «حصلت مشكلة»: nothing failed. The rows came back, and the reply could not be written without
+ * machinery in it. Saying that is true, and it is the difference between an outage and a bug.
+ */
+export const READ_WORKED_NO_ANSWER =
+  "قريت من الحساب فعلاً، بس ماقدرتش أكتب لك الرد. جرّب تسألني تاني، ولو اتكرر قوللي وأنا أشوفه.";
+
+/**
+ * The reply for a turn that really did read something.
+ *
+ * On 13 Dec a completed Gmail read was answered with the model narrating its own tool («الأداة رجعت …»),
+ * and plainReply replaced the whole answer with «حصلت مشكلة» - a lie about a turn that worked, and it
+ * threw away a real subject and sender. Here the sentence that carries the machinery is removed and the
+ * rest survives; only when nothing usable is left does the honest sentence take over.
+ */
+export function plainReplyAfterRead(text: string): string {
+  const clean = String(text ?? "").trim();
+  if (!clean) return READ_WORKED_NO_ANSWER;
+  if (!hasPlumbing(clean)) return fixCodeSwitch(clean);
+  const sentences = clean.split(/(?<=[.!؟\n])\s+/).map((part) => part.trim()).filter(Boolean);
+  const kept = sentences.filter((sentence) => !hasPlumbing(sentence));
+  const joined = kept.join(" ").trim();
+  // A fragment shorter than this is not an answer; the honest sentence is better than a stub.
+  if (joined.length >= 12) return fixCodeSwitch(joined);
+  return READ_WORKED_NO_ANSWER;
+}

@@ -3,7 +3,7 @@
 // prompt is not evidence that the reply a person reads changed.
 
 import { assert, assertEquals } from "jsr:@std/assert";
-import { EMPTY_REPLY, fixCodeSwitch, guardLoadExcuse, plainReply } from "./plumbing.ts";
+import { EMPTY_REPLY, fixCodeSwitch, guardLoadExcuse, plainReply, plainReplyAfterRead, READ_WORKED_NO_ANSWER } from "./plumbing.ts";
 import { distillTurnMemory } from "./account_memory.ts";
 import { companyAnswer, creatorAnswer } from "./company_profile.ts";
 import { LIVE_SOURCE_ANSWER, PRESSURE_ANSWER, sentenceForCode } from "./turn_failure.ts";
@@ -74,4 +74,20 @@ Deno.test("a completed turn never delivers a load excuse", () => {
   assertEquals(guardLoadExcuse(ordinary), ordinary);
   const longer = "الخدمة كانت في ضغط قبل كده، بس دلوقتي تمام.";
   assertEquals(guardLoadExcuse(longer), longer);
+});
+
+Deno.test("a real read keeps its answer, and loses only the sentence that narrates the tool", () => {
+  const whatSheWrote = "لقيت رسالة من نون (support@noon.com) بعنوان «شكراً لطلبك من نون» بتاريخ 15 نوفمبر 2026. الأداة رجعت 3 رسائل من نفس المرسل.";
+  const forHim = plainReplyAfterRead(whatSheWrote);
+  assert(forHim.includes("نون"), `the real answer was thrown away: ${forHim}`);
+  assert(forHim.includes("15 نوفمبر"), `the date was thrown away: ${forHim}`);
+  assert(!forHim.includes("الأداة"), `machinery reached him: ${forHim}`);
+  assert(!forHim.includes("حصلت مشكلة"), `a turn that worked was reported as broken: ${forHim}`);
+});
+
+Deno.test("a reply that is nothing but machinery becomes the honest sentence", () => {
+  assertEquals(plainReplyAfterRead("الأداة رجعت 3 رسائل."), READ_WORKED_NO_ANSWER);
+  assertEquals(plainReplyAfterRead(""), READ_WORKED_NO_ANSWER);
+  assert(READ_WORKED_NO_ANSWER.includes("قريت من الحساب"), READ_WORKED_NO_ANSWER);
+  assert(!READ_WORKED_NO_ANSWER.includes("حصلت مشكلة"), READ_WORKED_NO_ANSWER);
 });
