@@ -75,3 +75,8 @@ code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer
 if [ "$code" != "200" ] && [ "$code" != "201" ]; then
   echo "WARNING: deploy landed but the deploy_log row did not ($code). Record it by hand." >&2
 fi
+
+# The deploy_log row says what is live. This says what broke, why, and the rule it left,
+# in the project's work memory - written by the deploy itself, so a fix cannot land
+# without its cause and its rule being recorded. It never fails the deploy.
+python3 "$(dirname "$0")/work-log-record.py" "$SHA" "$SLUG" "${VERSION:-0}" "$LANE" || true
