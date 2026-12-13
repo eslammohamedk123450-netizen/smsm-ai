@@ -147,6 +147,8 @@ jobs:
           deno test --node-modules-dir=auto supabase/functions/_shared/tavily.test.ts
           deno test --node-modules-dir=auto supabase/functions/agent-task-scheduler/index.test.ts
           deno test --node-modules-dir=auto supabase/functions/_shared/brain_task_payload.test.ts
+          deno test --node-modules-dir=auto supabase/functions/_shared/user_task_prompt.test.ts
+          deno test --node-modules-dir=auto supabase/functions/_shared/telegram_delivery.test.ts
           deno test --node-modules-dir=auto supabase/functions/_shared/cors.test.ts
           deno test --node-modules-dir=auto supabase/functions/admin-storage/auth.test.ts
           deno test --node-modules-dir=auto supabase/functions/_shared/feature_flags.test.ts

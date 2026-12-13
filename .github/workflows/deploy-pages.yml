@@ -160,9 +160,10 @@ jobs:
 
       # solina.suly.cloud serves the Solina site and nothing of the app. The app export above is
       # still built and verified, and its bundles are still archived, but none of it is published:
-      # the Pages artifact carries four pages and three forwarders, and no app route.
-      # One page per thing: / is the account, /logins the vault, /people the connections and
-      # /invites the invites, each its own file so the bottom bar is a real link and not a scroll.
+      # the Pages artifact carries five pages and three forwarders, and no app route.
+      # One page per thing: / is the account, /logins the vault, /people the connections,
+      # /invites the invites and /tasks the tasks, each its own file so the bottom bar is a real
+      # link and not a scroll.
       # The forwarders stay where they are because every link the agent mints points at them:
       # /vault and /vault-permission put a minted token on the page, /invite forwards an older
       # ?code= link. The guard below is what keeps the app export out.
@@ -170,7 +171,7 @@ jobs:
         run: |
           set -euo pipefail
           find site -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-          mkdir -p site/invite site/vault site/vault-permission site/logins site/people site/invites
+          mkdir -p site/invite site/vault site/vault-permission site/logins site/people site/invites site/tasks
           cp marketing/solina/index.html site/index.html
           cp marketing/solina/logins/index.html site/logins/index.html
           cp marketing/solina/people/index.html site/people/index.html
@@ -178,7 +179,8 @@ jobs:
           cp marketing/solina/invite/index.html site/invite/index.html
           cp marketing/solina/vault/index.html site/vault/index.html
           cp marketing/solina/vault-permission/index.html site/vault-permission/index.html
-          test "$(find site -type f | wc -l)" -eq 7
+          cp marketing/solina/tasks/index.html site/tasks/index.html
+          test "$(find site -type f | wc -l)" -eq 8
           test -f site/index.html
           test -f site/logins/index.html
           test -f site/people/index.html
@@ -186,6 +188,7 @@ jobs:
           test -f site/invite/index.html
           test -f site/vault/index.html
           test -f site/vault-permission/index.html
+          test -f site/tasks/index.html
           test ! -d site/_expo
           test ! -f site/login.html
 
