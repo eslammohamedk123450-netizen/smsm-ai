@@ -12,7 +12,7 @@
  * selling into rather than a generic sentence that would fit any company.
  */
 
-import { letterCount, normalizeText } from "./text.ts";
+import { fingerprint, letterCount, normalizeText } from "./text.ts";
 import type { Company, CompanyOfficer, CompanySector, Department, DepartmentKey } from "./types.ts";
 
 export class CompanyInputError extends Error {
@@ -264,6 +264,39 @@ function cleanName(raw: unknown): string {
   return value;
 }
 
+/**
+ * Leads for departments he adds himself. The nine leads above keep their names,
+ * so a new department never arrives with a name already sitting at another desk.
+ */
+const CUSTOM_LEAD_NAMES = [
+  "سامي", "نادية", "فادي", "ليلى", "حسام", "إيمان", "أيمن", "سارة", "مجدي", "تامر",
+];
+
+/**
+ * The words of a department's name, each with and without its leading «ال».
+ * Routing matches a needle inside a token, so «ضيافه» finds «للضيافه» where
+ * «الضيافه» would not.
+ */
+function nameWords(normalized: string): string[] {
+  const out: string[] = [];
+  const add = (word: string) => {
+    if (word.length >= 2 && !out.includes(word)) out.push(word);
+  };
+  add(normalized);
+  for (const word of normalized.split(" ")) {
+    add(word);
+    if (word.startsWith("ال") && word.length >= 5) add(word.slice(2));
+  }
+  return out;
+}
+
+function cleanDepartmentName(raw: unknown): string {
+  const value = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
+  if (letterCount(value) < 2) throw new CompanyInputError("اكتب اسم القسم، حرفين على الأقل.");
+  if (value.length > 40) throw new CompanyInputError("اسم القسم طويل. خليه أقل من 40 حرف.");
+  return value;
+}
+
 function cleanField(raw: unknown): string {
   const value = typeof raw === "string" ? raw.trim() : "";
   if (letterCount(value) < 2) throw new CompanyInputError("اكتب الشركة بتشتغل في إيه، مثلاً مطعم أو متجر ملابس.");
@@ -272,9 +305,11 @@ function cleanField(raw: unknown): string {
 }
 
 function personaOf(template: DepartmentTemplate, name: string, field: string, profile: SectorProfile): string {
+  // The sheet prints the department's owns line in its own field above the
+  // persona, so the persona does not repeat it: the duplicate he saw was the
+  // same sentence twice, not the name and the field.
   return [
     `${template.agentName}، ${template.name} في ${name}، شركة في مجال ${field}.`,
-    template.owns,
     template.cares,
     template.habit,
     template.market(profile),
@@ -355,6 +390,61 @@ export function buildCompany(input: { name: unknown; field: unknown; id?: string
     departments,
     createdAt: input.now ?? new Date().toISOString(),
   };
+}
+
+/**
+ * A department he typed himself, added to a company he already has.
+ *
+ * The nine are the roster he named, but not every company's work fits one of
+ * them, and filing a task under the nearest department is how a department
+ * ends up owning work it cannot do. So a department he types is a department
+ * like the rest: it has a lead with a persona, it shows in the org, the router
+ * can land a task on it, and people can be hired into it. It claims no skills,
+ * because a skill it was never given is a claim the review cannot catch.
+ *
+ * The key is derived from the name and the company, so the same name typed
+ * twice in the same company is the same department, and a name he already has
+ * is refused rather than doubled.
+ */
+export function addDepartment(company: Company, input: { name: unknown }): Company {
+  const name = cleanDepartmentName(input.name);
+  const normalized = normalizeText(name);
+  const twin = company.departments.find((department) => normalizeText(department.name) === normalized);
+  if (twin) {
+    throw new CompanyInputError(`عندك قسم اسمه ${twin.name} خلاص، استخدمه بدل ما تعمل قسم جديد.`);
+  }
+
+  const taken = new Set([
+    company.manager.name,
+    company.reviewer.name,
+    company.coordinator.name,
+    ...company.departments.map((department) => department.agentName),
+    ...(company.employees ?? []).map((person) => person.name),
+  ]);
+  const agentName = CUSTOM_LEAD_NAMES.find((candidate) => !taken.has(candidate)) ?? "سامي";
+  const profile = sectorProfile(company.sector);
+  const key = `dept_${fingerprint(`${company.id}|${normalized}`)}`;
+
+  const department: Department = {
+    key,
+    name,
+    agentName,
+    owns: `بتملك شغل ${name} اللي بيخص الشركة.`,
+    persona: [
+      `${agentName}، ${name} في ${company.name}، شركة في مجال ${company.field}.`,
+      `بتملك شغل ${name} اللي بيخص الشركة، وبتشتغل في سوق ${profile.market}.`,
+      `عارفة إن ${profile.risk}.`,
+      "بتكتب الجزء اللي يخص القسم ده بس، وبتقول إيه اللي ناقص بدل ما تخمّن.",
+    ].join(" "),
+    skills: [],
+    toolScopes: ["read", "write"],
+    // Its own name is its routing vocabulary, in the forms Arabic actually
+    // writes it: «الضيافة» also has to catch «للضيافة» and «بالضيافة», so the
+    // word without its leading ال is a keyword too.
+    keywords: [...new Set(nameWords(normalized))],
+  };
+
+  return { ...company, departments: [...company.departments, department] };
 }
 
 /** The company's tools are what its departments were given. Nothing else is reachable. */

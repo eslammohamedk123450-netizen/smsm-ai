@@ -86,6 +86,15 @@ const DEPARTMENT_ORDER: DepartmentKey[] = [
   "marketing", "sales", "support", "design", "development", "accounts", "hr", "legal", "admin",
 ];
 
+/**
+ * The nine come first in his order. A department he typed himself is not in the
+ * list, and `indexOf` would put it at -1, ahead of every desk he named.
+ */
+function orderOf(key: DepartmentKey): number {
+  const at = DEPARTMENT_ORDER.indexOf(key);
+  return at < 0 ? DEPARTMENT_ORDER.length : at;
+}
+
 /** His day, not the server's. */
 export function dayInCairo(iso: string): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -259,7 +268,7 @@ export function buildDayView(input: {
     closedAt: order.closedAt,
     desks: input.assignments
       .filter((row) => row.orderId === order.id)
-      .map((row) => ({ ...row, departmentOrder: DEPARTMENT_ORDER.indexOf(row.departmentKey) }))
+      .map((row) => ({ ...row, departmentOrder: orderOf(row.departmentKey) }))
       .sort((a, b) => a.departmentOrder - b.departmentOrder),
   }));
 
@@ -289,9 +298,13 @@ export function buildDayView(input: {
 export function headlineFor(counts: DayBook["counts"]): string {
   if (counts.orders === 0) return "النهاردة مفيش شغل في الشركة.";
   const parts = [`النهاردة ${counts.orders} ${counts.orders === 1 ? "أمر" : "أوامر"}`];
-  if (counts.done) parts.push(`${counts.done} خلص`);
-  if (counts.running) parts.push(`${counts.running} شغال`);
-  if (counts.held) parts.push(`${counts.held} متوقف`);
-  if (counts.waiting) parts.push(`${counts.waiting} مستني قرارك`);
+  // The counts count orders, so they carry the order words - the same words the
+  // order rows and the 8pm message use. The desk words (خلص / شغال / متوقف) belong
+  // to a desk, and mixing the two made the headline describe orders in the
+  // language of desks.
+  if (counts.done) parts.push(`${counts.done} اتسلّم`);
+  if (counts.running) parts.push(`${counts.running} بتشتغل`);
+  if (counts.held) parts.push(`${counts.held} موقوف`);
+  if (counts.waiting) parts.push(`${counts.waiting} مستنية المدير`);
   return `${parts.join("، ")}.`;
 }

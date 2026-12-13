@@ -174,7 +174,7 @@ Deno.test("the whole day reads as one line, then the orders, then the desks that
     assignments: rows,
     departments: company.departments.map((department) => ({ key: department.key, name: department.name })),
   });
-  assert(view.headline === "النهاردة 1 أمر، 1 خلص.", `wrong headline: ${view.headline}`);
+  assert(view.headline === "النهاردة 1 أمر، 1 اتسلّم.", `wrong headline: ${view.headline}`);
   assert(view.orders.length === 1, "the order is missing");
   assert(view.orders[0].time === "21:00", `the order has no local time: ${view.orders[0].time}`);
   assert(view.orders[0].desks.length === 1, "the desk is missing from the order");
@@ -187,7 +187,7 @@ Deno.test("a day with nothing in it says so in one line", () => {
   assert(view.headline === "النهاردة مفيش شغل في الشركة.", `wrong headline: ${view.headline}`);
   assert(view.orders.length === 0, "an empty day has orders");
   assert(view.idleDesks.length === 9, "an empty day should name every desk as idle");
-  assert(headlineFor({ orders: 2, done: 1, held: 1, running: 0, waiting: 0 }) === "النهاردة 2 أوامر، 1 خلص، 1 متوقف.", "the headline loses a state");
+  assert(headlineFor({ orders: 2, done: 1, held: 1, running: 0, waiting: 0 }) === "النهاردة 2 أوامر، 1 اتسلّم، 1 موقوف.", "the headline loses a state");
 });
 
 Deno.test("the reviewer's findings ride on the desk row, so a bare refusal can be told from a named one", () => {

@@ -22,7 +22,8 @@ import type { MemberOutcome } from "../agent_team/types.ts";
 import { queuedTask } from "./dispatch.ts";
 import type { DayBook } from "./daybook.ts";
 import { dayInCairo } from "./daybook.ts";
-import { buildCompany, CompanyInputError } from "./roster.ts";
+import { addDepartment, buildCompany, CompanyInputError } from "./roster.ts";
+import { normalizeText } from "./text.ts";
 import { routeCompanyTask } from "./routing.ts";
 import { runCompanyTask } from "./run.ts";
 import { orderCost, spendRefusal, spendState } from "./spend.ts";
@@ -246,12 +247,33 @@ export async function handleCompanyRequest(input: {
     const company = await store.loadCompany(userId, requestedCompanyId || undefined);
     if (!company) return fail(409, "اعمل الشركة الأول، وبعدها وظّف.");
     try {
-      const suggestions = suggestEmployees(company, {
-        departmentKey: String(body.departmentKey ?? "") as never,
+      // The desk is either one he picked from the roster or one he typed by
+      // name. A name the company does not have yet is a department he is asking
+      // for, so it joins the company before anybody is suggested for it: the
+      // org he sees on the page and the desk the people go into are the same
+      // thing, and a department is not a list entry the page keeps for itself.
+      const typed = typeof body.departmentName === "string" ? body.departmentName.trim() : "";
+      const picked = typeof body.departmentKey === "string" ? body.departmentKey.trim() : "";
+      let target = company;
+      let departmentKey = picked;
+      if (!departmentKey && typed) {
+        const existing = company.departments.find(
+          (department) => department.key === typed || normalizeText(department.name) === normalizeText(typed),
+        );
+        if (existing) {
+          departmentKey = existing.key;
+        } else {
+          target = addDepartment(company, { name: typed });
+          departmentKey = target.departments[target.departments.length - 1].key;
+        }
+      }
+      const suggestions = suggestEmployees(target, {
+        departmentKey,
         count: typeof body.count === "number" ? body.count : 1,
         at: clock(),
       });
-      return { status: 200, body: { suggestions } };
+      const saved = target === company ? company : await store.saveCompany(userId, target);
+      return { status: 200, body: { suggestions, company: saved } };
     } catch (error) {
       if (error instanceof CompanyInputError) return fail(400, error.message);
       throw error;

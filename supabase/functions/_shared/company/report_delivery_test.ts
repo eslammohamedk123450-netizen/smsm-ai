@@ -210,11 +210,15 @@ Deno.test("a message written by an earlier attempt is not written a second time"
 
 Deno.test("a tick that lost the claim does not read the day at all", async () => {
   const { client } = fakeClient();
-  await sendCompanyReport(client, { company, userId: "user-1", report: report() });
+  // The same clock for both calls, as the scheduler passes: the day a report is
+  // built for and the day it is claimed under must come from one source.
+  const now = new Date("2026-12-13T18:00:00.000Z");
+  await sendCompanyReport(client, { company, userId: "user-1", report: report(), now });
   let built = 0;
   const second = await sendCompanyReport(client, {
     company,
     userId: "user-1",
+    now,
     buildReport: async () => { built += 1; return report(); },
   });
   assert(!second.sent && second.reason === "already_claimed", `a losing tick sent: ${second.reason}`);
@@ -248,4 +252,45 @@ Deno.test("the idempotency id reaches the message table as a uuid, never as the 
   const written = String(state.messages[0].request_id ?? "");
   assert(/^[0-9a-f-]{36}$/.test(written), `request_id is not a uuid: ${written}`);
   assert(written === await reportRequestId("company-1", "2026-12-13"), "the written id is not the day's report id");
+});
+
+Deno.test("the builder is told the day that was claimed, so the two cannot split", async () => {
+  const { client, state } = fakeClient();
+  const now = new Date("2026-12-13T18:00:00.000Z");
+  let asked = "";
+  const result = await sendCompanyReport(client, {
+    company,
+    userId: "user-1",
+    now,
+    buildReport: async (day) => { asked = day; return report({ day }); },
+  });
+  assert(result.sent, `the send failed: ${result.reason}`);
+  assert(asked === "2026-12-13", `the builder was asked for ${asked}`);
+  assert(String(state.reports[0].day) === asked, `claimed ${String(state.reports[0].day)} and built ${asked}`);
+});
+
+Deno.test("a report for another day is refused before anything is claimed", async () => {
+  const { client, state } = fakeClient();
+  const result = await sendCompanyReport(client, {
+    company,
+    userId: "user-1",
+    day: "2026-12-14",
+    report: report({ day: "2026-12-13" }),
+  });
+  assert(!result.sent && result.reason === "day_mismatch", `wrong outcome: ${result.reason}`);
+  assert(state.reports.length === 0, "a mismatched report still took the day's claim");
+  assert(state.messages.length === 0, "a mismatched report was still sent");
+});
+
+Deno.test("a builder that returns another day is not sent under the claimed one", async () => {
+  const { client, state } = fakeClient();
+  const result = await sendCompanyReport(client, {
+    company,
+    userId: "user-1",
+    now: new Date("2026-12-13T18:00:00.000Z"),
+    buildReport: async () => report({ day: "2026-12-20" }),
+  });
+  assert(!result.sent && result.reason === "day_mismatch", `wrong outcome: ${result.reason}`);
+  assert(state.messages.length === 0, "the wrong day's message was sent");
+  assert(state.reports.length === 0, "the claim was kept after a mismatched build");
 });

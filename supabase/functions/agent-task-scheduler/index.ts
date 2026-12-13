@@ -624,7 +624,9 @@ Deno.serve(async (req: Request) => {
           company,
           userId: row.user_id,
           now,
-          buildReport: async () => buildDailyReport(await readDaybook(admin, { company, userId: row.user_id, day }), { spend }),
+          // The day the report is built for is the day that was claimed, passed in
+          // rather than read from a second clock.
+          buildReport: async (day) => buildDailyReport(await readDaybook(admin, { company, userId: row.user_id, day }), { spend }),
           telegram: (input) => deliverMessage({ supabase: admin as unknown as TelegramDeliveryClient, botToken }, input),
         });
         if (!result.sent) console.info("Company report not sent:", result.reason);
