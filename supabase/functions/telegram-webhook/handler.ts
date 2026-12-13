@@ -23,6 +23,7 @@ import { renderCallbackPage, renderLinkPage } from "./linking.ts";
 import type { SessionProvider } from "./session.ts";
 import type { ChatMessageRow, LinkRecord, TelegramStore } from "./store.ts";
 import type { FetchLike, TelegramClient } from "./telegram_api.ts";
+import { createDeviceApprovals } from "./device-approval.ts";
 import { type ParsedUpdate, parseUpdate } from "./updates.ts";
 
 export interface HandlerDeps {
@@ -128,6 +129,16 @@ export function createHandler(
     ((input, init) => fetch(input, init));
   const now = deps.now ?? (() => Date.now());
   const log = deps.logger ?? ((line: string) => console.log(line));
+
+  // The device approvals (ربط الكمبيوتر): a pressed button or a typed «موافق» lands here.
+  // It reads and writes device_bridge_* with the service role, keyed to the account the
+  // Telegram user is linked to.
+  const deviceApprovals = createDeviceApprovals({
+    url: config.supabaseUrl,
+    serviceRoleKey: config.serviceRoleKey,
+    fetchImpl,
+    now: () => new Date(now()),
+  });
   const background = deps.background ?? ((task: Promise<void>) => {
     task.catch((error) =>
       log(`telegram: background task failed: ${(error as Error).message}`)
@@ -433,6 +444,35 @@ export function createHandler(
     );
   }
 
+  /**
+   * A device approval button. The button carries only a job id and a yes/no; who pressed it
+   * comes from the Telegram user, and that user is resolved to an account before anything is
+   * decided. The card is left in place and the outcome arrives as its own message, so what was
+   * approved stays readable.
+   */
+  async function handleDeviceCallback(update: ParsedUpdate): Promise<void> {
+    const chatId = update.chatId as number;
+    const parsed = deviceApprovals.parseDeviceCallback(update.callbackData);
+    if (!parsed || !update.telegramUserId) {
+      await telegram.answerCallbackQuery(update.callbackId ?? "", "مش فاهم الطلب ده");
+      return;
+    }
+    let result;
+    try {
+      result = await deviceApprovals.decide({
+        telegramUserId: update.telegramUserId,
+        jobId: parsed.jobId,
+        decision: parsed.decision,
+      });
+    } catch (error) {
+      log(`telegram: device decision failed: ${(error as Error).message}`);
+      await telegram.answerCallbackQuery(update.callbackId ?? "", "حصلت مشكلة");
+      return;
+    }
+    await telegram.answerCallbackQuery(update.callbackId ?? "", result.reply);
+    await telegram.sendText(chatId, result.reply, { markdown: false });
+  }
+
   async function handleUpdate(update: ParsedUpdate): Promise<void> {
     const chatId = update.chatId;
     const telegramUserId = update.telegramUserId;
@@ -453,7 +493,31 @@ export function createHandler(
       await handleAttachment(update, link);
       return;
     }
+    if (update.kind === "callback_query") {
+      await handleDeviceCallback(update);
+      return;
+    }
     if (update.text) {
+      // A typed «موافق» / «لأ» answers a waiting device approval instead of going to the
+      // model. Only while a job is actually waiting, so ordinary conversation is untouched.
+      const typed = deviceApprovals.readTypedDecision(update.text);
+      if (typed) {
+        const jobId = await deviceApprovals.pendingJobId(telegramUserId).catch(
+          (error) => {
+            log(`telegram: pending approval lookup failed: ${(error as Error).message}`);
+            return null;
+          },
+        );
+        if (jobId) {
+          const result = await deviceApprovals.decide({
+            telegramUserId,
+            jobId,
+            decision: typed,
+          });
+          await telegram.sendText(chatId, result.reply, { markdown: false });
+          return;
+        }
+      }
       await withTyping(
         chatId,
         () => answer(link, chatId, telegramUserId, update.text as string),
