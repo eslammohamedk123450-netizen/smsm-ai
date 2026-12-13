@@ -134,9 +134,9 @@ export function parseUpdate(raw: unknown): ParsedUpdate {
     const callbackChat = asRecord(callbackMessage.chat);
     const callbackUserId = asNumber(from.id);
     const callbackChatId = asNumber(callbackChat.id);
-    // One family of buttons is handled: a device approval. Everything else keeps the
-    // old answer, so a new kind of button cannot arrive here half-processed.
-    if (data && data.startsWith("dev:") && callbackUserId && callbackChatId) {
+    // Two families of buttons are handled: a device approval and a connector write the router stopped.
+    // Everything else keeps the old answer, so a new kind of button cannot arrive here half-processed.
+    if (data && (data.startsWith("dev:") || data.startsWith("cap:")) && callbackUserId && callbackChatId) {
       if (from.is_bot === true) {
         return {
           ...EMPTY,

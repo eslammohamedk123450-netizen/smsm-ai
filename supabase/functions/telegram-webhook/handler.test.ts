@@ -1122,3 +1122,132 @@ Deno.test("the streamed answer still delivers its file when the painted text is 
   const visible = harness.telegram.edits.at(-1)?.text ?? "";
   assertNotIncludes(visible, "solina-file:", "no reference marker in what the person reads");
 });
+
+// ---------------------------------------------------------------------------
+// A stopped connected-app write, on the only surface he has
+// ---------------------------------------------------------------------------
+
+const APPROVAL_ID = "11111111-2222-4333-8444-555555555555";
+const APPROVED_TURN_ID = "99999999-8888-4777-8666-555555555555";
+const APPROVED_TEXT = "ابعت إيميل لسارة بعرض السعر";
+
+function approvalRow(harness: { store: { connectorApprovals: Map<string, unknown> }; now: () => number }, overrides: Record<string, unknown> = {}) {
+  const row = {
+    requestId: APPROVAL_ID,
+    userMessageId: APPROVED_TURN_ID,
+    userId: USER_ID,
+    createdAt: new Date(harness.now()).toISOString(),
+    tool: "connected_app.write",
+    originalText: APPROVED_TEXT,
+    preview: null,
+    payload: { to: "sara@example.com", subject: "عرض سعر" },
+    objectRef: "object-ref-1",
+    ...overrides,
+  };
+  harness.store.connectorApprovals.set(APPROVAL_ID, row);
+  return row;
+}
+
+function callbackUpdate(data: string) {
+  return {
+    update_id: 900,
+    callback_query: {
+      id: "cb-1",
+      from: { id: TELEGRAM_USER_ID, is_bot: false, first_name: "Samsam" },
+      message: {
+        message_id: 777,
+        date: Math.floor(Date.now() / 1000),
+        chat: { id: CHAT_ID, type: "private" },
+      },
+      data,
+    },
+  };
+}
+
+Deno.test("a stopped write arrives as a card that says what will happen, and runs nothing", async () => {
+  const harness = makeHarness({
+    router: () => new Response(JSON.stringify({
+      response: { choices: [{ message: { content: "محتاج موافقتك قبل ما أبعت." } }] },
+      approval: {
+        tool: "connected_app.write",
+        preview: { toolkit: "gmail", to: "sara@example.com", subject: "عرض سعر" },
+        request_id: APPROVAL_ID,
+        original_text: APPROVED_TEXT,
+      },
+    }), { status: 200 }),
+  });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  await harness.webhook(telegramUpdate({ text: APPROVED_TEXT, updateId: 401 }));
+  const card = harness.telegram.sent.at(-1)!;
+  assertIncludes(card.text, "محتاج موافقتك قبل ما أبعت.");
+  assertIncludes(card.text, "هيتعمل إيميل لـ sara@example.com بعنوان «عرض سعر»");
+  assertIncludes(card.text, "لسه ما اتنفّذش حاجة");
+  assertEquals(card.buttons.length, 2);
+  assertEquals(card.buttons[0].callbackData, `cap:yes:${APPROVAL_ID}`);
+  assertEquals(card.buttons[1].callbackData, `cap:no:${APPROVAL_ID}`);
+  assertEquals(harness.routerCalls.length, 1, "nothing was written by the card itself");
+});
+
+Deno.test("pressing موافق sends the same turn back with the approval bound to it", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  approvalRow(harness);
+  await harness.webhook(callbackUpdate(`cap:yes:${APPROVAL_ID}`));
+  const call = harness.routerCalls.at(-1)!;
+  assertEquals(call.body.connector_approval_request_id, APPROVAL_ID);
+  assertEquals(call.body.connector_approval_original_text, APPROVED_TEXT);
+  assertEquals(call.body.request_id, APPROVED_TURN_ID, "the request id is the approved turn, not a new one");
+  assertEquals(call.body.connector_confirm_object, "object-ref-1");
+});
+
+Deno.test("pressing لأ writes nothing at all", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  approvalRow(harness);
+  await harness.webhook(callbackUpdate(`cap:no:${APPROVAL_ID}`));
+  assertEquals(harness.routerCalls.length, 0, "no write, no model call");
+  assertIncludes(harness.telegram.edits.at(-1)?.text ?? harness.telegram.lastText, "مش هينفّذ حاجة");
+});
+
+Deno.test("an approval that belongs to another account is not his to press", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  approvalRow(harness, { userId: "someone-else" });
+  await harness.webhook(callbackUpdate(`cap:yes:${APPROVAL_ID}`));
+  assertEquals(harness.routerCalls.length, 0);
+  assertIncludes(harness.telegram.lastText, "الطلب ده قديم");
+});
+
+Deno.test("an approval older than fifteen minutes is refused", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  approvalRow(harness, { createdAt: new Date(harness.now() - 16 * 60 * 1000).toISOString() });
+  await harness.webhook(callbackUpdate(`cap:yes:${APPROVAL_ID}`));
+  assertEquals(harness.routerCalls.length, 0);
+  assertIncludes(harness.telegram.edits.at(-1)?.text ?? harness.telegram.lastText, "الطلب ده قديم");
+});
+
+Deno.test("a typed موافق answers the newest waiting approval", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  approvalRow(harness);
+  await harness.webhook(telegramUpdate({ text: "موافق", updateId: 402 }));
+  const call = harness.routerCalls.at(-1)!;
+  assertEquals(call.body.connector_approval_request_id, APPROVAL_ID);
+  assertEquals(call.body.request_id, APPROVED_TURN_ID);
+});
+
+Deno.test("«موافق» with nothing waiting is ordinary conversation", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  await harness.webhook(telegramUpdate({ text: "موافق", updateId: 403 }));
+  const call = harness.routerCalls.at(-1)!;
+  assertEquals(call.body.connector_approval_request_id, undefined);
+});

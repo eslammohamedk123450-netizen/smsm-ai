@@ -37,6 +37,10 @@ export interface ChatMessageRow {
 
 export interface TelegramStore {
   getLink(telegramUserId: number): Promise<LinkRecord | null>;
+  /** The stopped write behind a request id, owned by this account. Null when it is not his. */
+  connectorApproval(requestId: string, userId: string): Promise<ConnectorApprovalRow | null>;
+  /** The newest stopped write still waiting, for a typed «موافق». */
+  newestConnectorApproval(userId: string): Promise<ConnectorApprovalRow | null>;
   saveLink(link: LinkRecord): Promise<void>;
   deleteLink(telegramUserId: number): Promise<void>;
   /**
@@ -173,6 +177,33 @@ export class SupabaseStore implements TelegramStore {
         : String(row.telegram_first_name),
       linkedAt: String(row.linked_at),
     };
+  }
+
+  /**
+   * The approval envelope behind a stopped write, read back by its request id.
+   *
+   * The card carries only an id: the payload he approved is read here, from the row the router wrote,
+   * so nothing about what will run is rebuilt from a message. A row that belongs to someone else, or
+   * one older than the approval window, is not an approval.
+   */
+  async connectorApproval(requestId: string, userId: string): Promise<ConnectorApprovalRow | null> {
+    if (!/^[0-9a-f-]{36}$/i.test(requestId)) return null;
+    const rows = await this.request<Array<Record<string, unknown>>>(
+      "connectorApproval",
+      `/suly_ai_requests?request_id=eq.${encodeURIComponent(requestId)}&user_id=eq.${encodeURIComponent(userId)}&select=request_id,user_id,user_message_id,created_at,response_metadata&limit=1`,
+    );
+    const row = Array.isArray(rows) ? rows[0] : null;
+    return row ? readConnectorApprovalRow(row) : null;
+  }
+
+  /** The newest approval still waiting in this account, for a typed «موافق». */
+  async newestConnectorApproval(userId: string): Promise<ConnectorApprovalRow | null> {
+    const rows = await this.request<Array<Record<string, unknown>>>(
+      "newestConnectorApproval",
+      `/suly_ai_requests?user_id=eq.${encodeURIComponent(userId)}&response_metadata->>connector_status=eq.awaiting_confirmation&select=request_id,user_id,user_message_id,created_at,response_metadata&order=created_at.desc&limit=1`,
+    );
+    const row = Array.isArray(rows) ? rows[0] : null;
+    return row ? readConnectorApprovalRow(row) : null;
   }
 
   async saveLink(link: LinkRecord): Promise<void> {
@@ -419,6 +450,23 @@ export class MemoryStore implements TelegramStore {
     return this.links.get(telegramUserId) ?? null;
   }
 
+  /** Stopped writes, as a test sets them up: nothing here touches a database. */
+  readonly connectorApprovals = new Map<string, ConnectorApprovalRow>();
+
+  async connectorApproval(requestId: string, userId: string): Promise<ConnectorApprovalRow | null> {
+    const row = this.connectorApprovals.get(requestId);
+    return row && row.userId === userId ? row : null;
+  }
+
+  async newestConnectorApproval(userId: string): Promise<ConnectorApprovalRow | null> {
+    let newest: ConnectorApprovalRow | null = null;
+    for (const row of this.connectorApprovals.values()) {
+      if (row.userId !== userId) continue;
+      if (!newest || Date.parse(row.createdAt) > Date.parse(newest.createdAt)) newest = row;
+    }
+    return newest;
+  }
+
   async saveLink(link: LinkRecord): Promise<void> {
     this.links.set(link.telegramUserId, link);
   }
@@ -525,4 +573,42 @@ export class MemoryStore implements TelegramStore {
       .filter((row) => !excludeId || row.id !== excludeId)
       .slice(-limit);
   }
+}
+
+/** A stopped write, as it was stored on the request row. */
+export interface ConnectorApprovalRow {
+  requestId: string;
+  /** The turn the approval is bound to: the re-post reuses it, which is what makes the binding hold. */
+  userMessageId: string | null;
+  userId: string;
+  createdAt: string;
+  tool: string;
+  originalText: string;
+  preview: Record<string, unknown> | null;
+  payload: Record<string, unknown> | null;
+  objectRef: string | null;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function readConnectorApprovalRow(row: Record<string, unknown>): ConnectorApprovalRow | null {
+  const metadata = asRecord(row.response_metadata);
+  const approval = asRecord(metadata.approval);
+  const requestId = typeof approval.request_id === "string" ? approval.request_id : "";
+  const originalText = typeof approval.original_text === "string" ? approval.original_text : "";
+  if (!requestId || !originalText.trim()) return null;
+  const envelope = asRecord(metadata.connector_approval_preview);
+  return {
+    requestId,
+    userMessageId: typeof row.user_message_id === "string" ? row.user_message_id : null,
+    userId: String(row.user_id ?? ""),
+    createdAt: String(row.created_at ?? ""),
+    tool: typeof approval.tool === "string" ? approval.tool : "connected_app.write",
+    originalText,
+    preview: Object.keys(asRecord(approval.preview)).length > 0 ? asRecord(approval.preview) : null,
+    payload: Object.keys(asRecord(envelope.payload)).length > 0 ? asRecord(envelope.payload) : null,
+    objectRef: typeof envelope.object === "string" ? envelope.object : null,
+  };
 }

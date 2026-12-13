@@ -37,6 +37,15 @@ import type { FetchLike, TelegramClient } from "./telegram_api.ts";
 import { createDeviceApprovals } from "./device-approval.ts";
 import { createCodeLinking, normalizeLinkCode } from "./code_link.ts";
 import { createMailApprovals, parseMailCallback } from "./mail-approval.ts";
+import {
+  CONNECTOR_APPROVAL_TTL_MS,
+  CONNECTOR_DENIED_WORDS,
+  CONNECTOR_STALE_WORDS,
+  connectorApprovalButtons,
+  connectorApprovalCard,
+  parseConnectorCallback,
+  readTypedConnectorDecision,
+} from "./connector-approval.ts";
 import { sendApprovedDraft } from "../_shared/mail_approval_send.ts";
 import {
   fileRefs,
@@ -313,14 +322,21 @@ export function createHandler(
     chatId: number,
     telegramUserId: number,
     message: string,
-    options: { executionMode?: "chat" | "agent" } = {},
+    options: {
+      executionMode?: "chat" | "agent";
+      approval?: { requestId: string; originalText: string; payload: Record<string, unknown> | null; objectRef: string | null } | null;
+      /** The turn the approval is bound to. Reusing it is what keeps the request id the same. */
+      reuseUserMessageId?: string | null;
+    } = {},
   ): Promise<string | null> {
     let conversationId = await ensureConversation(link, chatId, message);
 
     // The insert and the history read run together. The row the insert just wrote is left
     // out of the history by its id, so his own message is never sent to the router twice.
     let [userMessageId, rows] = await Promise.all([
-      store.saveUserMessage(conversationId, link.userId, message),
+      options.reuseUserMessageId
+        ? Promise.resolve(options.reuseUserMessageId)
+        : store.saveUserMessage(conversationId, link.userId, message),
       store.recentMessages(conversationId, MAX_HISTORY_MESSAGES + 1),
     ]);
     let history: ChatMessageRow[] = rows
@@ -377,6 +393,7 @@ export function createHandler(
         history,
         message,
         executionMode: options.executionMode,
+        approval: options.approval ?? null,
       },
       { onText: schedulePaint },
     );
@@ -408,6 +425,7 @@ export function createHandler(
           history: [],
           message,
           executionMode: options.executionMode,
+          approval: options.approval ?? null,
         },
         { onText: schedulePaint },
       );
@@ -441,6 +459,16 @@ export function createHandler(
     // Telegram's limit goes out as its own message, exactly as before.
     const answerText = await deliverFiles(chatId, result.text, link.userId);
     const delivered = forDelivery(answerText);
+    // A write the router stopped is a card, not a sentence: what he already read, one plain line about
+    // what will happen, and the two buttons. Nothing has run at this point, and the buttons carry only
+    // a decision and the request id.
+    if (result.approval) {
+      const card = connectorApprovalCard(delivered, result.approval.preview, result.approval.tool);
+      const buttons = connectorApprovalButtons(result.approval.request_id);
+      if (liveMessageId !== null && await telegram.editText(chatId, liveMessageId, card, { markdown: false, buttons })) return result.text;
+      await telegram.sendText(chatId, card, { markdown: false, buttons });
+      return result.text;
+    }
     const chunks = splitMessage(delivered, TELEGRAM_MAX_MESSAGE_CHARS);
     if (
       liveMessageId !== null && chunks.length > 0 &&
@@ -877,6 +905,71 @@ export function createHandler(
   }
 
   /**
+   * A pressed connector-approval button.
+   *
+   * Identity comes from the Telegram user, never from the button: the row must belong to the linked
+   * account and be inside the approval window, or nothing runs and he is told the request is stale.
+   */
+  async function handleConnectorCallback(update: ParsedUpdate): Promise<void> {
+    const parsed = parseConnectorCallback(update.callbackData);
+    if (!parsed) return;
+    const chatId = Number(update.chatId);
+    const telegramUserId = Number(update.telegramUserId);
+    const link = await store.getLink(telegramUserId);
+    if (!link) {
+      if (update.callbackId) await telegram.answerCallbackQuery(update.callbackId, copy.refusal());
+      return;
+    }
+    if (update.callbackId) {
+      await telegram.answerCallbackQuery(
+        update.callbackId,
+        parsed.decision === "approved" ? "تمام، بنفّذ" : "تمام، مش هينفّذ",
+      );
+    }
+    const row = await store.connectorApproval(parsed.requestId, link.userId).catch(() => null);
+    if (!row) {
+      await telegram.sendText(chatId, CONNECTOR_STALE_WORDS, { markdown: false });
+      return;
+    }
+    await decideConnectorApproval(link, chatId, telegramUserId, row, parsed.decision, update.messageId ?? null);
+  }
+
+  /** Yes runs the write he approved, no runs nothing, and the card says which happened. */
+  async function decideConnectorApproval(
+    link: LinkRecord,
+    chatId: number,
+    telegramUserId: number,
+    row: { requestId: string; userMessageId: string | null; originalText: string; payload: Record<string, unknown> | null; objectRef: string | null; createdAt: string },
+    decision: "approved" | "denied",
+    cardMessageId: number | null,
+  ): Promise<void> {
+    // The channel's own clock, not the machine's: a test drives time, and so does a replay.
+    if (now() - Date.parse(row.createdAt) > CONNECTOR_APPROVAL_TTL_MS) {
+      if (cardMessageId !== null) await telegram.editText(chatId, cardMessageId, CONNECTOR_STALE_WORDS, { markdown: false });
+      else await telegram.sendText(chatId, CONNECTOR_STALE_WORDS, { markdown: false });
+      return;
+    }
+    if (decision === "denied") {
+      if (cardMessageId !== null) await telegram.editText(chatId, cardMessageId, CONNECTOR_DENIED_WORDS, { markdown: false });
+      else await telegram.sendText(chatId, CONNECTOR_DENIED_WORDS, { markdown: false });
+      return;
+    }
+    if (cardMessageId !== null) await telegram.editText(chatId, cardMessageId, "⏳ بنفّذ…", { markdown: false });
+    // The same turn, the same text, the same request id: that is what the router's binding checks, and
+    // the payload it runs is the one stored on the row, not one rebuilt here.
+    const reply = await answer(link, chatId, telegramUserId, row.originalText, {
+      approval: {
+        requestId: row.requestId,
+        originalText: row.originalText,
+        payload: row.payload,
+        objectRef: row.objectRef,
+      },
+      reuseUserMessageId: row.userMessageId,
+    });
+    if (cardMessageId !== null && !reply) await telegram.editText(chatId, cardMessageId, "✅ اتنفّذ.", { markdown: false });
+  }
+
+  /**
    * A device approval button. The button carries only a job id and a yes/no; who pressed it
    * comes from the Telegram user, and that user is resolved to an account before anything is
    * decided. The card is left in place and the outcome arrives as its own message, so what was
@@ -963,12 +1056,21 @@ export function createHandler(
     if (update.kind === "callback_query") {
       // Two kinds of card can be pressed in this chat, and each answers only its own buttons.
       if (parseMailCallback(update.callbackData)) await handleMailCallback(update);
+      else if (parseConnectorCallback(update.callbackData)) await handleConnectorCallback(update);
       else await handleDeviceCallback(update);
       return;
     }
     if (update.text) {
       // A typed «موافق» / «لأ» answers a waiting device approval instead of going to the
       // model. Only while a job is actually waiting, so ordinary conversation is untouched.
+      const typedConnector = readTypedConnectorDecision(update.text);
+      if (typedConnector) {
+        const pending = await store.newestConnectorApproval(link.userId).catch(() => null);
+        if (pending && now() - Date.parse(pending.createdAt) <= CONNECTOR_APPROVAL_TTL_MS) {
+          await decideConnectorApproval(link, chatId, telegramUserId, pending, typedConnector, null);
+          return;
+        }
+      }
       const typed = deviceApprovals.readTypedDecision(update.text);
       if (typed) {
         const jobId = await deviceApprovals.pendingJobId(telegramUserId).catch(

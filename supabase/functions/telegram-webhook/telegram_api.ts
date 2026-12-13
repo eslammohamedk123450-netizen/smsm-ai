@@ -346,7 +346,7 @@ export class TelegramClient {
     chatId: number,
     messageId: number,
     text: string,
-    options: { markdown?: boolean } = {},
+    options: { markdown?: boolean; buttons?: InlineButton[] } = {},
   ): Promise<boolean> {
     const useMarkdown = options.markdown !== false;
     await this.waitForChat(chatId);
@@ -354,6 +354,7 @@ export class TelegramClient {
       chat_id: chatId,
       message_id: messageId,
       text: useMarkdown ? toTelegramHtml(text) : text,
+      ...(options.buttons ? { reply_markup: inlineKeyboard(options.buttons) } : {}),
     };
     if (useMarkdown) {
       payload.parse_mode = "HTML";
