@@ -52,6 +52,13 @@ export interface SkillDraft {
   warnings: string[];
 }
 
+export interface SkillCandidate {
+  /** The folder the file sits in: the name a person recognises. */
+  name: string;
+  path: string;
+  url: string;
+}
+
 export interface Refusal {
   code: string;
   /** What the person reads: one sentence, naming the tool or the service when there is one. */
@@ -59,6 +66,10 @@ export interface Refusal {
   detail?: string;
   tool?: string;
   service?: string;
+  /** When the link was a repo or a folder and the skill files are inside it, the ones to pick from.
+   *  A repo root is the most likely thing a person pastes first, so it answers with the files
+   *  instead of "no steps in this one". */
+  candidates?: SkillCandidate[];
 }
 
 export type DraftResult =

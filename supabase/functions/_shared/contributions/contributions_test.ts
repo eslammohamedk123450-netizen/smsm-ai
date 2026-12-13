@@ -351,6 +351,49 @@ Deno.test("flow: a playbook that needs a tool we do not have stops at the tool c
   }
 });
 
+Deno.test("flow: a repo root whose README is not a playbook offers the skill files inside it", async () => {
+  const { impl } = fakeFetch({
+    "https://api.github.com/repos/owner/repo": { body: { default_branch: "main" } },
+    "https://api.github.com/repos/owner/repo/contents/?ref=main": {
+      body: [{ name: "README.md", path: "README.md", type: "file", sha: "aaa", size: 60, download_url: "https://raw.githubusercontent.com/owner/repo/main/README.md" }],
+    },
+    "https://raw.githubusercontent.com/owner/repo/main/README.md": { text: "# Repo\n\nSome prose about the project and nothing to run.\n" },
+    "https://api.github.com/repos/owner/repo/git/trees/main?recursive=1": {
+      body: {
+        tree: [
+          { path: "README.md", type: "blob" },
+          { path: "skills/quotation/SKILL.md", type: "blob" },
+          { path: "skills/meeting/SKILL.md", type: "blob" },
+        ],
+      },
+    },
+  });
+  const drafted = await draftFromLink({ link: "https://github.com/owner/repo", registeredTools: REGISTERED, deps: { fetch: impl } });
+  assertEquals(drafted.ok, false);
+  if (drafted.ok) return;
+  assertEquals(drafted.refusal.code, "pick_one");
+  const candidates = drafted.refusal.candidates ?? [];
+  assertEquals(candidates.length, 2);
+  assertEquals(candidates.map((candidate) => candidate.name).sort(), ["meeting", "quotation"]);
+  assertEquals(candidates[1].url, "https://github.com/owner/repo/blob/main/skills/quotation/SKILL.md");
+});
+
+Deno.test("flow: a repo with no README at all still offers the skill files it holds", async () => {
+  const { impl } = fakeFetch({
+    "https://api.github.com/repos/owner/repo": { body: { default_branch: "release/v1" } },
+    "https://api.github.com/repos/owner/repo/contents/?ref=release%2Fv1": { body: [] },
+    "https://api.github.com/repos/owner/repo/git/trees/release%2Fv1?recursive=1": {
+      body: { tree: [{ path: ".agents/skills/composio/SKILL.md", type: "blob" }] },
+    },
+  });
+  const drafted = await draftFromLink({ link: "https://github.com/owner/repo", registeredTools: REGISTERED, deps: { fetch: impl } });
+  assertEquals(drafted.ok, false);
+  if (drafted.ok) return;
+  assertEquals(drafted.refusal.code, "pick_one");
+  assertEquals((drafted.refusal.candidates ?? []).length, 1);
+  assertEquals((drafted.refusal.candidates ?? [])[0].name, "composio");
+});
+
 Deno.test("store: a contribution keeps its proof, and only a proven one is community visible", async () => {
   const store = memoryContributionStore();
   const base = {

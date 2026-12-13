@@ -12,6 +12,9 @@ the next lane changes it on purpose rather than by accident.
    path segments into the ref until GitHub answers.
 2. **One text file comes back**: the file the link names, or inside a repo or folder the file that
    is meant to be a skill, `SKILL.md` first and `README.md` as the fallback. Caps: 256 KB, 12 s.
+   A repo root is the most likely first paste, and a repo root rarely holds a playbook itself, so
+   when its own file is not one, the tree is read once and the `SKILL.md` files inside it are
+   offered by name. "Here are the skills in this repo" beats "no steps in this one".
 3. **The file becomes a draft**: name, what it does, when it fires, a real example request, steps
    (at most 10), and the tools it names. A file with no steps, no description, a credential-shaped
    value, or an instruction that tries to change the assistant is refused with the reason.
@@ -41,13 +44,21 @@ What it proves: the playbook is reachable for its own request, with exactly the 
 it is unreachable before it is proven. What it does not prove: that a model will follow the steps
 well. That is the same boundary every registered skill sits behind.
 
+**«شغالة» is not a quality guarantee.** It means the two runs passed: the skill is found for its own
+request, its steps reach the planner, and it was unreachable before it was proven. It says nothing
+about how well the playbook does the job, and the page must not imply otherwise.
+
 ## Lifecycle a person sees
 
 | state | meaning |
 |---|---|
 | `drafted` | read and validated, not proven. No learned skill row exists, so no turn can reach it. |
-| `proven` | its test ran and passed. It is live for this account. |
+| `proven` | its test ran and passed. It is live for this account, and it appears in «مهارات الناس». |
 | `failed` | its test ran and failed. The failure is stored with it and shown with the skill. |
+
+A contribution is community-visible by default, and the draft card says so in one line before
+anything is added: this will appear to other people with your name and the source link. Nobody
+should discover that afterwards.
 
 The learned-skill row is written by the proof, not by the page: inserted as `pending` (which
 retrieval never reads), flipped to `active` only after the green run passed. A run that dies in
@@ -67,6 +78,7 @@ between leaves a pending row that no turn sees.
 ## Still open
 
 - The function is not deployed yet. Until it is, the page says so instead of pretending.
-- The bottom bar carries the new page only on this page; every other page still has four items.
-  The nav is a product decision now that several features each want an entry.
+- The bottom bar keeps four destinations and one «المزيد» entry, and this page lives in the sheet
+  that entry opens. The other pages still carry four items and need the same sheet; the site lane
+  owns them.
 - Nothing is published. Publishing is the owner's word (`.publish/approve`).

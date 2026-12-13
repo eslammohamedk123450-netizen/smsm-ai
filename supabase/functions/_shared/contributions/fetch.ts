@@ -185,3 +185,42 @@ export async function fetchSource(link: SourceLink, deps: FetchDeps = {}): Promi
     return refuse("unreachable", "مش قادر أوصل GitHub دلوقتي. جرّب تاني.", message);
   }
 }
+
+/**
+ * The skill files inside a repository, for the most common first paste: a whole repo.
+ *
+ * One request to the git tree, not one per folder: a repo root that carries no SKILL.md of its own
+ * usually carries several under a skills directory, and the useful answer is "here they are", not
+ * "no steps in this one". A truncated tree (very large repo) simply yields fewer candidates.
+ */
+/** The branch a link without a ref reads from. */
+export async function resolveDefaultBranch(link: SourceLink, deps: FetchDeps = {}): Promise<string | null> {
+  try {
+    const repo = await get(deps, `${API}/repos/${link.owner}/${link.repo}`);
+    if (repo.status !== 200) return null;
+    return (repo.body as { default_branch?: string } | null)?.default_branch ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function listSkillCandidates(link: SourceLink, ref: string, deps: FetchDeps = {}): Promise<Array<{ name: string; path: string; url: string }>> {
+  try {
+    const response = await get(deps, `${API}/repos/${link.owner}/${link.repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`);
+    if (response.status !== 200) return [];
+    const tree = (response.body as { tree?: Array<{ path?: string; type?: string }> } | null)?.tree ?? [];
+    const files = tree
+      .filter((entry) => entry.type === "blob" && typeof entry.path === "string" && /(^|\/)SKILL\.md$/i.test(entry.path))
+      .map((entry) => entry.path as string)
+      // Shallow first: the skills meant to be picked are usually the ones near the top.
+      .sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b))
+      .slice(0, 5);
+    return files.map((path) => ({
+      name: path.split("/").slice(-2, -1)[0] || path,
+      path,
+      url: `https://github.com/${link.owner}/${link.repo}/blob/${ref}/${path}`,
+    }));
+  } catch {
+    return [];
+  }
+}

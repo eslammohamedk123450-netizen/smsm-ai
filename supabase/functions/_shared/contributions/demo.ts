@@ -125,7 +125,7 @@ if (!first.ok) {
   check((await store.listCommunity()).length === 1, "ظهرت في مهارات الناس بعد ما اتثبتت");
 }
 
-header("٢) مستودعه نفسه: README مفيهوش خطوات");
+header("٢) مستودعه نفسه (جذر المستودع): بيقترح المهارات اللي جواه");
 const second = await draftFromLink({ link: README, registeredTools: registered });
 if (second.ok) {
   line("اتقبلت (مش المفروض)");
@@ -133,7 +133,10 @@ if (second.ok) {
 } else {
   line(`مرفوضة: ${second.refusal.code}`);
   line(`اللي بيشوفه: ${second.refusal.message}`);
-  check(second.refusal.code === "no_steps", "الرفض بيقول السبب: مفيش خطوات");
+  const candidates = second.refusal.candidates ?? [];
+  candidates.forEach((candidate) => line(`  - ${candidate.name}  ${candidate.path}`));
+  check(second.refusal.code === "pick_one", "بدل ما يرفض، بيعرض ملفات المهارات اللي جوه المستودع");
+  check(candidates.some((candidate) => candidate.path.endsWith(".agents/skills/composio/SKILL.md")), "وملف المهارة اللي في المستودع موجود في الاقتراح");
 }
 
 header("٣) لينك من خدمة مش بنقرا منها");
