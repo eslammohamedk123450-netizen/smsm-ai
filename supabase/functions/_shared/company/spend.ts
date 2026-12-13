@@ -47,7 +47,13 @@ export function capRefusal(state: SpendState): string {
   return `سقف الصرف النهاردة خلص: صرفت ${state.spent} من ${state.cap}. الأوامر الجديدة هتستنى لبكره، أو ارفع السقف.`;
 }
 
-/** The line the report and the page carry when the cap stopped the day. */
+/**
+ * The line the report and the page carry when the day's spend reached the cap.
+ *
+ * It states the fact and stops there. Saying "the company is stopped" is only
+ * true where a send is actually refused, and a report that claims it before the
+ * refusal exists is the report lying in the one place he would trust it.
+ */
 export function capLine(state: SpendState): string {
-  return `الصرف النهاردة وصل السقف (${state.spent} من ${state.cap})، فالشركة واقفة ومش هتاخد أوامر جديدة غير بكره.`;
+  return `الصرف النهاردة وصل السقف (${state.spent} من ${state.cap}).`;
 }
