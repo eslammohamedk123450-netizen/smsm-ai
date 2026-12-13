@@ -124,3 +124,10 @@ Deno.test("tool_need: every family of skills has a way in, or a written reason w
     );
   }
 });
+
+Deno.test("the no-tool sentence does not tell him to repeat himself", async () => {
+  const { NO_TOOL_WORDS } = await import("./tool_need.ts");
+  // 13 Dec 01:03: the cause was our classification, and the sentence asked him to send it again.
+  if (NO_TOOL_WORDS.includes("ابعت تاني")) throw new Error(`the sentence still asks him to repeat: ${NO_TOOL_WORDS}`);
+  if (!NO_TOOL_WORDS.includes("مش فاهم طلبك")) throw new Error(`the sentence does not say we did not understand: ${NO_TOOL_WORDS}`);
+});

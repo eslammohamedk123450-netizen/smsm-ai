@@ -50,6 +50,7 @@ import { buildPlannerIntegrationPolicy, classifyIntegrationRequest, evaluateInte
 import { connectReply, freshSiteConnectLink, notConnectedTurnReply } from "../_shared/connect_link.ts";
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
 import { companyActionFor, companyFailureLine, companyOrderBody, companyStateBody, dayReport, orderAcceptedLine, orderObjectiveFrom } from "../_shared/company_chat.ts";
+import { stripVoiceMarker } from "../_shared/voice_marker.ts";
 import { READ_PATH_PROBE_SETTING, readPathProbeOn, readPathProbeRow } from "../_shared/read_path_probe.ts";
 import { guardLoadExcuse, plainReply, plainReplyAfterRead, stripControlBlocks } from "../_shared/plumbing.ts";
 
@@ -1386,7 +1387,11 @@ async function handleRequest(req: Request): Promise<Response> {
   // Tool need is detected before the execution path is chosen, so a public
   // request that needs a connected app can enter Agent mode instead of being
   // forced onto the direct chat path.
-  const detectedToolkitRequest = detectComposioToolkitRequestFromConversation(originalUserInstruction, previousUserMessages);
+  // Our own voice-note marker is stripped before any detection: it is not something he typed, and on
+  // 13 Dec «[رسالة صوتية … مفرّغة إلى نص] لخصيلي اخر خمس ايميل» was read as a request to SEND mail because
+  // of «رسالة … إلى» inside our marker. The read tool was never offered and the turn ended in a refusal.
+  const intentText = stripVoiceMarker(originalUserInstruction);
+  const detectedToolkitRequest = detectComposioToolkitRequestFromConversation(intentText, previousUserMessages.map(stripVoiceMarker));
   // Google Calendar is reached only through its named skills (skills/families/calendar.ts), whose
   // slugs are the reviewed list in COMPOSIO_EXPLICIT_TOOLS. Detection is still needed so a plain
   // "مواعيدي بكرة" enters Agent mode, but it must never become a natural-language connector
@@ -1394,7 +1399,7 @@ async function handleRequest(req: Request): Promise<Response> {
   // calendar refuses to do.
   const detectedCalendarRequest = detectedToolkitRequest?.toolkit === "googlecalendar" ? detectedToolkitRequest : null;
   const detectedConnectorRequest = detectedToolkitRequest && detectedToolkitRequest.toolkit !== "googlecalendar" ? detectedToolkitRequest : null;
-  const detectedMultiReadToolkits = detectComposioMultiReadRequest(originalUserInstruction);
+  const detectedMultiReadToolkits = detectComposioMultiReadRequest(intentText);
   let latestUserMessage = originalUserInstruction;
 
   // "The mind thinks first": a zero-token internal decision made before any
@@ -1410,7 +1415,7 @@ async function handleRequest(req: Request): Promise<Response> {
   const personalMemoryCoversTurn = !internalBrainCall
     && await personalMemoryAnswers(supabase, user.id, latestUserMessage);
   const shouldSearchWeb = !personalMemoryCoversTurn
-    && shouldSearchWebForMessage(latestUserMessage, isWebSearchRequest);
+    && shouldSearchWebForMessage(stripVoiceMarker(latestUserMessage), isWebSearchRequest);
   // New clients select Chat or Agent explicitly. Internal Brain workers keep
   // their separately authenticated Agent execution path; a public request runs
   // on Agent only when it actually needs a tool, and stays direct chat otherwise.
@@ -1425,7 +1430,7 @@ async function handleRequest(req: Request): Promise<Response> {
     internalBrainCall,
     // Chat is the only surface now, so the router decides per message whether the
     // tool loop is needed at all instead of the client asking for a mode.
-    needsSkillWork: needsToolWork(latestUserMessage),
+    needsSkillWork: needsToolWork(stripVoiceMarker(latestUserMessage)),
     // A request for a recording is answered in chat: the same test the channel uses to decide it
     // will speak the reply decides that the reply must come from here.
     voiceRequest: wantsVoice(latestUserMessage),
@@ -1713,7 +1718,7 @@ async function handleRequest(req: Request): Promise<Response> {
   // book, and the identity answer below reads «الشركة» and answers with the founding year and the founder
   // — which is what he got on v310, the first time this shipped. The intent is computed here so the card
   // steps aside for it.
-  const companyIntent = !internalBrainCall && callerToken ? companyActionFor(latestUserMessage) : null;
+  const companyIntent = !internalBrainCall && callerToken ? companyActionFor(stripVoiceMarker(latestUserMessage)) : null;
   const identityAnswer = !internalBrainCall && !detectedToolkitRequest && trustedAttachments.length === 0 && !companyIntent
     ? getIdentityAnswer(latestUserMessage, personaIdentityAnswer(agentPersona))
     : null;
@@ -5084,7 +5089,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         });
       },
       confirmedWrite,
-      toolWorkRequired: () => !writtenDeliverable && needsToolWork(latestUserMessage),
+      toolWorkRequired: () => !writtenDeliverable && needsToolWork(stripVoiceMarker(latestUserMessage)),
       plan,
       execute,
       validateWrite(tool, input) {
@@ -5321,7 +5326,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     const noToolCompletion = shouldRefuseNoToolCompletion({
       status: loopResult.status,
       toolStepsCompleted,
-      toolWorkRequired: needsToolWork(latestUserMessage),
+      toolWorkRequired: needsToolWork(stripVoiceMarker(latestUserMessage)),
       writtenDeliverable,
     });
     if (noToolCompletion) {

@@ -152,4 +152,4 @@ export function shouldRefuseNoToolCompletion(input: {
 
 /** What the person reads when that happens: no claim, no apology theatre, and a way forward. */
 export const NO_TOOL_WORDS =
-  "ما نفّذتش الطلب ده، ومش هقول إني عملته. ابعت تاني لو تحب، أو قوللي نعمله بطريقة تانية.";
+  "مش فاهم طلبك صح، ومش هقول إني عملته. لو توضحلي أكتر أنا أنفّذ على طول.";
