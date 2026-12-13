@@ -13,6 +13,7 @@ import {
   newForRule,
   readMessages,
   ruleMatches,
+  shapeOf,
   seenIdsOf,
   type MailMessage,
   type MailRule,
@@ -243,6 +244,7 @@ async function processMailCheck(job: QueueJob, ctx: RunContext): Promise<void> {
   const cursorSeconds = Number.isFinite(oldest) ? Math.floor(oldest / 1000) : null;
 
   let messages: MailMessage[] = [];
+  let rawShape: string[] = [];
   let failure: "no_connection" | "failed" | null = null;
   let note = "";
   try {
@@ -256,7 +258,12 @@ async function processMailCheck(job: QueueJob, ctx: RunContext): Promise<void> {
       query: gmailQueryFor(cursorSeconds),
       max_results: 25,
     });
-    if (answer.ok) messages = readMessages(answer.data);
+    if (answer.ok) {
+      messages = readMessages(answer.data);
+      // Kept in the job result, content-free: the first real answer is how the shape tests stop
+      // being guesses.
+      rawShape = shapeOf(answer.data);
+    }
     else {
       note = String(answer.error ?? "").slice(0, 120);
       failure = note.includes("not_connected") ? "no_connection" : "failed";
@@ -345,7 +352,7 @@ async function processMailCheck(job: QueueJob, ctx: RunContext): Promise<void> {
   }
 
   await finishAndSettle(ctx.admin, job, ctx.workerId, null, "completed", {
-    result: { checked: messages.length, rules: rules.length, alerted },
+    result: { checked: messages.length, rules: rules.length, alerted, shape: rawShape },
   });
 }
 

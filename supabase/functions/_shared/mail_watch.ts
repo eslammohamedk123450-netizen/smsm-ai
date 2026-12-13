@@ -232,3 +232,34 @@ export function gmailQueryFor(cursorEpochSeconds: number | null): string {
   if (!cursorEpochSeconds || !Number.isFinite(cursorEpochSeconds)) return "in:inbox newer_than:1d";
   return `in:inbox after:${Math.floor(cursorEpochSeconds)}`;
 }
+
+/** The shape of the provider's answer, with no content in it: the key paths it actually used.
+ *
+ *  This exists because three shape tests are not the same as one real answer. When the first real
+ *  mail arrives, this is what tells us whether the reader was looking at the right place, without
+ *  copying anyone's message into a log or a row. */
+export function shapeOf(value: unknown, limit = 24): string[] {
+  const paths: string[] = [];
+  const walk = (node: unknown, path: string, depth: number) => {
+    if (paths.length >= limit || depth > 6) return;
+    if (Array.isArray(node)) {
+      if (node.length === 0) {
+        paths.push(`${path}[]`);
+        return;
+      }
+      paths.push(`${path}[${node.length}]`);
+      walk(node[0], `${path}[0]`, depth + 1);
+      return;
+    }
+    if (node && typeof node === "object") {
+      for (const [key, child] of Object.entries(node as Record<string, unknown>)) {
+        if (paths.length >= limit) return;
+        walk(child, path ? `${path}.${key}` : key, depth + 1);
+      }
+      return;
+    }
+    paths.push(`${path}:${node === null ? "null" : typeof node}`);
+  };
+  walk(value, "", 0);
+  return paths;
+}

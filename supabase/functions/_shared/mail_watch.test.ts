@@ -113,3 +113,12 @@ Deno.test("mail watch: the query asks for what came after the cursor, not the wh
   assertEquals(gmailQueryFor(1797120000), "in:inbox after:1797120000");
   assertEquals(gmailQueryFor(null), "in:inbox newer_than:1d");
 });
+
+Deno.test("mail watch: the answer's shape is recorded with no message content in it", async () => {
+  const { shapeOf } = await import("./mail_watch.ts");
+  const shape = shapeOf({ response_data: { data: { messages: [{ messageId: "secret-id", subject: "موضوع سري" }] } } });
+  assertEquals(shape.includes("response_data.data.messages[1]"), true);
+  assertEquals(shape.some((path) => path.includes("secret-id") || path.includes("موضوع")), false);
+  assertEquals(shape.some((path) => path.endsWith("messages[0].messageId:string")), true);
+  assertEquals(shapeOf({ messages: [] }).includes("messages[]"), true);
+});
