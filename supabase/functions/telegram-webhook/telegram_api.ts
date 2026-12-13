@@ -54,7 +54,27 @@ export interface TelegramClientOptions {
 
 export interface InlineButton {
   text: string;
-  url: string;
+  url?: string;
+  /** Sends this back to the bot instead of opening a link. */
+  callbackData?: string;
+}
+
+/** reply_markup for one row of buttons: a link, or a button that answers back. */
+function inlineKeyboard(
+  buttons: InlineButton[] | undefined,
+): Record<string, unknown> {
+  if (!buttons?.length) return {};
+  return {
+    reply_markup: {
+      inline_keyboard: [
+        buttons.map((button) =>
+          button.callbackData
+            ? { text: button.text, callback_data: button.callbackData }
+            : { text: button.text, url: button.url ?? "" }
+        ),
+      ],
+    },
+  };
 }
 
 export interface DownloadedFile {
@@ -167,6 +187,26 @@ export class TelegramClient {
     );
   }
 
+  /**
+   * Stops the spinner on a pressed button. Cosmetic: a failure here must never turn a
+   * decision the person already made into an error.
+   */
+  async answerCallbackQuery(
+    callbackQueryId: string,
+    text?: string,
+  ): Promise<void> {
+    try {
+      await this.call("answerCallbackQuery", {
+        callback_query_id: callbackQueryId,
+        ...(text ? { text } : {}),
+      });
+    } catch (error) {
+      this.logger(
+        `telegram: answerCallbackQuery failed: ${(error as Error).message}`,
+      );
+    }
+  }
+
   async sendChatAction(chatId: number, action = "typing"): Promise<void> {
     try {
       await this.call("sendChatAction", { chat_id: chatId, action });
@@ -204,18 +244,7 @@ export class TelegramClient {
               link_preview_options: { is_disabled: true },
             }
             : {}),
-          ...(isLast && options.buttons?.length
-            ? {
-              reply_markup: {
-                inline_keyboard: [
-                  options.buttons.map((button) => ({
-                    text: button.text,
-                    url: button.url,
-                  })),
-                ],
-              },
-            }
-            : {}),
+          ...(isLast ? inlineKeyboard(options.buttons) : {}),
         });
       } catch (error) {
         if (
@@ -228,18 +257,7 @@ export class TelegramClient {
           result = await this.call("sendMessage", {
             chat_id: chatId,
             text: chunk,
-            ...(isLast && options.buttons?.length
-              ? {
-                reply_markup: {
-                  inline_keyboard: [
-                    options.buttons.map((button) => ({
-                      text: button.text,
-                      url: button.url,
-                    })),
-                  ],
-                },
-              }
-              : {}),
+            ...(isLast ? inlineKeyboard(options.buttons) : {}),
           });
         } else {
           throw error;

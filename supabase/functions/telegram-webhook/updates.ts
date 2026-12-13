@@ -36,6 +36,9 @@ export interface ParsedUpdate {
   text: string | null;
   command: { name: string; args: string } | null;
   attachment: ParsedAttachment | null;
+  /** A button press: the id to answer it with, and what it carries. */
+  callbackId: string | null;
+  callbackData: string | null;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -115,6 +118,8 @@ const EMPTY: Omit<ParsedUpdate, "updateId" | "kind" | "reason"> = {
   text: null,
   command: null,
   attachment: null,
+  callbackId: null,
+  callbackData: null,
 };
 
 export function parseUpdate(raw: unknown): ParsedUpdate {
@@ -123,11 +128,53 @@ export function parseUpdate(raw: unknown): ParsedUpdate {
 
   const callback = asRecord(update.callback_query);
   if (asString(callback.id)) {
+    const data = asString(callback.data);
+    const from = asRecord(callback.from);
+    const callbackMessage = asRecord(callback.message);
+    const callbackChat = asRecord(callbackMessage.chat);
+    const callbackUserId = asNumber(from.id);
+    const callbackChatId = asNumber(callbackChat.id);
+    // One family of buttons is handled: a device approval. Everything else keeps the
+    // old answer, so a new kind of button cannot arrive here half-processed.
+    if (data && data.startsWith("dev:") && callbackUserId && callbackChatId) {
+      if (from.is_bot === true) {
+        return {
+          ...EMPTY,
+          updateId,
+          kind: "unsupported",
+          reason: "button presses from bots are ignored",
+        };
+      }
+      if (String(callbackChat.type ?? "") !== "private") {
+        return {
+          ...EMPTY,
+          updateId,
+          kind: "unsupported",
+          reason: "only one-to-one chats are supported",
+        };
+      }
+      return {
+        ...EMPTY,
+        updateId,
+        kind: "callback_query",
+        reason: null,
+        callbackId: asString(callback.id),
+        callbackData: data,
+        chatId: callbackChatId,
+        chatType: "private",
+        telegramUserId: callbackUserId,
+        username: asString(from.username),
+        firstName: asString(from.first_name),
+        messageId: asNumber(callbackMessage.message_id),
+      };
+    }
     return {
       ...EMPTY,
       updateId,
       kind: "callback_query",
       reason: "callback queries are not used by this channel yet",
+      callbackId: asString(callback.id),
+      callbackData: data,
     };
   }
 

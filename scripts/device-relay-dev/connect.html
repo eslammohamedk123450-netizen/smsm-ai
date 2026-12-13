@@ -133,6 +133,23 @@
   const code = params.get("code") || "";
   const $ = (id) => document.getElementById(id);
 
+  // The relay lives on the project's functions URL; served from the site, the page has to name
+  // it. Locally the relay serves this same page, so a relative path is right there.
+  const API = (location.hostname === "127.0.0.1" || location.hostname === "localhost")
+    ? ""
+    : "https://razvryvazmqvvqkzetuo.supabase.co/functions/v1/device-relay";
+
+  // The account's session, as the app stores it. No session, no pairing: the machine would
+  // have no account to belong to.
+  function sessionToken() {
+    try {
+      const raw = localStorage.getItem("sb-razvryvazmqvvqkzetuo-auth-token");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && parsed.access_token ? parsed.access_token : null;
+    } catch { return null; }
+  }
+
   if (location.hostname === "127.0.0.1" || location.hostname === "localhost") {
     $("demoNote").classList.remove("hidden");
   }
@@ -162,7 +179,7 @@
   async function poll() {
     if (linked) return;
     try {
-      const res = await fetch("/v1/pair/status?code=" + encodeURIComponent(code), { cache: "no-store" });
+      const res = await fetch(API + "/v1/pair/status?code=" + encodeURIComponent(code), { cache: "no-store" });
       const data = await res.json();
       if (data.status === "pending") {
         $("deviceLine").textContent = (data.device_name || "جهاز") + (data.platform ? " · " + data.platform : "");
@@ -187,15 +204,24 @@
     $("connectBtn").disabled = true;
     $("stateLine").className = "state";
     $("stateLine").textContent = "بيتم الربط…";
-    const res = await fetch("/v1/pair/confirm", {
+    const token = sessionToken();
+    if (!token) {
+      $("stateLine").className = "state err";
+      $("stateLine").textContent = "سجّل دخول بحسابك الأول من التطبيق، وبعدين ارجع للصفحة دي.";
+      $("connectBtn").disabled = false;
+      return;
+    }
+    const res = await fetch(API + "/v1/pair/confirm", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", authorization: "Bearer " + token },
       body: JSON.stringify({ code }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       $("stateLine").className = "state err";
-      $("stateLine").textContent = data.message || "مقدرتش أربط. جرّب تاني.";
+      $("stateLine").textContent = res.status === 401
+        ? "الجلسة انتهت. سجّل دخول تاني من التطبيق وارجع."
+        : (data.message || "مقدرتش أربط. جرّب تاني.");
       $("connectBtn").disabled = false;
       return;
     }

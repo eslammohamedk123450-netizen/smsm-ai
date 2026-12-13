@@ -45,32 +45,46 @@ export interface SentMessage {
   chatId: number;
   text: string;
   markdown: boolean;
-  buttons: { text: string; url: string }[];
+  buttons: { text: string; url: string; callbackData?: string }[];
 }
 
 export class FakeTelegram {
   readonly sent: SentMessage[] = [];
   readonly actions: { chatId: number; action: string }[] = [];
+  readonly answeredCallbacks: { callbackQueryId: string; text?: string }[] = [];
   downloads = new Map<string, Uint8Array>();
   downloadError: string | null = null;
 
   async sendText(
     chatId: number,
     text: string,
-    options: { markdown?: boolean; buttons?: { text: string; url: string }[] } =
-      {},
+    options: {
+      markdown?: boolean;
+      buttons?: { text: string; url?: string; callbackData?: string }[];
+    } = {},
   ): Promise<number[]> {
     this.sent.push({
       chatId,
       text,
       markdown: options.markdown !== false,
-      buttons: options.buttons ?? [],
+      buttons: (options.buttons ?? []).map((button) => ({
+        text: button.text,
+        url: button.url ?? "",
+        ...(button.callbackData ? { callbackData: button.callbackData } : {}),
+      })),
     });
     return [this.sent.length];
   }
 
   async sendChatAction(chatId: number, action = "typing"): Promise<void> {
     this.actions.push({ chatId, action });
+  }
+
+  async answerCallbackQuery(
+    callbackQueryId: string,
+    text?: string,
+  ): Promise<void> {
+    this.answeredCallbacks.push({ callbackQueryId, text });
   }
 
   async downloadFile(

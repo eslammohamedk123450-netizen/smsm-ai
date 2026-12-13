@@ -333,10 +333,17 @@ export function createRelay(options = {}) {
     if (now() > pairing.expires_at) return json(200, { status: "expired" });
     if (!pairing.device_id) return json(200, { status: "pending" });
     const device = await store.getDevice(pairing.device_id);
-    // The token is minted once at link time and returned exactly once, to the machine.
-    if (!pairing.issued_token) return bad(409, "token_already_issued", "pairing was already completed");
-    pairing.issued_token = null;
-    return json(200, { status: "linked", device_id: device.id, device_token: pairing.device_token });
+    if (!device) return bad(410, "device_gone", "the machine was removed before it collected its token");
+    // The token is minted here, handed over once, and never stored in clear: the row keeps
+    // only its hash, so a stolen pairing row is not a usable machine credential.
+    if (pairing.issued_token) return bad(409, "token_already_issued", "this code was already used");
+    const token = randomToken(32);
+    device.token_hash = await sha256Hex(token);
+    device.last_seen_at = now();
+    await store.putDevice(device);
+    pairing.issued_token = true;
+    await store.putPairing(pairing);
+    return json(200, { status: "linked", device_id: device.id, device_token: token });
   }
 
   async function pairConfirm(request) {
@@ -349,14 +356,15 @@ export function createRelay(options = {}) {
     if (now() > pairing.expires_at) return bad(410, "expired", "this code expired; start the program again");
     if (pairing.device_id) return json(200, { status: "linked", device: publicDevice(await store.getDevice(pairing.device_id)) });
 
-    const token = randomToken(32);
     const device = {
       id: store.id("dev"),
       user_id: who.user_id,
       name: pairing.device_name,
       platform: pairing.platform,
       bridge_version: pairing.bridge_version,
-      token_hash: await sha256Hex(token),
+      // Empty until the machine collects its token on the next poll: a device nobody claimed
+      // is a device no token can authenticate.
+      token_hash: "",
       created_at: now(),
       last_seen_at: now(),
       disconnected_at: null,
@@ -364,8 +372,7 @@ export function createRelay(options = {}) {
     };
     await store.putDevice(device);
     pairing.device_id = device.id;
-    pairing.device_token = token;
-    pairing.issued_token = true;
+    pairing.issued_token = false;
     pairing.linked_at = now();
     await store.putPairing(pairing);
     await chat.tell(`تم ربط جهاز «${device.name}». من دلوقتي أقدر أشتغل عليه لما تطلب.`, who.user_id);
@@ -608,7 +615,11 @@ export function createRelay(options = {}) {
 
   async function handle(request) {
     const url = new URL(request.url);
-    const path = url.pathname.replace(/\/+$/, "") || "/";
+    // The same route table serves three shapes: /v1/... locally, /functions/v1/device-relay/v1/...
+    // when called directly, and /device-relay/v1/... as the gateway hands it to the function.
+    // Everything before the protocol's own /v1/ is the deployment's business, not a route.
+    const marker = url.pathname.indexOf("/v1/");
+    const path = (marker >= 0 ? url.pathname.slice(marker) : url.pathname).replace(/\/+$/, "") || "/";
     const method = request.method.toUpperCase();
     const route = `${method} ${path}`;
 
