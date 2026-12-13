@@ -122,6 +122,67 @@ task id is fresh each time, so a retry appears as a second order rather than
 being folded into the first). That belongs with piece 3, where a scheduled send
 needs the same property.
 
+## The 8pm report (piece 4)
+
+At 20:00 in Cairo the day book is said out loud, in his chat, and on Telegram
+when he has linked it.
+
+The message is not a second summary. `report.ts` takes the `DayBook` object the
+page renders and turns it into text, so the page and the message cannot say
+different things: the headline in the message is the page's headline string,
+character for character, and a test asserts exactly that.
+
+What it says, in the order he needs it:
+
+- the headline sentence first;
+- then each order with its time and status, and under it one line per desk:
+  who, what state, how long when we saw it start, and the first line of what it
+  did;
+- a stopped desk carries the reviewer's sentence verbatim, prefixed "المراجع
+  قال" so it is clear whose words they are. When the reviewer named a finding,
+  that sentence is the whole line. When he refused without naming anything, the
+  line adds what would unblock it, which in that case is asking him. The
+  findings ride on the desk row (`company_assignments.review_codes`) so the
+  report can tell the two apart;
+- the departments with nothing to show, in one line;
+- and last, the orders the manager is waiting on him for, in the manager's
+  words. A held order is not in that list: it is waiting on a desk, and its
+  reason sits where he can read it.
+
+A day too long for one message drops the work excerpts first, then the least
+important orders, says how many did not fit, and marks itself shortened. It
+never drops a reviewer's reason.
+
+### Sent once: the property, not the procedure
+
+The property is what to hold on to, because the next person to touch this will
+be deciding whether a second trigger is safe:
+
+- The report for a company and a day exists at most once. Not "we try not to
+  send twice" - there is no state in which two of them exist.
+- A tick that loses the claim reads nothing. The expensive work does not happen
+  and then get thrown away; it never starts.
+- A day is not lost to a bad minute. If nothing at all was delivered, the claim
+  goes back, and the next tick inside the window may try again.
+
+How that is kept: `company_reports` holds one row per company per day (unique
+`(company_id, day)`). The claim is inserted before anything is read, so the
+first tick wins and every later tick sees the row and returns. A test asserts a
+losing tick reads the day zero times. The app chat message is an ordinary
+assistant message in a conversation titled "الشركة · <اسم الشركة>", written with
+the same columns the answer writer fills and keyed by the request id
+`company-report:<company>:<day>`, so even a lost claim cannot produce two copies.
+Telegram gets the same words through the existing `deliverMessage`, and a
+missing link records `not_linked` without stopping the app chat.
+
+It rides on `agent-task-scheduler`'s idle path rather than a timer of its own,
+and does nothing outside 20:00-20:29 Cairo.
+
+The migration is `20261213090000_virtual_company_reports.sql`; its rollback
+lives in `supabase/rollbacks/`, because `supabase/migrations` is read by every
+runner that applies migrations and a `*_rollback*` file there is one push away
+from executing against the database. A test fails if one ever appears there.
+
 ## The shapes
 
     Company  { id, name, field, sector, manager, reviewer, coordinator, departments[9] }
@@ -173,8 +234,12 @@ prose. `?empty=1` shows the create screen, `?open=<department>` opens a persona,
 
     deno test --allow-read --no-check supabase/functions/_shared/company/*_test.ts
 
-55 tests, six of them reading the migration itself. Every rule was also proven
-by removing it and watching its test go red:
-the field dropped from a persona, triage handing the task to a department, the
-reviewer put back in the division, the price check removed, and a refused
-deliverable reported as done.
+97 tests, several of them reading the migrations and the page itself. Every rule
+was also proven by removing it and watching its test go red: the field dropped
+from a persona, triage handing the task to a department, the reviewer put back
+in the division, the price check removed, a refused deliverable reported as
+done, a desk given a duration it never measured, the report writing its own
+headline, a stopped desk losing its reason, the claim ignored so the same day
+sends twice, the claim kept after nothing was delivered, an unguarded column add
+that would fail on a second run, and a rollback file left where migrations are
+applied.
