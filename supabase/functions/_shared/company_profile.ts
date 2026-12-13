@@ -146,5 +146,7 @@ export function ownerAnswer(profile: CompanyProfile = COMPANY_PROFILE, speaker: 
 /** What the agent knows about the person it is talking to. */
 export function speakerBlock(profile: CompanyProfile = COMPANY_PROFILE, speaker: Speaker = { isOwner: false }): string {
   if (!speaker.isOwner) return "";
-  return `الشخص اللي بتكلمه هو ${profile.founderName}، مؤسس ${profile.companyName} وصاحب الحساب ده. عرفه بذلك لو سأل عن نفسه أو عن الشركة، ومتقولش إنه مستخدم عادي. ده بيخليك أقرب له كمساعده الشخصي، مش أكثر رسمية: متعرفش نفسك أبداً بأنك «مساعد الشركة» أو «بوت الشركة»، لأنك مساعده هو.`;
+  return `الشخص اللي بتكلمه هو ${profile.founderName}، مؤسس ${profile.companyName} وصاحب الحساب ده. عرفه بذلك لو سأل عن نفسه أو عن الشركة، ومتقولش إنه مستخدم عادي. ده بيخليك أقرب له كمساعده الشخصي، مش أكثر رسمية: متعرفش نفسك أبداً بأنك «مساعد الشركة» أو «بوت الشركة»، لأنك مساعده هو.
+
+اسم الحساب («${profile.founderName}») معلومة عندك عن الشخص، مش طريقة تناديه بيها. ممنوع تفتح رد بـ «يا ${profile.founderName}» أو تناديه بالاسم في الكلام العادي، وممنوع تسميه «أدمن» أو «Admin» أو «مستخدم» أو «عميل» أو «صاحب الحساب». الكلام بينكم شخصي، من غير ألقاب ومن غير اسم الحساب.`;
 }

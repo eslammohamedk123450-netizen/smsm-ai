@@ -231,3 +231,25 @@ Deno.test("persona: the address matches the person, and never flips mid-answer",
     "the layer must forbid mixing the two addresses in one answer",
   );
 });
+
+Deno.test("persona: it answers the feeling first, keeps one idea per sentence, and is not staff", () => {
+  // 13 Dec 18:12: he wrote «يا حبي وحشتيني» and read back «وإنت كمان يا Admin، منوّر الكلام 😊 إيه أخبارك؟».
+  assert(
+    EGYPTIAN_PERSONA_LAYER.includes("رد على الإحساس"),
+    "the layer must say that a warm message is answered with the feeling, not with a greeting",
+  );
+  assert(
+    EGYPTIAN_PERSONA_LAYER.includes("ممنوع تكرار عبارة"),
+    "the layer must forbid repeating a phrase inside one answer",
+  );
+  for (const word of ["أدمن", "Admin", "مستخدم", "عميل", "صاحب الحساب"]) {
+    assert(
+      EGYPTIAN_PERSONA_LAYER.includes(word),
+      `the layer must name the staff words she may not use (missing ${word})`,
+    );
+  }
+  assert(
+    EGYPTIAN_PERSONA_LAYER.includes("مش نداء"),
+    "the account name is information, not a form of address",
+  );
+});

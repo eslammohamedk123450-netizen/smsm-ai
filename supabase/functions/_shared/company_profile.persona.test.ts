@@ -3,7 +3,7 @@
 // depending on whether it hit the canned path. This test keeps them in the same
 // register as the layer, and keeps the assistant's name in the answer a person
 // reads when they ask who it is.
-import { assistantAnswer, creatorAnswer, identityAnswer } from "./company_profile.ts";
+import { assistantAnswer, creatorAnswer, identityAnswer, speakerBlock } from "./company_profile.ts";
 import { detectEgyptianDrift, egyptianRegisterHits, EGYPTIAN_PERSONA_LAYER } from "./egyptian_persona.ts";
 
 function assert(condition: unknown, message: string): void {
@@ -43,5 +43,16 @@ Deno.test("canned answers: none of them opens by introducing itself", () => {
     for (const opening of openings) {
       assert(!answer.trimStart().startsWith(opening), `${name} opens with «${opening}»`);
     }
+  }
+});
+
+Deno.test("speakerBlock: the account name is information, never a form of address", () => {
+  // 13 Dec 18:12: «يا حبي وحشتيني» came back «وإنت كمان يا Admin، منوّر الكلام 😊 إيه أخبارك؟».
+  const block = speakerBlock(undefined, { isOwner: true });
+  assert(block.length > 0, "the owner is told who they are");
+  assert(block.includes("مش طريقة تناديه"), "the block must say the name is not a form of address");
+  assert(block.includes("ممنوع تفتح رد بـ"), "the block must forbid opening with the name");
+  for (const word of ["أدمن", "Admin", "مستخدم", "عميل", "صاحب الحساب"]) {
+    assert(block.includes(word), `the block must name the staff word it forbids (missing ${word})`);
   }
 });
