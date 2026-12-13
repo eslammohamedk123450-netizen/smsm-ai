@@ -210,11 +210,15 @@ Deno.test("a message written by an earlier attempt is not written a second time"
 
 Deno.test("a tick that lost the claim does not read the day at all", async () => {
   const { client } = fakeClient();
-  await sendCompanyReport(client, { company, userId: "user-1", report: report() });
+  // The same clock for both calls, as the scheduler passes: the day a report is
+  // built for and the day it is claimed under must come from one source.
+  const now = new Date("2026-12-13T18:00:00.000Z");
+  await sendCompanyReport(client, { company, userId: "user-1", report: report(), now });
   let built = 0;
   const second = await sendCompanyReport(client, {
     company,
     userId: "user-1",
+    now,
     buildReport: async () => { built += 1; return report(); },
   });
   assert(!second.sent && second.reason === "already_claimed", `a losing tick sent: ${second.reason}`);

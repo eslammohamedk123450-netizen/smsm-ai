@@ -81,13 +81,30 @@ export function durationWord(ms: number | null): string {
  * A desk as one line. A stopped desk leads with the reviewer's words; when the
  * reviewer wrote nothing, the line says that rather than hiding it.
  */
+/**
+ * The reviewer's sentence without the attribution the desk line already carries.
+ * A stored note often starts with "كريم · المبيعات ...", and the line in front of
+ * it says the same thing: without this the reader sees the name twice and the
+ * sentence stutters.
+ */
+export function withoutAttribution(note: string, desk: { agentName: string; departmentName: string }): string {
+  const value = clean(note);
+  const who = `${clean(desk.agentName)} · ${clean(desk.departmentName)}`;
+  for (const prefix of [`${who}: `, `${who} — `, `${who} `, who]) {
+    if (value.startsWith(prefix)) return value.slice(prefix.length).trim();
+  }
+  return value;
+}
+
 export function deskLine(desk: DayBook["orders"][number]["desks"][number], withWork: boolean): string {
   const who = `${clean(desk.agentName)} · ${clean(desk.departmentName)}`;
   const word = DESK_WORDS[desk.status] ?? DESK_WORDS.queued;
-  const duration = durationWord(desk.durationMs);
+  // A failed desk gets no clock. The number is real, but on a desk that returned
+  // nothing it reads as work that took a second, which is the wrong impression.
+  const duration = desk.status === "failed" ? "" : durationWord(desk.durationMs);
   const head = duration ? `${word} (${duration})` : word;
   if (desk.status === "held" || desk.status === "failed") {
-    const reason = clean(desk.reviewNote);
+    const reason = withoutAttribution(clean(desk.reviewNote), desk);
     if (!reason) return `${who}: ${head} — مفيش سبب متسجل عند المراجع`;
     // A finding is the reviewer saying what to fix, so his sentence is the
     // whole line. A verdict with no finding behind it only says "no", and a
@@ -105,7 +122,10 @@ export function deskLine(desk: DayBook["orders"][number]["desks"][number], withW
 function orderBlock(order: DayBook["orders"][number], withWork: boolean): string {
   const head = `${order.time} · ${clean(order.objective)} · ${ORDER_WORDS[order.status] ?? ORDER_WORDS.failed}`;
   const desks = order.desks.map((desk) => `  ${deskLine(desk, withWork)}`);
-  return [head, ...desks].join("\n");
+  // A failed order ends with the one thing he can do about it. Saying only that
+  // it stopped leaves him to work out what happens next.
+  const next = order.status === "failed" ? ["  ← محتاج تبعت الأمر ده تاني."] : [];
+  return [head, ...desks, ...next].join("\n");
 }
 
 function capNote(spend?: SpendState): string | null {

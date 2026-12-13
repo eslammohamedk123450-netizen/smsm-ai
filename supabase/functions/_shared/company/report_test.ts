@@ -187,3 +187,34 @@ Deno.test("a bare refusal says what would unblock it, instead of sending him to 
   assert(report.text.includes("المراجع رفض."), "the reviewer's sentence is missing");
   assert(report.text.includes("محددش المطلوب"), `a refusal with no finding says nothing about unblocking it:\n${report.text}`);
 });
+
+Deno.test("a failed desk carries no clock", () => {
+  const view = day({
+    orders: [order({ status: "failed", desks: [desk({ status: "failed", did: "", durationMs: 1046, reviewNote: "مردّش بأي شغل.", reviewCodes: ["empty_delivery"] })] })],
+  });
+  const report = buildDailyReport(view);
+  assert(!/\d+ (ثانية|دقيقة)/.test(report.text), `a failed desk showed a duration:\n${report.text}`);
+  assert(report.text.includes("مردّش بأي شغل"), "the reason was lost with the clock");
+});
+
+Deno.test("the reviewer's sentence loses the attribution the line already carries", () => {
+  const view = day({
+    orders: [order({
+      status: "failed",
+      desks: [desk({ status: "failed", did: "", reviewNote: "كريم · المبيعات مردّش بأي شغل، والتسليم فيه جزء ناقص.", reviewCodes: ["empty_delivery"] })],
+    })],
+  });
+  const report = buildDailyReport(view);
+  const line = report.text.split("\n").find((row) => row.includes("المراجع قال")) ?? "";
+  const mentions = line.split("كريم · المبيعات").length - 1;
+  assert(mentions === 1, `the desk was named ${mentions} times in one line: ${line}`);
+  assert(line.includes("مردّش بأي شغل"), `the reason was cut: ${line}`);
+});
+
+Deno.test("a failed order ends with the one thing he can act on", () => {
+  const view = day({ orders: [order({ status: "failed", desks: [desk({ status: "failed", did: "" })] })] });
+  const report = buildDailyReport(view);
+  assert(report.text.includes("محتاج تبعت الأمر ده تاني"), `a failed order says nothing about what next:\n${report.text}`);
+  const done = buildDailyReport(day());
+  assert(!done.text.includes("محتاج تبعت الأمر ده تاني"), "a delivered order asks him to send it again");
+});
