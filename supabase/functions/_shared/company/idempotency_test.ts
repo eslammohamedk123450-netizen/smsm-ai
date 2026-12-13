@@ -52,13 +52,22 @@ Deno.test("a schedule's two ticks in one minute are one occurrence, and the next
 });
 
 function store(): CompanyStore & { tasks: CompanyTaskResult[] } {
-  const companies = new Map<string, Company>();
+  const companies: Company[] = [];
   const tasks: CompanyTaskResult[] = [];
   return {
     tasks,
-    loadCompany: async (userId) => companies.get(userId) ?? null,
-    saveCompany: async (userId, company) => { companies.set(userId, company); },
-    listTasks: async (_userId, limit) => tasks.slice(0, limit),
+    listCompanies: async () => [...companies].reverse(),
+    loadCompany: async (_userId, companyId) =>
+      (companyId ? companies.find((company) => company.id === companyId) : companies[companies.length - 1]) ?? null,
+    saveCompany: async (_userId, company) => {
+      const saved: Company = { ...company, id: company.id || crypto.randomUUID() };
+      const at = companies.findIndex((candidate) => candidate.name === saved.name);
+      if (at >= 0) companies[at] = saved;
+      else companies.push(saved);
+      return saved;
+    },
+    listTasks: async (_userId, companyId, limit) =>
+      tasks.filter((task) => task.companyId === companyId).slice(0, limit),
     // The table upserts on id, so the memory store does too: that is what makes
     // a retry land on the same row.
     saveTask: async (_userId, task) => {

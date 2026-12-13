@@ -15,6 +15,7 @@
 import { joinTeamResults } from "../agent_team/team_run.ts";
 import type { MemberOutcome } from "../agent_team/types.ts";
 import { departmentOf } from "./roster.ts";
+import { orderCost } from "./spend.ts";
 import { closeCompanyTask, routedStage } from "./run.ts";
 import { companyTeamFor } from "./team.ts";
 import type { Company, CompanyTaskResult, DepartmentKey, Stage } from "./types.ts";
@@ -146,7 +147,11 @@ export function queuedTask(input: {
     ].join("\n"),
     review: null,
     caveat: null,
-    budget: { total: route.departmentKeys.length * 2, spent: 0, remaining: route.departmentKeys.length * 2 },
+    budget: {
+      total: orderCost(route.departmentKeys.length),
+      spent: 0,
+      remaining: orderCost(route.departmentKeys.length),
+    },
   };
 }
 

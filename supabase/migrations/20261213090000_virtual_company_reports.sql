@@ -10,7 +10,10 @@ begin;
 
 create table if not exists public.company_reports (
   id uuid primary key default gen_random_uuid(),
-  company_id text not null,
+  -- The company row, so the unique claim below rides on the same key the
+  -- company itself uses: deleting a company deletes its claims with it, and the
+  -- cascade cannot leave a report for a company that no longer exists.
+  company_id uuid not null references public.companies(id) on delete cascade,
   user_id uuid not null references auth.users(id) on delete cascade,
   day date not null,
   claimed_at timestamptz not null default now(),

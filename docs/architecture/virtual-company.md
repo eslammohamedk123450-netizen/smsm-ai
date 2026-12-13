@@ -1,7 +1,9 @@
 # The virtual company (الشركة)
 
-Status: first version on `feat/virtual-company`, branched from `release/v1` at
-`5d5b6b18`. Nothing deployed, no migration applied, nothing published.
+Status: on `feat/virtual-company`. Nothing deployed, no migration applied,
+nothing published. The schema was re-keyed on 13 Dec after the first version was
+read against what he actually asked for: `company_rosters` keyed on `user_id`
+holds exactly one company per person, and he asked for more than one.
 
 He asked for a company, not a chatbot: he types a name and a field, and gets
 departments, each an agent with its own persona, a manager over them, reviewers,
@@ -58,8 +60,12 @@ Not real yet, and not hidden behind the page:
   decides: the page puts the objective back in the box for an edit and a resend.
   Automatic revision (only the departments whose part was refused) is the next
   step, and it belongs in `agent_team` where the review rounds live.
-- **One company per person.** No teams of people, no sharing, no cross-user
-  review.
+- **No switcher on the page yet.** The store, the endpoint and the schema hold
+  more than one company per person (`companies`, keyed by its own uuid, with the
+  owner as a column), and `state` returns every company he owns, but the page
+  still opens the last one he touched. Building the switcher is the next visible
+  change, and it waits for him like the rest of the surface.
+- **No teams of people.** No sharing between people, no cross-user review.
 
 ## The departments keep working after the page closes
 
@@ -186,6 +192,48 @@ lives in `supabase/rollbacks/`, because `supabase/migrations` is read by every
 runner that applies migrations and a `*_rollback*` file there is one push away
 from executing against the database. A test fails if one ever appears there.
 
+## The cap that stops, not the cap that talks
+
+`spend.ts` always had the number and the sentence. What it did not have was a
+caller that refuses. Now `handleCompanyRequest` asks the store what the company
+has spent on his day (`spentToday`, summed from the budget on that company's own
+task rows, for the Cairo day), and refuses before anything is saved, written to
+the day book, or queued:
+
+- the refusal is `402` with `capRefusal(state)` - the same sentence the report
+  prints - and `{ spend: { cap, spent } }`;
+- an order is refused when the day is already at the cap **or** when the order
+  would take it past the cap before it starts (`orderCost`: one part per routed
+  department, the same price the queued budget uses);
+- a task nobody owns goes to the manager and costs nothing, so triage is never
+  refused for its price - but at the cap nothing new starts, because "الأوامر
+  الجديدة هتستنى لبكره" has to stay true;
+- the cap is one company's. Another company under the same person keeps working.
+
+The test that matters is the one that would fail if the refusal were only a
+sentence: a send past the cap queues nothing, writes no day-book row, and saves
+no task.
+
+## The company's clock
+
+`company_schedules` holds what he set: the objective, the wall-clock time, his
+timezone, and a status. A schedule can be stopped, and a stop has to say why -
+in the code (`stopSchedule` refuses an empty reason in his words) and in the
+table (`company_schedules_stop_reason_check`), so a writer that skips the module
+still cannot leave a schedule silent.
+
+- `schedules.ts` is pure: `stopSchedule`, `resumeSchedule`, `scheduleDue` (a
+  30-minute window from the time he set, so a late tick still fires and a second
+  tick in the same minute does not), `occurrenceKeyFor`, and the clock read in
+  the schedule's own zone.
+- `schedules_store.ts` is the Supabase side. The scheduler tick asks for what is
+  due and sends it through the same `handleCompanyRequest` the page uses, with
+  the occurrence key as the idempotency key, so a scheduled order gets the cap,
+  the day book and the queue rather than a second path around them.
+- When the cap refuses a scheduled send, the schedule is stopped with the
+  refusal itself as the reason. That is the one place a company goes quiet and
+  says exactly why.
+
 ## The shapes
 
     Company  { id, name, field, sector, manager, reviewer, coordinator, departments[9] }
@@ -203,15 +251,55 @@ tool the company does not have is refused before any call is spent.
 
 `POST /functions/v1/company` with the user's Bearer token:
 
-    { action: "create", name, field }  -> { company }
-    { action: "state" }                -> { company | null, tasks[] }
-    { action: "task", objective }      -> { task }
+    { action: "create", name, field }              -> { company }
+    { action: "companies" }                        -> { companies[] }
+    { action: "state", companyId? }                -> { company | null, companies[], tasks[], day }
+    { action: "task", companyId?, objective }      -> { task } | 402 with the refusal
+
+`companyId` is optional everywhere: without it the handler opens the company he
+touched last, which is what the page shows today. With it, every read and write
+is scoped by owner **and** company, so an id that is not his finds nothing.
 
 `supabase/functions/_shared/company/handler.ts` holds the rules and is tested
 against a memory store; `supabase/functions/company/index.ts` is the thin HTTP
-and Supabase glue. Persistence is two tables, `company_rosters` and
-`company_tasks`, owner-only under RLS, written by the function with the service
-role (`20261213040000_virtual_company.sql`, with a rollback beside it).
+glue and `_shared/company/supabase_store.ts` is the store both the endpoint and
+the scheduler use. Persistence is `companies` (one row per company, uuid id,
+`user_id` the owner) and `company_tasks` (`company_id uuid` referencing
+`companies(id)` on delete cascade), owner-only under RLS, written by the
+function with the service role (`20261213040000_virtual_company.sql`, with a
+rollback beside it). The day book and the report claim key on the same uuid and
+inherit the cascade.
+
+## The schema, and why it was re-keyed
+
+The first migration had `company_rosters` with `user_id` as its primary key and
+the whole company in one `jsonb` column. That holds exactly one company per
+person: a second insert fails on the duplicate key, and hires, departments and
+permissions have nowhere to live for a second company. He asked at 02:11 for
+أكتر من شركة.
+
+The shape now:
+
+- `companies(id uuid pk, user_id uuid owner, name, field, roster jsonb,
+  created_at, updated_at)`, unique on `(user_id, name)` so the switcher cannot
+  hold two rows with the same name, index on `(user_id, updated_at desc)`.
+- `company_tasks.company_id` is `uuid not null references companies(id) on
+  delete cascade`, index on `(company_id, created_at desc)`: the type moved with
+  the key, and deleting a company takes its tasks rather than leaving rows that
+  point at nothing.
+- `company_orders`, `company_assignments` and `company_reports` key on the same
+  uuid with the same cascade, so the `unique(company_id, day)` claim on the
+  report is a claim about a company row.
+- Both policies stay owner-level: `user_id = auth.uid()`. A company id is never
+  enough on its own to read a row.
+
+The migrations were executed against a real Postgres engine (PGlite, a throwaway
+local database, no hosted project) in this order and twice each, then rolled
+back in reverse and applied again: the forward files are idempotent, the
+rollbacks leave no company table behind, two companies for one person insert,
+the second claim for a company's day is refused, a stopped schedule with no
+reason is refused, and deleting one company leaves the other company's rows
+alone. Nothing was applied to the live project.
 
 The migration is additive and idempotent on purpose, because it will be applied
 to a live project that already holds his data: it creates two tables and touches
@@ -236,8 +324,9 @@ prose. `?empty=1` shows the create screen, `?open=<department>` opens a persona,
 ## Tests
 
     deno test --allow-read --no-check supabase/functions/_shared/company/*_test.ts
+    deno run  --allow-read --no-check supabase/functions/_shared/company/two_companies_test.ts
 
-97 tests, several of them reading the migrations and the page itself. Every rule
+130 tests, several of them reading the migrations and the page itself. Every rule
 was also proven by removing it and watching its test go red: the field dropped
 from a persona, triage handing the task to a department, the reviewer put back
 in the division, the price check removed, a refused deliverable reported as
@@ -246,3 +335,17 @@ headline, a stopped desk losing its reason, the claim ignored so the same day
 sends twice, the claim kept after nothing was delivered, an unguarded column add
 that would fail on a second run, and a rollback file left where migrations are
 applied.
+
+## The proof: two companies, one occurrence, no effects
+
+`two_companies_test.ts` is the fixture the whole shape is proved on. Two
+companies under one person, one order each, one scheduled occurrence sent twice
+with the same key, a cap that stops one company, and a report built from the day
+book that was recorded - all in memory, with scripted departments, so nothing is
+fetched and nothing is spent.
+
+It is one test on purpose, because it is one property: two companies stay apart
+across hires, tasks, permissions, spend and the report. The cafe's report carries
+the cafe's order and not the studio's, the studio's carries its own, the
+retried occurrence leaves one order rather than two, a company at its cap queues
+nothing while the other still sends, and no department ran inside a request.

@@ -2,11 +2,17 @@
  * The company request handler, separated from the HTTP glue so it can be run
  * against a memory store in a test.
  *
- * Three actions and no more: create a company, read its state, send it a task.
- * The handler owns no prompt and no model call. A department's work arrives
- * through `runDepartment`, which in production is one ordinary agent request
- * with the department's brief, so the company spends the user's credits the
- * same way any other turn does and adds no second billing path.
+ * Four actions and no more: create a company, list the person's companies, read
+ * one company's state, and send it a task. The handler owns no prompt and no
+ * model call. A department's work arrives through `runDepartment`, which in
+ * production is one ordinary agent request with the department's brief, so the
+ * company spends the user's credits the same way any other turn does and adds no
+ * second billing path.
+ *
+ * Every action is about one company, chosen by id, because a person has more
+ * than one. A request that names no company gets the one he touched last, which
+ * is what the page shows when it opens; a request that names a company he does
+ * not own finds nothing, because the store reads by owner and id together.
  */
 
 import { createMemoryBoard } from "../agent_team/board.ts";
@@ -15,17 +21,27 @@ import type { MemberRunInput } from "../agent_team/team_run.ts";
 import type { MemberOutcome } from "../agent_team/types.ts";
 import { queuedTask } from "./dispatch.ts";
 import type { DayBook } from "./daybook.ts";
+import { dayInCairo } from "./daybook.ts";
 import { buildCompany, CompanyInputError } from "./roster.ts";
 import { routeCompanyTask } from "./routing.ts";
 import { runCompanyTask } from "./run.ts";
+import { orderCost, spendRefusal, spendState } from "./spend.ts";
+import type { SpendState } from "./spend.ts";
 import type { Company, CompanyTaskResult } from "./types.ts";
 
 import { freshTaskId, normalizeIdempotencyKey, taskIdForKey } from "./idempotency.ts";
 
 export type CompanyStore = {
-  loadCompany(userId: string): Promise<Company | null>;
-  saveCompany(userId: string, company: Company): Promise<void>;
-  listTasks(userId: string, limit: number): Promise<CompanyTaskResult[]>;
+  /** Every company this person owns, newest first: the switcher. */
+  listCompanies(userId: string): Promise<Company[]>;
+  /**
+   * One company by id, or the one he touched last when no id is given. The read
+   * is scoped by owner as well as id, so an id that is not his finds nothing.
+   */
+  loadCompany(userId: string, companyId?: string): Promise<Company | null>;
+  /** Writes the company and returns it carrying the row's own id. */
+  saveCompany(userId: string, company: Company): Promise<Company>;
+  listTasks(userId: string, companyId: string, limit: number): Promise<CompanyTaskResult[]>;
   saveTask(userId: string, task: CompanyTaskResult): Promise<void>;
 };
 
@@ -42,10 +58,20 @@ export type CompanyQueue = (input: { userId: string; company: Company; task: Com
 export type DaybookWrite = (input: { company: Company; task: CompanyTaskResult; userId: string; at: string }) => Promise<void>;
 export type DaybookRead = (input: { company: Company; userId: string; day?: string }) => Promise<DayBook>;
 
+/**
+ * What this company has spent on his day, in credits. The cap is measured
+ * against it, so it is the store that answers, not a constant.
+ */
+export type SpentToday = (input: { userId: string; company: Company; day: string }) => Promise<number>;
+
 export type CompanyResponse = { status: number; body: Record<string, unknown> };
 
 function fail(status: number, message: string): CompanyResponse {
   return { status, body: { error: message } };
+}
+
+function companyIdFrom(body: Record<string, unknown>): string {
+  return typeof body.companyId === "string" ? body.companyId.trim() : "";
 }
 
 export async function handleCompanyRequest(input: {
@@ -62,15 +88,21 @@ export async function handleCompanyRequest(input: {
   /** Set in production and in the preview; absent where there is nothing to record. */
   writeDaybook?: DaybookWrite;
   readDaybook?: DaybookRead;
+  /** Set in production. Absent means nothing has been spent, which is true of a fresh day. */
+  spentToday?: SpentToday;
   now?: () => string;
 }): Promise<CompanyResponse> {
   const { body, userId, store, runDepartment } = input;
   const action = typeof body.action === "string" ? body.action : "";
+  const requestedCompanyId = companyIdFrom(body);
+  const clock = input.now ?? (() => new Date().toISOString());
 
   if (action === "create") {
     try {
-      const company = buildCompany({ name: body.name, field: body.field });
-      await store.saveCompany(userId, company);
+      const built = buildCompany({ name: body.name, field: body.field, now: clock() });
+      // The store assigns the row's uuid, so the company returned to the page is
+      // the one that will be read back by id.
+      const company = await store.saveCompany(userId, built);
       return { status: 200, body: { company } };
     } catch (error) {
       if (error instanceof CompanyInputError) return fail(400, error.message);
@@ -78,18 +110,24 @@ export async function handleCompanyRequest(input: {
     }
   }
 
+  if (action === "companies") {
+    const companies = await store.listCompanies(userId);
+    return { status: 200, body: { companies } };
+  }
+
   if (action === "state") {
-    const company = await store.loadCompany(userId);
-    if (!company) return { status: 200, body: { company: null, tasks: [], day: null } };
-    const tasks = await store.listTasks(userId, 20);
+    const companies = await store.listCompanies(userId);
+    const company = await store.loadCompany(userId, requestedCompanyId || undefined);
+    if (!company) return { status: 200, body: { company: null, companies, tasks: [], day: null } };
+    const tasks = await store.listTasks(userId, company.id, 20);
     const day = input.readDaybook
       ? await input.readDaybook({ company, userId, day: typeof body.day === "string" ? body.day : undefined })
       : null;
-    return { status: 200, body: { company, tasks, day } };
+    return { status: 200, body: { company, companies, tasks, day } };
   }
 
   if (action === "task") {
-    const company = await store.loadCompany(userId);
+    const company = await store.loadCompany(userId, requestedCompanyId || undefined);
     if (!company) return fail(409, "اعمل الشركة الأول، وبعدها ابعت المهمة.");
 
     const objective = typeof body.objective === "string" ? body.objective.trim() : "";
@@ -101,8 +139,18 @@ export async function handleCompanyRequest(input: {
       throw error;
     }
 
+    // The cap is checked before anything is saved or queued: an order the day
+    // cannot pay for returns the refusal and leaves nothing behind, which is the
+    // only version of this that stops a company rather than describing it. A
+    // task nobody owns costs nothing, so triage is never refused.
+    const day = dayInCairo(clock());
+    const spent = input.spentToday ? await input.spentToday({ userId, company, day }) : 0;
+    const state: SpendState = spendState(company, spent);
+    const refusal = spendRefusal(state, route.triage ? 0 : orderCost(route.departmentKeys.length));
+    if (refusal) return { status: 402, body: { error: refusal, spend: state } };
+
     if (input.queueParts && !route.triage) {
-      const at = (input.now ?? (() => new Date().toISOString()))();
+      const at = clock();
       // A sender that can retry - a schedule, a slow page, a dropped
       // connection - sends an idempotency key, and the task id is derived from
       // it, so the retry lands on the same order instead of a second one.
@@ -152,10 +200,10 @@ export async function handleCompanyRequest(input: {
 
     await store.saveTask(userId, task);
     if (input.writeDaybook) {
-      await input.writeDaybook({ company, task, userId, at: (input.now ?? (() => new Date().toISOString()))() });
+      await input.writeDaybook({ company, task, userId, at: clock() });
     }
     return { status: 200, body: { task } };
   }
 
-  return fail(400, "action غير معروف. المتاح: create, state, task.");
+  return fail(400, "action غير معروف. المتاح: create, companies, state, task.");
 }

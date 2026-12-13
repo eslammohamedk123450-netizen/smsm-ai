@@ -78,7 +78,7 @@ export async function settleOpenCompanyTasks(
 ): Promise<{ settled: number; stillWorking: number }> {
   const { data: rows, error } = await client
     .from("company_tasks")
-    .select("id,user_id,result")
+    .select("id,user_id,company_id,result")
     .eq("status", "working")
     .order("created_at", { ascending: true })
     .limit(Math.max(1, Math.min(limit, 20)));
@@ -88,13 +88,20 @@ export async function settleOpenCompanyTasks(
   let stillWorking = 0;
   for (const row of rows) {
     const task = row.result as CompanyTaskResult;
+    // The company is read by its own id and its owner, never by the owner
+    // alone: a person with two companies would otherwise settle one company's
+    // task against the other company's roster.
     const { data: companyRow } = await client
-      .from("company_rosters")
-      .select("company")
+      .from("companies")
+      .select("id,roster")
+      .eq("id", row.company_id)
       .eq("user_id", row.user_id)
       .maybeSingle();
-    const company = (companyRow?.company as Company | undefined) ?? null;
-    if (!company) continue;
+    const roster = (companyRow?.roster as Company | undefined) ?? null;
+    if (!roster) continue;
+    const company: Company = companyRow?.id && companyRow.id !== roster.id
+      ? { ...roster, id: String(companyRow.id) }
+      : roster;
 
     const { data: jobs } = await client
       .from("agent_task_jobs")

@@ -11,7 +11,10 @@ begin;
 
 create table if not exists public.company_orders (
   id text primary key,
-  company_id text not null,
+  -- The company row, and not a copy of its name: a company that is deleted
+  -- takes its day book with it, and one person's two companies never share a
+  -- row.
+  company_id uuid not null references public.companies(id) on delete cascade,
   user_id uuid not null references auth.users(id) on delete cascade,
   day date not null,
   objective text not null,
@@ -27,7 +30,7 @@ create index if not exists company_orders_day_idx
 create table if not exists public.company_assignments (
   id text primary key,
   order_id text not null references public.company_orders(id) on delete cascade,
-  company_id text not null,
+  company_id uuid not null references public.companies(id) on delete cascade,
   user_id uuid not null references auth.users(id) on delete cascade,
   day date not null,
   department_key text not null,

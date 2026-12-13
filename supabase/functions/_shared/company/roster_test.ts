@@ -82,12 +82,21 @@ Deno.test("a name and a field are required, and the refusal is a sentence he can
   }
 });
 
-Deno.test("the same company twice is the same company, and a different field is a different one", () => {
+Deno.test("every company gets its own id, and the same words still build the same roster", () => {
   const first = buildCompany({ name: "سولي", field: "متجر ملابس", now: "2026-12-13T00:00:00.000Z" });
   const second = buildCompany({ name: " سولي ", field: "متجر ملابس", now: "2026-12-13T01:00:00.000Z" });
-  const other = buildCompany({ name: "سولي", field: "مطعم" });
-  assert(first.id === second.id, "the same name and field produced two ids");
-  assert(first.id !== other.id, "two different fields produced one id");
+  // The id is the company row's own uuid, not a hash of the name: two people may
+  // run a company with the same name, and a company that is renamed must not
+  // take its tasks with it. What stays deterministic is the roster.
+  assert(first.id !== second.id, "two companies were given one id");
+  assert(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(first.id), `the id is not a uuid: ${first.id}`);
+  assert(first.name === second.name, "the same name cleaned to two different names");
+  assert(
+    JSON.stringify(first.departments) === JSON.stringify(second.departments),
+    "the same name and field produced two different rosters",
+  );
+  const kept = buildCompany({ name: "سولي", field: "متجر ملابس", id: "0d0f6d2e-8a3b-4f4a-9a1e-3f1f0f3f9a11" });
+  assert(kept.id === "0d0f6d2e-8a3b-4f4a-9a1e-3f1f0f3f9a11", "an id the store already has was replaced");
   assert(first.createdAt === "2026-12-13T00:00:00.000Z", "createdAt is not the injected clock");
 });
 

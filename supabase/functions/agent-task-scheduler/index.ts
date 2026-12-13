@@ -28,6 +28,14 @@ import { settleOpenCompanyTasks } from "../_shared/company/queue.ts";
 import { buildDailyReport } from "../_shared/company/report.ts";
 import { readDaybook } from "../_shared/company/daybook_store.ts";
 import { cairoClock, reportWindowOpen, sendCompanyReport } from "../_shared/company/report_delivery.ts";
+import { spendState } from "../_shared/company/spend.ts";
+import { spentToday } from "../_shared/company/spend_store.ts";
+import { dueSchedules, recordScheduleRun, stopScheduleById } from "../_shared/company/schedules_store.ts";
+import { occurrenceKeyFor } from "../_shared/company/schedules.ts";
+import { handleCompanyRequest } from "../_shared/company/handler.ts";
+import { supabaseCompanyStore } from "../_shared/company/supabase_store.ts";
+import { queueCompanyParts } from "../_shared/company/queue.ts";
+import { writeDaybookOrder } from "../_shared/company/daybook_store.ts";
 import type { Company } from "../_shared/company/types.ts";
 
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
@@ -595,26 +603,81 @@ Deno.serve(async (req: Request) => {
     if (!reportWindowOpen(now)) return;
     const botToken = (Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "").trim() || null;
     try {
-      const { data, error } = await admin.from("company_rosters").select("user_id, company").limit(200);
+      const { data, error } = await admin.from("companies").select("id,user_id,roster").limit(200);
       if (error) {
-        console.error("Company reports could not read the rosters");
+        console.error("Company reports could not read the companies");
         return;
       }
-      for (const row of (data ?? []) as Array<{ user_id: string; company: Company }>) {
-        const company = row.company;
-        if (!company?.id || !row.user_id) continue;
+      for (const row of (data ?? []) as Array<{ id: string; user_id: string; roster: Company }>) {
+        const roster = row.roster;
+        if (!roster?.id || !row.user_id) continue;
+        const company: Company = row.id && row.id !== roster.id ? { ...roster, id: row.id } : roster;
         const day = cairoClock(now).day;
+        // The cap line in the report is only worth printing if it is the number
+        // the refusal uses, so the day's spend is read the same way here.
+        const spend = spendState(company, await spentToday(admin, { userId: row.user_id, companyId: company.id, day }));
         const result = await sendCompanyReport(admin, {
           company,
           userId: row.user_id,
           now,
-          buildReport: async () => buildDailyReport(await readDaybook(admin, { company, userId: row.user_id, day })),
+          buildReport: async () => buildDailyReport(await readDaybook(admin, { company, userId: row.user_id, day }), { spend }),
           telegram: (input) => deliverMessage({ supabase: admin, botToken }, input),
         });
         if (!result.sent) console.info("Company report not sent:", result.reason);
       }
     } catch (error) {
       console.error("Company report pass failed:", (error as Error).message.slice(0, 160));
+    }
+  };
+
+  // The company's clock: every schedule whose time has come sends its order
+  // through the same handler the page uses, so a scheduled send gets the cap,
+  // the day book and the queue rather than a second path around them. A send the
+  // cap refuses stops that schedule and records the refusal as the reason, which
+  // is the one place a company can go quiet and say exactly why.
+  const runCompanySchedules = async () => {
+    const now = new Date();
+    try {
+      const due = await dueSchedules(admin, { now, limit: 25 });
+      for (const { schedule, company } of due) {
+        const at = now.toISOString();
+        try {
+          const result = await handleCompanyRequest({
+            body: {
+              action: "task",
+              companyId: company.id,
+              objective: schedule.objective,
+              idempotencyKey: occurrenceKeyFor(schedule, at),
+            },
+            userId: schedule.userId,
+            store: supabaseCompanyStore(admin, schedule.userId),
+            // The parts are queued, so this runner is never reached; it exists
+            // because the handler's inline path needs a writer.
+            runDepartment: async () => ({ content: "", calls: 0, error: "scheduled_inline_unused" }),
+            queueParts: (queued) => queueCompanyParts(admin, queued),
+            writeDaybook: (entry) => writeDaybookOrder(admin, entry),
+            spentToday: ({ userId: ownerId, company: target }) =>
+              spentToday(admin, { userId: ownerId, companyId: target.id }),
+            now: () => at,
+          });
+          if (result.status === 402) {
+            await stopScheduleById(admin, {
+              userId: schedule.userId,
+              schedule,
+              reason: String(result.body.error ?? "سقف الصرف خلص."),
+              at,
+            });
+            console.info("Company schedule stopped by the cap:", schedule.id);
+            continue;
+          }
+          const task = result.body.task as { id?: string } | undefined;
+          if (task?.id) await recordScheduleRun(admin, { id: schedule.id, at, taskId: task.id });
+        } catch (error) {
+          console.error("Company schedule failed:", schedule.id, (error as Error).message.slice(0, 120));
+        }
+      }
+    } catch (error) {
+      console.error("Company schedule pass failed:", (error as Error).message.slice(0, 160));
     }
   };
 
@@ -632,6 +695,7 @@ Deno.serve(async (req: Request) => {
     EdgeRuntime.waitUntil(reconcileTerminalBilling());
     EdgeRuntime.waitUntil(settleCompanyTasks());
     EdgeRuntime.waitUntil(sendCompanyReports());
+    EdgeRuntime.waitUntil(runCompanySchedules());
     return json({ accepted: true, claimed: 0, queued_tasks: Number(queuedTasks ?? 0), status: "idle" }, 200);
   }
 
@@ -648,6 +712,9 @@ Deno.serve(async (req: Request) => {
     await processBatch(jobs, ctx);
     await reconcileTerminalBilling();
     await settleCompanyTasks();
+    // Schedules do not wait for a quiet tick: a busy queue is exactly when the
+    // window would otherwise be missed.
+    await runCompanySchedules();
   })());
   return json({ accepted: true, claimed: jobs.length, queued_tasks: Number(queuedTasks ?? 0), status: "processing" }, 202);
 });

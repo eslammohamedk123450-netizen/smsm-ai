@@ -15,7 +15,7 @@ const MIGRATIONS = [
     name: "the company tables",
     sql: new URL("../../../migrations/20261213040000_virtual_company.sql", import.meta.url),
     rollback: new URL("../../../rollbacks/20261213040000_virtual_company_rollback.sql", import.meta.url),
-    owns: ["company_rosters", "company_tasks"],
+    owns: ["companies", "company_tasks"],
     typeFile: new URL("./types.ts", import.meta.url),
     typeName: "CompanyTaskStatus",
     constraint: "company_tasks_status_check",
@@ -142,6 +142,94 @@ Deno.test("the reports rollback drops only what that migration created", () => {
   const drops = [...reportsRollback.matchAll(/drop table if exists public\.([a-z_]+)/g)].map((match) => match[1]);
   assert(drops.length === 1 && drops[0] === "company_reports", `the rollback drops ${drops.join(", ")}`);
   assert(/drop column if exists review_codes/.test(reportsRollback), "the rollback leaves the column behind");
+});
+
+
+// --- the key the schema was fixed at ---------------------------------------
+// The first version keyed the company on user_id, which holds exactly one
+// company per person. He asked for more than one, so these read the SQL and
+// assert the shape that makes a second company possible rather than a duplicate
+// key: a company with its own id, an owner column, and every child row keyed on
+// that id with a cascade behind it.
+const companiesSql = await Deno.readTextFile(
+  new URL("../../../migrations/20261213040000_virtual_company.sql", import.meta.url),
+);
+const daybookSql = await Deno.readTextFile(
+  new URL("../../../migrations/20261213070000_virtual_company_daybook.sql", import.meta.url),
+);
+
+Deno.test("a person's companies are keyed by their own id, not by the owner", () => {
+  assert(/create table if not exists public\.companies \(\s*\n\s*id uuid primary key default gen_random_uuid\(\)/.test(companiesSql),
+    "companies has no uuid id of its own, so a second company is a duplicate key");
+  assert(/user_id uuid not null references auth\.users\(id\) on delete cascade/.test(companiesSql),
+    "user_id is not the owner column");
+  assert(!/user_id uuid primary key/.test(companiesSql), "user_id is still the primary key, so one person holds one company");
+  assert(/\n\s*name text not null,/.test(companiesSql), "there is no name for the switcher");
+  assert(/create index if not exists companies_owner_updated_idx\s*\n\s*on public\.companies \(user_id, updated_at desc\)/.test(companiesSql),
+    "the switcher has no index on (user_id, updated_at)");
+  assert(/unique \(user_id, name\)/.test(companiesSql), "one person can save two companies with the same name");
+});
+
+Deno.test("a task's company is a uuid that follows the company row", () => {
+  assert(/company_id uuid not null references public\.companies\(id\) on delete cascade/.test(companiesSql),
+    "company_tasks.company_id is not a uuid reference to companies(id) with a cascade");
+  assert(/create index if not exists company_tasks_company_created_idx\s*\n\s*on public\.company_tasks \(company_id, created_at desc\)/.test(companiesSql),
+    "a company's tasks have no index on (company_id, created_at)");
+  for (const [name, sql] of [["the day book", daybookSql], ["the reports", reportsSql]] as Array<[string, string]>) {
+    assert(/company_id uuid not null references public\.companies\(id\) on delete cascade/.test(sql),
+      `${name} keys on a company id that is not a uuid reference with a cascade`);
+    assert(!/company_id text/.test(sql), `${name} still holds a company id as text`);
+  }
+  assert(/constraint company_reports_company_day_unique unique \(company_id, day\)/.test(reportsSql),
+    "the day's claim is not keyed on the company row");
+});
+
+// --- the company's clock ---------------------------------------------------
+const schedulesSql = await Deno.readTextFile(
+  new URL("../../../migrations/20261213100000_virtual_company_schedules.sql", import.meta.url),
+);
+const schedulesRollback = await Deno.readTextFile(
+  new URL("../../../rollbacks/20261213100000_virtual_company_schedules_rollback.sql", import.meta.url),
+);
+
+Deno.test("the schedules migration only creates, and every create is guarded", () => {
+  for (const line of statements(schedulesSql)) {
+    const lower = line.toLowerCase();
+    for (const forbidden of ["drop table", "truncate", "update ", "insert ", "delete "]) {
+      assert(!lower.startsWith(forbidden), `the forward migration runs ${forbidden}: ${line}`);
+    }
+    if (lower.startsWith("create table")) assert(lower.includes("if not exists"), `unguarded create table: ${line}`);
+    if (lower.startsWith("create index") || lower.startsWith("create unique index")) {
+      assert(lower.includes("if not exists"), `unguarded create index: ${line}`);
+    }
+  }
+  assert(/alter table public\.company_schedules enable row level security/.test(schedulesSql), "company_schedules has no RLS");
+  assert(/drop policy if exists company_schedules_owner_select on public\.company_schedules/.test(schedulesSql),
+    "the policy is created without a guarded drop, so a rerun fails");
+});
+
+Deno.test("a stopped schedule cannot be stopped silently", () => {
+  assert(
+    /check \(status <> 'stopped' or \(stopped_reason is not null and char_length\(btrim\(stopped_reason\)\) > 0\)\)/.test(schedulesSql),
+    "the table lets a schedule be stopped with no reason",
+  );
+});
+
+Deno.test("the schedule status constraint matches the type", async () => {
+  const source = await Deno.readTextFile(new URL("./schedules.ts", import.meta.url));
+  const union = source.match(/export type ScheduleStatus =([^;]+);/)?.[1] ?? "";
+  const inType = [...union.matchAll(/"([a-z]+)"/g)].map((match) => match[1]).sort();
+  const constraint = /company_schedules_status_check check \(status in \(([^)]+)\)\)/.exec(schedulesSql)?.[1] ?? "";
+  const inSql = [...constraint.matchAll(/'([a-z]+)'/g)].map((match) => match[1]).sort();
+  assert(inType.length === 2, "could not read ScheduleStatus from its type file");
+  assert(inSql.join(",") === inType.join(","), `the migration allows [${inSql.join(", ")}] and the code allows [${inType.join(", ")}]`);
+});
+
+Deno.test("one schedule per company per time per objective, and the rollback owns only its table", () => {
+  assert(/create unique index if not exists company_schedules_company_slot_uidx/.test(schedulesSql),
+    "saving the same schedule twice would create two that fire together");
+  const drops = [...schedulesRollback.matchAll(/drop table if exists public\.([a-z_]+)/g)].map((match) => match[1]);
+  assert(drops.length === 1 && drops[0] === "company_schedules", `the rollback drops ${drops.join(", ")}`);
 });
 
 Deno.test("no rollback file sits in the migrations folder, where a runner would apply it", async () => {

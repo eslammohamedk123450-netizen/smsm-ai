@@ -1,4 +1,4 @@
-import { capLine, capRefusal, dailyCapOf, spendBlocked, spendState, DEFAULT_DAILY_CAP_CREDITS } from "./spend.ts";
+import { capLine, capRefusal, dailyCapOf, orderCost, spendBlocked, spendRefusal, spendState, DEFAULT_DAILY_CAP_CREDITS, PART_COST } from "./spend.ts";
 import { buildDailyReport } from "./report.ts";
 import type { DayBook } from "./daybook.ts";
 
@@ -53,4 +53,32 @@ Deno.test("the report says the company is stopped when the cap is used, and says
 
   const unknown = buildDailyReport(day);
   assert(!unknown.capped && !unknown.text.includes("السقف"), "a report with no spend figure invented a cap");
+});
+
+Deno.test("an order is priced the same way the queue prices it", () => {
+  assert(orderCost(1) === PART_COST, "a one-department order is not one part");
+  assert(orderCost(3) === 3 * PART_COST, "a three-department order is not three parts");
+  assert(orderCost(0) === 0, "an order with no department costs something");
+  assert(orderCost(-2) === 0 && orderCost(Number.NaN) === 0, "a nonsense department count costs something");
+});
+
+Deno.test("the refusal comes before the order, not after the spend", () => {
+  const roomy = spendState({ dailyCap: 10 }, 4);
+  assert(spendRefusal(roomy, orderCost(1)) === null, "an order the day can pay for was refused");
+
+  const tight = spendState({ dailyCap: 10 }, 9);
+  assert(spendRefusal(tight, orderCost(1)) !== null, "an order that would take the day past the cap was allowed");
+
+  const full = spendState({ dailyCap: 10 }, 10);
+  assert(spendRefusal(full, orderCost(1)) !== null, "a day at the cap still accepted work");
+  // At the cap nothing new starts, even something that would cost nothing: the
+  // sentence he gets is that the day's orders wait for tomorrow, and an order
+  // that slipped in after it would make that sentence false.
+  assert(spendRefusal(full, orderCost(0)) !== null, "an order was accepted on a day that is already at the cap");
+
+  // With room left, an order that costs nothing is never refused for its price.
+  assert(spendRefusal(spendState({ dailyCap: 10 }, 2), orderCost(0)) === null, "a task that costs nothing was refused");
+
+  const exact = spendState({ dailyCap: 10 }, 8);
+  assert(spendRefusal(exact, orderCost(1)) === null, "an order that lands exactly on the cap was refused");
 });

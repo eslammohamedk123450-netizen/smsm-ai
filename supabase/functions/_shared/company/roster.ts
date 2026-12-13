@@ -12,7 +12,7 @@
  * selling into rather than a generic sentence that would fit any company.
  */
 
-import { companyId, letterCount, normalizeText } from "./text.ts";
+import { letterCount, normalizeText } from "./text.ts";
 import type { Company, CompanyOfficer, CompanySector, Department, DepartmentKey } from "./types.ts";
 
 export class CompanyInputError extends Error {
@@ -320,7 +320,14 @@ function coordinatorOf(name: string): CompanyOfficer {
   };
 }
 
-export function buildCompany(input: { name: unknown; field: unknown; now?: string }): Company {
+/**
+ * `id` is the company row's own uuid. It is passed in when the store already
+ * knows it, and generated here otherwise, so a company is never built without
+ * the id the tasks and the day book will key on. It is not derived from the
+ * name: two companies may be renamed, and an id that follows the name would
+ * take the tasks with it.
+ */
+export function buildCompany(input: { name: unknown; field: unknown; id?: string; now?: string }): Company {
   const name = cleanName(input.name);
   const field = cleanField(input.field);
   const sector = detectSector(field);
@@ -338,7 +345,7 @@ export function buildCompany(input: { name: unknown; field: unknown; now?: strin
   }));
 
   return {
-    id: companyId(name, field),
+    id: (typeof input.id === "string" && input.id.trim()) || crypto.randomUUID(),
     name,
     field,
     sector,

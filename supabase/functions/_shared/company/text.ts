@@ -39,8 +39,3 @@ export function letterCount(text: string): number {
 export function firstLine(text: string, limit = 200): string {
   return (text.trim().split("\n")[0] ?? "").trim().slice(0, limit);
 }
-
-/** A stable id for a company, so creating the same company twice is the same company. */
-export function companyId(name: string, field: string): string {
-  return `co_${fingerprint(`${normalizeText(name)}|${normalizeText(field)}`)}`;
-}
