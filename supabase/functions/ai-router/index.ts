@@ -49,6 +49,7 @@ import { buildConnectorSummaryMessages, connectorSummaryRequested, groundSummary
 import { buildPlannerIntegrationPolicy, classifyIntegrationRequest, evaluateIntegrationGate, type IntegrationKey } from "../_shared/integration_policy.ts";
 import { connectReply, freshSiteConnectLink, notConnectedTurnReply } from "../_shared/connect_link.ts";
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
+import { READ_PATH_PROBE_SETTING, readPathProbeOn, readPathProbeRow } from "../_shared/read_path_probe.ts";
 import { guardLoadExcuse, plainReply, plainReplyAfterRead, stripControlBlocks } from "../_shared/plumbing.ts";
 
 // COLD START: MEASURED ON 13 DEC 2026. DO NOT TRY TO FIX THIS WITH A KEEP-WARM PING.
@@ -3873,6 +3874,9 @@ async function handleRequest(req: Request): Promise<Response> {
     // True when what he reads came from those rows: the truncation note below speaks about "the
     // tool's result", and a sentence about the tool is exactly what a composed answer never carries.
     let servedFromConnectorRows = false;
+    // What the summary step did, for the probe below. Null until it is asked.
+    let summaryRan = false;
+    let summaryGuard: string | null = null;
     let connectorWriteCompleted = false;
     // The tier decides what may even be offered to the planner. A hand-back action (delete, share,
     // invite, spend, account settings) is never offered, whatever the approval state says, and an
@@ -5806,7 +5810,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           const ready = step.ready;
           if (!ready || !step.collected) continue;
           const written = step.collected.content.trim();
+          summaryRan = true;
           const verdict = groundSummaryInRecords(written, connectorReadRecords);
+          summaryGuard = verdict.ok ? "ok" : (verdict.reason ?? "rejected");
           if (!verdict.ok) {
             await recordAttempt(ready, "error", Date.now() - ready.startedAtMs, "ungrounded_summary", verdict.reason ?? null);
             continue;
@@ -5816,6 +5822,40 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           summaryServed = true;
           servedFromConnectorRows = true;
         }
+      }
+    }
+    // One row per read turn when the probe is on (see _shared/read_path_probe.ts): flags and lengths
+    // only, never his mail, and nothing at all when the setting is absent. It exists because a read
+    // that works and an answer that still does not arrive left no evidence anywhere.
+    if (connectorReadCompleted) {
+      try {
+        const probeSetting = await supabase.from("system_settings").select("value").eq("key", READ_PATH_PROBE_SETTING).maybeSingle();
+        if (readPathProbeOn((probeSetting.data as { value?: unknown } | null)?.value)) {
+          // What the exit will do to this answer, measured on the same function the exit uses.
+          const before = String(content ?? "");
+          const probed = withoutForeignLinks({ response: { choices: [{ message: { content: before } }] } }) as {
+            response?: { choices?: Array<{ message?: { content?: string } }> };
+          };
+          const after = String(probed?.response?.choices?.[0]?.message?.content ?? "");
+          await supabase.from("tool_execution_logs").insert({
+            tool_name: "read_path_probe",
+            args: JSON.stringify({ request_id: billingTaskId }).slice(0, 2000),
+            result: JSON.stringify(readPathProbeRow({
+              requestId: billingTaskId,
+              connectorReadCompleted,
+              composedChars: (connectorReadAnswer as string | null)?.length ?? 0,
+              recordsCount: connectorReadRecords.length,
+              summaryRequested: connectorSummaryRequested(latestUserMessage),
+              summaryRan,
+              summaryGuard,
+              withheldBy,
+              beforeChars: before.length,
+              afterChars: after.length,
+            })).slice(0, 4000),
+          });
+        }
+      } catch (error) {
+        console.error("read_path_probe failed:", error instanceof Error ? error.message : String(error));
       }
     }
     // The three states the answer must never hide, appended after every other rewrite so no
