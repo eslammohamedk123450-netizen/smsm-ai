@@ -17,7 +17,10 @@
  * deploy cannot leave an old document behind, and skipWaiting plus clients.claim mean the new worker
  * takes over on the next load instead of waiting for every tab to close.
  */
-const VERSION = 'solina-3';
+// solina-4: the shell a cold open landed on was the account page, because the page copy this worker kept
+// from the previous build had no capture screen in it. The version is part of every cache name, so
+// bumping it is what makes the next load fetch the new shell instead of the remembered one.
+const VERSION = 'solina-4';
 const STATIC_CACHE = VERSION + '-static';
 const PAGE_CACHE = VERSION + '-pages';
 const ASSETS = [
