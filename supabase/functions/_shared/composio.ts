@@ -513,12 +513,15 @@ export async function runComposioReadOnlyTask(
 
   const connectedAccountId = typeof activeAccount.id === "string" ? activeAccount.id : undefined;
 
-  // The vendor's execute schema takes `arguments` or `text`, and says in so many words that they are
-  // mutually exclusive, and it has no `toolkit_versions` field at all - that belongs to the tool
-  // catalog call above, which is where it was copied from. This call used to send both fields and
-  // the catalog's field too, on every read, which is the malformed request behind every HTTP 400:
-  // reading a mailbox has never once succeeded. The text carries what was asked, so the tool is
-  // chosen by the catalog and its arguments are filled from the sentence.
+  // Measured against the vendor, not guessed from the docs:
+  //   {text, arguments} together -> 400, "Only one of 'text' or 'arguments' must be provided"
+  //   {arguments, toolkit_versions} -> 200
+  //   {text, toolkit_versions}      -> 200
+  // So toolkit_versions was never what broke the read; sending both fields was. It still does not
+  // belong here - toolkit_versions is a parameter of the tool catalog call above, which is where it
+  // was copied from - but the reason this call sends `text` alone is the mutual exclusion above.
+  // The text carries what was asked, so the tool is chosen by the catalog and its arguments are
+  // filled from the sentence.
   const executed = await composioRequest(apiKey, `/v3.1/tools/execute/${encodeURIComponent(selected.slug)}`, {
     method: "POST",
     body: JSON.stringify({
