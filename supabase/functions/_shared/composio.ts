@@ -526,13 +526,14 @@ export async function runComposioWriteTask(
  * absent: those are handed back to the person as steps, so no slug exists for the agent to reach.
  */
 export const COMPOSIO_EXPLICIT_TOOLS: Partial<Record<ComposioToolkitKey, RegExp>> = {
-  // Read-only Gmail: exactly the eight slugs the gmail skill family declares as reads. The write
-  // slugs - send, reply, create draft, label, mark read, mark unread, forward, delete - are absent
-  // on purpose, because each one changes the owner's own mailbox and is added only after he approves
-  // that specific action. Absence here is the refusal: a slug missing from this map never reaches
-  // Composio at all, so nothing can be changed by a model that picks the wrong tool.
+  // Gmail. The eight read slugs, plus creating a draft: a draft is written into his own mailbox and
+  // leaves it to nobody, so it runs without a gate and he sees it before anything is sent. Every slug
+  // that delivers mail to another person or changes mail already in the mailbox - send, reply,
+  // forward, label, mark read, mark unread, delete - is absent on purpose and is added only after he
+  // approves that specific action. Absence here is the refusal: a slug missing from this map never
+  // reaches Composio at all, so nothing can be changed by a model that picks the wrong tool.
   gmail:
-    /^GMAIL_(FETCH_EMAILS|FETCH_MESSAGE_BY_THREAD_ID|FETCH_MESSAGE_BY_MESSAGE_ID|GET_ATTACHMENT|LIST_LABELS|LIST_THREADS|GET_DRAFT|LIST_DRAFTS)$/,
+    /^GMAIL_(FETCH_EMAILS|FETCH_MESSAGE_BY_THREAD_ID|FETCH_MESSAGE_BY_MESSAGE_ID|GET_ATTACHMENT|LIST_LABELS|LIST_THREADS|GET_DRAFT|LIST_DRAFTS|CREATE_EMAIL_DRAFT)$/,
   github:
     /^GITHUB_(SEARCH_REPOSITORIES|SEARCH_CODE|GET_REPOSITORY_CONTENT|GET_A_REPOSITORY|GET_THE_AUTHENTICATED_USER|LIST_REPOSITORY_ISSUES|GET_AN_ISSUE|LIST_ISSUE_COMMENTS|LIST_PULL_REQUESTS|GET_A_PULL_REQUEST|COMPARE_TWO_COMMITS|LIST_BRANCHES|LIST_COMMITS|LIST_RELEASES|LIST_WORKFLOW_RUNS_FOR_A_REPOSITORY|CREATE_AN_ISSUE|CREATE_AN_ISSUE_COMMENT|CREATE_A_PULL_REQUEST|CREATE_OR_UPDATE_FILE_CONTENTS)$/,
   googlecalendar:
