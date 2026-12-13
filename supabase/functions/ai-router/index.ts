@@ -1685,7 +1685,12 @@ async function handleRequest(req: Request): Promise<Response> {
     return respondDeterministically(productAnswer, { billing: null }, "verified_product_knowledge");
   }
 
-  const identityAnswer = !internalBrainCall && trustedAttachments.length === 0 ? getIdentityAnswer(latestUserMessage, personaIdentityAnswer(agentPersona)) : null;
+  // Same rule as the product card above: getIdentityAnswer falls through to productAnswer on a bare
+  // mention of the app's name, so a task that happens to contain that name («مسودة عنوانها تجربة
+  // سولينا») was answered with the product description instead of being run. 13 Dec, second try.
+  const identityAnswer = !internalBrainCall && !detectedConnectorRequest && trustedAttachments.length === 0
+    ? getIdentityAnswer(latestUserMessage, personaIdentityAnswer(agentPersona))
+    : null;
   if (identityAnswer) {
     return respondDeterministically(identityAnswer, { billing: null }, "identity_question");
   }

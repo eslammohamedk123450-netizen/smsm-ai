@@ -172,3 +172,14 @@ Deno.test("wiring: a connector request is not swallowed by the product descripti
   const detection = text.indexOf("const detectedConnectorRequest = ");
   check(detection > 0 && detection < product, "the connector detection runs after the product answer, so the gate can never see it");
 });
+
+Deno.test("wiring: the identity answer does not swallow a connector request either", async () => {
+  const text = await source();
+  const at = text.indexOf("getIdentityAnswer(latestUserMessage");
+  check(at > 0, "the identity answer moved; this test can no longer see it");
+  const gate = text.slice(text.lastIndexOf("const identityAnswer", at), at);
+  check(
+    gate.includes("!detectedConnectorRequest"),
+    "a connector request is answered from the identity card, which falls through to the product description",
+  );
+});
