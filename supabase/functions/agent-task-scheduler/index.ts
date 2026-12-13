@@ -18,6 +18,7 @@ import {
   type MailRule,
 } from "../_shared/mail_watch.ts";
 import { gmailExecutorFor } from "../ai-router/skills/gmail/executor.ts";
+import { isGmailTaglessToolAllowlisted } from "../_shared/composio.ts";
 import { createSessionProvider, type SessionProvider } from "../telegram-webhook/session.ts";
 
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
@@ -245,8 +246,12 @@ async function processMailCheck(job: QueueJob, ctx: RunContext): Promise<void> {
   let failure: "no_connection" | "failed" | null = null;
   let note = "";
   try {
+    // The same reviewed read allowlist the skills go through: the checker may list mail, and
+    // nothing else. A slug outside it never leaves the server.
+    const slug = "GMAIL_FETCH_EMAILS";
+    if (!isGmailTaglessToolAllowlisted(slug, "read")) throw new Error("tool_not_allowed");
     const execute = await gmailExecutorFor(ctx.admin);
-    const answer = await execute(userId, "GMAIL_FETCH_EMAILS", {
+    const answer = await execute(userId, slug, {
       query: gmailQueryFor(cursorSeconds),
       max_results: 25,
     });
