@@ -60,7 +60,17 @@ export interface AgentInput {
    * The request id travels as the request id, and the covered text travels as the covered text, so
    * the router's own binding check passes for exactly the thing he saw and nothing else.
    */
-  approval?: { requestId: string; originalText: string };
+  approval?: {
+    /** The id of the turn that asked for the approval. */
+    requestId: string;
+    /** The words that approval covers. */
+    originalText: string;
+    /**
+     * This tap's own request id, derived from the callback so a re-delivered update is the same
+     * request. Without it a retry would claim a second row and spend a second approval.
+     */
+    tapRequestId?: string;
+  };
 }
 
 export interface AgentDeps {
@@ -81,6 +91,23 @@ export function requestIdFor(userMessageId: string | null): string {
     : crypto.randomUUID();
 }
 
+/**
+ * The request id for one tap, derived from the callback the tap arrived in.
+ *
+ * A webhook retry re-delivers the same callback, so it must be the same request: the router then
+ * replays the first answer instead of claiming a new row and spending the approval again. A second,
+ * genuine tap is a different callback and a different request, and the approval itself refuses it.
+ */
+export async function requestIdForCallback(callbackQueryId: string): Promise<string> {
+  const digest = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`tap:${callbackQueryId}`)),
+  );
+  digest[6] = (digest[6] & 0x0f) | 0x40;
+  digest[8] = (digest[8] & 0x3f) | 0x80;
+  const hex = Array.from(digest.slice(0, 16), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
 export function buildAgentBody(input: AgentInput): Record<string, unknown> {
   const mediaAssetIds = (input.mediaAssetIds ?? []).filter((id) =>
     UUID_PATTERN.test(id)
@@ -96,7 +123,9 @@ export function buildAgentBody(input: AgentInput): Record<string, unknown> {
     // back made the tap a replay of the question instead of an answer to it. The approval it spends
     // travels beside the id, by name, and the router reads what it covers from what that earlier turn
     // stored: nothing here composes or widens it.
-    request_id: requestIdFor(input.userMessageId),
+    request_id: input.approval?.tapRequestId && UUID_PATTERN.test(input.approval.tapRequestId)
+      ? input.approval.tapRequestId
+      : requestIdFor(input.userMessageId),
     // Only the two fields the router accepts travel: a history row also carries its own id now, and
     // an id has no business in the request body.
     messages: [

@@ -13,7 +13,7 @@
  */
 
 import type { AccountDirectory } from "./account.ts";
-import { type AgentFailureCode, askAgent } from "./agent.ts";
+import { type AgentFailureCode, askAgent, requestIdForCallback } from "./agent.ts";
 import {
   bootStatus,
   type ChannelConfig,
@@ -635,7 +635,7 @@ export function createHandler(
         resourceType: MediaResourceType;
       };
       /** Set on the tap that approves a preview: the request id and the words it covered. */
-      approval?: { requestId: string; originalText: string };
+      approval?: { requestId: string; originalText: string; tapRequestId?: string };
     } = {},
   ): Promise<void> {
     let conversationId = await ensureConversation(link, chatId, message);
@@ -1344,10 +1344,14 @@ export function createHandler(
     if (messageId) {
       await editQuietly(chatId, messageId, copy.approval.approvedText());
     }
-    await withTyping(chatId, () =>
+    await withTyping(chatId, async () =>
       answer(link, chatId, telegramUserId, covered.content, {
         replyToMessageId: messageId ?? undefined,
-        approval: { requestId, originalText: covered.content },
+        approval: {
+          requestId,
+          originalText: covered.content,
+          tapRequestId: await requestIdForCallback(callbackQueryId),
+        },
       }));
   }
 

@@ -3,6 +3,7 @@ import {
   askAgent,
   buildAgentBody,
   requestIdFor,
+  requestIdForCallback,
 } from "./agent.ts";
 import { readConfig } from "./config.ts";
 import type { SessionProvider } from "./session.ts";
@@ -220,4 +221,28 @@ Deno.test("a network failure is retryable", async () => {
     assertEquals(answer.code, "network");
     assertEquals(answer.retryable, true);
   }
+});
+
+Deno.test("a re-delivered tap is the same request, a new tap is a new one", async () => {
+  const first = await requestIdForCallback("callback-1");
+  const retry = await requestIdForCallback("callback-1");
+  const second = await requestIdForCallback("callback-2");
+  assertEquals(first, retry, "a retried update must not claim a second request");
+  assertEquals(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(first), true);
+  if (first === second) throw new Error("two different taps must be two different requests");
+});
+
+Deno.test("the tap body carries the derived request id, not the asking turn's", () => {
+  const askingId = "44444444-4444-4444-8444-444444444444";
+  const tapId = "55555555-5555-4555-8555-555555555555";
+  const body = buildAgentBody({
+    conversationId: "11111111-1111-4111-8111-111111111111",
+    userEmail: null,
+    userMessageId: "22222222-2222-4222-8222-222222222222",
+    history: [],
+    message: "ابعت لأحمد: موعدنا بكرة",
+    approval: { requestId: askingId, originalText: "ابعت لأحمد: موعدنا بكرة", tapRequestId: tapId },
+  });
+  assertEquals(body.request_id, tapId);
+  assertEquals(body.connector_approval_request_id, askingId);
 });
