@@ -148,6 +148,29 @@ function apiUrl(path: string, params?: Record<string, string>): string {
   return url.toString();
 }
 
+/**
+ * The vendor's own words about a refused request, with nothing from its payload.
+ *
+ * Reads only the top-level `message`/`slug` and the same two fields inside `error`, which describe the
+ * request we sent. Anything under `data` is the person's mail or files and is never read here.
+ */
+async function composioErrorDetail(response: Response): Promise<string> {
+  try {
+    const body = await response.json();
+    const record = asRecord(body);
+    const error = asRecord(record.error);
+    const candidates = [error.message, error.slug, record.message, record.slug];
+    for (const candidate of candidates) {
+      if (typeof candidate === "string" && candidate.trim()) {
+        return candidate.replace(/\s+/g, " ").trim().slice(0, 200);
+      }
+    }
+    return "";
+  } catch {
+    return "";
+  }
+}
+
 export async function composioRequest(apiKey: string, path: string, init: RequestInit = {}, params?: Record<string, string>): Promise<JsonRecord> {
   const response = await fetch(apiUrl(path, params), {
     ...init,
@@ -161,7 +184,14 @@ export async function composioRequest(apiKey: string, path: string, init: Reques
   });
   if (!response.ok) {
     // Do not propagate upstream response bodies: they may contain provider data.
-    throw new Error(`Composio returned HTTP ${response.status}.`);
+    //
+    // But the error field is not provider data: it says which part of our request the vendor refused,
+    // and without it a 400 is indistinguishable from any other 400. On 13 Dec a Gmail read failed this
+    // way and the only thing in our log was «Composio returned HTTP 400.» - so nobody could name the
+    // call or the field, and the person was told to try again later. Keep the message and the slug,
+    // capped, and never the data field.
+    const detail = await composioErrorDetail(response);
+    throw new Error(`Composio returned HTTP ${response.status}${detail ? `: ${detail}` : ""}.`);
   }
   const body: unknown = await response.json();
   return asRecord(body);
@@ -460,18 +490,19 @@ export async function runComposioReadOnlyTask(
   if (!selected || typeof selected.slug !== "string") return { unavailable: "no_read_tool" };
 
   const connectedAccountId = typeof activeAccount.id === "string" ? activeAccount.id : undefined;
-  const gmailArgs = toolkit === "gmail" && selected.slug.toUpperCase() === "GMAIL_FETCH_EMAILS"
-    ? { max_results: requestedGmailResultLimit(naturalLanguageTask) }
-    : undefined;
 
+  // The vendor's execute schema takes `arguments` or `text`, and says in so many words that they are
+  // mutually exclusive, and it has no `toolkit_versions` field at all - that belongs to the tool
+  // catalog call above, which is where it was copied from. This call used to send both fields and
+  // the catalog's field too, on every read, which is the malformed request behind every HTTP 400:
+  // reading a mailbox has never once succeeded. The text carries what was asked, so the tool is
+  // chosen by the catalog and its arguments are filled from the sentence.
   const executed = await composioRequest(apiKey, `/v3.1/tools/execute/${encodeURIComponent(selected.slug)}`, {
     method: "POST",
     body: JSON.stringify({
       user_id: userId,
       ...(connectedAccountId ? { connected_account_id: connectedAccountId } : {}),
-      ...(gmailArgs ? { arguments: gmailArgs } : {}),
       text: `${connectorSearchQuery(toolkit, naturalLanguageTask)}. Use the native mailbox search filter where supported and return sender, subject, date, and body content.`,
-      toolkit_versions: "latest",
     }),
   });
   if (!hasExplicitComposioExecutionSuccess(executed)) throw new Error("The connected-app read response did not confirm successful tool execution.");

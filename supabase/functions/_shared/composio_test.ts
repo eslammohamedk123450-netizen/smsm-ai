@@ -1,4 +1,4 @@
-import { composioToolCatalogParams, connectorSearchQuery, detectComposioMultiReadRequest, detectComposioToolkitRequest, detectComposioToolkitRequestFromConversation, hasExplicitComposioExecutionSuccess, hasVerifiableComposioReadResult, isComposioToolAllowed, isGmailTaglessToolAllowlisted, isMultiToolkitComposioRequest, shapeComposioReadResult } from "./composio.ts";
+import { composioRequest, composioToolCatalogParams, connectorSearchQuery, detectComposioMultiReadRequest, detectComposioToolkitRequest, detectComposioToolkitRequestFromConversation, hasExplicitComposioExecutionSuccess, hasVerifiableComposioReadResult, isComposioToolAllowed, isGmailTaglessToolAllowlisted, isMultiToolkitComposioRequest, shapeComposioReadResult } from "./composio.ts";
 
 Deno.test("allows only the exact Gmail fallback tool names without Composio tags", () => {
   if (!isGmailTaglessToolAllowlisted("GMAIL_GET_MESSAGE", "read")) throw new Error("GMAIL_GET_MESSAGE should be allowed as a tagless read");
@@ -146,4 +146,21 @@ Deno.test("calendar slugs stay unreachable from the natural-language allowlist",
 Deno.test("a request naming calendar and another app still dispatches to no connector", () => {
   const mixed = detectComposioToolkitRequest("شوف مواعيدي بكرة وابعت ايميل لأحمد");
   if (mixed !== null) throw new Error(`A two-app request must not pick one connector, got ${JSON.stringify(mixed)}`);
+});
+
+Deno.test("a refused Composio call names the field, and never the payload", async () => {
+  const realFetch = globalThis.fetch;
+  const answer = (status: number, body: unknown) => {
+    globalThis.fetch = (() => Promise.resolve(new Response(JSON.stringify(body), { status }))) as typeof fetch;
+    return composioRequest("key", "/v3.1/tools/execute/GMAIL_FETCH_EMAILS", { method: "POST", body: "{}" })
+      .then(() => "resolved")
+      .catch((error: Error) => error.message)
+      .finally(() => { globalThis.fetch = realFetch; });
+  };
+  const named = await answer(400, { error: { message: "Invalid arguments: arguments.max_results", slug: "BAD_REQUEST" }, data: { subject: "his private mail" } });
+  if (!String(named).includes("HTTP 400")) throw new Error(`the status was lost: ${named}`);
+  if (!String(named).includes("Invalid arguments")) throw new Error(`the vendor's reason was lost: ${named}`);
+  if (String(named).includes("his private mail")) throw new Error(`the payload leaked into the error: ${named}`);
+  const quiet = await answer(400, { data: { subject: "his private mail" } });
+  if (String(quiet) !== "Composio returned HTTP 400.") throw new Error(`a body with no error field should name only the status: ${quiet}`);
 });

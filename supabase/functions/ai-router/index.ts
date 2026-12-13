@@ -1072,12 +1072,18 @@ async function handleRequest(req: Request): Promise<Response> {
     if (!state || state.lease_valid !== true) throw new Error("agent_worker_lease_lost");
     return state.cancel_requested === true;
   };
+  // A conversation marked as a test never spends the person's daily allowance. The flag is on the
+  // conversation row, not on the request, so there is no header or parameter that could exempt an
+  // ordinary message: the row has to exist and carry it. It was added on 13 Dec because the twenty-turn
+  // harness spent the same allowance he does and turned twenty turns into four.
+  let conversationIsTest = false;
   if (conversationId) {
     if (!uuidPattern.test(conversationId)) return jsonResponse({ error: "conversation_id must be a valid UUID." }, 400);
     const { data: conversation, error: conversationError } = await supabase
-      .from("suly_conversations").select("id").eq("id", conversationId).eq("user_id", user.id).maybeSingle();
+      .from("suly_conversations").select("id,is_test").eq("id", conversationId).eq("user_id", user.id).maybeSingle();
     if (conversationError) return jsonResponse({ error: "Could not validate conversation access." }, 500);
     if (!conversation) return jsonResponse({ error: "Conversation not found or access denied." }, 404);
+    conversationIsTest = (conversation as { is_test?: boolean | null }).is_test === true;
   }
 
   const messages: ChatMessage[] = [];
@@ -1330,14 +1336,16 @@ async function handleRequest(req: Request): Promise<Response> {
   // has, so reaching this line means this turn is new and is about to cost the owner a provider call.
   // The count is the database's, keyed to the Cairo day, so the app, the bot and the site all spend
   // the same allowance instead of each keeping a tally.
-  const quota = await consumeDailyQuota(
-    async (fn, args) => {
-      const { data, error } = await supabase.rpc(fn, args);
-      return { data, error: error ? { message: error.message } : null };
-    },
-    user.id,
-    "message",
-  );
+  const quota = conversationIsTest
+    ? { ok: true as const, used: 0, limit: 0, resetsAt: null }
+    : await consumeDailyQuota(
+      async (fn, args) => {
+        const { data, error } = await supabase.rpc(fn, args);
+        return { data, error: error ? { message: error.message } : null };
+      },
+      user.id,
+      "message",
+    );
   if (!quota.ok && quota.reason === "unavailable") {
     // Our side could not answer. The turn stops here rather than spending on an allowance nobody
     // checked, and the person reads the one sentence while the cause is written down.
@@ -4677,7 +4685,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           console.error("Agent connector operation failed:", error instanceof Error ? error.message : String(error));
           // Connected, but the call failed: say exactly that. "خدمة التكامل" is our machinery, and
           // the old sentence also denied the connection the status block reports two turns later.
-          operationalReply = `${connectorWords(toolkit)} مربوط، بس مش قادر أوصل دلوقتي. جرّب تاني بعد شوية، ولو اتكرر قوللي.`;
+          // What we know, and no promise that it will fix itself: this read has never once succeeded,
+          // so «جرّب تاني بعد شوية» was a status we had not earned. The vendor's reason is logged above.
+          operationalReply = `${connectorWords(toolkit)} متصل، بس محاولة القراءة نفسها اترفضت. مش هقولك جرّب تاني كأنه هيتصلح لوحده، ولو اتكرر هقولك السبب اللي عندي بالظبط.`;
           return { status: "failed", reason: "connector_operational_error" };
         }
       }
