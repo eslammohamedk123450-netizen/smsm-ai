@@ -95,3 +95,17 @@ end;
 $$;
 revoke all on function public.suly_github_app_store(text, text, text, text, text, text, uuid) from public, anon, authenticated;
 grant execute on function public.suly_github_app_store(text, text, text, text, text, text, uuid) to service_role;
+
+-- The row that exists now was registered from his own browser before this gate: slug
+-- solina-assistant, app id 6197399, created under his personal GitHub account, secrets written
+-- straight to Vault by the function. Record who registered it, so the exception for an unrecorded
+-- row applies to nothing and the refusal covers this row too.
+update public.github_app
+   set registered_by = 'f980820b-f59d-453c-9df8-2b9afc695c74'::uuid,
+       updated_at = now()
+ where id = true
+   and registered_by is null;
+
+insert into supabase_migrations.schema_migrations (version, name)
+values ('20261213150000', 'github_app_single_registration')
+on conflict (version) do nothing;

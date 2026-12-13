@@ -3,6 +3,7 @@
 // POST ?action=start   -> { ok, state, manifest, action_url }        owner only
 // POST ?action=finish  -> { ok, slug, app_id, install_url }          owner only, body: { code, state }
 // POST ?action=status  -> { ok, configured, slug }                   open: it reveals nothing secret
+// POST ?action=whoami  -> { ok, allowed, reason }                     a caller's own gate result
 //
 // The setup page POSTs the manifest to github.com/settings/apps/new. GitHub sends a one-hour code to
 // our redirect URL, this function exchanges it at /app-manifests/{code}/conversions, and the client
@@ -58,11 +59,32 @@ Deno.serve(async (request: Request) => {
   if (preflight) return preflight;
   if (request.method !== "POST") return json(405, { ok: false, reason: "method_not_allowed" }, request);
 
-  const action = (new URL(request.url).searchParams.get("action") ?? "start") as RegistrationAction;
+  const requested = new URL(request.url).searchParams.get("action") ?? "start";
+  const action = requested as RegistrationAction;
 
-  if (action === "status") {
+  if (requested === "status") {
     const config = await readGithubApp(service);
     return json(200, { ok: true, configured: config !== null, slug: config?.slug ?? null }, request);
+  }
+
+  // A caller's own result, so the owner can confirm in one call that the gate recognises him and
+  // not merely that someone is signed in. It answers about the caller only: no id, no secret, and
+  // nothing about anyone else.
+  if (requested === "whoami") {
+    const configured = (await readGithubApp(service)) !== null;
+    const caller = await readCaller(request);
+    const decision = registrationGate("start", {
+      configured,
+      ownerUserId: OWNER_USER_ID,
+      callerUserId: caller.userId,
+      callerAdmitted: caller.admitted,
+    });
+    return json(200, {
+      ok: true,
+      allowed: decision.allowed,
+      reason: decision.allowed ? null : decision.reason,
+      configured,
+    }, request);
   }
 
   if (action !== "start" && action !== "finish") {
