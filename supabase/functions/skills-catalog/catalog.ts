@@ -31,6 +31,17 @@ export const FAMILY_LABELS: Array<{ key: string; labelAr: string; labelEn: strin
   { key: "drive", labelAr: "الملفات", labelEn: "Drive" },
   { key: "site", labelAr: "المواقع", labelEn: "Sites" },
   { key: "vault", labelAr: "خزنة الأسرار", labelEn: "Vault" },
+  { key: "tasks", labelAr: "المهام", labelEn: "Tasks" },
+  { key: "goals", labelAr: "الأهداف", labelEn: "Goals" },
+  { key: "courses", labelAr: "الكورسات", labelEn: "Courses" },
+  { key: "teach", labelAr: "التعليم", labelEn: "Teaching" },
+  { key: "deck", labelAr: "العروض", labelEn: "Decks" },
+  { key: "product", labelAr: "المنتج", labelEn: "Product" },
+  { key: "ops", labelAr: "التشغيل", labelEn: "Ops" },
+  { key: "craft", labelAr: "التطوير", labelEn: "Craft" },
+  { key: "mobile", labelAr: "تطبيقات الموبايل", labelEn: "Mobile" },
+  { key: "mail", labelAr: "مراقبة البريد", labelEn: "Mail watch" },
+  { key: "device", labelAr: "الكمبيوتر", labelEn: "Your computer" },
 ];
 
 /** What a connected-account check found for one toolkit. */
