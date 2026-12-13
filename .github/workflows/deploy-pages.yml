@@ -41,6 +41,19 @@ jobs:
         with:
           fetch-depth: 2
 
+      - name: No rollback file may sit in the migrations folder
+        # supabase/migrations is globbed by every runner that applies migrations, so a file named
+        # *_rollback* with drops in it would execute as a migration on the next push. The rollback
+        # for a change belongs beside it in supabase/rollbacks/, which nothing reads automatically.
+        run: |
+          set -euo pipefail
+          found="$(find supabase/migrations -maxdepth 1 -type f -name '*rollback*' -print | sort)"
+          if [ -n "$found" ]; then
+            echo "::error title=A rollback file is sitting in supabase/migrations::${found}"
+            exit 1
+          fi
+          echo "no rollback file under supabase/migrations"
+
       - name: Resolve the revision under release
         id: release
         run: |
