@@ -42,6 +42,8 @@ function makeHarness(options: {
   invitePage?: number | null;
   /** Makes the attachment registration fail, so the honest answer can be checked. */
   uploadFails?: boolean;
+  /** The user has deposited no speech key, so a spoken request cannot be spoken. */
+  noSpeechKey?: boolean;
   /** What the invite database says; null = the RPC fails. */
   inviteState?: {
     invites_left: number;
@@ -182,6 +184,9 @@ function makeHarness(options: {
       );
     }
     if (url.includes("/rest/v1/rpc/telegram_speech_secret")) {
+      if (options.noSpeechKey) {
+        return Promise.resolve(new Response("{}", { status: 404 }));
+      }
       const body = JSON.parse(String(init?.body ?? "{}")) as {
         p_slot?: string;
       };
@@ -208,6 +213,14 @@ function makeHarness(options: {
             }],
           },
         }),
+      );
+    }
+    // The channel speaks through Speechify first and falls back to ElevenLabs, so both engines are
+    // stubbed here. Without the first one the speech tests were red for a reason that had nothing to
+    // do with the channel: the harness answered 404 and the reply honestly went out as text.
+    if (url.startsWith("https://api.sws.speechify.com/v1/audio/speech")) {
+      return Promise.resolve(
+        Response.json({ audio_data: btoa("\u0001\u0002\u0003\u0004\u0005") }),
       );
     }
     if (url.startsWith("https://api.elevenlabs.io/v1/text-to-speech/")) {
@@ -1272,6 +1285,33 @@ Deno.test("a voice note nobody can transcribe gets a sentence, not an answer", a
   assertEquals(harness.routerCalls.length, 0);
   assertEquals(harness.telegram.voices.length, 0);
   assertIncludes(harness.telegram.lastText, "مش قادر أسمع");
+});
+
+Deno.test("a spoken request with no speech key still gets the answer, as text", async () => {
+  // The degraded channel is not a broken one: without a key there is no audio, and the answer the
+  // person asked for must still arrive. Silence would be worse than a plain reply.
+  const harness = makeHarness({ noSpeechKey: true });
+  await harness.linkAccount();
+  harness.telegram.sent.length = 0;
+
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 67,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      text: "رد بصوت: إيه أخبار المشروع؟",
+    }),
+  );
+
+  assertEquals(harness.telegram.voices.length, 0, "no key means no audio");
+  assert(
+    harness.telegram.sent.length >= 1,
+    "the answer must still arrive, as text",
+  );
+  assert(
+    (harness.telegram.lastText ?? "").length > 0,
+    "an empty reply is not an answer",
+  );
 });
 
 Deno.test("asking for voice in the message gets a voice note", async () => {

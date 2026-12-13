@@ -9,7 +9,6 @@
 
 import {
   createSpeech,
-  DEFAULT_TTS_VOICE_ID,
   MAX_SPEECH_CHARS,
   speechFits,
   speechPlainText,
@@ -50,6 +49,11 @@ function harness(options: {
         new Response(JSON.stringify({ err_msg: "nope" }), {
           status: options.status,
         }),
+      );
+    }
+    if (url.includes("/v1/audio/speech")) {
+      return Promise.resolve(
+        Response.json({ audio_data: btoa("\u0001\u0002\u0003\u0004\u0005") }),
       );
     }
     if (url.includes("/v1/listen")) {
@@ -153,8 +157,10 @@ Deno.test("a provider error is reported as a provider error", async () => {
   assertEquals(result.code, "provider");
 });
 
-Deno.test("the answer is spoken in the channel's voice, with the user's key", async () => {
-  const { speech, calls } = harness({ secret: "el-user-key" });
+Deno.test("the answer is spoken in the channel's voice, with the user's own key", async () => {
+  // The assertion moved here because the product moved: a spoken reply now runs through Speechify,
+  // and the ElevenLabs path it used to assert is no longer the path that speaks.
+  const { speech, calls } = harness({ secret: "sp-user-key" });
   const spoken = await speech.speak({
     userId: "user-1",
     text: "**تمام** يا فندم، المشروع ماشي.",
@@ -163,20 +169,28 @@ Deno.test("the answer is spoken in the channel's voice, with the user's key", as
   assertEquals(spoken.mimeType, "audio/mpeg");
   assert(spoken.bytes.byteLength > 0, "audio came back empty");
 
-  const synth = calls.find((call) =>
-    call.url.includes("/v1/text-to-speech/")
+  const keyCall = calls.find((call) =>
+    call.url.includes("/rpc/telegram_speech_secret")
   );
-  assert(synth, "elevenlabs should be called");
-  assertIncludes(synth.url, DEFAULT_TTS_VOICE_ID);
-  assertIncludes(synth.url, "output_format=mp3_44100_128");
-  assertEquals(synth.headers["xi-api-key"], "el-user-key");
-  const body = JSON.parse(String(synth.body)) as {
-    text: string;
-    model_id: string;
-  };
-  assertEquals(body.model_id, "eleven_multilingual_v2");
+  assert(keyCall, "the key should be fetched from the vault");
   assertEquals(
-    body.text,
+    JSON.parse(String(keyCall.body)).p_slot,
+    "speechify",
+    "voice out must use the speechify slot",
+  );
+
+  const synth = calls.find((call) => call.url.includes("/v1/audio/speech"));
+  assert(synth, "speechify should be called");
+  assertEquals(synth.headers["Authorization"], "Bearer sp-user-key");
+  const body = JSON.parse(String(synth.body)) as {
+    input: string;
+    voice_id: string;
+    audio_format: string;
+  };
+  assertEquals(body.voice_id, "aicha", "the channel speaks in its own voice");
+  assertEquals(body.audio_format, "mp3");
+  assertEquals(
+    body.input,
     "تمام يا فندم، المشروع ماشي.",
     "markdown must not be read aloud",
   );
