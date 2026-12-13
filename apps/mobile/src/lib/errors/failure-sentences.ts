@@ -47,6 +47,8 @@ export const FAILURE_SENTENCES: Readonly<Record<string, string>> = {
   // be an exception inside the failure path, which is how it ended up one edit away from telling
   // someone the server was under pressure because they pressed stop. It is a code with its own words
   // now, in the same table as the other honest endings.
+  not_admitted:
+    "الحساب ده لسه مش مفعّل. سولينا بالدعوة بس دلوقتي، افتح لينك الدعوة اللي وصلك وبعدها ارجع كلّمني.",
   client_cancelled: "الطلب اتوقف بناءً على طلبك.",
 };
 

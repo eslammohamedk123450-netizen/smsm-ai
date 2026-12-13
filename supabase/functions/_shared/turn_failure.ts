@@ -87,6 +87,12 @@ export const OWNED_SENTENCES: Readonly<Record<string, string>> = {
   profile_capability_unavailable: "المستوى اللي عندك مش شامل الحاجة دي، اختار مستوى أعلى أو غيّر طلبك.",
   request_in_progress: "الطلب ده بيتنفذ بالفعل.",
   request_already_ended: "الطلب ده خلص خلاص، ابعت طلب جديد.",
+  // The invite wall, stated where the person can act on it: the account exists but was never
+  // admitted, and the way in is the invite they were sent. It keeps its own words because it is not
+  // a failure of the turn, and the one sentence would tell them to try again in a moment, which
+  // would never work.
+  not_admitted:
+    "الحساب ده لسه مش مفعّل. سولينا بالدعوة بس دلوقتي، افتح لينك الدعوة اللي وصلك وبعدها ارجع كلّمني.",
   // A person stopping their own turn is not a failure of the service, so it never reads the sentence
   // and writes no cause row: there is nothing to record about a turn somebody chose to end. It used to
   // be an exception inside the failure path, which is how it ended up one edit away from telling

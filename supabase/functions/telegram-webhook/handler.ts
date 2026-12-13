@@ -247,6 +247,12 @@ export function createHandler(
     telegramUserId: number,
     message: string,
   ): Promise<void> {
+    // Checked on every message, not only when linking: an account can lose its place, and this is
+    // the last point before a model call spends the owner's keys.
+    if (!(await store.isAdmitted(link.userId))) {
+      await telegram.sendText(chatId, copy.notAdmitted(), { markdown: false });
+      return;
+    }
     let conversationId = await ensureConversation(link, chatId, message);
     const history: ChatMessageRow[] = await store.recentMessages(
       conversationId,
@@ -563,6 +569,12 @@ export function createHandler(
     const user = await verifySession(accessToken);
     if (!user) {
       return json({ ok: false, message: copy.linkPage.badSession() }, 401);
+    }
+
+    // The wall, checked before the link is spent: signing in with any Google account is not the
+    // same as being invited, and a refused person's link still works once they accept one.
+    if (!(await store.isAdmitted(user.userId))) {
+      return json({ ok: false, message: copy.notAdmitted() }, 403);
     }
 
     const consumed = await store.consumeLinkRequest(secret);

@@ -219,6 +219,40 @@ Deno.test("an update with the wrong secret is rejected and nothing runs", async 
   assertEquals(harness.telegram.sent.length, 0);
 });
 
+Deno.test("an account that was never admitted cannot link", async () => {
+  const harness = makeHarness();
+  harness.store.unadmitted.add(USER_ID);
+  const secret = await harness.startLinking();
+  const refused = await harness.completeLink(GOOD_TOKEN, secret);
+  assertEquals(refused.status, 403);
+  const body = await refused.json() as Record<string, unknown>;
+  assertIncludes(String(body.message), "مش مفعّل");
+
+  harness.store.unadmitted.delete(USER_ID);
+  const accepted = await harness.completeLink(GOOD_TOKEN, secret);
+  assertEquals(accepted.status, 200);
+});
+
+Deno.test("an unadmitted account is refused before any model call, in the bot own words", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.store.unadmitted.add(USER_ID);
+  harness.telegram.sent.length = 0;
+
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 13,
+      text: "لخص لي آخر شغل النهاردة",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+
+  assertEquals(harness.routerCalls.length, 0);
+  assertIncludes(harness.telegram.lastText, "مش مفعّل");
+});
+
 Deno.test("secrets are compared exactly, including length", () => {
   assertEquals(secretsMatch("abc123", "abc123"), true);
   assertEquals(secretsMatch("abc123", "abc124"), false);

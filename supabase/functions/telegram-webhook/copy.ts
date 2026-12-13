@@ -54,6 +54,14 @@ export const copy = {
     return "تم فصل الحساب. مش هرد على رسايلك لحد ما تربط من جديد بـ /link.";
   },
 
+  /** The wall, said plainly: the account exists but was never admitted, and the way in is the invite. */
+  notAdmitted(): string {
+    return [
+      "الحساب ده لسه مش مفعّل، وسولينا بالدعوة بس دلوقتي.",
+      "لو وصلك لينك دعوة، افتحه واقبله، وبعدها ابعت /link تاني وأنا هربطك على طول.",
+    ].join(LINE);
+  },
+
   notLinked(): string {
     return "مفيش حساب مربوط أصلاً. ابعت /link لو عايز تربط.";
   },

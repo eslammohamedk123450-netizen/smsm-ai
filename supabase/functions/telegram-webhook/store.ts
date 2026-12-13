@@ -35,6 +35,11 @@ export interface ChatMessageRow {
 
 export interface TelegramStore {
   getLink(telegramUserId: number): Promise<LinkRecord | null>;
+  /**
+   * Whether this account was admitted by an invite. The bot answers only admitted accounts: a
+   * signed-up stranger with no invite can reach the bot, and every answer spends the owner's keys.
+   */
+  isAdmitted(userId: string): Promise<boolean>;
   saveLink(link: LinkRecord): Promise<void>;
   deleteLink(telegramUserId: number): Promise<void>;
   countLinkRequestsSince(
@@ -108,6 +113,25 @@ export class SupabaseStore implements TelegramStore {
     this.key = options.serviceRoleKey;
     this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
     this.now = options.now ?? (() => Date.now());
+  }
+
+  /**
+   * Whether the account was admitted by an invite.
+   *
+   * The service role reads the row directly because suly_am_i_admitted() reads auth.uid(), which is
+   * null on a service-role connection. A failed read answers "not admitted": the check exists to stop
+   * a stranger spending the owner's keys, so an unreadable answer must not open the door.
+   */
+  async isAdmitted(userId: string): Promise<boolean> {
+    try {
+      const rows = await this.request<{ admitted_at: string | null }[]>(
+        "isAdmitted",
+        `/suly_profiles?select=admitted_at&id=eq.${encodeURIComponent(userId)}&limit=1`,
+      );
+      return Boolean(rows?.[0]?.admitted_at);
+    } catch {
+      return false;
+    }
   }
 
   private headers(prefer?: string): Record<string, string> {
@@ -362,6 +386,13 @@ interface MemoryLinkRequest {
 
 /** In-memory store: same contract, no database. Used by tests and local runs. */
 export class MemoryStore implements TelegramStore {
+  /** Accounts a test marks as never admitted. Everyone else is admitted, as the founder is. */
+  readonly unadmitted = new Set<string>();
+
+  async isAdmitted(userId: string): Promise<boolean> {
+    return !this.unadmitted.has(userId);
+  }
+
   private readonly links = new Map<number, LinkRecord>();
   private readonly requests: MemoryLinkRequest[] = [];
   private readonly chats = new Map<number, string>();

@@ -886,6 +886,26 @@ async function handleRequest(req: Request): Promise<Response> {
     const metadataName = authData.user.user_metadata?.full_name;
     accountMetadataName = typeof metadataName === "string" ? metadataName : null;
   }
+  // The invite wall, checked where the turn is decided rather than in a screen. An account that was
+  // never admitted spends nothing, whatever surface the request arrives from: the app, the bot, or a
+  // script holding a valid session. Internal Brain calls are the server itself and are not a person.
+  if (!internalBrainCall) {
+    const { data: admittedProfile, error: admittedError } = await supabase
+      .from("suly_profiles").select("admitted_at").eq("id", user.id).maybeSingle();
+    if (admittedError) {
+      return jsonResponse({
+        error: sentenceForCode("suly_profile_unavailable"),
+        code: "suly_profile_unavailable",
+      }, 503, req);
+    }
+    if (!admittedProfile?.admitted_at) {
+      return jsonResponse({
+        error: sentenceForCode("not_admitted"),
+        code: "not_admitted",
+      }, 403, req);
+    }
+  }
+
   const { data: maintenanceSetting, error: maintenanceError } = await supabase
     .from("system_settings").select("value").eq("key", "maintenance_mode").maybeSingle();
   if (maintenanceError) {
