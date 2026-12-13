@@ -102,7 +102,7 @@ begin
   if v_user is null then
     raise exception 'authentication required' using errcode = '42501';
   end if;
-  select coalesce(jsonb_agg(row order by row ->> 'created_at' desc), '[]'::jsonb) into v_rows
+  select coalesce(jsonb_agg(item order by item ->> 'created_at' desc), '[]'::jsonb) into v_rows
     from (
       select jsonb_build_object(
         'id', c.id,
@@ -121,11 +121,11 @@ begin
         'refusal_detail', c.refusal_detail,
         'proof', c.proof,
         'created_at', c.created_at
-      ) as row
+      ) as item
       from public.skill_contributions c
       where c.user_id = v_user
       limit 100
-    ) rows;
+    ) q;
   return v_rows;
 end;
 $$;
@@ -145,7 +145,7 @@ as $$
 declare
   v_rows jsonb;
 begin
-  select coalesce(jsonb_agg(row order by row ->> 'created_at' desc), '[]'::jsonb) into v_rows
+  select coalesce(jsonb_agg(item order by item ->> 'created_at' desc), '[]'::jsonb) into v_rows
     from (
       select jsonb_build_object(
         'id', c.id,
@@ -158,13 +158,13 @@ begin
         'source_path', c.source_path,
         'contributor', coalesce(nullif(btrim(p.full_name), ''), 'حد من سولينا'),
         'created_at', c.created_at
-      ) as row
+      ) as item
       from public.skill_contributions c
       left join public.suly_profiles p on p.id = c.user_id
       where c.state = 'proven' and c.visibility = 'community'
       order by c.created_at desc
       limit 60
-    ) rows;
+    ) q;
   return v_rows;
 end;
 $$;
