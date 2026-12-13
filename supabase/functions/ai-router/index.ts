@@ -1277,7 +1277,10 @@ async function handleRequest(req: Request): Promise<Response> {
   // The count is the database's, keyed to the Cairo day, so the app, the bot and the site all spend
   // the same allowance instead of each keeping a tally.
   const quota = await consumeDailyQuota(
-    (fn, args) => supabase.rpc(fn, args),
+    async (fn, args) => {
+      const { data, error } = await supabase.rpc(fn, args);
+      return { data, error: error ? { message: error.message } : null };
+    },
     user.id,
     "message",
   );
@@ -1716,7 +1719,10 @@ async function handleRequest(req: Request): Promise<Response> {
         // The image half of the same cap. This turn already spent one message above; a picture is the
         // expensive half, so it is counted apart, where the picture is actually about to be made.
         const imageQuota = await consumeDailyQuota(
-          (fn, args) => supabase.rpc(fn, args),
+          async (fn, args) => {
+            const { data, error } = await supabase.rpc(fn, args);
+            return { data, error: error ? { message: error.message } : null };
+          },
           user.id,
           "image",
         );

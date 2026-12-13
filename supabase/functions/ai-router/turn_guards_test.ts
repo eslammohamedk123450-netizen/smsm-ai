@@ -64,8 +64,12 @@ Deno.test("wiring: an image spends the image allowance where the picture is made
   const generator = await Deno.readTextFile(
     new URL("../image-generator/index.ts", import.meta.url),
   );
-  const studioCall = generator.indexOf('consumeDailyQuota((fn, args) => service.rpc(fn, args), userId, "image")');
+  const studioCall = generator.indexOf("await consumeDailyQuota(");
   check(studioCall > 0, "the studio's image endpoint spends no image allowance");
+  check(
+    generator.slice(studioCall, studioCall + 400).includes('"image"'),
+    "the studio spends a kind that is not the image allowance",
+  );
   const existingAsset = generator.indexOf('if (existingAsset) {');
   check(
     existingAsset > 0 && studioCall > existingAsset,
@@ -77,9 +81,13 @@ Deno.test("wiring: an image spends the image allowance where the picture is made
   );
 
   const text = await source();
-  const chatImage = text.indexOf('consumeDailyQuota(\n          (fn, args) => supabase.rpc(fn, args),\n          user.id,\n          "image",');
+  const chatImage = text.indexOf("const imageQuota = await consumeDailyQuota(");
   const generate = text.indexOf("await runImageAttempt(() => runDirectSkill(direct.skill, input));");
   check(chatImage > 0, "a picture asked for in chat spends no image allowance");
+  check(
+    text.slice(chatImage, chatImage + 500).includes('"image"'),
+    "the chat spends a kind that is not the image allowance",
+  );
   check(generate > 0 && chatImage < generate, "the chat spends the image after the picture has been made");
   check(
     Boolean(OWNED_SENTENCES.daily_image_quota_exceeded),

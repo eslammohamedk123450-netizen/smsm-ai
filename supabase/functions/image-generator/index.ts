@@ -237,7 +237,14 @@ async function handleImageGeneratorRequest(req: Request): Promise<Response> {
   // The image half of the free-launch cap, spent where a picture is actually produced. It sits after
   // the two idempotency checks above, so a repeated request for the same picture returns the one that
   // already exists instead of spending a second image.
-  const quota = await consumeDailyQuota((fn, args) => service.rpc(fn, args), userId, "image");
+  const quota = await consumeDailyQuota(
+    async (fn, args) => {
+      const { data, error } = await service.rpc(fn, args);
+      return { data, error: error ? { message: error.message } : null };
+    },
+    userId,
+    "image",
+  );
   if (!quota.ok) {
     const code = quota.reason === "unavailable" ? "daily_quota_unavailable" : "daily_image_quota_exceeded";
     if (quota.reason === "unavailable") console.error("image quota could not be consumed:", quota.detail);
