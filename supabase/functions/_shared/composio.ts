@@ -265,7 +265,10 @@ export function composeConnectorReadAnswer(toolkit: ComposioToolkitKey, request:
   if (WANTS_PARAGRAPH.test(request)) {
     const parts = records.map((record) => facts(record)).filter(Boolean);
     if (parts.length === 0) return null;
-    const each = records.map((record) => says(record, 120)).filter(Boolean);
+    // What the mail says is quoted here, the way the subject already is: a paragraph has no line of
+    // its own for it, so the quotes are the only thing that tells the exit filter where his mail
+    // ends and our sentence begins. Without them a body that says «Edge Function» took the answer.
+    const each = records.map((record) => says(record, 120)).filter(Boolean).map((said) => `«${said}»`);
     return `**${sourceName(toolkit)}: ${counted(records.length, noun)}**\n\nعندك ${counted(records.length, noun)}: ${parts.join("، و")}.${each.length ? ` ${each.join(" ")}` : ""}`;
   }
 

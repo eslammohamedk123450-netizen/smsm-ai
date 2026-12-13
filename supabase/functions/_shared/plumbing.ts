@@ -38,15 +38,49 @@ const PLUMBING_PATTERNS: ReadonlyArray<RegExp> = [
 export const PLAIN_FAILURE =
   "معلش، حصلت مشكلة وأنا بنفّذ الطلب ده، وما اتنفذش. جرّب تاني بعد شوية، ولو اتكرر قوللي وأنا أشوفه بطريقة تانية.";
 
+/**
+ * The composed read answer's own data lines: what his mail or file says, read out verbatim.
+ *
+ * A body line under «مكتوب فيها:» is his mail, not us narrating. On 14 Dec a body read «RPC call to
+ * supabase failed», the line was not quoted, and the filter that serves read turns threw away the
+ * whole answer. The guard exists to stop our machinery leaking, not to censor his inbox, so these
+ * lines are removed before the question is asked - exactly like a quoted span.
+ */
+const COMPOSED_DATA_LINE = /^\s*(?:مكتوب فيها:|مفيش نص ظاهر في)/u;
+
+/**
+ * His data, quoted, removed before the question is asked.
+ *
+ * On 13 Dec a composed answer listed three messages and one subject read «Verify Edge Function
+ * deployment artifacts», so the whole answer was dropped and he was told the answer could not be
+ * written. Depth is counted, because a title can quote a word inside itself (a commit message did:
+ * «fix(memory): «سفري» is «سفر»»), and the old single-pair regex closed on the inner quote and left
+ * the rest of his mail standing as if it were our narration.
+ */
+function withoutHisData(text: string): string {
+  const unlined = text.split("\n").map((line) => (COMPOSED_DATA_LINE.test(line) ? " " : line)).join("\n");
+  let out = "";
+  let depth = 0;
+  for (const char of unlined) {
+    if (char === "«") {
+      depth += 1;
+      continue;
+    }
+    if (char === "»") {
+      if (depth > 0) {
+        depth -= 1;
+        continue;
+      }
+    }
+    if (depth === 0) out += char;
+  }
+  return out;
+}
+
 /** Whether a reply talks about the inside of the system. */
 export function hasPlumbing(text: string): boolean {
   if (!text) return false;
-  // A word inside «...» is his own data being quoted, not us narrating: on 13 Dec a composed answer
-  // listed three messages and one subject read «Verify Edge Function deployment artifacts», so the
-  // whole answer was dropped and he was told the answer could not be written. Quoted spans are
-  // removed before the question is asked; the patterns still apply to everything around them.
-  const unquoted = text.replace(/«[^»]*»/gu, " ");
-  return PLUMBING_PATTERNS.some((pattern) => pattern.test(unquoted));
+  return PLUMBING_PATTERNS.some((pattern) => pattern.test(withoutHisData(text)));
 }
 
 /**
