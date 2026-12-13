@@ -41,7 +41,12 @@ export const PLAIN_FAILURE =
 /** Whether a reply talks about the inside of the system. */
 export function hasPlumbing(text: string): boolean {
   if (!text) return false;
-  return PLUMBING_PATTERNS.some((pattern) => pattern.test(text));
+  // A word inside «...» is his own data being quoted, not us narrating: on 13 Dec a composed answer
+  // listed three messages and one subject read «Verify Edge Function deployment artifacts», so the
+  // whole answer was dropped and he was told the answer could not be written. Quoted spans are
+  // removed before the question is asked; the patterns still apply to everything around them.
+  const unquoted = text.replace(/«[^»]*»/gu, " ");
+  return PLUMBING_PATTERNS.some((pattern) => pattern.test(unquoted));
 }
 
 /**
