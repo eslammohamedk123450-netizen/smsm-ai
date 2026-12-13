@@ -167,3 +167,20 @@ Deno.test("a page that opened with no headline of its own says so and names the 
   assertEquals(words.includes("مقدرتش أفتح"), false, "an opened page was reported as unreadable");
   assert(pageNoHeadlineReply("https://example.com/empty", false).includes("will not make one up"));
 });
+
+Deno.test("the plainest way he asks for his last email is not a page request", () => {
+  // The exact sentence that came back «مفيش عندي صفحة أقراها ... ابعتلي الرابط» on 13 Dec.
+  const asked = "هاتلي آخر إيميل وصلني، وعايز أعرف مين اللي بعته والموضوع";
+  assertEquals(classifyPreRoute(asked), null);
+  assertEquals(refersToPage(asked), false);
+  assertEquals(classifyPreRoute("مين اللي بعته؟"), null);
+  assertEquals(classifyPreRoute("ابعتلي آخر رسالة في جميل"), null);
+});
+
+Deno.test("a real page reference still reaches the page route", () => {
+  assertEquals(refersToPage("المقال اللي بعته ليا مفيهوش رقم"), true);
+  assertEquals(refersToPage("الصفحة اللي بعتها لي مش شغالة"), true);
+  assertEquals(refersToPage("الصفحة دي فيها إيه؟"), true);
+  const routed = classifyPreRoute("الصفحة اللي بعتها لي مش شغالة");
+  assertEquals(routed, { kind: "no_page" });
+});

@@ -90,7 +90,20 @@ export function imageUnavailableReply(arabic = true): string {
  * This is how the fabricated headline got through the guard: no URL in the message meant no read was
  * attempted, so nothing could fail, and the model answered from memory about a page it never saw.
  */
-const PAGE_REFERENCE = /(الصفح[ةه]\s*(دي|ده|دى|ديه)|الرابط\s*(ده|دي|دى|ديه)|اللينك\s*(ده|دي)|اللي\s*فوق|اللى\s*فوق|نفس\s*الصفح[ةه]|المقال\s*(ده|دي)|الخبر\s*(ده|دي)|في\s*الصفح[ةه]\s*دي|من\s*الصفح[ةه]|اللي\s*بعته|اللى\s*بعته|that\s+(page|link|article)|the\s+(page|link|article)\s+(above|i\s+sent)|this\s+(page|link|article))/iu;
+const PAGE_REFERENCE = /(الصفح[ةه]\s*(دي|ده|دى|ديه)|الرابط\s*(ده|دي|دى|ديه)|اللينك\s*(ده|دي)|اللي\s*فوق|اللى\s*فوق|نفس\s*الصفح[ةه]|المقال\s*(ده|دي)|الخبر\s*(ده|دي)|في\s*الصفح[ةه]\s*دي|من\s*الصفح[ةه]|(?:الصفح[ةه]|المقال|الخبر|الرابط|اللينك|الموقع)\s*(?:اللي|اللى|التي)\s*بعته(?:ها|ه)?|that\s+(page|link|article)|the\s+(page|link|article)\s+(above|i\s+sent)|this\s+(page|link|article))/iu;
+
+/**
+ * Words that mean a mailbox, so a loose page phrase cannot swallow a mail request.
+ *
+ * On 13 Dec «هاتلي آخر إيميل وصلني، وعايز أعرف مين اللي بعته والموضوع» was answered with «مفيش عندي
+ * صفحة أقراها ... ابعتلي الرابط»: the bare phrase «اللي بعته» read as «the page you sent», when in his
+ * sentence it meant «who sent it». The page phrase now needs a page noun in front of it, and a mailbox
+ * mention with no page noun is never a page reference.
+ */
+const MAILBOX_MENTION = /جيميل|جى ميل|جميل|بريدي|البريد|إيميلي|ايميلي|إيميل|ايميل|الايميل|الإيميل|رسائلي|\binbox\b|\bgmail\b|\be-?mail\b/iu;
+
+/** An explicit page noun, which keeps the page route even when a mailbox is mentioned too. */
+const PAGE_NOUN = /الصفح[ةه]|المقال|الخبر|الرابط|اللينك|الموقع/iu;
 
 export function refersToPage(text: string): boolean {
   return PAGE_REFERENCE.test(String(text ?? ""));
@@ -119,6 +132,8 @@ export function classifyPreRoute(text: string, context = ""): PreRoute | null {
   const link = wantsLinkRead(text);
   if (link) return { kind: "link", url: link };
   if (refersToPage(text)) {
+    // A mail request is not a page request, even when it says «اللي بعته».
+    if (MAILBOX_MENTION.test(text) && !PAGE_NOUN.test(text)) return null;
     const fromContext = lastUrlInContext(context);
     return fromContext ? { kind: "link", url: fromContext } : { kind: "no_page" };
   }
