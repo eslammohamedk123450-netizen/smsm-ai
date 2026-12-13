@@ -2744,8 +2744,16 @@ async function handleRequest(req: Request): Promise<Response> {
     }
     egyptGrounding = await buildEgyptGrounding({ text: latestUserMessage, tavilyKey }).catch(() => null);
   }
+  // Which apps this account has connected, as a fact in the prompt rather than a tool call the
+  // turn may never make. The failure this prevents: a person connects Gmail, asks about his mail,
+  // and the bot answers that it cannot see a connection while an active one exists.
+  const connectionContext = await connectionContextFor({
+    userId: user.id,
+    readState: async () => getComposioConnectionStatus(await readComposioApiKey(supabase), user.id),
+  }).catch(() => null);
+
   const contextBlocks = (basicChatOnly
-    ? [...personalContextBlocks, deliveryDirective, featureSystemContext, vaultChatInstruction(), egyptGrounding?.block ?? null]
+    ? [...personalContextBlocks, connectionContext, deliveryDirective, featureSystemContext, vaultChatInstruction(), egyptGrounding?.block ?? null]
     : [
       ...personalContextBlocks,
       buildMemoryContext(taskMemory.memories),
@@ -2757,6 +2765,7 @@ async function handleRequest(req: Request): Promise<Response> {
         ].join("\n")
         : null,
       learnedSkillsContext,
+      connectionContext,
       deliveryDirective,
       egyptGrounding?.block ?? null,
       featureSystemContext,
@@ -6333,6 +6342,7 @@ import {
 import { argumentRefusalReply, buildApprovalPreview, prepareApprovedPayload, previewEnvelope, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
 import { isWebSearchRequest, planWebSearch, readTavilyApiKey, runTavilySearch } from "../_shared/tavily.ts";
 import { isConcreteSearchQuery, searchIntentGate } from "../_shared/search_intent.ts";
+import { connectionContextFor } from "./connection_context.ts";
 import { productChoices } from "./agent/product_choices.ts";
 import { chatRouteCanWrite, deliveredFile, deliverViaSkill, fileRouteInstruction, guardFileClaims, hasSandboxLink, isArabic, removeSandboxLinks, requestedFileKind, type RealFile } from "./file_delivery.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
