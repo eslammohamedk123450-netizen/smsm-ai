@@ -26,13 +26,17 @@ export async function queueCompanyParts(
 ): Promise<number> {
   let queued = 0;
   for (const key of input.task.route.departmentKeys) {
+    const partTaskId = crypto.randomUUID();
     await enqueueAgentTask(client, {
       userId: input.userId,
       jobType: COMPANY_PART_JOB_TYPE,
       idempotencyKey: `company:${input.task.id}:${key}`.slice(0, 200),
+      // The same id in the column and in the payload: the lease check reads the
+      // column, and a job whose column is null can never be leased.
+      taskId: partTaskId,
       payload: {
         user_id: input.userId,
-        task_id: crypto.randomUUID(),
+        task_id: partTaskId,
         objective: partObjective(input.company, key, input.task.objective),
         company_task_id: input.task.id,
         department_key: key,

@@ -10,6 +10,13 @@ export interface EnqueueAgentTaskInput {
   priority?: number;
   maxAttempts?: number;
   availableAt?: string;
+  /**
+   * The task this job runs, when the caller has one. It has to be written to the
+   * column, not only carried in the payload: `agent_task_execution_state` looks
+   * the job up by `task_id = p_task_id`, so a brain job whose column is null can
+   * never be leased and fails its first call with a 409.
+   */
+  taskId?: string;
 }
 
 export interface AgentTaskJob {
@@ -66,6 +73,7 @@ export async function enqueueAgentTask(
 
   const row = {
     user_id: input.userId,
+    task_id: input.taskId ?? null,
     job_type: input.jobType,
     payload,
     idempotency_key: input.idempotencyKey ?? null,
