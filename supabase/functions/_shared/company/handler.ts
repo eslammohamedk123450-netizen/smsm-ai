@@ -20,6 +20,8 @@ import { routeCompanyTask } from "./routing.ts";
 import { runCompanyTask } from "./run.ts";
 import type { Company, CompanyTaskResult } from "./types.ts";
 
+import { freshTaskId, normalizeIdempotencyKey, taskIdForKey } from "./idempotency.ts";
+
 export type CompanyStore = {
   loadCompany(userId: string): Promise<Company | null>;
   saveCompany(userId: string, company: Company): Promise<void>;
@@ -101,9 +103,13 @@ export async function handleCompanyRequest(input: {
 
     if (input.queueParts && !route.triage) {
       const at = (input.now ?? (() => new Date().toISOString()))();
+      // A sender that can retry - a schedule, a slow page, a dropped
+      // connection - sends an idempotency key, and the task id is derived from
+      // it, so the retry lands on the same order instead of a second one.
+      const key = normalizeIdempotencyKey(body.idempotencyKey);
       const queued = queuedTask({
         company,
-        taskId: `task_${crypto.randomUUID().slice(0, 8)}`,
+        taskId: key ? await taskIdForKey(key) : freshTaskId(),
         objective,
         route,
         at,
