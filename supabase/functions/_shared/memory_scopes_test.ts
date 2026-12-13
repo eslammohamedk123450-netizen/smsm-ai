@@ -12,6 +12,7 @@ import {
   EMPTY_MEMORY_CONTEXT,
   identityIntent,
   type MemoryContext,
+  personalMemoryAnswers,
   readMemoryContext,
   recordWorkFix,
   relevance,
@@ -282,4 +283,23 @@ Deno.test("a commit becomes a work row without anyone typing it again", () => {
   assertStringIncludes(row!.rule!, "الكود قصير");
   assertEquals(row!.deployVersion, 47);
   assertEquals(workFixFromCommit(""), null);
+});
+
+Deno.test("a personal fact answers before a search does", async () => {
+  const seen: string[] = [];
+  const supabase = {
+    rpc(name: string, params: Record<string, unknown>) {
+      seen.push(name);
+      assertEquals(name, "suly_memory_person_match");
+      return Promise.resolve({ data: params.p_query === "إيه أخبار مقابلة الشغل؟", error: null });
+    },
+  };
+  assertEquals(await personalMemoryAnswers(supabase, "user-1", "إيه أخبار مقابلة الشغل؟"), true);
+  assertEquals(await personalMemoryAnswers(supabase, "user-1", "إيه أخبار النهاردة في مصر؟"), false);
+});
+
+Deno.test("a failed memory check never fails the turn", async () => {
+  const supabase = { rpc: () => Promise.resolve({ data: null, error: { message: "boom" } }) };
+  assertEquals(await personalMemoryAnswers(supabase, "user-1", "أي حاجة"), false);
+  assertEquals(await personalMemoryAnswers(supabase, "", "أي حاجة"), false);
 });

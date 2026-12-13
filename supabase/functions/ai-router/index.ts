@@ -5,7 +5,7 @@ import { buildAgentUsageLedgerRecord } from "./agent_usage_ledger.ts";
 import { persistAssistantText } from "./agent/assistant_message_store.ts";
 import { settleCreditHold } from "./agent/credit_settlement.ts";
 import { rememberTurn, surfaceFromRequest } from "../_shared/account_memory.ts";
-import { buildMemoryBlock, EMPTY_MEMORY_CONTEXT, readMemoryContext } from "../_shared/memory_scopes.ts";
+import { buildMemoryBlock, EMPTY_MEMORY_CONTEXT, personalMemoryAnswers, readMemoryContext } from "../_shared/memory_scopes.ts";
 import { activationOutcomeMessage, parseActivationCommand, shouldReportActivationFailure } from "../_shared/activation_command.ts";
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "../_shared/feature_flags.ts";
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
@@ -1390,7 +1390,15 @@ async function handleRequest(req: Request): Promise<Response> {
   // Internal Brain jobs use the same intent classifier as every other request;
   // forcing them to simple_task would disable the central Agent's compound plan.
   const mind = classifyIntent(latestUserMessage);
-  const shouldSearchWeb = shouldSearchWebForMessage(latestUserMessage, isWebSearchRequest);
+  // A question about his own life is answered from what he told us, before it is answered
+  // from the web. «إيه أخبار مقابلة الشغل؟» used to go to the live-search route because of
+  // the word «أخبار», and a search route answers from what it found - «مفيش أخبار محددة» -
+  // on an account whose memory already held the interview. One cheap read, asked before the
+  // route is chosen.
+  const personalMemoryCoversTurn = !internalBrainCall
+    && await personalMemoryAnswers(supabase, user.id, latestUserMessage);
+  const shouldSearchWeb = !personalMemoryCoversTurn
+    && shouldSearchWebForMessage(latestUserMessage, isWebSearchRequest);
   // New clients select Chat or Agent explicitly. Internal Brain workers keep
   // their separately authenticated Agent execution path; a public request runs
   // on Agent only when it actually needs a tool, and stays direct chat otherwise.

@@ -512,6 +512,39 @@ export function buildMemoryBlock(
   return { block, included, dropped };
 }
 
+/**
+ * Does the account already know the answer to this message?
+ *
+ * The failure this exists to stop: «إيه أخبار مقابلة الشغل؟» on an account that has
+ * «معايا مقابلة شغل يوم الأحد الساعة ١١ الصبح» in its memory. The word «أخبار» puts the
+ * turn on the live-search route, and a turn on that route answers from what it searched -
+ * «مفيش أخبار محددة عن مقابلة شغل ليك في المصادر اللي طلعت». A personal fact must answer
+ * before a search does, whatever the phrasing.
+ *
+ * Asked before the route is chosen, so it is one boolean from one table and not the whole
+ * context read. A failed read answers false: a search that should not have happened is a
+ * worse answer than a search that did, but neither is worth failing the turn over.
+ */
+export async function personalMemoryAnswers(
+  supabase: any,
+  userId: string,
+  query: string,
+): Promise<boolean> {
+  const text_ = text(query, 500);
+  if (!userId || text_.length < 3) return false;
+  try {
+    const { data, error } = await supabase.rpc("suly_memory_person_match", {
+      p_user_id: userId,
+      p_query: text_,
+    });
+    if (error) throw new Error(error.message);
+    return data === true;
+  } catch (error) {
+    console.warn("Could not check the account memory before searching:", error instanceof Error ? error.message : String(error));
+    return false;
+  }
+}
+
 export interface WorkFixInput {
   title: string;
   area?: string | null;
