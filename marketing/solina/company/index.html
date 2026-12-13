@@ -1036,6 +1036,17 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       + '<p class="co-text">' + esc(value) + '</p></details>';
   }
 
+  /* A persona made before the roster stopped repeating the owns line still opens with that
+     sentence, and the sheet prints the owns line in its own field above. Drop the repeat rather
+     than the whole persona, so the sheet never shows one sentence twice. */
+  function personaWithoutOwns(persona, owns) {
+    var line = String(owns || '').trim();
+    var text = String(persona || '');
+    if (!line) return text;
+    var kept = text.split(/(?<=\.)\s+/).filter(function (sentence) { return sentence.trim() !== line; });
+    return kept.join(' ');
+  }
+
   function renderSheet() {
     var open = S.sheet;
     if (!open) return '';
@@ -1049,7 +1060,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       title = department.name + ' · ' + department.agentName;
       body = ''
         + '<p class="co-lead">' + esc(department.owns) + '</p>'
-        + longText('', department.persona)
+        + longText('', personaWithoutOwns(department.persona, department.owns))
         + '<h4 class="of-h4">النهاردة</h4>'
         + (today
             ? '<p class="of-state s-' + (DESK[today.row.status] || DESK.queued).cls + '">'
