@@ -52,6 +52,8 @@ export type AssignmentRow = {
   status: DeskStatus;
   /** The reviewer's line, when the work was held. */
   reviewNote: string | null;
+  /** The findings the reviewer raised. Empty means he refused without naming anything. */
+  reviewCodes: string[];
   startedAt: string | null;
   finishedAt: string | null;
   durationMs: number | null;
@@ -170,6 +172,7 @@ export function assignmentsFromTask(input: {
       did: "",
       status: "queued" as DeskStatus,
       reviewNote: null,
+      reviewCodes: [],
       startedAt: null,
       finishedAt: null,
       durationMs: null,
@@ -229,6 +232,7 @@ export function applyTaskToDaybook(input: {
       // done: the row has to agree with the order above it.
       status: held && work.status === "completed" ? "held" : deskStatusOf(work.status),
       reviewNote: held ? (task.review?.findings[0]?.note ?? task.review?.line ?? null) : null,
+      reviewCodes: held ? (task.review?.findings ?? []).map((finding) => finding.code) : [],
       startedAt: started,
       finishedAt: finished,
       durationMs,

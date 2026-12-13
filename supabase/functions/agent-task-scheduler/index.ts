@@ -25,6 +25,10 @@ import { createSessionProvider, type SessionProvider } from "../telegram-webhook
 // brain_task jobs, and a company task is closed here once every part is in.
 // This is the one point of coordination with the company lane; it adds no timer.
 import { settleOpenCompanyTasks } from "../_shared/company/queue.ts";
+import { buildDailyReport } from "../_shared/company/report.ts";
+import { readDaybook } from "../_shared/company/daybook_store.ts";
+import { cairoClock, reportWindowOpen, sendCompanyReport } from "../_shared/company/report_delivery.ts";
+import type { Company } from "../_shared/company/types.ts";
 
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
@@ -582,6 +586,38 @@ Deno.serve(async (req: Request) => {
     }
   };
 
+  // The company's 8pm report rides on this scheduler because it is the only
+  // clock the company lane has: no timer of its own, and it does nothing at all
+  // outside the 20:00-20:29 window in his timezone. The day's claim inside
+  // sendCompanyReport is what stops the next tick sending the same day again.
+  const sendCompanyReports = async () => {
+    const now = new Date();
+    if (!reportWindowOpen(now)) return;
+    const botToken = (Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "").trim() || null;
+    try {
+      const { data, error } = await admin.from("company_rosters").select("user_id, company").limit(200);
+      if (error) {
+        console.error("Company reports could not read the rosters");
+        return;
+      }
+      for (const row of (data ?? []) as Array<{ user_id: string; company: Company }>) {
+        const company = row.company;
+        if (!company?.id || !row.user_id) continue;
+        const day = cairoClock(now).day;
+        const result = await sendCompanyReport(admin, {
+          company,
+          userId: row.user_id,
+          now,
+          buildReport: async () => buildDailyReport(await readDaybook(admin, { company, userId: row.user_id, day })),
+          telegram: (input) => deliverMessage({ supabase: admin, botToken }, input),
+        });
+        if (!result.sent) console.info("Company report not sent:", result.reason);
+      }
+    } catch (error) {
+      console.error("Company report pass failed:", (error as Error).message.slice(0, 160));
+    }
+  };
+
   const reconcileTerminalBilling = async () => {
     // Also reconcile terminal jobs created by exhausted leases or a prior
     // worker interruption. Unknown provider usage remains held for late reports.
@@ -595,6 +631,7 @@ Deno.serve(async (req: Request) => {
   if (!jobs.length) {
     EdgeRuntime.waitUntil(reconcileTerminalBilling());
     EdgeRuntime.waitUntil(settleCompanyTasks());
+    EdgeRuntime.waitUntil(sendCompanyReports());
     return json({ accepted: true, claimed: 0, queued_tasks: Number(queuedTasks ?? 0), status: "idle" }, 200);
   }
 

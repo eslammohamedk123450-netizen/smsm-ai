@@ -189,3 +189,29 @@ Deno.test("a day with nothing in it says so in one line", () => {
   assert(view.idleDesks.length === 9, "an empty day should name every desk as idle");
   assert(headlineFor({ orders: 2, done: 1, held: 1, running: 0, waiting: 0 }) === "النهاردة 2 أوامر، 1 خلص، 1 متوقف.", "the headline loses a state");
 });
+
+Deno.test("the reviewer's findings ride on the desk row, so a bare refusal can be told from a named one", () => {
+  const rows = assignmentsFromTask({ task: task(), company, userId: "user-1", briefFor: () => "بريف", at: "2026-12-13T19:00:00.000Z" });
+  const order = orderFromTask({ task: task(), company, userId: "user-1", at: "2026-12-13T19:00:00.000Z" });
+  assert(rows[0].reviewCodes.length === 0, "a queued desk already carries review findings");
+
+  const named = applyTaskToDaybook({
+    order,
+    assignments: rows,
+    task: task({
+      status: "held",
+      review: { verdict: "revise", findings: [{ code: "missing_price", note: "الطلب فيه سعر والتسليم مفيهوش رقم." }], line: "ليلى وقفت التسليم." },
+    }),
+    at: "2026-12-13T19:00:30.000Z",
+  });
+  assert(named.assignments[0].reviewCodes.join(",") === "missing_price", `wrong codes: ${named.assignments[0].reviewCodes.join(",")}`);
+
+  const bare = applyTaskToDaybook({
+    order,
+    assignments: rows,
+    task: task({ status: "held", review: { verdict: "revise", findings: [], line: "ليلى وقفت التسليم." } }),
+    at: "2026-12-13T19:00:30.000Z",
+  });
+  assert(bare.assignments[0].reviewCodes.length === 0, "a refusal with no findings invented one");
+  assert(bare.assignments[0].reviewNote === "ليلى وقفت التسليم.", "the reviewer's line was lost");
+});

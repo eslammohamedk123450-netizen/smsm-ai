@@ -109,3 +109,44 @@ Deno.test(`${migration.name}: the rollback drops only its own tables`, () => {
   }
 });
 }
+
+// The reports migration has no status column, so it is held to the same rules
+// here rather than through the status-union loop above.
+const reportsSql = await Deno.readTextFile(new URL("../../../migrations/20261213090000_virtual_company_reports.sql", import.meta.url));
+const reportsRollback = await Deno.readTextFile(new URL("../../../rollbacks/20261213090000_virtual_company_reports_rollback.sql", import.meta.url));
+
+Deno.test("the reports migration only creates, and every create is guarded", () => {
+  for (const line of statements(reportsSql)) {
+    const lower = line.toLowerCase();
+    for (const forbidden of ["drop table", "truncate", "update ", "insert ", "delete "]) {
+      assert(!lower.startsWith(forbidden), `the forward migration runs ${forbidden}: ${line}`);
+    }
+    if (lower.startsWith("create table")) assert(lower.includes("if not exists"), `unguarded create table: ${line}`);
+    if (lower.startsWith("create index")) assert(lower.includes("if not exists"), `unguarded create index: ${line}`);
+  }
+  // A column add is usually written on the line after "alter table", so it is
+  // checked across the whole file rather than line by line.
+  const unguarded = [...reportsSql.matchAll(/add column\s+(?!if not exists)/gi)];
+  assert(unguarded.length === 0, `${unguarded.length} column add(s) would fail on a second run`);
+});
+
+Deno.test("the reports migration keeps one claim per company per day", () => {
+  assert(
+    /constraint company_reports_company_day_unique unique \(company_id, day\)/.test(reportsSql),
+    "nothing stops a second report for the same company and day",
+  );
+  assert(/alter table public\.company_reports enable row level security/.test(reportsSql), "company_reports has no RLS");
+});
+
+Deno.test("the reports rollback drops only what that migration created", () => {
+  const drops = [...reportsRollback.matchAll(/drop table if exists public\.([a-z_]+)/g)].map((match) => match[1]);
+  assert(drops.length === 1 && drops[0] === "company_reports", `the rollback drops ${drops.join(", ")}`);
+  assert(/drop column if exists review_codes/.test(reportsRollback), "the rollback leaves the column behind");
+});
+
+Deno.test("no rollback file sits in the migrations folder, where a runner would apply it", async () => {
+  const dir = new URL("../../../migrations/", import.meta.url);
+  for await (const entry of Deno.readDir(dir)) {
+    assert(!entry.name.includes("rollback"), `${entry.name} is a rollback sitting where migrations are applied`);
+  }
+});

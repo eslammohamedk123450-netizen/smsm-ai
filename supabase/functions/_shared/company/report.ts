@@ -84,7 +84,15 @@ export function deskLine(desk: DayBook["orders"][number]["desks"][number], withW
   const head = duration ? `${word} (${duration})` : word;
   if (desk.status === "held" || desk.status === "failed") {
     const reason = clean(desk.reviewNote);
-    return reason ? `${who}: ${head} — المراجع قال: ${reason}` : `${who}: ${head} — مفيش سبب متسجل عند المراجع`;
+    if (!reason) return `${who}: ${head} — مفيش سبب متسجل عند المراجع`;
+    // A finding is the reviewer saying what to fix, so his sentence is the
+    // whole line. A verdict with no finding behind it only says "no", and a
+    // line that only says "no" sends him to investigate: it says what would
+    // unblock it instead, which in that case is asking the reviewer.
+    const named = (desk.reviewCodes ?? []).length > 0;
+    return named
+      ? `${who}: ${head} — المراجع قال: ${reason}`
+      : `${who}: ${head} — المراجع قال: ${reason} (ومحددش المطلوب، فمحتاج تسأله إيه الناقص)`;
   }
   const work = withWork ? firstLine(desk.did, 140) : "";
   return work ? `${who}: ${head} — ${work}` : `${who}: ${head}`;

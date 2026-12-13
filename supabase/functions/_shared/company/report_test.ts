@@ -28,6 +28,7 @@ function desk(overrides: Partial<DayDesk> = {}): DayDesk {
     did: "خطة الشهر جاهزة.",
     status: "done",
     reviewNote: null,
+    reviewCodes: [],
     startedAt: "2026-12-13T17:00:00.000Z",
     finishedAt: "2026-12-13T17:03:00.000Z",
     durationMs: 180000,
@@ -72,7 +73,7 @@ Deno.test("the report's headline is the page's headline, character for character
 Deno.test("a stopped desk says why, in the reviewer's words, not just that it stopped", () => {
   const reason = "الطلب فيه سعر والتسليم مفيهوش رقم.";
   const view = day({
-    orders: [order({ status: "held", desks: [desk({ status: "held", reviewNote: reason })] })],
+    orders: [order({ status: "held", desks: [desk({ status: "held", reviewNote: reason, reviewCodes: ["missing_price"] })] })],
   });
   const report = buildDailyReport(view);
   assert(report.text.includes(reason), `the reviewer's reason is missing from the message:\n${report.text}`);
@@ -170,4 +171,19 @@ Deno.test("a busy day still fits one message and never drops a reviewer's reason
     assert(report.text.includes(reason), `a reviewer's reason was dropped to fit the message: ${reason}`);
   }
   assert(report.text.startsWith("تقرير الشركة · 2026-12-13"), "the message lost its first line");
+});
+
+Deno.test("a refusal that already says what to fix is left alone", () => {
+  const reason = "الطلب فيه سعر والتسليم مفيهوش رقم.";
+  const view = day({ orders: [order({ status: "held", desks: [desk({ status: "held", reviewNote: reason, reviewCodes: ["missing_price"] })] })] });
+  const report = buildDailyReport(view);
+  assert(report.text.includes(reason), "the reviewer's sentence is missing");
+  assert(!report.text.includes("محددش المطلوب"), `a finding was treated as a bare refusal:\n${report.text}`);
+});
+
+Deno.test("a bare refusal says what would unblock it, instead of sending him to investigate", () => {
+  const view = day({ orders: [order({ status: "held", desks: [desk({ status: "held", reviewNote: "المراجع رفض.", reviewCodes: [] })] })] });
+  const report = buildDailyReport(view);
+  assert(report.text.includes("المراجع رفض."), "the reviewer's sentence is missing");
+  assert(report.text.includes("محددش المطلوب"), `a refusal with no finding says nothing about unblocking it:\n${report.text}`);
 });
