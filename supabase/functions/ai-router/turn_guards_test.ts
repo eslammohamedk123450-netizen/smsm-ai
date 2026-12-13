@@ -45,10 +45,19 @@ Deno.test("wiring: admission is read from the profile row and refused before any
 
 Deno.test("wiring: the daily cap is spent once per fresh turn, after the claim", async () => {
   const text = await source();
+  // The call may sit behind the test-conversation exemption, so the shape checked here is the call
+  // itself, not the line it starts on. What must never happen is the call disappearing.
   check(
-    text.includes("const quota = await consumeDailyQuota("),
+    text.includes("await consumeDailyQuota("),
     "suly_consume_daily_quota is never called, so free means unlimited and it spends his keys",
   );
+  // The exemption is only allowed to exist because a column says the conversation is a test one.
+  if (text.includes("conversationIsTest")) {
+    check(
+      text.includes('.from("suly_conversations").select("id,is_test")'),
+      "the quota is skipped for a conversation nothing checked, so every conversation could be free",
+    );
+  }
   const claim = text.indexOf('supabase.rpc("suly_claim_ai_request"');
   const quota = text.indexOf("await consumeDailyQuota(");
   const modelWork = text.indexOf("const mind = classifyIntent(latestUserMessage);");
