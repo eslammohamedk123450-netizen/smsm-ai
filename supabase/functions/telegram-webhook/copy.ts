@@ -122,7 +122,7 @@ export const copy = {
     // Four of these carry a next step that only exists on this channel: /link, /new, and the size
     // Telegram allows. They say what the person can do here, and they stay.
     auth(): string {
-      return "مش قادر أوصل لحسابك دلوقتي. جرّب تبعت تاني. لو كرر: /unlink واربط من جديد.";
+      return "مش قادر أوصل لحسابك دلوقتي. جرّب تبعت تاني بعد شوية. لو فضلت بتحصل: ابعت /unlink وبعدها /link، واربط من جديد من اللينك اللي هيوصلك.";
     },
     account(): string {
       return "الحساب مربوط، بس التطبيق مش قابله دلوقتي (حساب موقوف أو بياناته ناقصة). راجع حسابك من التطبيق.";

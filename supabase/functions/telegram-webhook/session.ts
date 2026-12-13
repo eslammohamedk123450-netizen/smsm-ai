@@ -97,9 +97,42 @@ export function createSessionProvider(
       if (!row?.access_token) return null;
       const expiresAt = Date.parse(String(row.expires_at ?? ""));
       if (!Number.isFinite(expiresAt) || expiresAt - skew <= now()) return null;
-      return { accessToken: String(row.access_token), expiresAt };
+      const accessToken = String(row.access_token);
+      // A row is not proof the session is alive: a sign-out on the site, or any revocation,
+      // kills the session server-side while the token keeps a valid expiry. That happened on
+      // 13 Dec at 18:21 - the bot handed the router a dead token and he read «مش قادر أوصل
+      // لحسابك». One cheap check costs ~100ms and mints only when the session is really gone.
+      if (!(await sessionAlive(accessToken))) {
+        void forgetStored(userId);
+        return null;
+      }
+      return { accessToken, expiresAt };
     } catch {
       return null;
+    }
+  }
+
+  /** Does this project still hold the session that token belongs to? */
+  async function sessionAlive(accessToken: string): Promise<boolean> {
+    try {
+      const response = await fetchImpl(`${base}/auth/v1/user`, {
+        headers: { apikey: key, Authorization: `Bearer ${accessToken}` },
+      });
+      return response.ok;
+    } catch {
+      // Cannot ask: treat the row as unusable and mint, which is the old, safe path.
+      return false;
+    }
+  }
+
+  async function forgetStored(userId: string): Promise<void> {
+    try {
+      await fetchImpl(
+        `${sessionTable()}?user_id=eq.${encodeURIComponent(userId)}`,
+        { method: "DELETE", headers: authHeaders() },
+      );
+    } catch {
+      // The next message mints anyway.
     }
   }
 

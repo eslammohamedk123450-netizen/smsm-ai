@@ -111,6 +111,8 @@ Deno.test("a failed verify surfaces as a SessionError too", async () => {
 function makePersistedProvider(options: {
   row?: { access_token: string; expires_at: string } | null;
   clock?: number;
+  /** Whether the project still holds the session behind a stored token. */
+  alive?: boolean;
 }) {
   const calls: Recorded[] = [];
   const clock = options.clock ?? 1_800_000_000_000;
@@ -128,10 +130,23 @@ function makePersistedProvider(options: {
           : {},
       });
       if (url.includes("/rest/v1/telegram_user_sessions")) {
-        if (String(init?.method ?? "GET") === "POST") {
+        const method = String(init?.method ?? "GET");
+        if (method === "POST" || method === "DELETE") {
           return Promise.resolve(new Response("", { status: 201 }));
         }
         return Promise.resolve(Response.json(options.row ? [options.row] : []));
+      }
+      if (url.endsWith("/auth/v1/user")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify(
+              options.alive === false
+                ? { code: 403, error_code: "session_not_found" }
+                : { id: "user-1" },
+            ),
+            { status: options.alive === false ? 403 : 200 },
+          ),
+        );
       }
       if (url.endsWith("/auth/v1/admin/generate_link")) {
         return Promise.resolve(Response.json({ hashed_token: "hash-123" }));
@@ -151,6 +166,7 @@ Deno.test("a live session row is used instead of minting again", async () => {
   const base = 1_800_000_000_000;
   const { provider, calls } = makePersistedProvider({
     clock: base,
+    alive: true,
     row: {
       access_token: "stored-token",
       expires_at: new Date(base + 1_800_000).toISOString(),
@@ -158,7 +174,7 @@ Deno.test("a live session row is used instead of minting again", async () => {
   });
   const session = await provider.forUser("user-1", "person@example.com");
   assertEquals(session.accessToken, "stored-token");
-  assertEquals(calls.length, 1, "one select, no auth round trips");
+  assertEquals(calls.length, 2, "one select and one liveness check, no mint");
   assertIncludes(calls[0].url, "/rest/v1/telegram_user_sessions");
 });
 
@@ -203,4 +219,27 @@ Deno.test("a cache that cannot be read still answers the message", async () => {
   });
   const session = await provider.forUser("user-1", "person@example.com");
   assertEquals(session.accessToken, "minted-token");
+});
+
+Deno.test("a stored token whose session was revoked is replaced, not handed on", async () => {
+  // 13 Dec 18:21: the row was unexpired but the session behind it was gone, and the bot handed
+  // the router a dead token. The person read «مش قادر أوصل لحسابك» while his link was intact.
+  const base = 1_800_000_000_000;
+  const { provider, calls } = makePersistedProvider({
+    clock: base,
+    alive: false,
+    row: {
+      access_token: "revoked-token",
+      expires_at: new Date(base + 1_800_000).toISOString(),
+    },
+  });
+  const session = await provider.forUser("user-1", "person@example.com");
+  assertEquals(session.accessToken, "minted-token");
+  const forget = calls.find((call) => call.method === "DELETE");
+  assert(forget, "a dead row is deleted so the next message does not read it again");
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const write = calls.find((call) =>
+    call.method === "POST" && call.url.includes("telegram_user_sessions")
+  );
+  assert(write, "the fresh session replaces it");
 });
