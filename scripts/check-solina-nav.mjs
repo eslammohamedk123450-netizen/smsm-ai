@@ -1,0 +1,121 @@
+#!/usr/bin/env node
+// One bottom bar, one sheet, on every page of the Solina site.
+//
+// The canonical page is marketing/solina/contributions/index.html: it is the page the sheet
+// block was written on. Every other page must carry the same <nav id="nav"> and the same
+// <div class="sheet">, byte for byte, except for the single aria-current="page" that marks
+// where the reader is. Anything else is a second menu, which is how two menus happened.
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+
+const ROOT = process.argv[2] || 'marketing/solina';
+const CANON_PAGE = process.env.CANON_PAGE || 'contributions';
+const CANON = CANON_PAGE.endsWith('.html')
+  ? join(ROOT, CANON_PAGE)
+  : (statSync(join(ROOT, CANON_PAGE, 'index.html'), { throwIfNoEntry: false })
+      ? join(ROOT, CANON_PAGE, 'index.html')
+      : join(ROOT, 'index.html'));
+
+function pages(dir, out = []) {
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) pages(p, out);
+    else if (name === 'index.html') out.push(p);
+  }
+  return out.sort();
+}
+
+function sliceDiv(html, startTag) {
+  const start = html.indexOf(startTag);
+  if (start < 0) return null;
+  const re = /<div\b|<\/div>/g;
+  re.lastIndex = start;
+  let depth = 0, m;
+  while ((m = re.exec(html))) {
+    if (m[0] === '</div>') { depth--; if (depth === 0) return html.slice(start, m.index + 6); }
+    else depth++;
+  }
+  return null;
+}
+
+function nav(html) {
+  const m = html.match(/<nav id="nav"[\s\S]*?<\/nav>/);
+  return m ? m[0] : null;
+}
+
+// The bar starts hidden on pages whose script reveals it after sign-in, and is visible on a
+// static page that has no such script. That one attribute is the only difference allowed.
+const norm = (s) => s === null ? null : s
+  .replace(/<nav id="nav" hidden>/, '<nav id="nav">')
+  .replace(/ aria-current="page"/g, '');
+const route = (p) => '/' + relative(ROOT, p).replace(/index\.html$/, '');
+
+if (!statSync(CANON, { throwIfNoEntry: false })) fail(`canonical page ${CANON} is not in the tree, so there is no sheet to check against`);
+const canon = readFileSync(CANON, 'utf8');
+const canonNav = nav(canon), canonSheet = sliceDiv(canon, '<div class="sheet"');
+if (!canonNav) fail(`canonical page ${CANON} has no <nav id="nav">`);
+if (!canonSheet) fail(`canonical page ${CANON} has no <div class="sheet">`);
+
+const items = (s) => ({
+  links: (s.match(/<a class="navi"/g) || []).length,
+  buttons: (s.match(/<button class="navi"/g) || []).length,
+});
+const canonItems = items(canonNav);
+if (canonItems.links !== 4 || canonItems.buttons !== 1)
+  fail(`canonical bar is ${canonItems.links} links + ${canonItems.buttons} button, the rule is 4 + 1`);
+
+// The forwarders are not pages: they take a minted token and send the reader on.
+const FORWARDERS = new Set(['invite', 'vault', 'vault-permission']);
+// /connect/ is the device pairing screen: it is reached from a QR code, carries its own single
+// purpose design and no shell. Named here so the exception is a decision and not an oversight.
+const STANDALONE = new Set(['connect']);
+
+// The four destinations live in the bar, so they must not be rows. Every other page must be one:
+// a page that exists and has no row is a page the reader cannot reach.
+const DESTINATIONS = new Set(['/', '/logins/', '/people/', '/invites/']);
+
+const allPages = pages(ROOT)
+  .filter((p) => !FORWARDERS.has(relative(ROOT, p).split('/')[0]) && !STANDALONE.has(relative(ROOT, p).split('/')[0]))
+  .map(route);
+
+let bad = 0;
+for (const page of pages(ROOT)) {
+  const top = relative(ROOT, page).split('/')[0];
+  if (FORWARDERS.has(top)) { console.log(`skip ${relative('.', page)} (forwarder)`); continue; }
+  if (STANDALONE.has(top)) { console.log(`skip ${relative('.', page)} (standalone page)`); continue; }
+  const html = readFileSync(page, 'utf8');
+  const where = relative('.', page);
+  const pnav = nav(html), psheet = sliceDiv(html, '<div class="sheet"');
+  const problems = [];
+
+  if (!pnav) problems.push('no <nav id="nav">');
+  if (!psheet) problems.push('no <div class="sheet">');
+  if (pnav) {
+    const it = items(pnav);
+    if (it.links !== 4 || it.buttons !== 1) problems.push(`bar has ${it.links} links + ${it.buttons} button, the rule is 4 + 1`);
+    if (norm(pnav) !== norm(canonNav)) problems.push('bar differs from the canonical bar');
+  }
+  if (psheet) {
+    if (norm(psheet) !== norm(canonSheet)) problems.push('sheet differs from the canonical sheet');
+    const marks = (psheet.match(/ aria-current="page"/g) || []).length;
+    if (marks > 1) problems.push(`${marks} rows marked aria-current, at most one`);
+    const row = psheet.match(new RegExp(`<a [^>]*href="${route(page)}"[^>]*>`));
+    if (row && !row[0].includes('aria-current="page"'))
+      problems.push(`page ${route(page)} is in the sheet but not marked current`);
+  }
+
+  if (psheet) {
+    const rows = [...psheet.matchAll(/<a [^>]*class="row"[^>]*href="([^"]+)"/g)].map(m => m[1]);
+    for (const href of rows)
+      if (DESTINATIONS.has(href)) problems.push(`row ${href} is a destination, it belongs in the bar`);
+    const missing = allPages.filter((r) => !DESTINATIONS.has(r) && !rows.includes(r));
+    for (const href of missing) problems.push(`page ${href} exists but has no row in the sheet`);
+  }
+
+  if (problems.length) { bad++; console.log(`FAIL ${where}\n  - ${problems.join('\n  - ')}`); }
+  else console.log(`ok   ${where}`);
+}
+
+function fail(msg) { console.error(msg); process.exit(1); }
+if (bad) { console.error(`\n${bad} page(s) carry a bar or sheet that is not the canonical one.`); process.exit(1); }
+console.log('\nEvery page carries the canonical bar and sheet.');

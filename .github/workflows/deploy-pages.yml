@@ -54,6 +54,12 @@ jobs:
           fi
           echo "no rollback file under supabase/migrations"
 
+      - name: One bar, one sheet
+        # Every page under marketing/solina must carry the same bar and the same sheet, and every
+        # page that is not a destination, a forwarder or /connect/ must have a row in that sheet.
+        # A page that lands without its row fails here rather than shipping a menu nobody can reach.
+        run: node scripts/check-solina-nav.mjs
+
       - name: Resolve the revision under release
         id: release
         run: |
