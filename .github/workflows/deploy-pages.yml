@@ -25,7 +25,12 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages-production
+  # A group per ref. The group used to be the bare name `pages-production`, which put every
+  # pull-request run in the same group as the production run - so a push to any branch cancelled
+  # a marker that was mid-flight. Three publishes died that way tonight. With the ref in the
+  # group, only another push to release/v1 can cancel a release/v1 run, which is the behaviour
+  # we want: the newest release build wins, and nothing else can touch it.
+  group: pages-production-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
