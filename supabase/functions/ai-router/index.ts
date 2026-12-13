@@ -924,6 +924,42 @@ async function handleRequest(req: Request): Promise<Response> {
   // health, request idempotency, and abuse protection enforced.
   const userTier = "free";
 
+  // Language courses: the site's own pages call one course skill each, decided by the request
+  // instead of by a planner turn. The skills are the ones the chat reaches too, and they read and
+  // write the same rows, so a lesson opened on the page and a lesson continued in the bot are one
+  // record. The account is `user.id`, verified above - never an id from the body.
+  const courseAction = typeof body.course_action === "string" ? body.course_action.trim() : "";
+  if (courseAction) {
+    const COURSE_ACTIONS: Record<string, string> = {
+      create: "course.create",
+      lesson: "course.lesson",
+      progress: "course.progress",
+      finish: "course.finish",
+    };
+    const courseSkill = COURSE_ACTIONS[courseAction];
+    if (!courseSkill) return jsonResponse({ error: "Unknown course action." }, 400, req);
+    try {
+      const [courseRunner, courseLlm] = await Promise.all([
+        import("./skills/runner.ts"),
+        import("./skills/lib/llm.ts"),
+      ]);
+      const courseResult = await courseRunner.runSkill(courseSkill, asRecord(body.course_input), {
+        supabase,
+        userId: user.id,
+        llm: (options: Parameters<typeof courseLlm.providerCompletion>[1]) => courseLlm.providerCompletion(supabase, options),
+        log: (event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "ai-router", skill: true, ...event })),
+      });
+      return jsonResponse(
+        { ok: courseResult.ok, text: courseResult.text, data: courseResult.data ?? null, refused: courseResult.refused ?? null },
+        courseResult.ok ? 200 : 422,
+        req,
+      );
+    } catch (error) {
+      console.error(JSON.stringify({ fn: "ai-router", course_action_failed: String(error).slice(0, 200) }));
+      return jsonResponse({ error: "Course request failed." }, 500, req);
+    }
+  }
+
   const conversationId = typeof body.conversation_id === "string" ? body.conversation_id : null;
   const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const billingTaskId = typeof body.request_id === "string" ? body.request_id : crypto.randomUUID();
