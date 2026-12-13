@@ -86,7 +86,12 @@ export async function rememberAccountMemory(
     : "note";
 
   try {
-    const { data, error } = await supabase.rpc("suly_account_memory_write", {
+    // The scoped writer, not the pre-scope one: suly_account_memory_write takes no
+    // p_scope, so calling it with one is a PostgREST 202 ("no matches in the schema
+    // cache") that this function's catch turns into a silent no-op. That is exactly how
+    // every turn stopped writing memory after the scopes shipped, and the fake in the
+    // tests could not see it because a fake accepts any parameters it is handed.
+    const { data, error } = await supabase.rpc("suly_memory_write", {
       p_user_id: userId,
       p_content: content,
       p_kind: kind,
