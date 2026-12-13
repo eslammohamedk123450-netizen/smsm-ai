@@ -110,3 +110,21 @@ in the branch's report; the production turn needs an `ai-router` deploy.
 - Work rows are written by deploys today. A turn that *breaks* something has no row
   until it is fixed; the next step is a row from the failure path, which needs the
   router's failure reason, not just its message.
+
+## Writing a commit that lands in the log
+
+The deploy hook reads the commit, so the commit is the form:
+
+```
+fix(telegram): the link code is readable now      <- area, and the fallback title
+
+A five-character code was refused because O and 0 were both in it.   <- the cause
+
+عنوان: كود ربط الحساب بقى بيتقري                   <- the title the owner reads
+Rule: الكود قصير يتكتب من الموبايل                  <- the rule it produced
+```
+
+`عنوان:` (or `Title:`) replaces the English subject as the row's title. A commit
+subject is written for the repository; the log is read by the owner, and an English
+subject in an Arabic log is our machinery showing in his interface. Without the
+trailer the row is still recorded, just less readable - the subject is the fallback.
