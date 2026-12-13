@@ -12,6 +12,10 @@ import { OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode } from "../_shared/tu
 const LINE = "\n\n";
 
 export const copy = {
+  /** Said when a file the agent built could not be handed over. It must never read as success. */
+  fileNotSent(): string {
+    return "الملف اتبنى بس مش قدرت أبعته هنا. جرّب تاني، ولو اتكرر اطلبه من التطبيق.";
+  },
   startUnlinked(firstName: string | null): string {
     const hello = firstName ? `أهلاً ${firstName}.` : "أهلاً.";
     return [

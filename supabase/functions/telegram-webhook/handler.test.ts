@@ -30,6 +30,10 @@ function makeHarness(options: {
   botToken?: string | null;
   router?: (call: RouterCall) => Response;
   now?: () => number;
+  /** The answer the router gives, when a test cares what is in it. */
+  answer?: string;
+  /** Bytes our own bucket returns for an object URL; null = the object is not there. */
+  storage?: Uint8Array | null;
 } = {}) {
   const clock = { value: 1_800_000_000_000 };
   const now = options.now ?? (() => clock.value);
@@ -93,10 +97,25 @@ function makeHarness(options: {
           JSON.stringify({
             response: {
               choices: [{
-                message: { role: "assistant", content: "ده رد الوكيل." },
+                message: {
+                  role: "assistant",
+                  content: options.answer ?? "ده رد الوكيل.",
+                },
               }],
             },
           }),
+          { status: 200 },
+        ),
+      );
+    }
+    if (url.includes("/storage/v1/object/suly-media/")) {
+      otherCalls.push(url);
+      if (options.storage === null) {
+        return Promise.resolve(new Response("not found", { status: 404 }));
+      }
+      return Promise.resolve(
+        new Response(
+          (options.storage ?? new Uint8Array([80, 75, 3, 4])) as unknown as BodyInit,
           { status: 200 },
         ),
       );
@@ -796,4 +815,122 @@ Deno.test("a stream that dies mid-answer leaves the partial and says it failed",
     lastEdit!.text.trim() !== "تمام يا Admin، أنا هنا ومستنياك تقولي",
     "half an answer is never left looking finished",
   );
+});
+
+const FILE_KEY = `${USER_ID}/skills/chat/abc/خطة.docx`;
+const FILE_ANSWER =
+  `الملف جاهز: خطة.docx\n[خطة.docx](solina-file:${encodeURIComponent(FILE_KEY)})`;
+
+Deno.test("a Word file the agent built arrives as a document, with no reference left behind", async () => {
+  const harness = makeHarness({ answer: FILE_ANSWER });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.sent.length = 0;
+
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 91,
+      text: "ممكن تعمل لي مستند وورد فيه خطة العمل",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+
+  const document = harness.telegram.documents.at(-1);
+  assertEquals(document?.filename, "خطة.docx");
+  assertEquals(document?.byteLength, 4);
+  // The key comes from the answer the router produced, never rebuilt from the name.
+  assert(
+    harness.otherCalls.some((url) =>
+      url.includes(`/storage/v1/object/suly-media/${USER_ID}/skills/chat/abc/`)
+    ),
+    `the object key must come from the answer: ${harness.otherCalls.join(",")}`,
+  );
+  const text = harness.telegram.sent.at(-1)?.text ?? "";
+  assertNotIncludes(text, "solina-file:", "the dead reference stayed in the text");
+  assertIncludes(text, "خطة.docx");
+});
+
+Deno.test("a file that is not there says so, and never looks like success", async () => {
+  // The failure he actually met: the reference resolves to an object that does not exist. The person
+  // must be told the file could not be sent, and must not receive a message that reads as success.
+  const harness = makeHarness({ answer: FILE_ANSWER, storage: null });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.sent.length = 0;
+
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 92,
+      text: "ممكن تعمل لي مستند وورد فيه خطة العمل",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+
+  assertEquals(harness.telegram.documents.length, 0, "nothing to send means nothing is sent");
+  const text = harness.telegram.sent.at(-1)?.text ?? "";
+  assertNotIncludes(text, "solina-file:", "the dead reference stayed in the text");
+  assertIncludes(text, "مش قدرت أبعته", "the person must be told the file could not be sent");
+});
+
+Deno.test("a reference to another account's file is refused, not fetched", async () => {
+  const victim = "user-2/skills/skills/u2/secret.pdf";
+  const harness = makeHarness({
+    answer: `[secret.pdf](solina-file:${encodeURIComponent(victim)})`,
+  });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.sent.length = 0;
+  harness.otherCalls.length = 0;
+
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 93,
+      text: "هات الملف ده",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+
+  assertEquals(harness.telegram.documents.length, 0, "another account's file must not be sent");
+  assert(
+    !harness.otherCalls.some((url) => url.includes("/storage/v1/object/")),
+    `nothing outside the owner's prefix may be fetched: ${harness.otherCalls.join(",")}`,
+  );
+  const text = harness.telegram.sent.at(-1)?.text ?? "";
+  assertNotIncludes(text, "solina-file:", "the reference must not be left in the text");
+});
+
+Deno.test("the streamed answer still delivers its file when the painted text is replaced", async () => {
+  // The final text goes out as an edit of the message that was already painted, not as a new
+  // send. That branch is where the file was dropped before, so it needs its own proof.
+  const ref = `[خطة.docx](solina-file:${encodeURIComponent(FILE_KEY)})`;
+  const harness = makeHarness({
+    router: () =>
+      streamedRouter([
+        { chunk: "ثانية واحدة بجهز الملف." },
+        { chunk: `\n\n${ref}` },
+        { done: true, model: "gpt-6-luna" },
+      ]),
+  });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.sent.length = 0;
+  harness.telegram.edits.length = 0;
+  harness.telegram.documents.length = 0;
+
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 94,
+      text: "ابعتلي خطة المذاكرة",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+
+  assertEquals(harness.telegram.documents.length, 1, "the file must be sent on the edit path too");
+  assert(harness.telegram.edits.length > 0, "the final text must still replace the painted one");
+  const visible = harness.telegram.edits.at(-1)?.text ?? "";
+  assertNotIncludes(visible, "solina-file:", "no reference marker in what the person reads");
 });

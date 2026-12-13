@@ -31,6 +31,12 @@ import type { FetchLike, TelegramClient } from "./telegram_api.ts";
 import { createDeviceApprovals } from "./device-approval.ts";
 import { createMailApprovals, parseMailCallback } from "./mail-approval.ts";
 import { sendApprovedDraft } from "../_shared/mail_approval_send.ts";
+import {
+  fileRefs,
+  REF_SCHEME,
+  stripAllFileRefs,
+  stripFileRef,
+} from "./files.ts";
 import { splitMessage } from "./split.ts";
 import { type ParsedUpdate, parseUpdate } from "./updates.ts";
 
@@ -415,7 +421,8 @@ export function createHandler(
 
     // The final text replaces the painted one with its real formatting; anything past
     // Telegram's limit goes out as its own message, exactly as before.
-    const chunks = splitMessage(result.text, TELEGRAM_MAX_MESSAGE_CHARS);
+    const answerText = await deliverFiles(chatId, result.text, link.userId);
+    const chunks = splitMessage(answerText, TELEGRAM_MAX_MESSAGE_CHARS);
     if (
       liveMessageId !== null && chunks.length > 0 &&
       await telegram.editText(chatId, liveMessageId, chunks[0], {
@@ -425,7 +432,65 @@ export function createHandler(
       for (const chunk of chunks.slice(1)) await telegram.sendText(chatId, chunk);
       return;
     }
-    await telegram.sendText(chatId, result.text);
+    await telegram.sendText(chatId, answerText);
+  }
+
+  /**
+   * A file the agent built arrives as the file itself.
+   *
+   * The answer references it by our own scheme; the object lives in our private bucket, so it is read
+   * with the service role and sent as the bytes it is. A reference that cannot be fetched is removed
+   * and the person is told the file could not be sent - never left with a link that does nothing.
+   */
+  async function deliverFiles(chatId: number, text: string, ownerId: string): Promise<string> {
+    const objectBase = (() => {
+      try {
+        return `${new URL(config.supabaseUrl).origin}/storage/v1/object/suly-media`;
+      } catch {
+        return "";
+      }
+    })();
+    const storageHost = (() => {
+      try {
+        return new URL(config.supabaseUrl).host;
+      } catch {
+        return "";
+      }
+    })();
+    const refs = fileRefs(text, objectBase, storageHost, ownerId);
+    if (refs.length === 0) {
+      // A reference that was refused is still a reference the person can see. Say the file could
+      // not be sent and take the marker out, rather than leaving machinery in the chat.
+      if (!text.includes(REF_SCHEME)) return text;
+      return `${stripAllFileRefs(text)}\n\n${copy.fileNotSent()}`.trim();
+    }
+    let remaining = text;
+    for (const ref of refs.slice(0, 3)) {
+      remaining = stripFileRef(remaining, ref);
+      let bytes: Uint8Array | null = null;
+      try {
+        const response = await fetchImpl(ref.url, {
+          headers: config.serviceRoleKey
+            ? { apikey: config.serviceRoleKey, Authorization: `Bearer ${config.serviceRoleKey}` }
+            : {},
+        });
+        if (response.ok) bytes = new Uint8Array(await response.arrayBuffer());
+        else log(`telegram: file fetch failed for chat ${chatId}: ${response.status}`);
+      } catch (error) {
+        log(`telegram: file fetch threw for chat ${chatId}: ${(error as Error).message}`);
+      }
+      if (!bytes || bytes.byteLength === 0) {
+        remaining = `${remaining}\n\n${copy.fileNotSent()}`.trim();
+        continue;
+      }
+      try {
+        await telegram.sendDocument(chatId, ref.name, bytes);
+      } catch (error) {
+        log(`telegram: sendDocument failed for chat ${chatId}: ${(error as Error).message}`);
+        remaining = `${remaining}\n\n${copy.fileNotSent()}`.trim();
+      }
+    }
+    return remaining;
   }
 
   /**

@@ -111,7 +111,15 @@ export class FakeTelegram {
     return { ok: true, file: { bytes, filePath: `documents/${fileId}` } };
   }
 
-  async sendDocument(): Promise<void> {}
+  readonly documents: { chatId: number; filename: string; byteLength: number }[] = [];
+
+  async sendDocument(
+    chatId: number,
+    filename: string,
+    bytes: Uint8Array,
+  ): Promise<void> {
+    this.documents.push({ chatId, filename, byteLength: bytes.byteLength });
+  }
 
   get lastText(): string {
     return this.sent.at(-1)?.text ?? "";
