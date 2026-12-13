@@ -28,17 +28,16 @@ function specialistOf(company: Company, key: DepartmentKey, objective: string): 
     name: `${department.agentName} · ${department.name}`,
     role: "specialist",
     jobKey: `dept:${department.key}`,
-    job: `${department.owns} المطلوب في المهمة دي: ${objective.trim()}`,
-    jobLabel: department.name,
-    personality: department.persona,
+    // The team brief carries only the job, so the persona has to be inside it
+    // or the agent works without the character the page shows him.
+    job: [
+      department.owns,
+      `شخصيتك: ${department.persona}`,
+      `المطلوب في المهمة دي: ${objective.trim()}`,
+    ].join(" "),
     toolScopes: [...department.toolScopes],
     skills: [...department.skills],
     maxCalls: 2,
-    // Each department writes its own part of one deliverable. The key is per
-    // department so two departments working normally are not reported as two
-    // writers of the same artifact; contradicting each other in the joined text
-    // is the reviewer's check, not the board's.
-    artifactKey: `part:${department.key}`,
   };
 }
 

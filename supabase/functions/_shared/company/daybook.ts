@@ -1,0 +1,282 @@
+/**
+ * The day book: what the manager ordered today, and what each desk did about it.
+ *
+ * The test it is built to is his, not ours: open it at 11pm and answer "what
+ * did the company actually do today" in ten seconds. So the shape is one
+ * headline, then the manager's orders with their times, then each desk under
+ * its order with three things separated: what it was told, what it organised,
+ * and what it actually did. A desk that did nothing is not an empty row, it is
+ * one line at the end saying nothing happened there.
+ *
+ * Everything here is pure and takes a clock and a timezone, because "today" is
+ * his day in Cairo and not the server's day in UTC.
+ */
+
+import { splitReply } from "./dispatch.ts";
+import type { Company, CompanyTaskResult, DepartmentKey, Stage } from "./types.ts";
+
+export const COMPANY_TIMEZONE = "Africa/Cairo";
+
+export type OrderStatus = "working" | "done" | "held" | "triage" | "failed";
+export type DeskStatus = "queued" | "running" | "done" | "held" | "failed";
+
+export type OrderRow = {
+  id: string;
+  companyId: string;
+  userId: string;
+  /** His day, YYYY-MM-DD in Cairo. */
+  day: string;
+  objective: string;
+  /** The manager's instruction in his words: why this desk, or why he took it. */
+  managerNote: string;
+  status: OrderStatus;
+  createdAt: string;
+  closedAt: string | null;
+};
+
+export type AssignmentRow = {
+  id: string;
+  orderId: string;
+  companyId: string;
+  userId: string;
+  day: string;
+  departmentKey: DepartmentKey;
+  departmentName: string;
+  agentName: string;
+  /** What it was told. */
+  brief: string;
+  /** What it organised: its own plan, when its reply carried one. Never invented. */
+  organised: string | null;
+  /** What it actually did: its part of the deliverable. */
+  did: string;
+  status: DeskStatus;
+  /** The reviewer's line, when the work was held. */
+  reviewNote: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  durationMs: number | null;
+};
+
+export type DayDesk = AssignmentRow & { departmentOrder: number };
+
+export type DayOrder = {
+  id: string;
+  objective: string;
+  managerNote: string;
+  status: OrderStatus;
+  createdAt: string;
+  /** The clock time he reads next to the order, in Cairo. */
+  time: string;
+  closedAt: string | null;
+  desks: DayDesk[];
+};
+
+export type DayBook = {
+  day: string;
+  headline: string;
+  counts: { orders: number; done: number; held: number; running: number; waiting: number };
+  orders: DayOrder[];
+  /** Departments with nothing to show today, named in one line rather than as rows. */
+  idleDesks: Array<{ key: DepartmentKey; name: string }>;
+};
+
+const DEPARTMENT_ORDER: DepartmentKey[] = [
+  "marketing", "sales", "support", "design", "development", "accounts", "hr", "legal", "admin",
+];
+
+/** His day, not the server's. */
+export function dayInCairo(iso: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: COMPANY_TIMEZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(iso));
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+/** The clock time he reads next to an order, in Cairo. */
+export function timeInCairo(iso: string): string {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: COMPANY_TIMEZONE,
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(new Date(iso));
+}
+
+const TERMINAL: OrderStatus[] = ["done", "held", "triage", "failed"];
+
+export function isTerminal(status: OrderStatus): boolean {
+  return TERMINAL.includes(status);
+}
+
+function deskStatusOf(status: string): DeskStatus {
+  if (status === "completed") return "done";
+  if (status === "failed" || status === "skipped") return "failed";
+  if (status === "partial") return "running";
+  return "running";
+}
+
+export function orderFromTask(input: {
+  task: CompanyTaskResult;
+  company: Company;
+  userId: string;
+  at: string;
+}): OrderRow {
+  const { task, company } = input;
+  return {
+    id: task.id,
+    companyId: company.id,
+    userId: input.userId,
+    day: dayInCairo(input.at),
+    objective: task.objective,
+    managerNote: task.route.triage
+      ? `${company.manager.name} خدها: ${task.route.reason}`
+      : `${company.manager.name}: ${task.route.reason}`,
+    status: task.status as OrderStatus,
+    createdAt: input.at,
+    closedAt: isTerminal(task.status as OrderStatus) ? input.at : null,
+  };
+}
+
+/**
+ * One row per desk the manager gave the order to. The brief is the thing that
+ * desk was told, so the day book can show it without going back to the queue.
+ */
+export function assignmentsFromTask(input: {
+  task: CompanyTaskResult;
+  company: Company;
+  userId: string;
+  briefFor: (departmentKey: DepartmentKey) => string;
+  at: string;
+}): AssignmentRow[] {
+  const { task, company } = input;
+  const day = dayInCairo(input.at);
+  return task.route.departmentKeys.map((key) => {
+    const department = company.departments.find((candidate) => candidate.key === key);
+    return {
+      id: `${task.id}:${key}`,
+      orderId: task.id,
+      companyId: company.id,
+      userId: input.userId,
+      day,
+      departmentKey: key,
+      departmentName: department?.name ?? key,
+      agentName: department?.agentName ?? key,
+      brief: input.briefFor(key),
+      organised: null,
+      did: "",
+      status: "queued" as DeskStatus,
+      reviewNote: null,
+      startedAt: null,
+      finishedAt: null,
+      durationMs: null,
+    };
+  });
+}
+
+function stageTime(stages: Stage[], kind: Stage["kind"], departmentKey?: DepartmentKey): string | null {
+  const stage = stages.find((candidate) => candidate.kind === kind
+    && (departmentKey === undefined || candidate.departmentKey === departmentKey));
+  return stage?.at ?? null;
+}
+
+/**
+ * Fold the finished task into the rows that were written when it was sent.
+ * A desk that came back gets its did, its organised (when its reply carried a
+ * plan), its times and, if it was held, the reviewer's reason. Nothing is
+ * invented for a desk that never answered.
+ */
+export function applyTaskToDaybook(input: {
+  order: OrderRow;
+  assignments: AssignmentRow[];
+  task: CompanyTaskResult;
+  at: string;
+}): { order: OrderRow; assignments: AssignmentRow[] } {
+  const { task } = input;
+  const order: OrderRow = {
+    ...input.order,
+    status: task.status as OrderStatus,
+    closedAt: isTerminal(task.status as OrderStatus) ? input.at : null,
+  };
+
+  const assignments = input.assignments.map((row) => {
+    const work = task.work.find((item) => item.departmentKey === row.departmentKey);
+    if (!work) return row;
+    const started = row.startedAt ?? stageTime(task.stages, "working", row.departmentKey) ?? input.at;
+    const finished = work.status === "completed" || work.status === "failed" ? input.at : null;
+    const durationMs = finished ? Math.max(0, new Date(finished).getTime() - new Date(started).getTime()) : null;
+    const held = task.review?.verdict === "revise";
+    const split = splitReply(work.content);
+    return {
+      ...row,
+      organised: split.organised ?? row.organised,
+      did: split.did,
+      // A desk whose part was written but refused by the reviewer is held, not
+      // done: the row has to agree with the order above it.
+      status: held && work.status === "completed" ? "held" : deskStatusOf(work.status),
+      reviewNote: held ? (task.review?.findings[0]?.note ?? task.review?.line ?? null) : null,
+      startedAt: started,
+      finishedAt: finished,
+      durationMs,
+    };
+  });
+
+  return { order, assignments };
+}
+
+export function buildDayView(input: {
+  day: string;
+  orders: OrderRow[];
+  assignments: AssignmentRow[];
+  departments: Array<{ key: DepartmentKey; name: string }>;
+}): DayBook {
+  const orders = [...input.orders].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const dayOrders: DayOrder[] = orders.map((order) => ({
+    id: order.id,
+    objective: order.objective,
+    managerNote: order.managerNote,
+    status: order.status,
+    createdAt: order.createdAt,
+    time: timeInCairo(order.createdAt),
+    closedAt: order.closedAt,
+    desks: input.assignments
+      .filter((row) => row.orderId === order.id)
+      .map((row) => ({ ...row, departmentOrder: DEPARTMENT_ORDER.indexOf(row.departmentKey) }))
+      .sort((a, b) => a.departmentOrder - b.departmentOrder),
+  }));
+
+  const counts = {
+    orders: orders.length,
+    done: orders.filter((order) => order.status === "done").length,
+    held: orders.filter((order) => order.status === "held").length,
+    running: orders.filter((order) => order.status === "working").length,
+    waiting: orders.filter((order) => order.status === "triage").length,
+  };
+
+  const busy = new Set(input.assignments.map((row) => row.departmentKey));
+  const idleDesks = input.departments
+    .filter((department) => !busy.has(department.key))
+    .map((department) => ({ key: department.key, name: department.name }));
+
+  return {
+    day: input.day,
+    headline: headlineFor(counts),
+    counts,
+    orders: dayOrders,
+    idleDesks,
+  };
+}
+
+/** The one line he reads first: the whole day in a sentence. */
+export function headlineFor(counts: DayBook["counts"]): string {
+  if (counts.orders === 0) return "النهاردة مفيش شغل في الشركة.";
+  const parts = [`النهاردة ${counts.orders} ${counts.orders === 1 ? "أمر" : "أوامر"}`];
+  if (counts.done) parts.push(`${counts.done} خلص`);
+  if (counts.running) parts.push(`${counts.running} شغال`);
+  if (counts.held) parts.push(`${counts.held} متوقف`);
+  if (counts.waiting) parts.push(`${counts.waiting} مستني قرارك`);
+  return `${parts.join("، ")}.`;
+}

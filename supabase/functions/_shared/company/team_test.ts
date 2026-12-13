@@ -27,8 +27,8 @@ Deno.test("the department's persona is what the agent works from", () => {
   const design = company.departments.find((department) => department.key === "design");
   assert(design, "design department missing");
   const member = team.members.find((candidate) => candidate.role === "specialist");
-  assert(member?.personality === design.persona, "the member does not carry the department persona");
-  assert(member?.jobLabel === design.name, "the member's label is not the department name");
+  assert(member?.job.includes(design.persona), "the member's job does not carry the department persona, so the brief will not either");
+  assert(member?.job.startsWith(design.owns), "the member's part is not what the department owns");
   assert(member?.skills.join(",") === design.skills.join(","), "the member lost the department skills");
   assert(member?.job.includes(objective), "the member's part does not name the task");
 });

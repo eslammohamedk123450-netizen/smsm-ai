@@ -8,6 +8,7 @@
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { enqueueAgentTask } from "../agent_task_queue.ts";
+import { applyTaskToStoredDaybook } from "./daybook_store.ts";
 import { partObjective, settleQueuedTask } from "./dispatch.ts";
 import type { QueuedPart, QueuedPartStatus } from "./dispatch.ts";
 import type { Company, CompanyTaskResult, DepartmentKey } from "./types.ts";
@@ -107,7 +108,18 @@ export async function settleOpenCompanyTasks(
       .from("company_tasks")
       .update({ status: closed.status, result: closed })
       .eq("id", closed.id);
-    if (!writeError) settled += 1;
+    if (!writeError) {
+      // The day book is the reason the company is readable at 11pm, so a task
+      // that closed without its rows would be a silent gap: it is written here,
+      // and a failure is loud rather than swallowed.
+      await applyTaskToStoredDaybook(client, {
+        company,
+        task: closed,
+        userId: row.user_id,
+        at: new Date().toISOString(),
+      });
+      settled += 1;
+    }
   }
   return { settled, stillWorking };
 }

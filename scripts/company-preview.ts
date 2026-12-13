@@ -14,6 +14,15 @@
 import { buildCompany } from "../supabase/functions/_shared/company/roster.ts";
 import { queuedTask } from "../supabase/functions/_shared/company/dispatch.ts";
 import { routeCompanyTask } from "../supabase/functions/_shared/company/routing.ts";
+import { partObjective } from "../supabase/functions/_shared/company/dispatch.ts";
+import {
+  applyTaskToDaybook,
+  assignmentsFromTask,
+  buildDayView,
+  dayInCairo,
+  orderFromTask,
+} from "../supabase/functions/_shared/company/daybook.ts";
+import type { AssignmentRow, OrderRow } from "../supabase/functions/_shared/company/daybook.ts";
 import { runCompanyTask } from "../supabase/functions/_shared/company/run.ts";
 import type { CompanyRunDeps } from "../supabase/functions/_shared/company/run.ts";
 import { createMemoryBoard } from "../supabase/functions/_shared/agent_team/board.ts";
@@ -25,7 +34,34 @@ import type { Company, CompanyTaskResult } from "../supabase/functions/_shared/c
 const PORT = Number(Deno.env.get("PORT") ?? 8099);
 const PAGE = new URL("../marketing/solina/company/index.html", import.meta.url);
 
-const store: { company: Company | null; tasks: CompanyTaskResult[] } = { company: null, tasks: [] };
+const store: {
+  company: Company | null;
+  tasks: CompanyTaskResult[];
+  orders: OrderRow[];
+  assignments: AssignmentRow[];
+} = { company: null, tasks: [], orders: [], assignments: [] };
+
+/** The preview keeps the day book in memory, with the same pure rules the server uses. */
+function recordTask(company: Company, task: CompanyTaskResult): void {
+  const at = new Date().toISOString();
+  const existing = store.orders.find((order) => order.id === task.id);
+  const order = existing ?? orderFromTask({ task, company, userId: "preview-user", at });
+  const assignments = existing
+    ? store.assignments.filter((row) => row.orderId === task.id)
+    : assignmentsFromTask({
+        task,
+        company,
+        userId: "preview-user",
+        briefFor: (key) => partObjective(company, key, task.objective),
+        at,
+      });
+  const folded = applyTaskToDaybook({ order, assignments, task, at });
+  store.orders = [...store.orders.filter((row) => row.id !== folded.order.id), folded.order];
+  store.assignments = [
+    ...store.assignments.filter((row) => row.orderId !== folded.order.id),
+    ...folded.assignments,
+  ];
+}
 
 function scriptedWork(member: MemberRunInput): string {
   const key = member.member.id.replace("dept:", "");
@@ -33,6 +69,10 @@ function scriptedWork(member: MemberRunInput): string {
   switch (key) {
     case "marketing":
       return [
+        "الخطة:",
+        "- أختار عرض واحد واضح وأبنيه على القنوات اللي فيها عميل فعلاً.",
+        "- أجهز 3 منشورات ورسالة واحدة للعملاء القدام.",
+        "الشغل:",
         `خطة تسويق: ${objective}`,
         "- الجمهور: اللي بيطلب أونلاين وبيتابع الحساب.",
         "- القنوات: 3 منشورات في الأسبوع، ورسالة واحدة للعملاء القدام.",
@@ -41,6 +81,9 @@ function scriptedWork(member: MemberRunInput): string {
       ].join("\n");
     case "sales":
       return [
+        "الخطة:",
+        "- أفهم احتياج العميل الأول، وبعدين أبني العرض على اللي قاله.",
+        "الشغل:",
         "عرض الباكدج الشهري:",
         "- 4 منشورات وإدارة صفحة ورد على الرسائل.",
         "- السعر بيتحدد بعد ما نعرف عدد المنصات.",
@@ -62,6 +105,9 @@ function scriptedWork(member: MemberRunInput): string {
       ].join("\n");
     case "development":
       return [
+        "الخطة:",
+        "- أبدأ بالصفحة اللي العميل هيشوفها، وأجربها على الموبايل قبل أي حاجة.",
+        "الشغل:",
         "الصفحة:",
         "- قسم واحد فيه المنتجات والسعر وزر الطلب.",
         "- بتفتح على الموبايل الأول، والزر بيوصل للفورم.",
@@ -173,13 +219,23 @@ async function api(request: Request): Promise<Response> {
   });
 
   if (body.action === "state") {
-    if (body.empty) return json({ company: null, tasks: [] });
-    return json({ company: store.company, tasks: store.tasks });
+    if (body.empty) return json({ company: null, tasks: [], day: null });
+    const day = store.company
+      ? buildDayView({
+          day: dayInCairo(new Date().toISOString()),
+          orders: store.orders,
+          assignments: store.assignments,
+          departments: store.company.departments.map((department) => ({ key: department.key, name: department.name })),
+        })
+      : null;
+    return json({ company: store.company, tasks: store.tasks, day });
   }
 
   if (body.action === "create") {
     store.company = buildCompany({ name: body.name, field: body.field });
     store.tasks = [];
+    store.orders = [];
+    store.assignments = [];
     return json({ company: store.company });
   }
 
@@ -192,6 +248,7 @@ async function api(request: Request): Promise<Response> {
       deps: previewDeps(),
     });
     store.tasks.unshift(task);
+    recordTask(store.company, task);
     return json({ task });
   }
 
@@ -205,13 +262,15 @@ async function seed(): Promise<void> {
   // free to close.
   const queuedObjective = "جهز خطة تسويق وموقع للمتجر";
   const queuedRoute = routeCompanyTask(store.company, queuedObjective);
-  store.tasks.push(queuedTask({
+  const working = queuedTask({
     company: store.company,
     taskId: "task_preview_queued",
     objective: queuedObjective,
     route: queuedRoute,
     at: new Date().toISOString(),
-  }));
+  });
+  store.tasks.push(working);
+  recordTask(store.company, working);
 
   for (const objective of [
     "اعمل خطة تسويق للشهر الجاي للعرض الجديد",
@@ -220,6 +279,7 @@ async function seed(): Promise<void> {
   ]) {
     const task = await runCompanyTask({ company: store.company, objective, userId: "preview-user", deps: previewDeps() });
     store.tasks.unshift(task);
+    recordTask(store.company, task);
   }
 }
 

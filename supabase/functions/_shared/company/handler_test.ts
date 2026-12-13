@@ -1,4 +1,5 @@
 import { buildCompany } from "./roster.ts";
+import { buildDayView } from "./daybook.ts";
 import { handleCompanyRequest } from "./handler.ts";
 import type { CompanyStore, DepartmentRunner } from "./handler.ts";
 import type { Company, CompanyTaskResult } from "./types.ts";
@@ -145,6 +146,62 @@ Deno.test("with a queue, the parts go to the scheduler and the page is free", as
   assert(queuedFor === "marketing", `queued for ${queuedFor}`);
   assert(ranInline === 0, "the department ran inside the request as well as being queued");
   assert(store.tasks.length === 1, "the queued task was not saved");
+});
+
+Deno.test("the order is recorded before the parts are queued", async () => {
+  const store = memoryStore();
+  await handleCompanyRequest({
+    body: { action: "create", name: "بيت القهوة", field: "كافيه" },
+    userId: "user-1",
+    store,
+    runDepartment: runner,
+  });
+  const order: string[] = [];
+  const response = await handleCompanyRequest({
+    body: { action: "task", objective: "اعمل خطة تسويق للشهر الجاي" },
+    userId: "user-1",
+    store,
+    runDepartment: runner,
+    queueParts: async () => {
+      order.push("queue");
+      return 1;
+    },
+    writeDaybook: async ({ task }) => {
+      order.push(`daybook:${task.status}`);
+    },
+  });
+  assert(response.status === 202, `expected 202, got ${response.status}`);
+  assert(
+    order.join(",") === "daybook:working,queue",
+    `the order was ${order.join(",")}: the record has to exist before the work is queued`,
+  );
+});
+
+Deno.test("state carries the day book, so the page opens on today", async () => {
+  const store = memoryStore();
+  const created = await handleCompanyRequest({
+    body: { action: "create", name: "بيت القهوة", field: "كافيه" },
+    userId: "user-1",
+    store,
+    runDepartment: runner,
+  });
+  const company = created.body.company as Company;
+  const state = await handleCompanyRequest({
+    body: { action: "state" },
+    userId: "user-1",
+    store,
+    runDepartment: runner,
+    readDaybook: async () => buildDayView({
+      day: "2026-12-13",
+      orders: [],
+      assignments: [],
+      departments: company.departments,
+    }),
+  });
+  const day = state.body.day as { headline: string; idleDesks: unknown[] } | null;
+  assert(day, "state returned no day book");
+  assert(day.headline === "النهاردة مفيش شغل في الشركة.", `wrong headline: ${day.headline}`);
+  assert(day.idleDesks.length === 9, "an empty day should name every desk");
 });
 
 Deno.test("an unknown action is refused", async () => {

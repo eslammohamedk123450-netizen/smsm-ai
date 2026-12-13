@@ -10,17 +10,37 @@
  *   deno test --allow-read supabase/functions/_shared/company/
  */
 
-const MIGRATION = new URL("../../../migrations/20261213040000_virtual_company.sql", import.meta.url);
-const ROLLBACK = new URL("../../../migrations/20261213040000_virtual_company_rollback.sql", import.meta.url);
-const TYPES = new URL("./types.ts", import.meta.url);
+const MIGRATIONS = [
+  {
+    name: "the company tables",
+    sql: new URL("../../../migrations/20261213040000_virtual_company.sql", import.meta.url),
+    rollback: new URL("../../../migrations/20261213040000_virtual_company_rollback.sql", import.meta.url),
+    owns: ["company_rosters", "company_tasks"],
+    typeFile: new URL("./types.ts", import.meta.url),
+    typeName: "CompanyTaskStatus",
+    constraint: "company_tasks_status_check",
+  },
+  {
+    name: "the day book",
+    sql: new URL("../../../migrations/20261213070000_virtual_company_daybook.sql", import.meta.url),
+    rollback: new URL("../../../migrations/20261213070000_virtual_company_daybook_rollback.sql", import.meta.url),
+    owns: ["company_orders", "company_assignments"],
+    typeFile: new URL("./daybook.ts", import.meta.url),
+    typeName: "OrderStatus",
+    constraint: "company_orders_status_check",
+  },
+];
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 
-const sql = await Deno.readTextFile(MIGRATION);
-const rollback = await Deno.readTextFile(ROLLBACK);
-const types = await Deno.readTextFile(TYPES);
+const loaded = await Promise.all(MIGRATIONS.map(async (migration) => ({
+  ...migration,
+  sql: await Deno.readTextFile(migration.sql),
+  rollbackSql: await Deno.readTextFile(migration.rollback),
+  typeSource: await Deno.readTextFile(migration.typeFile),
+})));
 
 function statements(source: string): string[] {
   return source
@@ -29,8 +49,9 @@ function statements(source: string): string[] {
     .filter((line) => line.length > 0 && !line.startsWith("--"));
 }
 
-Deno.test("the migration only creates, and every create is guarded", () => {
-  for (const line of statements(sql)) {
+for (const migration of loaded) {
+Deno.test(`${migration.name}: only creates, and every create is guarded`, () => {
+  for (const line of statements(migration.sql)) {
     const lower = line.toLowerCase();
     assert(!lower.startsWith("drop table"), `the forward migration drops a table: ${line}`);
     assert(!lower.startsWith("truncate"), `the forward migration truncates: ${line}`);
@@ -42,48 +63,49 @@ Deno.test("the migration only creates, and every create is guarded", () => {
   }
 });
 
-Deno.test("it alters no table it did not create", () => {
-  const altered = [...sql.matchAll(/alter table public\.([a-z_]+)/g)].map((match) => match[1]);
+Deno.test(`${migration.name}: alters no table it did not create`, () => {
+  const altered = [...migration.sql.matchAll(/alter table public\.([a-z_]+)/g)].map((match) => match[1]);
   for (const table of new Set(altered)) {
-    assert(table === "company_rosters" || table === "company_tasks", `the migration alters ${table}, which it does not own`);
+    assert(migration.owns.includes(table), `the migration alters ${table}, which it does not own`);
   }
 });
 
-Deno.test("every policy is dropped before it is created, so a rerun is clean", () => {
-  const created = [...sql.matchAll(/create policy ([a-z_]+)/g)].map((match) => match[1]);
-  const dropped = [...sql.matchAll(/drop policy if exists ([a-z_]+)/g)].map((match) => match[1]);
+Deno.test(`${migration.name}: every policy is dropped before it is created`, () => {
+  const created = [...migration.sql.matchAll(/create policy ([a-z_]+)/g)].map((match) => match[1]);
+  const dropped = [...migration.sql.matchAll(/drop policy if exists ([a-z_]+)/g)].map((match) => match[1]);
   assert(created.length >= 2, "no policies created");
   for (const policy of created) {
     assert(dropped.includes(policy), `policy ${policy} is created without a guarded drop, so a rerun fails`);
   }
 });
 
-Deno.test("row level security is on for both tables", () => {
-  for (const table of ["company_rosters", "company_tasks"]) {
+Deno.test(`${migration.name}: row level security is on for every table it creates`, () => {
+  for (const table of migration.owns) {
     assert(
-      new RegExp(`alter table public\\.${table} enable row level security`).test(sql),
+      new RegExp(`alter table public\\.${table} enable row level security`).test(migration.sql),
       `${table} has no RLS`,
     );
   }
 });
 
-Deno.test("the status constraint lists exactly the statuses the type allows", () => {
-  const union = types.match(/export type CompanyTaskStatus =([^;]+);/)?.[1] ?? "";
+Deno.test(`${migration.name}: the order status constraint matches the type`, () => {
+  const union = migration.typeSource.match(new RegExp(`export type ${migration.typeName} =([^;]+);`))?.[1] ?? "";
   const inType = [...union.matchAll(/"([a-z]+)"/g)].map((match) => match[1]).sort();
-  const inSql = [...(sql.match(/check \(status in \(([^)]+)\)\)/)?.[1] ?? "").matchAll(/'([a-z]+)'/g)]
-    .map((match) => match[1])
-    .sort();
-  assert(inType.length >= 4, "could not read the status union from types.ts");
+  const constraint = new RegExp(`${migration.constraint}[\\s\\S]*?check \\(status in \\(([^)]+)\\)\\)`)
+    .exec(migration.sql)?.[1] ?? "";
+  const inSql = [...constraint.matchAll(/'([a-z]+)'/g)].map((match) => match[1]).sort();
+  assert(inType.length >= 4, `could not read ${migration.typeName} from its type file`);
   assert(
     inSql.join(",") === inType.join(","),
     `the migration allows [${inSql.join(", ")}] and the code allows [${inType.join(", ")}]`,
   );
 });
 
-Deno.test("the rollback drops only the company's own tables", () => {
-  const drops = [...rollback.matchAll(/drop table if exists public\.([a-z_]+)/g)].map((match) => match[1]);
-  assert(drops.length === 2, `the rollback drops ${drops.length} tables`);
+Deno.test(`${migration.name}: the rollback drops only its own tables`, () => {
+  const drops = [...migration.rollbackSql.matchAll(/drop table if exists public\.([a-z_]+)/g)].map((match) => match[1]);
+  assert(drops.length === migration.owns.length, `the rollback drops ${drops.length} tables`);
   for (const table of drops) {
-    assert(table === "company_rosters" || table === "company_tasks", `the rollback drops ${table}`);
+    assert(migration.owns.includes(table), `the rollback drops ${table}`);
   }
 });
+}

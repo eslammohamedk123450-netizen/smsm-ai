@@ -88,6 +88,40 @@ The one point of coordination with the tasks lane is a few lines in
 on both the idle and the busy path). No new timer, no second queue, no change to
 the worker.
 
+## The day book (piece 1 of the bigger shape)
+
+He opens the company at 11pm and has to answer "what did the company actually
+do today" in ten seconds. That is the test the day book is built to, not
+completeness.
+
+The shape on the page: one headline for the day, then the manager's orders with
+their times, then each desk under its order with three things kept apart, what
+it was told, what it organised, and what it actually did, plus how long it took
+and, if the reviewer refused it, the reason. A desk that did nothing is not an
+empty row: the desks with no work are named in one line at the end.
+
+- `company_orders`: one row per order, with his day (`YYYY-MM-DD` in Cairo), the
+  manager's instruction in his words, the status and the close time.
+- `company_assignments`: one row per desk per order, unique on
+  `(order_id, department_key)` so a retried send cannot write a second row. It
+  holds the brief the desk was given, what it organised, what it did, its
+  status, the reviewer's note, and its start and finish so the duration is a
+  subtraction rather than a guess.
+- `daybook.ts` holds every rule and is tested with no database: the Cairo day,
+  the split between a reply's plan and its work, the fold from a finished task
+  into the rows, and the day view with its headline and its idle desks.
+- The brief now asks a department for `الخطة:` then `الشغل:`, so "what it
+  organised" is what the desk wrote rather than something we inferred. A reply
+  with no plan leaves that column empty instead of inventing one.
+- The order is written **before** the parts are queued: the order happened
+  either way, and a record that only exists when the queue accepts it would hide
+  exactly the case he needs to see.
+
+Not there yet: a send is not idempotent across a retry of the whole request (the
+task id is fresh each time, so a retry appears as a second order rather than
+being folded into the first). That belongs with piece 3, where a scheduled send
+needs the same property.
+
 ## The shapes
 
     Company  { id, name, field, sector, manager, reviewer, coordinator, departments[9] }

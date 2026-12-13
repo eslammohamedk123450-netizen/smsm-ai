@@ -14,6 +14,7 @@ import { joinTeamResults } from "../agent_team/team_run.ts";
 import type { MemberRunInput } from "../agent_team/team_run.ts";
 import type { MemberOutcome } from "../agent_team/types.ts";
 import { queuedTask } from "./dispatch.ts";
+import type { DayBook } from "./daybook.ts";
 import { buildCompany, CompanyInputError } from "./roster.ts";
 import { routeCompanyTask } from "./routing.ts";
 import { runCompanyTask } from "./run.ts";
@@ -35,6 +36,10 @@ export type DepartmentRunner = (input: {
 /** Hands the departments' parts to the task queue, so the work survives the page. */
 export type CompanyQueue = (input: { userId: string; company: Company; task: CompanyTaskResult }) => Promise<number>;
 
+/** Writes and reads the day book. In production these are the Supabase tables. */
+export type DaybookWrite = (input: { company: Company; task: CompanyTaskResult; userId: string; at: string }) => Promise<void>;
+export type DaybookRead = (input: { company: Company; userId: string; day?: string }) => Promise<DayBook>;
+
 export type CompanyResponse = { status: number; body: Record<string, unknown> };
 
 function fail(status: number, message: string): CompanyResponse {
@@ -52,6 +57,9 @@ export async function handleCompanyRequest(input: {
    * inside this request.
    */
   queueParts?: CompanyQueue;
+  /** Set in production and in the preview; absent where there is nothing to record. */
+  writeDaybook?: DaybookWrite;
+  readDaybook?: DaybookRead;
   now?: () => string;
 }): Promise<CompanyResponse> {
   const { body, userId, store, runDepartment } = input;
@@ -70,9 +78,12 @@ export async function handleCompanyRequest(input: {
 
   if (action === "state") {
     const company = await store.loadCompany(userId);
-    if (!company) return { status: 200, body: { company: null, tasks: [] } };
+    if (!company) return { status: 200, body: { company: null, tasks: [], day: null } };
     const tasks = await store.listTasks(userId, 20);
-    return { status: 200, body: { company, tasks } };
+    const day = input.readDaybook
+      ? await input.readDaybook({ company, userId, day: typeof body.day === "string" ? body.day : undefined })
+      : null;
+    return { status: 200, body: { company, tasks, day } };
   }
 
   if (action === "task") {
@@ -98,6 +109,12 @@ export async function handleCompanyRequest(input: {
         at,
       });
       await store.saveTask(userId, queued);
+      // The day book is written before the parts are queued: the order happened
+      // either way, and a record that only exists when the queue accepts it
+      // would hide exactly the case he needs to see.
+      if (input.writeDaybook) {
+        await input.writeDaybook({ company, task: queued, userId, at });
+      }
       await input.queueParts({ userId, company, task: queued });
       return { status: 202, body: { task: queued } };
     }
@@ -128,6 +145,9 @@ export async function handleCompanyRequest(input: {
     });
 
     await store.saveTask(userId, task);
+    if (input.writeDaybook) {
+      await input.writeDaybook({ company, task, userId, at: (input.now ?? (() => new Date().toISOString()))() });
+    }
     return { status: 200, body: { task } };
   }
 

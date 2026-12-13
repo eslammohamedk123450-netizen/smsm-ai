@@ -270,6 +270,27 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
   position:fixed;top:8px;left:8px;z-index:60;font-size:10px;letter-spacing:.4px;
   background:#8A5316;color:#fff;border-radius:999px;padding:4px 10px;opacity:.92
 }
+
+/* النهاردة: السجل اللي يتقرأ في عشر ثواني */
+.co-day-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.co-daydate{font-size:10.5px;color:var(--ink2);direction:ltr}
+.co-headline{font-size:13.5px;line-height:1.8;margin:6px 0 12px}
+.co-orders{display:grid;gap:12px}
+.co-order{border:1px solid var(--line);border-radius:12px;padding:10px 11px;background:rgba(58,50,48,.014)}
+.co-order-head{display:flex;align-items:center;gap:8px}
+.co-time{font-size:11px;color:var(--ink2);direction:ltr;flex:0 0 auto}
+.co-order-head strong{flex:1 1 auto;font-size:12.5px;line-height:1.6}
+.co-note{font-size:11px;color:var(--ink2);line-height:1.7;margin:5px 0 0}
+.co-desks{display:grid;gap:9px;margin:9px 0 0}
+.co-desk{border-top:1px solid var(--line);padding-top:9px}
+.co-desk-head{display:flex;align-items:center;gap:7px}
+.co-desk-head strong{flex:1 1 auto;font-size:12px}
+.co-dur{font-size:10px;color:var(--ink2)}
+.co-label{font-size:9.5px;letter-spacing:.3px;color:var(--ink2);margin:7px 0 1px}
+.co-text{font-size:11.5px;line-height:1.85;margin:0;white-space:pre-wrap;word-break:break-word}
+.co-more summary{font-size:10px;color:var(--chev);cursor:pointer;margin-top:2px}
+.co-review{font-size:11px;color:#8A5316;line-height:1.7;margin:7px 0 0}
+.co-idle{font-size:11px;color:var(--ink2);line-height:1.7;margin:11px 0 0}
 </style>
 
 </head>
@@ -313,7 +334,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
   var root = document.getElementById('root');
   var nav = document.getElementById('nav');
 
-  var S = { company: null, tasks: [], busy: false, error: '', openPersona: null };
+  var S = { company: null, tasks: [], day: null, busy: false, error: '', openPersona: null };
 
   function esc(text) {
     return String(text == null ? '' : text)
@@ -395,6 +416,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       api({ action: 'create', name: name, field: field }).then(function (data) {
         S.company = data.company;
         S.tasks = [];
+        S.day = null;
         setBusy(false);
       }).catch(fail);
     };
@@ -435,7 +457,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       + '</article>';
   }
 
-  function renderOrg(counts) {
+  function renderCompanyHead() {
     var company = S.company;
     return ''
       + '<section class="co-card co-org">'
@@ -451,9 +473,98 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       + officerCard('المراجعة', company.reviewer)
       + officerCard('المنسق', company.coordinator)
       + '  </div>'
+      + '</section>';
+  }
+
+  function renderDepartments(counts) {
+    var company = S.company;
+    return ''
+      + '<section class="co-card co-org">'
+      + '  <h2 class="co-h2">الأقسام</h2>'
+      + '  <p class="co-lead">كل قسم وكيل بشخصيته. العدد اللي جنبه هو شغله النهاردة.</p>'
       + '  <div class="co-depts">' + company.departments.map(function (department) {
             return departmentCard(department, counts[department.key] || 0);
           }).join('') + '</div>'
+      + '</section>';
+  }
+
+  // ---------- today ----------
+  var DESK = {
+    queued: { label: 'مستني', cls: 'co-wait' },
+    running: { label: 'شغال', cls: 'co-work' },
+    done: { label: 'خلص', cls: 'co-ok' },
+    held: { label: 'متوقف', cls: 'co-warn' },
+    failed: { label: 'وقف', cls: 'co-bad' }
+  };
+
+  function clamp(text, limit) {
+    var value = String(text || '').trim();
+    if (value.length <= limit) return { short: value, rest: '' };
+    var cut = value.slice(0, limit);
+    var at = cut.lastIndexOf(' ');
+    if (at > limit * 0.6) cut = cut.slice(0, at);
+    return { short: cut, rest: value.slice(cut.length).trim() };
+  }
+
+  function block(label, text, limit) {
+    if (!text) return '';
+    var parts = clamp(text, limit);
+    return ''
+      + '<p class="co-label">' + esc(label) + '</p>'
+      + '<p class="co-text">' + esc(parts.short) + '</p>'
+      + (parts.rest ? '<details class="co-more"><summary>الباقي</summary><p class="co-text">' + esc(parts.rest) + '</p></details>' : '');
+  }
+
+  function duration(ms) {
+    if (ms == null) return '';
+    if (ms < 60000) return Math.max(1, Math.round(ms / 1000)) + ' ثانية';
+    return Math.round(ms / 60000) + ' دقيقة';
+  }
+
+  function deskRow(desk) {
+    var status = DESK[desk.status] || DESK.queued;
+    return ''
+      + '<div class="co-desk">'
+      + '  <div class="co-desk-head">'
+      + '    <span class="co-avatar">' + esc(String(desk.agentName || '').slice(0, 1)) + '</span>'
+      + '    <strong>' + esc(desk.agentName + ' · ' + desk.departmentName) + '</strong>'
+      + '    <span class="co-pill ' + status.cls + '">' + status.label + '</span>'
+      + (desk.durationMs != null ? '<span class="co-dur">' + esc(duration(desk.durationMs)) + '</span>' : '')
+      + '  </div>'
+      + block('اتقاله', desk.brief, 120)
+      + block('نظّم', desk.organised, 240)
+      + block('عمل', desk.did, 320)
+      + (desk.reviewNote ? '<p class="co-review">' + esc(desk.reviewNote) + '</p>' : '')
+      + '</div>';
+  }
+
+  function orderRow(order) {
+    var status = STATUS[order.status] || STATUS.failed;
+    return ''
+      + '<article class="co-order">'
+      + '  <div class="co-order-head">'
+      + '    <span class="co-time">' + esc(order.time || '') + '</span>'
+      + '    <strong>' + esc(order.objective) + '</strong>'
+      + '    <span class="co-pill ' + status.cls + '">' + status.label + '</span>'
+      + '  </div>'
+      + (order.managerNote ? '<p class="co-note">' + esc(order.managerNote) + '</p>' : '')
+      + (order.desks.length ? '<div class="co-desks">' + order.desks.map(deskRow).join('') + '</div>' : '')
+      + '</article>';
+  }
+
+  function renderDay() {
+    var day = S.day;
+    if (!day) return '';
+    var idle = day.idleDesks || [];
+    return ''
+      + '<section class="co-card co-day">'
+      + '  <div class="co-day-head">'
+      + '    <h2 class="co-h2">النهاردة</h2>'
+      + '    <span class="co-daydate">' + esc(day.day) + '</span>'
+      + '  </div>'
+      + '  <p class="co-headline">' + esc(day.headline) + '</p>'
+      + (day.orders.length ? '<div class="co-orders">' + day.orders.map(orderRow).join('') + '</div>' : '')
+      + (idle.length ? '<p class="co-idle">مفيش شغل النهاردة في: ' + esc(idle.map(function (desk) { return desk.name; }).join('، ')) + '.</p>' : '')
       + '</section>';
   }
 
@@ -543,7 +654,9 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       if (owner) counts[owner] = (counts[owner] || 0) + 1;
     });
     root.innerHTML = ''
-      + renderOrg(counts)
+      + renderCompanyHead()
+      + renderDay()
+      + renderDepartments(counts)
       + renderComposer()
       + renderManager()
       + '<section class="co-tasks">' + S.tasks.map(taskCard).join('') + '</section>';
@@ -591,6 +704,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
     api({ action: 'state' }).then(function (data) {
       S.company = data.company || null;
       S.tasks = data.tasks || [];
+      S.day = data.day || null;
       setBusy(false);
     }).catch(fail);
   }

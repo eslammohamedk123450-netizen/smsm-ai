@@ -5,6 +5,7 @@ import { handleCompanyRequest } from "../_shared/company/handler.ts";
 import type { CompanyStore, DepartmentRunner } from "../_shared/company/handler.ts";
 import type { Company, CompanyTaskResult } from "../_shared/company/types.ts";
 import { queueCompanyParts } from "../_shared/company/queue.ts";
+import { readDaybook, writeDaybookOrder } from "../_shared/company/daybook_store.ts";
 
 /**
  * The company endpoint the site's /company/ page talks to.
@@ -121,6 +122,8 @@ Deno.serve(async (request: Request) => {
             // The departments' parts go to the task queue, so the work keeps
             // going after the page closes and the scheduler settles the task.
             queueParts: (queued) => queueCompanyParts(admin, queued),
+            writeDaybook: (entry) => writeDaybookOrder(admin, entry),
+            readDaybook: (entry) => readDaybook(admin, entry),
           });
           response = json(result.body, result.status);
         }

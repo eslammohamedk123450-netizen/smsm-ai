@@ -1,0 +1,191 @@
+import { buildCompany } from "./roster.ts";
+import { routeCompanyTask } from "./routing.ts";
+import { splitReply } from "./dispatch.ts";
+import {
+  applyTaskToDaybook,
+  assignmentsFromTask,
+  buildDayView,
+  dayInCairo,
+  headlineFor,
+  orderFromTask,
+  timeInCairo,
+} from "./daybook.ts";
+import type { CompanyTaskResult } from "./types.ts";
+
+/**
+ * The day book has one job: he opens it at 11pm and knows in ten seconds what
+ * the company did today. These tests hold that, and they hold the honesty of
+ * the columns: a plan is never invented for a desk that did not write one, a
+ * desk that did nothing is named in a line rather than shown as an empty row,
+ * and "today" is his day in Cairo, not the server's day in UTC.
+ */
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+const company = buildCompany({ name: "بيت القهوة", field: "كافيه ومحمصة" });
+
+Deno.test("today is his day in Cairo, not the server's day in UTC", () => {
+  assert(dayInCairo("2026-12-13T21:30:00.000Z") === "2026-12-13", "an evening in Cairo fell on the wrong day");
+  assert(dayInCairo("2026-12-13T22:30:00.000Z") === "2026-12-14", "after midnight in Cairo stayed on the previous day");
+  assert(timeInCairo("2026-12-13T21:30:00.000Z") === "23:30", `wrong local time: ${timeInCairo("2026-12-13T21:30:00.000Z")}`);
+});
+
+Deno.test("a reply is split into what it organised and what it did", () => {
+  const both = splitReply("الخطة:\n- منشورات\n- رسائل\nالشغل:\nالخطة الكاملة للشهر جاهزة.");
+  assert(both.organised === "- منشورات\n- رسائل", `organised was ${JSON.stringify(both.organised)}`);
+  assert(both.did === "الخطة الكاملة للشهر جاهزة.", `did was ${JSON.stringify(both.did)}`);
+
+  const workOnly = splitReply("خطة الشهر جاهزة.");
+  assert(workOnly.organised === null, "a plan was invented for a reply that had none");
+  assert(workOnly.did === "خطة الشهر جاهزة.", "the work was lost");
+
+  const planOnly = splitReply("الخطة:\n- هعمل منشورات");
+  assert(planOnly.organised === "- هعمل منشورات", "the plan was lost");
+  assert(planOnly.did === "", "a plan was reported as work");
+});
+
+function task(overrides: Partial<CompanyTaskResult> = {}): CompanyTaskResult {
+  const objective = "اعمل خطة تسويق للشهر الجاي";
+  const route = routeCompanyTask(company, objective);
+  return {
+    id: "task_1",
+    companyId: company.id,
+    objective,
+    route,
+    status: "done",
+    stages: [
+      { kind: "routed", label: "راحت على التسويق", at: "2026-12-13T19:00:00.000Z" },
+      { kind: "working", label: "سلمى خلّص شغله", at: "2026-12-13T19:00:20.000Z", departmentKey: "marketing" },
+      { kind: "review", label: "ليلى: التسليم عدّى", at: "2026-12-13T19:00:30.000Z" },
+      { kind: "closed", label: "التسليم جاهز", at: "2026-12-13T19:00:30.000Z" },
+    ],
+    work: [{
+      departmentKey: "marketing",
+      departmentName: "التسويق",
+      agentName: "سلمى",
+      status: "completed",
+      content: "الخطة:\n- 3 منشورات\nالشغل:\nخطة الشهر جاهزة.",
+      calls: 1,
+    }],
+    answer: "خطة الشهر جاهزة.",
+    review: { verdict: "approve", findings: [], line: "ليلى قريت التسليم." },
+    caveat: null,
+    budget: { total: 4, spent: 1, remaining: 3 },
+    ...overrides,
+  };
+}
+
+Deno.test("the order carries the manager's instruction in his words, with its time", () => {
+  const order = orderFromTask({ task: task(), company, userId: "user-1", at: "2026-12-13T19:00:00.000Z" });
+  assert(order.id === "task_1", "the order is not the task");
+  assert(order.day === "2026-12-13", "the order landed on the wrong day");
+  assert(order.managerNote.includes(company.manager.name), "the order does not say who ordered it");
+  assert(order.managerNote.includes("التسويق"), "the order does not say which desk it went to");
+  assert(order.status === "done", `wrong status: ${order.status}`);
+  assert(order.closedAt === "2026-12-13T19:00:00.000Z", "a finished order has no close time");
+
+  const triaged = orderFromTask({
+    task: task({ status: "triage", route: { departmentKeys: [], triage: true, reason: "مفيش قسم واضح", confidence: "low", considered: [] }, work: [] }),
+    company,
+    userId: "user-1",
+    at: "2026-12-13T19:00:00.000Z",
+  });
+  assert(triaged.managerNote.includes("خدها"), "a triaged order does not say the manager took it");
+});
+
+Deno.test("every desk the manager gave it to gets one row, with what it was told", () => {
+  const rows = assignmentsFromTask({
+    task: task(),
+    company,
+    userId: "user-1",
+    briefFor: (key) => `بريف ${key}`,
+    at: "2026-12-13T19:00:00.000Z",
+  });
+  assert(rows.length === 1, `expected one desk, got ${rows.length}`);
+  assert(rows[0].id === "task_1:marketing", `wrong assignment id: ${rows[0].id}`);
+  assert(rows[0].brief === "بريف marketing", "the brief is not what the desk was told");
+  assert(rows[0].status === "queued", `a new assignment should be queued, got ${rows[0].status}`);
+  assert(rows[0].did === "", "a new assignment already has work in it");
+  assert(rows[0].organised === null, "a new assignment already has a plan in it");
+});
+
+Deno.test("when the work comes back, the row gets its plan, its work, its time and the reviewer's reason", () => {
+  const rows = assignmentsFromTask({
+    task: task(),
+    company,
+    userId: "user-1",
+    briefFor: () => "بريف",
+    at: "2026-12-13T19:00:00.000Z",
+  });
+  const order = orderFromTask({ task: task(), company, userId: "user-1", at: "2026-12-13T19:00:00.000Z" });
+  const closed = applyTaskToDaybook({ order, assignments: rows, task: task(), at: "2026-12-13T19:00:30.000Z" });
+  const row = closed.assignments[0];
+  assert(row.organised === "- 3 منشورات", `organised was ${JSON.stringify(row.organised)}`);
+  assert(row.did === "خطة الشهر جاهزة.", `did was ${JSON.stringify(row.did)}`);
+  assert(row.status === "done", `wrong desk status: ${row.status}`);
+  assert(row.finishedAt === "2026-12-13T19:00:30.000Z", "the desk has no finish time");
+  // The clock starts when the desk began its part (19:00:20), not when the
+  // order was placed, so the number answers "how long did this take".
+  assert(row.durationMs === 10000, `wrong duration: ${row.durationMs}`);
+  assert(row.reviewNote === null, "an approved delivery carries a refusal note");
+
+  const held = applyTaskToDaybook({
+    order,
+    assignments: rows,
+    task: task({
+      status: "held",
+      review: { verdict: "revise", findings: [{ code: "missing_price", note: "الطلب فيه سعر والتسليم مفيهوش رقم." }], line: "ليلى وقفت التسليم." },
+    }),
+    at: "2026-12-13T19:00:30.000Z",
+  });
+  assert(held.assignments[0].reviewNote?.includes("سعر"), "a held desk does not carry the reviewer's reason");
+  assert(held.assignments[0].status === "held", `a refused desk was reported as ${held.assignments[0].status}`);
+  assert(held.order.status === "held", "the order did not follow the desk");
+});
+
+Deno.test("a desk that never answered is not given work it did not do", () => {
+  const rows = assignmentsFromTask({
+    task: task(),
+    company,
+    userId: "user-1",
+    briefFor: () => "بريف",
+    at: "2026-12-13T19:00:00.000Z",
+  });
+  const order = orderFromTask({ task: task(), company, userId: "user-1", at: "2026-12-13T19:00:00.000Z" });
+  const closed = applyTaskToDaybook({ order, assignments: rows, task: task({ work: [] }), at: "2026-12-13T19:00:30.000Z" });
+  assert(closed.assignments[0].did === "", "work appeared for a desk that never answered");
+  assert(closed.assignments[0].status === "queued", "a silent desk was reported as done");
+});
+
+Deno.test("the whole day reads as one line, then the orders, then the desks that did nothing", () => {
+  const order = orderFromTask({ task: task(), company, userId: "user-1", at: "2026-12-13T19:00:00.000Z" });
+  const rows = applyTaskToDaybook({
+    order,
+    assignments: assignmentsFromTask({ task: task(), company, userId: "user-1", briefFor: () => "بريف", at: "2026-12-13T19:00:00.000Z" }),
+    task: task(),
+    at: "2026-12-13T19:00:30.000Z",
+  }).assignments;
+
+  const view = buildDayView({
+    day: "2026-12-13",
+    orders: [order],
+    assignments: rows,
+    departments: company.departments.map((department) => ({ key: department.key, name: department.name })),
+  });
+  assert(view.headline === "النهاردة 1 أمر، 1 خلص.", `wrong headline: ${view.headline}`);
+  assert(view.orders.length === 1, "the order is missing");
+  assert(view.orders[0].time === "21:00", `the order has no local time: ${view.orders[0].time}`);
+  assert(view.orders[0].desks.length === 1, "the desk is missing from the order");
+  assert(view.idleDesks.length === 8, `expected eight idle desks, got ${view.idleDesks.length}`);
+  assert(!view.idleDesks.some((desk) => desk.key === "marketing"), "a busy desk was reported as idle");
+});
+
+Deno.test("a day with nothing in it says so in one line", () => {
+  const view = buildDayView({ day: "2026-12-13", orders: [], assignments: [], departments: company.departments });
+  assert(view.headline === "النهاردة مفيش شغل في الشركة.", `wrong headline: ${view.headline}`);
+  assert(view.orders.length === 0, "an empty day has orders");
+  assert(view.idleDesks.length === 9, "an empty day should name every desk as idle");
+  assert(headlineFor({ orders: 2, done: 1, held: 1, running: 0, waiting: 0 }) === "النهاردة 2 أوامر، 1 خلص، 1 متوقف.", "the headline loses a state");
+});

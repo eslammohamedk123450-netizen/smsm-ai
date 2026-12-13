@@ -41,8 +41,43 @@ export function partObjective(company: Company, departmentKey: DepartmentKey, ob
     `شغلك: ${department.owns}`,
     `شخصيتك: ${department.persona}`,
     `المهمة اللي جاية من ${company.manager.name}: ${objective.trim()}`,
-    "اكتب الجزء اللي يخص قسمك بس، جاهز للتسليم. متكتبش عن شغل قسم تاني، ومتقولش إن المهمة كلها خلصت.",
+    "اكتب الجزء اللي يخص قسمك بس. متكتبش عن شغل قسم تاني، ومتقولش إن المهمة كلها خلصت.",
+    "اكتب ردك في جزئين وبالترتيب:",
+    "الخطة: 3 سطور بالكتير، إنت ناوي تعمل إيه في الجزء اللي يخصك.",
+    "الشغل: الجزء الجاهز للتسليم نفسه.",
   ].join("\n");
+}
+
+const PLAN_LABEL = /^\s*الخطة\s*:?\s*/;
+const WORK_LABEL = /^\s*الشغل\s*:?\s*/;
+
+/**
+ * A department's reply carries its plan and its work, so the day book can show
+ * the two apart instead of guessing which sentence was which. A reply written
+ * without the labels is all work and no plan: nothing is invented to fill the
+ * plan column.
+ */
+export function splitReply(content: string): { organised: string | null; did: string } {
+  const text = (content ?? "").replace(/\r\n/g, "\n").trim();
+  if (!text) return { organised: null, did: "" };
+  const lines = text.split("\n");
+  const planAt = lines.findIndex((line) => PLAN_LABEL.test(line));
+  const workAt = lines.findIndex((line) => WORK_LABEL.test(line));
+
+  if (workAt === -1) {
+    if (planAt === -1) return { organised: null, did: text };
+    const plan = lines[planAt].replace(PLAN_LABEL, "") + "\n" + lines.slice(planAt + 1).join("\n");
+    return { organised: plan.trim() || null, did: "" };
+  }
+
+  const before = planAt !== -1 && planAt < workAt
+    ? [lines[planAt].replace(PLAN_LABEL, ""), ...lines.slice(planAt + 1, workAt)]
+    : [];
+  const work = [lines[workAt].replace(WORK_LABEL, ""), ...lines.slice(workAt + 1)];
+  return {
+    organised: before.join("\n").trim() || null,
+    did: work.join("\n").trim(),
+  };
 }
 
 /** Every part has reached a terminal state, so the task can be closed. */
