@@ -9,6 +9,7 @@ import { DOCUMENT_SKILLS } from "./families/documents.ts";
 import { READING_SKILLS } from "./families/reading.ts";
 import { CV_SKILLS } from "./families/cv.ts";
 import { STUDY_SKILLS } from "./families/study.ts";
+import { COURSE_SKILLS } from "./families/courses.ts";
 import { RESEARCH_SKILLS } from "./families/research.ts";
 import { VOICE_SKILLS } from "./families/voice.ts";
 import { DESIGN_SKILLS, DESIGN_CATALOG_ONLY } from "./families/design.ts";
@@ -28,6 +29,7 @@ const FAMILIES: SkillSpec[][] = [
   READING_SKILLS,
   CV_SKILLS,
   STUDY_SKILLS,
+  COURSE_SKILLS,
   RESEARCH_SKILLS,
   VOICE_SKILLS,
   DESIGN_SKILLS,

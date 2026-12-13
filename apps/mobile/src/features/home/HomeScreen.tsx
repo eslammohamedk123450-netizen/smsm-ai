@@ -17,6 +17,7 @@ type HomeItem =
   | { kind: "task"; id: string; title: string; updatedAt: string; task: TaskHistoryItem };
 
 const SHORTCUTS = [
+  { key: "courses", icon: "school-outline" as const, ar: "الكورسات", en: "Courses", route: "/courses" },
   { key: "library", icon: "library-outline" as const, ar: "المكتبة", en: "Library", route: "/media" },
   { key: "studio", icon: "sparkles-outline" as const, ar: "الاستوديو", en: "Studio", route: "/studio" },
   { key: "projects", icon: "folder-outline" as const, ar: "المشاريع", en: "Projects", route: "/projects" },
