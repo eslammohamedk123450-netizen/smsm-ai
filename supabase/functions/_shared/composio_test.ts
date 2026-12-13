@@ -182,3 +182,13 @@ Deno.test("a refused call says which call broke, as a field not a sentence", asy
   if (refused.call !== "POST /v3.1/tools/execute/GMAIL_FETCH_EMAILS") throw new Error(`wrong call: ${refused.call}`);
   if (!refused.reason.includes("Invalid arguments")) throw new Error(`wrong reason: ${refused.reason}`);
 });
+
+Deno.test("a request to draft mail is a write request, not a conversation", () => {
+  // The exact sentence that produced no tool call at all on 13 Dec: connector_status null, zero steps.
+  const asked = detectComposioToolkitRequest("اعمل مسودة إيميل لنفسي عنوانها تجربة سولينا ومكتوب فيها: دي مسودة اختبار، مش هتبعت");
+  if (!asked || asked.toolkit !== "gmail" || asked.intent !== "write") throw new Error(`a draft request was not a gmail write: ${JSON.stringify(asked)}`);
+  const read = detectComposioToolkitRequest("هاتلي آخر إيميل وصلني");
+  if (!read || read.toolkit !== "gmail" || read.intent !== "read") throw new Error(`a read request changed intent: ${JSON.stringify(read)}`);
+  const plain = detectComposioToolkitRequest("اعمل مسودة في دفتر");
+  if (plain !== null) throw new Error(`a draft outside a connected app became a connector call: ${JSON.stringify(plain)}`);
+});
