@@ -10,6 +10,7 @@ import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureConte
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
 import { buildSulyIdentityContext, getIdentityAnswer, getSulyProductAnswer, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
+import { asksForSensitivePaste, findUnrunActionClaim, sensitivePasteReply, unrunActionReply } from "../_shared/action_claims.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks } from "../_shared/user_identity.ts";
 import { loadAgentPersona, loadGoalsForPrompt } from "../_shared/goals.ts";
@@ -5396,6 +5397,31 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       ? { ...selected, inputTokens: plannerInputTokens + summarizerInputTokens, outputTokens: plannerOutputTokens + summarizerOutputTokens }
       : null;
     content = guardFileClaims(content, producedFiles, latestUserMessage).text;
+    // A reply may not ask him to paste a secret or read his mail, and it may not say a thing
+    // happened when no tool ran this turn. Same two checks the live router carried.
+    if (asksForSensitivePaste(content)) {
+      content = sensitivePasteReply();
+      void recordTurnFailure({
+        requestId: billingTaskId,
+        step: "serve",
+        reason: "asked_for_secrets",
+        modelIdentifier: summarizerCandidateUsed?.model.model_identifier ?? "",
+        detail: "reply asked him to paste a secret or his mail",
+      });
+    }
+    if (agentEvidence.length === 0) {
+      const unrunClaim = findUnrunActionClaim(content);
+      if (unrunClaim) {
+        content = unrunActionReply();
+        void recordTurnFailure({
+          requestId: billingTaskId,
+          step: "serve",
+          reason: "unrun_action_claim",
+          modelIdentifier: summarizerCandidateUsed?.model.model_identifier ?? "",
+          detail: `claim:${unrunClaim.phrase}`.slice(0, 200),
+        });
+      }
+    }
     // The hard filter, after every other rewrite: a reply that names a model or the company that
     // made it loses those sentences here, and an answer that was only about the model becomes the
     // identity answer instead of a redaction.
@@ -6190,6 +6216,29 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       ask: (instruction) => askPlainly([winner], instruction),
     });
     content = refusal.text;
+    // Plain chat has no tools at all, so it is the path where a reply can claim work that never ran
+    // or ask him to paste a secret. Same two checks, ungated: there is no evidence here to gate on.
+    if (asksForSensitivePaste(content)) {
+      content = sensitivePasteReply();
+      void recordTurnFailure({
+        requestId: billingTaskId,
+        step: "serve",
+        reason: "asked_for_secrets",
+        modelIdentifier: winner.model.model_identifier,
+        detail: "reply asked him to paste a secret or his mail",
+      });
+    }
+    const plainUnrunClaim = findUnrunActionClaim(content);
+    if (plainUnrunClaim) {
+      content = unrunActionReply();
+      void recordTurnFailure({
+        requestId: billingTaskId,
+        step: "serve",
+        reason: "unrun_action_claim",
+        modelIdentifier: winner.model.model_identifier,
+        detail: `claim:${plainUnrunClaim.phrase}`.slice(0, 200),
+      });
+    }
     if (refusal.outcome) {
       void recordTurnFailure({
         requestId: billingTaskId,
