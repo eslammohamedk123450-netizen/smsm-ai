@@ -4,7 +4,7 @@ import { enqueueAgentTask, finishAgentTask } from "../_shared/agent_task_queue.t
 import { readBrainTaskPayload } from "../_shared/brain_task_payload.ts";
 import { settleTerminalAgentTaskUsage, type AgentSettlementClient, type TerminalAgentTaskStatus } from "../_shared/agent_usage_settlement.ts";
 import { buildUserTaskPrompt, readUserTaskPayload, taskReportSummary } from "../_shared/user_task_prompt.ts";
-import { deliverMessage, deliverTaskReport } from "../_shared/telegram_delivery.ts";
+import { deliverMessage, deliverTaskReport, type TelegramDeliveryClient } from "../_shared/telegram_delivery.ts";
 import {
   buildAlertText,
   buildPauseText,
@@ -621,7 +621,7 @@ Deno.serve(async (req: Request) => {
           userId: row.user_id,
           now,
           buildReport: async () => buildDailyReport(await readDaybook(admin, { company, userId: row.user_id, day }), { spend }),
-          telegram: (input) => deliverMessage({ supabase: admin, botToken }, input),
+          telegram: (input) => deliverMessage({ supabase: admin as unknown as TelegramDeliveryClient, botToken }, input),
         });
         if (!result.sent) console.info("Company report not sent:", result.reason);
       }

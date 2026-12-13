@@ -4072,11 +4072,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // message, so the memory block appended for the answer model never reached the decision
         // that asks the person to repeat themselves. Carried here instead, at step 0, in the same
         // words the answer model gets.
-        ...(step === 0 && memoryState.memories.length > 0
+        ...(step === 0 && accountMemories.length > 0
           ? [
             [
               "Things this person told you before, in their own words. When their request refers to something they told you earlier, the answer is here: use it, and do not ask them to repeat what they already said.",
-              ...memoryState.memories.map((memory, index) => `${index + 1}. ${memory}`),
+              ...accountMemories.map((memory, index) => `${index + 1}. ${memory.content}`),
             ].join("\n"),
           ]
           : []),

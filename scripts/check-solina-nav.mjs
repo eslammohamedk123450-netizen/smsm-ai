@@ -71,6 +71,7 @@ if (canonItems.links !== 4 || canonItems.buttons !== 1)
 // asserted by name, against the list the reader actually has to be able to reach.
 const BAR = ['/logins/', '/people/', '/invites/', '/'];      // the four destinations, in bar order
 const SHEET = [
+  ['/company/', 'الشركة'],
   ['/tasks/', 'المهام'],
   ['/goals/', 'أهدافي'],
   ['/memory/', 'ذاكرة سولينا'],
