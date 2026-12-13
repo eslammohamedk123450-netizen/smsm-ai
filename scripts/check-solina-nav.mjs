@@ -88,12 +88,18 @@ if (!/data-act="signout"/.test(canonSheet))
 // The forwarders are not pages: they take a minted token and send the reader on.
 const FORWARDERS = new Set(['invite', 'vault', 'vault-permission']);
 // Pages that are reached from outside the app and carry their own single-purpose design:
-// /connect/ is the device pairing screen, /link/ is the Telegram link landing page, /privacy/ and
+// /connect/ is the device pairing screen, /link/ is the Telegram link landing page, /vault-handoff/ is
+// opened by whoever was handed a one-time key and is not signed in at all, /privacy/ and
 // /terms/ are read before signing in, /work/ is the public showcase with its own header and its own
 // way in. None of them carries the drawer, and each is named here so the exception is a decision.
-// /vault-handoff/ is opened by whoever was handed a one-time key and is not signed in at all, so it
-// carries its own single-purpose design and no drawer.
+//
+// One page is standalone and still carries the drawer: /vault-handoff/ is opened by whoever was handed
+// a one-time key, so it looks like the site, but it is deliberately not a row in the drawer - a menu
+// entry that lands everyone else on "this link is incomplete" is a dead end. Its drawer is still
+// checked against the canonical one below; only the row requirement is waived.
 const STANDALONE = new Set(['connect', 'link', 'privacy', 'terms', 'work', 'vault-handoff']);
+// Standalone pages that carry the canonical drawer and are checked for it, but have no row of their own.
+const DRAWER_WITHOUT_ROW = new Set(['vault-handoff']);
 
 // The door. / is where a stranger lands and where the sign-in redirect returns, so it carries the
 // chrome, but it is not somewhere the drawer sends the reader.
@@ -143,7 +149,16 @@ for (const page of pages(ROOT)) {
     continue;
   }
   if (FORWARDERS.has(top)) { console.log(`skip ${relative('.', page)} (forwarder)`); continue; }
-  if (STANDALONE.has(top)) { console.log(`skip ${relative('.', page)} (standalone page)`); continue; }
+  if (STANDALONE.has(top)) {
+    const html = readFileSync(page, 'utf8');
+    const psheet = sliceDiv(html, '<div class="sheet"');
+    if (!DRAWER_WITHOUT_ROW.has(top) || !psheet) { console.log(`skip ${relative('.', page)} (standalone page)`); continue; }
+    const where = relative('.', page);
+    if (/<nav id="nav"/.test(html)) { bad++; console.log(`FAIL ${where}\n  - still carries the old bottom bar`); continue; }
+    if (norm(psheet) !== norm(canonSheet)) { bad++; console.log(`FAIL ${where}\n  - drawer differs from the canonical drawer`); continue; }
+    console.log(`ok   ${where} (standalone, canonical drawer, no row)`);
+    continue;
+  }
   const html = readFileSync(page, 'utf8');
   const where = relative('.', page);
   const psheet = sliceDiv(html, '<div class="sheet"');

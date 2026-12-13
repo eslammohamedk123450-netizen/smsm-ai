@@ -8,71 +8,153 @@
 <!--
   The page a person opens to receive a key somebody deposited for them.
 
-  Why it exists: the vault mints a single-use handoff token (32 bytes, one open, sixty minutes) and
-  the only way to hand it over used to be a message carrying the token itself, which is exactly what
-  must not happen. This page turns the token into a link, and the key is shown once, here, to whoever
-  holds the link.
+  Why it exists: the vault mints a single-use handoff token (32 bytes, one open, sixty minutes) and the
+  only way to hand it over used to be a message carrying the token itself, which is exactly what must
+  not happen. This page turns the token into a link, and the key is shown once, here, to whoever holds
+  it.
 
   The two functions it calls are the only ones in the vault family that answer without a session,
   because the recipient is by definition not the account holder: suly_vault_preview_handoff says what
-  the link is for and whether it is still good, and suly_vault_open_handoff spends it. Preview is
-  safe to call on load; open is only called from a press, because it cannot be undone.
+  the link is for and whether it is still good, and suly_vault_open_handoff spends it. Preview is safe
+  to call on load; open is only called from a press, because it cannot be undone.
 
-  The token never stays in the address bar: it is moved into the fragment before anything else runs,
-  and the fragment is not sent in a request line or written to a server log.
+  The token never stays in the address bar: it moves into the fragment before anything else runs, and a
+  fragment is not sent in a request line or written to a server log.
+
+  It carries the canonical drawer so it looks like the rest of the site, and it is deliberately not a
+  row in that drawer: a menu entry that lands everyone else on "this link is incomplete" is a dead end
+  in the menu. The checker names it as standalone for that reason.
 -->
 <style>
-  :root { --blue:#2563eb; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --warn:#b45309; }
-  * { box-sizing: border-box; }
-  body {
-    margin:0; min-height:100vh;
-    font-family:"Segoe UI","Noto Kufi Arabic","Tahoma",system-ui,-apple-system,sans-serif;
-    color:var(--ink); background:linear-gradient(180deg,#e8f1ff 0%,#f7faff 45%,#fff 100%);
-    display:flex; align-items:center; justify-content:center; padding:32px 16px;
-  }
-  .card { width:100%; max-width:520px; background:#fff; border:1px solid var(--line); border-radius:18px;
-          padding:30px 26px; box-shadow:0 18px 40px -28px rgba(15,23,42,.35); }
-  .brand { display:flex; align-items:center; gap:10px; margin-bottom:22px; }
-  .mark { width:34px; height:34px; display:block; }
-  .name { font-weight:700; font-size:17px; }
-  h1 { font-size:20px; margin:0 0 10px; line-height:1.5; }
-  p { margin:0 0 12px; color:var(--muted); line-height:1.75; font-size:15px; }
-  .state { margin-top:6px; padding:14px 16px; border-radius:12px; font-size:15px; line-height:1.7; }
-  .state.work { background:#eff6ff; color:#1e3a8a; }
-  .state.bad { background:#fff7ed; color:var(--warn); }
-  .state.good { background:#ecfdf5; color:#065f46; }
-  .facts { margin:14px 0 0; font-size:14px; color:var(--muted); line-height:1.9; }
-  .facts b { color:var(--ink); font-weight:600; }
-  button.go {
-    width:100%; margin-top:18px; border:0; border-radius:12px; background:var(--blue); color:#fff;
-    font:600 15px/1 "Segoe UI","Noto Kufi Arabic",Tahoma,system-ui,sans-serif; padding:15px 18px; cursor:pointer;
-  }
-  button.go[disabled] { opacity:.55; cursor:default; }
-  .keybox { margin-top:16px; border:1px solid var(--line); border-radius:12px; background:#f8fafc; padding:14px 16px; }
-  .keybox .label { font-size:13px; color:var(--muted); margin-bottom:8px; }
-  .keybox .value {
-    font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:14px; line-height:1.7;
-    color:var(--ink); word-break:break-all; direction:ltr; text-align:left; white-space:pre-wrap;
-  }
-  .keybox button {
-    margin-top:12px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink);
-    font:500 13px/1 "Segoe UI","Noto Kufi Arabic",Tahoma,system-ui,sans-serif; padding:10px 14px; cursor:pointer;
-  }
-  .foot { margin-top:20px; font-size:13px; color:#94a3b8; line-height:1.8; }
+:root{--bg:#FCFCF9; --ink:#3A3230; --ink2:#8B8885; --chev:#6E6A67;
+  --line:rgba(58,50,48,.10);
+  --nav:#4D3433; --nav-on:#5C403E; --nav-ic:#B9A6A3; --nav-ic-on:#F3EAE8;
+  --wa:#2BE353; --tg:#3AABE1;
+  --pad:20px; --icon:30px;}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{font-family:'PlexAr','Plex',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+  font-size:15px;line-height:1.35;
+  -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;
+  padding-bottom:120px;}
+.wrap{max-width:560px;margin:0 auto}
+header{position:sticky;top:0;z-index:20;background:var(--bg);
+  height:52px;display:flex;align-items:center;justify-content:center;}
+header .brand{display:inline-flex;align-items:center;gap:7px;font-family:'Plex','PlexAr',sans-serif;font-size:18px;font-weight:500;letter-spacing:.1px}
+header .brandmark{width:20px;height:20px;display:block;flex:0 0 auto}
+header .dots{position:absolute;right:16px;top:50%;transform:translateY(-50%);
+  display:flex;gap:3.5px;align-items:center;padding:8px;
+  background:none;border:0;cursor:pointer;}
+.sec{margin-top:60px}
+.row{position:relative;display:flex;align-items:center;gap:11px;
+  padding:15px var(--pad);min-height:60px;}
+.row::before{content:"";position:absolute;top:0;left:var(--pad);right:var(--pad);
+  border-top:1px dotted var(--line);}
+.row:first-of-type::before{display:none}
+button.row{width:100%;font:inherit;text-align:left;background:none;border:0;cursor:pointer}
+a.row{color:inherit;text-decoration:none}
+.t{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:0;text-align:left}
+.t .k{font-size:12px;font-weight:500;color:var(--ink);line-height:1.28;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.t .v{font-size:11px;font-weight:400;color:var(--ink2);line-height:1.3;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pill{flex:0 0 auto;font-family:'PlexAr',sans-serif;font-size:12px;font-weight:500;
+  color:var(--ink);background:#fff;border:1px solid rgba(58,50,48,.10);
+  border-radius:10px;padding:9px 8px;line-height:1.15;cursor:pointer;}
+.lead{font-size:12.5px;color:var(--ink2);margin:0 0 18px;padding:0 var(--pad);line-height:1.75;text-align:left}
+.fineprint{font-size:11px;color:var(--ink2);margin:14px 0 0;padding:0 var(--pad);line-height:1.7;text-align:left}
+.panel{display:flex;align-items:center;justify-content:flex-end;gap:18px;flex-wrap:wrap;
+  padding:0 var(--pad) 12px 60px;}
+.act{display:flex;justify-content:flex-end;padding:20px var(--pad) 0}
+.sec{scroll-margin-top:72px}
+.wrap{max-width:640px}
+header{height:60px}
+header .brand{font-size:19px}
+body{padding-top:20px;padding-bottom:150px;font-size:16px}
+.sec{margin-top:60px}
+.row{padding:16px var(--pad)}
+.t .k{font-size:13px}
+.t .v{font-size:12px}
+.row{transition:background .12s ease}
+.sheet{position:fixed;inset:0;z-index:35;background:rgba(58,50,48,.26);display:flex;align-items:stretch;justify-content:flex-start}
+.sheet[hidden]{display:none}
+.sheet-card{width:min(82vw,320px);max-width:none;height:100%;display:flex;flex-direction:column;overflow:hidden;background:var(--bg);border-radius:0;padding:10px 0 18px;box-shadow:-14px 0 34px rgba(58,50,48,.18);animation:drawer .16s ease-out}
+.sheet-card button.row{width:100%;background:none;border:0;font:inherit;text-align:right;cursor:pointer;color:var(--ink)}
+.sheet-scroll{flex:1 1 auto;overflow-y:auto}
+.sheet-foot{flex:none;border-top:1px solid rgba(58,50,48,.08);background:inherit}
+.sheet-sep{height:1px;background:rgba(58,50,48,.08);margin:10px 20px}
+.sheet-title{font-size:11px;color:var(--ink2);padding:12px var(--pad) 6px;text-align:right}
+/* The card itself, on the app's own ground. */
+.card { max-width: 480px; margin: 18px auto 0; background: #fff; border: 1px solid var(--line);
+        border-radius: 18px; padding: 24px 20px; box-shadow: 0 18px 40px -30px rgba(58,50,48,.35); }
+.card h1 { font-size: 19px; margin: 0 0 8px; line-height: 1.5; }
+.card p { margin: 0 0 10px; color: var(--ink2); line-height: 1.8; font-size: 14px; }
+.state { margin-top: 6px; padding: 13px 15px; border-radius: 12px; font-size: 14px; line-height: 1.7; }
+.state.work { background: #f3f6fb; color: #2b3f63; }
+.state.bad { background: #fdf4ec; color: #9a4b12; }
+.state.good { background: #eff7f0; color: #2f5c3a; }
+.facts { margin: 12px 0 0; font-size: 13px; color: var(--ink2); line-height: 1.9; }
+.facts b { color: var(--ink); font-weight: 600; }
+button.go { width: 100%; margin-top: 16px; border: 0; border-radius: 12px; background: var(--nav);
+  color: #fff; font: 600 15px/1 'PlexAr','Plex',-apple-system,sans-serif; padding: 15px 18px; cursor: pointer; }
+button.go[disabled] { opacity: .55; cursor: default; }
+.keybox { margin-top: 14px; border: 1px solid var(--line); border-radius: 12px; background: #faf9f7; padding: 14px 15px; }
+.keybox .label { font-size: 12px; color: var(--ink2); margin-bottom: 8px; }
+.keybox .value { font-family: ui-monospace,SFMono-Regular,Menlo,monospace; font-size: 14px; line-height: 1.7;
+  color: var(--ink); word-break: break-all; direction: ltr; text-align: left; white-space: pre-wrap; }
+.keybox button { margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff;
+  color: var(--ink); font: 500 13px/1 'PlexAr','Plex',-apple-system,sans-serif; padding: 10px 14px; cursor: pointer; }
+.foot { margin-top: 18px; font-size: 12.5px; color: var(--ink2); line-height: 1.8; }
 </style>
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#FCFCF9">
 <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 </head>
-<body>
-<main class="card">
-  <div class="brand"><img class="mark" src="/icons/icon-192.png" alt="سولينا" width="34" height="34"><div class="name">سولينا</div></div>
-  <h1>استلام مفتاح</h1>
+<body data-page="vault-handoff">
+<div class="wrap">
+  <header>
+    <span class="brand"><img class="brandmark" src="/icons/icon-192.png" alt="" width="20" height="20">سولينا</span>
+    <button class="dots" id="menuBtn" aria-label="المزيد"><i></i><i></i><i></i></button>
+  </header>
+  <main id="root">
+<section class="card" dir="rtl">
+    <h1>استلام مفتاح</h1>
   <p>اللينك ده بيفتح مفتاح واحد، مرة واحدة بس. لو مش متأكد إنه ليك، اقفل الصفحة ومتفتحوش.</p>
   <div class="state work" id="state" role="status" aria-live="polite">بنجهّز اللينك…</div>
   <div class="facts" id="facts" hidden></div>
   <div id="action"></div>
   <div class="foot" id="foot">المفتاح بيظهر مرة واحدة بس. بعد ما تقفله مش هنقدر نعرضه تاني، ولا حد عندنا يقدر يطلعه.</div>
-</main>
+</section>
+  </main>
+</div>
+<div class="sheet" id="sheet" hidden>
+  <div class="sheet-card" dir="rtl">
+    <div class="sheet-scroll">
+    <div class="sheet-title">القائمة</div>
+    <div class="sheet-title">سولينا</div>
+    <a class="row" href="/connections/" data-page="connections"><span class="t"><span class="k">الاتصالات</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="row" href="/skills/" data-page="skills"><span class="t"><span class="k">المهارات</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="row" href="/memory/" data-page="memory"><span class="t"><span class="k">ذاكرة سولينا</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="row" href="/worklog/" data-page="worklog"><span class="t"><span class="k">سجل الشغل</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="row" href="/logins/" data-page="logins"><span class="t"><span class="k">الخزنة</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <div class="sheet-title">شغلك</div>
+    <a class="row" href="/company/" data-page="company"><span class="t"><span class="k">شركاتي</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="row" href="/tasks/" data-page="tasks"><span class="t"><span class="k">مهامي المجدولة</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="row" href="/goals/" data-page="goals"><span class="t"><span class="k">أهدافي</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <div class="sheet-title">حسابك</div>
+    <a class="row" href="/people/" data-page="people"><span class="t"><span class="k">الناس اللي معاك</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="row" href="/invites/" data-page="invites"><span class="t"><span class="k">الدعوات</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="row" href="/account/" data-page="account"><span class="t"><span class="k">الحساب</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <div class="sheet-sep"></div>
+    <a class="row" href="/contributions/" data-page="contributions"><span class="t"><span class="k">ساهم في التغذية</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    <a class="row" href="/work/" data-page="work"><span class="t"><span class="k">أعمال حقيقية</span></span><svg class="li" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:#6E6A67"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></a>
+    </div>
+    <div class="sheet-foot">
+    <button class="row" data-act="signout"><span class="t"><span class="k">تسجيل الخروج</span></span></button>
+    </div>
+  </div>
+</div>
 <script>
 (function () {
   var CFG = {
@@ -254,6 +336,15 @@
     say('مش قادرين نوصل للسيرفر دلوقتي.', 'bad');
     footEl.textContent = 'اتأكد من النت وحدّث الصفحة. اللينك لسه شغال.';
   });
+})();
+</script>
+<script>
+(function () {
+  var b = document.getElementById('menuBtn'), s = document.getElementById('sheet');
+  if (!b || !s) return;
+  b.addEventListener('click', function (e) { e.stopPropagation(); s.hidden = !s.hidden; });
+  s.addEventListener('click', function (e) { if (e.target === s) s.hidden = true; });
+  document.addEventListener('click', function () { s.hidden = true; });
 })();
 </script>
 </body>
