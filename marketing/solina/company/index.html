@@ -381,15 +381,15 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
 .of-sub2{font-size:12px;color:var(--ink2);margin:0 2px 12px}
 
 .of-office{display:grid;grid-template-columns:1.05fr 24px 1.52fr;gap:5px;direction:ltr;align-items:stretch}
-.of-rooms{display:flex;flex-direction:column;gap:5px;direction:rtl}
+.of-rooms{display:flex;flex-direction:column;gap:5px;direction:rtl;position:relative;z-index:2}
 .of-room{position:relative;background:#F7EDE1;border:1px solid #E6D8C7;border-radius:12px;padding:6px 8px 8px;display:flex;flex-direction:column;align-items:center;gap:1px;flex:1 1 auto;justify-content:flex-start}
 .of-room.of-meet{background:#F9DED4;border-color:#EFC8BA}
 .of-rtitle{font-size:9px;color:#fff;background:var(--nav);border-radius:999px;padding:3px 8px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;margin-bottom:2px}
 .of-rtitle.red{background:#C0392B}
-.of-corr{position:relative;background:#C99A6C;border-radius:10px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:5px;overflow:hidden}
+.of-corr{position:relative;z-index:1;background:#C99A6C;border-radius:10px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:5px;overflow:hidden}
 .of-corr:before{content:'';position:absolute;inset:5px 4px;background:#EBD7BB;border-radius:7px;border:1px solid #DCC4A2}
 .of-mat{position:relative;font-size:8px;color:#8A6A46}
-.of-floor{background:#CFE3C0;border:1px solid #B9D3A7;border-radius:12px;padding:6px 5px 7px;direction:rtl;display:flex;flex-direction:column;gap:6px}
+.of-floor{position:relative;background:#CFE3C0;border:1px solid #B9D3A7;border-radius:12px;padding:6px 5px 7px;direction:rtl;display:flex;flex-direction:column;gap:6px}
 .of-ftitle{align-self:flex-end;font-size:9px;color:#fff;background:#2E7D46;border-radius:999px;padding:3px 9px}
 .of-desks{display:grid;grid-template-columns:1fr 1fr;gap:8px 2px;align-content:start;padding-top:3px}
 
@@ -398,10 +398,10 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
 .of-desk:active{background:rgba(255,255,255,.45)}
 .of-desk.idle{opacity:.5}
 .of-mon{width:44%;height:8px;border-radius:2px;background:#39434E;box-shadow:inset 0 0 0 1.4px #8FC8F0}
-.of-tbl{width:88%;height:14px;border-radius:5px;background:linear-gradient(#EFBA82,#D3924F);border:1px solid #C4854B;display:flex;align-items:center;justify-content:center;margin-top:-1px;box-shadow:0 1px 2px rgba(58,50,48,.12)}
+.of-tbl{width:88%;height:14px;border-radius:5px;background:linear-gradient(#EFBA82,#D3924F);border:1px solid #C4854B;display:flex;align-items:center;justify-content:center;margin-top:-1px;box-shadow:0 1px 2px rgba(58,50,48,.12);flex:0 0 auto}
 .of-plate{font-size:8px;line-height:1;color:#7A4F2A;background:#F6DFC2;border-radius:3px;padding:1.5px 4px;max-width:94%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.of-stat{display:inline-flex;align-items:center;gap:3px;font-size:8px;line-height:1;border-radius:999px;padding:3px 6px;margin-top:2px;white-space:nowrap;max-width:100%;overflow:hidden}
-.of-stat.none{background:#EDE8E1;color:#8B8885;font-size:7px;padding:2px 4px}
+.of-stat{display:inline-flex;align-items:center;gap:3px;font-size:8px;line-height:1;border-radius:999px;padding:3px 6px;margin-top:6px;white-space:nowrap;flex:0 0 auto}
+.of-stat.none{background:#EDE8E1;color:#8B8885;font-size:7.5px;padding:3px 5px;margin-top:6px}
 .of-ic{width:5px;height:5px;border-radius:50%;background:currentColor;display:inline-block;flex:0 0 auto}
 .s-wait{background:#FFEFC2;color:#8A6A16}
 .s-work{background:#D9E9FF;color:#1D5FA8}
@@ -485,6 +485,10 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
 .of-more[open] summary{margin-bottom:5px}
 .of-more[open] summary:after{content:''}
 .of-officer{margin-top:auto;margin-bottom:auto}
+
+/* الأبواب اللي في الصورة اللي وافق عليها: لوحة زرقا على حرف كل أوضة، داخلة على الطرقة */
+.of-door{position:absolute;top:50%;right:-13px;transform:translateY(-50%);width:21px;height:16px;border-radius:5px;background:#9FD0F5;border:1.5px solid #7FB9E8;box-shadow:0 1px 3px rgba(58,50,48,.22);z-index:3}
+.of-floor .of-door{right:auto;left:-13px;top:38px;transform:none}
 
 </style>
 </head>
@@ -878,11 +882,12 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
     var state = today ? (DESK[today.row.status] || DESK.queued) : null;
     return ''
       + '<button class="of-desk' + (idle ? ' idle' : '') + '" data-desk="' + esc(department.key) + '"'
-      + ' aria-label="' + esc(department.name + '، ' + department.agentName + (idle ? '، مفيش شغل النهاردة' : '، ' + state.label)) + '">'
+      + ' aria-label="' + esc(department.name + '، ' + department.agentName + (idle ? '، مفيش شغل النهاردة' : '، ' + state.label)) + '"'
+      + ' title="' + esc(department.name + ' · ' + department.agentName) + '">'
       + '  <span class="of-mon"></span>'
       + '  <span class="of-tbl"><span class="of-plate">' + esc(department.name) + '</span></span>'
       + (idle
-          ? '  <span class="of-stat none">مفيش شغل النهاردة</span>'
+          ? '  <span class="of-stat none">مفيش شغل</span>'
           : '  <span class="of-stat s-' + state.cls + '">' + statusIcon(state.cls) + esc(state.label) + '</span>')
       + '  <span class="of-ava" style="--shirt:' + shirtFor(department.key) + '">'
       + '    <i class="of-hair"></i><i class="of-face"></i><i class="of-body"></i>'
@@ -935,10 +940,10 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
 
       + '<div class="of-office">'
       + '  <div class="of-rooms">'
-      + '    <div class="of-room of-mgr"><span class="of-rtitle">مكتب المدير</span>'
+      + '    <div class="of-room of-mgr"><span class="of-rtitle">مكتب المدير</span><span class="of-door"></span>'
       + officerDesk(company.manager, 'المدير', 'manager')
       + '    </div>'
-      + '    <div class="of-room of-meet"><span class="of-rtitle red">غرفة الاجتماعات</span>'
+      + '    <div class="of-room of-meet"><span class="of-rtitle red">غرفة الاجتماعات</span><span class="of-door"></span>'
       + '      <div class="of-table">'
       + '        <span class="of-chair c1"></span><span class="of-chair c2"></span><span class="of-chair c3"></span>'
       + '        <span class="of-chair c4"></span><span class="of-chair c5"></span><span class="of-chair c6"></span>'
@@ -946,16 +951,16 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       + '      </div>'
       + '      <span class="of-emptynote">المدير بينادي لما يلزم</span>'
       + '    </div>'
-      + '    <div class="of-room"><span class="of-rtitle">المراجعة</span>'
+      + '    <div class="of-room"><span class="of-rtitle">المراجعة</span><span class="of-door"></span>'
       + officerDesk(company.reviewer, 'مراجعة', 'reviewer')
       + '    </div>'
-      + '    <div class="of-room"><span class="of-rtitle">التنسيق</span>'
+      + '    <div class="of-room"><span class="of-rtitle">التنسيق</span><span class="of-door"></span>'
       + officerDesk(company.coordinator, 'تنسيق', 'coordinator')
       + '    </div>'
       + '  </div>'
       + '  <div class="of-corr"><span class="of-mat">المدخل</span></div>'
       + '  <div class="of-floor">'
-      + '    <span class="of-ftitle">أرض الشغل</span>'
+      + '    <span class="of-ftitle">أرض الشغل</span><span class="of-door"></span>'
       + '    <div class="of-desks">' + desks
       + '      <button class="of-desk of-adddesk" id="addDept" aria-label="قسم جديد">'
       + '        <span class="of-plusicon">+</span><span class="of-nm">قسم جديد</span>'
