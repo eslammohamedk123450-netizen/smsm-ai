@@ -7,6 +7,12 @@ import type { DepartmentRunner } from "../_shared/company/handler.ts";
 import { queueCompanyParts } from "../_shared/company/queue.ts";
 import { readDaybook, writeDaybookOrder } from "../_shared/company/daybook_store.ts";
 import { spentToday } from "../_shared/company/spend_store.ts";
+import {
+  createSchedule,
+  listSchedules,
+  resumeScheduleById,
+  stopScheduleById,
+} from "../_shared/company/schedules_store.ts";
 import { supabaseCompanyStore } from "../_shared/company/supabase_store.ts";
 
 /**
@@ -97,6 +103,14 @@ Deno.serve(async (request: Request) => {
             // one company running out does not stop the other.
             spentToday: ({ userId: ownerId, company }) =>
               spentToday(admin, { userId: ownerId, companyId: company.id }),
+            // The company's clock, scoped the same way: his id and the
+            // company's, together, on every read and every stop.
+            schedules: {
+              listSchedules: (ownerId, companyId) => listSchedules(admin, { userId: ownerId, companyId }),
+              createSchedule: (entry) => createSchedule(admin, entry),
+              stopSchedule: (entry) => stopScheduleById(admin, entry),
+              resumeSchedule: (entry) => resumeScheduleById(admin, entry),
+            },
           });
           response = json(result.body, result.status);
         }

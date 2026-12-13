@@ -2,6 +2,8 @@ import { buildDayView } from "./daybook.ts";
 import { handleCompanyRequest } from "./handler.ts";
 import type { CompanyStore, DepartmentRunner } from "./handler.ts";
 import { DEFAULT_DAILY_CAP_CREDITS } from "./spend.ts";
+import { resumeSchedule, stopSchedule } from "./schedules.ts";
+import type { CompanySchedule } from "./schedules.ts";
 import type { Company, CompanyTaskResult } from "./types.ts";
 
 /**
@@ -50,6 +52,43 @@ function memoryStore(): MemoryStore {
     },
   };
   return store;
+}
+
+/** The company's clock, in memory, with the same rules the table enforces. */
+function memorySchedules() {
+  const rows: CompanySchedule[] = [];
+  return {
+    listSchedules: async (_userId: string, companyId: string) => rows.filter((row) => row.companyId === companyId),
+    createSchedule: async (input: { userId: string; companyId: string; objective: string; atTime: string }) => {
+      const row: CompanySchedule = {
+        id: crypto.randomUUID(),
+        companyId: input.companyId,
+        userId: input.userId,
+        objective: input.objective,
+        atTime: input.atTime,
+        timezone: "Africa/Cairo",
+        status: "active",
+        stoppedReason: null,
+        stoppedAt: null,
+        lastRunAt: null,
+        lastTaskId: null,
+        createdAt: "2026-12-13T12:00:00.000Z",
+        updatedAt: "2026-12-13T12:00:00.000Z",
+      };
+      rows.push(row);
+      return row;
+    },
+    stopSchedule: async (input: { userId: string; schedule: CompanySchedule; reason: unknown; at: string }) => {
+      const stopped = stopSchedule(input.schedule, input.reason, input.at);
+      const at = rows.findIndex((row) => row.id === stopped.id);
+      if (at >= 0) rows[at] = stopped;
+      return stopped;
+    },
+    resumeSchedule: async (input: { userId: string; id: string; at: string }) => {
+      const at = rows.findIndex((row) => row.id === input.id);
+      if (at >= 0) rows[at] = resumeSchedule(rows[at], input.at);
+    },
+  };
 }
 
 const runner: DepartmentRunner = async () => ({
@@ -306,4 +345,105 @@ Deno.test("the cap is one company's, so a company at its cap does not stop anoth
 Deno.test("an unknown action is refused", async () => {
   const response = await handleCompanyRequest({ body: { action: "delete" }, userId: "user-1", store: memoryStore(), runDepartment: runner });
   assert(response.status === 400, `expected 400, got ${response.status}`);
+});
+
+Deno.test("a schedule keeps the time he typed, and a time that is not a time is refused", async () => {
+  const store = memoryStore();
+  const company = await createCompany(store);
+  const schedules = memorySchedules();
+
+  const made = await handleCompanyRequest({
+    body: { action: "schedule.create", companyId: company.id, objective: "ابعت تقرير المبيعات", atTime: "8:05 pm" },
+    userId: "user-1",
+    store,
+    runDepartment: runner,
+    schedules,
+  });
+  assert(made.status === 200, `expected 200, got ${made.status}`);
+  assert((made.body.schedule as CompanySchedule).atTime === "20:05", "the time was not stored as a time");
+
+  const bad = await handleCompanyRequest({
+    body: { action: "schedule.create", companyId: company.id, objective: "تقرير", atTime: "بكرة الصبح" },
+    userId: "user-1",
+    store,
+    runDepartment: runner,
+    schedules,
+  });
+  assert(bad.status === 400, `expected 400, got ${bad.status}`);
+  assert(String(bad.body.error).includes("20:00"), "the refusal does not show him the shape of a time");
+});
+
+Deno.test("a schedule cannot be stopped without a reason, and the refusal says so", async () => {
+  const store = memoryStore();
+  const company = await createCompany(store);
+  const schedules = memorySchedules();
+  const made = await handleCompanyRequest({
+    body: { action: "schedule.create", companyId: company.id, objective: "تقرير", atTime: "20:00" },
+    userId: "user-1", store, runDepartment: runner, schedules,
+  });
+  const scheduleId = (made.body.schedule as CompanySchedule).id;
+
+  const refused = await handleCompanyRequest({
+    body: { action: "schedule.stop", companyId: company.id, scheduleId, reason: "   " },
+    userId: "user-1", store, runDepartment: runner, schedules,
+  });
+  assert(refused.status === 400, `a silent stop was accepted: ${refused.status}`);
+  assert(String(refused.body.error).includes("السبب"), "the refusal does not ask for the reason");
+
+  const state = await handleCompanyRequest({
+    body: { action: "state", companyId: company.id }, userId: "user-1", store, runDepartment: runner, schedules,
+  });
+  const row = (state.body.schedules as CompanySchedule[])[0];
+  assert(row.status === "active", "a refused stop stopped the schedule anyway");
+});
+
+Deno.test("a stopped schedule carries the reason, and running again clears it", async () => {
+  const store = memoryStore();
+  const company = await createCompany(store);
+  const schedules = memorySchedules();
+  const made = await handleCompanyRequest({
+    body: { action: "schedule.create", companyId: company.id, objective: "تقرير", atTime: "20:00" },
+    userId: "user-1", store, runDepartment: runner, schedules,
+  });
+  const scheduleId = (made.body.schedule as CompanySchedule).id;
+
+  const stopped = await handleCompanyRequest({
+    body: { action: "schedule.stop", companyId: company.id, scheduleId, reason: "سقف الصرف خلص" },
+    userId: "user-1", store, runDepartment: runner, schedules,
+  });
+  assert(stopped.status === 200, `expected 200, got ${stopped.status}`);
+  assert((stopped.body.schedule as CompanySchedule).stoppedReason === "سقف الصرف خلص", "the reason was lost");
+
+  const resumed = await handleCompanyRequest({
+    body: { action: "schedule.resume", companyId: company.id, scheduleId },
+    userId: "user-1", store, runDepartment: runner, schedules,
+  });
+  assert(resumed.status === 200, `expected 200, got ${resumed.status}`);
+  const state = await handleCompanyRequest({
+    body: { action: "state", companyId: company.id }, userId: "user-1", store, runDepartment: runner, schedules,
+  });
+  const row = (state.body.schedules as CompanySchedule[])[0];
+  assert(row.status === "active" && row.stoppedReason === null, "a restarted schedule still carries its stop");
+});
+
+Deno.test("one company cannot stop the other company's schedule", async () => {
+  const store = memoryStore();
+  const cafe = await createCompany(store, "بيت القهوة", "كافيه");
+  const studio = await createCompany(store, "استوديو نور", "تصميم");
+  const schedules = memorySchedules();
+  const made = await handleCompanyRequest({
+    body: { action: "schedule.create", companyId: cafe.id, objective: "تقرير", atTime: "20:00" },
+    userId: "user-1", store, runDepartment: runner, schedules,
+  });
+  const scheduleId = (made.body.schedule as CompanySchedule).id;
+
+  const crossed = await handleCompanyRequest({
+    body: { action: "schedule.stop", companyId: studio.id, scheduleId, reason: "عايز أوقفه" },
+    userId: "user-1", store, runDepartment: runner, schedules,
+  });
+  assert(crossed.status === 404, `another company's schedule was reachable: ${crossed.status}`);
+  const state = await handleCompanyRequest({
+    body: { action: "state", companyId: cafe.id }, userId: "user-1", store, runDepartment: runner, schedules,
+  });
+  assert((state.body.schedules as CompanySchedule[])[0].status === "active", "the cafe's schedule was stopped from the studio");
 });

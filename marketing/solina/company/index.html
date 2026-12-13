@@ -296,6 +296,21 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
 .co-more summary{font-size:10px;color:var(--chev);cursor:pointer;margin-top:2px}
 .co-review{font-size:11px;color:#8A5316;line-height:1.7;margin:7px 0 0}
 .co-idle{font-size:11px;color:var(--ink2);line-height:1.7;margin:11px 0 0}
+.co-sched{display:grid;gap:6px;border-top:1px solid var(--line);padding-top:11px;margin-top:11px}
+.co-sched:first-of-type{border-top:0;padding-top:0;margin-top:0}
+.co-sched-head{display:flex;align-items:center;gap:8px}
+.co-sched-head b{font-size:13px;direction:ltr;flex:0 0 auto}
+.co-sched-head .co-chip{flex:0 0 auto}
+.co-sched-head .co-text{flex:1 1 auto;margin:0}
+.co-chip.off{background:#FBE9E7;color:#8A2B16}
+.co-chip.on{background:#E8F5EC;color:#1B7F4B}
+.co-sched-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:2px}
+.co-sched-actions .co-btn{padding:7px 12px;font-size:11.5px;margin-top:0}
+.co-stop .co-sched-actions{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center}
+.co-stop .co-btn.co-primary{width:auto}
+.co-stop{display:grid;gap:7px;margin-top:4px;padding:10px;border:1px dashed var(--line);border-radius:12px}
+.co-stop label{font-size:11px;color:var(--ink2)}
+.co-stop input{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;padding:9px 11px;font:inherit;font-size:12px;background:#fff}
 .co-switch{display:grid;gap:9px;margin:0 0 12px}
 .co-switch-head{display:flex;align-items:center;gap:8px}
 .co-switch-head b{font-size:11px;color:var(--ink2);font-weight:600}
@@ -359,6 +374,10 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
     busy: false,
     error: '',
     openPersona: null,
+    // Which schedule's stop form is open. Stopping needs a reason, so the
+    // button opens a field rather than stopping on the first tap.
+    stopOpen: null,
+    schedules: [],
     // true while he is filling the new-company form, so the switcher can be
     // left open underneath instead of the page forgetting where he was.
     creating: false
@@ -671,6 +690,60 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       + '</section>';
   }
 
+  // ---------- the company's clock ----------
+  // A schedule sends on its own, so the two things this section has to make
+  // obvious are when it runs and why it stopped. The reason is never optional:
+  // the field opens before anything stops.
+  function renderSchedules() {
+    var rows = S.schedules.map(function (schedule) {
+      var stopped = schedule.status === 'stopped';
+      var open = S.stopOpen === schedule.id;
+      return ''
+        + '<div class="co-sched">'
+        + '  <div class="co-sched-head">'
+        + '    <b>' + esc(schedule.atTime) + '</b>'
+        + '    <span class="co-chip ' + (stopped ? 'off' : 'on') + '">' + (stopped ? 'متوقف' : 'شغال') + '</span>'
+        + '    <p class="co-text">' + esc(schedule.objective) + '</p>'
+        + '  </div>'
+        + (stopped
+            ? '  <p class="co-review">السبب: ' + esc(schedule.stoppedReason || 'مفيش سبب متسجل') + '</p>'
+            : '')
+        + '  <div class="co-sched-actions">'
+        + (stopped
+            ? '<button class="co-btn" data-resume="' + esc(schedule.id) + '">شغّله تاني</button>'
+            : '<button class="co-btn" data-stop="' + esc(schedule.id) + '">وقّفه</button>')
+        + '  </div>'
+        + (open
+            ? '  <div class="co-stop">'
+              + '    <label for="why">السبب — لازم تكتبه، عشان لما ترجع تلاقي إيه اللي وقّفه</label>'
+              + '    <input id="why" type="text" maxlength="300" placeholder="مثال: مش عايزه يبعت وأنا مسافر">'
+              + '    <div class="co-sched-actions">'
+              + '      <button class="co-btn co-primary" data-confirm-stop="' + esc(schedule.id) + '">أكّد الوقف</button>'
+              + '      <button class="co-btn" data-cancel-stop="1">إلغاء</button>'
+              + '    </div>'
+              + '  </div>'
+            : '')
+        + '</div>';
+    }).join('');
+
+    return ''
+      + '<section class="co-card">'
+      + '  <h2 class="co-h2">التوقيت</h2>'
+      + '  <p class="co-lead">حدد أمر وميعاد، والشركة هتنفذه لوحدها في الوقت ده. تقدر توقفه في أي وقت — والوقف لازم يبقى معاه سبب.</p>'
+      + (S.schedules.length ? rows : '<p class="co-idle">مفيش مواعيد لسه.</p>')
+      + '  <div class="co-sched">'
+      + '    <label class="co-field"><span>الأمر</span>'
+      + '      <input id="schedObj" type="text" maxlength="2000" autocomplete="off" placeholder="مثال: ابعت تقرير المبيعات" value="' + esc(S.newObjective || '') + '">'
+      + '    </label>'
+      + '    <label class="co-field"><span>الساعة</span>'
+      + '      <input id="schedAt" type="time" value="' + esc(S.newAt || '20:00') + '">'
+      + '    </label>'
+      + '    <button class="co-btn co-primary" id="schedAdd">' + (S.busy ? 'بشتغل...' : 'أضف ميعاد') + '</button>'
+      + errorLine()
+      + '  </div>'
+      + '</section>';
+  }
+
   function renderManager() {
     var counts = {};
     var waiting = 0;
@@ -712,8 +785,9 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       + renderSwitcher()
       + renderCompanyHead()
       + renderDay()
-      + renderDepartments(counts)
       + renderComposer()
+      + renderSchedules()
+      + renderDepartments(counts)
       + renderManager()
       + '<section class="co-tasks">' + S.tasks.map(taskCard).join('') + '</section>';
     wire();
@@ -739,6 +813,56 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
     });
     var fresh = document.getElementById('newCompany');
     if (fresh) fresh.onclick = function () { S.creating = true; S.error = ''; render(); };
+
+    document.querySelectorAll('[data-stop]').forEach(function (button) {
+      button.onclick = function () {
+        S.stopOpen = button.getAttribute('data-stop');
+        S.error = '';
+        render();
+        var why = document.getElementById('why');
+        if (why) why.focus();
+      };
+    });
+    document.querySelectorAll('[data-cancel-stop]').forEach(function (button) {
+      button.onclick = function () { S.stopOpen = null; S.error = ''; render(); };
+    });
+    document.querySelectorAll('[data-confirm-stop]').forEach(function (button) {
+      button.onclick = function () {
+        var why = document.getElementById('why');
+        var reason = why ? why.value.trim() : '';
+        if (!reason) { S.error = 'اكتب سبب الوقف الأول.'; render(); return; }
+        S.error = '';
+        setBusy(true);
+        api({ action: 'schedule.stop', companyId: S.company.id, scheduleId: button.getAttribute('data-confirm-stop'), reason: reason })
+          .then(function () { S.stopOpen = null; loadState(S.company.id); })
+          .catch(fail);
+      };
+    });
+    document.querySelectorAll('[data-resume]').forEach(function (button) {
+      button.onclick = function () {
+        S.error = '';
+        setBusy(true);
+        api({ action: 'schedule.resume', companyId: S.company.id, scheduleId: button.getAttribute('data-resume') })
+          .then(function () { loadState(S.company.id); })
+          .catch(fail);
+      };
+    });
+    var addSchedule = document.getElementById('schedAdd');
+    if (addSchedule) addSchedule.onclick = function () {
+      var objectiveBox = document.getElementById('schedObj');
+      var atBox = document.getElementById('schedAt');
+      var objective = objectiveBox ? objectiveBox.value.trim() : '';
+      var atTime = atBox ? atBox.value : '';
+      S.newObjective = objective;
+      S.newAt = atTime;
+      if (!objective) { S.error = 'اكتب الأمر اللي المفروض يتنفذ في الميعاد ده.'; render(); return; }
+      if (!atTime) { S.error = 'حدد الساعة الأول.'; render(); return; }
+      S.error = '';
+      setBusy(true);
+      api({ action: 'schedule.create', companyId: S.company.id, objective: objective, atTime: atTime })
+        .then(function () { S.newObjective = ''; loadState(S.company.id); })
+        .catch(fail);
+    };
 
     var send = document.getElementById('send');
     if (send) send.onclick = function () {
@@ -771,6 +895,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       S.company = data.company || null;
       S.tasks = data.tasks || [];
       S.day = data.day || null;
+      S.schedules = data.schedules || [];
       if (!S.company) S.creating = S.companies.length === 0;
       setBusy(false);
     }).catch(fail);

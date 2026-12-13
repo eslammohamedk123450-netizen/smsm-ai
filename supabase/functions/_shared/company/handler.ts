@@ -26,6 +26,8 @@ import { buildCompany, CompanyInputError } from "./roster.ts";
 import { routeCompanyTask } from "./routing.ts";
 import { runCompanyTask } from "./run.ts";
 import { orderCost, spendRefusal, spendState } from "./spend.ts";
+import { normalizedTime } from "./schedules.ts";
+import type { CompanySchedule } from "./schedules.ts";
 import type { SpendState } from "./spend.ts";
 import type { Company, CompanyTaskResult } from "./types.ts";
 
@@ -57,6 +59,20 @@ export type CompanyQueue = (input: { userId: string; company: Company; task: Com
 /** Writes and reads the day book. In production these are the Supabase tables. */
 export type DaybookWrite = (input: { company: Company; task: CompanyTaskResult; userId: string; at: string }) => Promise<void>;
 export type DaybookRead = (input: { company: Company; userId: string; day?: string }) => Promise<DayBook>;
+
+/** The company's clock: what it has scheduled, and the stop that says why. */
+export type ScheduleStore = {
+  listSchedules(userId: string, companyId: string): Promise<CompanySchedule[]>;
+  createSchedule(input: {
+    userId: string;
+    companyId: string;
+    objective: string;
+    atTime: string;
+    timezone?: string;
+  }): Promise<CompanySchedule>;
+  stopSchedule(input: { userId: string; schedule: CompanySchedule; reason: unknown; at: string }): Promise<CompanySchedule>;
+  resumeSchedule(input: { userId: string; id: string; at: string }): Promise<void>;
+};
 
 /**
  * What this company has spent on his day, in credits. The cap is measured
@@ -90,6 +106,8 @@ export async function handleCompanyRequest(input: {
   readDaybook?: DaybookRead;
   /** Set in production. Absent means nothing has been spent, which is true of a fresh day. */
   spentToday?: SpentToday;
+  /** Set in production and in the preview: the company's schedules. */
+  schedules?: ScheduleStore;
   now?: () => string;
 }): Promise<CompanyResponse> {
   const { body, userId, store, runDepartment } = input;
@@ -123,7 +141,8 @@ export async function handleCompanyRequest(input: {
     const day = input.readDaybook
       ? await input.readDaybook({ company, userId, day: typeof body.day === "string" ? body.day : undefined })
       : null;
-    return { status: 200, body: { company, companies, tasks, day } };
+    const schedules = input.schedules ? await input.schedules.listSchedules(userId, company.id) : [];
+    return { status: 200, body: { company, companies, tasks, day, schedules } };
   }
 
   if (action === "task") {
@@ -205,5 +224,59 @@ export async function handleCompanyRequest(input: {
     return { status: 200, body: { task } };
   }
 
-  return fail(400, "action غير معروف. المتاح: create, companies, state, task.");
+  if (action === "schedule.create") {
+    const company = await store.loadCompany(userId, requestedCompanyId || undefined);
+    if (!company) return fail(409, "اعمل الشركة الأول، وبعدها حدد ميعاد.");
+    if (!input.schedules) return fail(503, "التوقيت مش متاح دلوقتي.");
+    const objective = typeof body.objective === "string" ? body.objective.trim() : "";
+    try {
+      const schedule = await input.schedules.createSchedule({
+        userId,
+        companyId: company.id,
+        objective,
+        // The time he typed is read the way he types it, and a time that is not
+        // a time is refused in his words rather than stored as text.
+        atTime: normalizedTime(String(body.atTime ?? "")),
+      });
+      return { status: 200, body: { schedule } };
+    } catch (error) {
+      if (error instanceof CompanyInputError) return fail(400, error.message);
+      throw error;
+    }
+  }
+
+  if (action === "schedule.stop") {
+    const company = await store.loadCompany(userId, requestedCompanyId || undefined);
+    if (!company || !input.schedules) return fail(409, "مفيش شركة أو مفيش توقيت.");
+    const scheduleId = typeof body.scheduleId === "string" ? body.scheduleId.trim() : "";
+    const list = await input.schedules.listSchedules(userId, company.id);
+    const schedule = list.find((candidate) => candidate.id === scheduleId);
+    if (!schedule) return fail(404, "الميعاد ده مش موجود في الشركة دي.");
+    try {
+      const stopped = await input.schedules.stopSchedule({
+        userId,
+        schedule,
+        reason: body.reason,
+        at: clock(),
+      });
+      return { status: 200, body: { schedule: stopped } };
+    } catch (error) {
+      if (error instanceof CompanyInputError) return fail(400, error.message);
+      throw error;
+    }
+  }
+
+  if (action === "schedule.resume") {
+    const company = await store.loadCompany(userId, requestedCompanyId || undefined);
+    if (!company || !input.schedules) return fail(409, "مفيش شركة أو مفيش توقيت.");
+    const scheduleId = typeof body.scheduleId === "string" ? body.scheduleId.trim() : "";
+    const list = await input.schedules.listSchedules(userId, company.id);
+    if (!list.some((candidate) => candidate.id === scheduleId)) {
+      return fail(404, "الميعاد ده مش موجود في الشركة دي.");
+    }
+    await input.schedules.resumeSchedule({ userId, id: scheduleId, at: clock() });
+    return { status: 200, body: { resumed: scheduleId } };
+  }
+
+  return fail(400, "action غير معروف. المتاح: create, companies, state, task, schedule.create, schedule.stop, schedule.resume.");
 }

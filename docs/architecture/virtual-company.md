@@ -60,7 +60,7 @@ Not real yet, and not hidden behind the page:
   decides: the page puts the objective back in the box for an edit and a resend.
   Automatic revision (only the departments whose part was refused) is the next
   step, and it belongs in `agent_team` where the review rounds live.
-- **The switcher is built but not published.** One row above the org: his
+- **The switcher and the clock are built but not published.** One row above the org: his
   companies as pills, the one he is in marked, and "+ شركة جديدة" opening the
   same create form he already knows with a way back. A person with one company
   sees the same row with one pill, so the screen does not change shape the day
@@ -236,6 +236,14 @@ still cannot leave a schedule silent.
   refusal itself as the reason. That is the one place a company goes quiet and
   says exactly why.
 
+On the page, "التوقيت" sits under the composer: every schedule as a row with its
+time, a running/stopped chip, its objective, and - when it is stopped - the
+reason in the reviewer's amber, because that is the line he needs. "وقّفه" opens
+a field first: nothing stops on a single tap, and the confirm button refuses an
+empty reason in his words. "شغّله تاني" clears the reason, because a running
+schedule has none. Adding one takes an objective and a time, and the time is
+read the way he types it (20:00, 8:05 PM).
+
 ## The shapes
 
     Company  { id, name, field, sector, manager, reviewer, coordinator, departments[9] }
@@ -255,8 +263,11 @@ tool the company does not have is refused before any call is spent.
 
     { action: "create", name, field }              -> { company }
     { action: "companies" }                        -> { companies[] }
-    { action: "state", companyId? }                -> { company | null, companies[], tasks[], day }
+    { action: "state", companyId? }                -> { company | null, companies[], tasks[], day, schedules[] }
     { action: "task", companyId?, objective }      -> { task } | 402 with the refusal
+    { action: "schedule.create", companyId, objective, atTime } -> { schedule }
+    { action: "schedule.stop", companyId, scheduleId, reason }  -> { schedule } | 400 with the refusal
+    { action: "schedule.resume", companyId, scheduleId }        -> { resumed }
 
 `companyId` is optional everywhere: without it the handler opens the company he
 touched last, which is what the page shows today. With it, every read and write

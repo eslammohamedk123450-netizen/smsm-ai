@@ -24,6 +24,8 @@ import {
 } from "../supabase/functions/_shared/company/daybook.ts";
 import type { AssignmentRow, OrderRow } from "../supabase/functions/_shared/company/daybook.ts";
 import { buildDailyReport } from "../supabase/functions/_shared/company/report.ts";
+import { normalizedTime, resumeSchedule, stopSchedule } from "../supabase/functions/_shared/company/schedules.ts";
+import type { CompanySchedule } from "../supabase/functions/_shared/company/schedules.ts";
 import { runCompanyTask } from "../supabase/functions/_shared/company/run.ts";
 import type { CompanyRunDeps } from "../supabase/functions/_shared/company/run.ts";
 import { createMemoryBoard } from "../supabase/functions/_shared/agent_team/board.ts";
@@ -48,6 +50,8 @@ type PreviewWorld = {
 };
 
 const worlds = new Map<string, PreviewWorld>();
+// The company's clock, per company, with the same pure rules the server uses.
+const clocks = new Map<string, CompanySchedule[]>();
 let currentId = "";
 
 function current(): PreviewWorld | null {
@@ -269,7 +273,13 @@ async function api(request: Request): Promise<Response> {
           departments: world.company.departments.map((department) => ({ key: department.key, name: department.name })),
         })
       : null;
-    return json({ company: world?.company ?? null, companies, tasks: world?.tasks ?? [], day });
+    return json({
+      company: world?.company ?? null,
+      companies,
+      tasks: world?.tasks ?? [],
+      day,
+      schedules: world ? clocks.get(world.company.id) ?? [] : [],
+    });
   }
 
   if (body.action === "create") {
@@ -285,6 +295,66 @@ async function api(request: Request): Promise<Response> {
     worlds.set(company.id, { company, tasks: [], orders: [], assignments: [] });
     currentId = company.id;
     return json({ company });
+  }
+
+  if (body.action === "schedule.create") {
+    const world = (typeof body.companyId === "string" && body.companyId ? worlds.get(body.companyId) : current()) ?? null;
+    if (!world) return json({ error: "اعمل الشركة الأول." }, 400);
+    const objective = String(body.objective ?? "").trim();
+    if (!objective) return json({ error: "اكتب الأمر اللي المفروض يتنفذ في الميعاد ده." }, 400);
+    let atTime = "";
+    try {
+      atTime = normalizedTime(String(body.atTime ?? ""));
+    } catch (error) {
+      return json({ error: (error as Error).message }, 400);
+    }
+    const row: CompanySchedule = {
+      id: crypto.randomUUID(),
+      companyId: world.company.id,
+      userId: "preview-user",
+      objective,
+      atTime,
+      timezone: "Africa/Cairo",
+      status: "active",
+      stoppedReason: null,
+      stoppedAt: null,
+      lastRunAt: null,
+      lastTaskId: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const list = clocks.get(world.company.id) ?? [];
+    // Saving the same time and objective twice is one schedule, as the unique
+    // index on the table makes it.
+    const existing = list.findIndex((entry) => entry.atTime === row.atTime && entry.objective === row.objective);
+    if (existing >= 0) list[existing] = { ...row, id: list[existing].id };
+    else list.push(row);
+    clocks.set(world.company.id, list);
+    return json({ schedule: row });
+  }
+
+  if (body.action === "schedule.stop") {
+    const world = (typeof body.companyId === "string" && body.companyId ? worlds.get(body.companyId) : current()) ?? null;
+    const list = world ? clocks.get(world.company.id) ?? [] : [];
+    const at = list.findIndex((entry) => entry.id === body.scheduleId);
+    if (!world || at < 0) return json({ error: "الميعاد ده مش موجود في الشركة دي." }, 404);
+    try {
+      list[at] = stopSchedule(list[at], body.reason, new Date().toISOString());
+    } catch (error) {
+      return json({ error: (error as Error).message }, 400);
+    }
+    clocks.set(world.company.id, list);
+    return json({ schedule: list[at] });
+  }
+
+  if (body.action === "schedule.resume") {
+    const world = (typeof body.companyId === "string" && body.companyId ? worlds.get(body.companyId) : current()) ?? null;
+    const list = world ? clocks.get(world.company.id) ?? [] : [];
+    const at = list.findIndex((entry) => entry.id === body.scheduleId);
+    if (!world || at < 0) return json({ error: "الميعاد ده مش موجود في الشركة دي." }, 404);
+    list[at] = resumeSchedule(list[at], new Date().toISOString());
+    clocks.set(world.company.id, list);
+    return json({ resumed: list[at].id });
   }
 
   if (body.action === "task") {
@@ -339,6 +409,57 @@ async function seed(): Promise<void> {
     worlds.get(cafe.id)?.tasks.unshift(task);
     recordTask(cafe, task);
   }
+  const now = new Date().toISOString();
+  clocks.set(cafe.id, [
+    {
+      id: "sched_cafe_evening",
+      companyId: cafe.id,
+      userId: "preview-user",
+      objective: "ابعت تقرير المبيعات وتكلفة الإعلانات",
+      atTime: "20:00",
+      timezone: "Africa/Cairo",
+      status: "active",
+      stoppedReason: null,
+      stoppedAt: null,
+      lastRunAt: null,
+      lastTaskId: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: "sched_cafe_morning",
+      companyId: cafe.id,
+      userId: "preview-user",
+      objective: "راجع أرقام الإعلانات من امبارح",
+      atTime: "09:00",
+      timezone: "Africa/Cairo",
+      status: "stopped",
+      stoppedReason: "وقفته لأني مش عايز مصاريف إعلانات وأنا مسافر",
+      stoppedAt: now,
+      lastRunAt: null,
+      lastTaskId: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+  ]);
+  clocks.set(studio.id, [
+    {
+      id: "sched_studio_noon",
+      companyId: studio.id,
+      userId: "preview-user",
+      objective: "جهز مسودة عرض للعميل الجديد",
+      atTime: "12:30",
+      timezone: "Africa/Cairo",
+      status: "active",
+      stoppedReason: null,
+      stoppedAt: null,
+      lastRunAt: null,
+      lastTaskId: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+  ]);
+
   for (const objective of ["صمم لوجو وهوية بصرية للعميل الجديد", "اعمل خطة محتوى للحساب"]) {
     const task = await runCompanyTask({ company: studio, objective, userId: "preview-user", deps: previewDeps(studio.name) });
     worlds.get(studio.id)?.tasks.unshift(task);
