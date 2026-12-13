@@ -60,11 +60,13 @@ Not real yet, and not hidden behind the page:
   decides: the page puts the objective back in the box for an edit and a resend.
   Automatic revision (only the departments whose part was refused) is the next
   step, and it belongs in `agent_team` where the review rounds live.
-- **No switcher on the page yet.** The store, the endpoint and the schema hold
-  more than one company per person (`companies`, keyed by its own uuid, with the
-  owner as a column), and `state` returns every company he owns, but the page
-  still opens the last one he touched. Building the switcher is the next visible
-  change, and it waits for him like the rest of the surface.
+- **The switcher is built but not published.** One row above the org: his
+  companies as pills, the one he is in marked, and "+ شركة جديدة" opening the
+  same create form he already knows with a way back. A person with one company
+  sees the same row with one pill, so the screen does not change shape the day
+  he makes a second one. Creating a name he already has switches to that company
+  instead of adding a twin. Screenshots at desktop and mobile went to the owner
+  for review; nothing is on his site.
 - **No teams of people.** No sharing between people, no cross-user review.
 
 ## The departments keep working after the page closes
@@ -312,7 +314,9 @@ the TypeScript type allows.
 ## Looking at it without deploying
 
     deno run --allow-net --allow-read --allow-env scripts/company-preview.ts
-    # http://localhost:8099/company/
+    # http://localhost:8099/company/          the page, with two companies seeded
+    # ?new=1                                  the new-company form, as he reaches it
+    # ?switch=1                               the second company, to see the switcher move
 
 The preview serves the real page and the real modules. It stands in for exactly
 two things that are not running on a laptop: the function host and the model
@@ -320,6 +324,22 @@ behind a department. The department writer in that script is scripted on
 purpose, so what a screenshot shows is the page and the mechanism, not a model's
 prose. `?empty=1` shows the create screen, `?open=<department>` opens a persona,
 `?scroll=<px>` scrolls.
+
+## Proving the schema without a database
+
+`scripts/company-schema-proof.mjs` executes the four company migrations against
+a real Postgres engine (PGlite: Postgres compiled to WebAssembly, in-process) in
+a throwaway database. No server, no connection string, no hosted project, no
+user data - every table lives in memory and dies with the process. It applies
+the migrations, applies them again (idempotent), rolls them back in reverse,
+applies them again, and asserts what reading the SQL cannot: two companies for
+one person insert, the duplicate name is refused, `company_id` is a uuid on
+every child table with a cascade behind it, deleting one company leaves the
+other's rows alone, a day is claimed once, and a schedule cannot be stopped
+without a reason.
+
+    npm install
+    npm run proof:company-schema
 
 ## Tests
 

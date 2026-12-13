@@ -291,6 +291,18 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
 .co-more summary{font-size:10px;color:var(--chev);cursor:pointer;margin-top:2px}
 .co-review{font-size:11px;color:#8A5316;line-height:1.7;margin:7px 0 0}
 .co-idle{font-size:11px;color:var(--ink2);line-height:1.7;margin:11px 0 0}
+.co-switch{display:grid;gap:9px;margin:0 0 12px}
+.co-switch-head{display:flex;align-items:center;gap:8px}
+.co-switch-head b{font-size:11px;color:var(--ink2);font-weight:600}
+.co-tabs{display:flex;gap:7px;overflow-x:auto;padding-bottom:2px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.co-tabs::-webkit-scrollbar{display:none}
+.co-tab{flex:0 0 auto;display:flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;padding:7px 13px;font:inherit;font-size:12px;line-height:1;cursor:pointer;max-width:190px}
+.co-tab span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.co-tab i{width:6px;height:6px;border-radius:999px;background:var(--line);flex:0 0 auto}
+.co-tab.on{border-color:var(--ink);color:var(--ink);font-weight:600}
+.co-tab.on i{background:#1B7F4B}
+.co-tab.new{border-style:dashed;color:var(--ink2)}
+.co-tab:disabled{opacity:.55;cursor:default}
 </style>
 
 </head>
@@ -334,7 +346,18 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
   var root = document.getElementById('root');
   var nav = document.getElementById('nav');
 
-  var S = { company: null, tasks: [], day: null, busy: false, error: '', openPersona: null };
+  var S = {
+    company: null,
+    companies: [],
+    tasks: [],
+    day: null,
+    busy: false,
+    error: '',
+    openPersona: null,
+    // true while he is filling the new-company form, so the switcher can be
+    // left open underneath instead of the page forgetting where he was.
+    creating: false
+  };
 
   function esc(text) {
     return String(text == null ? '' : text)
@@ -393,9 +416,11 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
 
   // ---------- step one: the company ----------
   function renderCreate() {
+    var hasCompanies = S.companies.length > 0;
     root.innerHTML = ''
       + '<section class="co-card">'
-      + '  <h1 class="co-h1">اعمل شركتك</h1>'
+      + (hasCompanies ? '<button class="co-link" id="back">رجوع لشركاتك</button>' : '')
+      + '  <h1 class="co-h1">' + (hasCompanies ? 'شركة جديدة' : 'اعمل شركتك') + '</h1>'
       + '  <p class="co-lead">اكتب اسم الشركة ومجالها. هنطلع تسعة أقسام، كل قسم وكيل بشخصيته، وفوقهم مدير ومراجعة ومنسق.</p>'
       + '  <label class="co-field"><span>اسم الشركة</span>'
       + '    <input id="cname" type="text" autocomplete="off" placeholder="مثال: بيت القهوة" maxlength="80">'
@@ -407,6 +432,8 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       + '  <p class="co-fineprint">تقدر تغيّر الاسم والمجال بعدين، والشغل اللي اتوزع مش بيضيع.</p>'
       + '</section>'
       + errorLine();
+    var back = document.getElementById('back');
+    if (back) back.onclick = function () { S.creating = false; S.error = ''; render(); };
     document.getElementById('create').onclick = function () {
       var name = document.getElementById('cname').value.trim();
       var field = document.getElementById('cfield').value.trim();
@@ -414,12 +441,36 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       S.error = '';
       setBusy(true);
       api({ action: 'create', name: name, field: field }).then(function (data) {
-        S.company = data.company;
+        var made = data.company;
+        S.creating = false;
+        S.company = made;
         S.tasks = [];
         S.day = null;
-        setBusy(false);
+        // The list is re-read rather than appended to: creating a name he
+        // already has updates that company, so the list is the server's to say.
+        loadState(made && made.id ? made.id : '');
       }).catch(fail);
     };
+  }
+
+  // ---------- the companies he has ----------
+  // One row: which company he is in, and the way to another. A person with one
+  // company sees the same row with one pill, because the screen should not
+  // change shape the day he makes a second one.
+  function renderSwitcher() {
+    var tabs = S.companies.map(function (company) {
+      var on = S.company && company.id === S.company.id;
+      return '<button class="co-tab' + (on ? ' on' : '') + '" data-company="' + esc(company.id) + '"'
+        + (on ? ' aria-current="true"' : '') + (S.busy ? ' disabled' : '') + '>'
+        + '<i></i><span>' + esc(company.name) + '</span></button>';
+    }).join('');
+    return ''
+      + '<section class="co-card co-switch">'
+      + '  <div class="co-switch-head"><b>شركاتك</b></div>'
+      + '  <div class="co-tabs">' + tabs
+      + '    <button class="co-tab new" id="newCompany"' + (S.busy ? ' disabled' : '') + '>+ شركة جديدة</button>'
+      + '  </div>'
+      + '</section>';
   }
 
   function errorLine() {
@@ -466,7 +517,6 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       + '      <h1 class="co-h1">' + esc(company.name) + '</h1>'
       + '      <p class="co-lead">' + esc(company.field) + ' · ' + company.departments.length + ' أقسام</p>'
       + '    </div>'
-      + '    <button class="co-link" id="reset">شركة تانية</button>'
       + '  </div>'
       + '  <div class="co-officers">'
       + officerCard('المدير', company.manager)
@@ -647,13 +697,14 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
   }
 
   function render() {
-    if (!S.company) { renderCreate(); return; }
+    if (S.creating || !S.company) { renderCreate(); return; }
     var counts = {};
     S.tasks.forEach(function (task) {
       var owner = task.route.departmentKeys[0];
       if (owner) counts[owner] = (counts[owner] || 0) + 1;
     });
     root.innerHTML = ''
+      + renderSwitcher()
       + renderCompanyHead()
       + renderDay()
       + renderDepartments(counts)
@@ -672,8 +723,17 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
         render();
       };
     });
-    var reset = document.getElementById('reset');
-    if (reset) reset.onclick = function () { S.company = null; S.tasks = []; S.error = ''; render(); };
+    document.querySelectorAll('[data-company]').forEach(function (button) {
+      button.onclick = function () {
+        var id = button.getAttribute('data-company');
+        if (!id || (S.company && S.company.id === id)) return;
+        S.error = '';
+        setBusy(true);
+        loadState(id);
+      };
+    });
+    var fresh = document.getElementById('newCompany');
+    if (fresh) fresh.onclick = function () { S.creating = true; S.error = ''; render(); };
 
     var send = document.getElementById('send');
     if (send) send.onclick = function () {
@@ -682,7 +742,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       if (!objective) { S.error = 'اكتب المهمة الأول.'; render(); return; }
       S.error = '';
       setBusy(true);
-      api({ action: 'task', objective: objective }).then(function (data) {
+      api({ action: 'task', companyId: S.company.id, objective: objective }).then(function (data) {
         S.tasks.unshift(data.task);
         setBusy(false);
       }).catch(fail);
@@ -699,12 +759,14 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
   }
 
   // ---------- boot ----------
-  function loadState() {
+  function loadState(companyId) {
     setBusy(true);
-    api({ action: 'state' }).then(function (data) {
+    api({ action: 'state', companyId: companyId || (S.company && S.company.id) || '' }).then(function (data) {
+      S.companies = data.companies || (data.company ? [data.company] : []);
       S.company = data.company || null;
       S.tasks = data.tasks || [];
       S.day = data.day || null;
+      if (!S.company) S.creating = S.companies.length === 0;
       setBusy(false);
     }).catch(fail);
   }

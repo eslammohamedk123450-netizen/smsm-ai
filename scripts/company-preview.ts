@@ -35,20 +35,34 @@ import type { Company, CompanyTaskResult } from "../supabase/functions/_shared/c
 const PORT = Number(Deno.env.get("PORT") ?? 8099);
 const PAGE = new URL("../marketing/solina/company/index.html", import.meta.url);
 
-const store: {
-  company: Company | null;
+/**
+ * One world per company, because the page now holds more than one. `currentId`
+ * is the one the preview opens in, and the switcher moves it - the same shape
+ * the real endpoint answers with.
+ */
+type PreviewWorld = {
+  company: Company;
   tasks: CompanyTaskResult[];
   orders: OrderRow[];
   assignments: AssignmentRow[];
-} = { company: null, tasks: [], orders: [], assignments: [] };
+};
+
+const worlds = new Map<string, PreviewWorld>();
+let currentId = "";
+
+function current(): PreviewWorld | null {
+  return worlds.get(currentId) ?? null;
+}
 
 /** The preview keeps the day book in memory, with the same pure rules the server uses. */
 function recordTask(company: Company, task: CompanyTaskResult): void {
+  const world = worlds.get(company.id);
+  if (!world) return;
   const at = new Date().toISOString();
-  const existing = store.orders.find((order) => order.id === task.id);
+  const existing = world.orders.find((order) => order.id === task.id);
   const order = existing ?? orderFromTask({ task, company, userId: "preview-user", at });
   const assignments = existing
-    ? store.assignments.filter((row) => row.orderId === task.id)
+    ? world.assignments.filter((row) => row.orderId === task.id)
     : assignmentsFromTask({
         task,
         company,
@@ -57,9 +71,9 @@ function recordTask(company: Company, task: CompanyTaskResult): void {
         at,
       });
   const folded = applyTaskToDaybook({ order, assignments, task, at });
-  store.orders = [...store.orders.filter((row) => row.id !== folded.order.id), folded.order];
-  store.assignments = [
-    ...store.assignments.filter((row) => row.orderId !== folded.order.id),
+  world.orders = [...world.orders.filter((row) => row.id !== folded.order.id), folded.order];
+  world.assignments = [
+    ...world.assignments.filter((row) => row.orderId !== folded.order.id),
     ...folded.assignments,
   ];
 }
@@ -168,7 +182,7 @@ function previewDeps(): CompanyRunDeps {
   };
 }
 
-const SHIM = (empty: boolean, scroll: number, open: string) => `<script>
+const SHIM = (empty: boolean, scroll: number, open: string, fresh: boolean, pick: number) => `<script>
 (function(){
   var realFetch = window.fetch.bind(window);
   var fake = { access_token: 'preview', user: { id: 'preview-user' } };
@@ -209,14 +223,22 @@ const SHIM = (empty: boolean, scroll: number, open: string) => `<script>
       var button = document.querySelector('[data-persona="' + ${JSON.stringify(open)} + '"]');
       if (button) button.click();
     }
+    if (${fresh}) {
+      var freshButton = document.getElementById('newCompany');
+      if (freshButton) freshButton.click();
+    }
+    if (${pick} >= 0) {
+      var pills = document.querySelectorAll('[data-company]');
+      if (pills[${pick}]) pills[${pick}].click();
+    }
   }, 600);
 })();
 </script>
 <span id="preview-badge"></span>`;
 
-async function page(empty: boolean, scroll: number, open: string): Promise<Response> {
+async function page(empty: boolean, scroll: number, open: string, fresh: boolean, pick: number): Promise<Response> {
   const html = await Deno.readTextFile(PAGE);
-  const injected = html.replace("</nav>", "</nav>\n" + SHIM(empty, scroll, open));
+  const injected = html.replace("</nav>", "</nav>\n" + SHIM(empty, scroll, open, fresh, pick));
   return new Response(injected, { headers: { "Content-Type": "text/html; charset=utf-8" } });
 }
 
@@ -227,37 +249,55 @@ async function api(request: Request): Promise<Response> {
     headers: { "Content-Type": "application/json; charset=utf-8" },
   });
 
+  const companies = [...worlds.values()].map((world) => world.company);
+
+  if (body.action === "companies") return json({ companies });
+
   if (body.action === "state") {
-    if (body.empty) return json({ company: null, tasks: [], day: null });
-    const day = store.company
+    if (body.empty) return json({ company: null, companies: [], tasks: [], day: null });
+    const world = (typeof body.companyId === "string" && body.companyId
+      ? worlds.get(body.companyId)
+      : current()) ?? null;
+    if (world) currentId = world.company.id;
+    const day = world
       ? buildDayView({
           day: dayInCairo(new Date().toISOString()),
-          orders: store.orders,
-          assignments: store.assignments,
-          departments: store.company.departments.map((department) => ({ key: department.key, name: department.name })),
+          orders: world.orders,
+          assignments: world.assignments,
+          departments: world.company.departments.map((department) => ({ key: department.key, name: department.name })),
         })
       : null;
-    return json({ company: store.company, tasks: store.tasks, day });
+    return json({ company: world?.company ?? null, companies, tasks: world?.tasks ?? [], day });
   }
 
   if (body.action === "create") {
-    store.company = buildCompany({ name: body.name, field: body.field });
-    store.tasks = [];
-    store.orders = [];
-    store.assignments = [];
-    return json({ company: store.company });
+    const company = buildCompany({ name: body.name, field: body.field });
+    // Creating a name he already has updates that company, as the server does.
+    const existing = companies.find((candidate) => candidate.name === company.name);
+    if (existing) {
+      const world = worlds.get(existing.id);
+      if (world) world.company = { ...company, id: existing.id };
+      currentId = existing.id;
+      return json({ company: worlds.get(existing.id)?.company ?? company });
+    }
+    worlds.set(company.id, { company, tasks: [], orders: [], assignments: [] });
+    currentId = company.id;
+    return json({ company });
   }
 
   if (body.action === "task") {
-    if (!store.company) return json({ error: "اعمل الشركة الأول." }, 400);
+    const world = (typeof body.companyId === "string" && body.companyId
+      ? worlds.get(body.companyId)
+      : current()) ?? null;
+    if (!world) return json({ error: "اعمل الشركة الأول." }, 400);
     const task = await runCompanyTask({
-      company: store.company,
+      company: world.company,
       objective: String(body.objective ?? ""),
       userId: "preview-user",
       deps: previewDeps(),
     });
-    store.tasks.unshift(task);
-    recordTask(store.company, task);
+    world.tasks.unshift(task);
+    recordTask(world.company, task);
     return json({ task });
   }
 
@@ -265,30 +305,42 @@ async function api(request: Request): Promise<Response> {
 }
 
 async function seed(): Promise<void> {
-  store.company = buildCompany({ name: "بيت القهوة", field: "كافيه ومحمصة قهوة" });
+  // Two companies, because the switcher is the point of this screen: one person
+  // with a cafe and a studio, each with its own day.
+  const cafe = buildCompany({ name: "بيت القهوة", field: "كافيه ومحمصة قهوة" });
+  const studio = buildCompany({ name: "استوديو نور", field: "تصميم جرافيك وهوية بصرية" });
+  for (const company of [cafe, studio]) {
+    worlds.set(company.id, { company, tasks: [], orders: [], assignments: [] });
+  }
+  currentId = cafe.id;
+
   // One task in the state the production server returns the moment the parts
   // are queued: the departments are working in the background and the page is
   // free to close.
   const queuedObjective = "جهز خطة تسويق وموقع للمتجر";
-  const queuedRoute = routeCompanyTask(store.company, queuedObjective);
+  const queuedRoute = routeCompanyTask(cafe, queuedObjective);
   const working = queuedTask({
-    company: store.company,
+    company: cafe,
     taskId: "task_preview_queued",
     objective: queuedObjective,
     route: queuedRoute,
     at: new Date().toISOString(),
   });
-  store.tasks.push(working);
-  recordTask(store.company, working);
+  worlds.get(cafe.id)?.tasks.push(working);
+  recordTask(cafe, working);
 
   for (const objective of [
     "اعمل خطة تسويق للشهر الجاي للعرض الجديد",
     "اعمل عرض سعر للباكدج الشهري",
-    "اعمل حاجة كويسة للشركة",
   ]) {
-    const task = await runCompanyTask({ company: store.company, objective, userId: "preview-user", deps: previewDeps() });
-    store.tasks.unshift(task);
-    recordTask(store.company, task);
+    const task = await runCompanyTask({ company: cafe, objective, userId: "preview-user", deps: previewDeps() });
+    worlds.get(cafe.id)?.tasks.unshift(task);
+    recordTask(cafe, task);
+  }
+  for (const objective of ["صمم لوجو وهوية بصرية للعميل الجديد", "اعمل خطة محتوى للحساب"]) {
+    const task = await runCompanyTask({ company: studio, objective, userId: "preview-user", deps: previewDeps() });
+    worlds.get(studio.id)?.tasks.unshift(task);
+    recordTask(studio, task);
   }
 }
 
@@ -302,12 +354,13 @@ Deno.serve({ port: PORT }, async (request) => {
   if (url.pathname === "/company/report/" || url.pathname === "/company/report") {
     // The 8pm message, exactly as it would be sent, so it can be read here
     // before anyone is sent anything.
-    const view = store.company
+    const world = current();
+    const view = world
       ? buildDayView({
           day: dayInCairo(new Date().toISOString()),
-          orders: store.orders,
-          assignments: store.assignments,
-          departments: store.company.departments.map((department) => ({ key: department.key, name: department.name })),
+          orders: world.orders,
+          assignments: world.assignments,
+          departments: world.company.departments.map((department) => ({ key: department.key, name: department.name })),
         })
       : null;
     const report = view ? buildDailyReport(view) : null;
@@ -320,6 +373,8 @@ Deno.serve({ port: PORT }, async (request) => {
       url.searchParams.has("empty"),
       Number(url.searchParams.get("scroll") ?? 0),
       url.searchParams.get("open") ?? "",
+      url.searchParams.has("new"),
+      Number(url.searchParams.get("switch") ?? -1),
     );
   }
   return new Response("not found", { status: 404 });
