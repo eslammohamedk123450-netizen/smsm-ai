@@ -423,29 +423,19 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
   function renderSignIn() {
     nav.hidden = true;
     menuBtn.hidden = true;
-    document.body.classList.add('gate-field');
-    var headerEl = document.querySelector('header');
-    /* inline, not the hidden attribute: a rule on header sets display:flex and beats [hidden] */
-    if (headerEl) { headerEl.hidden = true; headerEl.style.display = 'none'; }
     root.innerHTML =
-      '<section class="sec auth gate">'
-      + '<div class="gatecard" dir="rtl">'
-      + '<div class="gatebrand"><span class="gatemark">S</span><b>Solina</b></div>'
-      + '<h1 class="gatetitle">سجّل دخولك</h1>'
-      + '<p class="gatesent">سولينا مساعدتك الشخصية: بتفتكر اللي بتقوله، وبتخلّص اللي بتطلبه.</p>'
-      + '<ul class="gatepoints">'
-      + '<li>مهامك وأهدافك وذاكرتها عنك، في مكان واحد.</li>'
-      + '<li>بتكلّمها على تليجرام، واللي بتقوله بيوصلك هنا.</li>'
-      + '<li>كل حاجة على حسابك، وتمسحها وقت ما تحب.</li>'
-      + '</ul>'
-      + '<button class="authrow gatebtn" id="googleBtn">'
+      '<section class="sec auth">'
+      + '<p class="whatline" dir="rtl">سولينا مساعدتك الشخصية: بتفتكر اللي بتقوله، وبتخلّص اللي بتطلبه.</p>'
+      + '<p class="lead" dir="rtl">سجّل دخولك عشان تشوف حسابك وبياناتك في سولينا.</p>'
+      + '<button class="row authrow" id="googleBtn">'
       + '<span class="ic google">' + ICONS.brandGG4 + '</span>'
-      + '<span class="k">المتابعة بحساب جوجل</span>'
-      + '</button>'
+      + '<span class="t" dir="rtl"><span class="k">المتابعة بحساب جوجل</span>'
+      + '<span class="v">سجّل دخولك وابدأ</span></span>'
+      + ICONS.chev + '</button>'
       + '<p class="fineprint gateerr" id="signInError" dir="rtl" hidden></p>'
       + '<p class="fineprint" id="inviteNote" dir="rtl" hidden></p>'
-      + '<p class="fineprint gateterms" dir="rtl">بالمتابعة أنت توافق على <a href="/terms/">شروط الاستخدام</a> و<a href="/privacy/">سياسة الخصوصية</a>.</p>'
-      + '</div>'
+      + '<p class="fineprint" dir="rtl">بالمتابعة أنت توافق على <a href="/terms/">شروط الاستخدام</a> و<a href="/privacy/">سياسة الخصوصية</a>.</p>'
+      + '</section>'
       + '<div class="gatefoot" dir="rtl"><a href="/privacy/">سياسة الخصوصية</a><span>·</span><a href="/terms/">شروط الاستخدام</a></div>'
       + '</section>';
     /* Google Identity Services, not a redirect. The page receives an ID token and Supabase turns it
