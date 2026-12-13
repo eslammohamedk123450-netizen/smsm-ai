@@ -183,20 +183,15 @@ function makeHarness(options: {
     return response;
   }
 
-  /** Runs /link and pulls the secret back out of the URL the bot sent. */
+  /**
+   * A link secret, minted the way /link used to mint it.
+   *
+   * /link now tells the person where to get a code, so the URL flow is exercised through the
+   * store directly: the endpoints must keep working for anyone holding an older link.
+   */
   async function startLinking(): Promise<string> {
-    await webhook(
-      telegramUpdate({
-        updateId: 10,
-        text: "/link",
-        chatId: CHAT_ID,
-        userId: TELEGRAM_USER_ID,
-      }),
-    );
-    const text = telegram.lastText;
-    const match = /[?&]t=([a-f0-9]{64})/.exec(text);
-    assert(match, `no link secret in: ${text}`);
-    return match![1];
+    const issued = await store.issueLinkRequest(TELEGRAM_USER_ID, CHAT_ID, 15);
+    return issued.secret;
   }
 
   return {
@@ -268,17 +263,27 @@ Deno.test("a stranger's message is refused, never answered as the account holder
   assertEquals(harness.routerCalls.length, 0);
 });
 
-Deno.test("/link sends a single-use URL and a button to open it", async () => {
+Deno.test("/link says where the code comes from, and the old URL path still works", async () => {
   const harness = makeHarness();
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 9,
+      text: "/link",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+  // The sentence he reads: the site mints a code, he types it here.
+  assertIncludes(harness.telegram.lastText, "solina.suly.cloud");
+  assertIncludes(harness.telegram.lastText, "اعمل كود");
+
+  // The URL flow is still wired for anyone holding an older link, and it still links.
   const secret = await harness.startLinking();
   assertEquals(secret.length, 64);
-  const sent = harness.telegram.sent.at(-1)!;
-  assertIncludes(
-    sent.text,
-    `https://project.supabase.co/functions/v1/telegram-webhook/link?t=${secret}`,
-  );
-  assertEquals(sent.buttons.length, 1);
-  assertIncludes(sent.buttons[0].url, "/link?t=");
+  const response = await harness.completeLink(GOOD_TOKEN, secret);
+  assertEquals(response.status, 200);
+  const body = await response.json() as Record<string, unknown>;
+  assertEquals(body.ok, true);
 });
 
 Deno.test("the linking page is served and carries no secrets from the bot", async () => {
