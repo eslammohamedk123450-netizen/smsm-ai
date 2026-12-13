@@ -919,10 +919,16 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
     }).join('');
 
     var counts = (S.day && S.day.counts) || null;
-    var dayLine = counts
-      ? 'النهاردة: ' + counts.done + ' خلصوا · ' + counts.running + ' بيشتغلوا · ' + counts.waiting + ' مستنيين'
-        + (counts.held ? ' · ' + counts.held + ' متوقف' : '')
-      : 'لسه مفيش شغل النهاردة';
+    /* An order count carries order words: the same sentence the day book's headline reads, built from
+       the STATUS table so the office line and the order rows can never drift apart. */
+    var dayLine = !counts ? 'لسه مفيش شغل النهاردة'
+      : !counts.orders ? 'النهاردة مفيش شغل في الشركة.'
+      : 'النهاردة ' + counts.orders + (counts.orders === 1 ? ' أمر' : ' أوامر')
+        + (counts.done ? '، ' + counts.done + ' ' + STATUS.done.label : '')
+        + (counts.running ? '، ' + counts.running + ' ' + STATUS.working.label : '')
+        + (counts.held ? '، ' + counts.held + ' ' + STATUS.held.label : '')
+        + (counts.waiting ? '، ' + counts.waiting + ' ' + STATUS.triage.label : '')
+        + '.';
     var idleLine = (S.day && S.day.idleDesks && S.day.idleDesks.length)
       ? 'مفيش شغل النهاردة في: ' + S.day.idleDesks.map(function (desk) { return desk.name; }).join('، ')
       : '';
