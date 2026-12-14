@@ -40,13 +40,22 @@ import { createMailApprovals, parseMailCallback } from "./mail-approval.ts";
 import {
   CONNECTOR_APPROVAL_TTL_MS,
   CONNECTOR_DENIED_WORDS,
+  CONNECTOR_DONE_WORDS,
+  CONNECTOR_NOT_RUN_WORDS,
   CONNECTOR_STALE_WORDS,
+  CONNECTOR_UNKNOWN_WORDS,
   connectorApprovalButtons,
   connectorApprovalCard,
   parseConnectorCallback,
   readTypedConnectorDecision,
 } from "./connector-approval.ts";
 import { sendApprovedDraft } from "../_shared/mail_approval_send.ts";
+
+/**
+ * What one answered turn gives back: the words for the chat, and the router's own verdict on the
+ * write the turn carried (null when it was not a connector turn or it did not say).
+ */
+type AnswerOutcome = { text: string; connectorStatus: string | null } | null;
 import {
   fileRefs,
   REF_SCHEME,
@@ -338,7 +347,7 @@ export function createHandler(
       /** The turn the approval is bound to. Reusing it is what keeps the request id the same. */
       reuseUserMessageId?: string | null;
     } = {},
-  ): Promise<string | null> {
+  ): Promise<AnswerOutcome> {
     let conversationId = await ensureConversation(link, chatId, message);
 
     // The insert and the history read run together. The row the insert just wrote is left
@@ -465,6 +474,14 @@ export function createHandler(
       return null;
     }
 
+    // What the caller gets back: the words for the chat, and the router's own verdict on the write
+    // the turn carried. The second half is what the approval card reads, so a refusal can never be
+    // stamped as done just because the call returned.
+    const settled: AnswerOutcome = {
+      text: result.text,
+      connectorStatus: result.connectorStatus ?? null,
+    };
+
     // The final text replaces the painted one with its real formatting; anything past
     // Telegram's limit goes out as its own message, exactly as before.
     const answerText = await deliverFiles(chatId, result.text, link.userId);
@@ -475,9 +492,9 @@ export function createHandler(
     if (result.approval) {
       const card = connectorApprovalCard(delivered, result.approval.preview, result.approval.tool);
       const buttons = connectorApprovalButtons(result.approval.request_id);
-      if (liveMessageId !== null && await telegram.editText(chatId, liveMessageId, card, { markdown: false, buttons })) return result.text;
+      if (liveMessageId !== null && await telegram.editText(chatId, liveMessageId, card, { markdown: false, buttons })) return settled;
       await telegram.sendText(chatId, card, { markdown: false, buttons });
-      return result.text;
+      return settled;
     }
     const chunks = splitMessage(delivered, TELEGRAM_MAX_MESSAGE_CHARS);
     if (
@@ -487,10 +504,10 @@ export function createHandler(
       })
     ) {
       for (const chunk of chunks.slice(1)) await telegram.sendText(chatId, chunk);
-      return result.text;
+      return settled;
     }
     await telegram.sendText(chatId, delivered);
-    return result.text;
+    return settled;
   }
 
   /**
@@ -967,7 +984,7 @@ export function createHandler(
     if (cardMessageId !== null) await telegram.editText(chatId, cardMessageId, "⏳ بنفّذ…", { markdown: false });
     // The same turn, the same text, the same request id: that is what the router's binding checks, and
     // the payload it runs is the one stored on the row, not one rebuilt here.
-    const reply = await answer(link, chatId, telegramUserId, row.originalText, {
+    const outcome = await answer(link, chatId, telegramUserId, row.originalText, {
       approval: {
         requestId: row.requestId,
         originalText: row.originalText,
@@ -976,7 +993,32 @@ export function createHandler(
       },
       reuseUserMessageId: row.userMessageId,
     });
-    if (cardMessageId !== null && !reply) await telegram.editText(chatId, cardMessageId, "✅ اتنفّذ.", { markdown: false });
+    await settleConnectorCard(chatId, cardMessageId, outcome);
+  }
+
+  /**
+   * What the card says once the press has been answered.
+   *
+   * It reads the router's own statement that the tool step completed - the same connector_status
+   * that decides "executed" in the request record - and not "the call came back". Those were one
+   * branch before: a refused press answered 409, answer() returned nothing, and the card was
+   * stamped "اتنفّذ" for a write that never happened. A non-empty reply is not proof either, since
+   * a refusal can come back 200 with a sentence.
+   */
+  async function settleConnectorCard(
+    chatId: number,
+    cardMessageId: number | null,
+    outcome: AnswerOutcome,
+  ): Promise<void> {
+    // A typed «موافق» has no card of ours to rewrite: the answer itself is what he reads.
+    if (cardMessageId === null) return;
+    const status = outcome?.connectorStatus ?? null;
+    const words = status === "executed"
+      ? CONNECTOR_DONE_WORDS
+      : status === null
+        ? CONNECTOR_UNKNOWN_WORDS
+        : CONNECTOR_NOT_RUN_WORDS;
+    await telegram.editText(chatId, cardMessageId, words, { markdown: false });
   }
 
   /**
@@ -1116,7 +1158,7 @@ export function createHandler(
       );
       // He asked for a voice, so the answer he already got is also spoken. The words are the same
       // words: this adds the recording, it does not produce a second answer.
-      if (asked) await sendSpoken(chatId, link, reply);
+      if (asked) await sendSpoken(chatId, link, reply?.text ?? null);
     }
   }
 

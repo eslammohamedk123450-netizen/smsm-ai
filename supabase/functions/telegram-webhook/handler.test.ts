@@ -14,6 +14,11 @@ import {
 } from "./test_support.ts";
 import { OWNED_SENTENCES, PRESSURE_ANSWER } from "../_shared/turn_failure.ts";
 import { NO_TOOL_WORDS } from "../_shared/tool_need.ts";
+import {
+  CONNECTOR_DONE_WORDS,
+  CONNECTOR_NOT_RUN_WORDS,
+  CONNECTOR_UNKNOWN_WORDS,
+} from "./connector-approval.ts";
 
 const USER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const GOOD_TOKEN = "good-user-token";
@@ -1200,6 +1205,53 @@ Deno.test("pressing موافق sends the same turn back with the approval bound 
   assertEquals(call.body.connector_approval_original_text, APPROVED_TEXT);
   assertEquals(call.body.request_id, APPROVED_TURN_ID, "the request id is the approved turn, not a new one");
   assertEquals(call.body.connector_confirm_object, "object-ref-1");
+});
+
+Deno.test("the card says done only when the router says the step completed", async () => {
+  const harness = makeHarness({
+    router: () => new Response(JSON.stringify({
+      response: { choices: [{ message: { content: "اتبعت." } }] },
+      connector_status: "executed",
+    }), { status: 200 }),
+  });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  approvalRow(harness);
+  await harness.webhook(callbackUpdate(`cap:yes:${APPROVAL_ID}`));
+  assertEquals(harness.telegram.edits.at(-1)?.text, CONNECTOR_DONE_WORDS);
+});
+
+Deno.test("a press the router says did not run is not stamped as done", async () => {
+  const harness = makeHarness({
+    router: () => new Response(JSON.stringify({
+      response: { choices: [{ message: { content: "الطلب ده خلص." } }] },
+      connector_status: "not_executed",
+    }), { status: 200 }),
+  });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  approvalRow(harness);
+  await harness.webhook(callbackUpdate(`cap:yes:${APPROVAL_ID}`));
+  const claimed = harness.telegram.edits.filter((edit) => edit.text.includes("اتنفّذ"));
+  assertEquals(claimed.length, 0, `the card claimed it ran: ${JSON.stringify(claimed)}`);
+  assertEquals(harness.telegram.edits.at(-1)?.text, CONNECTOR_NOT_RUN_WORDS);
+});
+
+Deno.test("a refused press says the write did not happen instead of saying it ran", async () => {
+  const harness = makeHarness({
+    router: () => new Response(JSON.stringify({
+      error: "الطلب ده خلص",
+      code: "request_id_conflict",
+    }), { status: 409 }),
+  });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  approvalRow(harness);
+  await harness.webhook(callbackUpdate(`cap:yes:${APPROVAL_ID}`));
+  const claimed = harness.telegram.edits.filter((edit) => edit.text.includes("اتنفّذ"));
+  assertEquals(claimed.length, 0, `the card claimed it ran after a 409: ${JSON.stringify(claimed)}`);
+  // The router said nothing about the step, so the card says unknown rather than either verdict.
+  assertEquals(harness.telegram.edits.at(-1)?.text, CONNECTOR_UNKNOWN_WORDS);
 });
 
 Deno.test("pressing لأ writes nothing at all", async () => {
