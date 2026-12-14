@@ -3,6 +3,7 @@ import { routeCompanyTask } from "./routing.ts";
 import { splitReply } from "./dispatch.ts";
 import {
   applyTaskToDaybook,
+  askedLine,
   assignmentsFromTask,
   buildDayView,
   dayInCairo,
@@ -248,4 +249,81 @@ Deno.test("the reviewer's findings ride on the desk row, so a bare refusal can b
   });
   assert(bare.assignments[0].reviewCodes.length === 0, "a refusal with no findings invented one");
   assert(bare.assignments[0].reviewNote === "ليلى وقفت التسليم.", "the reviewer's line was lost");
+});
+
+/** A held order with a question standing and no desk on it: the shape the page
+ * draws as a card with a box. */
+function waitingOrder(id: string, objective: string, at: string): CompanyTaskResult {
+  const route = routeCompanyTask(company, objective);
+  return {
+    id,
+    companyId: company.id,
+    objective,
+    route: { ...route, departmentKeys: [], reason: "السعر النهائي كام بالجنيه؟" },
+    status: "held",
+    stages: [{ kind: "routed", label: "ماهر خد المهمة", at }],
+    work: [],
+    answer: "واقف على حملة القميص: السعر النهائي كام بالجنيه؟",
+    review: null,
+    caveat: "الأمر مستني السعر منك.",
+    budget: { total: 0, spent: 0, remaining: 0 },
+    thread: {
+      messages: [{ role: "manager", text: "واقف على حملة القميص: السعر النهائي كام بالجنيه؟", at }],
+      awaiting: true,
+      cleared: false,
+      revision: 0,
+    },
+  };
+}
+
+Deno.test("the same question asked three times is one card that says so", () => {
+  const view = buildDayView({
+    day: "2026-12-13",
+    orders: [
+      orderFromTask({ task: waitingOrder("task_a", "اعمل حملة للقميص", "2026-12-13T19:00:00.000Z"), company, userId: "u", at: "2026-12-13T19:00:00.000Z" }),
+      orderFromTask({ task: waitingOrder("task_b", "اعمل حملة للقميص", "2026-12-13T19:00:40.000Z"), company, userId: "u", at: "2026-12-13T19:00:40.000Z" }),
+      orderFromTask({ task: waitingOrder("task_c", "اعمل حملة للقميص", "2026-12-13T19:01:20.000Z"), company, userId: "u", at: "2026-12-13T19:01:20.000Z" }),
+    ],
+    assignments: [],
+    departments: company.departments.map((desk) => ({ key: desk.key, name: desk.name })),
+  });
+
+  assert(view.orders.length === 1, `the page would draw ${view.orders.length} cards for one question`);
+  const card = view.orders[0];
+  assert(card.askedTimes === 3, `the card says it was asked ${card.askedTimes} times`);
+  assert(card.askedLine === "اتسألت 3 مرات", `the line reads ${JSON.stringify(card.askedLine)}`);
+  assert((card.duplicateOrderIds ?? []).length === 2, "the folded orders are not recorded on the card");
+  assert(view.counts.orders === 1, `the day counts ${view.counts.orders} orders for one question`);
+  assert(view.orders[0].openQuestion !== null, "the card lost the question it is asking");
+});
+
+Deno.test("two questions that differ, or one that already reached a desk, stay two cards", () => {
+  const differs = buildDayView({
+    day: "2026-12-13",
+    orders: [
+      orderFromTask({ task: waitingOrder("task_a", "اعمل حملة للقميص", "2026-12-13T19:00:00.000Z"), company, userId: "u", at: "2026-12-13T19:00:00.000Z" }),
+      orderFromTask({ task: waitingOrder("task_b", "اعمل حملة للبنطلون", "2026-12-13T19:00:10.000Z"), company, userId: "u", at: "2026-12-13T19:00:10.000Z" }),
+    ],
+    assignments: [],
+    departments: company.departments.map((desk) => ({ key: desk.key, name: desk.name })),
+  });
+  assert(differs.orders.length === 2, "two different questions were folded into one card");
+
+  const ran = buildDayView({
+    day: "2026-12-13",
+    orders: [
+      orderFromTask({ task: waitingOrder("task_a", "اعمل حملة للقميص", "2026-12-13T19:00:00.000Z"), company, userId: "u", at: "2026-12-13T19:00:00.000Z" }),
+      orderFromTask({ task: task({ id: "task_done" }), company, userId: "u", at: "2026-12-13T19:05:00.000Z" }),
+    ],
+    assignments: [],
+    departments: company.departments.map((desk) => ({ key: desk.key, name: desk.name })),
+  });
+  assert(ran.orders.length === 2, "a question and a finished order were folded into one card");
+});
+
+Deno.test("the count reads like a person wrote it", () => {
+  assert(askedLine(1) === null, "a question asked once got a count line");
+  assert(askedLine(2) === "اتسألت مرتين", `two reads as ${askedLine(2)}`);
+  assert(askedLine(3) === "اتسألت 3 مرات", `three reads as ${askedLine(3)}`);
+  assert(askedLine(12) === "اتسألت 12 مرة", `twelve reads as ${askedLine(12)}`);
 });
