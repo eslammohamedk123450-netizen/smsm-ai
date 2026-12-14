@@ -36,8 +36,16 @@ for slug in "${FUNCTIONS[@]}"; do
   [ -f "supabase/functions/$slug/index.ts" ] || continue
   "$DENO" check --node-modules-dir=auto "supabase/functions/$slug/index.ts" >/dev/null \
     || fail "deno check failed on $slug"
+  # Its test files type-check in the same pass. A test payload that no longer matches the type it is
+  # handed is invisible to an entrypoint-only check: agent-task-scheduler/index.test.ts lost the
+  # required companyPart field and turned CI red on a change that was not its own.
+  while IFS= read -r test_file; do
+    [ -n "$test_file" ] || continue
+    "$DENO" check --node-modules-dir=auto "$test_file" >/dev/null \
+      || fail "deno check failed on $test_file"
+  done < <(find "supabase/functions/$slug" -maxdepth 2 \( -name '*.test.ts' -o -name '*_test.ts' \) -print)
 done
-echo "pre-push: deno check ok on ${FUNCTIONS[*]}"
+echo "pre-push: deno check ok on ${FUNCTIONS[*]} and their test files"
 
 "$DENO" test --no-check --node-modules-dir=auto -A \
   supabase/functions/telegram-webhook/ \
