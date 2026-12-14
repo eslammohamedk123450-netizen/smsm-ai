@@ -30,6 +30,21 @@ echo "pre-push: site rules ok"
 DENO="${DENO:-$HOME/.deno/bin/deno}"
 [ -x "$DENO" ] || fail "deno not found at $DENO; set DENO=..."
 
+# The test files this branch touches run before anything else. A patch's own tests are the first
+# thing that should execute: a two-line defect in them (an assert.equal that does not exist, a
+# missing argument) should fail here in seconds, not wait behind the whole gate. Two patches today
+# shipped tests that had never been run anywhere; both died on exactly this.
+BRANCH_BASE="$(git merge-base HEAD origin/release/v1 2>/dev/null || true)"
+if [ -n "$BRANCH_BASE" ]; then
+  TOUCHED_TESTS="$(git diff --name-only "$BRANCH_BASE"..HEAD | grep -E '(_test|\.test)\.(ts|mjs)$' || true)"
+  if [ -n "$TOUCHED_TESTS" ]; then
+    echo "pre-push: the tests this branch touches"
+    "$DENO" test --no-check --node-modules-dir=auto -A $TOUCHED_TESTS >/tmp/pre-push-touched.log 2>&1 \
+      || { tail -25 /tmp/pre-push-touched.log; fail "a test file this branch touches fails (full log /tmp/pre-push-touched.log)"; }
+    echo "pre-push: $(grep -oE '[0-9]+ passed' /tmp/pre-push-touched.log | tail -1) in the touched tests"
+  fi
+fi
+
 FUNCTIONS=(ai-router telegram-webhook skills-catalog company agent-task-scheduler)
 [ -d supabase/functions/sentry-selftest ] && FUNCTIONS+=(sentry-selftest)
 for slug in "${FUNCTIONS[@]}"; do
