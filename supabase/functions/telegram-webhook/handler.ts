@@ -31,7 +31,8 @@ import { readVoiceModeCommand, readVoiceModeIntent } from "./voice_mode.ts";
 import { stripVoiceMarker } from "../_shared/voice_marker.ts";
 import { NO_TOOL_WORDS } from "../_shared/tool_need.ts";
 import { OWNED_SENTENCES, PRESSURE_ANSWER } from "../_shared/turn_failure.ts";
-import { PLAIN_FAILURE, plainReply, stripControlBlocks } from "../_shared/plumbing.ts";
+import { PLAIN_FAILURE, stripControlBlocks } from "../_shared/plumbing.ts";
+import { serveAnswer } from "../_shared/served_answer.ts";
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
 import { stripUnsupportedAttribution } from "../_shared/attribution_guard.ts";
 import { stripUnsolicitedIdentity } from "../_shared/identity_guard.ts";
@@ -1039,7 +1040,7 @@ export function createHandler(
     // is dropped. The first and last are the functions the router uses; the middle one exists because
     // she composes these sentences, and a rule without a guard is only a hope.
     return stripForeignLinks(
-      plainReply(stripMarkdownEmphasis(stripUnsolicitedIdentity(
+      serveAnswer(stripMarkdownEmphasis(stripUnsolicitedIdentity(
         stripUnsupportedAttribution(stripControlBlocks(text), hisWords),
         hisQuestion,
       ))),

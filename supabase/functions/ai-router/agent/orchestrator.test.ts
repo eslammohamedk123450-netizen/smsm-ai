@@ -568,3 +568,35 @@ Deno.test("a clean finish that answers in prose is a shape failure, not a cut st
   // A cut stream is still its own thing and is retried, not reviewed.
   assertEqual(isIncompleteStreamError(new Error("provider_stream_incomplete: stream closed before a completion marker")), true, "a cut stream keeps its own signature");
 });
+
+Deno.test("an empty read result is handed back as the answer, not as an invitation to call again", async () => {
+  // 14 Dec: a Drive read and a price lookup both died as repeated_tool. The first call had already
+  // told the model everything it needed - that there was nothing there - and nothing said so, so the
+  // only move left was to call again, which is the end of the turn.
+  const tool: AgentTool = {
+    name: "connected_app.read",
+    description: "Read a connected app",
+    effect: "read",
+    available: true,
+  };
+  let plans = 0;
+  let sawEmptyNote = false;
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "ينفع تفتحي جوجل درايف" }],
+    tools: [tool],
+    maxSteps: 3,
+    plan: async (history) => {
+      plans += 1;
+      if (plans === 1) return { action: "tool", tool: "connected_app.read", input: { toolkit: "drive" } };
+      sawEmptyNote = history.some((message) =>
+        message.content.includes("returned nothing") && message.content.includes("That emptiness is the answer")
+      );
+      return { action: "respond", answer: "فتّشت في درايف ومفيش فيه ملفات بالاسم ده." };
+    },
+    execute: async () => ({ files: [] }),
+  });
+
+  assertEqual(result.status, "completed", "the turn finishes from the empty result");
+  assert(sawEmptyNote, "the model must be told that nothing found is the answer");
+  assertEqual(plans, 2, "one call and one answer: the empty result is not followed by a second call");
+});

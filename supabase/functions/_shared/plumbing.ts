@@ -134,7 +134,7 @@ export function fixCodeSwitch(text: string): string {
  * GitHub notifications contain the words "Edge Function" (checked against the stored answer, 01:18).
  * A list item, or the line under it, is quoted material: the words in it are his, not ours.
  */
-function isDataLine(line: string): boolean {
+export function isDataLine(line: string): boolean {
   // What the mail says, named as such.
   if (/^\s*مكتوب فيها:/u.test(line)) return true;
   // The line under an item, indented.

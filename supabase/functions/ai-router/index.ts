@@ -57,7 +57,8 @@ import { stripVoiceMarker } from "../_shared/voice_marker.ts";
 import { isVoiceTurn, voiceTurnInstruction } from "../_shared/voice_mode_prompt.ts";
 import { dropRepeatedOffer } from "../_shared/next_step_offer.ts";
 import { READ_PATH_PROBE_SETTING, readPathProbeOn, readPathProbeRow } from "../_shared/read_path_probe.ts";
-import { guardLoadExcuse, plainReply, plainReplyAfterRead, stripControlBlocks } from "../_shared/plumbing.ts";
+import { guardLoadExcuse, stripControlBlocks } from "../_shared/plumbing.ts";
+import { serveAnswer } from "../_shared/served_answer.ts";
 
 // COLD START: MEASURED ON 13 DEC 2026. DO NOT TRY TO FIX THIS WITH A KEEP-WARM PING.
 //
@@ -406,9 +407,10 @@ function withoutForeignLinks(body: unknown): unknown {
   // A turn with a completed connector read behind it keeps its answer: only the sentence that narrates
   // the tool is removed. Everything else still goes through the one plain reply.
   const readCompleted = String((record as Record<string, unknown>).connector_status ?? "") === "executed";
-  const prepared = readCompleted
-    ? plainReplyAfterRead(stripControlBlocks(message.content))
-    : plainReply(stripControlBlocks(message.content));
+  // One serving step, whatever the turn did: the sentence that carries our machinery comes out and
+  // the answer around it stays. It used to be a whole-answer replacement unless the turn happened to
+  // have a completed connector read, and that is how a made picture was served as a failure.
+  const prepared = serveAnswer(message.content, { readWorked: readCompleted });
   const clean = guardLoadExcuse(stripForeignLinks(prepared, storageHost));
   if (clean === message.content) return body;
   return {
@@ -4523,7 +4525,7 @@ async function handleRequest(req: Request): Promise<Response> {
               "A tool has already run. Answer from the tool results in the conversation, not from memory or assumption.",
               ...(shouldSearchWeb
                 ? [
-                  "If the sources digest says NO USABLE SOURCE, tell the user plainly that the search returned nothing usable for this question and that you cannot confirm a live figure. Never answer a live-fact question from memory in that case.",
+                  "If the sources digest carries the marker NO USABLE SOURCE, tell the user plainly, in their language and your own words, that the search returned nothing usable for this question and that you cannot confirm a live figure. The marker is a note to you: never repeat its words to them. Never answer a live-fact question from memory in that case.",
                   "Never tell the user the platform has no internet connection or no live access. It has both; the search simply returned nothing usable for this question. That is the only permitted framing of a failed search.",
                 ]
                 : []),
