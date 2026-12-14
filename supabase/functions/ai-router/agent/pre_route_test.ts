@@ -1,10 +1,12 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { asksForHeadline, classifyPreRoute, documentFailureReply, firstUrl, guardPageClaims, imageUnavailableReply, lastUrlInContext, normalizeForMatch, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, quotedSpans, refersToPage, requestedImage, ungroundedSpans, wantsLinkRead } from "./pre_route.ts";
+import { asksForHeadline, classifyPreRoute, firstUrl, guardPageClaims, imageUnavailableReply, lastUrlInContext, normalizeForMatch, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, quotedSpans, refersToPage, requestedImage, ungroundedSpans, wantsLinkRead } from "./pre_route.ts";
 
-Deno.test("a file request routes straight to the document skill, before any model chooses", () => {
-  const route = classifyPreRoute("اعمل لي ملف Word فيه مقال عن فوائد المشي الصباحي");
-  assertEquals(route, { kind: "document", fileKind: "docx" });
-  assertEquals(classifyPreRoute("محتاج مستند PDF عن الخطة"), { kind: "document", fileKind: "pdf" });
+Deno.test("a file request is not decided here: the model chooses the document tool", () => {
+  // This used to route straight to the builder from a word list. A word list cannot survive a
+  // person who phrases things unusually, and the builder cannot open what a sentence points at, so
+  // the choice moved to the model, which sees document.word and document.pdf with typed arguments.
+  assertEquals(classifyPreRoute("اعمل لي ملف Word فيه مقال عن فوائد المشي الصباحي"), null);
+  assertEquals(classifyPreRoute("محتاج مستند PDF عن الخطة"), null);
 });
 
 Deno.test("a link the person wants read routes to the reader, and a bare link counts", () => {
@@ -23,14 +25,15 @@ Deno.test("any link in the message is read, and a message with no link routes no
   assertEquals(classifyPreRoute("صباح الخير"), null);
 });
 
-Deno.test("a file request phrased as a question still builds the file", () => {
-  assertEquals(classifyPreRoute("ممكن تعملي تقرير Word عن المبيعات؟"), { kind: "document", fileKind: "docx" });
-  assertEquals(classifyPreRoute("ممكن تعمل تقرير PDF عن المبيعات؟"), { kind: "document", fileKind: "pdf" });
+Deno.test("a file request phrased as a question is not decided here either", () => {
+  assertEquals(classifyPreRoute("ممكن تعملي تقرير Word عن المبيعات؟"), null);
+  assertEquals(classifyPreRoute("ممكن تعمل تقرير PDF عن المبيعات؟"), null);
 });
 
-Deno.test("a file request that also carries a link still makes the file", () => {
-  const route = classifyPreRoute("لخص https://example.com/a واعمل لي ملف Word بيه");
-  assertEquals(route, { kind: "document", fileKind: "docx" });
+Deno.test("a sentence that carries a link is a page to read, whatever else it asks", () => {
+  // The read is the one thing this route still decides, because the link is in the message. What the
+  // model then does with the page - including building a document from it - is its own choice.
+  assertEquals(classifyPreRoute("لخص https://example.com/a واعمل لي ملف Word بيه"), { kind: "link", url: "https://example.com/a" });
 });
 
 Deno.test("the link is trimmed of trailing punctuation", () => {
@@ -116,16 +119,6 @@ Deno.test("the newest link in the conversation wins", () => {
   assertEquals(lastUrlInContext("no links"), null);
 });
 
-Deno.test("a file turn that produced no file says which input was missing", () => {
-  const noData = documentFailureReply("no_document_text", true);
-  assert(noData.includes("البيانات"));
-  assert(noData.includes("Word"));
-  const noFile = documentFailureReply("skill_returned_no_file", true);
-  assert(noFile.includes("ما اتعملش"));
-  assert(noFile !== noData);
-  assertEquals(documentFailureReply("not_attempted", false).includes("No real file"), true);
-});
-
 Deno.test("a question about the page's own headline is recognised as one, and a summary request is not", () => {
   assertEquals(asksForHeadline("إيه أول عنوان خبر ظاهر في الصفحة دي؟"), true);
   assertEquals(asksForHeadline("ايه عنوان المقال؟"), true);
@@ -197,10 +190,7 @@ Deno.test("pre-route: a family's own door word beats the bare link beside it", (
   assertEquals(classifyPreRoute(`لخص لي ${link}`, "", { familyDoor: true }), { kind: "link", url: link });
 });
 
-Deno.test("pre-route: a file or a picture still wins over a door word", () => {
-  assertEquals(classifyPreRoute("ساهم بيه واعمل لي ملف Word بالكلام ده", "", { familyDoor: true }), {
-    kind: "document",
-    fileKind: "docx",
-  });
+Deno.test("pre-route: a picture still wins over a door word, and a file request is left to the model", () => {
+  assertEquals(classifyPreRoute("ساهم بيه واعمل لي ملف Word بالكلام ده", "", { familyDoor: true }), null);
   assertEquals(classifyPreRoute("اعمل لي صورة عن الشركة", "", { familyDoor: true })?.kind, "image");
 });

@@ -1,16 +1,21 @@
 // The deterministic pre-route: what happens before any model chooses a tool.
 //
-// Two requests have one right answer that does not need a planner: "make me a file" and "read this
-// link". The planner was offered both skills and still answered with prose and formatting advice,
-// so the choice is taken away from it. This module only decides; index.ts dispatches.
+// Two things still happen here without a model, and both are reads of something the message carries:
+// a link the person wants opened, and a picture they asked to be drawn. Neither is a judgement about
+// what the sentence means - the link is in the message, or it is not.
 //
-// It also carries the guard for the worst failure of the three: a link that could not be read, then
-// summarised from the model's memory. That reads as an answer, and it is invention. When the page
-// was not read, the reply is the failure sentence and nothing else.
-import { chatRouteCanWrite, requestedFileKind, type FileKind } from "../file_delivery.ts";
+// What used to be here and is not: the file decision. requestedDocument read a word list to decide
+// that a sentence was a request for a document, and index.ts then built one without a model choosing
+// anything. A word list cannot survive a person who phrases things unusually - he does, constantly -
+// and the builder cannot open what a sentence points at. The choice of whether to build a document
+// now belongs to the model, which sees document.word and document.pdf as tools with typed arguments
+// and calls one when the sentence asks for a file. The builder itself is unchanged.
+//
+// The module still carries the guard for the worst failure of the link route: a page that could not
+// be read, then summarised from the model's memory. That reads as an answer, and it is invention.
+// When the page was not read, the reply is the failure sentence and nothing else.
 
 export type PreRoute =
-  | { kind: "document"; fileKind: "docx" | "pdf" }
   | { kind: "image" }
   | { kind: "link"; url: string }
   /** The message points at a page ("الصفحة دي", "الرابط ده") and the conversation holds no link. */
@@ -33,22 +38,6 @@ export function firstUrl(text: string): string | null {
  */
 export function wantsLinkRead(text: string): string | null {
   return firstUrl(text);
-}
-
-const WORD_WORD = /(\bdocx?\b|\bword\b|وورد|ورد\b)/iu;
-const PDF_WORD = /(\bpdf\b|بي\s?دي\s?اف|بى\s?دى\s?اف)/iu;
-/** "محتاج مستند PDF" asks for a file with no make verb, so the kind word plus a need word is the ask. */
-const NEED_WORD = /(محتاج|عايز|عاوز|مطلوب|ممكن|تعملي|تعملى|need|want|please)/iu;
-
-/** The document a message asks for, when the chat route can actually build it. */
-export function requestedDocument(text: string): "docx" | "pdf" | null {
-  const source = String(text ?? "");
-  const kind: FileKind | null = requestedFileKind(source);
-  if (kind && chatRouteCanWrite(kind)) return kind as "docx" | "pdf";
-  if (!NEED_WORD.test(source)) return null;
-  if (PDF_WORD.test(source)) return "pdf";
-  if (WORD_WORD.test(source)) return "docx";
-  return null;
 }
 
 const IMAGE_WORD = /(صورة|صوره|صور|رسمة|ارسم|ارسمي|\bimage\b|\bpicture\b|\bphoto\b|\bdraw\b)/iu;
@@ -138,8 +127,6 @@ export function classifyPreRoute(
   context = "",
   options: { familyDoor?: boolean } = {},
 ): PreRoute | null {
-  const document = requestedDocument(text);
-  if (document) return { kind: "document", fileKind: document };
   if (requestedImage(text)) return { kind: "image" };
   // A door word in the sentence means the person is doing something with the link, not asking about
   // the page it points at. The page read is not lost: the planner offers reading.link_summary to a
@@ -162,26 +149,6 @@ export function pageMissingReply(arabic = true): string {
     return "I do not have a page to read: your message has no link and neither do the recent turns. Send the link and I will read it. I will not answer from memory about a page I have not opened.";
   }
   return "مفيش عندي صفحة أقراها: رسالتك مفيهاش رابط، والرسايل اللي قبلها مفيهاش رابط كمان. ابعتلي الرابط وأنا أقراه. مش هأجاوب من ذاكرتي عن صفحة ما فتحتهاش.";
-}
-
-/**
- * The words for a file turn that produced no file. A report with no data is not a broken skill, it
- * is a missing input, and the sentence has to say which one so the person can supply it.
- */
-export function documentFailureReply(reason: string, arabic = true): string {
-  if (reason === "no_document_text") {
-    return arabic
-      ? "مفيش عندي البيانات اللي التقرير محتاجها (زي أرقام المبيعات)، ومش هأخترعها. ابعتلي الأرقام أو الملف اللي فيه البيانات وأنا أعملك ملف Word بيهم."
-      : "I do not have the data this report needs, and I will not invent it. Send me the numbers or the file and I will build the Word file from them.";
-  }
-  if (reason === "skill_returned_no_file" || reason === "skill_threw") {
-    return arabic
-      ? "اتكتب المحتوى لكن الملف نفسه ما اتعملش، فمفيش ملف ولا رابط تحميل. جرّب تاني بعد شوية."
-      : "The content was written but the file itself was not built, so there is no file and no download link. Try again in a moment.";
-  }
-  return arabic
-    ? "ما اتعملش ملف فعلي في الرد ده، ومفيش رابط تحميل حقيقي. جرّب تاني بعد شوية."
-    : "No real file was created in this reply and there is no real download link. Try again in a moment.";
 }
 
 /** The words for a page that could not be read. Names what failed, promises nothing, invents nothing. */

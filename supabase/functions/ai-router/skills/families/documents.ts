@@ -14,8 +14,55 @@ async function store(
   return await ctx.upload({ bytes, filename, mime });
 }
 
+const KNOWN_EXTENSION = /\.(?:docx?|pdf|xlsx?|pptx?|txt|md|csv|rtf|odt)$/iu;
 const cleanName = (title: string, ext: string) =>
-  `${(title || "ملف").replace(/[\\/:*?"<>|\n\r\t]/g, " ").trim().slice(0, 80) || "ملف"}.${ext}`;
+  `${(title || "ملف")
+    .replace(/[\\/:*?"<>|\n\r\t]/g, " ")
+    .trim()
+    // A title that already ends in an extension became «تقرير.pdf.pdf».
+    .replace(KNOWN_EXTENSION, "")
+    .slice(0, 80) || "ملف"}.${ext}`;
+
+// ---------------------------------------------------------------------------------------------
+// What may become a file
+// ---------------------------------------------------------------------------------------------
+//
+// The builder is a tool the model calls, and a model that could not reach what the person named can
+// pass its own refusal as the document text. That sentence was written into a real PDF, named after
+// the file the person asked for, and delivered as their file. The rule is one line: a file is built
+// from a document, never from an answer about the request. This is a check on the argument the model
+// chose to pass - the result of its decision - not a guess about the person's sentence.
+const NOT_A_DOCUMENT: RegExp[] = [
+  /(?:مش|ما|مانيش)\s*(?:معايا|معي|عندي|قادر|قادرة|قدرت|قدرتش|هقدر|هأقدر)/u,
+  /(?:لا\s*(?:أستطيع|استطيع|يمكنني|أملك|املك|أقدر|اقدر))/u,
+  /(?:معنديش|مش\s*لاقي|مش\s*موجود)\s*(?:وصول|الملف|البيانات|الصلاحية)/u,
+  /\b(?:i\s*(?:can'?t|cannot|am\s+unable|'m\s+unable|do\s+not\s+have\s+access)|unable\s+to|not\s+able\s+to)\b/iu,
+  /\bas\s+an\s+ai\b/iu,
+];
+/**
+ * True when this text opens as a refusal or an apology rather than as a document.
+ *
+ * Only the first line is read. A refusal is the opening of the answer, and a document can quote the
+ * words «مش قادر» on a later line without being one.
+ */
+export function refusesToWrite(text: string): boolean {
+  const firstLine = String(text ?? "").trim().split("\n")[0].trim().slice(0, 200);
+  return NOT_A_DOCUMENT.some((pattern) => pattern.test(firstLine));
+}
+
+/**
+ * Whether this text can be written as the document the person asked for.
+ *
+ * There is no floor. Not a heading, not a word count, not a length: length is not evidence of
+ * intent. A person who asks for a file with three lines wants a file with three lines, and a guard
+ * that refuses it has swapped a wrong answer for a missing one - the wrong way round. The only thing
+ * this refuses is the one thing that is not a document at all: empty text, or a refusal.
+ */
+export function isDocumentText(text: string): boolean {
+  const body = String(text ?? "").trim();
+  if (!body) return false;
+  return !refusesToWrite(body);
+}
 
 export const DOCUMENT_SKILLS: SkillSpec[] = [
   {
@@ -45,6 +92,8 @@ export const DOCUMENT_SKILLS: SkillSpec[] = [
       const title = String(input.title ?? "").trim();
       const content = String(input.content ?? "");
       if (!content.trim()) return fail("لا يوجد نص لبناء المستند. اطلب النص من المستخدم.", "no_content");
+      // What the model passed is an answer about the request, not the document: nothing is built.
+      if (!isDocumentText(content)) return fail("اللي اتبعت نصه رد على الطلب مش مستند، فمفيش ملف اتعمل. اكتب نص المستند نفسه الأول.", "not_a_document");
       const format = input.format === "txt" || input.format === "md" ? input.format : "docx";
       if (format !== "docx") {
         const ext = format === "md" ? "md" : "txt";
@@ -56,7 +105,7 @@ export const DOCUMENT_SKILLS: SkillSpec[] = [
         const lines = body.trim().split("\n").length;
         const result: SkillResult = {
           ok: true,
-          text: `تم إنشاء ${ext === "md" ? "ملف Markdown" : "ملف نصي"} باسم «${name}» (${lines} سطر). الرابط صالح لمدة ساعة.`,
+          text: `تم إنشاء ${ext === "md" ? "ملف Markdown" : "ملف نصي"} باسم «${name}» (${lines} سطر).`,
           files: [{ name, url: file.url, mime, bytes: bytes.length }],
           data: { path: file.path, format: ext },
         };
@@ -70,7 +119,7 @@ export const DOCUMENT_SKILLS: SkillSpec[] = [
       const file = await store(ctx, bytes, cleanName(title, "docx"), WORD_MIME);
       const result: SkillResult = {
         ok: true,
-        text: `تم إنشاء مستند Word بعنوان «${title || "مستند"}» (${Math.round(bytes.length / 1024)} كيلوبايت). الرابط صالح لمدة ساعة.`,
+        text: `تم إنشاء مستند Word بعنوان «${title || "مستند"}» (${Math.round(bytes.length / 1024)} كيلوبايت).`,
         files: [{ name: cleanName(title, "docx"), url: file.url, mime: WORD_MIME, bytes: bytes.length }],
         data: { path: file.path },
       };
@@ -124,7 +173,7 @@ export const DOCUMENT_SKILLS: SkillSpec[] = [
       const file = await store(ctx, bytes, name, EXCEL_MIME);
       return {
         ok: true,
-        text: `تم إنشاء ملف Excel فيه ${sheets.length} ورقة (${Math.round(bytes.length / 1024)} كيلوبايت). الرابط صالح لمدة ساعة.`,
+        text: `تم إنشاء ملف Excel فيه ${sheets.length} ورقة (${Math.round(bytes.length / 1024)} كيلوبايت).`,
         files: [{ name, url: file.url, mime: EXCEL_MIME, bytes: bytes.length }],
         data: { path: file.path, sheets: sheets.map((s) => s.name) },
       };
@@ -170,7 +219,7 @@ export const DOCUMENT_SKILLS: SkillSpec[] = [
       const file = await store(ctx, bytes, name, SLIDES_MIME);
       return {
         ok: true,
-        text: `تم إنشاء عرض تقديمي بعنوان «${title}» (${Math.round(bytes.length / 1024)} كيلوبايت). الرابط صالح لمدة ساعة.`,
+        text: `تم إنشاء عرض تقديمي بعنوان «${title}» (${Math.round(bytes.length / 1024)} كيلوبايت).`,
         files: [{ name, url: file.url, mime: SLIDES_MIME, bytes: bytes.length }],
         data: { path: file.path },
       };
@@ -198,12 +247,13 @@ export const DOCUMENT_SKILLS: SkillSpec[] = [
       const title = String(input.title ?? "").trim();
       const content = String(input.content ?? "");
       if (!content.trim()) return fail("لا يوجد نص لبناء الملف. اطلب النص من المستخدم.", "no_content");
+      if (!isDocumentText(content)) return fail("اللي اتبعت نصه رد على الطلب مش مستند، فمفيش ملف اتعمل. اكتب نص المستند نفسه الأول.", "not_a_document");
       const bytes = await pdf(title || "ملف", content, { toc: input.toc === true });
       const name = cleanName(title, "pdf");
       const file = await store(ctx, bytes, name, PDF_MIME);
       return {
         ok: true,
-        text: `تم إنشاء ملف PDF بعنوان «${title || "ملف"}» (${Math.round(bytes.length / 1024)} كيلوبايت). الرابط صالح لمدة ساعة.`,
+        text: `تم إنشاء ملف PDF بعنوان «${title || "ملف"}» (${Math.round(bytes.length / 1024)} كيلوبايت).`,
         files: [{ name, url: file.url, mime: PDF_MIME, bytes: bytes.length }],
         data: { path: file.path },
       };
@@ -267,7 +317,7 @@ export const DOCUMENT_SKILLS: SkillSpec[] = [
           const file = await store(ctx, bytes, name, PDF_MIME);
           return {
             ok: true,
-            text: `تم دمج ${sources.length} ملفات في ملف واحد (${Math.round(bytes.length / 1024)} كيلوبايت). الرابط صالح لمدة ساعة.`,
+            text: `تم دمج ${sources.length} ملفات في ملف واحد (${Math.round(bytes.length / 1024)} كيلوبايت).`,
             files: [{ name, url: file.url, mime: PDF_MIME, bytes: bytes.length }],
             data: { path: file.path, pages_from: sources.length },
           };
@@ -280,7 +330,7 @@ export const DOCUMENT_SKILLS: SkillSpec[] = [
           const file = await store(ctx, bytes, name, PDF_MIME);
           return {
             ok: true,
-            text: `تم تدوير صفحات الملف ${Number.isFinite(degrees) ? Math.round(degrees / 90) * 90 : 90} درجة. الرابط صالح لمدة ساعة.`,
+            text: `تم تدوير صفحات الملف ${Number.isFinite(degrees) ? Math.round(degrees / 90) * 90 : 90} درجة.`,
             files: [{ name, url: file.url, mime: PDF_MIME, bytes: bytes.length }],
             data: { path: file.path },
           };
