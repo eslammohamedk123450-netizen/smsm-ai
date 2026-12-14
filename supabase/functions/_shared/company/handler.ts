@@ -213,14 +213,21 @@ export async function handleCompanyRequest(input: {
         const taskId = key ? await taskIdForKey(key) : freshTaskId();
         const known = (await store.listTasks(userId, company.id, 50)).find((candidate) => candidate.id === taskId);
         if (known) return { status: 200, body: { task: known } };
+        const question = priceQuestion(company.manager.name, subjectOf(objective));
         const draft = queuedTask({
           company,
           taskId,
           objective,
-          route: { ...route, reason: priceQuestion(company.manager.name, subjectOf(objective)) },
+          // No desks on the order: the manager has not decided who works until the price is settled,
+          // and a queued desk row would say work started when nothing did.
+          route: { ...route, departmentKeys: [], reason: question },
           at,
         });
-        const held = { ...draft, status: "held" as const };
+        const held = {
+          ...draft,
+          status: "held" as const,
+          answer: `${question}\nمفيش قسم بدأ لحد ما تبعت السعر.`,
+        };
         await store.saveTask(userId, held);
         if (input.writeDaybook) await input.writeDaybook({ company, task: held, userId, at });
         return { status: 202, body: { task: held } };
