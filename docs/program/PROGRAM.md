@@ -65,6 +65,8 @@ Measured by the program office between 04:06 and 04:20 EET on 14 Dec 2026.
 | Company code | `supabase/functions/company`, `_shared/company/*`, migrations `20261214011000`, `20261214050000` | code and tests exist in the repo; the doc `docs/architecture/virtual-company.md` still says "nothing deployed, no migration applied", which is stale against those migrations |
 | Deployed functions, project `Solina` (`razvryvazmqvvqkzetuo`) | read through the Supabase management API | project ACTIVE_HEALTHY; 23 functions, every one ACTIVE. `ai-router` v324 (01:56Z), `telegram-webhook` v59 (02:03Z), `company` v18 (01:37Z), `github-connect` v7 (01:59Z), `device-relay` v13 (13 Dec 15:36Z), `skills-catalog` v22 (13 Dec 23:57Z) |
 | The Telegram door | `getMe` and `getWebhookInfo` on the live bot | `@solinassistantbot` (id 9043692445) answers; webhook set to `telegram-webhook`; 0 pending updates; no last error |
+| The skills catalog | `skills-catalog` function, called directly | 30 families, 179 skills listed, **104 available**. Seven families are listed with nothing available: research (1), github (25), cloudflare (3), supabase (2), gmail (22), calendar (11), drive (8) — 75 skills a person can see and cannot use until the connector is connected |
+| The site's security posture | response headers, HTTP redirect, an unauthenticated POST to each function | HTTP→HTTPS 301 good; `company` and `ai-router` refuse with 401 unauthenticated; `skills-catalog` answers an anonymous POST with the whole catalog; **no HSTS, CSP, X-Frame-Options or Referrer-Policy on the site**, and functions send `access-control-allow-origin: *`. No JWT-shaped string is embedded in any served page |
 | Supabase tokens in the vault | each of the three tried against the management API | two (`Supabase personal access token`, `Supabase edge functions token`) are refused with `Missing required permission(s): projects_read`; only `Supabase personal access token (instinct auth config)` reads the project. Lanes that need to inspect deployments must use that one, or a scope gets added |
 | The GitHub token's reach | a push that touched a file under `.github/workflows/` | refused: `refusing to allow a Personal Access Token to create or update workflow … without 'workflow' scope`. Code and docs push fine; CI changes are his to make |
 
@@ -111,8 +113,9 @@ produce PDFs.
 - Done looks like: a skill arrives as a contribution (page or catalog) and is usable without a code
   deploy.
 - Lane: chat skills and content. Reviewer: quality gate.
-- State: OPEN — `skills-catalog` function and `skill_contributions` migration exist; end-to-end
-  contribution to usable skill is unverified.
+- State: OPEN — the catalog half is proven: EVIDENCE A3: `skills-catalog` answered with 30 families and
+  179 skills, 104 available · 04:10 · program office. What is unverified is the other half: a
+  contribution arriving and becoming a usable skill without a deploy.
 - Closes with: one contribution submitted and one live request that uses it, both screenshotted.
 
 **A4 · The loop thinks in layers and shows its steps**
@@ -186,7 +189,8 @@ produce PDFs.
 - He asked: «اعمل له الملف بتاعه على الويندوز والماك واللينكس… اضغط عليه يفتح لي السيرفر».
 - Done looks like: a `.exe`, a `.dmg` and an AppImage/deb; double-click; a window opens; the pairing
   code and the chat are in that window; no Node, no console.
-- Lane: **none yet** — this is the item that needs a new lane (desktop app). Reviewer: program office.
+- Lane: **Windows PC lane** (main assigned the desktop app there at 04:10, together with the Windows
+  installer on his own machine). Reviewer: program office.
 - State: OPEN — nothing in the repo packages this (grep: no electron, no tauri, no installer config).
 - What the lane will hit, measured tonight so nobody rediscovers it:
   - Every workflow in `.github/workflows/` runs on `ubuntu-latest`. There is no Windows or macOS
@@ -280,7 +284,8 @@ produce PDFs.
 - Done looks like: before content, a short study of what works in his field, with sources, and a
   decision she can defend.
 - Lane: chat skills and content (research skill). Reviewer: quality gate.
-- State: CLAIMED — the research skill family exists; no live study was produced.
+- State: CLAIMED — the research family exists in the catalog with **one skill and zero available**, so
+  the thing this item needs most is the one that is not usable yet. No live study was produced.
 - Closes with: one study for his own field, sourced, and one content plan derived from it.
 
 **D4 · A calendar of posts that actually fires**
@@ -365,7 +370,12 @@ quality bar he keeps repeating — organised, smart, friendly, suggesting things
 - Done looks like: an attacker's list — what is reachable without signing in, what a signed-in user can
   reach that is not theirs, what a leaked key buys, and what is done about each.
 - Lane: security and access (it owns this audit). Reviewer: program office.
-- State: OPEN — the audit lane exists and is working; nothing has come back to this file yet.
+- State: OPEN — the audit lane exists and is working; nothing has come back to this file yet. What the
+  program office measured on its own, 04:10: HTTP→HTTPS 301 good; `company` and `ai-router` answer 401
+  without a token; `skills-catalog` answers an anonymous POST with the whole catalog; the site sends
+  no HSTS, CSP, X-Frame-Options or Referrer-Policy; functions send `access-control-allow-origin: *`.
+  None of these is proven harmless yet, and none is proven harmful — they are what the security lane
+  has to rule on.
 - Closes with: the list with severity and evidence, plus each finding either fixed or accepted in
   writing.
 
@@ -488,6 +498,10 @@ with the reason, not faked.
    Owner: whoever holds the vault deposit, through main.
 4. **Studio has PDF split, we do not** (`unknown_action`) — a parity gap the quality gate lane found on
    14 Dec 02:33. Owner: chat skills and content.
+5. **75 of the 179 catalogued skills cannot be used**, and one of them is research — the family a
+   market study or a content plan depends on. A person reading the catalog sees the skill and gets
+   nothing. Either the skill becomes available or it should not be advertised as available. Owner:
+   chat skills and content, with integrations and connect for the connector families.
 
 None of these is a false "done" by a lane. Each is a place where a document or a token says one thing
 and the running system says another, which is the same failure he is angry about, one layer down.
@@ -513,3 +527,8 @@ and the running system says another, which is the same failure he is angry about
 - 14 Dec 04:10 EET — probed the GitHub token's reach: it cannot modify `.github/workflows/` (`workflow`
   scope missing), which is why no Windows or macOS build job can be added from here. Recorded under B2
   as a thing only he can unblock.
+- 14 Dec 04:10 EET — main routed three things: the bridge defect to the Windows PC lane (which now also
+  owns the desktop app), the workflow scope and the social accounts into his morning report. Two
+  standing rules added above (the right Supabase token; nothing built on a blocked item). Skill
+  catalog measured: 30 families, 179 skills, 104 available. Site security posture measured and handed
+  to the security lane as inputs, not verdicts.
