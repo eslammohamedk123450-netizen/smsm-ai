@@ -188,3 +188,5 @@ Deno.test("a failed Gmail call leaves a row we can read later", async () => {
   if (recorded[0].slug !== "GMAIL_FETCH_EMAILS") throw new Error(`wrong slug: ${recorded[0].slug}`);
   if (!recorded[0].reason.includes("tool_did_not_confirm_success")) throw new Error(`wrong reason: ${recorded[0].reason}`);
 });
+
+// planted: a change to a test file the gate reads, with the gate not regenerated

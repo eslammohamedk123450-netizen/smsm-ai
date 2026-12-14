@@ -260,6 +260,13 @@ jobs:
           deno test --node-modules-dir=auto supabase/functions/_shared/activation_command.test.ts
           deno test --node-modules-dir=auto supabase/functions/brain-router/central_agent_result.test.ts
           deno test --node-modules-dir=auto supabase/functions/brain-router/route_policy.test.ts
+      # Visible on every push that touches the router. These two do not hold the ship; the same
+      # checks in deploy-pages.yml's build job are the ones that block a publish.
+      - name: The skill gate is fresh (skills_verify)
+        run: deno run --allow-env --allow-net --allow-read --node-modules-dir=auto supabase/functions/ai-router/skills/skills_verify.ts
+      - name: The gate file survives an independent read
+        run: deno test -A --node-modules-dir=auto supabase/functions/ai-router/skills/verify/gate_integrity_test.ts
+
       - name: Typecheck Agent, Brain, and scheduler runtime
         run: |
           deno check --node-modules-dir=auto \

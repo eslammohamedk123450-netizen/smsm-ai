@@ -91,6 +91,23 @@ jobs:
           git checkout --detach "${{ steps.release.outputs.target }}"
           echo "Building $(git rev-parse HEAD) $(git log -1 --format=%s)"
 
+      # The skill gate is checked on the tree this run would ship, not on the event revision: at this
+      # point HEAD is the revision under release, which is HEAD^ for a marker push. A gate that
+      # checks a different tree than the one that ships proves nothing about what ships.
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: The skill gate is fresh on the tree that ships
+        run: deno run --allow-env --allow-net --allow-read --node-modules-dir=auto supabase/functions/ai-router/skills/skills_verify.ts
+
+      # The same tree, read by a probe the gate's own lane did not write: every credited test exists,
+      # every fingerprint still recomputes from the spec and the test sources, every skill is either
+      # verified or refused.
+      - name: The gate file survives an independent read
+        run: deno test -A --node-modules-dir=auto supabase/functions/ai-router/skills/verify/gate_integrity_test.ts
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
