@@ -126,6 +126,16 @@ export const SERVICE_SLOTS = {
     aliases: ["gemini"],
     env: [],
   },
+  // Outbound mail from Solina's own address. A sending domain has to be verified before Resend
+  // will deliver to anyone, so this family is resolved by the mail module and not by a chat tool:
+  // with no key, or an unverified domain, the caller says so instead of pretending it sent.
+  mail: {
+    slotKey: "resend",
+    actionKey: "read",
+    attempts: [{ slotKey: "resend", actionKey: "read" }],
+    aliases: ["resend"],
+    env: ["RESEND_API_KEY"],
+  },
   modelsGroq: {
     slotKey: "groq",
     actionKey: "read",
