@@ -143,8 +143,10 @@ produce PDFs.
 - Done looks like: account, people, invites, vault, skills, tasks, memory, goals all serve and work on
   a phone.
 - Lane: site lane. Reviewer: quality gate.
-- State: VERIFIED for "the pages are served" (15 pages, 200, measured above); OPEN for "they work
-  signed-in on a phone".
+- State: VERIFIED for "the pages are served and each one carries its own surface" — EVIDENCE A9: 13 pages fetched
+  and each contains its own Arabic surface word (مهام / مهارات / شركة / الناس / دعو / ذاكرة / أهداف /
+  شغل / سجل / حساب / اتصال / مساهم / سولينا), `/vault/` a 991-byte forwarder by design · 04:08 ·
+  program office. OPEN for "they work signed-in on a phone".
 - Closes with: a signed-in pass on a phone, one screenshot per page.
 
 ### B. Its own desktop app, and getting on the machine
@@ -204,8 +206,17 @@ produce PDFs.
 - Done looks like: she reads a file and lists a folder without asking; she runs a command only after
   the card in the chat shows the exact command and he approves.
 - Lane: Windows PC lane. Reviewer: program office (live probe).
-- State: CLAIMED — the policy, the approval card and the paths are in `bridge/lib/exec.mjs` and
-  `_shared/device_bridge`; no live execution was seen by this office.
+- State: CLAIMED for the live round trip; the safety layer is VERIFIED — EVIDENCE C1: imported
+  `bridge/lib/exec.mjs` and ran the policy directly · 04:09 · program office:
+  - `fs.write` → approval · `shell.run` → approval · `fs.read` of `.env`/`id_rsa` → approval ("الملف ده
+    ممكن يكون فيه كلمة سر").
+  - `execute('fs.read', '/etc/passwd')` outside the allowed roots → refused with «المسار ده برّه الأماكن
+    المسموح بيها: /etc/passwd».
+- **Defect found by that probe, not yet fixed:** `classify('fs.read', {path: '/etc/passwd'})` answers
+  `auto`, because the path check lives only in `execute`. The execution is still refused, so nothing
+  is exposed, but the layer that decides whether to ask a person says "no need to ask" about a path
+  that can never be read. Repro: `node -e "import('./bridge/lib/exec.mjs').then(m=>console.log(m.classify('fs.read',{path:'/etc/passwd'},m.loadPolicy(m.DEFAULT_POLICY))))"`.
+  Owner: Windows PC lane. Fix: resolve the path and refuse out-of-root reads in `classify` too.
 - Closes with: one read, one refused write, one approved command — all on his machine.
 
 **C2 · The phone**
@@ -295,7 +306,11 @@ produce PDFs.
 - Done looks like: she produces a PDF report and a deck and delivers the files in the chat.
 - Lane: chat skills and content. Reviewer: quality gate.
 - State: CLAIMED — `skills/lib/documents.ts`, `pdf_edit.ts`, `studio/documents/pdf.ts` and tests
-  exist. Closes with: one generated PDF opened and checked page by page.
+  exist. The quality gate lane exercised the skill boundary on 14 Dec 02:33: PDF merge and 90°
+  rotation pass, metadata correct; a split request returns `unknown_action` (Studio has split, we do
+  not — a parity gap). That is the reviewer's evidence for the generator; delivery in the chat is
+  still unproven.
+- Closes with: one generated PDF opened and checked page by page, delivered in a real chat.
 
 **E5 · Coordination: the daybook, the 8pm report, the meeting room**
 - Done looks like: a daily record of what each department did, a report at 8pm, and a place to meet.
@@ -313,9 +328,17 @@ quality bar he keeps repeating — organised, smart, friendly, suggesting things
 - Done looks like: a stated ceiling with evidence — how many requests at once before it breaks, where
   it breaks first, and what a person sees when it does (a plain sentence, not a hang).
 - Lane: data and infra. Reviewer: program office.
-- State: OPEN — no load run exists anywhere in the repo.
-- Closes with: one pressure run against a real function (ai-router and telegram-webhook), the numbers,
-  and the first thing that broke, written here.
+- State: OPEN — no ceiling found yet, but a first measured baseline exists. EVIDENCE F1 · 04:09 ·
+  program office, from this office, not from a lane:
+  - `https://solina.suly.cloud/` — 200 requests at concurrency 25: 118 req/s, p50 181 ms, p95 393 ms,
+    max 468 ms, 0 errors.
+  - `https://solina.suly.cloud/company/` — 100 at 20: 172 req/s, p50 63 ms, p95 228 ms, 0 errors.
+  - `telegram-webhook` GET — 30 at concurrency 5: all 200, p50 36 ms but p95 714 ms; the tail is the
+    function's cold path and it is the first thing to watch.
+- What is still unknown, and is the actual item: the load at which it breaks, what breaks first, and
+  what a person sees when it does.
+- Closes with: a pressure run against `ai-router` and `telegram-webhook` with a real signed-in session,
+  the number where it degrades, and the first component to give.
 
 **F2 · Security and vulnerability**
 - Done looks like: an attacker's list — what is reachable without signing in, what a signed-in user can
@@ -358,14 +381,14 @@ failed, in this table, not in a message.
 | A6 | OPEN | 14 Dec 04:20 | program office | no probe yet | 14 Dec 08:20 |
 | A7 | CLAIMED | 14 Dec 04:20 | program office | quality lab running | 14 Dec 08:20 |
 | A8 | OPEN | 14 Dec 04:20 | program office | matrix 13/19/14 from 10 Dec | 14 Dec 08:20 |
-| A9 | VERIFIED (pages served) | 14 Dec 04:10 | program office | 15 pages, all 200 | 14 Dec 08:20 |
+| A9 | VERIFIED (pages + surfaces) | 14 Dec 04:08 | program office | 13 pages, each carries its own surface | 14 Dec 08:20 |
 | B1 | VERIFIED | 14 Dec 04:17 | program office | downloads + bridge run, code EKUP-56G6 | 14 Dec 08:20 |
 | B1w | OPEN | 14 Dec 04:17 | program office | needs a Windows machine | 14 Dec 08:20 |
 | B2 | OPEN | 14 Dec 04:20 | program office | no packaging in repo | 14 Dec 08:20 |
 | B3 | OPEN | 14 Dec 04:20 | program office | no probe yet | 14 Dec 08:20 |
 | B4 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
 | B5 | OPEN | 14 Dec 04:20 | program office | needs certificates | 14 Dec 08:20 |
-| C1 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
+| C1 | CLAIMED (policy VERIFIED, defect logged) | 14 Dec 04:09 | program office | secrets-read and write need approval; out-of-root read refused at execute; classify says auto | 14 Dec 08:20 |
 | C2 | OPEN | 14 Dec 04:20 | program office | no lane | 14 Dec 08:20 |
 | C3 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
 | D1 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
@@ -378,7 +401,7 @@ failed, in this table, not in a message.
 | E3 | BLOCKED-OWNER | 14 Dec 04:20 | program office | no ad account, no budget | 15 Dec 04:20 |
 | E4 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
 | E5 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
-| F1 | OPEN | 14 Dec 04:25 | program office | no load run exists | 14 Dec 08:20 |
+| F1 | OPEN (baseline measured) | 14 Dec 04:09 | program office | 118 req/s at 25 concurrent, 0 errors; webhook p95 714 ms | 14 Dec 08:20 |
 | F2 | OPEN | 14 Dec 04:25 | program office | audit lane working, nothing returned | 14 Dec 08:20 |
 | F3 | OPEN | 14 Dec 04:25 | program office | no two-account run | 14 Dec 08:20 |
 | F4 | OPEN | 14 Dec 04:25 | program office | no bar measured yet | 14 Dec 08:20 |
@@ -426,7 +449,23 @@ with the reason, not faked.
 - The Telegram bot answering him: needs a real message from him; the quality lab owns that tonight.
 - Posting to any social platform (D2) and running any ad (E3): no accounts, no budget.
 
-## 5. Log
+## 5. Defects this office found by exercising the thing
+
+1. **`classify` disagrees with `execute` on a path outside the allowed folders** (C1). The read is
+   refused at execution, so nothing is exposed; the deciding layer still answers `auto`. Owner:
+   Windows PC lane. Repro is in C1.
+2. **`docs/architecture/virtual-company.md` says nothing is deployed** while `company` runs at v18 and
+   `/company/` serves. A reader would believe the opposite of the truth. Owner: virtual company surface.
+3. **Two of the three Supabase tokens in the vault cannot read the project** (`projects_read` missing).
+   Any lane that tries to verify a deployment with them gets a 403 and may read it as "unavailable".
+   Owner: whoever holds the vault deposit, through main.
+4. **Studio has PDF split, we do not** (`unknown_action`) — a parity gap the quality gate lane found on
+   14 Dec 02:33. Owner: chat skills and content.
+
+None of these is a false "done" by a lane. Each is a place where a document or a token says one thing
+and the running system says another, which is the same failure he is angry about, one layer down.
+
+## 6. Log
 
 - 14 Dec 04:20 EET — file created. Section 1 measured. B1 and A9 set VERIFIED with evidence; everything
   else CLAIMED/OPEN/BLOCKED as listed. Review cadence 4 hours, first sweep 08:20.
@@ -436,3 +475,8 @@ with the reason, not faked.
   note (F1 load, F2 security, F3 multi-user, F4 company feel). Two dead links between doc and reality
   found: `docs/architecture/virtual-company.md` says nothing is deployed while the function is live at
   v18; the review table itself had no probe for half its rows. Both are corrected here.
+- 14 Dec 04:30 EET — second round of outside probes: every page checked for its own surface (all
+  carry it); a load baseline measured on the site and on `telegram-webhook`; the bridge's own policy
+  exercised directly, which found a real defect (`classify` says `auto` for a read outside the allowed
+  folders; `execute` still refuses it) — logged under C1 for the Windows PC lane. A9 strengthened,
+  F1 given a baseline, E4 given the quality gate's own evidence.
