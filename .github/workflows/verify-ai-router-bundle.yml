@@ -25,6 +25,10 @@ on:
       - "supabase/deploy-artifacts/ai-router.bundle.js"
       - "supabase/deploy-artifacts/sync-models.bundle.js"
       - "package.json"
+      # The lockfile too. On 14 Dec fontkit and pdf-lib were added to package.json without their lock
+      # entries, `npm ci` refused the tree, and this workflow died at "Install dependencies" - but a
+      # lockfile-only fix would not have re-run it, because only package.json was watched.
+      - "package-lock.json"
       - ".github/workflows/verify-ai-router-bundle.yml"
   push:
     branches: [release/v1, develop, feat/agent-worker-brain-queue]
@@ -51,6 +55,10 @@ on:
       - "supabase/deploy-artifacts/ai-router.bundle.js"
       - "supabase/deploy-artifacts/sync-models.bundle.js"
       - "package.json"
+      # The lockfile too. On 14 Dec fontkit and pdf-lib were added to package.json without their lock
+      # entries, `npm ci` refused the tree, and this workflow died at "Install dependencies" - but a
+      # lockfile-only fix would not have re-run it, because only package.json was watched.
+      - "package-lock.json"
       - ".github/workflows/verify-ai-router-bundle.yml"
   workflow_dispatch:
 
