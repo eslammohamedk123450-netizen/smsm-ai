@@ -129,11 +129,11 @@ export function managerOpening(input: {
   const text = route.triage
     ? [
         `الأمر «${objective.trim()}» مش واضح لي يمسكه مين.`,
-        "قولّي القسم اللي تعتقد إنه له، أو اكتب المطلوب بالظبط (المنتج، الكمية، والسعر لو فيه سعر) وأنا أبعتاها.",
+        "قولّي القسم اللي تعتقد إنه له، أو اكتب المطلوب بالظبط (المنتج، الكمية، والسعر لو فيه سعر) وأنا أبعتها.",
         "ولو عايز رأيي، اكتب اللي في دماغك وأنا أقولك شايفها لمين.",
       ].join(" ")
     : [
-        `«${objective.trim()}» قليل عليّ عشان أبعتاها لقسم ${desk?.name ?? "من غير اسم"} من غير ما القسم يخمّن.`,
+        `«${objective.trim()}» قليل عليّ عشان أبعتها لقسم ${desk?.name ?? "من غير اسم"} من غير ما القسم يخمّن.`,
         "اكتب لي المطلوب بالظبط، وأي رقم أو ميعاد يهم.",
       ].join(" ");
 
@@ -229,8 +229,8 @@ export function managerReply(input: {
   const notes = notesOf({ ...input.thread, messages });
   const counted = notes.length === 1 ? "ملاحظة واحدة" : `${notes.length} ملاحظات`;
   const text = notes.length
-    ? `تمام، سجلت: ${said}. الأمر بقى فيه ${counted} منك. لو ده المطلوب قولّي «ابعت كده» وأنا أبعتاها.`
-    : `تمام. لو ده المطلوب قولّي «ابعت كده» وأنا أبعتاها.`;
+    ? `تمام، سجلت: ${said}. الأمر بقى فيه ${counted} منك. لو ده المطلوب قولّي «ابعت كده» وأنا أبعتها.`
+    : `تمام. لو ده المطلوب قولّي «ابعت كده» وأنا أبعتها.`;
   return {
     thread: { messages: [...messages, managerSays(text, input.at)], awaiting: true, cleared: false, revision: input.thread.revision },
     dispatch: false,
