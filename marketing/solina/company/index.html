@@ -511,6 +511,8 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
 .of-mgrans input{font:inherit;font-size:13px;padding:9px 10px;border:1px solid #E3D8CB;border-radius:10px;background:#FFFDFA;min-width:0}
 .of-mgrerr{font-size:12px;color:#B4442B;margin:8px 0 0}
 .of-mgrok{font-size:12.5px;color:#2F6B3F;background:#EAF4EC;border:1px solid #CFE4D4;border-radius:10px;padding:7px 9px;margin:0 0 8px}
+/* Nothing new was asked: the same waiting question came back, so say it once, quietly. */
+.of-already{font-size:11.5px;color:#8A5316;background:#FDEBD3;border-radius:10px;padding:7px 10px;margin:8px 0 0;text-align:center}
 /* The manager's conversation on one order: his question, what was said, and the box that answers it. */
 .of-talk{margin-top:9px;padding-top:9px;border-top:1px solid #F2E9DE}
 .of-said{font-size:12.5px;line-height:1.8;margin:0 0 6px}
@@ -1278,7 +1280,8 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       + '  </button>'
       + '  <input id="objective" type="text" maxlength="2000" autocomplete="off" placeholder="اكتب مهمة للشركة…" value="' + esc(S.newObjective || '') + '">'
       + '  <button class="of-send" id="send">' + (S.busy ? '…' : 'ابعت') + '</button>'
-      + '</div>';
+      + '</div>'
+      + (S.alreadyAsked ? '<p class="of-already">' + esc(S.alreadyAsked) + '</p>' : '');
   }
 
   // ---------- the sheet ----------
@@ -1658,10 +1661,21 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       if (!objective) { S.error = 'اكتب المهمة الأول.'; render(); return; }
       S.newObjective = objective;
       S.error = '';
+      S.alreadyAsked = '';
+      var known = {};
+      var dayOrders = (S.day && S.day.orders) || [];
+      for (var d = 0; d < dayOrders.length; d += 1) {
+        if (dayOrders[d] && dayOrders[d].id) known[String(dayOrders[d].id)] = true;
+      }
       setBusy(true);
       api({ action: 'task', companyId: S.company.id, objective: objective }).then(function (data) {
+        var created = data && data.task ? data.task : null;
         S.newObjective = '';
-        if (data.task) S.tasks.unshift(data.task);
+        if (created) S.tasks.unshift(created);
+        /* The function answers an identical waiting ask with the order that already exists instead of
+           making another one. When the id it hands back is one the day already had, nothing new was
+           asked: say that, and leave the card and its count exactly as they are. */
+        S.alreadyAsked = created && created.id && known[String(created.id)] ? 'السؤال ده متسأل خلاص' : '';
         setBusy(false);
         loadState(S.company.id);
       }).catch(fail);
