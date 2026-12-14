@@ -403,6 +403,27 @@ export async function readAppPermissions(config: GithubAppConfig): Promise<AppPe
 }
 
 /**
+ * The installation as GitHub holds it, signed as the app.
+ *
+ * This is the read that separates "the app was widened and nobody accepted" from "the installation
+ * is fine and our token is scoped wrong": the app's declaration and the installation's own record
+ * can disagree, and only the second one explains a repository that comes back with pull:false.
+ */
+export async function readAppInstallation(config: GithubAppConfig, installationId: string): Promise<Record<string, unknown> | null> {
+  const token = await appJwt(config.appId, config.privateKey);
+  const response = await fetch(`${GITHUB_API}/app/installations/${encodeURIComponent(installationId)}`, {
+    headers: {
+      accept: "application/vnd.github+json",
+      authorization: `Bearer ${token}`,
+      "x-github-api-version": "2022-11-28",
+    },
+  });
+  if (!response.ok) return null;
+  const body = await response.json().catch(() => null) as Record<string, unknown> | null;
+  return body ?? null;
+}
+
+/**
  * Set the app registration's permissions to what we declare, as the app.
  *
  * PATCH /app changes the request, not the grant: every existing installation keeps its old set until
