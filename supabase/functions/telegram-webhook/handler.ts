@@ -34,6 +34,7 @@ import { OWNED_SENTENCES, PRESSURE_ANSWER } from "../_shared/turn_failure.ts";
 import { PLAIN_FAILURE, plainReply, stripControlBlocks } from "../_shared/plumbing.ts";
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
 import { stripUnsupportedAttribution } from "../_shared/attribution_guard.ts";
+import { stripUnsolicitedIdentity } from "../_shared/identity_guard.ts";
 import { speakAnswer, wantsVoice } from "./voice_out.ts";
 import type { ChatMessageRow, LinkRecord, TelegramStore } from "./store.ts";
 import type { FetchLike, TelegramClient } from "./telegram_api.ts";
@@ -549,7 +550,7 @@ export function createHandler(
       .filter((row) => row.role === "user")
       .map((row) => (typeof row.content === "string" ? row.content : ""))
       .join("\n");
-    const delivered = forDelivery(answerText, hisWords);
+    const delivered = forDelivery(answerText, hisWords, message);
     // A write the router stopped is a card, not a sentence: what he already read, one plain line about
     // what will happen, and the two buttons. Nothing has run at this point, and the buttons carry only
     // a decision and the request id.
@@ -978,13 +979,16 @@ export function createHandler(
    * plumbing in his face. The connect page is ours, the file he asked for is on our storage, and
    * anything else is dropped.
    */
-  function forDelivery(text: string, hisWords = ""): string {
+  function forDelivery(text: string, hisWords = "", hisQuestion = ""): string {
     // Three rules, in order: a sentence that talks about our machinery is replaced, anything
     // attributed to him that his own messages do not carry comes out, and every link that is not ours
     // is dropped. The first and last are the functions the router uses; the middle one exists because
     // she composes these sentences, and a rule without a guard is only a hope.
     return stripForeignLinks(
-      plainReply(stripUnsupportedAttribution(stripControlBlocks(text), hisWords)),
+      plainReply(stripUnsolicitedIdentity(
+        stripUnsupportedAttribution(stripControlBlocks(text), hisWords),
+        hisQuestion,
+      )),
       linkHosts,
     );
   }
