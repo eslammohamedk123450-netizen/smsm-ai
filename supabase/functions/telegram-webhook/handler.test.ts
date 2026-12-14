@@ -1610,3 +1610,15 @@ Deno.test("the mode survives a new conversation: it belongs to the chat, not the
 
   assertEquals(harness.telegram.voices.length, 1, "still spoken after /new");
 });
+
+Deno.test("the answer comes before the mode announcement, not after it", async () => {
+  const harness = await linkedHarness();
+
+  await sendRecording(harness);
+
+  const texts = harness.telegram.sent.map((message) => message.text);
+  const answerAt = texts.findIndex((text) => text.includes("ده رد الوكيل."));
+  const modeAt = texts.findIndex((text) => text.includes(copy.voiceMode.started()));
+  assert(answerAt >= 0 && modeAt >= 0, `both messages are sent: ${JSON.stringify(texts)}`);
+  assert(answerAt < modeAt, "a feature announcement must not open the reply to his question");
+});

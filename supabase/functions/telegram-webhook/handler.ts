@@ -36,6 +36,7 @@ import { stripForeignLinks } from "../_shared/outbound_links.ts";
 import { stripUnsupportedAttribution } from "../_shared/attribution_guard.ts";
 import { stripUnsolicitedIdentity } from "../_shared/identity_guard.ts";
 import { stripMarkdownEmphasis } from "../_shared/text_hygiene.ts";
+import { pdfMessageFor, readPdfText } from "../_shared/pdf_text.ts";
 import { speakAnswer, wantsVoice } from "./voice_out.ts";
 import type { ChatMessageRow, LinkRecord, TelegramStore } from "./store.ts";
 import type { FetchLike, TelegramClient } from "./telegram_api.ts";
@@ -159,6 +160,12 @@ export function isTextLikeFile(
   }
   const extension = (fileName ?? "").split(".").pop()?.toLowerCase() ?? "";
   return TEXT_EXTENSIONS.has(extension);
+}
+
+/** Whether the attachment is a PDF, by type or by extension - Telegram is not always sure of the type. */
+export function isPdfFile(mimeType: string | null, fileName: string | null): boolean {
+  if (mimeType && /^application\/pdf\b/i.test(mimeType)) return true;
+  return (fileName ?? "").split(".").pop()?.toLowerCase() === "pdf";
 }
 
 export function conversationTitle(text: string): string {
@@ -710,6 +717,18 @@ export function createHandler(
   ): Promise<string | null> {
     if (attachment.kind !== "document") return null;
     if (attachment.fileSize > TELEGRAM_MAX_INBOUND_FILE_BYTES) return null;
+    const name = attachment.fileName ?? "ملف";
+    // A PDF is opened, not refused. Before this, the type gate below dropped it and the person got a
+    // canned «مش عارف أقرا الملف ده» in the same second he sent it - no download, no attempt.
+    if (isPdfFile(attachment.mimeType, attachment.fileName)) {
+      const pdfDownload = await telegram.downloadFile(attachment.fileId);
+      if (!pdfDownload.ok) {
+        log(`telegram: pdf download failed: ${pdfDownload.error}`);
+        return `[ملف PDF ما اتنزّلش: ${name}] ${pdfDownload.error}`;
+      }
+      const outcome = await readPdfText(pdfDownload.file.bytes);
+      return pdfMessageFor(name, outcome);
+    }
     if (!isTextLikeFile(attachment.mimeType, attachment.fileName)) return null;
     const download = await telegram.downloadFile(attachment.fileId);
     if (!download.ok) {
@@ -721,8 +740,10 @@ export function createHandler(
       .replace(/\u0000/g, "")
       .trim();
     if (!text) return null;
-    const name = attachment.fileName ?? "ملف";
-    return `[محتوى الملف: ${name}]\n${text.slice(0, MAX_EXTRACTED_CHARS)}`;
+    // Named apart from the `name` above: both are in this function's scope, and the duplicate made the
+    // module fail to load rather than fail a test. Found by deno check, not by the suite.
+    const textName = attachment.fileName ?? "ملف";
+    return `[محتوى الملف: ${textName}]\n${text.slice(0, MAX_EXTRACTED_CHARS)}`;
   }
 
   async function handleCommand(
@@ -869,15 +890,20 @@ export function createHandler(
       });
       return;
     }
-    if (!isTextLikeFile(attachment.mimeType, attachment.fileName)) {
-      await telegram.sendText(chatId, copy.attachment.unreadable(), {
+    if (!isPdfFile(attachment.mimeType, attachment.fileName)
+      && !isTextLikeFile(attachment.mimeType, attachment.fileName)) {
+      // Name the format rather than saying "I cannot read this file": he should know what to send
+      // instead, and a file we do not open is not the same as a file we failed to open.
+      await telegram.sendText(chatId, copy.attachment.unsupportedType(attachment.fileName ?? attachment.mimeType ?? ""), {
         markdown: false,
       });
       return;
     }
     const described = await describeAttachment(attachment);
     if (!described) {
-      await telegram.sendText(chatId, copy.attachment.unreadable(), {
+      // The file was fetched and something went wrong opening it; that is a failure to name, not a
+      // refusal to try.
+      await telegram.sendText(chatId, copy.attachment.couldNotOpen(attachment.fileName ?? "الملف"), {
         markdown: false,
       });
       return;
@@ -937,14 +963,16 @@ export function createHandler(
       ? `${update.text}\n\n${heard.marker}`
       : heard.marker;
     // A recording is the door into the mode: he spoke, so she speaks back, and the mode stays on
-    // until he says otherwise. The line that says so is one message, sent once, before the answer.
+    // until he says otherwise. The line that says so is its own message and it goes AFTER the
+    // answer: a feature announcement in front of the reply reads as a preamble to the question he
+    // asked (14 Dec 14:29, «عايز أعرف آخر بريد إلكتروني جالي إيه؟» opened with «وضع الصوت شغال»).
+    // The switch itself still happens before the turn runs, so the answer is already spoken.
+    let voiceModeLine: string | null = null;
     if (!(await voiceModeOn(chatId))) {
       // The line is sent only when the switch actually happened: a write that failed must not be
       // announced as a mode that is on.
       if (await switchVoiceMode(chatId, update.telegramUserId as number, true)) {
-        await telegram.sendText(chatId, copy.voiceMode.started(), {
-          markdown: false,
-        });
+        voiceModeLine = copy.voiceMode.started();
       }
     }
     const reply = await answer(
@@ -959,6 +987,7 @@ export function createHandler(
       },
     );
     await sendSpoken(chatId, link, reply?.text ?? null);
+    if (voiceModeLine) await telegram.sendText(chatId, voiceModeLine, { markdown: false });
   }
 
   /**

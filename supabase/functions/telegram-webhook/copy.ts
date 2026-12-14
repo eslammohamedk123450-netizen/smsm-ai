@@ -243,7 +243,16 @@ export const copy = {
       return `الملف أكبر من ${maxMb} ميجا، وده حد تليجرام للبوتات. قوللي محتاجه في إيه وأنا ألاقي طريقة أوصلهولك.`;
     },
     unreadable(): string {
-      return "مش عارف أقرا الملف ده كنص. ابعته من التطبيق.";
+      return "مش عارف أقرا الملف ده كنص.";
+    },
+    /** A format we do not open at all: name it, so he knows what to send instead. */
+    unsupportedType(label: string): string {
+      const shown = label.trim().slice(0, 40) || "الملف ده";
+      return `مش بقدر أفتح ${shown} - بقرا PDF والملفات النصية. لو تقدر تصدّره PDF أو تحط الكلام هنا، أنا أكمّل على طول.`;
+    },
+    /** A file we did try to open and could not: that is our failure, and it is named as one. */
+    couldNotOpen(name: string): string {
+      return `نزّلت ${name} بس ما قدرتش أفتحه. جرّب تبعت نسخة تانية، وأنا أحاول تاني.`;
     },
     empty(): string {
       return "الملف فاضي.";
