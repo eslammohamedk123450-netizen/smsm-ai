@@ -499,6 +499,18 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
 .of-ask-actions{display:flex;gap:8px;flex-wrap:wrap}
 .co-oknote{font-size:12.5px;line-height:1.7;color:#2F6B3F;background:#EAF4EC;border:1px solid #CFE4D4;border-radius:10px;padding:8px 10px;margin:0 0 10px}
 
+/* The manager's message: a message row, not a screen. */
+.of-mgrmsg{margin:2px 0 10px;background:#FFF;border:1px solid #EADFD2;border-radius:14px;padding:10px 12px;box-shadow:0 2px 8px rgba(58,50,48,.06)}
+.of-mgrhead{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.of-mgrav{width:24px;height:24px;border-radius:50%;background:#3A3230;color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;flex:0 0 auto}
+.of-mgrhead b{font-size:13px;color:#3A3230}
+.of-mgrtag{margin-inline-start:auto;font-size:11px;background:#FDEBD3;color:#8A5316;border-radius:999px;padding:3px 8px;white-space:nowrap}
+.of-mgrsaid{font-size:13.5px;line-height:1.85;margin:0 0 9px;color:#3A3230}
+.of-mgrans{display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center}
+.of-mgrans input{font:inherit;font-size:13px;padding:9px 10px;border:1px solid #E3D8CB;border-radius:10px;background:#FFFDFA;min-width:0}
+.of-mgrerr{font-size:12px;color:#B4442B;margin:8px 0 0}
+.of-mgrok{font-size:12.5px;color:#2F6B3F;background:#EAF4EC;border:1px solid #CFE4D4;border-radius:10px;padding:7px 9px;margin:0 0 8px}
+
 /* The frame is in the document, not drawn by a script, so it paints on the first pass. */
 .of-skel{padding:2px 0 0}
 .of-skel .of-rooms{min-height:356px}
@@ -981,6 +993,41 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       + '</button>';
   }
 
+  /* ---------- the manager's question ----------
+     The function writes the manager's line into the order row and nothing on this page showed it, so a
+     held order read as a bare count with no reason and nobody to answer. This is that line as a
+     message from him, with the one box that answers it. */
+  function heldAsk() {
+    var orders = (S.day && S.day.orders) || [];
+    for (var i = orders.length - 1; i >= 0; i--) {
+      if (orders[i].status === 'held' && orders[i].managerNote) return orders[i];
+    }
+    return null;
+  }
+
+  function managerMessage() {
+    var order = heldAsk();
+    if (!order) return '';
+    var manager = (S.company && S.company.manager) || { name: 'المدير' };
+    return ''
+      + '<section class="of-mgrmsg" dir="rtl">'
+      + '  <div class="of-mgrhead">'
+      + '    <span class="of-mgrav" aria-hidden="true">' + esc(String(manager.name || 'م').slice(0, 1)) + '</span>'
+      + '    <b>' + esc(manager.name) + '</b>'
+      + '    <span class="of-mgrtag">مستني منك السعر</span>'
+      + '  </div>'
+      + (S.priceSent
+          ? '  <p class="of-mgrok">بعت السعر ' + esc(S.priceSent) + ' جنيه. ' + esc(manager.name) + ' بدأ الشغل.</p>'
+          : '')
+      + '  <p class="of-mgrsaid">' + esc(order.managerNote) + '</p>'
+      + '  <div class="of-mgrans">'
+      + '    <input id="priceAnswer" type="text" inputmode="numeric" autocomplete="off" placeholder="السعر بالجنيه، مثال: 250" aria-label="السعر النهائي بالجنيه">'
+      + '    <button class="co-btn co-primary" id="priceSend">ابعت السعر</button>'
+      + '  </div>'
+      + '  <p class="of-mgrerr" id="priceErr" hidden></p>'
+      + '</section>';
+  }
+
   function renderOffice() {
     var company = S.company;
     var today = desksToday();
@@ -998,7 +1045,9 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       : 'النهاردة ' + counts.orders + (counts.orders === 1 ? ' أمر' : ' أوامر')
         + (counts.done ? '، ' + counts.done + ' ' + STATUS.done.label : '')
         + (counts.running ? '، ' + counts.running + ' ' + STATUS.working.label : '')
-        + (counts.held ? '، ' + counts.held + ' ' + STATUS.held.label : '')
+        + (counts.held
+            ? '، ' + counts.held + ' ' + STATUS.held.label + (heldAsk() ? ' مستني منك السعر' : '')
+            : '')
         + (counts.waiting ? '، ' + counts.waiting + ' ' + STATUS.triage.label : '')
         + '.';
     var idleLine = (S.day && S.day.idleDesks && S.day.idleDesks.length)
@@ -1015,6 +1064,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       + '</div>'
       + '<div class="of-name">' + esc(company.name) + '</div>'
       + '<div class="of-sub2">' + esc(company.field || '') + ' · ' + company.departments.length + ' أقسام</div>'
+      + managerMessage()
 
       + '<div class="of-office">'
       + '  <div class="of-rooms">'
@@ -1336,6 +1386,40 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
     if (clock) clock.onclick = function () { sheetOpen('clock'); };
     var addDept = document.getElementById('addDept');
     if (addDept) addDept.onclick = function () { sheetOpen('dept'); };
+
+
+    /* The answer: the price he types goes back to the company as the order that carries it, so the
+       desks start on the same work with one number they all share. */
+    var priceSend = document.getElementById('priceSend');
+    if (priceSend) priceSend.onclick = function () {
+      var box = document.getElementById('priceAnswer');
+      var err = document.getElementById('priceErr');
+      var raw = box ? box.value : '';
+      var digits = String(raw).replace(/[٠-٩]/g, function (d) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); }).replace(/[^0-9]/g, '');
+      var value = Number(digits);
+      if (!digits || !value || value <= 0) {
+        if (err) { err.hidden = false; err.textContent = 'اكتب السعر بالأرقام، مثال: 250.'; }
+        return;
+      }
+      if (err) err.hidden = true;
+      var order = heldAsk();
+      priceSend.disabled = true;
+      priceSend.textContent = 'بيبعت…';
+      api({
+        action: 'task',
+        companyId: S.company.id,
+        objective: 'السعر النهائي ' + value + ' جنيه — ' + (order ? order.objective : '')
+      }).then(function (data) {
+        if (data && data.task) S.tasks.unshift(data.task);
+        S.priceSent = String(value);
+        S.error = '';
+        loadState(S.company.id);
+      }).catch(function () {
+        priceSend.disabled = false;
+        priceSend.textContent = 'ابعت السعر';
+        if (err) { err.hidden = false; err.textContent = 'مقدرتش أبعت السعر. جرّب تاني.'; }
+      });
+    };
 
     var send = document.getElementById('send');
     if (send) send.onclick = function () {
