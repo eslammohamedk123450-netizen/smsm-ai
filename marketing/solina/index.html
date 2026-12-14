@@ -758,13 +758,18 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
     if (!code) { el.hidden = true; return; }
     sb.rpc('suly_invite_code_state', { p_code: code }).then(function (r) {
       var state = r.error ? null : String(r.data || '');
-      if (state === 'valid') el.textContent = INVITE_PROMISE;
-      else if (state && INVITE_REFUSALS[state]) el.textContent = INVITE_REFUSALS[state];
-      else el.textContent = INVITE_UNCHECKED;
-      el.hidden = false;
+      /* Looking up a parked link is not the same as the visitor submitting it. Keep refusals
+         for acceptInviteCode(), which runs only after an explicit submission (or an invite link
+         has completed sign-in). A stale or mistyped parked code must not accuse a first-time visitor. */
+      if (state === 'valid') {
+        el.textContent = INVITE_PROMISE;
+        el.hidden = false;
+      } else {
+        el.hidden = true;
+      }
     }).catch(function () {
-      el.textContent = INVITE_UNCHECKED;
-      el.hidden = false;
+      /* A lookup failure is not a rejected submission either. */
+      el.hidden = true;
     });
   }
 
