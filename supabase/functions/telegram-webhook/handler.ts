@@ -35,6 +35,7 @@ import { PLAIN_FAILURE, plainReply, stripControlBlocks } from "../_shared/plumbi
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
 import { stripUnsupportedAttribution } from "../_shared/attribution_guard.ts";
 import { stripUnsolicitedIdentity } from "../_shared/identity_guard.ts";
+import { stripMarkdownEmphasis } from "../_shared/text_hygiene.ts";
 import { speakAnswer, wantsVoice } from "./voice_out.ts";
 import type { ChatMessageRow, LinkRecord, TelegramStore } from "./store.ts";
 import type { FetchLike, TelegramClient } from "./telegram_api.ts";
@@ -985,10 +986,10 @@ export function createHandler(
     // is dropped. The first and last are the functions the router uses; the middle one exists because
     // she composes these sentences, and a rule without a guard is only a hope.
     return stripForeignLinks(
-      plainReply(stripUnsolicitedIdentity(
+      plainReply(stripMarkdownEmphasis(stripUnsolicitedIdentity(
         stripUnsupportedAttribution(stripControlBlocks(text), hisWords),
         hisQuestion,
-      )),
+      ))),
       linkHosts,
     );
   }
