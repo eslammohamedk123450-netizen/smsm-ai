@@ -40,9 +40,11 @@ export function agreedPriceLine(price: number): string {
 
 /** What the manager says when the brief does not carry a price it can settle on. One line, the
  * thing named, and the number asked for - not a paragraph about process. */
-export function priceQuestion(managerName: string, subject: string): string {
+export function priceQuestion(_managerName: string, subject: string): string {
   const thing = subject.trim().replace(/\s+/g, " ").slice(0, 60);
-  return `${managerName} واقف على ${thing}: السعر النهائي كام بالجنيه؟`;
+  // No manager name inside the sentence: the day book already prefixes the line with it, and
+  // «ماهر: ماهر واقف على…» is what that produced the first time this ran.
+  return `واقف على ${thing}: السعر النهائي كام بالجنيه؟`;
 }
 
 /** The thing a brief is about, for the question to name: the words before the colon or comma. */

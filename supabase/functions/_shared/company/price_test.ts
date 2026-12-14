@@ -26,7 +26,7 @@ Deno.test("price: the desk line is a fact with one number in it", () => {
 Deno.test("price: the question is one line, names the manager and the thing, and asks for the number", () => {
   const brief = "جهّزوا حملة لقميص القطن الصيفي اللي عملتوه: تلات بوستات، وسعر نهائي بعد خصم عشرة في المية";
   const question = priceQuestion("ماهر", subjectOf(brief));
-  assert(question.includes("ماهر"), "the manager is named");
+  assert(!question.startsWith("ماهر"), "the manager name is not repeated inside the line");
   assert(question.includes("قميص القطن"), "the thing is named");
   assert(question.includes("السعر النهائي كام"), "the number is asked for");
   assert(!question.includes("\n"), "it is one line");
