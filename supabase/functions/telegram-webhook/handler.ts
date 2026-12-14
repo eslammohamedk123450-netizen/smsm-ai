@@ -908,7 +908,13 @@ export function createHandler(
       });
       return;
     }
-    const message = update.text ? `${update.text}\n\n${described}` : described;
+    // A book is not a prompt. 20k characters of it makes the turn too big to finish, and the person
+    // gets silence rather than an answer, so a document contributes a bounded excerpt and says so.
+    const DOCUMENT_TURN_LIMIT = 6000;
+    const bounded = described.length > DOCUMENT_TURN_LIMIT
+      ? `${described.slice(0, DOCUMENT_TURN_LIMIT)}\n\n[الملف أطول من كده، فده جزء منه. لو محتاج حاجة معينة فيه قوللي عليها وأنا أروح لها.]`
+      : described;
+    const message = update.text ? `${update.text}\n\n${bounded}` : bounded;
     await withTyping(
       chatId,
       () => answer(link, chatId, update.telegramUserId as number, message),
@@ -1255,7 +1261,17 @@ export function createHandler(
       return;
     }
     if (update.attachment) {
-      await handleAttachment(update, link);
+      // The webhook answered Telegram 200 before this ran, so anything that throws here would leave
+      // him with nothing at all - which is what happened at 15:41 on a book-sized PDF. A failure on
+      // the attachment path always says so in the chat.
+      try {
+        await handleAttachment(update, link);
+      } catch (error) {
+        log(`telegram: attachment handling failed: ${(error as Error).message}`);
+        await telegram.sendText(chatId, copy.attachment.couldNotOpen(update.attachment.fileName ?? "الملف"), {
+          markdown: false,
+        }).catch(() => undefined);
+      }
       return;
     }
     if (update.kind === "callback_query") {
