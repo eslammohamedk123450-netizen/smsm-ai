@@ -177,7 +177,7 @@ function openBrowser(url) {
   } catch { /* the URL is on screen anyway */ }
 }
 
-async function pair() {
+async function pairOnce() {
   ui.state = "pairing";
   const started = await call("/v1/pair/start", {
     body: { device_name: DEVICE_NAME, platform: `${os.platform()} ${os.release()}`, bridge_version: VERSION },
@@ -197,9 +197,26 @@ async function pair() {
       await writeState(state);
       return state;
     }
-    if (polled.status === "expired") throw new Error("الكود انتهت صلاحيته");
+    if (polled.status === "expired") return null;
   }
-  throw new Error("الربط واخد وقت أطول من اللازم");
+  return null;
+}
+
+// The code lives ten minutes. A first install can easily take longer than that: a 45 MB download,
+// a warning from Windows, then signing in to the site. The window used to give up and close at
+// that point, which looked exactly like the program not working. Now it asks for a new code and
+// stays open, so a slow first run still ends with the machine connected.
+async function pair() {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const state = await pairOnce();
+      if (state) return state;
+      paint(`الكود ${ui.code} انتهى قبل الربط — بجيب كود جديد`);
+    } catch (error) {
+      paint(`مش عارف أوصل بالسيرفر (${error.message}) — بحاول تاني`);
+      await new Promise((r) => setTimeout(r, 5000));
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
