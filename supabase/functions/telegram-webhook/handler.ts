@@ -24,7 +24,7 @@ import {
   TELEGRAM_MAX_MESSAGE_CHARS,
 } from "./config.ts";
 import { copy } from "./copy.ts";
-import { renderCallbackPage, renderLinkPage } from "./linking.ts";
+import { renderLinkPage } from "./linking.ts";
 import type { SessionProvider } from "./session.ts";
 import { hearVoice } from "./voice_in.ts";
 import { readVoiceModeCommand, readVoiceModeIntent } from "./voice_mode.ts";
@@ -1491,18 +1491,6 @@ export function createHandler(
     );
   }
 
-  function renderCallback(request: Request): Response {
-    const url = new URL(request.url);
-    const secret = (url.searchParams.get("t") ?? "").trim();
-    return new Response(
-      renderCallbackPage({
-        secret,
-        completeUrl: `${config.publicBaseUrl}/link/complete`,
-      }),
-      { status: 200, headers: HTML_HEADERS },
-    );
-  }
-
   /**
    * A message a background job finished.
    *
@@ -1613,7 +1601,13 @@ export function createHandler(
       });
     }
     if (method === "GET" && path === "/link/callback") {
-      return renderCallback(request);
+      // A page never leaves a function: the site owns the page, the function only carries the token
+      // to it. This route used to render HTML from here, which meant the completion URL on that page
+      // pointed back at the function base instead of the site.
+      return new Response(null, {
+        status: 302,
+        headers: { Location: `https://solina.suly.cloud/link/callback${url.search}` },
+      });
     }
     if (method === "POST" && path === "/link/complete") {
       return await completeLink(request);
