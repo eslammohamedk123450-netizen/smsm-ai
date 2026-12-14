@@ -6,6 +6,7 @@ import { persistAssistantText } from "./agent/assistant_message_store.ts";
 import { settleCreditHold } from "./agent/credit_settlement.ts";
 import { rememberTurn, surfaceFromRequest } from "../_shared/account_memory.ts";
 import { buildMemoryBlock, EMPTY_MEMORY_CONTEXT, personalMemoryAnswers, readMemoryContext } from "../_shared/memory_scopes.ts";
+import { readCornerContext } from "../_shared/quiet_corner/context.ts";
 import { activationOutcomeMessage, parseActivationCommand, shouldReportActivationFailure } from "../_shared/activation_command.ts";
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "../_shared/feature_flags.ts";
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
@@ -3063,6 +3064,11 @@ async function handleRequest(req: Request): Promise<Response> {
   // What was fixed today, read from the work log itself. He asks this in his own words, so the
   // block carries the title and the plain sentence for each fix, and nothing else.
   const workLogBlock = internalBrainCall ? null : buildWorkLogBlock(await readWorkLog(supabase, { userId: user.id }), cairoDayLabel());
+
+  // الركن الهادي: the last games he played with her, as one sentence, so she can bring it up the way
+  // a friend would instead of waiting to be asked. Null when he has never played, and null when the
+  // read fails — a database hiccup must not become her forgetting him out loud.
+  const cornerBlock = internalBrainCall ? null : await readCornerContext(supabase, user.id);
   const learnedSkills = internalBrainCall || basicChatOnly ? [] : await searchLearnedSkills(supabase, user.id, latestUserMessage);
   const learnedSkillsContext = buildLearnedSkillsContext(learnedSkills);
   const recentUserMessages = messages.filter((message) => message.role === "user").slice(-3).map((message) => message.content);
@@ -3106,11 +3112,12 @@ async function handleRequest(req: Request): Promise<Response> {
 
   const voiceContextBlock = voiceTurn ? voiceTurnInstruction() : null;
   const contextBlocks = (basicChatOnly
-    ? [...personalContextBlocks, accountMemoryBlock, workLogBlock, connectionContext, deliveryDirective, featureSystemContext, inviteSystemContext, vaultChatInstruction(), egyptGrounding?.block ?? null, voiceContextBlock]
+    ? [...personalContextBlocks, accountMemoryBlock, workLogBlock, cornerBlock, connectionContext, deliveryDirective, featureSystemContext, inviteSystemContext, vaultChatInstruction(), egyptGrounding?.block ?? null, voiceContextBlock]
     : [
       ...personalContextBlocks,
       accountMemoryBlock,
       workLogBlock,
+      cornerBlock,
       learnedSkillsContext,
       connectionContext,
       deliveryDirective,
