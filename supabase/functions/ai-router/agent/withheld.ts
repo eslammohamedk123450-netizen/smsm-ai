@@ -107,6 +107,13 @@ export type ReviewRecordInput = {
   candidatesAvailable?: number;
   /** How many candidates answered in prose instead of the required verdict. */
   invalidVerdicts?: number;
+  /**
+   * Why the turn decided not to ask a reviewer at all, or null when it did ask. A skip is a decision,
+   * not a silence, and writing it down as a silence is what made a live turn fail on 14 Dec with "one
+   * candidate, zero attempts" when the reviewer had simply not been called. Two skips need two
+   * reasons: an answer built from the connector's rows, and a freshness retry that is about to run.
+   */
+  skippedBecause?: "answer_is_rows" | "freshness_retry" | null;
 };
 
 /**
@@ -129,13 +136,31 @@ export type ReviewRecordResult = {
    * Leaving both as a silent null is what let a whole lane run unreviewed for three turns with no
    * row anywhere saying so.
    */
-  reason: "reviewer_unavailable" | "reviewer_no_verdict" | "reviewer_invalid_verdict" | null;
+  reason:
+    | "reviewer_unavailable"
+    | "reviewer_no_verdict"
+    | "reviewer_invalid_verdict"
+    | "review_skipped_answer_is_rows"
+    | "review_skipped_freshness_retry"
+    | null;
 };
 
 export function reviewRecord(input: ReviewRecordInput): ReviewRecordResult {
   if (input.reviewerAnswered) return { recordReview: true, taskStatus: "completed", unreviewed: false, reason: null };
   const available = Math.max(0, Math.floor(input.candidatesAvailable ?? 1));
   const invalid = Math.max(0, Math.floor(input.invalidVerdicts ?? 0));
+  // A turn that chose not to ask is not a turn whose reviewer stayed silent. It keeps the unreviewed
+  // caveat, because nobody read the draft, but it is not a failure and it says what it is: the answer
+  // was built from the rows the connector returned, and a reviewer on that would add seconds and no
+  // evidence.
+  if (input.skippedBecause) {
+    return {
+      recordReview: false,
+      taskStatus: "completed",
+      unreviewed: true,
+      reason: input.skippedBecause === "answer_is_rows" ? "review_skipped_answer_is_rows" : "review_skipped_freshness_retry",
+    };
+  }
   return {
     recordReview: false,
     taskStatus: "failed",

@@ -216,6 +216,29 @@ Deno.test("wiring: a refused reservation answers in his words, not the gateway's
   sentenceIsArabic(OWNED_SENTENCES.credit_reservation_rejected, "credit_reservation_rejected");
 });
 
+// 14 Dec, a live turn with "reviewer_candidates=1 attempts=0 invalid=0": the reviewer had not been
+// asked, and the row said a reviewer had stayed silent. Two things have to stay true for that to be
+// impossible to misread: the attempt is counted when the call is made, and the record is told the
+// review was skipped.
+Deno.test("wiring: an attempt is counted when the call is made, and a skip reaches the record", async () => {
+  const text = await source();
+  // Scoped to the reviewer loop: the revision loop below it has the same empty-reply bail, and an
+  // unscoped search finds that one and passes while the reviewer's counter is in the wrong place.
+  const start = text.indexOf("for (const pool of skipModelReview ? [] : reviewerPools)");
+  const end = text.indexOf("// A retry is a request to revise", start);
+  check(start > 0 && end > start, "the reviewer loop is not where it was, so this check is blind");
+  const loop = text.slice(start, end);
+  const increment = loop.indexOf("reviewCandidatesTried += 1;");
+  const bail = loop.indexOf("if (!ready || !collected) continue;");
+  check(increment > 0, "the reviewer attempt counter is gone");
+  check(bail > 0, "the reviewer loop no longer bails on an empty reply");
+  check(increment < bail, "the attempt is counted after the empty-reply bail, so a call that returned nothing is not an attempt");
+  check(
+    text.includes('skippedBecause: skipModelReview ? (answerIsTheRows ? "answer_is_rows" : "freshness_retry") : null'),
+    "the record is no longer told which skip it was, so a decision is written down as a silent reviewer",
+  );
+});
+
 Deno.test("wiring: a rejected verdict serves the withheld sentence, not a sentence about pressure", async () => {
   const text = await source();
   const reject = text.indexOf('withheldBy = "reviewer";');

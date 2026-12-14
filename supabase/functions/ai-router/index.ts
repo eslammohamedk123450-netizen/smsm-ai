@@ -5810,11 +5810,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             const collectedStep = await collectStep(candidate, pool.timeoutMs, 2000);
             const ready = collectedStep.ready;
             const collected = collectedStep.collected;
+            // An attempt is a call made, not a reply received. Counting it after this line made a
+            // reviewer that was asked and returned nothing indistinguishable, in the cause row, from
+            // one that was never asked at all.
+            reviewCandidatesTried += 1;
             if (!ready || !collected) continue;
             reviewerInputTokens += ready.inputTokens > 0 ? ready.inputTokens : estimateTokens(reviewMessages.map((message) => message.content).join("\n"));
             reviewerOutputTokens += ready.outputTokens > 0 ? ready.outputTokens : estimateTokens(collected.content);
             if (await checkAgentCancellation()) { agentCancellationObserved = true; break; }
-            reviewCandidatesTried += 1;
             const parsed = parseReviewerVerdict(collected.content);
             if (!parsed) {
               // What the reviewer actually said, so an unusable reply can be counted and read without
@@ -5911,6 +5914,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         reviewerAnswered: reviewerCandidateUsed !== null,
         candidatesAvailable: reviewerCandidatesAvailable,
         invalidVerdicts: invalidReviewerVerdicts,
+        skippedBecause: skipModelReview ? (answerIsTheRows ? "answer_is_rows" : "freshness_retry") : null,
       });
       if (record.recordReview) {
         await supabase.from("agent_workspace_reviews").insert({
