@@ -285,6 +285,13 @@ export function redactForLog(value: unknown, maxLength: number): string | null {
  * in the product believed it had left a cause behind. The test below reads the migration and fails if
  * this object and the table ever disagree again.
  */
+/**
+ * The conversation column is a uuid in the table and the id arrives from the request untyped, so an
+ * id that is not one is dropped rather than allowed to fail the whole row. A missing conversation is
+ * a smaller loss than a missing cause.
+ */
+export const TURN_FAILURE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 /** The model column: the identifier when there is one, `unknown` when there truly is not. */
 function modelIdentifierOrUnknown(value: string | null | undefined): string {
   const identifier = String(value ?? "").trim();
@@ -310,5 +317,30 @@ export function turnFailureRow(input: TurnFailure): {
     reason: String(input.reason || "unknown").slice(0, 100),
     detail: redactForLog(input.detail, MAX_DETAIL),
     raw_excerpt: redactForLog(input.rawExcerpt, MAX_RAW),
+  };
+}
+
+/**
+ * The row actually inserted: the cause, who it belongs to, and whether the turn was a test.
+ *
+ * `is_test` is here because on 14 Dec two `unrun_action_claim` rows were read as "she promised him
+ * something and it never ran". Neither was his: one request had no conversation, the other belonged
+ * to a conversation flagged is_test, and both were a guard catching a probe. The row could not say
+ * so. A cause row that cannot tell a test turn from a person's turn is a row that will be misread
+ * again by whoever finds it next, and the reading costs more than the column does.
+ */
+export function turnFailureInsertRow(
+  ctx: { userId: string | null; conversationId: string | null; isTest?: boolean | null },
+  failure: TurnFailure,
+): ReturnType<typeof turnFailureRow> & {
+  user_id: string | null;
+  conversation_id: string | null;
+  is_test: boolean;
+} {
+  return {
+    ...turnFailureRow(failure),
+    user_id: ctx.userId,
+    conversation_id: ctx.conversationId && TURN_FAILURE_UUID.test(ctx.conversationId) ? ctx.conversationId : null,
+    is_test: ctx.isTest === true,
   };
 }

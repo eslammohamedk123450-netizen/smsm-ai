@@ -100,7 +100,8 @@ import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mod
 import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "../_shared/tool_need.ts";
 import { listUserVaultEntries, listUserVaultLabelAddresses } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey, serviceKeyChain } from "../_shared/service_keys.ts";
-import { failureSentenceFor, isLiveSourceEnding, liveSourceAnswer, OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode, showsPressure, turnFailureRow, type TurnFailure } from "../_shared/turn_failure.ts";
+import { shouldReadServedText } from "./agent/served_text.ts";
+import { failureSentenceFor, isLiveSourceEnding, liveSourceAnswer, OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode, showsPressure, turnFailureInsertRow, type TurnFailure } from "../_shared/turn_failure.ts";
 import { createRefusalGate, guardRefusalTurn } from "../_shared/refusal.ts";
 import { gatewayModelsAllowedFor, isGatewayProvider, resolveGatewayKey, type GatewayKey } from "./gateway_key.ts";
 import { resolveVaultProviderKey } from "./vault_provider_key.ts";
@@ -867,27 +868,24 @@ interface TurnFailureContext {
   conversationId: string | null;
   /** The model the turn was being served by, when it had reached one. */
   modelIdentifier: string | null;
+  /**
+   * True when the turn belonged to a conversation flagged is_test. Carried onto the cause row so a
+   * reader can tell a probe from a person's turn without joining two more tables and knowing that
+   * the flag exists: on 14 Dec a probe row was read as harm done to the account owner.
+   */
+  isTest?: boolean | null;
 }
-
-const TURN_FAILURE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /** The only writer of a cause row. Writes the smallest row it can when the full one is refused. */
 async function writeTurnFailure(ctx: TurnFailureContext, failure: TurnFailure): Promise<void> {
-  const row = turnFailureRow({ ...failure, modelIdentifier: failure.modelIdentifier ?? ctx.modelIdentifier });
+  // One row shape, built in one place, including whether the turn was a test.
+  const row = turnFailureInsertRow(ctx, { ...failure, modelIdentifier: failure.modelIdentifier ?? ctx.modelIdentifier });
   if (!ctx.supabase) {
     // Nothing can be written, so the cause is at least said out loud, once, with the same fields.
     console.error("No database client for a turn failure cause:", JSON.stringify(row));
     return;
   }
-  // The conversation column is a uuid in the table and the id arrives from the request untyped, so an
-  // id that is not one is dropped rather than allowed to fail the whole row. A missing conversation
-  // is a smaller loss than a missing cause.
-  const safeConversationId = ctx.conversationId && TURN_FAILURE_UUID.test(ctx.conversationId) ? ctx.conversationId : null;
-  const { error } = await ctx.supabase.from("suly_turn_failures").insert({
-    ...row,
-    user_id: ctx.userId,
-    conversation_id: safeConversationId,
-  });
+  const { error } = await ctx.supabase.from("suly_turn_failures").insert(row);
   if (!error) return;
   console.error("Could not persist turn failure cause:", error.message, "|", row.reason, "|", row.step);
   // The reason code matters more than the detail. If the full row is refused, the smallest row the
@@ -895,8 +893,9 @@ async function writeTurnFailure(ctx: TurnFailureContext, failure: TurnFailure): 
   // at all: that is how a whole night of refusals left the table empty and nothing able to say why.
   const { error: minimalError } = await ctx.supabase.from("suly_turn_failures").insert({
     request_id: row.request_id,
-    user_id: ctx.userId,
-    conversation_id: safeConversationId,
+    user_id: row.user_id,
+    conversation_id: row.conversation_id,
+    is_test: row.is_test,
     step: row.step,
     reason: row.reason,
     model_identifier: row.model_identifier,
@@ -1106,6 +1105,7 @@ async function handleRequest(req: Request): Promise<Response> {
     userId: user.id,
     conversationId,
     modelIdentifier: servingModelIdentifier,
+    isTest: conversationIsTest,
   });
   /** The cause behind the one sentence, for this request. Always before the sentence, never instead. */
   const recordTurnFailure = (failure: TurnFailure): Promise<void> => writeTurnFailure(failureContext(), failure);
@@ -1368,12 +1368,26 @@ async function handleRequest(req: Request): Promise<Response> {
     responseMetadata: Record<string, unknown> = {},
     errorCode: string | null = null,
   ) => {
+    // A completed request must be able to say what it served. The served sentence is written to its
+    // message row before this call, and every completed path used to pass null here because the id
+    // was enough for the router's own replay. It is not enough for a reader: on 14 Dec a turn had to
+    // be reconstructed from `suly_messages` to learn what the person actually read, and a request row
+    // that cannot answer that is the same defect as a deploy with no log line. The text is read back
+    // once, from the row this request just wrote, and stored beside the id.
+    let servedText = responseText;
+    if (shouldReadServedText(status, responseMessageId, servedText)) {
+      const { data: served, error: servedError } = await supabase.from("suly_messages")
+        .select("content").eq("id", responseMessageId).eq("request_id", billingTaskId)
+        .eq("user_id", user.id).eq("role", "assistant").maybeSingle();
+      if (servedError) console.error("Could not read the served reply for the request row:", servedError.message);
+      if (typeof served?.content === "string") servedText = served.content;
+    }
     const { data, error } = await supabase.rpc("suly_finish_ai_request", {
       p_request_id: billingTaskId,
       p_user_id: user.id,
       p_status: status,
       p_response_message_id: responseMessageId,
-      p_response_text: responseText,
+      p_response_text: servedText,
       p_response_metadata: responseMetadata,
       p_error_code: errorCode,
     });
@@ -6022,7 +6036,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         void recordTurnFailure({
           requestId: billingTaskId,
           step: "serve",
-          reason: "unrun_action_claim",
+          reason: "action_claim_blocked",
           modelIdentifier: summarizerCandidateUsed?.model.model_identifier ?? "",
           detail: `claim:${unrunClaim.phrase}`.slice(0, 200),
         });
@@ -6952,7 +6966,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       void recordTurnFailure({
         requestId: billingTaskId,
         step: "serve",
-        reason: "unrun_action_claim",
+        reason: "action_claim_blocked",
         modelIdentifier: winner.model.model_identifier,
         detail: `claim:${plainUnrunClaim.phrase}`.slice(0, 200),
       });
