@@ -149,3 +149,17 @@ Latency on the fallback model: 25–37 s per tool turn. No email was sent, nothi
   stops a retry before the tool runs.
 - Judge scoring over the same suite, to separate "rule failed" from "one bad draw".
 - Deploy request: `ai-router` (guard wiring) needs the deploy lane; the persona file ships with it.
+
+## 9. The guards, run on the real failing text
+
+Verified against the stored replies, not asserted:
+
+- luna's mail answer (the whole reply was a fenced ```agent JSON block) is stripped to nothing by
+  `stripInternalDirectives`, and the turn then serves `EMPTY_ANSWER_SENTENCE`. **Limitation, stated
+  plainly:** that is better than showing a person JSON, but it is not an answer. The real fix for
+  this case is the new prompt rule (say the connection is missing, in words, with the connect step);
+  the guard only guarantees the machinery never reaches a person.
+- gemini's numbered tax answer keeps every word and loses its `1. 2. 3.` marks:
+  `demoteNumberingForSimpleAnswer` turns them into `•`, and a code block or a long walkthrough is
+  left alone.
+- An empty reply becomes the sentence instead of an empty bubble.
