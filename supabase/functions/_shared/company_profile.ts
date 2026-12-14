@@ -101,7 +101,9 @@ export function assistantAnswer(profile: CompanyProfile = COMPANY_PROFILE): stri
 
 /** Who made it, when that is the question. */
 export function creatorAnswer(profile: CompanyProfile = COMPANY_PROFILE): string {
-  return `اتعملت في ${profile.companyName}، والمؤسس ${firstNameOf(profile.founderName)}. الشركة بدأت سنة ${profile.founded}.`;
+  // His full name, not the first word of it: "who made you" is the one question whose answer is the
+  // person, and a persona pass that shortened it to «إسلام» dropped the name he put in his product.
+  return `اتعملت في ${profile.companyName}، والمؤسس ${profile.founderName}. الشركة بدأت سنة ${profile.founded}.`;
 }
 
 /**
@@ -113,7 +115,9 @@ export function creatorAnswer(profile: CompanyProfile = COMPANY_PROFILE): string
  * more is there when he asks for it.
  */
 export function companyAnswer(profile: CompanyProfile = COMPANY_PROFILE): string {
-  return `${profile.companyName} شركة اتأسست سنة ${profile.founded}، ومؤسسها ${firstNameOf(profile.founderName)}. لو عايز تعرف حاجة محددة عن خدماتها أو منتجاتها، اسألني عنها وأنا أقولها.`;
+  // Two names, not three: «إسلام محمد» identifies him, and the third name plus the services is the
+  // card read aloud that this answer exists to avoid.
+  return `${profile.companyName} شركة اتأسست سنة ${profile.founded}، ومؤسسها ${firstTwoNamesOf(profile.founderName)}. لو عايز تعرف حاجة محددة عن خدماتها أو منتجاتها، اسألني عنها وأنا أقولها.`;
 }
 
 /** The site link, when it is asked for. */
@@ -154,6 +158,11 @@ export function ownerAnswer(profile: CompanyProfile = COMPANY_PROFILE, speaker: 
 }
 
 /** The first name and nothing else: a person is called by one name, not by his record. */
+function firstTwoNamesOf(fullName: string): string {
+  const parts = fullName.trim().split(/\s+/).filter((part) => part.length > 0);
+  return parts.slice(0, 2).join(" ") || fullName.trim();
+}
+
 function firstNameOf(fullName: string): string {
   const first = fullName.trim().split(/\s+/)[0] ?? "";
   return first || fullName.trim();
