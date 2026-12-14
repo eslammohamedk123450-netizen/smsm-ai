@@ -442,7 +442,10 @@ quality bar he keeps repeating — organised, smart, friendly, suggesting things
   measures it.
 - Closes with: five captured conversations scored against the bar, and the score written here.
 
-### G. The quiet corner: play, and a friend who remembers
+### G. Captured ideas: the quiet corner, the learning section, the voice mode
+
+Three things he asked for as products, all captured, none built tonight. They belong together in the
+morning report, marked as captured and not built.
 
 He asked for this at 04:10, as a product idea rather than a fix: a corner inside Solina — he called it
 «الركن الهادي» or «ركن الأصدقاء» — where he and she play together, and she remembers the results, who
@@ -529,6 +532,42 @@ the catalog alone. A family still empty at 08:15 reads empty.
 - Closes with: gmail and github both reading their real counts while connected, and one disconnected
   family still reading zero — the two cases told apart in the same view.
 
+**G2 · «قسم التعلم» — a teacher, not a quiz app**
+- He asked at 04:15: he adds a book, lectures or any material; she reads it back and quizzes him —
+  «في الدرس الثالث: ١٠ + ١٠ كام؟» → «٢٠» → «برافو، طاوع حلّ السؤال ده». She remembers where he got to
+  and jokes with him.
+- Done looks like: material added, a lesson read, a question asked in his dialect, his answer judged,
+  the next question following from it, and the next day she picks up at the same place without being
+  told.
+- Lane: chat skills and content. Reviewer: quality gate.
+- State: OPEN, not built. What exists to build on: the `study` family (summary, flashcards, quiz,
+  explain, plan, exam-ready), `courses` (create, lesson, progress, finish) and `teach.lesson_audit`,
+  all nine catalogued as available — and the skills are not the product; the memory of where he got to is.
+- Dependency, the same one as G1: one memory per account (A1). Without it this is a quiz app.
+- Closes with: one real material, one lesson, one quiz exchange in his dialect, and the next day's
+  session continuing from it — captured.
+
+**G3 · «وضع الصوت» — talk, vent, think out loud, and she acts on it**
+- He asked at 04:15: a voice mode where he can talk, vent and think out loud, she remembers what he
+  said and then acts on it. Many voice services, and good Arabic voice.
+- Done looks like: he speaks a thought out loud, she answers in voice, remembers it later, and when the
+  thought contained something to do, she offers to do it and does it after his yes.
+- Lane: chat skills and content (voice in/out) + Solina on Telegram (the microphone he already uses).
+  Reviewer: quality gate.
+- State: OPEN, not built. What exists: the `voice` family's four skills are available, but they are
+  note-taking and summarising (meeting notes, voice summary, lecture notes, interview practice) — not a
+  conversation. The gap is the mode, not the transcription.
+- Dependencies: A1 for memory, and working voice in and out on the door he uses.
+- Closes with: one spoken exchange where she remembers it the next day and acts on it, captured.
+
+**G4 · Arabic voice quality**
+- He said the voice itself gets its own discussion later. Recorded here so it is not lost and not used
+  as an excuse: the mode in G3 is separate from how good the voice sounds.
+- Lane: none yet. Reviewer: quality gate.
+- State: OPEN — a question for him as much as a build: which voice, in which dialect, and whether his
+  own voice is used.
+- Closes with: his choice, and one sample he approves.
+
 ## 3. The review table
 
 Checked by the program office on a 4-hour sweep, and independently by the quality gate lane before any
@@ -569,7 +608,10 @@ failed, in this table, not in a message.
 | F2 | OPEN | 14 Dec 04:25 | program office | audit lane working, nothing returned | 14 Dec 08:20 |
 | F3 | OPEN | 14 Dec 04:25 | program office | no two-account run | 14 Dec 08:20 |
 | F4 | OPEN | 14 Dec 04:25 | program office | no bar measured yet | 14 Dec 08:20 |
-| G1 | OPEN | 14 Dec 04:11 | program office | nothing built; depends on A1 | 15 Dec 04:20 |
+| G1 | OPEN (captured, not built) | 14 Dec 04:11 | program office | nothing built; depends on A1 | 15 Dec 04:20 |
+| G2 | OPEN (captured, not built) | 14 Dec 04:15 | program office | study/courses skills exist; the memory does not | 15 Dec 04:20 |
+| G3 | OPEN (captured, not built) | 14 Dec 04:15 | program office | voice skills are note-taking, not a mode | 15 Dec 04:20 |
+| G4 | OPEN (question for him) | 14 Dec 04:15 | program office | which voice, which dialect | 15 Dec 04:20 |
 | H1 | OPEN (false negative) | 14 Dec 04:13 | program office | catalog 0/22; connections page says connected | 14 Dec 08:20 |
 | H2 | OPEN (false negative) | 14 Dec 04:13 | program office | catalog 0/25; connected; runner proven | 14 Dec 08:20 |
 | H3 | OPEN (key missing) | 14 Dec 04:13 | program office | 0/1 | 14 Dec 08:20 |
@@ -581,7 +623,7 @@ failed, in this table, not in a message.
 | H9 | OPEN | 14 Dec 04:13 | program office | catalog and connections page disagree | 14 Dec 08:20 |
 | P0 | OPEN | 14 Dec 04:13 | program office | approval press does not execute; claim refused on a completed turn | 14 Dec 08:20 |
 
-Count at 04:15 on 14 Dec: **2 VERIFIED**, 12 CLAIMED, 27 OPEN, 2 BLOCKED-OWNER, 0 REGRESSED — 43 items.
+Count at 04:16 on 14 Dec: **2 VERIFIED**, 12 CLAIMED, 30 OPEN, 2 BLOCKED-OWNER, 0 REGRESSED — 46 items.
 
 ### The probes are a program, not a habit
 
@@ -699,3 +741,7 @@ and the running system says another, which is the same failure he is angry about
   H2 rewritten as false negatives, H5 as a real defect behind a working connection, H4 as blocked on his
   tap (Google identity verification, retry 04:45), and H9 added as the root cause: the catalog must
   agree with the connections page.
+- 14 Dec 04:16 EET — his 04:15 pair recorded as G2 «قسم التعلم» and G3 «وضع الصوت», plus G4 for
+  the Arabic voice quality he said gets its own discussion. All OPEN, none built tonight, all carrying
+  the same dependency written into the item: one memory per account, and voice in and out that works.
+  The three product ideas now read as one section, captured and not built.
