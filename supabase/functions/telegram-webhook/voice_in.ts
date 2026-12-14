@@ -18,8 +18,8 @@
 import {
   MediaError,
   mediaFailureText,
-  resolveMediaKey,
-  transcribe,
+  resolveMediaChain,
+  transcribeFromChain,
 } from "../_shared/media_generation.ts";
 
 export type FetchLike = (
@@ -82,28 +82,19 @@ export async function hearVoice(input: {
     return failed(mediaFailureText(new MediaError("no_source", "voice_no_audio")));
   }
 
-  let resolved = null;
+  let heard;
   try {
-    resolved = await resolveMediaKey(
+    const chain = await resolveMediaChain(
       { rpc: input.rpc },
       input.userId,
       "speechIn",
       input.env ?? Deno.env,
     );
-  } catch {
-    resolved = null;
-  }
-  if (!resolved) {
-    return failed(mediaFailureText(new MediaError("key_missing", "voice_no_key")));
-  }
-
-  let heard;
-  try {
-    heard = await transcribe({
+    heard = await transcribeFromChain({
+      chain,
       bytes: input.bytes,
       filename: input.filename ?? "voice.ogg",
       mime: input.mime ?? "audio/ogg",
-      key: resolved.key,
       fetchImpl: input.fetchImpl,
     });
   } catch (error) {

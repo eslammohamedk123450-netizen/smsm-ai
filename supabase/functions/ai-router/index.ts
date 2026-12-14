@@ -96,10 +96,11 @@ import { learnFromStagedTurn } from "./agent/turn_learning.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
 import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "../_shared/tool_need.ts";
 import { listUserVaultEntries, listUserVaultLabelAddresses } from "../_shared/user_vault.ts";
-import { SERVICE_SLOTS, resolveServiceKey } from "../_shared/service_keys.ts";
+import { SERVICE_SLOTS, resolveServiceKey, serviceKeyChain } from "../_shared/service_keys.ts";
 import { failureSentenceFor, isLiveSourceEnding, liveSourceAnswer, OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode, showsPressure, turnFailureRow, type TurnFailure } from "../_shared/turn_failure.ts";
 import { createRefusalGate, guardRefusalTurn } from "../_shared/refusal.ts";
 import { gatewayModelsAllowedFor, isGatewayProvider, resolveGatewayKey, type GatewayKey } from "./gateway_key.ts";
+import { resolveVaultProviderKey } from "./vault_provider_key.ts";
 import { buildModelLogRows, type ModelAttempt } from "./agent/model_log.ts";
 
 /**
@@ -2667,6 +2668,16 @@ async function handleRequest(req: Request): Promise<Response> {
     gatewayKeys.set(providerId, pending);
     return pending;
   };
+  // A provider whose registry has no live key may still have one of the person's own in the vault.
+  // Read once per provider per turn, so three models of one provider spend one use, not three.
+  const vaultProviderKeys = new Map<number, Promise<{ keyId: string | null; apiKey: string; consecutiveFailures: number } | null>>();
+  const vaultProviderKeyFor = (provider: ProviderRow) => {
+    const existing = vaultProviderKeys.get(provider.id);
+    if (existing) return existing;
+    const pending = resolveVaultProviderKey(supabase, user.id, provider);
+    vaultProviderKeys.set(provider.id, pending);
+    return pending;
+  };
   const prefetchProviderKeys = async (models: ModelRow[]): Promise<void> => {
     const needed = models.filter((model) => !modelKeys.has(modelKeyId(model)));
     await Promise.all(needed.map(async (model) => {
@@ -2678,7 +2689,8 @@ async function handleRequest(req: Request): Promise<Response> {
       if (!gatewayModelsAllowedFor(provider, user.id)) return;
       const resolved = isGatewayProvider(provider)
         ? await gatewayKeyFor(provider.id)
-        : await resolveProviderKeyForModel(provider.id, model.model_identifier);
+        : (await resolveProviderKeyForModel(provider.id, model.model_identifier)) ??
+          await vaultProviderKeyFor(provider);
       if (resolved) modelKeys.set(modelKeyId(model), resolved);
     }));
   };
@@ -4884,6 +4896,20 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             news: attemptPlan.news,
             domains: attemptPlan.domains,
             windowDays: attemptPlan.windowDays,
+          }, {
+            // The person's second search account, resolved only when the primary lane has failed:
+            // a working Tavily key never spends an Exa use.
+            exa: async () => {
+              try {
+                const chain = await serviceKeyChain(supabase, user.id, SERVICE_SLOTS.search, {
+                  accept: (service: string) => service === "exa",
+                });
+                const resolved = await chain.next();
+                return resolved?.key ?? null;
+              } catch {
+                return null;
+              }
+            },
           });
           // The attempt is spent whichever way the search went: the cap is on searches made, not on
           // searches that happened to be useful.

@@ -6,13 +6,13 @@ const envWith = (values: Record<string, string>) => ({ get: (key: string) => val
 Deno.test("service keys: the vault wins over the environment", async () => {
   const client = { rpc: async () => ({ data: "vault-key", error: null }) };
   const resolved = await resolveServiceKey(client, "user-1", SERVICE_SLOTS.search, envWith({ TAVILY_API_KEY: "env-key" }));
-  assertEquals(resolved, { key: "vault-key", source: "vault" });
+  assertEquals(resolved, { key: "vault-key", source: "vault", service: "tavily" });
 });
 
 Deno.test("service keys: a vault refusal falls back to the environment", async () => {
   const client = { rpc: async () => ({ data: null, error: { message: "permission_required" } }) };
   const resolved = await resolveServiceKey(client, "user-1", SERVICE_SLOTS.search, envWith({ TAVILY_API_KEY: "env-key" }));
-  assertEquals(resolved, { key: "env-key", source: "env" });
+  assertEquals(resolved, { key: "env-key", source: "env", service: "tavily" });
 });
 
 Deno.test("service keys: nothing anywhere resolves to null, never to an invented key", async () => {
@@ -22,7 +22,7 @@ Deno.test("service keys: nothing anywhere resolves to null, never to an invented
 
 Deno.test("service keys: no user and no client means the environment only", async () => {
   const resolved = await resolveServiceKey(null, "", SERVICE_SLOTS.crawl, envWith({ FIRECRAWL_API_KEY: "env-crawl" }));
-  assertEquals(resolved, { key: "env-crawl", source: "env" });
+  assertEquals(resolved, { key: "env-crawl", source: "env", service: "firecrawl" });
 });
 
 Deno.test("service keys: the vault is asked for the bare slot name first, with the read action", async () => {
@@ -50,6 +50,7 @@ Deno.test("service keys: a key stored under the env-style name is still found", 
   assertEquals(await resolveServiceKey(client, "user-1", SERVICE_SLOTS.search, envWith({})), {
     key: "legacy-named-key",
     source: "vault",
+    service: "tavily",
   });
 });
 

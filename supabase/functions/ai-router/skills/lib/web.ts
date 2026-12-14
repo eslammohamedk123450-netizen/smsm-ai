@@ -97,6 +97,79 @@ async function firecrawlRead(url: URL, providedKey?: string): Promise<string | n
   }
 }
 
+/** Exa: the second search account. Its results carry highlights rather than a snippet. */
+export async function exaSearch(
+  query: string,
+  maxResults = 5,
+  providedKey?: string,
+): Promise<Array<{ title: string; url: string; content: string }>> {
+  const key = providedKey ?? Deno.env.get("EXA_API_KEY") ?? "";
+  if (!key) throw new Error("exa_key_missing");
+  const response = await fetch("https://api.exa.ai/search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-api-key": key },
+    body: JSON.stringify({
+      query,
+      type: "auto",
+      numResults: Math.max(1, Math.min(maxResults, 10)),
+      contents: { highlights: true },
+    }),
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!response.ok) throw new Error(`exa_http_${response.status}`);
+  const payload = await response.json().catch(() => null);
+  const results = Array.isArray(payload?.results) ? payload.results : [];
+  return results.map((r: any) => ({
+    title: String(r?.title ?? ""),
+    url: String(r?.url ?? ""),
+    content: String(
+      typeof r?.text === "string" && r.text
+        ? r.text
+        : Array.isArray(r?.highlights)
+          ? r.highlights.join("\n")
+          : "",
+    ).slice(0, 1200),
+  }));
+}
+
+/**
+ * One search, whichever service the key belongs to. The caller walks its keys and asks this for
+ * each; a key from a service this function does not know is refused before any request is made.
+ */
+export function searchWeb(input: {
+  query: string;
+  maxResults?: number;
+  key: string;
+  service?: string;
+}): Promise<Array<{ title: string; url: string; content: string }>> {
+  const service = (input.service ?? "tavily").trim().toLowerCase();
+  if (service === "exa") return exaSearch(input.query, input.maxResults ?? 5, input.key);
+  if (service === "tavily") return tavilySearch(input.query, input.maxResults ?? 5, input.key);
+  return Promise.reject(new Error(`search_service_unsupported_${service}`));
+}
+
+/**
+ * One search, walking the person's keys until one answers. A key that is refused, rate limited or
+ * out of credits is a reason to try the next account, not a reason to answer without sources.
+ */
+export async function searchWithChain(
+  query: string,
+  maxResults: number,
+  chain: { next(): Promise<{ key: string; service?: string } | null> },
+): Promise<Array<{ title: string; url: string; content: string }>> {
+  let lastError: unknown = null;
+  for (;;) {
+    const resolved = await chain.next();
+    if (!resolved) break;
+    try {
+      return await searchWeb({ query, maxResults, key: resolved.key, service: resolved.service });
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError ?? new Error("search_key_missing");
+}
+
 export async function tavilySearch(query: string, maxResults = 5, providedKey?: string): Promise<Array<{ title: string; url: string; content: string }>> {
   const key = providedKey ?? Deno.env.get("TAVILY_API_KEY") ?? "";
   if (!key) throw new Error("tavily_key_missing");

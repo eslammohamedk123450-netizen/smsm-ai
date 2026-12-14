@@ -253,6 +253,47 @@ async function fetchBingNews(query: string, windowDays: number | null = null): P
 }
 
 /**
+ * Exa: a semantic search account of the person's own. Its results carry highlights rather than a
+ * snippet, so the row's content is the joined highlights.
+ */
+async function fetchExa(key: string, query: string, options: { domains?: string[] | null } = {}): Promise<Omit<WebSearchResult, "attempts">> {
+  const response = await fetch("https://api.exa.ai/search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-api-key": key },
+    body: JSON.stringify({
+      query: query.trim().slice(0, 400),
+      type: "auto",
+      numResults: 5,
+      ...(Array.isArray(options.domains) && options.domains.length > 0 ? { includeDomains: options.domains.slice(0, 10) } : {}),
+      contents: { highlights: true },
+    }),
+    redirect: "error",
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!response.ok) throw new Error(`exa_http_${response.status}`);
+  const payload = await response.json().catch(() => null);
+  const results = (Array.isArray(payload?.results) ? payload.results : [])
+    .map((row: any) => ({
+      title: String(row?.title ?? ""),
+      url: String(row?.url ?? ""),
+      content: String(
+        typeof row?.text === "string" && row.text
+          ? row.text
+          : Array.isArray(row?.highlights)
+            ? row.highlights.join("\n")
+            : "",
+      ).slice(0, 1800),
+      published_date: normalizePublishedDate(row?.publishedDate),
+    }))
+    .filter((row: { title: string; url: string }) => row.title.length > 0 && row.url.length > 0);
+  if (!results.length) throw new Error("exa_no_results");
+  return { provider: "exa", answer: null, results };
+}
+
+/** Keys resolved on demand, so a provider that is never reached never spends a use. */
+export type ExtraSearchKeys = { exa?: () => Promise<string | null> };
+
+/**
  * Search with a bounded provider chain: Tavily first with two retries, then the
  * Bing News RSS feed. There is deliberately no HTML-scraping lane: DuckDuckGo's
  * HTML endpoint answers automated clients with a bot challenge, so a scrape lane
@@ -260,12 +301,25 @@ async function fetchBingNews(query: string, windowDays: number | null = null): P
  * as a browser to get past that wall is not something this product does. When no
  * provider answers, the chain says so and the router sends its honest refusal.
  */
-export async function runWebSearch(apiKey: string | null, query: string, timeRange: string | null = null, options: { news?: boolean; domains?: string[] | null; windowDays?: number | null } = {}): Promise<WebSearchResult> {
+export async function runWebSearch(apiKey: string | null, query: string, timeRange: string | null = null, options: { news?: boolean; domains?: string[] | null; windowDays?: number | null } = {}, extraKeys: ExtraSearchKeys = {}): Promise<WebSearchResult> {
   const attempts: string[] = [];
   const providers: Array<{ name: string; run: () => Promise<Omit<WebSearchResult, "attempts">> }> = [
     { name: (apiKey ? "tavily" : "tavily_keyless") + (options.news ? "_news" : "") + (timeRange ? `_${timeRange}` : ""), run: () => fetchTavily(apiKey, query, timeRange, options) },
-    { name: "bing_news", run: () => fetchBingNews(query, options.windowDays ?? null) },
   ];
+  // The person's own second search account sits between the primary provider and the keyless feed:
+  // it is a real search with content, and it is only asked for once the primary has failed, so a
+  // working Tavily key never spends an Exa use.
+  if (extraKeys.exa) {
+    providers.push({
+      name: "exa",
+      run: async () => {
+        const key = await extraKeys.exa!();
+        if (!key) throw new Error("exa_key_missing");
+        return await fetchExa(key, query, options);
+      },
+    });
+  }
+  providers.push({ name: "bing_news", run: () => fetchBingNews(query, options.windowDays ?? null) });
   for (const provider of providers) {
     for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
       try {
@@ -282,8 +336,8 @@ export async function runWebSearch(apiKey: string | null, query: string, timeRan
   return { provider: null, answer: null, results: [], attempts };
 }
 
-export async function runTavilySearch(apiKey: string | null, query: string, timeRange: string | null = null, options: { news?: boolean; domains?: string[] | null; windowDays?: number | null } = {}): Promise<JsonRecord> {
-  const result = await runWebSearch(apiKey, query, timeRange, options);
+export async function runTavilySearch(apiKey: string | null, query: string, timeRange: string | null = null, options: { news?: boolean; domains?: string[] | null; windowDays?: number | null } = {}, extraKeys: ExtraSearchKeys = {}): Promise<JsonRecord> {
+  const result = await runWebSearch(apiKey, query, timeRange, options, extraKeys);
   if (!result.provider) throw new Error("Web search unavailable on every provider.");
   return { answer: result.answer, results: result.results, provider: result.provider, attempts: result.attempts, window_days: options.windowDays ?? null };
 }

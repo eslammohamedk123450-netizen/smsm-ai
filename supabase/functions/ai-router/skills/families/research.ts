@@ -7,8 +7,8 @@
 // in this run. A link nobody opened is a link nobody can click, and a source nobody read is a source
 // nobody checked.
 import { str, fail, type SkillSpec } from "../types.ts";
-import { readPage, safeHttpUrl, tavilySearch } from "../lib/web.ts";
-import { SERVICE_SLOTS, resolveServiceKey } from "../../../_shared/service_keys.ts";
+import { readPage, safeHttpUrl, searchWithChain } from "../lib/web.ts";
+import { SERVICE_SLOTS, resolveServiceKey, serviceKeyChain } from "../../../_shared/service_keys.ts";
 
 /**
  * Why a search failed, in the words the person reads. Three different things, three different
@@ -19,13 +19,13 @@ import { SERVICE_SLOTS, resolveServiceKey } from "../../../_shared/service_keys.
  */
 export function describeSearchFailure(error: unknown): { words: string; code: string } {
   const message = error instanceof Error ? error.message : String(error ?? "");
-  if (message === "tavily_key_missing") {
+  if (message === "tavily_key_missing" || message === "exa_key_missing" || message === "search_key_missing") {
     return {
       code: "provider_key_missing",
       words: "البحث المعمّق مش متظبّط: مفيش مفتاح لخدمة البحث عندي. ضيف المفتاح من صفحة المفاتيح وأنا أبحث فوراً. ما بحثتش ولا اخترعت مصادر.",
     };
   }
-  const http = /^tavily_http_(\d{3})$/.exec(message);
+  const http = /^(?:tavily|exa)_http_(\d{3})$/.exec(message);
   if (http) {
     const status = Number(http[1]);
     if (status === 401 || status === 403) {
@@ -85,8 +85,8 @@ export const RESEARCH_SKILLS: SkillSpec[] = [
       if (query.length < 4) return fail("لا يوجد سؤال للبحث عنه.", "no_query");
       let hits: Array<{ title: string; url: string; content: string }> = [];
       try {
-        const searchKey = await resolveServiceKey(ctx.supabase, ctx.userId, SERVICE_SLOTS.search);
-        hits = await tavilySearch(query, 6, searchKey?.key);
+        const chain = await serviceKeyChain(ctx.supabase, ctx.userId, SERVICE_SLOTS.search);
+        hits = await searchWithChain(query, 6, chain);
       } catch (error) {
         const failure = describeSearchFailure(error);
         return fail(failure.words, failure.code);

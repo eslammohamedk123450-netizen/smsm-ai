@@ -15,8 +15,8 @@ import {
   MAX_TTS_CHARS,
   MediaError,
   mediaFailureText,
-  resolveMediaKey,
-  speak,
+  resolveMediaChain,
+  speakFromChain,
 } from "../_shared/media_generation.ts";
 
 export type FetchLike = (
@@ -92,25 +92,16 @@ export async function speakAnswer(input: {
     return failed(mediaFailureText(new MediaError("no_source", "voice_no_text")));
   }
 
-  let resolved = null;
   try {
-    resolved = await resolveMediaKey(
+    const chain = await resolveMediaChain(
       { rpc: input.rpc },
       input.userId,
       "speechOut",
       input.env ?? Deno.env,
     );
-  } catch {
-    resolved = null;
-  }
-  if (!resolved) {
-    return failed(mediaFailureText(new MediaError("key_missing", "voice_no_key")));
-  }
-
-  try {
-    const spoken = await speak({
+    const spoken = await speakFromChain({
+      chain,
       text: words,
-      key: resolved.key,
       voiceId: input.voiceId,
       fetchImpl: input.fetchImpl,
     });
