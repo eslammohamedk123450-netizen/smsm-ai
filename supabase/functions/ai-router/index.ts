@@ -5475,7 +5475,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // A live-source question that ran out of road is not a failure to report about ourselves: it is a
     // question with an answer that lives somewhere official. The turn says so, names the place, and
     // records the cause as a live-source ending rather than a pressure row.
-    if (failureCause && shouldSearchWeb && completedToolSteps > 0 && isLiveSourceEnding(failureCause.reason)) {
+    // Only a question that asked for a live fact may end as the live-source answer. A search having
+    // happened is not the same thing: a turn that searched and failed on a request that never needed
+    // a live source must not tell the person about appointment times she was not asked about.
+    if (failureCause && shouldSearchWeb && completedToolSteps > 0 && isLiveSourceEnding(failureCause.reason) && isLiveFactQuery(latestUserMessage)) {
       failureCause = { ...failureCause, reason: "live_source_unavailable" };
     }
     if (failureCause) content = await pressureAnswer(failureCause);
@@ -7097,7 +7100,7 @@ import {
   runComposioWriteTask,
 } from "../_shared/composio.ts";
 import { argumentRefusalReply, buildApprovalPreview, prepareApprovedPayload, previewEnvelope, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
-import { isWebSearchRequest, planWebSearch, readTavilyApiKey, runWebSearchOn } from "../_shared/tavily.ts";
+import { isLiveFactQuery, isWebSearchRequest, planWebSearch, readTavilyApiKey, runWebSearchOn } from "../_shared/tavily.ts";
 import { isolateDistributor } from "../_shared/request_distributor.ts";
 import { isConcreteSearchQuery, searchIntentGate } from "../_shared/search_intent.ts";
 import { connectionCapabilities, connectionContextFor, lastConnectionState } from "./connection_context.ts";
