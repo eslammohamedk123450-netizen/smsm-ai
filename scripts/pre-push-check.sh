@@ -36,12 +36,23 @@ DENO="${DENO:-$HOME/.deno/bin/deno}"
 # shipped tests that had never been run anywhere; both died on exactly this.
 BRANCH_BASE="$(git merge-base HEAD origin/release/v1 2>/dev/null || true)"
 if [ -n "$BRANCH_BASE" ]; then
-  TOUCHED_TESTS="$(git diff --name-only "$BRANCH_BASE"..HEAD | grep -E '(_test|\.test)\.(ts|mjs)$' || true)"
-  if [ -n "$TOUCHED_TESTS" ]; then
+  TOUCHED_TS="$(git diff --name-only "$BRANCH_BASE"..HEAD | grep -E '(_test|\.test)\.ts$' || true)"
+  TOUCHED_MJS="$(git diff --name-only "$BRANCH_BASE"..HEAD | grep -E '(_test|\.test)\.mjs$' || true)"
+  if [ -n "$TOUCHED_TS$TOUCHED_MJS" ]; then
     echo "pre-push: the tests this branch touches"
-    "$DENO" test --no-check --node-modules-dir=auto -A $TOUCHED_TESTS >/tmp/pre-push-touched.log 2>&1 \
-      || { tail -25 /tmp/pre-push-touched.log; fail "a test file this branch touches fails (full log /tmp/pre-push-touched.log)"; }
-    echo "pre-push: $(grep -oE '[0-9]+ passed' /tmp/pre-push-touched.log | tail -1) in the touched tests"
+    # .ts tests are Deno-style, so they go through scripts/deno-shim - the same runner a lane without
+    # Deno uses, which is what makes "it passed here" mean something where Deno is absent.
+    if [ -n "$TOUCHED_TS" ]; then
+      node --experimental-strip-types scripts/deno-shim/run.mjs $TOUCHED_TS >/tmp/pre-push-touched.log 2>&1 \
+        || { tail -25 /tmp/pre-push-touched.log; fail "a .ts test this branch touches fails (full log /tmp/pre-push-touched.log)"; }
+      echo "pre-push: $(grep -oE '[0-9]+/[0-9]+ tests pass' /tmp/pre-push-touched.log | tail -1) in the touched .ts tests"
+    fi
+    # .mjs tests are node:test files and run with node directly.
+    if [ -n "$TOUCHED_MJS" ]; then
+      node --experimental-strip-types --test $TOUCHED_MJS >/tmp/pre-push-touched-mjs.log 2>&1 \
+        || { tail -25 /tmp/pre-push-touched-mjs.log; fail "a .mjs test this branch touches fails (full log /tmp/pre-push-touched-mjs.log)"; }
+      echo "pre-push: $(grep -E '^# pass' /tmp/pre-push-touched-mjs.log | tail -1) in the touched .mjs tests"
+    fi
   fi
 fi
 
