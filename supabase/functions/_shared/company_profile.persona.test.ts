@@ -34,7 +34,11 @@ Deno.test("canned answers: the assistant says its name when asked who it is", ()
 Deno.test("canned answers: the creator answer names the company and the founder", () => {
   const answer = creatorAnswer();
   assert(/suly[\s-]*technologies/i.test(answer), "the company must be named");
-  assert(answer.includes("إسلام محمد البدوي"), "the founder must be named");
+  // «إسلام محمد», the form he asked to be shown as (5 Dec), not the three-part record. This test used
+  // to demand the full name while reply_grounding_test.ts demanded the opposite, so the two could
+  // never both pass and one of them was always red. One rule, stated once, in both places.
+  assert(answer.includes("إسلام محمد"), "the founder must be named");
+  assert(!answer.includes("البدوي"), "the third name is a record, not an answer");
 });
 
 Deno.test("canned answers: none of them opens by introducing itself", () => {
