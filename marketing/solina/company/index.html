@@ -1019,37 +1019,47 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
 
   /* ---------- the manager's question ----------
      The function writes the manager's line into the order row and nothing on this page showed it, so a
-     held order read as a bare count with no reason and nobody to answer. This is that line as a
-     message from him, with the one box that answers it. */
-  function heldAsk() {
+     held order read as a bare count with no reason and nobody to answer. Each of those lines is one
+     message from him here, stacked in the order they were asked, each with its own box - a company
+     with four held orders answers all four instead of one. */
+  function heldAsks() {
     var orders = (S.day && S.day.orders) || [];
-    for (var i = orders.length - 1; i >= 0; i--) {
-      if (orders[i].status === 'held' && orders[i].managerNote) return orders[i];
+    var asks = [];
+    for (var i = 0; i < orders.length; i++) {
+      if (orders[i].status === 'held' && orders[i].managerNote) asks.push(orders[i]);
     }
-    return null;
+    return asks;
+  }
+
+  function askKey(order, i) {
+    return String(order && order.id != null ? order.id : 'i' + i);
   }
 
   function managerMessage() {
-    var order = heldAsk();
-    if (!order) return '';
+    var asks = heldAsks();
+    if (!asks.length) return '';
     var manager = (S.company && S.company.manager) || { name: 'المدير' };
-    return ''
-      + '<section class="of-mgrmsg" dir="rtl">'
-      + '  <div class="of-mgrhead">'
-      + '    <span class="of-mgrav" aria-hidden="true">' + esc(String(manager.name || 'م').slice(0, 1)) + '</span>'
-      + '    <b>' + esc(manager.name) + '</b>'
-      + '    <span class="of-mgrtag">مستني منك السعر</span>'
-      + '  </div>'
-      + (S.priceSent
-          ? '  <p class="of-mgrok">بعت السعر ' + esc(S.priceSent) + ' جنيه. ' + esc(manager.name) + ' بدأ الشغل.</p>'
-          : '')
-      + '  <p class="of-mgrsaid">' + esc(order.managerNote) + '</p>'
-      + '  <div class="of-mgrans">'
-      + '    <input id="priceAnswer" type="text" inputmode="numeric" autocomplete="off" placeholder="السعر بالجنيه، مثال: 250" aria-label="السعر النهائي بالجنيه">'
-      + '    <button class="co-btn co-primary" id="priceSend">ابعت السعر</button>'
-      + '  </div>'
-      + '  <p class="of-mgrerr" id="priceErr" hidden></p>'
-      + '</section>';
+    var sent = S.priceSent || {};
+    return asks.map(function (order, i) {
+      var key = askKey(order, i);
+      return ''
+        + '<section class="of-mgrmsg" dir="rtl" data-ask="' + i + '">'
+        + '  <div class="of-mgrhead">'
+        + '    <span class="of-mgrav" aria-hidden="true">' + esc(String(manager.name || 'م').slice(0, 1)) + '</span>'
+        + '    <b>' + esc(manager.name) + '</b>'
+        + '    <span class="of-mgrtag">مستني منك السعر</span>'
+        + '  </div>'
+        + (sent[key]
+            ? '  <p class="of-mgrok">بعت السعر ' + esc(sent[key]) + ' جنيه. ' + esc(manager.name) + ' بدأ الشغل.</p>'
+            : '')
+        + '  <p class="of-mgrsaid">' + esc(order.managerNote) + '</p>'
+        + '  <div class="of-mgrans">'
+        + '    <input class="of-mgrinput" type="text" inputmode="numeric" autocomplete="off" placeholder="السعر بالجنيه، مثال: 250" aria-label="السعر النهائي بالجنيه">'
+        + '    <button class="co-btn co-primary of-mgrsend">ابعت السعر</button>'
+        + '  </div>'
+        + '  <p class="of-mgrerr" hidden></p>'
+        + '</section>';
+    }).join('');
   }
 
   function renderOffice() {
@@ -1064,14 +1074,21 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
     var counts = (S.day && S.day.counts) || null;
     /* An order count carries order words: the same sentence the day book's headline reads, built from
        the STATUS table so the office line and the order rows can never drift apart. */
+    /* Only the held orders that carry the manager's line are waiting on a price. The rest are held
+       for their own reason and stay a plain held count. */
+    var asksN = heldAsks().length;
+    var heldLine = '';
+    if (counts && counts.held) {
+      if (asksN) heldLine += '، ' + asksN + ' ' + STATUS.held.label + ' مستني منك السعر';
+      var plainHeld = counts.held - asksN;
+      if (plainHeld > 0) heldLine += '، ' + plainHeld + ' ' + STATUS.held.label;
+    }
     var dayLine = !counts ? 'لسه مفيش شغل النهاردة'
       : !counts.orders ? 'النهاردة مفيش شغل في الشركة.'
       : 'النهاردة ' + counts.orders + (counts.orders === 1 ? ' أمر' : ' أوامر')
         + (counts.done ? '، ' + counts.done + ' ' + STATUS.done.label : '')
         + (counts.running ? '، ' + counts.running + ' ' + STATUS.working.label : '')
-        + (counts.held
-            ? '، ' + counts.held + ' ' + STATUS.held.label + (heldAsk() ? ' مستني منك السعر' : '')
-            : '')
+        + heldLine
         + (counts.waiting ? '، ' + counts.waiting + ' ' + STATUS.triage.label : '')
         + '.';
     var idleLine = (S.day && S.day.idleDesks && S.day.idleDesks.length)
@@ -1413,37 +1430,41 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
 
 
     /* The answer: the price he types goes back to the company as the order that carries it, so the
-       desks start on the same work with one number they all share. */
-    var priceSend = document.getElementById('priceSend');
-    if (priceSend) priceSend.onclick = function () {
-      var box = document.getElementById('priceAnswer');
-      var err = document.getElementById('priceErr');
-      var raw = box ? box.value : '';
-      var digits = String(raw).replace(/[٠-٩]/g, function (d) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); }).replace(/[^0-9]/g, '');
-      var value = Number(digits);
-      if (!digits || !value || value <= 0) {
-        if (err) { err.hidden = false; err.textContent = 'اكتب السعر بالأرقام، مثال: 250.'; }
-        return;
-      }
-      if (err) err.hidden = true;
-      var order = heldAsk();
-      priceSend.disabled = true;
-      priceSend.textContent = 'بيبعت…';
-      api({
-        action: 'task',
-        companyId: S.company.id,
-        objective: 'السعر النهائي ' + value + ' جنيه — ' + (order ? order.objective : '')
-      }).then(function (data) {
-        if (data && data.task) S.tasks.unshift(data.task);
-        S.priceSent = String(value);
-        S.error = '';
-        loadState(S.company.id);
-      }).catch(function () {
-        priceSend.disabled = false;
-        priceSend.textContent = 'ابعت السعر';
-        if (err) { err.hidden = false; err.textContent = 'مقدرتش أبعت السعر. جرّب تاني.'; }
-      });
-    };
+       desks start on the same work with one number they all share. One box per question he asked. */
+    [].slice.call(document.querySelectorAll('.of-mgrmsg')).forEach(function (row, i) {
+      var button = row.querySelector('.of-mgrsend');
+      var box = row.querySelector('.of-mgrinput');
+      var err = row.querySelector('.of-mgrerr');
+      if (!button) return;
+      button.onclick = function () {
+        var raw = box ? box.value : '';
+        var digits = String(raw).replace(/[٠-٩]/g, function (d) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); }).replace(/[^0-9]/g, '');
+        var value = Number(digits);
+        if (!digits || !value || value <= 0) {
+          if (err) { err.hidden = false; err.textContent = 'اكتب السعر بالأرقام، مثال: 250.'; }
+          return;
+        }
+        if (err) err.hidden = true;
+        var order = heldAsks()[i];
+        button.disabled = true;
+        button.textContent = 'بيبعت…';
+        api({
+          action: 'task',
+          companyId: S.company.id,
+          objective: 'السعر النهائي ' + value + ' جنيه — ' + (order ? order.objective : '')
+        }).then(function (data) {
+          if (data && data.task) S.tasks.unshift(data.task);
+          S.priceSent = S.priceSent || {};
+          S.priceSent[askKey(order, i)] = String(value);
+          S.error = '';
+          loadState(S.company.id);
+        }).catch(function () {
+          button.disabled = false;
+          button.textContent = 'ابعت السعر';
+          if (err) { err.hidden = false; err.textContent = 'مقدرتش أبعت السعر. جرّب تاني.'; }
+        });
+      };
+    });
 
     var send = document.getElementById('send');
     if (send) send.onclick = function () {
