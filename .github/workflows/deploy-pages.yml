@@ -91,6 +91,41 @@ jobs:
           git checkout --detach "${{ steps.release.outputs.target }}"
           echo "Building $(git rev-parse HEAD) $(git log -1 --format=%s)"
 
+      # The skill gate is checked on the tree this run would ship, not on the event revision: at this
+      # point HEAD is the revision under release, which is HEAD^ for a marker push. A gate that
+      # checks a different tree than the one that ships proves nothing about what ships.
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: The skill gate is fresh on the tree that ships
+        run: deno run --allow-env --allow-net --allow-read --node-modules-dir=auto supabase/functions/ai-router/skills/skills_verify.ts
+
+      # The same tree, read by a probe the gate's own lane did not write: every credited test exists,
+      # every fingerprint still recomputes from the spec and the test sources, every skill is either
+      # verified or refused.
+      - name: The gate file survives an independent read
+        run: deno test -A --node-modules-dir=auto supabase/functions/ai-router/skills/verify/gate_integrity_test.ts
+
+      # A red test must stop a publish, not merely be reported. The measurement step in
+      # verify-agent-queue.yml tells us whether the tree is green; this one decides whether the
+      # site and the function may ship, on the same tree, in the same place the gate runs.
+      - name: Every test under supabase/functions passes on the tree that ships
+        run: |
+          set -o pipefail
+          deno test --allow-read --allow-env --allow-net --node-modules-dir=auto supabase/functions/ 2>&1 | tee /tmp/whole-tree.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            echo "===== summary ====="
+            grep -E "^(ok|FAILED) \|" /tmp/whole-tree.log || echo "no summary line: the run did not get that far"
+            echo "===== failing files, full list ====="
+            grep -E "=> \./" /tmp/whole-tree.log | sed 's/^ *//' | sort -u || echo "none"
+            echo "===== type errors and errors, full text ====="
+            grep -E "^TS[0-9]+|^error:" /tmp/whole-tree.log || echo "none"
+            exit "$status"
+          fi
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
