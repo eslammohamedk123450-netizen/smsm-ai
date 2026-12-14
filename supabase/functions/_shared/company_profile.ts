@@ -48,15 +48,16 @@ export const COMPANY_PROFILE: CompanyProfile = {
   products: [
     {
       name: "رفيق",
-      what: "وكيل واتساب ذكي بالعربي للأعمال: يرد على رسائل العملاء بلهجة العميل نفسه، ويفهم طلبه، ويحجز له الموعد ويتابع معاه، على رقم واتساب بتاعك عن طريق WhatsApp Cloud API. مناسب للعيادات ومراكز التجميل والصالونات وتأجير السيارات والعقارات والمطاعم والنوادي، وبيبدأ التشغيل خلال 48 ساعة.",
-      source: "rafeeq.cloud",
+      what: "تطبيق رفيق للقرآن ومواقيت الصلاة، شغال من غير نت، وبيحفظ نسخة على الدرايف بتاعك إنت، ومش بياخد منك أي بيانات.",
+      source: "suly.cloud",
       aliases: ["رفيق", "rafeeq"],
     },
     {
       name: "سولينا",
-      what: "تطبيق «رفيقك نحو الالتزام»: مواقيت الصلاة، تلاوات وإذاعات قرآنية من مصر والسعودية، المصحف الشريف كامل مع الاستماع أثناء القراءة، قسم للأسرة المسلمة والتربية، حكايات وقصص للأطفال، وتذكيرات ومتابعة للأهداف.",
-      source: "suly.cloud/souly.html",
-      aliases: ["سولينا", "solina", "souly", "سولي", "الاستوديو", "studio"],
+      // She is this one. The prayer-times description that used to sit here belonged to رفيق.
+      what: "الوكيلة بتاعتك: مساعدة شخصية على تليجرام وعلى solina.suly.cloud.",
+      source: "solina.suly.cloud",
+      aliases: ["سولينا", "solina", "souly", "سولي"],
     },
     {
       // The owner writes it "So mega"; no page and no store listing exists yet, so the card carries

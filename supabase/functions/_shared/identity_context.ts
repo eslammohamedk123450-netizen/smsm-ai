@@ -95,6 +95,11 @@ export function buildSulyIdentityContext(
  * product facts and do not change with a name.
  */
 export function getIdentityAnswer(text: string, namedAnswer?: string | null): string | null {
+  // A question about HIS company is not a question about Suly. Answering «الشركة بتاعتي اسمها ايه»
+  // with «Suly Technologies» is how she told him his company was called Suly - the canned layer must
+  // step aside and let the path that can read his company record answer it.
+  if (/(شركتي|شركتى|بتاعتي|اللي عندي|عندي شركا)/u.test(text)) return null;
+
   const selfAnswer = typeof namedAnswer === "string" && namedAnswer.trim() ? namedAnswer : IDENTITY_ANSWER;
   const normalized = text.normalize("NFKC").trim().replace(/[؟?!.,،؛;:]+$/u, "").replace(/\s+/gu, " ");
   const comparable = normalized.toLocaleLowerCase("en");
@@ -106,7 +111,7 @@ export function getIdentityAnswer(text: string, namedAnswer?: string | null): st
   // who made it, never as its owner.
   const asksAboutItself = /(?:^|\s)(?:انت|انتي|أنت|إنت|انتم|انتو|are\s+you)(?:\s|$)/iu.test(comparable);
   if (asksAboutItself && /(?:تبع\s+مين|بتاعة\s+مين|بتاع\s+مين|مساعد(?:ة)?\s+مين|بوت\s+شرك(?:ة|ه)|بوت\s+مين|أساعد\s+مين|اساعد\s+مين|مساعد\s+مين|whose\s+assistant)/iu.test(comparable)) return ASSISTANT_ANSWER;
-  if (/^(?:مين\s+اللي\s+عملك|مين\s+طورك|مين\s+عملك|مين\s+اللي\s+عامل\s+سولينا|مين\s+صاحبك)$/u.test(normalized)) return CREATOR_ANSWER;
+  if (/(?:مين\s+(?:اللي\s+)?(?:عملك|طورك|عامل\s+سولينا|صنعك)|من\s+صنع|مين\s+صاحبك)/u.test(normalized)) return CREATOR_ANSWER;
   if (/^(?:ابعتلي|اديني|هاتلي|عايز|ممكن)?\s*(?:لينك|رابط|عنوان)?\s*(?:الموقع|موقعكم|site|website|link)/iu.test(normalized)) return SITE_ANSWER;
   // A product question is answered from the card, but the agent-mode questions belong to their own
   // route below, and a bare mention of the app's own name is not a question about the product.
