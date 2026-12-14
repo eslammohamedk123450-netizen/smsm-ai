@@ -10,9 +10,9 @@ when the behaviour is taken away.
 
 ## Read this before you run anything here
 
-Six of the row-test files read the router's own source to prove a guard is in the path
-(`loop_wiring_test.ts`, `media_readiness_test.ts`, `image_attempt_test.ts`,
-`refusal_codes_guard_test.ts`, `planner_json_mode_test.ts`, `withheld_test.ts`). Run without
+Five of the row-test files read the router's own source to prove a guard is in the path
+(`loop_wiring_test.ts`, `media_readiness_test.ts`, `refusal_codes_guard_test.ts`,
+`planner_json_mode_test.ts`, `withheld_test.ts`). Run without
 `--allow-read` they fail with NotCapable, not with a finding: 17 reds that are not reds. Use
 `deno test --allow-read --node-modules-dir=auto <file>`. The matrix's own gate needs no permission at
 all, because it imports this document as text.
@@ -53,7 +53,7 @@ sentence would get wrong.
 
 | # | Surface | The behaviour that must hold | Code | The sentence the person sees | The test that fails without it | Gate |
 |---|---|---|---|---|---|---|
-| 1 | Image | A picture that was attempted and did not come out says so, and says image generation is on | pre_route:image_direct_failed | حاولت أعمل الصورة، بس ما طلعتش المرة دي. توليد الصور شغال، فجرّب تطلبها تاني بعد شوية. | agent/image_attempt_test.ts::the failure sentence says the feature is on and never that it is switched off | PROVEN |
+| 1 | Image | A reply may not claim a picture the turn did not make: the sentence that says a picture is ready is dropped when no picture file came out, and the note says so | guardPictureClaims | ملحوظة: ما اتعملتش صورة فعلية في الرد ده. لو عايزها جرّب تطلبها تاني. | agent/meaning_decisions_test.ts::a reply that claims a picture it did not make is cleaned | PROVEN |
 | 2 | DB write | An answer that could not be stored is still shown, and the turn records that it was not saved | - | (the answer itself) | agent/assistant_message_store_test.ts::an answer that cannot be stored is reported once, and nothing is claimed | PROVEN |
 | 3 | Stream | A staged turn opens the stream before it works, so the first thing he reads is a line saying the work has started, not 45 s of nothing | - | (the working line, which the app renders as «جاري تجهيز الرد…») | agent/staged_stream_test.ts::row 3: the stream opens with a working line before the turn runs; agent/staged_stream_wiring_test.ts::row 3: a streamed staged turn opens the stream before the turn runs | PROVEN |
 | 4 | Reviewer | A reviewer reply that is not the required verdict never passes for a review, and the turn says it went unreviewed | invalid_reviewer_verdict | (the draft, plus the unreviewed notice) | agent/loop_wiring_test.ts::wiring: an unusable reviewer reply leaves a readable cause without costing health | PROVEN |
@@ -193,12 +193,12 @@ device.
   says so in its own section above.
 - The row tests live in files the CI workflow does not run: `verify-agent-queue.yml` names 22 test
   files and none of them are the row tests (`staged_loop_test.ts`, `loop_wiring_test.ts`,
-  `withheld_test.ts`, `evidence_state_test.ts`, `turn_failure_test.ts`, `image_attempt_test.ts`,
+  `withheld_test.ts`, `evidence_state_test.ts`, `turn_failure_test.ts`,
   `failure_matrix_test.ts`). Adding them is a workflow-file change, which needs a token with
   workflow scope.
-- Six of those files read the router's own source to prove a guard is in the path
-  (`loop_wiring_test.ts`, `media_readiness_test.ts`, `image_attempt_test.ts`,
-  `refusal_codes_guard_test.ts`, `planner_json_mode_test.ts`, `withheld_test.ts`). Run without
+- Five of those files read the router's own source to prove a guard is in the path
+  (`loop_wiring_test.ts`, `media_readiness_test.ts`, `refusal_codes_guard_test.ts`,
+  `planner_json_mode_test.ts`, `withheld_test.ts`). Run without
   `--allow-read` they fail with NotCapable, not with a real finding: the workflow line has to carry
   `--allow-read` or those gates are red for the wrong reason. `failure_matrix_test.ts` needs no
   permission at all, because it imports the document as text.
