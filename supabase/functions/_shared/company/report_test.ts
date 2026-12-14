@@ -231,3 +231,25 @@ Deno.test("a failed order ends with the one thing he can act on", () => {
   const done = buildDailyReport(day());
   assert(!done.text.includes("محتاج تبعت الأمر ده تاني"), "a delivered order asks him to send it again");
 });
+
+Deno.test("a delivered order carries the manager's reason whole, name and all", () => {
+  // The delivery excerpt is cut to fit a message; the manager's line never is.
+  // It is short, it is the manager speaking, and its second half is the routing.
+  const note = "ماهر: ده شغل المبيعات، والطلب فيه كلام عن عرض سعر.";
+  const view = day({ orders: [order({ status: "done", managerNote: note })] });
+  const report = buildDailyReport(view);
+  assert(report.text.includes(note), `the manager's line was shortened:\n${report.text}`);
+  const line = report.text.split("\n").find((row) => row.includes("ماهر")) ?? "";
+  assert(line.includes("عرض سعر"), `the reason half was lost: ${line}`);
+});
+
+Deno.test("a long delivery is cut at a clause, never mid-phrase", () => {
+  const did = "عرض السعر المقترح: 250 جنيه للقطعة (سعر مناسب لتكلفة الإنتاج وهامش ربح تنافسي). وصف المنتج بالأرقام: قميص صيفي مصنوع من قطن طبيعي مئة في المئة بوزن مئة وستين جرام للمتر المربع.";
+  const view = day({ orders: [order({ status: "done", desks: [desk({ status: "done", did })] })] });
+  const report = buildDailyReport(view);
+  const line = report.text.split("\n").find((row) => row.includes("كريم") || row.includes("سلمى")) ?? "";
+  const excerpt = line.split("— ")[1] ?? "";
+  assert(excerpt.length > 0, `no excerpt in the line: ${line}`);
+  assert(!excerpt.endsWith("قميص…"), `the excerpt stopped mid-phrase: ${excerpt}`);
+  assert(/[.،:؛]$|…$/.test(excerpt), `the excerpt ends nowhere in particular: ${excerpt}`);
+});

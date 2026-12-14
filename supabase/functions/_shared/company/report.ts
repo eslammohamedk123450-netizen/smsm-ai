@@ -61,13 +61,27 @@ function clean(text: string | null | undefined): string {
   return String(text ?? "").replace(/\s+/g, " ").trim();
 }
 
-/** The first line of a long delivery, cut at a word, for the message. */
+/**
+ * The first clause of a long delivery, for the message.
+ *
+ * It cuts at a clause boundary - a full stop, a comma, a colon - and only falls
+ * back to a whole word when no clause ends inside the budget. A delivery that
+ * ends on «قميص…» reads like the writer stopped mid-sentence; ending on a clause
+ * reads like a person chose where to stop.
+ */
 function firstLine(text: string, limit: number): string {
   const value = clean(text);
   if (value.length <= limit) return value;
   const cut = value.slice(0, limit);
-  const at = cut.lastIndexOf(" ");
-  return `${(at > limit * 0.6 ? cut.slice(0, at) : cut).trimEnd()}…`;
+  // A full stop or a comma ends a thought; a colon only announces one, so it is
+  // the last resort - an excerpt that ends on «وصف المنتج بالأرقام:» is unfinished.
+  for (const marks of [["،", ".", "؛", "؟", "!"], [":"]]) {
+    const clause = Math.max(...marks.map((mark) => cut.lastIndexOf(mark)));
+    if (clause > limit * 0.4) return cut.slice(0, clause + 1).trim();
+  }
+  const word = cut.lastIndexOf(" ");
+  const kept = (word > limit * 0.6 ? cut.slice(0, word) : cut).trimEnd();
+  return `${kept}…`;
 }
 
 /** The page's duration words, so a desk reads the same in both places. */
@@ -121,11 +135,14 @@ export function deskLine(desk: DayBook["orders"][number]["desks"][number], withW
 
 function orderBlock(order: DayBook["orders"][number], withWork: boolean): string {
   const head = `${order.time} · ${clean(order.objective)} · ${ORDER_WORDS[order.status] ?? ORDER_WORDS.failed}`;
+  // The manager's line explains why this desk got the order. Showing the work
+  // without it is the same shape as a sheet that holds a fact and no place for it.
+  const note = clean(order.managerNote) ? [`  ${clean(order.managerNote)}`] : [];
   const desks = order.desks.map((desk) => `  ${deskLine(desk, withWork)}`);
   // A failed order ends with the one thing he can do about it. Saying only that
   // it stopped leaves him to work out what happens next.
   const next = order.status === "failed" ? ["  ← محتاج تبعت الأمر ده تاني."] : [];
-  return [head, ...desks, ...next].join("\n");
+  return [head, ...note, ...desks, ...next].join("\n");
 }
 
 function capNote(spend?: SpendState): string | null {

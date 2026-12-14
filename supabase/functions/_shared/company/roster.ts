@@ -406,6 +406,30 @@ export function buildCompany(input: { name: unknown; field: unknown; id?: string
  * twice in the same company is the same department, and a name he already has
  * is refused rather than doubled.
  */
+/**
+ * What a department he typed can actually do.
+ *
+ * A desk that exists and can do nothing is worse than one that does not exist,
+ * because he will ask it something and get silence. So a typed department starts
+ * with the skills its name points at, and every desk can at least write its own
+ * answer down - that is the one capability no department can be without.
+ */
+const CUSTOM_DEPARTMENT_SKILLS: Array<{ match: RegExp; skills: string[] }> = [
+  { match: /محتوى|محتوي|كتاب|مقال|سوشيال|نشر/, skills: ["write post", "image prompt"] },
+  { match: /فيديو|مونتاج|ريلز/, skills: ["write post", "image prompt"] },
+  { match: /تصوير|صور|تصميم|هوية/, skills: ["image prompt", "logo wg"] },
+  { match: /بحث|تحليل|بيانات|تقارير/, skills: ["deep search", "read file"] },
+  { match: /فواتير|حسابات|مصاريف/, skills: ["invoice extract"] },
+  { match: /موقع|تطوير|برمجة|صفحة/, skills: ["build site", "read file"] },
+];
+
+export function skillsForTypedDepartment(name: string): string[] {
+  const value = String(name ?? "");
+  for (const entry of CUSTOM_DEPARTMENT_SKILLS) if (entry.match.test(value)) return [...entry.skills];
+  // Every desk can write its answer down, so no department is born unable to reply.
+  return ["write post"];
+}
+
 export function addDepartment(company: Company, input: { name: unknown }): Company {
   const name = cleanDepartmentName(input.name);
   const normalized = normalizeText(name);
@@ -436,7 +460,7 @@ export function addDepartment(company: Company, input: { name: unknown }): Compa
       `عارفة إن ${profile.risk}.`,
       "بتكتب الجزء اللي يخص القسم ده بس، وبتقول إيه اللي ناقص بدل ما تخمّن.",
     ].join(" "),
-    skills: [],
+    skills: skillsForTypedDepartment(name),
     toolScopes: ["read", "write"],
     // Its own name is its routing vocabulary, in the forms Arabic actually
     // writes it: «الضيافة» also has to catch «للضيافة» and «بالضيافة», so the
