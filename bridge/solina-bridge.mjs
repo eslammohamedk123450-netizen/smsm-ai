@@ -208,7 +208,7 @@ async function pair() {
 
 async function handleJob(state, policy, job) {
   const description = describe(job.action, job.args, policy);
-  const verdict = classify(job.action, job.args, policy, job.approval);
+  const verdict = await classify(job.action, job.args, policy, job.approval);
   paint(`← ${description.title}${description.command ? `: ${description.command}` : ""}`);
 
   if (verdict.decision === "refuse") {
