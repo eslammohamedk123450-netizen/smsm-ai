@@ -4,6 +4,7 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { runSkill } from "../runner.ts";
 import { stubCtx, text, unzipEntry, zipHas, zipNames } from "./_stub.ts";
+import { skillAgentTools } from "../registry.ts";
 
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -131,6 +132,26 @@ Deno.test("document.word: a plain-text request builds a real .txt with his lines
   assertEquals(body.trim().split("\n").length, 3);
   assert(body.includes("سطر تاني"));
   assert((result.files?.[0]?.url ?? "").startsWith("https://"));
+});
+
+Deno.test("document.word: a request with no title builds «ملف.docx» and calls it «مستند»", async () => {
+  // The title is optional on purpose (99511247): «اعمل ملف نصي فيه 3 سطور» used to come back as a
+  // question about the file's name. The existing missing-title test proves a .md still builds; this
+  // one proves the two names the person actually sees when no title is given, and the schema that
+  // says content is the only field the skill cannot invent.
+  const { ctx, capture } = stubCtx();
+  const result = await runSkill("document.word", { content: "# عنوان\n\nفقرة بلا عنوان للملف." }, ctx);
+  assertEquals(result.ok, true, result.text);
+  assertEquals(capture.uploads.length, 1);
+  assertEquals(capture.uploads[0].filename, "ملف.docx");
+  assertEquals(result.files?.[0]?.name, "ملف.docx");
+  assert(result.text.includes("«مستند»"), `the reply must call it «مستند» when no title is given: ${result.text}`);
+  const body = await unzipEntry(capture.uploads[0].bytes, "word/document.xml");
+  assert(body.includes("مستند"), "the fallback title is not in the document body");
+  assert(body.includes("فقرة بلا عنوان للملف."), "the text he sent is not in the document body");
+
+  const schema = skillAgentTools().find((tool) => tool.name === "document.word")?.inputSchema as { required?: string[] } | undefined;
+  assertEquals(schema?.required, ["content"], "the planner must be told content is the only required field");
 });
 
 Deno.test("document.word: markdown and a missing title both work, empty text is still refused", async () => {
