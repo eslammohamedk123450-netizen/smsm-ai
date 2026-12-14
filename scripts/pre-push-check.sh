@@ -71,6 +71,11 @@ if [ -n "$BRANCH_BASE" ]; then
   fi
 fi
 
+# What the next block protects, said in the output so a green suite is never read as more than it is:
+# the suite below does not import these entrypoints, so a test that reads one as text and asserts on
+# substrings passes on a file the bundler would refuse. On 15 Dec a connector patch with a duplicate
+# import and a lost null guard passed 2498 tests and failed this check with nine errors.
+echo "pre-push: deno check on the entrypoints and their test files - any error here is a NEW error, because release/v1 is clean on both entrypoints (the suite does not import them, so a text-matching test passes on a file the bundler refuses)"
 FUNCTIONS=(ai-router telegram-webhook skills-catalog company agent-task-scheduler)
 [ -d supabase/functions/sentry-selftest ] && FUNCTIONS+=(sentry-selftest)
 for slug in "${FUNCTIONS[@]}"; do
