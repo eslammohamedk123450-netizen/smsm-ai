@@ -327,5 +327,5 @@ Deno.test("his own sentence about his last email is live state, not a cacheable 
   // from an older turn. The markers knew «بريدي» and «البريد» but not the bare noun.
   const hit = findLiveStateMarker("عايز أعرف آخر بريد إلكتروني جالي إيه؟ من مين؟");
   assert(hit !== null, "a mailbox question must never be answered from the answer cache");
-  assertEqual(hit?.category, "inbox");
+  assertEqual(hit?.category, "inbox", "a mailbox question is an inbox read, not a cached answer");
 });

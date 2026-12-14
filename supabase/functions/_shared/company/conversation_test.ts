@@ -26,6 +26,13 @@ import type { Company, CompanyTaskResult, OrderThread } from "./types.ts";
  * told the manager not to send, so that is tested hardest.
  */
 
+/**
+ * A count TS cannot fold into a literal. Control-flow analysis sees an array declared as [] and
+ * narrows `.length` to 0 even when a callback it cannot follow is what fills it, so the assertion
+ * compared 0 with 1 and the file never compiled - which is why nothing ever ran it.
+ */
+const countOf = (items: readonly unknown[]): number => items.length;
+
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
@@ -354,7 +361,7 @@ Deno.test("a price the brief does not settle is a question on the order, not a n
   const running = released.body.task as CompanyTaskResult;
   assert(released.status === 202, `his price did not send the order: ${released.status}`);
   assert(running.thread?.revision === 1, `the revision counter is ${running.thread?.revision}`);
-  assert(queued.length === 1, "the order was not queued once the price was known");
+  assert(countOf(queued) === 1, "the order was not queued once the price was known");
   const brief = partObjective(company, running.route.departmentKeys[0], running.objective, running.notes ?? []);
   assert(brief.includes("350"), "the desk was not given the price he settled on");
   assert(briefs.length === 0, "a desk ran before the price was settled");
@@ -427,7 +434,7 @@ Deno.test("the same request sent twice while it waits is one order, not two card
     now: () => AT,
   });
   assert((other.body.task as CompanyTaskResult).id !== firstId, "a different request was folded into the first one");
-  assert(store.tasks.length === 2, "the second, different request was not recorded");
+  assert(countOf(store.tasks) === 2, "the second, different request was not recorded");
 });
 
 Deno.test("an order that already ran is not folded into a new send of the same words", async () => {

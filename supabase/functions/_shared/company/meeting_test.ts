@@ -12,15 +12,16 @@ function desk(overrides: Partial<DayDesk> = {}): DayDesk {
   return {
     id: "task_1:marketing", orderId: "task_1", companyId: company.id, userId: "u", day: "2026-12-14",
     departmentKey: "marketing", departmentName: "التسويق", agentName: "سلمى",
-    brief: "", organised: null, did: "خطة.", status: "done", reviewNote: null, reviewCodes: [],
+    brief: "", organised: null, did: "خطة.", status: "done", reviewNote: null, reviewLine: null, reviewCodes: [],
     startedAt: null, finishedAt: null, durationMs: null, departmentOrder: 0, ...overrides,
   };
 }
 
 function order(overrides: Partial<DayOrder> = {}): DayOrder {
   return {
-    id: "task_1", objective: "اعمل عرض سعر", managerNote: "ماهر: المبيعات.", status: "working",
-    createdAt: "2026-12-14T18:00:00.000Z", time: "20:00", closedAt: null, desks: [desk()], ...overrides,
+    id: "task_1", objective: "اعمل عرض سعر", managerNote: "ماهر: المبيعات.", reviewLine: null,
+    status: "working", createdAt: "2026-12-14T18:00:00.000Z", time: "20:00", closedAt: null,
+    openQuestion: null, askedTimes: 1, askedLine: null, desks: [desk()], ...overrides,
   };
 }
 
