@@ -45,6 +45,10 @@ function argList(name) {
 const RELAY = (argValue("relay", process.env.SOLINA_RELAY ?? "https://razvryvazmqvvqkzetuo.supabase.co/functions/v1/device-relay")).replace(/\/+$/, "");
 const DEVICE_NAME = argValue("name", os.hostname());
 const NO_BROWSER = process.argv.includes("--no-open");
+// A renewal is a pairing row on the account, so the pairing loop spends a budget instead of
+// renewing for as long as the window is open. Both are overridable so a test can shorten them.
+const MAX_RENEWALS = Number(process.env.SOLINA_PAIR_RENEWALS ?? 3);
+const MAX_SILENCE = Number(process.env.SOLINA_PAIR_SILENCE ?? 60);
 const RESET = process.argv.includes("--reset");
 const EXTRA_DIRS = argList("dir");
 const COLOR = process.stdout.isTTY;
@@ -54,7 +58,7 @@ const COLOR = process.stdout.isTTY;
 // ---------------------------------------------------------------------------
 
 const ui = {
-  state: "starting", // starting | pairing | connected | waiting | retrying | closed
+  state: "starting", // starting | pairing | connected | waiting | retrying | stopped | closed
   code: "",
   pairUrl: "",
   device: null,
@@ -80,6 +84,7 @@ function render() {
     connected: "متصل ✓",
     waiting: "متصل · مستني موافقتك في الشات",
     retrying: "الاتصال اتقطع · بحاول تاني",
+    stopped: "وقفت · اقفل النافذة وافتحها تاني",
     closed: "اتفصل",
   }[ui.state] ?? ui.state;
 
@@ -206,14 +211,38 @@ async function pairOnce() {
 // a warning from Windows, then signing in to the site. The window used to give up and close at
 // that point, which looked exactly like the program not working. Now it asks for a new code and
 // stays open, so a slow first run still ends with the machine connected.
+// Three renewals is about forty minutes of window, which covers a slow first install (a 45 MB
+// download, a Windows warning, then signing in) with room to spare, and leaves at most four
+// pairing rows on the account. A relay that does not answer writes no rows, so it gets five
+// minutes before the same line. Running out is not a crash: the window stays open and says it
+// can be closed and reopened, because exiting is the thing that looked broken.
 async function pair() {
-  for (let attempt = 1; ; attempt += 1) {
+  let renewals = 0;
+  let silence = 0;
+  // A pending promise does not keep node alive: with nothing else queued it exits, and an exiting
+  // window is exactly the thing that looked like a crash. One idle timer holds the window open.
+  const giveUp = (line) => {
+    ui.state = "stopped";
+    paint(line);
+    setInterval(() => {}, 1 << 30);
+    return new Promise(() => {});
+  };
+  for (;;) {
     try {
       const state = await pairOnce();
+      silence = 0;
       if (state) return state;
-      paint(`الكود ${ui.code} انتهى قبل الربط — بجيب كود جديد`);
+      renewals += 1;
+      if (renewals > MAX_RENEWALS) {
+        return giveUp(`الكود خلص ${MAX_RENEWALS + 1} مرات من غير ربط — اقفل النافذة وافتحها تاني عشان تبدأ من جديد`);
+      }
+      paint(`الكود ${ui.code} انتهى قبل الربط — بجيب كود جديد (${renewals}/${MAX_RENEWALS})`);
     } catch (error) {
-      paint(`مش عارف أوصل بالسيرفر (${error.message}) — بحاول تاني`);
+      silence += 1;
+      if (silence > MAX_SILENCE) {
+        return giveUp(`السيرفر مش بيرد (${error.message}) — اقفل النافذة وافتحها تاني لما النت يرجع`);
+      }
+      paint(`مش عارف أوصل بالسيرفر (${error.message}) — بحاول تاني (${silence}/${MAX_SILENCE})`);
       await new Promise((r) => setTimeout(r, 5000));
     }
   }

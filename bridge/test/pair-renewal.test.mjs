@@ -85,6 +85,39 @@ check("the machine connects on the renewed code", true);
 const devices = await fetch(`${BASE}/v1/devices`, { headers: { "x-solina-user": "demo-user" } }).then((response) => response.json());
 check("the account sees the machine online", devices.devices.some((device) => device.online));
 
+// A window nobody confirms must stop asking rather than renew forever, because every renewal
+// is a pairing row on the account. The budget here is one renewal: two codes, then the line
+// telling the person to close and reopen, with the window still open and no third code.
+console.log("\n=== a window nobody confirms stops asking ===");
+const HOME2 = "/tmp/solina-pair-renewal/home2";
+await rm(HOME2, { recursive: true, force: true });
+const bridge2 = spawn(process.execPath, [join(root, "bridge/solina-bridge.mjs"), "--relay", BASE, "--no-open", "--name", "RENEW-CAP"], {
+  env: { ...process.env, HOME: HOME2, SOLINA_PAIR_RENEWALS: "1" },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+let out2 = "";
+bridge2.stdout.on("data", (d) => { out2 += d.toString(); });
+bridge2.stderr.on("data", (d) => { out2 += d.toString(); });
+const codes2 = () => [...new Set([...out2.matchAll(/الكود\s+([A-Z0-9]{4}-[A-Z0-9]{4})/g)].map((m) => m[1]))];
+async function until2(fn, label, timeout = 25000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const value = fn();
+    if (value) return value;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(`timed out waiting for ${label}\n--- bridge output ---\n${out2}`);
+}
+
+const first2 = await until2(() => codes2()[0], "the first code of the capped window");
+check("it still renews when the first code expires", Boolean(await until2(() => codes2().find((code) => code !== first2), "the one renewal")));
+check("it stops asking when the budget runs out", await until2(() => out2.includes("اقفل النافذة وافتحها تاني"), "the give-up line"));
+await new Promise((r) => setTimeout(r, 3000));
+check("the window is still open when it stops", bridge2.exitCode === null, `exitCode ${bridge2.exitCode}`);
+check("it asks for no code past the budget", codes2().length === 2, `${codes2().length} codes: ${codes2().join(", ")}`);
+check("it does not claim the device connected", !out2.includes("الجهاز اتصل"));
+bridge2.kill("SIGTERM");
+
 bridge.kill("SIGTERM");
 server.close();
 console.log(`\n=== ${passed} passed, ${failed} failed ===`);
