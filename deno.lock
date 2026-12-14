@@ -1167,6 +1167,7 @@
     "https://esm.sh/@supabase/supabase-js@2.39.7": "5361671c958daa350e504d9975da64b2d6dc9e81390b985ccdafb2e3572e24e7",
     "https://esm.sh/@supabase/supabase-js@2.49.1": "947c71e163ca8bb5b538eccb5ee86fbc8da6bcb916a861586db5fad1af4701bb",
     "https://esm.sh/@supabase/supabase-js@2.49.1/denonext/supabase-js.mjs": "35cb49b21ab1bdfb4bdc239a458ebe273a3478be9fbb4380a41efac28ff2bd72",
+    "https://esm.sh/@supabase/supabase-js@2.49.1?bundle&target=denonext": "72bd9bd375a97f68c1cbc8d4563549ce6c545194c47588ba67d38c3e5cdd3705",
     "https://esm.sh/tr46@0.0.3/denonext/tr46.mjs": "5753ec0a99414f4055f0c1f97691100f13d88e48a8443b00aebb90a512785fa2",
     "https://esm.sh/tr46@0.0.3?target=denonext": "19cb9be0f0d418a0c3abb81f2df31f080e9540a04e43b0f699bce1149cba0cbb",
     "https://esm.sh/webidl-conversions@3.0.1/denonext/webidl-conversions.mjs": "238cd0743827707cbc1c2d7c2cf1027dbc536fb53ec9a3fde0ff8026a3ac5385",
@@ -1180,7 +1181,11 @@
     "packageJson": {
       "dependencies": [
         "npm:@electric-sql/pglite@~0.3.14",
-        "npm:esbuild@0.28.2"
+        "npm:esbuild@0.28.2",
+        "npm:fflate@0.8.2",
+        "npm:fontkit@1.8.1",
+        "npm:pdf-lib@1.17.1",
+        "npm:pdfjs-dist@4.10.38"
       ]
     }
   }

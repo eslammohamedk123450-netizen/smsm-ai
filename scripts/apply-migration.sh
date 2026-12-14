@@ -47,6 +47,21 @@ if refuses_to_split "$FILE"; then
   echo "apply-migration: $FILE contains a dollar-quoted body; it goes in as one statement, never split"
 fi
 
+# The version prefix is the ledger's key. Two files sharing one prefix means one of them can never be
+# recorded, and a replay then either skips a migration or fails on it. On 14 Dec two files were cut
+# with 20261214160000 and neither reached the ledger, so the collision was invisible until it was
+# looked for. Refuse rather than warn.
+BASE="$(basename "$FILE")"
+VERSION="${BASE%%_*}"
+if printf '%s' "$VERSION" | grep -qE '^[0-9]{14}$'; then
+  CLASHES="$(find "$(dirname "$FILE")" -maxdepth 1 -name "${VERSION}_*.sql" ! -name "$BASE" -printf '%f\n' 2>/dev/null || true)"
+  if [ -n "$CLASHES" ]; then
+    echo "apply-migration: $BASE shares version $VERSION with: $CLASHES" >&2
+    echo "apply-migration: give this migration its own timestamp; the ledger keys on the version, so one of them could never be recorded." >&2
+    exit 3
+  fi
+fi
+
 python3 - "$FILE" "$TOKEN_FILE" "$REF" "${VERIFY}" <<'PY'
 import hashlib, json, sys, urllib.error, urllib.request
 path, token_file, ref, verify = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
@@ -67,6 +82,18 @@ def run(statement):
 print("apply-migration: %s %d bytes sha256 %s, sent as one statement" % (path, len(sql.encode()), hashlib.sha256(sql.encode()).hexdigest()[:16]))
 run(sql)
 print("apply-migration: applied")
+# The ledger is what a replay reads. Every migration this lane applied before today was applied and
+# never recorded, so the ledger said nothing about them: 187 rows, and not one of 14 Dec's after 07:00.
+# Applying is not done until the row exists.
+import os, re
+base = os.path.basename(path)
+m = re.match(r"^(\d{14})_(.+)\.sql$", base)
+if m:
+    version, name = m.group(1), m.group(2)
+    esc = lambda v: v.replace("'", "''")
+    run("insert into supabase_migrations.schema_migrations (version, name, created_by) "
+        "values ('%s', '%s', 'deploy-lane') on conflict (version) do nothing;" % (esc(version), esc(name)))
+    print("apply-migration: ledger row %s %s" % (version, name))
 if verify:
     print("apply-migration: verify ->", json.dumps(run(verify), ensure_ascii=False)[:600])
 PY
