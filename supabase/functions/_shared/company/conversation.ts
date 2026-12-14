@@ -130,11 +130,11 @@ export function managerOpening(input: {
     ? [
         `الأمر «${objective.trim()}» مش واضح لي يمسكه مين.`,
         "قولّي القسم اللي تعتقد إنه له، أو اكتب المطلوب بالظبط (المنتج، الكمية، والسعر لو فيه سعر) وأنا أبعتاها.",
-        "لو عايز رأيي، اكتب اللي في دماغك وأنا أقولك أنا شايفها لمين.",
+        "ولو عايز رأيي، اكتب اللي في دماغك وأنا أقولك شايفها لمين.",
       ].join(" ")
     : [
-        `«${objective.trim()}» قليل عليّ عشان أبعتاها لـ${desk?.name ?? "قسم"} من غير ما القسم يخمّن.`,
-        `اكتب لي المطلوب بالظبط: ${desk?.owns ?? "المطلوب"}، وأي رقم أو ميعاد يهم.`,
+        `«${objective.trim()}» قليل عليّ عشان أبعتاها لقسم ${desk?.name ?? "من غير اسم"} من غير ما القسم يخمّن.`,
+        "اكتب لي المطلوب بالظبط، وأي رقم أو ميعاد يهم.",
       ].join(" ");
 
   return { messages: [managerSays(text, at)], awaiting: true, cleared: false, revision: 0 };
@@ -152,7 +152,7 @@ export function managerOnHold(input: {
 }): OrderThread {
   const thread = input.thread ?? { messages: [], awaiting: false, cleared: false, revision: 0 };
   const text = [
-    `${input.company.reviewer.name} وقف التسليم: ${input.reviewerLine}`,
+    `التسليم اترفض من ${input.company.reviewer.name}، والسبب: ${input.reviewerLine}`,
     "عايز أعدّل إيه؟ قولّي وأنا أبعتها تاني بنفس الشغل اللي اتعمل، مش من الأول.",
   ].join(" ");
   return {
@@ -227,8 +227,9 @@ export function managerReply(input: {
   }
 
   const notes = notesOf({ ...input.thread, messages });
+  const counted = notes.length === 1 ? "ملاحظة واحدة" : `${notes.length} ملاحظات`;
   const text = notes.length
-    ? `تمام، سجلت: ${said}. الأمر بقى فيه ${notes.length} ملاحظة منك. لو ده المطلوب قولّي «ابعت كده» وأنا أبعتاها.`
+    ? `تمام، سجلت: ${said}. الأمر بقى فيه ${counted} منك. لو ده المطلوب قولّي «ابعت كده» وأنا أبعتاها.`
     : `تمام. لو ده المطلوب قولّي «ابعت كده» وأنا أبعتاها.`;
   return {
     thread: { messages: [...messages, managerSays(text, input.at)], awaiting: true, cleared: false, revision: input.thread.revision },

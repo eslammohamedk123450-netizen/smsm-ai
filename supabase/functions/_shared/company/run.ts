@@ -113,7 +113,7 @@ export function closeCompanyTask(input: CloseInput): CompanyTaskResult {
     ? [deliverable, "", review.line].join("\n")
     : [
         status === "held" ? "الشغل مش هيتسلم كده." : "الشغل وقف قبل ما يخلص.",
-        `${company.reviewer.name} وقفته، والسبب:`,
+        `التسليم اتوقف عند ${company.reviewer.name}، والسبب:`,
         ...review.findings.map((finding) => `- ${finding.note}`),
         "",
         "الشغل اللي وصل:",

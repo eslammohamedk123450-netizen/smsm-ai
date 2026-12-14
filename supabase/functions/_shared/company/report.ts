@@ -126,8 +126,8 @@ export function deskLine(desk: DayBook["orders"][number]["desks"][number], withW
     // unblock it instead, which in that case is asking the reviewer.
     const named = (desk.reviewCodes ?? []).length > 0;
     return named
-      ? `${who}: ${head} — المراجع قال: ${reason}`
-      : `${who}: ${head} — المراجع قال: ${reason} (ومحددش المطلوب، فمحتاج تسأله إيه الناقص)`;
+      ? `${who}: ${head} — المراجع: ${reason}`
+      : `${who}: ${head} — المراجع: ${reason} (ومحددش المطلوب، فمحتاج تسأله إيه الناقص)`;
   }
   const work = withWork ? firstLine(desk.did, 140) : "";
   return work ? `${who}: ${head} — ${work}` : `${who}: ${head}`;

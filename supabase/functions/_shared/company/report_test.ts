@@ -79,7 +79,7 @@ Deno.test("a stopped desk says why, in the reviewer's words, not just that it st
   });
   const report = buildDailyReport(view);
   assert(report.text.includes(reason), `the reviewer's reason is missing from the message:\n${report.text}`);
-  assert(report.text.includes("المراجع قال"), "the message does not say whose words these are");
+  assert(report.text.includes("المراجع:"), "the message does not say whose words these are");
   const line = report.text.split("\n").find((row) => row.includes("متوقف"));
   assert(line !== undefined && line.includes(reason), `the stopped desk line has no reason: ${line}`);
 });
@@ -218,7 +218,7 @@ Deno.test("the reviewer's sentence loses the attribution the line already carrie
     })],
   });
   const report = buildDailyReport(view);
-  const line = report.text.split("\n").find((row) => row.includes("المراجع قال")) ?? "";
+  const line = report.text.split("\n").find((row) => row.includes("المراجع:")) ?? "";
   const mentions = line.split("كريم · المبيعات").length - 1;
   assert(mentions === 1, `the desk was named ${mentions} times in one line: ${line}`);
   assert(line.includes("مردّش بأي شغل"), `the reason was cut: ${line}`);
