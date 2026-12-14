@@ -115,3 +115,31 @@ Deno.test("document.pdf: builds a real PDF with the Arabic font embedded", async
   // The Amiri face is embedded, which is why a one-page Arabic PDF is not a few kilobytes.
   assert(capture.uploads[0].bytes.length > 100_000, `bytes=${capture.uploads[0].bytes.length}`);
 });
+
+Deno.test("document.word: a plain-text request builds a real .txt with his lines", async () => {
+  const { ctx, capture } = stubCtx();
+  const result = await runSkill(
+    "document.word",
+    { format: "txt", title: "ليلة الاختبار", content: "سطر أول\nسطر تاني\nسطر تالت" },
+    ctx,
+  );
+  assertEquals(result.ok, true, result.text);
+  assertEquals(capture.uploads.length, 1);
+  assertEquals(capture.uploads[0].mime, "text/plain; charset=utf-8");
+  assert(capture.uploads[0].filename.endsWith(".txt"), capture.uploads[0].filename);
+  const body = new TextDecoder().decode(capture.uploads[0].bytes);
+  assertEquals(body.trim().split("\n").length, 3);
+  assert(body.includes("سطر تاني"));
+  assert((result.files?.[0]?.url ?? "").startsWith("https://"));
+});
+
+Deno.test("document.word: markdown and a missing title both work, empty text is still refused", async () => {
+  const { ctx, capture } = stubCtx();
+  const markdown = await runSkill("document.word", { format: "md", content: "# عنوان\n\nفقرة." }, ctx);
+  assertEquals(markdown.ok, true, markdown.text);
+  assert(capture.uploads[0].filename.endsWith(".md"), capture.uploads[0].filename);
+  const empty = await runSkill("document.word", { format: "txt", content: "   " }, ctx);
+  assertEquals(empty.ok, false);
+  assertEquals(empty.refused, "no_content");
+  assertEquals(capture.uploads.length, 1);
+});

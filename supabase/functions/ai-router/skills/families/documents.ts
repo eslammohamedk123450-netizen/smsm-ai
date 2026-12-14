@@ -20,20 +20,24 @@ const cleanName = (title: string, ext: string) =>
 export const DOCUMENT_SKILLS: SkillSpec[] = [
   {
     id: "document.word",
-    title: "مستند Word",
+    title: "مستند Word أو ملف نصي",
     family: "documents",
     description:
-      "يبني ملف Word (.docx) حقيقياً بعنوان ونص منسق (Markdown مبسط: عناوين #، قوائم -، فقرات) ويعيد رابط تحميل. استخدمها عندما يطلب المستخدم مستنداً أو ملف Word أو تقريراً أو مذكرة كملف.",
+      "يبني ملفاً حقيقياً ويعيد رابط تحميل: مستند Word (.docx) بعنوان ونص منسق (Markdown مبسط: عناوين #، قوائم -، فقرات)، أو ملف نصي عادي (.txt) أو Markdown (.md) لما يطلب «ملف نصي». استخدمها عندما يطلب المستخدم مستنداً أو ملف Word أو تقريراً أو مذكرة أو ملف نصي كملف.",
     runner: "docgen",
     effect: "read",
     props: {
-      title: str("عنوان المستند"),
-      content: str("نص المستند كاملاً بصيغة Markdown مبسطة"),
+      title: str("عنوان الملف. سيبه فاضي وأنا أسميه «ملف»."),
+      content: str("نص الملف كاملاً بصيغة Markdown مبسطة"),
+      format: { type: "string", enum: ["docx", "txt", "md"], description: "نوع الملف: docx لمستند Word، txt لملف نصي عادي، md لملف Markdown. الافتراضي docx." },
       page_size: { type: "string", enum: ["a4", "letter"], description: "حجم الورق. الافتراضي a4." },
       orientation: { type: "string", enum: ["portrait", "landscape"], description: "اتجاه الصفحة. الافتراضي portrait." },
       toc: { type: "boolean", description: "أضف فهرس محتويات حقيقياً يملأه Word من العناوين." },
     },
-    required: ["title", "content"],
+    // The content is the only thing this skill cannot invent. The title has a default, so a request
+    // that names the file's subject and no name still produces a file instead of a question: on
+    // 14 Dec «اعمل ملف نصي فيه 3 سطور» came back as «عايز الملف النصي يكون إيه بالظبط؟».
+    required: ["content"],
     priceKey: "word",
     source: "supabase/functions/agent/docx.ts#buildDocx + services/tools/word.js",
     status: "ported",
@@ -41,6 +45,23 @@ export const DOCUMENT_SKILLS: SkillSpec[] = [
       const title = String(input.title ?? "").trim();
       const content = String(input.content ?? "");
       if (!content.trim()) return fail("لا يوجد نص لبناء المستند. اطلب النص من المستخدم.", "no_content");
+      const format = input.format === "txt" || input.format === "md" ? input.format : "docx";
+      if (format !== "docx") {
+        const ext = format === "md" ? "md" : "txt";
+        const mime = format === "md" ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8";
+        const body = `${content.replace(/\r\n/g, "\n").trim()}\n`;
+        const bytes = new TextEncoder().encode(body);
+        const name = cleanName(title, ext);
+        const file = await store(ctx, bytes, name, mime);
+        const lines = body.trim().split("\n").length;
+        const result: SkillResult = {
+          ok: true,
+          text: `تم إنشاء ${ext === "md" ? "ملف Markdown" : "ملف نصي"} باسم «${name}» (${lines} سطر). الرابط صالح لمدة ساعة.`,
+          files: [{ name, url: file.url, mime, bytes: bytes.length }],
+          data: { path: file.path, format: ext },
+        };
+        return result;
+      }
       const bytes = word(title || "مستند", content, {
         pageSize: input.page_size === "letter" ? "letter" : "a4",
         orientation: input.orientation === "landscape" ? "landscape" : "portrait",
