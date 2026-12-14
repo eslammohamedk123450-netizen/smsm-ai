@@ -68,6 +68,8 @@ export interface TelegramStore {
     conversationId: string | null,
   ): Promise<void>;
   createConversation(userId: string, title: string): Promise<string>;
+  /** The account's one conversation, whatever door it was opened from. */
+  findAccountConversation(userId: string): Promise<string | null>;
   /** A message a background job delivered, stored in the same conversation so the thread stays whole. */
   saveAssistantMessage(
     conversationId: string,
@@ -348,6 +350,27 @@ export class SupabaseStore implements TelegramStore {
       },
     );
   }
+  /**
+   * The account's one conversation.
+   *
+   * Telegram and the app are doors onto the same person, so the transcript has to be one list. This
+   * reads the most recent real conversation on the account - not the chat's own id, which is how a second
+   * door used to start a second transcript.
+   */
+  async findAccountConversation(userId: string): Promise<string | null> {
+    const rows = await this.request<Record<string, unknown>[]>(
+      "findAccountConversation",
+      `/suly_conversations?user_id=eq.${encodeURIComponent(userId)}&select=id,title,is_test,created_at&order=created_at.desc&limit=50`,
+    );
+    for (const row of rows ?? []) {
+      if (row.is_test === true) continue;
+      const title = typeof row.title === "string" ? row.title.toLowerCase() : "";
+      if (title.includes("harness")) continue;
+      if (typeof row.id === "string") return row.id;
+    }
+    return null;
+  }
+
 
   async createConversation(userId: string, title: string): Promise<string> {
     const rows = await this.request<{ id: string }[]>(

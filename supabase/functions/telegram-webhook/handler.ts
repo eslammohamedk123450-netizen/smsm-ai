@@ -298,8 +298,18 @@ export function createHandler(
     chatId: number,
     firstText: string,
   ): Promise<string> {
+    // One conversation per account, not one per door. The chat's own id is only a fallback for an
+    // account that has no conversation yet; otherwise Telegram and the app would each keep their own
+    // transcript and she would look like she had forgotten the other door.
+    // The thread he is already in wins: switching him into another conversation would show him a
+    // history he did not write here. Only a chat with no conversation of its own adopts the account's.
     const existing = await store.getConversationId(chatId);
     if (existing) return existing;
+    const accountConversation = await store.findAccountConversation(link.userId);
+    if (accountConversation) {
+      await store.setConversationId(chatId, link.telegramUserId, accountConversation);
+      return accountConversation;
+    }
     const created = await store.createConversation(
       link.userId,
       conversationTitle(firstText),
