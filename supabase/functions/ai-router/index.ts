@@ -89,7 +89,7 @@ import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } fro
 import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey, spreadToNextKey } from "./agent/provider_keys.ts";
 import { maxTokensForModel, REVIEWER_BUDGET } from "./agent/reasoning_budget.ts";
 import { AGENT_DECISION_SCHEMA, isStructuredOutputRejection, responseFormatFor, REVIEW_VERDICT_SCHEMA, structuredOutputModes, type ResponseSchema, type StructuredMode } from "./agent/structured_output.ts";
-import { buildPlannerSystemPrompt, matchedTools, plannerConversation } from "./agent/planner_prompt.ts";
+import { buildPlannerSystemPrompt, foldPlannerNotes, matchedTools, plannerConversation } from "./agent/planner_prompt.ts";
 import { evaluateUserBudget } from "./agent/user_request_budget.ts";
 import { resolveRoutingMode } from "./agent/routing_mode.ts";
 import { STAGED_TURN_ERROR, stagedLoopEnabled, stagedRequestOutcome, type StagedTurnStatus } from "./agent/staged_flag.ts";
@@ -4562,7 +4562,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // message it could mistake for the question.
       const requestMessages = [
         ...providerMessagesForModel(planningMessages, trustedAttachments),
-        { role: "user" as ChatRole, content: plannerStepNote },
+        { role: "user" as ChatRole, content: foldPlannerNotes(plannerStepNote, plannerCorrections) },
       ];
       const makePlanningCandidate = (candidate: Candidate): Candidate => ({
         ...candidate,
@@ -5360,6 +5360,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       );
     };
 
+    // Corrections the loop wrote for the planner, folded into the step note the planner reads. The
+    // loop's own system messages never reach it (plannerConversation drops every system message), so a
+    // correction that stays there is a retry with no information in it.
+    const plannerCorrections: string[] = [];
     const loopResult = await runAgentLoop({
       messages,
       tools: policyTools,
@@ -5388,6 +5392,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         });
       },
       confirmedWrite,
+      // What the planner has to read, on the channel it reads.
+      plannerNotes: (note) => {
+        if (plannerCorrections.length < 3) plannerCorrections.push(note.slice(0, 700));
+      },
+      // The person's own message, so a value already in it can be put where the tool needs it.
+      userMessage: stripVoiceMarker(latestUserMessage),
       // Work is required when the words say so, or when the model opened a family itself: a door
       // call is the planner saying this turn needs a tool, so a prose answer after one is refused.
       toolWorkRequired: () => !writtenDeliverable
@@ -6121,7 +6131,15 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // what the card showed.
     if (loopResult.status === "needs_confirmation") {
       const { error: previewWriteError } = await supabase.from("suly_ai_requests")
-        .update({ approved_write_preview: { tool: loopResult.tool, preview: loopResult.preview } })
+        .update({
+          approved_write_preview: {
+            tool: loopResult.tool,
+            preview: loopResult.preview,
+            // A value this turn took from the person's own message is on the card he approves, so
+            // nothing is substituted behind his back.
+            ...(loopResult.prefilled && loopResult.prefilled.length > 0 ? { prefilled: loopResult.prefilled } : {}),
+          },
+        })
         .eq("request_id", billingTaskId)
         .eq("user_id", user.id);
       if (previewWriteError) {

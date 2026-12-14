@@ -1,3 +1,4 @@
+import { ambiguousValueQuestion, prefillRequiredFromMessage } from "./argument_prefill.ts";
 export type AgentMessage = { role: string; content: string };
 
 export type AgentDecision =
@@ -55,6 +56,16 @@ export interface AgentLoopOptions {
   resumeSteps?: ReadonlyMap<number, AgentLoopResumeStep>;
   /** The skills this message's own words opened, so the no-tool correction can name them. */
   focusTools?: () => readonly string[];
+  /**
+   * A correction the planner has to read on the next step.
+   *
+   * The planner is handed the conversation with every system message dropped, so a correction written
+   * only as a system message is invisible to it. This is the channel the caller folds into the note the
+   * planner does read (planner_prompt.ts foldPlannerNotes).
+   */
+  plannerNotes?: (note: string) => void;
+  /** The person's own message for this turn, for values that are already in it. */
+  userMessage?: string;
   onDecision?(decision: AgentDecision, step: number): void | Promise<void>;
   execute(tool: string, input: Record<string, unknown>): Promise<unknown>;
   onToolStart?(tool: string, input: Record<string, unknown>): void | Promise<void>;
@@ -78,7 +89,14 @@ export type WriteValidation =
 
 export type AgentLoopResult =
   | { status: "completed"; answer: string; steps: AgentLoopStep[] }
-  | { status: "needs_confirmation"; tool: string; preview: Record<string, unknown>; steps: AgentLoopStep[] }
+  | {
+    status: "needs_confirmation";
+    tool: string;
+    preview: Record<string, unknown>;
+    /** Required fields this turn filled from the person's own message, so the card shows them. */
+    prefilled?: string[];
+    steps: AgentLoopStep[];
+  }
   | { status: "needs_clarification"; question: string; steps: AgentLoopStep[] }
   | { status: "cancelled"; steps: AgentLoopStep[] }
   | { status: "failed"; reason: "max_steps" | "invalid_decision" | "unknown_tool" | "repeated_tool" | "missing_required_input"; steps: AgentLoopStep[] };
@@ -451,13 +469,28 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         if (await options.isCancelled?.()) return { status: "cancelled", steps };
         continue;
       }
-      const payload = validation && validation.ok ? validation.input : decision.input;
+      // The value that is already in the sentence, before the model is asked for it again: one URL or
+      // one address in the person's message fills the empty required string fields, verbatim, and never
+      // overwrites what the model sent. Two candidates fill nothing and the turn asks which one.
+      const prefill = tool.name === "connected_app.write"
+        ? null
+        : prefillRequiredFromMessage(tool, validation && validation.ok ? validation.input : decision.input, options.userMessage ?? "");
+      const payload = prefill ? prefill.input : (validation && validation.ok ? validation.input : decision.input);
       // The card is shown only for a call that names what it will do. A skill's required fields are
       // checked here because nothing before this line looks at them: the executor that refuses an
       // empty field is never reached once the loop stops for approval. A connector write is exempt on
       // purpose - its payload is judged by the integration gate, which is bound to the request.
       const missingFields = tool.name === "connected_app.write" ? [] : missingRequiredFields(tool, payload);
       if (missingFields.length > 0) {
+        // The message itself holds two candidates: no retry can help, and picking one would write to
+        // the wrong place. The turn asks which one, in the reply, not in a log.
+        if (prefill && prefill.ambiguity !== "none" && prefill.filled.length === 0) {
+          await options.onToolRejected?.(tool.name, decision.input, "ambiguous_argument_value");
+          const step: AgentLoopStep = { index, kind: "tool", tool: tool.name, status: "failed", error: `ambiguous_argument:${prefill.ambiguity}` };
+          steps.push(step);
+          await options.onStep?.(step);
+          return { status: "needs_clarification", question: ambiguousValueQuestion(prefill.ambiguity), steps };
+        }
         await options.onToolRejected?.(tool.name, decision.input, "incomplete_write_payload");
         const step: AgentLoopStep = { index, kind: "tool", tool: tool.name, status: "failed", error: `missing_required_input:${missingFields.join(",")}` };
         steps.push(step);
@@ -468,10 +501,11 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           return { status: "needs_clarification", question: missingFieldQuestion(tool, missingFields), steps };
         }
         missingInputTools.add(tool.name);
-        messages.push({
-          role: "system",
-          content: `Agent tool ${tool.name} was not carded and not run: these required fields are empty: ${missingFields.join(", ")}. The person's own message usually carries them: copy the content from it exactly, or ask him one short question for the missing detail. Never show an approval card with empty arguments, and never invent a value.`,
-        });
+        const correction = `Agent tool ${tool.name} was not carded and not run: these required fields are empty: ${missingFields.join(", ")}. The person's own message already carries them: copy the value from it exactly into the field, character for character, including any link or address. Never show an approval card with empty arguments, and never invent a value.`;
+        messages.push({ role: "system", content: correction });
+        // The planner reads no system message, so the same correction travels on the channel it does
+        // read. Without this the retry is a blind repeat, which is exactly what happened live.
+        options.plannerNotes?.(correction);
         if (await options.isCancelled?.()) return { status: "cancelled", steps };
         continue;
       }
@@ -479,7 +513,13 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       const step: AgentLoopStep = { index, kind: "confirmation", tool: tool.name, status: "requires_confirmation" };
       steps.push(step);
       await options.onStep?.(step);
-      return { status: "needs_confirmation", tool: tool.name, preview: payload, steps };
+      return {
+        status: "needs_confirmation",
+        tool: tool.name,
+        preview: payload,
+        ...(prefill && prefill.filled.length > 0 ? { prefilled: prefill.filled } : {}),
+        steps,
+      };
     }
     if (tool.effect === "write" && writeAttempted) {
       await options.onToolRejected?.(tool.name, decision.input, "repeated_write");
@@ -568,10 +608,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           return { status: "failed", reason: "missing_required_input", steps };
         }
         missingInputTools.add(tool.name);
-        messages.push({
-          role: "system",
-          content: `Agent tool ${tool.name} was called without its required field "${field}". The person's own message already contains that content: copy it into "${field}" exactly as he sent it, or ask him for it. Do not call ${tool.name} again with "${field}" empty.`,
-        });
+        const correction = `Agent tool ${tool.name} was called without its required field "${field}". The person's own message already contains that content: copy it into "${field}" exactly as he sent it, or ask him for it. Do not call ${tool.name} again with "${field}" empty.`;
+        messages.push({ role: "system", content: correction });
+        options.plannerNotes?.(correction);
         continue;
       }
       messages.push({ role: "system", content: `Agent tool ${tool.name} failed with an operational error: ${safeReason}. Do not claim the action succeeded.` });

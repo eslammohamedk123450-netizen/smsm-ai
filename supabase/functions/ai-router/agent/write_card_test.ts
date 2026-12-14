@@ -107,3 +107,66 @@ Deno.test("a write whose validator filled the field is carded with the validator
   assertEquals(result.status, "needs_confirmation");
   assert(result.status === "needs_confirmation" && result.preview.link === "https://github.com/example/repo", JSON.stringify(result));
 });
+
+// ---------------------------------------------------------------------------------------------------
+// The value that is already in the sentence, and the correction the planner can actually read.
+// ---------------------------------------------------------------------------------------------------
+
+const LIVE_URL = "https://raw.githubusercontent.com/github/gitignore/main/README.md";
+
+Deno.test("one link in the message fills the required field, and the card shows it", async () => {
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: `ساهم بيه ${LIVE_URL}` }],
+    tools: [CONTRIBUTION_TOOL],
+    maxSteps: 3,
+    confirmedWrite: false,
+    userMessage: `ساهم بيه ${LIVE_URL}`,
+    // The planner does what the live one did: sends no arguments at all.
+    plan: async () => ({ action: "tool", tool: "contributions.add", input: {} }),
+    execute: async () => ({ ok: true }),
+  });
+  assertEquals(result.status, "needs_confirmation");
+  assert(result.status === "needs_confirmation" && result.preview.link === LIVE_URL, JSON.stringify(result));
+  // Visible on the card, not substituted silently: the row carries what was filled.
+  assert(result.status === "needs_confirmation" && (result.prefilled ?? []).includes("link"), JSON.stringify(result));
+});
+
+Deno.test("two links in the message card nothing, and the person is asked which one", async () => {
+  const message = `ساهم بيه ${LIVE_URL} أو https://github.com/example/second`;
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: message }],
+    tools: [CONTRIBUTION_TOOL],
+    maxSteps: 3,
+    confirmedWrite: false,
+    userMessage: message,
+    plan: async () => ({ action: "tool", tool: "contributions.add", input: {} }),
+    execute: async () => ({ ok: true }),
+  });
+  assertEquals(result.status, "needs_clarification");
+  assert(
+    result.status === "needs_clarification" && result.question.includes("أكتر من لينك"),
+    JSON.stringify(result),
+  );
+});
+
+Deno.test("the correction reaches the channel the planner reads, not only a system message", async () => {
+  const notes: string[] = [];
+  const decisions = [
+    { action: "tool" as const, tool: "contributions.add", input: {} },
+    { action: "tool" as const, tool: "contributions.add", input: {} },
+  ];
+  // No userMessage, so the pre-fill has nothing to work with: this is the pure correction path.
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "ساهم بيه" }],
+    tools: [CONTRIBUTION_TOOL],
+    maxSteps: 3,
+    confirmedWrite: false,
+    plannerNotes: (note) => notes.push(note),
+    plan: async () => decisions.shift() ?? { action: "respond", answer: "done" },
+    execute: async () => ({ ok: true }),
+  });
+  assertEquals(notes.length, 1, `expected one correction, got ${notes.length}`);
+  assert(notes[0].includes("link"), notes[0]);
+  // The turn still ends in the question rather than a card or a failure sentence.
+  assertEquals(result.status, "needs_clarification");
+});
