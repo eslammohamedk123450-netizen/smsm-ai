@@ -19,6 +19,7 @@ const TOKENS = {
   supabase: join(HOME, ".vault/supabase-personal-access-token-instinct-auth-config-f62038/password"),
 };
 const PROJECT = "razvryvazmqvvqkzetuo";
+const FUNCTIONS = `https://${PROJECT}.supabase.co/functions/v1`;
 
 async function token(kind) {
   try { return (await readFile(TOKENS[kind], "utf8")).trim(); } catch { return ""; }
@@ -155,6 +156,23 @@ const probes = [
           ? `@${me.result.username} alive, webhook ${hook.result.pending_update_count} pending, no last error`
           : JSON.stringify({ me, hook }).slice(0, 300),
       };
+    },
+  },
+  {
+    id: "A3",
+    name: "the skills catalog answers, and how much of it is usable",
+    async run() {
+      const res = await fetch(`${FUNCTIONS}/skills-catalog`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      });
+      if (!res.ok) return { ok: false, detail: `catalog answered ${res.status}` };
+      const data = await res.json();
+      const total = data.families.reduce((n, f) => n + f.total, 0);
+      const available = data.families.reduce((n, f) => n + f.available, 0);
+      const dead = data.families.filter((f) => f.available === 0).map((f) => f.key);
+      return { ok: available > 0, detail: `${data.families.length} families, ${total} skills, ${available} available; none available in: ${dead.join(", ")}` };
     },
   },
   {

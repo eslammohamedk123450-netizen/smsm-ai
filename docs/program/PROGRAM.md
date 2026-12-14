@@ -396,6 +396,28 @@ quality bar he keeps repeating — organised, smart, friendly, suggesting things
   measures it.
 - Closes with: five captured conversations scored against the bar, and the score written here.
 
+### G. The quiet corner: play, and a friend who remembers
+
+He asked for this at 04:10, as a product idea rather than a fix: a corner inside Solina — he called it
+«الركن الهادي» or «ركن الأصدقاء» — where he and she play together, and she remembers the results, who
+won and what they played, and talks about it the way a friend would. She can also suggest doing
+something together, watching a film inside the app for example. It lives in his own app and site, not
+on someone else's platform. It is a retention idea, and its test is whether it feels like a friend.
+
+**G1 · The quiet corner exists and remembers**
+- Done looks like: a page in the app and on the site where a game can be started, played and finished;
+  the result is stored per account; and in a later conversation, without being asked, she refers to
+  the last game the way a person would ("غلبتني امبارح في كذا").
+- Lane: chat skills and content (the games and the voice) + site lane (the surface). Reviewer: quality
+  gate.
+- State: **OPEN — not to be built tonight.** What exists to build on: one memory per account (A1),
+  the skills system, and the site's page pattern. What does not exist: any game, any quiet surface,
+  and any memory that surfaces unprompted.
+- The dependency worth naming: the whole idea rests on A1 being real. If the same account does not
+  carry one memory across the app and the bot, the corner is a log, not a friend.
+- Closes with: one game played in the app, one played in the bot, and a third conversation where she
+  brings the result up first, unasked — captured.
+
 ## 3. The review table
 
 Checked by the program office on a 4-hour sweep, and independently by the quality gate lane before any
@@ -436,8 +458,9 @@ failed, in this table, not in a message.
 | F2 | OPEN | 14 Dec 04:25 | program office | audit lane working, nothing returned | 14 Dec 08:20 |
 | F3 | OPEN | 14 Dec 04:25 | program office | no two-account run | 14 Dec 08:20 |
 | F4 | OPEN | 14 Dec 04:25 | program office | no bar measured yet | 14 Dec 08:20 |
+| G1 | OPEN | 14 Dec 04:11 | program office | nothing built; depends on A1 | 15 Dec 04:20 |
 
-Count at 04:25 on 14 Dec: **2 VERIFIED**, 12 CLAIMED, 16 OPEN, 2 BLOCKED-OWNER, 0 REGRESSED — 32 items.
+Count at 04:11 on 14 Dec: **2 VERIFIED**, 12 CLAIMED, 17 OPEN, 2 BLOCKED-OWNER, 0 REGRESSED — 33 items.
 
 ### The probes are a program, not a habit
 
@@ -532,3 +555,6 @@ and the running system says another, which is the same failure he is angry about
   standing rules added above (the right Supabase token; nothing built on a blocked item). Skill
   catalog measured: 30 families, 179 skills, 104 available. Site security posture measured and handed
   to the security lane as inputs, not verdicts.
+- 14 Dec 04:11 EET — his 04:10 idea recorded as G1, the quiet corner: play, and a friend who remembers.
+  OPEN, not to be built tonight, with the dependency on A1 written down. The sweep grew a tenth probe
+  that tracks how much of the skill catalog is actually usable (104 of 179 today).
