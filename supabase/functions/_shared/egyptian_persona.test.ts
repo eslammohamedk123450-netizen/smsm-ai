@@ -256,8 +256,12 @@ Deno.test("13 Dec 18:45: knowing him is warmth, not a file read", () => {
     "the example must not teach the very sentence the rule forbids",
   );
   assert(
-    EGYPTIAN_PERSONA_LAYER.includes("فاكرة إنك بتحب نتكلم بالليل"),
-    "the example shows one ordinary thing, not a family detail",
+    !EGYPTIAN_PERSONA_LAYER.includes("فاكرة إنك بتحب نتكلم بالليل"),
+    "an invented detail in the example is what she copied as a fact about him",
+  );
+  assert(
+    EGYPTIAN_PERSONA_LAYER.includes("لسه مفيش حاجة محفوظة عنك"),
+    "with nothing in the account memory she says so instead of inventing",
   );
 });
 
