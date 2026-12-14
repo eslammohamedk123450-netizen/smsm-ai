@@ -1,6 +1,6 @@
 import { handleCompanyRequest } from "./handler.ts";
 import type { CompanyStore, DepartmentRunner } from "./handler.ts";
-import { addDepartment, buildCompany } from "./roster.ts";
+import { addDepartment, buildCompany, skillsForTypedDepartment } from "./roster.ts";
 import { suggestEmployees } from "./hiring.ts";
 import { routeCompanyTask } from "./routing.ts";
 import type { Company, CompanyTaskResult } from "./types.ts";
@@ -18,6 +18,41 @@ import type { Company, CompanyTaskResult } from "./types.ts";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
+}
+
+/**
+ * A skill a desk is born with has to be one the catalogue actually declares, and one
+ * the page can name in Arabic. Either half missing is a capability that is not there:
+ * a phrase like "write post" runs nothing, and it prints as «مهارة مش مسجّلة» on a desk
+ * that looks able to do the work.
+ *
+ * The catalogue and the page's own label map are read from disk rather than imported,
+ * because importing the registry drags the whole function tree (and its npm modules)
+ * into a company test that needs none of it.
+ */
+const FAMILIES = new URL("../../ai-router/skills/families/", import.meta.url);
+const PAGE = new URL("../../../../marketing/solina/company/index.html", import.meta.url);
+
+async function catalogueIds(): Promise<Set<string>> {
+  const ids = new Set<string>();
+  for await (const entry of Deno.readDir(FAMILIES)) {
+    if (!entry.name.endsWith(".ts") || entry.name.includes("test")) continue;
+    const text = await Deno.readTextFile(new URL(entry.name, FAMILIES));
+    for (const match of text.matchAll(/id:\s*"([a-z][a-z0-9_]*\.[a-z0-9_]+)"/g)) ids.add(match[1]);
+  }
+  return ids;
+}
+
+function pageLabels(html: string): Set<string> {
+  const labels = new Set<string>();
+  for (const match of html.matchAll(/'([a-z][a-z0-9_]*\.[a-z0-9_]+)':\s*'[^']*'/g)) labels.add(match[1]);
+  return labels;
+}
+
+async function assertCatalogueSkill(skill: string, ids: Set<string>, labels: Set<string>): Promise<void> {
+  assert(/^[a-z][a-z0-9_]*\.[a-z0-9_]+$/.test(skill), `not a catalogue id: ${skill}`);
+  assert(ids.has(skill), `the catalogue does not declare this skill: ${skill}`);
+  assert(labels.has(skill), `the page has no Arabic name for this skill: ${skill}`);
 }
 
 function memoryStore(): CompanyStore & { companies: Company[]; saved: number } {
@@ -54,7 +89,9 @@ function company(): Company {
   return buildCompany({ name: "بيت القهوة", field: "كافيه ومحمصة قهوة", id: "company-1" });
 }
 
-Deno.test("a department he types becomes a real department", () => {
+Deno.test("a department he types becomes a real department", async () => {
+  const ids = await catalogueIds();
+  const labels = pageLabels(await Deno.readTextFile(PAGE));
   const before = company();
   const after = addDepartment(before, { name: "الضيافة" });
 
@@ -69,10 +106,23 @@ Deno.test("a department he types becomes a real department", () => {
   // A desk that exists and can do nothing is worse than no desk: the skills come
   // from the name it was given, and every one of them has to be a real slug.
   assert(added.skills.length > 0, "a department he typed was born unable to do anything");
-  for (const skill of added.skills) assert(/^[a-z][a-z ]+$/.test(skill), `not a catalogue skill: ${skill}`);
+  // A capability is a catalogue id or it is nothing: a human phrase like "write post"
+  // is not a skill the platform can run, and the page has no Arabic name for it, so
+  // the desk printed «مهارة مش مسجّلة» for work it looked able to do.
+  for (const skill of added.skills) await assertCatalogueSkill(skill, ids, labels);
   assert(added.keywords.includes("الضيافه"), `the department's own name is not its routing word: ${added.keywords.join(",")}`);
   // The nine are untouched, and nothing else in the company moved.
   assert(before.departments.length === 9, "the original company was mutated");
+});
+
+Deno.test("every name a typed department can be born from gives catalogue skills", async () => {
+  const ids = await catalogueIds();
+  const labels = pageLabels(await Deno.readTextFile(PAGE));
+  for (const name of ["الضيافة", "المحتوى", "فيديو ومونتاج", "تصميم", "بحث وتحليل", "الفواتير", "تطوير الموقع"]) {
+    const skills = skillsForTypedDepartment(name);
+    assert(skills.length > 0, `a department named ${name} was born unable to do anything`);
+    for (const skill of skills) await assertCatalogueSkill(skill, ids, labels);
+  }
 });
 
 Deno.test("a department he already has is refused, not doubled", () => {
@@ -196,7 +246,7 @@ Deno.test("a department he types can do something: its skills follow its name, a
   const content = addDepartment(company, { name: "قسم المحتوى" });
   const added = content.departments[content.departments.length - 1];
   assert(added.skills.length > 0, "a typed department was born with no skills");
-  assert(added.skills.includes("write post"), `a content desk cannot write: ${added.skills.join(", ")}`);
+  assert(added.skills.includes("content.write_post"), `a content desk cannot write: ${added.skills.join(", ")}`);
 
   const odd = addDepartment(company, { name: "الضيافة" });
   const guest = odd.departments[odd.departments.length - 1];
