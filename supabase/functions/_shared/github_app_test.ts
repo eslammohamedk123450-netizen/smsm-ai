@@ -4,7 +4,7 @@
 // first version of this threw a DataError on every app-level call, which is how a disconnect could
 // revoke the user token and then fail before deleting the installation. These tests hold that line.
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { appJwt, pemToPkcs8 } from "./github_app.ts";
+import { APP_PERMISSIONS, appJwt, pemToPkcs8, readAppPermissions, setAppPermissions } from "./github_app.ts";
 
 function base64(bytes: Uint8Array): string {
   let binary = "";
@@ -60,4 +60,90 @@ Deno.test("a real generated key signs a usable app JWT", async () => {
   const signed = new TextEncoder().encode(`${header}.${payload}`);
   const raw = Uint8Array.from(atob(signature.replace(/-/g, "+").replace(/_/g, "/")), (char) => char.charCodeAt(0));
   assertEquals(await crypto.subtle.verify("RSASSA-PKCS1-v1_5", pair.publicKey, raw, signed), true);
+});
+
+
+async function testConfig(): Promise<{ configured: true; appId: string; slug: string; clientId: string; clientSecret: string; privateKey: string; webhookSecret: null }> {
+  const pair = await crypto.subtle.generateKey(
+    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+    true,
+    ["sign", "verify"],
+  ) as CryptoKeyPair;
+  const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey));
+  return {
+    configured: true,
+    appId: "6197399",
+    slug: "solina-assistant",
+    clientId: "client",
+    clientSecret: "secret",
+    privateKey: pem("PRIVATE KEY", pkcs8),
+    webhookSecret: null,
+  };
+}
+
+Deno.test("the app's own permissions are read from the registration, not from our manifest file", async () => {
+  // The distinction the whole repair turns on: this answer comes from GitHub, so a manifest we never
+  // applied cannot be mistaken for a grant that exists.
+  const realFetch = globalThis.fetch;
+  let seenAuth = "";
+  (globalThis as unknown as { fetch: typeof fetch }).fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    seenAuth = String((init?.headers as Record<string, string> | undefined)?.authorization ?? "");
+    assertEquals(String(input), "https://api.github.com/app");
+    assertEquals(init?.method ?? "GET", "GET");
+    return Promise.resolve(new Response(JSON.stringify({
+      id: 6197399,
+      slug: "solina-assistant",
+      name: "سولينا",
+      permissions: { contents: "write", metadata: "read" },
+      events: [],
+    }), { status: 200, headers: { "content-type": "application/json" } }));
+  }) as typeof fetch;
+  try {
+    const app = await readAppPermissions(await testConfig());
+    assert(app, "a 200 from /app is an answer");
+    assertEquals(app.declared, { contents: "write", metadata: "read" });
+    assertEquals(app.id, "6197399");
+    assert(seenAuth.startsWith("Bearer "), "the call is signed as the app, with its own JWT");
+  } finally {
+    (globalThis as unknown as { fetch: typeof fetch }).fetch = realFetch;
+  }
+});
+
+Deno.test("an app that declares nothing reads as nothing, and is not papered over", async () => {
+  const realFetch = globalThis.fetch;
+  (globalThis as unknown as { fetch: typeof fetch }).fetch = (() =>
+    Promise.resolve(new Response(JSON.stringify({ id: 6197399, slug: "solina-assistant", name: "سولينا", permissions: {}, events: [] }), { status: 200 }))) as typeof fetch;
+  try {
+    const app = await readAppPermissions(await testConfig());
+    assert(app);
+    assertEquals(app.declared, {}, "no declared permission is the empty set, not our manifest's set");
+  } finally {
+    (globalThis as unknown as { fetch: typeof fetch }).fetch = realFetch;
+  }
+});
+
+Deno.test("the repair PATCHes exactly our declared set, then reports what the registration holds", async () => {
+  const realFetch = globalThis.fetch;
+  const calls: { method: string; body: string }[] = [];
+  (globalThis as unknown as { fetch: typeof fetch }).fetch = ((_input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ method: init?.method ?? "GET", body: String(init?.body ?? "") });
+    const patched = calls[0]?.method === "PATCH";
+    return Promise.resolve(new Response(JSON.stringify({
+      id: 6197399,
+      slug: "solina-assistant",
+      name: "سولينا",
+      permissions: patched ? APP_PERMISSIONS : {},
+      events: [],
+    }), { status: 200 }));
+  }) as typeof fetch;
+  try {
+    const app = await setAppPermissions(await testConfig());
+    assert(app);
+    assertEquals(calls.length, 2, "one PATCH, then a read of the result");
+    assertEquals(calls[0].method, "PATCH");
+    assertEquals(JSON.parse(calls[0].body), { permissions: APP_PERMISSIONS });
+    assertEquals(app.declared, APP_PERMISSIONS, "the answer is what GitHub holds after the patch");
+  } finally {
+    (globalThis as unknown as { fetch: typeof fetch }).fetch = realFetch;
+  }
 });

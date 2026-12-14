@@ -357,6 +357,75 @@ export async function listInstallationRepositories(config: GithubAppConfig, inst
   return { selection, repositories };
 }
 
+export interface AppPermissions {
+  /** What the registered app declares right now, keyed by GitHub's permission name. */
+  declared: Record<string, string>;
+  events: string[];
+  name: string;
+  slug: string;
+  id: string;
+}
+
+/**
+ * What the app registration itself declares, read as the app with its own JWT.
+ *
+ * This is the fact a manifest cannot supply: the file we keep is a request, the registration is the
+ * grant every installation is built from. An installation cannot hold a permission the app does not
+ * declare, so "the installation has nothing" and "the app declares nothing" look identical from the
+ * outside - this call is what tells them apart. It needs no user session and no second factor.
+ */
+export async function readAppPermissions(config: GithubAppConfig): Promise<AppPermissions | null> {
+  const token = await appJwt(config.appId, config.privateKey);
+  const response = await fetch(`${GITHUB_API}/app`, {
+    headers: {
+      accept: "application/vnd.github+json",
+      authorization: `Bearer ${token}`,
+      "x-github-api-version": "2022-11-28",
+    },
+  });
+  if (!response.ok) return null;
+  const body = await response.json().catch(() => null) as Record<string, unknown> | null;
+  if (!body) return null;
+  const permissions = body.permissions && typeof body.permissions === "object"
+    ? body.permissions as Record<string, unknown>
+    : {};
+  const declared: Record<string, string> = {};
+  for (const [key, value] of Object.entries(permissions)) {
+    if (typeof value === "string") declared[key] = value;
+  }
+  return {
+    declared,
+    events: Array.isArray(body.events) ? body.events.filter((event): event is string => typeof event === "string") : [],
+    name: typeof body.name === "string" ? body.name : "",
+    slug: typeof body.slug === "string" ? body.slug : "",
+    id: body.id === undefined || body.id === null ? "" : String(body.id),
+  };
+}
+
+/**
+ * Set the app registration's permissions to what we declare, as the app.
+ *
+ * PATCH /app changes the request, not the grant: every existing installation keeps its old set until
+ * its owner approves the update, so this never widens access on its own. It is the repair for an app
+ * that was registered before APP_PERMISSIONS existed, where a re-install would grant nothing again.
+ */
+export async function setAppPermissions(config: GithubAppConfig, permissions: Record<string, "read" | "write"> = APP_PERMISSIONS): Promise<AppPermissions | null> {
+  const token = await appJwt(config.appId, config.privateKey);
+  const response = await fetch(`${GITHUB_API}/app`, {
+    method: "PATCH",
+    headers: {
+      accept: "application/vnd.github+json",
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+      "x-github-api-version": "2022-11-28",
+    },
+    body: JSON.stringify({ permissions }),
+  });
+  if (!response.ok) return null;
+  return await readAppPermissions(config);
+}
+
+
 /** The manifest the setup page POSTs to GitHub. Every field here is one we chose deliberately. */
 export function appManifest(): Record<string, unknown> {
   return {

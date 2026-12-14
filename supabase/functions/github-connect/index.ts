@@ -5,6 +5,8 @@
 // POST ?action=callback    { code, state, installation_id? }         -> { ok, login }
 // POST ?action=status      (no body)                                  -> { ok, connected, login }
 // POST ?action=scope       (no body)                                  -> { ok, selection, repositories }
+// POST ?action=app         (no body)                                  -> { ok, declared, events }
+// POST ?action=app_fix     (no body)                                  -> { ok, declared, events }
 // POST ?action=disconnect  (no body)                                  -> { ok, ... }
 //
 // `start` redeems a single-use connect token minted for one person and one app, then sends the
@@ -28,7 +30,9 @@ import {
   deleteInstallation,
   exchangeCodeForToken,
   listInstallationRepositories,
+  readAppPermissions,
   readGithubApp,
+  setAppPermissions,
   readGithubIdentity,
   readInstallationId,
   revokeUserToken,
@@ -102,7 +106,8 @@ Deno.serve(async (request: Request) => {
   const action = new URL(request.url).searchParams.get("action") ?? "start";
   // The actions that identify the caller by token read nothing from the body, so an empty one is
   // not an error for them; a body that is present but unreadable still is.
-  const bodyless = action === "start_self" || action === "status" || action === "disconnect" || action === "scope";
+  const bodyless = action === "start_self" || action === "status" || action === "disconnect" || action === "scope"
+    || action === "app" || action === "app_fix";
   const parsed = await readBody(request);
   if (!parsed && !bodyless) return json(400, { ok: false, reason: "bad_request" }, request);
   const body: Body = parsed ?? {};
@@ -234,6 +239,32 @@ Deno.serve(async (request: Request) => {
         level: level(repository.permissions),
         permissions: repository.permissions,
       })),
+    }, request);
+  }
+
+  // What the app registration itself declares, and the repair for an app that declares nothing.
+  // The installation can never hold more than this, so this is the answer to "why is the grant
+  // empty" that does not depend on the owner's session or on his two-factor state.
+  if (action === "app" || action === "app_fix") {
+    const userId = await callerUserId(request);
+    if (!userId) return json(401, { ok: false, reason: "unauthorized" }, request);
+
+    const config = await readGithubApp(service);
+    if (!config) return json(200, { ok: false, reason: "not_configured" }, request);
+
+    const app = action === "app_fix"
+      ? await setAppPermissions(config)
+      : await readAppPermissions(config);
+    if (!app) return json(200, { ok: false, reason: "request_failed" }, request);
+
+    return json(200, {
+      ok: true,
+      name: app.name,
+      slug: app.slug,
+      app_id: app.id,
+      declared: app.declared,
+      events: app.events,
+      applied: action === "app_fix" ? Object.keys(app.declared).length > 0 : undefined,
     }, request);
   }
 
