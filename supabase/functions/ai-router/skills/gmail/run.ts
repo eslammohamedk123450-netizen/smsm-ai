@@ -101,6 +101,11 @@ export async function runGmailSkill(id: string, input: Record<string, unknown>, 
   ctx.log?.({ skill: skill.id, tier: skill.tier, slug: skill.toolSlug, ok: res.ok });
   // A missing mailbox is not a tool failure: the family turns it into a sign-in link for this user.
   if (!res.ok && res.error === "gmail_not_connected") return refuse("No mailbox is linked for this user, so nothing was read or changed.", "gmail_not_connected");
+  // The mailbox is linked but not ready this second. This is not a missing connection and must not
+  // become one: no connect link, no «مش موصول», just what happened and what to do next.
+  if (!res.ok && res.error === "gmail_account_not_active") {
+    return refuse("الجيميل متصل، بس مش جاهز في اللحظة دي. استنى لحظة وجرّب تاني؛ مش محتاج تربطه من جديد.", "gmail_account_not_active");
+  }
   if (!res.ok) return refuse(`Gmail did not complete the call (${res.error ?? "no detail"}). Say so plainly; do not claim it worked.`, "tool_failed");
 
   switch (skill.id) {

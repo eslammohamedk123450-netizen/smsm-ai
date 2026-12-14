@@ -32,7 +32,15 @@ const VALIDATION_CODES = new Set([
  * refusal comes from the family's own run, not from a stub, and the merge with release/v1 is where it
  * appeared. A code that is not here means the run never reached its own tool.
  */
-const FAMILY_CODES = new Set(["draft_not_recorded"]);
+const FAMILY_CODES = new Set([
+  "draft_not_recorded",
+  // The tool answered and the answer carried nothing to read: the family says so instead of inventing
+  // an attachment list, a label list or a forward body. Reaching one of these is the run working on
+  // an empty stubbed result, which is what the stub returns.
+  "message_not_readable",
+  "empty_original",
+  "labels_not_readable",
+]);
 
 function isDispatcherRefusal(code: string): boolean {
   return VALIDATION_CODES.has(code) || FAMILY_CODES.has(code) || code.startsWith("missing:");
@@ -44,7 +52,21 @@ const calls: string[] = [];
 function stubComposio() {
   calls.length = 0;
   globalThis.fetch = ((url: string | URL) => {
-    calls.push(String(url));
+    const target = String(url);
+    calls.push(target);
+    // The account list is its own endpoint. A body with no `items` is now an unreadable read rather
+    // than an account list with nothing in it, so the stub answers it the way the vendor does: one
+    // active mailbox, and then the tool call itself.
+    if (target.includes("/connected_accounts")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            items: [{ id: "ca-gmail-1", status: "ACTIVE", is_disabled: false, toolkit: { slug: "gmail" }, updated_at: "2026-12-14T09:32:00Z" }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
     return Promise.resolve(
       new Response(JSON.stringify({ successful: true, data: { messages: [], threads: [] } }), {
         status: 200,

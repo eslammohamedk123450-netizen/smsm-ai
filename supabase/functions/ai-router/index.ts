@@ -4811,6 +4811,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // turn sends that text itself instead of letting the planner reproduce a url it could drop.
         const connectText = notConnectedTurnReply(skillResult.refused, skillResult.text);
         if (connectText) operationalReply = connectText;
+        // An account that exists but is not ACTIVE right now is not a missing connection. The skill's
+        // own sentence says which one it is, and it is sent as-is so no planner can rewrite it into
+        // «مش موصول» about a mailbox the person already has.
+        if (skillResult.refused && /_account_not_active$/.test(skillResult.refused)) operationalReply = skillResult.text;
         return skillResult;
       }
       if (!registeredTool) {
@@ -4982,6 +4986,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                     error: (r as { error: unknown }).error,
                   })),
               }, toolkit, user.id))
+              : outcome.unavailable === "account_not_active"
+                // The account is there, just not ready this second. No connect link: reconnecting a
+                // mailbox that exists is work for nothing, and saying «not connected» would be false.
+                ? `${connectorWords(toolkit)} متصل، بس مش جاهز في اللحظة دي (بياخد ثانية يتجدد). ما قريتش حاجة دلوقتي؛ جرّب تاني بعد لحظة.`
               : outcome.unavailable === "ambiguous_account"
                 ? `ما نفذتش الإجراء على ${connectorWords(toolkit)}: فيه أكتر من حساب نشط ومحددتش أي واحد. حدد الحساب وأنا أعيده.`
                 : outcome.unavailable === "no_approved_write_path"

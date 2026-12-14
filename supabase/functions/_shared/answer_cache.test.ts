@@ -321,3 +321,11 @@ Deno.test("a permission refusal or a failure is never stored, even as a clean co
   });
   assert(ok.store, `expected storable, got ${ok.reason}`);
 });
+
+Deno.test("his own sentence about his last email is live state, not a cacheable question", () => {
+  // «آخر بريد إلكتروني جالي» carries «بريد», and a cached answer to it would be a mailbox read served
+  // from an older turn. The markers knew «بريدي» and «البريد» but not the bare noun.
+  const hit = findLiveStateMarker("عايز أعرف آخر بريد إلكتروني جالي إيه؟ من مين؟");
+  assert(hit !== null, "a mailbox question must never be answered from the answer cache");
+  assertEqual(hit?.category, "inbox");
+});

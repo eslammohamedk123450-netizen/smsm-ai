@@ -1,4 +1,4 @@
-import { ComposioRequestError, composioRequest, createComposioConnectLink, disconnectComposioAccount, getComposioConnectionStatus, runComposioReadOnlyTask, runComposioWriteTask, composioToolCatalogParams, connectorSearchQuery, detectComposioMultiReadRequest, detectComposioToolkitRequest, detectComposioToolkitRequestFromConversation, hasExplicitComposioExecutionSuccess, hasVerifiableComposioReadResult, isComposioToolAllowed, isGmailTaglessToolAllowlisted, isMultiToolkitComposioRequest, shapeComposioReadResult } from "./composio.ts";
+import { ComposioRequestError, composioRequest, listComposioAccounts, createComposioConnectLink, disconnectComposioAccount, getComposioConnectionStatus, runComposioReadOnlyTask, runComposioWriteTask, composioToolCatalogParams, connectorSearchQuery, detectComposioMultiReadRequest, detectComposioToolkitRequest, detectComposioToolkitRequestFromConversation, hasExplicitComposioExecutionSuccess, hasVerifiableComposioReadResult, isComposioToolAllowed, isGmailTaglessToolAllowlisted, isMultiToolkitComposioRequest, shapeComposioReadResult } from "./composio.ts";
 
 Deno.test("allows only the exact Gmail fallback tool names without Composio tags", () => {
   if (!isGmailTaglessToolAllowlisted("GMAIL_GET_MESSAGE", "read")) throw new Error("GMAIL_GET_MESSAGE should be allowed as a tagless read");
@@ -233,6 +233,80 @@ Deno.test("the vendor's connection status never claims github is not connected",
     const status = await getComposioConnectionStatus("qa-key", "user-1");
     if (status.github.status !== "retired") throw new Error(`github was reported as ${JSON.stringify(status.github)}`);
     if (status.gmail.connected !== false) throw new Error("gmail should read as not connected for an empty account list");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+Deno.test("his sentence about his last email is a Gmail read", () => {
+  // 14 Dec 14:29, his exact words. The mention list knew «بريدي» and «البريد» but not the bare «بريد»,
+  // so the sentence was never a connector request: no read was offered, no answer was composed from
+  // the rows, and a model was left to narrate his mailbox in prose instead.
+  const asked = detectComposioToolkitRequest("عايز أعرف آخر بريد إلكتروني جالي إيه؟ من مين؟");
+  if (!asked || asked.toolkit !== "gmail" || asked.intent !== "read") {
+    throw new Error(`his mail question was not a gmail read: ${JSON.stringify(asked)}`);
+  }
+  const bare = detectComposioToolkitRequest("آخر رسالة على البريد من مين؟");
+  if (!bare || bare.toolkit !== "gmail" || bare.intent !== "read") {
+    throw new Error(`a bare «البريد» read was lost: ${JSON.stringify(bare)}`);
+  }
+});
+
+Deno.test("an account list we cannot read is a failed read, never an empty one", async () => {
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls += 1;
+    // A 200 whose body carries no items: the shape changed, the read did not succeed.
+    return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as unknown as typeof fetch;
+  let threw = false;
+  try {
+    await listComposioAccounts("qa-key", "user-1");
+  } catch {
+    threw = true;
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  if (!threw) throw new Error("an unreadable list was reported as an account list with nothing in it");
+  if (calls !== 1) throw new Error(`an unreadable 200 must not be retried, calls=${calls}`);
+});
+
+Deno.test("a connection read that breaks in transit is asked once more", async () => {
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls += 1;
+    if (calls === 1) return new Response("{}", { status: 503 });
+    return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as unknown as typeof fetch;
+  try {
+    const accounts = await listComposioAccounts("qa-key", "user-1");
+    if (accounts.length !== 0) throw new Error("expected no accounts from the retried read");
+    if (calls !== 2) throw new Error(`a transient failure was not retried, calls=${calls}`);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+Deno.test("a mailbox that exists but is not ACTIVE is not 'not connected'", async () => {
+  const realFetch = globalThis.fetch;
+  const answerWith = (items: unknown[]) => {
+    globalThis.fetch = (async () => new Response(JSON.stringify({ items }), { status: 200, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
+  };
+  try {
+    // A token refresh in flight: the account is there, just not ACTIVE this second.
+    answerWith([{ id: "ca-1", status: "INITIATED", is_disabled: false, toolkit: { slug: "gmail" }, updated_at: "2026-12-14T09:32:00Z" }]);
+    const refreshing = await runComposioReadOnlyTask("qa-key", "user-1", "gmail", "آخر بريد جالي");
+    if (!("unavailable" in refreshing) || refreshing.unavailable !== "account_not_active") {
+      throw new Error(`a refresh window read as a missing mailbox: ${JSON.stringify(refreshing)}`);
+    }
+    // No account at all is still a missing mailbox, and still gets the connect link.
+    answerWith([]);
+    const missing = await runComposioReadOnlyTask("qa-key", "user-1", "gmail", "آخر بريد جالي");
+    if (!("unavailable" in missing) || missing.unavailable !== "not_connected") {
+      throw new Error(`a missing mailbox stopped reading as missing: ${JSON.stringify(missing)}`);
+    }
   } finally {
     globalThis.fetch = realFetch;
   }

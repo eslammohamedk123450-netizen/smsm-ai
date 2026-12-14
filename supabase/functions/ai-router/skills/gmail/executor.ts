@@ -15,8 +15,12 @@ type Execute = GmailContext["execute"];
 export function composioGmailExecutor(apiKey: string): Execute {
   return async (userId, slug, args) => {
     try {
-      const accounts = (await listComposioAccounts(apiKey, userId, "gmail")).filter((a) => isComposioAccountActive(a));
-      if (accounts.length === 0) return { ok: false, error: "gmail_not_connected" };
+      const all = await listComposioAccounts(apiKey, userId, "gmail");
+      const accounts = all.filter((a) => isComposioAccountActive(a));
+      // No account at all is a missing mailbox. A mailbox that is there but not ACTIVE this second
+      // (a token refresh in flight) is a different sentence: it must not hand him a connect link for
+      // the account he already linked.
+      if (accounts.length === 0) return { ok: false, error: all.length === 0 ? "gmail_not_connected" : "gmail_account_not_active" };
       if (accounts.length > 1) return { ok: false, error: "more_than_one_gmail_account" };
       const accountId = typeof accounts[0].id === "string" ? accounts[0].id : undefined;
       const res = await composioRequest(apiKey, `/v3.1/tools/execute/${encodeURIComponent(slug)}`, {

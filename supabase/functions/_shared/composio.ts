@@ -531,8 +531,38 @@ export async function createComposioConnectLink(apiKey: string, toolkit: Composi
 export async function listComposioAccounts(apiKey: string, userId: string, toolkit?: ComposioToolkitKey): Promise<JsonRecord[]> {
   const params: Record<string, string> = { user_ids: userId, limit: "100", order_by: "updated_at", order_direction: "desc" };
   if (toolkit) params.toolkit_slugs = COMPOSIO_TOOLKITS[toolkit].slug;
-  const body = await composioRequest(apiKey, "/v3.1/connected_accounts", {}, params);
-  return Array.isArray(body.items) ? body.items.map(asRecord) : [];
+  const body = await composioRequestWithRetry(apiKey, "/v3.1/connected_accounts", {}, params);
+  // A shape we do not recognise is a read that failed, never an account list with nothing in it:
+  // returning [] here would tell every surface that the person has connected nothing, which is a
+  // false claim about their own account. Callers turn a throw into "unknown".
+  if (!Array.isArray(body.items)) throw new Error("composio_connected_accounts_unreadable");
+  return body.items.map(asRecord);
+}
+
+/**
+ * One read of the account list, asked twice when the first ask broke in transit.
+ *
+ * A connection read that lands during a token refresh comes back as a network error or a 5xx from
+ * the vendor, not as an account list. The turn then reported «not connected» about a mailbox that
+ * was ACTIVE the whole time. Retrying is safe here because this call only reads; a 4xx (a refused
+ * key, a refused field) is not retried, because asking again cannot change it.
+ */
+async function composioRequestWithRetry(
+  apiKey: string,
+  path: string,
+  init: RequestInit,
+  params?: Record<string, string>,
+): Promise<JsonRecord> {
+  try {
+    return await composioRequest(apiKey, path, init, params);
+  } catch (error) {
+    const retriable = !(error instanceof ComposioRequestError)
+      || error.status === 429
+      || error.status >= 500;
+    if (!retriable) throw error;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    return await composioRequest(apiKey, path, init, params);
+  }
 }
 
 export async function disconnectComposioAccount(apiKey: string, userId: string, toolkit: ComposioToolkitKey, connectedAccountId: string): Promise<void> {
@@ -636,6 +666,16 @@ function arabicWriteRequest(value: string): boolean {
   return ARABIC_WRITE_REQUEST.test(cleaned);
 }
 
+/**
+ * A mention of a mailbox, in the words he actually uses.
+ *
+ * «بريد» on its own is how he says it. On 14 Dec he asked «عايز أعرف آخر بريد إلكتروني جالي إيه؟ من
+ * مين؟» and this list knew «بريدي» and «البريد» but not the bare noun, so the sentence was never a
+ * Gmail read: no connector request, no answer composed from the rows, and a model left to narrate a
+ * mailbox in prose. The bare noun covers all three forms, so it replaces them.
+ */
+const GMAIL_MENTION = /\b(gmail|google mail|inbox|email|e-mail)\b|جيميل|جى ميل|جميل|بريد|إيميلي|ايميلي|إيميل|ايميل|رسائلي/iu;
+
 export function detectComposioToolkitRequest(text: string): { toolkit: ComposioToolkitKey; intent: "read" | "write" } | null {
   const value = text.toLocaleLowerCase();
   const hasReadRequest = /\b(show|search|find|list|get|read|summari[sz]e|check|review|fetch|open|look up|what|which|who|when|latest|recent|name|size|files?|connected|status|linked)\b|ابحث|دور|هات|جيب|اعرض|اعرضلي|أظهر|اظهر|اقرأ|لخص|لخّص|راجع|افحص|تحقق|وريني|شوف|استخرج|آخر|اخر|وصلني|وصلتني|وصل|رسالة|رسائل|محتوى|مين|اسم|حجم|أسماء|اسماء|عدد|ملفات|موجودة|الموجودة|متصل|مرتبط|مربوط|حالة/iu.test(value);
@@ -646,7 +686,7 @@ export function detectComposioToolkitRequest(text: string): { toolkit: ComposioT
   const mentionsCalendar = /\b(google calendar|calendar|gcal|agenda)\b|جوجل كالندر|جوجل كاليندر|كالندر|كاليندر|تقويم|أجندة|اجندة|الأجندة|مواعيدي|مواعيد|موعدي|ميعادي|معادي|اجتماعاتي/iu.test(value);
   const calendarWantsWrite = /\b(add|create|schedule|book|cancel|delete|update|move|reschedule|invite)\b|ضيف|ضيفلي|أضف|اضف|أضيف|انشئ|أنشئ|اعمل|اعملي|احجز|احجزلي|عدّل|عدل|احذف|امسح|ألغي|الغي|غيّر|غير|انقل|أجل|اجل/iu.test(value);
   const toolkitMentions = [
-    /\b(gmail|google mail|inbox|email|e-mail)\b|جيميل|جى ميل|جميل|بريدي|البريد|إيميلي|ايميلي|إيميل|ايميل|الايميل|الإيميل|رسائلي/iu.test(value) ? "gmail" : null,
+    GMAIL_MENTION.test(value) ? "gmail" : null,
     /\b(google drive|googledrive|drive|my drive)\b|جوجل درايف|غوغل درايف|درايف|ملفاتي على جوجل/iu.test(value) ? "googledrive" : null,
     /\b(github|git hub|repository|repo|pull request|issue)\b|جيت هاب|مستودع(?:ي|ات)?|ريبو|طلبات السحب/iu.test(value) ? "github" : null,
     mentionsCalendar ? "googlecalendar" : null,
@@ -664,7 +704,7 @@ export function detectComposioMultiReadRequest(text: string): ComposioToolkitKey
   const hasWriteRequest = /\b(send|forward|reply|create|update|edit|delete|remove|write|commit|push|merge|star|unstar|invite|upload|share|move|rename|archive|label|schedule|copy|close|reopen|comment|fork|publish)\b|مسودة|مسوده|درافت|\bdraft\b/iu.test(value) || arabicWriteRequest(value);
   if (!hasReadRequest || hasWriteRequest) return null;
   const toolkits: ComposioToolkitKey[] = [];
-  if (/\b(gmail|google mail|inbox|email|e-mail)\b|جيميل|جى ميل|جميل|بريدي|البريد|إيميلي|ايميلي|إيميل|ايميل|الايميل|الإيميل|رسائلي/iu.test(value)) toolkits.push("gmail");
+  if (GMAIL_MENTION.test(value)) toolkits.push("gmail");
   if (/\b(google drive|googledrive|drive|my drive)\b|جوجل درايف|غوغل درايف|درايف|ملفاتي على جوجل/iu.test(value)) toolkits.push("googledrive");
   if (/\b(github|git hub|repository|repo|pull request|issue)\b|جيت هاب|مستودع(?:ي|ات)?|ريبو|طلبات السحب/iu.test(value)) toolkits.push("github");
   return toolkits.length > 1 ? toolkits : null;
@@ -691,7 +731,7 @@ export function isMultiToolkitComposioRequest(text: string): boolean {
   const hasAction = /\b(show|search|find|list|get|read|summari[sz]e|check|review|fetch|open|look up|send|forward|reply|create|update|edit|delete|remove|write|commit|push|merge|star|unstar|invite|upload|share|move|rename|archive|label|schedule|copy|close|reopen|comment|fork|publish)\b|ابحث|دور|هات|جيب|اعرض|اعرضلي|أظهر|اظهر|اقرأ|لخص|لخّص|راجع|افحص|تحقق|وريني|شوف|استخرج|آخر|اخر|ابعت|ابعث|أرسل|ارسل|اكتب|انشئ|أنشئ|عدّل|عدل|احذف|امسح|ارفع|شارك|غيّر|غير|انقل|ادمج|حوّل|حول|أرشف|ارشف|انسخ|صنّف|صنف|انشر/iu.test(value);
   if (!hasAction) return false;
   const mentions = [
-    /\b(gmail|google mail|inbox|email|e-mail)\b|جيميل|جى ميل|جميل|بريدي|البريد|إيميلي|ايميلي|إيميل|ايميل|الايميل|الإيميل|رسائلي/iu.test(value),
+    GMAIL_MENTION.test(value),
     /\b(google drive|googledrive|drive|my drive)\b|جوجل درايف|غوغل درايف|درايف|ملفاتي على جوجل/iu.test(value),
     /\b(github|git hub|repository|repo|pull request|issue)\b|جيت هاب|مستودع(?:ي|ات)?|ريبو|طلبات السحب/iu.test(value),
   ].filter(Boolean).length;
@@ -805,11 +845,14 @@ export async function runComposioReadOnlyTask(
   userId: string,
   toolkit: ComposioToolkitKey,
   naturalLanguageTask: string,
-): Promise<{ toolSlug: string; result: unknown } | { unavailable: "not_connected" | "no_read_tool" }> {
+): Promise<{ toolSlug: string; result: unknown } | { unavailable: "not_connected" | "account_not_active" | "no_read_tool" }> {
   refuseRetiredToolkit(toolkit);
   const accounts = await listComposioAccounts(apiKey, userId, toolkit);
   const activeAccount = accounts.find((account) => isComposioAccountActive(account));
-  if (!activeAccount) return { unavailable: "not_connected" };
+  // No account at all is "not connected". An account that exists but is not ACTIVE right now - a
+  // token refresh in flight, a link just initiated - is a different sentence, and it must not send
+  // him to reconnect a mailbox he already has.
+  if (!activeAccount) return { unavailable: accounts.length === 0 ? "not_connected" : "account_not_active" };
 
   const query = new URLSearchParams(composioToolCatalogParams(toolkit, naturalLanguageTask));
   const catalog = await composioRequest(apiKey, `/v3.1/tools?${query.toString()}`);
@@ -847,11 +890,11 @@ export async function runComposioWriteTask(
   userId: string,
   toolkit: ComposioToolkitKey,
   naturalLanguageTask: string,
-): Promise<{ toolSlug: string; result: unknown } | { unavailable: "not_connected" | "no_write_tool" | "ambiguous_account" }> {
+): Promise<{ toolSlug: string; result: unknown } | { unavailable: "not_connected" | "account_not_active" | "no_write_tool" | "ambiguous_account" }> {
   refuseRetiredToolkit(toolkit);
   const accounts = await listComposioAccounts(apiKey, userId, toolkit);
   const activeAccounts = accounts.filter((account) => isComposioAccountActive(account));
-  if (activeAccounts.length === 0) return { unavailable: "not_connected" };
+  if (activeAccounts.length === 0) return { unavailable: accounts.length === 0 ? "not_connected" : "account_not_active" };
   if (activeAccounts.length > 1) return { unavailable: "ambiguous_account" };
 
   const query = new URLSearchParams({

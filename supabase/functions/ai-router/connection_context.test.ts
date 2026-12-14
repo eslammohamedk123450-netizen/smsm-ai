@@ -71,3 +71,9 @@ Deno.test("a failed read is not remembered: the next turn asks again", async () 
   assert(second.includes("Gmail: موصول ✓"), "the retry gets the real answer");
   assertEquals(reads, 2);
 });
+
+Deno.test("an app we could not read is never handed to the model as not connected", () => {
+  const block = connectionBlock({ gmail: { connected: true } });
+  assert(block.includes("Google Drive: مش معروف"), block);
+  assert(block.includes("«مش معروف» مش معناها «مش موصول»"), "the block must name the difference for an app it did not read");
+});

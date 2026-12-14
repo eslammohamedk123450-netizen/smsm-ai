@@ -81,7 +81,10 @@ export interface AnswerCacheStoreCheck {
  */
 const LIVE_STATE_MARKERS: Array<[marker: string, category: string]> = [
   // inbox, mail, messages
-  ["بريدي", "inbox"], ["الايميل", "inbox"], ["الإيميل", "inbox"], ["ايميلي", "inbox"],
+  // «بريد» on its own is how he says it («آخر بريد إلكتروني جالي»), and a cached answer to that
+  // question is a mailbox read served from a day-old turn. The bare noun covers «بريدي» and
+  // «البريد», so it replaces them.
+  ["بريد", "inbox"], ["الايميل", "inbox"], ["الإيميل", "inbox"], ["ايميلي", "inbox"],
   ["رسايلي", "inbox"], ["الرسائل", "inbox"], ["inbox", "inbox"], ["unread", "inbox"],
   ["غير مقروء", "inbox"],
   // money, balances, prices
