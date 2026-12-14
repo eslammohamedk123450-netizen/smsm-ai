@@ -168,3 +168,15 @@ Deno.test("a department that failed is not reported as a finished job", () => {
   assert(closed?.status === "failed", `expected failed, got ${closed?.status}`);
   assert(closed.work[0].status === "failed", "the department is not recorded as failed");
 });
+
+Deno.test("a discount request is answered with one final price, because the reviewer refuses two", () => {
+  const brief = partObjective(company, "marketing", "اعمل حملة بسعر نهائي بعد خصم عشرة في المية");
+  assert(
+    brief.includes("سلّم سعر واحد نهائي بس"),
+    "the desk is told to deliver a single final price",
+  );
+  assert(
+    brief.includes("بيترفض"),
+    "and told why: a delivery with more than one price is refused",
+  );
+});

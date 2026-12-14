@@ -7,6 +7,7 @@
 // POST ?action=scope       (no body)                                  -> { ok, selection, repositories }
 // POST ?action=app         (no body)                                  -> { ok, declared, events }
 // POST ?action=app_fix     (no body)                                  -> { ok, declared, events }
+// POST ?action=installation (no body)                                 -> { ok, installation }
 // POST ?action=disconnect  (no body)                                  -> { ok, ... }
 //
 // `start` redeems a single-use connect token minted for one person and one app, then sends the
@@ -30,6 +31,7 @@ import {
   deleteInstallation,
   exchangeCodeForToken,
   listInstallationRepositories,
+  readAppInstallation,
   readAppPermissions,
   readGithubApp,
   setAppPermissions,
@@ -107,7 +109,7 @@ Deno.serve(async (request: Request) => {
   // The actions that identify the caller by token read nothing from the body, so an empty one is
   // not an error for them; a body that is present but unreadable still is.
   const bodyless = action === "start_self" || action === "status" || action === "disconnect" || action === "scope"
-    || action === "app" || action === "app_fix";
+    || action === "app" || action === "app_fix" || action === "installation";
   const parsed = await readBody(request);
   if (!parsed && !bodyless) return json(400, { ok: false, reason: "bad_request" }, request);
   const body: Body = parsed ?? {};
@@ -266,6 +268,29 @@ Deno.serve(async (request: Request) => {
       events: app.events,
       applied: action === "app_fix" ? Object.keys(app.declared).length > 0 : undefined,
     }, request);
+  }
+
+  // The installation's own record, signed as the app. ?action=scope answers what the installation
+  // token can reach; this answers what GitHub thinks the installation was granted, and the two
+  // disagreeing is what a permissions update nobody accepted looks like.
+  if (action === "installation") {
+    const userId = await callerUserId(request);
+    if (!userId) return json(401, { ok: false, reason: "unauthorized" }, request);
+
+    const config = await readGithubApp(service);
+    if (!config) return json(200, { ok: false, reason: "not_configured" }, request);
+
+    const { data: row, error: rowError } = await service.rpc("suly_github_connection_read", { p_user_id: userId });
+    if (rowError) return json(200, { ok: false, reason: "unavailable" }, request);
+    const connection = (Array.isArray(row) ? row[0] : row) as { connected?: boolean; installation_id?: string | null } | null;
+    if (connection?.connected !== true) return json(200, { ok: false, reason: "not_connected" }, request);
+    const installationId = typeof connection.installation_id === "string" ? connection.installation_id : "";
+    if (!installationId) return json(200, { ok: false, reason: "no_installation" }, request);
+
+    const installation = await readAppInstallation(config, installationId);
+    if (!installation) return json(200, { ok: false, reason: "request_failed" }, request);
+
+    return json(200, { ok: true, installation }, request);
   }
 
   if (action === "disconnect") {

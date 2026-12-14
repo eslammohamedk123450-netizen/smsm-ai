@@ -408,7 +408,8 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
 .s-ok{background:#D5F0DA;color:#1B7F4B}
 .s-warn{background:#FFE3C4;color:#A85B12}
 .s-bad{background:#FFD9D3;color:#A32B16}
-.of-ava{position:relative;width:22px;height:20px;margin-top:3px;flex:0 0 auto}
+.of-ava{position:relative;width:36px;height:56px;margin-top:4px;flex:0 0 auto}
+.of-ava img.of-fig{position:absolute;left:50%;bottom:-1px;transform:translateX(-50%);height:56px;width:auto;display:block}
 .of-hair{position:absolute;left:2px;top:0;width:18px;height:18px;border-radius:50%;background:#4A3A33}
 .of-face{position:absolute;left:5px;top:3px;width:12px;height:12px;border-radius:50%;background:#EBBE95}
 .of-body{position:absolute;left:0;top:11px;width:22px;height:9px;border-radius:11px/5px;background:var(--shirt,#7C5CC4)}
@@ -961,6 +962,29 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
   }
 
   // ---------- the office ----------
+  /* Thirteen clay figurines, one file each, drawn at 56px tall. A company whose agents
+     are not in this map keeps the old drawn sprite, so nothing breaks for anyone else. */
+  var FIG = {
+    'ماهر': '7-maher.png',
+    'ليلى': '8-layla.png',
+    'سيف': '9-saif.png',
+    'سلمى': '10-salma.png',
+    'كريم': '11-karim.png',
+    'نور': '12-nour.png',
+    'مريم': '14-mariam.png',
+    'يوسف': '15-yousef.png',
+    'هشام': '16-hesham.png',
+    'دينا': '17-dina.png',
+    'طارق': '18-tarek.png',
+    'رانيا': '19-rania.png',
+    'سامي': '20-sami.png'
+  };
+  function avatarFor(name) {
+    var fig = FIG[String(name == null ? '' : name).trim()];
+    if (fig) return '<img class="of-fig" src="' + fig + '" alt="" decoding="async">';
+    return '<i class="of-hair"></i><i class="of-face"></i><i class="of-body"></i>';
+  }
+
   function deskCard(department, today) {
     var idle = !today;
     var state = today ? (DESK[today.row.status] || DESK.queued) : null;
@@ -974,7 +998,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
           ? '  <span class="of-stat none">مفيش شغل</span>'
           : '  <span class="of-stat s-' + state.cls + '">' + statusIcon(state.cls) + esc(state.label) + '</span>')
       + '  <span class="of-ava" style="--shirt:' + shirtFor(department.key) + '">'
-      + '    <i class="of-hair"></i><i class="of-face"></i><i class="of-body"></i>'
+      + '    ' + avatarFor(department.agentName)
       + '  </span>'
       + '  <span class="of-nm">' + esc(department.agentName) + '</span>'
       + '</button>';
@@ -987,7 +1011,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       + '  <span class="of-mon"></span>'
       + '  <span class="of-tbl"><span class="of-plate">' + esc(plate) + '</span></span>'
       + '  <span class="of-ava" style="--shirt:' + shirtFor(kind) + '">'
-      + '    <i class="of-hair"></i><i class="of-face"></i><i class="of-body"></i>'
+      + '    ' + avatarFor(officer.name)
       + '  </span>'
       + '  <span class="of-nm">' + esc(officer.name) + '</span>'
       + '</button>';
@@ -1665,4 +1689,4 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
   }
 </script>
 </body>
-</html>
+  </html>

@@ -508,3 +508,50 @@ Deno.test("hiring: a skill goes to a hire in this company, and nowhere else", as
   });
   assert(crossed.status === 400, `another company's employee was reachable: ${crossed.status}`);
 });
+
+Deno.test("a triaged request is written down before the division runs, so the screen can show it", async () => {
+  const store = memoryStore();
+  await handleCompanyRequest({
+    body: { action: "create", name: "بيت القهوة", field: "كافيه ومحمصة" },
+    userId: "user-1", store, runDepartment: runner,
+  });
+  const written: string[] = [];
+  // A division that never answers: the order still has to exist.
+  const hanging: DepartmentRunner = () => new Promise(() => {});
+  const pending = handleCompanyRequest({
+    body: { action: "task", objective: "اعمل حاجة كويسة للشركة" },
+    userId: "user-1", store, runDepartment: hanging,
+    now: () => "2026-12-14T00:46:00.000Z",
+    writeDaybook: async ({ task }) => { written.push(task.id); },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert(written.length >= 1, `the order was not written before the run: ${written.length}`);
+  assert(store.tasks.length === 1, `the task was not saved before the run: ${store.tasks.length}`);
+  assert(store.tasks[0].status === "triage", `a triaged order was saved as ${store.tasks[0].status}`);
+  void pending;
+});
+
+Deno.test("a division that fails leaves an order with a reason, not a hole", async () => {
+  const store = memoryStore();
+  await handleCompanyRequest({
+    body: { action: "create", name: "بيت القهوة", field: "كافيه ومحمصة" },
+    userId: "user-1", store, runDepartment: runner,
+  });
+  const written: string[] = [];
+  const response = await handleCompanyRequest({
+    body: { action: "task", objective: "اعمل حاجة كويسة للشركة" },
+    userId: "user-1", store,
+    runDepartment: async () => { throw new Error("the division fell over"); },
+    now: () => "2026-12-14T00:46:00.000Z",
+    writeDaybook: async ({ task }) => { written.push(task.id); },
+  });
+  assert(written.length >= 1, "a failed division left no order behind");
+  assert(store.tasks.length === 1, `expected one order, got ${store.tasks.length}`);
+  const saved = store.tasks[0];
+  assert(saved.status !== "done", `a failed division was saved as ${saved.status}`);
+  // Whatever went wrong, the order carries a reason a person can read: either the
+  // division's own failure line or the router's reason for taking it to the manager.
+  const said = `${saved.answer ?? ""} ${(saved.route as { reason?: string }).reason ?? ""}`;
+  assert(said.trim().length > 10, `the order carries no reason: ${JSON.stringify(saved).slice(0, 200)}`);
+  assert(response.status >= 200, "the request produced no response at all");
+});

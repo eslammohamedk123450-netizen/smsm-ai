@@ -25,6 +25,7 @@ import { dayInCairo } from "./daybook.ts";
 import { addDepartment, buildCompany, CompanyInputError } from "./roster.ts";
 import { normalizeText } from "./text.ts";
 import { routeCompanyTask } from "./routing.ts";
+import { agreedPriceLine, asksForPrice, priceQuestion, statedPrice, subjectOf } from "./price.ts";
 import { runCompanyTask } from "./run.ts";
 import { orderCost, spendRefusal, spendState } from "./spend.ts";
 import { normalizedTime } from "./schedules.ts";
@@ -91,6 +92,19 @@ function fail(status: number, message: string): CompanyResponse {
 
 function companyIdFrom(body: Record<string, unknown>): string {
   return typeof body.companyId === "string" ? body.companyId.trim() : "";
+}
+
+/** How long a department may take inside a request before it is called off. */
+const INLINE_RUN_TIMEOUT_MS = 90_000;
+
+async function withTimeout<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<T>((resolve) => { timer = setTimeout(() => resolve(fallback), ms); });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 export async function handleCompanyRequest(input: {
@@ -171,6 +185,50 @@ export async function handleCompanyRequest(input: {
     const refusal = spendRefusal(state, route.triage ? 0 : orderCost(route.departmentKeys.length));
     if (refusal) return { status: 402, body: { error: refusal, spend: state } };
 
+    // One price, settled before any desk starts. His 14 Dec campaign asked for a final price after a
+    // discount; each desk priced the shirt on its own, they disagreed (270 against 450), and the
+    // reviewer refused the order - correctly, because two numbers for one shirt is a real
+    // contradiction. A price the brief states is used as it is. A price the company already settled
+    // is reused and named. Otherwise the manager asks him, in one line, and no desk starts: a number
+    // the manager invents is exactly what the reviewer exists to catch.
+    let price: number | null = null;
+    if (asksForPrice(objective)) {
+      price = statedPrice(objective);
+      if (price === null) {
+        const recent = await store.listTasks(userId, company.id, 10);
+        const seen = new Set<number>();
+        for (const task of recent) {
+          for (const part of task.work ?? []) {
+            for (const match of String(part.content ?? "").matchAll(/(\d{2,6})\s*(?:جنيه|ج\.م|جم|egp|le)/giu)) {
+              const value = Number(match[1]);
+              if (Number.isFinite(value) && value > 0) seen.add(value);
+            }
+          }
+        }
+        if (seen.size === 1) price = [...seen][0];
+      }
+      if (price === null) {
+        const at = clock();
+        const key = normalizeIdempotencyKey(body.idempotencyKey);
+        const taskId = key ? await taskIdForKey(key) : freshTaskId();
+        const known = (await store.listTasks(userId, company.id, 50)).find((candidate) => candidate.id === taskId);
+        if (known) return { status: 200, body: { task: known } };
+        const draft = queuedTask({
+          company,
+          taskId,
+          objective,
+          route: { ...route, reason: priceQuestion(company.manager.name, subjectOf(objective)) },
+          at,
+        });
+        const held = { ...draft, status: "held" as const };
+        await store.saveTask(userId, held);
+        if (input.writeDaybook) await input.writeDaybook({ company, task: held, userId, at });
+        return { status: 202, body: { task: held } };
+      }
+    }
+    // The settled number is handed to every desk as a fact in the objective they are given.
+    const deskObjective = price === null ? objective : `${objective}\n${agreedPriceLine(price)}`;
+
     if (input.queueParts && !route.triage) {
       const at = clock();
       // A sender that can retry - a schedule, a slow page, a dropped
@@ -186,7 +244,7 @@ export async function handleCompanyRequest(input: {
       const queued = queuedTask({
         company,
         taskId,
-        objective,
+        objective: deskObjective,
         route,
         at,
       });
@@ -210,7 +268,26 @@ export async function handleCompanyRequest(input: {
       if (known) return { status: 200, body: { task: known } };
     }
 
-    const finished = await runCompanyTask({
+    // Recorded before the model is asked anything. A triaged order exists the
+    // moment it arrives, so the office shows the manager holding it and a failed
+    // run leaves a visible order with a reason instead of a hole. The queued path
+    // always did this; the inline path wrote only after everything came back.
+    const draft = queuedTask({
+      company,
+      taskId: inlineId || freshTaskId(),
+      objective: deskObjective,
+      route,
+      at: clock(),
+    });
+    const opened = route.triage ? { ...draft, status: "triage" as const } : draft;
+    await store.saveTask(userId, opened);
+    if (input.writeDaybook) {
+      await input.writeDaybook({ company, task: opened, userId, at: clock() });
+    }
+
+    let finished: CompanyTaskResult;
+    try {
+      finished = await runCompanyTask({
       company,
       objective,
       userId,
@@ -218,7 +295,11 @@ export async function handleCompanyRequest(input: {
         board: createMemoryBoard(),
         runMember: async (memberInput: MemberRunInput): Promise<MemberOutcome> => {
           const departmentKey = memberInput.member.id.replace(/^dept:/, "");
-          const result = await runDepartment({ company, departmentKey, brief: memberInput.slot.brief });
+          const result = await withTimeout(
+            runDepartment({ company, departmentKey, brief: memberInput.slot.brief }),
+            INLINE_RUN_TIMEOUT_MS,
+            { content: "", calls: 0, error: "القسم مردّش في الوقت المسموح." },
+          );
           return {
             memberId: memberInput.member.id,
             memberName: memberInput.member.name,
@@ -233,9 +314,20 @@ export async function handleCompanyRequest(input: {
         join: joinTeamResults,
         now: input.now,
       },
-    });
+      });
+    } catch (error) {
+      // The order exists already, so a division that falls over leaves a visible
+      // order that says it stopped - not a blank row and not a missing one.
+      const said = (error as Error)?.message?.slice(0, 200) || "القسم وقف من غير سبب مكتوب.";
+      finished = {
+        ...opened,
+        status: "failed",
+        answer: `وقفت: ${said}`,
+        stages: [...opened.stages, { kind: "closed", label: "وقف قبل ما يسلّم", at: clock() }],
+      };
+    }
 
-    const task = inlineId ? { ...finished, id: inlineId } : finished;
+    const task = { ...finished, id: opened.id };
     await store.saveTask(userId, task);
     if (input.writeDaybook) {
       await input.writeDaybook({ company, task, userId, at: clock() });
