@@ -1146,6 +1146,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
         + '    <span class="of-mgrav" aria-hidden="true">' + esc(String(boss.name || 'م').slice(0, 1)) + '</span>'
         + '    <b>' + esc(boss.name) + '</b>'
         + '    <span class="of-mgrtag">مستني ردك</span>'
+        + (order.askedLine ? '    <span class="of-mgrtag">' + esc(order.askedLine) + '</span>' : '')
         + '  </div>'
         + talkBlock(order, i === 0)
         + '</section>';
@@ -1177,6 +1178,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
         + '    <span class="of-mgrav" aria-hidden="true">' + esc(String(manager.name || 'م').slice(0, 1)) + '</span>'
         + '    <b>' + esc(manager.name) + '</b>'
         + '    <span class="of-mgrtag">مستني منك السعر</span>'
+        + (order.askedLine ? '    <span class="of-mgrtag">' + esc(order.askedLine) + '</span>' : '')
         + '  </div>'
         + (sent[key]
             ? '  <p class="of-mgrok">بعت السعر ' + esc(sent[key]) + ' جنيه. ' + esc(manager.name) + ' بدأ الشغل.</p>'
