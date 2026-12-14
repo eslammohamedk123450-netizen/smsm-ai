@@ -93,6 +93,19 @@ function companyIdFrom(body: Record<string, unknown>): string {
   return typeof body.companyId === "string" ? body.companyId.trim() : "";
 }
 
+/** How long a department may take inside a request before it is called off. */
+const INLINE_RUN_TIMEOUT_MS = 90_000;
+
+async function withTimeout<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<T>((resolve) => { timer = setTimeout(() => resolve(fallback), ms); });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 export async function handleCompanyRequest(input: {
   body: Record<string, unknown>;
   userId: string;
@@ -204,7 +217,26 @@ export async function handleCompanyRequest(input: {
       if (known) return { status: 200, body: { task: known } };
     }
 
-    const finished = await runCompanyTask({
+    // Recorded before the model is asked anything. A triaged order exists the
+    // moment it arrives, so the office shows the manager holding it and a failed
+    // run leaves a visible order with a reason instead of a hole. The queued path
+    // always did this; the inline path wrote only after everything came back.
+    const draft = queuedTask({
+      company,
+      taskId: inlineId || freshTaskId(),
+      objective,
+      route,
+      at: clock(),
+    });
+    const opened = route.triage ? { ...draft, status: "triage" as const } : draft;
+    await store.saveTask(userId, opened);
+    if (input.writeDaybook) {
+      await input.writeDaybook({ company, task: opened, userId, at: clock() });
+    }
+
+    let finished: CompanyTaskResult;
+    try {
+      finished = await runCompanyTask({
       company,
       objective,
       userId,
@@ -212,7 +244,11 @@ export async function handleCompanyRequest(input: {
         board: createMemoryBoard(),
         runMember: async (memberInput: MemberRunInput): Promise<MemberOutcome> => {
           const departmentKey = memberInput.member.id.replace(/^dept:/, "");
-          const result = await runDepartment({ company, departmentKey, brief: memberInput.slot.brief });
+          const result = await withTimeout(
+            runDepartment({ company, departmentKey, brief: memberInput.slot.brief }),
+            INLINE_RUN_TIMEOUT_MS,
+            { content: "", calls: 0, error: "القسم مردّش في الوقت المسموح." },
+          );
           return {
             memberId: memberInput.member.id,
             memberName: memberInput.member.name,
@@ -227,9 +263,20 @@ export async function handleCompanyRequest(input: {
         join: joinTeamResults,
         now: input.now,
       },
-    });
+      });
+    } catch (error) {
+      // The order exists already, so a division that falls over leaves a visible
+      // order that says it stopped - not a blank row and not a missing one.
+      const said = (error as Error)?.message?.slice(0, 200) || "القسم وقف من غير سبب مكتوب.";
+      finished = {
+        ...opened,
+        status: "failed",
+        answer: `وقفت: ${said}`,
+        stages: [...opened.stages, { kind: "closed", label: "وقف قبل ما يسلّم", at: clock() }],
+      };
+    }
 
-    const task = inlineId ? { ...finished, id: inlineId } : finished;
+    const task = { ...finished, id: opened.id };
     await store.saveTask(userId, task);
     if (input.writeDaybook) {
       await input.writeDaybook({ company, task, userId, at: clock() });
