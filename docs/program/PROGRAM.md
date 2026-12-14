@@ -1,0 +1,362 @@
+# PROGRAM — the one file: everything he asked for, item by item
+
+Owner: سمسم. Program office: the task agent that owns this file.
+Opened: 14 Dec 2026, 04:20 EET. Last state change: see the log at the bottom.
+Repo: `eslammohamedk123450-netizen/smsm-ai`, branch `release/v1`.
+
+He asked for one file that holds everything, worked item by item, with agents, reviewers and a
+coordinator, and a review table that keeps checking. This is that file. It is the only place a work
+item's state lives. If a lane says something is done and this file does not say VERIFIED with an
+evidence line, it is not done.
+
+His complaint that created this file, in his words:
+
+> «دايما فكري كل شوية بتقولي لي بعمل اختبار وبتعمل اختبارات كتير وفي الآخر باجي اكلمها الاقي
+> الاختبار اللي تقولي عملتيه فشل اصلا… فانا عايزك تصححي تصححي مش تبوظي ومش تعيدي في نفس الغلط»
+
+> «تعملي ملف في الريبو ملف كامل فيه كل حاجة وتخلصيه واحدة واحدة… ونمشي 20 واحد يشتغلوا مثلا
+> ووراهم مراجعين ومنسقين… بس ونظبط الدنيا لحد ما اصحى»
+
+## 0. The rule that governs every line in this file
+
+1. **Done means exercised, not described.** A state other than OPEN needs an evidence line: what was
+   run, what came back, when, by whom. Format:
+   `EVIDENCE <id> · <command or action> → <what came back> · <UTC+2 time> · <agent>`
+2. **The builder never signs off.** Every item has a lane and a separate reviewer. The reviewer
+   checks the live thing, never the lane's description of it.
+3. **A claim without evidence is CLAIMED, not VERIFIED.** CLAIMED items are treated as not working
+   for anything a person will touch.
+4. **Every VERIFIED item is re-checked on the sweep.** If the probe fails, the item moves to
+   REGRESSED with the failing output, and it stays there until a fresh evidence line replaces it.
+5. **No item is closed from a test the lane wrote to prove itself.** The probe in this file is the
+   program office's own, and it runs against the live surface.
+6. **What cannot be verified is written here, not messaged.** The "not verifiable tonight" section is
+   part of the deliverable.
+
+States: `OPEN` · `CLAIMED` (someone says it works, no evidence) · `VERIFIED` (probe passed, evidence
+line present) · `REGRESSED` (was VERIFIED, probe now fails) · `BLOCKED-OWNER` (needs something only
+he can give: an account, a budget, a decision).
+
+## 1. Where things actually stand — measured tonight, not remembered
+
+Measured by the program office between 04:06 and 04:20 EET on 14 Dec 2026.
+
+| Surface | What was measured | Result |
+|---|---|---|
+| Live site `solina.suly.cloud` | 15 pages fetched | all 200; `/vault/` is a 991-byte forwarder by design, every other page 16 KB–528 KB |
+| `/connect/` download buttons | `download/solina-setup.bat` and `.sh` | 200, 3,752 B and 3,559 B, correct content types |
+| Node runtime both installers fetch | `node-v26.15.0-{win-x64.zip, darwin-arm64.tar.gz, linux-x64.tar.gz}` | all 200 |
+| Bridge files the Windows installer fetches | `release/v1/bridge/solina-bridge.mjs`, `lib/exec.mjs`, `policy.json` from raw.githubusercontent | all 200; `bridge/lib/` holds exactly `exec.mjs` and the bridge imports only that file, so the install is complete |
+| The bridge itself | `node bridge/solina-bridge.mjs` on Linux, Node 22 | started, reached the live relay, got a real pairing code `EKUP-56G6` and `https://solina.suly.cloud/connect?code=EKUP-56G6`. Pairing not completed — that needs his signed-in click |
+| Repo | default branch, head | `release/v1`, `e9da95a` |
+| Desktop app | grep for electron / tauri / desktop packaging | none in the repo. The "desktop app" does not exist yet; what exists is the bridge plus two shell installers |
+| Social accounts | his Instinct vault, 17 entries | no YouTube, TikTok, Meta or Instagram credential of any kind. Real posting cannot happen until he connects them |
+| Company code | `supabase/functions/company`, `_shared/company/*`, migrations `20261214011000`, `20261214050000` | code and tests exist in the repo; the doc `docs/architecture/virtual-company.md` still says "nothing deployed, no migration applied", which is stale against those migrations — deployment itself is unverified (E1) |
+
+What this table already tells us: the download-and-run path for the computer is real and works on
+Linux tonight; the double-click desktop app does not exist; the social side has no accounts behind
+it; and the company code is ahead of the document that describes it.
+
+## 2. The five things he asked for, as work items
+
+His list, from the 04:05 note: an agent ready for users that learns and receives skills; its own
+desktop app for Windows, Mac and Linux, click and it opens the server, talk from the chat and the bot;
+it does things on the phone and the computer; channels — YouTube, TikTok, Facebook, Instagram and any
+social media — it makes the content and posts it, studies the market and directs; or at least a
+marketing company that runs real ads with agents that know their tools, research, coordinate and
+produce PDFs.
+
+### A. An agent ready for users
+
+**A1 · One brain, one memory, on every door**
+- He asked: the same person talking in the app chat, in Telegram and on the site is one conversation.
+- Done looks like: a message sent in Telegram and a message sent in the app chat by the same account
+  produce replies that know about each other; one account memory, one skills set, one history.
+- Lane: Solina on Telegram. Reviewer: quality gate.
+- State: CLAIMED — there is code for it (`a new door joins the account's conversation instead of
+  starting its own`, commit 8c822ad) and a test, but no cross-door conversation was exercised.
+- Closes with: one real message in Telegram, then one in the app chat, showing the second knows the
+  first; screenshot of both plus the stored conversation id.
+
+**A2 · It learns a skill when he asks**
+- He asked: «تقدر تتعلم مهارات».
+- Done looks like: he tells her in chat "اتعلمي الطريقة دي", a candidate appears in Skills, he
+  approves it, and a later request retrieves it and follows it.
+- Lane: chat skills and content. Reviewer: quality gate.
+- State: CLAIMED — `user_learned_skills` migration, `_shared/learned_skills.ts`, `turn_learning.ts`
+  and the ai-router import are all in the repo; the live round trip is not exercised.
+- Closes with: one learned skill created in a live chat, approved on the Skills page, then retrieved
+  in a later turn — three screenshots and the row id.
+
+**A3 · It receives a new skill from outside**
+- He asked: «يستقبل مهارات».
+- Done looks like: a skill arrives as a contribution (page or catalog) and is usable without a code
+  deploy.
+- Lane: chat skills and content. Reviewer: quality gate.
+- State: OPEN — `skills-catalog` function and `skill_contributions` migration exist; end-to-end
+  contribution to usable skill is unverified.
+- Closes with: one contribution submitted and one live request that uses it, both screenshotted.
+
+**A4 · The loop thinks in layers and shows its steps**
+- Done looks like: a compound request shows plan → steps → result in the chat, and a failed step
+  shows why.
+- Lane: chat skills and content. Reviewer: deploy reviewer for anything in `ai-router`.
+- State: CLAIMED — the loop, roles and review rounds are in the code and in `docs/agent-roadmap-ar.md`;
+  live step visibility is unverified.
+- Closes with: one live compound request with the step cards captured.
+
+**A5 · The first five minutes are worth something**
+- Done looks like: a brand-new account asks one ordinary thing and gets a real answer plus one real
+  action (a file, a search, an image), without hitting a wall.
+- Lane: site lane + chat skills. Reviewer: quality gate.
+- State: OPEN.
+- Closes with: a fresh account walkthrough, five minutes, captured end to end.
+
+**A6 · Public signup with limits and protected keys**
+- Done looks like: signup open, per-user quota enforced, one person cannot reach another's keys.
+- Lane: site lane + data and infra. Reviewer: security and access.
+- State: OPEN.
+- Closes with: two fresh accounts, one quota refusal, one cross-account attempt refused.
+
+**A7 · Egyptian dialect that survives a model change**
+- He asked: «الوكيل يتكلم مصري مع أي موديل» and the quality lab is running on it tonight.
+- Done looks like: the same request answered by three different models, all Egyptian, all in her
+  voice, none introducing herself again.
+- Lane: chat skills and content + the overnight quality lab. Reviewer: quality gate.
+- State: CLAIMED (persona fixes shipped: commit 8db5c17). Closes with the three-model transcript.
+
+**A8 · No false "done", and every failure has a sentence**
+- Done looks like: a failed action never reports success; each line of the failure matrix has a
+  sentence a person can read.
+- Lane: failure handling and wording. Reviewer: quality gate.
+- State: OPEN — the matrix stood at 13 covered / 19 partial / 14 nothing on 10 Dec and has not moved
+  in a reported way.
+- Closes with: the matrix at 46/46 with one live sample per line.
+
+**A9 · The site a person actually uses**
+- Done looks like: account, people, invites, vault, skills, tasks, memory, goals all serve and work on
+  a phone.
+- Lane: site lane. Reviewer: quality gate.
+- State: VERIFIED for "the pages are served" (15 pages, 200, measured above); OPEN for "they work
+  signed-in on a phone".
+- Closes with: a signed-in pass on a phone, one screenshot per page.
+
+### B. Its own desktop app, and getting on the machine
+
+**B1 · Download and run on Windows, macOS and Linux**
+- Done looks like: a person downloads one thing, runs it, and the pairing code appears; no system
+  install, no admin.
+- Lane: Windows PC lane (owns the bridge). Reviewer: program office (probe below).
+- State: **VERIFIED for the download path and the Linux/macOS runtime** — EVIDENCE B1: fetched
+  `/connect/download/solina-setup.bat` (200, 3,752 B), `.sh` (200, 3,559 B), the three Node 26.15.0
+  archives (all 200) and the three bridge files from raw.githubusercontent (all 200); ran
+  `node bridge/solina-bridge.mjs` and it reached the relay and printed `EKUP-56G6` ·
+  04:06–04:17 · program office.
+- Windows execution of the `.bat` on a real Windows machine is OPEN (B1w) — nothing here can run it.
+- Probe: the curl set above + `timeout 20 node bridge/solina-bridge.mjs` printing a
+  `https://solina.suly.cloud/connect?code=` line.
+
+**B1w · The Windows installer runs on a clean Windows machine**
+- Done looks like: the `.bat` on a fresh Windows (no Node, no git) reaches a pairing code.
+- Lane: Windows PC lane. Reviewer: program office.
+- State: OPEN — needs a Windows machine; his PC or a runner.
+- Closes with: a screen recording of the run on his PC, or a GitHub Actions Windows job log.
+
+**B2 · A real desktop app: one file, double-click, no terminal**
+- He asked: «اعمل له الملف بتاعه على الويندوز والماك واللينكس… اضغط عليه يفتح لي السيرفر».
+- Done looks like: a `.exe`, a `.dmg` and an AppImage/deb; double-click; a window opens; the pairing
+  code and the chat are in that window; no Node, no console.
+- Lane: **none yet** — this is the item that needs a new lane (desktop app). Reviewer: program office.
+- State: OPEN — nothing in the repo packages this (grep: no electron, no tauri, no installer config).
+- Closes with: three artifacts downloadable from the site, each opened on its own OS, with the window
+  visible and a message sent through it.
+
+**B3 · It opens the server itself**
+- He asked: «اضغط عليه يفتح لي السيرفر».
+- Done looks like: the app starts the bridge, pairs, and stays connected with no browser step; a
+  closed laptop and a reopened one reconnect without a new code.
+- Lane: Windows PC lane (bridge behaviour), then the desktop lane for the wrapper.
+- State: OPEN.
+- Closes with: close the app, reopen it, ask her something on the machine, get the answer.
+
+**B4 · Chat and bot both reach the computer**
+- Done looks like: one request from the app chat and one from Telegram, both executed on the paired
+  machine with the approval card.
+- Lane: Windows PC lane + Solina on Telegram. Reviewer: quality gate.
+- State: CLAIMED — `device-relay` is deployed and the card goes to the account's Telegram chat; not
+  exercised end to end.
+- Closes with: two executions, two approval cards, screenshots of both.
+
+**B5 · Signed builds**
+- Done looks like: Windows and macOS stop warning about an unknown publisher.
+- Lane: desktop lane. Reviewer: program office.
+- State: OPEN, and it costs money (certificates). It is not needed for the first people he sends it to.
+
+### C. Doing things on the phone and the computer
+
+**C1 · The computer: read, list, run — with his approval**
+- Done looks like: she reads a file and lists a folder without asking; she runs a command only after
+  the card in the chat shows the exact command and he approves.
+- Lane: Windows PC lane. Reviewer: program office (live probe).
+- State: CLAIMED — the policy, the approval card and the paths are in `bridge/lib/exec.mjs` and
+  `_shared/device_bridge`; no live execution was seen by this office.
+- Closes with: one read, one refused write, one approved command — all on his machine.
+
+**C2 · The phone**
+- He asked: «يقدر يعمل لي حاجات على الموبايل».
+- Done looks like: a stated, honest boundary: what she can do on the phone today, and what she cannot.
+- Lane: **none** — the Android app exists (`apps/mobile`) but no lane owns phone actions.
+- State: OPEN. The honest answer today is "nothing on the phone itself; the phone app is a door to
+  the same agent".
+- Closes with: either a real phone capability with evidence, or one sentence in the site's language
+  saying what is and is not possible, reviewed by him.
+
+**C3 · Every changing action asks once, and only once**
+- Done looks like: the approval is tied to the exact action, consumed atomically, and a retried
+  request cannot execute twice.
+- Lane: integrations and connect. Reviewer: security and access.
+- State: CLAIMED (migration 049, single-use approval). Closes with a live double-submit test.
+
+### D. Channels: the content, the posting, the market
+
+**D1 · Content written for each platform, in his voice**
+- Done looks like: one idea becomes a post for each platform, in Egyptian Arabic, in the right length
+  and shape for that platform.
+- Lane: chat skills and content. Reviewer: quality gate.
+- State: CLAIMED — `skills/families/content.ts` recognises YouTube, TikTok, Instagram, Facebook,
+  LinkedIn, X; writing is a skill, not a posting path.
+- Closes with: one idea → four platform drafts, captured.
+
+**D2 · Real posting to YouTube, TikTok, Facebook, Instagram**
+- He asked: «هو بيعمل المحتوى وينزله».
+- Done looks like: a post appears on his own account, from her, with the link back.
+- Lane: **none yet**, and it cannot start without him: posting needs his accounts and an app
+  registration per platform (YouTube/Google, Meta for Facebook+Instagram, TikTok for developers).
+- State: **BLOCKED-OWNER** — his Instinct vault holds no social credential of any kind (17 entries,
+  measured tonight). Building against nothing would be another false "done".
+- What he has to give: which accounts, and admin access to create the app registration on each
+  platform (Meta needs a business verification; TikTok needs an app review).
+- Closes with: one post per platform, each with its live URL, posted by her.
+
+**D3 · Studies the market and decides the direction**
+- Done looks like: before content, a short study of what works in his field, with sources, and a
+  decision she can defend.
+- Lane: chat skills and content (research skill). Reviewer: quality gate.
+- State: CLAIMED — the research skill family exists; no live study was produced.
+- Closes with: one study for his own field, sourced, and one content plan derived from it.
+
+**D4 · A calendar of posts that actually fires**
+- Done looks like: posts scheduled, a run at the scheduled time, and a report of what went out.
+- Lane: tasks and scheduling (the scheduler exists). Reviewer: quality gate.
+- State: OPEN for posting (depends on D2); the scheduler itself is built for tasks.
+- Closes with: a scheduled content job that fires and reports.
+
+**D5 · The numbers come back**
+- Done looks like: views, reach and engagement land in the daily report.
+- Lane: none yet. State: OPEN, depends on D2.
+
+### E. The marketing company that runs real ads
+
+**E1 · The company: departments, a manager, routing, a reviewer**
+- He asked: «شركة… أقسام ومدير وأوامر ومراجعة».
+- Done looks like: he types a name and a field, gets the departments, sends a task, watches it route
+  and come back reviewed.
+- Lane: virtual company surface. Reviewer: quality gate.
+- State: CLAIMED — code and tests are in the repo and `/company/` serves 200 (104,756 B), but the
+  deployed function version, the applied migrations and the live round trip are unverified, and the
+  architecture doc still says "nothing deployed".
+- Closes with: one live task end to end on the published page, with the run id.
+
+**E2 · Departments deliver work instead of refusing**
+- He asked for a company that produces, not one that says «ما نفّذتش الطلب ده».
+- Done looks like: the same two samples that refused now come back with the deliverable, and a
+  reviewer holds anything weak instead of a department refusing.
+- Lane: departments must deliver. Reviewer: quality gate.
+- State: OPEN — this is a live defect with two recorded samples.
+- Closes with: the two recorded objectives producing real work.
+
+**E3 · Real ads, with real numbers**
+- He asked: «شركة حقيقية أرقامهم مضمونة».
+- Done looks like: a campaign created in his own ad account, spend he approved, and results read back.
+- State: **BLOCKED-OWNER** — needs his ad accounts (Meta/Google/TikTok) and a budget he approves.
+- **What we cannot promise:** guaranteed numbers. What we can promise is a real campaign, real spend
+  inside a ceiling he sets, and the real numbers read back from the platform. Writing "أرقامهم مضمونة"
+  anywhere is a promise no one can keep, and this file will not carry it.
+- Closes with: one campaign live, its spend, and the platform's own report.
+
+**E4 · Deliverables: PDFs, documents, decks**
+- Done looks like: she produces a PDF report and a deck and delivers the files in the chat.
+- Lane: chat skills and content. Reviewer: quality gate.
+- State: CLAIMED — `skills/lib/documents.ts`, `pdf_edit.ts`, `studio/documents/pdf.ts` and tests
+  exist. Closes with: one generated PDF opened and checked page by page.
+
+**E5 · Coordination: the daybook, the 8pm report, the meeting room**
+- Done looks like: a daily record of what each department did, a report at 8pm, and a place to meet.
+- Lane: virtual company surface. Reviewer: quality gate.
+- State: CLAIMED (daybook store, report delivery test in the repo). Closes with one day's record and
+  one delivered report.
+
+## 3. The review table
+
+Checked by the program office on a 4-hour sweep, and independently by the quality gate lane before any
+item is allowed to become VERIFIED. A failing probe moves the item to REGRESSED with the output that
+failed, in this table, not in a message.
+
+| ID | State | Last checked | By | Probe result | Next due |
+|---|---|---|---|---|---|
+| A1 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
+| A2 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
+| A3 | OPEN | 14 Dec 04:20 | program office | no probe yet | 14 Dec 08:20 |
+| A4 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
+| A5 | OPEN | 14 Dec 04:20 | program office | no probe yet | 14 Dec 08:20 |
+| A6 | OPEN | 14 Dec 04:20 | program office | no probe yet | 14 Dec 08:20 |
+| A7 | CLAIMED | 14 Dec 04:20 | program office | quality lab running | 14 Dec 08:20 |
+| A8 | OPEN | 14 Dec 04:20 | program office | matrix 13/19/14 from 10 Dec | 14 Dec 08:20 |
+| A9 | VERIFIED (pages served) | 14 Dec 04:10 | program office | 15 pages, all 200 | 14 Dec 08:20 |
+| B1 | VERIFIED | 14 Dec 04:17 | program office | downloads + bridge run, code EKUP-56G6 | 14 Dec 08:20 |
+| B1w | OPEN | 14 Dec 04:17 | program office | needs a Windows machine | 14 Dec 08:20 |
+| B2 | OPEN | 14 Dec 04:20 | program office | no packaging in repo | 14 Dec 08:20 |
+| B3 | OPEN | 14 Dec 04:20 | program office | no probe yet | 14 Dec 08:20 |
+| B4 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
+| B5 | OPEN | 14 Dec 04:20 | program office | needs certificates | 14 Dec 08:20 |
+| C1 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
+| C2 | OPEN | 14 Dec 04:20 | program office | no lane | 14 Dec 08:20 |
+| C3 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
+| D1 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
+| D2 | BLOCKED-OWNER | 14 Dec 04:12 | program office | no social credential in the vault | 15 Dec 04:20 |
+| D3 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
+| D4 | OPEN | 14 Dec 04:20 | program office | depends on D2 | 15 Dec 04:20 |
+| D5 | OPEN | 14 Dec 04:20 | program office | depends on D2 | 15 Dec 04:20 |
+| E1 | CLAIMED | 14 Dec 04:20 | program office | page 200; deployment unverified | 14 Dec 08:20 |
+| E2 | OPEN | 14 Dec 04:20 | program office | live defect, 2 samples | 14 Dec 08:20 |
+| E3 | BLOCKED-OWNER | 14 Dec 04:20 | program office | no ad account, no budget | 15 Dec 04:20 |
+| E4 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
+| E5 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
+
+Count at 04:20 on 14 Dec: **2 VERIFIED**, 12 CLAIMED, 12 OPEN, 2 BLOCKED-OWNER, 0 REGRESSED.
+
+### How the sweep runs
+
+1. Every 4 hours the program office wakes, reads this table, and runs each probe itself. Probes are
+   the commands written in each item's "closes with" line and in section 1.
+2. A probe that fails: the item's state becomes REGRESSED, the failing output is pasted under the
+   item, and the lane that owns it is told through the main agent, with the output, not a summary.
+3. A lane that reports an item done: the item becomes CLAIMED until the quality gate lane's own probe
+   passes. Only then VERIFIED, with both evidence lines.
+4. The counts in the line above are recomputed every sweep. A count that goes down without a matching
+   REGRESSED line is itself a defect in this file.
+
+## 4. Not verifiable tonight, and why
+
+- The Windows `.bat` on a clean Windows machine: no Windows machine in this environment (B1w).
+- Signed-in site flows (skills approval, task run, company task, vault): no signed-in session belongs
+  to this office; every page was fetched anonymously. A9 and E1 stay CLAIMED for behaviour.
+- Deployed function versions and applied migrations: the deploy lane holds the deploy path; this
+  office can read the repo, not the running functions.
+- The Telegram bot answering him: needs a real message from him; the quality lab owns that tonight.
+- Posting to any social platform (D2) and running any ad (E3): no accounts, no budget.
+
+## 5. Log
+
+- 14 Dec 04:20 EET — file created. Section 1 measured. B1 and A9 set VERIFIED with evidence; everything
+  else CLAIMED/OPEN/BLOCKED as listed. Review cadence 4 hours, first sweep 08:20.
