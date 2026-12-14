@@ -45,11 +45,15 @@ export function isArabic(...samples: string[]): boolean {
 // What the person asked for
 // ---------------------------------------------------------------------------------------------
 
+// The specific kinds come before the generic word. «مستند» means "a document" and was matching as
+// docx first, so «محتاج مستند PDF عن الخطة» was built as a Word file: the person named PDF and got
+// docx, because the loop below returns the first pattern that matches and never reached the PDF one.
+// A named kind always beats the generic word; «مستند» on its own still falls through to docx.
 const KIND_PATTERNS: Array<{ kind: FileKind; pattern: RegExp }> = [
-  { kind: "docx", pattern: /(?:\bdocx?\b|\bword\b|وورد|ورد\b|مستند)/iu },
   { kind: "pdf", pattern: /(?:\bpdf\b|بي\s?دي\s?اف|بى\s?دى\s?اف)/iu },
   { kind: "xlsx", pattern: /(?:\bxlsx?\b|\bexcel\b|إكسل|اكسل|جدول\s+بيانات|شيت)/iu },
   { kind: "pptx", pattern: /(?:\bpptx?\b|power\s?point|باوربوينت|بوربوينت|بوار\s?بوينت|عرض\s+تقديمي|سلايدات)/iu },
+  { kind: "docx", pattern: /(?:\bdocx?\b|\bword\b|وورد|ورد\b|مستند)/iu },
 ];
 
 /**
