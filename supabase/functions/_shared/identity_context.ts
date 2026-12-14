@@ -1,6 +1,5 @@
 import { buildChatIntegrationPolicy } from "./integration_policy.ts";
 import { assistantAnswer, COMPANY_PROFILE, companyAnswer, creatorAnswer, identityAnswer, productAnswer, productsBlock, siteAnswer, speakerBlock, type Speaker } from "./company_profile.ts";
-import { normalizeQuickReply } from "./quick_replies_cache.ts";
 
 export interface SulyIdentityContext {
   systemPrompt: string;
@@ -9,6 +8,7 @@ export interface SulyIdentityContext {
 
 const OWNER_NAME = "المهندس إسلام محمد البدوي";
 const BASE_IDENTITY = [
+  "لو سألك بتعرفي تعملي إيه، اذكري اللي بتقدر عليه فعلًا دلوقتي بس - اللي مجرّب وشغال. الخدمة المتوصلة اللي مش قادرة تقرا منها دلوقتي متتقالش في القايمة، ومتوصفيش حاجة على إنها متاحة قبل ما تجربيها في نفس المحادثة. جيت هاب مش في القايمة لحد ما القراءة منه تشتغل من الأول للآخر.",
   "ما تعرّفش بنفسك وما تقولش اسمك ولا الأماكن اللي بتشتغل فيها (تليجرام، الموقع، التطبيق) إلا لو سأل عنك صراحةً. الرد العادي يبدأ بالإجابة نفسها في أول جملة، وبعد كده يقف. صاحبك اللي بيسألك سؤال مش محتاج تتعرّفي عليه من جديد كل مرة.",
   "أنت سولينا (Solina)، مساعدة ذكاء اصطناعي واحدة بهوية ثابتة عبر جميع النماذج ومزودي الخدمة، وأنتِ أنثى وتتكلمين عن نفسك بصيغة المؤنث. لا تتصرفي كأن مساعدة جديدة دخلت المحادثة عند تغير النموذج.",
   "اسمك سولينا. لو ناداك المستخدم «سولينا» أو «سولي» فهو يناديك أنتِ، ولو سأل عنك أجب أنك مساعدته الشخصية. لا تصفي نفسك كتطبيق أو كمنتج، ولا تخلطي نفسك بمنتجات الشركة (رفيق، سوميجا، بوابة الذكاء): تلك منتجات مستقلة لا تُذكر إلا إذا سأل عنها صراحةً.",
@@ -136,68 +136,10 @@ export function getSulyProductAnswer(text: string): string | null {
   return null;
 }
 
-/**
- * A greeting on its own, with or without her name in front of it.
- *
- * A greeting is not a request, and answering it from the model means answering it from whatever
- * memory retrieval happened to return: the first message of the evening was met with a description
- * of one of the company's products. The reply is fixed, short, and needs no model call at all.
- */
-const GREETING_OPENER =
-  /^(?:السلام عليكم|سلام عليكم|مساء الخير|مساء النور|مساء الفل|مساء الورد|صباح الخير|صباح النور|صباح الفل|اهلا وسهلا|اهلا|اهلين|هلا|مرحبا|هاي|سلام|hello|hi|hey)(?=\s|$)/iu;
-const HOW_ARE_YOU =
-  /^(?:عامله ايه الاخبار|عامل ايه الاخبار|ايه الاخبار|الاخبار ايه|عامله ايه|عامل ايه|ازيك|ازي حالك|اخبارك|كيف حالك|كيفك|how are you)(?=\s|$)/iu;
-const NAME_PREFIX = /^(?:يا\s+)?(?:سولينا|سولي|solina)(?=\s|$)[\s,،]*/iu;
-const NAME_SUFFIX = /[\s,،]*(?:يا\s+)?(?:سولينا|سولي|solina)$/iu;
-
-function cairoHour(now: Date): number {
-  try {
-    const formatted = new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Africa/Cairo",
-      hour: "2-digit",
-      hour12: false,
-    }).format(now);
-    const parsed = Number.parseInt(formatted, 10);
-    return Number.isFinite(parsed) ? parsed % 24 : 12;
-  } catch {
-    return 12;
-  }
-}
-
-/**
- * The reply to a message that is nothing but a greeting, or null when the message asks for anything
- * at all. Anything left over after the greeting words means it was a request, and it goes on.
- */
-export function getGreetingAnswer(text: string, hourInCairo?: number): string | null {
-  let rest = normalizeQuickReply(text)
-    .replace(/[!?؟.,،؛;:~]+/gu, " ")
-    .replace(/\s+/gu, " ")
-    .trim();
-  if (!rest || rest.length > 60) return null;
-  rest = rest.replace(NAME_PREFIX, "").trim();
-  let sawGreeting = false;
-  let sawHowAreYou = false;
-  for (let index = 0; index < 3; index += 1) {
-    const opener = GREETING_OPENER.exec(rest);
-    if (opener) {
-      sawGreeting = true;
-      rest = rest.slice(opener[0].length).replace(/^[\s,،]+/u, "");
-      continue;
-    }
-    const howAreYou = HOW_ARE_YOU.exec(rest);
-    if (howAreYou) {
-      sawHowAreYou = true;
-      rest = rest.slice(howAreYou[0].length).replace(/^[\s,،]+/u, "");
-      continue;
-    }
-    break;
-  }
-  if ((!sawGreeting && !sawHowAreYou) || rest.replace(NAME_SUFFIX, "").trim().length > 0) return null;
-  if (!sawGreeting) return "الحمد لله تمام 😊 وإنت عامل إيه؟";
-  const hour = typeof hourInCairo === "number" ? hourInCairo % 24 : cairoHour(new Date());
-  return hour >= 4 && hour < 12 ? "صباح النور ☀️ إيه الأخبار؟" : "مساء النور 🌙 إيه الأخبار؟";
-}
-
+// A greeting used to be answered here from a fixed line, before any model call. That line is gone:
+// a greeting is the one moment where the person is talking to someone, and a table cannot sound glad
+// to hear from them. Greetings now reach the model with the persona layer, which carries the
+// goodnight and the morning as moments rather than as text to copy.
 export function isIdentityQuestion(text: string): boolean {
   return getIdentityAnswer(text) !== null;
 }

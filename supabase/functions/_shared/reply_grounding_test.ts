@@ -50,10 +50,15 @@ Deno.test("the company answer never recites his full name or the product list", 
   assert(!answer.includes("رفيق"), `the product list is recited: ${answer}`);
 });
 
-Deno.test("who made it names the founder by first name only", () => {
+Deno.test("who made it names the founder as إسلام محمد, not the three-part record", () => {
+  // This test used to demand the first name only. Nobody asked for that: the form he asked to be
+  // shown as is «اسلام محمد» (5 Dec), and the same file's companyAnswer already uses it. The third
+  // name is the part that must never come back - it is the record read aloud that the persona rules
+  // forbid - and the name must not vanish either, which is the other way this can break.
   const answer = creatorAnswer();
   assert(!answer.includes(FOUNDER_FULL_NAME), `the full name is back: ${answer}`);
-  assert(answer.includes("إسلام"), `the founder is not named at all: ${answer}`);
+  assert(!answer.includes("البدوي"), `the third name is back: ${answer}`);
+  assert(answer.includes("إسلام محمد"), `the founder must be named as إسلام محمد: ${answer}`);
 });
 
 Deno.test("a live-source question refuses, will not guess, and offers what it can do", () => {

@@ -194,8 +194,13 @@ Deno.test("the model's vault tools list, mint links and ask - they never read a 
   ]);
   for (const tool of userVaultTools) {
     assertEquals(/read|reveal|show|get|use/i.test(tool.name), false, `${tool.name} looks like a value reader`);
-    assertEquals(tool.requiresApproval, false);
   }
+  // This loop used to assert that no vault tool needs approval, which contradicted the tool defined
+  // in the same commit: vault.request_secret mints a link that can put a secret into the vault, so it
+  // is a write and it stops at a preview. "Never reads a value" and "needs no approval" are different
+  // claims, and only the first one is this test's title.
+  const needsApproval = userVaultTools.filter((tool) => tool.requiresApproval).map((tool) => tool.name);
+  assertEquals(needsApproval, ["vault.request_secret"], "only minting a secret link is a write");
 
   for (const name of ["vault.read_secret", "vault.get_value", "vault.use_secret"]) {
     await assertRejects(() => executeUserVaultTool(fakeClient(() => ({ data: [] })).client, "user-1", name, {}, WEB_BASE));

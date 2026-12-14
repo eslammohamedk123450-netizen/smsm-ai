@@ -13,6 +13,7 @@
  */
 
 import { splitReply } from "./dispatch.ts";
+import { normalizeText } from "./text.ts";
 import type { Company, CompanyTaskResult, DepartmentKey, OrderThread, Stage } from "./types.ts";
 
 export const COMPANY_TIMEZONE = "Africa/Cairo";
@@ -89,6 +90,17 @@ export type DayOrder = {
   closedAt: string | null;
   /** The manager's last sentence while he waits for an answer, or null. */
   openQuestion: string | null;
+  /**
+   * How many times he asked this same question today. He tapped send again
+   * because the page gave him no sign the first one landed, so the duplicate
+   * orders are one question that was asked more than once - shown as one card
+   * with the count, not as three cards he cannot tell apart.
+   */
+  askedTimes: number;
+  /** The line to print under the card when it was asked more than once, or null. */
+  askedLine: string | null;
+  /** The other orders folded into this card, kept so nothing is hidden. */
+  duplicateOrderIds?: string[];
   thread?: OrderThread;
   desks: DayDesk[];
 };
@@ -295,7 +307,7 @@ export function buildDayView(input: {
   departments: Array<{ key: DepartmentKey; name: string }>;
 }): DayBook {
   const orders = [...input.orders].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const dayOrders: DayOrder[] = orders.map((order) => ({
+  const onePerOrder: DayOrder[] = orders.map((order) => ({
     id: order.id,
     objective: order.objective,
     managerNote: order.managerNote,
@@ -305,6 +317,8 @@ export function buildDayView(input: {
     time: timeInCairo(order.createdAt),
     closedAt: order.closedAt,
     openQuestion: openQuestionOf(order.thread),
+    askedTimes: 1,
+    askedLine: null,
     ...(order.thread ? { thread: order.thread } : {}),
     desks: input.assignments
       .filter((row) => row.orderId === order.id)
@@ -312,8 +326,9 @@ export function buildDayView(input: {
       .sort((a, b) => a.departmentOrder - b.departmentOrder),
   }));
 
+  const collapsed = collapseRepeats(onePerOrder);
   const counts = {
-    orders: orders.length,
+    orders: collapsed.length,
     done: orders.filter((order) => order.status === "done").length,
     held: orders.filter((order) => order.status === "held").length,
     running: orders.filter((order) => order.status === "working").length,
@@ -329,9 +344,45 @@ export function buildDayView(input: {
     day: input.day,
     headline: headlineFor(counts),
     counts,
-    orders: dayOrders,
+    orders: collapsed,
     idleDesks,
   };
+}
+
+/**
+ * The same question asked more than once is one card.
+ *
+ * Only orders that are still waiting count: nothing ran, no desk was given the
+ * work, the manager has a question standing, and the words are the same on the
+ * same day. Two waiting orders that differ in any way - different words, one of
+ * them with a desk on it, different days - stay two cards, because they are two
+ * questions.
+ */
+export function collapseRepeats(orders: DayOrder[]): DayOrder[] {
+  const kept: DayOrder[] = [];
+  const waitingByWords = new Map<string, DayOrder>();
+  for (const order of orders) {
+    const waiting = (order.status === "triage" || order.status === "held") && order.desks.length === 0;
+    const key = waiting ? normalizeText(order.objective) : "";
+    const twin = key ? waitingByWords.get(key) : undefined;
+    if (twin) {
+      twin.askedTimes += 1;
+      twin.askedLine = askedLine(twin.askedTimes);
+      twin.duplicateOrderIds = [...(twin.duplicateOrderIds ?? []), order.id];
+      continue;
+    }
+    if (key) waitingByWords.set(key, order);
+    kept.push(order);
+  }
+  return kept;
+}
+
+/** «اتسألت مرتين» reads like a person; «اتسألت 2 مرات» does not. */
+export function askedLine(times: number): string | null {
+  if (times <= 1) return null;
+  if (times === 2) return "اتسألت مرتين";
+  if (times <= 10) return `اتسألت ${times} مرات`;
+  return `اتسألت ${times} مرة`;
 }
 
 /** The one line he reads first: the whole day in a sentence. */

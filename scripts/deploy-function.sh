@@ -10,6 +10,12 @@
 # the version the platform assigned, the lane and the time. That row is the only durable answer to
 # "what is live and from where" - the shell that ran the deploy does not survive the hour.
 set -euo pipefail
+#
+# Pushing to release/v1 while a workflow run is in flight: wait only when that run could publish.
+# A run on a non-marker push cannot publish anything - it dies at the "Release marker" step - so
+# pushing through it costs nothing. A run on a marker push can publish, and a push made under it can
+# cancel it mid-flight. Read the in-flight run's head commit: if every file it touches is under
+# .publish/ it is a marker, and you wait. Otherwise push.
 
 SHA="${1:?sha required}"
 SLUG="${2:?slug required}"
@@ -20,6 +26,8 @@ REF="${SUPABASE_PROJECT_REF:-razvryvazmqvvqkzetuo}"
 FUNCTIONS_TOKEN_FILE="${SUPABASE_ACCESS_TOKEN_FILE:-/home/sandbox/.vault/supabase-edge-functions-token-d56d11/password}"
 MANAGEMENT_TOKEN_FILE="${SUPABASE_MANAGEMENT_TOKEN_FILE:-/home/sandbox/.vault/supabase-personal-access-token-5c4bfa/password}"
 CLI="${SUPABASE_CLI:-$HOME/.npm/_npx/b96a6bd565c470ce/node_modules/.bin/supabase}"
+
+export SUPABASE_ACCESS_TOKEN="$(cat "$FUNCTIONS_TOKEN_FILE")"
 
 MGMT="$(cat "$MANAGEMENT_TOKEN_FILE")"
 
@@ -72,7 +80,6 @@ else
   printf 'project_id = "%s"\n' "$REF" > "$WORK/supabase/config.toml"
 fi
 
-export SUPABASE_ACCESS_TOKEN="$(cat "$FUNCTIONS_TOKEN_FILE")"
 deploy_flags=(--project-ref "$REF" --use-api --yes)
 [ "$JWT" = "nojwt" ] && deploy_flags+=(--no-verify-jwt)
 

@@ -10,43 +10,20 @@ export const QUICK_REPLY_MAX_QUESTION_LENGTH = 120;
 export const QUICK_REPLY_MAX_ANSWER_LENGTH = 600;
 /** Exact-form DB entries stay valid for one day. */
 export const QUICK_REPLY_TTL_SECONDS = 24 * 60 * 60;
-const QUICK_REPLY_CACHE_VERSION = "v2";
+// v3: conversation left the cache. The version is part of every stored key, so pairs persisted
+// under v2 (greeting -> canned greeting) can no longer match, even if the guard above were bypassed.
+const QUICK_REPLY_CACHE_VERSION = "v3";
 
-const REPLIES: Record<string, string> = {
-  "ازيك": "الحمد لله بخير. كيف أقدر أساعدك؟",
-  "ازيك عامل ايه": "بخير، شكرًا لسؤالك. ما الذي تحتاجه؟",
-  "ازي حالك": "بخير، شكرًا لك. كيف أساعدك اليوم؟",
-  "عامل ايه": "بخير وجاهز للمساعدة. ما طلبك؟",
-  "ايه الاخبار": "كل شيء جيد. كيف أقدر أساعدك؟",
-  "انت مين": "أنا Solina، مساعدك الذكي.",
-  "مين انت": "أنا Solina، مساعدك الذكي.",
-  "من انت": "أنا Solina، مساعدك الذكي.",
-  "انت ايه": "أنا Solina، مساعدك الذكي.",
-  "مين اللي عملك": "طوّرني فريق Suly-Technologies.",
-  "شكرا": "العفو، أنا هنا إذا احتجت أي مساعدة أخرى.",
-  "شكرا لك": "على الرحب والسعة.",
-  "شكرا جدا": "العفو، سعيد بمساعدتك.",
-  "تمام": "تمام. تفضل بطلبك التالي.",
-  "ماشي": "حسنًا، أنا جاهز.",
-  "اوكي": "حسنًا.",
-  "هههه": "😄",
-  "ههههه": "😄",
-  "هههههه": "😄",
-  "اهلا": "أهلًا! كيف أقدر أساعدك؟",
-  "اهلا وسهلا": "أهلًا وسهلًا. ما الذي تحتاجه؟",
-  "مرحبا": "مرحبًا! أنا Solina. كيف أقدر أساعدك؟",
-  "سلام": "وعليكم السلام. كيف أقدر أساعدك؟",
-  "السلام عليكم": "وعليكم السلام ورحمة الله وبركاته.",
-  "صباح الخير": "صباح النور! كيف أقدر أساعدك؟",
-  "مساء الخير": "مساء النور! ما الذي تحتاجه؟",
-  "ازي الناس": "بخير، شكرًا لسؤالك.",
-  "hi": "Hello! I'm SULY. How can I help?",
-  "hello": "Hello! I'm SULY. What can I help you with?",
-  "hey": "Hey! How can I help?",
-  "thanks": "You're welcome. Let me know if you need anything else.",
-  "thank you": "You're welcome.",
-  "ok": "Okay. I'm ready for your next request.",
-};
+/**
+ * Conversation is not a cache.
+ *
+ * The owner overruled the canned table: a greeting answered from a table is the product talking, not
+ * her, and a person notices by the third night. Greetings, thanks, ok, laughter, goodnights and
+ * "how are you" now go to the model with the persona layer every single time. The table stays for
+ * mechanical answers only - an exact repeat of a question whose answer cannot change - and holds
+ * nothing a person says to another person.
+ */
+const REPLIES: Record<string, string> = {};
 
 /** Aggressive normalization: diacritics, tatweel, letter variants, punctuation. */
 export function normalizeQuickReply(text: string): string {
@@ -65,6 +42,7 @@ export function normalizeQuickReply(text: string): string {
 
 /** True for short chit-chat-like messages worth remembering verbatim. */
 export function isQuickReplyCandidate(text: string): boolean {
+  if (isConversationalMessage(text)) return false;
   const normalized = normalizeQuickReply(text);
   if (!normalized || normalized.length > QUICK_REPLY_MAX_QUESTION_LENGTH) return false;
   // Real work requests are longer, imperative, or contain search markers.
@@ -74,7 +52,27 @@ export function isQuickReplyCandidate(text: string): boolean {
   return true;
 }
 
+/**
+ * The messages that are a person talking, not a question with a fixed answer.
+ *
+ * Matched against the normalized form (no diacritics, punctuation, or ة/أ/ى variants), so it is a
+ * plain whole-message match. This exists as a rule rather than as an empty table so that a greeting
+ * can never be re-added to the table later without failing this test: the refusal is structural.
+ */
+const CONVERSATIONAL =
+  /^(?:السلام عليكم|سلام عليكم|سلام|مساء الخير|مساء النور|مساء الفل|مساء الورد|صباح الخير|صباح النور|صباح الفل|صباح الورد|اهلا|اهلا وسهلا|اهلين|هلا|مرحبا|هاي|ازيك|ازي حالك|ازيك عامل ايه|عامل ايه|عامله ايه|ايه الاخبار|الاخبار ايه|اخبارك|كيف حالك|كيفك|تصبح علي خير|تصبحي علي خير|يلا انام|انا هنام|تصبح علي خير يا سولينا|شكرا|شكرا لك|شكرا جدا|متشكر|متشكره|العفو|تمام|ماشي|اوكي|اوك|حاضر|ههه+|hi|hello|hey|thanks|thank you|ok|okay|good night|good morning|bye)$/iu;
+
+/** Her name is not part of the message: «صباح الخير يا سولينا» is the same greeting. */
+const HER_NAME = /(?:^|\s)(?:يا\s+)?(?:سولينا|سولي|solina)(?=\s|$)/gu;
+
+export function isConversationalMessage(text: string): boolean {
+  const normalized = normalizeQuickReply(text).replace(HER_NAME, " ").replace(/\s+/g, " ").trim();
+  if (!normalized) return false;
+  return CONVERSATIONAL.test(normalized);
+}
+
 export function lookupStaticQuickReply(text: string): string | null {
+  if (isConversationalMessage(text)) return null;
   const normalized = normalizeQuickReply(text);
   if (!normalized) return null;
   return REPLIES[normalized] ?? null;
@@ -96,6 +94,9 @@ export async function lookupQuickReply(
 ): Promise<QuickReplyLookupResult> {
   const staticReply = lookupStaticQuickReply(text);
   if (staticReply) return { reply: staticReply, source: "static" };
+  // A stored answer to a greeting is still a canned greeting, so the refusal has to sit here too:
+  // rows written under an older version would otherwise replay a reply she never said this time.
+  if (isConversationalMessage(text)) return { reply: null, source: null };
   if (!userId) return { reply: null, source: null };
   try {
     const { data, error } = await supabase.rpc("suly_quick_reply_lookup", {

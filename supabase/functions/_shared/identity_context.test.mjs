@@ -4,7 +4,6 @@ import {
   buildSulyIdentityContext,
   COMPANY_ANSWER_TEXT,
   CREATOR_ANSWER_TEXT,
-  getGreetingAnswer,
   getIdentityAnswer,
   getSulyProductAnswer,
   IDENTITY_ANSWER_TEXT,
@@ -28,18 +27,6 @@ test("she knows her own name and is not one of the company's products", () => {
   assert.ok(context.systemPrompt.includes("لا تصفي نفسك كتطبيق"));
   assert.ok(context.systemPrompt.includes("رفيق"));
   assert.equal(context.systemPrompt.includes("أنت SULY"), false);
-});
-
-test("a greeting on its own gets a greeting, and a request is never swallowed", () => {
-  assert.ok(getGreetingAnswer("سولينا مساء الخير عاملة ايه الاخبار", 20)?.includes("مساء النور"));
-  assert.ok(getGreetingAnswer("مساء الخير", 20)?.includes("مساء النور"));
-  assert.ok(getGreetingAnswer("صباح الخير يا سولينا", 9)?.includes("صباح النور"));
-  assert.ok(getGreetingAnswer("ازيك", 9)?.includes("الحمد لله"));
-  assert.ok(getGreetingAnswer("السلام عليكم", 9));
-  assert.equal(getGreetingAnswer("مساء الخير، ابعت إيميل لسامي", 20), null);
-  assert.equal(getGreetingAnswer("سولينا اعملي جدول مذاكرة", 20), null);
-  assert.equal(getGreetingAnswer("من أنت؟", 20), null);
-  assert.equal(getGreetingAnswer("اقرأ آخر إيميل في الجيميل", 20), null);
 });
 
 test("Agent guidance reflects the actual execution mode", () => {

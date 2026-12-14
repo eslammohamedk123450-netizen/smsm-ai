@@ -101,9 +101,12 @@ export function assistantAnswer(profile: CompanyProfile = COMPANY_PROFILE): stri
 
 /** Who made it, when that is the question. */
 export function creatorAnswer(profile: CompanyProfile = COMPANY_PROFILE): string {
-  // His full name, not the first word of it: "who made you" is the one question whose answer is the
-  // person, and a persona pass that shortened it to «إسلام» dropped the name he put in his product.
-  return `اتعملت في ${profile.companyName}، والمؤسس ${profile.founderName}. الشركة بدأت سنة ${profile.founded}.`;
+  // Two names, the form he asked to be shown as (montage test videos, 5 Dec: «اسلام محمد»), and the
+  // same form companyAnswer already uses. The three-part name is a record, not an answer, and the
+  // persona rules forbid reciting it; the first name alone was a guess no one made. This used to
+  // carry the full name on the argument that shortening it "dropped the name he put in his product" -
+  // the name he put there is the two-part one.
+  return `اتعملت في ${profile.companyName}، والمؤسس ${firstTwoNamesOf(profile.founderName)}. الشركة بدأت سنة ${profile.founded}.`;
 }
 
 /**
