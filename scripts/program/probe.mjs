@@ -178,7 +178,7 @@ const probes = [
       });
       return {
         ok: available > 0,
-        detail: `${data.families.length} families, ${total} skills, ${available} available | ${per.join(", ")}`,
+        detail: `${data.families.length} families, ${total} skills, catalog says ${available} available (the catalog under-counts connected accounts - H9) | ${per.join(", ")}`,
       };
     },
   },
