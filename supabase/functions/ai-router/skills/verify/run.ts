@@ -25,6 +25,7 @@
 // is proving, and that family is not registered yet on the run that first proves it. The real gate
 // is written before this process exits; if the run throws instead, the gate it found is put back.
 import { ALL_CATALOG_ONLY, ALL_SKILLS } from "../all.ts";
+import { guardGateFile, refuseAnonymousTests } from "./gate_guard.ts";
 import {
   GATE_VERSION,
   INFRA_TEST_PREFIX,
@@ -173,10 +174,17 @@ function committedGate(): GateFile | null {
   }
 }
 
+const previousGate = Deno.readTextFileSync(GATE_FILE);
+// Every exit below goes through this: the placeholder gate on disk must not outlive the run.
+const gateFile = guardGateFile(GATE_FILE.pathname, previousGate, {
+  write: (path, source) => Deno.writeTextFileSync(path, source),
+  exit: (code) => Deno.exit(code),
+});
+
 const files = testFiles();
 if (files.length === 0) {
   console.error("no test files under skills/tests/ - refusing to write a gate with nothing proven");
-  Deno.exit(2);
+  gateFile.finish(2);
 }
 
 const ids = ALL_SKILLS.map((skill) => skill.id);
@@ -196,7 +204,6 @@ function openGateSource(): string {
   return gateSource(open);
 }
 
-const previousGate = Deno.readTextFileSync(GATE_FILE);
 let cases: Case[] = [];
 let output = "";
 let code = 0;
@@ -205,7 +212,7 @@ try {
   Deno.writeTextFileSync(GATE_FILE, openGateSource());
   ({ cases, output, code, ms } = await runTests(files));
 } catch (error) {
-  Deno.writeTextFileSync(GATE_FILE, previousGate);
+  gateFile.restore();
   throw error;
 }
 
@@ -224,12 +231,7 @@ const unattributed = skillCases.filter((item) => skillIdsNamedBy(item.name, ids)
 
 // A test in `tests/` must name the skill it proves: there is no other reason for it to exist.
 const anonymous = unattributed.filter((item) => skillRelative(item.file).startsWith("tests/"));
-if (anonymous.length > 0) {
-  console.error("these tests name no skill, so they prove nothing about one:");
-  for (const item of anonymous) console.error(`  - ${item.name}`);
-  console.error('name a test after the skill it proves: "<skill.id>: <what it proves>"');
-  Deno.exit(2);
-}
+if (anonymous.length > 0) refuseAnonymousTests(anonymous.map((item) => item.name), gateFile);
 
 // A lane's own test file may also carry family-level tests. They register no skill, but they are
 // still proof: if one fails, the run proved nothing and every skill is refused as infra_failed.
@@ -334,7 +336,7 @@ const queue = [...ALL_SKILLS.filter((skill) => !verified.some((entry) => entry.i
 
 if (checkOnly) {
   // --check writes nothing: put the gate it found back before it answers.
-  Deno.writeTextFileSync(GATE_FILE, previousGate);
+  gateFile.restore();
   const committed = committedGate();
   const same = committed !== null &&
     JSON.stringify(committed.verified.map((entry) => [entry.id, entry.fingerprint])) ===
@@ -354,13 +356,13 @@ if (checkOnly) {
     for (const entry of committed?.verified ?? []) {
       if (!verified.some((item) => item.id === entry.id)) console.log(`  - ${entry.id} is no longer registered`);
     }
-    Deno.exit(1);
+    gateFile.finish(1);
   }
   console.log("committed gate matches: every registered skill is still the code that was tested");
   if (refused.length > 0) console.log(`${refused.length} skill(s) are refused in this gate; that is recorded in the gate and in VERIFY.md, not drift`);
   // --check answers one question: does the committed gate match a fresh run? A refusal is a state
   // the gate records, not drift, so it does not fail the check.
-  Deno.exit(0);
+  gateFile.finish(0);
 }
 
 Deno.writeTextFileSync(REPORT_FILE, report.join("\n") + "\n");
@@ -392,6 +394,7 @@ Deno.writeTextFileSync(
 // possible. A hard kill between the bootstrap write and this line leaves it behind; `--check` and
 // skills_verify.ts both flag such a gate, and `git status` shows the generated file modified.
 Deno.writeTextFileSync(GATE_FILE, gateSource(gate));
+gateFile.settle();
 
 console.log(output.trimEnd());
 console.log("");
@@ -401,4 +404,4 @@ for (const entry of refused) {
 }
 console.log(`wrote ${GATE_FILE.pathname}, VERIFY.md, QUEUE.md`);
 
-Deno.exit(failedTests.length > 0 || refused.length > 0 ? 1 : 0);
+gateFile.finish(failedTests.length > 0 || refused.length > 0 ? 1 : 0);

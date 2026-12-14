@@ -45,7 +45,11 @@ function fakeCtx(capture: { system?: string; user?: string; uploads: Array<{ fil
 // 1. Registry and the gate behind it
 check("registry has callable skills", SKILLS.length >= 20, `count=${SKILLS.length}`);
 check("skill ids are unique", new Set(SKILLS.map((s) => s.id)).size === SKILLS.length);
-check("catalog lists the unported ones", CATALOG_ONLY.length >= 2, `count=${CATALOG_ONLY.length}`);
+// The catalogued-only list is empty on purpose. 7f67ea8c (13 Dec) removed the four skills that
+// pointed at workers this platform does not have: a catalogued row promises work nothing here can
+// do, which is worse than the row being absent. If one is added back this fails, and the person
+// adding it has to name the worker it waits for instead of quietly re-enabling the promise.
+check("catalog holds no unported skills, as decided in 7f67ea8c", CATALOG_ONLY.length === 0, `count=${CATALOG_ONLY.length}`);
 check("catalog marks them needs_adaptation", CATALOG_ONLY.every((s) => s.status === "needs_adaptation"));
 check("planner surface excludes catalog-only", !skillAgentTools().some((t) => CATALOG_ONLY.some((s) => s.id === t.name)));
 check("planner surface excludes blocked skills", BLOCKED.every((entry) => !skillAgentTools().some((t) => t.name === entry.skill.id)));
@@ -172,7 +176,17 @@ check("catalog rows carry provenance", skillCatalog().every((row) => typeof row.
   const tools = skillAgentTools();
   const word = tools.find((t) => t.name === "document.word");
   check("tool surface has a schema for each skill", tools.every((t) => !!t.inputSchema && (t.inputSchema as any).type === "object"));
-  check("document.word schema requires title and content", JSON.stringify((word?.inputSchema as any)?.required) === '["title","content"]');
+  // 99511247 (14 Dec) made the title optional on purpose: «اعمل ملف نصي فيه 3 سطور» used to come
+  // back as a question about the file's name. The content is still the one thing the skill cannot
+  // invent. Both halves are asserted, because either one reversed changes what the person is asked
+  // for: a title required again, or a content that stops being required.
+  const wordRequired = JSON.stringify((word?.inputSchema as any)?.required);
+  check("document.word requires the content and not the title, as decided in 99511247", wordRequired === '["content"]', wordRequired ?? "missing");
+  check(
+    "document.word still promises the name it uses when no title is given",
+    String((word?.inputSchema as any)?.properties?.title?.description ?? "").includes("ملف"),
+    "the title prop must keep the default-name sentence",
+  );
   // Only a skill that changes something outside this app carries an approval step, and every one
   // of those does: the loop must stop before it, never after.
   check(
