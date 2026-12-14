@@ -1,5 +1,8 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+// `?bundle` on purpose: esm.sh serves the whole supabase-js dependency graph as one module, so a
+// cold start pays one download instead of walking ~30 separate module fetches before the first line
+// of our own code runs. That walk is what a 73s first call looked like.
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1?bundle&target=denonext";
 import { handleCorsPreflight, withCors } from "../_shared/cors.ts";
 import { handleCompanyRequest } from "../_shared/company/handler.ts";
 import type { DepartmentRunner } from "../_shared/company/handler.ts";
