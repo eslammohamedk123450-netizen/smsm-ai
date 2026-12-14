@@ -282,11 +282,11 @@ worst experience of the night and the purest form of the thing he is angry about
     ممكن يكون فيه كلمة سر").
   - `execute('fs.read', '/etc/passwd')` outside the allowed roots → refused with «المسار ده برّه الأماكن
     المسموح بيها: /etc/passwd».
-- **Defect found by that probe, not yet fixed:** `classify('fs.read', {path: '/etc/passwd'})` answers
-  `auto`, because the path check lives only in `execute`. The execution is still refused, so nothing
-  is exposed, but the layer that decides whether to ask a person says "no need to ask" about a path
-  that can never be read. Repro: `node -e "import('./bridge/lib/exec.mjs').then(m=>console.log(m.classify('fs.read',{path:'/etc/passwd'},m.loadPolicy(m.DEFAULT_POLICY))))"`.
-  Owner: Windows PC lane. Fix: resolve the path and refuse out-of-root reads in `classify` too.
+- **The defect this office found at 04:09 was fixed the same night.** `classify('fs.read',
+  {path: '/etc/passwd'})` used to answer `auto`; it now answers `refuse` with «المسار ده برّه الأماكن
+  المسموح بيها», and `execute` refuses as well. EVIDENCE C1b: re-ran the same probe at 06:08 ·
+  program office → `refuse`, and the bridge's own tests still pass 7/7. The sweep now carries this as a
+  regression guard, so if it ever answers `auto` again the table goes REGRESSED.
 - Closes with: one read, one refused write, one approved command — all on his machine.
 
 **C2 · The phone**
@@ -603,7 +603,7 @@ failed, in this table, not in a message.
 | B3 | OPEN | 14 Dec 04:20 | program office | no probe yet | 14 Dec 08:20 |
 | B4 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
 | B5 | OPEN | 14 Dec 04:20 | program office | needs certificates | 14 Dec 08:20 |
-| C1 | CLAIMED (policy VERIFIED, defect logged) | 14 Dec 04:09 | program office | secrets-read and write need approval; out-of-root read refused at execute; classify says auto | 14 Dec 08:20 |
+| C1 | CLAIMED (policy VERIFIED, defect found and fixed) | 14 Dec 06:08 | program office | approval rules hold; out-of-root read refused by classify and execute; tests 7/7 | 14 Dec 08:20 |
 | C2 | OPEN | 14 Dec 04:20 | program office | no lane | 14 Dec 08:20 |
 | C3 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
 | D1 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
@@ -645,19 +645,19 @@ pairing code, and reports whether a desktop build exists at all. Nothing in it r
 
 ```
 node scripts/program/probe.mjs
-sweep 2026-12-14T02:09:46Z
-PASS    A9      every site page is served — 15 pages served (2309ms)
-PASS    B1      the installers' files and runtimes resolve — 8 files resolve (442ms)
-PASS    B1-run  the bridge starts and reaches the relay — pairing code TJL6-EGBM offered at
-                https://solina.suly.cloud/connect (30004ms)
-PASS    E1      the company code and its page exist — company code present, page served (229ms)
-ABSENT  B2      a desktop app exists in the repo — no desktop packaging in the repo (0ms)
-PASS    A1      the Telegram door is alive and wired — @solinassistantbot alive, webhook 0 pending,
-                no last error (955ms)
-PASS    E1-deploy every deployed function is ACTIVE — 23 functions ACTIVE, ai-router v324 (96ms)
-PASS    C1-policy the bridge asks before it changes anything, and refuses outside its folders —
-                approval rules hold; outside read refused (classify still says auto — known defect) (4ms)
-PASS    C1-tests the bridge's own tests still pass — pass 7, fail 0 (698ms)
+PASS    A9      every site page is served — 17 pages served (643ms)
+PASS    B1      the installers' files and runtimes resolve — 8 files resolve (301ms)
+PASS    B1-run  the bridge starts and reaches the relay — pairing code NW44-TDCV offered at https://solina.suly.cloud/connect (30004ms)
+PASS    E1      the company code and its page exist — company code present, page served (38ms)
+ABSENT  B2      a desktop app exists in the repo (report only) — no desktop packaging in the repo (0ms)
+PASS    A1      the Telegram door is alive and wired — @solinassistantbot alive, webhook 0 pending, no last error (958ms)
+PASS    A3      the skills catalog answers, and how much of it is usable — 30 families, 180 skills, catalog says 104 available (the catalog under-counts connected accounts - H9) | gmail 0/22, github 0/26, research 0/1, calendar 0/11, drive 0/8, supabase 0/2, cloudflare 0/3 (274ms)
+PASS    E1-deploy every deployed function is ACTIVE — 24 functions ACTIVE, ai-router v332 (193ms)
+ABSENT  deploy  the publish pipeline on release/v1 (report only) — RED - Deploy SULY Production null on 998a719 at 2026-12-14T04:08:28Z (339ms)
+PASS    C1-policy the bridge asks before it changes anything, and refuses outside its folders — approval rules hold; an out-of-root read is refused by classify itself (refuse) and by execute (3ms)
+PASS    C1-tests the bridge's own tests still pass — pass 7, fail 0 (702ms)
+
+all probes passed
 ```
 
 The probes that need a person — a signed-in page, a real message, his machine — are listed as OPEN
@@ -730,9 +730,8 @@ lead the morning report:
 
 ## 6. Defects this office found by exercising the thing
 
-1. **`classify` disagrees with `execute` on a path outside the allowed folders** (C1). The read is
-   refused at execution, so nothing is exposed; the deciding layer still answers `auto`. Owner:
-   Windows PC lane. Repro is in C1.
+1. ~~**`classify` disagrees with `execute` on a path outside the allowed folders** (C1).~~ **Fixed
+   14 Dec, verified 06:08**: `classify` now refuses an out-of-root read itself, and the sweep guards it.
 2. **`docs/architecture/virtual-company.md` says nothing is deployed** while `company` runs at v18 and
    `/company/` serves. A reader would believe the opposite of the truth. Owner: virtual company surface.
 3. **Two of the three Supabase tokens in the vault cannot read the project** (`projects_read` missing).
@@ -812,4 +811,6 @@ and the running system says another, which is the same failure he is angry about
   is "Test SULY identity and Agent mode guidance" and the cause is five stale assertions in
   `supabase/functions/_shared/identity_context.test.mjs` that expect text the prompt no longer carries
   («زر «وكيل»», «إسلام محمد»). Code and test disagree; whichever is right, the gate stays red until one
-  of them moves. Owner: chat skills and content, with the deploy lane for the run.
+  of them moves. Owner: chat skills and content, with the deploy lane for the run. A new run on 998a719
+  started at 04:08Z while this was being written; the sweep now reports the branch's latest run as RED
+  or GREEN so the morning report does not have to guess.

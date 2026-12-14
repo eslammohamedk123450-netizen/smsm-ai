@@ -15,6 +15,7 @@ import { dirname, join } from "node:path";
 
 const HOME = process.env.HOME ?? "";
 const TOKENS = {
+  github: join(HOME, ".vault/github-personal-access-token-instinct-push-repo-scope-e0d685/password"),
   telegram: join(HOME, ".vault/smsm-ai-telegram-bot-token-33996f/password"),
   supabase: join(HOME, ".vault/supabase-personal-access-token-instinct-auth-config-f62038/password"),
 };
@@ -58,6 +59,7 @@ async function status(url, opts = {}) {
 const PAGES = [
   "/", "/company/", "/skills/", "/tasks/", "/work/", "/worklog/", "/account/", "/people/",
   "/invites/", "/vault/", "/memory/", "/goals/", "/connect/", "/connections/", "/contributions/",
+  "/corner/", "/learn/",
 ];
 
 const probes = [
@@ -202,30 +204,54 @@ const probes = [
     },
   },
   {
+    id: "deploy",
+    name: "the publish pipeline on release/v1 (report only)",
+    async run() {
+      const gh = await token("github");
+      if (!gh) return { ok: false, skip: true, reportOnly: true, detail: "no GitHub token available to this office" };
+      const res = await fetch("https://api.github.com/repos/eslammohamedk123450-netizen/smsm-ai/actions/runs?branch=release/v1&per_page=1", {
+        headers: { Authorization: `Bearer ${gh}`, Accept: "application/vnd.github+json" },
+      });
+      if (!res.ok) return { ok: false, reportOnly: true, detail: `Actions API ${res.status}` };
+      const run = (await res.json()).workflow_runs?.[0];
+      if (!run) return { ok: false, reportOnly: true, detail: "no runs" };
+      const green = run.conclusion === "success";
+      return {
+        ok: green,
+        reportOnly: true,
+        detail: `${green ? "GREEN" : "RED"} - ${run.name} ${run.conclusion} on ${run.head_sha.slice(0, 7)} at ${run.created_at}`,
+      };
+    },
+  },
+  {
     id: "C1-policy",
     name: "the bridge asks before it changes anything, and refuses outside its folders",
     async run() {
       const { classify, loadPolicy, DEFAULT_POLICY, execute } = await import(join(REPO, "bridge", "lib", "exec.mjs"));
       const policy = loadPolicy(DEFAULT_POLICY);
+      const HOME_DIR = process.env.HOME ?? "/home/sandbox";
       const expect = [
         ["shell.run", { command: "ls" }, "approval"],
-        ["fs.write", { path: "/tmp/x", content: "x" }, "approval"],
-        ["fs.read", { path: "/home/x/.env" }, "approval"],
-        ["fs.read", { path: "/home/x/notes.txt" }, "auto"],
+        ["fs.write", { path: `${HOME_DIR}/x.txt`, content: "x" }, "approval"],
+        ["fs.read", { path: `${HOME_DIR}/.env` }, "approval"],
+        ["fs.read", { path: `${HOME_DIR}/notes.txt` }, "auto"],
+        // the defect this office found at 04:09, fixed the same night: an out-of-root read is refused
+        // by classify itself, not only by execute.
+        ["fs.read", { path: "/etc/passwd" }, "refuse"],
       ];
       const wrong = [];
       for (const [action, args, want] of expect) {
-        const got = classify(action, args, policy).decision;
+        const got = (await classify(action, args, policy)).decision;
         if (got !== want) wrong.push(`${action} ${args.path ?? args.command}: ${got} not ${want}`);
       }
       const outside = await execute("fs.read", { path: "/etc/passwd" }, policy);
       if (outside?.status !== "error") wrong.push("a read outside the allowed folders was not refused");
-      const classifiedOutside = classify("fs.read", { path: "/etc/passwd" }, policy).decision;
+      const classifiedOutside = (await classify("fs.read", { path: "/etc/passwd" }, policy)).decision;
       return {
         ok: wrong.length === 0,
         detail: wrong.length
           ? wrong.join("; ")
-          : `approval rules hold; outside read refused (classify still says ${classifiedOutside} — known defect, C1)`,
+          : `approval rules hold; an out-of-root read is refused by classify itself (${classifiedOutside}) and by execute`,
       };
     },
   },
