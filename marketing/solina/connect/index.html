@@ -184,6 +184,13 @@
     <button class="primary" id="connectBtn"
       data-ar="اربط الجهاز ده" data-en="Connect this computer">اربط الجهاز ده</button>
     <div class="state" id="stateLine"></div>
+    <div id="signInNote" class="hidden" style="margin-top:10px">
+      <a class="primary" id="signInLink" href="https://solina.suly.cloud/" target="_blank" rel="noopener"
+         data-ar="سجّل دخول بجوجل" data-en="Sign in with Google">سجّل دخول بجوجل</a>
+      <div style="color:var(--muted);font-size:12.5px;line-height:1.6;margin-top:6px"
+           data-ar="الجهاز بيتربط بحسابك، فمحتاج تسجّل دخول الأول في تاب جديد وترجع هنا بنفس الكود."
+           data-en="The machine attaches to your account, so sign in first in a new tab and come back to this page with the same code.">الجهاز بيتربط بحسابك، فمحتاج تسجّل دخول الأول في تاب جديد وترجع هنا بنفس الكود.</div>
+    </div>
   </div>
 
   <div id="doneView" class="hidden">
@@ -300,6 +307,13 @@
     setTimeout(() => { polling = false; startPolling(); }, 2000);
   }
 
+  // No session in this browser means the button below cannot work, and the person would be
+  // told to "sign in from the app" with no way to get there. Show the way in from the start.
+  function refreshSignIn() {
+    $("signInNote").classList.toggle("hidden", Boolean(sessionToken()));
+  }
+  refreshSignIn();
+
   if (code.length === 9) startPolling();
   else say("حط الكود اللي البرنامج طلعه فوق.", null);
 
@@ -324,7 +338,8 @@
     say("بيتم الربط…", null);
     const token = sessionToken();
     if (!token) {
-      say("سجّل دخول بحسابك الأول من التطبيق، وبعدين ارجع للصفحة دي.", "err");
+      refreshSignIn();
+      say("محتاج تسجّل دخول الأول عشان الجهاز يتربط بحسابك. دوس «سجّل دخول بجوجل»، وبعدها ارجع هنا وادوس الزرار تاني.", "err");
       $("connectBtn").disabled = false;
       return;
     }
