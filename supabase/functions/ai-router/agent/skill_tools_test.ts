@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { chatSkillsIndex, FAMILY_OFFERS, FAMILY_SUMMARY, FREE_SKILLS, MEDIA_SKILLS, OFFERED_SKILLS, freeSkillIds, mediaSkillIntents, offeredSkillIds, plannerSkillTools, SKILL_STEP_LABELS } from "./skill_tools.ts";
+import { chatSkillsIndex, FAMILY_OFFERS, opensFamilyDoor, FAMILY_SUMMARY, FREE_SKILLS, MEDIA_SKILLS, OFFERED_SKILLS, freeSkillIds, mediaSkillIntents, offeredSkillIds, plannerSkillTools, SKILL_STEP_LABELS } from "./skill_tools.ts";
 import { isSkillTool, getSkill } from "../skills/registry.ts";
 
 const names = (text: string) => plannerSkillTools(text).map((tool) => tool.name);
@@ -235,4 +235,17 @@ Deno.test("an invite or a contribution ask opens its own family and nothing else
   const offered = names("اعمل لي دعوة لصاحبي أحمد");
   assertEquals(offered.filter((name) => name.startsWith("invites.")).length, 2, "only the two reads exist");
   assertEquals(offered.includes("invites.create"), false);
+});
+
+Deno.test("skill_tools: the door words open a family, a bare link does not", () => {
+  // The two sentences the rule exists for: one contributes, one orders the company to send a link.
+  assert(opensFamilyDoor("ساهم بيه https://raw.githubusercontent.com/eslam/skills/main/skills/hello.md"));
+  assert(opensFamilyDoor("ابعت اللينك ده لشركتي https://example.com/x"));
+  // Curiosity with a link and no door word keeps the page-read route.
+  assertEquals(opensFamilyDoor("https://openai.com/news"), false);
+  // «لخص» is the study family's door word, so this is true, and it is the case that made the rule
+  // need a second half: pre_route keeps the page read when the sentence asks for the page itself.
+  // That half is asserted in pre_route_test.ts, where the route is what is being decided.
+  assertEquals(opensFamilyDoor("لخص لي https://openai.com/news"), true);
+  assertEquals(opensFamilyDoor(""), false);
 });

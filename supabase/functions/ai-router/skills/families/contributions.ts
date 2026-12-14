@@ -5,12 +5,12 @@
 // a test before the skill is used. `skill_contributions` is the record he reads: the
 // link, what was found, and what the proof decided.
 //
-// Both skills read. Submitting a link is not here because there is nothing to submit
-// to yet: the page posts to `functions/v1/contributions`, and that function is not
-// deployed on this project (a POST to it answers 404 NOT_FOUND), so a chat skill that
-// offered to read a link would be a promise the backend cannot keep. When the
-// function is deployed, the write belongs here beside these two, through the same
-// card every other write goes through.
+// Two of them read, and one submits. The submit was absent while
+// `functions/v1/contributions` answered 404; it answers now (a POST without a token is 401, not 404),
+// so the write belongs here beside them, through the same card every other write goes through. The
+// skill does none of the function's work: it carries the person's own token, posts the link, and
+// reports the sentence the function returned - the reading, the host allow-list, the 256 KB cap, the
+// hash and the duplicate check all stay in the one place that already has them.
 //
 // `suly_contributions_mine()` reads `auth.uid()`, and the router holds the service
 // role rather than the person's token, so this family reads the rows directly with
@@ -143,6 +143,75 @@ export const CONTRIBUTION_SKILLS: SkillSpec[] = [
       if (error) return fail("مقدرتش أقرأ مساهمات الناس دلوقتي. جرّب تاني بعد شوية.", "contributions_unavailable");
       const rows = (Array.isArray(data) ? data : []) as ContributionRow[];
       return { ok: true, text: contributionsCommunityText(rows), data: { contributions: rows } };
+    },
+  },
+  {
+    id: "contributions.add",
+    title: "ساهم بلينك",
+    family: CONTRIBUTIONS_FAMILY,
+    description:
+      "ابعت لينك GitHub فيه مهارة كتبها المستخدم لدالة المساهمات، فتقراه وتحفظه مسودة وترجّع اسم المهارة وحجم الملف. استخدمها لما يبعت لينك ويقول «ساهم بيه» أو «ضيف ده» أو «خد اللينك ده».",
+    runner: "llm",
+    effect: "write",
+    tier: "approve",
+    requiresApproval: true,
+    props: {
+      link: { type: "string", description: "اللينك زي ما المستخدم بعته بالظبط، من غير أي تعديل ولا اختصار" },
+    },
+    required: ["link"],
+    source: "native: supabase/functions/contributions/index.ts",
+    status: "native",
+    needs: ["functions/v1/contributions deployed and answering 401 without a token"],
+    run: async (input, ctx): Promise<SkillResult> => {
+      const link = clean(input.link);
+      if (!link) return fail("مش شايف لينك في رسالتك. ابعته وأنا أقراه.", "missing_link");
+      // The function authenticates the person, not the platform: the row it writes is stamped with
+      // whoever the token belongs to. A skill holding the service role cannot stand in for him, so
+      // without his own token this refuses rather than writing as somebody else.
+      const token = String(ctx.userJwt ?? "").trim();
+      if (!token) {
+        return fail("الجلسة مش معايا دلوقتي، فمش هبعت حاجة باسمك. اعمل تسجيل دخول تاني وجرّب.", "no_session");
+      }
+      const base = String(Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
+      if (!base) return fail("مش قادر أوصل لدالة المساهمات دلوقتي. جرّب تاني بعد شوية.", "not_configured");
+      const anon = String(Deno.env.get("SUPABASE_ANON_KEY") ?? "");
+      const doFetch = ctx.httpFetch ?? fetch;
+      let response: Response;
+      try {
+        response = await doFetch(`${base}/functions/v1/contributions`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${token}`,
+            ...(anon ? { "apikey": anon } : {}),
+          },
+          body: JSON.stringify({ action: "draft", link }),
+        });
+      } catch {
+        return fail("مش قادر أوصل لدالة المساهمات دلوقتي. جرّب تاني بعد شوية.", "unreachable");
+      }
+      const body = await response.json().catch(() => ({})) as Record<string, unknown>;
+      const refusal = (body.refusal ?? null) as { code?: string; message?: string; candidates?: unknown } | null;
+      if (body.ok !== true) {
+        const message = clean(refusal?.message) || "مش قادر أحفظ المساهمة دلوقتي. جرّب تاني بعد شوية.";
+        const candidates = Array.isArray(refusal?.candidates)
+          ? (refusal?.candidates as Array<Record<string, unknown>>)
+          : [];
+        if (candidates.length > 0) {
+          // A repo or a folder is a listing, not a contribution: he picks the file, and nothing is
+          // stored until he does. The list is the function's own, not one this skill invented.
+          const lines = candidates.slice(0, 10).map((entry, index) => `${index + 1}. ${clean(entry.path ?? entry.name)}`);
+          return { ok: true, text: `${message}\n${lines.join("\n")}`, data: { needs_file: true, candidates } };
+        }
+        return fail(message, clean(refusal?.code) || "contribution_refused");
+      }
+      const contribution = (body.contribution ?? {}) as Record<string, unknown>;
+      const message = clean(body.message) || `اتحفظت مسودة «${clean(contribution.name)}».`;
+      return {
+        ok: true,
+        text: message,
+        data: { contribution, state: clean(body.state) || "drafted" },
+      };
     },
   },
 ];

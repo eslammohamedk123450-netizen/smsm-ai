@@ -184,3 +184,23 @@ Deno.test("a real page reference still reaches the page route", () => {
   const routed = classifyPreRoute("الصفحة اللي بعتها لي مش شغالة");
   assertEquals(routed, { kind: "no_page" });
 });
+
+Deno.test("pre-route: a family's own door word beats the bare link beside it", () => {
+  const link = "https://raw.githubusercontent.com/eslam/skills/main/skills/hello.md";
+  // The words are what he actually types, and the link is the thing he is contributing.
+  assertEquals(classifyPreRoute(`ساهم بيه ${link}`, "", { familyDoor: true }), null);
+  // The same sentence with nothing else to go on is still a page to read.
+  assertEquals(classifyPreRoute(link, "", { familyDoor: false }), { kind: "link", url: link });
+  // No option passed is the old behaviour, so no other caller changes shape.
+  assertEquals(classifyPreRoute(link), { kind: "link", url: link });
+  // «لخص» is the study family's word, but the ask is the page itself, so the page still wins.
+  assertEquals(classifyPreRoute(`لخص لي ${link}`, "", { familyDoor: true }), { kind: "link", url: link });
+});
+
+Deno.test("pre-route: a file or a picture still wins over a door word", () => {
+  assertEquals(classifyPreRoute("ساهم بيه واعمل لي ملف Word بالكلام ده", "", { familyDoor: true }), {
+    kind: "document",
+    fileKind: "docx",
+  });
+  assertEquals(classifyPreRoute("اعمل لي صورة عن الشركة", "", { familyDoor: true })?.kind, "image");
+});

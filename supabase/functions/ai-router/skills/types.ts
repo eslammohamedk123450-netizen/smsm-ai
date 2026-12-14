@@ -85,6 +85,10 @@ export interface SkillContext {
   /** The person's own message for this turn, when the caller has it. A skill that has to record
    *  what an approval was for stores this, so the row carries his words rather than a summary. */
   userText?: string;
+  /** The caller's own access token, when the skill has to talk to an endpoint that authenticates the
+   *  person rather than the platform - `functions/v1/contributions` stamps its row with whoever the
+   *  token belongs to. Absent means the skill must refuse, never write as somebody else. */
+  userJwt?: string;
   /** A per-user Google access token, resolved by the caller when this person has connected the
    *  account. The skill falls back to the function's own secret, and refuses when it has neither. */
   googleAccessToken?: Partial<Record<"calendar" | "drive", string>>;

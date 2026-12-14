@@ -251,7 +251,7 @@ export const FAMILY_OFFERS: Record<string, { intent: RegExp; skills: ReadonlyArr
     // What he contributed to the product's own skills, and what the proof decided. Submitting a new
     // link is not here: `functions/v1/contributions` is not deployed, so there is nothing to send to.
     intent: /(مساهم[ةهاتي]|مساهمات|أساهم|اساهم|ساهم|contribut)/iu,
-    skills: ["contributions.mine", "contributions.community"],
+    skills: ["contributions.mine", "contributions.community", "contributions.add"],
   },
 };
 
@@ -264,6 +264,21 @@ export const FAMILY_OFFERS: Record<string, { intent: RegExp; skills: ReadonlyArr
  */
 export function turnFeatureFor(text: string): string | null {
   return featureFor(text, FAMILY_OFFERS);
+}
+
+/**
+ * Whether the sentence carries a family's own door words, whatever link sits inside it.
+ *
+ * A bare URL used to be enough to send a turn down the page-read route, and that was right while a
+ * link meant curiosity. It stopped being right once families take a link as their input: «ساهم بيه»
+ * with a GitHub link is a contribution, not a page to summarise, and «ابعت اللينك ده لشركتي» is an
+ * order to the company. The door words are the test, so a link on its own keeps the page read, and
+ * a turn that opens a door can still read the page inside the skill that wants it.
+ */
+export function opensFamilyDoor(text: string): boolean {
+  const value = String(text ?? "");
+  if (!value.trim()) return false;
+  return Object.values(FAMILY_OFFERS).some((offer) => offer.intent.test(value));
 }
 
 /** Every skill a family door can open. */

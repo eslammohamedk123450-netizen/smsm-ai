@@ -102,6 +102,14 @@ const PAGE_REFERENCE = /(الصفح[ةه]\s*(دي|ده|دى|ديه)|الرابط
  */
 const MAILBOX_MENTION = /جيميل|جى ميل|جميل|بريدي|البريد|إيميلي|ايميلي|إيميل|ايميل|الايميل|الإيميل|رسائلي|\binbox\b|\bgmail\b|\be-?mail\b/iu;
 
+/**
+ * A verb that asks for the page itself: summarise it, read it, tell me what is in it. A sentence
+ * like that keeps the page-read route even when a family's door word is also in it («لخص لي اللينك
+ * ده» carries «لخص», which is the study family's word), because what the person asked for is the
+ * page, not the family's work.
+ */
+const READ_PAGE_VERB = /(لخص|تلخيص|ملخص|اقرا|اقرأ|قراءة|شوف|إيه\s*رأيك|ايه\s*رايك|summar|\bread\b|headline|عنوان\s*الخبر|اللي\s*في\s*الصفحة)/iu;
+
 /** An explicit page noun, which keeps the page route even when a mailbox is mentioned too. */
 const PAGE_NOUN = /الصفح[ةه]|المقال|الخبر|الرابط|اللينك|الموقع/iu;
 
@@ -125,10 +133,18 @@ export function lastUrlInContext(context: string): string | null {
  * the conversation's own recent turns; if there is no link there either, the answer is that there is
  * no page to read, never content.
  */
-export function classifyPreRoute(text: string, context = ""): PreRoute | null {
+export function classifyPreRoute(
+  text: string,
+  context = "",
+  options: { familyDoor?: boolean } = {},
+): PreRoute | null {
   const document = requestedDocument(text);
   if (document) return { kind: "document", fileKind: document };
   if (requestedImage(text)) return { kind: "image" };
+  // A door word in the sentence means the person is doing something with the link, not asking about
+  // the page it points at. The page read is not lost: the planner offers reading.link_summary to a
+  // turn that carries a URL, so a skill that needs the page opens it from inside the family.
+  if (options.familyDoor && !READ_PAGE_VERB.test(String(text ?? ""))) return null;
   const link = wantsLinkRead(text);
   if (link) return { kind: "link", url: link };
   if (refersToPage(text)) {

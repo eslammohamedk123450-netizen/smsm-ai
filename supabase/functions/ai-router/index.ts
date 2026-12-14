@@ -139,7 +139,7 @@ import { getAgentReservationCallCount } from "./agent/agent_budget_policy.ts";
 import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentProfile, type AgentProfile } from "./agent/agent_profiles.ts";
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput, type RegisteredTool } from "./agent/tool_registry.ts";
 import { describeRoutingConflicts, gateCapability, gateToolSurface, keepConnectorToolsAvailable, mayServeStage, orderLoadDecision } from "./agent/routing_policy.ts";
-import { chatSkillsIndex, plannerSkillTools, SKILL_STEP_LABELS, turnFeatureFor } from "./agent/skill_tools.ts";
+import { SKILL_STEP_LABELS, chatSkillsIndex, opensFamilyDoor, plannerSkillTools, turnFeatureFor } from "./agent/skill_tools.ts";
 import { stagedStreamResponse } from "./agent/staged_stream.ts";
 import { asksForHeadline, classifyPreRoute, documentFailureReply, guardPageClaims, imageUnavailableReply, lastUrlInContext, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, refersToPage, wantsLinkRead } from "./agent/pre_route.ts";
 import { imageAttemptFailedReply, runImageAttempt } from "./agent/image_attempt.ts";
@@ -1871,7 +1871,9 @@ async function handleRequest(req: Request): Promise<Response> {
   const preRouteContext = refersToPage(latestUserMessage) && !lastUrlInContext(recentTurns) && conversationId
     ? `${recentTurns}\n${await recentConversationText(supabase, conversationId, user.id)}`
     : recentTurns;
-  const preRoute = internalBrainCall ? null : classifyPreRoute(latestUserMessage, preRouteContext);
+  const preRoute = internalBrainCall
+    ? null
+    : classifyPreRoute(latestUserMessage, preRouteContext, { familyDoor: opensFamilyDoor(latestUserMessage) });
   // The catalog check for an image request lives with the image branch below, where its three
   // answers (ready / off / could not tell) are all acted on. This block used to set an
   // `imageModelActive` flag that nothing read.
@@ -4771,6 +4773,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           // The person's own message for this turn. A skill that has to record what an approval was
           // for stores this, so the row carries his words rather than a summary of them.
           userText: latestUserMessage,
+          // His own token, for a skill that must call an endpoint which authenticates the person:
+          // contributions stamps the row with whoever the token belongs to, and the service role
+          // cannot stand in for him.
+          userJwt: callerToken ?? "",
           // The client's approval envelope for this request. Only a skill that sends or changes
           // something consumes it.
           approval: {

@@ -132,12 +132,76 @@ Deno.test("contributions.community: an unreadable list is a refusal, never an em
   assert.equal(result.refused, "contributions_unavailable");
 });
 
-Deno.test("contributions.mine: the family is two reads, and a write waits for a backend that answers", () => {
-  assert.equal(CONTRIBUTION_SKILLS.length, 2);
-  for (const skill of CONTRIBUTION_SKILLS) {
-    assert.equal(skill.effect, "read", `${skill.id} must not write`);
-    assert.equal(skill.requiresApproval, undefined);
-  }
+Deno.test("contributions: two reads and one carded write, now that the backend answers", () => {
+  // The family was reads-only while `functions/v1/contributions` answered 404. It answers 401 without
+  // a token now, so the submit exists - and it is a write, which is what makes the router stop at the
+  // card before anything is sent.
+  assert.equal(CONTRIBUTION_SKILLS.length, 3);
+  const [mine, community, add] = CONTRIBUTION_SKILLS;
+  assert.equal(mine.effect, "read");
+  assert.equal(community.effect, "read");
+  assert.equal(add.id, "contributions.add");
+  assert.equal(add.effect, "write", "submitting a link changes a table, so it is a write");
+  assert.deepEqual(add.required, ["link"]);
   assert.equal(contributionsMineText([]).includes("مفيش مساهمات"), true);
   assert.equal(contributionsCommunityText([]), "مفيش مساهمات من الناس اتنشرت لسه.");
+});
+
+Deno.test("contributions.add: posts his own token and the link, and reports the function's sentence", async () => {
+  Deno.env.set("SUPABASE_URL", "https://project.supabase.co");
+  const seen: Array<{ url: string; init: RequestInit }> = [];
+  const ctx = {
+    supabase: stubClient([]),
+    userId,
+    userJwt: "his-own-token",
+    httpFetch: async (input: string | URL | Request, init?: RequestInit) => {
+      seen.push({ url: String(input), init: init ?? {} });
+      return new Response(JSON.stringify({
+        ok: true,
+        state: "drafted",
+        message: "اتحفظت مسودة «مهارة الكاش» — 1,204 بايت اتقروا من الملف.",
+        contribution: { id: "c1", name: "مهارة الكاش", state: "drafted" },
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    },
+  } as unknown as SkillContext;
+  const result = await runSkill("contributions.add", { link: "https://github.com/smsm-ai/skills/blob/main/cache.md" }, ctx);
+  assert.equal(result.ok, true);
+  assert.equal(result.text.includes("مهارة الكاش"), true);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].url.endsWith("/functions/v1/contributions"), true);
+  assert.equal(seen[0].init.method, "POST");
+  const headers = seen[0].init.headers as Record<string, string>;
+  assert.equal(headers.Authorization, "Bearer his-own-token", "the row is stamped with the person, so his token goes, not the service role");
+  assert.deepEqual(JSON.parse(String(seen[0].init.body)), { action: "draft", link: "https://github.com/smsm-ai/skills/blob/main/cache.md" });
+});
+
+Deno.test("contributions.add: no token refuses instead of writing as somebody else", async () => {
+  let called = false;
+  const ctx = {
+    supabase: stubClient([]),
+    userId,
+    httpFetch: async () => { called = true; return new Response("{}", { status: 200 }); },
+  } as unknown as SkillContext;
+  const result = await runSkill("contributions.add", { link: "https://github.com/smsm-ai/skills/blob/main/cache.md" }, ctx);
+  assert.equal(result.ok, false);
+  assert.equal(called, false, "nothing may be sent without the person's own token");
+});
+
+Deno.test("contributions.add: a repo is a listing, so it says which file to pick and stores nothing", async () => {
+  Deno.env.set("SUPABASE_URL", "https://project.supabase.co");
+  const ctx = {
+    supabase: stubClient([]),
+    userId,
+    userJwt: "his-own-token",
+    httpFetch: async () => new Response(JSON.stringify({
+      ok: false,
+      error: "pick_file",
+      refusal: { code: "pick_file", message: "اللينك ده مستودع أو فولدر. اختار الملف اللي فيه المهارة:", candidates: [{ path: "skills/cache.md" }, { path: "skills/pdf.md" }] },
+    }), { status: 400, headers: { "content-type": "application/json" } }),
+  } as unknown as SkillContext;
+  const result = await runSkill("contributions.add", { link: "https://github.com/smsm-ai/skills" }, ctx);
+  assert.equal(result.ok, true);
+  assert.equal(result.text.includes("اختار الملف"), true);
+  assert.equal(result.text.includes("skills/cache.md"), true);
+  assert.equal(result.text.includes("skills/pdf.md"), true);
 });

@@ -2379,21 +2379,20 @@ export const SKILL_GATE: GateFile = {
     },
     {
       "id": "contributions.mine",
-      "fingerprint": "bfeeb9735378a96b544cfb466593d70e90ad6b7deef12c1179188f8b7381b20f",
+      "fingerprint": "e198e5d4714b922cb83e86fe1555fe96ce81c6541a897e7ddda9197c72c3135d",
       "tests": [
         "contributions.mine: reads his own rows with the owner filter on the query",
         "contributions.mine: a failed proof carries the reason the proof gave",
-        "contributions.mine: no contributions yet is one line that says where they come from",
-        "contributions.mine: the family is two reads, and a write waits for a backend that answers"
+        "contributions.mine: no contributions yet is one line that says where they come from"
       ],
       "files": [
         "tests/contributions.test.ts"
       ],
-      "at": "2026-12-14T11:05:57.208Z"
+      "at": "2026-12-14T12:11:00.000Z"
     },
     {
       "id": "contributions.community",
-      "fingerprint": "14cf7704b878a7f4ef2e8794ef78f50f66d3fcec00f8d113fe4ccbd176a303b1",
+      "fingerprint": "edffc5cc50992d01b6cdcc6b6c453881cb1dd10e4c4f07d078bf631115acb164",
       "tests": [
         "contributions.community: shows the proven ones with their contributor and nothing private",
         "contributions.community: an unreadable list is a refusal, never an empty success"
@@ -2401,7 +2400,20 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/contributions.test.ts"
       ],
-      "at": "2026-12-14T11:05:57.208Z"
+      "at": "2026-12-14T12:11:00.000Z"
+    },
+    {
+      "id": "contributions.add",
+      "fingerprint": "83ebae7e37e52f09c5de2c6e5178d0a744423f009737ba03b9636f173546b0b0",
+      "tests": [
+        "contributions.add: posts his own token and the link, and reports the function's sentence",
+        "contributions.add: no token refuses instead of writing as somebody else",
+        "contributions.add: a repo is a listing, so it says which file to pick and stores nothing"
+      ],
+      "files": [
+        "tests/contributions.test.ts"
+      ],
+      "at": "2026-12-14T12:11:00.000Z"
     }
   ],
   "refused": []
