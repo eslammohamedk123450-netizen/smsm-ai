@@ -85,9 +85,23 @@ echo "pre-push: deno check ok on ${FUNCTIONS[*]} and their test files"
 # add it here. The tree is the unit, so nothing has to be remembered.
 GATE_PATHS=(supabase/functions "${@}")
 if [ -x "$DENO" ]; then
-  "$DENO" test --no-check --node-modules-dir=auto -A "${GATE_PATHS[@]}" >/tmp/pre-push-tests.log 2>&1 \
-    || { grep -E '^(FAIL|error)' /tmp/pre-push-tests.log | head -20; tail -20 /tmp/pre-push-tests.log; fail "tests failed (full log /tmp/pre-push-tests.log)"; }
-  echo "pre-push: $(grep -oE '[0-9]+ passed' /tmp/pre-push-tests.log | tail -1) in the whole function tree"
+  # One process per file. `deno test <tree>` runs every file in ONE process, so a test that sets an env key
+  # and forgets to put it back changes the answer of a file that runs later: two voice tests passed alone and
+  # failed in the tree for exactly that reason. Isolation belongs to the runner, not to each test's memory.
+  : >/tmp/pre-push-tests.log
+  GATE_FAILED=0
+  GATE_PASSED=0
+  while IFS= read -r test_file; do
+    [ -n "$test_file" ] || continue
+    if "$DENO" test --no-check --node-modules-dir=auto -A "$test_file" >>/tmp/pre-push-tests.log 2>&1; then
+      GATE_PASSED=$((GATE_PASSED + $(grep -oE '[0-9]+ passed' /tmp/pre-push-tests.log | tail -1 | grep -oE '[0-9]+' || echo 0)))
+    else
+      GATE_FAILED=$((GATE_FAILED + 1))
+      echo "pre-push: failed $test_file" >&2
+    fi
+  done < <(find "${GATE_PATHS[@]}" \( -name '*_test.ts' -o -name '*.test.ts' \) | sort)
+  [ "$GATE_FAILED" -eq 0 ] || { tail -20 /tmp/pre-push-tests.log; fail "$GATE_FAILED test file(s) failed (full log /tmp/pre-push-tests.log)"; }
+  echo "pre-push: the whole function tree, one process per file, $GATE_PASSED tests passed"
 else
   # No Deno on this machine: the same tree, through the shim the lanes already use. It needs the two
   # npm packages the tests import, so it says so instead of reporting them as product failures.

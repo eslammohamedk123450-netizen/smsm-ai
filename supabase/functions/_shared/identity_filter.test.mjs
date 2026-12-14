@@ -24,11 +24,17 @@ test("a clean answer is left exactly as written", () => {
 
 test("the identity card answers from one block", () => {
   assert.equal(COMPANY_PROFILE.site, "https://suly.cloud");
-  assert.ok(companyAnswer().includes(COMPANY_PROFILE.founderName));
+  // The card is one short block on purpose: the company, the year, and the founder by two names, with an
+  // invitation to ask about a service or a product. It used to read the whole profile aloud - services,
+  // products and the third name - and the answer exists to avoid exactly that. The services and products
+  // are still there to answer with, in their own blocks, which is what the next assertions check.
+  assert.ok(companyAnswer().includes("Suly Technologies"));
   assert.ok(companyAnswer().includes(String(COMPANY_PROFILE.founded)));
-  assert.ok(companyAnswer().includes(COMPANY_PROFILE.services[0]));
-  assert.ok(companyAnswer().includes(COMPANY_PROFILE.products[0].name));
+  assert.ok(companyAnswer().includes("إسلام محمد"));
+  assert.ok(!companyAnswer().includes(COMPANY_PROFILE.founderName), "the card must not read the third name aloud");
+  assert.ok(!companyAnswer().includes(COMPANY_PROFILE.services[0]), "the card must not list the services");
   assert.equal(siteAnswer(), "الموقع: https://suly.cloud");
+  assert.ok(productsBlock().includes(COMPANY_PROFILE.products[0].name), "the products still have their own block");
   assert.ok(creatorAnswer().includes("2025"));
 });
 
@@ -57,6 +63,14 @@ test("she is the person's assistant, and the company is what she knows", () => {
 });
 
 test("the owner is known in his own account, and only there", () => {
-  assert.ok(speakerBlock(COMPANY_PROFILE, { isOwner: true }).includes("مؤسس"));
+  const owner = speakerBlock(COMPANY_PROFILE, { isOwner: true });
+  // The block says he is the account holder, gives his first name, and forbids the rest: the full name is
+  // knowledge she has about him, not a name she reads back at him. The word it uses is «صاحب الحساب»; the
+  // old assertion wanted «مؤسس», which the block deliberately no longer says.
+  assert.ok(owner.includes("صاحب الحساب"));
+  assert.ok(owner.includes("الاسم الأول"));
+  assert.ok(owner.includes("ممنوع الاسم الكامل"), "the block must forbid reading the full name aloud");
+  assert.ok(owner.includes("ممنوع «يا إسلام»"), "the block must forbid opening the reply with his name");
+  // And it exists nowhere else: an account that is not his gets nothing at all.
   assert.equal(speakerBlock(COMPANY_PROFILE, { isOwner: false }), "");
 });

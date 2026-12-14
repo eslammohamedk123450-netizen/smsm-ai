@@ -84,7 +84,32 @@ function visibleText(result: SkillResult, store: Capture): string {
   ].join("\n");
 }
 
-Deno.test("media.image_generate: returns a real image file and records it in the library", async () => {
+// Every key this file sets is put back when the file finishes, because `deno test <tree>` runs every file
+// in ONE process: AGNES_API_KEY and SPEECHIFY_API_KEY were still set when the voice tests ran later in the
+// same process, and they answered with the generic sentence instead of the not-connected one. A test that
+// changes the environment owns putting it back. Under the shim each file is its own process, so this is a
+// no-op there; the gate's per-file run is the other half of the same fix.
+const TOUCHED_ENV = ["AGNES_API_KEY", "SPEECHIFY_API_KEY", "GROQ_API_KEY"];
+const ENV_BEFORE = new Map(TOUCHED_ENV.map((key) => [key, Deno.env.get(key)]));
+function restoreEnv(): void {
+  for (const [key, value] of ENV_BEFORE) {
+    if (value === undefined) Deno.env.delete(key);
+    else Deno.env.set(key, value);
+  }
+}
+/** Every test in this file restores the environment when it ends, whatever it set. */
+const denoTest = Deno.test.bind(Deno);
+function test(name: string, fn: () => void | Promise<void>): void {
+  denoTest(name, async () => {
+    try {
+      await fn();
+    } finally {
+      restoreEnv();
+    }
+  });
+}
+
+test("media.image_generate: returns a real image file and records it in the library", async () => {
   const store = capture();
   const ctx = ctxWith(store, (url, init) => {
     store.sent.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
@@ -121,7 +146,7 @@ Deno.test("media.image_generate: returns a real image file and records it in the
   }
 });
 
-Deno.test("media.image_generate: an account with no key of its own spends the platform key", async () => {
+test("media.image_generate: an account with no key of its own spends the platform key", async () => {
   const store = capture();
   const asked: string[] = [];
   const ctx: SkillContext = {
@@ -173,7 +198,7 @@ Deno.test("media.image_generate: an account with no key of its own spends the pl
   }
 });
 
-Deno.test("media.image_generate: refuses a one-word prompt without calling the provider", async () => {
+test("media.image_generate: refuses a one-word prompt without calling the provider", async () => {
   const store = capture();
   let called = 0;
   const ctx = ctxWith(store, () => {
@@ -190,7 +215,7 @@ Deno.test("media.image_generate: refuses a one-word prompt without calling the p
   assertEquals(store.uploads.length, 0);
 });
 
-Deno.test("media.image_edit: returns a changed copy and leaves the original untouched", async () => {
+test("media.image_edit: returns a changed copy and leaves the original untouched", async () => {
   const store = capture();
   const sourceBytes = Uint8Array.from(atob(PNG_B64), (c) => c.charCodeAt(0));
   const ctx = ctxWith(store, (url) => {
@@ -219,7 +244,7 @@ Deno.test("media.image_edit: returns a changed copy and leaves the original unto
   assertEquals((row.metadata as Record<string, unknown>).edited, true);
 });
 
-Deno.test("media.text_to_speech: returns audio that runs longer than zero seconds", async () => {
+test("media.text_to_speech: returns audio that runs longer than zero seconds", async () => {
   const store = capture();
   const ctx = ctxWith(store, (url, init) => {
     store.sent.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
@@ -248,7 +273,7 @@ Deno.test("media.text_to_speech: returns audio that runs longer than zero second
   assert(Number((row.metadata as Record<string, unknown>).duration_seconds) > 0);
 });
 
-Deno.test("media.transcribe: returns the Arabic words it heard, not the name of a language", async () => {
+test("media.transcribe: returns the Arabic words it heard, not the name of a language", async () => {
   const store = capture();
   const ctx = ctxWith(store, () =>
     Promise.resolve(
@@ -268,7 +293,7 @@ Deno.test("media.transcribe: returns the Arabic words it heard, not the name of 
   assertEquals((result.data as Record<string, unknown>).seconds, 10.92);
 });
 
-Deno.test("media.transcribe: refuses an answer that is only the name of a language", async () => {
+test("media.transcribe: refuses an answer that is only the name of a language", async () => {
   const store = capture();
   const ctx = ctxWith(store, () => Promise.resolve(jsonResponse({ text: "English", language: "en" })));
   Deno.env.set("GROQ_API_KEY", "test-key");
@@ -280,7 +305,7 @@ Deno.test("media.transcribe: refuses an answer that is only the name of a langua
   assertEquals(store.uploads.length, 0);
 });
 
-Deno.test("media.image_generate and media.image_edit and media.text_to_speech and media.transcribe: each spec states its family, tier and a usable description", () => {
+test("media.image_generate and media.image_edit and media.text_to_speech and media.transcribe: each spec states its family, tier and a usable description", () => {
   for (const skill of MEDIA_SKILLS) {
     assertEquals(skill.family, "media");
     assertEquals(skill.effect, "read");
