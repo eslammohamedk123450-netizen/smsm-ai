@@ -11,14 +11,13 @@ import { activationOutcomeMessage, parseActivationCommand, shouldReportActivatio
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "../_shared/feature_flags.ts";
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
 import { inviteContextFor } from "../_shared/invite_context.ts";
-import { buildSulyIdentityContext, getIdentityAnswer, getSulyProductAnswer, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
-import { answerCompanyTurn, type CompanyTier, type HisCompany } from "../_shared/company_tiers.ts";
+import { buildSulyIdentityContext, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
 import { asksForSensitivePaste, findUnrunActionClaim, sensitivePasteReply, unrunActionReply } from "../_shared/action_claims.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift, guardChatAnswer, EMPTY_ANSWER_SENTENCE } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks } from "../_shared/user_identity.ts";
 import { loadAgentPersona, loadGoalsForPrompt } from "../_shared/goals.ts";
-import { buildGoalsPrompt, buildPersonaPrompt, personaIdentityAnswer } from "../_shared/goals_context.ts";
+import { buildGoalsPrompt, buildPersonaPrompt } from "../_shared/goals_context.ts";
 import { loadSkillCostGate } from "../_shared/skill_cost_gate.ts";
 import { buildDeliveryDirective } from "../_shared/file_and_link_intent.ts";
 import { answerVaultChatQuestion, vaultChatInstruction } from "../_shared/vault_chat_context.ts";
@@ -52,7 +51,6 @@ import { buildConnectorSummaryMessages, connectorSummaryRequested, groundSummary
 import { buildPlannerIntegrationPolicy, classifyIntegrationRequest, evaluateIntegrationGate, type IntegrationKey } from "../_shared/integration_policy.ts";
 import { connectReply, freshSiteConnectLink, notConnectedTurnReply } from "../_shared/connect_link.ts";
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
-import { companyActionFor, companyFailureLine, companyStateBody, dayReport } from "../_shared/company_chat.ts";
 import { stripVoiceMarker } from "../_shared/voice_marker.ts";
 import { isVoiceTurn, voiceTurnInstruction } from "../_shared/voice_mode_prompt.ts";
 import { dropRepeatedOffer } from "../_shared/next_step_offer.ts";
@@ -72,7 +70,7 @@ import { serveAnswer } from "../_shared/served_answer.ts";
 // process that stays up; or a persistent instance if the platform sells one.
 import { buildWorkLogBlock, cairoDayLabel, readWorkLog } from "../_shared/work_log.ts";
 import { wantsVoice } from "../_shared/voice_request.ts";
-import { lookupQuickReply, storeQuickReply } from "../_shared/quick_replies_cache.ts";
+import { storeQuickReply } from "../_shared/quick_replies_cache.ts";
 import {
   buildWorkerBrief,
   clearSharedTaskMemory,
@@ -1816,83 +1814,21 @@ async function handleRequest(req: Request): Promise<Response> {
   // Feature questions remain ordinary SULY conversations. Access to private
   // resources is still enforced server-side: getFeatureContext only returns
   // resources for features activated by this authenticated user.
-  // A message that names a connected app and asks for something done to it is a task, not a question
-  // about the product. On 13 Dec «اعمل مسودة إيميل لنفسي عنوانها تجربة سولينا» was answered with the
-  // app description in 0.7s because the draft subject contained the product name, so no tool was ever
-  // offered. Detection already ran above; a connector request takes precedence over the blurb.
+  // What this router no longer does: decide what the message is about.
   //
-  // In this tree the product card answers one thing only: «إزاي أفعّل وضع الوكيل». That answer is a
-  // correction - there is no such button - so it stays where it is; the description of the products
-  // moved to the truth block, which is the one place that knows what they are called.
-  const agentModeAnswer = !internalBrainCall && !detectedToolkitRequest && trustedAttachments.length === 0
-    ? getSulyProductAnswer(latestUserMessage)
-    : null;
-  if (agentModeAnswer) {
-    return respondDeterministically(agentModeAnswer, { billing: null }, "agent_mode_answer");
-  }
-
-  // Company questions are answered from one place, and it is the one that knows whose company is
-  // whose: his company from his company record, Suly from the truth block, and a follow-up carrying
-  // the subject of the turn before it. This replaced the company card and the product card in
-  // identity_context.ts, which answered «الشركة بتاعتي اسمها ايه» with «Suly Technologies» and
-  // «سولينا من صنع مين» with رفيق's description.
-  const companyRecordAnswer = !internalBrainCall && trustedAttachments.length === 0 && !detectedToolkitRequest
-    ? await companyAnswerForTurn(supabase, user.id, conversationId, latestUserMessage)
-    : null;
-  if (companyRecordAnswer) {
-    return respondDeterministically(companyRecordAnswer, { billing: null }, "company_record");
-  }
-
-  // Same rule as the product card above: getIdentityAnswer falls through to productAnswer on a bare
-  // mention of the app's name, so a task that happens to contain that name («مسودة عنوانها تجربة
-  // سولينا») was answered with the product description instead of being run. 13 Dec, second try.
-  // A company question is not a question about the company card. «الشركة عملت ايه النهاردة؟» is the day
-  // book, and the identity answer below reads «الشركة» and answers with the founding year and the founder
-  // — which is what he got on v310, the first time this shipped. The intent is computed here so the card
-  // steps aside for it.
-  const companyIntent = !internalBrainCall && callerToken ? companyActionFor(stripVoiceMarker(latestUserMessage)) : null;
-  const identityAnswer = !internalBrainCall && !detectedToolkitRequest && trustedAttachments.length === 0 && !companyIntent
-    ? getIdentityAnswer(latestUserMessage, personaIdentityAnswer(agentPersona))
-    : null;
-  if (identityAnswer) {
-    return respondDeterministically(identityAnswer, { billing: null }, "identity_question");
-  }
-
-  // Running the company from the chat. The state read stays deterministic: it is a read, and the day
-  // book's own words are the answer, so no model can claim a desk finished when the book says held.
+  // Five gates used to answer here, before any model call, from string matching alone: the
+  // agent-mode card, the company card, the identity card (which fell through to the product card),
+  // the day book, and the quick-reply cache. Each expressed an opinion about his words - what the
+  // subject was, whose company it was, which product a three-letter substring named - and the first
+  // one to fire won, with no model and no chance to be corrected. Two of tonight's wrong answers came
+  // out of that layer in three and six seconds: a question about her answered with Rafeeq's
+  // description, and «مساء الخير» answered with the company and its products.
   //
-  // An order is NOT served here any more. It used to be, by posting his sentence straight to
-  // functions/v1/company with no card - a write that commissions work and spends his credits, with
-  // nothing shown and nothing approved. Every other write in this router stops at a preview, and the
-  // one most likely to spend cannot be the exception, so the order goes through the company family
-  // in the loop (company.order) and stops at its card. The cost is one tap.
-  const companyAction = companyIntent;
-  if (companyAction === "state" && callerToken) {
-    const companyBody = companyStateBody(null);
-    let status: number | null = null;
-    let payload: Record<string, unknown> = {};
-    try {
-      const response = await fetch(`${supabaseUrl}/functions/v1/company`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${callerToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify(companyBody),
-      });
-      status = response.status;
-      payload = asRecord(await response.json().catch(() => ({})));
-    } catch (error) {
-      console.error("company_chat_failed:", error instanceof Error ? error.message : String(error));
-    }
-    const company = asRecord(payload.company);
-    if (status === 200 && Object.keys(company).length > 0) {
-      const line = dayReport(asRecord(payload.day) as never, typeof company.name === "string" ? company.name : null);
-      return respondDeterministically(line, { billing: null }, "company_state");
-    }
-    return respondDeterministically(
-      companyFailureLine(status, typeof payload.error === "string" ? payload.error : null),
-      { billing: null },
-      "company_state_unavailable",
-    );
-  }
+  // They are gone. A greeting, a question about her, a question about his company or about Suly now
+  // reach the model with the identity block, the truth block and the four laws in front of it, and the
+  // tools it can call. What stays in this function is mechanics and refusals: the budget, the
+  // activation command, attachments, and the routes that act on a fact in the request (a document
+  // attached, a URL present) rather than on a guess about what he meant.
 
   // The deterministic pre-route, before any model chooses a tool. Two requests have one right
   // answer: a request for a downloadable file goes to the document skill, a link the person wants
@@ -2132,6 +2068,11 @@ async function handleRequest(req: Request): Promise<Response> {
     );
   }
 
+  // The vault answer gate is gone with the rest: it read his sentence to decide whether this was a
+  // question about his secrets, and answered it without a model. The vault still reaches the model as
+  // instruction (vaultChatInstruction below) and as the agent's tool path, where the steps are shown.
+
+
   // The vault, in plain chat too. A person asking about his own vault is asking about a fact the
   // server holds, so it is answered here from metadata rather than by a model that has never heard
   // of the feature. Agent mode keeps the tool path: there the agent lists it and shows its steps.
@@ -2196,16 +2137,9 @@ async function handleRequest(req: Request): Promise<Response> {
     if (vaultAnswer) return respondDeterministically(vaultAnswer, { billing: null }, "vault_chat");
   }
 
-  // quick-replies-cache: repeated chit-chat and previously answered exact
-  // questions are served with zero model calls and zero credit spend.
-  const quickReply = basicChatOnly || internalBrainCall || executionMode === "agent" || trustedAttachments.length ? { reply: null } : await lookupQuickReply(supabase, user.id, latestUserMessage);
-  if (quickReply.reply) {
-    return respondDeterministically(quickReply.reply, {
-      route: "quick_reply",
-      cache_source: quickReply.source,
-      billing: null,
-    }, "quick_reply_cache");
-  }
+  // The quick-reply cache is gone: an exact-string match is the purest form of deciding what a message
+  // is about, and it served a stored answer for a turn it had never read in context.
+
 
   latestUserMessage = originalUserInstruction;
   // Basic public chat sends the conversation directly to the selected model.
@@ -7231,84 +7165,6 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
   }
 }
 
-
-/**
- * The company answer for one turn, from his own record.
- *
- * His company comes from `companies`, Suly's from the truth block, and a follow-up («تفاصيل اكتر»)
- * inherits the subject of the previous user message. Returns null when the turn is not a company
- * question at all, which is the signal for the rest of the answer path to carry on untouched.
- */
-async function companyAnswerForTurn(
-  supabase: { from: (table: string) => unknown },
-  userId: string,
-  conversationId: string | null,
-  text: string,
-): Promise<string | null> {
-  const client = supabase as {
-    from: (table: string) => {
-      select: (columns: string) => {
-        eq: (column: string, value: unknown) => {
-          order: (column: string, options?: { ascending?: boolean }) => {
-            limit: (count: number) => Promise<{ data: Array<Record<string, unknown>> | null }>;
-          };
-        };
-      };
-    };
-  };
-  const { data: rows } = await client
-    .from("companies")
-    .select("name, field, roster")
-    .eq("user_id", userId)
-    .order("created_at", { ascending: true })
-    .limit(1);
-  const row = rows?.[0] ?? null;
-  let company: HisCompany | null = null;
-  if (row) {
-    const roster = (row.roster ?? {}) as Record<string, unknown>;
-    const departments = Array.isArray(roster.departments)
-      ? (roster.departments as Array<Record<string, unknown>>).map((entry) => String(entry.name ?? "")).filter(Boolean)
-      : [];
-    const employees = Array.isArray(roster.employees)
-      ? (roster.employees as Array<Record<string, unknown>>).map((entry) => String(entry.name ?? "")).filter(Boolean)
-      : [];
-    const person = (key: string): string | undefined => {
-      const entry = roster[key] as Record<string, unknown> | undefined;
-      return entry && typeof entry.name === "string" ? entry.name : undefined;
-    };
-    company = {
-      name: String(row.name ?? ""),
-      field: String(row.field ?? ""),
-      departments,
-      manager: person("manager"),
-      coordinator: person("coordinator"),
-      reviewer: person("reviewer"),
-      employees,
-    };
-  }
-
-  // The subject of the previous turn, so «تفاصيل اكتر» has something to be about. A turn with no
-  // conversation has no previous message, so the lookup is skipped rather than handed an empty string
-  // that would match nothing anyway and hide the difference between the two cases.
-  let previousTier: CompanyTier | null = null;
-  const previous = conversationId
-    ? (await client
-      .from("suly_messages")
-      .select("content")
-      .eq("conversation_id", conversationId)
-      .order("created_at", { ascending: false })
-      .limit(4)).data
-    : null;
-  for (const entry of previous ?? []) {
-    const content = typeof entry.content === "string" ? entry.content : "";
-    if (!content || content === text) continue;
-    const { tier } = answerCompanyTurn(content, company, null);
-    if (tier) { previousTier = tier; break; }
-  }
-
-  const { answer } = answerCompanyTurn(text, company, previousTier);
-  return answer;
-}
 
 Deno.serve(async (req: Request) => {
   try {

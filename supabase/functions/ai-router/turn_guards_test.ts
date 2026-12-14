@@ -160,26 +160,14 @@ Deno.test("wiring: a test conversation is exempt from the hourly allowance on th
   check(flag > 0 && flag < budget, "the test flag is read after the allowance is spent, so the exemption can never apply");
 });
 
-Deno.test("wiring: a connector request is not swallowed by the product description", async () => {
+Deno.test("wiring: no card answers before the connector detection, because no card answers at all", async () => {
   const text = await source();
-  const product = text.indexOf("getSulyProductAnswer(latestUserMessage)");
-  check(product > 0, "the product answer moved; this test can no longer see it");
-  const gate = text.slice(text.lastIndexOf("const agentModeAnswer", product), product);
-  check(
-    gate.includes("!detectedToolkitRequest"),
-    "a message asking for a connector action is answered with the product description instead of being run",
-  );
+  // The two tests here used to hold gates in the right order: the product card and the identity card
+  // had to check !detectedToolkitRequest so a connector request was run rather than described. Both
+  // cards are out of the chat path now, so the property is that neither exists to swallow anything.
+  for (const card of ["getSulyProductAnswer(", "getIdentityAnswer("]) {
+    check(!text.includes(card), `${card} answers a turn again, so a connector request can be described instead of run`);
+  }
   const detection = text.indexOf("const detectedConnectorRequest = ");
-  check(detection > 0 && detection < product, "the connector detection runs after the product answer, so the gate can never see it");
-});
-
-Deno.test("wiring: the identity answer does not swallow a connector request either", async () => {
-  const text = await source();
-  const at = text.indexOf("getIdentityAnswer(latestUserMessage");
-  check(at > 0, "the identity answer moved; this test can no longer see it");
-  const gate = text.slice(text.lastIndexOf("const identityAnswer", at), at);
-  check(
-    gate.includes("!detectedToolkitRequest"),
-    "a connector request is answered from the identity card, which falls through to the product description",
-  );
+  check(detection > 0, "the connector detection is gone, so a request for work has no intent at all");
 });

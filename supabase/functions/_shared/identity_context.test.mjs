@@ -1,7 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { answerCompanyTurn } from "./company_tiers.ts";
-import { COMPANY } from "./company_truth.ts";
 import {
   buildSulyIdentityContext,
   COMPANY_ANSWER_TEXT,
@@ -51,10 +49,10 @@ test("identity query and company answers are deterministic", () => {
   assert.equal(getIdentityAnswer("شركة Suly-Technologies دي بتاعة مين؟"), null);
   assert.equal(getIdentityAnswer("كلمني عن Suly-Technologies"), null);
   assert.equal(getIdentityAnswer("مين مؤسس الشركة؟"), null);
-  const sulySide = answerCompanyTurn("كلمني عن Suly-Technologies", null, null).answer ?? "";
-  assert.ok(sulySide.includes(COMPANY.name), "Suly's answer names the company");
-  assert.ok(sulySide.includes(COMPANY.founder), "and the founder");
-  assert.ok(sulySide.includes(String(COMPANY.founded)), "and the year it was founded");
+  // The company answers that used to be built here are gone from the chat path entirely, so what is
+  // asserted is the step-aside itself: this card answers nothing about a company.
+  assert.equal(getIdentityAnswer("مين مؤسس الشركة؟"), null);
+  assert.equal(getIdentityAnswer("عندي شركات ايه"), null);
   assert.ok(IDENTITY_ANSWER_TEXT.includes("أنا سولينا، مساعدتك"));
   assert.ok(!IDENTITY_ANSWER_TEXT.includes("مساعدة Suly"));
   assert.equal(getIdentityAnswer("انت تبع مين؟"), getIdentityAnswer("انت مساعد مين؟"));

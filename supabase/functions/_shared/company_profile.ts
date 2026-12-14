@@ -135,7 +135,15 @@ export function siteAnswer(profile: CompanyProfile = COMPANY_PROFILE): string {
 /** One product, from the site's own words. */
 export function productAnswer(question: string, profile: CompanyProfile = COMPANY_PROFILE): string | null {
   const comparable = question.normalize("NFKC").toLocaleLowerCase("en");
-  const product = profile.products.find((entry) => entry.aliases.some((alias) => comparable.includes(alias.toLocaleLowerCase("en"))));
+  // A whole word, never a substring: «سولي» sits inside «سولينا», and matching it there is how a
+  // question about her was answered with another product's description.
+  const mentions = (alias: string): boolean => {
+    const needle = alias.toLocaleLowerCase("en").trim();
+    if (!needle) return false;
+    const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "u").test(comparable);
+  };
+  const product = profile.products.find((entry) => entry.aliases.some(mentions));
   if (!product) return null;
   if (!product.what) return `${product.name} من منتجات ${profile.companyName}.`;
   if (product.unpublished) return `${product.name}: ${product.what} لسه مش منشور، فمفيش تفاصيل أكتر عنه متاحة دلوقتي.`;
