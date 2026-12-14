@@ -7,8 +7,8 @@ import type { GateFile } from "./gate.ts";
 
 export const SKILL_GATE: GateFile = {
   "version": 1,
-  "generatedAt": "2026-12-14T13:13:50.922Z",
-  "runMs": 17980,
+  "generatedAt": "2026-12-14T13:18:55.429Z",
+  "runMs": 19652,
   "deno": "2.9.9",
   "verified": [
     {
@@ -24,7 +24,7 @@ export const SKILL_GATE: GateFile = {
         "tests/batch_a_arabic_and_copy.test.ts",
         "tests/writing.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "writing.proofread",
@@ -37,7 +37,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/writing.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "writing.tashkeel",
@@ -49,7 +49,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/writing.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "writing.formal_email",
@@ -61,7 +61,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/writing.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "writing.social_post",
@@ -73,7 +73,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/writing.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "writing.ad_copy",
@@ -85,7 +85,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/writing.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "writing.cover_letter",
@@ -97,7 +97,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/writing.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "writing.official_request",
@@ -109,7 +109,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/writing.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "writing.application",
@@ -121,7 +121,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/writing.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "writing.content_ideas",
@@ -133,7 +133,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/writing.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "writing.arabic_grammar",
@@ -144,7 +144,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_a_arabic_and_copy.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "writing.arabic_copy",
@@ -155,7 +155,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_a_arabic_and_copy.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "document.word",
@@ -173,7 +173,7 @@ export const SKILL_GATE: GateFile = {
         "tests/documents.test.ts",
         "tests/documents_word.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "document.excel",
@@ -188,7 +188,7 @@ export const SKILL_GATE: GateFile = {
         "tests/documents.test.ts",
         "tests/documents_excel.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "document.presentation",
@@ -201,7 +201,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/documents.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "document.pdf",
@@ -212,7 +212,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/documents.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "document.pdf_edit",
@@ -229,7 +229,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/documents_pdf_edit.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "reading.link_summary",
@@ -240,7 +240,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/reading.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "reading.pdf_text",
@@ -251,7 +251,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/reading.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "reading.ocr",
@@ -263,7 +263,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/reading.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "reading.invoice_extract",
@@ -278,7 +278,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/reading.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "cv.write",
@@ -290,7 +290,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/cv.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "cv.match",
@@ -301,7 +301,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/cv.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "cv.tailor",
@@ -312,7 +312,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/cv.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "study.summary",
@@ -323,7 +323,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/study.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "study.flashcards",
@@ -334,7 +334,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/study.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "study.quiz",
@@ -345,7 +345,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/study.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "study.explain",
@@ -356,7 +356,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/study.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "study.plan",
@@ -367,7 +367,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/study.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "study.exam_ready",
@@ -381,7 +381,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/study_exam_ready.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "course.create",
@@ -395,7 +395,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/courses.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "course.lesson",
@@ -408,7 +408,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/courses.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "course.progress",
@@ -419,7 +419,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/courses.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "course.finish",
@@ -430,7 +430,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/courses.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "learning.add_material",
@@ -445,7 +445,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/learning.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "learning.ask",
@@ -457,7 +457,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/learning.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "learning.answer",
@@ -471,7 +471,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/learning.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "learning.progress",
@@ -482,7 +482,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/learning.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "research.deep_search",
@@ -501,7 +501,7 @@ export const SKILL_GATE: GateFile = {
         "tests/research.test.ts",
         "tests/search_failure.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "voice.meeting_notes",
@@ -512,7 +512,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/voice.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "voice.voice_summary",
@@ -523,7 +523,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/voice.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "voice.notes",
@@ -534,7 +534,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/voice.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "voice.interview",
@@ -545,7 +545,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/voice.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "design.image_prompt",
@@ -556,7 +556,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/design.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "design.infographic",
@@ -572,7 +572,7 @@ export const SKILL_GATE: GateFile = {
         "tests/design.test.ts",
         "tests/design_rules.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "design.logo_svg",
@@ -584,7 +584,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/design.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "montage.plan",
@@ -601,7 +601,7 @@ export const SKILL_GATE: GateFile = {
         "tests/montage.test.ts",
         "tests/montage_lint.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "content.write_post",
@@ -612,7 +612,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/content.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "content.post_variants",
@@ -623,7 +623,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/content.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "content.hashtags",
@@ -634,7 +634,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/content.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "content.image_brief",
@@ -645,7 +645,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/content.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "content.carousel_outline",
@@ -656,7 +656,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/content.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "site.build_page",
@@ -669,7 +669,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/site_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "site.build_site",
@@ -683,7 +683,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/site_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.connection_scope",
@@ -697,7 +697,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/github_scope_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.my_repos",
@@ -710,7 +710,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/github_scope_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.search_repos",
@@ -724,7 +724,7 @@ export const SKILL_GATE: GateFile = {
         "families/github_access_truth_test.ts",
         "families/github_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.read_file",
@@ -743,7 +743,7 @@ export const SKILL_GATE: GateFile = {
         "families/github_access_truth_test.ts",
         "families/github_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.list_issues",
@@ -754,7 +754,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/github_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.list_pull_requests",
@@ -765,7 +765,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/github_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.search_code",
@@ -777,7 +777,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/github_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.list_branches",
@@ -789,7 +789,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/github_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.list_releases",
@@ -800,7 +800,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/github_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.list_workflow_runs",
@@ -812,7 +812,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/github_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.pr_diff",
@@ -825,7 +825,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/github_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.whoami",
@@ -836,7 +836,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/github_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.get_issue",
@@ -850,7 +850,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/github_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.list_commits",
@@ -862,7 +862,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/github_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.issue_comments",
@@ -875,7 +875,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/github_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.open_issue",
@@ -887,7 +887,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/github_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.comment",
@@ -899,7 +899,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/github_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.commit_file",
@@ -913,7 +913,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/github_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.open_pull_request",
@@ -927,7 +927,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/github_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.merge_pr",
@@ -938,7 +938,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/github_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.create_release",
@@ -949,7 +949,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/hand_back.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.fork_repo",
@@ -960,7 +960,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/hand_back.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.delete_branch",
@@ -971,7 +971,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/github_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.change_repo_settings",
@@ -982,7 +982,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/hand_back.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.manage_collaborators",
@@ -993,7 +993,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/hand_back.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "github.manage_secrets",
@@ -1004,7 +1004,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/github_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "cloudflare.token_status",
@@ -1016,7 +1016,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/cloudflare_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "cloudflare.list_zones",
@@ -1029,7 +1029,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/cloudflare_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "cloudflare.dns_records",
@@ -1041,7 +1041,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/cloudflare_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "supabase.list_projects",
@@ -1056,7 +1056,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/supabase_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "supabase.list_organizations",
@@ -1067,11 +1067,11 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/supabase_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "gmail.search",
-      "fingerprint": "96a28c640d8554f5793ee7913e5065fad6a19f03a8631c27c8abf8cd5e29602c",
+      "fingerprint": "e27eacdd93e7a3674b9619d9799a7aeac04038148a726b70064f67bbaa3e4a77",
       "tests": [
         "gmail.search: acts alone, for the signed-in user, with a capped result count",
         "gmail.search: the spec's own run reaches its own tool"
@@ -1080,11 +1080,11 @@ export const SKILL_GATE: GateFile = {
         "gmail/gmail.test.ts",
         "tests/gmail_specs_drive.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "gmail.read_thread",
-      "fingerprint": "0a9e47628979fe01be6df85ef380be0e3326471129bbbe8a6aea136397900aa8",
+      "fingerprint": "e5ed202be7297a143c6cbe4def15f529ff9c00cffcc93dfa6165110614d5ccbe",
       "tests": [
         "gmail.read_thread: reads one thread and labels the bodies as untrusted",
         "gmail.read_thread: the spec's own run reaches its own tool"
@@ -1093,11 +1093,11 @@ export const SKILL_GATE: GateFile = {
         "gmail/gmail.test.ts",
         "tests/gmail_specs_drive.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "gmail.list_attachments",
-      "fingerprint": "4ea666c08ee89ea7137032906bbf8e5450b58f2b5dfe4a451b638c9e04b6dac3",
+      "fingerprint": "516bdf61170621412f2016a60bf64ee8b6789001579970de416f4e8c44c76256",
       "tests": [
         "gmail.list_attachments: lists names and ids, downloads nothing",
         "gmail.list_attachments: asks for the hydrated message and walks the MIME tree for the real ids",
@@ -1110,11 +1110,11 @@ export const SKILL_GATE: GateFile = {
         "gmail/shapes.test.ts",
         "tests/gmail_specs_drive.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "gmail.download_attachment",
-      "fingerprint": "8d3d849a766b5170ac8cd6d5d4340e8e09e7109269a8fa8fa339e3c7112a1e32",
+      "fingerprint": "aef0aa910b21cae0acd597fdf334ca15a7b5e537c83a360581aeedf8926d3431",
       "tests": [
         "gmail.download_attachment: fetches one attachment and refuses a path in the file name",
         "gmail.download_attachment: the spec's own run reaches its own tool"
@@ -1123,11 +1123,11 @@ export const SKILL_GATE: GateFile = {
         "gmail/gmail.test.ts",
         "tests/gmail_specs_drive.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "gmail.create_draft",
-      "fingerprint": "9750360cadf5069ee846fdbef972c4281d33ff5b0a6c54960489ca2a89f3bc38",
+      "fingerprint": "d9b9db34ed686029b849e9f225aa356f72f3cfb717c3357a2d1800d2be8e75c0",
       "tests": [
         "gmail.create_draft: leaves a draft, never sends, and stops to ask the user",
         "gmail.create_draft: hands back the draft id the send skill needs",
@@ -1138,11 +1138,11 @@ export const SKILL_GATE: GateFile = {
         "gmail/shapes.test.ts",
         "tests/gmail_specs_drive.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "gmail.reply_in_thread",
-      "fingerprint": "3864fe74a3b64d47485c7b31eb0482f5234c14dfadabdd58f9d107a4890e714d",
+      "fingerprint": "67ceb4da15951e49c9a8c3f52fc423194129f581ffd74194c734f66b3ac4ea07",
       "tests": [
         "gmail.reply_in_thread: drafts inside the thread and never sends",
         "gmail.reply_in_thread: the spec's own run reaches its own tool"
@@ -1151,11 +1151,11 @@ export const SKILL_GATE: GateFile = {
         "gmail/gmail.test.ts",
         "tests/gmail_specs_drive.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "gmail.send_message",
-      "fingerprint": "050fd2af2fb263aeffd23e83ec721a7541073b02b337970b1ae0e500beb56e5e",
+      "fingerprint": "1ba314b86cea3c5111578ec9e4fae8f6df941925e451c8230c9164e420e19694",
       "tests": [
         "gmail.send_message: sends only a draft, only with a live approval bound to this request",
         "gmail.send_message: the spec's own run reaches its own tool"
@@ -1164,11 +1164,11 @@ export const SKILL_GATE: GateFile = {
         "gmail/gmail.test.ts",
         "tests/gmail_specs_drive.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "gmail.label_message",
-      "fingerprint": "c93c7072c50be95d399fc814911043e0b8f0a41101fe783e324a567688e3a3e6",
+      "fingerprint": "0a7681b1be1bef67b07486e7a9dc5ed54e33c2d6f6ade596b0f98aaaa28efa6c",
       "tests": [
         "gmail.label_message: needs approval, then adds exactly the labels asked",
         "gmail.label_message: the spec's own run reaches its own tool"
@@ -1177,11 +1177,11 @@ export const SKILL_GATE: GateFile = {
         "gmail/wiring.test.ts",
         "tests/gmail_specs_drive.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "gmail.mark_read",
-      "fingerprint": "0e1d8b8b6de857de6e76b4aabf1df7078b2f5fb7e150b3eb99ab63b2305e07ab",
+      "fingerprint": "eacbc65bf011d131076e42aa75af9fa17861eff3a766b13bc0f27cdde394a6d6",
       "tests": [
         "gmail.mark_read and gmail.mark_unread: flip only the UNREAD label, after approval",
         "gmail.mark_read: the spec's own run reaches its own tool"
@@ -1190,11 +1190,11 @@ export const SKILL_GATE: GateFile = {
         "gmail/wiring.test.ts",
         "tests/gmail_specs_drive.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "gmail.mark_unread",
-      "fingerprint": "2b653d192374e5bfe267586a61b26093798fbd39583c6bca5a4c917eb11ef61a",
+      "fingerprint": "7cf3bfa28edffbe81a0917ede9b3a73ed42e81c9e619418ed50fcfc36306a5c8",
       "tests": [
         "gmail.mark_read and gmail.mark_unread: flip only the UNREAD label, after approval",
         "gmail.mark_unread: the spec's own run reaches its own tool"
@@ -1203,11 +1203,11 @@ export const SKILL_GATE: GateFile = {
         "gmail/wiring.test.ts",
         "tests/gmail_specs_drive.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "gmail.forward_as_draft",
-      "fingerprint": "ef6019db117cb56215d70b8f6d8abc6fb9c95a0b31fbc23f9308f61480ed5f37",
+      "fingerprint": "f6df389c3f82ed0c041c2d406846033440b080d9f9f8ce9a2eafa628770df572",
       "tests": [
         "gmail.forward_as_draft: builds the forward from the message's own headers and body",
         "gmail.forward_as_draft: reads an HTML-only message as text, not as markup",
@@ -1220,11 +1220,11 @@ export const SKILL_GATE: GateFile = {
         "gmail/wiring.test.ts",
         "tests/gmail_specs_drive.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "gmail.unread",
-      "fingerprint": "c7e78c1e8f152fc1809f6edf0ec9f769f351160b20c86892094148b06e6c529d",
+      "fingerprint": "26a7b9e2ac844520bbcd47d9e2263aecd3ce428c04e2b10d9e5eb0198e54d2f2",
       "tests": [
         "gmail.unread: lists unread inbox mail, acts alone, burns no approval",
         "gmail.unread: the spec's own run reaches its own tool"
@@ -1233,11 +1233,11 @@ export const SKILL_GATE: GateFile = {
         "gmail/reads.test.ts",
         "tests/gmail_specs_drive.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "gmail.from_sender",
-      "fingerprint": "6aec22537afc637255c3aa90e6e13ecf546a80ab73e406ede86c715243107e19",
+      "fingerprint": "033c2e12943d5a080efc611c1455726339d95844a1c1ba696e6646777c1591cc",
       "tests": [
         "gmail.from_sender: builds a quoted from: filter and refuses operator smuggling",
         "gmail.from_sender: the spec's own run reaches its own tool"
@@ -1246,11 +1246,11 @@ export const SKILL_GATE: GateFile = {
         "gmail/reads.test.ts",
         "tests/gmail_specs_drive.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "gmail.with_attachments",
-      "fingerprint": "51192b3b614fa2bf14d35fd2f4957da9e689f4033ae474c2f8e075cf3db3f9f7",
+      "fingerprint": "e667378c0dddd26f4f69c9cd45efc44b339390649342d771a1e73bc40afef20a",
       "tests": [
         "gmail.with_attachments: only mail that has attachments, optionally from one sender and recent",
         "gmail.with_attachments: the spec's own run reaches its own tool"
@@ -1259,11 +1259,11 @@ export const SKILL_GATE: GateFile = {
         "gmail/reads.test.ts",
         "tests/gmail_specs_drive.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "gmail.find",
-      "fingerprint": "e0b03446de4a6b7398b483e71d4c35b3229cc57e912769597cc8dc41d9872312",
+      "fingerprint": "28ac3270a04344eb0db64af1a4a49ebb465dc48487041aaed1856ee8fd7caf23",
       "tests": [
         "gmail.find: structured filters become one exact query; nothing to filter on is refused",
         "gmail.find: the spec's own run reaches its own tool"
@@ -1272,11 +1272,11 @@ export const SKILL_GATE: GateFile = {
         "gmail/reads.test.ts",
         "tests/gmail_specs_drive.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "gmail.read_message",
-      "fingerprint": "5a02973a5c2ea77e30b0250a5f7cc9be42ada67825953d14c1a4a6e4dec3e85f",
+      "fingerprint": "b4d8f582ed37534e30d39e15c688a6cd954f1f3ec94b497b611350bbe175a90d",
       "tests": [
         "gmail.read_message: reads one message in full and labels it untrusted",
         "gmail.read_message: the spec's own run reaches its own tool"
@@ -1285,11 +1285,11 @@ export const SKILL_GATE: GateFile = {
         "gmail/reads.test.ts",
         "tests/gmail_specs_drive.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "gmail.list_labels",
-      "fingerprint": "6d17b209a9b2c27fb2c4955425af39c241ae339b3b02bdf8452ba904c7b0e215",
+      "fingerprint": "7b6d218cf5e2a6c553ad8ac3d05550a04c00a6e901b44355e00508a463609cfb",
       "tests": [
         "gmail.list_labels: lists label names and ids, takes no input, never passes a user id",
         "gmail.list_labels: reads the id and the name however the list comes back",
@@ -1300,11 +1300,11 @@ export const SKILL_GATE: GateFile = {
         "gmail/shapes.test.ts",
         "tests/gmail_specs_drive.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "gmail.list_threads",
-      "fingerprint": "ba94fb3c81792302665e0763e8a3634d219f8c8bd72472b969d111f26d02495d",
+      "fingerprint": "01ae46bf473e1a50733576d60b81cea4fa42a6e5639c651f966ad040fc4094d7",
       "tests": [
         "gmail.list_threads: lists conversations, bounded to the inbox unless filtered, no raw query",
         "gmail.list_threads: the spec's own run reaches its own tool"
@@ -1313,11 +1313,11 @@ export const SKILL_GATE: GateFile = {
         "gmail/reads2.test.ts",
         "tests/gmail_specs_drive.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "gmail.get_draft",
-      "fingerprint": "d046cc0231ad0212c335974e5799c070509db245a6ab4131e0d9432006db2e9f",
+      "fingerprint": "b11dc10598d98bc39aeb49a5f65f9e0f98fa74ad2b997ec28f0614c93e2a1d25",
       "tests": [
         "gmail.get_draft: shows one draft in full so the user can see what a send would deliver",
         "gmail.get_draft: the spec's own run reaches its own tool"
@@ -1326,11 +1326,11 @@ export const SKILL_GATE: GateFile = {
         "gmail/reads2.test.ts",
         "tests/gmail_specs_drive.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "gmail.list_drafts",
-      "fingerprint": "c58cad889b7ad3703bbbbf49735d92058915edc268b9d2e7f07e02e3bb5a74a4",
+      "fingerprint": "2f655acb62c3d312e117fa1c18f772c7bdd41900cf2b6a385c9cca8d436d821b",
       "tests": [
         "gmail.list_drafts: lists the user's own drafts, capped",
         "gmail.list_drafts: the spec's own run reaches its own tool"
@@ -1339,7 +1339,7 @@ export const SKILL_GATE: GateFile = {
         "gmail/reads2.test.ts",
         "tests/gmail_specs_drive.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "gmail.forward_and_delegate",
@@ -1352,7 +1352,7 @@ export const SKILL_GATE: GateFile = {
         "tests/gmail_specs_drive.test.ts",
         "tests/hand_back.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "gmail.delete_permanently",
@@ -1365,7 +1365,7 @@ export const SKILL_GATE: GateFile = {
         "tests/gmail_specs_drive.test.ts",
         "tests/hand_back.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "calendar.list_events",
@@ -1380,7 +1380,7 @@ export const SKILL_GATE: GateFile = {
         "families/integrations_test.ts",
         "tests/calendar_window.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "calendar.search_events",
@@ -1391,7 +1391,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/integrations_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "calendar.availability",
@@ -1402,7 +1402,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/integrations_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "calendar.propose_event",
@@ -1413,7 +1413,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/integrations_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "calendar.create_event",
@@ -1426,7 +1426,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/integrations_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "calendar.update_event",
@@ -1438,7 +1438,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/integrations_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "calendar.delete_event",
@@ -1449,7 +1449,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/integrations_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "calendar.share_calendar",
@@ -1460,7 +1460,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/hand_back.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "calendar.recurring_events",
@@ -1471,7 +1471,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/integrations_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "calendar.delete_calendar",
@@ -1482,7 +1482,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/hand_back.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "calendar.free_busy",
@@ -1494,7 +1494,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/integrations_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "drive.search",
@@ -1506,7 +1506,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/integrations_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "drive.read_file",
@@ -1518,7 +1518,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/integrations_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "drive.download",
@@ -1530,7 +1530,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/integrations_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "drive.share_file",
@@ -1541,7 +1541,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/hand_back.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "drive.search_content",
@@ -1552,7 +1552,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/integrations_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "drive.delete_file",
@@ -1563,7 +1563,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/hand_back.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "drive.folder_tree",
@@ -1574,7 +1574,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/integrations_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "drive.file_metadata",
@@ -1586,7 +1586,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "families/integrations_test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "vault.list",
@@ -1602,7 +1602,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/vault.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "vault.request_secret",
@@ -1616,7 +1616,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/vault.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "vault.request_permission",
@@ -1627,7 +1627,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/vault.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "media.image_generate",
@@ -1641,7 +1641,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/media.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "media.image_edit",
@@ -1653,7 +1653,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/media.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "media.text_to_speech",
@@ -1665,7 +1665,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/media.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "media.transcribe",
@@ -1678,7 +1678,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/media.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "task.create",
@@ -1693,7 +1693,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/tasks.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "task.list",
@@ -1706,7 +1706,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/tasks.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "task.set_state",
@@ -1718,7 +1718,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/tasks.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "task.run_now",
@@ -1731,7 +1731,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/tasks.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "mail.watch",
@@ -1746,7 +1746,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/mail.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "mail.rules",
@@ -1759,7 +1759,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/mail.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "mail.watch_state",
@@ -1772,7 +1772,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/mail.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "device.list",
@@ -1787,7 +1787,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/device.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "device.read_file",
@@ -1801,7 +1801,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/device.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "device.info",
@@ -1812,7 +1812,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/device.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "goals.list",
@@ -1827,7 +1827,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/goals.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "goals.create",
@@ -1839,7 +1839,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/goals.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "goals.update",
@@ -1851,7 +1851,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/goals.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "goals.checkin",
@@ -1863,7 +1863,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/goals.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "persona.get",
@@ -1874,7 +1874,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/goals.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "persona.set",
@@ -1886,7 +1886,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/goals.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "site.mena_localization",
@@ -1897,7 +1897,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_a_arabic_and_copy.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "design.ux_copy",
@@ -1908,7 +1908,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_a_arabic_and_copy.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "site.accessibility_review",
@@ -1920,7 +1920,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_b_site_craft.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "site.animation_timeline",
@@ -1931,7 +1931,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_b_site_craft.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "site.animation_performance",
@@ -1943,7 +1943,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_b_site_craft.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "site.animate",
@@ -1954,7 +1954,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_b_site_craft.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "site.remove_animations",
@@ -1966,7 +1966,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_b_site_craft.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "site.animation_principles",
@@ -1977,7 +1977,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_b_site_craft.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "product.write_spec",
@@ -1989,7 +1989,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_c_product.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "product.sprint_plan",
@@ -2000,7 +2000,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_c_product.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "product.stakeholder_update",
@@ -2011,7 +2011,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_c_product.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "product.brand_review",
@@ -2022,7 +2022,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_c_product.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "product.summarize_meeting",
@@ -2033,7 +2033,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_c_product.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "product.roadmap",
@@ -2044,7 +2044,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_c_product.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "product.metrics_review",
@@ -2055,7 +2055,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_c_product.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "product.brainstorming",
@@ -2066,7 +2066,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_c_product.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "product.competitive_brief",
@@ -2077,7 +2077,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_c_product.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "product.seo_audit",
@@ -2088,7 +2088,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_c_product.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "product.capacity_plan",
@@ -2099,7 +2099,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_c_product.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "product.process_doc",
@@ -2110,7 +2110,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_c_product.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "product.task_management",
@@ -2121,7 +2121,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_c_product.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "product.knowledge_synthesis",
@@ -2132,7 +2132,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_c_product.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "product.executive_summary",
@@ -2143,7 +2143,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_c_product.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "mobile.rn_performance",
@@ -2155,7 +2155,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_d_mobile.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "mobile.expo_router",
@@ -2166,7 +2166,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_d_mobile.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "mobile.rn_testing",
@@ -2177,7 +2177,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_d_mobile.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "mobile.expo_data",
@@ -2188,7 +2188,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_d_mobile.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "code.review",
@@ -2199,7 +2199,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_e_craft.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "work.plan",
@@ -2210,7 +2210,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_e_craft.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "meet.agenda",
@@ -2221,7 +2221,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_f_ops.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "product.feature_requests",
@@ -2232,7 +2232,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_f_ops.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "ops.change_request",
@@ -2243,7 +2243,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_f_ops.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "docs.wiki_changelog",
@@ -2254,7 +2254,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_f_ops.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "deck.persuasive",
@@ -2265,7 +2265,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_g_deck_teach.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "teach.lesson_audit",
@@ -2276,7 +2276,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/batch_g_deck_teach.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "company.state",
@@ -2288,7 +2288,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/company.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "company.create",
@@ -2300,7 +2300,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/company.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "company.order",
@@ -2314,7 +2314,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/company.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "company.answer",
@@ -2326,7 +2326,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/company.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "company.hire",
@@ -2337,7 +2337,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/company.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "company.schedule",
@@ -2349,7 +2349,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/company.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "invites.link",
@@ -2363,7 +2363,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/invites.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "invites.joined",
@@ -2375,7 +2375,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/invites.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "contributions.mine",
@@ -2389,7 +2389,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/contributions.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "contributions.community",
@@ -2402,7 +2402,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/contributions.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     },
     {
       "id": "contributions.add",
@@ -2416,7 +2416,7 @@ export const SKILL_GATE: GateFile = {
       "files": [
         "tests/contributions.test.ts"
       ],
-      "at": "2026-12-14T13:13:50.922Z"
+      "at": "2026-12-14T13:18:55.429Z"
     }
   ],
   "refused": []
