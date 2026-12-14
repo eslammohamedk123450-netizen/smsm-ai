@@ -1,6 +1,6 @@
 # Run the Deno-style .ts tests with node
 
-`node --experimental-strip-types scripts/deno-shim/run.mjs` — no arguments runs every `*_test.ts` under `supabase/functions`; pass files or directories to narrow it.
+`node --experimental-transform-types scripts/deno-shim/run.mjs` — no arguments runs every `*_test.ts` under `supabase/functions`; pass files or directories to narrow it.
 
 Why it exists: this repo's `.ts` tests are Deno tests (`Deno.test` + `https://deno.land/std/.../assert/mod.ts`), and a lane without Deno could not run them, so tests shipped that had never executed. This maps those two pieces onto node's own test and assert so any lane can run them where it stands. The `.mjs` tests need none of this — they are `node:test` files and run with `node --experimental-strip-types --test <file>`.
 
@@ -16,6 +16,18 @@ What it does not do: it does not emulate Deno. `Deno.serve`, `Deno.NetAddr` and 
 - `npm:` import (1 file), a `.md` imported as a module (1 file), a TypeScript parameter property that node's strip-only mode refuses (1 file): each fails on load with the reason printed.
 - one file timed out at the per-file cap, one registered no tests.
 - **two real test failures**, both present at release/v1 before any of this: `who made it names the founder by first name only` (the creator answer still carries the full name) and `the model's vault tools list, mint links and ask - they never read a value` (a deep-equal mismatch). They are worth a look on their own; the runner only reported them.
+
+## One prerequisite for two files
+
+`media_content_test.ts` (and `tool_need.test.ts`, which imports the same module) reaches
+`npm:fflate` and `npm:pdfjs-dist` through `_shared/media_content.ts`. Deno fetches those itself; node
+resolves them from the repo's `node_modules`, so install them once where you run this:
+
+    npm install --no-save fflate@0.8.2 pdfjs-dist@4.10.38
+
+Without them those two files fail on load with "Cannot find package", which is loud and correct. They
+are not in `package.json` because adding a dependency to the manifest is a change to what the project
+ships, and that is not this tool's call.
 
 ## Known limits
 

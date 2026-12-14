@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Run this repo's Deno-style .ts tests with node, where Deno is not installed.
 //
-// Usage: node --experimental-strip-types scripts/deno-shim/run.mjs [file or directory ...]
+// Usage: node --experimental-transform-types scripts/deno-shim/run.mjs [file or directory ...]
 // With no arguments it walks supabase/functions for *_test.ts and *.test.ts.
 //
 // Every file runs in its own process. The run fails loudly - non-zero exit - when a test fails, when
@@ -44,7 +44,7 @@ if (files.length === 0) {
 
 const runOne = (file) => new Promise((resolve) => {
   const child = spawn(process.execPath, [
-    "--experimental-strip-types",
+    "--experimental-transform-types",
     "--no-warnings",
     "--import", path.join(ROOT, "scripts/deno-shim/register.mjs"),
     path.join(ROOT, "scripts/deno-shim/run-one.mjs"),
