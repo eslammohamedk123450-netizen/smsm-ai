@@ -217,8 +217,14 @@ export function parseAgentDecision(raw: string): AgentDecision | null {
   }
   if (record.action === "tool") {
     const tool = typeof record.tool === "string" ? record.tool.trim() : "";
-    const input = asRecord(record.input);
-    if (!/^[a-z][a-z0-9_.-]{1,79}$/i.test(tool) || !input) return null;
+    if (!/^[a-z][a-z0-9_.-]{1,79}$/i.test(tool)) return null;
+    // A decision that names a real tool and leaves the arguments out is not a malformed decision: it
+    // is a planner that chose the right skill and did not fill its input. Rejecting the whole thing
+    // turned a correct choice into a dead turn - measured on 14 Dec, the live row reads
+    // `invalid_agent_decision: {"action":"tool","tool":"calendar.list_events"}` and the person was
+    // told «مش معايا وصول للكالندر بتاعك» about a calendar that is connected. The skill's own
+    // required-argument check is the right place to say what is missing, so a missing input is {}.
+    const input = asRecord(record.input) ?? {};
     try {
       if (JSON.stringify(input).length > MAX_TOOL_INPUT_CHARS) return null;
     } catch { return null; }

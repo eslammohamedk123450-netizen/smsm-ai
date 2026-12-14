@@ -68,6 +68,44 @@ function windowOf(input: Record<string, unknown>): { timeMin: string; timeMax: s
   return { timeMin, timeMax };
 }
 
+/** How far a list request with no dates reaches. «شوف الكالندر بتاعي بكرة» reached the skill as
+ *  `{}` on 14 Dec because the planner named the tool and filled no arguments, and the answer was
+ *  «محتاج الفترة بصيغة تاريخ صحيحة». Seven days from now in his own zone answers the question he
+ *  actually asked; a window he gave is still honoured exactly. */
+const DEFAULT_SPAN_DAYS = 7;
+
+/** Wall-clock in his zone, the shape toRfc3339 reads as local rather than UTC. */
+function localMoment(date: Date, timeZone = ZONE): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(date);
+    const part = (type: string) => parts.find((entry) => entry.type === type)?.value ?? "";
+    return `${part("year")}-${part("month")}-${part("day")}T${part("hour") === "24" ? "00" : part("hour")}:${part("minute")}:00`;
+  } catch {
+    return date.toISOString().slice(0, 19);
+  }
+}
+
+/** The window a list request gets when the caller left it out, or left one end out. */
+export function listWindow(input: Record<string, unknown>, now: Date): { timeMin: string; timeMax: string } | null {
+  const rawMin = String(input.time_min ?? "").trim();
+  const rawMax = String(input.time_max ?? "").trim();
+  if (rawMin && rawMax) return windowOf(input);
+  const spanMs = DEFAULT_SPAN_DAYS * 24 * 60 * 60 * 1000;
+  const timeMin = toRfc3339(rawMin || localMoment(now), ZONE);
+  const timeMax = toRfc3339(rawMax || localMoment(new Date(now.getTime() + spanMs)), ZONE);
+  if (!timeMin || !timeMax) return null;
+  if (new Date(timeMax).getTime() <= new Date(timeMin).getTime()) return null;
+  return { timeMin, timeMax };
+}
+
 function eventLine(event: CalendarEvent): string {
   const start = formatMoment(event.start, ZONE);
   const end = formatMoment(event.end, ZONE);
@@ -93,10 +131,10 @@ function calendarIdOf(input: Record<string, unknown>): string {
 
 async function listEvents(
   input: Record<string, unknown>,
-  ctx: Parameters<typeof runWorkspaceTool>[0],
+  ctx: Parameters<typeof runWorkspaceTool>[0] & { now?: () => Date },
   query?: string,
 ): Promise<SkillResult> {
-  const window = windowOf(input);
+  const window = listWindow(input, ctx.now?.() ?? new Date());
   if (!window) return fail(BAD_WINDOW, "bad_window");
   const args: Record<string, unknown> = {
     calendarId: calendarIdOf(input),
@@ -153,12 +191,12 @@ export const CALENDAR_SKILLS: SkillSpec[] = [
     tier: "act",
     toolPath: "composio:GOOGLECALENDAR_EVENTS_LIST",
     props: {
-      time_min: str("بداية الفترة بصيغة ISO، زي 2026-12-10T00:00:00+02:00"),
+      time_min: str("بداية الفترة بصيغة ISO، زي 2026-12-10T00:00:00+02:00. سيبها فاضية وأنا أعرض من دلوقتي 7 أيام"),
       time_max: str("نهاية الفترة بصيغة ISO"),
       calendar_id: str("معرّف التقويم، وافتراضيه primary"),
       max_results: int("أقصى عدد مواعيد (1-50)"),
     },
-    required: ["time_min", "time_max"],
+    required: [],
     source: "supabase/functions/_shared/composio.ts#COMPOSIO_TOOLKITS.googlecalendar",
     status: "ported_needs_key",
     needs: ["a connected Google Calendar account"],

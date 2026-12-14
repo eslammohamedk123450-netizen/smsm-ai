@@ -5363,11 +5363,20 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       ? agentEvidence.map((entry) => `${entry.tool}: ${entry.result}`).join("\n\n").slice(0, 16000)
       : "";
     if (loopResult.status === "failed" && agentFailureReason === "invalid_decision" && !operationalReply) {
+      // A planner that died on a tool request must not be replaced by prose written with no tools.
+      // Measured on 14 Dec: the planner named calendar.list_events, the decision was refused as
+      // malformed, and this fallback answered «مش معايا وصول للكالندر بتاعك» about a connected
+      // calendar - a confident statement about his own account that nothing had checked. The honest
+      // ending for a tool turn that ran nothing is the no-tool sentence, not an invented reason.
+      const toolWorkUnmet = needsToolWork(stripVoiceMarker(latestUserMessage)) && completedToolSteps === 0;
+      if (toolWorkUnmet) {
+        console.warn(JSON.stringify({ fn: "ai-router", direct_answer_fallback: "refused_for_tool_turn", planner_failure_detail: lastPlannerFailureDetail }));
+      }
       const directMessages = providerMessagesForModel(
         directAnswerMessages({ request: latestUserMessage, needsLiveFacts: shouldSearchWeb, evidence: fallbackEvidence }) as ChatMessage[],
         trustedAttachments,
       );
-      for (const pool of plannerPools) {
+      for (const pool of toolWorkUnmet ? [] : plannerPools) {
         for (const baseCandidate of pool.candidates) {
           if (directFallbackAnswer || await checkAgentCancellation()) break;
           let ready: ReadyCandidate | null = null;

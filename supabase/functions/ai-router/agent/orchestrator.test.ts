@@ -22,8 +22,23 @@ Deno.test("parseAgentDecision accepts bounded decisions and rejects malformed to
   const tool = parseAgentDecision('{"action":"tool","tool":"web.search","input":{"query":"latest docs"}}');
   assert(tool?.action === "tool", "valid tool decision should parse");
 
-  assertEqual(parseAgentDecision('{"action":"tool","tool":"web.search","input":[]}'), null, "array input must be rejected");
   assertEqual(parseAgentDecision("not json"), null, "invalid JSON must be rejected");
+});
+
+Deno.test("a tool decision with no arguments is the right tool with the arguments left out", () => {
+  // The live row on 14 Dec read `invalid_agent_decision: {"action":"tool","tool":"calendar.list_events"}`:
+  // the planner chose the right skill, sent no input, and the whole turn was thrown away for it. The
+  // skill's own required-argument check is the place that says what is missing.
+  const bare = parseAgentDecision('{"action":"tool","tool":"calendar.list_events"}');
+  assert(bare?.action === "tool", "a bare tool decision must parse");
+  if (bare?.action !== "tool") throw new Error("unreachable");
+  assertEqual(bare.tool, "calendar.list_events");
+  assertEqual(JSON.stringify(bare.input), "{}");
+
+  const arrayInput = parseAgentDecision('{"action":"tool","tool":"web.search","input":[]}');
+  assert(arrayInput?.action === "tool", "an array input is not an object, so it reads as empty");
+  if (arrayInput?.action !== "tool") throw new Error("unreachable");
+  assertEqual(JSON.stringify(arrayInput.input), "{}");
 });
 
 Deno.test("write tools require explicit confirmation before execution", async () => {
