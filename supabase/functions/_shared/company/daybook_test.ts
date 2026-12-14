@@ -326,4 +326,37 @@ Deno.test("the count reads like a person wrote it", () => {
   assert(askedLine(2) === "اتسألت مرتين", `two reads as ${askedLine(2)}`);
   assert(askedLine(3) === "اتسألت 3 مرات", `three reads as ${askedLine(3)}`);
   assert(askedLine(12) === "اتسألت 12 مرة", `twelve reads as ${askedLine(12)}`);
+  assert(askedLine(3, "refused") === "اترفضت 3 مرات", `a refusal reads as ${askedLine(3, "refused")}`);
+});
+
+Deno.test("the same refusal twice is one card, but two different refusals are two", () => {
+  const held = (id: string, at: string, note: string) => {
+    const base = waitingOrder(id, "جهّزوا حملة للقميص", at);
+    return {
+      ...base,
+      work: [{ departmentKey: "marketing", departmentName: "التسويق", agentName: "سلمى", status: "completed" as const, content: "شغل", calls: 1 }],
+      review: { verdict: "revise" as const, findings: [{ code: "contradiction" as const, note }], line: note },
+      thread: undefined,
+    };
+  };
+  const assignmentsFor = (orderId: string, note: string) => ([
+    { id: `${orderId}:marketing`, orderId, companyId: company.id, userId: "u", day: "2026-12-13", departmentKey: "marketing",
+      departmentName: "التسويق", agentName: "سلمى", brief: "بريف", organised: null, did: "شغل", status: "held" as const,
+      reviewNote: note, reviewCodes: ["contradiction"], startedAt: null, finishedAt: null, durationMs: 10 },
+  ]);
+
+  const sameNote = "التسليم فيه أكتر من سعر: 270 و450. لازم سعر واحد.";
+  const build = (notes: string[]) => buildDayView({
+    day: "2026-12-13",
+    orders: notes.map((note, i) => orderFromTask({ task: held(`task_${i}`, `2026-12-13T19:0${i}:00.000Z`, note), company, userId: "u", at: `2026-12-13T19:0${i}:00.000Z` })),
+    assignments: notes.flatMap((note, i) => assignmentsFor(`task_${i}`, note)),
+    departments: company.departments.map((desk) => ({ key: desk.key, name: desk.name })),
+  });
+
+  const identical = build([sameNote, sameNote]);
+  assert(identical.orders.length === 1, `the same refusal twice drew ${identical.orders.length} cards`);
+  assert(identical.orders[0].askedLine === "اترفضت مرتين", `the card says ${JSON.stringify(identical.orders[0].askedLine)}`);
+
+  const different = build([sameNote, "التسليم فيه أكتر من سعر: 350 و315 و200. لازم سعر واحد."]);
+  assert(different.orders.length === 2, "two different refusals were folded into one card");
 });
