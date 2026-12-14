@@ -93,13 +93,21 @@ Deno.test("wiring: an image spends the image allowance where the picture is made
 
   const text = await source();
   const chatImage = text.indexOf("const imageQuota = await consumeDailyQuota(");
-  const generate = text.indexOf("await runImageAttempt(() => runDirectSkill(direct.skill, input));");
   check(chatImage > 0, "a picture asked for in chat spends no image allowance");
+  // It sits in the skill execution now, not in the pre-route's picture branch: the model chooses
+  // media.image_generate, so the cap has to be where the call happens.
+  check(
+    text.slice(Math.max(0, chatImage - 300), chatImage).includes('skill.id === "media.image_generate"'),
+    "the chat's image allowance is not tied to the picture skill",
+  );
   check(
     text.slice(chatImage, chatImage + 500).includes('"image"'),
     "the chat spends a kind that is not the image allowance",
   );
-  check(generate > 0 && chatImage < generate, "the chat spends the image after the picture has been made");
+  const ran = text.indexOf("const result = await skillRunner.runSkill(tool, input");
+  const ranFallback = text.indexOf("await executeToolImplementation(tool, input)");
+  const skillRuns = ran > 0 ? ran : ranFallback;
+  check(skillRuns > 0 && chatImage < skillRuns, "the chat spends the image after the picture has been made");
   check(
     Boolean(OWNED_SENTENCES.daily_image_quota_exceeded),
     "the app and the bot have no sentence for a spent image allowance",
