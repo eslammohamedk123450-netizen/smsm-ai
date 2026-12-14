@@ -10,8 +10,10 @@
     "proof:company-schema": "node scripts/company-schema-proof.mjs"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.3.14",
     "esbuild": "0.28.2",
-    "@electric-sql/pglite": "^0.3.14"
+    "fflate": "0.8.2",
+    "pdfjs-dist": "4.10.38"
   },
   "bin": {
     "solina-bridge": "bridge/solina-bridge.mjs"
