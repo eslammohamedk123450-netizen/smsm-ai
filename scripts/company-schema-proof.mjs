@@ -31,8 +31,10 @@ const MIGRATIONS = [
   "supabase/migrations/20261213090000_virtual_company_reports.sql",
   "supabase/migrations/20261213100000_virtual_company_schedules.sql",
   "supabase/migrations/20261214130000_virtual_company_order_thread.sql",
+  "supabase/migrations/20261214140000_virtual_company_price_question_thread.sql",
 ];
 const ROLLBACKS = [
+  "supabase/rollbacks/20261214140000_virtual_company_price_question_thread_rollback.sql",
   "supabase/rollbacks/20261214130000_virtual_company_order_thread_rollback.sql",
   "supabase/rollbacks/20261213100000_virtual_company_schedules_rollback.sql",
   "supabase/rollbacks/20261213090000_virtual_company_reports_rollback.sql",
@@ -126,8 +128,10 @@ check(hasIndex("company_schedules_due_idx"), "an index on what is due on a tick"
 // --- the property: two companies stay apart, and a company takes its rows --
 const [userA, userB] = (await one(`insert into auth.users (email) values ('a@example.test'), ('b@example.test') returning id`)).map((row) => row.id);
 const [companyA, companyB] = (await one(
-  `insert into companies (user_id, name, field, roster) values ($1,'بيت القهوة','كافيه','{}'), ($1,'استوديو نور','تصميم','{}') returning id`,
-  [userA],
+  `insert into companies (user_id, name, field, roster) values ($1,'بيت القهوة','كافيه',$2), ($1,'استوديو نور','تصميم','{}') returning id`,
+  // A real company row carries its roster, and the roster names the manager: the
+  // backfill reads that name to strip it from a note that repeats it.
+  [userA, JSON.stringify({ manager: { name: "ماهر" } })],
 )).map((row) => row.id);
 check(companyA !== companyB, "one person holds two companies at once");
 
@@ -164,6 +168,22 @@ await db.query(
 const threadRow = await db.query(`select thread->'messages'->0->>'text' as said, thread->>'awaiting' as awaiting, thread is null as empty from company_orders order by id`);
 check(threadRow.rows[0].said === "قولّي السعر" && threadRow.rows[0].awaiting === "true", "the order keeps the manager's thread");
 check(threadRow.rows[1].empty === true, "an order with no conversation carries a null thread, not an invented one");
+
+// An order written before threads existed: the price question sits in the
+// manager note with the manager's name repeated, and there is no thread. The
+// backfill has to turn it into the same shape as every other question.
+await db.query(
+  `insert into company_orders (id, company_id, user_id, day, objective, manager_note, status)
+   values ('task_old',$1,$2,'2026-12-13','اعمل حملة للقميص','ماهر: ماهر واقف على حملة القميص: السعر النهائي كام بالجنيه؟','held')`,
+  [companyA, userA],
+);
+await db.exec(readFileSync(`${ROOT}/supabase/migrations/20261214140000_virtual_company_price_question_thread.sql`, "utf8"));
+const backfilled = await db.query(`select thread->'messages'->0->>'text' as said, thread->>'awaiting' as awaiting, thread->>'cleared' as cleared from company_orders where id = 'task_old'`);
+check(backfilled.rows[0].awaiting === "true" && backfilled.rows[0].cleared === "false", "an old price question became a thread he can answer");
+check(backfilled.rows[0].said === "واقف على حملة القميص: السعر النهائي كام بالجنيه؟", `the backfilled question repeats the manager's name: ${backfilled.rows[0].said}`);
+await db.exec(readFileSync(`${ROOT}/supabase/migrations/20261214140000_virtual_company_price_question_thread.sql`, "utf8"));
+const twice = await db.query(`select count(*)::int as n from company_orders where id = 'task_old' and thread->>'awaiting' = 'true'`);
+check(twice.rows[0].n === 1, "running the backfill twice changed the row again");
 
 await db.query(
   `insert into company_reports (company_id, user_id, day) values ($1,$2,'2026-12-13')`,
