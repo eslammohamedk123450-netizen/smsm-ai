@@ -24,6 +24,24 @@ export interface AgentLoopStep {
   status: "running" | "completed" | "failed" | "requires_confirmation";
   /** Bounded reason the step failed, carried onto the durable step row. */
   error?: string;
+  /**
+   * What we sent a failed web.search, and nothing else.
+   *
+   * The rule for this field, so it does not grow: an input may be recorded here only if it is what
+   * we sent (never what came back) and if it could not contain anything of his that he has not
+   * already seen. The query is his own words and is already in the request row; a result body, a
+   * provider payload about him, or another tool's input is not allowed. Adding a field here means
+   * arguing with this rule rather than extending a list.
+   */
+  search_input?: { query?: string; topic?: string; time_range?: string };
+}
+
+/** The narrow digest above: web.search only, three fields, bounded, absent when empty. */
+function searchInputDigest(toolName: string, input: Record<string, unknown>): AgentLoopStep["search_input"] {
+  if (toolName !== "web.search") return undefined;
+  const pick = (key: string) => (typeof input[key] === "string" ? (input[key] as string).slice(0, 200) : undefined);
+  const digest = { query: pick("query"), topic: pick("topic"), time_range: pick("time_range") };
+  return Object.values(digest).some(Boolean) ? digest : undefined;
 }
 
 export interface AgentLoopResumeStep {
@@ -472,7 +490,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         // `status: "failed"` with nothing else, so whether the provider refused us or returned nothing
         // could not be told afterwards. The reason is a short code (web_search_empty,
         // web_search_unavailable, ...), never the provider's body.
-        const step: AgentLoopStep = { index, kind: "tool", tool: tool.name, status: "failed", error: safeReason };
+        const step: AgentLoopStep = { index, kind: "tool", tool: tool.name, status: "failed", error: safeReason, ...(searchInputDigest(tool.name, decision.input) ? { search_input: searchInputDigest(tool.name, decision.input) } : {}) };
         steps.push(step);
         await options.onStep?.(step);
         messages.push({ role: "system", content: toolFailureNote(tool.name, safeReason) });
@@ -486,7 +504,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       if (validation && !validation.ok) {
         const safeReason = validation.reason.slice(0, 300);
         await options.onToolRejected?.(tool.name, decision.input, "invalid_write_payload");
-        const step: AgentLoopStep = { index, kind: "tool", tool: tool.name, status: "failed", error: safeReason };
+        const step: AgentLoopStep = { index, kind: "tool", tool: tool.name, status: "failed", error: safeReason, ...(searchInputDigest(tool.name, decision.input) ? { search_input: searchInputDigest(tool.name, decision.input) } : {}) };
         steps.push(step);
         await options.onStep?.(step);
         messages.push({
