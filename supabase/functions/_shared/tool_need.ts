@@ -46,6 +46,11 @@ const ACTION_VERBS = /(اعمل|أعمل|اعملي|اعملولي|نفّذ|نف
  */
 export const FAMILY_TERMS: Record<string, RegExp> = {
   // media.text_to_speech, media.transcribe, media.image_generate, media.image_edit
+  // learning.add_material, learning.ask, learning.answer, learning.progress
+  // He says it as a sentence: «عايز أتعلم انجليزي». Spelling variants of the same word are
+  // here; other synonyms are not, because a term list that swallows ordinary words routes
+  // unrelated messages into a course.
+  learning: /(اتعلم|تعلم|كورس|دورة|درس|لغة|انجليزي|إنجليزي|عربي|فرنساوي|learn|course|lesson|language)/iu,
   media:
     /(صوت|صوتك|تسجيل|ريكورد|فويس|voice|نطق|اتكلم|صورة|رسمة|ارسم|أرسم|عدّل\s*الصورة|image)/iu,
   // calendar.*
@@ -109,7 +114,21 @@ export const FAMILY_TERMS: Record<string, RegExp> = {
  * coverage test fails on a family that is in neither list, so adding a capability
  * forces the question "how does a person reach this?" to be answered.
  */
-export const NOT_REACHED_FROM_CHAT: Record<string, string> = {};
+export const NOT_REACHED_FROM_CHAT: Record<string, string> = {
+  // Infrastructure tools for his own site, not something a person asks for in a conversation. A DNS
+  // change from a chat turn is a change to a live domain with no card, no marker and no rollback -
+  // the shape of mistake that cannot be undone. When a DNS change is wanted it goes through the site
+  // lane with a numbered publish and a rollback point, like every other change to his domain.
+  cloudflare:
+    "token_status و list_zones و dns_records أدوات بنية تحتية لموقع صاحبه، مش حاجة شخص بيطلبها في محادثة. وتغيير DNS من رسالة في الشات معناه تغيير على دومين شغال من غير كارت ولا ماركر ولا نقطة رجوع، وده بالظبط شكل الغلطة اللي ما ينفعش تترجع. أي تغيير DNS يمشي من لين الموقع بنشر مرقّم ونقطة رجوع، زي أي تغيير تاني على دومينه.",
+  // Two read-only listings of his own projects and organizations. Nothing here writes, and nothing
+  // here is a thing a person asks for in a sentence. The family's direction is the reason it stays
+  // closed: the moment it grows a schema tool, a chat turn could change a live database with no card,
+  // no marker and no rollback, and a dropped column does not come back from a rollback point the way
+  // a page does. Suly Studio's database is never touched at all.
+  supabase:
+    "list_projects و list_organizations مجرد عرض لمشاريعه ومؤسساته على Supabase، مش حاجة شخص بيطلبها في محادثة. والاتجاه اللي العيلة دي بتفتحه أسوأ من كده: أي تغيير في schema قاعدة بيانات من رسالة في الشات من غير كارت ولا ماركر ولا نقطة رجوع، وعمود بيتشال مش بيرجع من نقطة رجوع زي ما الصفحة بترجع، وقاعدة بيانات Suly Studio مش بنلمسها أصلاً. أي تغيير في قاعدة بياناته يمشي من اللين المختص بنشر مرقّم ونقطة رجوع.",
+};
 
 /** True when the message asks for work a skill, a file or a connector has to do. */
 export function needsToolWork(message: string): boolean {
