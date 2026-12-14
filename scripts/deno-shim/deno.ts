@@ -46,6 +46,9 @@ const deno = {
   env: {
     get: (key: string): string | undefined => process.env[key],
     set: (key: string, value: string): void => { process.env[key] = value; },
+    // Four skill tests delete a key to prove the "no key of its own" path, and a shim without delete
+    // reported them as failures of the code rather than of the runner.
+    delete: (key: string): void => { delete process.env[key]; },
     has: (key: string): boolean => process.env[key] !== undefined,
     toObject: (): Record<string, string> => ({ ...process.env } as Record<string, string>),
   },

@@ -32,5 +32,9 @@ Deno.test("row 3: the streamed turn still stores the answer and closes the reque
   const finish = text.slice(text.indexOf("const finishStagedTurn"), text.indexOf("if (body.stream === true) return stagedStreamResponse"));
   check(finish.includes("persistAssistantText("), "the streamed turn no longer stores its answer");
   check(finish.includes("finishAiRequest("), "the streamed turn no longer closes its request row");
-  check(finish.includes("recordTurnFailure("), "a failed streamed turn no longer leaves a cause row");
+  // The cause row is still written, one layer down: a failed staged turn goes through pressureAnswer()
+  // with its step and reason, and that is the one writer for turn failures since 14 Dec. The old direct
+  // recordTurnFailure() call in this function is what the consolidation removed.
+  check(finish.includes("pressureAnswer({"), "a failed streamed turn no longer goes through the failure writer");
+  check(finish.includes('reason: "staged_turn_error"'), "a failed streamed turn leaves no reason code");
 });

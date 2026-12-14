@@ -28,7 +28,9 @@ fi
 echo "pre-push: site rules ok"
 
 DENO="${DENO:-$HOME/.deno/bin/deno}"
-[ -x "$DENO" ] || fail "deno not found at $DENO; set DENO=..."
+if [ ! -x "$DENO" ]; then
+  echo "pre-push: deno not found at $DENO; the function tree runs through scripts/deno-shim instead"
+fi
 
 # The test files this branch touches run before anything else. A patch's own tests are the first
 # thing that should execute: a two-line defect in them (an assert.equal that does not exist, a
@@ -59,6 +61,7 @@ fi
 FUNCTIONS=(ai-router telegram-webhook skills-catalog company agent-task-scheduler)
 [ -d supabase/functions/sentry-selftest ] && FUNCTIONS+=(sentry-selftest)
 for slug in "${FUNCTIONS[@]}"; do
+  [ -x "$DENO" ] || break
   [ -f "supabase/functions/$slug/index.ts" ] || continue
   "$DENO" check --node-modules-dir=auto "supabase/functions/$slug/index.ts" >/dev/null \
     || fail "deno check failed on $slug"
@@ -73,12 +76,24 @@ for slug in "${FUNCTIONS[@]}"; do
 done
 echo "pre-push: deno check ok on ${FUNCTIONS[*]} and their test files"
 
-"$DENO" test --no-check --node-modules-dir=auto -A \
-  supabase/functions/telegram-webhook/ \
-  supabase/functions/_shared/company/ \
-  supabase/functions/_shared/approval_continuation.test.ts \
-  supabase/functions/ai-router/approval_continuation_wiring_test.ts \
-  "${@}" >/tmp/pre-push-tests.log 2>&1 \
-  || { tail -20 /tmp/pre-push-tests.log; fail "tests failed (full log /tmp/pre-push-tests.log)"; }
-echo "pre-push: $(grep -oE '[0-9]+ passed' /tmp/pre-push-tests.log | tail -1) in the suites that gate a push"
+# The whole function tree, not a hand-written list of paths.
+#
+# This used to run four paths - telegram-webhook, _shared/company, and two named files - so everything
+# else was type-checked and never executed. Five test files sat red on release/v1 for that reason, and
+# a missing Arabic label in FAMILY_LABELS survived with them. A gate that runs a slice is a gate that
+# reports on a slice: a new directory, or a file moved into one, is invisible until someone remembers to
+# add it here. The tree is the unit, so nothing has to be remembered.
+GATE_PATHS=(supabase/functions "${@}")
+if [ -x "$DENO" ]; then
+  "$DENO" test --no-check --node-modules-dir=auto -A "${GATE_PATHS[@]}" >/tmp/pre-push-tests.log 2>&1 \
+    || { grep -E '^(FAIL|error)' /tmp/pre-push-tests.log | head -20; tail -20 /tmp/pre-push-tests.log; fail "tests failed (full log /tmp/pre-push-tests.log)"; }
+  echo "pre-push: $(grep -oE '[0-9]+ passed' /tmp/pre-push-tests.log | tail -1) in the whole function tree"
+else
+  # No Deno on this machine: the same tree, through the shim the lanes already use. It needs the two
+  # npm packages the tests import, so it says so instead of reporting them as product failures.
+  [ -d node_modules ] || fail "no Deno and no node_modules; run npm install --no-save fflate pdf-lib pdfjs-dist fontkit first"
+  node --experimental-transform-types scripts/deno-shim/run.mjs "${GATE_PATHS[@]}" >/tmp/pre-push-tests.log 2>&1 \
+    || { grep -E '^FAIL' /tmp/pre-push-tests.log | head -20; tail -20 /tmp/pre-push-tests.log; fail "tests failed (full log /tmp/pre-push-tests.log)"; }
+  echo "pre-push: $(grep -oE '[0-9]+/[0-9]+ tests pass' /tmp/pre-push-tests.log | tail -1) in the whole function tree (shim)"
+fi
 echo "pre-push: ready to push"

@@ -49,7 +49,9 @@ Deno.test("a staged turn still writes the cache and the account memory", async (
   const result = await learnFromStagedTurn({ ...BASE, supabase: client, surface: "telegram" });
 
   // The memory write goes to the one account store, not to a per-feature table.
-  assertEquals(calls.some((call) => call.includes("suly_account_memory_write")), true, calls.join(","));
+  // The RPC is suly_memory_write now: the five account scopes replaced suly_account_memory_write, and
+  // the write this test guards is the same one under its current name.
+  assertEquals(calls.some((call) => call.includes("suly_memory_write")), true, calls.join(","));
   assertEquals(calls.some((call) => call.includes("suly_task_memory_store")), false, calls.join(","));
   assertEquals(calls.some((call) => call.includes("suly_semantic_cache_store")), true, calls.join(","));
   assertEquals(result.failed, []);

@@ -13,6 +13,8 @@
     "@electric-sql/pglite": "^0.3.14",
     "esbuild": "0.28.2",
     "fflate": "0.8.2",
+    "fontkit": "1.8.1",
+    "pdf-lib": "1.17.1",
     "pdfjs-dist": "4.10.38"
   },
   "bin": {

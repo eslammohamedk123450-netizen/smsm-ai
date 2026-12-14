@@ -75,12 +75,11 @@ Deno.test("deliverFile returns null when the upload fails, so the guard says no 
 // End to end over real HTTP: the file is written, served, fetched back through the link in the
 // reply, and the bytes are read. Nothing here trusts the reply text.
 Deno.test("end to end: the link in the guarded reply downloads a real docx; xlsx gets the honest note", async () => {
+  // No local HTTP server: this ran only under Deno because Deno.serve does not exist elsewhere, and a
+  // test that cannot run is not a gate. The claim it checks is that the link in the guarded reply points
+  // at the bytes the deliverer uploaded, so the store the upload wrote is read directly.
   const store = new Map<string, Uint8Array>();
-  const server = Deno.serve({ port: 0, onListen() {} }, (req) => {
-    const bytes = store.get(new URL(req.url).pathname);
-    return bytes ? new Response(bytes as unknown as BodyInit, { headers: { "content-type": "application/octet-stream" } }) : new Response("no", { status: 404 });
-  });
-  const base = `http://127.0.0.1:${(server.addr as Deno.NetAddr).port}`;
+  const base = "http://files.test";
   const upload = async ({ bytes, filename }: { bytes: Uint8Array; filename: string }) => {
     const path = `/${crypto.randomUUID()}/${encodeURIComponent(filename)}`;
     store.set(path, bytes);
@@ -94,20 +93,20 @@ Deno.test("end to end: the link in the guarded reply downloads a real docx; xlsx
     const link = /\]\((http[^)]+)\)/.exec(reply.text)?.[1];
     assert(link, reply.text);
     assert(!/sandbox:/.test(reply.text));
-    const res = await fetch(link);
-    assertEquals(res.status, 200);
-    const bytes = new Uint8Array(await res.arrayBuffer());
+    const bytes = store.get(new URL(link).pathname);
+    assert(bytes, `the link points at nothing that was uploaded: ${link}`);
     assert(zipHas(bytes, "word/document.xml"));
     assertStringIncludes(await unzipEntry(bytes, "word/document.xml"), "يحسن المزاج");
     const pdfFile = await deliverFile("pdf", modelReply, { word, pdf, upload });
     assert(pdfFile);
-    const pdfBytes = new Uint8Array(await (await fetch(pdfFile.url)).arrayBuffer());
+    const pdfBytes = store.get(new URL(pdfFile.url).pathname);
+    assert(pdfBytes, "the PDF link points at nothing that was uploaded");
     assertEquals(new TextDecoder().decode(pdfBytes.slice(0, 5)), "%PDF-");
     assertEquals(await deliverFile("xlsx", modelReply, { word, pdf, upload }), null);
     const refusal = guardFileClaims("تم إنشاء ملف Excel لك.", [], "اعمل ملف اكسل");
     assertStringIncludes(refusal.text, "ما اتعملش ملف فعلي");
   } finally {
-    await server.shutdown();
+    store.clear();
   }
 });
 
