@@ -156,6 +156,14 @@ export type OrderMessage = {
   role: "manager" | "user";
   text: string;
   at: string;
+  /**
+   * What the manager's line is: a question he owes an answer to, or a note that
+   * closes the last one. The report prints questions in the part he acts on and
+   * never prints an acknowledgement as if it were still waiting on him. Absent on
+   * messages written before this existed, which `isQuestionMessage` reads by their
+   * opening words.
+   */
+  kind?: "question" | "note";
 };
 
 /**

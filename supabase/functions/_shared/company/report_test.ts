@@ -44,6 +44,9 @@ function order(overrides: Partial<DayOrder> = {}): DayOrder {
     objective: "اعمل خطة تسويق للشهر الجاي",
     managerNote: "ماهر: التسويق هي المسؤولة.",
     reviewLine: null,
+    openQuestion: null,
+    askedTimes: 1,
+    askedLine: null,
     status: "done",
     createdAt: "2026-12-13T17:00:00.000Z",
     time: "19:00",
@@ -255,4 +258,50 @@ Deno.test("a long delivery is cut at a clause, never mid-phrase", () => {
   assert(excerpt.length > 0, `no excerpt in the line: ${line}`);
   assert(!excerpt.endsWith("قميص…"), `the excerpt stopped mid-phrase: ${excerpt}`);
   assert(/[.،:؛]$|…$/.test(excerpt), `the excerpt ends nowhere in particular: ${excerpt}`);
+});
+
+Deno.test("a question he still owes is one line, and an acknowledgement is not a question", () => {
+  const priceQuestion = "واقف على حملة القميص: السعر النهائي كام بالجنيه؟";
+  const ack = "تمام، سجلت: 250. الأمر بقى فيه ملاحظة واحدة منك. لو ده المطلوب قولّي «ابعت كده» وأنا أبعتها.";
+
+  const asking = day({
+    orders: [order({ id: "task_q", status: "held", desks: [], openQuestion: priceQuestion, managerNote: "ماهر: واقف على حملة القميص" })],
+  });
+  const asked = buildDailyReport(asking);
+  assert(asked.text.includes("محتاج قرارك"), "the question is not in the part he acts on");
+  assert(asked.text.includes(priceQuestion), "the manager's own question is missing");
+
+  // The same order with desks of its own: its question lives in its block, once.
+  const withDesks = day({
+    orders: [order({ id: "task_d", status: "held", openQuestion: priceQuestion, desks: [desk({ status: "held", reviewNote: "سعرين في تسليم واحد." })] })],
+  });
+  const blockReport = buildDailyReport(withDesks);
+  assert(blockReport.text.includes(`← محتاج ردك: ${priceQuestion}`), "the question is not in the order's own block");
+  assert(!blockReport.text.includes("محتاج قرارك"), "an order with its own block is repeated in the summary");
+
+  // A thread that ends in an acknowledgement: nothing to answer, so nothing printed twice.
+  const acknowledged = day({
+    orders: [order({ id: "task_a", status: "held", openQuestion: null, desks: [desk({ status: "held", reviewNote: "سعرين في تسليم واحد." })] })],
+  });
+  const quiet = buildDailyReport(acknowledged);
+  assert(!quiet.text.includes("محتاج قرارك"), "an acknowledgement he already gave was printed as a decision he owes");
+  assert(!quiet.text.includes(ack), "the acknowledgement reached the message");
+});
+
+Deno.test("the same question seven times is one line with the count, even if the day arrives unfolded", () => {
+  const question = "واقف على جهّز المنتجات للبيع: السعر النهائي كام بالجنيه؟";
+  const same = Array.from({ length: 7 }, (_, i) => order({
+    id: `task_${i}`,
+    status: "held",
+    desks: [],
+    openQuestion: question,
+    managerNote: "ماهر: واقف على جهّز المنتجات للبيع",
+    createdAt: `2026-12-13T17:0${i}:00.000Z`,
+    time: `19:0${i}`,
+  }));
+  const report = buildDailyReport(day({ orders: same }));
+  const decisions = report.text.split("\n").filter((line) => line.startsWith("- "));
+  assert(decisions.length === 1, `the message carries ${decisions.length} decision lines for one question`);
+  assert(decisions[0].includes("اتسألت 7 مرات"), `the count is missing: ${decisions[0]}`);
+  assert(report.needsHim.length === 1, "the structured list carries more than one question");
 });

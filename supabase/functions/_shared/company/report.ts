@@ -17,7 +17,8 @@
  * so the two cannot drift apart quietly.
  */
 
-import type { DayBook, DeskStatus, OrderStatus } from "./daybook.ts";
+import { collapseRepeats, headlineFor } from "./daybook.ts";
+import type { DayBook, DayOrder, DeskStatus, OrderStatus } from "./daybook.ts";
 import { capLine, spendBlocked } from "./spend.ts";
 import type { SpendState } from "./spend.ts";
 
@@ -133,6 +134,24 @@ export function deskLine(desk: DayBook["orders"][number]["desks"][number], withW
   return work ? `${who}: ${head} — ${work}` : `${who}: ${head}`;
 }
 
+/**
+ * An order he still has to answer: the manager took it and nothing ran, or a
+ * question is standing on an order that never reached a desk. An order that did
+ * reach a desk shows its question inside its own block instead, so the same
+ * order is never printed twice.
+ */
+function needsDecision(order: DayOrder): boolean {
+  if (order.status === "triage") return true;
+  return Boolean(order.openQuestion) && order.desks.length === 0;
+}
+
+/** What he has to answer, in the manager's own words, with the count when it was asked more than once. */
+function decisionLine(order: DayOrder): string {
+  const said = clean(order.openQuestion ?? "") || clean(order.managerNote);
+  const times = order.askedLine ? ` (${clean(order.askedLine)})` : "";
+  return `${clean(order.objective)} — ${said}${times}`;
+}
+
 function orderBlock(order: DayBook["orders"][number], withWork: boolean): string {
   const head = `${order.time} · ${clean(order.objective)} · ${ORDER_WORDS[order.status] ?? ORDER_WORDS.failed}`;
   // The manager's line explains why this desk got the order. Showing the work
@@ -142,7 +161,11 @@ function orderBlock(order: DayBook["orders"][number], withWork: boolean): string
   // A failed order ends with the one thing he can do about it. Saying only that
   // it stopped leaves him to work out what happens next.
   const next = order.status === "failed" ? ["  ← محتاج تبعت الأمر ده تاني."] : [];
-  return [head, ...note, ...desks, ...next].join("\n");
+  // A question on an order that has desks of its own belongs here, in its own
+  // block, once. The summary below carries only the orders with nothing else to
+  // show, so nothing is said twice.
+  const own = order.desks.length && order.openQuestion ? [`  ← محتاج ردك: ${clean(order.openQuestion)}`] : [];
+  return [head, ...note, ...desks, ...own, ...next].join("\n");
 }
 
 function capNote(spend?: SpendState): string | null {
@@ -157,20 +180,32 @@ function compose(day: DayBook, withWork: boolean, spend?: SpendState): string {
   if (day.idleDesks.length) {
     lines.push("", `أقسام مفيش لها شغل النهاردة: ${day.idleDesks.map((desk) => desk.name).join("، ")}.`);
   }
-  const waiting = day.orders.filter((order) => order.status === "triage" || order.openQuestion);
+  const waiting = day.orders.filter(needsDecision);
   if (waiting.length) {
     lines.push("", "محتاج قرارك:");
-    // The manager's own question when he asked one: it says what is missing, and
-    // it is the sentence the answer goes to. The routing note is only the
-    // fallback for an order that has no thread.
-    for (const order of waiting) {
-      const said = clean(order.openQuestion ?? "") || clean(order.managerNote);
-      lines.push(`- ${clean(order.objective)} — ${said}`);
-    }
+    for (const order of waiting) lines.push(`- ${decisionLine(order)}`);
   }
   const capped = capNote(spend);
   if (capped) lines.push("", capped);
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/**
+ * The day as the report prints it: one line per question, however many times it
+ * was asked. Counts and the headline are recomputed from the folded orders, so a
+ * folded day still says the same thing in the first line as the page does.
+ */
+function foldRepeats(day: DayBook): DayBook {
+  const orders = collapseRepeats(day.orders);
+  if (orders.length === day.orders.length) return day;
+  const counts = {
+    orders: orders.length,
+    done: orders.filter((order) => order.status === "done").length,
+    held: orders.filter((order) => order.status === "held").length,
+    running: orders.filter((order) => order.status === "working").length,
+    waiting: orders.filter((order) => order.status === "triage").length,
+  };
+  return { ...day, orders, counts, headline: headlineFor(counts) };
 }
 
 /**
@@ -180,12 +215,15 @@ function compose(day: DayBook, withWork: boolean, spend?: SpendState): string {
  * then the desks of the orders it can fit, and says so - it never drops a
  * reviewer's reason, because that is the part he has to act on.
  */
-export function buildDailyReport(day: DayBook, options: { spend?: SpendState } = {}): DailyReport {
+export function buildDailyReport(input: DayBook, options: { spend?: SpendState } = {}): DailyReport {
+  // The same question asked seven times is one line with a count, and that is a
+  // property of the report rather than of the caller: a day handed in unfolded
+  // still produces one line, so the fold cannot exist in the code and be missing
+  // from the path that actually sends.
+  const day = foldRepeats(input);
   const title = `تقرير الشركة · ${day.day}`;
   const capped = !!capNote(options.spend);
-  const needsHim = day.orders
-    .filter((order) => order.status === "triage")
-    .map((order) => `${clean(order.objective)} — ${clean(order.managerNote)}`);
+  const needsHim = day.orders.filter(needsDecision).map((order) => decisionLine(order));
 
   const full = compose(day, true, options.spend);
   if (full.length <= REPORT_LIMIT) {
@@ -215,10 +253,10 @@ export function buildDailyReport(day: DayBook, options: { spend?: SpendState } =
   if (dropped.length) {
     kept.push("", `مفيش مكان في الرسالة لـ ${dropped.length} أمر، التفاصيل كلها على الصفحة: ${dropped.slice(0, 3).join("، ")}${dropped.length > 3 ? "…" : ""}.`);
   }
-  const waiting = day.orders.filter((order) => order.status === "triage");
+  const waiting = day.orders.filter(needsDecision);
   if (waiting.length) {
     kept.push("", "محتاج قرارك:");
-    for (const order of waiting) kept.push(`- ${clean(order.objective)} — ${clean(order.managerNote)}`);
+    for (const order of waiting) kept.push(`- ${decisionLine(order)}`);
   }
   const cappedNote = capNote(options.spend);
   if (cappedNote) kept.push("", cappedNote);

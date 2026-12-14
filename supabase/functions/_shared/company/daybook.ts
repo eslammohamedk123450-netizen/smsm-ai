@@ -13,6 +13,7 @@
  */
 
 import { splitReply } from "./dispatch.ts";
+import { isQuestionMessage } from "./conversation.ts";
 import { normalizeText } from "./text.ts";
 import type { Company, CompanyTaskResult, DepartmentKey, OrderThread, Stage } from "./types.ts";
 
@@ -296,7 +297,10 @@ export function applyTaskToDaybook(input: {
  */
 export function openQuestionOf(thread: OrderThread | undefined): string | null {
   if (!thread || !thread.awaiting) return null;
-  const last = [...thread.messages].reverse().find((message) => message.role === "manager");
+  // The last thing he was actually asked, not the last thing the manager said: a
+  // thread that ends in "noted, 250" is waiting on a go-ahead, not on a decision
+  // the report should put back in front of him as if he never gave it.
+  const last = [...thread.messages].reverse().find((message) => isQuestionMessage(message));
   return last?.text.trim() || null;
 }
 

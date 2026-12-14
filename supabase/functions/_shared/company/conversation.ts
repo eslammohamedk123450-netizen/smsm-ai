@@ -92,8 +92,22 @@ export function tooThinToBrief(objective: string): boolean {
   return words(objective).length < 3;
 }
 
-function managerSays(text: string, at: string): OrderMessage {
-  return { role: "manager", text, at };
+function managerSays(text: string, at: string, kind: "question" | "note" = "question"): OrderMessage {
+  return { role: "manager", text, at, kind };
+}
+
+/**
+ * The opening words of the two lines the manager writes when he is *not* asking:
+ * he took the detail, or he sent the order. A message written before `kind`
+ * existed is read by these words, so an old acknowledgement does not surface as
+ * a question he still owes.
+ */
+const NOTE_OPENERS = ["تمام، سجلت", "تمام.", "ماشي، بعتها"];
+
+export function isQuestionMessage(message: OrderMessage): boolean {
+  if (message.role !== "manager") return false;
+  if (message.kind) return message.kind === "question";
+  return !NOTE_OPENERS.some((opener) => message.text.trim().startsWith(opener));
 }
 
 function lastManagerLine(thread: OrderThread): string {
@@ -221,7 +235,7 @@ export function managerReply(input: {
       ? "ماشي، بعتها بالتفاصيل اللي قلتها."
       : "ماشي، بعتها كده.";
     return {
-      thread: { messages: [...messages, managerSays(text, input.at)], awaiting: false, cleared: true, revision: input.thread.revision },
+      thread: { messages: [...messages, managerSays(text, input.at, "note")], awaiting: false, cleared: true, revision: input.thread.revision },
       dispatch: true,
     };
   }
@@ -232,7 +246,7 @@ export function managerReply(input: {
     ? `تمام، سجلت: ${said}. الأمر بقى فيه ${counted} منك. لو ده المطلوب قولّي «ابعت كده» وأنا أبعتها.`
     : `تمام. لو ده المطلوب قولّي «ابعت كده» وأنا أبعتها.`;
   return {
-    thread: { messages: [...messages, managerSays(text, input.at)], awaiting: true, cleared: false, revision: input.thread.revision },
+    thread: { messages: [...messages, managerSays(text, input.at, "note")], awaiting: true, cleared: false, revision: input.thread.revision },
     dispatch: false,
   };
 }
