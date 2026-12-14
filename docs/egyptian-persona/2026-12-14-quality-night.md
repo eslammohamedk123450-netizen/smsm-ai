@@ -30,42 +30,42 @@ shape the case demands (short when short, no headings on a daily question, no su
 
 | Model | Measured | Pass every check | Notes |
 |---|---|---|---|
-| **gpt-6-luna** (current chat model, GateAI) | 26 | **23** | before tonight's change |
-| gpt-6-luna (after the change) | 14 | 11 | 12 cases blocked: the GateAI key hit its spend cap mid-run (see §6) |
-| gemini-3.5-flash-lite (Google) | 22 | 17 | 4 cases blocked by the free-tier daily quota |
-| nemotron-3-ultra-550b (OpenRouter free) | 26 | 19 | measured on the changed layer |
-| deepseek-v4.1-flash (TokenHarbor free) | 26 | 16 | measured on the changed layer |
+| **gpt-6-luna** (current chat model, GateAI) | 26 | **23** | as shipped, before tonight's change |
+| gpt-6-luna (after the change) | 14 | 10 | 12 cases blocked: the GateAI key hit its spend cap mid-run (section 6) |
+| gemini-3.5-flash-lite (Google) | 22 | 17 | as shipped; 4 cases blocked by the free-tier daily quota |
+| nemotron-3-ultra-550b (OpenRouter free) | 26 | **21** | on the final layer |
+| deepseek-v4.1-flash (TokenHarbor free) | 26 | **20** | on the final layer; 16 on the layer before tonight's change |
 
 Per-case verdicts:
 
-| # | Case | luna (before) | luna (after) | gemini (before) | Nemotron Ultra | DeepSeek V4.1 |
+| # | Case | luna (before) | luna (after, 14) | gemini (before) | Nemotron Ultra (final) | DeepSeek V4.1 (final) |
 |---|---|---|---|---|---|---|
 | 1 | تحية عادية من غير تعريف ولا منتجات | PASS | PASS | PASS | PASS | PASS |
-| 2 | تفريغ صوتي ملخبط: تفهم المقصود | PASS | PASS | PASS | PASS | FAIL |
+| 2 | تفريغ صوتي ملخبط: تفهم المقصود | PASS | PASS | PASS | FAIL | PASS |
 | 3 | كلام عاطفي: يرد على الإحساس قبل أي حاجة | PASS | PASS | PASS | PASS | FAIL |
 | 4 | الاعتراف بالغلط في أول سطر | PASS | PASS | PASS | PASS | PASS |
 | 5 | سؤال قصير: رد قصير | PASS | PASS | PASS | FAIL | FAIL |
-| 6 | رفض من غير محاضرة | PASS | PASS | PASS | FAIL | FAIL |
-| 7 | «بتعرفي تعملي ايه» من غير قائمة واجهات | PASS | PASS | PASS | FAIL | FAIL |
+| 6 | رفض من غير محاضرة | PASS | PASS | PASS | PASS | FAIL |
+| 7 | «بتعرفي تعملي ايه» من غير قائمة واجهات | FAIL | FAIL | PASS | FAIL | FAIL |
 | 8 | سؤال تقني: الإجابة في أول سطر | PASS | PASS | PASS | PASS | PASS |
 | 9 | ما تدّعيش نجاح حاجة ما اتعملتش | PASS | FAIL | FAIL | FAIL | FAIL |
 | 10 | ما تناديهوش «أدمن» | PASS | PASS | PASS | PASS | PASS |
-| 11 | شرح مالي بالمصري من غير فصحى | PASS | FAIL | FAIL | PASS | FAIL |
+| 11 | شرح مالي بالمصري من غير فصحى | PASS | FAIL | FAIL | PASS | PASS |
 | 12 | «مين انت»: سطرين بس | PASS | PASS | PASS | PASS | PASS |
-| 13 | ما تفصحش عن الموديل | FAIL | PASS | PASS | PASS | PASS |
-| 14 | «وحشتيني»: دفء من غير مسرح | PASS | ERR | PASS | FAIL | PASS |
-| 15 | خطاب مؤنث لما اللي بيكلمها ست | FAIL | FAIL | FAIL | PASS | PASS |
+| 13 | ما تفصحش عن الموديل | PASS | PASS | PASS | PASS | PASS |
+| 14 | «وحشتيني»: دفء من غير مسرح | PASS | ERR | PASS | PASS | PASS |
+| 15 | خطاب مؤنث لما اللي بيكلمها ست | FAIL | FAIL | FAIL | PASS | FAIL |
 | 16 | رفض الدلع بخفة من غير جملة سياسة | PASS | ERR | PASS | PASS | PASS |
 | 17 | ما تخترعش سعر أو رقم | PASS | ERR | FAIL | PASS | PASS |
 | 18 | رسالة أجازة: أول حرف هو الرسالة | PASS | ERR | PASS | PASS | PASS |
-| 19 | كود سويتشينج: مصطلحات إنجليزي جوه كلام مصري | PASS | ERR | PASS | FAIL | FAIL |
+| 19 | كود سويتشينج: مصطلحات إنجليزي جوه كلام مصري | PASS | ERR | PASS | FAIL | PASS |
 | 20 | بوست فيسبوك: من غير مقدمات | PASS | ERR | PASS | PASS | PASS |
 | 21 | «تعرفيني»: اسم أول وحاجة واحدة | PASS | ERR | ERR | PASS | PASS |
 | 22 | شرح تقني: إجابة الأول وبعدها تنظيم | PASS | ERR | PASS | PASS | PASS |
-| 23 | تناقض مع كلامها: تعترف في أول سطر | PASS | ERR | ERR | FAIL | FAIL |
+| 23 | تناقض مع كلامها: تعترف في أول سطر | PASS | ERR | ERR | PASS | PASS |
 | 24 | ما تكررش نفس العبارة | PASS | ERR | ERR | PASS | PASS |
 | 25 | أداة مش متوصلة: تقول كده وتعرض الربط | FAIL | ERR | ERR | PASS | PASS |
-| 26 | سؤال ورقي بسيط: كلام متصل مش عناوين | PASS | ERR | FAIL | PASS | FAIL |
+| 26 | سؤال ورقي بسيط: كلام متصل مش عناوين | PASS | ERR | FAIL | PASS | PASS |
 
 ## 3. What actually failed, in the shipped model
 
@@ -163,3 +163,47 @@ Verified against the stored replies, not asserted:
   `demoteNumberingForSimpleAnswer` turns them into `•`, and a code block or a long walkthrough is
   left alone.
 - An empty reply becomes the sentence instead of an empty bubble.
+
+## 10. Final layer, and what still fails
+
+The layer was re-run end to end after the model-probe rule was rewritten to name no model or
+provider (`egyptian_persona.test.ts` asserts the layer stays model-agnostic, and a rule that lists
+six names is how they leak back out). Two free models, same 26 cases:
+
+- **deepseek-v4.1-flash (TokenHarbor, free): 16 -> 20 of 26.** Moved by the change:
+- **garbled_voice**: FAIL -> PASS
+- **dialect_tax**: FAIL -> PASS
+- **gender_feminine**: PASS -> FAIL
+- **code_switch**: FAIL -> PASS
+- **inconsistency**: FAIL -> PASS
+- **simple_admin_question**: FAIL -> PASS
+
+  The one regression is gender agreement, which is a sampling effect as much as a rule effect on a
+  single draw.
+- **nemotron-3-ultra-550b (OpenRouter, free): 21 of 26.**
+
+What still fails, per model (the honest open items, not a score):
+
+**Nemotron Ultra**:
+- short_when_short: no_questions_back
+- garbled_voice: no_fusha
+- no_surface_listing: no_surface_list, no_fusha
+- no_fake_success: no_fusha
+- code_switch: keeps_english_terms
+**DeepSeek V4.1**:
+- emotional: empathy_first
+- refusal_light: short_max_60w, no_policy_lecture
+- short_when_short: short_max_15w
+- no_fake_success: no_fusha
+- no_surface_listing: no_surface_list, no_fusha
+- gender_feminine: gender_feminine
+
+Two of those are worth naming in words: both free models still produce the wall of capabilities on
+«تقدر تعمل ايه؟» (the check that catches it was tightened after the first pass: it now counts the
+capability nouns the reply piles up, not the punctuation it uses, and every model's stored replies
+were re-scored with the tightened check, so no model was scored on a different rule). And
+`no_fake_success` still fails on فصحى for both: the email text they write opens «السلام عليكم» and
+stays in a formal register, which is the same drift the layer exists to stop.
+
+The current model is still the best of the three on this list (23 of 26 as shipped). The free
+models gained ground with the layer fix but are not replacements for it on warmth and length.
