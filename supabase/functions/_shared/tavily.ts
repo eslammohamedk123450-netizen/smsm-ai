@@ -33,8 +33,20 @@ function isArabicLiveFactQuery(message: string): boolean {
   return LIVE_FACT_TIME.test(message) || LIVE_FACT_QUESTION.test(message);
 }
 
+/**
+ * A request to keep something for later is not a question about the world.
+ *
+ * «احفظ إن النهاردة ليلة اختبار الجودة عشان أفتكرها بكرة» carries a time word and a noun, so the
+ * live-fact test read it as a question whose answer changes daily: the turn went to the agent loop,
+ * the planner repeated a search until the loop guard stopped it, and the person was told she could
+ * not see live appointment times. Saving a note is the opposite of needing a live source.
+ */
+const MEMORY_SAVE_REQUEST =
+  /(?:^|[\s،.])(?:احفظ|احفض|سجّل|سجل|متنساش|ما\s*تنساش|افتكر\s+إن|افتكر\s+ان|خليك\s*فاكر|فاكر\s+إن|remember\s+that|save\s+this|note\s+that)/iu;
+
 export function isWebSearchRequest(text: string): boolean {
   const message = text.normalize("NFKC").trim();
+  if (MEMORY_SAVE_REQUEST.test(message)) return false;
   if (EXPLICIT_SEARCH_REQUEST.test(message)) return true;
   if (isArabicLiveFactQuery(message)) return true;
   return STUDY_INTENT.test(message) && STUDY_DOMAIN.test(message);
