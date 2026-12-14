@@ -239,3 +239,19 @@ Deno.test("a search inside a repository is not a web search", () => {
   assertEquals(isWebSearchRequest("بكام كيلو اللحمة النهاردة في مصر؟"), true);
   assertEquals(isWebSearchRequest("مين رئيس وزرا إيطاليا دلوقتي"), true);
 });
+Deno.test("a pasted document is not a search request because of a word inside it", () => {
+  // 14 Dec, live: a study text pasted into the chat carried the sentence «مشاكل الزراعة اليوم» in its
+  // last paragraph. «اليوم» is on the explicit-search list, so the whole document became a web-search
+  // request and the search query became the document; the second identical search ended the turn. The
+  // ask is what gets classified when the message is a document plus an instruction.
+  const pasted = "ضيف المادة دي عندي في قسم التعلم وابدأ اسألني منها:\n\n" +
+    "الدرس ١ — النيل وأصله\n\n" +
+    "النيل أطول أنهار العالم، وطوله حوالي ٦٦٥٠ كيلومتر من منابعه في هضبة البحيرات والحبشة حتى مصبه في البحر المتوسط. يمر النيل في السودان ومصر. ".repeat(3) +
+    "\n\nالدرس ٢ — الزراعة\n\n" +
+    "تعتمد الزراعة في الدلتا على الري المستمر من الترع، وتقليل الفاقد في الري من أهم مشاكل الزراعة اليوم.";
+  assertEquals(isWebSearchRequest(pasted), false, "a pasted document must not become a search");
+  // The same word in a short question is still a search: the keyword path is kept for short asks.
+  assertEquals(isWebSearchRequest("أخبار الزراعة في مصر اليوم"), true);
+  // A long message whose ask itself asks for a search still searches.
+  assertEquals(isWebSearchRequest("ابحث على النت عن أسعار الأرز النهاردة\n\n" + "ملاحظاتي عن السوق ".repeat(30)), true);
+});

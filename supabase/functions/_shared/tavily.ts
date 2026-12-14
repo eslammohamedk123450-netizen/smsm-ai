@@ -78,10 +78,22 @@ export function isWebSearchRequest(text: string): boolean {
   const message = text.normalize("NFKC").trim();
   if (MEMORY_SAVE_REQUEST.test(message)) return false;
   if (REPO_SCOPE.test(message) && SEARCH_VERB.test(message)) return false;
-  if (EXPLICIT_SEARCH_REQUEST.test(message)) return true;
-  if (isArabicLiveFactQuery(message)) return true;
-  return STUDY_INTENT.test(message) && STUDY_DOMAIN.test(message);
+  // A message carrying a pasted document is material being handed over, not a question about the
+  // world. Measured on 14 Dec: a study text whose last sentence said «مشاكل الزراعة اليوم» was read
+  // as a search request because «اليوم» is on the list below, and the search query became the whole
+  // document - then the same search ran twice and the repeat guard ended the turn. So when the
+  // message is long and has a body after a blank line, only the ask is classified: the first block.
+  // The keyword lists stay exactly as they are for short asks, where they were built to work.
+  const blocks = message.split(/\n\s*\n/).map((block) => block.trim()).filter(Boolean);
+  const carriesPastedDocument = message.length >= PASTED_DOCUMENT_CHARS && blocks.length > 1;
+  const subject = carriesPastedDocument ? blocks[0] : message;
+  if (EXPLICIT_SEARCH_REQUEST.test(subject)) return true;
+  if (isArabicLiveFactQuery(subject)) return true;
+  return STUDY_INTENT.test(subject) && STUDY_DOMAIN.test(subject);
 }
+
+/** A message this long, with a blank line in it, is a document plus an instruction. */
+const PASTED_DOCUMENT_CHARS = 400;
 
 export type WebSearchResult = {
   provider: string | null;
