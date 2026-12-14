@@ -21,6 +21,8 @@ FUNCTIONS_TOKEN_FILE="${SUPABASE_ACCESS_TOKEN_FILE:-/home/sandbox/.vault/supabas
 MANAGEMENT_TOKEN_FILE="${SUPABASE_MANAGEMENT_TOKEN_FILE:-/home/sandbox/.vault/supabase-personal-access-token-5c4bfa/password}"
 CLI="${SUPABASE_CLI:-$HOME/.npm/_npx/b96a6bd565c470ce/node_modules/.bin/supabase}"
 
+export SUPABASE_ACCESS_TOKEN="$(cat "$FUNCTIONS_TOKEN_FILE")"
+
 MGMT="$(cat "$MANAGEMENT_TOKEN_FILE")"
 
 # The version deploy_log last recorded for this slug. A deploy lands one above it; anything more
@@ -72,7 +74,6 @@ else
   printf 'project_id = "%s"\n' "$REF" > "$WORK/supabase/config.toml"
 fi
 
-export SUPABASE_ACCESS_TOKEN="$(cat "$FUNCTIONS_TOKEN_FILE")"
 deploy_flags=(--project-ref "$REF" --use-api --yes)
 [ "$JWT" = "nojwt" ] && deploy_flags+=(--no-verify-jwt)
 
