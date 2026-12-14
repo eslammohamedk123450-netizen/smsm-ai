@@ -606,6 +606,25 @@ export class MemoryStore implements TelegramStore {
     return id;
   }
 
+  /**
+   * The account's one conversation, newest first, the same rule the real store uses: skip a test
+   * conversation and anything a harness opened.
+   *
+   * Filled in here because the patch that added findAccountConversation to TelegramStore did not
+   * implement it on this fake, so telegram-webhook did not typecheck (TS2420, MemoryStore incorrectly
+   * implements TelegramStore). It mirrors the real store's rule; the lane that owns the patch should
+   * replace it if it wants a different one.
+   */
+  async findAccountConversation(userId: string): Promise<string | null> {
+    for (let index = this.conversations.length - 1; index >= 0; index -= 1) {
+      const conversation = this.conversations[index];
+      if (conversation.userId !== userId) continue;
+      if (conversation.title.toLowerCase().includes("harness")) continue;
+      return conversation.id;
+    }
+    return null;
+  }
+
   async saveUserMessage(
     conversationId: string,
     _userId: string,
