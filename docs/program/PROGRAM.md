@@ -104,6 +104,24 @@ social media — it makes the content and posts it, studies the market and direc
 marketing company that runs real ads with agents that know their tools, research, coordinate and
 produce PDFs.
 
+### P0 · «الموافقة من الشات لازم تنفّذ»
+
+This sits above every feature item below, and it goes above them in the morning report. It is his
+worst experience of the night and the purest form of the thing he is angry about.
+
+**P0 · Approving a write from the chat must run it**
+- What happens today: he asks for something that changes an account. The card appears, he presses yes,
+  and nothing runs. The card is honest now — it says it did not run — but the press cannot succeed:
+  the press re-sends the request id of a turn that has already completed, and the claim on that turn
+  is refused.
+- Done looks like: a press on the approval card runs the exact write that was shown, once, and the
+  chat shows the real result from the provider. Pressing twice does not run it twice.
+- Lane: ai-router deploy and gates (the router holds the claim and the approval). Reviewer: deploy lane
+  reviewer.
+- State: OPEN — the failure is recorded and understood, not fixed.
+- Closes with: one real write approved from the chat that lands on the provider, the provider's answer
+  in the chat, and a second press that is refused as already used — all three captured.
+
 ### A. An agent ready for users
 
 **A1 · One brain, one memory, on every door**
@@ -540,8 +558,9 @@ failed, in this table, not in a message.
 | H6 | OPEN (disputed: connection vs no runner) | 14 Dec 04:12 | program office | 0/2 | 14 Dec 08:20 |
 | H7 | OPEN (runner not ported) | 14 Dec 04:12 | program office | 0/3 | 14 Dec 08:20 |
 | H8 | OPEN | 14 Dec 04:12 | program office | not built | 14 Dec 08:20 |
+| P0 | OPEN | 14 Dec 04:13 | program office | approval press does not execute; claim refused on a completed turn | 14 Dec 08:20 |
 
-Count at 04:13 on 14 Dec: **2 VERIFIED**, 12 CLAIMED, 25 OPEN, 2 BLOCKED-OWNER, 0 REGRESSED — 41 items.
+Count at 04:14 on 14 Dec: **2 VERIFIED**, 12 CLAIMED, 26 OPEN, 2 BLOCKED-OWNER, 0 REGRESSED — 42 items.
 
 ### The probes are a program, not a habit
 
@@ -649,3 +668,7 @@ and the running system says another, which is the same failure he is angry about
   connection; github's runner works and only the per-user connection is missing; research is one key;
   cloudflare is the only genuine build gap; supabase is disputed (the catalog says connection, main
   says no family) and one real call settles it. Added H8, the one-tap connect control.
+- 14 Dec 04:14 EET — P0 added at main's order: approving a write from the chat does not run it, because
+  the press re-sends the request id of a completed turn and the claim is refused. It is placed above
+  every feature item and it leads the morning report. Owner: airouter deploy and gates; reviewer: the
+  deploy lane reviewer.
