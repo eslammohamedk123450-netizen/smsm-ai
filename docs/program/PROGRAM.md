@@ -72,23 +72,25 @@ Measured by the program office between 04:06 and 04:20 EET on 14 Dec 2026.
 
 ### The seven empty families: why each one is empty
 
-Read from the catalog's own reason fields at 04:12 on 14 Dec. Three different causes, and they must
-never be reported as one. The skills lane's measurement the same hour: 106 of 175 skills offered with
-nothing connected, 172 with every connection and secret present. This office reads 104 of 179 from the
-same endpoint; the difference is real and small, and the sweep tracks this office's number.
+Two sources disagree, and that disagreement is itself the finding. The catalog's own reason fields say
+"not connected" for five of the seven. The connections page, read in his own session at 04:13, says
+gmail is **connected**, github is **connected**, drive is **connected but broken**, calendar is **not
+connected**, supabase is **not connected**. So the catalog is giving false negatives for at least two
+connected services, and a family must never be reported from the catalog alone again.
 
-| Family | Usable | Why, in the catalog's own words | Cause |
-|---|---|---|---|
-| gmail | 0 of 22 | «محتاجة حساب مربوط من شاشة التطبيقات المتصلة قبل ما تشتغل» | not connected |
-| calendar | 0 of 11 | same | not connected |
-| drive | 0 of 8 | same | not connected |
-| github | 0 of 25 | same | not connected — for a person. The skills lane reports a real list-repos and get-file-content succeeding at 04:12 through the system's own app, so the runner works and the gap is the per-user connection |
-| supabase | 0 of 2 | same | not connected, per the catalog. Main's reading is that the family does not exist at all; one real call settles which |
-| research | 0 of 1 | «محتاجة مفتاح بحث على الويب، ولسه ما اتظبطش في إعدادات المشروع» | a missing key |
-| cloudflare | 0 of 3 | «تحتاج نقل جزء من ستوديو إلى هذه المنصة قبل أن تعمل» | the runner is not ported yet — a build gap, the only one of the seven |
+| Family | Usable | Catalog says | Connections page says | What it actually is |
+|---|---|---|---|---|
+| gmail | 0 of 22 | «محتاجة حساب مربوط» | **connected** | a false negative to investigate — not blocked on him |
+| github | 0 of 25 | «محتاجة حساب مربوط» | **connected**, and the skills lane ran a real list-repos and get-file-content at 04:12 | a false negative of the same class |
+| drive | 0 of 8 | «محتاجة حساب مربوط» | **connected, but not working** («مربوط، بس مش قادر يشتغل») | a real defect behind a working connection |
+| calendar | 0 of 11 | «محتاجة حساب مربوط» | **not connected** — Google asked for identity verification on his device; the integrations lane retries on the saving browser at 04:45 | blocked on his tap |
+| supabase | 0 of 2 | «محتاجة حساب مربوط» | **not connected** | blocked on his tap |
+| research | 0 of 1 | `ported_needs_key`, «محتاجة مفتاح بحث» | — | a missing key |
+| cloudflare | 0 of 3 | «تحتاج نقل جزء من ستوديو إلى هذه المنصة» | — | the runner is not ported — the only real build gap |
 
-gmail + calendar + drive are 41 skills behind one Google connection. That is the cheapest 41 skills in
-the product, and it needs his tap, not a build.
+gmail + calendar + drive are 41 skills behind one Google connection, and gmail is already through it.
+The catalog counting a connected account as zero is the same class of error he is angry about, one
+layer down: a number that says "nothing works" about something that does.
 
 What this table already tells us: the download-and-run path for the computer is real and works on
 Linux tonight; the double-click desktop app does not exist; the social side has no accounts behind
@@ -464,40 +466,50 @@ on someone else's platform. It is a retention idea, and its test is whether it f
 
 ### H. The seven families that have nothing usable
 
-Main's order at 04:12: these are the top of the night's work, because they are what he would test
-first. Order: gmail, github, research, calendar, then the rest. Lane: chat skills and content.
-Reviewer: quality gate. **Evidence for every one is the same shape: one real call against his real
-account, the request and the result captured, and the family's usable count after it.** Each family is
-stated as *empty because not connected*, *empty because a key is missing*, or *empty because the runner
-is not built* — never as one undifferentiated "not working". A family still empty at 08:15 reads empty.
+Main's order at 04:12: top of the night's work. Order: gmail, github, research, calendar, then the
+rest. Lane: chat skills and content. Reviewer: quality gate. **Evidence for every one is one real call
+against his real account, the request and the result captured, and the family's usable count after it.**
+Each family is stated as *false negative*, *blocked on his tap*, *broken behind a working connection*,
+*a missing key*, or *runner not built* — never as one undifferentiated "not working", and never from
+the catalog alone. A family still empty at 08:15 reads empty.
 
-**H1 · Gmail, 22 skills — empty because not connected**
-- Closes with: Google connected in his signed-in browser, then one real search or read of his own inbox
-  returning real messages, then one draft; count after (22 of 22 expected).
+**H1 · Gmail, 22 skills — connected, and the catalog says zero**
+- The connections page says connected (04:13). The catalog says 0 of 22 with "needs a connected
+  account". One of them is lying, and the person's experience is what matters.
+- Owner: integrations and connect (the connection and the catalog's input) + chat skills (the runner).
+  Reviewer: quality gate.
+- Closes with: one real read of his own inbox through the deployed system, and the catalog's count for
+  gmail moved to 22 of 22 — both captured, same minute.
 
-**H2 · GitHub, 25 skills — empty because not connected for a person**
-- The runner works (a real list-repos and get-file-content succeeded at 04:12 through our own app); the
-  per-user connection is what is missing.
-- Closes with: one real read on his account through a user connection, not the system token; count after.
+**H2 · GitHub, 25 skills — connected, runner works, catalog says zero**
+- A real list-repos and get-file-content succeeded at 04:12 through our own app; the connections page
+  says connected; the catalog says 0 of 25.
+- Closes with: the same call made as a signed-in user through the deployed path, and the count after.
 
-**H3 · Research, 1 skill — empty because a key is missing**
+**H3 · Research, 1 skill — a missing key**
 - The keys lane is adding the web-search key tonight.
 - Closes with: the key wired and `research.deep_search` answering one question with sources; count after.
 
-**H4 · Calendar, 11 skills — empty because not connected**
+**H4 · Calendar, 11 skills — blocked on his tap**
+- Not connected. Google asked for identity verification on his device during tonight's attempt, which
+  is expected from a browser that keeps nothing; the integrations lane retries on the saving browser
+  at 04:45.
 - Closes with: one real list of his own events, and one event created and then deleted; count after.
 
-**H5 · Drive, 8 skills — empty because not connected**
-- Closes with: one real search of his own Drive returning a real file; count after.
+**H5 · Drive, 8 skills — connected and broken**
+- «مربوط، بس مش قادر يشتغل». This is the worst shape of the seven: the person did what was asked and
+  it still does not work, and nothing tells him why.
+- Owner: integrations and connect. Reviewer: quality gate.
+- Closes with: the failure reproduced with its provider error written down, then one real search of his
+  own Drive returning a real file; count after.
 
-**H6 · Supabase, 2 skills — the catalog says not connected; main says the family does not exist**
-- One of those is wrong and a real call settles it.
-- Closes with: either one real project read on his account, or the finding that there is no runner
-  behind it — written down as such.
+**H6 · Supabase, 2 skills — not connected**
+- Closes with: the connection made, one real project read; count after. If there is no runner behind it,
+  that is the finding instead.
 
-**H7 · Cloudflare, 3 skills — empty because the runner is not ported**
-- The catalog's own words: it needs part of Studio moved to this platform first. This is the one of the
-  seven that is real work rather than a connection.
+**H7 · Cloudflare, 3 skills — runner not ported**
+- The catalog's own words: it needs part of Studio moved to this platform first. The one of the seven
+  that is real work rather than a connection.
 - Closes with: one real zone read on his account; count after.
 
 **H8 · One tap connects a family**
@@ -505,9 +517,17 @@ is not built* — never as one undifferentiated "not working". A family still em
   skills screen, on the family that is empty, that starts the same OAuth and comes back to the same
   place.
 - Lane: site lane + integrations and connect. Reviewer: quality gate.
-- State: OPEN — main asked for it at 04:12.
 - Closes with: tapping it on an empty family connects the account and the family's count moves, in one
   flow, captured.
+
+**H9 · The catalog must agree with the connections page**
+- The root cause of H1 and H2: a connected account is counted as nothing. Every "0 of N" the product
+  shows a person must be checked against the connection that actually exists, and the two must not
+  disagree about the same account.
+- Lane: integrations and connect (the catalog's availability input) + chat skills. Reviewer: quality
+  gate.
+- Closes with: gmail and github both reading their real counts while connected, and one disconnected
+  family still reading zero — the two cases told apart in the same view.
 
 ## 3. The review table
 
@@ -550,17 +570,18 @@ failed, in this table, not in a message.
 | F3 | OPEN | 14 Dec 04:25 | program office | no two-account run | 14 Dec 08:20 |
 | F4 | OPEN | 14 Dec 04:25 | program office | no bar measured yet | 14 Dec 08:20 |
 | G1 | OPEN | 14 Dec 04:11 | program office | nothing built; depends on A1 | 15 Dec 04:20 |
-| H1 | OPEN (not connected) | 14 Dec 04:12 | program office | 0/22 | 14 Dec 08:20 |
-| H2 | OPEN (runner works, no user connection) | 14 Dec 04:12 | program office | 0/25 | 14 Dec 08:20 |
-| H3 | OPEN (key missing) | 14 Dec 04:12 | program office | 0/1 | 14 Dec 08:20 |
-| H4 | OPEN (not connected) | 14 Dec 04:12 | program office | 0/11 | 14 Dec 08:20 |
-| H5 | OPEN (not connected) | 14 Dec 04:12 | program office | 0/8 | 14 Dec 08:20 |
-| H6 | OPEN (disputed: connection vs no runner) | 14 Dec 04:12 | program office | 0/2 | 14 Dec 08:20 |
-| H7 | OPEN (runner not ported) | 14 Dec 04:12 | program office | 0/3 | 14 Dec 08:20 |
-| H8 | OPEN | 14 Dec 04:12 | program office | not built | 14 Dec 08:20 |
+| H1 | OPEN (false negative) | 14 Dec 04:13 | program office | catalog 0/22; connections page says connected | 14 Dec 08:20 |
+| H2 | OPEN (false negative) | 14 Dec 04:13 | program office | catalog 0/25; connected; runner proven | 14 Dec 08:20 |
+| H3 | OPEN (key missing) | 14 Dec 04:13 | program office | 0/1 | 14 Dec 08:20 |
+| H4 | OPEN (blocked on his tap) | 14 Dec 04:13 | program office | 0/11; Google identity check | 14 Dec 08:20 |
+| H5 | OPEN (connected but broken) | 14 Dec 04:13 | program office | 0/8; «مربوط، بس مش قادر يشتغل» | 14 Dec 08:20 |
+| H6 | OPEN (not connected) | 14 Dec 04:13 | program office | 0/2 | 14 Dec 08:20 |
+| H7 | OPEN (runner not ported) | 14 Dec 04:13 | program office | 0/3 | 14 Dec 08:20 |
+| H8 | OPEN | 14 Dec 04:13 | program office | not built | 14 Dec 08:20 |
+| H9 | OPEN | 14 Dec 04:13 | program office | catalog and connections page disagree | 14 Dec 08:20 |
 | P0 | OPEN | 14 Dec 04:13 | program office | approval press does not execute; claim refused on a completed turn | 14 Dec 08:20 |
 
-Count at 04:14 on 14 Dec: **2 VERIFIED**, 12 CLAIMED, 26 OPEN, 2 BLOCKED-OWNER, 0 REGRESSED — 42 items.
+Count at 04:15 on 14 Dec: **2 VERIFIED**, 12 CLAIMED, 27 OPEN, 2 BLOCKED-OWNER, 0 REGRESSED — 43 items.
 
 ### The probes are a program, not a habit
 
@@ -672,3 +693,9 @@ and the running system says another, which is the same failure he is angry about
   the press re-sends the request id of a completed turn and the claim is refused. It is placed above
   every feature item and it leads the morning report. Owner: airouter deploy and gates; reviewer: the
   deploy lane reviewer.
+- 14 Dec 04:15 EET — main read the connections page in his session: gmail connected, github connected,
+  drive connected but broken, calendar not connected, supabase not connected. The catalog was telling us
+  "not connected" for gmail and github, so it is giving false negatives for connected accounts. H1 and
+  H2 rewritten as false negatives, H5 as a real defect behind a working connection, H4 as blocked on his
+  tap (Google identity verification, retry 04:45), and H9 added as the root cause: the catalog must
+  agree with the connections page.
