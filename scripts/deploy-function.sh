@@ -10,6 +10,12 @@
 # the version the platform assigned, the lane and the time. That row is the only durable answer to
 # "what is live and from where" - the shell that ran the deploy does not survive the hour.
 set -euo pipefail
+#
+# Pushing to release/v1 while a workflow run is in flight: wait only when that run could publish.
+# A run on a non-marker push cannot publish anything - it dies at the "Release marker" step - so
+# pushing through it costs nothing. A run on a marker push can publish, and a push made under it can
+# cancel it mid-flight. Read the in-flight run's head commit: if every file it touches is under
+# .publish/ it is a marker, and you wait. Otherwise push.
 
 SHA="${1:?sha required}"
 SLUG="${2:?slug required}"
