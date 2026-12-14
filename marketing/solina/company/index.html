@@ -511,6 +511,20 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
 .of-mgrans input{font:inherit;font-size:13px;padding:9px 10px;border:1px solid #E3D8CB;border-radius:10px;background:#FFFDFA;min-width:0}
 .of-mgrerr{font-size:12px;color:#B4442B;margin:8px 0 0}
 .of-mgrok{font-size:12.5px;color:#2F6B3F;background:#EAF4EC;border:1px solid #CFE4D4;border-radius:10px;padding:7px 9px;margin:0 0 8px}
+/* The manager's conversation on one order: his question, what was said, and the box that answers it. */
+.of-talk{margin-top:9px;padding-top:9px;border-top:1px solid #F2E9DE}
+.of-said{font-size:12.5px;line-height:1.8;margin:0 0 6px}
+.of-said .who{font-size:10.5px;color:var(--ink2);margin-inline-end:6px;display:inline-block}
+.of-said.mine .txt{color:var(--ink)}
+.of-said.her .txt{color:#5A4A46}
+.of-talkq{font-size:13px;line-height:1.85;margin:0 0 8px;color:var(--ink)}
+.of-talkans{font-size:12.5px;line-height:1.8;color:#2F6B3F;background:#EAF4EC;border:1px solid #CFE4D4;border-radius:10px;padding:7px 9px;margin:0 0 8px}
+.of-talkans .who{font-size:10.5px;color:#4C7A58;margin-inline-end:6px;display:inline-block}
+.of-talkbox{display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center}
+.of-talkbox input{font:inherit;font-size:12.5px;padding:9px 10px;border:1px solid #E3D8CB;border-radius:10px;background:#FFFDFA;min-width:0}
+.of-talkbox button{border:0;background:var(--nav);color:#fff;font:inherit;font-size:12px;border-radius:999px;padding:8px 14px;cursor:pointer}
+.of-talkerr{font-size:11.5px;color:#B4442B;margin:7px 0 0}
+.of-talkhint{font-size:10.5px;color:var(--ink2);margin:7px 0 0}
 
 /* The frame is in the document, not drawn by a script, so it paints on the first pass. */
 .of-skel{padding:2px 0 0}
@@ -1024,6 +1038,77 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
      held order read as a bare count with no reason and nobody to answer. Each of those lines is one
      message from him here, stacked in the order they were asked, each with its own box - a company
      with four held orders answers all four instead of one. */
+  /* ---------- the manager's conversation ----------
+     The order carries his question in openQuestion while he is waiting on an answer, and the answer
+     goes back with action:'talk'. A page that does not show it makes the whole thing invisible, so
+     every order that carries a question shows it here, with the box that answers it. */
+  function questionOf(order) {
+    var q = order && order.openQuestion;
+    if (!q) return '';
+    if (typeof q === 'string') return q;
+    return String(q.text || q.line || q.question || '');
+  }
+
+  function threadOf(order) {
+    var t = order && order.thread;
+    if (!t) return [];
+    if (typeof t === 'string') return [{ who: 'manager', text: t }];
+    if (!t.length) return [];
+    var out = [];
+    for (var i = 0; i < t.length; i += 1) {
+      var m = t[i];
+      if (typeof m === 'string') { out.push({ who: 'manager', text: m }); continue; }
+      if (!m) continue;
+      var text = m.text || m.body || m.line || '';
+      if (!text) continue;
+      var who = String(m.role || m.author || m.from || 'manager');
+      out.push({ who: /^(user|owner|me|him)$/i.test(who) ? 'me' : 'manager', text: text });
+    }
+    return out;
+  }
+
+  function openAsks() {
+    var orders = (S.day && S.day.orders) || [];
+    var out = [];
+    for (var i = 0; i < orders.length; i += 1) {
+      if (orders[i] && questionOf(orders[i])) out.push(orders[i]);
+    }
+    return out;
+  }
+
+  /* The conversation, drawn the same way wherever it appears: the top of the page and the order row
+     in the day sheet. */
+  function talkThread(thread) {
+    var manager = (S.company && S.company.manager) || { name: 'المدير' };
+    return thread.map(function (m) {
+      var who = typeof m === 'string' ? 'manager' : (m && m.who) || 'manager';
+      var text = typeof m === 'string' ? m : (m && m.text) || '';
+      if (!text) return '';
+      return '<p class="of-said ' + (who === 'me' ? 'mine' : 'her') + '">'
+        + '<span class="who">' + esc(who === 'me' ? 'إنت' : manager.name) + '</span>'
+        + '<span class="txt">' + esc(text) + '</span></p>';
+    }).join('');
+  }
+
+  function talkBlock(order, withHint) {
+    var lines = talkThread(threadOf(order));
+    var answer = order.answer
+      ? '<p class="of-talkans"><span class="who">' + esc(manager.name) + '</span>' + esc(order.answer) + '</p>'
+      : '';
+    return ''
+      + '<div class="of-talk" data-order="' + esc(order.id || '') + '">'
+      + (lines ? '<div class="of-thread">' + lines + '</div>' : '')
+      + answer
+      + '  <p class="of-talkq">' + esc(questionOf(order)) + '</p>'
+      + '  <div class="of-talkbox">'
+      + '    <input class="of-talkinput" type="text" autocomplete="off" placeholder="اكتب ردك هنا" aria-label="ردك على المدير">'
+      + '    <button class="of-talksend">ابعت</button>'
+      + '  </div>'
+      + '  <p class="of-talkerr" hidden></p>'
+      + (withHint ? '  <p class="of-talkhint">لو موافق على اللي قاله، اكتب «ابعت كده» وابعتها.</p>' : '')
+      + '</div>';
+  }
+
   /* A price question is a held order the manager wrote a line on that never reached a desk: the
      function holds it before routing, so it carries no desk row. A held order that did reach the
      desks was written and refused, and its line is a routing note, not a question to answer here. */
@@ -1044,6 +1129,42 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
   }
 
   function managerMessage() {
+    var boss = (S.company && S.company.manager) || { name: 'المدير' };
+    var open = openAsks();
+    var answered = [];
+    var done = S.talkDone || {};
+    for (var key in done) {
+      if (!Object.prototype.hasOwnProperty.call(done, key)) continue;
+      var still = false;
+      for (var j = 0; j < open.length; j += 1) if (String(open[j].id) === String(key)) still = true;
+      if (!still && done[key]) answered.push(done[key]);
+    }
+    var rows = open.map(function (order, i) {
+      return ''
+        + '<section class="of-mgrmsg" dir="rtl">'
+        + '  <div class="of-mgrhead">'
+        + '    <span class="of-mgrav" aria-hidden="true">' + esc(String(boss.name || 'م').slice(0, 1)) + '</span>'
+        + '    <b>' + esc(boss.name) + '</b>'
+        + '    <span class="of-mgrtag">مستني ردك</span>'
+        + '  </div>'
+        + talkBlock(order, i === 0)
+        + '</section>';
+    }).join('');
+    var answeredRows = answered.map(function (item) {
+      return ''
+        + '<section class="of-mgrmsg" dir="rtl">'
+        + '  <div class="of-mgrhead">'
+        + '    <span class="of-mgrav" aria-hidden="true">' + esc(String(boss.name || 'م').slice(0, 1)) + '</span>'
+        + '    <b>' + esc(boss.name) + '</b>'
+        + '    <span class="of-mgrtag" style="background:#EAF4EC;color:#2F6B3F">رد عليك</span>'
+        + '  </div>'
+        + (item.thread && item.thread.length ? talkThread(item.thread) : '')
+        + '  <p class="of-talkans">' + esc(item.answer || '') + '</p>'
+        + '</section>';
+    }).join('');
+    if (rows || answeredRows) return rows + answeredRows;
+    var asks = heldAsks();
+    if (!asks.length) return '';
     var asks = heldAsks();
     if (!asks.length) return '';
     var manager = (S.company && S.company.manager) || { name: 'المدير' };
@@ -1084,7 +1205,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
        the STATUS table so the office line and the order rows can never drift apart. */
     /* Only the held orders that carry the manager's line are waiting on a price. The rest are held
        for their own reason and stay a plain held count. */
-    var asksN = heldAsks().length;
+    var asksN = openAsks().length || heldAsks().length;
     var heldLine = '';
     if (counts && counts.held) {
       if (asksN) heldLine += '، ' + asksN + ' ' + STATUS.held.label + ' مستني منك السعر';
@@ -1297,7 +1418,9 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
                   + '  <div class="of-orderhead"><b>' + esc(order.time || '') + '</b>'
                   + '    <span class="co-pill ' + status.cls + '">' + esc(status.label) + '</span></div>'
                   + '  <p class="co-text">' + esc(order.objective) + '</p>'
-                  + (order.managerNote ? '<p class="co-note">' + esc(order.managerNote) + '</p>' : '')
+                  + (questionOf(order)
+                      ? talkBlock(order)
+                      : (order.managerNote ? '<p class="co-note">' + esc(order.managerNote) + '</p>' : ''))
                   + (order.desks || []).map(function (desk) {
                       var word = DESK[desk.status] || DESK.queued;
                       return '<p class="of-orderdesk"><b>' + esc(desk.agentName) + '</b> · ' + esc(desk.departmentName)
@@ -1436,6 +1559,57 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
     var addDept = document.getElementById('addDept');
     if (addDept) addDept.onclick = function () { sheetOpen('dept'); };
 
+
+    /* The answer to the manager: his text goes back on the order it belongs to with action:'talk', and
+       the response carries the updated thread and his answer, so the row shows the conversation
+       without waiting for a reload. */
+    [].slice.call(document.querySelectorAll('.of-talk')).forEach(function (block) {
+      var orderId = block.getAttribute('data-order') || '';
+      var input = block.querySelector('.of-talkinput');
+      var sendTalk = block.querySelector('.of-talksend');
+      var talkErr = block.querySelector('.of-talkerr');
+      if (!sendTalk) return;
+      var go = function () {
+        var text = input ? String(input.value || '').trim() : '';
+        if (!text) {
+          if (talkErr) { talkErr.hidden = false; talkErr.textContent = 'اكتب ردك الأول.'; }
+          return;
+        }
+        if (talkErr) talkErr.hidden = true;
+        sendTalk.disabled = true;
+        sendTalk.textContent = 'بيبعت…';
+        api({ action: 'talk', companyId: S.company.id, orderId: orderId, text: text })
+          .then(function (data) {
+            var task = data && data.task ? data.task : null;
+            S.talkDone = S.talkDone || {};
+            if (task && (task.answer || (task.thread && task.thread.length))) {
+              S.talkDone[orderId] = {
+                answer: task.answer || '',
+                thread: threadOf({ thread: task.thread || [] })
+              };
+            }
+            var orders = (S.day && S.day.orders) || [];
+            for (var i = 0; i < orders.length; i += 1) {
+              if (!orders[i] || String(orders[i].id) !== String(orderId)) continue;
+              if (task) {
+                if (task.thread) orders[i].thread = task.thread;
+                if (task.answer) orders[i].answer = task.answer;
+                if (task.openQuestion !== undefined) orders[i].openQuestion = task.openQuestion;
+                if (task.status) orders[i].status = task.status;
+              }
+            }
+            S.error = '';
+            loadState(S.company.id);
+          })
+          .catch(function () {
+            sendTalk.disabled = false;
+            sendTalk.textContent = 'ابعت';
+            if (talkErr) { talkErr.hidden = false; talkErr.textContent = 'مقدرتش أبعت. جرّب تاني.'; }
+          });
+      };
+      sendTalk.onclick = go;
+      if (input) input.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+    });
 
     /* The answer: the price he types goes back to the company as the order that carries it, so the
        desks start on the same work with one number they all share. One box per question he asked. */
