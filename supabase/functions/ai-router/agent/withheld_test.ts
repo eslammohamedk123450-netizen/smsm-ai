@@ -4,7 +4,8 @@
 // its feedback, the loop ended the turn instead of spending the revision it already owns, and the person
 // read a sentence about service pressure for a turn where nothing was under pressure.
 
-import { deniesHeldEvidence, reviewRecord, shouldReviseAfterReview, turnStatusFields, WITHHELD_CODES, WITHHELD_TEXT } from "./withheld.ts";
+import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { deniesHeldEvidence, reviewRecord, reviewSkipReason, shouldReviseAfterReview, turnStatusFields, WITHHELD_CODES, WITHHELD_TEXT } from "./withheld.ts";
 
 function check(condition: unknown, message: string): void {
   if (!condition) throw new Error(message);
@@ -127,4 +128,70 @@ Deno.test("a denial of something the tool did not return is a true sentence and 
   check(!deniesHeldEvidence(trueDenial, vault), "a true denial of the calendar was flagged by a vault result");
   const mail = [{ tool: "gmail.search", result: "inbox: 3 messages from the bank" }];
   check(deniesHeldEvidence("ما عنديش وصول للإيميل بتاعك.", mail), "a denial of mail against a mail result was missed");
+});
+
+// 14 Dec, a live turn: one reviewer candidate, zero attempts, reason reviewer_no_verdict. The reviewer
+// had not been asked - the turn chose to skip it because the answer was built from the connector's
+// rows - and the table recorded that decision as a silent reviewer, which failed the turn on its own.
+// These two cases must never be confusable again, so this one test runs both paths and asserts the
+// rows differ in both fields, not merely that the new reason exists.
+Deno.test("a skipped review and a silent reviewer are different rows in both fields", () => {
+  const skipped = reviewRecord({ reviewerAnswered: false, candidatesAvailable: 1, invalidVerdicts: 0, skippedBecause: "answer_is_rows" });
+  const silent = reviewRecord({ reviewerAnswered: false, candidatesAvailable: 1, invalidVerdicts: 0 });
+
+  assertEquals(skipped.reason, "review_skipped_answer_is_rows");
+  assertEquals(silent.reason, "reviewer_no_verdict");
+  assertEquals(skipped.taskStatus, "completed");
+  assertEquals(silent.taskStatus, "failed");
+
+  // Different in both fields, which is the whole point: a later reader of the table can tell a
+  // decision from a defect without reading the code that wrote the row.
+  assertEquals(skipped.reason === silent.reason, false);
+  assertEquals(skipped.taskStatus === silent.taskStatus, false);
+
+  // And both are still unreviewed, so the person is told the answer was not checked. A skip must
+  // never quietly become a review.
+  assertEquals(skipped.unreviewed, true);
+  assertEquals(silent.unreviewed, true);
+  assertEquals(skipped.recordReview, false);
+  assertEquals(silent.recordReview, false);
+
+  // A skipped turn never claims a candidate was unavailable, whatever the pool held.
+  assertEquals(reviewRecord({ reviewerAnswered: false, candidatesAvailable: 0, skippedBecause: "answer_is_rows" }).reason, "review_skipped_answer_is_rows");
+  // The two skips are not one reason: a freshness retry and an answer built from the rows are
+  // different decisions, and a later reader of the table must not have to guess which one it was.
+  const freshness = reviewRecord({ reviewerAnswered: false, candidatesAvailable: 1, skippedBecause: "freshness_retry" });
+  assertEquals(freshness.reason, "review_skipped_freshness_retry");
+  assertEquals(freshness.taskStatus, "completed");
+  assertEquals(freshness.unreviewed, true);
+});
+
+// The interaction that cannot be seen from this file alone: another lane's patch lets a failed turn
+// keep its composed read. If the skip did not look at the loop's status, that turn would take the
+// skip branch and write a completed label on a failure - the exact bug this area exists to prevent.
+Deno.test("a failed turn never takes the review skip, and its row says failed", () => {
+  const base = { answerIsTheRows: true, freshnessPreRetry: false };
+
+  // A completed turn with a completed connector read: the skip is a decision, and it is named.
+  assertEquals(reviewSkipReason({ ...base, loopStatus: "completed" }), "answer_is_rows");
+
+  // The same turn, failed: no skip, whatever the read did. The reviewer is asked, and if it answers
+  // nothing the row is reviewer_no_verdict with a failed status - never a completed skip.
+  assertEquals(reviewSkipReason({ ...base, loopStatus: "failed" }), null);
+  const failed = reviewRecord({
+    reviewerAnswered: false,
+    candidatesAvailable: 1,
+    invalidVerdicts: 0,
+    skippedBecause: reviewSkipReason({ ...base, loopStatus: "failed" }),
+  });
+  assertEquals(failed.reason, "reviewer_no_verdict");
+  assertEquals(failed.taskStatus, "failed");
+  assertEquals(failed.unreviewed, true);
+
+  // A freshness retry is skipped only on a turn that did not fail, for the same reason.
+  assertEquals(reviewSkipReason({ loopStatus: "completed", answerIsTheRows: false, freshnessPreRetry: true }), "freshness_retry");
+  assertEquals(reviewSkipReason({ loopStatus: "failed", answerIsTheRows: false, freshnessPreRetry: true }), null);
+
+  // And a plain completed turn with no skip available still asks the reviewer.
+  assertEquals(reviewSkipReason({ loopStatus: "completed", answerIsTheRows: false, freshnessPreRetry: false }), null);
 });

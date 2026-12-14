@@ -5821,13 +5821,19 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     };
     if (loopResult.status === "completed" && !operationalReply && !agentCancellationObserved && !(await checkAgentCancellation())) {
       taskUpdates.push({ task: reviewTask, status: "running" });
+      // Declared outside the attempt loop because the record below is built after it, and a skip in
+      // the last pass is the one that describes the turn.
+      let skipReason: "answer_is_rows" | "freshness_retry" | null = null;
       for (let reviewAttempt = 0; reviewAttempt < 2; reviewAttempt += 1) {
         // An answer the composer built out of the rows is the rows: a reviewer adds seconds and no
         // evidence there, and on 13 Dec it rejected the composed paragraph on a mail question and
         // withheld the whole turn. The honesty guards and the machinery filter still run on it below;
         // what is skipped is one model reading a list it cannot improve.
         answerIsTheRows = connectorReadCompleted && !!connectorReadAnswer && !operationalReply;
-        const skipModelReview = freshnessPreRetry || answerIsTheRows;
+        // A failed turn never skips the review: the skip would write a completed label on a turn that
+        // failed, which is the bug this area exists to prevent.
+        skipReason = reviewSkipReason({ loopStatus: loopResult.status, answerIsTheRows, freshnessPreRetry });
+        const skipModelReview = skipReason !== null;
         freshnessPreRetry = false;
         reviewPassUsed = reviewAttempt + 1;
         const figureCheck = figureRefusal();
@@ -5885,11 +5891,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             const collectedStep = await collectStep(candidate, pool.timeoutMs, 2000);
             const ready = collectedStep.ready;
             const collected = collectedStep.collected;
+            // An attempt is a call made, not a reply received. Counting it after this line made a
+            // reviewer that was asked and returned nothing indistinguishable, in the cause row, from
+            // one that was never asked at all.
+            reviewCandidatesTried += 1;
             if (!ready || !collected) continue;
             reviewerInputTokens += ready.inputTokens > 0 ? ready.inputTokens : estimateTokens(reviewMessages.map((message) => message.content).join("\n"));
             reviewerOutputTokens += ready.outputTokens > 0 ? ready.outputTokens : estimateTokens(collected.content);
             if (await checkAgentCancellation()) { agentCancellationObserved = true; break; }
-            reviewCandidatesTried += 1;
             const parsed = parseReviewerVerdict(collected.content);
             if (!parsed) {
               // What the reviewer actually said, so an unusable reply can be counted and read without
@@ -5986,6 +5995,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         reviewerAnswered: reviewerCandidateUsed !== null,
         candidatesAvailable: reviewerCandidatesAvailable,
         invalidVerdicts: invalidReviewerVerdicts,
+        skippedBecause: skipReason,
       });
       if (record.recordReview) {
         await supabase.from("agent_workspace_reviews").insert({
@@ -7350,4 +7360,4 @@ import { figureGuard } from "./agent/figure_guard.ts";
 import { leakGuard, redactLeakedIdentifiers } from "./agent/leak_guard.ts";
 import { addressesIn } from "../_shared/account_masking.ts";
 import { dropSelfConversions } from "./agent/row_quality.ts";
-import { deniesHeldEvidence, reviewRecord, shouldReviseAfterReview, turnStatusFields, WITHHELD_CODES, WITHHELD_TEXT, type WithheldBy } from "./agent/withheld.ts";
+import { deniesHeldEvidence, reviewRecord, shouldReviseAfterReview, turnStatusFields, WITHHELD_CODES, WITHHELD_TEXT, type WithheldBy, reviewSkipReason } from "./agent/withheld.ts";
