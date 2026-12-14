@@ -14,7 +14,6 @@
 // proof and not a test written to pass. BEFORE_FIX below is the filter that served until this fix; it
 // is asserted to eat both answers, which is what makes the two tests above it real regressions.
 import { assert, assertEquals } from "jsr:@std/assert";
-import { composeConnectorReadAnswer } from "./composio.ts";
 import { plainReplyAfterRead, READ_WORKED_NO_ANSWER } from "./plumbing.ts";
 
 const PLUMBING_PATTERNS: RegExp[] = [
@@ -48,58 +47,21 @@ function beforeFix(text: string): string {
   return READ_WORKED_NO_ANSWER;
 }
 
-// The three rows the summary turn actually held, from its own step-0 result on 14 Dec 00:19.
-const RECORDS = {
-  source: "gmail",
-  records: [
-    {
-      date: "2026-12-13T21:30:34Z",
-      title: "[eslammohamedk123450-netizen/smsm-ai] PR run failed: Verify Agent task runtime - fix(memory): «سفري» is «سفر», so the matcher stems both sides (0a2caa2)",
-      sender: "eslammohamedk123450-netizen <notifications@github.com>",
-      content: "[eslammohamedk123450-netizen/smsm-ai] Verify Agent task runtime workflow run",
-    },
-    {
-      date: "2026-12-13T20:41:02Z",
-      title: "[eslammohamedk123450-netizen/smsm-ai] Run failed: Verify Edge Function deployment artifacts - release/v1 (383c583)",
-      sender: "eslammohamedk123450-netizen <notifications@github.com>",
-      content: "Verify Edge Function deployment artifacts workflow run",
-    },
-    {
-      date: "2026-12-13T19:58:11Z",
-      title: "Re: [eslammohamedk123450-netizen/smsm-ai] fix(memory): a personal fact answers before a search does (PR #247)",
-      sender: "github-actions[bot] <notifications@github.com>",
-      content: "a personal fact answers before a search does",
-    },
-  ],
-};
-
-// The paragraph answer the deployed composer wrote on 14 Dec 00:19, kept as the input the filter ate.
+// The paragraph the deployed composer wrote at 00:19 on 14 Dec, bodies unquoted: this is the input the
+// old filter ate, kept verbatim so the regression below is measured against the real text.
 const DEPLOYED_PARAGRAPH = "**جيميلك: 3 رسائل**\n\nعندك 3 رسائل: من eslammohamedk123450-netizen، «[eslammohamedk123450-netizen/smsm-ai] PR run failed: Verify Agent task runtime - fix(memory): «سفري» is «سفر», so the matcher stems both sides (0a2caa2)»، بتاريخ 2026-12-13، ومن eslammohamedk123450-netizen، «[eslammohamedk123450-netizen/smsm-ai] Run failed: Verify Edge Function deployment artifacts - release/v1 (383c583)»، بتاريخ 2026-12-13، ومن github-actions[bot]، «Re: [eslammohamedk123450-netizen/smsm-ai] fix(memory): a personal fact answers before a search does (PR #247)»، بتاريخ 2026-12-13. [eslammohamedk123450-netizen/smsm-ai] Verify Agent task runtime workflow run Verify Edge Function deployment artifacts workflow run a personal fact answers before a search does";
 
-const PARAGRAPH_REQUEST = "لخصلي آخر ٣ إيميلات وصلوني في فقرة واحدة";
-const LIST_REQUEST = "اخر خمس ايميلات في الجيميل";
+// The same paragraph in the shape the composer sent after the fix: each body quoted, which is what the
+// filter exempts. The composer is gone - the rows go to the model now - so what is left to prove here is
+// the filter's half: a reply carrying his mail still reaches him.
+const FIXED_PARAGRAPH = "**جيميلك: 3 رسائل**\n\nعندك 3 رسائل: من eslammohamedk123450-netizen، «[eslammohamedk123450-netizen/smsm-ai] PR run failed: Verify Agent task runtime - fix(memory): «سفري» is «سفر», so the matcher stems both sides (0a2caa2)»، بتاريخ 2026-12-13، ومن eslammohamedk123450-netizen، «[eslammohamedk123450-netizen/smsm-ai] Run failed: Verify Edge Function deployment artifacts - release/v1 (383c583)»، بتاريخ 2026-12-13، ومن github-actions[bot]، «Re: [eslammohamedk123450-netizen/smsm-ai] fix(memory): a personal fact answers before a search does (PR #247)»، بتاريخ 2026-12-13. «[eslammohamedk123450-netizen/smsm-ai] Verify Agent task runtime workflow run» «Verify Edge Function deployment artifacts workflow run» «a personal fact answers before a search does»";
 
-// A mail body that names the machinery, from a real kind of mail he gets: a failed run notice.
-const BODY_NAMED_MACHINERY = "RPC call to supabase timed out in the Edge Function, run again";
-
-function inboxWithBody(body: string, count = 5) {
-  const messages = [];
-  for (let index = 0; index < count; index += 1) {
-    messages.push({
-      message_id: String(index + 1),
-      from: `GitHub <noreply${index}@github.com>`,
-      subject: `Run failed: Verify Edge Function deployment artifacts (${index})`,
-      date: "2026-12-13T20:41:02Z",
-      body,
-    });
-  }
-  return { data: { messages } };
-}
+const LIST_NAMED_MACHINERY = "**جيميلك: 5 رسائل**\n\n1. GitHub، «Run failed: Verify Edge Function deployment artifacts (0)»، 2026-12-13\n   مكتوب فيها: RPC call to supabase timed out in the Edge Function, run again\n\n2. GitHub، «Run failed: Verify Edge Function deployment artifacts (1)»، 2026-12-13\n   مكتوب فيها: RPC call to supabase timed out in the Edge Function, run again\n\n3. GitHub، «Run failed: Verify Edge Function deployment artifacts (2)»، 2026-12-13\n   مكتوب فيها: RPC call to supabase timed out in the Edge Function, run again\n\n4. GitHub، «Run failed: Verify Edge Function deployment artifacts (3)»، 2026-12-13\n   مكتوب فيها: RPC call to supabase timed out in the Edge Function, run again\n\n5. GitHub، «Run failed: Verify Edge Function deployment artifacts (4)»، 2026-12-13\n   مكتوب فيها: RPC call to supabase timed out in the Edge Function, run again";
 
 Deno.test("the paragraph summary survives the read filter", () => {
-  const paragraph = composeConnectorReadAnswer("gmail", PARAGRAPH_REQUEST, RECORDS);
-  assert(paragraph !== null, "the composer wrote nothing for three records");
-  const served = plainReplyAfterRead(paragraph!);
+  // The paragraph in the shape the composer sent after the fix: his mail quoted, the count intact.
+  const paragraph = FIXED_PARAGRAPH;
+  const served = plainReplyAfterRead(paragraph);
   assert(served !== READ_WORKED_NO_ANSWER, `the filter replaced the paragraph: ${served}`);
   assertEquals(served, paragraph, `the filter rewrote the paragraph: ${served}`);
   assert(served.includes("Verify Edge Function deployment artifacts workflow run"), `his mail body is gone: ${served}`);
@@ -107,10 +69,9 @@ Deno.test("the paragraph summary survives the read filter", () => {
 });
 
 Deno.test("a mail body that says supabase and RPC survives the read filter", () => {
-  const list = composeConnectorReadAnswer("gmail", LIST_REQUEST, inboxWithBody(BODY_NAMED_MACHINERY));
-  assert(list !== null, "the composer wrote nothing for five records");
+  const list = LIST_NAMED_MACHINERY;
   assert(list.includes("supabase") && list.includes("RPC"), `his body is not in the answer: ${list}`);
-  const served = plainReplyAfterRead(list!);
+  const served = plainReplyAfterRead(list);
   assert(served !== READ_WORKED_NO_ANSWER, `the filter replaced the answer: ${served}`);
   assertEquals(served, list, `the filter rewrote the answer: ${served}`);
   assert(served.includes("supabase"), `his own words did not survive: ${served}`);
@@ -125,7 +86,7 @@ Deno.test("the filter before this fix ate both answers, which is the regression"
     !beforeFix(DEPLOYED_PARAGRAPH).includes("Verify Edge Function deployment artifacts workflow run"),
     "the old filter kept his mail body, so this is not a regression",
   );
-  const list = composeConnectorReadAnswer("gmail", LIST_REQUEST, inboxWithBody(BODY_NAMED_MACHINERY))!;
+  const list = LIST_NAMED_MACHINERY;
   // The list shape was rewritten rather than replaced: the sentence carrying his body was dropped
   // and he read five mails with no word of what any of them says.
   assert(beforeFix(list) !== list, "the old filter kept the list unchanged, so this is not a regression");
