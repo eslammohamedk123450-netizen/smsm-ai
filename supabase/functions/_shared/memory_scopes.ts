@@ -42,6 +42,8 @@ export interface PersonMemory {
   surface: string | null;
   importance: number;
   updated_at: string | null;
+  /** The feature this memory belongs to, or null when it belongs to the whole account. */
+  feature?: string | null;
 }
 
 export interface WorkEntry {
@@ -104,12 +106,38 @@ function list<T>(value: unknown, map: (row: any) => T | null): T[] {
   return value.map(map).filter((row): row is T => row !== null);
 }
 
+/**
+ * Which feature this turn is in, read from the same intent words the planner's door uses.
+ *
+ * Two answers matter here and both are the quiet ones:
+ *   - nothing matches -> null, and with null the store loads only the rows that belong to no
+ *     feature. A turn we cannot place loads less, never more.
+ *   - two features match at once -> also null, for the same reason. A sentence that names his
+ *     company and his invitations is not a turn in either, and guessing would put one feature's
+ *     memory into a turn about the other - the wrong-but-quiet failure this rule exists to stop.
+ */
+export function featureFor(
+  text: string,
+  offers: Record<string, { intent: RegExp }>,
+): string | null {
+  const value = String(text ?? "");
+  if (!value.trim()) return null;
+  let found: string | null = null;
+  for (const [key, offer] of Object.entries(offers)) {
+    if (!offer || !(offer.intent instanceof RegExp)) continue;
+    if (!offer.intent.test(value)) continue;
+    if (found !== null && found !== key) return null;
+    found = key;
+  }
+  return found;
+}
+
 /** The read path. One call, five slices, already ranked and bounded by the store. */
 export async function readMemoryContext(
   supabase: any,
   userId: string,
   query: string,
-  options: { limit?: number } = {},
+  options: { limit?: number; feature?: string | null } = {},
 ): Promise<MemoryContext> {
   if (!userId) return EMPTY_MEMORY_CONTEXT;
   try {
@@ -117,6 +145,8 @@ export async function readMemoryContext(
       p_user_id: userId,
       p_query: text(query, 500),
       p_limit: Math.min(40, Math.max(1, Math.trunc(options.limit ?? 12))),
+      // Null when this turn is not in a feature, which is what keeps a tagged row out of it.
+      p_feature: options.feature ?? null,
     });
     if (error) throw new Error(error.message);
     const raw = (data ?? {}) as Record<string, unknown>;
@@ -135,6 +165,7 @@ export async function readMemoryContext(
           updated_at: typeof row.updated_at === "string"
             ? row.updated_at
             : null,
+          feature: row.feature ? text(row.feature, 40) : null,
         };
       }),
       conversation: list<PersonMemory>(raw.conversation, (row) => {
@@ -150,6 +181,7 @@ export async function readMemoryContext(
           updated_at: typeof row.updated_at === "string"
             ? row.updated_at
             : null,
+          feature: row.feature ? text(row.feature, 40) : null,
         };
       }),
       work: {

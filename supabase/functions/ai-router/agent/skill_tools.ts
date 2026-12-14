@@ -225,6 +225,33 @@ export const FAMILY_OFFERS: Record<string, { intent: RegExp; skills: ReadonlyArr
     intent: /(?:خزنت[يه]|الخزنة|خزنة\s*(?:ال)?أسرار|\bvault\b)|(?:ضيف|ضيّف|أضف|اضف|حط|احفظ|خزّن|خزن|سجّل|سجل|خد|store|save|add|put)\s+(?:لي\s+|please\s+)?(?:ال)?(?:مفتاح|سر|باسورد|كلمة\s*السر|توكن|رمز|api\s*key|key|secret|token|password|credential)[^\n]{0,24}?(?:ده|دي|دول|هذا|هذه|بتاعي|بتاعى|الجديد|الجديدة|جديد|جديدة|this|that|these|my|new)|(?:ضيف|ضيّف|أضف|اضف|حط|احفظ|خزّن|خزن|سجّل|سجل|خد|store|save|add|put)\s+(?:لي\s+|please\s+)?(?:ده|دي|دول|هذا|هذه|بتاعي|بتاعى|الجديد|الجديدة|جديد|جديدة|this|that|these|my|new)\s+(?:مفتاح|سر|باسورد|كلمة\s*السر|توكن|رمز|api\s*key|key|secret|token|password|credential)|(?:اعرض|وريني|ورّيني|قولي|هات|list|show)\s+(?:لي\s+|my\s+|the\s+)?(?:ال)?(?:مفاتيح|أسرار|اسرار|secrets|keys|tokens|credentials)/iu,
     skills: ["vault.list", "vault.request_secret", "vault.request_permission"],
   },
+  company: {
+    // The virtual company: his company, the orders he sends it, the manager's questions and the
+    // people at its desks. The words are the ones he uses for the company itself. «قسم» is left out
+    // on purpose: it is an oath in ordinary speech («قسم بالله»), and one word that common would
+    // open six tools on a sentence that never asked for work.
+    intent: /(شركتي|شركة|شركات|الشركة|company|وظّف|وظف|وظّفلي|التوظيف|هيوظف)/iu,
+    skills: [
+      "company.state",
+      "company.create",
+      "company.order",
+      "company.answer",
+      "company.hire",
+      "company.schedule",
+    ],
+  },
+  invites: {
+    // His own invite link and who came in through it. The words match `isInviteRequest` in
+    // `_shared/invite_context.ts`, so the prompt block and the tools open on the same sentence.
+    intent: /(دعو[ةهاتي]|دعوات|invit|referr|مين\s+دخل|كام\s+واحد\s+دخل|who\s+joined)/iu,
+    skills: ["invites.link", "invites.joined"],
+  },
+  contributions: {
+    // What he contributed to the product's own skills, and what the proof decided. Submitting a new
+    // link is not here: `functions/v1/contributions` is not deployed, so there is nothing to send to.
+    intent: /(مساهم[ةهاتي]|مساهمات|أساهم|اساهم|ساهم|contribut)/iu,
+    skills: ["contributions.mine", "contributions.community"],
+  },
 };
 
 /** Every skill a family door can open. */
@@ -260,6 +287,9 @@ export const FAMILY_SUMMARY: Record<string, string> = {
   voice: "صوت: تفريغ تسجيل وملخص اجتماع.",
   goals: "أهداف: أهدافك والمتابعة اليومية.",
   vault: "خزنة: تحفظ سر أو مفتاح وتديره.",
+  company: "شركة: حالة شركتك وأوامر النهاردة، وأمر جديد، ورد على المدير، وتوظيف في قسم.",
+  invites: "دعوات: لينك الدعوة بتاعك، وفاضلك كام دعوة، ومين دخل من لينكك.",
+  contributions: "مساهمات: اللينك اللي بعته، والمهارة اللي اتقرت منه، وهل اختبارها نجح.",
 };
 
 /** The order the index is shown in: the things he asks for most, first. */
@@ -281,6 +311,9 @@ const FAMILY_INDEX_ORDER: ReadonlyArray<string> = [
   "voice",
   "goals",
   "vault",
+  "company",
+  "invites",
+  "contributions",
 ];
 
 /**

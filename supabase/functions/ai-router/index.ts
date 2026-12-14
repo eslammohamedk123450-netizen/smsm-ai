@@ -5,7 +5,7 @@ import { buildAgentUsageLedgerRecord } from "./agent_usage_ledger.ts";
 import { persistAssistantText } from "./agent/assistant_message_store.ts";
 import { settleCreditHold } from "./agent/credit_settlement.ts";
 import { rememberTurn, surfaceFromRequest } from "../_shared/account_memory.ts";
-import { buildMemoryBlock, EMPTY_MEMORY_CONTEXT, personalMemoryAnswers, readMemoryContext } from "../_shared/memory_scopes.ts";
+import { buildMemoryBlock, EMPTY_MEMORY_CONTEXT, featureFor, personalMemoryAnswers, readMemoryContext } from "../_shared/memory_scopes.ts";
 import { readCornerContext } from "../_shared/quiet_corner/context.ts";
 import { activationOutcomeMessage, parseActivationCommand, shouldReportActivationFailure } from "../_shared/activation_command.ts";
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "../_shared/feature_flags.ts";
@@ -51,7 +51,7 @@ import { buildConnectorSummaryMessages, connectorSummaryRequested, groundSummary
 import { buildPlannerIntegrationPolicy, classifyIntegrationRequest, evaluateIntegrationGate, type IntegrationKey } from "../_shared/integration_policy.ts";
 import { connectReply, freshSiteConnectLink, notConnectedTurnReply } from "../_shared/connect_link.ts";
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
-import { companyActionFor, companyFailureLine, companyOrderBody, companyStateBody, dayReport, orderAcceptedLine, orderObjectiveFrom } from "../_shared/company_chat.ts";
+import { companyActionFor, companyFailureLine, companyStateBody, dayReport } from "../_shared/company_chat.ts";
 import { stripVoiceMarker } from "../_shared/voice_marker.ts";
 import { isVoiceTurn, voiceTurnInstruction } from "../_shared/voice_mode_prompt.ts";
 import { dropRepeatedOffer } from "../_shared/next_step_offer.ts";
@@ -98,6 +98,7 @@ import { directAnswerMessages } from "./agent/direct_answer.ts";
 import { learnFromStagedTurn } from "./agent/turn_learning.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
 import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "../_shared/tool_need.ts";
+import { pastedBodyFrom } from "../_shared/pasted_body.ts";
 import { listUserVaultEntries, listUserVaultLabelAddresses } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey, serviceKeyChain } from "../_shared/service_keys.ts";
 import { shouldReadServedText } from "./agent/served_text.ts";
@@ -117,6 +118,11 @@ import { buildModelLogRows, type ModelAttempt } from "./agent/model_log.ts";
  * that knows only one of them silently switches web.search off for everyone who adopted a key,
  * which is exactly how a search request ends in "the tool is not registered".
  */
+/** Fields that carry the content itself, which a person hands over rather than names. */
+const CONTENT_ARGUMENT_FIELDS = new Set([
+  "text", "content", "body", "material", "source_text", "passage", "notes", "document", "raw_text",
+]);
+
 const SEARCH_SLOT_KEYS = new Set([
   "tavily",
   "firecrawl",
@@ -133,7 +139,7 @@ import { getAgentReservationCallCount } from "./agent/agent_budget_policy.ts";
 import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentProfile, type AgentProfile } from "./agent/agent_profiles.ts";
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput, type RegisteredTool } from "./agent/tool_registry.ts";
 import { describeRoutingConflicts, gateCapability, gateToolSurface, keepConnectorToolsAvailable, mayServeStage, orderLoadDecision } from "./agent/routing_policy.ts";
-import { chatSkillsIndex, plannerSkillTools, SKILL_STEP_LABELS } from "./agent/skill_tools.ts";
+import { chatSkillsIndex, FAMILY_OFFERS, plannerSkillTools, SKILL_STEP_LABELS } from "./agent/skill_tools.ts";
 import { stagedStreamResponse } from "./agent/staged_stream.ts";
 import { asksForHeadline, classifyPreRoute, documentFailureReply, guardPageClaims, imageUnavailableReply, lastUrlInContext, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, refersToPage, wantsLinkRead } from "./agent/pre_route.ts";
 import { imageAttemptFailedReply, runImageAttempt } from "./agent/image_attempt.ts";
@@ -1816,14 +1822,17 @@ async function handleRequest(req: Request): Promise<Response> {
     return respondDeterministically(identityAnswer, { billing: null }, "identity_question");
   }
 
-  // Running the company from the chat. Two actions, both deterministic: the order is his own sentence
-  // (only the addressing is stripped) and the report is the day book's own words. No model writes
-  // either, because the failure that matters here is claiming a desk finished when the book says held.
+  // Running the company from the chat. The state read stays deterministic: it is a read, and the day
+  // book's own words are the answer, so no model can claim a desk finished when the book says held.
+  //
+  // An order is NOT served here any more. It used to be, by posting his sentence straight to
+  // functions/v1/company with no card - a write that commissions work and spends his credits, with
+  // nothing shown and nothing approved. Every other write in this router stops at a preview, and the
+  // one most likely to spend cannot be the exception, so the order goes through the company family
+  // in the loop (company.order) and stops at its card. The cost is one tap.
   const companyAction = companyIntent;
-  if (companyAction && callerToken) {
-    const companyBody = companyAction === "order"
-      ? companyOrderBody(orderObjectiveFrom(latestUserMessage), billingTaskId, null)
-      : companyStateBody(null);
+  if (companyAction === "state" && callerToken) {
+    const companyBody = companyStateBody(null);
     let status: number | null = null;
     let payload: Record<string, unknown> = {};
     try {
@@ -1836,14 +1845,6 @@ async function handleRequest(req: Request): Promise<Response> {
       payload = asRecord(await response.json().catch(() => ({})));
     } catch (error) {
       console.error("company_chat_failed:", error instanceof Error ? error.message : String(error));
-    }
-    if (companyAction === "order") {
-      const task = asRecord(payload.task);
-      const accepted = status === 202 || status === 200;
-      const line = accepted
-        ? orderAcceptedLine({ route: asRecord(task.route) as { departmentKeys?: string[]; triage?: boolean } })
-        : companyFailureLine(status, typeof payload.error === "string" ? payload.error : null);
-      return respondDeterministically(line, { billing: null }, accepted ? "company_order" : "company_order_refused");
     }
     const company = asRecord(payload.company);
     if (status === 200 && Object.keys(company).length > 0) {
@@ -3118,9 +3119,13 @@ async function handleRequest(req: Request): Promise<Response> {
   // on a turn that asks about the company, and the work slice only when the message is
   // about the work or names something the log has seen before. The read itself is lexical
   // and recency-based, so it does not depend on an embedding provider being reachable.
+  // The feature this turn is in, from the same words that open a family's door. A turn that names
+  // no feature, or two at once, carries none: a memory tagged with a feature then stays out of it,
+  // which is the direction this has to fail in.
+  const turnFeature = internalBrainCall ? null : featureFor(latestUserMessage, FAMILY_OFFERS);
   const accountMemories = internalBrainCall
     ? EMPTY_MEMORY_CONTEXT
-    : await readMemoryContext(supabase, user.id, latestUserMessage, { limit: 12 });
+    : await readMemoryContext(supabase, user.id, latestUserMessage, { limit: 12, feature: turnFeature });
   const memorySelection = internalBrainCall
     ? { block: null as string | null }
     : buildMemoryBlock(accountMemories, {
@@ -4701,6 +4706,22 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       const skillRegistry = await loadSkillRegistry();
       const skill = skillRegistry && skillRegistry.isSkillTool(tool) ? skillRegistry.getSkill(tool) : null;
       if (skill) {
+        // The content is already in the message: the person pasted it. A small model asked to copy a
+        // long document into a JSON field sends {} instead, and three empty calls end the turn with
+        // «لقيت نفسي بعيد نفس الخطوة». Measured 14 Dec on learning.add_material with a 700-character
+        // study text in hand. So a required content field is filled from his own words here, and the
+        // model's only job is to choose the tool.
+        const missingContentFields = (skill.required ?? []).filter((key) =>
+          CONTENT_ARGUMENT_FIELDS.has(key) && String(input[key] ?? "").trim().length === 0
+        );
+        if (missingContentFields.length > 0) {
+          const body = pastedBodyFrom(latestUserMessage);
+          if (body) {
+            const filled = { ...input };
+            for (const key of missingContentFields) filled[key] = body;
+            input = filled;
+          }
+        }
         const startedAt = Date.now();
         const skillTool: RegisteredTool = {
           name: skill.id,

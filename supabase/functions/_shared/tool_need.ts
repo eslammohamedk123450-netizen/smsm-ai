@@ -99,6 +99,21 @@ export const FAMILY_TERMS: Record<string, RegExp> = {
   // device.* and mobile.*
   device: /(جهازي|الجهاز|اللاب|اللابتوب|الكمبيوتر|الويندوز|device)/iu,
   mobile: /(موبايلي|تطبيقي|التطبيق\s*بتاعي|react\s*native|expo)/iu,
+  // company.* - the virtual company: a company he owns, its departments, the people
+  // who work there, the orders he sends it and the day book it writes back. The words
+  // are the ones he uses for the company itself. «قسم» is deliberately absent: it is
+  // an oath in ordinary speech («قسم بالله»), and one word that common would open a
+  // tool loop for a sentence that never asked for work.
+  company:
+    /(شركتي|شركة|شركات|الشركة|company|وظّف|وظف|وظّفلي|التوظيف|هيوظف|الأقسام|اقسام)/iu,
+  // invites.* - his own invite link, what is left of his allowance, and who came in
+  // through it. The words match `isInviteRequest` in `_shared/invite_context.ts`, so the
+  // prompt block and the skills open on the same sentence instead of two different ones.
+  invites: /(دعو[ةهاتي]|دعوات|invit|referr|مين\s+دخل|كام\s+واحد\s+دخل|who\s+joined)/iu,
+  // contributions.* - what he contributed to the product's skills, and what the proof
+  // decided. A link on its own already needs a tool (LINK_TERMS), so these words are the
+  // ones that ask about the contribution rather than about the link.
+  contributions: /(مساهم[ةهاتي]|مساهمات|أساهم|اساهم|ساهم|contribut)/iu,
   // vault.*
   vault: VAULT_TERMS,
   // product.*, ops.*, craft.*, teach.*: reached through the work they produce, never by a

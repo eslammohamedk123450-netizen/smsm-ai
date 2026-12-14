@@ -41,6 +41,9 @@ export const FAILURE_SENTENCES: Readonly<Record<string, string>> = {
   review_rejected: "اللي اتكتب مكنش مبني على حاجة أتأكد منها، فمش هبعته. تحب أعيد المحاولة؟",
   answer_leaked_identifier: "اللي اتكتب كان فيه حاجة من حسابك مش المفروض تظهر، فمش هبعته. تحب أعيد المحاولة؟",
   repeated_tool: "لقيت نفسي بعيد نفس الخطوة من غير ما أتقدّم، فوقفت. تحب أعيد المحاولة بطريقة تانية؟",
+  // A tool that needs the content itself arrived without it. Nothing was attempted, so the person is
+  // told what was missing and what to send, instead of reading that the turn went round in a circle.
+  missing_required_input: "الطلب محتاج المحتوى نفسه (نص أو ملف) ووصلني من غير محتوى، فمش هنفّذ حاجة ناقصة. ابعته في رسالة واحدة، تحب أعيد المحاولة؟",
   max_steps: "الطلب طلع أطول من الخطوات المسموح بيها، فوقفت عند آخر خطوة. تحب أكمّل من مكاني؟",
 };
 
@@ -100,6 +103,9 @@ export const PRESSURE_CODES: ReadonlySet<string> = new Set([
   "planner_failed",
   "unknown_tool",
   "agent_incomplete",
+  // A tool arrived without the content it needs. Nothing was attempted, so the sentence says what was
+  // missing and offers the retry; the loop stops after naming the field once instead of re-firing it.
+  "missing_required_input",
   "review_rejected",
   // A withheld draft that carried an account identifier or a credential. It shows the sentence for the
   // same reason a rejected review does: nothing the person did, and nothing they could act on if we

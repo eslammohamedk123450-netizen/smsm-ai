@@ -42,7 +42,7 @@ if (mapStart >= 0) {
 }
 
 Deno.test("the matrix exists and carries its 57 rows", () => {
-  check(rows.length === 57, `the matrix has ${rows.length} rows, not 57`);
+  check(rows.length === 58, `the matrix has ${rows.length} rows, not 58`);
 });
 
 Deno.test("every row carries a surface, a behaviour and a sentence", () => {

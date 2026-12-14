@@ -81,7 +81,7 @@ export type AgentLoopResult =
   | { status: "needs_confirmation"; tool: string; preview: Record<string, unknown>; steps: AgentLoopStep[] }
   | { status: "needs_clarification"; question: string; steps: AgentLoopStep[] }
   | { status: "cancelled"; steps: AgentLoopStep[] }
-  | { status: "failed"; reason: "max_steps" | "invalid_decision" | "unknown_tool" | "repeated_tool"; steps: AgentLoopStep[] };
+  | { status: "failed"; reason: "max_steps" | "invalid_decision" | "unknown_tool" | "repeated_tool" | "missing_required_input"; steps: AgentLoopStep[] };
 
 /**
  * What the planner is told when a tool fails. A search that found nothing is not
@@ -278,6 +278,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   const toolResults = new Map<string, unknown>();
   // How many times this exact call has been answered with its own result. Explicit, not a flag.
   const readRepeatNudges = new Map<string, number>();
+  // Tools already told, once, that a required field arrived empty. The second empty call ends the turn.
+  const missingInputTools = new Set<string>();
   const readRetriesWithoutResult = new Map<string, number>();
   let writeAttempted = false;
   let toolCorrectionUsed = false;
@@ -490,6 +492,28 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       const step: AgentLoopStep = { index, kind: "tool", tool: tool.name, status: "failed" };
       steps.push(step);
       await options.onStep?.(step);
+      // A call that arrives without a required field is a routing problem, not a repeat: the model has
+      // to be told which field, and that the person's own message already carries the content. One
+      // re-plan with the field named, and then the turn ends and says what was missing - never three
+      // identical empty calls that die in the repeat guard with «لقيت نفسي بعيد نفس الخطوة».
+      // Measured 14 Dec: learning.add_material was chosen and called with {} three times in a row.
+      const missing = /^missing_required_input:(.+)$/.exec(safeReason);
+      if (missing) {
+        const field = (missing[1] ?? "").split(",")[0]?.trim() || "input";
+        // A call refused for its shape never reached the system it writes to, so it is not the write
+        // that happened: the turn may re-plan it once with the field named. A call that failed while
+        // running keeps writeAttempted, because that one may have landed.
+        if (tool.effect === "write") writeAttempted = false;
+        if (missingInputTools.has(tool.name)) {
+          return { status: "failed", reason: "missing_required_input", steps };
+        }
+        missingInputTools.add(tool.name);
+        messages.push({
+          role: "system",
+          content: `Agent tool ${tool.name} was called without its required field "${field}". The person's own message already contains that content: copy it into "${field}" exactly as he sent it, or ask him for it. Do not call ${tool.name} again with "${field}" empty.`,
+        });
+        continue;
+      }
       messages.push({ role: "system", content: `Agent tool ${tool.name} failed with an operational error: ${safeReason}. Do not claim the action succeeded.` });
       continue;
     }

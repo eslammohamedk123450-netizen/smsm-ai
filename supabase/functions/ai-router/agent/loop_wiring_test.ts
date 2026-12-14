@@ -130,9 +130,15 @@ Deno.test("wiring: a withheld turn always leaves a durable reason, even when the
   check(writer > 0 && writer < fallback, "the minimum row is not written by the one writer");
   const block = text.slice(writer, fallback);
   check(block.includes("reason: row.reason,"), "the fallback row does not carry the reason code");
-  const inserts = (text.match(/from\("suly_turn_failures"\)\.insert\(\{/g) ?? []).length;
+  // The row shape moved into one builder with the record fixes: the writer no longer spells out the
+  // columns, so the count is of inserts, not of brace-opened literals, and the conversation-id guard
+  // is read where it now lives. A test that kept looking for the old shape would fail on a tree that
+  // is correct, which is how a real red gets ignored.
+  const inserts = (text.match(/from\("suly_turn_failures"\)\.insert\(/g) ?? []).length;
   check(inserts === 2, "the table is written from more than the one writer, or the fallback is never awaited");
-  check(block.includes("TURN_FAILURE_UUID.test(ctx.conversationId) ? ctx.conversationId : null"), "an untyped conversation id can still fail the whole row");
+  check(block.includes("turnFailureInsertRow(ctx,"), "the full row is not built by the one builder");
+  const shared = await Deno.readTextFile(new URL("../../_shared/turn_failure.ts", import.meta.url));
+  check(shared.includes("TURN_FAILURE_UUID.test(ctx.conversationId) ? ctx.conversationId : null"), "an untyped conversation id can still fail the whole row");
 });
 
 Deno.test("wiring: an identifier in a draft is refused before the reviewer sees it, and again before serve", async () => {

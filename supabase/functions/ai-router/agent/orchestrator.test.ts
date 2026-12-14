@@ -125,6 +125,42 @@ Deno.test("the second identical read is the dead end", async () => {
   assertEqual(plans, 2, "the loop plans the repeat, and that repeat is the end");
 });
 
+Deno.test("an empty required field is re-planned once with the field named, then ends as itself", async () => {
+  // 14 Dec, live: learning.add_material was chosen for a pasted study text and called with {} three
+  // times. Each call failed missing_required_input:text, the third died in the repeat guard, and the
+  // person read «لقيت نفسي بعيد نفس الخطوة» - a loop report for a tool that never had its content.
+  // The field is named once, and the second empty call ends the turn under its own reason so the
+  // router can say what was missing instead of describing a loop.
+  const tool: AgentTool = {
+    name: "learning.add_material",
+    description: "Keep the lesson he sent",
+    effect: "write",
+    available: true,
+  };
+  let executions = 0;
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "ضيف المادة دي عندي في قسم التعلم" }],
+    tools: [tool],
+    maxSteps: 4,
+    confirmedWrite: true,
+    plan: async () => {
+      // The same empty call twice, with the two spellings a model produces for "nothing".
+      return { action: "tool", tool: "learning.add_material", input: executions === 0 ? {} : { text: "" } };
+    },
+    execute: async () => {
+      executions += 1;
+      throw new Error("missing_required_input:text");
+    },
+  });
+
+  // Narrowed by control flow, not by an assertion: the message for the reason is then read on a value
+  // whose type is known, and there is no unreachable "or the status" branch for the type checker to
+  // report as `never`. The reason is what this test is about, so it gets its own assertion.
+  if (result.status !== "failed") throw new Error(`the turn must fail closed, got ${result.status}`);
+  assert(result.reason === "missing_required_input", `expected missing_required_input, got ${result.reason}`);
+  assertEqual(executions, 2, "the empty call runs once, is told the field, and runs at most once more");
+});
+
 Deno.test("a read that errored is retried once, because nothing was learned the first time", async () => {
   // 14 Dec, live: the GitHub skill asked for the account, the person answered, and the guard fired on
   // the retry before the tool ever ran - the first attempt had failed, so no result was ever stored.

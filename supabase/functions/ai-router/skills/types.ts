@@ -9,6 +9,8 @@
 //
 // Source of the port: eslammohamedk123450-netizen/Suly_Studio, read-only (see PROVENANCE.md).
 
+import type { CompanyAssistantDeps } from "../../_shared/company/assistant.ts";
+
 export type SkillRunner = "model" | "docgen" | "llm" | "job";
 
 /** `read` changes nothing outside this app and runs alone. `write` changes something in a system
@@ -89,6 +91,10 @@ export interface SkillContext {
   /** The fetch a Google skill calls. Left out in production; a test passes its own so the exact
    *  URL and body a skill sends can be asserted without touching a real account. */
   httpFetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+  /** The company's own stores. Left out in production, where the company skills build them from
+   *  `supabase`; a test passes its own so the exact request a skill sends to the company handler can
+   *  be asserted without a real company in a real database. */
+  company?: CompanyAssistantDeps;
 }
 
 export interface SkillApproval {

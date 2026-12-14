@@ -206,3 +206,33 @@ Deno.test("the plain-chat skills index names every family and how to ask for it"
   assert(index.includes("ملف نصي"), "the plain-text file is missing");
   assert(index.includes("متقولش «مش قادرة»"), "the index does not forbid the refusal it replaces");
 });
+
+Deno.test("a company ask opens the company family, and the order it offers stops for his approval", () => {
+  const got = names("ابعت للشركة أمر: فكرة إعلان للعيد");
+  assert(got.includes("company.order"), got.join(","));
+  assert(got.includes("company.state"), "the day is one question away, so it comes with the family");
+  const order = plannerSkillTools("ابعت للشركة أمر: فكرة إعلان للعيد").find((tool) => tool.name === "company.order")!;
+  assertEquals(order.effect, "write");
+  assertEquals(order.requiresApproval, true, "an order spends his credits, so it stops at a card");
+  // His own sentences, not the tool ids: the words he actually uses for the company.
+  for (const text of ["اعمل شركة تسويق للملابس", "وظّف لي مصمم في قسم التصميم", "إيه أخبار شركتي النهاردة؟"]) {
+    const opened = names(text);
+    assert(opened.some((name) => name.startsWith("company.")), `${text} offered ${opened.join(",")}`);
+  }
+  // «قسم» on its own is an oath, not a department, and must not open six tools.
+  assertEquals(names("قسم بالله ما قصدت").filter((name) => name.startsWith("company.")), []);
+});
+
+Deno.test("an invite or a contribution ask opens its own family and nothing else", () => {
+  const invite = names("ابعتلي لينك الدعوة بتاعي");
+  assert(invite.includes("invites.link"), invite.join(","));
+  assert(names("مين دخل من لينكي؟").includes("invites.joined"));
+  const contribution = names("مساهماتي إيه؟");
+  assert(contribution.includes("contributions.mine"), contribution.join(","));
+  assert(names("الناس ساهمت بإيه").includes("contributions.community"));
+  // No invite is ever offered: handing somebody a door into his account is his own act, and the
+  // planning stage is told so. If one is ever added, this line is where the decision gets argued.
+  const offered = names("اعمل لي دعوة لصاحبي أحمد");
+  assertEquals(offered.filter((name) => name.startsWith("invites.")).length, 2, "only the two reads exist");
+  assertEquals(offered.includes("invites.create"), false);
+});
