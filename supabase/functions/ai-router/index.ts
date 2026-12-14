@@ -28,7 +28,6 @@ import { normalizeFeatureKey } from "../_shared/prompt_keys.ts";
 import { capabilityDeclaredByAnyModel, capabilityForMime, supportsModelCapabilities, type ModelCapability } from "../_shared/model_capabilities.ts";
 import { collectSourceDates, extractSourceDate, newestEvidenceDateFromEvidence, type SourceDate } from "../_shared/source_dates.ts";
 import { cloudinaryAuthenticatedDeliveryUrl } from "../_shared/cloudinary_delivery.ts";
-import { storeSemanticCache } from "../_shared/semantic_cache.ts";
 import { draftNeedsSummarizer } from "../_shared/draft_ready.ts";
 import { buildMindPolicy, classifyIntent } from "../_shared/intent_classifier.ts";
 import { OutputGuard } from "../_shared/output_guard.ts";
@@ -61,7 +60,6 @@ import { serveAnswer } from "../_shared/served_answer.ts";
 // process that stays up; or a persistent instance if the platform sells one.
 import { buildWorkLogBlock, cairoDayLabel, readWorkLog } from "../_shared/work_log.ts";
 import { wantsVoice } from "../_shared/voice_request.ts";
-import { storeQuickReply } from "../_shared/quick_replies_cache.ts";
 import {
   buildWorkerBrief,
   clearSharedTaskMemory,
@@ -2322,10 +2320,9 @@ async function handleRequest(req: Request): Promise<Response> {
           },
         });
         if (billed.outcome) {
-          // A staged turn returns before the racing engine, so the four things that path teaches the
-          // product would otherwise stop for this account: the learned skill, the quick reply, the
-          // task memory and the semantic cache. One embedding feeds the last two, the same single
-          // embedding the racing path pays for, and nothing here may fail the turn.
+          // A staged turn returns before the racing engine, so the two things that path still
+          // teaches the product would otherwise stop for this account: the learned skill and the
+          // account's own memory. Nothing here may fail the turn.
           // A failed turn teaches nothing: the pressure sentence is not an answer, and caching it
           // would hand it back to the next person who asked the same question.
           if (billed.outcome.status !== "error") try {
@@ -3190,11 +3187,6 @@ async function handleRequest(req: Request): Promise<Response> {
     if (messages[0]?.role === "system") messages[0].content += `\n\n${context}`;
     else messages.unshift({ role: "system", content: context });
   }
-  // Memory no longer needs an embedding, and no live provider serves one, so the
-  // semantic cache layers below stay off until a provider with an embeddings endpoint
-  // exists. They were already off in production for that reason.
-  const requestEmbedding: number[] | null = null;
-
   const finalizeBilling = async (
     candidate: Candidate | null,
     content: string,
@@ -6496,28 +6488,6 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     const explicitSkill = extractExplicitSkillLearningRequest(latestUserMessage, answer);
     if (explicitSkill) await storeLearnedSkillCandidate({
       supabase, userId: user.id, ...explicitSkill, sourceKind: "conversation", sourceRef: conversationId, confidence: 0.9,
-    });
-    // Chat turns answered by the mind join quick-replies-cache, so the next
-    // identical ask is served with zero model calls.
-    if (mind.intent === "chat") {
-      await storeQuickReply(supabase, user.id, latestUserMessage, answer);
-    }
-    await storeSemanticCache({
-      supabase,
-      featureKey,
-      userMessage: latestUserMessage,
-      responseText: answer,
-      // No answer-cache keys exist any more. The semantic store needs an embedding and this path
-      // has none (requestEmbedding is null), so it returns null exactly as it did before.
-      promptHash: null,
-      contextHash: null,
-      userId: user.id,
-      scope: "user",
-      embedding: requestEmbedding,
-      modelIdentifier: candidate?.model.model_identifier ?? null,
-      providerType: candidate?.provider.provider_type ?? null,
-      routingGroup: modeUsed,
-      metadata: { route: modeUsed },
     });
   };
 

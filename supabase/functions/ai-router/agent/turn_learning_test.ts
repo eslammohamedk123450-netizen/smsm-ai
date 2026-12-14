@@ -41,10 +41,9 @@ const BASE = {
   request: "لخص لي التقرير",
   answer: "التقرير اتلخص في ثلاث نقط، وأهم حاجة فيه الميزانية.",
   intent: "task",
-  embedding: [0.1, 0.2, 0.3],
 };
 
-Deno.test("a staged turn still writes the cache and the account memory", async () => {
+Deno.test("a staged turn writes the account memory and nothing else", async () => {
   const { client, calls } = recordingClient();
   const result = await learnFromStagedTurn({ ...BASE, supabase: client, surface: "telegram" });
 
@@ -53,22 +52,8 @@ Deno.test("a staged turn still writes the cache and the account memory", async (
   // the write this test guards is the same one under its current name.
   assertEquals(calls.some((call) => call.includes("suly_memory_write")), true, calls.join(","));
   assertEquals(calls.some((call) => call.includes("suly_task_memory_store")), false, calls.join(","));
-  assertEquals(calls.some((call) => call.includes("suly_semantic_cache_store")), true, calls.join(","));
   assertEquals(result.failed, []);
   assertEquals(result.ran.includes("account_memory"), true, JSON.stringify(result));
-  assertEquals(result.ran.includes("semantic_cache"), true, JSON.stringify(result));
-});
-
-Deno.test("a chat turn feeds quick replies, and a task turn does not", async () => {
-  const chat = recordingClient();
-  // A short chat question with no work markers: that is what a quick reply is for.
-  await learnFromStagedTurn({ ...BASE, intent: "chat", request: "ايه الفرق بين الموديلين دول", supabase: chat.client });
-  assertEquals(chat.calls.some((call) => call.includes("suly_quick_reply_store")), true, chat.calls.join(","));
-
-  const task = recordingClient();
-  const result = await learnFromStagedTurn({ ...BASE, intent: "task", supabase: task.client });
-  assertEquals(task.calls.some((call) => call.includes("suly_quick_reply_store")), false, task.calls.join(","));
-  assertEquals(result.skipped.some((entry) => entry.step === "quick_reply"), true, JSON.stringify(result));
 });
 
 Deno.test("an explicit request to remember a skill is learned, and an ordinary turn is not", async () => {
@@ -97,16 +82,11 @@ Deno.test("one store being down never takes the other three with it", async () =
       // A store that throws, the way a database that is down would.
       rememberTurn: (() => { throw new Error("memory is down"); }) as never,
       storeLearnedSkillCandidate: async () => null,
-      storeQuickReply: (await import("../../_shared/quick_replies_cache.ts")).storeQuickReply,
-      lookupSemanticCache: (await import("../../_shared/semantic_cache.ts")).lookupSemanticCache,
-      storeSemanticCache: (await import("../../_shared/semantic_cache.ts")).storeSemanticCache,
     },
   });
 
   assertEquals(result.failed, [{ step: "account_memory", reason: "memory is down" }]);
-  // The cache write still happened, and so did the quick reply: the four are not a chain.
-  assertEquals(calls.some((call) => call.includes("suly_semantic_cache_store")), true, calls.join(","));
-  assertEquals(calls.some((call) => call.includes("suly_quick_reply_store")), true, calls.join(","));
+  // The learned-skill store and the memory are not a chain: one going down never takes the other.
 });
 
 Deno.test("an empty turn writes nothing at all", async () => {

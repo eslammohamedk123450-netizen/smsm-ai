@@ -1,17 +1,13 @@
 // What a staged turn still has to teach the product.
 //
 // A staged turn returns before the racing engine, so persistLearning never ran for it: no learned
-// skill, no quick reply, no memory, no semantic cache entry. The memory write is the account's one
-// store (the same one every surface reads), not a second chat-memory layer. Losing the cache is the expensive one - every repeated question costs a model call twice -
-// and losing the other two is a quiet regression: the account stops getting better at him and
-// nobody notices for a month.
+// skill and no memory. The memory write is the account's one store (the same one every surface
+// reads), not a second chat-memory layer.
 //
-// Each step runs on its own. One failing store never takes the other three with it, and none of
-// them may fail the turn: the answer has already been delivered by the time this runs.
+// Each step runs on its own. One failing store never takes the other with it, and neither may fail
+// the turn: the answer has already been delivered by the time this runs.
 
 import { extractExplicitSkillLearningRequest, storeLearnedSkillCandidate } from "../../_shared/learned_skills.ts";
-import { lookupSemanticCache, storeSemanticCache } from "../../_shared/semantic_cache.ts";
-import { storeQuickReply } from "../../_shared/quick_replies_cache.ts";
 import { rememberTurn } from "../../_shared/account_memory.ts";
 import { turnFeatureFor } from "./skill_tools.ts";
 
@@ -22,33 +18,26 @@ export interface StagedTurnLearningInput {
   featureKey: string;
   request: string;
   answer: string;
-  /** The intent the router read from his message: only a chat turn feeds quick replies. */
+  /** The intent the router read from his message. Recorded on the memory row, nothing more. */
   intent: string;
   /** Which surface asked: app, telegram or site. Recorded on the memory this turn writes. */
   surface?: string;
-  embedding?: number[] | null;
   modelIdentifier?: string | null;
   providerType?: string | null;
-  /** Where the answer came from, recorded on the cache and memory rows. */
+  /** Where the answer came from, recorded on the memory row. */
   route?: string;
-  /** Tests inject a store that throws to prove one failing store cannot take the other three. */
+  /** Tests inject a store that throws to prove one failing store cannot take the other. */
   stores?: StagedTurnLearningStores;
 }
 
 export interface StagedTurnLearningStores {
   storeLearnedSkillCandidate: typeof storeLearnedSkillCandidate;
-  storeQuickReply: typeof storeQuickReply;
   rememberTurn: typeof rememberTurn;
-  lookupSemanticCache: typeof lookupSemanticCache;
-  storeSemanticCache: typeof storeSemanticCache;
 }
 
 const REAL_STORES: StagedTurnLearningStores = {
   storeLearnedSkillCandidate,
-  storeQuickReply,
   rememberTurn,
-  lookupSemanticCache,
-  storeSemanticCache,
 };
 
 export interface StagedTurnLearningResult {
@@ -99,16 +88,7 @@ export async function learnFromStagedTurn(input: StagedTurnLearningInput): Promi
     });
   }
 
-  // 2. Quick replies, for a chat turn only.
-  if (input.intent !== "chat") {
-    result.skipped.push({ step: "quick_reply", reason: `intent_${input.intent || "unknown"}` });
-  } else {
-    await step("quick_reply", async () => {
-      await stores.storeQuickReply(input.supabase, input.userId, request, answer);
-    });
-  }
-
-  // 3. The account's one memory, the same store every surface reads.
+  // 2. The account's one memory, the same store every surface reads.
   await step("account_memory", async () => {
     await stores.rememberTurn(input.supabase, {
       userId: input.userId,
@@ -123,37 +103,6 @@ export async function learnFromStagedTurn(input: StagedTurnLearningInput): Promi
       feature: turnFeatureFor(request),
       // A staged turn is only remembered when it finished: an answer is the outcome the task line claims.
       completed: Boolean(answer && answer.trim()),
-    });
-  });
-
-  // 4. The semantic cache. The lookup is here for its two hashes, not for a hit: the answer is
-  //    already written. Without an embedding the store is a no-op, which is why this step reports
-  //    that it was skipped rather than pretending it cached anything.
-  await step("semantic_cache", async () => {
-    const lookup = await stores.lookupSemanticCache({
-      supabase: input.supabase,
-      featureKey: input.featureKey,
-      userMessage: request,
-      routingMode: "auto",
-      embedding: input.embedding ?? null,
-    });
-    const embedding = input.embedding ?? lookup.embedding ?? null;
-    if (!lookup.promptHash || !embedding) {
-      result.skipped.push({ step: "semantic_cache", reason: "no_hash_or_embedding" });
-      return;
-    }
-    await stores.storeSemanticCache({
-      supabase: input.supabase,
-      featureKey: input.featureKey,
-      userMessage: request,
-      responseText: answer,
-      promptHash: lookup.promptHash,
-      contextHash: lookup.contextHash,
-      embedding,
-      modelIdentifier: input.modelIdentifier ?? null,
-      providerType: input.providerType ?? null,
-      routingGroup: route,
-      metadata: { route },
     });
   });
 
