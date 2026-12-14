@@ -1,0 +1,4 @@
+# Migrations that are live but deliberately not in the ledger, one version per line.
+# A line here is a declaration, not a pass: it says someone looked and decided not to record it yet.
+20261214130000  # virtual_company_order_thread: another lane's, not verified by the deploy lane; handed to the company lane on 14 Dec
+20261214140000  # virtual_company_price_question_thread: same

@@ -27,6 +27,19 @@ if [ -f scripts/check-solina-sw.mjs ]; then
 fi
 echo "pre-push: site rules ok"
 
+# The folder and the ledger, in both directions. On 14 Dec seven migrations were applied and none was
+# recorded, and nothing noticed because nothing compared them. The check reports the old drift and
+# blocks only on files shipped since the floor, so it can be a gate rather than a permanent red.
+echo "pre-push: migration ledger"
+bash scripts/migration-ledger-check.sh --quiet || fail "the ledger and supabase/migrations disagree (bash scripts/migration-ledger-check.sh for the list)"
+echo "pre-push: migration ledger ok"
+
+# A lockfile rewritten by the toolchain on every run rides along inside unrelated commits where
+# nobody looks at it. It is either committed deliberately or reverted, not carried.
+if ! git diff --quiet -- deno.lock 2>/dev/null; then
+  echo "pre-push: WARNING deno.lock is dirty; commit it deliberately as a lock refresh or revert it, do not let it ride along"
+fi
+
 DENO="${DENO:-$HOME/.deno/bin/deno}"
 if [ ! -x "$DENO" ]; then
   echo "pre-push: deno not found at $DENO; the function tree runs through scripts/deno-shim instead"
