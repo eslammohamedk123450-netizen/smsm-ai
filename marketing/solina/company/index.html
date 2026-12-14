@@ -813,6 +813,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
     'calendar.create_event': 'إضافة موعد',
     'calendar.plan_week': 'خطة أسبوع',
     'code.review': 'مراجعة كود',
+    'montage.plan': 'خطة مونتاج',
     'content.hashtags': 'هاشتاجات',
     'content.image_brief': 'وصف صورة',
     'content.plan_month': 'خطة شهر',
@@ -844,9 +845,30 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
     'support.reply_message': 'رد على رسالة'
   };
 
+  /* The suggestion list under the skill box shows Arabic names, so a name picked from it
+     comes back as the capability it stands for. Anything he types himself is kept exactly
+     as he wrote it: a skill is his words until it is one of the ones we know. */
+  var SKILL_IDS = {};
+  Object.keys(SKILL_LABELS).forEach(function (id) { SKILL_IDS[SKILL_LABELS[id]] = id; });
+
+  /* Skills saved before this page spoke Arabic were stored as phrases ("write post"),
+     not as ids. They are the same capabilities under their old names, so an old row
+     still reads in Arabic instead of «مهارة مش مسجّلة». */
+  var LEGACY_SKILL_IDS = {
+    'write post': 'content.write_post',
+    'image prompt': 'design.image_prompt',
+    'logo wg': 'design.logo_svg',
+    'deep search': 'research.deep_search',
+    'read file': 'reading.pdf_text',
+    'invoice extract': 'reading.invoice_extract',
+    'build site': 'site.build_site'
+  };
+
   function skillLabel(skill) {
     var key = String(skill == null ? '' : skill).trim();
     if (SKILL_LABELS[key]) return SKILL_LABELS[key];
+    var legacy = LEGACY_SKILL_IDS[key.toLowerCase()];
+    if (legacy && SKILL_LABELS[legacy]) return SKILL_LABELS[legacy];
     /* A skill he typed is already in his words. An id nobody wrote a name for is still never
        printed as English on a page that speaks Arabic. */
     return /[\u0600-\u06FF]/.test(key) ? key : 'مهارة مش مسجّلة';
@@ -1724,8 +1746,9 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
       button.onclick = function () {
         var id = button.getAttribute('data-skill');
         var box = document.getElementById('skill-' + id);
-        var skill = box ? box.value.trim() : '';
-        if (!skill) { S.error = 'اكتب المهارة الأول.'; render(); return; }
+        var typed = box ? box.value.trim() : '';
+        if (!typed) { S.error = 'اكتب المهارة الأول.'; render(); return; }
+        var skill = SKILL_IDS[typed] || LEGACY_SKILL_IDS[typed.toLowerCase()] || typed;
         S.error = '';
         setBusy(true);
         api({ action: 'hiring.skill', companyId: S.company.id, employeeId: id, skill: skill })

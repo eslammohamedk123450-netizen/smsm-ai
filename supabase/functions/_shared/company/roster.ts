@@ -415,19 +415,27 @@ export function buildCompany(input: { name: unknown; field: unknown; id?: string
  * answer down - that is the one capability no department can be without.
  */
 const CUSTOM_DEPARTMENT_SKILLS: Array<{ match: RegExp; skills: string[] }> = [
-  { match: /محتوى|محتوي|كتاب|مقال|سوشيال|نشر/, skills: ["write post", "image prompt"] },
-  { match: /فيديو|مونتاج|ريلز/, skills: ["write post", "image prompt"] },
-  { match: /تصوير|صور|تصميم|هوية/, skills: ["image prompt", "logo wg"] },
-  { match: /بحث|تحليل|بيانات|تقارير/, skills: ["deep search", "read file"] },
-  { match: /فواتير|حسابات|مصاريف/, skills: ["invoice extract"] },
-  { match: /موقع|تطوير|برمجة|صفحة/, skills: ["build site", "read file"] },
+  { match: /محتوى|محتوي|كتاب|مقال|سوشيال|نشر/, skills: ["content.write_post", "content.image_brief"] },
+  { match: /فيديو|مونتاج|ريلز/, skills: ["montage.plan", "content.write_post"] },
+  { match: /تصوير|صور|تصميم|هوية/, skills: ["design.image_prompt", "design.logo_svg"] },
+  { match: /بحث|تحليل|بيانات|تقارير/, skills: ["research.deep_search", "reading.link_summary"] },
+  { match: /فواتير|حسابات|مصاريف/, skills: ["reading.invoice_extract", "document.excel"] },
+  { match: /موقع|تطوير|برمجة|صفحة/, skills: ["site.build_site", "site.build_page"] },
 ];
 
+/**
+ * The skill ids a department he typed is born with.
+ *
+ * These are catalogue ids and nothing else: a human word like "write post" is not a
+ * skill the platform can run, and on the page it has no Arabic name to print, so the
+ * desk showed «مهارة مش مسجّلة» for a capability it appeared to have. An id that the
+ * registry does not carry is the same lie in a different shape.
+ */
 export function skillsForTypedDepartment(name: string): string[] {
   const value = String(name ?? "");
   for (const entry of CUSTOM_DEPARTMENT_SKILLS) if (entry.match.test(value)) return [...entry.skills];
   // Every desk can write its answer down, so no department is born unable to reply.
-  return ["write post"];
+  return ["content.write_post"];
 }
 
 export function addDepartment(company: Company, input: { name: unknown }): Company {
@@ -456,7 +464,9 @@ export function addDepartment(company: Company, input: { name: unknown }): Compa
     owns: `بتملك شغل ${name} اللي بيخص الشركة.`,
     persona: [
       `${agentName}، ${name} في ${company.name}، شركة في مجال ${company.field}.`,
-      `بتملك شغل ${name} اللي بيخص الشركة، وبتشتغل في سوق ${profile.market}.`,
+      // The desk sheet prints what the department owns in its own field above the
+      // persona, so the persona must not open with the same sentence again.
+      `بتشتغل في سوق ${profile.market}.`,
       `عارفة إن ${profile.risk}.`,
       "بتكتب الجزء اللي يخص القسم ده بس، وبتقول إيه اللي ناقص بدل ما تخمّن.",
     ].join(" "),
