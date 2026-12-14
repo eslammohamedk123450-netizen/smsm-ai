@@ -987,7 +987,9 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
 
   function deskCard(department, today) {
     var idle = !today;
-    var state = today ? (DESK[today.row.status] || DESK.queued) : null;
+    /* A status the page does not know is never «مستني»: a desk that says it is waiting on someone
+       must have a row that says queued. */
+    var state = today ? (DESK[today.row.status] || DESK.held) : null;
     return ''
       + '<button class="of-desk' + (idle ? ' idle' : '') + '" data-desk="' + esc(department.key) + '"'
       + ' aria-label="' + esc(department.name + '، ' + department.agentName + (idle ? '، مفيش شغل النهاردة' : '، ' + state.label)) + '"'
@@ -1022,11 +1024,17 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
      held order read as a bare count with no reason and nobody to answer. Each of those lines is one
      message from him here, stacked in the order they were asked, each with its own box - a company
      with four held orders answers all four instead of one. */
+  /* A price question is a held order the manager wrote a line on that never reached a desk: the
+     function holds it before routing, so it carries no desk row. A held order that did reach the
+     desks was written and refused, and its line is a routing note, not a question to answer here. */
   function heldAsks() {
     var orders = (S.day && S.day.orders) || [];
     var asks = [];
     for (var i = 0; i < orders.length; i++) {
-      if (orders[i].status === 'held' && orders[i].managerNote) asks.push(orders[i]);
+      var order = orders[i];
+      if (order.status !== 'held' || !order.managerNote) continue;
+      if (order.desks && order.desks.length) continue;
+      asks.push(order);
     }
     return asks;
   }
