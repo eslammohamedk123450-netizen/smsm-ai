@@ -33,8 +33,9 @@ His complaint that created this file, in his words:
 6. **What cannot be verified is written here, not messaged.** The "not verifiable tonight" section is
    part of the deliverable.
 
-States: `OPEN` · `CLAIMED` (someone says it works, no evidence) · `VERIFIED` (probe passed, evidence
-line present) · `REGRESSED` (was VERIFIED, probe now fails) · `BLOCKED-OWNER` (needs something only
+States: `OPEN` · `CLAIMED` (someone says it works, no evidence) · `SHIPPED` (built, deployed and exercised
+by us — carries a proof level, see section 4) · `VERIFIED` (the program office's own probe passed, with
+an evidence line) · `REGRESSED` (was VERIFIED, probe now fails) · `BLOCKED-OWNER` (needs something only
 he can give: an account, a budget, a decision).
 
 **Two standing rules for every lane, from main, 14 Dec 04:10:**
@@ -63,7 +64,8 @@ Measured by the program office between 04:06 and 04:20 EET on 14 Dec 2026.
 | Desktop app | grep for electron / tauri / desktop packaging | none in the repo. The "desktop app" does not exist yet; what exists is the bridge plus two shell installers |
 | Social accounts | his Instinct vault, 17 entries | no YouTube, TikTok, Meta or Instagram credential of any kind. Real posting cannot happen until he connects them |
 | Company code | `supabase/functions/company`, `_shared/company/*`, migrations `20261214011000`, `20261214050000` | code and tests exist in the repo; the doc `docs/architecture/virtual-company.md` still says "nothing deployed, no migration applied", which is stale against those migrations |
-| Deployed functions, project `Solina` (`razvryvazmqvvqkzetuo`) | read through the Supabase management API | project ACTIVE_HEALTHY; 23 functions, every one ACTIVE. `ai-router` v324 (01:56Z), `telegram-webhook` v59 (02:03Z), `company` v18 (01:37Z), `github-connect` v7 (01:59Z), `device-relay` v13 (13 Dec 15:36Z), `skills-catalog` v22 (13 Dec 23:57Z) |
+| Deployed functions, project `Solina` (`razvryvazmqvvqkzetuo`) | read through the Supabase management API at 06:05 | project ACTIVE_HEALTHY; 24 functions, every one ACTIVE. `ai-router` **v332**, `telegram-webhook` **v62**, `skills-catalog` **v24**, `company` **v19**, `agent-task-scheduler` **v29**, `sentry-selftest` **v1** (deployed, never run). Earlier in the night: ai-router v324, telegram-webhook v59, company v18 |
+| The publish pipeline on `release/v1` | the Actions API, runs for this branch | the last four runs: `ba7761a` **success** at 02:39Z, then `49b4b48` (02:45Z), `eeefaa2` (03:33Z) and `a8dbf1d` (03:40Z) all **failure**. The failing job is "Monochrome theme and project defaults"; the failing step is "Test SULY identity and Agent mode guidance"; five assertions in `supabase/functions/_shared/identity_context.test.mjs` fail because the test expects text the prompt no longer contains — `assert.ok(context.systemPrompt.includes("زر «وكيل»"))` and `assert.ok(CREATOR_ANSWER_TEXT.includes("إسلام محمد"))` among them. Code and tests disagree; one of them is wrong |
 | The Telegram door | `getMe` and `getWebhookInfo` on the live bot | `@solinassistantbot` (id 9043692445) answers; webhook set to `telegram-webhook`; 0 pending updates; no last error |
 | The skills catalog | `skills-catalog` function, called directly | 30 families, 179 skills listed, **104 available**. Seven families are listed with nothing available: research (1), github (25), cloudflare (3), supabase (2), gmail (22), calendar (11), drive (8) — 75 skills a person can see and cannot use until the connector is connected |
 | The site's security posture | response headers, HTTP redirect, an unauthenticated POST to each function | HTTP→HTTPS 301 good; `company` and `ai-router` refuse with 401 unauthenticated; `skills-catalog` answers an anonymous POST with the whole catalog; **no HSTS, CSP, X-Frame-Options or Referrer-Policy on the site**, and functions send `access-control-allow-origin: *`. No JWT-shaped string is embedded in any served page |
@@ -459,9 +461,11 @@ on someone else's platform. It is a retention idea, and its test is whether it f
   the last game the way a person would ("غلبتني امبارح في كذا").
 - Lane: chat skills and content (the games and the voice) + site lane (the surface). Reviewer: quality
   gate.
-- State: **OPEN — not to be built tonight.** What exists to build on: one memory per account (A1),
-  the skills system, and the site's page pattern. What does not exist: any game, any quiet surface,
-  and any memory that surfaces unprompted.
+- State: **SHIPPED, proof level L2 — not proven in his hands.** Live at `solina.suly.cloud/corner/`,
+  marker `da2e1b09`. EVIDENCE (lane, 05:xx): 37 tests; a parity script where the page engine and the TS
+  engine played 40 seeded games board for board; one real game played on the live page. EVIDENCE
+  (program office, 06:05): `/corner/` serves 200, 556,133 B, and carries «الركن». Still unproven: a
+  second session where she brings the result up unasked (that is A1).
 - The dependency worth naming: the whole idea rests on A1 being real. If the same account does not
   carry one memory across the app and the bot, the corner is a log, not a friend.
 - Closes with: one game played in the app, one played in the bot, and a third conversation where she
@@ -543,6 +547,11 @@ the catalog alone. A family still empty at 08:15 reads empty.
 - State: OPEN, not built. What exists to build on: the `study` family (summary, flashcards, quiz,
   explain, plan, exam-ready), `courses` (create, lesson, progress, finish) and `teach.lesson_audit`,
   all nine catalogued as available — and the skills are not the product; the memory of where he got to is.
+- State: **SHIPPED, proof level L2 — not proven in his hands.** Live at `solina.suly.cloud/learn/`,
+  marker `ba7761ac`; `ai-router` v332 carries `study_action` and the four study skills. EVIDENCE (lane,
+  05:xx): 433 tests; SQL run on real Postgres including a second account and a rollback; PDF intake
+  with the Arabic letter-order fix. EVIDENCE (program office, 06:05): `/learn/` serves 200, 526,032 B,
+  title «قسم التعلم — سولينا», carries «الدرس». Still unproven: a second day picking up where he left off.
 - Dependency, the same one as G1: one memory per account (A1). Without it this is a quiz app.
 - Closes with: one real material, one lesson, one quiz exchange in his dialect, and the next day's
   session continuing from it — captured.
@@ -557,6 +566,9 @@ the catalog alone. A family still empty at 08:15 reads empty.
 - State: OPEN, not built. What exists: the `voice` family's four skills are available, but they are
   note-taking and summarising (meeting notes, voice summary, lecture notes, interview practice) — not a
   conversation. The gap is the mode, not the transcription.
+- State: **SHIPPED, proof level L1 — and this one is unproven until he sends one real voice note.**
+  `telegram-webhook` v62 and `ai-router` v332 are live with it. EVIDENCE (lane, 05:xx): 175 tests in
+  telegram-webhook, 10 of them new. No real voice note has been through it.
 - Dependencies: A1 for memory, and working voice in and out on the door he uses.
 - Closes with: one spoken exchange where she remembers it the next day and acts on it, captured.
 
@@ -608,9 +620,9 @@ failed, in this table, not in a message.
 | F2 | OPEN | 14 Dec 04:25 | program office | audit lane working, nothing returned | 14 Dec 08:20 |
 | F3 | OPEN | 14 Dec 04:25 | program office | no two-account run | 14 Dec 08:20 |
 | F4 | OPEN | 14 Dec 04:25 | program office | no bar measured yet | 14 Dec 08:20 |
-| G1 | OPEN (captured, not built) | 14 Dec 04:11 | program office | nothing built; depends on A1 | 15 Dec 04:20 |
-| G2 | OPEN (captured, not built) | 14 Dec 04:15 | program office | study/courses skills exist; the memory does not | 15 Dec 04:20 |
-| G3 | OPEN (captured, not built) | 14 Dec 04:15 | program office | voice skills are note-taking, not a mode | 15 Dec 04:20 |
+| G1 | SHIPPED L2 | 14 Dec 06:05 | program office + lane | /corner/ 200, 556 KB; 40-game parity; one real game | 14 Dec 08:20 |
+| G2 | SHIPPED L2 | 14 Dec 06:05 | program office + lane | /learn/ 200, 526 KB; ai-router v332; 433 tests | 14 Dec 08:20 |
+| G3 | SHIPPED L1 | 14 Dec 06:05 | program office + lane | tg-webhook v62; 175 tests; no real voice note yet | 14 Dec 08:20 |
 | G4 | OPEN (question for him) | 14 Dec 04:15 | program office | which voice, which dialect | 15 Dec 04:20 |
 | H1 | OPEN (false negative) | 14 Dec 04:13 | program office | catalog 0/22; connections page says connected | 14 Dec 08:20 |
 | H2 | OPEN (false negative) | 14 Dec 04:13 | program office | catalog 0/25; connected; runner proven | 14 Dec 08:20 |
@@ -623,7 +635,7 @@ failed, in this table, not in a message.
 | H9 | OPEN | 14 Dec 04:13 | program office | catalog and connections page disagree | 14 Dec 08:20 |
 | P0 | OPEN | 14 Dec 04:13 | program office | approval press does not execute; claim refused on a completed turn | 14 Dec 08:20 |
 
-Count at 04:16 on 14 Dec: **2 VERIFIED**, 12 CLAIMED, 30 OPEN, 2 BLOCKED-OWNER, 0 REGRESSED — 46 items.
+Count at 06:05 on 14 Dec: **2 VERIFIED**, 3 SHIPPED (2 at proof level L2, 1 at L1), 12 CLAIMED, 27 OPEN, 2 BLOCKED-OWNER, 0 REGRESSED — 46 items.
 
 ### The probes are a program, not a habit
 
@@ -662,7 +674,51 @@ with the reason, not faked.
 4. The counts in the line above are recomputed every sweep. A count that goes down without a matching
    REGRESSED line is itself a defect in this file.
 
-## 4. Not verifiable tonight, and why
+## 4. The proof ladder — tests are not the proof, a real turn is
+
+He said it at 04:05: green tests have failed in his hands before. So every shipped thing carries a
+level, and nothing is reported to him above its level.
+
+- **L0** — nothing has been run.
+- **L1** — tests only: unit or integration, in CI or locally.
+- **L2** — exercised by us against the live deployed thing: a real page, a real call, a real game,
+  with an evidence line.
+- **L3** — exercised by him, in his hands, in a real turn.
+
+**L1 is never called "works".** A suite of 433 tests is a good sign and it is not proof.
+
+### The checklist: behaviour, observed
+
+This is the list he asked for, and it is the only one that counts for the morning report. Each row is a
+thing a person can watch happen, not a test name.
+
+| Behaviour a person can watch | Level | Where the evidence is |
+|---|---|---|
+| A message in Telegram gets a reply that knows the previous exchange | L1 | code and tests; no cross-door turn run |
+| He asks her to learn a way of doing something, approves it, and a later turn uses it | L0 | nothing run end to end |
+| Pressing yes on an approval card runs the write, once, and shows the provider's answer | L0 | P0 — the press is refused today |
+| A game played in the corner, and her bringing it up the next day, unasked | L2 for the game, L0 for the recall | `/corner/` live, one real game; the recall is A1 |
+| Material added to the learning section, a quiz, and the next day continuing from it | L2 for the quiz, L0 for the next day | `/learn/` live, PDF intake proven; the next day is A1 |
+| A voice note in, a voice answer back, and the content remembered | L0 | v62 shipped, no real voice note has been through it |
+| A company task that fires at 20:00 and delivers its report | L0 | scheduler v29 live; the fire has not been watched |
+| The sentry selftest answering one call | L0 | deployed as v1, never called |
+| Reading his own Gmail through the product | L0 | connected, and the catalog still says zero |
+| Searching his own Drive through the product | L0 | connected and broken |
+
+### The proof gaps, kept separate from the work
+
+These are not features. They are the places where work exists and no human has watched it happen. They
+lead the morning report:
+
+1. **The end-to-end save-and-recall turn** — she is told something, and a later turn uses it. Nothing
+   has watched this.
+2. **The approval press** — P0. Pressing yes does not run the write.
+3. **The 20:00 company fire** — the scheduler is live; nobody has watched a task fire and report.
+4. **The sentry selftest call** — deployed as v1 and never called once.
+5. **The real voice note** — G3 is shipped and unproven until he sends one.
+6. **The next day** — G1 and G2 both promise remembering, and neither has had a next day yet.
+
+## 5. Not verifiable tonight, and why
 
 - The Windows `.bat` on a clean Windows machine: no Windows machine in this environment (B1w).
 - Signed-in site flows (skills approval, task run, company task, vault): no signed-in session belongs
@@ -672,7 +728,7 @@ with the reason, not faked.
 - The Telegram bot answering him: needs a real message from him; the quality lab owns that tonight.
 - Posting to any social platform (D2) and running any ad (E3): no accounts, no budget.
 
-## 5. Defects this office found by exercising the thing
+## 6. Defects this office found by exercising the thing
 
 1. **`classify` disagrees with `execute` on a path outside the allowed folders** (C1). The read is
    refused at execution, so nothing is exposed; the deciding layer still answers `auto`. Owner:
@@ -692,7 +748,7 @@ with the reason, not faked.
 None of these is a false "done" by a lane. Each is a place where a document or a token says one thing
 and the running system says another, which is the same failure he is angry about, one layer down.
 
-## 6. Log
+## 7. Log
 
 - 14 Dec 04:20 EET — file created. Section 1 measured. B1 and A9 set VERIFIED with evidence; everything
   else CLAIMED/OPEN/BLOCKED as listed. Review cadence 4 hours, first sweep 08:20.
@@ -745,3 +801,15 @@ and the running system says another, which is the same failure he is angry about
   the Arabic voice quality he said gets its own discussion. All OPEN, none built tonight, all carrying
   the same dependency written into the item: one memory per account, and voice in and out that works.
   The three product ideas now read as one section, captured and not built.
+- 14 Dec 06:05 EET — main reported three of them shipped and the file still said open. Updated with the
+  lanes' evidence and my own: `/corner/` 200 (556,133 B, carries «الركن»), `/learn/` 200 (526,032 B,
+  «قسم التعلم — سولينا»), and the function versions read at 06:05 — ai-router v332, telegram-webhook v62,
+  skills-catalog v24, company v19, agent-task-scheduler v29, sentry-selftest v1. Added the proof ladder
+  (L0-L3) and the behaviour checklist he asked for, because tests are not proof and his experience is
+  the only L3 there is.
+- 14 Dec 06:05 EET — found while checking the pipeline, and it matters more than the pages: the publish
+  runs on `release/v1` are red. `ba7761a` succeeded at 02:39Z; the next three failed. The failing step
+  is "Test SULY identity and Agent mode guidance" and the cause is five stale assertions in
+  `supabase/functions/_shared/identity_context.test.mjs` that expect text the prompt no longer carries
+  («زر «وكيل»», «إسلام محمد»). Code and test disagree; whichever is right, the gate stays red until one
+  of them moves. Owner: chat skills and content, with the deploy lane for the run.
