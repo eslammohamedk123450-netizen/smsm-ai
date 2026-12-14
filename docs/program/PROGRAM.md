@@ -416,13 +416,19 @@ pairing code, and reports whether a desktop build exists at all. Nothing in it r
 
 ```
 node scripts/program/probe.mjs
-sweep 2026-12-14T02:08:13Z
-PASS    A9      every site page is served — 15 pages served (2572ms)
-PASS    B1      the installers' files and runtimes resolve — 8 files resolve (724ms)
-PASS    B1-run  the bridge starts and reaches the relay — pairing code GFCU-8PG8 offered at
-                https://solina.suly.cloud/connect (30005ms)
-PASS    E1      the company code and its page exist — company code present, page served (159ms)
+sweep 2026-12-14T02:09:46Z
+PASS    A9      every site page is served — 15 pages served (2309ms)
+PASS    B1      the installers' files and runtimes resolve — 8 files resolve (442ms)
+PASS    B1-run  the bridge starts and reaches the relay — pairing code TJL6-EGBM offered at
+                https://solina.suly.cloud/connect (30004ms)
+PASS    E1      the company code and its page exist — company code present, page served (229ms)
 ABSENT  B2      a desktop app exists in the repo — no desktop packaging in the repo (0ms)
+PASS    A1      the Telegram door is alive and wired — @solinassistantbot alive, webhook 0 pending,
+                no last error (955ms)
+PASS    E1-deploy every deployed function is ACTIVE — 23 functions ACTIVE, ai-router v324 (96ms)
+PASS    C1-policy the bridge asks before it changes anything, and refuses outside its folders —
+                approval rules hold; outside read refused (classify still says auto — known defect) (4ms)
+PASS    C1-tests the bridge's own tests still pass — pass 7, fail 0 (698ms)
 ```
 
 The probes that need a person — a signed-in page, a real message, his machine — are listed as OPEN
@@ -480,3 +486,6 @@ and the running system says another, which is the same failure he is angry about
   exercised directly, which found a real defect (`classify` says `auto` for a read outside the allowed
   folders; `execute` still refuses it) — logged under C1 for the Windows PC lane. A9 strengthened,
   F1 given a baseline, E4 given the quality gate's own evidence.
+- 14 Dec 04:30 EET — the sweep grew to nine probes so the table is re-checked, not re-argued: the
+  Telegram door, every deployed function's status and version, the bridge's approval policy, and the
+  bridge's own tests (7/7). All pass; the desktop build is still absent.
