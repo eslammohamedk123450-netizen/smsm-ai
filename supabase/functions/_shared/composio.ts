@@ -563,6 +563,28 @@ export function isComposioAccountActive(account: JsonRecord): boolean {
   return status === "ACTIVE" && account.is_disabled !== true;
 }
 
+/**
+ * The one answer to "is this toolkit usable", so no two surfaces can disagree about the same account.
+ *
+ * Two questions were being asked of the same records and answered differently: the page and the turn's
+ * connection block took the newest row for a toolkit and reported whether *that* row was active, while
+ * the skills catalog asked whether *any* row was active. A person who reconnected a mailbox leaves an
+ * expired row behind, and the newest row can be the expired one - so the page said "not connected" and
+ * the catalog said "connected" about the same account, in the same minute. The executor runs on any
+ * active account, so "any active" is the answer that matches what actually happens; the newest row is
+ * only what gets shown when there is none.
+ */
+export function pickToolkitConnection(
+  accounts: JsonRecord[],
+  toolkit: ComposioToolkitKey,
+): { connected: boolean; row: JsonRecord | null } {
+  const rows = accounts
+    .filter((account) => String(asRecord(account.toolkit).slug ?? account.appName ?? "").toLowerCase() === COMPOSIO_TOOLKITS[toolkit].slug)
+    .sort((a, b) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")));
+  const active = rows.find(isComposioAccountActive) ?? null;
+  return { connected: active !== null, row: active ?? rows[0] ?? null };
+}
+
 export async function getComposioConnectionStatus(
   apiKey: string,
   userId: string,
@@ -577,13 +599,11 @@ export async function getComposioConnectionStatus(
       result[key] = { connected: false, accountId: null, status: "retired" };
       continue;
     }
-    const match = accounts
-      .filter((acc) => String(asRecord(acc.toolkit).slug ?? acc.appName ?? "").toLowerCase() === COMPOSIO_TOOLKITS[key].slug)
-      .sort((a, b) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")))[0] ?? null;
+    const picked = pickToolkitConnection(accounts, key);
     result[key] = {
-      connected: match ? isComposioAccountActive(match) : false,
-      accountId: match && typeof match.id === "string" ? match.id : null,
-      status: match && typeof match.status === "string" ? match.status : null,
+      connected: picked.connected,
+      accountId: picked.row && typeof picked.row.id === "string" ? picked.row.id : null,
+      status: picked.row && typeof picked.row.status === "string" ? picked.row.status : null,
     };
   }
   return result;
