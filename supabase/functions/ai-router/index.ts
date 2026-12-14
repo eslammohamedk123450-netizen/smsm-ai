@@ -1043,6 +1043,42 @@ async function handleRequest(req: Request): Promise<Response> {
     }
   }
 
+  // The learning section («قسم التعلم»): the page calls one learning skill per request, and they are
+  // the same skills the chat reaches, over the same rows - so the question the page shows and the
+  // question she asks in the bot are one record, and where he got to is one number in both places.
+  // The account is `user.id`, verified above, never an id from the body.
+  const studyAction = typeof body.study_action === "string" ? body.study_action.trim() : "";
+  if (studyAction) {
+    const STUDY_ACTIONS: Record<string, string> = {
+      add: "learning.add_material",
+      ask: "learning.ask",
+      answer: "learning.answer",
+      progress: "learning.progress",
+    };
+    const studySkill = STUDY_ACTIONS[studyAction];
+    if (!studySkill) return jsonResponse({ error: "Unknown study action." }, 400, req);
+    try {
+      const [studyRunner, studyLlm] = await Promise.all([
+        import("./skills/runner.ts"),
+        import("./skills/lib/llm.ts"),
+      ]);
+      const studyResult = await studyRunner.runSkill(studySkill, asRecord(body.study_input), {
+        supabase,
+        userId: user.id,
+        llm: (options: Parameters<typeof studyLlm.providerCompletion>[1]) => studyLlm.providerCompletion(supabase, options),
+        log: (event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "ai-router", skill: true, ...event })),
+      });
+      return jsonResponse(
+        { ok: studyResult.ok, text: studyResult.text, data: studyResult.data ?? null, refused: studyResult.refused ?? null },
+        studyResult.ok ? 200 : 422,
+        req,
+      );
+    } catch (error) {
+      console.error(JSON.stringify({ fn: "ai-router", study_action_failed: String(error).slice(0, 200) }));
+      return jsonResponse({ error: "Study request failed." }, 500, req);
+    }
+  }
+
   const conversationId = typeof body.conversation_id === "string" ? body.conversation_id : null;
   const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const turnRequestId = typeof body.request_id === "string" ? body.request_id : crypto.randomUUID();
