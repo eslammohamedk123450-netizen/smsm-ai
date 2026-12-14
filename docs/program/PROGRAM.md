@@ -55,6 +55,7 @@ Measured by the program office between 04:06 and 04:20 EET on 14 Dec 2026.
 | Deployed functions, project `Solina` (`razvryvazmqvvqkzetuo`) | read through the Supabase management API | project ACTIVE_HEALTHY; 23 functions, every one ACTIVE. `ai-router` v324 (01:56Z), `telegram-webhook` v59 (02:03Z), `company` v18 (01:37Z), `github-connect` v7 (01:59Z), `device-relay` v13 (13 Dec 15:36Z), `skills-catalog` v22 (13 Dec 23:57Z) |
 | The Telegram door | `getMe` and `getWebhookInfo` on the live bot | `@solinassistantbot` (id 9043692445) answers; webhook set to `telegram-webhook`; 0 pending updates; no last error |
 | Supabase tokens in the vault | each of the three tried against the management API | two (`Supabase personal access token`, `Supabase edge functions token`) are refused with `Missing required permission(s): projects_read`; only `Supabase personal access token (instinct auth config)` reads the project. Lanes that need to inspect deployments must use that one, or a scope gets added |
+| The GitHub token's reach | a push that touched a file under `.github/workflows/` | refused: `refusing to allow a Personal Access Token to create or update workflow … without 'workflow' scope`. Code and docs push fine; CI changes are his to make |
 
 What this table already tells us: the download-and-run path for the computer is real and works on
 Linux tonight; the double-click desktop app does not exist; the social side has no accounts behind
@@ -176,6 +177,15 @@ produce PDFs.
   code and the chat are in that window; no Node, no console.
 - Lane: **none yet** — this is the item that needs a new lane (desktop app). Reviewer: program office.
 - State: OPEN — nothing in the repo packages this (grep: no electron, no tauri, no installer config).
+- What the lane will hit, measured tonight so nobody rediscovers it:
+  - Every workflow in `.github/workflows/` runs on `ubuntu-latest`. There is no Windows or macOS
+    runner, so nothing can be built for those systems from here as things stand.
+  - The saved GitHub token **cannot touch workflow files**: a push that modifies any file under
+    `.github/workflows/` is rejected with `refusing to allow a Personal Access Token to create or
+    update workflow … without 'workflow' scope` (probed 04:10, branch deleted afterwards). So adding
+    a Windows/macOS build job is his action, not a lane's: either he adds the `workflow` scope to the
+    token in the vault or he pastes the job himself.
+  - macOS builds need a macOS runner; that is a paid runner-minutes decision.
 - Closes with: three artifacts downloadable from the site, each opened on its own OS, with the window
   visible and a message sent through it.
 
@@ -489,3 +499,6 @@ and the running system says another, which is the same failure he is angry about
 - 14 Dec 04:30 EET — the sweep grew to nine probes so the table is re-checked, not re-argued: the
   Telegram door, every deployed function's status and version, the bridge's approval policy, and the
   bridge's own tests (7/7). All pass; the desktop build is still absent.
+- 14 Dec 04:10 EET — probed the GitHub token's reach: it cannot modify `.github/workflows/` (`workflow`
+  scope missing), which is why no Windows or macOS build job can be added from here. Recorded under B2
+  as a thing only he can unblock.
