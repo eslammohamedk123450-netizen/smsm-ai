@@ -31,11 +31,13 @@ Deno.test("a composed answer carries neither the review note nor the truncation 
   assert(SOURCE.includes("truncated: evidenceTruncated && !servedFromConnectorRows && !answerIsTheRows"), "and so is the truncation note");
 });
 
-Deno.test("a connector read that landed counts as the mailbox read", () => {
-  assert(
-    SOURCE.includes('if (executed?.status === "executed" && hasVerifiableComposioReadResult(executed.result)) return true;'),
-    "the connector's own result shape must set the flag, or the same mailbox is read twice",
-  );
+Deno.test("the mailbox-read guard is the tested module, not a closure in the handler", () => {
+  // What the function answers is proven in ai-router/read_landed_test.ts, against the exact object the
+  // connector branch returns. This pins only the wiring: the handler uses that module, so a fix cannot
+  // land in a copy the tests do not run.
+  assert(SOURCE.includes('import { connectorReadLanded, sameServiceReadTool } from "./read_landed.ts";'), "the handler imports the tested predicates");
+  assert(!SOURCE.includes("function connectorReadLanded("), "and does not carry its own copy");
+  assert(SOURCE.includes("if (!mailboxReadLanded && connectorReadLanded(tool, result))"), "a landed read sets the flag");
 });
 
 Deno.test("a failed turn never ships a composed read, and never clears the failure", () => {

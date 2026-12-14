@@ -85,3 +85,20 @@ Deno.test("Arabic counts are counts, not numbers with a singular noun", () => {
   assertEquals(counted(5, "رسالة"), "5 رسائل");
   assertEquals(counted(15, "رسالة"), "15 رسالة");
 });
+
+Deno.test("a quoted line that stops mid-word says it stopped", () => {
+  // 14 Dec: the body line ended "N26 brings banking and inv" - the vendor's own snippet, passed
+  // through unchanged because it was short enough to look complete.
+  const answer = composeConnectorReadAnswer("gmail", "اخر بريد من N26", {
+    data: {
+      messages: [{
+        message_id: "1",
+        from: "N26 <no-reply@n26.com>",
+        subject: "Your account",
+        date: "2026-12-14T08:00:00Z",
+        body: "N26 brings banking and inv",
+      }],
+    },
+  }) ?? "";
+  assert(answer.includes("N26 brings banking and inv…"), `the quote must show it stopped: ${answer}`);
+});

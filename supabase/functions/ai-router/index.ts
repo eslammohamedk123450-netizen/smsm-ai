@@ -6332,7 +6332,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       const notes = honestyNotes({
         reviewUnavailable: reviewUnavailable && withheldBy === null && !answerIsTheRows,
         entries: agentEvidence,
-        truncated: evidenceTruncated && !servedFromConnectorRows && !answerIsTheRows,
+        // A note about the evidence cap does not belong on an answer composed from the rows: the
+        // summary step rewrites that answer and is not covered by the two flags, which is how
+        // «النتيجة كانت أطول من المساحة المتاحة» reached him on a one-message question.
+        truncated: evidenceTruncated && !servedFromConnectorRows && !answerIsTheRows && !connectorReadCompleted,
       });
       if (notes.length > 0) content = `${content.trimEnd()}\n\n${notes.join("\n")}`;
     }
@@ -7289,33 +7292,6 @@ function missingToolFields(tool: { inputSchema?: Record<string, unknown> }, inpu
 }
 
 /** Did a read actually bring something back? An empty mailbox keeps the surface open. */
-function connectorReadLanded(tool: string, result: unknown): boolean {
-  // Who the account is, or whether it is connected, is not a read of the person's data: hiding the
-  // real read tools after it is how «هات آخر ريبو ليا» lost its search tool right after whoami.
-  if (/(?:whoami|status|connect)/i.test(tool)) return false;
-  // The connector's own result shape: `{status:"executed", toolkit, tool, result}`. This branch was
-  // missing, so a connector read never set the flag, the surface shrink and the repeat-read refusal
-  // were written and never once fired, and on 14 Dec the English turn read the same mailbox a second
-  // time through gmail.search, failed twice, and answered from the older read as if it were fresh.
-  const executed = result as { status?: string; result?: unknown } | null;
-  if (executed?.status === "executed" && hasVerifiableComposioReadResult(executed.result)) return true;
-  const record = result as { data?: { records?: unknown; messages?: unknown; threads?: unknown }; result?: { records?: unknown }; ok?: boolean } | null;
-  const records = record?.data?.records ?? record?.result?.records;
-  if (Array.isArray(records)) return records.length > 0;
-  if (record?.ok !== true) return false;
-  const rows = record.data?.messages ?? record.data?.threads;
-  return Array.isArray(rows) && rows.length > 0;
-}
-
-/** A read tool for the same service: the connector read, or the typed executor's own tools. */
-function sameServiceReadTool(name: string, toolkit: string | null): boolean {
-  if (/(?:whoami|status|connect)/i.test(name)) return false;
-  if (name === "connected_app.read" || name === "connected_app.read_multiple") return true;
-  if (!toolkit) return false;
-  if (!name.startsWith(`${toolkit}.`)) return false;
-  return !/(?:send|write|reply|draft|delete|archive|label|star|trash|move)/i.test(name);
-}
-
 import {
   buildConnectorAnalysisContext,
   composeConnectorReadAnswer,
@@ -7338,6 +7314,7 @@ import { isLiveFactQuery, isWebSearchRequest, planWebSearch, readTavilyApiKey, r
 import { isolateDistributor } from "../_shared/request_distributor.ts";
 import { isConcreteSearchQuery, searchIntentGate } from "../_shared/search_intent.ts";
 import { connectionCapabilities, connectionContextFor, lastConnectionState } from "./connection_context.ts";
+import { connectorReadLanded, sameServiceReadTool } from "./read_landed.ts";
 import { readConnectionState } from "./connection_state.ts";
 import { isOwnAppToolkit, retireOwnAppConnector, retireOwnAppToolkits } from "./connector_retirement.ts";
 import { productChoices } from "./agent/product_choices.ts";

@@ -84,14 +84,23 @@ function collectConnectorRecords(value: unknown, output: Array<Record<string, un
   return output;
 }
 
+/** A hard slice that stops mid-token reads as complete, which is worse than a visible cut. */
+function cutWords(value: string, maxChars: number): string {
+  const text = value.trim();
+  if (text.length <= maxChars) return text;
+  const cut = text.slice(0, maxChars);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > maxChars * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
 function scalarField(value: unknown, maxChars = 500): string | null {
-  if (typeof value === "string") return value.trim().slice(0, maxChars) || null;
+  if (typeof value === "string") return cutWords(value, maxChars) || null;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   if (value && typeof value === "object" && !Array.isArray(value)) {
     const record = asRecord(value);
     for (const key of ["email", "name", "display_name", "username", "value"]) {
       const nested = record[key];
-      if (typeof nested === "string" && nested.trim()) return nested.trim().slice(0, maxChars);
+      if (typeof nested === "string" && nested.trim()) return cutWords(nested, maxChars);
     }
   }
   return null;
@@ -235,7 +244,14 @@ export function composeConnectorReadAnswer(toolkit: ComposioToolkitKey, request:
   };
   // What the message actually says. He asked why the content was not shown, and "the sender and the
   // subject" is not the mail: the body is in the tool result already, so it is read out here.
-  const says = (record: Record<string, string>, limit = 200): string => readText(record.content ?? "", limit);
+  // A quoted line that stops without saying it stopped reads as a complete sentence. `readText` marks
+  // its own cuts; this marks the ones it was handed, such as a vendor snippet that ends mid-word
+  // ("N26 brings banking and inv"), which is what reached him on 14 Dec.
+  const says = (record: Record<string, string>, limit = 200): string => {
+    const said = readText(record.content ?? "", limit);
+    if (!said) return said;
+    return /[.!?…،:;)"»]$/u.test(said) ? said : `${said}…`;
+  };
 
   // A code is the reason he asked for the mail to be opened at all: «هجيب لك كود على الجيميل ابعثيه لي».
   // The code is quoted exactly as it appears, and when there is none the answer says so plainly.
