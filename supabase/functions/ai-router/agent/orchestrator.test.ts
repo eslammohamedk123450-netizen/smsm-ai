@@ -32,13 +32,13 @@ Deno.test("a tool decision with no arguments is the right tool with the argument
   const bare = parseAgentDecision('{"action":"tool","tool":"calendar.list_events"}');
   assert(bare?.action === "tool", "a bare tool decision must parse");
   if (bare?.action !== "tool") throw new Error("unreachable");
-  assertEqual(bare.tool, "calendar.list_events");
-  assertEqual(JSON.stringify(bare.input), "{}");
+  assertEqual(bare.tool, "calendar.list_events", "the tool name must survive the parse");
+  assertEqual(JSON.stringify(bare.input), "{}", "a missing input must read as an empty object");
 
   const arrayInput = parseAgentDecision('{"action":"tool","tool":"web.search","input":[]}');
   assert(arrayInput?.action === "tool", "an array input is not an object, so it reads as empty");
   if (arrayInput?.action !== "tool") throw new Error("unreachable");
-  assertEqual(JSON.stringify(arrayInput.input), "{}");
+  assertEqual(JSON.stringify(arrayInput.input), "{}", "a non-object input must read as an empty object");
 });
 
 Deno.test("write tools require explicit confirmation before execution", async () => {
