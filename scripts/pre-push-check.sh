@@ -1,0 +1,50 @@
+#!/bin/bash
+# Everything that has stopped a release, run before the push instead of after it.
+#
+#   scripts/pre-push-check.sh [extra test paths...]
+#
+# Two classes of failure have each cost a publish tonight:
+#   1. a check that exists but only runs inside the workflow - the site's nav rule (a page with no
+#      drawer row, or a drawer row the rule does not know) and the service-worker sheet;
+#   2. a function that typechecks nowhere until it is deployed.
+# Both are cheap. Run this first: if it fails, nothing is pushed and no marker is cut.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+fail() { echo "pre-push: $*" >&2; exit 1; }
+
+echo "pre-push: site rules"
+node scripts/check-solina-nav.mjs >/dev/null || fail "the nav rule failed (node scripts/check-solina-nav.mjs for the detail)"
+# The service-worker sheet is already red on release/v1 before any of tonight's work (2 of 13 on
+# a5ca54a9), so it warns instead of blocking: a gate that is red for someone else's reason is a gate
+# everyone learns to skip. When it is green it blocks like the nav rule.
+if [ -f scripts/check-solina-sw.mjs ]; then
+  if node scripts/check-solina-sw.mjs >/tmp/pre-push-sw.log 2>&1; then
+    echo "pre-push: service-worker sheet ok"
+  else
+    echo "pre-push: WARNING the service-worker sheet is red ($(grep -cE '^FAIL' /tmp/pre-push-sw.log) failures); it is red on release/v1 too, not from this push"
+  fi
+fi
+echo "pre-push: site rules ok"
+
+DENO="${DENO:-$HOME/.deno/bin/deno}"
+[ -x "$DENO" ] || fail "deno not found at $DENO; set DENO=..."
+
+FUNCTIONS=(ai-router telegram-webhook skills-catalog company agent-task-scheduler)
+[ -d supabase/functions/sentry-selftest ] && FUNCTIONS+=(sentry-selftest)
+for slug in "${FUNCTIONS[@]}"; do
+  [ -f "supabase/functions/$slug/index.ts" ] || continue
+  "$DENO" check --node-modules-dir=auto "supabase/functions/$slug/index.ts" >/dev/null \
+    || fail "deno check failed on $slug"
+done
+echo "pre-push: deno check ok on ${FUNCTIONS[*]}"
+
+"$DENO" test --no-check --node-modules-dir=auto -A \
+  supabase/functions/telegram-webhook/ \
+  supabase/functions/_shared/company/ \
+  supabase/functions/_shared/approval_continuation.test.ts \
+  supabase/functions/ai-router/approval_continuation_wiring_test.ts \
+  "${@}" >/tmp/pre-push-tests.log 2>&1 \
+  || { tail -20 /tmp/pre-push-tests.log; fail "tests failed (full log /tmp/pre-push-tests.log)"; }
+echo "pre-push: $(grep -oE '[0-9]+ passed' /tmp/pre-push-tests.log | tail -1) in the suites that gate a push"
+echo "pre-push: ready to push"
