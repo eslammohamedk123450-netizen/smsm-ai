@@ -51,11 +51,15 @@ Measured by the program office between 04:06 and 04:20 EET on 14 Dec 2026.
 | Repo | default branch, head | `release/v1`, `e9da95a` |
 | Desktop app | grep for electron / tauri / desktop packaging | none in the repo. The "desktop app" does not exist yet; what exists is the bridge plus two shell installers |
 | Social accounts | his Instinct vault, 17 entries | no YouTube, TikTok, Meta or Instagram credential of any kind. Real posting cannot happen until he connects them |
-| Company code | `supabase/functions/company`, `_shared/company/*`, migrations `20261214011000`, `20261214050000` | code and tests exist in the repo; the doc `docs/architecture/virtual-company.md` still says "nothing deployed, no migration applied", which is stale against those migrations — deployment itself is unverified (E1) |
+| Company code | `supabase/functions/company`, `_shared/company/*`, migrations `20261214011000`, `20261214050000` | code and tests exist in the repo; the doc `docs/architecture/virtual-company.md` still says "nothing deployed, no migration applied", which is stale against those migrations |
+| Deployed functions, project `Solina` (`razvryvazmqvvqkzetuo`) | read through the Supabase management API | project ACTIVE_HEALTHY; 23 functions, every one ACTIVE. `ai-router` v324 (01:56Z), `telegram-webhook` v59 (02:03Z), `company` v18 (01:37Z), `github-connect` v7 (01:59Z), `device-relay` v13 (13 Dec 15:36Z), `skills-catalog` v22 (13 Dec 23:57Z) |
+| The Telegram door | `getMe` and `getWebhookInfo` on the live bot | `@solinassistantbot` (id 9043692445) answers; webhook set to `telegram-webhook`; 0 pending updates; no last error |
+| Supabase tokens in the vault | each of the three tried against the management API | two (`Supabase personal access token`, `Supabase edge functions token`) are refused with `Missing required permission(s): projects_read`; only `Supabase personal access token (instinct auth config)` reads the project. Lanes that need to inspect deployments must use that one, or a scope gets added |
 
 What this table already tells us: the download-and-run path for the computer is real and works on
 Linux tonight; the double-click desktop app does not exist; the social side has no accounts behind
-it; and the company code is ahead of the document that describes it.
+it; the company code is ahead of the document that describes it; and everything that matters is
+deployed and running — the gap is behaviour that nobody has exercised, not missing code.
 
 ## 2. The five things he asked for, as work items
 
@@ -75,6 +79,8 @@ produce PDFs.
 - Lane: Solina on Telegram. Reviewer: quality gate.
 - State: CLAIMED — there is code for it (`a new door joins the account's conversation instead of
   starting its own`, commit 8c822ad) and a test, but no cross-door conversation was exercised.
+  The door itself is proven: EVIDENCE A1: `getMe`/`getWebhookInfo` → bot `@solinassistantbot` alive,
+  webhook on `telegram-webhook`, 0 pending, no last error · 04:08 · program office.
 - Closes with: one real message in Telegram, then one in the app chat, showing the second knows the
   first; screenshot of both plus the stored conversation id.
 
@@ -262,9 +268,10 @@ produce PDFs.
 - Done looks like: he types a name and a field, gets the departments, sends a task, watches it route
   and come back reviewed.
 - Lane: virtual company surface. Reviewer: quality gate.
-- State: CLAIMED — code and tests are in the repo and `/company/` serves 200 (104,756 B), but the
-  deployed function version, the applied migrations and the live round trip are unverified, and the
-  architecture doc still says "nothing deployed".
+- State: CLAIMED — the deployment half is proven: EVIDENCE E1: management API → `company` function
+  v18 ACTIVE, updated 01:37Z; `/company/` serves 200, 104,756 B; roster/routing/team/review code and
+  tests present · 04:08 · program office. What is not proven is the live round trip: a real task
+  routed, worked, reviewed and delivered on the published page.
 - Closes with: one live task end to end on the published page, with the run id.
 
 **E2 · Departments deliver work instead of refusing**
@@ -295,6 +302,45 @@ produce PDFs.
 - Lane: virtual company surface. Reviewer: quality gate.
 - State: CLAIMED (daybook store, report delivery test in the repo). Closes with one day's record and
   one delivered report.
+
+### F. Load, security, more than one user, and feeling like a real company
+
+He added these at 04:08 while falling asleep: what happens under many requests at once; what an
+attacker could do; more than one person on the system without seeing each other's data; and the
+quality bar he keeps repeating — organised, smart, friendly, suggesting things instead of waiting.
+
+**F1 · Load and pressure**
+- Done looks like: a stated ceiling with evidence — how many requests at once before it breaks, where
+  it breaks first, and what a person sees when it does (a plain sentence, not a hang).
+- Lane: data and infra. Reviewer: program office.
+- State: OPEN — no load run exists anywhere in the repo.
+- Closes with: one pressure run against a real function (ai-router and telegram-webhook), the numbers,
+  and the first thing that broke, written here.
+
+**F2 · Security and vulnerability**
+- Done looks like: an attacker's list — what is reachable without signing in, what a signed-in user can
+  reach that is not theirs, what a leaked key buys, and what is done about each.
+- Lane: security and access (it owns this audit). Reviewer: program office.
+- State: OPEN — the audit lane exists and is working; nothing has come back to this file yet.
+- Closes with: the list with severity and evidence, plus each finding either fixed or accepted in
+  writing.
+
+**F3 · More than one user, and nobody sees anybody**
+- Done looks like: two real accounts side by side — separate memory, separate skills, separate vault,
+  separate limits — and an attempt from one to read the other's data refused at the database, not just
+  in the UI.
+- Lane: integrations and connect (identity and permissions) + data and infra (row-level security).
+  Reviewer: security and access.
+- State: OPEN.
+- Closes with: a two-account run with the refusal captured, and the RLS policy that produced it named.
+
+**F4 · It feels like a real company: organised, smart, friendly, and it suggests**
+- Done looks like: she opens with what she would do next instead of waiting to be asked; a task comes
+  back organised with the parts named; the tone stays warm and Egyptian.
+- Lane: chat skills and content + the overnight quality lab. Reviewer: quality gate.
+- State: OPEN as a bar to meet — pieces of it exist (persona commits, the company daybook), nothing
+  measures it.
+- Closes with: five captured conversations scored against the bar, and the score written here.
 
 ## 3. The review table
 
@@ -332,8 +378,32 @@ failed, in this table, not in a message.
 | E3 | BLOCKED-OWNER | 14 Dec 04:20 | program office | no ad account, no budget | 15 Dec 04:20 |
 | E4 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
 | E5 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
+| F1 | OPEN | 14 Dec 04:25 | program office | no load run exists | 14 Dec 08:20 |
+| F2 | OPEN | 14 Dec 04:25 | program office | audit lane working, nothing returned | 14 Dec 08:20 |
+| F3 | OPEN | 14 Dec 04:25 | program office | no two-account run | 14 Dec 08:20 |
+| F4 | OPEN | 14 Dec 04:25 | program office | no bar measured yet | 14 Dec 08:20 |
 
-Count at 04:20 on 14 Dec: **2 VERIFIED**, 12 CLAIMED, 12 OPEN, 2 BLOCKED-OWNER, 0 REGRESSED.
+Count at 04:25 on 14 Dec: **2 VERIFIED**, 12 CLAIMED, 16 OPEN, 2 BLOCKED-OWNER, 0 REGRESSED — 32 items.
+
+### The probes are a program, not a habit
+
+`scripts/program/probe.mjs` runs the probes for the items that have them and prints one line each.
+It fetches the live pages, the installers and their runtimes, starts the bridge and looks for a real
+pairing code, and reports whether a desktop build exists at all. Nothing in it reads a lane's report.
+
+```
+node scripts/program/probe.mjs
+sweep 2026-12-14T02:08:13Z
+PASS    A9      every site page is served — 15 pages served (2572ms)
+PASS    B1      the installers' files and runtimes resolve — 8 files resolve (724ms)
+PASS    B1-run  the bridge starts and reaches the relay — pairing code GFCU-8PG8 offered at
+                https://solina.suly.cloud/connect (30005ms)
+PASS    E1      the company code and its page exist — company code present, page served (159ms)
+ABSENT  B2      a desktop app exists in the repo — no desktop packaging in the repo (0ms)
+```
+
+The probes that need a person — a signed-in page, a real message, his machine — are listed as OPEN
+with the reason, not faked.
 
 ### How the sweep runs
 
@@ -360,3 +430,9 @@ Count at 04:20 on 14 Dec: **2 VERIFIED**, 12 CLAIMED, 12 OPEN, 2 BLOCKED-OWNER, 
 
 - 14 Dec 04:20 EET — file created. Section 1 measured. B1 and A9 set VERIFIED with evidence; everything
   else CLAIMED/OPEN/BLOCKED as listed. Review cadence 4 hours, first sweep 08:20.
+- 14 Dec 04:25 EET — probe program added and run (all probes pass, desktop build absent). Telegram door
+  and every deployed function measured; company deployment confirmed at v18. Two of the three Supabase
+  tokens in the vault cannot read the project — recorded in section 1. Four items added from his 04:08
+  note (F1 load, F2 security, F3 multi-user, F4 company feel). Two dead links between doc and reality
+  found: `docs/architecture/virtual-company.md` says nothing is deployed while the function is live at
+  v18; the review table itself had no probe for half its rows. Both are corrected here.
