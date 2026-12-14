@@ -188,7 +188,25 @@ export function routePath(pathname: string): string {
 export function createHandler(
   deps: HandlerDeps,
 ): (request: Request) => Promise<Response> {
-  const { config, store, telegram, session } = deps;
+  const { config, store, session } = deps;
+  // Every message the handler sends goes through this, so a failure can tell "nothing has been said
+  // yet" from "he already has his answer" without threading a flag through nine functions. It wraps
+  // whatever client was handed in, which is also what makes it testable with a fake.
+  const spokeFor = new Map<number, boolean>();
+  const SENDING = new Set(["sendText", "editText", "sendDocument", "sendVoice", "sendPhoto"]);
+  const telegram = new Proxy(deps.telegram, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+      if (typeof value !== "function" || !SENDING.has(String(prop))) {
+        return typeof value === "function" ? value.bind(target) : value;
+      }
+      return (...args: unknown[]) => {
+        const chatId = Number(args[0]);
+        if (Number.isFinite(chatId)) spokeFor.set(chatId, true);
+        return (value as (...rest: unknown[]) => unknown).apply(target, args);
+      };
+    },
+  });
   const fetchImpl: FetchLike = deps.fetchImpl ??
     ((input, init) => fetch(input, init));
   const now = deps.now ?? (() => Date.now());
@@ -1238,6 +1256,34 @@ export function createHandler(
     await telegram.sendText(chatId, result.reply, { markdown: false });
   }
 
+  /**
+   * One update, with the one catch that speaks.
+   *
+   * Nine paths inside handleUpdate can throw and none of them had a reply of its own: a throw became
+   * a log line that died with the isolate and the person got nothing. This catches them all in one
+   * place, logs the update id, the kind and the command so the real cause is readable, and says one
+   * sentence in the chat - but only when nothing has been sent yet for this chat, because a second
+   * bubble after a delivered answer turns a small failure into a visible one.
+   */
+  async function guardedUpdate(update: ParsedUpdate): Promise<void> {
+    const chatId = update.chatId ?? 0;
+    spokeFor.set(chatId, false);
+    try {
+      await handleUpdate(update);
+    } catch (error) {
+      const kind = update.kind ?? "unknown";
+      const command = update.command ? ` /${update.command.name}` : "";
+      log(
+        `telegram: update ${update.updateId} failed (${kind}${command}, chat ${chatId}): ${
+          (error as Error)?.message ?? String(error)
+        }`,
+      );
+      if (!spokeFor.get(chatId)) {
+        await telegram.sendText(chatId, copy.failureLine(), { markdown: false }).catch(() => undefined);
+      }
+    }
+  }
+
   async function handleUpdate(update: ParsedUpdate): Promise<void> {
     const chatId = update.chatId;
     const telegramUserId = update.telegramUserId;
@@ -1614,7 +1660,7 @@ export function createHandler(
     }
 
     const chatId = update.chatId ?? 0;
-    background(enqueue(chatId, () => handleUpdate(update)));
+    background(enqueue(chatId, () => guardedUpdate(update)));
     return json({ ok: true });
   }
 

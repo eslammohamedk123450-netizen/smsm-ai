@@ -16,6 +16,13 @@ export const copy = {
   fileNotSent(): string {
     return "الملف اتبنى بس مش قدرت أبعته هنا. جرّب تاني بعد شوية، ولو اتكرر قوللي وأنا أبعته بطريقة تانية.";
   },
+  /**
+   * One sentence when a turn failed before anything was said. It names no internals: the reason
+   * belongs in the log, not in his chat, and it must not promise a fix it cannot make.
+   */
+  failureLine(): string {
+    return "حصلت مشكلة عندي وأنا بجرب أخلّص ده. جرّب تاني بعد شوية.";
+  },
   startUnlinked(firstName: string | null): string {
     const hello = firstName ? `أهلاً ${firstName}.` : "أهلاً.";
     return [
