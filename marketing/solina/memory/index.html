@@ -416,13 +416,14 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
       '<section class="sec auth">'
       + '<p class="whatline" dir="rtl">سولينا مساعدتك الشخصية: بتفتكر اللي بتقوله، وبتخلّص اللي بتطلبه.</p>'
       + '<p class="lead" dir="rtl">سجّل دخولك عشان تشوف حسابك وبياناتك في سولينا.</p>'
+      + '<p class="fineprint" dir="rtl">سولينا بالدعوة بس، محتاج كود من الشخص اللي دعاك.</p>'
       + '<button class="row authrow" id="googleBtn">'
       + '<span class="ic google">' + ICONS.brandGG4 + '</span>'
       + '<span class="t" dir="rtl"><span class="k">المتابعة بحساب جوجل</span>'
       + '<span class="v">سجّل دخولك وابدأ</span></span>'
       + ICONS.chev + '</button>'
       + '<p class="fineprint" id="inviteNote" dir="rtl" hidden></p>'
-      + '<p class="fineprint" dir="rtl">بالمتابعة أنت توافق على <a href="https://suly.cloud/terms" target="_blank" rel="noopener">شروط الاستخدام</a> و<a href="https://suly.cloud/privacy" target="_blank" rel="noopener">سياسة الخصوصية</a>.</p>'
+      + '<p class="fineprint" dir="rtl">بالمتابعة أنت توافق على <a href="/terms/">شروط الاستخدام</a> و<a href="/privacy/">سياسة الخصوصية</a>.</p>'
       + '</section>';
     document.getElementById('googleBtn').addEventListener('click', function () {
       var back = location.origin + location.pathname;
@@ -502,13 +503,18 @@ nav .navi.on{background:var(--nav-on);color:var(--nav-ic-on)}
     if (!code) { el.hidden = true; return; }
     sb.rpc('suly_invite_code_state', { p_code: code }).then(function (r) {
       var state = r.error ? null : String(r.data || '');
-      if (state === 'valid') el.textContent = INVITE_PROMISE;
-      else if (state && INVITE_REFUSALS[state]) el.textContent = INVITE_REFUSALS[state];
-      else el.textContent = INVITE_UNCHECKED;
-      el.hidden = false;
+      /* Looking up a parked link is not the same as the visitor submitting it. Keep refusals
+         for acceptInviteCode(), which runs only after an explicit submission (or an invite link
+         has completed sign-in). A stale or mistyped parked code must not accuse a first-time visitor. */
+      if (state === 'valid') {
+        el.textContent = INVITE_PROMISE;
+        el.hidden = false;
+      } else {
+        el.hidden = true;
+      }
     }).catch(function () {
-      el.textContent = INVITE_UNCHECKED;
-      el.hidden = false;
+      /* A lookup failure is not a rejected submission either. */
+      el.hidden = true;
     });
   }
 
