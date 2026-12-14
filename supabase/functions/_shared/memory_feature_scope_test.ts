@@ -119,6 +119,7 @@ Deno.test("the turn memory writes the feature the turn was in, and the read look
     surface: "telegram",
     // The agent turn that sends an order ran a tool, which is what makes it worth a task line.
     didWork: true,
+    completed: true,
     feature: turnFeatureFor(said),
   });
   assertEquals(calls[0].args.p_feature, "company");

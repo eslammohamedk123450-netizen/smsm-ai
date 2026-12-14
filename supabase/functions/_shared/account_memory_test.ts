@@ -109,6 +109,7 @@ Deno.test("a fact said on telegram is read back from the site", async () => {
   const { supabase } = fakeStore();
 
   const written = await rememberTurn(supabase, {
+        completed: true,
     userId: USER_A,
     request: "افتكر إن أمي بتحب الورد الأبيض",
     answer: "تمام، هفتكرها.",
@@ -124,10 +125,36 @@ Deno.test("a fact said on telegram is read back from the site", async () => {
   assert(fromSite[0].content.includes("الورد الأبيض"));
 });
 
+Deno.test("a turn that did not complete writes no memory row", async () => {
+  const { supabase, rows } = fakeStore();
+  const written = await rememberTurn(supabase, {
+    userId: USER_A,
+    request: "ابحث في ريبو smsm-ai عن loop guard",
+    answer: "",
+    surface: "app",
+    didWork: true,
+    completed: false,
+  });
+  assertEquals(written, null);
+  assertEquals(rows.length, 0, "an unfinished turn must leave the store untouched");
+});
+
+Deno.test("a request line needs an answer behind it", () => {
+  // Work ran, nothing came back: there is no outcome to record, so there is no memory.
+  assertEquals(
+    distillTurnMemory({ request: "ابحث في ريبو smsm-ai عن loop guard", answer: "", didWork: true }),
+    null,
+  );
+  const line = distillTurnMemory({ request: "ابحث في ريبو smsm-ai عن loop guard", answer: "لقيت تلات ملفات", didWork: true });
+  assert(line, "a request with an answer is still remembered");
+  assert(line!.content.startsWith("طلب منّي"));
+});
+
 Deno.test("saying the same thing twice is one memory", async () => {
   const { supabase, rows } = fakeStore();
   for (let i = 0; i < 3; i += 1) {
     await rememberTurn(supabase, {
+        completed: true,
       userId: USER_A,
       request: "أنا ساكن في طنطا",
       surface: "app",
@@ -243,8 +270,15 @@ Deno.test("a fact about the person and a task line land in different scopes", as
       return store.supabase.rpc(name, params);
     },
   };
-  await rememberTurn(spy as any, { userId: "u1", request: "أنا ساكن في طنطا", surface: "telegram" });
-  await rememberTurn(spy as any, { userId: "u1", request: "ظبط لي ملف الأسعار", surface: "telegram", didWork: true });
+  await rememberTurn(spy as any, { userId: "u1", request: "أنا ساكن في طنطا", surface: "telegram", completed: true });
+  await rememberTurn(spy as any, {
+    userId: "u1",
+    request: "ظبط لي ملف الأسعار",
+    answer: "ظبطته وحفظته",
+    surface: "telegram",
+    didWork: true,
+    completed: true,
+  });
   assertEquals(scopes[0], "person");
   assertEquals(scopes[1], "conversation");
 });

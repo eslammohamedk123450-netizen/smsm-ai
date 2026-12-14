@@ -6280,6 +6280,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // The agent path remembers through the same store as every other mode.
     if (!internalBrainCall) {
       await rememberTurn(supabase, {
+        completed: true,
         userId: user.id,
         // The voice marker is our plumbing, not something he said: what is remembered is his words.
         request: stripVoiceMarker(latestUserMessage),
@@ -6570,6 +6571,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // contents, so only the words they typed are remembered.
     if (!trustedAttachments.length) {
       await rememberTurn(supabase, {
+        completed: true,
         userId: user.id,
         // Same rule on the chat path: a recording is remembered as the words in it.
         request: stripVoiceMarker(latestUserMessage),

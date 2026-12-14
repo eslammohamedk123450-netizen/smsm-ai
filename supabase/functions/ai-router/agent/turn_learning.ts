@@ -121,6 +121,8 @@ export async function learnFromStagedTurn(input: StagedTurnLearningInput): Promi
       didWork: true,
       // One derivation for both sides: what this turn is tagged with is what the read will look for.
       feature: turnFeatureFor(request),
+      // A staged turn is only remembered when it finished: an answer is the outcome the task line claims.
+      completed: Boolean(answer && answer.trim()),
     });
   });
 

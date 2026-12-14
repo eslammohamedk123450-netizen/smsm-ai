@@ -283,7 +283,9 @@ export function distillTurnMemory(input: DistillTurnInput): DistilledMemory | nu
     };
   }
 
-  if (input.didWork) {
+  // A request line is a request with an outcome. Work that ran and returned nothing has no outcome
+  // to record, and a row saying «طلب منّي» with an empty answer behind it reads as a finished turn.
+  if (input.didWork && input.answer.trim().length > 0) {
     return {
       content: `طلب منّي: ${clean(request, 300)}`,
       kind: "task",
@@ -312,8 +314,19 @@ export async function rememberTurn(
     spoken?: boolean;
     /** The feature this turn is in, from `turnFeatureFor`: the same answer the read gets. */
     feature?: string | null;
+    /**
+     * True only when the turn finished and has an answer to stand behind.
+     *
+     * A memory row is a claim about him, and a turn that did not finish has nothing true to claim.
+     * The alternative - writing the row in a visibly unfinished state - puts a marker in the store
+     * that every reader has to filter, and one reader that forgets brings the bug back. So the
+     * write is refused rather than annotated, and the default is refusal: a caller that forgets
+     * this flag writes nothing instead of something wrong.
+     */
+    completed?: boolean;
   },
 ): Promise<string | null> {
+  if (input.completed !== true) return null;
   const distilled = distillTurnMemory({
     request: input.request,
     answer: input.answer ?? "",
