@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { filterModelMentions, mentionsModelOrProvider } from "./identity_filter.ts";
-import { assistantAnswer, COMPANY_PROFILE, companyAnswer, creatorAnswer, identityAnswer, productAnswer, productsBlock, siteAnswer, speakerBlock } from "./company_profile.ts";
+import { assistantAnswer, COMPANY_PROFILE, companyAnswer, creatorAnswer, identityAnswer, productsBlock, siteAnswer, speakerBlock } from "./company_profile.ts";
 
 test("a reply that names a model loses that sentence, not the whole answer", () => {
   const reply = "أنا Gemini 3.6 Flash، نموذج لغوي كبير طورته شركة جوجل (Google).\nأقدر أساعدك في الكتابة والبحث والبرمجة.";
@@ -38,22 +38,21 @@ test("the identity card answers from one block", () => {
   assert.ok(creatorAnswer().includes("2025"));
 });
 
-test("a product question is answered from the site's own line, never invented", () => {
-  const rafeeq = productAnswer("رفيق بيعمل ايه؟");
-  // Rafeeq is the Quran app. The WhatsApp business agent that used to answer here was a different
-  // product, and it is the reason «سولينا من صنع مين» once read out the wrong one.
-  assert.ok(rafeeq?.includes("قرآن"), "Rafeeq is the Quran app");
-  assert.ok(rafeeq?.includes("مواقيت الصلاة"), "with the prayer times");
-  assert.ok(!rafeeq?.includes("واتساب"), "the WhatsApp business agent is not Rafeeq");
-  const solina = productAnswer("سولينا بتعمل ايه؟");
-  assert.ok(solina?.includes("مساعدة"), "Solina is the assistant, and says so");
-  assert.ok(!solina?.includes("مواقيت الصلاة"), "the prayer-times line belongs to Rafeeq, not to her");
-  const sumega = productAnswer("ايه هي سوميجا؟");
-  assert.equal(sumega, "Somega: تطبيق لقياس سرعة الإنترنت. لسه مش منشور، فمفيش تفاصيل أكتر عنه متاحة دلوقتي.");
-  // The studio is Solina itself, not a separate product any more.
+test("the product lines are the source, and the studio is not a product row", () => {
+  // The function that matched a question to a product is gone with the canned layer. What has to stay
+  // true is the data it answered from: Rafeeq is the Quran app and not the WhatsApp agent, she is the
+  // assistant, Somega is unpublished, and the studio is her rather than a fifth product.
+  const rafeeq = COMPANY_PROFILE.products.find((product) => product.name === "رفيق");
+  assert.ok(rafeeq?.what.includes("قرآن"), "Rafeeq is the Quran app");
+  assert.ok(rafeeq?.what.includes("مواقيت الصلاة"), "with the prayer times");
+  assert.ok(!rafeeq?.what.includes("واتساب"), "the WhatsApp business agent is not Rafeeq");
+  const solina = COMPANY_PROFILE.products.find((product) => product.name === "سولينا");
+  assert.ok(solina?.what.includes("مساعدة"), "Solina is the assistant, and says so");
+  assert.ok(!solina?.what.includes("مواقيت الصلاة"), "the prayer-times line belongs to Rafeeq, not to her");
+  assert.ok(solina?.aliases.includes("سولي"), "«سولي» is one of her names");
+  const sumega = COMPANY_PROFILE.products.find((product) => product.name === "Somega");
+  assert.equal(sumega?.unpublished, true, "Somega is still unpublished");
   assert.ok(!COMPANY_PROFILE.products.some((product) => product.name === "الاستوديو"));
-  assert.ok(productAnswer("الاستوديو بيعمل ايه؟")?.includes("سولينا"));
-  // Every product carries the line it came from, so a stale one can be re-read.
   assert.ok(COMPANY_PROFILE.products.every((product) => product.source.length > 0));
   assert.ok(productsBlock().includes("solina.suly.cloud"), "each product still carries the line it came from");
 });

@@ -48,10 +48,23 @@ Deno.test("a provider that refuses JSON mode does not lose the turn", () => {
   assert(dispatches === 1, `expected one provider dispatch, found ${dispatches}`);
 });
 
+// WHAT THIS PROTECTS: a direct answer is prose. It is the one call in the loop whose output a person
+// reads as a sentence, so it must never be switched to JSON mode and must never carry a response
+// schema - a JSON-mode direct answer is how a reply reaches him as `{"answer": ...}`.
+//
+// It asserts the persona layer too, because that layer is what makes the call a prose call: the flag
+// is now `!prunedPrompt` (the pruned path carries the character description in its own prompt), so a
+// failure here means the flag was changed or the layer was dropped - not that a literal moved.
 Deno.test("the direct answer is prose, so it never asks for JSON mode", () => {
   const at = source.indexOf('usageStepKey: "agent-loop-direct-answer"');
   assert(at > 0, "the direct answer candidate is gone");
   const block = source.slice(at, at + 400);
   assert(!block.includes("jsonMode"), "the direct answer was switched to JSON mode and would answer in JSON");
-  assert(block.includes("personaEnabled: true"), "the direct answer must keep the Egyptian persona layer");
+  // The layer is on by default and off only for the pruned prompt path, which carries the character
+  // description in its own prompt. The claim this test makes - a direct answer is prose, not a
+  // structured call - is unchanged either way; the literal changed because the flag did.
+  assert(
+    /personaEnabled: !prunedPrompt|personaEnabled: true/.test(block),
+    "a direct answer must be a prose call with the persona layer (or the pruned prompt's own character block): it is the reply a person reads",
+  );
 });

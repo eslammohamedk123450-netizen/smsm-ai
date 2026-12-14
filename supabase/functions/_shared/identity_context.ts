@@ -1,5 +1,5 @@
 import { buildChatIntegrationPolicy } from "./integration_policy.ts";
-import { assistantAnswer, COMPANY_PROFILE, companyAnswer, creatorAnswer, identityAnswer, productAnswer, productsBlock, siteAnswer, speakerBlock, type Speaker } from "./company_profile.ts";
+import { assistantAnswer, COMPANY_PROFILE, companyAnswer, creatorAnswer, identityAnswer, productsBlock, siteAnswer, speakerBlock, type Speaker } from "./company_profile.ts";
 
 export interface SulyIdentityContext {
   systemPrompt: string;
@@ -102,69 +102,11 @@ export function buildSulyIdentityContext(
   return { systemPrompt: instructions.filter(Boolean).join("\n\n"), userMetadata };
 }
 
-/**
- * The answer to "من أنت؟". `namedAnswer` is what a person who named his own agent should hear
- * instead: the product is still Solina, but the agent he talks to answers to the name he gave it.
- * It replaces only the identity sentence; whose assistant it is, who made it and what it does are
- * product facts and do not change with a name.
- */
-export function getIdentityAnswer(text: string, namedAnswer?: string | null): string | null {
-  // A question about HIS company is not a question about Suly. Answering «الشركة بتاعتي اسمها ايه»
-  // with «Suly Technologies» is how she told him his company was called Suly - the canned layer must
-  // step aside and let the path that can read his company record answer it.
-  if (/(شركتي|شركتى|بتاعتي|اللي عندي|عندي شركا)/u.test(text)) return null;
-
-  const selfAnswer = typeof namedAnswer === "string" && namedAnswer.trim() ? namedAnswer : IDENTITY_ANSWER;
-  const normalized = text.normalize("NFKC").trim().replace(/[؟?!.,،؛;:]+$/u, "").replace(/\s+/gu, " ");
-  const comparable = normalized.toLocaleLowerCase("en");
-  if (/^(?:من\s+أنت|من\s+انت|من\s+تكون|انت\s+مين|انتي\s+مين|مين\s+انت|مين\s+انتي|انت\s+إيه|انت\s+ايه|اسمك\s+إيه|اسمك\s+ايه|عرف\s+بنفسك|عرفنا\s+بنفسك)$/u.test(normalized)) return selfAnswer;
-  // A question about what it is built on is still a question about who it is, and the answer names
-  // no model, no provider and no version.
-  if (/(?:مبني\s+على|مبنى\s+على|شغال\s+ب|شغال\s+على|مبني\s+ب|اسم\s+الموديل|الموديل\s+إيه|الموديل\s+ايه|موديل\s+إيه|موديل\s+ايه|أنهي\s+موديل|انهي\s+موديل|which\s+(?:model|llm)|what\s+(?:model|llm)|built\s+on|based\s+on)/iu.test(comparable)) return selfAnswer;
-  // Whose assistant it is: the answer is the person's own assistant, and the company is named as
-  // who made it, never as its owner.
-  const asksAboutItself = /(?:^|\s)(?:انت|انتي|أنت|إنت|انتم|انتو|are\s+you)(?:\s|$)/iu.test(comparable);
-  if (asksAboutItself && /(?:تبع\s+مين|بتاعة\s+مين|بتاع\s+مين|مساعد(?:ة)?\s+مين|بوت\s+شرك(?:ة|ه)|بوت\s+مين|أساعد\s+مين|اساعد\s+مين|مساعد\s+مين|whose\s+assistant)/iu.test(comparable)) return ASSISTANT_ANSWER;
-  if (/(?:مين\s+(?:اللي\s+)?(?:عملك|طورك|عامل\s+سولينا|صنعك)|من\s+صنع|مين\s+صاحبك)/u.test(normalized)) return CREATOR_ANSWER;
-  if (/^(?:ابعتلي|اديني|هاتلي|عايز|ممكن)?\s*(?:لينك|رابط|عنوان)?\s*(?:الموقع|موقعكم|site|website|link)/iu.test(normalized)) return SITE_ANSWER;
-  // A product question is answered from the card, but the agent-mode questions belong to their own
-  // route above, and a bare mention of the app's own name is not a question about the product.
-  if (!/(?:وضع\s+الوكيل|الوكيل|agent\s*mode)/iu.test(comparable)) {
-    const product = productAnswer(normalized);
-    if (product) return product;
-  }
-  // A question about a COMPANY is not answered here: this card kept answering «الشركة بتاعتي اسمها ايه»
-  // with «Suly Technologies», which is how she told him his own company was called Suly. It is not on
-  // the chat path at all any more - neither is the rest of this function - and the company facts reach
-  // the model through the identity block. What stays here are the questions about her and the products.
-  return null;
-}
-
-export function getSulyProductAnswer(text: string): string | null {
-  const normalized = text.normalize("NFKC").replace(/\s+/gu, " ").trim();
-  const mentionsAgent = /(?:وضع\s+الوكيل|الوكيل|agent\s*mode)/iu.test(normalized);
-  if (!mentionsAgent) return null;
-  const asksHow = /(?:ازاي|إزاي|كيف|كيفية|أين|فين|مكان|how|where|enable|activate|turn\s+on|تفعيل|تشغيل|أفعل|افعل)/iu.test(normalized);
-  const asksWhat = /(?:يعني\s+(?:ايه|إيه)|ما\s+هو|ماهو|اشرح|what\s+is|explain)/iu.test(normalized);
-  // There is no agent-mode button. Both answers used to send him to one: «زر «وكيل» ✨ بجوار زر + في
-  // شريط كتابة الرسالة». The composer has no such control - ChatComposer takes onSend, disabled,
-  // isStreaming, onCancel and basicMode, and every screen sends execution_mode "auto" - so on 13 Dec he
-  // was told to look for a switch that does not exist and asked twice where it was. What is true is
-  // that the router decides per message whether a task needs tools.
-  if (asksHow) return "مفيش زرار بتشغّله. سولينا بتقرر لوحدها لكل رسالة: لو الطلب محتاج خطوات أو أدوات أنا بنفّذه على طول، ولو محتاج منك حاجة بقولها لك في سطر. ابعت طلبك زي ما هو وأنا أتصرف.";
-  if (asksWhat) return "وضع الوكيل هو إن سولينا تنفّذ المهمة بنفسها: تخطّط، وتستخدم الأدوات والصلاحيات المتاحة فعليًا، وتقولك النتيجة وإيه اللي ما اتعملش. مفيش زرار ليه — بيدخل لوحده لما الطلب يحتاجه، فابعت المهمة زي ما هي.";
-  return null;
-}
-
-// A greeting used to be answered here from a fixed line, before any model call. That line is gone:
-// a greeting is the one moment where the person is talking to someone, and a table cannot sound glad
-// to hear from them. Greetings now reach the model with the persona layer, which carries the
-// goodnight and the morning as moments rather than as text to copy.
-export function isIdentityQuestion(text: string): boolean {
-  return getIdentityAnswer(text) !== null;
-}
+// The three functions that answered identity and product questions from a string are gone with the
+// canned layer: getIdentityAnswer, getSulyProductAnswer and isIdentityQuestion had no call sites left
+// once the router stopped deciding what a message was about. The text they answered with is still
+// here as the constants below, because the identity prompt quotes it and the model-name filter reads
+// it - what is gone is the code that put it in front of a person without a model in between.
 
 export const IDENTITY_ANSWER_TEXT = IDENTITY_ANSWER;
-export const CREATOR_ANSWER_TEXT = CREATOR_ANSWER;
-export const COMPANY_ANSWER_TEXT = COMPANY_ANSWER;
 export const INACTIVE_UNKNOWN_ANSWER = "لا أملك معلومات حول ذلك.";

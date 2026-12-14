@@ -40,6 +40,25 @@ const registry: RegisteredTool[] = [
     available: true,
   },
   {
+    // The company and its products, for the pruned prompt path: there the facts are six short lines
+    // in the prompt, and the detail is here, called only when someone asks about the company or names
+    // a product. Read-only, from one editable block in company_profile.ts.
+    name: "company.facts",
+    description: "الشركة والمنتجات: اسم الشركة ومؤسسها وسنة تأسيسها وخدماتها وموقعها، ووصف كل منتج (رفيق، سوميجا، بوابة الذكاء الاصطناعي، الاستوديو). نادِها لما يسأل عن الشركة أو عن منتج بالاسم.",
+    provider: "internal",
+    effect: "read",
+    inputSchema: {
+      type: "object",
+      required: ["topic"],
+      properties: { topic: { type: "string", enum: ["company", "rafiq", "somega", "portal", "studio", "all"] } },
+      additionalProperties: false,
+    },
+    requiredCapabilities: ["tools"],
+    requiresApproval: false,
+    boundary: "proceed",
+    available: true,
+  },
+  {
     name: "connected_app.read_multiple",
     description: "قراءة فقط من موصلات ذكرها المستخدم صراحة.",
     provider: "composio",

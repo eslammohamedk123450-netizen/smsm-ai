@@ -11,7 +11,8 @@ import { activationOutcomeMessage, parseActivationCommand, shouldReportActivatio
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "../_shared/feature_flags.ts";
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
 import { inviteContextFor } from "../_shared/invite_context.ts";
-import { buildSulyIdentityContext, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
+import { buildSulyIdentityContext, IDENTITY_ANSWER_TEXT } from "../_shared/identity_context.ts";
+import { buildPrunedSystemPrompt, companyFactsAnswer, COMPANY_FACTS_TOOL, type CompanyFactTopic } from "../_shared/pruned_prompt.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
 import { asksForSensitivePaste, findUnrunActionClaim, sensitivePasteReply, unrunActionReply } from "../_shared/action_claims.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift, guardChatAnswer, EMPTY_ANSWER_SENTENCE } from "../_shared/egyptian_persona.ts";
@@ -1583,6 +1584,12 @@ async function handleRequest(req: Request): Promise<Response> {
   // The Telegram channel has no agent-mode button, so it never gets the card instruction: the block
   // it produces is a message to a client and reached him as raw JSON once already.
   const surface = typeof body.surface === "string" ? body.surface : "app";
+  // The second prompt path, chosen per request with `prompt_mode: "pruned"`. It exists so the same
+  // sentence can be run through both paths and the answers put side by side; nothing selects it by
+  // default, and the current path is untouched. What changes: the static prompt (identity + the
+  // dialect layer + facts + renderer contracts, 3,502 characters instead of 20,768), and the company
+  // detail moves behind the company.facts tool on the agent path.
+  const prunedPrompt = body.prompt_mode === "pruned";
   // A turn that arrived as a recording, or in the voice mode, is read differently: he is talking,
   // not filing a request, and the answer will be read out loud. The flag is the channel's word for
   // it; the marker on the message is the same fact, kept for clients that do not send the flag.
@@ -1596,7 +1603,9 @@ async function handleRequest(req: Request): Promise<Response> {
   // The persona block goes after the identity rules, never instead of them: it changes what the
   // agent is called and how it talks, and the product's own rules stay where they are.
   const personaPromptBlock = buildPersonaPrompt(agentPersona);
-  let systemPrompt = [identityContext.systemPrompt, personaPromptBlock].filter(Boolean).join("\n\n");
+  let systemPrompt = prunedPrompt
+    ? buildPrunedSystemPrompt()
+    : [identityContext.systemPrompt, personaPromptBlock].filter(Boolean).join("\n\n");
   let workspaceId: string | null = null;
   const updateWorkspace = async (status: "planning" | "executing" | "reviewing" | "waiting_approval" | "retrying" | "completed" | "failed" | "cancelled", finalResult?: Record<string, unknown>) => {
     if (!workspaceId) return;
@@ -4108,6 +4117,17 @@ async function handleRequest(req: Request): Promise<Response> {
     const agentTools: AgentTool[] = [
       ...dbTools.filter((tool) => !plannerSkills.some((skill) => skill.name === tool.name)),
       ...plannerSkills,
+      // The pruned path carries six lines of company facts and the detail behind this tool, so the
+      // tool is offered there and nowhere else: on the current path the facts are already in the
+      // prompt, and a second way to ask the same question is one more thing to get wrong.
+      ...(prunedPrompt
+        ? [{
+          name: COMPANY_FACTS_TOOL.name,
+          description: COMPANY_FACTS_TOOL.description,
+          inputSchema: COMPANY_FACTS_TOOL.inputSchema as Record<string, unknown>,
+          available: true,
+        } as AgentTool]
+        : []),
     ];
     // Capability policy (agent/routing_policy.ts). The surface the planner sees is gated on
     // what this platform can actually do today, and every denial carries the sentence the
@@ -4820,6 +4840,13 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       }
       if (!registeredTool) {
         throw new Error("tool_not_registered_or_invalid_input");
+      }
+      if (tool === "company.facts") {
+        // The company and its products, from the one editable block. A sentence plus the topic it
+        // answered, so the next step has a handle and the model has something to say.
+        const topic = String(asRecord(input).topic ?? "all") as CompanyFactTopic;
+        const text = companyFactsAnswer(topic);
+        return { text, data: { topic } };
       }
       if (tool === "connected_app.status") {
         // Each app is asked of whoever owns its connection: the vendor for Google, our own store for
@@ -5542,7 +5569,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
                 usageStepKey: "agent-loop-direct-answer",
                 usageAttemptNo: 1,
                 requestMessages: directMessages,
-                personaEnabled: true,
+                // The pruned path carries the character description in its own prompt, so the
+                // 11,243-character dialect layer would be the same instruction twice.
+                personaEnabled: !prunedPrompt,
                 temperature: 0.3,
                 maxTokens: Math.min(agentPlannerMaxTokens, 900),
                 inputTokens: 0,
