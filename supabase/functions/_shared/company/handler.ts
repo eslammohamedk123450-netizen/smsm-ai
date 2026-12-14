@@ -25,6 +25,7 @@ import { dayInCairo } from "./daybook.ts";
 import { addDepartment, buildCompany, CompanyInputError } from "./roster.ts";
 import { normalizeText } from "./text.ts";
 import { routeCompanyTask } from "./routing.ts";
+import { agreedPriceLine, asksForPrice, priceQuestion, statedPrice, subjectOf } from "./price.ts";
 import { runCompanyTask } from "./run.ts";
 import { orderCost, spendRefusal, spendState } from "./spend.ts";
 import { normalizedTime } from "./schedules.ts";
@@ -184,6 +185,50 @@ export async function handleCompanyRequest(input: {
     const refusal = spendRefusal(state, route.triage ? 0 : orderCost(route.departmentKeys.length));
     if (refusal) return { status: 402, body: { error: refusal, spend: state } };
 
+    // One price, settled before any desk starts. His 14 Dec campaign asked for a final price after a
+    // discount; each desk priced the shirt on its own, they disagreed (270 against 450), and the
+    // reviewer refused the order - correctly, because two numbers for one shirt is a real
+    // contradiction. A price the brief states is used as it is. A price the company already settled
+    // is reused and named. Otherwise the manager asks him, in one line, and no desk starts: a number
+    // the manager invents is exactly what the reviewer exists to catch.
+    let price: number | null = null;
+    if (asksForPrice(objective)) {
+      price = statedPrice(objective);
+      if (price === null) {
+        const recent = await store.listTasks(userId, company.id, 10);
+        const seen = new Set<number>();
+        for (const task of recent) {
+          for (const part of task.work ?? []) {
+            for (const match of String(part.content ?? "").matchAll(/(\d{2,6})\s*(?:جنيه|ج\.م|جم|egp|le)/giu)) {
+              const value = Number(match[1]);
+              if (Number.isFinite(value) && value > 0) seen.add(value);
+            }
+          }
+        }
+        if (seen.size === 1) price = [...seen][0];
+      }
+      if (price === null) {
+        const at = clock();
+        const key = normalizeIdempotencyKey(body.idempotencyKey);
+        const taskId = key ? await taskIdForKey(key) : freshTaskId();
+        const known = (await store.listTasks(userId, company.id, 50)).find((candidate) => candidate.id === taskId);
+        if (known) return { status: 200, body: { task: known } };
+        const draft = queuedTask({
+          company,
+          taskId,
+          objective,
+          route: { ...route, reason: priceQuestion(company.manager.name, subjectOf(objective)) },
+          at,
+        });
+        const held = { ...draft, status: "held" as const };
+        await store.saveTask(userId, held);
+        if (input.writeDaybook) await input.writeDaybook({ company, task: held, userId, at });
+        return { status: 202, body: { task: held } };
+      }
+    }
+    // The settled number is handed to every desk as a fact in the objective they are given.
+    const deskObjective = price === null ? objective : `${objective}\n${agreedPriceLine(price)}`;
+
     if (input.queueParts && !route.triage) {
       const at = clock();
       // A sender that can retry - a schedule, a slow page, a dropped
@@ -199,7 +244,7 @@ export async function handleCompanyRequest(input: {
       const queued = queuedTask({
         company,
         taskId,
-        objective,
+        objective: deskObjective,
         route,
         at,
       });
@@ -230,7 +275,7 @@ export async function handleCompanyRequest(input: {
     const draft = queuedTask({
       company,
       taskId: inlineId || freshTaskId(),
-      objective,
+      objective: deskObjective,
       route,
       at: clock(),
     });

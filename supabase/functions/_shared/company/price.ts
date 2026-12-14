@@ -38,7 +38,15 @@ export function agreedPriceLine(price: number): string {
   return `السعر النهائي المتفق عليه: ${price} جنيه. ده رقم ماهر وخلاص، استخدمه زي ما هو ومتحسبش سعر تاني ومتكتبش سعر قبله ولا بعده.`;
 }
 
-/** What the manager says when the brief does not carry a price it can settle on. */
-export function priceQuestion(managerName: string): string {
-  return `${managerName} وقف الأمر مستني السعر النهائي منك. ابعتلي السعر اللي العميل هيدفعه بالجنيه وأنا أكمّل الشغل على طول.`;
+/** What the manager says when the brief does not carry a price it can settle on. One line, the
+ * thing named, and the number asked for - not a paragraph about process. */
+export function priceQuestion(managerName: string, subject: string): string {
+  const thing = subject.trim().replace(/\s+/g, " ").slice(0, 60);
+  return `${managerName} واقف على ${thing}: السعر النهائي كام بالجنيه؟`;
+}
+
+/** The thing a brief is about, for the question to name: the words before the colon or comma. */
+export function subjectOf(objective: string): string {
+  const head = objective.split(/[:،.]/)[0] ?? objective;
+  return head.replace(/^\s*(?:جهّزوا|جهزوا|اعملوا|اعمل|سوّوا)\s*/u, "").trim();
 }

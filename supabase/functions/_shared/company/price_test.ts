@@ -1,5 +1,5 @@
 // The price authority: one number, decided once, never invented.
-import { agreedPriceLine, asksForPrice, priceQuestion, statedPrice } from "./price.ts";
+import { agreedPriceLine, asksForPrice, priceQuestion, statedPrice, subjectOf } from "./price.ts";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -23,8 +23,11 @@ Deno.test("price: the desk line is a fact with one number in it", () => {
   assert((line.match(/\d+/g) ?? []).length === 1, "the line carries exactly one number");
 });
 
-Deno.test("price: the question names the manager and asks for the number", () => {
-  const question = priceQuestion("ماهر");
+Deno.test("price: the question is one line, names the manager and the thing, and asks for the number", () => {
+  const brief = "جهّزوا حملة لقميص القطن الصيفي اللي عملتوه: تلات بوستات، وسعر نهائي بعد خصم عشرة في المية";
+  const question = priceQuestion("ماهر", subjectOf(brief));
   assert(question.includes("ماهر"), "the manager is named");
-  assert(question.includes("السعر النهائي"), "the question is about the final price");
+  assert(question.includes("قميص القطن"), "the thing is named");
+  assert(question.includes("السعر النهائي كام"), "the number is asked for");
+  assert(!question.includes("\n"), "it is one line");
 });
