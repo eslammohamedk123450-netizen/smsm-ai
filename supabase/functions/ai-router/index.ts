@@ -45,6 +45,7 @@ import { fingerprintAiRequest, isCompletedAiRequestClaim, requestClaimHttpStatus
 import { isAdmittedProfile } from "../_shared/admission.ts";
 import { consumeDailyQuota } from "../_shared/daily_quota.ts";
 import { isConnectorApprovalBoundToRequest } from "../_shared/connector_approval.ts";
+import { approvalContinuationId } from "../_shared/approval_continuation.ts";
 import { buildConnectorSummaryMessages, connectorSummaryRequested, groundSummaryInRecords, type ConnectorRecord } from "../_shared/connector_summary.ts";
 import { buildPlannerIntegrationPolicy, classifyIntegrationRequest, evaluateIntegrationGate, type IntegrationKey } from "../_shared/integration_policy.ts";
 import { connectReply, freshSiteConnectLink, notConnectedTurnReply } from "../_shared/connect_link.ts";
@@ -1042,8 +1043,23 @@ async function handleRequest(req: Request): Promise<Response> {
 
   const conversationId = typeof body.conversation_id === "string" ? body.conversation_id : null;
   const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-  const billingTaskId = typeof body.request_id === "string" ? body.request_id : crypto.randomUUID();
-  if (!uuidPattern.test(billingTaskId)) return jsonResponse({ error: "request_id must be a valid UUID." }, 400);
+  const turnRequestId = typeof body.request_id === "string" ? body.request_id : crypto.randomUUID();
+  if (!uuidPattern.test(turnRequestId)) return jsonResponse({ error: "request_id must be a valid UUID." }, 400);
+  // An approved press is a new claim, not a retry of the turn that produced the card.
+  //
+  // The press re-sends the id of the turn that already finished, and suly_claim_ai_request answers a
+  // finished id with "already completed", so the router replayed the old answer and the write never
+  // ran: he pressed yes and nothing happened. The continuation therefore claims an id of its own,
+  // derived from the approval so the same card pressed twice is the same claim (a replay, never a
+  // second write) while a different card is a different claim. The turn's id still identifies the
+  // approval, and it is still what the claim row carries as its user message, so the continuation
+  // stays tied to the turn it came from.
+  const approvalRequestId = typeof body.connector_approval_request_id === "string"
+    ? body.connector_approval_request_id.trim()
+    : "";
+  const billingTaskId = approvalRequestId && uuidPattern.test(approvalRequestId)
+    ? await approvalContinuationId(approvalRequestId)
+    : turnRequestId;
   // The model serving this turn, remembered when a model call starts, so a cause row written later
   // in the turn still names the model the person was actually waiting on.
   let servingModelIdentifier: string | null = null;
@@ -3933,10 +3949,12 @@ async function handleRequest(req: Request): Promise<Response> {
     // skill that writes (calendar.create_event) has no connector in the request, so there the
     // envelope alone is the approval: the client re-sends the identical text only after the person
     // has seen the preview and approved it.
+    // The envelope is bound to the TURN, not to the continuation's own claim id: the approval was
+    // issued for that turn, and the press must echo that turn's id to be the same approval.
     const approvalEnvelopeBound = isConnectorApprovalBoundToRequest(
       body.connector_approval_request_id,
       body.connector_approval_original_text,
-      billingTaskId,
+      turnRequestId,
       latestUserMessage,
     );
     const confirmedWrite = Boolean(
