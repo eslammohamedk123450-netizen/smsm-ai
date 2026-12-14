@@ -107,11 +107,18 @@ Deno.test("every test a row cites is a file that exists", async () => {
   check(missing.length === 0, `the matrix cites test files that are not in the tree:\n${missing.join("\n")}`);
 });
 
-Deno.test("every deno test a row cites runs in CI", () => {
+// "Runs in CI" changed shape when the hand-listed test lines were deleted: CI now runs the whole tree,
+// so a test runs if deno's discovery finds it. The check is the same question asked of the new harness,
+// and it is blind-by-default in the same way: if the workflow stops running the tree, this fails.
+const DISCOVERY_RUN = /deno test[^\n]*supabase\/functions\/(?:\s|$)/;
+const DENO_TEST_FILE = /(?:^|\/)(?:[^/]*_test|[^/]*\.test|test)\.ts$/;
+
+Deno.test("every deno test a row cites is discovered by the whole-tree run", () => {
+  check(DISCOVERY_RUN.test(workflowText), "the workflow no longer runs the whole tree, so this check would be blind");
   const missing = citations
-    .filter((citation) => citation.path.startsWith("supabase/functions/") && !workflowText.includes(citation.path))
-    .map((citation) => `row ${citation.row}: ${citation.path}`);
-  check(missing.length === 0, `the matrix cites deno tests that run nowhere:\n${missing.join("\n")}`);
+    .filter((citation) => citation.path.startsWith("supabase/functions/") && !DENO_TEST_FILE.test(citation.path))
+    .map((citation) => `row ${citation.row}: ${citation.path} is not a file deno test would discover`);
+  check(missing.length === 0, `the matrix cites deno tests the tree run would not pick up:\n${missing.join("\n")}`);
 });
 
 Deno.test("every test name a row quotes is in the file it names", async () => {
@@ -132,9 +139,14 @@ Deno.test("a citation this gate cannot resolve is a defect, not a skip", () => {
 
 // The general form of the day's lesson: every hand-maintained list gets a test that fails when the
 // list and the disk disagree. This is the CI list's.
-Deno.test("every deno test file the workflow names exists", async () => {
+Deno.test("every deno test file the workflow names exists, and the tree run is the list now", async () => {
   const named = [...new Set(workflowText.match(/supabase\/functions\/[A-Za-z0-9_./-]*test[A-Za-z0-9_.-]*\.ts/g) ?? [])];
-  check(named.length > 10, `only ${named.length} test files found in the workflow, so this check is blind`);
+  if (named.length === 0) {
+    // Stage 2: the hand-listed lines are gone, so the list is the tree itself. Prove the run that
+    // makes it a list is still there, or this whole file is checking a harness nobody runs.
+    check(DISCOVERY_RUN.test(workflowText), "no named tests and no whole-tree run: the suite would run nothing");
+    return;
+  }
   const missing: string[] = [];
   for (const path of named) {
     if (!(await exists(path))) missing.push(path);

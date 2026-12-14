@@ -173,7 +173,7 @@ jobs:
   # It prints the whole failure list rather than a summary, because the first runs are the ones we
   # read, and nobody should have to re-run it locally to see what failed.
   whole-tree-tests:
-    name: Whole-tree tests (measurement, non-blocking)
+    name: Whole-tree tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -184,9 +184,10 @@ jobs:
         with:
           deno-version: v2.x
       - name: Run every test under supabase/functions
-        continue-on-error: true
         run: |
-          deno test --allow-read --allow-env --allow-net --node-modules-dir=auto supabase/functions/ > /tmp/whole-tree.log 2>&1 || true
+          set +e
+          deno test --allow-read --allow-env --allow-net --allow-write --node-modules-dir=auto supabase/functions/ > /tmp/whole-tree.log 2>&1
+          status=$?
           echo "===== summary ====="
           grep -E "^(ok|FAILED) \|" /tmp/whole-tree.log || echo "no summary line: the run did not get that far"
           echo "===== failing files, full list ====="
@@ -195,6 +196,7 @@ jobs:
           grep -E "^TS[0-9]+|^error:" /tmp/whole-tree.log || echo "none"
           echo "===== test count ====="
           grep -cE "^running [0-9]+ tests" /tmp/whole-tree.log || echo 0
+          exit $status
 
   edge-function-typecheck:
     name: Deno Edge Function typecheck
@@ -207,61 +209,6 @@ jobs:
         uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - name: Run Agent and scheduler regression tests
-        run: |
-          deno test --node-modules-dir=auto supabase/functions/ai-router/agent/orchestrator.test.ts
-          deno test --node-modules-dir=auto supabase/functions/ai-router/agent/leak_guard_test.ts
-          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/loop_wiring_test.ts
-          # The failure-matrix row tests. Each row of docs/testing/failure-matrix.md names one of
-          # these, and each was proven by removing the behaviour and watching it fail. They were
-          # written before they ran here, which is a claim of coverage rather than coverage; this is
-          # the line that makes the claim true on every push.
-          deno test --allow-read --node-modules-dir=auto supabase/functions/_shared/failure_matrix_test.ts
-          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/staged_loop_test.ts
-          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/head_test.ts
-          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/withheld_test.ts
-          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/evidence_state_test.ts
-          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/image_attempt_test.ts
-          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/search_answer_test.ts
-          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/planner_fallback_test.ts
-          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/agent_reply_test.ts
-          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/staged_turn_test.ts
-          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/assistant_message_store_test.ts
-          deno test --allow-read --node-modules-dir=auto supabase/functions/_shared/turn_failure_test.ts
-          deno test --allow-read --node-modules-dir=auto supabase/functions/_shared/egyptian_persona.test.ts
-          # Found by the matrix's citation gate: four row tests that ran nowhere, all four green when
-          # run by hand. A row that cites a test nobody runs is a record of a proof nobody produced.
-          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/staged_stream_test.ts
-          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/staged_stream_wiring_test.ts
-          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/skills/families/github_test.ts
-          deno test --allow-read --node-modules-dir=auto supabase/functions/_shared/reply_grounding_test.ts
-          # The matrix's own citation gate: it reads the tree, so it takes --allow-read.
-          deno test --allow-read --node-modules-dir=auto supabase/functions/_shared/failure_matrix_citations_test.ts
-          deno test --node-modules-dir=auto supabase/functions/ai-router/resilience.test.ts
-          deno test --node-modules-dir=auto supabase/functions/ai-router/openai_compat_stream.test.ts
-          deno test --node-modules-dir=auto supabase/functions/ai-router/agent/agent_profiles.test.ts
-          deno test --node-modules-dir=auto supabase/functions/ai-router/agent/model_eligibility.test.ts
-          deno test --node-modules-dir=auto supabase/functions/ai-router/agent/model_routing_test.ts
-          deno test --node-modules-dir=auto supabase/functions/model-health-check/capability_evidence_test.ts
-          deno test --node-modules-dir=auto supabase/functions/ai-router/agent/agent_budget_policy.test.ts
-          deno test --node-modules-dir=auto supabase/functions/ai-router/agent/suly_profile_routing.test.ts
-          deno test --node-modules-dir=auto supabase/functions/ai-router/agent/routing_mode.test.ts
-          deno test --node-modules-dir=auto supabase/functions/ai-router/execution_mode.test.ts
-          deno test --node-modules-dir=auto supabase/functions/_shared/ai_request_idempotency_test.ts
-          deno test --node-modules-dir=auto supabase/functions/_shared/intent_classifier_test.ts
-          deno test --node-modules-dir=auto supabase/functions/_shared/tavily.test.ts
-          deno test --node-modules-dir=auto supabase/functions/agent-task-scheduler/index.test.ts
-          deno test --node-modules-dir=auto supabase/functions/_shared/brain_task_payload.test.ts
-          deno test --node-modules-dir=auto supabase/functions/_shared/user_task_prompt.test.ts
-          deno test --node-modules-dir=auto supabase/functions/_shared/telegram_delivery.test.ts
-          deno test --node-modules-dir=auto supabase/functions/_shared/cors.test.ts
-          deno test --node-modules-dir=auto supabase/functions/admin-storage/auth.test.ts
-          deno test --node-modules-dir=auto supabase/functions/_shared/feature_flags.test.ts
-          deno test --node-modules-dir=auto supabase/functions/_shared/activation_command.test.ts
-          deno test --node-modules-dir=auto supabase/functions/brain-router/central_agent_result.test.ts
-          deno test --node-modules-dir=auto supabase/functions/brain-router/route_policy.test.ts
-      # Visible on every push that touches the router. These two do not hold the ship; the same
-      # checks in deploy-pages.yml's build job are the ones that block a publish.
       - name: The skill gate is fresh (skills_verify)
         run: deno run --allow-env --allow-net --allow-read --node-modules-dir=auto supabase/functions/ai-router/skills/skills_verify.ts
       - name: The gate file survives an independent read
