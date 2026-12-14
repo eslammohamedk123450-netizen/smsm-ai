@@ -94,15 +94,19 @@ function context(overrides: Partial<MemoryContext> = {}): MemoryContext {
   };
 }
 
-Deno.test("identity and capabilities are on every turn", () => {
+Deno.test("identity is not in the memory block, and what he said is", () => {
+  // Measured on 15 Dec: the self section was 804 characters on every turn, and it held boundary
+  // rules about her own identity - the same instructions the static prompt already carries - plus a
+  // list of connected services the connection block already says. Identity belongs in the prompt.
+  // What the block must still carry is the person's own words, which no other block has.
   const { block, included } = buildMemoryBlock(context(), {
     query: "مساء الخير",
     capabilities: ["GitHub"],
   });
   assert(block);
-  assertStringIncludes(block!, "[عن نفسها]");
-  assertStringIncludes(block!, "GitHub");
-  assert(included.includes("self"));
+  assert(!block!.includes("[عن نفسها]"), "identity rules are back in the memory block");
+  assert(!included.includes("self"), "the block reports a self section it does not have");
+  assertStringIncludes(block!, "[الشخص]");
 });
 
 Deno.test("a company fact is never volunteered", () => {

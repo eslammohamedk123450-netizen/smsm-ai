@@ -43,7 +43,7 @@ export function connectionBlock(state: ConnectionState | null): string {
   if (!state) {
     return [
       header,
-      "مش قادر أتأكد من حالة التطبيقات دلوقتي. لو الطلب محتاج تطبيق، جرّب الأداة بتاعته الأول، ومتقولش للمستخدم إن مفيش اتصال من غير نتيجة أداة.",
+      "مش قادر أتأكد من حالة التطبيقات دلوقتي: جرّب أداة التطبيق الأول، ومتقولش إن مفيش اتصال من غير نتيجة أداة.",
     ].join("\n");
   }
   const parts = LABELS.map(({ key, label }) => {
@@ -51,13 +51,16 @@ export function connectionBlock(state: ConnectionState | null): string {
     if (!entry) return `${label}: مش معروف`;
     return `${label}: ${entry.connected ? "موصول ✓" : "مش موصول ✗"}`;
   });
+  // One rule, not two paragraphs: «مش معروف» is not «مش موصول», and a request that needs an app that
+  // is not connected gets the link instead of a claim about his account. Measured at 384 characters
+  // with two long rules; this is the same instruction in one line.
   return [
     header,
     parts.join(" · "),
-    "لو الطلب محتاج تطبيق مش موصول، ابعتله لينك الربط بدل ما تقول إنك مش شايف اتصال.",
-    "و«مش معروف» مش معناها «مش موصول»: جرّب أداة التطبيق الأول، ولو ما اشتغلتش قول إنك مش قادر تتأكد دلوقتي، ومتقولش إن الحساب مش مربوط.",
+    "«مش معروف» مش معناها «مش موصول»: جرّب الأداة الأول، ولو محتاج تطبيق مش موصول ابعتله لينك الربط.",
   ].join("\n");
 }
+
 
 export function connectionCapabilities(state: ConnectionState | null): string[] {
   if (!state) return [];

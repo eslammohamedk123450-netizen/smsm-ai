@@ -48,16 +48,37 @@ export interface CornerRpcClient {
   rpc: (name: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }>;
 }
 
+/**
+ * How long "he has never played" is remembered before the database is asked again.
+ *
+ * Ten minutes, not forever: a game he plays now must show up in the next few turns, and a user who
+ * has never played must not cost a round trip on every single turn. Measured on 15 Dec: this block
+ * was 0 characters and one round trip on each of five turns.
+ */
+const EMPTY_TTL_MS = 10 * 60_000;
+const emptyUntil = new Map<string, number>();
+
+/** Test seam: forget every remembered empty corner. */
+export function clearCornerCache(): void {
+  emptyUntil.clear();
+}
+
 export async function readCornerContext(
   supabase: CornerRpcClient,
   userId: string,
   now: Date = new Date(),
 ): Promise<string | null> {
+  const remembered = emptyUntil.get(userId);
+  if (remembered && now.getTime() < remembered) return null;
   try {
     const { data, error } = await supabase.rpc("suly_corner_games_for", { p_user: userId, p_limit: 5 });
     if (error) return null;
     const games = rowsToGames(data as CornerRow[]);
-    if (!games.length) return null;
+    if (!games.length) {
+      emptyUntil.set(userId, now.getTime() + EMPTY_TTL_MS);
+      return null;
+    }
+    emptyUntil.delete(userId);
     const line = cornerContextLine(games, now);
     return line || null;
   } catch {

@@ -120,7 +120,11 @@ Deno.test("a message that needs a secret is not answered here, and the chat line
   const line = vaultChatInstruction();
   assert(line.includes("خزنة الأسرار"), "chat knows the feature exists");
   assert(line.includes("ما تطلبش منه يكتبه في المحادثة"), "and that a value is never typed in chat");
-  assert(line.includes("وضع الوكيل"), "and where a link is actually made");
+  // The old line said a link is made in agent mode. The code mints it in every mode - the mint branch
+  // runs before the mode check - so the claim moved to what is true and still useful: the value is
+  // typed on a link page, never in the chat. Measured: the three-line version was 342 characters on
+  // every chat turn; this is the same rule in one line.
+  assert(line.includes("رابط إضافة"), "and where the value is actually typed");
   assert(!line.includes(SECRET));
 });
 

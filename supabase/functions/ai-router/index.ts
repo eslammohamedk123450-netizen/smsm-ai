@@ -18,7 +18,7 @@ import { asksForSensitivePaste, findUnrunActionClaim, sensitivePasteReply, unrun
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift, guardChatAnswer, EMPTY_ANSWER_SENTENCE } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks } from "../_shared/user_identity.ts";
 import { loadAgentPersona, loadGoalsForPrompt } from "../_shared/goals.ts";
-import { buildGoalsPrompt, buildPersonaPrompt } from "../_shared/goals_context.ts";
+import { buildGoalsLine, buildGoalsPrompt, buildPersonaPrompt } from "../_shared/goals_context.ts";
 import { loadSkillCostGate } from "../_shared/skill_cost_gate.ts";
 import { buildDeliveryDirective } from "../_shared/file_and_link_intent.ts";
 import { answerVaultChatQuestion, vaultChatInstruction } from "../_shared/vault_chat_context.ts";
@@ -2216,7 +2216,13 @@ async function handleRequest(req: Request): Promise<Response> {
   // an ordinary question about progress needs no tool call, and the writing still goes through the
   // goals skills. Only when he has goals: an account with none is not given a block about them.
   const goalsForPrompt = await loadGoalsForPrompt(supabase, user.id);
-  const goalsPromptBlock = goalsForPrompt.length > 0 ? buildGoalsPrompt(goalsForPrompt) : "";
+  // One line on a chat turn, the full block on the agent path: measured at 578 characters for a single
+  // goal, most of it rules the static prompt already carries. What a chat turn needs is the number.
+  const goalsPromptBlock = goalsForPrompt.length === 0
+    ? ""
+    : basicChatOnly
+    ? buildGoalsLine(goalsForPrompt)
+    : buildGoalsPrompt(goalsForPrompt);
   const personalContextBlocks = [
     ...buildPersonalContextBlocks(accountName, [], profile.gender ?? null),
     goalsPromptBlock,
@@ -3119,7 +3125,11 @@ async function handleRequest(req: Request): Promise<Response> {
   const accountMemoryBlock = memorySelection.block;
   // What was fixed today, read from the work log itself. He asks this in his own words, so the
   // block carries the title and the plain sentence for each fix, and nothing else.
-  const workLogBlock = internalBrainCall ? null : buildWorkLogBlock(await readWorkLog(supabase, { userId: user.id }), cairoDayLabel());
+  // The work log rides the agent path only. On a chat turn the memory block already carries [الشغل]
+  // from the same rows when the message is about the work, and two blocks describing one subject is
+  // 471 characters on every turn - measured, including on «مساء الخير» and «بت». Skipping it on the
+  // chat path also skips its read.
+  const workLogBlock = internalBrainCall || basicChatOnly ? null : buildWorkLogBlock(await readWorkLog(supabase, { userId: user.id }), cairoDayLabel());
 
   // الركن الهادي: the last games he played with her, as one sentence, so she can bring it up the way
   // a friend would instead of waiting to be asked. Null when he has never played, and null when the

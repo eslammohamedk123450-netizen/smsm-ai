@@ -55,6 +55,21 @@ export function buildGoalsPrompt(goals: GoalRow[]): string {
   return lines.join("\n");
 }
 
+/**
+ * His goals as one line, for a chat turn.
+ *
+ * The full block is 578 characters for a single goal: a header, the goal line, and four rules. On a
+ * chat turn the rules are already covered - the four laws forbid an invented number, and the tool
+ * sentence rule covers the rest - so what is left is the number itself.
+ */
+export function buildGoalsLine(goals: GoalRow[]): string {
+  const shown = goals.slice(0, MAX_GOALS_IN_PROMPT);
+  if (shown.length === 0) return "";
+  const lines = shown.map((goal) => goalPromptLine(goal).trim()).filter(Boolean);
+  const more = goals.length > shown.length ? ` (+${goals.length - shown.length} كمان)` : "";
+  return `أهدافه في «أهدافي»: ${lines.join(" · ")}${more}`;
+}
+
 export function buildPersonaPrompt(persona: AgentPersona | null | undefined): string {
   const name = persona?.name?.trim() ?? "";
   const personality = persona?.personality?.trim() ?? "";

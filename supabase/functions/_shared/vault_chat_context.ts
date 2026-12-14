@@ -151,13 +151,15 @@ const NOT_PROVISIONED_ANSWER = [
   "لما تتفعّل، هتقدر تضيف مفاتيحك من رابط آمن من غير ما تكتبها في المحادثة.",
 ].join(" ");
 
-/** The line every plain-chat turn carries, so the model never denies a feature that exists. */
+/**
+ * The line every plain-chat turn carries, so the model never denies a feature that exists.
+ *
+ * One line, measured: the three-line version was 342 characters on every chat turn including a
+ * greeting. The two facts a turn needs are that the vault exists and that a secret is never typed
+ * into the chat; how the link works is answered by the link itself when one is minted.
+ */
 export function vaultChatInstruction(): string {
-  return [
-    "خزنة الأسرار: للمستخدم خزنة في الإعدادات ← خزنة الأسرار، بتخزن مفاتيح وتوكنات وتستخدمها من غير ما تتقرا.",
-    "لو سأل عنها أو عن أي سر، ما تقولش إن الميزة مش موجودة: الأسئلة دي بتتجاوب من بيانات الخزنة نفسها على السيرفر.",
-    "ولو طلب إنك تستخدم سر في مهمة، ما تطلبش منه يكتبه في المحادثة أبدًا: القيمة بتتكتب في رابط إضافة، والرابط بيتعمل في وضع الوكيل.",
-  ].join("\n");
+  return "خزنة الأسرار: للمستخدم خزنة في الإعدادات ← خزنة الأسرار، بتخزن مفاتيح وتوكنات وتستخدمها من غير ما تتقرا. لو سأل عنها ما تقولش إنها مش موجودة، ولو طلب تستخدمي سر، ما تطلبش منه يكتبه في المحادثة: القيمة بتتكتب في رابط إضافة.";
 }
 
 /**

@@ -400,24 +400,12 @@ export function buildMemoryBlock(
   const included: MemoryScope[] = [];
   const dropped: MemoryScope[] = [];
   const sections: string[] = [];
-  const selfLines = context.self
-    .filter((fact) => !containsSensitiveText(fact.statement))
-    .map((fact) =>
-      `- ${SELF_LABEL[fact.aspect] ?? fact.aspect}: ${fact.statement}`
-    );
-  if (options.capabilities && options.capabilities.length > 0) {
-    selfLines.push(
-      `- الخدمات المربوطة على الحساب دلوقتي: ${
-        options.capabilities.join("، ")
-      }`,
-    );
-  }
-  if (selfLines.length > 0) {
-    included.push("self");
-    sections.push(`[عن نفسها]\n${selfLines.join("\n")}`);
-  } else {
-    dropped.push("self");
-  }
+  // The self section is gone from the block. Measured on 15 Dec, it was 804 characters on every turn,
+  // and what it held was not memory: eight boundary rules about her own identity («متعرفيش نفسك
+  // أبداً كبوت شركة»), the same instructions the static prompt already carries, plus a line listing
+  // the connected services that the connection block already says. Identity belongs in the prompt,
+  // not in a per-turn block that re-reads the database to say it again.
+  dropped.push("self");
 
   const personScored = context.person
     .map((memory) => ({
