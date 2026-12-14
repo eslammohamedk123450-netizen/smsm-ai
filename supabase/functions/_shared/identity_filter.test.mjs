@@ -40,7 +40,14 @@ test("the identity card answers from one block", () => {
 
 test("a product question is answered from the site's own line, never invented", () => {
   const rafeeq = productAnswer("رفيق بيعمل ايه؟");
-  assert.ok(rafeeq?.includes("واتساب"));
+  // Rafeeq is the Quran app. The WhatsApp business agent that used to answer here was a different
+  // product, and it is the reason «سولينا من صنع مين» once read out the wrong one.
+  assert.ok(rafeeq?.includes("قرآن"), "Rafeeq is the Quran app");
+  assert.ok(rafeeq?.includes("مواقيت الصلاة"), "with the prayer times");
+  assert.ok(!rafeeq?.includes("واتساب"), "the WhatsApp business agent is not Rafeeq");
+  const solina = productAnswer("سولينا بتعمل ايه؟");
+  assert.ok(solina?.includes("مساعدة"), "Solina is the assistant, and says so");
+  assert.ok(!solina?.includes("مواقيت الصلاة"), "the prayer-times line belongs to Rafeeq, not to her");
   const sumega = productAnswer("ايه هي سوميجا؟");
   assert.equal(sumega, "Somega: تطبيق لقياس سرعة الإنترنت. لسه مش منشور، فمفيش تفاصيل أكتر عنه متاحة دلوقتي.");
   // The studio is Solina itself, not a separate product any more.
@@ -48,7 +55,7 @@ test("a product question is answered from the site's own line, never invented", 
   assert.ok(productAnswer("الاستوديو بيعمل ايه؟")?.includes("سولينا"));
   // Every product carries the line it came from, so a stale one can be re-read.
   assert.ok(COMPANY_PROFILE.products.every((product) => product.source.length > 0));
-  assert.ok(productsBlock().includes("rafeeq.cloud"));
+  assert.ok(productsBlock().includes("solina.suly.cloud"), "each product still carries the line it came from");
 });
 
 test("she is the person's assistant, and the company is what she knows", () => {
