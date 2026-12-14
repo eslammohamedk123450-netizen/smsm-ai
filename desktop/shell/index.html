@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>Solina</title>
+<style>
+  :root { --ink:#e2e8f0; --muted:#94a3b8; --blue:#2563eb; --ok:#22c55e; --warn:#f59e0b; --bad:#ef4444; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: #0f172a; color: var(--ink); overflow: hidden;
+    font-family: "Segoe UI", "Noto Kufi Arabic", Tahoma, system-ui, sans-serif;
+    display: flex; flex-direction: column; height: 132px;
+    -webkit-user-select: none; user-select: none;
+  }
+  .bar { display: flex; align-items: center; gap: 14px; padding: 14px 18px 6px; }
+  .mark {
+    width: 30px; height: 30px; border-radius: 9px; background: var(--blue);
+    display: grid; place-items: center; font-weight: 700; font-size: 15px; color: #fff;
+  }
+  .name { font-size: 15px; font-weight: 700; letter-spacing: .2px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 7px;
+    border: 1px solid #1e293b; background: #111c33; border-radius: 999px;
+    padding: 5px 11px; font-size: 12.5px; color: var(--muted);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #475569; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 0 4px rgba(34,197,94,.15); }
+  .dot.wait { background: var(--warn); }
+  .dot.bad { background: var(--bad); }
+  .spacer { margin-inline-start: auto; }
+  .row { display: flex; align-items: center; gap: 10px; padding: 0 18px 14px; flex-wrap: wrap; }
+  .code {
+    font-family: ui-monospace, Consolas, monospace; font-size: 22px; font-weight: 700;
+    letter-spacing: 5px; direction: ltr; background: #111c33; border: 1px dashed #334155;
+    border-radius: 10px; padding: 6px 14px;
+  }
+  .hint { color: var(--muted); font-size: 12.5px; }
+  button {
+    font-family: inherit; font-size: 13px; font-weight: 600; border-radius: 9px;
+    padding: 8px 13px; border: 1px solid #334155; background: #1e293b; color: var(--ink); cursor: pointer;
+  }
+  button.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+  button:disabled { opacity: .55; cursor: default; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <div class="mark">S</div>
+    <div class="name">سولينا</div>
+    <div class="pill"><span class="dot" id="dot"></span><span id="stateLine">بيبدأ…</span></div>
+    <div class="spacer"></div>
+    <button id="restart" class="hidden">شغّل البرنامج تاني</button>
+  </div>
+
+  <div class="row" id="pairRow">
+    <span class="code" id="code">····-····</span>
+    <button class="primary" id="confirm">اربط الجهاز ده</button>
+    <button id="copy">انسخ الكود</button>
+    <button id="pairPage">صفحة الربط</button>
+    <span class="hint" id="hint">سيب البرنامج مفتوح، ده اللي بيخلي الجهاز متصل.</span>
+  </div>
+
+  <div class="row hidden" id="connectedRow">
+    <span class="hint" id="deviceLine">الجهاز متصل.</span>
+    <button id="site">افتح الشات</button>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const dot = $("dot");
+    const LABEL = {
+      starting: "بيبدأ…",
+      pairing: "محتاج ربط",
+      connected: "متصل",
+      waiting: "مستني موافقتك",
+      retrying: "بحاول تاني",
+      off: "واقف",
+    };
+
+    function render(status) {
+      $("stateLine").textContent = LABEL[status.state] || status.state;
+      dot.className = "dot" + (status.state === "connected" ? " ok"
+        : status.state === "pairing" || status.state === "waiting" ? " wait"
+        : status.state === "off" ? " bad" : "");
+
+      const pairing = status.state === "pairing";
+      $("pairRow").classList.toggle("hidden", !pairing);
+      $("connectedRow").classList.toggle("hidden", pairing || status.state === "off");
+      $("restart").classList.toggle("hidden", status.state !== "off");
+      if (pairing) {
+        $("code").textContent = status.code || "····-····";
+        $("confirm").disabled = !status.code;
+      }
+      if (status.state === "connected") {
+        $("deviceLine").textContent = status.device ? `الجهاز: ${status.device}` : "الجهاز متصل.";
+      }
+      if (status.state === "off") {
+        $("deviceLine").textContent = status.note || "البرنامج واقف.";
+      }
+      if (status.note && pairing) $("hint").textContent = status.note;
+    }
+
+    $("copy").onclick = async () => {
+      const done = await window.solina.copyCode();
+      $("hint").textContent = done ? "اتنسخ ✓" : "مفيش كود لسه.";
+    };
+    $("pairPage").onclick = () => window.solina.openPairing();
+    $("site").onclick = () => window.solina.openSite();
+    $("restart").onclick = () => window.solina.restartBridge();
+    $("confirm").onclick = async () => {
+      $("confirm").disabled = true;
+      $("hint").textContent = "بيتم الربط…";
+      const result = await window.solina.confirmPairing();
+      if (result.ok) {
+        $("hint").textContent = "تم ✓";
+        return;
+      }
+      $("confirm").disabled = false;
+      $("hint").textContent = result.reason === "sign_in_required"
+        ? "سجّل دخول في الشات تحت الأول، وبعدين دوس تاني."
+        : result.reason === "session_expired"
+          ? "الجلسة انتهت. سجّل دخول تاني تحت."
+          : "مقدرتش أربط. جرّب «صفحة الربط».";
+    };
+
+    window.solina.onStatus(render);
+    window.solina.getStatus().then(render);
+  </script>
+</body>
+</html>
