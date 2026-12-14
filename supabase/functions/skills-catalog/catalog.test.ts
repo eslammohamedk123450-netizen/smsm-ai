@@ -1,6 +1,6 @@
 // The catalog screen must never invent a skill, promise one that cannot run, or hide a blocked one
 // without saying why.
-import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { buildCatalogView, FAMILY_LABELS, type CatalogSkill, type CatalogView } from "./catalog.ts";
 import { BLOCKED, CATALOG_ONLY, SKILLS } from "../ai-router/skills/registry.ts";
 
@@ -171,4 +171,47 @@ Deno.test("a metered skill is shown locked in the free launch, and a flat one st
   const search = row(free, "research.deep_search");
   assertEquals(search.billingMode, "flat");
   assertEquals(search.available, true);
+});
+
+Deno.test("a connection-gated row carries the toolkit that would turn it on", () => {
+  // The screen needs a slug to start the right flow. A row that only carries the sentence cannot be
+  // acted on, and a row that carries a slug for a missing key would offer a connection that fixes
+  // nothing, so both directions are checked here.
+  const view = buildCatalogView({
+    productMode: "free",
+    secretNames: [],
+    hasVisionModel: true,
+    connections: {},
+    vaultEntries: [],
+  });
+  const gated = view.families.flatMap((family) => family.skills).filter((skill) => skill.connectionGated);
+  assert(gated.length > 0, "the registry has connection-gated skills");
+  for (const skill of gated) {
+    assert(skill.connectToolkit !== null, `${skill.id} must name the toolkit to connect`);
+    assert(
+      ["gmail", "googledrive", "googlecalendar", "github"].includes(skill.connectToolkit as string),
+      `${skill.id} names a known toolkit, got ${skill.connectToolkit}`,
+    );
+  }
+  for (const skill of view.families.flatMap((family) => family.skills)) {
+    if (skill.connectionGated) continue;
+    assertEquals(skill.connectToolkit, null, `${skill.id} is not gated on a connection and must not offer one`);
+  }
+});
+
+Deno.test("a connected account turns the row available and drops the connect target", () => {
+  const view = buildCatalogView({
+    productMode: "free",
+    secretNames: [],
+    hasVisionModel: true,
+    connections: { gmail: "connected", github: "connected", googledrive: "connected", googlecalendar: "connected" },
+    vaultEntries: [],
+  });
+  const gmail = view.families.find((family) => family.key === "gmail");
+  assert(gmail && gmail.available === gmail.total, "every gmail skill is available once the account is connected");
+  // A row keeps its toolkit after it is connected (the flag says a connection decides it, whatever
+  // its state is today), but the screen only offers the button on a row that is unavailable, so no
+  // connected row can ask for anything.
+  const asking = view.families.flatMap((family) => family.skills).filter((skill) => !skill.available && skill.connectToolkit !== null);
+  assertEquals(asking.length, 0, `connected rows must not ask for a connection: ${asking.map((skill) => skill.id).join(",")}`);
 });

@@ -23,7 +23,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "writing.proofread",
@@ -34,7 +35,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "writing.tashkeel",
@@ -45,7 +47,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "writing.formal_email",
@@ -56,7 +59,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "writing.social_post",
@@ -67,7 +71,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "writing.ad_copy",
@@ -78,7 +83,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "writing.cover_letter",
@@ -89,7 +95,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "writing.official_request",
@@ -100,7 +107,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "writing.application",
@@ -111,7 +119,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "writing.content_ideas",
@@ -122,7 +131,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         }
       ]
     },
@@ -142,7 +152,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "document.excel",
@@ -153,7 +164,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "document.presentation",
@@ -164,7 +176,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "document.pdf",
@@ -177,7 +190,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "reasonAr": null,
           "needs": [
             "خطوط عربية (أميري ونسخ) بتتحمّل أول استخدام"
-          ]
+          ],
+          "connectToolkit": null
         }
       ]
     },
@@ -197,7 +211,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "reading.pdf_text",
@@ -208,7 +223,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "reading.ocr",
@@ -221,7 +237,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "reasonAr": null,
           "needs": [
             "موديل بيقرا الصور"
-          ]
+          ],
+          "connectToolkit": null
         },
         {
           "id": "reading.invoice_extract",
@@ -234,7 +251,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "reasonAr": "محتاجة مفاتيح خدمة تقرأ الفواتير والإيصالات، ولسه ما اتظبطش في إعدادات المشروع.",
           "needs": [
             "مفاتيح خدمة تقرأ الفواتير والإيصالات"
-          ]
+          ],
+          "connectToolkit": null
         }
       ]
     },
@@ -254,7 +272,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "cv.match",
@@ -265,7 +284,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "cv.tailor",
@@ -276,7 +296,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         }
       ]
     },
@@ -296,7 +317,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "study.flashcards",
@@ -307,7 +329,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "study.quiz",
@@ -318,7 +341,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "study.explain",
@@ -329,7 +353,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "study.plan",
@@ -340,7 +365,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         }
       ]
     },
@@ -362,7 +388,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "reasonAr": "محتاجة مفتاح بحث على الويب، ولسه ما اتظبطش في إعدادات المشروع.",
           "needs": [
             "مفتاح بحث على الويب"
-          ]
+          ],
+          "connectToolkit": null
         }
       ]
     },
@@ -382,7 +409,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "voice.voice_summary",
@@ -393,7 +421,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "voice.notes",
@@ -404,7 +433,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "voice.interview",
@@ -415,7 +445,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         }
       ]
     },
@@ -435,7 +466,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "design.infographic",
@@ -446,7 +478,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "design.logo_svg",
@@ -457,7 +490,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "design.website",
@@ -472,7 +506,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
             "طابور شغل لبناء الموقع",
             "مكان لتخزين الصفحات المنشورة",
             "موافقة صريحة على العنوان والتفاصيل قبل النشر"
-          ]
+          ],
+          "connectToolkit": null
         }
       ]
     },
@@ -492,7 +527,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
           "status": "ported",
           "available": true,
           "reasonAr": null,
-          "needs": []
+          "needs": [],
+          "connectToolkit": null
         },
         {
           "id": "montage.render",
@@ -507,7 +543,8 @@ export const SKILLS_CATALOG_FIXTURE: CatalogView = {
             "مفتاح خدمة تشغيل المونتاج للحساب اللي فيه نسخة المونتاج",
             "طابور شغل للمونتاج جوه المشروع",
             "خدمة المونتاج وخدمة التنفيذ بتاعتها متنشرين"
-          ]
+          ],
+          "connectToolkit": null
         }
       ]
     }

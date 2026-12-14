@@ -12,6 +12,11 @@ export type CatalogSkill = {
   available: boolean;
   reasonAr: string | null;
   needs: string[];
+  /**
+   * The connected account this row waits on, as a Composio toolkit slug, or null when a connection
+   * is not what is missing. The screen needs the slug to start the right flow.
+   */
+  connectToolkit: string | null;
 };
 
 export type CatalogFamily = {

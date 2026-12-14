@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -11,6 +11,8 @@ import type { ThemePalette } from "../../theme/colors";
 import { useAppLocale } from "../../theme/LocaleProvider";
 import { useToast } from "../../components/ui/Toast";
 import { loadSkillsCatalog, SKILLS_CATALOG_IS_FIXTURE, type CatalogView } from "./skills-catalog";
+import { connectOutcomeMessage, connectTargetFor, type ConnectToolkit } from "./skill-connect";
+import { integrationService } from "../integrations/integration-service";
 
 type SkillStatus = "pending" | "active" | "archived";
 type SkillItem = {
@@ -45,6 +47,8 @@ export default function SkillRegistryScreen() {
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [catalogError, setCatalogError] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [connecting, setConnecting] = useState<ConnectToolkit | null>(null);
+  const connectionLock = useRef(false);
 
   const loadCatalog = useCallback(async (isActive: () => boolean = () => true) => {
     setCatalogLoading(true);
@@ -103,6 +107,32 @@ export default function SkillRegistryScreen() {
   const refreshAll = () => {
     void loadCatalog();
     void loadSkills(true);
+  };
+
+  /**
+   * Start the connection for one service, then come back to this screen and re-read the catalog.
+   * The re-read is what turns the row from grey to available; the message is written after it, from
+   * the answer the catalog actually gave, so it can never claim a connection the server has not
+   * confirmed.
+   */
+  const connectService = async (toolkit: ConnectToolkit, target: ReturnType<typeof connectTargetFor>) => {
+    if (!target || connectionLock.current) return;
+    connectionLock.current = true;
+    setConnecting(toolkit);
+    try {
+      const opened = await integrationService.openConnectFlow(toolkit);
+      const view = await loadSkillsCatalog().catch(() => null);
+      if (view) setCatalog(view);
+      const connected = view
+        ? view.families.flatMap((family) => family.skills).some((skill) => skill.connectToolkit === toolkit && skill.available)
+        : false;
+      show(connectOutcomeMessage(connected && opened, target, isArabic), connected && opened ? "success" : "info");
+    } catch {
+      show(isArabic ? `تعذّر بدء ربط ${target.label}. جرّب تاني.` : `Could not start the ${target.label} connection. Try again.`, "error");
+    } finally {
+      connectionLock.current = false;
+      setConnecting(null);
+    }
   };
 
   const updateStatus = async (item: SkillItem, status: SkillStatus) => {
@@ -239,6 +269,27 @@ export default function SkillRegistryScreen() {
                               <Text style={styles.reasonText}>{skill.reasonAr}</Text>
                             </View>
                           ) : null}
+                          {(() => {
+                            const target = connectTargetFor(skill, isArabic);
+                            if (!target) return null;
+                            const busy = connecting === target.toolkit;
+                            return (
+                              <TouchableOpacity
+                                disabled={connecting !== null}
+                                onPress={() => void connectService(target.toolkit, target)}
+                                style={styles.connectAction}
+                                accessibilityRole="button"
+                                accessibilityLabel={`${target.action} - ${target.label}`}
+                              >
+                                {busy ? <ActivityIndicator size="small" color={colors.onPrimary} /> : (
+                                  <>
+                                    <Ionicons name="link-outline" size={13} color={colors.onPrimary} />
+                                    <Text style={styles.connectActionText}>{target.action}</Text>
+                                  </>
+                                )}
+                              </TouchableOpacity>
+                            );
+                          })()}
                         </View>
                       ))}
                     </View>
@@ -342,6 +393,8 @@ function createStyles(colors: ThemePalette, isArabic: boolean) {
     descriptionUnavailable: { color: colors.textMuted },
     reasonRow: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: colors.background, borderRadius: 9, paddingHorizontal: 9, paddingVertical: 7 },
     reasonText: { color: colors.textSecondary, fontSize: 11, lineHeight: 17, flex: 1, textAlign: align },
+    connectAction: { alignSelf: isArabic ? "flex-start" : "flex-start", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, minHeight: 34, paddingHorizontal: 12, borderRadius: 9, backgroundColor: colors.primary },
+    connectActionText: { color: colors.onPrimary, fontSize: 11, fontWeight: "800" },
     filters: { flexDirection: "row", gap: 6 },
     filterButton: { flex: 1, paddingVertical: 10, paddingHorizontal: 6, borderRadius: 10, backgroundColor: colors.surface, alignItems: "center", gap: 4 },
     filterSelected: { backgroundColor: colors.primary },
