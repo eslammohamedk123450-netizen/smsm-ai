@@ -230,6 +230,77 @@ export const FAMILY_OFFERS: Record<string, { intent: RegExp; skills: ReadonlyArr
 /** Every skill a family door can open. */
 const FAMILY_SKILLS: ReadonlyArray<string> = Object.values(FAMILY_OFFERS).flatMap((offer) => [...offer.skills]);
 
+/**
+ * One line per family, in the words a person uses, for the plain-chat prompt.
+ *
+ * Plain chat builds no tool list at all, so the model answering there knew nothing about the skills
+ * that exist: asked for his calendar it said it could not see one, and asked what she can do it
+ * named none of them. This index is what she knows in that mode - what exists, in his words, and
+ * the phrase that opens each door - so a request that falls in one of them is answered with the
+ * work she will do instead of a refusal.
+ *
+ * It is a list of doors, not of skills: 183 ids would cost more than the reply. Every family in
+ * FAMILY_OFFERS must appear here, and skill_tools_test.ts fails on one that does not.
+ */
+export const FAMILY_SUMMARY: Record<string, string> = {
+  documents: "ملفات: مستند Word أو PDF أو Excel أو PowerPoint أو ملف نصي عادي، وبيرجعلك رابط تحميل.",
+  reading: "روابط وPDF: تلخيص رابط أو استخراج نص من ملف PDF.",
+  media: "صور وصوت: توليد صورة أو تعديل صورة موجودة، وتحويل نص لصوت أو تسجيل لنص.",
+  calendar: "مواعيدك: تقرا الكالندر، تدور في المواعيد، وتقولك أوقاتك الفاضية.",
+  gmail: "الإيميل: تقرا آخر الرسايل، تدور في الإنبوكس، وتكتب مسودة.",
+  github: "جيت هاب: تقرا ملفات وريبوهات وإيشوز وبرانشات وطلبات دمج، وتدور في الكود.",
+  drive: "جوجل درايف: تدور في ملفاتك وتقراها.",
+  writing: "كتابة: ترجمة، تدقيق، تشكيل، خطاب رسمي، بوست.",
+  study: "دراسة: تلخيص، شرح، فلاش كاردز، كويز، خطة مذاكرة.",
+  cv: "سيرة ذاتية: كتابة وتظبيط ومطابقة إعلان وظيفة.",
+  content: "محتوى: بوستات وهاشتاجات وكاروسيل.",
+  design: "تصميم: وصف صورة ولوجو SVG.",
+  site: "موقع أو لاندنج: تبنيه كصفحة حقيقية.",
+  montage: "مونتاج: خطة لقطات وستوري بورد.",
+  voice: "صوت: تفريغ تسجيل وملخص اجتماع.",
+  goals: "أهداف: أهدافك والمتابعة اليومية.",
+  vault: "خزنة: تحفظ سر أو مفتاح وتديره.",
+};
+
+/** The order the index is shown in: the things he asks for most, first. */
+const FAMILY_INDEX_ORDER: ReadonlyArray<string> = [
+  "documents",
+  "reading",
+  "media",
+  "calendar",
+  "gmail",
+  "github",
+  "drive",
+  "writing",
+  "study",
+  "cv",
+  "content",
+  "design",
+  "site",
+  "montage",
+  "voice",
+  "goals",
+  "vault",
+];
+
+/**
+ * The block the plain-chat prompt carries: what she can do, and how a person asks for it.
+ *
+ * One line per family and two lines of instruction, so a greeting pays for a few hundred tokens
+ * rather than for the catalog. Nothing here claims a skill ran: the block says the work is done by
+ * the agent path, and the sentence a person reads when the request needs it is the one that names
+ * the words to use.
+ */
+export function chatSkillsIndex(): string {
+  const lines = FAMILY_INDEX_ORDER.map((key) => `- ${FAMILY_SUMMARY[key]}`).join("\n");
+  return [
+    "قدراتك اللي بتشتغل فعلاً (سطر لكل عائلة، مش قائمة أدوات):",
+    lines,
+    "لو الطلب واقع في واحدة منها، متقولش «مش قادرة» ولا تطلب منه يغيّر وضع: قولله إيه اللي هتعمله، ولو محتاج تفعّلها قولله يقول الطلب بنفس كلمات الخدمة أو الشيء (زي «شوف مواعيدي بكرة»، «اقرا ملف README في ريبو smsm-ai»، «اعمل ملف نصي فيه ٣ سطور»).",
+    "في الوضع ده متقولش إنك عملت أو بعتت أو حفظت حاجة. التنفيذ الحقيقي بيحصل لما الطلب يفتح عائلة من اللي فوق.",
+  ].join("\n");
+}
+
 /** Everything this module may put in front of the planner. */
 export const OFFERED_SKILLS: ReadonlyArray<string> = [...FREE_SKILLS, ...MEDIA_SKILLS, ...FAMILY_SKILLS];
 

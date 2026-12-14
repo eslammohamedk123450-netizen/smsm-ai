@@ -53,6 +53,8 @@ export interface AgentLoopOptions {
    */
   toolWorkRequired?(): boolean;
   resumeSteps?: ReadonlyMap<number, AgentLoopResumeStep>;
+  /** The skills this message's own words opened, so the no-tool correction can name them. */
+  focusTools?: () => readonly string[];
   onDecision?(decision: AgentDecision, step: number): void | Promise<void>;
   execute(tool: string, input: Record<string, unknown>): Promise<unknown>;
   onToolStart?(tool: string, input: Record<string, unknown>): void | Promise<void>;
@@ -95,12 +97,20 @@ export const toolFailureNote = (toolName: string, reason: string): string =>
  * What the planner is told when it answers a tool-shaped request without calling a tool. It names
  * the shape of the mistake rather than a specific tool, so it stays true for every family.
  */
-export const toolCorrectionNote = (tools: AgentTool[]): string => {
+export const toolCorrectionNote = (tools: AgentTool[], focus?: readonly string[]): string => {
   const usable = tools.filter((tool) => tool.available !== false).map((tool) => tool.name);
-  const shown = usable.slice(0, 60).join(", ");
+  // The skills this message's own words opened come first, and alone when there is one of them.
+  // A weak planner handed sixty names answers in prose; handed the one skill the request asked for,
+  // it calls it. Measured on 14 Dec: two of the six capability turns ended as «مش فاهم طلبك صح»
+  // with the right skill in a sixty-name list.
+  const focused = (focus ?? []).filter((name) => usable.includes(name));
+  const shown = (focused.length > 0 ? focused : usable).slice(0, 60).join(", ");
+  const callLine = focused.length === 1
+    ? `Call this tool now, copying its name exactly: ${shown}. It is the one tool this request asks for.`
+    : `Call the tool from this list that fits the request, copying its name exactly: ${shown}.`;
   return [
     "You answered without calling any tool, and this request needs one. That answer is not accepted.",
-    `Call the tool from this list that fits the request, copying its name exactly: ${shown}.`,
+    callLine,
     "Your next action may only be a tool call, or a clarifying question if something essential is missing.",
     "Answering with action \"respond\" again is rejected unless no tool in that list can do what was asked, in which case say plainly that no available tool can do it, without claiming any work was done, prepared, saved or sent.",
   ].join(" ");
@@ -207,8 +217,14 @@ export function parseAgentDecision(raw: string): AgentDecision | null {
   }
   if (record.action === "tool") {
     const tool = typeof record.tool === "string" ? record.tool.trim() : "";
-    const input = asRecord(record.input);
-    if (!/^[a-z][a-z0-9_.-]{1,79}$/i.test(tool) || !input) return null;
+    if (!/^[a-z][a-z0-9_.-]{1,79}$/i.test(tool)) return null;
+    // A decision that names a real tool and leaves the arguments out is not a malformed decision: it
+    // is a planner that chose the right skill and did not fill its input. Rejecting the whole thing
+    // turned a correct choice into a dead turn - measured on 14 Dec, the live row reads
+    // `invalid_agent_decision: {"action":"tool","tool":"calendar.list_events"}` and the person was
+    // told «مش معايا وصول للكالندر بتاعك» about a calendar that is connected. The skill's own
+    // required-argument check is the right place to say what is missing, so a missing input is {}.
+    const input = asRecord(record.input) ?? {};
     try {
       if (JSON.stringify(input).length > MAX_TOOL_INPUT_CHARS) return null;
     } catch { return null; }
@@ -317,7 +333,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       if (!toolRan && !toolCorrectionUsed && options.toolWorkRequired?.() === true) {
         toolCorrectionUsed = true;
         lastUncorrectedRespond = decision.answer;
-        messages.push({ role: "system", content: toolCorrectionNote(toolsNow()) });
+        messages.push({ role: "system", content: toolCorrectionNote(toolsNow(), options.focusTools?.()) });
         console.log(JSON.stringify({ fn: "agent-loop", planner_corrected: "answered_without_tool" }));
         if (await options.isCancelled?.()) return { status: "cancelled", steps };
         continue;

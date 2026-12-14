@@ -228,3 +228,14 @@ Deno.test("a news result's RFC-822 date is carried as an ISO date the digest can
     globalThis.fetch = original;
   }
 });
+
+Deno.test("a search inside a repository is not a web search", () => {
+  // 14 Dec: «ابحث في ريبو smsm-ai عن loop guard» went to web.search, and the answer was a Praison
+  // AI docs page about loop guards. The repository names the place to look; the web is not it.
+  assertEquals(isWebSearchRequest("ابحث في ريبو smsm-ai عن loop guard"), false);
+  assertEquals(isWebSearchRequest("دوّر لي على كلمة readGithubConnection في مستودع smsm-ai"), false);
+  assertEquals(isWebSearchRequest("search the repo smsm-ai for loop guard"), false);
+  // A question about the world is still a web search, repository word or not.
+  assertEquals(isWebSearchRequest("بكام كيلو اللحمة النهاردة في مصر؟"), true);
+  assertEquals(isWebSearchRequest("مين رئيس وزرا إيطاليا دلوقتي"), true);
+});

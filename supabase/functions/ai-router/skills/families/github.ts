@@ -393,7 +393,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
       path: str("مسار الملف جوه الريبو، زي README.md"),
       ref: str("الفرع أو التاج أو الكوميت، وافتراضيه الفرع الأساسي"),
     },
-    required: ["owner", "repo", "path"],
+    required: ["path"],
     source: "supabase/functions/ai-router/skills/lib/github_rest.ts#GITHUB_ROUTES",
     status: "ported_needs_key",
     needs: ["a connected GitHub account"],

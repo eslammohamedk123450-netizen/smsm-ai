@@ -1027,3 +1027,22 @@ Deno.test("a repository name that is not a plain owner/repo is refused before an
   assertEquals(result.refused, "bad_repo");
   assertEquals(h.calls.length, 0);
 });
+
+Deno.test("github.read_file asks the planner for a path and nothing it cannot know", () => {
+  // On 14 Dec the planner sent `{"tool":"github.read_file","input":{}}`, the schema demanded owner,
+  // repo and path, the executor refused it as invalid input, the planner repeated the same call,
+  // and the loop guard ended the turn with «لقيت نفسي بعيد نفس الخطوة».
+  const spec = GITHUB_SKILLS.find((skill) => skill.id === "github.read_file");
+  assertEquals(spec?.required, ["path"]);
+});
+
+Deno.test("github.read_file takes the owner from the connection when the planner leaves it out", async () => {
+  const h = harness({
+    GITHUB_GET_REPOSITORY_CONTENT: () => ({ path: "README.md", encoding: "base64", content: btoa("# hi\n") }),
+  });
+  const result = await runSkill("github.read_file", { repo: "smsm-ai", path: "README.md" }, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  const args = argsOf(executeCall(h.calls, "GITHUB_GET_REPOSITORY_CONTENT")!);
+  assertEquals(args.owner, "eslammohamedk123450-netizen");
+  assertEquals(args.repo, "smsm-ai");
+});
