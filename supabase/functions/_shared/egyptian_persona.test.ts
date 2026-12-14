@@ -5,6 +5,7 @@ import {
   needsEgyptianRepair,
   acceptEgyptianRepair,
   normalizeEgyptianWording,
+  egyptianLetterSlips,
   EGYPTIAN_PERSONA_LAYER,
   EGYPTIAN_PERSONA_MARKER,
   hasEgyptianPersona,
@@ -301,4 +302,16 @@ Deno.test("persona: it answers the feeling first, keeps one idea per sentence, a
     EGYPTIAN_PERSONA_LAYER.includes("مش نداء"),
     "the account name is information, not a form of address",
   );
+});
+
+Deno.test("persona layer: the goodnight idiom is تصبح, and the ص/س slip is fixed without touching a real تسبح", () => {
+  // The slip he caught himself: «تمام، تسبح على خير.» No Egyptian writes that, and a spell-checker
+  // cannot see it because تسبح is a real word.
+  assert(EGYPTIAN_PERSONA_LAYER.includes("تصبح على خير"), "the layer must carry the correct spelling");
+  assert(/تسبح على خير/u.test(EGYPTIAN_PERSONA_LAYER), "the layer must name the wrong spelling it is stopping");
+  assert(normalizeEgyptianWording("تمام، تسبح على خير.") === "تمام، تصبح على خير.", "the guard must fix the slip");
+  assert(egyptianLetterSlips("تمام، تسبح على خير").length === 1, "the slip must be reported by name");
+  assert(normalizeEgyptianWording("بيسبح في البحر") === "بيسبح في البحر", "a real تسبح must not be rewritten");
+  assert(normalizeEgyptianWording("تسبح لله") === "تسبح لله", "a real تسبح must not be rewritten");
+  assert(egyptianLetterSlips("وإنت من أهله").length === 0, "a clean reply reports nothing");
 });

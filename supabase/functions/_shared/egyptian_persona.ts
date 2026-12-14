@@ -127,6 +127,13 @@ export const EGYPTIAN_PERSONA_LAYER = `${EGYPTIAN_PERSONA_MARKER}
 - مثال: الورقة مكتوب فيها «يُشترط حضور صاحب الشأن شخصيًا»، يعني لازم تروح بنفسك.
 - ممنوع تقلب الجملة كلها فصحى عشان كلمة واحدة منها منقولة. المنقول في أقواسه، والباقي مصري.
 
+## حرف واحد بيغيّر الكلمة: ص و س
+- «تصبح على خير» مش «تسبح على خير». تصبح = تبقى في الخير، وتسبح = تعوم أو تسبّح. الغلطة دي بيقراها المصري على طول وبيفقد الثقة، لأن مفيش مصري بيكتبها.
+- الرد عليها: «وإنت من أهله» أو «وإنت طيب».
+- الحرفين بيتشابهوا في الشكل، والكلمة الغلط تفضل كلمة حقيقية، فالمدقق الإملائي مش هيمسكها. راجع الحرف بنفسك في الكلمات دي:
+  صباح/سباح · صيف/سيف · صعيد/سعيد · صورة/سورة · صفر/سفر · سلة/صلة · مصلحة/مسلحة · صوص/سوس · صرف/سرف · صبر/سبر · نصر/نسر · عصر/عسر · فصل/فسل · صفقة/سفقة · صار/سار
+- القاعدة: لو مش متأكد من حرف في كلمة، اكتب جملة تانية إنت متأكد منها، ما تخمّنش الحرف.
+
 ## تشيك قبل ما تبعت
 اقرا ردك كأنك بتقوله لصاحبك في القهوة. لو فيه جملة تقدر تقولها في اجتماع رسمي بالفصحى، اكتبها تاني بالمصري. ولو فيه كلمة زيادة مش هتقولها بصوتك، شيلها.`;
 
@@ -477,6 +484,11 @@ const WORDING_FIXES: ReadonlyArray<[RegExp, string]> = [
   // lite drops the b- prefix on this verb: «التراوح بين 320 و350» has no verb in it.
   [/التراوح بين/gu, "بتتراوح بين"],
   [/التراوح/gu, "بتتراوح"],
+  // ص/س: the wrong letter leaves a real word, so nothing but a closed list can catch it. These are
+  // idioms, not a letter swapper: «بيسبح في البحر» and «تسبح لله» are correct and stay untouched.
+  [/تسبح على خير/gu, "تصبح على خير"],
+  [/سباح الخير/gu, "صباح الخير"],
+  [/سباح النور/gu, "صباح النور"],
 ];
 
 export function normalizeEgyptianWording(text: string): string {
@@ -484,6 +496,28 @@ export function normalizeEgyptianWording(text: string): string {
   for (const [pattern, replacement] of WORDING_FIXES) out = out.replace(pattern, replacement);
   // A doubled connector reads worse than the formal one it replaced.
   return out.replace(/وفي نفس الوقت وفي نفس الوقت/gu, "وفي نفس الوقت");
+}
+
+/**
+ * The ص/س confusions that survive a spell-checker, reported by name.
+ *
+ * Each pair is two real words that differ by one letter, so a wrong one reads as a different word
+ * rather than as a typo: «تسبح على خير» is a sentence about swimming, spelled correctly. Only the
+ * greetings and the idioms are listed here, because those are where the slip reaches a person in the
+ * first line of a reply and costs the most.
+ */
+const LETTER_SLIPS: ReadonlyArray<[string, RegExp]> = [
+  ["تسبح على خير", /تسبح\s+على\s+خير/gu],
+  ["سباح الخير", /سباح\s+الخير/gu],
+  ["سباح النور", /سباح\s+النور/gu],
+  ["السيف بدل الصيف", /في\s+السيف(?![\u0600-\u06FF])/gu],
+  ["السعيد بدل الصعيد", /السعيد\s+مصر/gu],
+  ["سورة بدل صورة", /(?:ابعت|خد|شوف)\s+سورة/gu],
+];
+
+export function egyptianLetterSlips(text: string): string[] {
+  const raw = String(text ?? "");
+  return LETTER_SLIPS.filter(([, pattern]) => pattern.test(raw)).map(([label]) => label);
 }
 
 /** How many wording slips a piece of text still carries, for reporting. */
