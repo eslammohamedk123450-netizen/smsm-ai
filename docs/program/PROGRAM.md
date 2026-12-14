@@ -115,7 +115,10 @@ produce PDFs.
 - Lane: chat skills and content. Reviewer: quality gate.
 - State: OPEN — the catalog half is proven: EVIDENCE A3: `skills-catalog` answered with 30 families and
   179 skills, 104 available · 04:10 · program office. What is unverified is the other half: a
-  contribution arriving and becoming a usable skill without a deploy.
+  contribution arriving and becoming a usable skill without a deploy. The 75 unavailable ones are not
+  random: connector families (github, gmail, calendar, drive, cloudflare, supabase) are gated on a
+  connection, and three single skills are gated on something else — `research.deep_search` (web-search
+  key), `reading.ocr`, `reading.invoice_extract`, `design.infographic`.
 - Closes with: one contribution submitted and one live request that uses it, both screenshotted.
 
 **A4 · The loop thinks in layers and shows its steps**
@@ -284,8 +287,11 @@ produce PDFs.
 - Done looks like: before content, a short study of what works in his field, with sources, and a
   decision she can defend.
 - Lane: chat skills and content (research skill). Reviewer: quality gate.
-- State: CLAIMED — the research family exists in the catalog with **one skill and zero available**, so
-  the thing this item needs most is the one that is not usable yet. No live study was produced.
+- State: CLAIMED, and the one skill it needs is unavailable. The catalog's own reason, read at 04:12:
+  `research.deep_search` is `ported_needs_key` with «محتاجة مفتاح بحث على الويب، ولسه ما اتظبطش في
+  إعدادات المشروع». So a market study cannot be produced by the deployed system today. Whether the
+  search key is missing or present-but-unwired is the keys-to-capability lane's to answer, not this
+  file's to guess. No live study was produced.
 - Closes with: one study for his own field, sourced, and one content plan derived from it.
 
 **D4 · A calendar of posts that actually fires**
@@ -557,4 +563,6 @@ and the running system says another, which is the same failure he is angry about
   to the security lane as inputs, not verdicts.
 - 14 Dec 04:11 EET — his 04:10 idea recorded as G1, the quiet corner: play, and a friend who remembers.
   OPEN, not to be built tonight, with the dependency on A1 written down. The sweep grew a tenth probe
-  that tracks how much of the skill catalog is actually usable (104 of 179 today).
+  that tracks how much of the skill catalog is actually usable (104 of 179 today). Read the catalog's
+  own reasons for the unavailable ones: `research.deep_search` is `ported_needs_key` waiting on a
+  web-search key, which is the single fact that makes D3 unbuildable today.
