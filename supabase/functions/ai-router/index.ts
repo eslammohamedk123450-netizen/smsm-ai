@@ -139,9 +139,10 @@ import { getAgentReservationCallCount } from "./agent/agent_budget_policy.ts";
 import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentProfile, type AgentProfile } from "./agent/agent_profiles.ts";
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput, type RegisteredTool } from "./agent/tool_registry.ts";
 import { describeRoutingConflicts, gateCapability, gateToolSurface, keepConnectorToolsAvailable, mayServeStage, orderLoadDecision } from "./agent/routing_policy.ts";
-import { SKILL_STEP_LABELS, chatSkillsIndex, opensFamilyDoor, plannerSkillTools, turnFeatureFor } from "./agent/skill_tools.ts";
+import { SKILL_STEP_LABELS, chatSkillsIndex, familySkillTools, floorFamilies, opensFamilyDoor, plannerSkillTools, turnFeatureFor } from "./agent/skill_tools.ts";
+import { CAPABILITY_DOOR_TOOL, capabilityDoorTool, doorOpenedNote, doorRefusalNote, doorToolsFor, familyFromDoorInput, resolveRoute, routeDecisionRecord, type RouteDecision } from "./agent/capability_door.ts";
 import { stagedStreamResponse } from "./agent/staged_stream.ts";
-import { asksForHeadline, classifyPreRoute, documentFailureReply, guardPageClaims, imageUnavailableReply, lastUrlInContext, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, refersToPage, wantsLinkRead } from "./agent/pre_route.ts";
+import { asksForHeadline, classifyPreRoute, documentFailureReply, guardPageClaims, imageUnavailableReply, lastUrlInContext, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, pageReadOutcome, refersToPage, wantsLinkRead } from "./agent/pre_route.ts";
 import { imageAttemptFailedReply, runImageAttempt } from "./agent/image_attempt.ts";
 import { imageStateUnknownReply, mediaReadiness, type MediaReadiness } from "./agent/media_readiness.ts";
 
@@ -1527,9 +1528,17 @@ async function handleRequest(req: Request): Promise<Response> {
     // A short follow-up in a thread that was already about a service stays in that thread: «شوفي كده»
     // and «المفروض كده اتصل» were both follow-ups to a GitHub request, both fell back to plain chat,
     // and one of them ended in a sentence pointing at an app switch (13 Dec 01:10 and 01:20).
+    // Two lists decided this, and they disagreed: tool_need.ts knows «مشغول» and not «لخص», and
+    // skill_tools.ts knows «لخص» and not «مشغول». Measured on 14 Dec, «لخص لي الفصل التاني» opened
+    // five study skills the words could see and never entered the loop that offers them, so it was
+    // answered in prose; «أنا مشغول بكرة؟» entered the loop with no calendar skill offered at all.
+    // The mode is now the union: work is needed if either list says so, and a family the words opened
+    // always brings the loop with it.
     needsSkillWork: needsToolWork(stripVoiceMarker(latestUserMessage))
+      || floorFamilies(stripVoiceMarker(latestUserMessage)).length > 0
       || (isShortContinuation(stripVoiceMarker(latestUserMessage))
-        && previousUserMessages.slice(-2).some((previous) => needsToolWork(stripVoiceMarker(previous)))),
+        && previousUserMessages.slice(-2).some((previous) =>
+          needsToolWork(stripVoiceMarker(previous)) || floorFamilies(stripVoiceMarker(previous)).length > 0)),
     // A request for a recording is answered in chat: the same test the channel uses to decide it
     // will speak the reply decides that the reply must come from here.
     voiceRequest: wantsVoice(latestUserMessage),
@@ -2184,9 +2193,11 @@ async function handleRequest(req: Request): Promise<Response> {
     const chatModePolicy = [
       "Execution mode: CHAT. Respond conversationally and quickly. Do not access, read, send, edit, or claim to have accessed any connected app. Do not create a task plan or expose internal reasoning.",
       chatSkillsIndex(),
-      surface === "telegram"
-        ? "This channel has no Agent switch, so never tell the person to switch modes. When a request needs a skill, say in one line what you will do, and ask him to send it again in the words that name the service or the thing (the calendar, his email, the repository, a text file), and the next turn runs it."
-        : "If the user asks for a connected-app task, tell him in one line to send it in Agent mode, and name the words that open it.",
+      // This used to say "ask him to send it again in the words that name the service". That sentence
+      // is the template the owner rejected on 14 Dec: it makes his own wording the thing that has to
+      // be right. The door is what replaces it - the request opens its family by meaning, in any
+      // wording and any language, so there is nothing to re-say.
+      "When a request needs work that no tool you have can do, open the family it belongs to with capability.open, then run the skill it opened. Never ask the person to re-say the request in other words, and never tell him to switch modes: this channel has no mode switch.",
     ].join("\n\n");
     const modePolicy = executionMode === "chat"
       ? chatModePolicy
@@ -4201,6 +4212,30 @@ async function handleRequest(req: Request): Promise<Response> {
     // model about to answer it, and the loop validates against that same list.
     /** The gate verdict for the model the current surface was built on, recorded on the step row. */
     let gateForStep: { code: string; model: string | null } = { code: "allowed", model: null };
+    /**
+     * What this turn's routing decided, and what the door opened while it ran.
+     *
+     * One decision for the whole turn. The words decide the floor, the door adds to it, and nothing
+     * removes from it: `resolveRoute` only ever appends, so a family the message itself opened cannot
+     * be closed by the model asking for a different one.
+     */
+    let routeDecision: RouteDecision = resolveRoute({ text: stripVoiceMarker(latestUserMessage) });
+    /** The families the model opened through the door, in the order it called them. */
+    const doorCalls: string[] = [];
+    /**
+     * The surface the planner is offered: whatever the capability gate allowed, plus the door.
+     *
+     * The door is added after the gate on purpose. It reads nothing and changes nothing, so no gate
+     * has a reason to remove it, and a turn whose gate closed every skill would otherwise have no way
+     * left to ask for one. The skills a door opens are filtered by the same gate's blocked list.
+     */
+    const surfaceWithDoor = (surface: AgentTool[], blocked: ReadonlyArray<{ name: string }> = []): AgentTool[] => {
+      const blockedNames = new Set(blocked.map((entry) => entry.name));
+      const names = new Set(surface.map((tool) => tool.name));
+      const extra = [capabilityDoorTool(), ...doorToolsFor(routeDecision, blockedNames)]
+        .filter((tool) => !blockedNames.has(tool.name) && !names.has(tool.name));
+      return [...surface, ...extra];
+    };
     const gatedSurfaceFor = (modelIdentifier: string | null): AgentTool[] => {
       const surface = gateToolSurface(agentTools, { ...policyFacts, modelIdentifier });
       gateForStep = { code: gateCapability("tools", { ...policyFacts, modelIdentifier }).code, model: modelIdentifier };
@@ -4211,7 +4246,7 @@ async function handleRequest(req: Request): Promise<Response> {
           gate_model: modelIdentifier,
         }));
       }
-      return keepConnectorToolsAvailable(agentTools, connectorRequest, surface.tools);
+      return surfaceWithDoor(keepConnectorToolsAvailable(agentTools, connectorRequest, surface.tools), surface.blocked);
     };
     /** The surface the step being planned is offered, kept in step with the attempt that ran. */
     let policyTools: AgentTool[] = gatedSurfaceFor(raceCandidates[0]?.model?.model_identifier ?? null);
@@ -5153,6 +5188,26 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       if (mailboxReadLanded && sameServiceReadTool(tool, connectorRequest?.toolkit ?? null)) {
         throw new Error(`tool_read_already_ran:${tool}`);
       }
+      // The door is not a registered tool and never will be: it runs nothing. It names a family, the
+      // loop puts that family's skills on the surface for the next step, and the planner then chooses
+      // a real skill. Every skill it opens keeps the approval it already carries, so a write family
+      // opened here still stops at the card before any executor is reached.
+      if (tool === CAPABILITY_DOOR_TOOL) {
+        const family = familyFromDoorInput(input);
+        if (!family) {
+          const refused = [String((input as Record<string, unknown>)?.family ?? "")].filter(Boolean);
+          console.log(JSON.stringify(routeDecisionRecord(routeDecision, { door_refused: refused })));
+          return { status: "refused", note: doorRefusalNote(refused.length > 0 ? refused : ["?"]) };
+        }
+        doorCalls.push(family);
+        routeDecision = resolveRoute({ text: stripVoiceMarker(latestUserMessage), doorCalls });
+        // Re-gate on the model the surface was built for, so the family's skills go through the same
+        // capability check every other tool did.
+        policyTools = gatedSurfaceFor(gateForStep.model);
+        const opened = familySkillTools(family).map((entry) => entry.name);
+        console.log(JSON.stringify(routeDecisionRecord(routeDecision, { door_call: family, door_tools: opened })));
+        return { status: "opened", family, tools: opened, note: doorOpenedNote(family, opened) };
+      }
       const registeredTool = getRegisteredTool(tool);
       // A skill name is not in the built-in registry. It is resolved by id inside
       // executeToolImplementation, which validates the skill's own schema and hands it to runSkill, so
@@ -5325,14 +5380,24 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             // Why the surface was the size it was: model_unmeasured means the tools were offered
             // and the row is missing, which is the count that finds the gaps.
             gate: gateForStep,
+            // What the routing decided, and which half of it did the deciding: the words (floor), the
+            // model (door), or both. A turn that opens nothing while the person asked for work is the
+            // row this log exists to make findable.
+            route: routeDecisionRecord(routeDecision, { door_calls: doorCalls.length }),
           },
         });
       },
       confirmedWrite,
-      toolWorkRequired: () => !writtenDeliverable && needsToolWork(stripVoiceMarker(latestUserMessage)),
+      // Work is required when the words say so, or when the model opened a family itself: a door
+      // call is the planner saying this turn needs a tool, so a prose answer after one is refused.
+      toolWorkRequired: () => !writtenDeliverable
+        && (needsToolWork(stripVoiceMarker(latestUserMessage)) || doorCalls.length > 0),
       // The correction that follows an answer-with-no-tool names the skills this message opened,
       // not the whole surface: a weak planner reads one name and calls it.
-      focusTools: () => plannerSkillTools(stripVoiceMarker(latestUserMessage)).map((tool) => tool.name),
+      focusTools: () => [
+        ...plannerSkillTools(stripVoiceMarker(latestUserMessage)).map((tool) => tool.name),
+        ...doorToolsFor(routeDecision).map((tool) => tool.name),
+      ],
       plan,
       execute,
       validateWrite(tool, input) {
@@ -6101,10 +6166,18 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // answer with the identity sentence.
       evidence: agentEvidence.map((entry) => entry.result).join("\n"),
     }).text;
-    // A link turn that reached the loop was not read: any summary of it would be invention, so the
-    // reply is the failure sentence instead. (The pre-route normally answers these before the loop;
-    // this is the belt for every other path into it.)
-    content = guardPageClaims(content, { url: wantsLinkRead(latestUserMessage), readOk: false, arabic: isArabic(latestUserMessage) });
+    // The page-claim guard fires on one thing only: this turn tried to read a page and the read
+    // failed. It used to be told `readOk: false` on every turn that carried a URL, so a turn that
+    // produced an approval card was replaced by the page-read failure sentence - measured 14 Dec on
+    // a contribution turn, with empty parentheses where the URL should be. A turn that read nothing
+    // is not a turn that failed to read: a link the planner ignored is caught by the no-tool guard
+    // and by the action-claim guard, which say the true thing instead of a sentence about a page.
+    const pageRead = pageReadOutcome(loopResult.steps);
+    content = guardPageClaims(content, {
+      url: pageRead.attempted ? wantsLinkRead(latestUserMessage) : null,
+      readOk: pageRead.ok,
+      arabic: isArabic(latestUserMessage),
+    });
     // The summarizer and the reviewer both rewrite `content`; a refusal must survive them, so it is
     // re-applied last, right before the reply is stored and streamed.
     if (noToolCompletion) content = NO_TOOL_WORDS;

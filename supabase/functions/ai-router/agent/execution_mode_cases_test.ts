@@ -1,0 +1,103 @@
+// supabase/functions/ai-router/agent/execution_mode_cases_test.ts
+//
+// Which path a message takes, asserted on the resolution and not on its inputs.
+//
+// The door work has 81 tests about doors and none about the switch that decides whether a message is
+// answered in plain chat or handed to the loop. That switch is what a change like this can break
+// quietly: a union that keeps one arm too many turns every greeting into an agent turn, and a union
+// that loses an arm puts a request back in prose. Neither shows up in a test about families.
+//
+// `modeFor` below mirrors the call index.ts makes, line for line, so the assertion is on
+// resolveRequestExecutionMode itself.
+
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { resolveRequestExecutionMode } from "../execution_mode.ts";
+import { classifyIntent } from "../../_shared/intent_classifier.ts";
+import { needsToolWork } from "../../_shared/tool_need.ts";
+import { detectComposioToolkitRequest } from "../../_shared/composio.ts";
+import { isWebSearchRequest } from "../../_shared/tavily.ts";
+import { floorFamilies } from "./skill_tools.ts";
+
+/** The same resolution index.ts performs for a public turn, with the same inputs. */
+function modeFor(text: string): "chat" | "agent" {
+  return resolveRequestExecutionMode({
+    requestedMode: "auto",
+    intent: classifyIntent(text).intent,
+    hasConnectorRequest: Boolean(detectComposioToolkitRequest(text)),
+    hasAttachments: false,
+    requiresLiveSearch: isWebSearchRequest(text),
+    internalBrainCall: false,
+    needsSkillWork: needsToolWork(text) || floorFamilies(text).length > 0,
+    voiceRequest: false,
+  });
+}
+
+/**
+ * Greetings, opinions, thanks and plain questions. Every one of these must cost one call and no
+ * tools: they are the turns the product lives on, and the union is the thing that can break them.
+ */
+const PLAIN_CHAT: ReadonlyArray<string> = [
+  "ازيك عامل ايه النهاردة",
+  "صباح الخير يا صاحبي",
+  "احكيلي نكتة",
+  "مين رئيس مصر",
+  "شكرا",
+  "تمام",
+  "إيه رأيك في الفيلم اللي اتكلمنا عنه",
+  "good morning",
+  "tell me a joke",
+  "who is the president of egypt",
+  "thanks",
+  "ok",
+];
+
+/** Requests that need work. These must reach the loop, because a skill answers them. */
+const NEEDS_THE_LOOP: ReadonlyArray<string> = [
+  "اشرحلي الحتة دي",
+  "لخص لي الفصل التاني",
+  "اقرا آخر إيميل جالي",
+  "شوف مواعيدي بكرة",
+  "اعمل ملف Word فيه ٣ سطور",
+  "لخص لي https://example.com/article",
+];
+
+Deno.test("a greeting or an opinion is answered in plain chat", () => {
+  for (const text of PLAIN_CHAT) {
+    assertEquals(modeFor(text), "chat", `"${text}" must stay in plain chat`);
+  }
+});
+
+Deno.test("a request that a skill answers enters the loop", () => {
+  for (const text of NEEDS_THE_LOOP) {
+    assertEquals(modeFor(text), "agent", `"${text}" must reach the tool loop`);
+  }
+});
+
+Deno.test("the floor arm is what carries a family the work list misses", () => {
+  // «لخص» and «اشرح» are in FAMILY_OFFERS and not in tool_need.ts, so the work list says no. If the
+  // union loses the floor arm, these go back to being answered in prose.
+  for (const text of ["لخص لي الفصل التاني", "اشرحلي الحتة دي"]) {
+    assertEquals(needsToolWork(text), false, `"${text}" is supposed to be a floor-only case`);
+    assert(floorFamilies(text).length > 0, `"${text}" should open a family`);
+    assertEquals(modeFor(text), "agent");
+  }
+});
+
+Deno.test("the work list arm still carries a turn with no family behind it", () => {
+  // The other direction: a sentence the work list flags and no family claims. The union keeps it in
+  // the loop, which is the behaviour that predates the door and is unchanged by it.
+  const text = "أنا مشغول بكرة؟";
+  assertEquals(floorFamilies(text), []);
+  assertEquals(needsToolWork(text), true);
+  assertEquals(modeFor(text), "agent");
+});
+
+Deno.test("a verb form inside another word does not send a conversation to the loop", () => {
+  // «اتكلمنا» carries «اتكلم» inside it, and the media list matched the fragment: «إيه رأيك في الفيلم
+  // اللي اتكلمنا عنه» entered the loop with no media skill to call. The list now needs the word to
+  // end where the verb ends.
+  assertEquals(needsToolWork("إيه رأيك في الفيلم اللي اتكلمنا عنه"), false);
+  assertEquals(modeFor("إيه رأيك في الفيلم اللي اتكلمنا عنه"), "chat");
+  // The ask itself still counts.
+  assertEquals(needsToolWork("اتكلم بصوت عالي"), true);
+});

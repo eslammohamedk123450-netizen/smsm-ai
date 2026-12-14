@@ -414,9 +414,14 @@ export function plannerSkillTools(userText: string): AgentTool[] {
  * Step labels for the panel. Without these a skill step reads "تنفيذ خطوة الوكيل" and the person
  * cannot tell a Word build from a link read.
  */
-export const SKILL_STEP_LABELS: Record<string, string> = Object.fromEntries(
-  SKILLS.filter((skill) => OFFERED_SKILLS.includes(skill.id)).map((skill) => [skill.id, skill.title]),
-);
+export const SKILL_STEP_LABELS: Record<string, string> = {
+  ...Object.fromEntries(
+    SKILLS.filter((skill) => OFFERED_SKILLS.includes(skill.id)).map((skill) => [skill.id, skill.title]),
+  ),
+  // The door is a step the person sees in the panel, so it gets a label like every other step
+  // instead of "تنفيذ خطوة الوكيل".
+  "capability.open": "فتح عيلة المهارات",
+};
 
 /** Every free skill the planner may be offered, for tests and for the deploy check. */
 export function freeSkillIds(): string[] {
@@ -426,4 +431,57 @@ export function freeSkillIds(): string[] {
 /** Every skill the planner may be offered at all, free and media alike. */
 export function offeredSkillIds(): string[] {
   return OFFERED_SKILLS.filter((id) => isSkillTool(id));
+}
+
+/**
+ * Every skill behind one door, whatever this message's words asked for.
+ *
+ * The door exists because a word list can only open what it already knows the words for. Once the
+ * door is called, the whole family is offered, and the planner chooses inside it. The three families
+ * that are not in FAMILY_OFFERS are named here with their own ids, because their tools are decided
+ * by the file, link and media predicates rather than by an intent regex.
+ */
+export function familySkillIds(family: string): string[] {
+  const key = String(family ?? "").trim().toLowerCase();
+  if (key === "documents") return ["document.word", "document.pdf", "document.excel", "document.presentation"];
+  if (key === "reading") return ["reading.link_summary", "reading.pdf_text"];
+  if (key === "media") return [...MEDIA_SKILLS];
+  const offer = FAMILY_OFFERS[key];
+  return offer ? [...offer.skills] : [];
+}
+
+/** The planner tools behind one door: only the ones this build may actually run. */
+export function familySkillTools(family: string): AgentTool[] {
+  const tools: AgentTool[] = [];
+  for (const id of familySkillIds(family)) {
+    if (!OFFERED_SKILLS.includes(id) || !isSkillTool(id)) continue;
+    const skill = getSkill(id);
+    if (skill) tools.push(skillTool(skill));
+  }
+  return tools;
+}
+
+/** Every family a door can open, in the order the index shows them. */
+export function doorFamilyNames(): string[] {
+  return [...FAMILY_INDEX_ORDER];
+}
+
+/**
+ * The families this message's own words opened: the floor.
+ *
+ * It is the same predicates plannerSkillTools uses, so a family can never be opened by the planner
+ * and unknown to the floor. What the floor decides is only this: these families are on the surface,
+ * and nothing downstream may take them off it.
+ */
+export function floorFamilies(text: string): string[] {
+  const source = String(text ?? "");
+  if (!source.trim()) return [];
+  const opened = new Set<string>();
+  if (FILE_WORDS.test(source) || SPREADSHEET_WORDS.test(source) || SLIDES_WORDS.test(source)) opened.add("documents");
+  if (URL_PATTERN.test(source)) opened.add("reading");
+  if (mediaSkillIntents(source).length > 0) opened.add("media");
+  for (const [key, offer] of Object.entries(FAMILY_OFFERS)) {
+    if (offer.intent.test(source)) opened.add(key);
+  }
+  return FAMILY_INDEX_ORDER.filter((key) => opened.has(key));
 }

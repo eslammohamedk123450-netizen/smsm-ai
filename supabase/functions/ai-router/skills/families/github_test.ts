@@ -919,7 +919,9 @@ Deno.test("the agent loop stops every GitHub write until the person approves it"
       plan: async () => ({
         action: "tool" as const,
         tool,
-        input: { ...REPO, title: "إيشو", body: "نص", issue_number: 7, branch: "feat/x", path: "a.md", content: "ن", message: "m" },
+        // Every field these four declare as required, so each one reaches the card instead of the
+        // incomplete-payload question: open_pull_request needs base and head by name.
+        input: { ...REPO, title: "إيشو", body: "نص", issue_number: 7, branch: "feat/x", path: "a.md", content: "ن", message: "m", base: "main", head: "feat/x" },
       }),
       execute: async () => {
         executions += 1;

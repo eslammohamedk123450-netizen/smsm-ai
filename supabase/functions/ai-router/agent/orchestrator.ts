@@ -116,6 +116,43 @@ export const toolCorrectionNote = (tools: AgentTool[], focus?: readonly string[]
   ].join(" ");
 };
 
+/**
+ * The required fields a tool's own schema declares and this call left empty.
+ *
+ * A card is a promise about one specific action. A card built from an empty payload promises nothing:
+ * on 14 Dec the planner called contributions.add with no arguments, the write branch fell back to
+ * `decision.input`, and the person was asked to approve a form with nothing in it. The skill declared
+ * `link` as required and nothing checked it before the card, because the card path never reaches the
+ * executor that would have refused it.
+ */
+export function missingRequiredFields(tool: AgentTool, input: unknown): string[] {
+  const schema = tool.inputSchema as { required?: unknown } | undefined;
+  const required = Array.isArray(schema?.required) ? schema!.required.filter((field): field is string => typeof field === "string") : [];
+  if (required.length === 0) return [];
+  const payload = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {};
+  return required.filter((field) => {
+    const value = payload[field];
+    if (value === undefined || value === null) return true;
+    if (typeof value === "string") return value.trim().length === 0;
+    if (Array.isArray(value)) return value.length === 0;
+    return false;
+  });
+}
+
+/**
+ * The question a person reads when a write cannot be carded because its own fields are empty.
+ *
+ * It uses the skill's own words for the field, not the field's key: the schema's description is the
+ * sentence the skill author wrote for a person, so «link» reads as «اللينك زي ما المستخدم بعته».
+ */
+export function missingFieldQuestion(tool: AgentTool, fields: readonly string[]): string {
+  const properties = (tool.inputSchema as { properties?: Record<string, { description?: unknown }> } | undefined)?.properties ?? {};
+  const described = String(properties[fields[0] ?? ""]?.description ?? "").split(/[،.\n]/)[0]?.trim() ?? "";
+  return described.length > 3
+    ? `محتاج ${described}. ابعتهولي وأنا أكمّل.`
+    : "محتاج منك التفاصيل الناقصة قبل ما أكمّل: ابعتهالي وأنا أعملها على طول.";
+}
+
 const MAX_DECISION_CHARS = 6000;
 const MAX_TOOL_INPUT_CHARS = 12000;
 // Connector payloads can contain sender, subject, headers, and a long body.
@@ -414,12 +451,35 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         if (await options.isCancelled?.()) return { status: "cancelled", steps };
         continue;
       }
+      const payload = validation && validation.ok ? validation.input : decision.input;
+      // The card is shown only for a call that names what it will do. A skill's required fields are
+      // checked here because nothing before this line looks at them: the executor that refuses an
+      // empty field is never reached once the loop stops for approval. A connector write is exempt on
+      // purpose - its payload is judged by the integration gate, which is bound to the request.
+      const missingFields = tool.name === "connected_app.write" ? [] : missingRequiredFields(tool, payload);
+      if (missingFields.length > 0) {
+        await options.onToolRejected?.(tool.name, decision.input, "incomplete_write_payload");
+        const step: AgentLoopStep = { index, kind: "tool", tool: tool.name, status: "failed", error: `missing_required_input:${missingFields.join(",")}` };
+        steps.push(step);
+        await options.onStep?.(step);
+        if (missingInputTools.has(tool.name)) {
+          // Told once, called empty twice: the turn ends with a question that names what is missing,
+          // in the skill's own words, instead of a card with nothing in it or a failure sentence.
+          return { status: "needs_clarification", question: missingFieldQuestion(tool, missingFields), steps };
+        }
+        missingInputTools.add(tool.name);
+        messages.push({
+          role: "system",
+          content: `Agent tool ${tool.name} was not carded and not run: these required fields are empty: ${missingFields.join(", ")}. The person's own message usually carries them: copy the content from it exactly, or ask him one short question for the missing detail. Never show an approval card with empty arguments, and never invent a value.`,
+        });
+        if (await options.isCancelled?.()) return { status: "cancelled", steps };
+        continue;
+      }
       await options.onToolRejected?.(tool.name, decision.input, "approval_required");
       const step: AgentLoopStep = { index, kind: "confirmation", tool: tool.name, status: "requires_confirmation" };
       steps.push(step);
       await options.onStep?.(step);
-      const preview = validation && validation.ok ? validation.input : decision.input;
-      return { status: "needs_confirmation", tool: tool.name, preview, steps };
+      return { status: "needs_confirmation", tool: tool.name, preview: payload, steps };
     }
     if (tool.effect === "write" && writeAttempted) {
       await options.onToolRejected?.(tool.name, decision.input, "repeated_write");

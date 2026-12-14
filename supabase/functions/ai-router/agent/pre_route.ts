@@ -282,6 +282,24 @@ export function ungroundedSpans(answer: string, pageText: string): string[] {
  * something the page does not contain, in which case it is replaced whole. Read failed or came back
  * empty: replaced whole, because any part of a summary would have come from memory.
  */
+/** The tools whose whole job is reading a page the person pointed at. */
+export const PAGE_READ_TOOLS: ReadonlySet<string> = new Set(["reading.link_summary", "reading.pdf_text"]);
+
+/**
+ * Whether this turn actually tried to read a page, and whether the read worked.
+ *
+ * The page-claim guard needs both facts, and it used to be given `readOk: false` on every turn that
+ * carried a URL. That made it fire on turns that never read anything: on 14 Dec a contribution turn
+ * produced its approval card and the guard replaced it with the page-read failure sentence, with empty
+ * parentheses where the URL should be. A turn that produced a card is not a link turn that failed.
+ */
+export function pageReadOutcome(
+  steps: ReadonlyArray<{ kind?: string; tool?: string; status?: string }>,
+): { attempted: boolean; ok: boolean } {
+  const reads = steps.filter((step) => step.kind === "tool" && typeof step.tool === "string" && PAGE_READ_TOOLS.has(step.tool));
+  return { attempted: reads.length > 0, ok: reads.some((step) => step.status === "completed") };
+}
+
 export function guardPageClaims(
   text: string,
   options: { url: string | null; readOk: boolean; arabic?: boolean; pageText?: string },
