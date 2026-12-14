@@ -27,7 +27,26 @@ const LIVE_FACT_QUESTION = /(?:ايه|إيه|كام|بكام|قد ايه|قد إ
 // user does not have to add "today" for the answer to change overnight.
 const STRONG_LIVE_FACT_NOUN = /(?:مواعيد|ميعاد|جدول|جداول|أسعار|اسعار|نتيجة|نتائج|طقس|الطقس)/iu;
 
+/**
+ * Who currently holds an office is a live fact without the sentence saying "today".
+ *
+ * «مين رئيس وزرا إيطاليا دلوقتي» names no price, schedule or score, so the live-fact vocabulary did
+ * not see it: a failed search on it fell through to the generic failure sentence instead of the
+ * live-source answer that names where the answer lives. An office noun alone is not enough, because
+ * «مين مدير المشروع عندنا» asks about our own project rather than about the world, so the question
+ * must also ask who and must also mark the present.
+ */
+const OFFICE_NOUN =
+  /(?:رئيس\s+الوزرا|رئيس\s+الوزراء|الوزرا|الوزراء|رئيس|رئيسة|وزير|وزيرة|محافظ|سفير|سفيرة|ملك|أمير|امير|بابا|نائب|prime\s+minister|president|minister|governor|ambassador|king|pope)/iu;
+const WHO_QUESTION = /(?:مين|من\s+هو|من\s+هي|مين\s+اللي|who\s+is|who'?s|who\s+are)/iu;
+const NOW_MARKER = /(?:دلوقتي|دلوقت|حاليا|حالياً|الآن|الان|النهاردة|النهارده|اليوم|لسه|now|currently|today|right\s+now)/iu;
+
+function isCurrentHolderQuestion(message: string): boolean {
+  return WHO_QUESTION.test(message) && OFFICE_NOUN.test(message) && NOW_MARKER.test(message);
+}
+
 function isArabicLiveFactQuery(message: string): boolean {
+  if (isCurrentHolderQuestion(message)) return true;
   if (STRONG_LIVE_FACT_NOUN.test(message)) return true;
   if (!LIVE_FACT_NOUN.test(message)) return false;
   return LIVE_FACT_TIME.test(message) || LIVE_FACT_QUESTION.test(message);
@@ -65,6 +84,11 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** True for questions whose answer changes day to day, where stale pages are wrong answers. */
 export function isLiveFactQuery(text: string): boolean {
   const message = text.normalize("NFKC");
+  // The holder rule below is a new way for a save request to look like a question about the world
+  // («احفظ إن مين رئيس إيطاليا دلوقتي…»), so the same guard that keeps a save out of web search
+  // keeps it out of the live-source answer.
+  if (MEMORY_SAVE_REQUEST.test(message)) return false;
+  if (isCurrentHolderQuestion(message)) return true;
   if (isArabicLiveFactQuery(message)) return true;
   return /\b(today|tonight|right now|current(ly)?|latest|this (week|month)|price of|exchange rate|how much is)\b/iu.test(message)
     && /\b(price|rate|cost|worth|weather|score|news|bitcoin|btc|eth|gold|dollar|euro|usd|egp)\b/iu.test(message);
