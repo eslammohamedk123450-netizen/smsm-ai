@@ -70,6 +70,20 @@ Measured by the program office between 04:06 and 04:20 EET on 14 Dec 2026.
 | Supabase tokens in the vault | each of the three tried against the management API | two (`Supabase personal access token`, `Supabase edge functions token`) are refused with `Missing required permission(s): projects_read`; only `Supabase personal access token (instinct auth config)` reads the project. Lanes that need to inspect deployments must use that one, or a scope gets added |
 | The GitHub token's reach | a push that touched a file under `.github/workflows/` | refused: `refusing to allow a Personal Access Token to create or update workflow … without 'workflow' scope`. Code and docs push fine; CI changes are his to make |
 
+### The seven empty families, before and after
+
+Measured from the catalog itself at 04:12 on 14 Dec. This is the "before"; every sweep rewrites it.
+
+| Family | Usable now | Needs |
+|---|---|---|
+| gmail | 0 of 22 | the Gmail connection, on his account, plus the send/reply approvals |
+| github | 0 of 25 | the GitHub connection; the app registration is mid-move from Composio to our own |
+| research | 0 of 1 | a web-search key in the project settings (`ported_needs_key`) |
+| calendar | 0 of 11 | the Google Calendar connection |
+| drive | 0 of 8 | the Google Drive connection |
+| supabase | 0 of 2 | a Supabase management connection with project read |
+| cloudflare | 0 of 3 | a Cloudflare token with zone read |
+
 What this table already tells us: the download-and-run path for the computer is real and works on
 Linux tonight; the double-click desktop app does not exist; the social side has no accounts behind
 it; the company code is ahead of the document that describes it; and everything that matters is
@@ -424,6 +438,39 @@ on someone else's platform. It is a retention idea, and its test is whether it f
 - Closes with: one game played in the app, one played in the bot, and a third conversation where she
   brings the result up first, unasked — captured.
 
+### H. The seven families that have nothing usable
+
+Main's order at 04:12: these are the top of the night's work, because they are what he would test
+first. Order of work: gmail, github, research, calendar, then the rest. Lane: chat skills and content.
+Reviewer: quality gate. **Evidence for every one of these is the same shape: one real call against his
+real account, the request and the result captured, and the family's usable count after it.** A family
+that is still empty in the morning reads as empty — not as "in progress".
+
+**H1 · Gmail, 22 skills, 0 usable**
+- Closes with: one real search or read of his own inbox returning real messages, then `gmail.send`
+  producing a draft or a sent message he approved; usable count after.
+
+**H2 · GitHub, 25 skills, 0 usable**
+- Closes with: one real read (a repo, a file, an issue list) on his account through our own app, not
+  Composio; usable count after.
+
+**H3 · Research, 1 skill, 0 usable**
+- Closes with: a web-search key wired and `research.deep_search` answering one question with sources;
+  usable count after.
+
+**H4 · Calendar, 11 skills, 0 usable**
+- Closes with: one real list of his own events, and one event created and then deleted; usable count
+  after.
+
+**H5 · Drive, 8 skills, 0 usable**
+- Closes with: one real search of his own Drive returning a real file; usable count after.
+
+**H6 · Supabase, 2 skills, 0 usable**
+- Closes with: one real project read on his account; usable count after.
+
+**H7 · Cloudflare, 3 skills, 0 usable**
+- Closes with: one real zone read on his account; usable count after.
+
 ## 3. The review table
 
 Checked by the program office on a 4-hour sweep, and independently by the quality gate lane before any
@@ -465,8 +512,15 @@ failed, in this table, not in a message.
 | F3 | OPEN | 14 Dec 04:25 | program office | no two-account run | 14 Dec 08:20 |
 | F4 | OPEN | 14 Dec 04:25 | program office | no bar measured yet | 14 Dec 08:20 |
 | G1 | OPEN | 14 Dec 04:11 | program office | nothing built; depends on A1 | 15 Dec 04:20 |
+| H1 | OPEN | 14 Dec 04:12 | program office | 0 usable | 14 Dec 08:20 |
+| H2 | OPEN | 14 Dec 04:12 | program office | 0 usable | 14 Dec 08:20 |
+| H3 | OPEN | 14 Dec 04:12 | program office | 0 usable | 14 Dec 08:20 |
+| H4 | OPEN | 14 Dec 04:12 | program office | 0 usable | 14 Dec 08:20 |
+| H5 | OPEN | 14 Dec 04:12 | program office | 0 usable | 14 Dec 08:20 |
+| H6 | OPEN | 14 Dec 04:12 | program office | 0 usable | 14 Dec 08:20 |
+| H7 | OPEN | 14 Dec 04:12 | program office | 0 usable | 14 Dec 08:20 |
 
-Count at 04:11 on 14 Dec: **2 VERIFIED**, 12 CLAIMED, 17 OPEN, 2 BLOCKED-OWNER, 0 REGRESSED — 33 items.
+Count at 04:12 on 14 Dec: **2 VERIFIED**, 12 CLAIMED, 24 OPEN, 2 BLOCKED-OWNER, 0 REGRESSED — 40 items.
 
 ### The probes are a program, not a habit
 
@@ -566,3 +620,6 @@ and the running system says another, which is the same failure he is angry about
   that tracks how much of the skill catalog is actually usable (104 of 179 today). Read the catalog's
   own reasons for the unavailable ones: `research.deep_search` is `ported_needs_key` waiting on a
   web-search key, which is the single fact that makes D3 unbuildable today.
+- 14 Dec 04:12 EET — main made the seven empty families the top of the night's work. They are now H1-H7,
+  one item each, with the same closing evidence (one real call against his real account) and a
+  before/after usable count per family in section 1. A family still empty at 08:15 will read empty.

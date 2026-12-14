@@ -171,8 +171,15 @@ const probes = [
       const data = await res.json();
       const total = data.families.reduce((n, f) => n + f.total, 0);
       const available = data.families.reduce((n, f) => n + f.available, 0);
-      const dead = data.families.filter((f) => f.available === 0).map((f) => f.key);
-      return { ok: available > 0, detail: `${data.families.length} families, ${total} skills, ${available} available; none available in: ${dead.join(", ")}` };
+      const WATCHED = ["gmail", "github", "research", "calendar", "drive", "supabase", "cloudflare"];
+      const per = WATCHED.map((key) => {
+        const family = data.families.find((f) => f.key === key);
+        return family ? `${key} ${family.available}/${family.total}` : `${key} ?`;
+      });
+      return {
+        ok: available > 0,
+        detail: `${data.families.length} families, ${total} skills, ${available} available | ${per.join(", ")}`,
+      };
     },
   },
   {
