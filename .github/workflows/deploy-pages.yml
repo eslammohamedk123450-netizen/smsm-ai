@@ -253,14 +253,48 @@ jobs:
           } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           echo "::notice title=Publish held::This run built and verified ${GITHUB_SHA}. Publishing needs a release marker commit on release/v1."
 
+  marker:
+    # Answers one question, cheaply: is the newest commit on release/v1 a release marker? A push that
+    # is not one is not a failure, it is a push this workflow has nothing to do with, so the deploy
+    # job below skips instead of going red. The marker itself is still checked in full before anything
+    # reaches the domain: a marker with the wrong word, or one that does not sit on the built revision,
+    # still fails there.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/v1'
+    runs-on: ubuntu-latest
+    outputs:
+      is_marker: ${{ steps.check.outputs.is_marker }}
+    steps:
+      - name: Checkout the release
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Is this commit a release marker?
+        id: check
+        run: |
+          set -euo pipefail
+          if ! git rev-parse HEAD^ >/dev/null 2>&1; then
+            echo "is_marker=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only HEAD^ HEAD || true)"
+          outside="$(printf '%s\n' "$changed" | grep -vE '^\.publish/' | grep -v '^$' || true)"
+          status="$(git show --name-status --format= HEAD | awk '$2 == ".publish/approve" {print $1}')"
+          if [ -z "$outside" ] && [ -n "$changed" ] && printf '%s' "$status" | grep -qxE 'A|M'; then
+            echo "is_marker=true" >> "$GITHUB_OUTPUT"
+            echo "This commit is a release marker; the deploy job will verify it in full."
+          else
+            echo "is_marker=false" >> "$GITHUB_OUTPUT"
+            echo "This commit is not a release marker, so there is nothing to publish. The deploy job is skipped."
+          fi
+
   deploy:
     # The only job that reaches the domain, and only from a valid release marker.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/release/v1'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/v1' && needs.marker.outputs.is_marker == 'true'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
-    needs: build
+    needs: [build, marker]
     steps:
       - name: Checkout the release
         uses: actions/checkout@v4
