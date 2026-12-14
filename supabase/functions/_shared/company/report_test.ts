@@ -219,10 +219,15 @@ Deno.test("a failed order ends with the one thing he can act on", () => {
   assert(!done.text.includes("محتاج تبعت الأمر ده تاني"), "a delivered order asks him to send it again");
 });
 
-Deno.test("a delivered order carries the manager's reason for sending it there", () => {
-  const view = day({ orders: [order({ status: "done", managerNote: "ده شغل المبيعات، والطلب فيه كلام عن عرض سعر" })] });
+Deno.test("a delivered order carries the manager's reason whole, name and all", () => {
+  // The delivery excerpt is cut to fit a message; the manager's line never is.
+  // It is short, it is the manager speaking, and its second half is the routing.
+  const note = "ماهر: ده شغل المبيعات، والطلب فيه كلام عن عرض سعر.";
+  const view = day({ orders: [order({ status: "done", managerNote: note })] });
   const report = buildDailyReport(view);
-  assert(report.text.includes("ده شغل المبيعات"), `the manager's reason is missing:\n${report.text}`);
+  assert(report.text.includes(note), `the manager's line was shortened:\n${report.text}`);
+  const line = report.text.split("\n").find((row) => row.includes("ماهر")) ?? "";
+  assert(line.includes("عرض سعر"), `the reason half was lost: ${line}`);
 });
 
 Deno.test("a long delivery is cut at a clause, never mid-phrase", () => {
