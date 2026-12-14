@@ -5752,7 +5752,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // withheld the whole turn. The honesty guards and the machinery filter still run on it below;
         // what is skipped is one model reading a list it cannot improve.
         answerIsTheRows = connectorReadCompleted && !!connectorReadAnswer && !operationalReply;
-        const skipModelReview = freshnessPreRetry || answerIsTheRows;
+        // A failed turn never skips the review: the skip would write a completed label on a turn that
+        // failed, which is the bug this area exists to prevent.
+        const skipReason = reviewSkipReason({ loopStatus: loopResult.status, answerIsTheRows, freshnessPreRetry });
+        const skipModelReview = skipReason !== null;
         freshnessPreRetry = false;
         reviewPassUsed = reviewAttempt + 1;
         const figureCheck = figureRefusal();
@@ -5914,7 +5917,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         reviewerAnswered: reviewerCandidateUsed !== null,
         candidatesAvailable: reviewerCandidatesAvailable,
         invalidVerdicts: invalidReviewerVerdicts,
-        skippedBecause: skipModelReview ? (answerIsTheRows ? "answer_is_rows" : "freshness_retry") : null,
+        skippedBecause: skipReason,
       });
       if (record.recordReview) {
         await supabase.from("agent_workspace_reviews").insert({
@@ -7273,4 +7276,4 @@ import { figureGuard } from "./agent/figure_guard.ts";
 import { leakGuard, redactLeakedIdentifiers } from "./agent/leak_guard.ts";
 import { addressesIn } from "../_shared/account_masking.ts";
 import { dropSelfConversions } from "./agent/row_quality.ts";
-import { deniesHeldEvidence, reviewRecord, shouldReviseAfterReview, turnStatusFields, WITHHELD_CODES, WITHHELD_TEXT, type WithheldBy } from "./agent/withheld.ts";
+import { deniesHeldEvidence, reviewRecord, shouldReviseAfterReview, turnStatusFields, WITHHELD_CODES, WITHHELD_TEXT, type WithheldBy, reviewSkipReason } from "./agent/withheld.ts";

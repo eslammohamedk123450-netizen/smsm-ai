@@ -145,6 +145,30 @@ export type ReviewRecordResult = {
     | null;
 };
 
+export type ReviewSkipInput = {
+  /** The loop's own verdict on the turn. A failed turn is never a candidate for a skip. */
+  loopStatus: string;
+  /** The composer built the answer out of the connector's rows. */
+  answerIsTheRows: boolean;
+  /** A freshness retry is about to run, so this pass will not be the one served. */
+  freshnessPreRetry: boolean;
+};
+
+/**
+ * Whether this pass may skip the reviewer, and why.
+ *
+ * 14 Dec: a live turn failed with "one candidate, zero attempts" because the skip was taken on a turn
+ * that had failed - a failure wearing a completed label, which is the shape of bug this whole area
+ * exists to prevent. The skip is only available when the turn did not fail, and that condition lives
+ * here rather than in the caller so the next person to widen the review block inherits it.
+ */
+export function reviewSkipReason(input: ReviewSkipInput): "answer_is_rows" | "freshness_retry" | null {
+  if (input.loopStatus === "failed") return null;
+  if (input.answerIsTheRows) return "answer_is_rows";
+  if (input.freshnessPreRetry) return "freshness_retry";
+  return null;
+}
+
 export function reviewRecord(input: ReviewRecordInput): ReviewRecordResult {
   if (input.reviewerAnswered) return { recordReview: true, taskStatus: "completed", unreviewed: false, reason: null };
   const available = Math.max(0, Math.floor(input.candidatesAvailable ?? 1));

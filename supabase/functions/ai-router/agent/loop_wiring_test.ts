@@ -234,7 +234,11 @@ Deno.test("wiring: an attempt is counted when the call is made, and a skip reach
   check(bail > 0, "the reviewer loop no longer bails on an empty reply");
   check(increment < bail, "the attempt is counted after the empty-reply bail, so a call that returned nothing is not an attempt");
   check(
-    text.includes('skippedBecause: skipModelReview ? (answerIsTheRows ? "answer_is_rows" : "freshness_retry") : null'),
+    text.includes("const skipReason = reviewSkipReason({ loopStatus: loopResult.status, answerIsTheRows, freshnessPreRetry });"),
+    "the skip decision no longer looks at the loop's status, so a failed turn can be written down as a completed skip",
+  );
+  check(
+    text.includes("skippedBecause: skipReason,"),
     "the record is no longer told which skip it was, so a decision is written down as a silent reviewer",
   );
 });
