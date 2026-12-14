@@ -165,6 +165,37 @@ jobs:
           EXPO_PUBLIC_EDGE_FUNCTION_BASE_URL: https://razvryvazmqvvqkzetuo.supabase.co/functions/v1
         run: npx expo export --platform ios --clear
 
+  # The measurement, not the gate. Every test in supabase/functions, run once per push, non-blocking:
+  # a step that fails a merge on its first day would be worse than the blind spot it is closing. The
+  # existing list above stays until one run of this is green in the log, then the list goes away and
+  # this becomes the gate.
+  #
+  # It prints the whole failure list rather than a summary, because the first runs are the ones we
+  # read, and nobody should have to re-run it locally to see what failed.
+  whole-tree-tests:
+    name: Whole-tree tests (measurement, non-blocking)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Run every test under supabase/functions
+        continue-on-error: true
+        run: |
+          deno test --allow-read --allow-env --allow-net --node-modules-dir=auto supabase/functions/ > /tmp/whole-tree.log 2>&1 || true
+          echo "===== summary ====="
+          grep -E "^(ok|FAILED) \|" /tmp/whole-tree.log || echo "no summary line: the run did not get that far"
+          echo "===== failing files, full list ====="
+          grep -E "=> \./" /tmp/whole-tree.log | sed 's/^ *//' | sort -u || echo "none"
+          echo "===== type errors and errors, full text ====="
+          grep -E "^TS[0-9]+|^error:" /tmp/whole-tree.log || echo "none"
+          echo "===== test count ====="
+          grep -cE "^running [0-9]+ tests" /tmp/whole-tree.log || echo 0
+
   edge-function-typecheck:
     name: Deno Edge Function typecheck
     runs-on: ubuntu-latest

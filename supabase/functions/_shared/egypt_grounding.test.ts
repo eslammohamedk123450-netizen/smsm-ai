@@ -52,8 +52,10 @@ Deno.test("places: a town maps to its governorate with no network call", () => {
 
 Deno.test("intent: prayer, price, place and ordinary talk are told apart", () => {
   const prayer = detectEgyptIntent("مواقيت الصلاة في ميت غمر النهاردة");
-  assert(prayer?.kind === "prayer", "a prayer question must be grounded");
-  assert(prayer.kind === "prayer" && prayer.place.includes("ميت غمر"), "the place must be carried, not guessed");
+  // Narrowed by a throw rather than by assert(): `asserts condition` proves the condition is true,
+  // it does not narrow a union, so the old line compiled nothing and the file was never run.
+  if (prayer === null || prayer.kind !== "prayer") throw new Error("a prayer question must be grounded");
+  assert(prayer.place.includes("ميت غمر"), "the place must be carried, not guessed");
 
   const price = detectEgyptIntent("بكام كيلو اللحمة البلدى النهاردة؟");
   assert(price?.kind === "price", "a price question must be grounded");

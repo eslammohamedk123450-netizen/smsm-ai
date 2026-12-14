@@ -48,6 +48,9 @@ function order(overrides: Partial<DayOrder> = {}): DayOrder {
     createdAt: "2026-12-13T17:00:00.000Z",
     time: "19:00",
     closedAt: "2026-12-13T17:03:00.000Z",
+    openQuestion: null,
+    askedTimes: 1,
+    askedLine: null,
     desks: [desk()],
     ...overrides,
   };

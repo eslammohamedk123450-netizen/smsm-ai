@@ -35,7 +35,8 @@ Deno.test("limits: a service nobody published a number for says so instead of gu
   const unknown = limitsFor("some-service-nobody-knows");
   assertEquals(unknown.rpm, null);
   assertEquals(unknown.cost, "already_paid");
-  assertEquals(unknown.unitNote.includes("no limit is published"), true);
+  // unitNote is null unless the service says what its number counts; an unknown service does say so.
+  assertEquals(unknown.unitNote === null ? "" : unknown.unitNote, "no limit is published for this service, so none is assumed");
 });
 
 Deno.test("headroom: an unused window is full, a spent one is empty, an unknown one is left out", () => {
