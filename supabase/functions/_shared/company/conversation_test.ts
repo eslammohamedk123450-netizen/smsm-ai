@@ -391,3 +391,68 @@ Deno.test("the question travels into the day book, and stops being open once he 
   assert(report.text.includes(open.openQuestion as string), "the 8pm report does not carry the manager's question");
   assert(report.text.includes("محتاج قرارك"), "the question is not in the part he acts on");
 });
+
+Deno.test("the same request sent twice while it waits is one order, not two cards", async () => {
+  const store = memoryStore();
+  const company = await companyWith(store);
+  const queued: string[] = [];
+  const { runner } = scriptedDepartment(() => "الشغل: حاجة");
+  const send = (at: string) => handleCompanyRequest({
+    body: { action: "task", objective: "اعمل عرض سعر لحملة القميص القطن الصيفي" },
+    userId: "user-1",
+    store,
+    runDepartment: runner,
+    queueParts: async ({ task }) => { queued.push(task.id); return 1; },
+    writeDaybook: async () => {},
+    now: () => at,
+  });
+
+  const first = await send(AT);
+  const second = await send(AT);
+  const firstId = (first.body.task as CompanyTaskResult).id;
+  const secondId = (second.body.task as CompanyTaskResult).id;
+  assert(firstId === secondId, `the same request became two orders: ${firstId} then ${secondId}`);
+  assert(store.tasks.length === 1, `the page would draw ${store.tasks.length} cards for one request`);
+  assert(queued.length === 0, "a waiting order queued work");
+  assert((first.body.task as CompanyTaskResult).status === "held", "the fixture did not produce a waiting order");
+
+  // A different request the same day is still its own order.
+  const other = await handleCompanyRequest({
+    body: { action: "task", objective: "اكتب وصف للقميص القطن الصيفي" },
+    userId: "user-1",
+    store,
+    runDepartment: runner,
+    queueParts: async ({ task }) => { queued.push(task.id); return 1; },
+    writeDaybook: async () => {},
+    now: () => AT,
+  });
+  assert((other.body.task as CompanyTaskResult).id !== firstId, "a different request was folded into the first one");
+  assert(store.tasks.length === 2, "the second, different request was not recorded");
+});
+
+Deno.test("an order that already ran is not folded into a new send of the same words", async () => {
+  const store = memoryStore();
+  const company = await companyWith(store);
+  const { runner } = scriptedDepartment(() => "الشغل: خطة تسويق للشهر الجاي بالأرقام 120 جنيه.");
+  const first = await handleCompanyRequest({
+    body: { action: "task", objective: "اعمل خطة تسويق للشهر الجاي" },
+    userId: "user-1",
+    store,
+    runDepartment: runner,
+    writeDaybook: async () => {},
+    now: () => AT,
+  });
+  const done = first.body.task as CompanyTaskResult;
+  assert((done.work ?? []).length > 0, "the fixture did not run a desk");
+
+  const again = await handleCompanyRequest({
+    body: { action: "task", objective: "اعمل خطة تسويق للشهر الجاي" },
+    userId: "user-1",
+    store,
+    runDepartment: runner,
+    writeDaybook: async () => {},
+    now: () => AT,
+  });
+  assert((again.body.task as CompanyTaskResult).id !== done.id, "a finished order swallowed a new request");
+  assert(store.tasks.length === 2, "the second request was not recorded");
+});

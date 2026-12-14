@@ -95,6 +95,23 @@ function companyIdFrom(body: Record<string, unknown>): string {
   return typeof body.companyId === "string" ? body.companyId.trim() : "";
 }
 
+/**
+ * An order that is still waiting on him: nothing has run, and the manager has a
+ * question standing. Those are the only orders a second identical send can
+ * duplicate, because an order that already ran is a different request.
+ */
+function isWaitingOnHim(task: CompanyTaskResult): boolean {
+  if ((task.work ?? []).length > 0) return false;
+  if (task.status !== "triage" && task.status !== "held") return false;
+  return task.thread ? task.thread.awaiting : true;
+}
+
+/** The Cairo day an order was written on, from its first stage. */
+function dayOf(task: CompanyTaskResult): string {
+  const first = task.stages?.[0]?.at;
+  return first ? dayInCairo(first) : "";
+}
+
 /** How long a department may take inside a request before it is called off. */
 const INLINE_RUN_TIMEOUT_MS = 90_000;
 
@@ -336,6 +353,18 @@ export async function handleCompanyRequest(input: {
       const known = (await store.listTasks(userId, company.id, 50)).find((candidate) => candidate.id === taskId);
       if (known) return { status: 200, body: { task: known } };
     }
+
+    // The same request twice is one order. Two identical sends - a double tap, a
+    // retry from a client that sends no key, a test run beside his own - used to
+    // become two cards on the page waiting for the same answer, and he cannot
+    // tell which one to answer. An order still waiting on him, for the same words,
+    // on the same day, is the order he already has.
+    const twin = (await store.listTasks(userId, company.id, 20)).find((candidate) =>
+      isWaitingOnHim(candidate)
+      && normalizeText(candidate.objective) === normalizeText(objective)
+      && dayOf(candidate) === dayInCairo(at)
+    );
+    if (twin) return { status: 200, body: { task: twin } };
 
     // The manager talks first: an order that fits no department, or one too thin
     // to brief a desk, is a question before it is work. Nothing is spent, and
