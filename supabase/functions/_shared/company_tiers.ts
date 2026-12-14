@@ -131,3 +131,42 @@ export function answerCompanyQuestion(text: string, company: HisCompany | null, 
   if (detail) parts.push(detailPointer());
   return stripRegisterTells(parts.join("\n\n"));
 }
+
+/**
+ * The subject of a follow-up question, carried from the turn before it.
+ *
+ * «تفاصيل اكتر» at 01:52 has no subject of its own and resolved to nothing, which is the search-box
+ * behaviour he is objecting to. A conversation carries its subject: if the last company question was
+ * about his company, «تفاصيل اكتر» is about his company. The carry lasts one turn - it is the previous
+ * turn's resolved tier, not a running topic - and it is only used when the current words name no
+ * company at all, so a new subject always wins.
+ */
+export function resolveCompanySubject(
+  text: string,
+  previousTier: CompanyTier | null,
+): { tier: CompanyTier | null; carried: boolean } {
+  const own = companyTierFor(text);
+  if (own) return { tier: own, carried: false };
+  const followUp = asksForDetail(text) || /^(و|طب|طيب|وبعدين|كمّل|كمل)/u.test(text.trim()) || text.trim().length <= 12;
+  if (previousTier && followUp) return { tier: previousTier, carried: true };
+  return { tier: null, carried: false };
+}
+
+/** The answer to a company question or its follow-up, with the subject carried when it has none. */
+export function answerCompanyTurn(
+  text: string,
+  company: HisCompany | null,
+  previousTier: CompanyTier | null,
+  depth = 0,
+): { answer: string | null; tier: CompanyTier | null } {
+  const { tier, carried } = resolveCompanySubject(text, previousTier);
+  if (!tier) return { answer: null, tier: null };
+  const detail = asksForDetail(text) || depth >= 2;
+  const parts: string[] = [];
+  if (tier === "his" || tier === "both") parts.push(hisCompanyAnswer(company));
+  if (tier === "suly" || tier === "both") {
+    parts.push(tier === "suly" && /من صنع|مين عامل/u.test(text) && !detail ? whoMadeSolinaAnswer() : sulyAnswer());
+  }
+  if (detail) parts.push(detailPointer());
+  return { answer: stripRegisterTells(parts.join("\n\n")), tier };
+}
