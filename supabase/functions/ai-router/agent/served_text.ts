@@ -10,6 +10,8 @@
 //
 // The predicate is separate from the fetch so the rule can be tested without a database: it decides
 // only when the read is needed, and it never asks for a read on a turn that served nothing.
+import { serveAnswer } from "../../_shared/served_answer.ts";
+
 export function shouldReadServedText(
   status: string,
   responseMessageId: string | null,
@@ -18,4 +20,18 @@ export function shouldReadServedText(
   if (status !== "completed") return false;
   if (!responseMessageId) return false;
   return responseText === null || responseText === "";
+}
+
+/**
+ * The text a deterministic answer persists and delivers.
+ *
+ * A deterministic answer is composed whole - there is no stream to filter chunk by chunk - so the
+ * serving step can run before the message row is written instead of after it. That is the whole point
+ * of this seam: the row, the request row and the bubble must carry the same sentence. On 14 Dec the
+ * image branch composed «اتفضل الصورة» with our own storage URL, the row was written with that text,
+ * the exit filter then turned it into «ما اتنفذش», and the record kept the version the person never
+ * saw.
+ */
+export function servedDeterministicText(composed: string): string {
+  return serveAnswer(composed);
 }
