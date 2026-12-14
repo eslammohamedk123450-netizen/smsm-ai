@@ -531,6 +531,23 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         if (await options.isCancelled?.()) return { status: "cancelled", steps };
         continue;
       }
+      // The rule above holds only for a write that declares required fields: missingRequiredFields
+      // returns nothing for a schema that declares none, so an empty card would still be shown. Today
+      // all seven write skills declare at least one field and this never fires - which is exactly why
+      // it belongs here: a check that holds because of today's seven expires with them. A connector
+      // write is exempt for the reason given above: its payload is judged by the integration gate.
+      if (tool.name !== "connected_app.write" && Object.keys(payload).length === 0) {
+        await options.onToolRejected?.(tool.name, decision.input, "empty_write_preview");
+        const emptyStep: AgentLoopStep = { index, kind: "tool", tool: tool.name, status: "failed", error: "empty_write_preview" };
+        steps.push(emptyStep);
+        await options.onStep?.(emptyStep);
+        messages.push({
+          role: "system",
+          content: `Agent tool ${tool.name} was not shown for approval because it carried no field at all. Name every value from the user's own request, or ask for the missing one. Never send an empty write.`,
+        });
+        if (await options.isCancelled?.()) return { status: "cancelled", steps };
+        continue;
+      }
       await options.onToolRejected?.(tool.name, decision.input, "approval_required");
       const step: AgentLoopStep = { index, kind: "confirmation", tool: tool.name, status: "requires_confirmation" };
       steps.push(step);

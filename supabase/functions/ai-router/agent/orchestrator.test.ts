@@ -48,7 +48,7 @@ Deno.test("write tools require explicit confirmation before execution", async ()
     effect: "write",
     requiresApproval: true,
     available: true,
-    inputSchema: { type: "object", additionalProperties: false },
+    inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"], additionalProperties: false },
   };
   let executions = 0;
   let rejection = "";
@@ -56,7 +56,7 @@ Deno.test("write tools require explicit confirmation before execution", async ()
   const result = await runAgentLoop({
     messages: [{ role: "user", content: "send this message" }],
     tools: [tool],
-    plan: async () => ({ action: "tool", tool: "external.write", input: {} }),
+    plan: async () => ({ action: "tool", tool: "external.write", input: { text: "أهلاً" } }),
     execute: async () => { executions += 1; return { status: "sent" }; },
     onToolRejected: async (_name, _input, reason) => { rejection = reason; },
   });
@@ -64,6 +64,41 @@ Deno.test("write tools require explicit confirmation before execution", async ()
   assertEqual(result.status, "needs_confirmation", "write should pause for confirmation");
   assertEqual(executions, 0, "write executor must not run before confirmation");
   assertEqual(rejection, "approval_required", "rejection reason should be explicit");
+});
+
+Deno.test("a write with no field at all is never shown as an approval card", async () => {
+  // The card would be blank: he would be asked to confirm a write whose every field is empty. The
+  // rule above only fires for a schema that declares required fields, so a write that declares none
+  // would still be carded empty. Today no skill is in that shape; this test is the reason that stays
+  // true if one is added.
+  const tool: AgentTool = {
+    name: "external.write",
+    description: "Write to an external service",
+    effect: "write",
+    requiresApproval: true,
+    available: true,
+    inputSchema: { type: "object", additionalProperties: false },
+  };
+  let executions = 0;
+  let rejection = "";
+  let plans = 0;
+
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "send this message" }],
+    tools: [tool],
+    plan: async () => {
+      plans += 1;
+      if (plans === 1) return { action: "tool", tool: "external.write", input: {} };
+      return { action: "respond", answer: "محتاج أعرف أبعت إيه بالظبط." };
+    },
+    execute: async () => { executions += 1; return { status: "sent" }; },
+    onToolRejected: async (_name, _input, reason) => { rejection = reason; },
+  });
+
+  assertEqual(result.status, "completed", "the turn must move on, not wait on a blank card");
+  assertEqual(executions, 0, "nothing may be written");
+  assertEqual(rejection, "empty_write_preview", "the refusal must name itself");
+  assertEqual(plans, 2, "the planner is asked again with the refusal in hand");
 });
 
 Deno.test("read tool results are added as untrusted evidence before the next plan", async () => {
