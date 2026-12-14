@@ -145,7 +145,11 @@ Deno.serve(async (request: Request) => {
   if (action === "status") {
     const userId = await callerUserId(request);
     if (!userId) return json(401, { ok: false, reason: "unauthorized" }, request);
-    const { data, error } = await service.rpc("suly_supabase_connection_status");
+    // The id comes from the caller's session, never from auth.uid(): this function reads the database
+    // as the service role, where auth.uid() is null. The zero-argument status read used auth.uid() and
+    // raised 42501 on every call, so the page drew this row as "we could not ask" instead of "not
+    // connected". github-connect passes the proved id the same way.
+    const { data, error } = await service.rpc("suly_supabase_connection_status", { p_user_id: userId });
     if (error) return json(200, { ok: false, reason: "unavailable" }, request);
     const row = (Array.isArray(data) ? data[0] : data) as { connected?: boolean; scope?: string | null; project_refs?: unknown } | null;
     return json(200, { ok: true, connected: row?.connected === true, scope: row?.scope ?? null, project_refs: row?.project_refs ?? null }, request);
