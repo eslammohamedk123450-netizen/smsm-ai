@@ -108,30 +108,20 @@ jobs:
       - name: The gate file survives an independent read
         run: deno test -A --node-modules-dir=auto supabase/functions/ai-router/skills/verify/gate_integrity_test.ts
 
-      # A red test must stop a publish, not merely be reported. The flags are the same as the local
-      # pre-push gate (-A): the gate_guard tests rewrite the gate file on disk, so a run without
-      # write permission fails them and a real publish would be blocked by the harness rather than
-      # by the code. One process per file for the same reason the local gate does it: `deno test
-      # <tree>` runs every file in one process, and those tests would collide with each other.
+      # A red test must stop a publish, not merely be reported, and the same step must fail on a type
+      # error: the tree that ships is the tree that is tested, and it is tested the way a caller will
+      # read it. The flag is -A rather than a narrower set because the gate_guard tests rewrite the
+      # gate file on disk, so a run without write permission fails them and a real publish would be
+      # blocked by the harness rather than by the code.
+      #
+      # One process for the whole tree, type checking on: 2482 tests in about 42 seconds. The
+      # per-file shape this replaces lives on in verify-agent-queue.yml's whole-tree job, where the
+      # isolation it buys is worth the minutes; here it would cost them on every publish. A single
+      # process depends on every test restoring its own environment, which today they do (media.test.ts
+      # wraps each test for exactly that reason) and which a future test could break - if these two
+      # ever disagree, this one wins and the other is wrong.
       - name: Every test under supabase/functions passes on the tree that ships
-        run: |
-          : > /tmp/whole-tree.log
-          failed=0
-          passed=0
-          while IFS= read -r f; do
-            if deno test --no-check -A --node-modules-dir=auto "$f" >> /tmp/whole-tree.log 2>&1; then
-              passed=$((passed + $(grep -oE '[0-9]+ passed' /tmp/whole-tree.log | tail -1 | grep -oE '[0-9]+' || echo 0)))
-            else
-              failed=$((failed + 1))
-              echo "FAILED FILE: $f"
-            fi
-          done < <(find supabase/functions \( -name '*_test.ts' -o -name '*.test.ts' \) | sort)
-          echo "===== files failed: $failed, tests passed: $passed ====="
-          if [ "$failed" -ne 0 ]; then
-            echo "===== failing tests and errors ====="
-            grep -E "=> \./|^error:" /tmp/whole-tree.log | head -40 || true
-            exit 1
-          fi
+        run: deno test -A --node-modules-dir=auto supabase/functions/
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
