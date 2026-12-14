@@ -34,6 +34,20 @@ async function collect(target) {
 
 const targets = process.argv.slice(2);
 const files = (await Promise.all(targets.map(collect))).flat().sort();
+// A file named on the command line that this runner cannot load is a refusal, not a skip. The first
+// version dropped it silently and reported "1 files in one process, 3/3" for a two-file invocation: a
+// count that describes a subset is the exact failure this tool exists to expose in the gate, and it
+// would have been reproduced here instead. `.mjs` tests are node:test files with their own process
+// model, so they are named as unsupported rather than half-run.
+const unsupported = [];
+for (const target of targets) {
+  const stats = await stat(target).catch(() => null);
+  if (stats?.isFile() && !files.includes(target)) unsupported.push(target);
+}
+if (unsupported.length > 0) {
+  for (const target of unsupported) console.error(`run-many: cannot run ${target} here (Deno-style *_test.ts / *.test.ts only; .mjs tests run under node --test)`);
+  process.exit(2);
+}
 if (files.length === 0) {
   console.error("run-many: no .ts test files found");
   process.exit(1);
