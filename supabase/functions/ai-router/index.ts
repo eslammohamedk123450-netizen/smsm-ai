@@ -4013,6 +4013,25 @@ async function handleRequest(req: Request): Promise<Response> {
     const confirmedWrite = Boolean(
       approvalEnvelopeBound && (connectorRequest ? connectorRequest.intent === "write" : true)
     );
+    // The card the person approved, as this server wrote it down when it returned the preview. A
+    // confirmed write runs these fields or it does not run: the confirmed turn carries a fresh
+    // composition, and a changed argument is a changed consent, not a warning.
+    let approvedWriteOnRecord: ApprovedWrite | null = null;
+    if (confirmedWrite && typeof body.connector_approval_request_id === "string") {
+      const { data: approvalRow, error: approvalRowError } = await supabase.from("suly_ai_requests")
+        .select("approved_write_preview")
+        .eq("request_id", body.connector_approval_request_id)
+        .eq("user_id", user.id)
+        .maybeSingle();
+      if (approvalRowError) {
+        console.error("Could not read the approved write preview:", approvalRowError.message);
+      }
+      const stored = asRecord(approvalRow?.approved_write_preview);
+      const storedPreview = asRecord(stored.preview);
+      approvedWriteOnRecord = typeof stored.tool === "string" && Object.keys(storedPreview).length > 0
+        ? { tool: stored.tool, preview: storedPreview }
+        : null;
+    }
     // The fields the user actually saw and approved. When a write is confirmed
     // this payload is what runs, not a fresh composition: the approval covers
     // these values and nothing else. The payload is the one the preview above shaped, so the card,
@@ -4602,6 +4621,21 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         }
         if (registeredTool.effect === "write" && registeredTool.requiresApproval && !confirmedWrite) {
           throw new Error("tool_approval_required");
+        }
+        // The skill path's own gate, and the one the connector path already had: the confirmed
+        // arguments are compared against the card's, and a difference refuses by field name instead
+        // of executing something the person never saw. The connector keeps its own payload check.
+        if (
+          confirmedWrite
+          && tool !== "connected_app.write"
+          && registeredTool.effect === "write"
+          && registeredTool.requiresApproval
+        ) {
+          const verdict = writeApprovalVerdict(approvedWriteOnRecord, tool, input);
+          if (!verdict.ok) {
+            operationalReply = writeApprovalReply(verdict);
+            throw new Error(`write_approval_${verdict.reason}`);
+          }
         }
       }
       // Second gate, at the executor: a hand-back action never runs even if a planner reaches this
@@ -5941,6 +5975,18 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     const billingCandidate: Candidate | null = selected
       ? { ...selected, inputTokens: plannerInputTokens + summarizerInputTokens, outputTokens: plannerOutputTokens + summarizerOutputTokens }
       : null;
+    // The card's arguments are written down beside the turn they belong to, before the reply that
+    // shows them leaves. The confirmed turn reads them from here; nothing the client sends decides
+    // what the card showed.
+    if (loopResult.status === "needs_confirmation") {
+      const { error: previewWriteError } = await supabase.from("suly_ai_requests")
+        .update({ approved_write_preview: { tool: loopResult.tool, preview: loopResult.preview } })
+        .eq("request_id", billingTaskId)
+        .eq("user_id", user.id);
+      if (previewWriteError) {
+        console.error("Could not persist the approved write preview:", previewWriteError.message);
+      }
+    }
     content = guardFileClaims(content, producedFiles, latestUserMessage).text;
     // One offer is a next step; two in a row is a tic. If the previous reply already closed with an
     // offer he did not take, this one ends where its answer ends.
@@ -7119,6 +7165,7 @@ import {
   runComposioWriteTask,
 } from "../_shared/composio.ts";
 import { argumentRefusalReply, buildApprovalPreview, prepareApprovedPayload, previewEnvelope, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
+import { type ApprovedWrite, writeApprovalReply, writeApprovalVerdict } from "./agent/write_approval.ts";
 import { isLiveFactQuery, isWebSearchRequest, planWebSearch, readTavilyApiKey, runWebSearchOn } from "../_shared/tavily.ts";
 import { isolateDistributor } from "../_shared/request_distributor.ts";
 import { isConcreteSearchQuery, searchIntentGate } from "../_shared/search_intent.ts";
