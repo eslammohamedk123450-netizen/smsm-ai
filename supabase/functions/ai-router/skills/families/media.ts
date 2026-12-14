@@ -78,7 +78,10 @@ export async function storeMedia(
           original_filename: input.filename,
           metadata: input.metadata,
           delivery_type: "authenticated",
-          conversation_id: null,
+          conversation_id: ctx.conversationId ?? null,
+          // The reply that carries this picture is written after the file is stored, so there is no
+          // message id to record here yet. A second writer that fills it later would be the same
+          // two-writers defect this row just stopped having for the conversation.
           message_id: null,
           support_ticket_id: null,
         })

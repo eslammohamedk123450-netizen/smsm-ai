@@ -50,6 +50,7 @@ import { dropRepeatedOffer } from "../_shared/next_step_offer.ts";
 import { READ_PATH_PROBE_SETTING, readPathProbeOn, readPathProbeRow } from "../_shared/read_path_probe.ts";
 import { guardLoadExcuse, stripControlBlocks } from "../_shared/plumbing.ts";
 import { serveAnswer } from "../_shared/served_answer.ts";
+import { servedDeterministicText } from "./agent/served_text.ts";
 
 // COLD START: MEASURED ON 13 DEC 2026. DO NOT TRY TO FIX THIS WITH A KEEP-WARM PING.
 //
@@ -1700,7 +1701,11 @@ async function handleRequest(req: Request): Promise<Response> {
     steps: Array<{ task: string; status: "pending" | "running" | "completed" | "failed" }> = [],
   ): Promise<Response> => {
     text = filterModelMentions(text, IDENTITY_ANSWER_TEXT).text;
-    const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, null, text);
+    // Served before it is written, not after: the row, the request row and the bubble carry one
+    // sentence. The exit filter still runs as a net, and on text that already went through this step
+    // it changes nothing.
+    const served = servedDeterministicText(text);
+    const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, null, served);
     await recordEvent(null, status, eventSummary);
     // A canned answer is labelled as one, and says which rule produced it. Without this a canned row
     // carried no route at all, so a reader could not tell it from a turn that failed to record how it
@@ -1711,9 +1716,9 @@ async function handleRequest(req: Request): Promise<Response> {
       canned_by: eventSummary,
       user_metadata: userMetadata,
     };
-    await finishAiRequest("completed", messageId, messageId ? null : text, responseInfo);
-    if (streamRequested) return sseTextResponse(text, responseInfo, req, steps);
-    return jsonResponse({ ...responseInfo, response: { choices: [{ message: { role: "assistant", content: text } }] } }, 200, req);
+    await finishAiRequest("completed", messageId, messageId ? null : served, responseInfo);
+    if (streamRequested) return sseTextResponse(served, responseInfo, req, steps);
+    return jsonResponse({ ...responseInfo, response: { choices: [{ message: { role: "assistant", content: served } }] } }, 200, req);
   };
 
   // Per-user request control: a rolling count in a window, with a polite refusal
@@ -1855,6 +1860,7 @@ async function handleRequest(req: Request): Promise<Response> {
     return await skillRunner.runSkill(skill, input, {
       supabase,
       userId: user.id,
+      conversationId: conversationId ?? undefined,
       llm: (options: Parameters<typeof skillLlm.providerCompletion>[1]) => skillLlm.providerCompletion(supabase, options),
       upload: skillStorage.mediaUploader(supabase, user.id),
       log: (event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "ai-router", skill: true, ...event })),
@@ -4529,6 +4535,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         const skillResult = await skillRunner.runSkill(tool, input, {
           supabase,
           userId: user.id,
+          conversationId: conversationId ?? undefined,
           llm: (options) => skillLlm.providerCompletion(supabase, options),
           upload: skillStorage.mediaUploader(supabase, user.id),
           log: (event) => console.log(JSON.stringify({ fn: "ai-router", skill: true, ...event })),

@@ -73,6 +73,10 @@ export interface SkillContext {
   supabase: any;
   /** The signed-in user the turn belongs to. */
   userId: string;
+  /** The conversation this turn belongs to, when the caller has one. A skill that stores a produced
+   *  file records it on the asset row, so the picture can be found from the conversation that asked
+   *  for it. Absent means the row carries null and the file is reachable only by its link. */
+  conversationId?: string;
   /** Server-side completion on this platform's own model pool. */
   llm?: (options: SkillLlmOptions) => Promise<string>;
   /** Store a produced file privately and return a short-lived link. */
