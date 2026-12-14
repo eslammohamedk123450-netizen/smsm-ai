@@ -147,6 +147,33 @@ export type DepartmentWork = {
  */
 export type CompanyTaskStatus = "working" | "done" | "held" | "triage" | "failed";
 
+/**
+ * One message in the order's thread. `role` says who spoke: the manager, or the
+ * person whose company it is. The text is the words only - whoever renders it
+ * puts the name in front, so a line never carries the same name twice.
+ */
+export type OrderMessage = {
+  role: "manager" | "user";
+  text: string;
+  at: string;
+};
+
+/**
+ * The conversation on one order.
+ *
+ * `awaiting` is the manager having asked and nobody having answered: while it is
+ * true nothing is dispatched and nothing is spent. `cleared` records that he
+ * released the order in his own words. `revision` counts how many times the
+ * order has gone out - a held order that resumes is version 2, not a new order,
+ * so the work already done is still there when he answers late.
+ */
+export type OrderThread = {
+  messages: OrderMessage[];
+  awaiting: boolean;
+  cleared: boolean;
+  revision: number;
+};
+
 export type CompanyTaskResult = {
   id: string;
   companyId: string;
@@ -161,6 +188,23 @@ export type CompanyTaskResult = {
   review: ReviewVerdict | null;
   /** What did not happen, in one line, or null. */
   caveat: string | null;
+  /**
+   * The manager's conversation about this order. Absent on an order that went
+   * straight out and was never questioned.
+   */
+  thread?: OrderThread;
+  /**
+   * What he added while talking to the manager, in his words. The objective stays
+   * exactly as he typed it; these are the details the desk is briefed with, so a
+   * revised order does not rewrite the order he gave.
+   */
+  notes?: string[];
+  /**
+   * Why the previous version of this order came back, in the reviewer's words.
+   * It goes into the department's brief so a resumed order revises the work
+   * instead of starting over. Written by the company, never presented as his.
+   */
+  revisionContext?: string;
   budget: { total: number; spent: number; remaining: number };
 };
 

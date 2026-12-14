@@ -116,7 +116,10 @@ export async function writeDaybookOrder(
   const order = orderFromTask(input);
   const assignments = assignmentsFromTask({
     ...input,
-    briefFor: (key) => partObjective(input.company, key, input.task.objective),
+    // The stored brief is what the desk was actually told, so it carries his
+    // notes and the reason a resumed order came back - not only the objective.
+    briefFor: (key) =>
+      partObjective(input.company, key, input.task.objective, input.task.notes ?? [], input.task.revisionContext),
   });
 
   const { error: orderError } = await client

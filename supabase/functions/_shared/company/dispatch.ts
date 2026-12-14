@@ -14,12 +14,13 @@
 
 import { joinTeamResults } from "../agent_team/team_run.ts";
 import type { MemberOutcome } from "../agent_team/types.ts";
+import { orderObjective } from "./conversation.ts";
 import { departmentOf } from "./roster.ts";
 import { orderCost } from "./spend.ts";
 import { employeeFor } from "./hiring.ts";
 import { closeCompanyTask, routedStage } from "./run.ts";
 import { companyTeamFor } from "./team.ts";
-import type { Company, CompanyTaskResult, DepartmentKey, Stage } from "./types.ts";
+import type { Company, CompanyTaskResult, DepartmentKey, OrderThread, Stage } from "./types.ts";
 
 export type QueuedPartStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
@@ -39,7 +40,13 @@ export type QueuedPart = {
  * queued turn has no chat context: the brief is everything the department
  * knows, and it says out loud that the department owns one part of the job.
  */
-export function partObjective(company: Company, departmentKey: DepartmentKey, objective: string): string {
+export function partObjective(
+  company: Company,
+  departmentKey: DepartmentKey,
+  objective: string,
+  notes: string[] = [],
+  revisionContext?: string,
+): string {
   const department = departmentOf(company, departmentKey);
   // The desk is the lead's, but the person doing the part is whoever he hired
   // for it: a brief that names the wrong person is a brief he cannot hold
@@ -52,7 +59,8 @@ export function partObjective(company: Company, departmentKey: DepartmentKey, ob
     who,
     `شغلك: ${department.owns}`,
     `شخصيتك: ${department.persona}`,
-    `المهمة اللي جاية من ${company.manager.name}: ${objective.trim()}`,
+    `المهمة اللي جاية من ${company.manager.name}: ${orderObjective(objective, notes)}`,
+    ...(revisionContext ? [`النسخة اللي قبل دي اترفضت، عدّل عليها متبدأش من الأول: ${revisionContext}`] : []),
     "اكتب الجزء اللي يخص قسمك بس. متكتبش عن شغل قسم تاني، ومتقولش إن المهمة كلها خلصت.",
     "اكتب ردك في جزئين وبالترتيب:",
     "الخطة: 3 سطور بالكتير، إنت ناوي تعمل إيه في الجزء اللي يخصك.",
@@ -138,6 +146,9 @@ export function queuedTask(input: {
   objective: string;
   route: CompanyTaskResult["route"];
   at: string;
+  thread?: OrderThread;
+  notes?: string[];
+  revisionContext?: string;
 }): CompanyTaskResult {
   const { company, route } = input;
   const stages: Stage[] = [routedStage(company, route, input.at)];
@@ -172,6 +183,9 @@ export function queuedTask(input: {
       spent: 0,
       remaining: orderCost(route.departmentKeys.length),
     },
+    ...(input.thread ? { thread: input.thread } : {}),
+    ...(input.notes && input.notes.length ? { notes: input.notes } : {}),
+    ...(input.revisionContext ? { revisionContext: input.revisionContext } : {}),
   };
 }
 
@@ -193,7 +207,7 @@ export function settleQueuedTask(input: {
   const outcomes = outcomesFromParts(company, parts);
   const team = companyTeamFor(company, {
     departmentKeys: task.route.departmentKeys,
-    objective: task.objective,
+    objective: orderObjective(task.objective, task.notes),
     userId: "settle",
   });
   // What is left is arithmetic, not a constant. It used to be written as 0 on every
@@ -232,6 +246,9 @@ export function settleQueuedTask(input: {
     budget,
     stages,
     runFailed: outcomes.every((outcome) => outcome.status === "failed" || outcome.status === "skipped"),
+    ...(task.thread ? { thread: task.thread } : {}),
+    ...(task.notes && task.notes.length ? { notes: task.notes } : {}),
+    ...(task.revisionContext ? { revisionContext: task.revisionContext } : {}),
     at: () => at,
   });
 }
