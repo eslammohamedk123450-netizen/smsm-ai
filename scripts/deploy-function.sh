@@ -21,6 +21,29 @@ FUNCTIONS_TOKEN_FILE="${SUPABASE_ACCESS_TOKEN_FILE:-/home/sandbox/.vault/supabas
 MANAGEMENT_TOKEN_FILE="${SUPABASE_MANAGEMENT_TOKEN_FILE:-/home/sandbox/.vault/supabase-personal-access-token-5c4bfa/password}"
 CLI="${SUPABASE_CLI:-$HOME/.npm/_npx/b96a6bd565c470ce/node_modules/.bin/supabase}"
 
+MGMT="$(cat "$MANAGEMENT_TOKEN_FILE")"
+
+# The version deploy_log last recorded for this slug. A deploy lands one above it; anything more
+# means a version was consumed outside this script, and the gap is printed rather than discovered
+# the next day. A failure to read is not a reason to refuse to deploy.
+recorded_version="$(python3 - "$MGMT" "$REF" "$SLUG" <<'PYVERSION'
+import json, sys, urllib.request
+token, ref, slug = sys.argv[1], sys.argv[2], sys.argv[3]
+sql = "select coalesce(max(version), 0) as v from public.deploy_log where slug = '%s'" % slug.replace("'", "''")
+req = urllib.request.Request(
+    "https://api.supabase.com/v1/projects/%s/database/query" % ref,
+    data=json.dumps({"query": sql}).encode(),
+    headers={"Authorization": "Bearer " + token, "content-type": "application/json"},
+    method="POST",
+)
+try:
+    rows = json.loads(urllib.request.urlopen(req, timeout=20).read().decode())
+    print(int(rows[0]["v"]) if rows else 0)
+except Exception:
+    print(0)
+PYVERSION
+)"
+
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -61,9 +84,12 @@ for f in json.load(sys.stdin):
     if f['slug']==slug: print(f['version'], f['status']); break
 " "$SLUG")"
 echo "$SLUG v$VERSION $STATUS from $SHA"
+if [ "${recorded_version:-0}" -gt 0 ] && [ "${VERSION:-0}" -gt $((recorded_version + 1)) ]; then
+  echo "WARNING: deploy_log last recorded $SLUG at v$recorded_version, the platform says v$VERSION:" \
+    "$((VERSION - recorded_version - 1)) version(s) landed with no record. This row is written anyway." >&2
+fi
 
 # One row per deploy. A failure to write it is loud but does not undo a deploy that already landed.
-MGMT="$(cat "$MANAGEMENT_TOKEN_FILE")"
 body="$(python3 -c "
 import json,sys
 sql = ('insert into public.deploy_log (slug, sha, version, lane, note) values (' +
