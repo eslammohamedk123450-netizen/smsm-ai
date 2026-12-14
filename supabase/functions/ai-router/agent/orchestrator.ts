@@ -118,6 +118,13 @@ const MAX_TOOL_RESULT_CHARS = 16000;
 // train question spent 35 seconds and three searches to reach the same dead end the second call
 // already showed. Same tool, same input, no progress is a dead end the first time it repeats.
 const MAX_READ_REPEAT_NUDGES = 0;
+/**
+ * How many times a read may be retried with identical input when the earlier attempt produced no
+ * result at all. A call that errored taught the turn nothing, so a second attempt is not "the same
+ * step without progress" - it is the first attempt that could have worked. On 14 Dec the guard fired
+ * on exactly that retry and the person got «لقيت نفسي بعيد نفس الخطوة» before the tool ever ran.
+ */
+const MAX_READ_RETRY_WITHOUT_RESULT = 1;
 /** How many times one turn may run a web search before the loop calls it a dead end. */
 const MAX_SEARCH_RUNS = 2;
 const MAX_STEPS = 5;
@@ -255,6 +262,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   const toolResults = new Map<string, unknown>();
   // How many times this exact call has been answered with its own result. Explicit, not a flag.
   const readRepeatNudges = new Map<string, number>();
+  const readRetriesWithoutResult = new Map<string, number>();
   let writeAttempted = false;
   let toolCorrectionUsed = false;
   let lastUncorrectedRespond: string | null = null;
@@ -439,11 +447,19 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         await options.onStep?.(nudgedStep);
         continue;
       }
-      await options.onToolRejected?.(tool.name, decision.input, "repeated_tool");
-      const step: AgentLoopStep = { index, kind: "error", tool: tool.name, status: "failed" };
-      steps.push(step);
-      await options.onStep?.(step);
-      return { status: "failed", reason: "repeated_tool", steps };
+      // A read whose earlier attempt produced no result is retried once: nothing was learned the
+      // first time, so the second call is the one that can. Writes are never retried this way.
+      const retries = readRetriesWithoutResult.get(fingerprint) ?? 0;
+      if (tool.effect !== "write" && !toolResults.has(fingerprint) && retries < MAX_READ_RETRY_WITHOUT_RESULT) {
+        readRetriesWithoutResult.set(fingerprint, retries + 1);
+        executed.delete(fingerprint);
+      } else {
+        await options.onToolRejected?.(tool.name, decision.input, "repeated_tool");
+        const step: AgentLoopStep = { index, kind: "error", tool: tool.name, status: "failed" };
+        steps.push(step);
+        await options.onStep?.(step);
+        return { status: "failed", reason: "repeated_tool", steps };
+      }
     }
     executed.add(fingerprint);
     if (tool.effect === "write") writeAttempted = true;
