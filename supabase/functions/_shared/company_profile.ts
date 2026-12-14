@@ -57,7 +57,10 @@ export const COMPANY_PROFILE: CompanyProfile = {
       // She is this one. The prayer-times description that used to sit here belonged to رفيق.
       what: "الوكيلة بتاعتك: مساعدة شخصية على تليجرام وعلى solina.suly.cloud.",
       source: "solina.suly.cloud",
-      aliases: ["سولينا", "solina", "souly", "سولي"],
+      // «الاستوديو» still resolves to her: the studio was never a separate product, and the
+      // identity test says so in its own words. Dropping the alias would leave that question with
+      // no answer at all.
+      aliases: ["سولينا", "solina", "souly", "سولي", "الاستوديو", "studio"],
     },
     {
       // The owner writes it "So mega"; no page and no store listing exists yet, so the card carries

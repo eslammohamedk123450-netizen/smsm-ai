@@ -58,7 +58,10 @@ test("identity query and company answers are deterministic", () => {
   // The site is its own question now, so it is asserted where it lives instead of dropped.
   assert.ok(getIdentityAnswer("ابعتلي لينك الموقع")?.includes("suly.cloud"), "the site answer carries the site");
   assert.ok(!COMPANY_ANSWER_TEXT.includes("الاستوديو"));
-  assert.ok(getIdentityAnswer("رفيق بيعمل ايه؟")?.includes("واتساب"));
+  // Rafeeq is the Quran app; the WhatsApp business agent was a different product, and saying so
+  // here was the swapped fact that made «سولينا من صنع مين» read out the wrong one.
+  assert.ok(getIdentityAnswer("رفيق بيعمل ايه؟")?.includes("قرآن"), "Rafeeq answers with the Quran");
+  assert.ok(!getIdentityAnswer("رفيق بيعمل ايه؟")?.includes("واتساب"), "and never with the WhatsApp agent");
   assert.equal(getIdentityAnswer("ايه هي سوميجا؟"), "Somega: تطبيق لقياس سرعة الإنترنت. لسه مش منشور، فمفيش تفاصيل أكتر عنه متاحة دلوقتي.");
   // The agent-mode route keeps its own answer even though the app's name is in the question.
   assert.equal(getIdentityAnswer("إزاي أفعل وضع الوكيل في سولينا؟"), null);
