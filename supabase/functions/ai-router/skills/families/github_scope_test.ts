@@ -108,7 +108,10 @@ function context(options: {
 function skill() {
   const found = GITHUB_SKILLS.find((entry) => entry.id === "github.connection_scope");
   if (!found) throw new Error("github.connection_scope is missing");
-  return found;
+  // The spec types `run` as optional; narrowing it here is what keeps the runner type-checking
+  // instead of aborting the whole pass at this file.
+  if (!found.run) throw new Error("github.connection_scope has no run to test");
+  return { ...found, run: found.run };
 }
 
 Deno.test("github.connection_scope: the answer names the one repository the app was given, from GitHub", async () => {
@@ -190,7 +193,8 @@ Deno.test("access levels read the strongest permission first", () => {
 function myRepos() {
   const found = GITHUB_SKILLS.find((entry) => entry.id === "github.my_repos");
   if (!found) throw new Error("github.my_repos is missing");
-  return found;
+  if (!found.run) throw new Error("github.my_repos has no run to test");
+  return { ...found, run: found.run };
 }
 
 Deno.test("github.my_repos: his own repositories, newest first by GitHub's own timestamps", async () => {

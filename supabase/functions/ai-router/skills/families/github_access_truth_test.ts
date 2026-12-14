@@ -88,7 +88,10 @@ function context(options: {
 function skill(id: string) {
   const found = GITHUB_SKILLS.find((entry) => entry.id === id);
   if (!found) throw new Error(`missing skill ${id}`);
-  return found;
+  // A skill without a run body cannot be exercised, and the spec types `run` as optional. Narrowing
+  // it here is what keeps `skill(...).run(...)` type-checking instead of aborting the whole runner.
+  if (!found.run) throw new Error(`skill ${id} has no run to test`);
+  return { ...found, run: found.run };
 }
 
 Deno.test("github.read_file: a repo outside the installation says so, and names what is covered", async () => {
