@@ -67,7 +67,19 @@ export interface TelegramStore {
     telegramUserId: number,
     conversationId: string | null,
   ): Promise<void>;
+  /**
+   * Whether this chat is in voice mode. A chat with no row, or an unreadable one, is off: the mode
+   * adds a recording to an answer, and it must never be the reason a message goes unanswered.
+   */
+  getVoiceMode(telegramChatId: number): Promise<boolean>;
+  setVoiceMode(
+    telegramChatId: number,
+    telegramUserId: number,
+    enabled: boolean,
+  ): Promise<void>;
   createConversation(userId: string, title: string): Promise<string>;
+  /** The account's one conversation, whatever door it was opened from. */
+  findAccountConversation(userId: string): Promise<string | null>;
   /** A message a background job delivered, stored in the same conversation so the thread stays whole. */
   saveAssistantMessage(
     conversationId: string,
@@ -348,6 +360,63 @@ export class SupabaseStore implements TelegramStore {
       },
     );
   }
+  /**
+   * The account's one conversation.
+   *
+   * Telegram and the app are doors onto the same person, so the transcript has to be one list. This
+   * reads the most recent real conversation on the account - not the chat's own id, which is how a second
+   * door used to start a second transcript.
+   */
+  async findAccountConversation(userId: string): Promise<string | null> {
+    const rows = await this.request<Record<string, unknown>[]>(
+      "findAccountConversation",
+      `/suly_conversations?user_id=eq.${encodeURIComponent(userId)}&select=id,title,is_test,created_at&order=created_at.desc&limit=50`,
+    );
+    for (const row of rows ?? []) {
+      if (row.is_test === true) continue;
+      const title = typeof row.title === "string" ? row.title.toLowerCase() : "";
+      if (title.includes("harness")) continue;
+      if (typeof row.id === "string") return row.id;
+    }
+    return null;
+  }
+
+
+  /** The one column the mode lives in. A missing row means the chat never turned it on. */
+  async getVoiceMode(telegramChatId: number): Promise<boolean> {
+    const rows = await this.request<{ voice_mode?: boolean | null }[]>(
+      "getVoiceMode",
+      `/telegram_chats?telegram_chat_id=eq.${telegramChatId}&select=voice_mode&limit=1`,
+    );
+    return rows?.[0]?.voice_mode === true;
+  }
+
+  /**
+   * Writes the flag and nothing else.
+   *
+   * The row also holds the chat's conversation id, and a merge here must not clear it: only the
+   * columns in the body are written on conflict, so the thread he is in survives the switch.
+   */
+  async setVoiceMode(
+    telegramChatId: number,
+    telegramUserId: number,
+    enabled: boolean,
+  ): Promise<void> {
+    await this.request(
+      "setVoiceMode",
+      "/telegram_chats?on_conflict=telegram_chat_id",
+      {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify({
+          telegram_chat_id: telegramChatId,
+          telegram_user_id: telegramUserId,
+          voice_mode: enabled,
+          updated_at: new Date(this.now()).toISOString(),
+        }),
+      },
+    );
+  }
 
   async createConversation(userId: string, title: string): Promise<string> {
     const rows = await this.request<{ id: string }[]>(
@@ -573,6 +642,22 @@ export class MemoryStore implements TelegramStore {
     else this.chats.set(telegramChatId, conversationId);
   }
 
+  /** Voice mode, kept per chat the same way the real store keeps it. */
+  private readonly voiceModes = new Map<number, boolean>();
+
+  async getVoiceMode(telegramChatId: number): Promise<boolean> {
+    return this.voiceModes.get(telegramChatId) === true;
+  }
+
+  async setVoiceMode(
+    telegramChatId: number,
+    _telegramUserId: number,
+    enabled: boolean,
+  ): Promise<void> {
+    if (enabled) this.voiceModes.set(telegramChatId, true);
+    else this.voiceModes.delete(telegramChatId);
+  }
+
   async createConversation(userId: string, title: string): Promise<string> {
     this.counter += 1;
     const id = `00000000-0000-4000-8000-${
@@ -581,6 +666,25 @@ export class MemoryStore implements TelegramStore {
     this.conversations.push({ id, userId, title });
     this.messages.set(id, []);
     return id;
+  }
+
+  /**
+   * The account's one conversation, newest first, the same rule the real store uses: skip a test
+   * conversation and anything a harness opened.
+   *
+   * Filled in here because the patch that added findAccountConversation to TelegramStore did not
+   * implement it on this fake, so telegram-webhook did not typecheck (TS2420, MemoryStore incorrectly
+   * implements TelegramStore). It mirrors the real store's rule; the lane that owns the patch should
+   * replace it if it wants a different one.
+   */
+  async findAccountConversation(userId: string): Promise<string | null> {
+    for (let index = this.conversations.length - 1; index >= 0; index -= 1) {
+      const conversation = this.conversations[index];
+      if (conversation.userId !== userId) continue;
+      if (conversation.title.toLowerCase().includes("harness")) continue;
+      return conversation.id;
+    }
+    return null;
   }
 
   async saveUserMessage(

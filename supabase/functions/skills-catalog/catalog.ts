@@ -10,7 +10,7 @@ import { BLOCKED, CATALOG_ONLY, SKILLS } from "../ai-router/skills/registry.ts";
 import type { RefusalReason } from "../ai-router/skills/gate.ts";
 import type { SkillSpec } from "../ai-router/skills/types.ts";
 import { billingModeFor, decideSkillGate } from "../_shared/skill_cost_gate.ts";
-import { SERVICE_SLOTS } from "../_shared/service_keys.ts";
+import { SERVICE_SLOTS, serviceFromLabel, slotMatchesAlias } from "../_shared/service_keys.ts";
 
 /** Arabic and English names for the families, in the order the registry merges them. */
 export const FAMILY_LABELS: Array<{ key: string; labelAr: string; labelEn: string }> = [
@@ -67,7 +67,7 @@ export interface CatalogProbe {
    * whose runner resolves its key through the vault (research, page reading) is runnable on a key
    * held there, so a missing environment name alone must not mark it unavailable.
    */
-  vaultEntries?: Array<{ slotKey: string; allowedActions: string[] }>;
+  vaultEntries?: Array<{ slotKey: string; allowedActions: string[]; label?: string }>;
 }
 
 export type CatalogState = "live" | "blocked" | "catalog_only";
@@ -129,12 +129,26 @@ function vaultAttemptsFor(token: string): ReadonlyArray<{ slotKey: string; actio
   return [];
 }
 
+/**
+ * Whether the vault can serve this requirement, by the same rule the runner uses.
+ *
+ * Adoption names a second key of one service `tavily-2`, and an entry may declare `read` while the
+ * family's own action is `search.web`. Matching only the exact slot name and the exact action is how
+ * a person with four adopted search keys was shown a research row that said it needed a key: the
+ * runner found one, the screen did not. So the match is by service (the slot name, with a suffix, or
+ * the entry's label) and by any action the family can spend.
+ */
 function vaultHolds(probe: CatalogProbe, token: string): boolean {
   const attempts = vaultAttemptsFor(token);
   if (attempts.length === 0) return false;
-  return (probe.vaultEntries ?? []).some((entry) =>
-    attempts.some((attempt) => entry.slotKey === attempt.slotKey && entry.allowedActions.includes(attempt.actionKey))
-  );
+  const aliases = attempts.map((attempt) => attempt.slotKey);
+  const actions = new Set<string>(["read", ...attempts.map((attempt) => attempt.actionKey)]);
+  return (probe.vaultEntries ?? []).some((entry) => {
+    const named = aliases.some((alias) => slotMatchesAlias(entry.slotKey, alias)) ||
+      aliases.includes(serviceFromLabel(entry.label ?? ""));
+    if (!named) return false;
+    return entry.allowedActions.some((action) => actions.has(action));
+  });
 }
 
 function secretConfigured(secretNames: string[], token: string): boolean {

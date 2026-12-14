@@ -38,7 +38,19 @@ export interface ConnectorApprovalEnvelope {
 }
 
 export type AgentAnswer =
-  | { ok: true; text: string; model: string | null; approval?: ConnectorApprovalEnvelope | null }
+  | {
+    ok: true;
+    text: string;
+    model: string | null;
+    approval?: ConnectorApprovalEnvelope | null;
+    /**
+     * The router's own statement about the write this turn carried: "executed" only when a tool step
+     * completed, "not_executed" or "unavailable_or_unverified" otherwise, null when the turn was not
+     * a connector turn or when the router did not say. The approval card reads this, because "the
+     * call came back" is true of a refusal too.
+     */
+    connectorStatus?: string | null;
+  }
   | {
     ok: false;
     code: AgentFailureCode;
@@ -70,6 +82,13 @@ export interface AgentInput {
    */
   executionMode?: "chat" | "agent";
   /**
+   * This turn arrived by voice, or in the voice mode.
+   *
+   * The words are unchanged; the flag only tells the router how to read them (he is talking, not
+   * filing a request) and that the answer will be spoken.
+   */
+  voiceTurn?: boolean;
+  /**
    * A write he has already been shown and pressed yes on. The router binds this to the exact request
    * id and the exact text, and consumes it once in Postgres; the chat never rebuilds the payload.
    */
@@ -93,6 +112,17 @@ const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /** Same rule the app uses: the user message id is the request id, so a retry replays. */
+/**
+ * The router's verdict on the write, as a value the card can branch on.
+ *
+ * Only a string counts. A missing or unreadable value stays null, which the card shows as unknown
+ * rather than as a success.
+ */
+function readConnectorStatus(payload: unknown): string | null {
+  const value = (payload as { connector_status?: unknown } | null)?.connector_status;
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
 export function requestIdFor(userMessageId: string | null): string {
   return userMessageId && UUID_PATTERN.test(userMessageId)
     ? userMessageId
@@ -108,6 +138,7 @@ export function buildAgentBody(input: AgentInput): Record<string, unknown> {
     routing_mode: "auto",
     model_profile_key: "auto",
     execution_mode: input.executionMode ?? "auto",
+    ...(input.voiceTurn ? { voice_turn: true } : {}),
     // This channel has no agent-mode card, so the router must not be told to emit one.
     surface: "telegram",
     stream: false,
@@ -228,7 +259,13 @@ export async function askAgent(
       ? payload.model_identifier
       : null;
     const approval = readApproval(payload);
-    return { ok: true, text: content, model, ...(approval ? { approval } : {}) };
+    return {
+      ok: true,
+      text: content,
+      model,
+      ...(readConnectorStatus(payload) ? { connectorStatus: readConnectorStatus(payload)! } : {}),
+      ...(approval ? { approval } : {}),
+    };
   }
 
   const errorText = typeof payload.error === "string" ? payload.error : "";
@@ -293,6 +330,8 @@ interface StreamFrame {
   error?: unknown;
   code?: unknown;
   model?: unknown;
+  /** Carried on the stream's closing frame, in the same envelope as the rest of the turn's record. */
+  connector_status?: unknown;
   /** The router's own envelope, carried on every frame; present when a write was stopped. */
   approval?: unknown;
 }
@@ -351,6 +390,7 @@ export async function askAgentStream(
         ok: true,
         text: whole,
         ...(readApproval(payload) ? { approval: readApproval(payload)! } : {}),
+        ...(readConnectorStatus(payload) ? { connectorStatus: readConnectorStatus(payload)! } : {}),
         model: typeof payload.model_identifier === "string"
           ? payload.model_identifier
           : null,
@@ -389,6 +429,7 @@ export async function askAgentStream(
   let finished = false;
 
   let approval: ConnectorApprovalEnvelope | null = null;
+  let connectorStatus: string | null = null;
   const take = (frame: StreamFrame) => {
     if (typeof frame.chunk === "string" && frame.chunk.length > 0) {
       if (!isRepeatedChunk(text, frame.chunk)) {
@@ -405,6 +446,9 @@ export async function askAgentStream(
     if (frame.approval && typeof frame.approval === "object") {
       const envelope = readApproval({ approval: frame.approval });
       if (envelope) approval = envelope;
+    }
+    if (typeof frame.connector_status === "string" && frame.connector_status.trim()) {
+      connectorStatus = frame.connector_status.trim();
     }
     if (frame.done === true) finished = true;
   };
@@ -471,5 +515,11 @@ export async function askAgentStream(
       retryable: true,
     };
   }
-  return { ok: true, text, model, ...(approval ? { approval } : {}) };
+  return {
+    ok: true,
+    text,
+    model,
+    ...(connectorStatus ? { connectorStatus } : {}),
+    ...(approval ? { approval } : {}),
+  };
 }

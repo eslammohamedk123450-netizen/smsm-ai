@@ -102,3 +102,15 @@ export const CONNECTOR_DENIED_WORDS = "تمام، مش هينفّذ حاجة. ل
 export const CONNECTOR_STALE_WORDS = "الطلب ده قديم ومش هينفّذ دلوقتي. قوللي تاني وأنا أجهّزه من الأول.";
 
 export const CONNECTOR_DONE_WORDS = "✅ اتنفّذ.";
+
+/**
+ * The press was answered, but the router did not say the write ran.
+ *
+ * This must not contain the done words: the review probe reads the card's own text, and a card that
+ * still says "اتنفّذ" after a refused press is exactly the failure it was written to catch. The
+ * sentence that says why is the one the router's answer already put in the chat.
+ */
+export const CONNECTOR_NOT_RUN_WORDS = "❌ ما حصلش تنفيذ للطلب ده، والسبب في الرسالة اللي فوق.";
+
+/** Nothing came back to say either way. The card says unknown instead of guessing a success. */
+export const CONNECTOR_UNKNOWN_WORDS = "❔ مش عارف إذا كان حصل تنفيذ ولا لأ.";

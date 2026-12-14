@@ -11,7 +11,15 @@
 //    is the caller's decision; this file only spends a key.
 //  - A generated file is bytes plus what they are. The caller decides where it is stored and how it
 //    is delivered, so the same call serves a chat turn and a Studio screen.
-import { SERVICE_SLOTS, resolveServiceKey, type ResolvedServiceKey, type ServiceSlot } from "./service_keys.ts";
+import { isolateDistributor, withDistributedKey } from "./request_distributor.ts";
+import {
+  SERVICE_SLOTS,
+  resolveServiceKey,
+  serviceKeyChain,
+  type ResolvedServiceKey,
+  type ServiceKeyChain,
+  type ServiceSlot,
+} from "./service_keys.ts";
 
 /** The image endpoint and model the platform's own image row points at (suly_media_generation_models). */
 export const IMAGE_ENDPOINT = "https://apihub.agnes-ai.com/v1/images/generations";
@@ -24,6 +32,16 @@ export const SPEECH_OUT_VOICE = "aicha";
 /** Speech in: Arabic and Egyptian dialect come back as Arabic words with this model. */
 export const SPEECH_IN_ENDPOINT = "https://api.groq.com/openai/v1/audio/transcriptions";
 export const SPEECH_IN_MODEL = "whisper-large-v3";
+
+/** Deepgram, the second account behind speech in: one request, the file as the body. */
+export const DEEPGRAM_ENDPOINT = "https://api.deepgram.com/v1/listen";
+/** nova-2 is the generation that transcribes Arabic; nova-3 is English-first. */
+export const DEEPGRAM_MODEL = "nova-2";
+
+/** AssemblyAI, the third: upload the bytes, ask for a transcript, then wait for it. */
+export const ASSEMBLYAI_BASE = "https://api.assemblyai.com/v2";
+export const ASSEMBLYAI_POLL_MS = 1_500;
+export const ASSEMBLYAI_POLL_ATTEMPTS = 40;
 
 const MAX_IMAGE_BYTES = 24 * 1024 * 1024;
 const MAX_AUDIO_IN_BYTES = 25 * 1024 * 1024;
@@ -75,6 +93,35 @@ export function resolveMediaKey(
   env: { get: (key: string) => string | undefined } = Deno.env,
 ): Promise<ResolvedServiceKey | null> {
   return resolveServiceKey(client, userId, SLOTS[slot], env);
+}
+
+/** The providers this module has a transcription request for. */
+export const SPEECH_IN_PROVIDERS = ["groq", "deepgram", "assemblyai"] as const;
+export type SpeechInProvider = typeof SPEECH_IN_PROVIDERS[number];
+
+/** Which adapter a resolved key belongs to, or null for a provider there is no request for. */
+export function speechInProvider(service: string | null | undefined): SpeechInProvider | null {
+  const name = (service ?? "").trim().toLowerCase();
+  return (SPEECH_IN_PROVIDERS as readonly string[]).includes(name) ? name as SpeechInProvider : null;
+}
+
+/**
+ * Every key this person has for one media slot, in the order they should be spent.
+ *
+ * Speech in is the one slot with several providers behind it, and a provider this module has no
+ * adapter for is dropped before its key is spent: a spare Gladia key sitting in the vault is not a
+ * use ceiling burned on a request that could never be made.
+ */
+export function resolveMediaChain(
+  client: unknown,
+  userId: string,
+  slot: MediaSlot,
+  env: { get: (key: string) => string | undefined } = Deno.env,
+): Promise<ServiceKeyChain> {
+  return serviceKeyChain(client, userId, SLOTS[slot], {
+    env,
+    accept: slot === "speechIn" ? (service: string) => speechInProvider(service) !== null : undefined,
+  });
 }
 
 export interface ImageResult {
@@ -362,6 +409,36 @@ export async function speak(input: {
   };
 }
 
+/**
+ * Speak one answer, trying every key this person has for speech out until one answers.
+ *
+ * Eleven adopted keys of one voice service are one quota between them, so a key that is rate limited
+ * or out of characters is a reason to move to the next key rather than a reason to send text instead.
+ */
+export async function speakFromChain(input: {
+  chain: ServiceKeyChain;
+  text: string;
+  voiceId?: string;
+  fetchImpl?: FetchLike;
+}): Promise<SpeechResult> {
+  const text = input.text.trim();
+  if (!text) throw new MediaError("no_source", "media_no_text");
+  if (text.length > MAX_TTS_CHARS) throw new MediaError("too_long", "media_tts_too_long");
+
+  let lastError: unknown = null;
+  for (;;) {
+    const resolved = await input.chain.next();
+    if (!resolved) break;
+    try {
+      return await speak({ text, key: resolved.key, voiceId: input.voiceId, fetchImpl: input.fetchImpl });
+    } catch (error) {
+      if (error instanceof MediaError && error.code === "too_long") throw error;
+      lastError = error;
+    }
+  }
+  throw lastError ?? new MediaError("key_missing", "media_speech_out_no_key");
+}
+
 /** The words in a recording, in the language they were spoken. */
 export async function transcribe(input: {
   bytes: Uint8Array;
@@ -409,6 +486,277 @@ export async function transcribe(input: {
     language: typeof payload?.language === "string" ? payload.language : null,
     seconds: typeof payload?.duration === "number" && payload.duration > 0 ? payload.duration : null,
   };
+}
+
+/** The words in a recording, through Deepgram: the bytes are the body, the answer is JSON. */
+async function transcribeDeepgram(input: {
+  bytes: Uint8Array;
+  mime?: string;
+  language?: string;
+  key: string;
+  fetchImpl?: FetchLike;
+}): Promise<TranscriptResult> {
+  const fetchImpl = doFetch(input.fetchImpl);
+  const query = new URLSearchParams({
+    model: DEEPGRAM_MODEL,
+    smart_format: "true",
+    language: input.language ?? "ar",
+  });
+  const body = new Uint8Array(input.bytes.length);
+  body.set(input.bytes);
+
+  let response: Response;
+  try {
+    response = await fetchImpl(`${DEEPGRAM_ENDPOINT}?${query.toString()}`, {
+      method: "POST",
+      headers: {
+        authorization: `Token ${input.key}`,
+        "content-type": input.mime || "audio/ogg",
+      },
+      body,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch {
+    throw new MediaError("provider_unreachable", "media_transcribe_unreachable");
+  }
+  if (!response.ok) throw statusError(response.status);
+
+  const payload = await response.json().catch(() => null) as {
+    results?: { channels?: Array<{ alternatives?: Array<{ transcript?: string }> }> };
+    metadata?: { duration?: number };
+  } | null;
+  const text = payload?.results?.channels?.[0]?.alternatives?.[0]?.transcript;
+  if (typeof text !== "string" || !text.trim()) {
+    throw new MediaError("bad_response", "media_transcribe_empty");
+  }
+  const duration = payload?.metadata?.duration;
+  return {
+    text: text.trim(),
+    language: input.language ?? null,
+    seconds: typeof duration === "number" && duration > 0 ? duration : null,
+  };
+}
+
+/**
+ * The words in a recording, through AssemblyAI: upload the bytes, submit the job, then wait for it.
+ * The wait is injected so a test never sleeps and never depends on a clock.
+ */
+async function transcribeAssemblyAi(input: {
+  bytes: Uint8Array;
+  language?: string;
+  key: string;
+  fetchImpl?: FetchLike;
+  wait?: (ms: number) => Promise<void>;
+}): Promise<TranscriptResult> {
+  const fetchImpl = doFetch(input.fetchImpl);
+  const wait = input.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const authorization = { authorization: input.key };
+
+  const uploadBody = new Uint8Array(input.bytes.length);
+  uploadBody.set(input.bytes);
+  let uploaded: Response;
+  try {
+    uploaded = await fetchImpl(`${ASSEMBLYAI_BASE}/upload`, {
+      method: "POST",
+      headers: { ...authorization, "content-type": "application/octet-stream" },
+      body: uploadBody,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch {
+    throw new MediaError("provider_unreachable", "media_transcribe_unreachable");
+  }
+  if (!uploaded.ok) throw statusError(uploaded.status);
+  const uploadUrl = (await uploaded.json().catch(() => null) as { upload_url?: string } | null)?.upload_url;
+  if (typeof uploadUrl !== "string" || !uploadUrl.startsWith("https://")) {
+    throw new MediaError("bad_response", "media_transcribe_upload_failed");
+  }
+
+  let submitted: Response;
+  try {
+    submitted = await fetchImpl(`${ASSEMBLYAI_BASE}/transcript`, {
+      method: "POST",
+      headers: { ...authorization, "content-type": "application/json" },
+      body: JSON.stringify({ audio_url: uploadUrl, language_code: input.language ?? "ar" }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch {
+    throw new MediaError("provider_unreachable", "media_transcribe_unreachable");
+  }
+  if (!submitted.ok) throw statusError(submitted.status);
+  const job = await submitted.json().catch(() => null) as { id?: string } | null;
+  if (typeof job?.id !== "string" || !job.id) {
+    throw new MediaError("bad_response", "media_transcribe_job_failed");
+  }
+
+  for (let attempt = 0; attempt < ASSEMBLYAI_POLL_ATTEMPTS; attempt++) {
+    await wait(ASSEMBLYAI_POLL_MS);
+    let polled: Response;
+    try {
+      polled = await fetchImpl(`${ASSEMBLYAI_BASE}/transcript/${job.id}`, {
+        headers: authorization,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch {
+      throw new MediaError("provider_unreachable", "media_transcribe_unreachable");
+    }
+    if (!polled.ok) throw statusError(polled.status);
+    const body = await polled.json().catch(() => null) as {
+      status?: string;
+      text?: string;
+      audio_duration?: number;
+    } | null;
+    if (body?.status === "completed") {
+      const text = typeof body.text === "string" ? body.text.trim() : "";
+      if (!text) throw new MediaError("bad_response", "media_transcribe_empty");
+      return {
+        text,
+        language: input.language ?? null,
+        seconds: typeof body.audio_duration === "number" && body.audio_duration > 0 ? body.audio_duration : null,
+      };
+    }
+    if (body?.status === "error") {
+      throw new MediaError("provider_failed", "media_transcribe_failed");
+    }
+  }
+  throw new MediaError("provider_unreachable", "media_transcribe_timeout");
+}
+
+/** One transcription request in the shape its provider expects. */
+export function transcribeWithProvider(
+  provider: SpeechInProvider,
+  input: {
+    bytes: Uint8Array;
+    filename?: string;
+    mime?: string;
+    language?: string;
+    key: string;
+    fetchImpl?: FetchLike;
+    wait?: (ms: number) => Promise<void>;
+  },
+): Promise<TranscriptResult> {
+  if (provider === "deepgram") return transcribeDeepgram(input);
+  if (provider === "assemblyai") return transcribeAssemblyAi(input);
+  return transcribe(input);
+}
+
+/**
+ * Hear one recording, trying every key this person has for speech in until one answers.
+ *
+ * The first key that works is the one that is used; a key that is refused, rate limited or out of
+ * quota is a reason to move to the next one, not a reason to tell the person the feature is broken.
+ * A recording that is too large or empty is not retried: no key will make it smaller.
+ */
+export async function transcribeFromChain(input: {
+  chain: ServiceKeyChain;
+  bytes: Uint8Array;
+  filename?: string;
+  mime?: string;
+  language?: string;
+  fetchImpl?: FetchLike;
+  wait?: (ms: number) => Promise<void>;
+}): Promise<TranscriptResult> {
+  if (!input.bytes?.length) throw new MediaError("no_source", "media_no_audio");
+  if (input.bytes.length > MAX_AUDIO_IN_BYTES) throw new MediaError("too_large", "media_audio_too_large");
+
+  let lastError: unknown = null;
+  for (;;) {
+    const resolved = await input.chain.next();
+    if (!resolved) break;
+    const provider = speechInProvider(resolved.service);
+    if (!provider) continue;
+    try {
+      return await transcribeWithProvider(provider, {
+        bytes: input.bytes,
+        filename: input.filename,
+        mime: input.mime,
+        language: input.language,
+        key: resolved.key,
+        fetchImpl: input.fetchImpl,
+        wait: input.wait,
+      });
+    } catch (error) {
+      if (error instanceof MediaError && (error.code === "no_source" || error.code === "too_large")) throw error;
+      lastError = error;
+    }
+  }
+  throw lastError ?? new MediaError("key_missing", "media_speech_in_no_key");
+}
+
+/**
+ * Hear one recording with the key the distributor likes best, and the next best if it is refused.
+ *
+ * This is the entry point the chat uses. It reads the person's keys for speech in, ranks them by how
+ * far each is from its own published ceiling, and hands the recording to the furthest one.
+ */
+export async function transcribeForUser(input: {
+  client: unknown;
+  userId: string;
+  bytes: Uint8Array;
+  filename?: string;
+  mime?: string;
+  language?: string;
+  fetchImpl?: FetchLike;
+  wait?: (ms: number) => Promise<void>;
+  env?: { get: (key: string) => string | undefined };
+}): Promise<TranscriptResult> {
+  if (!input.bytes?.length) throw new MediaError("no_source", "media_no_audio");
+  if (input.bytes.length > MAX_AUDIO_IN_BYTES) throw new MediaError("too_large", "media_audio_too_large");
+  const chain = await resolveMediaChain(input.client, input.userId, "speechIn", input.env ?? Deno.env);
+  try {
+    return await withDistributedKey({
+    chain,
+    distributor: isolateDistributor,
+    fatal: (error) => error instanceof MediaError && (error.code === "no_source" || error.code === "too_large"),
+    run: async (resolved) => {
+      const provider = speechInProvider(resolved.service);
+      if (!provider) throw new MediaError("provider_failed", "media_speech_in_unsupported");
+      return await transcribeWithProvider(provider, {
+        bytes: input.bytes,
+        filename: input.filename,
+        mime: input.mime,
+        language: input.language,
+        key: resolved.key,
+        fetchImpl: input.fetchImpl,
+        wait: input.wait,
+      });
+    },
+    });
+  } catch (error) {
+    // "There is no key at all" is a configuration answer, not a failed transcription: it has its own
+    // sentence, and the caller shows it.
+    if (error instanceof Error && error.message === "no_key_available") {
+      throw new MediaError("key_missing", "media_speech_in_no_key");
+    }
+    throw error;
+  }
+}
+
+/** Speak one answer with the key the distributor likes best, and the next best if it is refused. */
+export async function speakForUser(input: {
+  client: unknown;
+  userId: string;
+  text: string;
+  voiceId?: string;
+  fetchImpl?: FetchLike;
+  env?: { get: (key: string) => string | undefined };
+}): Promise<SpeechResult> {
+  const text = input.text.trim();
+  if (!text) throw new MediaError("no_source", "media_no_text");
+  if (text.length > MAX_TTS_CHARS) throw new MediaError("too_long", "media_tts_too_long");
+  const chain = await resolveMediaChain(input.client, input.userId, "speechOut", input.env ?? Deno.env);
+  try {
+    return await withDistributedKey({
+      chain,
+      distributor: isolateDistributor,
+      fatal: (error) => error instanceof MediaError && error.code === "too_long",
+      run: (resolved) => speak({ text, key: resolved.key, voiceId: input.voiceId, fetchImpl: input.fetchImpl }),
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === "no_key_available") {
+      throw new MediaError("key_missing", "media_speech_out_no_key");
+    }
+    throw error;
+  }
 }
 
 /** One Arabic sentence per failure code: what happened, and what the person can do next. */

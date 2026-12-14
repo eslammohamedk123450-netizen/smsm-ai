@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { FREE_SKILLS, FAMILY_OFFERS, MEDIA_SKILLS, OFFERED_SKILLS, freeSkillIds, mediaSkillIntents, offeredSkillIds, plannerSkillTools, SKILL_STEP_LABELS } from "./skill_tools.ts";
+import { chatSkillsIndex, FAMILY_OFFERS, FAMILY_SUMMARY, FREE_SKILLS, MEDIA_SKILLS, OFFERED_SKILLS, freeSkillIds, mediaSkillIntents, offeredSkillIds, plannerSkillTools, SKILL_STEP_LABELS } from "./skill_tools.ts";
 import { isSkillTool, getSkill } from "../skills/registry.ts";
 
 const names = (text: string) => plannerSkillTools(text).map((tool) => tool.name);
@@ -178,4 +178,31 @@ Deno.test("the vault door opens on a vault ask and stays shut on a password ques
     assert(offeredSkillIds().includes(id), `${id} is not runnable`);
     assert(getSkill(id) !== null, `${id} is not registered`);
   }
+});
+
+Deno.test("a plain-text file request reaches a skill that can actually build one", () => {
+  // «ملف نصي» offered Word and PDF only, so the model asked which format he wanted and no file was
+  // written (14 Dec, capability test). The builder now takes format: txt|md|docx, and the title has
+  // a default, so the request needs nothing from him to produce a file.
+  const tools = plannerSkillTools("اعمل ملف نصي فيه 3 سطور عن ليلة اختبار الجودة");
+  const word = tools.find((tool) => tool.name === "document.word");
+  assert(word !== undefined, tools.map((tool) => tool.name).join(","));
+  const schema = word!.inputSchema as { required?: string[]; properties?: Record<string, unknown> };
+  assertEquals(schema.required?.includes("content"), true);
+  assertEquals(schema.required?.includes("title"), false, "a title must not be required to write a file");
+  const format = schema.properties?.format as { enum?: string[] } | undefined;
+  assertEquals(format?.enum?.includes("txt"), true);
+});
+
+Deno.test("the plain-chat skills index names every family and how to ask for it", () => {
+  const index = chatSkillsIndex();
+  for (const family of Object.keys(FAMILY_OFFERS)) {
+    assert(FAMILY_SUMMARY[family], `${family} has no line in the chat index`);
+    assert(index.includes(FAMILY_SUMMARY[family]), `${family}'s line is missing from the index`);
+  }
+  // The three requests that failed on 14 Dec are the ones the index has to make reachable.
+  assert(index.includes("مواعيدك"), "the calendar line is missing");
+  assert(index.includes("جيت هاب"), "the GitHub line is missing");
+  assert(index.includes("ملف نصي"), "the plain-text file is missing");
+  assert(index.includes("متقولش «مش قادرة»"), "the index does not forbid the refusal it replaces");
 });

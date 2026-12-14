@@ -138,6 +138,22 @@ Deno.test("a search key held in the vault turns deep search on, with no environm
   assertEquals(row(envStyle, "research.deep_search").available, true);
 });
 
+Deno.test("a second key of the same service counts, by its name or by its label", () => {
+  const suffixed = buildCatalogView({
+    secretNames: [],
+    hasVisionModel: true,
+    vaultEntries: [{ slotKey: "tavily-2", allowedActions: ["read"] }],
+  });
+  assertEquals(row(suffixed, "research.deep_search").available, true);
+  // Adoption may name the slot anything and label the row honestly: the label is the second signal.
+  const labelled = buildCatalogView({
+    secretNames: [],
+    hasVisionModel: true,
+    vaultEntries: [{ slotKey: "key-12", label: "tavily — a@b.example", allowedActions: ["read"] }],
+  });
+  assertEquals(row(labelled, "research.deep_search").available, true);
+});
+
 Deno.test("a vault entry that does not allow the action the runner uses does not count", () => {
   const view = buildCatalogView({
     secretNames: [],

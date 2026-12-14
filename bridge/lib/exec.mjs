@@ -68,11 +68,16 @@ async function safePath(target, policy, { mustExist = true } = {}) {
   try {
     real = mustExist ? await realpath(expanded) : await realpath(dirname(expanded)).then((d) => join(d, basename(expanded)));
   } catch {
-    if (!mustExist) throw new Error(`مش لاقي المكان: ${expanded}`);
-    throw new Error(`مفيش حاجة بالمسار ده: ${expanded}`);
+    const missing = new Error(mustExist ? `مفيش حاجة بالمسار ده: ${expanded}` : `مش لاقي المكان: ${expanded}`);
+    missing.code = "missing";
+    throw missing;
   }
   const inside = policy.roots.some((root) => isInside(real, root));
-  if (!inside) throw new Error(`المسار ده برّه الأماكن المسموح بيها: ${real}`);
+  if (!inside) {
+    const outside = new Error(`المسار ده برّه الأماكن المسموح بيها: ${real}`);
+    outside.code = "outside_roots";
+    throw outside;
+  }
   return real;
 }
 
@@ -83,17 +88,40 @@ function looksSecret(path) {
   return SECRET_DIRS.some((dir) => normalized.includes(`/${dir}/`) || normalized.endsWith(`/${dir}`));
 }
 
+/** The path an action would touch, if it touches one. */
+function pathOf(action, args) {
+  if (action === "fs.read" || action === "fs.list" || action === "fs.write") return args?.path;
+  if (action === "shell.run" && args?.cwd) return args.cwd;
+  return undefined;
+}
+
 /**
  * auto      run it now
  * approval  stop and ask the person in the chat
  * refuse    never, and say why
+ *
+ * Async because a path is resolved here the same way execute resolves it. A decision that says
+ * "no need to ask" about a folder the bridge will never read is a wrong answer to the only
+ * question this function exists to answer, even when execute would refuse afterwards.
  */
-export function classify(action, args, policy, serverApproval) {
+export async function classify(action, args, policy, serverApproval) {
   if (policy.deny.includes(action)) return { decision: "refuse", reason: "العملية دي ممنوعة في إعدادات البرنامج" };
   let decision = "refuse";
   if (policy.auto.includes(action)) decision = "auto";
   else if (policy.approval.includes(action)) decision = "approval";
   else return { decision: "refuse", reason: `البرنامج مش بيعرف يعمل «${action}»` };
+
+  // A path outside the folders the person allowed is refused, not asked about: there is no
+  // answer they could give that would make it run.
+  const target = pathOf(action, args);
+  if (typeof target === "string" && target.trim()) {
+    try {
+      await safePath(target, policy, { mustExist: action !== "fs.write" });
+    } catch (error) {
+      if (error?.code === "outside_roots") return { decision: "refuse", reason: String(error.message) };
+      // A path that is not there is not a permission problem; execute says so with the same words.
+    }
+  }
 
   // A read of a credentials file is never a safe read.
   if (action === "fs.read" && typeof args?.path === "string" && looksSecret(args.path)) {

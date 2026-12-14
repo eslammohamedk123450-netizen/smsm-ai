@@ -91,7 +91,10 @@ Deno.test("the answer is spoken with his own key", async () => {
   assertEquals(seen[0].url, "https://api.sws.speechify.com/v1/audio/speech");
   assertEquals(seen[0].auth, "Bearer k-9");
   assertIncludes(seen[0].body, "الميعاد بكرة");
-  assertEquals(vault.calls[0], "suly_service_vault_use_secret");
+  // The keys are listed first (the distributor needs to see them all to rank them), and the one it
+  // chooses is the one spent.
+  assertEquals(vault.calls.includes("suly_service_vault_list"), true);
+  assertEquals(vault.calls.includes("suly_service_vault_use_secret"), true);
 });
 
 Deno.test("no key means no request and one sentence", async () => {
@@ -142,5 +145,5 @@ Deno.test("an empty answer is never sent as silence", async () => {
   });
 
   assertEquals(spoken.ok, false);
-  assertEquals(vault.calls.length, 0);
+  assertEquals(vault.calls.includes("suly_service_vault_use_secret"), false);
 });

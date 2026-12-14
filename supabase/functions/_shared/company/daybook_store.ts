@@ -32,6 +32,7 @@ function orderColumns(order: OrderRow) {
     status: order.status,
     created_at: order.createdAt,
     closed_at: order.closedAt,
+    thread: order.thread ?? null,
   };
 }
 
@@ -93,6 +94,7 @@ function orderFromColumns(row: Record<string, unknown>): OrderRow {
     status: String(row.status) as OrderRow["status"],
     createdAt: String(row.created_at),
     closedAt: (row.closed_at as string | null) ?? null,
+    ...(row.thread ? { thread: row.thread as OrderRow["thread"] } : {}),
   };
 }
 
@@ -116,7 +118,10 @@ export async function writeDaybookOrder(
   const order = orderFromTask(input);
   const assignments = assignmentsFromTask({
     ...input,
-    briefFor: (key) => partObjective(input.company, key, input.task.objective),
+    // The stored brief is what the desk was actually told, so it carries his
+    // notes and the reason a resumed order came back - not only the objective.
+    briefFor: (key) =>
+      partObjective(input.company, key, input.task.objective, input.task.notes ?? [], input.task.revisionContext),
   });
 
   const { error: orderError } = await client

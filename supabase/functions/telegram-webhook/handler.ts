@@ -24,13 +24,17 @@ import {
   TELEGRAM_MAX_MESSAGE_CHARS,
 } from "./config.ts";
 import { copy } from "./copy.ts";
-import { renderCallbackPage, renderLinkPage } from "./linking.ts";
+import { renderLinkPage } from "./linking.ts";
 import type { SessionProvider } from "./session.ts";
 import { hearVoice } from "./voice_in.ts";
+import { readVoiceModeCommand, readVoiceModeIntent } from "./voice_mode.ts";
+import { stripVoiceMarker } from "../_shared/voice_marker.ts";
 import { NO_TOOL_WORDS } from "../_shared/tool_need.ts";
 import { OWNED_SENTENCES, PRESSURE_ANSWER } from "../_shared/turn_failure.ts";
 import { PLAIN_FAILURE, plainReply, stripControlBlocks } from "../_shared/plumbing.ts";
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
+import { stripUnsupportedAttribution } from "../_shared/attribution_guard.ts";
+import { stripUnsolicitedIdentity } from "../_shared/identity_guard.ts";
 import { speakAnswer, wantsVoice } from "./voice_out.ts";
 import type { ChatMessageRow, LinkRecord, TelegramStore } from "./store.ts";
 import type { FetchLike, TelegramClient } from "./telegram_api.ts";
@@ -40,13 +44,22 @@ import { createMailApprovals, parseMailCallback } from "./mail-approval.ts";
 import {
   CONNECTOR_APPROVAL_TTL_MS,
   CONNECTOR_DENIED_WORDS,
+  CONNECTOR_DONE_WORDS,
+  CONNECTOR_NOT_RUN_WORDS,
   CONNECTOR_STALE_WORDS,
+  CONNECTOR_UNKNOWN_WORDS,
   connectorApprovalButtons,
   connectorApprovalCard,
   parseConnectorCallback,
   readTypedConnectorDecision,
 } from "./connector-approval.ts";
 import { sendApprovedDraft } from "../_shared/mail_approval_send.ts";
+
+/**
+ * What one answered turn gives back: the words for the chat, and the router's own verdict on the
+ * write the turn carried (null when it was not a connector turn or it did not say).
+ */
+type AnswerOutcome = { text: string; connectorStatus: string | null } | null;
 import {
   fileRefs,
   REF_SCHEME,
@@ -264,6 +277,44 @@ export function createHandler(
     }
   }
 
+  /**
+   * The mode, read once per message.
+   *
+   * A failed read is "off". The mode adds a recording to an answer; a database hiccup must never be
+   * the reason he gets no answer at all. The failure is logged so it does not disappear.
+   */
+  async function voiceModeOn(chatId: number): Promise<boolean> {
+    try {
+      return await store.getVoiceMode(chatId);
+    } catch (error) {
+      log(
+        `telegram: voice mode could not be read for chat ${chatId}: ${
+          (error as Error).message
+        }`,
+      );
+      return false;
+    }
+  }
+
+  /** Writes the mode. False means the switch did not happen, and the chat is told so. */
+  async function switchVoiceMode(
+    chatId: number,
+    telegramUserId: number,
+    enabled: boolean,
+  ): Promise<boolean> {
+    try {
+      await store.setVoiceMode(chatId, telegramUserId, enabled);
+      return true;
+    } catch (error) {
+      log(
+        `telegram: voice mode could not be written for chat ${chatId}: ${
+          (error as Error).message
+        }`,
+      );
+      return false;
+    }
+  }
+
   async function issueLink(
     chatId: number,
     telegramUserId: number,
@@ -298,8 +349,18 @@ export function createHandler(
     chatId: number,
     firstText: string,
   ): Promise<string> {
+    // One conversation per account, not one per door. The chat's own id is only a fallback for an
+    // account that has no conversation yet; otherwise Telegram and the app would each keep their own
+    // transcript and she would look like she had forgotten the other door.
+    // The thread he is already in wins: switching him into another conversation would show him a
+    // history he did not write here. Only a chat with no conversation of its own adopts the account's.
     const existing = await store.getConversationId(chatId);
     if (existing) return existing;
+    const accountConversation = await store.findAccountConversation(link.userId);
+    if (accountConversation) {
+      await store.setConversationId(chatId, link.telegramUserId, accountConversation);
+      return accountConversation;
+    }
     const created = await store.createConversation(
       link.userId,
       conversationTitle(firstText),
@@ -324,11 +385,23 @@ export function createHandler(
     message: string,
     options: {
       executionMode?: "chat" | "agent";
+      /**
+       * True when this turn arrived by voice, or in the voice mode. The router reads a spoken turn
+       * differently: he is talking, not filing a request, and the answer will be read out loud.
+       */
+      voiceTurn?: boolean;
+      /**
+       * What the transcript keeps, when the words the router reads carry a marker of ours.
+       *
+       * A recording reaches the router with a line saying it was a recording, because the model has
+       * to know that; the thread he reads in the app keeps his own words, without our plumbing.
+       */
+      storedText?: string;
       approval?: { requestId: string; originalText: string; payload: Record<string, unknown> | null; objectRef: string | null } | null;
       /** The turn the approval is bound to. Reusing it is what keeps the request id the same. */
       reuseUserMessageId?: string | null;
     } = {},
-  ): Promise<string | null> {
+  ): Promise<AnswerOutcome> {
     let conversationId = await ensureConversation(link, chatId, message);
 
     // The insert and the history read run together. The row the insert just wrote is left
@@ -336,7 +409,11 @@ export function createHandler(
     let [userMessageId, rows] = await Promise.all([
       options.reuseUserMessageId
         ? Promise.resolve(options.reuseUserMessageId)
-        : store.saveUserMessage(conversationId, link.userId, message),
+        : store.saveUserMessage(
+          conversationId,
+          link.userId,
+          options.storedText ?? message,
+        ),
       store.recentMessages(conversationId, MAX_HISTORY_MESSAGES + 1),
     ]);
     let history: ChatMessageRow[] = rows
@@ -393,6 +470,7 @@ export function createHandler(
         history,
         message,
         executionMode: options.executionMode,
+        voiceTurn: options.voiceTurn === true,
         approval: options.approval ?? null,
       },
       { onText: schedulePaint },
@@ -412,7 +490,7 @@ export function createHandler(
       userMessageId = await store.saveUserMessage(
         conversationId,
         link.userId,
-        message,
+        options.storedText ?? message,
       );
       history = [];
       result = await askAgentStream(
@@ -425,6 +503,7 @@ export function createHandler(
           history: [],
           message,
           executionMode: options.executionMode,
+          voiceTurn: options.voiceTurn === true,
           approval: options.approval ?? null,
         },
         { onText: schedulePaint },
@@ -455,19 +534,32 @@ export function createHandler(
       return null;
     }
 
+    // What the caller gets back: the words for the chat, and the router's own verdict on the write
+    // the turn carried. The second half is what the approval card reads, so a refusal can never be
+    // stamped as done just because the call returned.
+    const settled: AnswerOutcome = {
+      text: result.text,
+      connectorStatus: result.connectorStatus ?? null,
+    };
+
     // The final text replaces the painted one with its real formatting; anything past
     // Telegram's limit goes out as its own message, exactly as before.
     const answerText = await deliverFiles(chatId, result.text, link.userId);
-    const delivered = forDelivery(answerText);
+    // His own messages in this conversation, so nothing is attributed to him that he did not say.
+    const hisWords = history
+      .filter((row) => row.role === "user")
+      .map((row) => (typeof row.content === "string" ? row.content : ""))
+      .join("\n");
+    const delivered = forDelivery(answerText, hisWords, message);
     // A write the router stopped is a card, not a sentence: what he already read, one plain line about
     // what will happen, and the two buttons. Nothing has run at this point, and the buttons carry only
     // a decision and the request id.
     if (result.approval) {
       const card = connectorApprovalCard(delivered, result.approval.preview, result.approval.tool);
       const buttons = connectorApprovalButtons(result.approval.request_id);
-      if (liveMessageId !== null && await telegram.editText(chatId, liveMessageId, card, { markdown: false, buttons })) return result.text;
+      if (liveMessageId !== null && await telegram.editText(chatId, liveMessageId, card, { markdown: false, buttons })) return settled;
       await telegram.sendText(chatId, card, { markdown: false, buttons });
-      return result.text;
+      return settled;
     }
     const chunks = splitMessage(delivered, TELEGRAM_MAX_MESSAGE_CHARS);
     if (
@@ -477,10 +569,10 @@ export function createHandler(
       })
     ) {
       for (const chunk of chunks.slice(1)) await telegram.sendText(chatId, chunk);
-      return result.text;
+      return settled;
     }
     await telegram.sendText(chatId, delivered);
-    return result.text;
+    return settled;
   }
 
   /**
@@ -688,6 +780,34 @@ export function createHandler(
           markdown: false,
         });
         return;
+      case "voice": {
+        if (!link) {
+          await telegram.sendText(chatId, copy.refusal(), { markdown: false });
+          return;
+        }
+        const intent = readVoiceModeCommand(command) ?? "status";
+        if (intent === "status") {
+          await telegram.sendText(
+            chatId,
+            copy.voiceMode.status(await voiceModeOn(chatId)),
+            { markdown: false },
+          );
+          return;
+        }
+        const enabled = intent === "on";
+        if (!(await switchVoiceMode(chatId, telegramUserId, enabled))) {
+          await telegram.sendText(chatId, copy.voiceMode.failed(), {
+            markdown: false,
+          });
+          return;
+        }
+        await telegram.sendText(
+          chatId,
+          enabled ? copy.voiceMode.on() : copy.voiceMode.off(),
+          { markdown: false },
+        );
+        return;
+      }
       case "memory":
         if (!link) {
           await telegram.sendText(chatId, copy.refusal(), { markdown: false });
@@ -815,7 +935,29 @@ export function createHandler(
     const message = update.text
       ? `${update.text}\n\n${heard.marker}`
       : heard.marker;
-    await answer(link, chatId, update.telegramUserId as number, message);
+    // A recording is the door into the mode: he spoke, so she speaks back, and the mode stays on
+    // until he says otherwise. The line that says so is one message, sent once, before the answer.
+    if (!(await voiceModeOn(chatId))) {
+      // The line is sent only when the switch actually happened: a write that failed must not be
+      // announced as a mode that is on.
+      if (await switchVoiceMode(chatId, update.telegramUserId as number, true)) {
+        await telegram.sendText(chatId, copy.voiceMode.started(), {
+          markdown: false,
+        });
+      }
+    }
+    const reply = await answer(
+      link,
+      chatId,
+      update.telegramUserId as number,
+      message,
+      {
+        voiceTurn: true,
+        // The router reads the marker; the thread he opens in the app reads his own words.
+        storedText: stripVoiceMarker(message),
+      },
+    );
+    await sendSpoken(chatId, link, reply?.text ?? null);
   }
 
   /**
@@ -837,10 +979,18 @@ export function createHandler(
    * plumbing in his face. The connect page is ours, the file he asked for is on our storage, and
    * anything else is dropped.
    */
-  function forDelivery(text: string): string {
-    // Two rules, in order: a sentence that talks about our machinery is replaced, and every link
-    // that is not ours comes out. Both are the same functions the router uses.
-    return stripForeignLinks(plainReply(stripControlBlocks(text)), linkHosts);
+  function forDelivery(text: string, hisWords = "", hisQuestion = ""): string {
+    // Three rules, in order: a sentence that talks about our machinery is replaced, anything
+    // attributed to him that his own messages do not carry comes out, and every link that is not ours
+    // is dropped. The first and last are the functions the router uses; the middle one exists because
+    // she composes these sentences, and a rule without a guard is only a hope.
+    return stripForeignLinks(
+      plainReply(stripUnsolicitedIdentity(
+        stripUnsupportedAttribution(stripControlBlocks(text), hisWords),
+        hisQuestion,
+      )),
+      linkHosts,
+    );
   }
 
   /**
@@ -957,7 +1107,7 @@ export function createHandler(
     if (cardMessageId !== null) await telegram.editText(chatId, cardMessageId, "⏳ بنفّذ…", { markdown: false });
     // The same turn, the same text, the same request id: that is what the router's binding checks, and
     // the payload it runs is the one stored on the row, not one rebuilt here.
-    const reply = await answer(link, chatId, telegramUserId, row.originalText, {
+    const outcome = await answer(link, chatId, telegramUserId, row.originalText, {
       approval: {
         requestId: row.requestId,
         originalText: row.originalText,
@@ -966,7 +1116,32 @@ export function createHandler(
       },
       reuseUserMessageId: row.userMessageId,
     });
-    if (cardMessageId !== null && !reply) await telegram.editText(chatId, cardMessageId, "✅ اتنفّذ.", { markdown: false });
+    await settleConnectorCard(chatId, cardMessageId, outcome);
+  }
+
+  /**
+   * What the card says once the press has been answered.
+   *
+   * It reads the router's own statement that the tool step completed - the same connector_status
+   * that decides "executed" in the request record - and not "the call came back". Those were one
+   * branch before: a refused press answered 409, answer() returned nothing, and the card was
+   * stamped "اتنفّذ" for a write that never happened. A non-empty reply is not proof either, since
+   * a refusal can come back 200 with a sentence.
+   */
+  async function settleConnectorCard(
+    chatId: number,
+    cardMessageId: number | null,
+    outcome: AnswerOutcome,
+  ): Promise<void> {
+    // A typed «موافق» has no card of ours to rewrite: the answer itself is what he reads.
+    if (cardMessageId === null) return;
+    const status = outcome?.connectorStatus ?? null;
+    const words = status === "executed"
+      ? CONNECTOR_DONE_WORDS
+      : status === null
+        ? CONNECTOR_UNKNOWN_WORDS
+        : CONNECTOR_NOT_RUN_WORDS;
+    await telegram.editText(chatId, cardMessageId, words, { markdown: false });
   }
 
   /**
@@ -1090,9 +1265,36 @@ export function createHandler(
         }
       }
       const said = update.text as string;
+      // The mode is a channel affordance, so it is switched here and never costs a model call:
+      // «وضع الصوت» said as a request, and not as a remark, is the whole test.
+      const modeIntent = readVoiceModeIntent(said);
+      if (modeIntent) {
+        if (modeIntent === "status") {
+          await telegram.sendText(
+            chatId,
+            copy.voiceMode.status(await voiceModeOn(chatId)),
+            { markdown: false },
+          );
+          return;
+        }
+        const enabled = modeIntent === "on";
+        if (!(await switchVoiceMode(chatId, telegramUserId, enabled))) {
+          await telegram.sendText(chatId, copy.voiceMode.failed(), {
+            markdown: false,
+          });
+          return;
+        }
+        await telegram.sendText(
+          chatId,
+          enabled ? copy.voiceMode.on() : copy.voiceMode.off(),
+          { markdown: false },
+        );
+        return;
+      }
       // A voice request is answered on the chat path: the words are a request for a recording, not
       // a task for the tool router, and routing them was how a failed turn got spoken out loud.
       const asked = wantsVoice(said);
+      const voiceOn = await voiceModeOn(chatId);
       const reply = await withTyping(
         chatId,
         () =>
@@ -1101,12 +1303,13 @@ export function createHandler(
             chatId,
             telegramUserId,
             said,
-            asked ? { executionMode: "chat" } : {},
+            { ...(asked ? { executionMode: "chat" as const } : {}), voiceTurn: voiceOn },
           ),
       );
-      // He asked for a voice, so the answer he already got is also spoken. The words are the same
-      // words: this adds the recording, it does not produce a second answer.
-      if (asked) await sendSpoken(chatId, link, reply);
+      // He asked for a voice, or the mode is on: either way the answer he already got is also
+      // spoken. The words are the same words; this adds the recording, it does not produce a
+      // second answer.
+      if (asked || voiceOn) await sendSpoken(chatId, link, reply?.text ?? null);
     }
   }
 
@@ -1288,18 +1491,6 @@ export function createHandler(
     );
   }
 
-  function renderCallback(request: Request): Response {
-    const url = new URL(request.url);
-    const secret = (url.searchParams.get("t") ?? "").trim();
-    return new Response(
-      renderCallbackPage({
-        secret,
-        completeUrl: `${config.publicBaseUrl}/link/complete`,
-      }),
-      { status: 200, headers: HTML_HEADERS },
-    );
-  }
-
   /**
    * A message a background job finished.
    *
@@ -1410,7 +1601,13 @@ export function createHandler(
       });
     }
     if (method === "GET" && path === "/link/callback") {
-      return renderCallback(request);
+      // A page never leaves a function: the site owns the page, the function only carries the token
+      // to it. This route used to render HTML from here, which meant the completion URL on that page
+      // pointed back at the function base instead of the site.
+      return new Response(null, {
+        status: 302,
+        headers: { Location: `https://solina.suly.cloud/link/callback${url.search}` },
+      });
     }
     if (method === "POST" && path === "/link/complete") {
       return await completeLink(request);

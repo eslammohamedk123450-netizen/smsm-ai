@@ -89,7 +89,9 @@ export interface Speaker {
  * bot instead of the assistant of the person it is talking to.
  */
 export function identityAnswer(profile: CompanyProfile = COMPANY_PROFILE): string {
-  return `أنا ${profile.agentName}، مساعدتك الشخصية. أنا هنا عشان أساعدك إنت في اللي تحتاجه: الكتابة والبحث والتحليل والبرمجة والملفات، وبنفّذ المهام بنفسي على تليجرام والموقع.`;
+  // Only reached when he asked who she is. The list of surfaces is not part of it: a friend asked
+  // "who are you" does not answer with her address.
+  return `أنا ${profile.agentName}، مساعدتك الشخصية.`;
 }
 
 /** "Whose assistant are you?" The company is named as who made it, never as who it belongs to. */
@@ -99,7 +101,9 @@ export function assistantAnswer(profile: CompanyProfile = COMPANY_PROFILE): stri
 
 /** Who made it, when that is the question. */
 export function creatorAnswer(profile: CompanyProfile = COMPANY_PROFILE): string {
-  return `اتعملت في ${profile.companyName}، والمؤسس ${firstNameOf(profile.founderName)}. الشركة بدأت سنة ${profile.founded}.`;
+  // His full name, not the first word of it: "who made you" is the one question whose answer is the
+  // person, and a persona pass that shortened it to «إسلام» dropped the name he put in his product.
+  return `اتعملت في ${profile.companyName}، والمؤسس ${profile.founderName}. الشركة بدأت سنة ${profile.founded}.`;
 }
 
 /**
@@ -111,7 +115,9 @@ export function creatorAnswer(profile: CompanyProfile = COMPANY_PROFILE): string
  * more is there when he asks for it.
  */
 export function companyAnswer(profile: CompanyProfile = COMPANY_PROFILE): string {
-  return `${profile.companyName} شركة اتأسست سنة ${profile.founded}، ومؤسسها ${firstNameOf(profile.founderName)}. لو عايز تعرف حاجة محددة عن خدماتها أو منتجاتها، اسألني عنها وأنا أقولها.`;
+  // Two names, not three: «إسلام محمد» identifies him, and the third name plus the services is the
+  // card read aloud that this answer exists to avoid.
+  return `${profile.companyName} شركة اتأسست سنة ${profile.founded}، ومؤسسها ${firstTwoNamesOf(profile.founderName)}. لو عايز تعرف حاجة محددة عن خدماتها أو منتجاتها، اسألني عنها وأنا أقولها.`;
 }
 
 /** The site link, when it is asked for. */
@@ -126,7 +132,9 @@ export function productAnswer(question: string, profile: CompanyProfile = COMPAN
   if (!product) return null;
   if (!product.what) return `${product.name} من منتجات ${profile.companyName}.`;
   if (product.unpublished) return `${product.name}: ${product.what} لسه مش منشور، فمفيش تفاصيل أكتر عنه متاحة دلوقتي.`;
-  if (product.name === profile.agentName) return `${product.name} هو المساعد اللي بتكلمه على تليجرام والموقع: ${product.what}`;
+  // Only reached when he asked about her by name. The surfaces are not part of the answer to a
+  // question he did not ask, and naming them unprompted reads as an introduction he did not want.
+  if (product.name === profile.agentName) return `${product.name}: ${product.what}`;
   return `${product.name}: ${product.what}`;
 }
 
@@ -150,6 +158,11 @@ export function ownerAnswer(profile: CompanyProfile = COMPANY_PROFILE, speaker: 
 }
 
 /** The first name and nothing else: a person is called by one name, not by his record. */
+function firstTwoNamesOf(fullName: string): string {
+  const parts = fullName.trim().split(/\s+/).filter((part) => part.length > 0);
+  return parts.slice(0, 2).join(" ") || fullName.trim();
+}
+
 function firstNameOf(fullName: string): string {
   const first = fullName.trim().split(/\s+/)[0] ?? "";
   return first || fullName.trim();

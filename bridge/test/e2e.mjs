@@ -195,7 +195,11 @@ const outsideResult = await waitFor(async () => {
   const { data } = await api(`/v1/jobs/${outside.id}`);
   return ["done", "error", "denied", "blocked"].includes(data.job.status) ? data.job : null;
 }, { label: "outside-roots result" });
-check("a path outside the allowed folders is refused by the bridge", outsideResult.status === "error", JSON.stringify(outsideResult.result));
+// Refused at the decision layer, so the status is "blocked" and no approval card was ever sent:
+// the bridge never asks a person about a folder it will never read.
+check("a path outside the allowed folders is refused by the bridge",
+  outsideResult.status === "blocked" && /برّه الأماكن/.test(String(outsideResult.result?.error ?? "")),
+  JSON.stringify(outsideResult.result));
 
 const secret = (await api("/v1/agent/run", {
   method: "POST",

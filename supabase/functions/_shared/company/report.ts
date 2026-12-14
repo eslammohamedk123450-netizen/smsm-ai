@@ -126,8 +126,8 @@ export function deskLine(desk: DayBook["orders"][number]["desks"][number], withW
     // unblock it instead, which in that case is asking the reviewer.
     const named = (desk.reviewCodes ?? []).length > 0;
     return named
-      ? `${who}: ${head} — المراجع قال: ${reason}`
-      : `${who}: ${head} — المراجع قال: ${reason} (ومحددش المطلوب، فمحتاج تسأله إيه الناقص)`;
+      ? `${who}: ${head} — المراجع: ${reason}`
+      : `${who}: ${head} — المراجع: ${reason} (ومحددش المطلوب، فمحتاج تسأله إيه الناقص)`;
   }
   const work = withWork ? firstLine(desk.did, 140) : "";
   return work ? `${who}: ${head} — ${work}` : `${who}: ${head}`;
@@ -157,10 +157,16 @@ function compose(day: DayBook, withWork: boolean, spend?: SpendState): string {
   if (day.idleDesks.length) {
     lines.push("", `أقسام مفيش لها شغل النهاردة: ${day.idleDesks.map((desk) => desk.name).join("، ")}.`);
   }
-  const waiting = day.orders.filter((order) => order.status === "triage");
+  const waiting = day.orders.filter((order) => order.status === "triage" || order.openQuestion);
   if (waiting.length) {
     lines.push("", "محتاج قرارك:");
-    for (const order of waiting) lines.push(`- ${clean(order.objective)} — ${clean(order.managerNote)}`);
+    // The manager's own question when he asked one: it says what is missing, and
+    // it is the sentence the answer goes to. The routing note is only the
+    // fallback for an order that has no thread.
+    for (const order of waiting) {
+      const said = clean(order.openQuestion ?? "") || clean(order.managerNote);
+      lines.push(`- ${clean(order.objective)} — ${said}`);
+    }
   }
   const capped = capNote(spend);
   if (capped) lines.push("", capped);

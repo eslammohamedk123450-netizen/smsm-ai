@@ -70,7 +70,10 @@ Deno.test("a recording becomes the words that were said", async () => {
   assertEquals(seen[0].url, "https://api.groq.com/openai/v1/audio/transcriptions");
   assertEquals(seen[0].auth, "Bearer k-123");
   assertEquals(seen[0].body, "form");
-  assertEquals(vault.calls[0], "suly_service_vault_use_secret");
+  // The keys are listed first (the distributor needs to see them all to rank them), and the one it
+  // chooses is the one spent.
+  assertEquals(vault.calls.includes("suly_service_vault_list"), true);
+  assertEquals(vault.calls.includes("suly_service_vault_use_secret"), true);
 });
 
 Deno.test("no key means no request and one sentence, not a provider name", async () => {
@@ -169,5 +172,5 @@ Deno.test("no bytes never reaches the vault", async () => {
   });
 
   assertEquals(heard.ok, false);
-  assertEquals(vault.calls.length, 0);
+  assertEquals(vault.calls.includes("suly_service_vault_use_secret"), false);
 });

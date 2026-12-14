@@ -158,13 +158,13 @@ export function reviewCompanyWork(input: {
     return {
       verdict: "approve",
       findings,
-      line: `${company.reviewer.name} قريت التسليم، ومفيش حاجة توقفه.`,
+      line: `${company.reviewer.name}: التسليم عدّى، ومفيش حاجة توقفه.`,
     };
   }
 
   return {
     verdict: "revise",
     findings,
-    line: `${company.reviewer.name} وقفت التسليم: ${findings[0].note}`,
+    line: `${company.reviewer.name}: التسليم موقوف، والسبب: ${findings[0].note}`,
   };
 }

@@ -6,6 +6,7 @@ import {
   createComposioConnectLink,
   disconnectComposioAccount,
   isComposioAccountActive,
+  pickToolkitConnection,
   listComposioAccounts,
   parseComposioToolkit,
   publicAccountSummary,
@@ -74,10 +75,10 @@ async function handleCompositoIntegrationRequest(req: Request): Promise<Response
       for (const key of Object.keys(COMPOSIO_TOOLKITS) as (keyof typeof COMPOSIO_TOOLKITS)[]) {
         // GitHub's state is not the vendor's to report: the page reads it from github-connect.
         if (COMPOSIO_RETIRED_TOOLKITS.has(key)) continue;
-        const match = accounts
-          .filter((account) => String(asRecord(account.toolkit).slug ?? account.appName ?? "").toLowerCase() === COMPOSIO_TOOLKITS[key].slug)
-          .sort((a, b) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")))[0] ?? null;
-        byToolkit[key] = match ? { ...publicAccountSummary(match), connected: isComposioAccountActive(match) } : { connected: false };
+        // The same rule the catalog and the turn's connection block use, so the page cannot say
+        // "not connected" about an account the skills are already running on.
+        const picked = pickToolkitConnection(accounts, key);
+        byToolkit[key] = picked.row ? { ...publicAccountSummary(picked.row), connected: picked.connected } : { connected: false };
       }
       return jsonResponse({ action, user_id: user.id, service_ready: true, toolkits: byToolkit });
     }

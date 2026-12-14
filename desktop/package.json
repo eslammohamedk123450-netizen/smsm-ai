@@ -1,0 +1,88 @@
+{
+  "name": "solina-desktop",
+  "productName": "Solina",
+  "version": "0.1.0",
+  "description": "Solina on your computer: one window, the chat, and the machine connected.",
+  "main": "main.js",
+  "author": "Suly Technologies",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "sync:bridge": "node scripts/sync-bridge.mjs",
+    "start": "npm run sync:bridge && electron .",
+    "dist": "npm run sync:bridge && electron-builder --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "cloud.suly.solina",
+    "productName": "Solina",
+    "artifactName": "Solina-${version}-${os}-${arch}.${ext}",
+    "files": [
+      "main.js",
+      "preload.js",
+      "shell/**"
+    ],
+    "extraResources": [
+      {
+        "from": "bridge",
+        "to": "bridge",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Solina"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.productivity",
+      "identity": null
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "Utility",
+      "maintainer": "Suly Technologies"
+    }
+  },
+  "homepage": "https://solina.suly.cloud",
+  "desktopName": "solina.desktop"
+}

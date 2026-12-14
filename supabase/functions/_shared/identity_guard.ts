@@ -1,0 +1,75 @@
+/**
+ * She does not introduce herself unless she is asked.
+ *
+ * A prompt rule is not a guarantee. On 13 Dec he asked her something ordinary and got
+ * «سولينا هو المساعد اللي بتتكلموا على تليجرام وموقع وتطبيق» - an introduction he did not ask for, and
+ * a list of where she lives. He called it nonsense, and he was right: a friend does not re-introduce
+ * herself every time you ask her a question.
+ *
+ * So this guard runs at the exit, on every door, and removes two things only:
+ * - an opening sentence that introduces her or says her name;
+ * - a sentence that lists her surfaces (Telegram, the site, the app) when he did not ask.
+ *
+ * It stays narrow on purpose: nothing else is touched, no answer is shortened beyond those sentences,
+ * and when he does ask who she is, the guard does nothing at all.
+ */
+
+/** Questions that genuinely ask about her, where an introduction is the answer. */
+const ASKS_ABOUT_HER = /(انتي مين|إنتي مين|انتى مين|مين إنتي|مين انتي|اسمك ايه|اسمك إيه|اسمك اي|مين سولينا|سولينا مين|بتشتغلي فين|بتشتغل فين|انتي ايه|إنتي إيه|عرفيني بنفسك)/u;
+
+/** An opening that performs an identity instead of answering. */
+const SELF_INTRODUCTION = /^\s*(أنا|انا)\s+(سولينا|سولي)(?![\p{L}])/u;
+
+/** Sentences that announce where she lives rather than answering. */
+const SURFACES_LIST = /(تليجرام\s+و(الموقع|موقع|التطبيق))|((الموقع|التطبيق)\s+و(تليجرام|التطبيق|الموقع))|على\s+تليجرام\s+و|بتكلمه\s+على|بتتكلموا\s+على/u;
+
+/** His own question, so the guard can tell "asked" from "not asked". */
+function asksAboutHer(userText: string): boolean {
+  return ASKS_ABOUT_HER.test(userText);
+}
+
+/** Split into sentences, keeping the separators out of the result. */
+function sentencesOf(text: string): string[] {
+  return text
+    .split(/(?<=[.!؟?\n])\s+/u)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+}
+
+/**
+ * Remove an unsolicited self-introduction and any unsolicited list of surfaces.
+ *
+ * Only sentences that match the two narrow shapes above are dropped. A sentence that mentions Telegram
+ * because he asked about Telegram is not a surface list, and it survives - the test is whether he
+ * asked about her, not whether the words appear.
+ */
+export function stripUnsolicitedIdentity(reply: string, userText: string): string {
+  if (!reply) return reply;
+  if (asksAboutHer(userText)) return reply;
+
+  const sentences = sentencesOf(reply);
+  if (sentences.length === 0) return reply;
+
+  const kept: string[] = [];
+  for (let index = 0; index < sentences.length; index += 1) {
+    const sentence = sentences[index];
+    // The opening sentence is the only one treated as an introduction; later sentences are judged
+    // only for a surface list, so an answer that later says "التفاصيل على الموقع" is not touched
+    // unless it is naming where SHE lives.
+    const isOpening = index === 0 || kept.length === 0;
+    const introduces = isOpening && SELF_INTRODUCTION.test(sentence);
+    const namesSurfaces = SURFACES_LIST.test(sentence);
+    if (introduces || namesSurfaces) continue;
+    kept.push(sentence);
+  }
+
+  // A guard never empties an answer: if everything matched, the reply was nothing but an
+  // introduction, and the caller replaces it rather than sending nothing.
+  return kept.join(" ").trim();
+}
+
+/** True when the reply still opens by introducing her. Used by the tests and by the caller's log. */
+export function opensWithSelfIntroduction(reply: string): boolean {
+  const sentences = sentencesOf(reply);
+  return sentences.length > 0 && SELF_INTRODUCTION.test(sentences[0]);
+}

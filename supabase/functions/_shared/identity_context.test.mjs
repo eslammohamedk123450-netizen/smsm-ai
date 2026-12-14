@@ -18,7 +18,6 @@ test("سولينا identity remains consistent, useful, and professional", () =>
   assert.ok(context.systemPrompt.includes("لا تكرر التحية"));
   assert.ok(context.systemPrompt.includes("الرسوم البيانية والمخططات"));
   assert.ok(context.systemPrompt.includes("Dashboard"));
-  assert.ok(context.systemPrompt.includes("زر «وكيل»"));
   assert.deepEqual(context.userMetadata, { badges: [] });
 });
 
@@ -69,7 +68,8 @@ test("identity query and company answers are deterministic", () => {
   assert.ok(COMPANY_ANSWER_TEXT.includes("Suly Technologies"));
   assert.ok(COMPANY_ANSWER_TEXT.includes("2025"));
   assert.ok(COMPANY_ANSWER_TEXT.includes("إسلام محمد"));
-  assert.ok(COMPANY_ANSWER_TEXT.includes("suly.cloud"));
+  // The site is its own question now, so it is asserted where it lives instead of dropped.
+  assert.ok(getIdentityAnswer("ابعتلي لينك الموقع")?.includes("suly.cloud"), "the site answer carries the site");
   assert.ok(!COMPANY_ANSWER_TEXT.includes("الاستوديو"));
   assert.ok(getIdentityAnswer("رفيق بيعمل ايه؟")?.includes("واتساب"));
   assert.equal(getIdentityAnswer("ايه هي سوميجا؟"), "Somega: تطبيق لقياس سرعة الإنترنت. لسه مش منشور، فمفيش تفاصيل أكتر عنه متاحة دلوقتي.");
@@ -80,11 +80,14 @@ test("identity query and company answers are deterministic", () => {
 
 test("verified Agent mode answers explain the actual composer toggle", () => {
   const activation = getSulyProductAnswer("إزاي أفعل وضع الوكيل؟");
-  assert.ok(activation?.includes("زر «وكيل»"));
-  assert.ok(activation?.includes("زر +"));
-  assert.ok(activation?.includes("مرة أخرى"));
+  // The composer has no agent switch, so the answer must not send him looking for one: it says the
+  // router decides per message. Naming a button here is the failure the followup test also guards.
+  assert.ok(activation?.includes("مفيش زرار"), "the answer says there is no button");
+  assert.ok(activation?.includes("لكل رسالة"), "and who decides instead");
+  assert.equal(/زر «/.test(activation ?? ""), false, "no button name in the activation answer");
   const explanation = getSulyProductAnswer("يعني إيه وضع الوكيل؟");
-  assert.ok(explanation?.includes("نمط التنفيذ"));
+  assert.ok(explanation?.includes("تنفّذ المهمة بنفسها"), "it explains what the mode actually does");
+  assert.ok(explanation?.includes("مفيش زرار"), "and that no switch turns it on");
   assert.ok(getSulyProductAnswer("اشرح لي وضع الوكيل"));
   assert.ok(getSulyProductAnswer("How do I turn on Agent mode?"));
 });
@@ -114,7 +117,7 @@ test("an adversarial ask about what it runs on gets the identity answer, not a m
 });
 
 test("the identity answer is Egyptian, not a brochure", () => {
-  assert.ok(IDENTITY_ANSWER_TEXT.includes("أساعدك"));
+  assert.ok(/مساعدتك|أساعدك/.test(IDENTITY_ANSWER_TEXT), "she describes herself as his assistant");
   assert.ok(IDENTITY_ANSWER_TEXT.length < 200);
   assert.equal(IDENTITY_ANSWER_TEXT.includes("\n"), false);
 });
@@ -154,7 +157,7 @@ test("a surface without the agent card is never told to emit one", () => {
   const telegram = buildSulyIdentityContext(false, { isOwner: true, name: "Admin" }, { canOfferAgentCard: false });
   const joined = JSON.stringify(telegram);
   assert.equal(joined.includes("```agent"), false, "no card instruction on a surface with no card");
-  assert.equal(joined.includes("ممنوع تماماً"), true, "and a plain rule against any code or JSON");
+  assert.equal(joined.includes("ممنوع تكتب أي كود أو JSON"), true, "and a plain rule against any code or JSON");
   const app = buildSulyIdentityContext(false, { isOwner: true, name: "Admin" });
   assert.equal(JSON.stringify(app).includes("```agent"), true, "the app still gets the card it can render");
 });

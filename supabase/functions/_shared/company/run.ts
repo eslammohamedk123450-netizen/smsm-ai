@@ -19,11 +19,12 @@ import { runTeamTask } from "../agent_team/team_run.ts";
 import type { JoinInput, MemberRunInput } from "../agent_team/team_run.ts";
 import type { Conflict, JoinedResult, MemberOutcome } from "../agent_team/types.ts";
 import type { TeamBoard } from "../agent_team/board.ts";
+import { managerOnHold, orderObjective } from "./conversation.ts";
 import { reviewCompanyWork } from "./review_gate.ts";
 import { CompanyInputError } from "./roster.ts";
 import { routeCompanyTask } from "./routing.ts";
 import { companyTeamFor } from "./team.ts";
-import type { Company, CompanyTaskResult, CompanyTaskStatus, DepartmentKey, DepartmentWork, RouteDecision, Stage } from "./types.ts";
+import type { Company, CompanyTaskResult, CompanyTaskStatus, DepartmentKey, DepartmentWork, OrderThread, RouteDecision, Stage } from "./types.ts";
 
 export type CompanyRunDeps = {
   /** Where the run records who did what. A memory board in tests, the team board in production. */
@@ -64,6 +65,12 @@ export type CloseInput = {
   stages: Stage[];
   /** True when the run itself broke, not when a department came back thin. */
   runFailed: boolean;
+  /** The conversation this order already carries, if it had one. */
+  thread?: OrderThread;
+  /** What he added while talking to the manager. */
+  notes?: string[];
+  /** Why the previous version came back. Carried on the closed order. */
+  revisionContext?: string;
   at: () => string;
 };
 
@@ -106,7 +113,7 @@ export function closeCompanyTask(input: CloseInput): CompanyTaskResult {
     ? [deliverable, "", review.line].join("\n")
     : [
         status === "held" ? "الشغل مش هيتسلم كده." : "الشغل وقف قبل ما يخلص.",
-        `${company.reviewer.name} وقفته، والسبب:`,
+        `التسليم اتوقف عند ${company.reviewer.name}، والسبب:`,
         ...review.findings.map((finding) => `- ${finding.note}`),
         "",
         "الشغل اللي وصل:",
@@ -115,6 +122,13 @@ export function closeCompanyTask(input: CloseInput): CompanyTaskResult {
 
   const caveats = [joined.caveat, status === "held" ? "التسليم موقوف لحد ما التعديل يتم." : null]
     .filter((line): line is string => Boolean(line));
+
+  // A held order is a question, not a dead end: the manager asks him what to
+  // change, on the order, quoting the reviewer's sentence. The thread travels
+  // with the order, so answering it late picks up the same work.
+  const thread = status === "held"
+    ? managerOnHold({ company, thread: input.thread, reviewerLine: review.line, at: input.at() })
+    : input.thread;
 
   return {
     id: input.taskId,
@@ -128,6 +142,9 @@ export function closeCompanyTask(input: CloseInput): CompanyTaskResult {
     review,
     caveat: caveats.length ? caveats.join(" ") : null,
     budget: input.budget,
+    ...(thread ? { thread } : {}),
+    ...(input.notes && input.notes.length ? { notes: input.notes } : {}),
+    ...(input.revisionContext ? { revisionContext: input.revisionContext } : {}),
   };
 }
 
@@ -146,6 +163,12 @@ export async function runCompanyTask(input: {
   objective: string;
   userId: string;
   taskId?: string;
+  /** What he added in the thread. Briefed to the desks, never written over the objective. */
+  notes?: string[];
+  /** The conversation on the order, carried through to what he reads. */
+  thread?: OrderThread;
+  /** Why the previous version came back, so the desks revise rather than restart. */
+  revisionContext?: string;
   deps: CompanyRunDeps;
 }): Promise<CompanyTaskResult> {
   const { company, deps } = input;
@@ -154,7 +177,13 @@ export async function runCompanyTask(input: {
 
   const at = deps.now ?? (() => new Date().toISOString());
   const taskId = input.taskId ?? `task_${Math.random().toString(16).slice(2, 10)}`;
-  const route = routeCompanyTask(company, objective);
+  // Routing and the briefs read the order as it now stands - his words plus what
+  // he told the manager - while the row keeps the objective he typed.
+  const brief = [
+    orderObjective(objective, input.notes),
+    input.revisionContext ? `\nالنسخة اللي قبل دي اترفضت، عدّل عليها متبدأش من الأول: ${input.revisionContext}` : "",
+  ].join("");
+  const route = routeCompanyTask(company, brief);
   const stages: Stage[] = [routedStage(company, route, at())];
 
   if (route.triage) {
@@ -168,17 +197,20 @@ export async function runCompanyTask(input: {
       work: [],
       answer: [
         `${company.manager.name} خد المهمة بدل ما قسم يخمّن.`,
-        "حدد القسم اللي المفروض يمسكها، أو اكتب المهمة بشكل أوضح وأنا أبعتاها.",
+        "حدد القسم اللي المفروض يمسكها، أو اكتب المهمة بشكل أوضح وأنا أبعتها.",
       ].join("\n"),
       review: null,
       caveat: "المهمة مستنية قرار المدير، ومحدش اشتغل عليها.",
       budget: { total: 0, spent: 0, remaining: 0 },
+      ...(input.thread ? { thread: input.thread } : {}),
+      ...(input.notes && input.notes.length ? { notes: input.notes } : {}),
+      ...(input.revisionContext ? { revisionContext: input.revisionContext } : {}),
     };
   }
 
   const team = companyTeamFor(company, {
     departmentKeys: route.departmentKeys,
-    objective,
+    objective: brief,
     userId: input.userId,
   });
   const budget = new TeamBudget({ totalCalls: team.budgetCalls, memberCount: route.departmentKeys.length });
@@ -189,7 +221,7 @@ export async function runCompanyTask(input: {
   const run = await runTeamTask({
     runId: `${taskId}`,
     team,
-    task: objective,
+    task: brief,
     deps: { board: deps.board, budget, runMember: deps.runMember, join: deps.join },
   });
 
@@ -217,6 +249,9 @@ export async function runCompanyTask(input: {
     budget: run.budget,
     stages,
     runFailed: run.status === "failed",
+    ...(input.thread ? { thread: input.thread } : {}),
+    ...(input.notes && input.notes.length ? { notes: input.notes } : {}),
+    ...(input.revisionContext ? { revisionContext: input.revisionContext } : {}),
     at,
   });
 }

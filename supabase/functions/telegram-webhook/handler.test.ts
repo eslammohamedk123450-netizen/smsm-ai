@@ -14,6 +14,11 @@ import {
 } from "./test_support.ts";
 import { OWNED_SENTENCES, PRESSURE_ANSWER } from "../_shared/turn_failure.ts";
 import { NO_TOOL_WORDS } from "../_shared/tool_need.ts";
+import {
+  CONNECTOR_DONE_WORDS,
+  CONNECTOR_NOT_RUN_WORDS,
+  CONNECTOR_UNKNOWN_WORDS,
+} from "./connector-approval.ts";
 
 const USER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const GOOD_TOKEN = "good-user-token";
@@ -35,6 +40,12 @@ function makeHarness(options: {
   answer?: string;
   /** Bytes our own bucket returns for an object URL; null = the object is not there. */
   storage?: Uint8Array | null;
+  /** What the speech-to-text provider says was said in a recording. */
+  transcript?: string;
+  /** True when the transcription itself fails, so the recording cannot be heard. */
+  transcriptionFails?: boolean;
+  /** True when the mode cannot be written, so the chat has to be told the switch did not happen. */
+  voiceModeFails?: boolean;
 } = {}) {
   const clock = { value: 1_800_000_000_000 };
   const now = options.now ?? (() => clock.value);
@@ -52,6 +63,9 @@ function makeHarness(options: {
   const config = readConfig((key) => env[key]);
 
   const store = new MemoryStore(now);
+  if (options.voiceModeFails) {
+    store.setVoiceMode = () => Promise.reject(new Error("voice mode write failed"));
+  }
   const telegram = new FakeTelegram();
   const routerCalls: RouterCall[] = [];
   const otherCalls: string[] = [];
@@ -124,6 +138,23 @@ function makeHarness(options: {
     if (url.endsWith("/rest/v1/rpc/suly_service_vault_use_secret")) {
       return Promise.resolve(
         new Response(JSON.stringify("speech-key"), { status: 200 }),
+      );
+    }
+    if (url === "https://api.groq.com/openai/v1/audio/transcriptions") {
+      if (options.transcriptionFails) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ error: "unavailable" }), { status: 503 }),
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            text: options.transcript ?? "أنا زهقان من الشغل النهاردة وعايز أفضفض",
+            language: "ar",
+            duration: 4.2,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
       );
     }
     if (url === "https://api.sws.speechify.com/v1/audio/speech") {
@@ -212,10 +243,20 @@ function makeHarness(options: {
     return issued.secret;
   }
 
+  /** The transcript the chat keeps for the conversation it is in. */
+  async function storedUserMessages(): Promise<string[]> {
+    const conversationId = await store.getConversationId(CHAT_ID);
+    if (!conversationId) return [];
+    return (await store.recentMessages(conversationId, 50))
+      .filter((row) => row.role === "user")
+      .map((row) => row.content);
+  }
+
   return {
     handler,
     config,
     store,
+    storedUserMessages,
     telegram,
     routerCalls,
     otherCalls,
@@ -1202,6 +1243,53 @@ Deno.test("pressing موافق sends the same turn back with the approval bound 
   assertEquals(call.body.connector_confirm_object, "object-ref-1");
 });
 
+Deno.test("the card says done only when the router says the step completed", async () => {
+  const harness = makeHarness({
+    router: () => new Response(JSON.stringify({
+      response: { choices: [{ message: { content: "اتبعت." } }] },
+      connector_status: "executed",
+    }), { status: 200 }),
+  });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  approvalRow(harness);
+  await harness.webhook(callbackUpdate(`cap:yes:${APPROVAL_ID}`));
+  assertEquals(harness.telegram.edits.at(-1)?.text, CONNECTOR_DONE_WORDS);
+});
+
+Deno.test("a press the router says did not run is not stamped as done", async () => {
+  const harness = makeHarness({
+    router: () => new Response(JSON.stringify({
+      response: { choices: [{ message: { content: "الطلب ده خلص." } }] },
+      connector_status: "not_executed",
+    }), { status: 200 }),
+  });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  approvalRow(harness);
+  await harness.webhook(callbackUpdate(`cap:yes:${APPROVAL_ID}`));
+  const claimed = harness.telegram.edits.filter((edit) => edit.text.includes("اتنفّذ"));
+  assertEquals(claimed.length, 0, `the card claimed it ran: ${JSON.stringify(claimed)}`);
+  assertEquals(harness.telegram.edits.at(-1)?.text, CONNECTOR_NOT_RUN_WORDS);
+});
+
+Deno.test("a refused press says the write did not happen instead of saying it ran", async () => {
+  const harness = makeHarness({
+    router: () => new Response(JSON.stringify({
+      error: "الطلب ده خلص",
+      code: "request_id_conflict",
+    }), { status: 409 }),
+  });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  approvalRow(harness);
+  await harness.webhook(callbackUpdate(`cap:yes:${APPROVAL_ID}`));
+  const claimed = harness.telegram.edits.filter((edit) => edit.text.includes("اتنفّذ"));
+  assertEquals(claimed.length, 0, `the card claimed it ran after a 409: ${JSON.stringify(claimed)}`);
+  // The router said nothing about the step, so the card says unknown rather than either verdict.
+  assertEquals(harness.telegram.edits.at(-1)?.text, CONNECTOR_UNKNOWN_WORDS);
+});
+
 Deno.test("pressing لأ writes nothing at all", async () => {
   const harness = makeHarness();
   const secret = await harness.startLinking();
@@ -1309,4 +1397,216 @@ Deno.test("a delivery into someone else's chat is refused", async () => {
   }, "service-role-key"));
   assertEquals(response.status, 403);
   assertEquals(harness.telegram.sent.length, before);
+});
+
+
+// ---------------------------------------------------------------------------
+// Voice mode
+// ---------------------------------------------------------------------------
+
+const RECORDING_FILE = "voice-file-1";
+const TRANSCRIPT = "أنا زهقان من الشغل النهاردة وعايز أفضفض";
+
+/** A recording as Telegram sends it: the bytes are fetched, then heard. */
+async function sendRecording(
+  harness: ReturnType<typeof makeHarness>,
+  options: { updateId?: number; text?: string } = {},
+): Promise<void> {
+  harness.telegram.downloads.set(
+    RECORDING_FILE,
+    new Uint8Array([79, 103, 103, 83, 1, 2, 3]),
+  );
+  await harness.webhook(
+    telegramUpdate({
+      updateId: options.updateId ?? 90,
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+      ...(options.text !== undefined ? { text: options.text } : {}),
+      voice: { fileId: RECORDING_FILE },
+    }),
+  );
+}
+
+async function linkedHarness(
+  options: Parameters<typeof makeHarness>[0] = {},
+): Promise<ReturnType<typeof makeHarness>> {
+  const harness = makeHarness(options);
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.sent.length = 0;
+  return harness;
+}
+
+Deno.test("a recording is heard, answered in voice, and the mode is on from then on", async () => {
+  const harness = await linkedHarness();
+
+  await sendRecording(harness);
+
+  assertEquals(harness.routerCalls.length, 1, "the words reach the agent");
+  const messages = harness.routerCalls[0].body.messages as {
+    role: string;
+    content: string;
+  }[];
+  const spoken = messages.at(-1)?.content ?? "";
+  assertIncludes(spoken, TRANSCRIPT, "the agent is given what he said");
+  assertIncludes(spoken, "[رسالة صوتية", "and that it came as a recording");
+  assertEquals(
+    harness.routerCalls[0].body.voice_turn,
+    true,
+    "the router is told the turn is spoken",
+  );
+
+  assertEquals(
+    harness.telegram.voices.length,
+    1,
+    "the answer comes back as a recording, without him asking for one",
+  );
+  const said = harness.telegram.sent.map((message) => message.text).join("\n");
+  assertIncludes(said, copy.voiceMode.started(), "the mode is announced once");
+  assertIncludes(said, "ده رد الوكيل.", "and the words are there to read too");
+
+  assertEquals(await harness.store.getVoiceMode(CHAT_ID), true, "the mode stays on");
+  const stored = await harness.storedUserMessages();
+  assertEquals(
+    stored.at(-1),
+    TRANSCRIPT,
+    "the thread keeps his words, not our marker",
+  );
+});
+
+Deno.test("in the mode a typed message is answered by voice too", async () => {
+  const harness = await linkedHarness();
+
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 91,
+      text: "/voice on",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+  assertEquals(harness.telegram.lastText, copy.voiceMode.on());
+  assertEquals(harness.routerCalls.length, 0, "the switch costs no model call");
+  harness.telegram.sent.length = 0;
+
+  await harness.webhook(
+    telegramUpdate({
+      updateId: 92,
+      text: "ازيك النهاردة",
+      chatId: CHAT_ID,
+      userId: TELEGRAM_USER_ID,
+    }),
+  );
+
+  assertEquals(harness.routerCalls.length, 1);
+  assertEquals(harness.routerCalls[0].body.voice_turn, true);
+  assertEquals(harness.telegram.voices.length, 1, "a typed turn is spoken in the mode");
+});
+
+Deno.test("/voice off stops the spoken answer for typing, and a recording still speaks", async () => {
+  const harness = await linkedHarness();
+  await harness.webhook(
+    telegramUpdate({ updateId: 93, text: "/voice on", chatId: CHAT_ID, userId: TELEGRAM_USER_ID }),
+  );
+  await harness.webhook(
+    telegramUpdate({ updateId: 94, text: "/voice off", chatId: CHAT_ID, userId: TELEGRAM_USER_ID }),
+  );
+  assertEquals(harness.telegram.lastText, copy.voiceMode.off());
+  harness.telegram.sent.length = 0;
+
+  await harness.webhook(
+    telegramUpdate({ updateId: 95, text: "قوللي حاجة", chatId: CHAT_ID, userId: TELEGRAM_USER_ID }),
+  );
+  assertEquals(harness.telegram.voices.length, 0, "no recording when the mode is off");
+  assertEquals(harness.routerCalls[0].body.voice_turn, undefined);
+
+  // A recording is the door back in: he spoke, so she speaks back.
+  await sendRecording(harness, { updateId: 96 });
+  assertEquals(harness.telegram.voices.length, 1);
+  assertEquals(await harness.store.getVoiceMode(CHAT_ID), true);
+});
+
+Deno.test("«وضع الصوت» switches the mode, and a remark about it reaches the model", async () => {
+  const harness = await linkedHarness();
+
+  await harness.webhook(
+    telegramUpdate({ updateId: 97, text: "وضع الصوت", chatId: CHAT_ID, userId: TELEGRAM_USER_ID }),
+  );
+  assertEquals(harness.telegram.lastText, copy.voiceMode.on());
+  assertEquals(harness.routerCalls.length, 0);
+  assertEquals(await harness.store.getVoiceMode(CHAT_ID), true);
+
+  // A fresh chat, so the remark is tested with the mode off.
+  const other = await linkedHarness();
+  await other.webhook(
+    telegramUpdate({ updateId: 98, text: "وضع الصوت وحش", chatId: CHAT_ID, userId: TELEGRAM_USER_ID }),
+  );
+  assertEquals(other.routerCalls.length, 1, "a complaint is a message to answer");
+  assertEquals(await other.store.getVoiceMode(CHAT_ID), false, "and it switches nothing");
+});
+
+Deno.test("/voice reports the state and changes nothing", async () => {
+  const harness = await linkedHarness();
+
+  await harness.webhook(
+    telegramUpdate({ updateId: 99, text: "/voice", chatId: CHAT_ID, userId: TELEGRAM_USER_ID }),
+  );
+  assertEquals(harness.telegram.lastText, copy.voiceMode.status(false));
+  assertEquals(harness.routerCalls.length, 0);
+  assertEquals(await harness.store.getVoiceMode(CHAT_ID), false);
+});
+
+Deno.test("a recording that cannot be heard switches nothing and says one sentence", async () => {
+  const harness = await linkedHarness({ transcriptionFails: true });
+
+  await sendRecording(harness, { updateId: 100 });
+
+  assertEquals(harness.routerCalls.length, 0, "nothing empty is sent to the agent");
+  assertEquals(harness.telegram.voices.length, 0);
+  assertEquals(await harness.store.getVoiceMode(CHAT_ID), false, "the mode is not switched by a failure");
+  const said = harness.telegram.sent.map((message) => message.text).join("\n");
+  assertNotIncludes(said, copy.voiceMode.started());
+  assert(said.trim().length > 0, "he is told, in one sentence, that it was not heard");
+});
+
+Deno.test("a mode that could not be written says so instead of pretending", async () => {
+  const harness = await linkedHarness({ voiceModeFails: true });
+
+  await harness.webhook(
+    telegramUpdate({ updateId: 101, text: "/voice on", chatId: CHAT_ID, userId: TELEGRAM_USER_ID }),
+  );
+
+  assertEquals(harness.telegram.lastText, copy.voiceMode.failed());
+  assertEquals(await harness.store.getVoiceMode(CHAT_ID), false);
+});
+
+Deno.test("a recording still speaks when the mode could not be saved, and nothing is announced", async () => {
+  const harness = await linkedHarness({ voiceModeFails: true });
+
+  await sendRecording(harness, { updateId: 105 });
+
+  const said = harness.telegram.sent.map((message) => message.text).join("\n");
+  assertNotIncludes(said, copy.voiceMode.started(), "a failed switch is not announced as on");
+  assertEquals(
+    harness.telegram.voices.length,
+    1,
+    "he spoke, so she speaks back whether or not the flag was stored",
+  );
+});
+
+Deno.test("the mode survives a new conversation: it belongs to the chat, not the thread", async () => {
+  const harness = await linkedHarness();
+  await harness.webhook(
+    telegramUpdate({ updateId: 102, text: "/voice on", chatId: CHAT_ID, userId: TELEGRAM_USER_ID }),
+  );
+  await harness.webhook(
+    telegramUpdate({ updateId: 103, text: "/new", chatId: CHAT_ID, userId: TELEGRAM_USER_ID }),
+  );
+  harness.telegram.sent.length = 0;
+
+  await harness.webhook(
+    telegramUpdate({ updateId: 104, text: "يلا نكمل", chatId: CHAT_ID, userId: TELEGRAM_USER_ID }),
+  );
+
+  assertEquals(harness.telegram.voices.length, 1, "still spoken after /new");
 });

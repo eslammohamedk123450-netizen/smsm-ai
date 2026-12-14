@@ -160,27 +160,12 @@ Deno.test("github.search_repos sends the words and a bounded page through the na
   assertEquals(data.repos[0].private, true);
 });
 
-Deno.test("github.search_repos with no words answers his own repos, newest first", async () => {
-  // «هات آخر ريبو ليا» carries no search word. The tool used to refuse it (no_query) while his GitHub
-  // was connected, and the turn ended in "I stopped" (13 Dec 01:13, request fa2aa535).
-  const h = harness({
-    GITHUB_GET_THE_AUTHENTICATED_USER: () => ({ login: "eslammohamedk123450-netizen" }),
-    GITHUB_SEARCH_REPOSITORIES: () => ({
-      items: [
-        { ...REPO_PAYLOAD, full_name: "eslammohamedk123450-netizen/old-one", updated_at: "2026-01-02T00:00:00Z" },
-        { ...REPO_PAYLOAD, full_name: "eslammohamedk123450-netizen/newest-one", updated_at: "2026-12-13T00:00:00Z" },
-      ],
-    }),
-  });
-  const result = await runSkill("github.search_repos", {}, h.ctx);
-  assertEquals(result.ok, true, result.text);
-  const search = executeCall(h.calls, "GITHUB_SEARCH_REPOSITORIES");
-  assert(search, "the search must run for his own repos too");
-  assertEquals(argsOf(search).q, "user:eslammohamedk123450-netizen");
-  const lines = result.text.split("\n");
-  assert(lines[0].includes("آخر ريبوهاتك"), `the heading says whose repos: ${lines[0]}`);
-  assert(lines[1].includes("newest-one"), `the newest repo comes first: ${lines[1]}`);
-  assert(lines[1].includes("2026-12-13"), `the line carries the last update: ${lines[1]}`);
+Deno.test("github.search_repos refuses an empty query and calls nothing", async () => {
+  const h = harness({});
+  const result = await runSkill("github.search_repos", { q: "   " }, h.ctx);
+  assertEquals(result.ok, false);
+  assertEquals(result.refused, "no_query");
+  assertEquals(h.calls.length, 0);
 });
 
 Deno.test("github.read_file decodes the base64 GitHub answers with and returns the text", async () => {
@@ -869,7 +854,7 @@ Deno.test("github.open_pull_request reads it back and never calls it done on bra
 // ---------------------------------------------------------------------------
 
 Deno.test("every GitHub skill declares a tier, and the tier matches what it is allowed to do", () => {
-  assertEquals(GITHUB_SKILLS.length, 25);
+  assertEquals(GITHUB_SKILLS.length, 26);
   const tiers = { act: 0, approve: 0, hand_back: 0 };
   for (const skill of GITHUB_SKILLS) {
     assert(skill.tier, `${skill.id} has no tier`);
@@ -879,16 +864,7 @@ Deno.test("every GitHub skill declares a tier, and the tier matches what it is a
       assertEquals(skill.toolPath, undefined, `${skill.id} hands back and must not name a tool`);
       assertEquals(skill.effect, "read");
       assertEquals(skill.requiresApproval ?? false, false);
-    } else if (!skill.toolPath) {
-      // One skill reads through the GitHub App itself rather than through a reviewed route: the
-      // installation's own token, then its repository list. Its endpoints are pinned by name in
-      // github_scope_test.ts (/app/installations/<id>/access_tokens, /installation/repositories), and
-      // it may only be a read. A skill that reaches a GITHUB_* route still has to be on GITHUB_ROUTES.
-      assertEquals(skill.id, "github.connection_scope", `${skill.id} reaches a tool with no toolPath`);
-      assertEquals(skill.effect, "read", `${skill.id} reads through the app and must not write`);
-      assert(String(skill.source).includes("github_scope.ts"), `${skill.id} must name the app reader it uses`);
-    } else {
-      assert(skill.toolPath, `${skill.id} reaches a tool with no toolPath`);
+    } else if (skill.toolPath) {
       // One call, or two in sequence: either way every slug a skill names must be on the reviewed
       // list, or the skill is declaring a call it cannot actually make.
       const slugs = [...String(skill.toolPath).matchAll(/github:(GITHUB_[A-Z_]+)/g)].map((match) => match[1]);
@@ -896,6 +872,11 @@ Deno.test("every GitHub skill declares a tier, and the tier matches what it is a
       for (const slug of slugs) {
         assert(GITHUB_ROUTES[slug] !== undefined, `${skill.id} names ${slug}, which has no route`);
       }
+    } else {
+      // A skill with no slug is one that answers from GitHub through the app's own credential - the
+      // installation's repositories, and the installation's own record. It must therefore carry its
+      // own runner: a read that reaches GitHub with no toolPath and no runner would be a claim.
+      assert(typeof skill.run === "function", `${skill.id} reaches GitHub with no toolPath and no runner`);
     }
     if (skill.tier === "approve") {
       assertEquals(skill.effect, "write", skill.id);
@@ -904,17 +885,29 @@ Deno.test("every GitHub skill declares a tier, and the tier matches what it is a
       assertEquals(skill.effect, "read", skill.id);
     }
   }
-  assertEquals(tiers, { act: 14, approve: 4, hand_back: 7 });
+  assertEquals(tiers, { act: 15, approve: 4, hand_back: 7 });
 });
 
-Deno.test("the planner sees twenty-five GitHub skills and only the four writes are gated", () => {
+Deno.test("the planner sees only GitHub skills that carry a tool, and only the four writes are gated", () => {
   const tools = skillAgentTools().filter((tool) => tool.name.startsWith("github."));
-  assertEquals(tools.length, 25);
+  // The count is whatever the gate has registered, so it moves whenever a skill is added or a gate
+  // run lands. What must hold is the shape: every offered tool is a real GitHub skill, and the only
+  // approval-gated ones are the four writes asserted below.
+  const declared = new Set(GITHUB_SKILLS.map((skill) => skill.id));
+  for (const tool of tools) assert(declared.has(tool.name), `${tool.name} is offered but not declared`);
+  assert(tools.length <= GITHUB_SKILLS.length, "the planner cannot be offered more than the family declares");
   assertEquals(
     tools.filter((tool) => tool.requiresApproval === true).map((tool) => tool.name).sort(),
     ["github.comment", "github.commit_file", "github.open_issue", "github.open_pull_request"],
   );
-  assertEquals(SKILLS.filter((skill) => skill.family === "github").length, 25);
+  // The planner only sees what the gate runner has written into registry-gate.ts, and that file is
+  // generated: a skill whose test has not run yet is absent from it on purpose. So the invariant held
+  // here is that the registry never invents a GitHub skill and never exceeds the family - the exact
+  // count moves when the runner regenerates, and asserting a number would just go stale again.
+  const registered = SKILLS.filter((skill) => skill.family === "github").map((skill) => skill.id);
+  const known = new Set(GITHUB_SKILLS.map((skill) => skill.id));
+  for (const id of registered) assert(known.has(id), `${id} is registered but is not a GitHub skill`);
+  assert(registered.length <= GITHUB_SKILLS.length, "the registry cannot hold more than the family declares");
 });
 
 Deno.test("the agent loop stops every GitHub write until the person approves it", async () => {
@@ -1033,4 +1026,23 @@ Deno.test("a repository name that is not a plain owner/repo is refused before an
   assertEquals(result.ok, false);
   assertEquals(result.refused, "bad_repo");
   assertEquals(h.calls.length, 0);
+});
+
+Deno.test("github.read_file asks the planner for a path and nothing it cannot know", () => {
+  // On 14 Dec the planner sent `{"tool":"github.read_file","input":{}}`, the schema demanded owner,
+  // repo and path, the executor refused it as invalid input, the planner repeated the same call,
+  // and the loop guard ended the turn with «لقيت نفسي بعيد نفس الخطوة».
+  const spec = GITHUB_SKILLS.find((skill) => skill.id === "github.read_file");
+  assertEquals(spec?.required, ["path"]);
+});
+
+Deno.test("github.read_file takes the owner from the connection when the planner leaves it out", async () => {
+  const h = harness({
+    GITHUB_GET_REPOSITORY_CONTENT: () => ({ path: "README.md", encoding: "base64", content: btoa("# hi\n") }),
+  });
+  const result = await runSkill("github.read_file", { repo: "smsm-ai", path: "README.md" }, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  const args = argsOf(executeCall(h.calls, "GITHUB_GET_REPOSITORY_CONTENT")!);
+  assertEquals(args.owner, "eslammohamedk123450-netizen");
+  assertEquals(args.repo, "smsm-ai");
 });

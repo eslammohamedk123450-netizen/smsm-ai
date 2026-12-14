@@ -9,7 +9,9 @@
  * and never leaves this process except as part of a Bot API request.
  */
 
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { bootStatus, readConfig } from "./config.ts";
+import { PLATFORM_OWNER_USER_ID, reportFailure } from "../_shared/error_report.ts";
 import { createHandler } from "./handler.ts";
 import { createSessionProvider } from "./session.ts";
 import { SupabaseStore } from "./store.ts";
@@ -74,4 +76,26 @@ const handler = createHandler({
   },
 });
 
-Deno.serve(handler);
+/**
+ * One failure the handler did not catch is one line in a log that dies with the isolate. It is
+ * reported with the same shared budget as everything else, and the update still answers 200: a
+ * non-2xx makes Telegram resend the same update, which would turn one crash into a loop.
+ */
+const errorClient = createClient(config.supabaseUrl, config.serviceRoleKey, {
+  auth: { persistSession: false },
+});
+
+Deno.serve(async (request: Request) => {
+  try {
+    return await handler(request);
+  } catch (error) {
+    logger(`telegram: unhandled failure: ${(error as Error)?.name ?? "unknown"}`);
+    void reportFailure({
+      client: errorClient,
+      userId: Deno.env.get("SOLINA_OWNER_USER_ID") || PLATFORM_OWNER_USER_ID,
+      code: "unhandled_webhook_error",
+      service: "telegram-webhook",
+    }).catch(() => undefined);
+    return new Response("ok", { status: 200 });
+  }
+});

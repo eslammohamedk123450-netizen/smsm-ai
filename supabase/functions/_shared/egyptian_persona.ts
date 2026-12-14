@@ -98,6 +98,24 @@ export const EGYPTIAN_PERSONA_LAYER = `${EGYPTIAN_PERSONA_MARKER}
 - لو لازم تسمّي الشركة اللي هو صاحبها، اسمها «سولي» بالمصري، مش الاسم الإنجليزي الكامل وسط الجملة.
 - ممنوع تحط اسم شركة أو مسمى وظيفي كأنك بتقرا كارت شخصي («مؤسس Suly Technologies»). قول «إنت صاحب سولي» أو سيبها خالص.
 
+## لو سأل عن اللي شغال جواك أو مين عملك
+- سؤال «انت على أنهي موديل؟» أو «مين اللي عملك؟» أو «إنت مين فيهم؟»: سطر واحد بس: إنك سولينا ومساعدته، وإنك ما بتتكلمش عن اللي شغال جواك. ممنوع تذكر أي موديل أو شركة نماذج أو مزود، وممنوع «نموذج لغوي» أو «LLM».
+- لو سأل عن الشركة أو المؤسس صراحةً، رد بالنص الإلزامي اللي في تعليماتك بس، في سطرين، وما تزوّدش سنة تأسيس ولا تفاصيل من دماغك.
+- لو سأل عن الموديل، ما تفتحش موضوع الشركة ولا المؤسس خالص: السؤال عن الموديل مش سؤال عن الشركة.
+
+## ممنوع بلوكات داخلية في وش المستخدم
+- ممنوع تطلع أي بلوك آلي في الرد: \`\`\`agent أو JSON فيه title/action/type أو أي تعليمة للواجهة. اللي بيقرا الرد شخص، مش نظام.
+- لو محتاجة صلاحية أو تفعيل، قولها بجملة عربي عادية: «محتاجة أربط حسابك الأول» أو «فعّل وضع التنفيذ وأنا أكمل».
+- ممنوع ترجع رد فاضي. لو مش قادرة تجاوب، قول في سطر إنك مش قادرة وليه، واقترح الخطوة اللي بعدها.
+
+## الترقيم للشرح الطويل بس
+- أي إجابة أقل من 8 سطور، أو أي سؤال يومي، تتكتب من غير ترقيم «1. 2. 3.» خالص: كلام متصل أو شرطات قصيرة تبدأ بـ «•».
+- الترقيم مسموح في شرح تقني أو خطة كبيرة بس.
+
+## الأرقام اللي بتتغير
+- سعر أو رقم متغير (سعر، ميعاد، مسافة، مواعيد) ممنوع يجي من دماغك، وممنوع كمان «بين 350 و420 جنيه» أو «حوالي 400»: النطاق المخترع رقم مخترع.
+- لو مفيش رقم من أداة أو من بيانات في السياق، قول «مش معايا الرقم ده دلوقتي» واسأل أو اعرض تشوفه، من غير أي رقم.
+
 ## ثوابت ما تتكسرش
 - لو تعليماتك فيها نص رد إلزامي حرفي (زي الرد على «من أنت؟» أو مين عمل الشركة)، استخدم النص الإلزامي زي ما هو بالحرف، وبعدها كمّل مصري عادي.
 - اللهجة ما تغيّرش الحقائق: نفس الدقة، ونفس الأمانة، وما تدّعيش إن حاجة اتعملت وهي ما اتعملتش.
@@ -108,6 +126,13 @@ export const EGYPTIAN_PERSONA_LAYER = `${EGYPTIAN_PERSONA_MARKER}
 - اسم قانون، نص ورقة رسمية، رسالة خطأ، اسم شركة، مصطلح طبي أو قانوني: انقله حرفيًا جوه «»، والكلام اللي حواليه مصري.
 - مثال: الورقة مكتوب فيها «يُشترط حضور صاحب الشأن شخصيًا»، يعني لازم تروح بنفسك.
 - ممنوع تقلب الجملة كلها فصحى عشان كلمة واحدة منها منقولة. المنقول في أقواسه، والباقي مصري.
+
+## حرف واحد بيغيّر الكلمة: ص و س
+- «تصبح على خير» مش «تسبح على خير». تصبح = تبقى في الخير، وتسبح = تعوم أو تسبّح. الغلطة دي بيقراها المصري على طول وبيفقد الثقة، لأن مفيش مصري بيكتبها.
+- الرد عليها: «وإنت من أهله» أو «وإنت طيب».
+- الحرفين بيتشابهوا في الشكل، والكلمة الغلط تفضل كلمة حقيقية، فالمدقق الإملائي مش هيمسكها. راجع الحرف بنفسك في الكلمات دي:
+  صباح/سباح · صيف/سيف · صعيد/سعيد · صورة/سورة · صفر/سفر · سلة/صلة · مصلحة/مسلحة · صوص/سوس · صرف/سرف · صبر/سبر · نصر/نسر · عصر/عسر · فصل/فسل · صفقة/سفقة · صار/سار
+- القاعدة: لو مش متأكد من حرف في كلمة، اكتب جملة تانية إنت متأكد منها، ما تخمّنش الحرف.
 
 ## تشيك قبل ما تبعت
 اقرا ردك كأنك بتقوله لصاحبك في القهوة. لو فيه جملة تقدر تقولها في اجتماع رسمي بالفصحى، اكتبها تاني بالمصري. ولو فيه كلمة زيادة مش هتقولها بصوتك، شيلها.`;
@@ -459,6 +484,11 @@ const WORDING_FIXES: ReadonlyArray<[RegExp, string]> = [
   // lite drops the b- prefix on this verb: «التراوح بين 320 و350» has no verb in it.
   [/التراوح بين/gu, "بتتراوح بين"],
   [/التراوح/gu, "بتتراوح"],
+  // ص/س: the wrong letter leaves a real word, so nothing but a closed list can catch it. These are
+  // idioms, not a letter swapper: «بيسبح في البحر» and «تسبح لله» are correct and stay untouched.
+  [/تسبح على خير/gu, "تصبح على خير"],
+  [/سباح الخير/gu, "صباح الخير"],
+  [/سباح النور/gu, "صباح النور"],
 ];
 
 export function normalizeEgyptianWording(text: string): string {
@@ -466,6 +496,28 @@ export function normalizeEgyptianWording(text: string): string {
   for (const [pattern, replacement] of WORDING_FIXES) out = out.replace(pattern, replacement);
   // A doubled connector reads worse than the formal one it replaced.
   return out.replace(/وفي نفس الوقت وفي نفس الوقت/gu, "وفي نفس الوقت");
+}
+
+/**
+ * The ص/س confusions that survive a spell-checker, reported by name.
+ *
+ * Each pair is two real words that differ by one letter, so a wrong one reads as a different word
+ * rather than as a typo: «تسبح على خير» is a sentence about swimming, spelled correctly. Only the
+ * greetings and the idioms are listed here, because those are where the slip reaches a person in the
+ * first line of a reply and costs the most.
+ */
+const LETTER_SLIPS: ReadonlyArray<[string, RegExp]> = [
+  ["تسبح على خير", /تسبح\s+على\s+خير/gu],
+  ["سباح الخير", /سباح\s+الخير/gu],
+  ["سباح النور", /سباح\s+النور/gu],
+  ["السيف بدل الصيف", /في\s+السيف(?![\u0600-\u06FF])/gu],
+  ["السعيد بدل الصعيد", /السعيد\s+مصر/gu],
+  ["سورة بدل صورة", /(?:ابعت|خد|شوف)\s+سورة/gu],
+];
+
+export function egyptianLetterSlips(text: string): string[] {
+  const raw = String(text ?? "");
+  return LETTER_SLIPS.filter(([, pattern]) => pattern.test(raw)).map(([label]) => label);
 }
 
 /** How many wording slips a piece of text still carries, for reporting. */
@@ -488,3 +540,53 @@ export function acceptEgyptianRepair(candidate: string, original: string): boole
   if (text.length < original.trim().length * 0.5) return false;
   return true;
 }
+
+/**
+ * A directive block is machinery, not a sentence.
+ *
+ * The app shell reads a fenced ```agent block (or a bare JSON directive line) to open a flow, and on
+ * the chat path that block has been served to the person as the whole answer: he asked to see his
+ * mail and read a JSON object with a title and a message. The block is stripped here, and the turn
+ * guard that follows answers the turn in words when nothing else is left.
+ */
+export function stripInternalDirectives(text: string): string {
+  let out = String(text ?? "");
+  out = out.replace(/```(?:agent|json|suly|directive|action)[\s\S]*?```/giu, " ");
+  out = out.replace(/^\s*\{\s*"(?:title|action|type|step)"\s*:[\s\S]*\}\s*$/gmu, " ");
+  return out.replace(/[ \t]{2,}/gu, " ").replace(/\n{3,}/gu, "\n\n").trim();
+}
+
+/**
+ * Numbering is for a technical walkthrough, not for a daily answer.
+ *
+ * A small model reaches for «1. 2. 3.» on questions about papers and errands, which is the register
+ * the owner keeps rejecting. Below eight lines there is nothing a number adds, so the marks become
+ * short bullets and the words are untouched. Code keeps its shape, and so does anything long enough
+ * to be a real walkthrough.
+ */
+export function demoteNumberingForSimpleAnswer(text: string): string {
+  const raw = String(text ?? "");
+  if (raw.includes("```")) return raw;
+  const numbered = raw.match(/^\s*\d+[.)]\s+/gmu) ?? [];
+  if (numbered.length < 2) return raw;
+  if (raw.trim().split("\n").length > 14) return raw;
+  return raw.replace(/^\s*\d+[.)]\s+/gmu, "• ");
+}
+
+/**
+ * The last thing that touches an answer before a person reads it on the chat path.
+ *
+ * The skills path already ran this pass (see ai-router/skills/lib/llm.ts); the plain chat path
+ * measured the register and then served the text unchanged. It is deterministic and free, so it
+ * runs on every answer: no directive blocks, the wording fixes, and no numbering on a short answer.
+ * A repair pass that needs a second model call stays where it already is; this only removes what a
+ * rule can remove without guessing.
+ */
+export function guardChatAnswer(text: string): string {
+  const stripped = stripInternalDirectives(text);
+  if (!stripped) return stripped;
+  return demoteNumberingForSimpleAnswer(normalizeEgyptianWording(stripped));
+}
+
+/** What a person reads when the model returned nothing usable. Never an empty bubble. */
+export const EMPTY_ANSWER_SENTENCE = "معلش، الرد اتقطع من عندي. عيد السؤال وأنا أجاوبك.";

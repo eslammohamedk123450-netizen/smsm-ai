@@ -61,12 +61,12 @@ export function meetingFor(company: Company, day: DayBook): Meeting {
     departmentKey: desk.departmentKey,
     departmentName: desk.departmentName,
     why: desk.status === "held"
-      ? `شغله موقوف: ${desk.reviewNote ?? "المراجع مكتبش سبب"}.`
+      ? `شغله موقوف: ${desk.reviewNote ?? "مفيش سبب متسجل عند المراجع"}.`
       : "الأمر في إيده ومحتاج قرار من فوق.",
   }));
 
   const reason = open.status === "held"
-    ? `المراجع وقف تسليم «${open.objective}»، والقرار محتاج المدير.`
+    ? `التسليم اتوقف عند المراجع في «${open.objective}»، والقرار محتاج المدير.`
     : `«${open.objective}» مفيهوش قسم واضح، فالمدير خده وهو محتاج قرار.`;
 
   return {

@@ -22,8 +22,23 @@ Deno.test("parseAgentDecision accepts bounded decisions and rejects malformed to
   const tool = parseAgentDecision('{"action":"tool","tool":"web.search","input":{"query":"latest docs"}}');
   assert(tool?.action === "tool", "valid tool decision should parse");
 
-  assertEqual(parseAgentDecision('{"action":"tool","tool":"web.search","input":[]}'), null, "array input must be rejected");
   assertEqual(parseAgentDecision("not json"), null, "invalid JSON must be rejected");
+});
+
+Deno.test("a tool decision with no arguments is the right tool with the arguments left out", () => {
+  // The live row on 14 Dec read `invalid_agent_decision: {"action":"tool","tool":"calendar.list_events"}`:
+  // the planner chose the right skill, sent no input, and the whole turn was thrown away for it. The
+  // skill's own required-argument check is the place that says what is missing.
+  const bare = parseAgentDecision('{"action":"tool","tool":"calendar.list_events"}');
+  assert(bare?.action === "tool", "a bare tool decision must parse");
+  if (bare?.action !== "tool") throw new Error("unreachable");
+  assertEqual(bare.tool, "calendar.list_events", "the tool name must survive the parse");
+  assertEqual(JSON.stringify(bare.input), "{}", "a missing input must read as an empty object");
+
+  const arrayInput = parseAgentDecision('{"action":"tool","tool":"web.search","input":[]}');
+  assert(arrayInput?.action === "tool", "an array input is not an object, so it reads as empty");
+  if (arrayInput?.action !== "tool") throw new Error("unreachable");
+  assertEqual(JSON.stringify(arrayInput.input), "{}", "a non-object input must read as an empty object");
 });
 
 Deno.test("write tools require explicit confirmation before execution", async () => {
@@ -108,6 +123,53 @@ Deno.test("the second identical read is the dead end", async () => {
   assert(result.status === "failed" && result.reason === "repeated_tool", "failure reason should identify repeated tool call");
   assertEqual(executions, 1, "the repeated tool call must not execute twice");
   assertEqual(plans, 2, "the loop plans the repeat, and that repeat is the end");
+});
+
+Deno.test("a read that errored is retried once, because nothing was learned the first time", async () => {
+  // 14 Dec, live: the GitHub skill asked for the account, the person answered, and the guard fired on
+  // the retry before the tool ever ran - the first attempt had failed, so no result was ever stored.
+  // A call that produced nothing is not "the same step without progress"; it is the first call that
+  // could have worked.
+  const tool: AgentTool = {
+    name: "github.read_file",
+    description: "Read a file",
+    effect: "read",
+    available: true,
+  };
+  let executions = 0;
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "اقرأ الريد مي من الريبو" }],
+    tools: [tool],
+    maxSteps: 4,
+    plan: async () => {
+      // The model retries once after the failure, then answers from the result - the shape of the
+      // turn that broke: ask, be told, try the same read again, then speak.
+      if (executions < 2) return { action: "tool", tool: "github.read_file", input: { repo: "suly-plus", path: "README.md" } };
+      return { action: "respond", answer: "الملف اتقرأ." };
+    },
+    execute: async () => {
+      executions += 1;
+      if (executions === 1) throw new Error("Resource not accessible by integration");
+      return { text: "# Suly Plus" };
+    },
+  });
+
+  assertEqual(executions, 2, "the failed read is retried exactly once");
+  assertEqual(result.status, "completed", "the retry is what lets the turn finish");
+});
+
+Deno.test("a read that already produced a result is still a dead end on the second identical call", async () => {
+  const tool: AgentTool = { name: "github.read_file", description: "Read a file", effect: "read", available: true };
+  let executions = 0;
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "اقرأ الملف" }],
+    tools: [tool],
+    maxSteps: 4,
+    plan: async () => ({ action: "tool", tool: "github.read_file", input: { repo: "suly-plus", path: "README.md" } }),
+    execute: async () => { executions += 1; return { text: "ok" }; },
+  });
+  assertEqual(executions, 1, "a repeated read that already answered never runs twice");
+  assert(result.status === "failed" && result.reason === "repeated_tool", "the guard still closes a true repeat");
 });
 
 // Row 54 of the failure matrix: the loop that runs out of steps ends at the dead end. It was the one

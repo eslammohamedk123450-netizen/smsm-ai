@@ -21,6 +21,44 @@ FUNCTIONS_TOKEN_FILE="${SUPABASE_ACCESS_TOKEN_FILE:-/home/sandbox/.vault/supabas
 MANAGEMENT_TOKEN_FILE="${SUPABASE_MANAGEMENT_TOKEN_FILE:-/home/sandbox/.vault/supabase-personal-access-token-5c4bfa/password}"
 CLI="${SUPABASE_CLI:-$HOME/.npm/_npx/b96a6bd565c470ce/node_modules/.bin/supabase}"
 
+MGMT="$(cat "$MANAGEMENT_TOKEN_FILE")"
+
+# The version deploy_log last recorded for this slug. A deploy lands one above it; anything more
+# means a version was consumed outside this script, and the gap is printed rather than discovered
+# the next day. A failure to read is not a reason to refuse to deploy.
+recorded_version="$(python3 - "$MGMT" "$REF" "$SLUG" <<'PYVERSION'
+import json, sys, urllib.request
+token, ref, slug = sys.argv[1], sys.argv[2], sys.argv[3]
+sql = "select coalesce(max(version), 0) as v from public.deploy_log where slug = '%s'" % slug.replace("'", "''")
+req = urllib.request.Request(
+    "https://api.supabase.com/v1/projects/%s/database/query" % ref,
+    data=json.dumps({"query": sql}).encode(),
+    headers={"Authorization": "Bearer " + token, "content-type": "application/json"},
+    method="POST",
+)
+try:
+    rows = json.loads(urllib.request.urlopen(req, timeout=20).read().decode())
+    print(int(rows[0]["v"]) if rows else 0)
+except Exception:
+    print(0)
+PYVERSION
+)"
+
+# The served artifact's identity, as the platform reports it: the version in the entrypoint path and
+# the platform's own hash of the bundle. A deploy moves both; a metadata bump moves neither.
+artifact_state() {
+  curl -s -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+    "https://api.supabase.com/v1/projects/$REF/functions/$SLUG" | python3 -c "
+import json, sys
+f = json.load(sys.stdin)
+path = f.get('entrypoint_path') or ''
+tail = path.split('_')[-1].split('/')[0] if path else ''
+print(tail, (f.get('ezbr_sha256') or '')[:16])
+"
+}
+pre_state="$(artifact_state)"
+read -r pre_artifact pre_hash <<<"$pre_state"
+
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -61,9 +99,30 @@ for f in json.load(sys.stdin):
     if f['slug']==slug: print(f['version'], f['status']); break
 " "$SLUG")"
 echo "$SLUG v$VERSION $STATUS from $SHA"
+post_state="$(artifact_state)"
+read -r post_artifact post_hash <<<"$post_state"
+
+# A deploy that did not move the artifact is the loudest thing this script can find: the version
+# number is not the deploy.
+if [ -n "${post_artifact:-}" ] && [ "${post_artifact:-0}" != "${VERSION:-0}" ]; then
+  echo "WARNING: the platform says $SLUG is v$VERSION but its served artifact is still _${post_artifact}." \
+    "The deploy did not take." >&2
+fi
+
+# A version gap is only a gap when the bytes actually changed. A project-wide metadata bump moves the
+# counter without deploying anything, and a warning that fires on that is a warning people learn to skip.
+if [ "${recorded_version:-0}" -gt 0 ] && [ "${VERSION:-0}" -gt $((recorded_version + 1)) ]; then
+  if [ "${post_hash:-}" != "${pre_hash:-}" ]; then
+    echo "WARNING: deploy_log last recorded $SLUG at v$recorded_version, the platform says v$VERSION:" \
+      "$((VERSION - recorded_version - 1)) version(s) landed with no record, and the served artifact" \
+      "changed ($pre_hash -> $post_hash). This row is written anyway." >&2
+  else
+    echo "NOTE: $SLUG went v$recorded_version -> v$VERSION without a new artifact (hash $post_hash unchanged);" \
+      "a metadata bump, not a deploy. Not reported as a gap." >&2
+  fi
+fi
 
 # One row per deploy. A failure to write it is loud but does not undo a deploy that already landed.
-MGMT="$(cat "$MANAGEMENT_TOKEN_FILE")"
 body="$(python3 -c "
 import json,sys
 sql = ('insert into public.deploy_log (slug, sha, version, lane, note) values (' +

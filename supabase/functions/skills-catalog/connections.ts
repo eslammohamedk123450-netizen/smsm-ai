@@ -7,7 +7,7 @@
 // Every failure is reported, not thrown. A missing Composio key, no signed-in caller, or an HTTP
 // error leaves that toolkit "unknown", which the catalog shows as "could not check" rather than
 // claiming the account is missing or inventing one that is there. The page must still render.
-import { COMPOSIO_TOOLKITS, isComposioAccountActive, listComposioAccounts, readComposioApiKey } from "../_shared/composio.ts";
+import { COMPOSIO_TOOLKITS, isComposioAccountActive, listComposioAccounts, pickToolkitConnection, readComposioApiKey } from "../_shared/composio.ts";
 import type { ConnectionState } from "./catalog.ts";
 
 export type RpcClient = { rpc: (name: string, args?: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }> };
@@ -69,7 +69,10 @@ export async function probeConnections(
     const googleEntries = await Promise.all(google.map(async (toolkit): Promise<[string, ConnectionState]> => {
       try {
         const accounts = await listComposioAccounts(apiKey, userId, toolkit as never);
-        return [toolkit, accounts.some((account) => isComposioAccountActive(account)) ? "connected" : "none"];
+        // The same selector the page and the connection block use: an account is connected when any
+        // of its rows is active, not when the newest one happens to be.
+        const picked = pickToolkitConnection(accounts, toolkit as never);
+        return [toolkit, picked.connected ? "connected" : "none"];
       } catch {
         return [toolkit, "unknown"];
       }

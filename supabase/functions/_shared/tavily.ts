@@ -27,14 +27,57 @@ const LIVE_FACT_QUESTION = /(?:ايه|إيه|كام|بكام|قد ايه|قد إ
 // user does not have to add "today" for the answer to change overnight.
 const STRONG_LIVE_FACT_NOUN = /(?:مواعيد|ميعاد|جدول|جداول|أسعار|اسعار|نتيجة|نتائج|طقس|الطقس)/iu;
 
+/**
+ * Who currently holds an office is a live fact without the sentence saying "today".
+ *
+ * «مين رئيس وزرا إيطاليا دلوقتي» names no price, schedule or score, so the live-fact vocabulary did
+ * not see it: a failed search on it fell through to the generic failure sentence instead of the
+ * live-source answer that names where the answer lives. An office noun alone is not enough, because
+ * «مين مدير المشروع عندنا» asks about our own project rather than about the world, so the question
+ * must also ask who and must also mark the present.
+ */
+const OFFICE_NOUN =
+  /(?:رئيس\s+الوزرا|رئيس\s+الوزراء|الوزرا|الوزراء|رئيس|رئيسة|وزير|وزيرة|محافظ|سفير|سفيرة|ملك|أمير|امير|بابا|نائب|prime\s+minister|president|minister|governor|ambassador|king|pope)/iu;
+const WHO_QUESTION = /(?:مين|من\s+هو|من\s+هي|مين\s+اللي|who\s+is|who'?s|who\s+are)/iu;
+const NOW_MARKER = /(?:دلوقتي|دلوقت|حاليا|حالياً|الآن|الان|النهاردة|النهارده|اليوم|لسه|now|currently|today|right\s+now)/iu;
+
+function isCurrentHolderQuestion(message: string): boolean {
+  return WHO_QUESTION.test(message) && OFFICE_NOUN.test(message) && NOW_MARKER.test(message);
+}
+
 function isArabicLiveFactQuery(message: string): boolean {
+  if (isCurrentHolderQuestion(message)) return true;
   if (STRONG_LIVE_FACT_NOUN.test(message)) return true;
   if (!LIVE_FACT_NOUN.test(message)) return false;
   return LIVE_FACT_TIME.test(message) || LIVE_FACT_QUESTION.test(message);
 }
 
+/**
+ * A request to keep something for later is not a question about the world.
+ *
+ * «احفظ إن النهاردة ليلة اختبار الجودة عشان أفتكرها بكرة» carries a time word and a noun, so the
+ * live-fact test read it as a question whose answer changes daily: the turn went to the agent loop,
+ * the planner repeated a search until the loop guard stopped it, and the person was told she could
+ * not see live appointment times. Saving a note is the opposite of needing a live source.
+ */
+const MEMORY_SAVE_REQUEST =
+  /(?:^|[\s،.])(?:احفظ|احفض|سجّل|سجل|متنساش|ما\s*تنساش|افتكر\s+إن|افتكر\s+ان|خليك\s*فاكر|فاكر\s+إن|remember\s+that|save\s+this|note\s+that)/iu;
+
+/**
+ * A search inside a repository is not a web search.
+ *
+ * «ابحث في ريبو smsm-ai عن loop guard» carries a search verb and a repository, so on 14 Dec the
+ * router offered web.search, the planner used it with the whole sentence as the query, and the turn
+ * came back with a Praison AI docs page about loop guards - evidence for nothing he asked. A message
+ * that names a repository and a search is a code search, and github.search_code is the tool for it.
+ */
+const REPO_SCOPE = /(?:جيت\s*هاب|جيتهاب|github|ريبو|ريبوز|مستودع|مستوضع|مستودعات|repository|\brepo\b)/iu;
+const SEARCH_VERB = /(?:ابحث|أبحث|دوّر|دور|بحث|search|find)/iu;
+
 export function isWebSearchRequest(text: string): boolean {
   const message = text.normalize("NFKC").trim();
+  if (MEMORY_SAVE_REQUEST.test(message)) return false;
+  if (REPO_SCOPE.test(message) && SEARCH_VERB.test(message)) return false;
   if (EXPLICIT_SEARCH_REQUEST.test(message)) return true;
   if (isArabicLiveFactQuery(message)) return true;
   return STUDY_INTENT.test(message) && STUDY_DOMAIN.test(message);
@@ -53,6 +96,11 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** True for questions whose answer changes day to day, where stale pages are wrong answers. */
 export function isLiveFactQuery(text: string): boolean {
   const message = text.normalize("NFKC");
+  // The holder rule below is a new way for a save request to look like a question about the world
+  // («احفظ إن مين رئيس إيطاليا دلوقتي…»), so the same guard that keeps a save out of web search
+  // keeps it out of the live-source answer.
+  if (MEMORY_SAVE_REQUEST.test(message)) return false;
+  if (isCurrentHolderQuestion(message)) return true;
   if (isArabicLiveFactQuery(message)) return true;
   return /\b(today|tonight|right now|current(ly)?|latest|this (week|month)|price of|exchange rate|how much is)\b/iu.test(message)
     && /\b(price|rate|cost|worth|weather|score|news|bitcoin|btc|eth|gold|dollar|euro|usd|egp)\b/iu.test(message);
@@ -253,6 +301,47 @@ async function fetchBingNews(query: string, windowDays: number | null = null): P
 }
 
 /**
+ * Exa: a semantic search account of the person's own. Its results carry highlights rather than a
+ * snippet, so the row's content is the joined highlights.
+ */
+async function fetchExa(key: string, query: string, options: { domains?: string[] | null } = {}): Promise<Omit<WebSearchResult, "attempts">> {
+  const response = await fetch("https://api.exa.ai/search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-api-key": key },
+    body: JSON.stringify({
+      query: query.trim().slice(0, 400),
+      type: "auto",
+      numResults: 5,
+      ...(Array.isArray(options.domains) && options.domains.length > 0 ? { includeDomains: options.domains.slice(0, 10) } : {}),
+      contents: { highlights: true },
+    }),
+    redirect: "error",
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!response.ok) throw new Error(`exa_http_${response.status}`);
+  const payload = await response.json().catch(() => null);
+  const results = (Array.isArray(payload?.results) ? payload.results : [])
+    .map((row: any) => ({
+      title: String(row?.title ?? ""),
+      url: String(row?.url ?? ""),
+      content: String(
+        typeof row?.text === "string" && row.text
+          ? row.text
+          : Array.isArray(row?.highlights)
+            ? row.highlights.join("\n")
+            : "",
+      ).slice(0, 1800),
+      published_date: normalizePublishedDate(row?.publishedDate),
+    }))
+    .filter((row: { title: string; url: string }) => row.title.length > 0 && row.url.length > 0);
+  if (!results.length) throw new Error("exa_no_results");
+  return { provider: "exa", answer: null, results };
+}
+
+/** Keys resolved on demand, so a provider that is never reached never spends a use. */
+export type ExtraSearchKeys = { exa?: () => Promise<string | null> };
+
+/**
  * Search with a bounded provider chain: Tavily first with two retries, then the
  * Bing News RSS feed. There is deliberately no HTML-scraping lane: DuckDuckGo's
  * HTML endpoint answers automated clients with a bot challenge, so a scrape lane
@@ -260,12 +349,25 @@ async function fetchBingNews(query: string, windowDays: number | null = null): P
  * as a browser to get past that wall is not something this product does. When no
  * provider answers, the chain says so and the router sends its honest refusal.
  */
-export async function runWebSearch(apiKey: string | null, query: string, timeRange: string | null = null, options: { news?: boolean; domains?: string[] | null; windowDays?: number | null } = {}): Promise<WebSearchResult> {
+export async function runWebSearch(apiKey: string | null, query: string, timeRange: string | null = null, options: { news?: boolean; domains?: string[] | null; windowDays?: number | null } = {}, extraKeys: ExtraSearchKeys = {}): Promise<WebSearchResult> {
   const attempts: string[] = [];
   const providers: Array<{ name: string; run: () => Promise<Omit<WebSearchResult, "attempts">> }> = [
     { name: (apiKey ? "tavily" : "tavily_keyless") + (options.news ? "_news" : "") + (timeRange ? `_${timeRange}` : ""), run: () => fetchTavily(apiKey, query, timeRange, options) },
-    { name: "bing_news", run: () => fetchBingNews(query, options.windowDays ?? null) },
   ];
+  // The person's own second search account sits between the primary provider and the keyless feed:
+  // it is a real search with content, and it is only asked for once the primary has failed, so a
+  // working Tavily key never spends an Exa use.
+  if (extraKeys.exa) {
+    providers.push({
+      name: "exa",
+      run: async () => {
+        const key = await extraKeys.exa!();
+        if (!key) throw new Error("exa_key_missing");
+        return await fetchExa(key, query, options);
+      },
+    });
+  }
+  providers.push({ name: "bing_news", run: () => fetchBingNews(query, options.windowDays ?? null) });
   for (const provider of providers) {
     for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
       try {
@@ -282,8 +384,47 @@ export async function runWebSearch(apiKey: string | null, query: string, timeRan
   return { provider: null, answer: null, results: [], attempts };
 }
 
-export async function runTavilySearch(apiKey: string | null, query: string, timeRange: string | null = null, options: { news?: boolean; domains?: string[] | null; windowDays?: number | null } = {}): Promise<JsonRecord> {
-  const result = await runWebSearch(apiKey, query, timeRange, options);
+/**
+ * One search on one named provider, with the keyless news feed behind it.
+ *
+ * The router uses this when the distributor has already chosen which account should carry the
+ * request: Tavily and Exa are the same job on different accounts, so the choice is made before the
+ * call rather than inside it.
+ */
+export async function runWebSearchOn(
+  service: string | null | undefined,
+  key: string | null,
+  query: string,
+  timeRange: string | null = null,
+  options: { news?: boolean; domains?: string[] | null; windowDays?: number | null } = {},
+): Promise<JsonRecord> {
+  const name = (service ?? "tavily").trim().toLowerCase();
+  const attempts: string[] = [];
+  const primary = name === "exa"
+    ? async () => (key ? await fetchExa(key, query, options) : Promise.reject(new Error("exa_key_missing")))
+    : async () => await fetchTavily(key, query, timeRange, options);
+  try {
+    const result = await primary();
+    attempts.push(`${name}:ok`);
+    if (result.results.length > 0 || result.answer) {
+      return { answer: result.answer, results: result.results, provider: result.provider, attempts, window_days: options.windowDays ?? null };
+    }
+    attempts.push(`${name}:empty`);
+  } catch (error) {
+    attempts.push(`${name}:${String(error instanceof Error ? error.message : error).slice(0, 80)}`);
+  }
+  try {
+    const feed = await fetchBingNews(query, options.windowDays ?? null);
+    attempts.push("bing_news:ok");
+    return { answer: feed.answer, results: feed.results, provider: feed.provider, attempts, window_days: options.windowDays ?? null };
+  } catch (error) {
+    attempts.push(`bing_news:${String(error instanceof Error ? error.message : error).slice(0, 80)}`);
+  }
+  throw new Error("Web search unavailable on every provider.");
+}
+
+export async function runTavilySearch(apiKey: string | null, query: string, timeRange: string | null = null, options: { news?: boolean; domains?: string[] | null; windowDays?: number | null } = {}, extraKeys: ExtraSearchKeys = {}): Promise<JsonRecord> {
+  const result = await runWebSearch(apiKey, query, timeRange, options, extraKeys);
   if (!result.provider) throw new Error("Web search unavailable on every provider.");
   return { answer: result.answer, results: result.results, provider: result.provider, attempts: result.attempts, window_days: options.windowDays ?? null };
 }

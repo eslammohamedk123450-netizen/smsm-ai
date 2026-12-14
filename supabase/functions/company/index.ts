@@ -4,6 +4,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 // of our own code runs. That walk is what a 73s first call looked like.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1?bundle&target=denonext";
 import { handleCorsPreflight, withCors } from "../_shared/cors.ts";
+import { departmentRequest } from "../_shared/company/department_request.ts";
 import { handleCompanyRequest } from "../_shared/company/handler.ts";
 import type { DepartmentRunner } from "../_shared/company/handler.ts";
 
@@ -42,7 +43,13 @@ function aiRouterRunner(input: {
   supabaseUrl: string;
   userJwt: string;
 }): DepartmentRunner {
-  return async ({ departmentKey, brief }) => {
+  return async ({ company, departmentKey, brief }) => {
+    // The department's own capability travels with the brief. Without
+    // execution_mode the router runs a legacy turn with no tools at all, which
+    // is why every delivery so far was prose: the desk could write and nothing
+    // else. The skills are sent as well so the router can honour them once it
+    // accepts an allow-list; today it picks tools from the brief itself.
+    const body = departmentRequest({ company, departmentKey, brief });
     try {
       const response = await fetch(`${input.supabaseUrl}/functions/v1/ai-router`, {
         method: "POST",
@@ -50,7 +57,7 @@ function aiRouterRunner(input: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${input.userJwt}`,
         },
-        body: JSON.stringify({ message: brief, feature_key: `company_${departmentKey}` }),
+        body: JSON.stringify(body),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -61,7 +68,12 @@ function aiRouterRunner(input: {
       if (typeof content !== "string" || !content.trim()) {
         return { content: "", calls: 1, error: "empty_reply" };
       }
-      return { content: content.trim(), calls: 1 };
+      // A turn that used no tool is a gap, not a delivery: the desk wrote prose
+      // while its skills sat unused. It still reaches the reviewer, who can see
+      // what it was allowed to do and hold it for exactly that reason.
+      const toolsRan = Array.isArray(payload?.agent_evidence) && payload.agent_evidence.length > 0;
+      const capability = `المهارات المتاحة: ${body.skills.join(", ") || "مفيش"} | اللي اشتغل فعلاً: ${toolsRan ? "أداة" : "كتابة بس"}`;
+      return { content: `${content.trim()}\n\n${capability}`, calls: 1, ...(toolsRan ? {} : { error: "prose_only" }) };
     } catch {
       return { content: "", calls: 0, error: "router_unreachable" };
     }

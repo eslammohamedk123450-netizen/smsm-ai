@@ -11,8 +11,11 @@ import { agentReplyFor } from "./agent_reply.ts";
 const REJECTED_SHAPES: Array<{ label: string; reply: string }> = [
   // A JSON object with the right keys but no answer text.
   { label: "json without answer", reply: '{"action":"respond"}' },
-  // A decision that names a tool the registry never registered, with a broken shape.
-  { label: "json with empty input", reply: '{"action":"tool","tool":"web.search"}' },
+  // A valid tool name with no input used to sit here. It is not a refusal any more, on purpose: on
+  // 14 Dec the live planner answered «شوف الكالندر بتاعي بكرة» with exactly that shape, the parser
+  // threw the whole decision away, and the person was told her calendar was not connected. A bare
+  // tool decision is the right tool with the arguments left out, so the loop runs the skill and the
+  // skill's own argument check says what is missing. The refusals below are still refusals.
   // An answer longer than the loop's 6000 character ceiling.
   { label: "answer over the ceiling", reply: "الأخبار النهاردة: " + "تفاصيل ".repeat(900) },
   // A reply that opens with a bracket: refused as prose by construction.

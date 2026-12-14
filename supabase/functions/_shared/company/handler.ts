@@ -19,6 +19,7 @@ import { createMemoryBoard } from "../agent_team/board.ts";
 import { joinTeamResults } from "../agent_team/team_run.ts";
 import type { MemberRunInput } from "../agent_team/team_run.ts";
 import type { MemberOutcome } from "../agent_team/types.ts";
+import { managerAsking, managerOpening, managerReply, managerStillUnsure, notesOf, orderObjective, threadAnswer } from "./conversation.ts";
 import { queuedTask } from "./dispatch.ts";
 import type { DayBook } from "./daybook.ts";
 import { dayInCairo } from "./daybook.ts";
@@ -162,6 +163,156 @@ export async function handleCompanyRequest(input: {
     return { status: 200, body: { company, companies, tasks, day, schedules } };
   }
 
+  /**
+   * Put an order out to the departments it belongs to.
+   *
+   * One place, because an order can go out more than once: the first time, and
+   * again after he has talked it over with the manager. The cap is checked here
+   * rather than only on arrival, so a resumed order cannot walk past a cap the
+   * day has already reached, and the revision counter is bumped here so every
+   * path counts the same way.
+   */
+  async function dispatchOrder(company: Company, order: CompanyTaskResult): Promise<CompanyResponse> {
+    const day = dayInCairo(clock());
+    const spent = input.spentToday ? await input.spentToday({ userId, company, day }) : 0;
+    const state: SpendState = spendState(company, spent);
+    const refusal = spendRefusal(state, orderCost(order.route.departmentKeys.length));
+    if (refusal) return { status: 402, body: { error: refusal, spend: state } };
+
+    const at = clock();
+    // Every order that goes out carries a thread and a revision, even one that was
+    // never questioned: that is what lets a held order resume as version 2
+    // instead of looking like the first attempt when he answers late.
+    const base = order.thread ?? { messages: [], awaiting: false, cleared: false, revision: 0 };
+    const revision = base.revision + 1;
+    const thread = { ...base, revision, awaiting: false, cleared: true };
+    const stages = revision > 1
+      ? [...order.stages, {
+          kind: "working" as const,
+          label: `النسخة ${revision} من الأمر بدأت بعد كلامه مع ${company.manager.name}`,
+          at,
+        }]
+      : order.stages;
+    // What the reviewer said last time travels into the new brief, so a resumed
+    // order revises the work instead of starting from a blank page.
+    const previous = revision > 1 && order.review && order.review.verdict === "revise"
+      ? order.review.findings.map((finding) => finding.note).join(" · ")
+      : undefined;
+    const started: CompanyTaskResult = {
+      ...order,
+      status: "working",
+      stages,
+      thread,
+      ...(previous ? { revisionContext: previous } : {}),
+    };
+
+    await store.saveTask(userId, started);
+    if (input.writeDaybook) {
+      await input.writeDaybook({ company, task: started, userId, at });
+    }
+    if (input.queueParts) {
+      await input.queueParts({ userId, company, task: started });
+      return { status: 202, body: { task: started } };
+    }
+
+    let finished: CompanyTaskResult;
+    try {
+      finished = await runCompanyTask({
+        company,
+        objective: started.objective,
+        notes: started.notes,
+        thread: started.thread,
+        revisionContext: started.revisionContext,
+        userId,
+        taskId: started.id,
+        deps: {
+          board: createMemoryBoard(),
+          runMember: async (memberInput: MemberRunInput): Promise<MemberOutcome> => {
+            const departmentKey = memberInput.member.id.replace(/^dept:/, "");
+            const result = await withTimeout(
+              runDepartment({ company, departmentKey, brief: memberInput.slot.brief }),
+              INLINE_RUN_TIMEOUT_MS,
+              { content: "", calls: 0, error: "القسم مردّش في الوقت المسموح." },
+            );
+            return {
+              memberId: memberInput.member.id,
+              memberName: memberInput.member.name,
+              slotKey: memberInput.slot.slotKey,
+              status: result.error ? "failed" : "completed",
+              content: result.content,
+              calls: result.calls,
+              artifactKey: `part:${memberInput.slot.slotKey}`,
+              ...(result.error ? { error: result.error } : {}),
+            };
+          },
+          join: joinTeamResults,
+          now: input.now,
+        },
+      });
+    } catch (error) {
+      // The order exists already, so a division that falls over leaves a visible
+      // order that says it stopped - not a blank row and not a missing one.
+      const said = (error as Error)?.message?.slice(0, 200) || "القسم وقف من غير سبب مكتوب.";
+      finished = {
+        ...started,
+        status: "failed",
+        answer: `وقفت: ${said}`,
+        stages: [...started.stages, { kind: "closed", label: "وقف قبل ما يسلّم", at: clock() }],
+      };
+    }
+
+    const task = { ...finished, id: started.id };
+    await store.saveTask(userId, task);
+    if (input.writeDaybook) {
+      await input.writeDaybook({ company, task, userId, at: clock() });
+    }
+    return { status: 200, body: { task } };
+  }
+
+  /**
+   * One price, settled before any desk starts.
+   *
+   * His 14 Dec campaign asked for a final price after a discount; each desk
+   * priced the shirt on its own, they disagreed (270 against 450), and the
+   * reviewer refused the order - correctly, because two numbers for one shirt is
+   * a real contradiction. A price the brief states is used as it is. A price the
+   * company already settled is reused and named. Otherwise the manager asks him,
+   * in one line, and no desk starts: a number the manager invents is exactly what
+   * the reviewer exists to catch.
+   */
+  async function settlePrice(input: {
+    company: Company;
+    objective: string;
+    userId: string;
+  }): Promise<{ price: number | null; objective: string; question: string | null }> {
+    const { company, objective } = input;
+    if (!asksForPrice(objective)) return { price: null, objective, question: null };
+    let price = statedPrice(objective);
+    if (price === null) {
+      const recent = await store.listTasks(input.userId, company.id, 10);
+      const seen = new Set<number>();
+      for (const task of recent) {
+        for (const part of task.work ?? []) {
+          for (const match of String(part.content ?? "").matchAll(/(\d{2,6})\s*(?:جنيه|ج\.م|جم|egp|le)/giu)) {
+            const value = Number(match[1]);
+            if (Number.isFinite(value) && value > 0) seen.add(value);
+          }
+        }
+      }
+      if (seen.size === 1) price = [...seen][0];
+    }
+    if (price === null) {
+      return { price: null, objective, question: priceQuestion(company.manager.name, subjectOf(objective)) };
+    }
+    // The settled number is handed to every desk as a fact in the objective they
+    // are given. A resumed order already carries the line, and appending it twice
+    // would read as two prices.
+    const objectiveWithPrice = objective.includes("السعر النهائي المتفق عليه")
+      ? objective
+      : `${objective}\n${agreedPriceLine(price)}`;
+    return { price, objective: objectiveWithPrice, question: null };
+  }
+
   if (action === "task") {
     const company = await store.loadCompany(userId, requestedCompanyId || undefined);
     if (!company) return fail(409, "اعمل الشركة الأول، وبعدها ابعت المهمة.");
@@ -175,171 +326,144 @@ export async function handleCompanyRequest(input: {
       throw error;
     }
 
-    // The cap is checked before anything is saved or queued: an order the day
-    // cannot pay for returns the refusal and leaves nothing behind, which is the
-    // only version of this that stops a company rather than describing it. A
-    // task nobody owns costs nothing, so triage is never refused.
-    const day = dayInCairo(clock());
-    const spent = input.spentToday ? await input.spentToday({ userId, company, day }) : 0;
-    const state: SpendState = spendState(company, spent);
-    const refusal = spendRefusal(state, route.triage ? 0 : orderCost(route.departmentKeys.length));
-    if (refusal) return { status: 402, body: { error: refusal, spend: state } };
+    const at = clock();
+    // A retried send is the order as it stands, not a second write of it: saving
+    // the rebuilt task would move its stages to the retry's clock, and the day
+    // book reads those stages for the desk's own timing.
+    const key = normalizeIdempotencyKey(body.idempotencyKey);
+    const taskId = key ? await taskIdForKey(key) : freshTaskId();
+    if (key) {
+      const known = (await store.listTasks(userId, company.id, 50)).find((candidate) => candidate.id === taskId);
+      if (known) return { status: 200, body: { task: known } };
+    }
 
-    // One price, settled before any desk starts. His 14 Dec campaign asked for a final price after a
-    // discount; each desk priced the shirt on its own, they disagreed (270 against 450), and the
-    // reviewer refused the order - correctly, because two numbers for one shirt is a real
-    // contradiction. A price the brief states is used as it is. A price the company already settled
-    // is reused and named. Otherwise the manager asks him, in one line, and no desk starts: a number
-    // the manager invents is exactly what the reviewer exists to catch.
-    let price: number | null = null;
-    if (asksForPrice(objective)) {
-      price = statedPrice(objective);
-      if (price === null) {
-        const recent = await store.listTasks(userId, company.id, 10);
-        const seen = new Set<number>();
-        for (const task of recent) {
-          for (const part of task.work ?? []) {
-            for (const match of String(part.content ?? "").matchAll(/(\d{2,6})\s*(?:جنيه|ج\.م|جم|egp|le)/giu)) {
-              const value = Number(match[1]);
-              if (Number.isFinite(value) && value > 0) seen.add(value);
-            }
-          }
-        }
-        if (seen.size === 1) price = [...seen][0];
+    // The manager talks first: an order that fits no department, or one too thin
+    // to brief a desk, is a question before it is work. Nothing is spent, and
+    // nothing runs until he answers on the order.
+    const opening = managerOpening({ company, objective, route, at });
+    if (opening) {
+      const asked: CompanyTaskResult = {
+        ...queuedTask({ company, taskId, objective, route, at, thread: opening }),
+        status: "triage",
+        answer: threadAnswer(company, opening),
+        caveat: `الأمر مستني ردك على ${company.manager.name}، ومحدش اشتغل عليه ومفيش حاجة اتصرفت.`,
+      };
+      await store.saveTask(userId, asked);
+      if (input.writeDaybook) {
+        await input.writeDaybook({ company, task: asked, userId, at });
       }
-      if (price === null) {
-        const at = clock();
-        const key = normalizeIdempotencyKey(body.idempotencyKey);
-        const taskId = key ? await taskIdForKey(key) : freshTaskId();
-        const known = (await store.listTasks(userId, company.id, 50)).find((candidate) => candidate.id === taskId);
-        if (known) return { status: 200, body: { task: known } };
-        const question = priceQuestion(company.manager.name, subjectOf(objective));
-        const draft = queuedTask({
+      return { status: 202, body: { task: asked } };
+    }
+
+    const settled = await settlePrice({ company, objective, userId });
+    if (settled.question) {
+      // No desks on the order: the manager has not decided who works until the
+      // price is settled, and a queued desk row would say work started when
+      // nothing did. The question is on the thread, so his answer comes back to
+      // the same place as every other answer to the manager.
+      const thread = managerAsking({ company, text: settled.question, at });
+      const held: CompanyTaskResult = {
+        ...queuedTask({
           company,
           taskId,
           objective,
-          // No desks on the order: the manager has not decided who works until the price is settled,
-          // and a queued desk row would say work started when nothing did.
-          route: { ...route, departmentKeys: [], reason: question },
+          route: { ...route, departmentKeys: [], reason: settled.question },
           at,
-        });
-        const held = {
-          ...draft,
-          status: "held" as const,
-          answer: `${question}\nمفيش قسم بدأ لحد ما تبعت السعر.`,
-        };
-        await store.saveTask(userId, held);
-        if (input.writeDaybook) await input.writeDaybook({ company, task: held, userId, at });
-        return { status: 202, body: { task: held } };
-      }
-    }
-    // The settled number is handed to every desk as a fact in the objective they are given.
-    const deskObjective = price === null ? objective : `${objective}\n${agreedPriceLine(price)}`;
-
-    if (input.queueParts && !route.triage) {
-      const at = clock();
-      // A sender that can retry - a schedule, a slow page, a dropped
-      // connection - sends an idempotency key, and the task id is derived from
-      // it, so the retry lands on the same order instead of a second one.
-      const key = normalizeIdempotencyKey(body.idempotencyKey);
-      const taskId = key ? await taskIdForKey(key) : freshTaskId();
-      // A replay is the order as it stands, not a second write of it. Saving the
-      // rebuilt task would move its stages to the retry's clock, and the day book
-      // reads those stages for the desk's own timing.
-      const known = (await store.listTasks(userId, company.id, 50)).find((candidate) => candidate.id === taskId);
-      if (known) return { status: 200, body: { task: known } };
-      const queued = queuedTask({
-        company,
-        taskId,
-        objective: deskObjective,
-        route,
-        at,
-      });
-      await store.saveTask(userId, queued);
-      // The day book is written before the parts are queued: the order happened
-      // either way, and a record that only exists when the queue accepts it
-      // would hide exactly the case he needs to see.
-      if (input.writeDaybook) {
-        await input.writeDaybook({ company, task: queued, userId, at });
-      }
-      await input.queueParts({ userId, company, task: queued });
-      return { status: 202, body: { task: queued } };
-    }
-
-    // The same key, the same order - in this path too. A preview and a queue
-    // that disagree about a retry would disagree about the day book as well.
-    const inlineKey = normalizeIdempotencyKey(body.idempotencyKey);
-    const inlineId = inlineKey ? await taskIdForKey(inlineKey) : "";
-    if (inlineId) {
-      const known = (await store.listTasks(userId, company.id, 50)).find((candidate) => candidate.id === inlineId);
-      if (known) return { status: 200, body: { task: known } };
-    }
-
-    // Recorded before the model is asked anything. A triaged order exists the
-    // moment it arrives, so the office shows the manager holding it and a failed
-    // run leaves a visible order with a reason instead of a hole. The queued path
-    // always did this; the inline path wrote only after everything came back.
-    const draft = queuedTask({
-      company,
-      taskId: inlineId || freshTaskId(),
-      objective: deskObjective,
-      route,
-      at: clock(),
-    });
-    const opened = route.triage ? { ...draft, status: "triage" as const } : draft;
-    await store.saveTask(userId, opened);
-    if (input.writeDaybook) {
-      await input.writeDaybook({ company, task: opened, userId, at: clock() });
-    }
-
-    let finished: CompanyTaskResult;
-    try {
-      finished = await runCompanyTask({
-      company,
-      objective,
-      userId,
-      deps: {
-        board: createMemoryBoard(),
-        runMember: async (memberInput: MemberRunInput): Promise<MemberOutcome> => {
-          const departmentKey = memberInput.member.id.replace(/^dept:/, "");
-          const result = await withTimeout(
-            runDepartment({ company, departmentKey, brief: memberInput.slot.brief }),
-            INLINE_RUN_TIMEOUT_MS,
-            { content: "", calls: 0, error: "القسم مردّش في الوقت المسموح." },
-          );
-          return {
-            memberId: memberInput.member.id,
-            memberName: memberInput.member.name,
-            slotKey: memberInput.slot.slotKey,
-            status: result.error ? "failed" : "completed",
-            content: result.content,
-            calls: result.calls,
-            artifactKey: `part:${memberInput.slot.slotKey}`,
-            ...(result.error ? { error: result.error } : {}),
-          };
-        },
-        join: joinTeamResults,
-        now: input.now,
-      },
-      });
-    } catch (error) {
-      // The order exists already, so a division that falls over leaves a visible
-      // order that says it stopped - not a blank row and not a missing one.
-      const said = (error as Error)?.message?.slice(0, 200) || "القسم وقف من غير سبب مكتوب.";
-      finished = {
-        ...opened,
-        status: "failed",
-        answer: `وقفت: ${said}`,
-        stages: [...opened.stages, { kind: "closed", label: "وقف قبل ما يسلّم", at: clock() }],
+          thread,
+        }),
+        status: "held",
+        answer: `${settled.question}\nمفيش قسم بدأ لحد ما تبعت السعر.`,
+        caveat: "الأمر مستني السعر منك، ومحدش اشتغل عليه ومفيش حاجة اتصرفت.",
+        thread,
       };
+      await store.saveTask(userId, held);
+      if (input.writeDaybook) {
+        await input.writeDaybook({ company, task: held, userId, at });
+      }
+      return { status: 202, body: { task: held } };
     }
 
-    const task = { ...finished, id: opened.id };
-    await store.saveTask(userId, task);
-    if (input.writeDaybook) {
-      await input.writeDaybook({ company, task, userId, at: clock() });
+    return dispatchOrder(company, queuedTask({ company, taskId, objective: settled.objective, route, at }));
+  }
+
+  /**
+   * He answered the manager, on the order.
+   *
+   * The thread is the order's own, so this is the only action that can move an
+   * order that is waiting: it adds his words, the manager answers, and the order
+   * goes out only when he released it in his own words. A held order resumes on
+   * the same id with the revision counter one higher, and the reviewer's reason
+   * travels into the new brief.
+   */
+  if (action === "talk") {
+    const company = await store.loadCompany(userId, requestedCompanyId || undefined);
+    if (!company) return fail(409, "اعمل الشركة الأول، وبعدها اتكلم مع المدير.");
+    const orderId = typeof body.orderId === "string" ? body.orderId.trim() : "";
+    const said = typeof body.text === "string" ? body.text.trim() : "";
+    if (!orderId) return fail(400, "قولّي بتتكلم في أنهي أمر.");
+    if (!said) return fail(400, "اكتب كلامك للمدير الأول.");
+
+    const order = (await store.listTasks(userId, company.id, 100)).find((candidate) => candidate.id === orderId);
+    if (!order) return fail(404, "الأمر ده مش موجود في الشركة دي.");
+
+    const at = clock();
+    const thread = order.thread ?? { messages: [], awaiting: false, cleared: false, revision: 0 };
+    const reply = managerReply({ company, thread, text: said, at });
+    const talked: CompanyTaskResult = {
+      ...order,
+      thread: reply.thread,
+      notes: notesOf(reply.thread),
+      answer: threadAnswer(company, reply.thread),
+    };
+
+    if (!reply.dispatch) {
+      await store.saveTask(userId, talked);
+      if (input.writeDaybook) {
+        await input.writeDaybook({ company, task: talked, userId, at });
+      }
+      return { status: 200, body: { task: talked } };
     }
-    return { status: 200, body: { task } };
+
+    // He said send it. The price is settled again on his own words: the number he
+    // just gave is the one every desk gets, and an order that still asks for a
+    // price without one keeps waiting instead of letting a desk invent it.
+    const merged = orderObjective(order.objective, talked.notes ?? []);
+    const settled = await settlePrice({ company, objective: merged, userId });
+    if (settled.question) {
+      const asking = managerAsking({ company, thread: reply.thread, text: settled.question, at });
+      const waiting: CompanyTaskResult = {
+        ...talked,
+        status: "held",
+        thread: asking,
+        answer: threadAnswer(company, asking),
+        caveat: "الأمر مستني السعر منك، ومحدش اشتغل عليه ومفيش حاجة اتصرفت.",
+      };
+      await store.saveTask(userId, waiting);
+      if (input.writeDaybook) {
+        await input.writeDaybook({ company, task: waiting, userId, at });
+      }
+      return { status: 200, body: { task: waiting } };
+    }
+
+    // An order that never had a department is routed again on his words plus his
+    // notes, because the detail he just gave is often the thing that says which
+    // desk owns it.
+    const route = order.route.departmentKeys.length
+      ? order.route
+      : routeCompanyTask(company, merged);
+    if (route.triage) {
+      const unsure = managerStillUnsure({ company, thread: reply.thread, at });
+      const waiting: CompanyTaskResult = { ...talked, thread: unsure, answer: threadAnswer(company, unsure) };
+      await store.saveTask(userId, waiting);
+      if (input.writeDaybook) {
+        await input.writeDaybook({ company, task: waiting, userId, at });
+      }
+      return { status: 200, body: { task: waiting } };
+    }
+
+    // He said send it. An order that already ran goes out as the next revision,
+    // on the same id: the thread, the stages and the reviewer's reason stay.
+    return dispatchOrder(company, { ...talked, route, objective: settled.objective, status: "triage" });
   }
 
   if (action === "hiring.suggest") {
@@ -465,5 +589,5 @@ export async function handleCompanyRequest(input: {
     return { status: 200, body: { resumed: scheduleId } };
   }
 
-  return fail(400, "action غير معروف. المتاح: create, companies, state, task, hiring.suggest, hiring.hire, hiring.skill, schedule.create, schedule.stop, schedule.resume.");
+  return fail(400, "action غير معروف. المتاح: create, companies, state, task, talk, hiring.suggest, hiring.hire, hiring.skill, schedule.create, schedule.stop, schedule.resume.");
 }

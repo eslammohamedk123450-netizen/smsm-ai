@@ -32,12 +32,14 @@ export async function queueCompanyParts(
       jobType: COMPANY_PART_JOB_TYPE,
       idempotencyKey: `company:${input.task.id}:${key}`.slice(0, 200),
       // The same id in the column and in the payload: the lease check reads the
-      // column, and a job whose column is null can never be leased.
+      // column, and a job whose column is null can never be leased. It is fresh on
+      // every dispatch, so a revision is its own run and cannot collide with the
+      // run before it.
       taskId: partTaskId,
       payload: {
         user_id: input.userId,
         task_id: partTaskId,
-        objective: partObjective(input.company, key, input.task.objective),
+        objective: partObjective(input.company, key, input.task.objective, input.task.notes ?? [], input.task.revisionContext),
         company_task_id: input.task.id,
         department_key: key,
         // The part is written work, and the router has to know that: without this flag a brief that
