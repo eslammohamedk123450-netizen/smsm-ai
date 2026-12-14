@@ -13,7 +13,7 @@ import { inviteContextFor } from "../_shared/invite_context.ts";
 import { buildSulyIdentityContext, getGreetingAnswer, getIdentityAnswer, getSulyProductAnswer, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
 import { asksForSensitivePaste, findUnrunActionClaim, sensitivePasteReply, unrunActionReply } from "../_shared/action_claims.ts";
-import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift } from "../_shared/egyptian_persona.ts";
+import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift, guardChatAnswer, EMPTY_ANSWER_SENTENCE } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks } from "../_shared/user_identity.ts";
 import { loadAgentPersona, loadGoalsForPrompt } from "../_shared/goals.ts";
 import { buildGoalsPrompt, buildPersonaPrompt, personaIdentityAnswer } from "../_shared/goals_context.ts";
@@ -6815,6 +6815,21 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         reason: "model_refusal",
         modelIdentifier: winner.model.model_identifier,
         detail: `refusal:${refusal.outcome}`,
+      });
+    }
+    // The last thing a person reads: no internal directive block served as an answer, the wording
+    // fixes the skills path already runs, and no numbered list on a short daily answer. It is
+    // deterministic, so it costs nothing and cannot make the answer worse; when it strips the whole
+    // reply the person gets a sentence, never an empty bubble.
+    content = guardChatAnswer(content);
+    if (!content.trim()) {
+      content = EMPTY_ANSWER_SENTENCE;
+      void recordTurnFailure({
+        requestId: billingTaskId,
+        step: "serve",
+        reason: "empty_answer",
+        modelIdentifier: winner.model.model_identifier,
+        detail: "guard_left_nothing",
       });
     }
     const messageId = await persistAssistant(supabase, conversationId, user.id, billingTaskId, winner, content);
