@@ -1504,7 +1504,7 @@ async function linkedHarness(
   return harness;
 }
 
-Deno.test("a recording is heard, answered in voice, and the mode is on from then on", async () => {
+Deno.test("a recording is heard and answered in words, and the mode stays off", async () => {
   const harness = await linkedHarness();
 
   await sendRecording(harness);
@@ -1517,28 +1517,20 @@ Deno.test("a recording is heard, answered in voice, and the mode is on from then
   const spoken = messages.at(-1)?.content ?? "";
   assertIncludes(spoken, TRANSCRIPT, "the agent is given what he said");
   assertIncludes(spoken, "[رسالة صوتية", "and that it came as a recording");
+  // A recording is not a request for a recording. Sending one used to switch the mode on and keep it
+  // on, so one voice note in the morning meant every answer after it arrived spoken. 15 Dec.
   assertEquals(
     harness.routerCalls[0].body.voice_turn,
-    true,
-    "the router is told the turn is spoken",
+    undefined,
+    "the router is not told the turn is spoken",
   );
-
-  assertEquals(
-    harness.telegram.voices.length,
-    1,
-    "the answer comes back as a recording, without him asking for one",
-  );
+  assertEquals(harness.telegram.voices.length, 0, "no recording comes back from a recording");
   const said = harness.telegram.sent.map((message) => message.text).join("\n");
-  assertIncludes(said, copy.voiceMode.started(), "the mode is announced once");
-  assertIncludes(said, "ده رد الوكيل.", "and the words are there to read too");
-
-  assertEquals(await harness.store.getVoiceMode(CHAT_ID), true, "the mode stays on");
+  assertNotIncludes(said, copy.voiceMode.started(), "nothing is announced");
+  assertIncludes(said, "ده رد الوكيل.", "the answer is there to read");
+  assertEquals(await harness.store.getVoiceMode(CHAT_ID), false, "the mode is not switched on");
   const stored = await harness.storedUserMessages();
-  assertEquals(
-    stored.at(-1),
-    TRANSCRIPT,
-    "the thread keeps his words, not our marker",
-  );
+  assertEquals(stored.at(-1), TRANSCRIPT, "the thread keeps his words, not our marker");
 });
 
 Deno.test("in the mode a typed message is answered by voice too", async () => {
@@ -1570,7 +1562,7 @@ Deno.test("in the mode a typed message is answered by voice too", async () => {
   assertEquals(harness.telegram.voices.length, 1, "a typed turn is spoken in the mode");
 });
 
-Deno.test("/voice off stops the spoken answer for typing, and a recording still speaks", async () => {
+Deno.test("/voice off keeps typing silent, and a recording does not switch the mode back on", async () => {
   const harness = await linkedHarness();
   await harness.webhook(
     telegramUpdate({ updateId: 93, text: "/voice on", chatId: CHAT_ID, userId: TELEGRAM_USER_ID }),
@@ -1587,10 +1579,9 @@ Deno.test("/voice off stops the spoken answer for typing, and a recording still 
   assertEquals(harness.telegram.voices.length, 0, "no recording when the mode is off");
   assertEquals(harness.routerCalls[0].body.voice_turn, undefined);
 
-  // A recording is the door back in: he spoke, so she speaks back.
   await sendRecording(harness, { updateId: 96 });
-  assertEquals(harness.telegram.voices.length, 1);
-  assertEquals(await harness.store.getVoiceMode(CHAT_ID), true);
+  assertEquals(harness.telegram.voices.length, 0, "a recording does not speak by itself");
+  assertEquals(await harness.store.getVoiceMode(CHAT_ID), false, "and does not switch the mode on");
 });
 
 Deno.test("«وضع الصوت» switches the mode, and a remark about it reaches the model", async () => {
@@ -1647,18 +1638,15 @@ Deno.test("a mode that could not be written says so instead of pretending", asyn
   assertEquals(await harness.store.getVoiceMode(CHAT_ID), false);
 });
 
-Deno.test("a recording still speaks when the mode could not be saved, and nothing is announced", async () => {
+Deno.test("a recording answers in words even when the store is unhappy, and announces nothing", async () => {
   const harness = await linkedHarness({ voiceModeFails: true });
 
   await sendRecording(harness, { updateId: 105 });
 
   const said = harness.telegram.sent.map((message) => message.text).join("\n");
-  assertNotIncludes(said, copy.voiceMode.started(), "a failed switch is not announced as on");
-  assertEquals(
-    harness.telegram.voices.length,
-    1,
-    "he spoke, so she speaks back whether or not the flag was stored",
-  );
+  assertNotIncludes(said, copy.voiceMode.started(), "nothing is announced");
+  assertEquals(harness.telegram.voices.length, 0, "and nothing is spoken");
+  assertIncludes(said, "ده رد الوكيل.", "the answer arrives as words");
 });
 
 Deno.test("the mode survives a new conversation: it belongs to the chat, not the thread", async () => {
@@ -1678,14 +1666,13 @@ Deno.test("the mode survives a new conversation: it belongs to the chat, not the
   assertEquals(harness.telegram.voices.length, 1, "still spoken after /new");
 });
 
-Deno.test("the answer comes before the mode announcement, not after it", async () => {
+Deno.test("no mode announcement follows a recording", async () => {
   const harness = await linkedHarness();
 
   await sendRecording(harness);
 
   const texts = harness.telegram.sent.map((message) => message.text);
-  const answerAt = texts.findIndex((text) => text.includes("ده رد الوكيل."));
   const modeAt = texts.findIndex((text) => text.includes(copy.voiceMode.started()));
-  assert(answerAt >= 0 && modeAt >= 0, `both messages are sent: ${JSON.stringify(texts)}`);
-  assert(answerAt < modeAt, "a feature announcement must not open the reply to his question");
+  assertEquals(modeAt, -1, `no announcement is sent: ${JSON.stringify(texts)}`);
+  assert(texts.some((text) => text.includes("ده رد الوكيل.")), "and the answer is sent");
 });

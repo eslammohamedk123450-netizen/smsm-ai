@@ -987,32 +987,24 @@ export function createHandler(
     const message = update.text
       ? `${update.text}\n\n${heard.marker}`
       : heard.marker;
-    // A recording is the door into the mode: he spoke, so she speaks back, and the mode stays on
-    // until he says otherwise. The line that says so is its own message and it goes AFTER the
-    // answer: a feature announcement in front of the reply reads as a preamble to the question he
-    // asked (14 Dec 14:29, «عايز أعرف آخر بريد إلكتروني جالي إيه؟» opened with «وضع الصوت شغال»).
-    // The switch itself still happens before the turn runs, so the answer is already spoken.
-    let voiceModeLine: string | null = null;
-    if (!(await voiceModeOn(chatId))) {
-      // The line is sent only when the switch actually happened: a write that failed must not be
-      // announced as a mode that is on.
-      if (await switchVoiceMode(chatId, update.telegramUserId as number, true)) {
-        voiceModeLine = copy.voiceMode.started();
-      }
-    }
+    // A recording is not a request for a recording. Sending a voice note used to switch the voice
+    // mode on for the chat and keep it on until he said otherwise, so one recording in the morning
+    // meant every answer after it arrived spoken - on 15 Dec he got one he never asked for and said
+    // «ما قلتلهاش... خليها دلوقتي ما تبعتش أي صوت». What a person says is what he wants answered;
+    // how she answers is his choice, made in words («ابعتيلي صوت») or with «وضع الصوت».
     const reply = await answer(
       link,
       chatId,
       update.telegramUserId as number,
       message,
       {
-        voiceTurn: true,
         // The router reads the marker; the thread he opens in the app reads his own words.
         storedText: stripVoiceMarker(message),
       },
     );
-    await sendSpoken(chatId, link, reply?.text ?? null);
-    if (voiceModeLine) await telegram.sendText(chatId, voiceModeLine, { markdown: false });
+    // Already on because he turned it on: the answer to his recording is still spoken. Nothing here
+    // switches it on.
+    if (await voiceModeOn(chatId)) await sendSpoken(chatId, link, reply?.text ?? null);
   }
 
   /**

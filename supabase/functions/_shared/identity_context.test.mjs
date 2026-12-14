@@ -14,7 +14,7 @@ import {
 test("سولينا identity remains consistent, useful, and professional", () => {
   const context = buildSulyIdentityContext();
   assert.ok(context.systemPrompt.includes("هوية ثابتة"));
-  assert.ok(context.systemPrompt.includes("لا تكرر التحية"));
+  assert.ok(context.systemPrompt.includes("مبتكرريش الترحيب في نفس المحادثة"));
   assert.ok(context.systemPrompt.includes("الرسوم البيانية والمخططات"));
   assert.ok(context.systemPrompt.includes("Dashboard"));
   assert.deepEqual(context.userMetadata, { badges: [] });
