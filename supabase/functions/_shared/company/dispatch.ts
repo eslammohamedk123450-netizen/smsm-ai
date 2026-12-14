@@ -64,6 +64,11 @@ export function partObjective(company: Company, departmentKey: DepartmentKey, ob
     // is answered with a real proposal, not with a blank for someone else to fill.
     "لو معلومة ناقصة عندك (سعر، وزن، مقاس، تاريخ، كمية)، متسيبش مكان فاضي ومتستناش حد يملاها. اقترح قيمة حقيقية بنفسك، حطها في التسليم، وقول في نفس السطر إنها مقترحة وليه: السعر المقترح 120 جنيه لأن… وهكذا.",
     "ولو المعلومة مش عندك خالص، اكتب جملة واحدة فيها: مش عندي المعلومة. التسليم نفسه يفضل كامل ومفيهوش أي مكان فاضي ولا قوسين مستنيين حد.",
+    // On 14 Dec his campaign request asked for «سعر نهائي بعد خصم عشرة في المية» and the desk wrote the
+    // list price, the discount and the total. The reviewer refuses a delivery carrying more than one
+    // price, and it is right to: three numbers in one offer is an argument about which one is real.
+    // The request is satisfied by one final price, so the desk is told to write one.
+    "لو الطلب فيه خصم أو سعر بعد خصم، سلّم سعر واحد نهائي بس: الرقم اللي العميل هيدفعه. متكتبش السعر قبل الخصم ونسبة الخصم والسعر النهائي مع بعض في نفس التسليم، لأن التسليم اللي فيه أكتر من سعر بيترفض. لو محتاج توضح إن الرقم ده بعد خصم، قولها في نفس السطر من غير رقم تاني.",
   ].join("\n");
 }
 
