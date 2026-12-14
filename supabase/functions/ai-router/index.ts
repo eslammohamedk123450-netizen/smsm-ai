@@ -11,7 +11,7 @@ import { activationOutcomeMessage, parseActivationCommand, shouldReportActivatio
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "../_shared/feature_flags.ts";
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
 import { inviteContextFor } from "../_shared/invite_context.ts";
-import { buildSulyIdentityContext, getGreetingAnswer, getIdentityAnswer, getSulyProductAnswer, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
+import { buildSulyIdentityContext, getIdentityAnswer, getSulyProductAnswer, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
 import { asksForSensitivePaste, findUnrunActionClaim, sensitivePasteReply, unrunActionReply } from "../_shared/action_claims.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift, guardChatAnswer, EMPTY_ANSWER_SENTENCE } from "../_shared/egyptian_persona.ts";
@@ -1753,17 +1753,10 @@ async function handleRequest(req: Request): Promise<Response> {
     }
   }
 
-  // A greeting is answered before anything is retrieved: a greeting on its own is not a request,
-  // and answering it from model memory is how the first message of an evening came back as a
-  // description of a product. Chat mode is included on purpose - it is the mode that carries the
-  // memory block, so it is the mode the fault showed up in. Execution mode is left alone so a real
-  // task is never swallowed.
-  const greetingAnswer = !internalBrainCall && executionMode !== "agent" && trustedAttachments.length === 0
-    ? getGreetingAnswer(latestUserMessage)
-    : null;
-  if (greetingAnswer) {
-    return respondDeterministically(greetingAnswer, { billing: null }, "greeting");
-  }
+  // A greeting is conversation, and conversation is hers to write. It used to be answered here from
+  // a fixed line before anything was retrieved; the owner overruled that, and he is right: the reply
+  // is the one moment where the person should feel they are talking to someone, and the persona
+  // layer carries the goodnight and the morning as moments for her to say in her own words.
 
   // Feature questions remain ordinary SULY conversations. Access to private
   // resources is still enforced server-side: getFeatureContext only returns
