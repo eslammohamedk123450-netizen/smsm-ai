@@ -48,7 +48,7 @@ Measured by the program office between 04:06 and 04:20 EET on 14 Dec 2026.
 | Node runtime both installers fetch | `node-v26.15.0-{win-x64.zip, darwin-arm64.tar.gz, linux-x64.tar.gz}` | all 200 |
 | Bridge files the Windows installer fetches | `release/v1/bridge/solina-bridge.mjs`, `lib/exec.mjs`, `policy.json` from raw.githubusercontent | all 200; `bridge/lib/` holds exactly `exec.mjs` and the bridge imports only that file, so the install is complete |
 | The bridge itself | `node bridge/solina-bridge.mjs` on Linux, Node 22 | started, reached the live relay, got a real pairing code `EKUP-56G6` and `https://solina.suly.cloud/connect?code=EKUP-56G6`. Pairing not completed — that needs his signed-in click |
-| Repo | default branch, head | `release/v1`, `e9da95a` |
+| Repo | default branch, head at the time of measuring | `release/v1`, `e9da95a` when measured; this file's own commits follow on top |
 | Desktop app | grep for electron / tauri / desktop packaging | none in the repo. The "desktop app" does not exist yet; what exists is the bridge plus two shell installers |
 | Social accounts | his Instinct vault, 17 entries | no YouTube, TikTok, Meta or Instagram credential of any kind. Real posting cannot happen until he connects them |
 | Company code | `supabase/functions/company`, `_shared/company/*`, migrations `20261214011000`, `20261214050000` | code and tests exist in the repo; the doc `docs/architecture/virtual-company.md` still says "nothing deployed, no migration applied", which is stale against those migrations |
@@ -406,7 +406,7 @@ failed, in this table, not in a message.
 | D3 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
 | D4 | OPEN | 14 Dec 04:20 | program office | depends on D2 | 15 Dec 04:20 |
 | D5 | OPEN | 14 Dec 04:20 | program office | depends on D2 | 15 Dec 04:20 |
-| E1 | CLAIMED | 14 Dec 04:20 | program office | page 200; deployment unverified | 14 Dec 08:20 |
+| E1 | CLAIMED (deployment VERIFIED) | 14 Dec 04:08 | program office | company v18 ACTIVE; page 200; live round trip not run | 14 Dec 08:20 |
 | E2 | OPEN | 14 Dec 04:20 | program office | live defect, 2 samples | 14 Dec 08:20 |
 | E3 | BLOCKED-OWNER | 14 Dec 04:20 | program office | no ad account, no budget | 15 Dec 04:20 |
 | E4 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
@@ -460,8 +460,8 @@ with the reason, not faked.
 - The Windows `.bat` on a clean Windows machine: no Windows machine in this environment (B1w).
 - Signed-in site flows (skills approval, task run, company task, vault): no signed-in session belongs
   to this office; every page was fetched anonymously. A9 and E1 stay CLAIMED for behaviour.
-- Deployed function versions and applied migrations: the deploy lane holds the deploy path; this
-  office can read the repo, not the running functions.
+- Deployed function status and versions: read (section 1). **Applied migrations**: not verified — the
+  deploy lane holds that path and this office has no database credential for the Solina project.
 - The Telegram bot answering him: needs a real message from him; the quality lab owns that tonight.
 - Posting to any social platform (D2) and running any ad (E3): no accounts, no budget.
 
