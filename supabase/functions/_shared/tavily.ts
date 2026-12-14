@@ -63,9 +63,21 @@ function isArabicLiveFactQuery(message: string): boolean {
 const MEMORY_SAVE_REQUEST =
   /(?:^|[\s،.])(?:احفظ|احفض|سجّل|سجل|متنساش|ما\s*تنساش|افتكر\s+إن|افتكر\s+ان|خليك\s*فاكر|فاكر\s+إن|remember\s+that|save\s+this|note\s+that)/iu;
 
+/**
+ * A search inside a repository is not a web search.
+ *
+ * «ابحث في ريبو smsm-ai عن loop guard» carries a search verb and a repository, so on 14 Dec the
+ * router offered web.search, the planner used it with the whole sentence as the query, and the turn
+ * came back with a Praison AI docs page about loop guards - evidence for nothing he asked. A message
+ * that names a repository and a search is a code search, and github.search_code is the tool for it.
+ */
+const REPO_SCOPE = /(?:جيت\s*هاب|جيتهاب|github|ريبو|ريبوز|مستودع|مستوضع|مستودعات|repository|\brepo\b)/iu;
+const SEARCH_VERB = /(?:ابحث|أبحث|دوّر|دور|بحث|search|find)/iu;
+
 export function isWebSearchRequest(text: string): boolean {
   const message = text.normalize("NFKC").trim();
   if (MEMORY_SAVE_REQUEST.test(message)) return false;
+  if (REPO_SCOPE.test(message) && SEARCH_VERB.test(message)) return false;
   if (EXPLICIT_SEARCH_REQUEST.test(message)) return true;
   if (isArabicLiveFactQuery(message)) return true;
   return STUDY_INTENT.test(message) && STUDY_DOMAIN.test(message);
