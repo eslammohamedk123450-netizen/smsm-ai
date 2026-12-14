@@ -17,6 +17,7 @@
 //
 // The list is intent-gated, not "all 130 skills": the tool block is paid for on every turn, so a
 // plain question carries none of it.
+import { featureFor } from "../../_shared/memory_scopes.ts";
 import { getSkill, isSkillTool, SKILLS } from "../skills/registry.ts";
 import type { SkillSpec } from "../skills/types.ts";
 import type { AgentTool } from "./orchestrator.ts";
@@ -253,6 +254,17 @@ export const FAMILY_OFFERS: Record<string, { intent: RegExp; skills: ReadonlyArr
     skills: ["contributions.mine", "contributions.community"],
   },
 };
+
+/**
+ * The one derivation of "which feature is this turn in".
+ *
+ * Both sides of the memory tag call this: the read (to decide which tagged rows may load) and the
+ * write (to decide what a new row is tagged with). Two derivations would drift, and a row written
+ * under one answer and read under another is worse than an untagged row, because it looks tagged.
+ */
+export function turnFeatureFor(text: string): string | null {
+  return featureFor(text, FAMILY_OFFERS);
+}
 
 /** Every skill a family door can open. */
 const FAMILY_SKILLS: ReadonlyArray<string> = Object.values(FAMILY_OFFERS).flatMap((offer) => [...offer.skills]);

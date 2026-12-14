@@ -161,6 +161,26 @@ check("a read in a feature loads that feature's rows", inCompany.some((content) 
 check("a read in a feature does not load another feature's rows", inCompany.every((content) => !content.includes("دعواته")));
 check("a read in a feature still loads the untagged row", inCompany.some((content) => content.includes("القهوة")));
 
+// The shape the live proof takes: three turns on one account. Turn one is inside the company
+// feature and writes a memory; turn two is in another feature and must not see it; turn three is
+// back in the company feature and must.
+await db.query("select public.suly_memory_write($1, $2, 'task', null, null, null, 3, 'turn-1', null, 'conversation', 'company')", [
+  userId,
+  "طلب منّي: اعمل شركة تسويق للملابس",
+]);
+const turnTwo = await keys("invites");
+check(
+  "turn 2, in another feature, does not see turn 1's memory",
+  turnTwo.every((content) => !content.includes("اعمل شركة تسويق")),
+  JSON.stringify(turnTwo),
+);
+const turnThree = await keys("company");
+check(
+  "turn 3, back in the first feature, sees turn 1's memory",
+  turnThree.some((content) => content.includes("اعمل شركة تسويق")),
+  JSON.stringify(turnThree),
+);
+
 // The teardown: a feature going away deletes its own rows and nothing else.
 await db.query("delete from public.agent_memories where user_id = $1 and feature = $2", [userId, "company"]);
 const after = await one("select memory_key, feature from public.agent_memories where user_id = $1 order by memory_key", [userId]);

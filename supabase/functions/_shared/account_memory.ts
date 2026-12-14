@@ -51,6 +51,13 @@ export interface RememberAccountMemoryInput {
   importance?: number;
   /** Omit to let the store key the row by its content, which is what dedupes repeats. */
   memoryKey?: string | null;
+  /**
+   * The feature this turn is in, or null. Written by the caller from `turnFeatureFor`, the same
+   * derivation the read uses, so a row can never be tagged with one answer and read with another.
+   * Null means the memory belongs to the whole account, which is what every row written before the
+   * tag existed is.
+   */
+  feature?: string | null;
 }
 
 const MAX_CONTENT = 1200;
@@ -101,6 +108,10 @@ export async function rememberAccountMemory(
       p_importance: Math.min(5, Math.max(1, Math.trunc(input.importance ?? 3))),
       p_memory_key: input.memoryKey ? clean(input.memoryKey, 80) : null,
       p_scope: input.scope === "conversation" ? "conversation" : "person",
+      // The tag travels with the write. Without it every row is null-tagged, and a null-tagged row
+      // loads in every turn - so the one thing the tag exists to prevent would be the one thing it
+      // could never do.
+      p_feature: input.feature ?? null,
     });
     if (error) throw new Error(error.message);
     return typeof data === "string" ? data : null;
@@ -299,6 +310,8 @@ export async function rememberTurn(
     didWork?: boolean;
     /** True when the turn was spoken rather than typed. */
     spoken?: boolean;
+    /** The feature this turn is in, from `turnFeatureFor`: the same answer the read gets. */
+    feature?: string | null;
   },
 ): Promise<string | null> {
   const distilled = distillTurnMemory({
@@ -318,6 +331,7 @@ export async function rememberTurn(
     surface: input.surface,
     sourceRef: input.conversationId ?? null,
     importance: distilled.importance,
+    feature: input.feature ?? null,
   });
 }
 

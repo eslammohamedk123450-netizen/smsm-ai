@@ -13,6 +13,7 @@ import { extractExplicitSkillLearningRequest, storeLearnedSkillCandidate } from 
 import { lookupSemanticCache, storeSemanticCache } from "../../_shared/semantic_cache.ts";
 import { storeQuickReply } from "../../_shared/quick_replies_cache.ts";
 import { rememberTurn } from "../../_shared/account_memory.ts";
+import { turnFeatureFor } from "./skill_tools.ts";
 
 export interface StagedTurnLearningInput {
   supabase: any;
@@ -118,6 +119,8 @@ export async function learnFromStagedTurn(input: StagedTurnLearningInput): Promi
       // A staged turn is an agent turn: it ran a loop to get its answer, so the request
       // is worth one task line even when the person's words were not a personal fact.
       didWork: true,
+      // One derivation for both sides: what this turn is tagged with is what the read will look for.
+      feature: turnFeatureFor(request),
     });
   });
 

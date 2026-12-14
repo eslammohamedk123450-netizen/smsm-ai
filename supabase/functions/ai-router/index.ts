@@ -5,7 +5,7 @@ import { buildAgentUsageLedgerRecord } from "./agent_usage_ledger.ts";
 import { persistAssistantText } from "./agent/assistant_message_store.ts";
 import { settleCreditHold } from "./agent/credit_settlement.ts";
 import { rememberTurn, surfaceFromRequest } from "../_shared/account_memory.ts";
-import { buildMemoryBlock, EMPTY_MEMORY_CONTEXT, featureFor, personalMemoryAnswers, readMemoryContext } from "../_shared/memory_scopes.ts";
+import { buildMemoryBlock, EMPTY_MEMORY_CONTEXT, personalMemoryAnswers, readMemoryContext } from "../_shared/memory_scopes.ts";
 import { readCornerContext } from "../_shared/quiet_corner/context.ts";
 import { activationOutcomeMessage, parseActivationCommand, shouldReportActivationFailure } from "../_shared/activation_command.ts";
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "../_shared/feature_flags.ts";
@@ -139,7 +139,7 @@ import { getAgentReservationCallCount } from "./agent/agent_budget_policy.ts";
 import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentProfile, type AgentProfile } from "./agent/agent_profiles.ts";
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput, type RegisteredTool } from "./agent/tool_registry.ts";
 import { describeRoutingConflicts, gateCapability, gateToolSurface, keepConnectorToolsAvailable, mayServeStage, orderLoadDecision } from "./agent/routing_policy.ts";
-import { chatSkillsIndex, FAMILY_OFFERS, plannerSkillTools, SKILL_STEP_LABELS } from "./agent/skill_tools.ts";
+import { chatSkillsIndex, plannerSkillTools, SKILL_STEP_LABELS, turnFeatureFor } from "./agent/skill_tools.ts";
 import { stagedStreamResponse } from "./agent/staged_stream.ts";
 import { asksForHeadline, classifyPreRoute, documentFailureReply, guardPageClaims, imageUnavailableReply, lastUrlInContext, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, refersToPage, wantsLinkRead } from "./agent/pre_route.ts";
 import { imageAttemptFailedReply, runImageAttempt } from "./agent/image_attempt.ts";
@@ -3122,7 +3122,7 @@ async function handleRequest(req: Request): Promise<Response> {
   // The feature this turn is in, from the same words that open a family's door. A turn that names
   // no feature, or two at once, carries none: a memory tagged with a feature then stays out of it,
   // which is the direction this has to fail in.
-  const turnFeature = internalBrainCall ? null : featureFor(latestUserMessage, FAMILY_OFFERS);
+  const turnFeature = internalBrainCall ? null : turnFeatureFor(latestUserMessage);
   const accountMemories = internalBrainCall
     ? EMPTY_MEMORY_CONTEXT
     : await readMemoryContext(supabase, user.id, latestUserMessage, { limit: 12, feature: turnFeature });
@@ -6274,6 +6274,8 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         conversationId,
         didWork: agentToolsRan || producedFiles.length > 0,
         spoken: voiceTurn,
+        // The same derivation the read above used, so the row and the turn agree.
+        feature: turnFeatureFor(stripVoiceMarker(latestUserMessage)),
       });
     }
     if (!noToolCompletion) {
@@ -6561,6 +6563,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         surface: turnSurface,
         conversationId,
         spoken: voiceTurn,
+        feature: turnFeatureFor(stripVoiceMarker(latestUserMessage)),
       });
     }
     if (basicChatOnly) return;

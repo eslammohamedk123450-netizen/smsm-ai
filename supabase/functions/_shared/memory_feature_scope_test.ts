@@ -11,7 +11,8 @@
 // Postgres engine in scripts/memory-feature-proof.mjs.
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { featureFor, readMemoryContext } from "./memory_scopes.ts";
-import { FAMILY_OFFERS } from "../ai-router/agent/skill_tools.ts";
+import { rememberAccountMemory, rememberTurn } from "./account_memory.ts";
+import { FAMILY_OFFERS, turnFeatureFor } from "../ai-router/agent/skill_tools.ts";
 
 Deno.test("a turn that names one feature carries that feature", () => {
   assertEquals(featureFor("اعمل شركة تسويق للملابس", FAMILY_OFFERS), "company");
@@ -83,4 +84,48 @@ Deno.test("the read carries the turn's feature, and a tagged row keeps its tag",
   assertEquals(calls[0].args.p_feature, "company");
   assertEquals(context.person.length, 1);
   assertEquals(context.person[0].feature, "company");
+});
+
+Deno.test("the write path carries the turn's feature, so a row is never written untagged by accident", async () => {
+  const { client, calls } = stubSupabase("memory-id");
+  const id = await rememberAccountMemory(client, {
+    userId: "00000000-0000-4000-8000-000000000001",
+    content: "الشركة اسمها نور وبتبيع منتجات غذائية",
+    kind: "fact",
+    feature: "company",
+  });
+  assertEquals(id, "memory-id");
+  assertEquals(calls[0].name, "suly_memory_write");
+  assertEquals(calls[0].args.p_feature, "company", "a tagged write is what the read rule can exclude");
+});
+
+Deno.test("a write with no feature says so, rather than leaving the argument to the store's default", async () => {
+  const { client, calls } = stubSupabase("memory-id");
+  await rememberAccountMemory(client, {
+    userId: "00000000-0000-4000-8000-000000000001",
+    content: "بيحب القهوة الصبح من غير سكر",
+    kind: "fact",
+  });
+  assertEquals(calls[0].args.p_feature, null);
+});
+
+Deno.test("the turn memory writes the feature the turn was in, and the read looks for the same one", async () => {
+  const { client, calls } = stubSupabase("memory-id");
+  const said = "اعمل شركة تسويق للملابس";
+  await rememberTurn(client, {
+    userId: "00000000-0000-4000-8000-000000000001",
+    request: said,
+    answer: "الشركة بدأت في الأمر ده على: التسويق.",
+    surface: "telegram",
+    // The agent turn that sends an order ran a tool, which is what makes it worth a task line.
+    didWork: true,
+    feature: turnFeatureFor(said),
+  });
+  assertEquals(calls[0].args.p_feature, "company");
+  // One derivation, both sides: the write tags what the read will look for.
+  assertEquals(turnFeatureFor(said), featureFor(said, FAMILY_OFFERS));
+  // A sentence that names two features carries neither, so its memory is untagged and loads
+  // everywhere. That is the direction this fails in, and it is worth naming in a test: an order
+  // that also mentions «إعلان» opens the writing door too.
+  assertEquals(turnFeatureFor("ابعت للشركة أمر إعلان للعيد"), null);
 });
