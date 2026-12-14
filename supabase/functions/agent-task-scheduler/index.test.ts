@@ -11,7 +11,7 @@ Deno.test("scheduled Brain payload accepts matching owner and UUID task", () => 
     id: jobId,
     user_id: owner,
     payload: { user_id: owner, task_id: taskId, objective: "  build a feature  " },
-  }), { userId: owner, taskId, jobId, objective: "build a feature" });
+  }), { userId: owner, taskId, jobId, objective: "build a feature", companyPart: false });
 });
 
 Deno.test("scheduled Brain payload rejects cross-user identity", () => {
@@ -28,4 +28,12 @@ Deno.test("scheduled Brain payload rejects missing task IDs and empty objectives
     user_id: owner,
     payload: { user_id: owner, task_id: "not-a-uuid", objective: " " },
   }), null);
+});
+
+Deno.test("a company part carries companyPart, which is what the router reads", () => {
+  assertEquals(readBrainTaskPayload({
+    id: jobId,
+    user_id: owner,
+    payload: { user_id: owner, task_id: taskId, objective: "write the marketing part", company_part: true },
+  }), { userId: owner, taskId, jobId, objective: "write the marketing part", companyPart: true });
 });
