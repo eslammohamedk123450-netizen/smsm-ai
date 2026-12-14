@@ -6,8 +6,6 @@
 
 import { figuresInAnswer, figureGuard, statesRateShape } from "./figure_guard.ts";
 
-const REQUEST = "سعر الدولار النهارده في مصر؟";
-
 function check(condition: unknown, message: string): void {
   if (!condition) throw new Error(message);
 }
@@ -26,7 +24,7 @@ Deno.test("the live turn's own draft is refused: one true figure and one fabrica
   const rows = [
     { text: "بنك فيصل الإسلامي دولار امريكي 54.0100 54.1100 اخر تحديث في 2026-12-09" },
   ];
-  const guard = figureGuard(shipped, rows, REQUEST);
+  const guard = figureGuard(shipped, rows);
   check(guard.refused, "a fabricated figure beside two true ones was allowed through");
   check(guard.unsupported.includes("50.68"), `50.68 was not named as unsupported: ${guard.unsupported.join(",")}`);
   check(guard.supported.includes("54.01") && guard.supported.includes("54.11"), `the true figures were not read: ${guard.supported.join(",")}`);
@@ -34,32 +32,32 @@ Deno.test("the live turn's own draft is refused: one true figure and one fabrica
 
 Deno.test("a rounded figure is not a fabricated one", () => {
   const rows = [{ text: "xe.com 1.00 USD = 55.8791 EGP" }];
-  const guard = figureGuard("الدولار 55.88 جنيه.", rows, REQUEST);
+  const guard = figureGuard("الدولار 55.88 جنيه.", rows);
   check(!guard.refused, `a rounded figure was refused: unsupported=${guard.unsupported.join(",")}`);
   // And a number that is wrong by more than rounding still is.
-  const wrong = figureGuard("الدولار 50.68 جنيه.", rows, REQUEST);
+  const wrong = figureGuard("الدولار 50.68 جنيه.", rows);
   check(wrong.refused && wrong.unsupported.includes("50.68"), "a figure six percent off the row was accepted");
 });
 
 Deno.test("a count in the prose is not a figure the rows have to support", () => {
   const rows = [{ text: "بنك فيصل الإسلامي دولار امريكي 54.0100 54.1100" }];
-  check(!figureGuard("الدولار 54.01 جنيه، وده أعلى من 3 شهور فاتت.", rows, REQUEST).refused, "a count in the prose was refused as a figure");
+  check(!figureGuard("الدولار 54.01 جنيه، وده أعلى من 3 شهور فاتت.", rows).refused, "a count in the prose was refused as a figure");
   // The same number beside a currency is a figure, and has to be supported.
-  check(figureGuard("الدولار 54.01 جنيه، واليورو 3 جنيه.", rows, REQUEST).refused, "a short figure beside a currency was not checked");
+  check(figureGuard("الدولار 54.01 جنيه، واليورو 3 جنيه.", rows).refused, "a short figure beside a currency was not checked");
 });
 
 Deno.test("the draft that copied the converter's shape is refused, number or no number", () => {
   // Verbatim from the turn that failed.
   const quoted = "سعر الدولار مقابل الجنيه المصري هو 1 USD إلى EGP، لكن الصفحة لم تُظهر الرقم الفعلي";
-  check(figureGuard(quoted, ROWS, REQUEST).refused, "the quoted draft was allowed through");
+  check(figureGuard(quoted, ROWS).refused, "the quoted draft was allowed through");
   // The same shape with no digit in it at all: a sentence with the wrong shape is not an admission.
   const shapeless = "سعر الدولار مقابل الجنيه المصري USD إلى EGP، والصفحة مش موضحة الرقم";
-  check(figureGuard(shapeless, ROWS, REQUEST).refused, "a rate-shaped answer with no number was allowed through");
+  check(figureGuard(shapeless, ROWS).refused, "a rate-shaped answer with no number was allowed through");
   check(statesRateShape(quoted) && statesRateShape(shapeless), "the rate shape was not recognised");
 });
 
 Deno.test("the rate the rows state is not refused, and a date is not a figure", () => {
-  const guard = figureGuard("سعر الدولار 54.05 جنيه للشراء بتاريخ 2026-12-09.", ROWS, REQUEST);
+  const guard = figureGuard("سعر الدولار 54.05 جنيه للشراء بتاريخ 2026-12-09.", ROWS);
   check(!guard.refused, "the answer that used the row's own rate was withheld");
   check(guard.supported.includes("54.05"), `the row's rate was not matched: ${guard.supported.join(",")}`);
   check(!guard.figures.includes("2026"), "the date was counted as a figure the answer asserts");
@@ -69,33 +67,33 @@ Deno.test("the rate the rows state is not refused, and a date is not a figure", 
 Deno.test("an answer that states no figure and no conversion is not refused", () => {
   // "I could not confirm it" is an honest answer and has no number to check. Withholding it would turn
   // the guard into the false refusal it exists to avoid.
-  check(!figureGuard("مقدرتش أأكد سعر الدولار النهاردة من المصادر.", ROWS, REQUEST).refused, "an honest admission was refused");
-  check(!figureGuard("", ROWS, REQUEST).refused, "an empty answer was refused here rather than by review");
+  check(!figureGuard("مقدرتش أأكد سعر الدولار النهاردة من المصادر.", ROWS).refused, "an honest admission was refused");
+  check(!figureGuard("", ROWS).refused, "an empty answer was refused here rather than by review");
   // Naming the pair without asserting a rate is still an admission, not a shape.
-  check(!figureGuard("التحويل من الدولار إلى الجنيه مش متاح عندي دلوقتي.", ROWS, REQUEST).refused, "an admission that names the pair was refused");
+  check(!figureGuard("التحويل من الدولار إلى الجنيه مش متاح عندي دلوقتي.", ROWS).refused, "an admission that names the pair was refused");
 });
 
 Deno.test("a rounded figure is the row's figure, a converter amount is not", () => {
-  check(!figureGuard("الدولار حوالي 54 جنيه.", ROWS, REQUEST).refused, "54 was not read as the row's 54.0500");
+  check(!figureGuard("الدولار حوالي 54 جنيه.", ROWS).refused, "54 was not read as the row's 54.0500");
   // The same row holds 1.00 as the amount being converted. That must not become evidence for a rate.
-  const guard = figureGuard("1 دولار = 1 جنيه", ROWS, REQUEST);
+  const guard = figureGuard("1 دولار = 1 جنيه", ROWS);
   check(guard.refused, "the converter's 1.00 was read as evidence for a rate of one");
 });
 
 Deno.test("a figure the source writes with more precision still supports the answer", () => {
-  check(!figureGuard("السعر 54.15 جنيه للبيع.", ROWS, REQUEST).refused, "54.1500 did not support 54.15");
-  check(!figureGuard("السعر 54.05 جنيه.", ROWS, REQUEST).refused, "the row's own figure was refused");
+  check(!figureGuard("السعر 54.15 جنيه للبيع.", ROWS).refused, "54.1500 did not support 54.15");
+  check(!figureGuard("السعر 54.05 جنيه.", ROWS).refused, "the row's own figure was refused");
 });
 
 Deno.test("no rows to check against is not a refusal", () => {
   // A figure read from an invoice or a spreadsheet is not this guard's business, and refusing it would
   // be the false "could not confirm" that a person notices every day.
-  check(!figureGuard("الإجمالي 4820 جنيه على الفاتورة.", [], REQUEST).refused, "a figure with no search rows was refused");
-  check(!figureGuard("1 USD = 1 EGP", [], REQUEST).refused, "an empty evidence set was read as a wrong answer");
+  check(!figureGuard("الإجمالي 4820 جنيه على الفاتورة.", []).refused, "a figure with no search rows was refused");
+  check(!figureGuard("1 USD = 1 EGP", []).refused, "an empty evidence set was read as a wrong answer");
 });
 
 Deno.test("a question that is not about a figure is not guarded", () => {
-  const news = figureGuard("الأخبار النهاردة 3 عناوين مهمة.", ROWS, "أخبار التقنية النهاردة؟");
+  const news = figureGuard("الأخبار النهاردة 3 عناوين مهمة.", ROWS);
   check(!news.refused, "a news answer was guarded as if it were a figure question");
 });
 
@@ -110,7 +108,7 @@ Deno.test("a rate answered as the reciprocal of the row is supported", () => {
   // the guard refused an honest answer because it only compared literal numbers.
   const rows = [{ text: "xe.com 4 December 2026: 1 EGP equals 0.0185466 USD" }];
   const draft = "أقرب معلومة متاحة بتاريخ 4 ديسمبر 2026: 1 جنيه مصري = 0.0185466 دولار، أي تقريباً 1 دولار ≈ 53.9 جنيه مصري.";
-  const guard = figureGuard(draft, rows, REQUEST);
+  const guard = figureGuard(draft, rows);
   check(!guard.refused, `the reciprocal of the row's rate was refused: unsupported=${guard.unsupported.join(",")}`);
   check(guard.supported.includes("53.9"), "53.9 should be supported by the row's 0.0185466");
 });
@@ -118,13 +116,13 @@ Deno.test("a rate answered as the reciprocal of the row is supported", () => {
 Deno.test("the reciprocal rule admits nothing else: an unrelated figure is still refused", () => {
   const rows = [{ text: "xe.com 4 December 2026: 1 EGP equals 0.0185466 USD" }];
   const fabricated = "سعر الدولار النهاردة 61.2 جنيه.";
-  const guard = figureGuard(fabricated, rows, REQUEST);
+  const guard = figureGuard(fabricated, rows);
   check(guard.refused, "a figure with no relationship to any row was allowed through");
   check(guard.unsupported.includes("61.2"), "61.2 must be reported as unsupported");
 });
 
 Deno.test("a short figure cannot be supported by a reciprocal of a short figure", () => {
   const rows = [{ text: "the table says 0.25 for this row" }];
-  const guard = figureGuard("القيمة النهاردة 4 جنيه.", rows, REQUEST);
+  const guard = figureGuard("القيمة النهاردة 4 جنيه.", rows);
   check(guard.refused, "4 must not be supported by a row saying 0.25");
 });

@@ -8,14 +8,15 @@
 // that loses an arm puts a request back in prose. Neither shows up in a test about families.
 //
 // `modeFor` below mirrors the call index.ts makes, line for line, so the assertion is on
-// resolveRequestExecutionMode itself.
+// resolveRequestExecutionMode itself. It no longer passes a live-search flag: whether a sentence needs
+// the web is the model's decision now, and what opens the loop for a live question is the entry list
+// in _shared/tool_need.ts, which needsToolWork already carries.
 
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { resolveRequestExecutionMode } from "../execution_mode.ts";
 import { classifyIntent } from "../../_shared/intent_classifier.ts";
 import { needsToolWork } from "../../_shared/tool_need.ts";
 import { detectComposioToolkitRequest } from "../../_shared/composio.ts";
-import { isWebSearchRequest } from "../../_shared/tavily.ts";
 import { floorFamilies } from "./skill_tools.ts";
 
 /** The same resolution index.ts performs for a public turn, with the same inputs. */
@@ -25,7 +26,6 @@ function modeFor(text: string): "chat" | "agent" {
     intent: classifyIntent(text).intent,
     hasConnectorRequest: Boolean(detectComposioToolkitRequest(text)),
     hasAttachments: false,
-    requiresLiveSearch: isWebSearchRequest(text),
     internalBrainCall: false,
     needsSkillWork: needsToolWork(text) || floorFamilies(text).length > 0,
     voiceRequest: false,

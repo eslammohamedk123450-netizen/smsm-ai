@@ -1,22 +1,23 @@
 // The deterministic pre-route: what happens before any model chooses a tool.
 //
-// Two things still happen here without a model, and both are reads of something the message carries:
-// a link the person wants opened, and a picture they asked to be drawn. Neither is a judgement about
-// what the sentence means - the link is in the message, or it is not.
+// Two decisions have left this module and they left the same way. requestedDocument read a word list
+// to decide that a sentence was a request for a document; requestedImage read a word list to decide
+// that a noun plus a make verb was a request for a picture. Both then built the thing without a model
+// choosing anything, and both failed the same way: a word list cannot survive a person who phrases
+// things unusually, and he does, constantly.
 //
-// What used to be here and is not: the file decision. requestedDocument read a word list to decide
-// that a sentence was a request for a document, and index.ts then built one without a model choosing
-// anything. A word list cannot survive a person who phrases things unusually - he does, constantly -
-// and the builder cannot open what a sentence points at. The choice of whether to build a document
-// now belongs to the model, which sees document.word and document.pdf as tools with typed arguments
-// and calls one when the sentence asks for a file. The builder itself is unchanged.
+// What is left is the one thing a message can carry without any reading: a link. The link is in the
+// message or it is not, so the page read stays here. The choice of whether to draw a picture belongs
+// to the model, which sees media.image_generate as a tool with a typed prompt and calls it when the
+// sentence asks for one. Nothing about a picture is decided by this file any more, in either
+// direction: a sentence that asks for one reaches the same surface as a sentence that only mentions
+// one, and the difference between them is the meaning the model reads.
 //
 // The module still carries the guard for the worst failure of the link route: a page that could not
 // be read, then summarised from the model's memory. That reads as an answer, and it is invention.
 // When the page was not read, the reply is the failure sentence and nothing else.
 
 export type PreRoute =
-  | { kind: "image" }
   | { kind: "link"; url: string }
   /** The message points at a page ("الصفحة دي", "الرابط ده") and the conversation holds no link. */
   | { kind: "no_page" };
@@ -40,40 +41,9 @@ export function wantsLinkRead(text: string): string | null {
   return firstUrl(text);
 }
 
-const IMAGE_WORD = /(صورة|صوره|صور|رسمة|ارسم|ارسمي|\bimage\b|\bpicture\b|\bphoto\b|\bdraw\b)/iu;
-/** A verb that means "make or change one". Without it, a passing mention of a picture is not an ask. */
-const IMAGE_VERB = /(اعمل|أعمل|اعملي|أعملي|تعمل|تعملي|ارسم|ارسمي|عدّل|عدل|غيّر|غير|سوي|انشئ|أنشئ|generate|create|make|draw|edit|render)/iu;
-
 /**
- * A request to make or edit a picture.
- *
- * The turn is routed here so the picture is asked for directly instead of through a planner that
- * used to take the request and fail at planning with a message that hid why. When the catalog has
- * an active image model the attempt is made (agent/image_attempt.ts); when it has none, the honest
- * answer is the sentence below rather than a planner turn.
- */
-export function requestedImage(text: string): boolean {
-  const source = String(text ?? "");
-  return IMAGE_WORD.test(source) && IMAGE_VERB.test(source);
-}
-
-/**
- * The honest sentence for an image request when the catalog has no active image model.
- *
- * This is never the sentence for an attempt that failed: that one is imageAttemptFailedReply, and
- * using this one there told the person the feature was switched off in the only case where it had
- * just been tried. Nothing may claim a feature is off unless it is.
- */
-export function imageUnavailableReply(arabic = true): string {
-  if (!arabic) {
-    return "Image generation is not switched on yet, so I will not make one. It opens as soon as an image model is switched on, and the same request comes back as a picture.";
-  }
-  return "توليد الصور مش متفعّل دلوقتي، فمش هأعمل صورة. هيفتح أول ما يتشغّل نموذج الصور، وساعتها نفس الطلب هيرجعلك صورة.";
-}
-
-/**
- * What to do with this message before the planner sees it. A file request wins over a picture, and
- * a picture wins over a link, because each earlier one is the thing the person asked to receive.
+ * What to do with this message before the planner sees it. A link the message carries is read, because
+ * that is the thing the person asked to receive and no reading of the sentence is needed to see it.
  *
  * A message that points at a page without carrying its link: "الصفحة دي", "الرابط ده", "اللي فوق".
  * This is how the fabricated headline got through the guard: no URL in the message meant no read was
@@ -117,17 +87,15 @@ export function lastUrlInContext(context: string): string | null {
 }
 
 /**
- * What to do with this message before the planner sees it. A file request wins over a link, because
- * the file is the thing the person asked to receive. A page reference with no link resolves against
- * the conversation's own recent turns; if there is no link there either, the answer is that there is
- * no page to read, never content.
+ * What to do with this message before the planner sees it: read a link it carries, and resolve a page
+ * reference against the conversation's own recent turns. If there is no link in either place, the
+ * answer is that there is no page to read, never content.
  */
 export function classifyPreRoute(
   text: string,
   context = "",
   options: { familyDoor?: boolean } = {},
 ): PreRoute | null {
-  if (requestedImage(text)) return { kind: "image" };
   // A door word in the sentence means the person is doing something with the link, not asking about
   // the page it points at. The page read is not lost: the planner offers reading.link_summary to a
   // turn that carries a URL, so a skill that needs the page opens it from inside the family.

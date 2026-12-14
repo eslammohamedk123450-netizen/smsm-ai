@@ -257,6 +257,15 @@ export interface CapabilityFacts {
   imageModelRows?: number;
   /** Enabled price rows for those media models. */
   imagePriceRows?: number;
+  /**
+   * Whether the catalog could be read at all.
+   *
+   * A count query that failed used to arrive here as zero rows, which the gate below reads as "no
+   * image model configured" and removes the picture tool for. The person then hears that pictures
+   * are off while an image model is active. Undefined means nobody asked; false means the query
+   * failed, and a failed query is not a fact about the catalog.
+   */
+  imageCatalogKnown?: boolean;
   /** montage.render is wired to a real queue (it is not today). */
   montageRenderWired?: boolean;
   /** A peer transport exists for Instinct-to-Instinct messaging. */
@@ -322,6 +331,10 @@ export function gateCapability(capability: CapabilityKey, facts: CapabilityFacts
       return allow(capability);
     }
     case "image_generation": {
+      // Unknown is not off. The tool stays on the surface and the skill answers for itself, which is
+      // the honest answer when the catalog could not be read: the skill refuses with its own sentence
+      // if it truly cannot generate, and nothing here claims the feature is switched off.
+      if (facts.imageCatalogKnown === false) return allow(capability);
       if (!facts.providerServesImages) {
         return {
           capability,

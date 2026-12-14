@@ -1,3 +1,18 @@
+// The search itself, and nothing that decides whether to search.
+//
+// This file used to carry the decision as well: about a hundred and seventy lines of word tables that
+// read a sentence and decided it was a search request (EXPLICIT_SEARCH_REQUEST, STUDY_INTENT,
+// LIVE_FACT_NOUN with its time and question markers, the office-holder rule, the save-request guard,
+// the repository-scope guard), a live-fact test built on the same nouns, a plan that turned the words
+// into topic=news and a day window, and two query builders that rewrote his sentence into a search
+// phrase. All of it is gone, and the reason is the same for every piece: whether a sentence needs the
+// web is a judgement about meaning, and a word list cannot make it. The model reads the sentence and
+// chooses web.search, which is a tool on its surface.
+//
+// What is left is the part a model cannot do for itself: the provider calls, the retry order between
+// them, the date normalisation, and the row shape the rest of the router reads. The query is the
+// model's own argument now, and so are the two facts the old plan used to derive from words: topic
+// (general or news) and time_range (day, week or month).
 type JsonRecord = Record<string, unknown>;
 
 function asRecord(value: unknown): JsonRecord {
@@ -10,90 +25,22 @@ export async function readTavilyApiKey(supabase: { rpc: Function }): Promise<str
   return typeof data === "string" && data.trim().length > 0 ? data.trim() : null;
 }
 
-const EXPLICIT_SEARCH_REQUEST = /\b(search|browse|news|latest|recent|today|right now|look up|research|find out)\b|ابحث|دور على|على النت|على الإنترنت|أخبار|آخر الأخبار|الأخبار|اليوم|حاليًا|الآن|مصادر متعددة|في جوجل|على جوجل/iu;
-const STUDY_INTENT = /(?:اشرح|اشرحلي|وضح|وضحلي|عرّف|عرف|ما هو|ما هي|ما معنى|معنى|معلومات عن|بحث عن|اعمل(?:لي)? بحث|ابحث عن|الفرق بين|ما الفرق|ايه الفرق|إيه الفرق|ملخص|لخص|قارن|اذكر|فسر|حلل|مصادر عن|how does|explain|define|summarize|compare|difference between)/iu;
-const STUDY_DOMAIN = /(?:دراسة|دراسي|المنهج|المادة|مادة|محاضرة|المحاضرات|المحاسبة|محاسبة|إدارة|ادارة|قانون|اقتصاد|نظم المعلومات|نظم معلومات|برمجة|بايثون|جافاسكربت|رياضيات|فيزياء|كيمياء|أحياء|تاريخ|جغرافيا|حديث نبوي|نحو|بلاغة|فقه|computer science|programming|python|javascript|accounting|business|management|law|economics|mathematics|physics|chemistry|biology|history)/iu;
-
-// A live fact is something whose answer changes day to day: prices, exchange
-// rates, weather, news, scores, markets. Arabic users ask for these in the
-// ordinary spoken form ("الدولار بكام النهاردة؟"), not with the word "ابحث",
-// so the keyword list above misses them. Match a live-fact noun together with
-// a freshness marker or an interrogative, and leave study questions alone.
-const LIVE_FACT_NOUN = /(?:سعر|أسعار|اسعار|السعر|بكام|مواعيد|ميعاد|جدول|جداول|قطارات|قطار|صرف|تحويل العمل(?:ة|ات)|العمل(?:ة|ات)|الدولار|اليورو|الجنيه|الريال|الدرهم|الطقس|طقس|الجو|درجة الحرارة|الحرارة|توقعات|أمطار|امطار|مطر|رياح|رطوبة|أخبار|اخبار|خبر|عاجل|نتيجة|نتائج|مباراة|ماتش|الدوري|هدافين|الترتيب|بورصة|الأسهم|اسهم|سهم|بيتكوين|الذهب|الدهب|عيار|البنزين|السولار|الوقود)/iu;
-const LIVE_FACT_TIME = /(?:النهاردة|النهارده|اليوم|بكرة|بكره|دلوقتي|دلوقت|حالي|الآن|الان|امبارح|أمس|الأسبوع|الاسبوع|الشهر|الساعة)/iu;
-const LIVE_FACT_QUESTION = /(?:ايه|إيه|كام|بكام|قد ايه|قد إيه|فين|امتى|إمتى|هل|مين|\?|؟)/iu;
-
-// A schedule, a price, a result or the weather is a live fact on its own: the
-// user does not have to add "today" for the answer to change overnight.
-const STRONG_LIVE_FACT_NOUN = /(?:مواعيد|ميعاد|جدول|جداول|أسعار|اسعار|نتيجة|نتائج|طقس|الطقس)/iu;
-
 /**
- * Who currently holds an office is a live fact without the sentence saying "today".
+ * The windows the tool may ask for, and what each one means to the news lane.
  *
- * «مين رئيس وزرا إيطاليا دلوقتي» names no price, schedule or score, so the live-fact vocabulary did
- * not see it: a failed search on it fell through to the generic failure sentence instead of the
- * live-source answer that names where the answer lives. An office noun alone is not enough, because
- * «مين مدير المشروع عندنا» asks about our own project rather than about the world, so the question
- * must also ask who and must also mark the present.
+ * The tool's argument is one of these three strings or nothing. The day count is what the Bing lane
+ * filters by, and it used to come from planWebSearch's reading of the sentence ("today" meant one
+ * day, "this week" seven). The model picks the window now; the mapping stays here because it is a
+ * property of the providers, not of the request.
  */
-const OFFICE_NOUN =
-  /(?:رئيس\s+الوزرا|رئيس\s+الوزراء|الوزرا|الوزراء|رئيس|رئيسة|وزير|وزيرة|محافظ|سفير|سفيرة|ملك|أمير|امير|بابا|نائب|prime\s+minister|president|minister|governor|ambassador|king|pope)/iu;
-const WHO_QUESTION = /(?:مين|من\s+هو|من\s+هي|مين\s+اللي|who\s+is|who'?s|who\s+are)/iu;
-const NOW_MARKER = /(?:دلوقتي|دلوقت|حاليا|حالياً|الآن|الان|النهاردة|النهارده|اليوم|لسه|now|currently|today|right\s+now)/iu;
+export const SEARCH_TIME_RANGES: ReadonlySet<string> = new Set(["day", "week", "month"]);
 
-function isCurrentHolderQuestion(message: string): boolean {
-  return WHO_QUESTION.test(message) && OFFICE_NOUN.test(message) && NOW_MARKER.test(message);
+export function windowDaysForRange(range: string | null): number | null {
+  if (range === "day") return 1;
+  if (range === "week") return 7;
+  if (range === "month") return 30;
+  return null;
 }
-
-function isArabicLiveFactQuery(message: string): boolean {
-  if (isCurrentHolderQuestion(message)) return true;
-  if (STRONG_LIVE_FACT_NOUN.test(message)) return true;
-  if (!LIVE_FACT_NOUN.test(message)) return false;
-  return LIVE_FACT_TIME.test(message) || LIVE_FACT_QUESTION.test(message);
-}
-
-/**
- * A request to keep something for later is not a question about the world.
- *
- * «احفظ إن النهاردة ليلة اختبار الجودة عشان أفتكرها بكرة» carries a time word and a noun, so the
- * live-fact test read it as a question whose answer changes daily: the turn went to the agent loop,
- * the planner repeated a search until the loop guard stopped it, and the person was told she could
- * not see live appointment times. Saving a note is the opposite of needing a live source.
- */
-const MEMORY_SAVE_REQUEST =
-  /(?:^|[\s،.])(?:احفظ|احفض|سجّل|سجل|متنساش|ما\s*تنساش|افتكر\s+إن|افتكر\s+ان|خليك\s*فاكر|فاكر\s+إن|remember\s+that|save\s+this|note\s+that)/iu;
-
-/**
- * A search inside a repository is not a web search.
- *
- * «ابحث في ريبو smsm-ai عن loop guard» carries a search verb and a repository, so on 14 Dec the
- * router offered web.search, the planner used it with the whole sentence as the query, and the turn
- * came back with a Praison AI docs page about loop guards - evidence for nothing he asked. A message
- * that names a repository and a search is a code search, and github.search_code is the tool for it.
- */
-const REPO_SCOPE = /(?:جيت\s*هاب|جيتهاب|github|ريبو|ريبوز|مستودع|مستوضع|مستودعات|repository|\brepo\b)/iu;
-const SEARCH_VERB = /(?:ابحث|أبحث|دوّر|دور|بحث|search|find)/iu;
-
-export function isWebSearchRequest(text: string): boolean {
-  const message = text.normalize("NFKC").trim();
-  if (MEMORY_SAVE_REQUEST.test(message)) return false;
-  if (REPO_SCOPE.test(message) && SEARCH_VERB.test(message)) return false;
-  // A message carrying a pasted document is material being handed over, not a question about the
-  // world. Measured on 14 Dec: a study text whose last sentence said «مشاكل الزراعة اليوم» was read
-  // as a search request because «اليوم» is on the list below, and the search query became the whole
-  // document - then the same search ran twice and the repeat guard ended the turn. So when the
-  // message is long and has a body after a blank line, only the ask is classified: the first block.
-  // The keyword lists stay exactly as they are for short asks, where they were built to work.
-  const blocks = message.split(/\n\s*\n/).map((block) => block.trim()).filter(Boolean);
-  const carriesPastedDocument = message.length >= PASTED_DOCUMENT_CHARS && blocks.length > 1;
-  const subject = carriesPastedDocument ? blocks[0] : message;
-  if (EXPLICIT_SEARCH_REQUEST.test(subject)) return true;
-  if (isArabicLiveFactQuery(subject)) return true;
-  return STUDY_INTENT.test(subject) && STUDY_DOMAIN.test(subject);
-}
-
-/** A message this long, with a blank line in it, is a document plus an instruction. */
-const PASTED_DOCUMENT_CHARS = 400;
 
 export type WebSearchResult = {
   provider: string | null;
@@ -106,61 +53,6 @@ const RETRY_DELAYS_MS = [500, 1500];
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** True for questions whose answer changes day to day, where stale pages are wrong answers. */
-export function isLiveFactQuery(text: string): boolean {
-  const message = text.normalize("NFKC");
-  // The holder rule below is a new way for a save request to look like a question about the world
-  // («احفظ إن مين رئيس إيطاليا دلوقتي…»), so the same guard that keeps a save out of web search
-  // keeps it out of the live-source answer.
-  if (MEMORY_SAVE_REQUEST.test(message)) return false;
-  if (isCurrentHolderQuestion(message)) return true;
-  if (isArabicLiveFactQuery(message)) return true;
-  return /\b(today|tonight|right now|current(ly)?|latest|this (week|month)|price of|exchange rate|how much is)\b/iu.test(message)
-    && /\b(price|rate|cost|worth|weather|score|news|bitcoin|btc|eth|gold|dollar|euro|usd|egp)\b/iu.test(message);
-}
-
-const NEWS_NOUN = /(?:أخبار|اخبار|خبر|عاجل|نيوز|\bnews\b|headlines)/iu;
-const NEWS_TODAY = /(?:النهاردة|النهارده|اليوم|دلوقتي|دلوقت|حاليا|حالًا|الآن|الان|today|right now)/iu;
-const TECH_SUBJECT = /(?:تقن(?:ي|ية|يات|ى)|تكنولوجيا|تيك|technology|\btech\b)/iu;
-
-/**
- * Real technology outlets, kept short because `include_domains` is a hard filter.
- * Each entry was fetched and answered with its own masthead before it was listed here.
- * Used only when the question itself names technology: a general news question must not be
- * narrowed to tech outlets.
- */
-export const TECH_NEWS_DOMAINS = ["theverge.com", "techcrunch.com", "arstechnica.com", "engadget.com", "aitnews.com"];
-
-export type WebSearchPlan = {
-  query: string;
-  news: boolean;
-  timeRange: string | null;
-  windowDays: number | null;
-  domains: string[] | null;
-};
-
-/**
- * Everything the provider call needs, derived from the person's own sentence.
- *
- * A question about what happened today is a news question, and a news question asked to a
- * general-purpose index comes back with pages whose publish date nobody can check. So the
- * question is routed to the provider's news category with a short day window, and the answer
- * keeps one day of room: "today" in Cairo is still yesterday in the provider's clock.
- */
-export function planWebSearch(message: string): WebSearchPlan {
-  const text = message.normalize("NFKC");
-  if (!NEWS_NOUN.test(text)) {
-    return { query: searchQueryFromMessage(message), news: false, timeRange: isLiveFactQuery(message) ? "day" : null, windowDays: null, domains: null };
-  }
-  const today = NEWS_TODAY.test(text);
-  return {
-    query: newsQueryFromMessage(message),
-    news: true,
-    timeRange: today ? "day" : "week",
-    windowDays: today ? 1 : 7,
-    domains: TECH_SUBJECT.test(text) ? [...TECH_NEWS_DOMAINS] : null,
-  };
-}
-
 type TavilyOptions = { news?: boolean; domains?: string[] | null };
 
 async function fetchTavilyOnce(apiKey: string | null, query: string, timeRange: string | null, options: TavilyOptions = {}): Promise<Omit<WebSearchResult, "attempts">> {
@@ -449,6 +341,11 @@ export async function runTavilySearch(apiKey: string | null, query: string, time
  * (a hymn video, once). The instruction words carry no meaning for the index, so they are stripped
  * from both ends and what remains is the thing to search for. If stripping leaves nothing, the
  * original sentence is the safer query.
+ *
+ * One caller is left: _shared/search_intent.ts's searchIntentGate, which only agent/staged_loop.ts
+ * uses. The staged engine is off and is scheduled for removal, so this function goes with it. The
+ * router's own path does not call it any more: there the query is the model's argument, and the tool
+ * schema says so in the field's own description.
  */
 export function searchQueryFromMessage(text: string): string {
   const original = text.normalize("NFKC").trim().replace(/\s+/gu, " ");
@@ -466,30 +363,4 @@ export function searchQueryFromMessage(text: string): string {
   }
   query = query.replace(/^[\s,،.:;-]+|[\s,،.:;-]+$/gu, "").replace(/\s+/gu, " ");
   return query.length >= 2 ? query.slice(0, 400) : original.slice(0, 400);
-}
-
-/**
- * The subject of a news question, with the spoken frame and the time word removed.
- *
- * Asked as written, "ايه آخر حاجة حصلت في أخبار التقنية النهاردة؟" came back with nothing at all
- * from the news feed, while "أخبار التقنية" came back with four rows. The frame carries no meaning
- * for the index and the day window carries the "today", so both are cut here. This runs only on the
- * news branch: for a price question the time word is part of what is being asked ("سعر الدولار
- * النهاردة"), and the existing pinned behaviour keeps it.
- */
-export function newsQueryFromMessage(text: string): string {
-  const base = searchQueryFromMessage(text);
-  let query = base
-    .replace(/^(?:ايه|إيه|أيه|ماذا|اشمعنى)\s+(?=آخر|احدث|أحدث|اللي|الذي)/iu, "")
-    .replace(/^آخر\s+(?:حاج[ةه]|شيء|شئ)\s+حص(?:لت|ل|لت)\s+(?:في|ف)\s+/iu, "")
-    .replace(/^آخر\s+(?:الأخبار|الاخبار)\s+(?:في|ف|عن|على)\s+/iu, "أخبار ")
-    .replace(/^(?:اللي|الذي)\s+حصل\s+(?:في|ف)\s+/iu, "")
-    .replace(/^what(?:'s|s|\s+has)?\s+happened\s+(?:in|with)\s+/iu, "");
-  for (let i = 0; i < 3; i += 1) {
-    const before = query;
-    query = query.replace(/\s+(?:النهاردة|النهارده|اليوم|دلوقتي|دلوقت|الأسبوع\s+ده|this\s+week|today|right\s+now)(?=[\s؟?!]*$)/iu, "");
-    if (query === before) break;
-  }
-  query = query.replace(/^[\s,،.:;-]+|[\s,،.:;-]+$/gu, "").replace(/[\s؟?!]+$/gu, "").replace(/\s+/gu, " ");
-  return query.length >= 2 ? query.slice(0, 400) : base;
 }

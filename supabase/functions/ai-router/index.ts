@@ -5,11 +5,11 @@ import { buildAgentUsageLedgerRecord } from "./agent_usage_ledger.ts";
 import { persistAssistantText } from "./agent/assistant_message_store.ts";
 import { settleCreditHold } from "./agent/credit_settlement.ts";
 import { rememberTurn, surfaceFromRequest } from "../_shared/account_memory.ts";
-import { buildMemoryBlock, EMPTY_MEMORY_CONTEXT, personalMemoryAnswers, readMemoryContext } from "../_shared/memory_scopes.ts";
+import { buildMemoryBlock, EMPTY_MEMORY_CONTEXT, readMemoryContext } from "../_shared/memory_scopes.ts";
 import { readCornerContext } from "../_shared/quiet_corner/context.ts";
 import { activationOutcomeMessage, parseActivationCommand, shouldReportActivationFailure } from "../_shared/activation_command.ts";
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "../_shared/feature_flags.ts";
-import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
+import { buildFeatureSystemContext, isFeatureResourceRequest } from "../_shared/feature_resource_context.ts";
 import { inviteContextFor } from "../_shared/invite_context.ts";
 import { buildSulyIdentityContext, IDENTITY_ANSWER_TEXT } from "../_shared/identity_context.ts";
 import { buildPrunedSystemPrompt, companyFactsAnswer, COMPANY_FACTS_TOOL, type CompanyFactTopic } from "../_shared/pruned_prompt.ts";
@@ -72,7 +72,7 @@ import { countsTowardModelHealth, isProtocolSlip } from "./attempt_health.ts";
 import { advanceProviderKey, keyFailureFromError, resolveProviderKeyForModel } from "./provider_keys.ts";
 import { MAX_KEY_HOPS_PER_ATTEMPT } from "../_shared/provider_key_rotation.ts";
 import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoopResumeStep, type AgentLoopStep, type AgentTool, type AgentDecision } from "./agent/orchestrator.ts";
-import { replaceDeniedSearchAnswer } from "./agent/search_answer.ts";
+import { guardSearchClaims, replaceDeniedSearchAnswer } from "./agent/search_answer.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
 import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey, spreadToNextKey } from "./agent/provider_keys.ts";
@@ -131,8 +131,7 @@ import { describeRoutingConflicts, gateCapability, gateToolSurface, keepConnecto
 import { SKILL_STEP_LABELS, chatSkillsIndex, familySkillTools, floorFamilies, opensFamilyDoor, plannerSkillTools, turnFeatureFor } from "./agent/skill_tools.ts";
 import { CAPABILITY_DOOR_TOOL, capabilityDoorTool, doorOpenedNote, doorRefusalNote, doorToolsFor, familyFromDoorInput, resolveRoute, routeDecisionRecord, type RouteDecision } from "./agent/capability_door.ts";
 import { stagedStreamResponse } from "./agent/staged_stream.ts";
-import { asksForHeadline, classifyPreRoute, guardPageClaims, imageUnavailableReply, lastUrlInContext, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, pageReadOutcome, refersToPage, wantsLinkRead } from "./agent/pre_route.ts";
-import { imageAttemptFailedReply, runImageAttempt } from "./agent/image_attempt.ts";
+import { asksForHeadline, classifyPreRoute, guardPageClaims, lastUrlInContext, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, pageReadOutcome, refersToPage, wantsLinkRead } from "./agent/pre_route.ts";
 import { imageStateUnknownReply, mediaReadiness, type MediaReadiness } from "./agent/media_readiness.ts";
 
 // The skills tree (../skills) is imported on the first tool call that needs it, never at boot: the
@@ -1439,15 +1438,14 @@ async function handleRequest(req: Request): Promise<Response> {
   // Internal Brain jobs use the same intent classifier as every other request;
   // forcing them to simple_task would disable the central Agent's compound plan.
   const mind = classifyIntent(latestUserMessage);
-  // A question about his own life is answered from what he told us, before it is answered
-  // from the web. «إيه أخبار مقابلة الشغل؟» used to go to the live-search route because of
-  // the word «أخبار», and a search route answers from what it found - «مفيش أخبار محددة» -
-  // on an account whose memory already held the interview. One cheap read, asked before the
-  // route is chosen.
-  const personalMemoryCoversTurn = !internalBrainCall
-    && await personalMemoryAnswers(supabase, user.id, latestUserMessage);
-  const shouldSearchWeb = !personalMemoryCoversTurn
-    && shouldSearchWebForMessage(stripVoiceMarker(latestUserMessage), isWebSearchRequest);
+  // Whether this turn needs the web is the model's decision now, taken from the sentence's meaning
+  // with web.search on its surface. Two things used to happen here instead. A word list read the
+  // sentence (about a hundred and seventy lines of nouns, verbs and freshness markers) and decided
+  // it was a search request. And one memory RPC per turn asked whether the account already knew the
+  // answer, so «إيه أخبار مقابلة الشغل؟» would not be searched because «أخبار» was on the list. The
+  // list is gone, and the RPC went with it: the memory block is already in front of the model, so a
+  // question about his own life is answered from what she knows without a search being forbidden by
+  // a keyword first.
   // New clients select Chat or Agent explicitly. Internal Brain workers keep
   // their separately authenticated Agent execution path; a public request runs
   // on Agent only when it actually needs a tool, and stays direct chat otherwise.
@@ -1458,7 +1456,6 @@ async function handleRequest(req: Request): Promise<Response> {
     intent: mind.intent,
     hasConnectorRequest: Boolean(detectedConnectorRequest || detectedCalendarRequest || detectedMultiReadToolkits),
     hasAttachments: trustedAttachments.length > 0,
-    requiresLiveSearch: shouldSearchWeb,
     internalBrainCall,
     // Chat is the only surface now, so the router decides per message whether the
     // tool loop is needed at all instead of the client asking for a mode.
@@ -1504,7 +1501,7 @@ async function handleRequest(req: Request): Promise<Response> {
     ...trustedAttachments.map((asset) => asset.capability),
   ];
   let uniqueRequiredCapabilities = [...new Set(requiredCapabilities)];
-  const profileIntent = mind.intent === "complex_task" || shouldSearchWeb
+  const profileIntent = mind.intent === "complex_task"
     || Boolean(requestedConnector || detectedCalendarRequest || requestedMultiReadToolkits || internalBrainCall)
     ? "complex_task"
     : mind.intent;
@@ -1790,17 +1787,13 @@ async function handleRequest(req: Request): Promise<Response> {
   const preRoute = internalBrainCall
     ? null
     : classifyPreRoute(latestUserMessage, preRouteContext, { familyDoor: opensFamilyDoor(latestUserMessage) });
-  // The catalog check for an image request lives with the image branch below, where its three
-  // answers (ready / off / could not tell) are all acted on. This block used to set an
-  // `imageModelActive` flag that nothing read.
-  // Direct calls. Offering a skill to the planner is not enough: with media.image_generate in the
-  // offered list the live model still answered a picture request in prose. The table maps a request
-  // this router has already classified to the skill it calls itself, so a picture request no longer
-  // depends on the planner choosing the tool. A row answers null when the turn does not carry what
-  // the skill needs, and the turn then continues as an ordinary conversation.
+  // Direct calls are now down to one row. The picture row left with the picture decision: the model
+  // chooses media.image_generate from the offered surface, so nothing here has to recognise a picture
+  // request before a model reads it. What is left is the transcribe row, whose input is a URL the
+  // message already carries.
   // Three states, not two: ready, off, and could not tell. A failed catalog query used to read as
   // "off", which told the person the feature was switched off while an image model was active.
-  const mediaServiceReadiness = async (serviceType: "image" | "speech" | "transcription"): Promise<MediaReadiness> =>
+  const mediaServiceReadiness = async (serviceType: "speech" | "transcription"): Promise<MediaReadiness> =>
     mediaReadiness(async () => {
       const { data, error } = await supabase.from("suly_media_generation_models")
         .select("id").eq("service_type", serviceType).eq("is_active", true).limit(1).maybeSingle();
@@ -1811,11 +1804,10 @@ async function handleRequest(req: Request): Promise<Response> {
   const directCalls: Array<{
     route: string;
     kind: string;
-    service: "image" | "speech" | "transcription";
+    service: "speech" | "transcription";
     skill: string;
     build: (turn: string, context: string) => Record<string, unknown> | null;
   }> = [
-    { route: "image", kind: "image", service: "image", skill: "media.image_generate", build: (turn) => ({ prompt: turn.trim() }) },
     // A link the person wants read out loud, or a recording they want written down, is the same
     // shape: one skill, one input the turn already carries. Their classifier kinds land next.
     { route: "transcribe", kind: "transcribe", service: "transcription", skill: "media.transcribe", build: (turn, context) => {
@@ -1852,88 +1844,6 @@ async function handleRequest(req: Request): Promise<Response> {
   };
   if (preRoute) {
     const steps: Array<{ task: string; status: "running" | "completed" | "failed" }> = [];
-    if (preRoute.kind === "image") {
-      const arabicImage = isArabic(latestUserMessage);
-      const direct = directCalls.find((row) => row.kind === preRoute.kind);
-      const input = direct ? direct.build(latestUserMessage, preRouteContext) : null;
-      const readiness: MediaReadiness = direct && input ? await mediaServiceReadiness(direct.service) : "off";
-      if (direct && input && readiness === "ready") {
-        // The image half of the same cap. This turn already spent one message above; a picture is the
-        // expensive half, so it is counted apart, where the picture is actually about to be made.
-        const imageQuota = await consumeDailyQuota(
-          async (fn, args) => {
-            const { data, error } = await supabase.rpc(fn, args);
-            return { data, error: error ? { message: error.message } : null };
-          },
-          user.id,
-          "image",
-        );
-        if (!imageQuota.ok) {
-          const code = imageQuota.reason === "unavailable"
-            ? "daily_quota_unavailable"
-            : "daily_image_quota_exceeded";
-          if (imageQuota.reason === "unavailable") {
-            console.error("Daily image quota could not be consumed:", imageQuota.detail);
-          }
-          return respondDeterministically(
-            sentenceForCode(code),
-            { billing: null, pre_route: "image_quota", quota: imageQuota.reason },
-            "pre_route:image_quota",
-            "error",
-            [],
-          );
-        }
-        steps.push({ task: arabicImage ? "توليد الصورة" : "Generating the image", status: "running" });
-        // A skill that throws and a skill that answers with no file are the same failure to the
-        // person, so both come back in one shape and get one sentence (agent/image_attempt.ts).
-        const picture = await runImageAttempt(() => runDirectSkill(direct.skill, input));
-        steps[steps.length - 1].status = picture.ok ? "completed" : "failed";
-        // The provider's own answer, kept where a person never sees it: a direct call that ran and
-        // failed is a different bug from a planner that stayed silent, and the body says which.
-        console.log(JSON.stringify({ fn: "ai-router", pre_route_direct: direct.route, ok: picture.ok, reason: picture.ok ? null : picture.reason, provider_body: picture.ok ? null : picture.providerBody ?? null }));
-        if (picture.ok) {
-          // The reply is the picture itself, not a sentence about it: the bubble renders the image
-          // and the file is already in the person's library, so nothing here is a temporary link.
-          const text = arabicImage
-            ? `اتفضل الصورة 🖼️\n\n![الصورة](${picture.url})`
-            : `Here is the picture 🖼️\n\n![picture](${picture.url})`;
-          return respondDeterministically(
-            text,
-            { billing: null, pre_route: "image_direct", files: [{ name: "image", url: picture.url }] },
-            "pre_route:image_direct",
-            "success",
-            steps,
-          );
-        }
-        return respondDeterministically(
-          imageAttemptFailedReply(arabicImage),
-          { billing: null, pre_route: "image_direct_failed", failure: picture.reason ?? null },
-          "pre_route:image_direct_failed",
-          "error",
-          steps,
-        );
-      }
-      if (readiness === "unknown") {
-        // The catalog could not be checked, so nothing was tried. Saying the feature is off here
-        // would be a claim the router cannot make.
-        steps.push({ task: arabicImage ? "توليد الصورة" : "Generating the image", status: "failed" });
-        return respondDeterministically(
-          imageStateUnknownReply(arabicImage),
-          { billing: null, pre_route: "image_state_unknown" },
-          "pre_route:image_state_unknown",
-          "error",
-          steps,
-        );
-      }
-      steps.push({ task: arabicImage ? "توليد الصورة" : "Generating the image", status: "failed" });
-      return respondDeterministically(
-        imageUnavailableReply(arabicImage),
-        { billing: null, pre_route: "image" },
-        "pre_route:image_unavailable",
-        "success",
-        steps,
-      );
-    }
     const arabic = isArabic(latestUserMessage);
     if (preRoute.kind === "no_page") {
       // No link in the message and none in the recent turns. Saying so is the whole answer.
@@ -2482,19 +2392,17 @@ async function handleRequest(req: Request): Promise<Response> {
   }
   // Model profiles are independent of subscription packages. Packages control
   // credits and product limits; the selected model is charged by actual usage.
+  // A profile that does not include web_search no longer refuses the request. Whether the sentence
+  // needed the web used to be decided by a word list before any model read it, and a Lite account
+  // asking a question with «النهاردة» in it got a 403 for a search it never asked for. The capability
+  // is now a property of the tool: it leaves the surface, and the sentence is answered without it.
+  const profileAllowsWebSearch = !selectedProfileKey || profileCapabilities.web_search === true;
   if (selectedProfileKey && requestedProfileKey && requestedProfileKey !== "auto") {
-    const needsWebSearch = shouldSearchWeb;
     const needsComplexExecution = profileIntent === "complex_task" && executionMode === "agent";
-    if (needsWebSearch && profileCapabilities.web_search !== true) {
-      return await failedResponse(jsonResponse({ error: OWNED_SENTENCES.profile_capability_unavailable }, 403, req), "profile_capability_unavailable", { step: "serve", detail: `web_search: ${String(selectedProfileKey)}` });
-    }
     if (needsComplexExecution && (profileCapabilities.multi_step_agent !== true || profileCapabilities.advanced_reasoning !== true)) {
       return await failedResponse(jsonResponse({ error: OWNED_SENTENCES.profile_capability_unavailable }, 403, req), "profile_capability_unavailable", { step: "serve", detail: `multi_step_agent: ${String(selectedProfileKey)}` });
     }
   } else if (selectedProfileKey && requestedProfileKey === "auto") {
-    if (shouldSearchWeb && profileCapabilities.web_search !== true) {
-      return await failedResponse(jsonResponse({ error: OWNED_SENTENCES.profile_capability_unavailable }, 403, req), "profile_capability_unavailable", { step: "serve", detail: "web_search_not_in_level" });
-    }
     if (profileIntent === "complex_task" && executionMode === "agent" && (profileCapabilities.multi_step_agent !== true || profileCapabilities.advanced_reasoning !== true)) {
       return await failedResponse(jsonResponse({ error: OWNED_SENTENCES.profile_capability_unavailable }, 403, req), "profile_capability_unavailable", { step: "serve", detail: "capabilities_not_in_level" });
     }
@@ -2603,7 +2511,6 @@ async function handleRequest(req: Request): Promise<Response> {
     && !requestedConnector
     && !detectedCalendarRequest
     && !requestedMultiReadToolkits?.length
-    && !shouldSearchWeb
     ? restrictModelsToAssignedRoute(
       healthyModels.filter((model: ModelRow) =>
         isEligibleModel(model, "worker", ["free_race"])),
@@ -2950,7 +2857,6 @@ async function handleRequest(req: Request): Promise<Response> {
       && !requestedConnector
       && !detectedCalendarRequest
       && !requestedMultiReadToolkits?.length
-      && !shouldSearchWeb
       && mind.intent === "complex_task";
     const proposedReservationParts = canDelegateReservation
       ? splitTask(latestUserMessage, settings.taskSplitMaxParts)
@@ -3827,7 +3733,7 @@ async function handleRequest(req: Request): Promise<Response> {
       "connected_app.read": !multiConnectorRequest && connectorRequest?.intent === "read" && connectorVerdict?.offer !== false,
       "connected_app.read_multiple": !multiConnectorRequest && Boolean(requestedMultiReadToolkits),
       "connected_app.write": !multiConnectorRequest && connectorRequest?.intent === "write" && connectorVerdict?.offer !== false,
-      "web.search": shouldSearchWeb,
+      "web.search": profileAllowsWebSearch,
     });
     // The surface the planner sees is the database rows PLUS the skills the executor can run for this
     // message. Skills were dispatchable by id and never offered, so a request for a Word file had no
@@ -3865,11 +3771,15 @@ async function handleRequest(req: Request): Promise<Response> {
     };
     let imageModelRows = 0;
     let imagePriceRows = 0;
+    // False only when the catalog could not be read. The gate treats unknown as "do not decide", so a
+    // failed query no longer reads as "pictures are switched off" and takes the tool away.
+    let imageCatalogKnown = true;
     if (executionMode === "agent") {
       const mediaModels = await supabase
         .from("suly_media_generation_models")
         .select("id", { count: "exact", head: true })
         .eq("is_active", true);
+      imageCatalogKnown = !mediaModels.error;
       imageModelRows = mediaModels.count ?? 0;
       if (imageModelRows > 0) {
         const mediaPrices = await supabase
@@ -3895,6 +3805,7 @@ async function handleRequest(req: Request): Promise<Response> {
       providerServesImages: imageModelRows > 0,
       imageModelRows,
       imagePriceRows,
+      imageCatalogKnown,
       // montage.render is still catalog-only in the skill registry, and this app has no
       // transport for peer-agent messaging. Both stay off until the code exists.
       montageRenderWired: false,
@@ -4097,17 +4008,15 @@ async function handleRequest(req: Request): Promise<Response> {
       return rows;
     };
     const newestEvidenceDate = (): SourceDate | null => newestEvidenceDateFromEvidence(agentEvidence);
-    // A live-fact turn may not answer on a stale page. The rule itself is in agent/live_retry.ts; what
-    // lives here is the turn's state: how many extra searches it has spent, and whether one ran.
-    let liveRetryAttempts = 0;
+    // How many searches this turn has spent, and the cap on them. The cap replaces the retry plan:
+    // the retry used to decide from the sentence's words that a second search was owed and run it
+    // without the planner. Now the model decides, sees what the first search returned, and may spend
+    // one more on a sharper query. After two, the tool leaves the surface for the rest of the turn.
+    const WEB_SEARCHES_PER_TURN = 2;
+    let webSearchesThisTurn = 0;
     // How many rows a search returned and this turn threw away as a currency converted into itself.
     // Reported in the envelope, because a filter nobody can see firing is a filter nobody can trust.
     let selfConversionRowsDropped = 0;
-    // Loop state, never a tool argument. A control field inside a tool's input fails that tool's own
-    // schema (web.search takes `query` and nothing else), the call comes back
-    // tool_not_registered_or_invalid_input, and the turn ends on a failure it caused itself. The
-    // plan chosen here is held beside the loop and read back in `execute`.
-    let pendingLiveRetry: LiveRetryPlan | null = null;
     // The date the turn reasons about. For a figure question it is the figure's own date: a
     // today-dated row with no number in it (a video about something else) cannot decide that the
     // turn already has today's figure.
@@ -4115,17 +4024,8 @@ async function handleRequest(req: Request): Promise<Response> {
     // The one row the figure may come from: a figure-bearing row whose own text names the subject.
     // Null means the search has not found the figure he asked for yet, whatever numbers came back.
     const freshnessFigureRow = () => newestSubjectFigure(agentEvidence, latestUserMessage);
-    const liveRetryState = () => ({
-      request: latestUserMessage,
-      today: todayInCairo(),
-      // A figure from a page about something else cannot end the search: the tomato price dated
-      // today is not the dollar rate, so for a figure question the retry reads the subject figure's
-      // date and nothing else. Every other live fact keeps the pile's newest date.
-      newest: asksForFigure(latestUserMessage) ? liveFactFigureDate(agentEvidence, latestUserMessage) : freshnessNewest(),
-      attempts: liveRetryAttempts,
-      searched: agentEvidence.some((entry) => entry.tool === "web.search"),
-    });
-    const nextLiveRetry = (): LiveRetryPlan | null => (shouldSearchWeb ? liveFactRetry(liveRetryState()) : null);
+    /** True when a search actually ran in this turn. The one fact the notes and guards key on now. */
+    const searchRan = (): boolean => agentEvidence.some((entry) => entry.tool === "web.search");
     // The sources block lives in agent/evidence_digest.ts: order, excerpt length and the headline-only
     // rule are decided there, where they can be read and tested without the whole request.
     const describeEvidenceSources = (): string => buildEvidenceDigest(agentEvidence);
@@ -4153,25 +4053,10 @@ async function handleRequest(req: Request): Promise<Response> {
           input: { toolkit: connectorRequest.toolkit, ...connectorApprovalPreview.payload },
         };
       }
-      if (step === 0 && shouldSearchWeb) {
-        // Intent before search: "ابحث لي عن منافس ليا" names no competitor, and a search for the bare
-        // word returns listicles about competitors in general. A request that names nothing to look
-        // for gets one short question instead of a search.
-        const gate = searchIntentGate(latestUserMessage, productLabels);
-        if (gate.kind === "ask") return { action: "clarify" as const, question: gate.question };
-        return { action: "tool" as const, tool: "web.search", input: { query: latestUserMessage } };
-      }
-      // A figure that changes hourly is not answered by yesterday's page. When the search came back
-      // with nothing dated today, the turn asks again before it is allowed to answer at all: the
-      // planner is not consulted, because "give the dated figure you found" is exactly the answer
-      // that made «سعر الدولار النهاردة في مصر؟» useless while staying honest.
-      const liveRetry = step > 0 ? nextLiveRetry() : null;
-      if (liveRetry) {
-        pendingLiveRetry = liveRetry;
-        // The input is the schema's own field and nothing else: the retry marker travels beside the
-        // loop, not inside the call.
-        return { action: "tool" as const, tool: "web.search", input: { query: liveRetry.query } };
-      }
+      // Nothing is forced at step 0 any more. A search used to be the turn's first step, decided from
+      // the sentence's words before the planner was asked, and the query was the whole sentence. Both
+      // are the model's now: it reads the sentence, chooses web.search when the answer depends on the
+      // world outside the conversation, and writes the query itself.
       const evidenceDigest = step > 0 ? describeEvidenceSources() : "";
       // Prefix caching, done properly: a prompt is a cacheable prefix only up to
       // its first difference, and the system message is the first thing sent. So
@@ -4197,10 +4082,14 @@ async function handleRequest(req: Request): Promise<Response> {
         ...(step > 0
           ? [
               "A tool has already run. Answer from the tool results in the conversation, not from memory or assumption.",
-              ...(shouldSearchWeb
+              ...(searchRan()
                 ? [
                   "If the sources digest carries the marker NO USABLE SOURCE, tell the user plainly, in their language and your own words, that the search returned nothing usable for this question and that you cannot confirm a live figure. The marker is a note to you: never repeat its words to them. Never answer a live-fact question from memory in that case.",
                   "Never tell the user the platform has no internet connection or no live access. It has both; the search simply returned nothing usable for this question. That is the only permitted framing of a failed search.",
+                  // The retry, as an instruction instead of a plan. It used to run without the planner
+                  // when the sentence's words said the answer changes daily; now the model decides,
+                  // and this is the fact it needs to decide with.
+                  "If no row in the sources is dated today and the person asked for a figure that changes daily, search once more with a sharper query that names the subject and the place. You may search twice in a turn. After that, answer with what you have and say which date it carries.",
                 ]
                 : []),
               // What he called "آخر معلومة متاحة عندي ... هتحتاج تدور من مصدر تاني": the model covered a
@@ -4212,11 +4101,11 @@ async function handleRequest(req: Request): Promise<Response> {
                 // A figure question names the row its number must come from: the results hold
                 // numbers about other things, and one of those quoted as this figure is the failure
                 // a person catches.
-                figureSource: shouldSearchWeb && asksForFigure(latestUserMessage) ? freshnessFigureRow() ?? undefined : undefined,
+                figureSource: searchRan() ? freshnessFigureRow() ?? undefined : undefined,
                 // No row names the subject at all, and the results do carry items. The answer may
                 // still use a number, but it has to say where it came from and that nothing was
                 // clearly about the question, rather than pass it off as his figure or refuse.
-                subjectUnnamed: shouldSearchWeb && asksForFigure(latestUserMessage) && Boolean(evidenceDigest) && !freshnessFigureRow(),
+                subjectUnnamed: searchRan() && Boolean(evidenceDigest) && !freshnessFigureRow(),
               }),
               ...(evidenceDigest
                 ? [`Sources the tool returned, in the order the provider ranked them, most relevant first (date | outlet | headline | what the source says | url). The first three rows carry the full text of the source, the rest a headline and one sentence. Use the newest dated figure and name its date in the answer. For a question about what happened today or this week, every item you report carries its date and the outlet it came from, and an item marked undated is described as undated, never as recent:
@@ -4458,6 +4347,26 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             const filled = { ...input };
             for (const key of missingContentFields) filled[key] = body;
             input = filled;
+          }
+        }
+        // The picture's money cap, at the point where the picture is actually made. It used to sit in
+        // the pre-route's image branch, and that branch is gone: the model chooses media.image_generate
+        // from the offered surface now, so the cap has to be checked where the call happens. Same RPC,
+        // same Cairo day, same sentence for a person who has spent the day's pictures.
+        if (skill.id === "media.image_generate") {
+          const imageQuota = await consumeDailyQuota(
+            async (fn, args) => {
+              const { data, error } = await supabase.rpc(fn, args);
+              return { data, error: error ? { message: error.message } : null };
+            },
+            user.id,
+            "image",
+          );
+          if (!imageQuota.ok) {
+            const code = imageQuota.reason === "unavailable" ? "daily_quota_unavailable" : "daily_image_quota_exceeded";
+            if (imageQuota.reason === "unavailable") console.error("Daily image quota could not be consumed:", imageQuota.detail);
+            operationalReply = sentenceForCode(code);
+            return { status: "failed", reason: code };
           }
         }
         const startedAt = Date.now();
@@ -4784,7 +4693,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         }
       }
       if (tool === "web.search") {
-        if (!shouldSearchWeb) throw new Error("Live web search was not requested by the user.");
+        // The cap is the retry's replacement, and it is a limit rather than a plan: the model may
+        // search, read what came back, and spend one more attempt on a sharper query. A third does
+        // not run, and the loop tells the planner so in its own words.
+        if (webSearchesThisTurn >= WEB_SEARCHES_PER_TURN) return { status: "failed", reason: "web_search_limit_reached" };
         try {
           // The person's own key first: a search they granted in their vault is the one to spend,
           // with its action and its use ceiling. The platform key is the fallback, not the default.
@@ -4794,42 +4706,31 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           const searchChain = await serviceKeyChain(supabase, user.id, SERVICE_SLOTS.search);
           const vaultSearchKey = await isolateDistributor.pick(searchChain);
           const apiKey = vaultSearchKey?.key ?? await readTavilyApiKey(supabase);
-          // A live-fact question ("الدولار بكام النهاردة؟") must not be answered
-          // from pages published months ago: ask the provider for recent pages.
-          // The provider is given the subject, not the instruction: the whole sentence as a query
-          // returns whatever the filler words match, which is how a bitcoin price came back as a hymn.
-          const searchPlan = planWebSearch(latestUserMessage);
-          // An extra attempt, aimed at today: the plan comes from the same rule that decided to ask
-          // again, so the search that runs is the search that was chosen, publisher list included.
-          // Which attempt this call is, read from the loop's own state: the plan the planner chose
-          // when the query matches it, or, after a resume where that state is gone, the attempt the
-          // turn is owed next. Nothing about it is in the tool input.
-          const askedQuery = String(input.query ?? "").trim();
-          const retryPlan = pendingLiveRetry && pendingLiveRetry.query.trim() === askedQuery
-            ? pendingLiveRetry
-            : askedQuery && askedQuery !== searchPlan.query.trim()
-              ? liveFactRetry({ ...liveRetryState(), attempts: liveRetryAttempts, searched: true })
-              : null;
-          pendingLiveRetry = null;
-          const retryAttempt = retryPlan?.attempt ?? 0;
-          const attemptPlan = retryPlan ?? searchPlan;
+          // The query, the topic and the window are the model's own arguments. They used to be read
+          // off his sentence by planWebSearch, which looked for a news noun and a "today" marker and
+          // turned them into topic=news and a one-day window; that table is gone, and the two facts
+          // it produced are two optional fields on the tool instead.
+          const query = String(input.query ?? "").trim();
+          const topic = input.topic === "news" ? "news" : "general";
+          const askedRange = String(input.time_range ?? "");
+          const timeRange = SEARCH_TIME_RANGES.has(askedRange) ? askedRange : null;
           // The same rule at the tool boundary: a query that is one generic word, or a word lifted
           // from the sentence with nothing added, is a planning failure and does not run.
-          if (!isConcreteSearchQuery(attemptPlan.query)) return { status: "failed", reason: "search_query_not_concrete" };
+          if (!isConcreteSearchQuery(query)) return { status: "failed", reason: "search_query_not_concrete" };
+          // The attempt is spent whichever way the search went: the cap is on searches made, not on
+          // searches that happened to be useful.
+          webSearchesThisTurn += 1;
           const searchResult = await runWebSearchOn(
             vaultSearchKey?.service ?? "tavily",
             apiKey,
-            attemptPlan.query,
-            attemptPlan.timeRange,
+            query,
+            timeRange,
             {
-              news: attemptPlan.news,
-              domains: attemptPlan.domains,
-              windowDays: attemptPlan.windowDays,
+              news: topic === "news",
+              domains: null,
+              windowDays: windowDaysForRange(timeRange),
             },
           );
-          // The attempt is spent whichever way the search went: the cap is on searches made, not on
-          // searches that happened to be useful.
-          if (retryAttempt > 0) liveRetryAttempts = retryAttempt;
           const searchRows = Array.isArray(searchResult.results) ? searchResult.results : [];
           // A page that converts a currency into itself is not evidence about that currency. The live
           // dollar search returned an XE page titled "1 USD إلى USD" whose text read "1.00 USD = 1.00
@@ -5276,7 +5177,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         console.warn(JSON.stringify({ fn: "ai-router", direct_answer_fallback: "refused_for_tool_turn", planner_failure_detail: lastPlannerFailureDetail }));
       }
       const directMessages = providerMessagesForModel(
-        directAnswerMessages({ request: latestUserMessage, needsLiveFacts: shouldSearchWeb, evidence: fallbackEvidence }) as ChatMessage[],
+        directAnswerMessages({ request: latestUserMessage, evidence: fallbackEvidence }) as ChatMessage[],
         trustedAttachments,
       );
       for (const pool of toolWorkUnmet ? [] : plannerPools) {
@@ -5405,7 +5306,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // Only a question that asked for a live fact may end as the live-source answer. A search having
     // happened is not the same thing: a turn that searched and failed on a request that never needed
     // a live source must not tell the person about appointment times she was not asked about.
-    if (failureCause && shouldSearchWeb && completedToolSteps > 0 && isLiveSourceEnding(failureCause.reason) && isLiveFactQuery(latestUserMessage)) {
+    if (failureCause && completedToolSteps > 0 && isLiveSourceEnding(failureCause.reason) && searchRan()) {
       failureCause = { ...failureCause, reason: "live_source_unavailable" };
     }
     if (failureCause) content = await pressureAnswer(failureCause);
@@ -5525,8 +5426,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // from none of the rows the search returned is withheld here instead of being sent on to be
     // judged: the reviewer is the second line, not the only one. It refuses and never rewrites, because
     // a sentence the loop edited into shape is a sentence nobody wrote.
-    const figureRefusal = () =>
-      !shouldSearchWeb || !asksForFigure(latestUserMessage) ? null : figureGuard(content, figureRows(), latestUserMessage);
+    const figureRefusal = () => figureGuard(content, figureRows());
     // The content check the reviewer cannot make, with the one set it needs: the addresses his own
     // vault entries are named with. That set is read only when the draft carries an address at all,
     // which nearly no turn does, so an ordinary answer costs nothing. A set that cannot be read is said
@@ -5804,7 +5704,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         if (single.changed) content = single.text;
         // A figure from yesterday is not today's, and the sentence he reads says so: the instruction
         // asks for the clause, and this is the part that does not depend on the model following it.
-        if (shouldSearchWeb && asksForFigure(latestUserMessage)) {
+        if (figureRows().length > 0) {
           const withClause = ensureNotTodaysClause(content, sourceDate.date, todayInCairo());
           if (withClause.changed) content = withClause.text;
         }
@@ -5883,6 +5783,13 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       }
     }
     content = guardFileClaims(content, producedFiles, latestUserMessage).text;
+    // The picture's own version of the same claim. A picture file is one the media skill wrote, so the
+    // test is on the file it produced, not on the words.
+    content = guardPictureClaims(
+      content,
+      producedFiles.some((file) => /\.(?:png|jpe?g|webp|gif)$/iu.test(file.url) || /image|صورة/iu.test(file.name)),
+      isArabic(latestUserMessage),
+    ).text;
     // One offer is a next step; two in a row is a tic. If the previous reply already closed with an
     // offer he did not take, this one ends where its answer ends.
     content = dropRepeatedOffer(content, previousAssistantReply);
@@ -5938,6 +5845,18 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // A search that ran is evidence. If the text still tells the person a live search is impossible,
     // the answer is built from the rows instead: the step row shows the search ran, so that sentence
     // would be a false statement about our own work.
+    // The other direction, and the worse one: a draft that says it searched when no search step ran.
+    // With the decision now the model's, a live question can be answered with no search at all, and
+    // "بحثت ولقيت" in that turn would be a claim about work that did not happen. It refuses rather
+    // than rewrites: the number the draft carries came from somewhere, and cutting the sentence around
+    // it would leave the number standing with no source.
+    {
+      const claim = guardSearchClaims(content, searchRan(), /[\u0600-\u06FF]/.test(latestUserMessage));
+      if (claim.withheld) {
+        content = claim.content;
+        agentFailureReason = agentFailureReason ?? "search_claim_without_search";
+      }
+    }
     {
       const replaced = replaceDeniedSearchAnswer(content, searchRowsFromEvidence, /[\u0600-\u06FF]/.test(latestUserMessage));
       if (replaced.replaced) {
@@ -6193,7 +6112,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       withheld_by: statusFields.withheld_by,
       self_conversion_rows_dropped: selfConversionRowsDropped,
       planner_failure_detail: lastPlannerFailureDetail,
-      live_fact_search_skipped: shouldSearchWeb && !loopResult.steps.some((step) => step.kind === "tool" && step.tool === "web.search"),
+      web_search_steps: loopResult.steps.filter((step) => step.kind === "tool" && step.tool === "web.search").length,
       review_unavailable: reviewUnavailable,
       reviewer_candidates: reviewerPools.reduce((total, pool) => total + pool.candidates.length, 0),
       evidence_truncated: evidenceTruncated,
@@ -7052,19 +6971,19 @@ import {
 import { argumentRefusalReply, buildApprovalPreview, prepareApprovedPayload, previewEnvelope, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
 import { type ApprovedWrite, writeApprovalReply, writeApprovalVerdict } from "./agent/write_approval.ts";
 import { connectorWritePlan } from "../_shared/connector_write_approval.ts";
-import { isLiveFactQuery, isWebSearchRequest, planWebSearch, readTavilyApiKey, runWebSearchOn } from "../_shared/tavily.ts";
+import { readTavilyApiKey, runWebSearchOn, SEARCH_TIME_RANGES, windowDaysForRange } from "../_shared/tavily.ts";
 import { isolateDistributor } from "../_shared/request_distributor.ts";
-import { isConcreteSearchQuery, searchIntentGate } from "../_shared/search_intent.ts";
+import { isConcreteSearchQuery } from "../_shared/search_intent.ts";
 import { connectionCapabilities, connectionContextFor, lastConnectionState } from "./connection_context.ts";
 import { connectorReadLanded, sameServiceReadTool } from "./read_landed.ts";
 import { readConnectionState } from "./connection_state.ts";
 import { isOwnAppToolkit, retireOwnAppConnector, retireOwnAppToolkits } from "./connector_retirement.ts";
 import { productChoices } from "./agent/product_choices.ts";
-import { guardFileClaims, hasSandboxLink, isArabic, removeSandboxLinks, type RealFile } from "./file_delivery.ts";
+import { guardFileClaims, guardPictureClaims, hasSandboxLink, isArabic, removeSandboxLinks, type RealFile } from "./file_delivery.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
 import { buildEvidenceDigest } from "./agent/evidence_digest.ts";
 import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from "./agent/workspace_lifecycle.ts";
-import { answerFreshnessDate, asksForFigure, liveFactFigureDate, liveFactNewestEvidence, liveFactRetry, newestSubjectFigure, type LiveRetryPlan } from "./agent/live_retry.ts";
+import { answerFreshnessDate, liveFactNewestEvidence, newestSubjectFigure } from "./agent/live_retry.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { isToolCallRejection, noToolsBody, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { boundedReviewerEvidence, boundEvidenceResult, evidenceIssues, honestyNotes, SINGLE_READ_CHAR_LIMIT } from "./agent/evidence_state.ts";

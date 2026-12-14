@@ -83,10 +83,22 @@ const registry: RegisteredTool[] = [
   },
   {
     name: "web.search",
-    description: "بحث حي في الويب عند طلب معلومة حديثة.",
+    // The description is the only place that says when to use it and when not to. It has to carry
+    // both, because the decision is the model's now: the router used to read the sentence for a
+    // search noun and run the search itself, so nothing had to explain the tool to anyone.
+    description: "بحث حي في الويب. استخدمه لما الإجابة تعتمد على حاجة بتتغير أو مش معروفة ليك: سعر، ميعاد، نتيجة، خبر، مين شاغل منصب، أو محتوى صفحة. متستخدموش لتحية، رأي، كود، حساب، أو حاجة هو قالهالك قبل كده. مرتين في الدور الواحد كتير.",
     provider: "tavily",
     effect: "read",
-    inputSchema: { type: "object", required: ["query"], properties: { query: { type: "string", minLength: 1, maxLength: 2000 } }, additionalProperties: false },
+    inputSchema: {
+      type: "object",
+      required: ["query"],
+      properties: {
+        query: { type: "string", minLength: 1, maxLength: 2000, description: "صياغة البحث نفسها، مش الجملة كلها: الموضوع والمكان والزمان بالكلمات اللي هتلاقيها في صفحة، من غير أي طلب أو تعليمة." },
+        topic: { type: "string", enum: ["general", "news"], description: "news لو السؤال عن أخبار أو حاجة حصلت النهاردة؛ general لغيره." },
+        time_range: { type: "string", enum: ["day", "week", "month"], description: "قد إيه لورا تدور: day للنهاردة، week للأسبوع، month للشهر. سيبه فاضي لو السؤال مش مربوط بوقت." },
+      },
+      additionalProperties: false,
+    },
     requiredCapabilities: ["web_search"],
     requiresApproval: false,
     boundary: "proceed",

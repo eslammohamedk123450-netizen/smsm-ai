@@ -34,8 +34,8 @@ Deno.test("one day old is singular and counts correctly across a month boundary"
   if (!buildFreshnessInstruction({ date: "2026-12-08", clear: true }, TODAY).includes("1 day before today")) throw new Error("singular day");
 });
 
+import { needsToolWork } from "./tool_need.ts";
 import { claimsFreshWording, dateOfUsedRow, numbersIn, searchAnswerCoversNothing, stripFreshWordingSentences } from "./freshness.ts";
-import { isLiveFactQuery, isWebSearchRequest } from "./tavily.ts";
 
 Deno.test("a provider that says its sources do not cover the question counts as an empty search", () => {
   if (!searchAnswerCoversNothing("The provided sources do not contain information regarding the dollar exchange rate in Egypt.")) throw new Error("english no-coverage answer must count as empty");
@@ -78,10 +78,13 @@ Deno.test("wording that claims today is caught, and the dated sentence survives 
   if (claimsFreshWording("بحسب بيانات البنك المركزي بتاريخ 2026-12-01 يسجل 53.94 جنيه.")) throw new Error("a dated sentence is not a claim");
 });
 
-Deno.test("a schedule question is a live fact and reaches the search", () => {
-  if (!isLiveFactQuery("مواعيد قطارات مصر القاهرة الإسكندرية")) throw new Error("مواعيد must be a live-fact noun");
-  if (!isWebSearchRequest("مواعيد قطارات مصر القاهرة الإسكندرية")) throw new Error("the planner must be allowed to search it");
-  if (!isWebSearchRequest("جدول امتحانات الترم الأول")) throw new Error("جدول must be a live-fact noun");
+Deno.test("a schedule question opens the tool loop, which is where the search can be chosen", () => {
+  // The live-fact test that used to sit in tavily.ts is gone: whether a sentence needs the web is the
+  // model's reading now. What still has to hold is that the sentence reaches a surface with web.search
+  // on it at all, and that is the entry list in tool_need.ts.
+  if (!needsToolWork("مواعيد قطارات مصر القاهرة الإسكندرية")) throw new Error("a schedule question must open the tool loop");
+  if (!needsToolWork("جدول امتحانات الترم الأول")) throw new Error("a table question must open the tool loop");
+  if (needsToolWork("ازيك يا صاحبي")) throw new Error("a greeting must stay in plain chat");
 });
 
 Deno.test("no freshness instruction invites a knowledge cutoff or another source", () => {

@@ -1,48 +1,11 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { isWebSearchRequest, planWebSearch, runWebSearch, TECH_NEWS_DOMAINS } from "./tavily.ts";
+import { runWebSearch, SEARCH_TIME_RANGES, windowDaysForRange } from "./tavily.ts";
 
-Deno.test("study questions with an academic subject use live search", () => {
-  assertEquals(isWebSearchRequest("معلومات عن بايثون للمبتدئين"), true);
-  assertEquals(isWebSearchRequest("اشرحلي حديث نبوي ومعناه"), true);
-  assertEquals(isWebSearchRequest("ما هو قانون العرض والطلب؟"), true);
-  assertEquals(isWebSearchRequest("قارن بين المحاسبة المالية والإدارية"), true);
-});
 
-Deno.test("ordinary greetings and casual chat do not force live search", () => {
-  assertEquals(isWebSearchRequest("هلا"), false);
-  assertEquals(isWebSearchRequest("إزيك عامل إيه؟"), false);
-  assertEquals(isWebSearchRequest("معلومات عنك"), false);
-});
 
-Deno.test("explicit Arabic search and freshness requests use live search", () => {
-  assertEquals(isWebSearchRequest("ابحث على النت عن أحدث أسعار الهواتف"), true);
-  assertEquals(isWebSearchRequest("عايز أخبار اليوم عن الذكاء الاصطناعي"), true);
-  assertEquals(isWebSearchRequest("قارن من مصادر متعددة"), true);
-});
 
-Deno.test("explicit English web and current-information requests use live search", () => {
-  assertEquals(isWebSearchRequest("search the web for current exchange rates"), true);
-  assertEquals(isWebSearchRequest("what are the latest product announcements today?"), true);
-  assertEquals(isWebSearchRequest("research recent changes in the API"), true);
-});
 
-Deno.test("Arabic live-fact questions use live search", () => {
-  assertEquals(isWebSearchRequest("ايه سعر الدولار مقابل الجنيه المصري النهاردة؟"), true);
-  assertEquals(isWebSearchRequest("الدولار بكام النهاردة في مصر؟"), true);
-  assertEquals(isWebSearchRequest("سعر الدولار النهاردة كام؟"), true);
-  assertEquals(isWebSearchRequest("ايه توقعات الطقس في طنطا بكرة؟"), true);
-  assertEquals(isWebSearchRequest("نتيجة ماتش الأهلي امبارح؟"), true);
-  assertEquals(isWebSearchRequest("أخبار مصر النهاردة"), true);
-  assertEquals(isWebSearchRequest("عايز أعرف أسعار اللابتوبات دلوقتي"), true);
-});
 
-Deno.test("live-fact detection leaves study questions and chat alone", () => {
-  assertEquals(isWebSearchRequest("ازاي أبدأ أتعلم بايثون من الصفر؟"), false);
-  assertEquals(isWebSearchRequest("اشرحلي يعني إيه تضخم؟"), false);
-  assertEquals(isWebSearchRequest("ايه الفرق بين الذكاء الاصطناعي والتعلم الآلي؟"), false);
-  assertEquals(isWebSearchRequest("هات آخر ٣ رسائل في الجيميل"), false);
-  assertEquals(isWebSearchRequest("اكتبلي رسالة اعتذار لمديري"), false);
-});
 
 const BING_RSS = `<rss><channel><item><title>سعر الدولار اليوم في البنوك المصرية.. 53.87 جنيه</title><link>http://www.bing.com/news/apiclick.aspx?ref=FexRss&amp;url=https%3a%2f%2fexample.com%2fnews</link><description>&lt;b&gt;53.87&lt;/b&gt; جنيه للشراء و53.97 للبيع</description><pubDate>Mon, 07 Dec 2026 02:08:00 GMT</pubDate><News:Source>example</News:Source></item></channel></rss>`;
 
@@ -109,32 +72,8 @@ Deno.test("a working search provider answers on the first attempt", async () => 
   }
 });
 
-Deno.test("a today-news question is asked as a news question, not as the spoken sentence", () => {
-  // Reported live: this sentence was sent to the provider whole, question mark and all, and the
-  // news feed answered it with nothing.
-  const plan = planWebSearch("ايه آخر حاجة حصلت في أخبار التقنية النهاردة؟");
-  assertEquals(plan.query, "أخبار التقنية");
-  assertEquals(plan.news, true);
-  assertEquals(plan.timeRange, "day");
-  assertEquals(plan.windowDays, 1);
-  assertEquals(plan.domains, TECH_NEWS_DOMAINS);
-});
 
-Deno.test("a general news question keeps its day window and is not narrowed to tech outlets", () => {
-  const plan = planWebSearch("أخبار مصر النهاردة");
-  assertEquals(plan.query, "أخبار مصر");
-  assertEquals(plan.news, true);
-  assertEquals(plan.timeRange, "day");
-  assertEquals(plan.domains, null);
-});
 
-Deno.test("a price question is not a news question and keeps no code-side day window", () => {
-  const plan = planWebSearch("الدولار بكام النهاردة في مصر؟");
-  assertEquals(plan.news, false);
-  assertEquals(plan.timeRange, "day");
-  assertEquals(plan.windowDays, null);
-  assertEquals(plan.domains, null);
-});
 
 Deno.test("the news request asks the provider for news, a day window and dates", async () => {
   const original = globalThis.fetch;
@@ -144,14 +83,14 @@ Deno.test("the news request asks the provider for news, a day window and dates",
     return Promise.resolve(new Response(JSON.stringify({ answer: "x", results: [{ title: "t", url: "https://www.theverge.com/a", content: "c", published_date: "2026-12-10" }] }), { status: 200 }));
   }) as typeof fetch;
   try {
-    await runWebSearch("key", "أخبار التقنية", "day", { news: true, domains: TECH_NEWS_DOMAINS, windowDays: 1 });
+    await runWebSearch("key", "أخبار التقنية", "day", { news: true, domains: ["example.com"], windowDays: 1 });
     const body = bodies[0];
     assertEquals(body.topic, "news");
     assertEquals(body.search_depth, "advanced");
     assertEquals(body.time_range, "day");
     assertEquals(body.include_published_date, true);
     assertEquals(body.filter_by_published_date, true);
-    assertEquals(body.include_domains, TECH_NEWS_DOMAINS);
+    assertEquals(body.include_domains, ["example.com"]);
     assertEquals(body.max_results, 5);
   } finally {
     globalThis.fetch = original;
@@ -229,29 +168,14 @@ Deno.test("a news result's RFC-822 date is carried as an ISO date the digest can
   }
 });
 
-Deno.test("a search inside a repository is not a web search", () => {
-  // 14 Dec: «ابحث في ريبو smsm-ai عن loop guard» went to web.search, and the answer was a Praison
-  // AI docs page about loop guards. The repository names the place to look; the web is not it.
-  assertEquals(isWebSearchRequest("ابحث في ريبو smsm-ai عن loop guard"), false);
-  assertEquals(isWebSearchRequest("دوّر لي على كلمة readGithubConnection في مستودع smsm-ai"), false);
-  assertEquals(isWebSearchRequest("search the repo smsm-ai for loop guard"), false);
-  // A question about the world is still a web search, repository word or not.
-  assertEquals(isWebSearchRequest("بكام كيلو اللحمة النهاردة في مصر؟"), true);
-  assertEquals(isWebSearchRequest("مين رئيس وزرا إيطاليا دلوقتي"), true);
-});
-Deno.test("a pasted document is not a search request because of a word inside it", () => {
-  // 14 Dec, live: a study text pasted into the chat carried the sentence «مشاكل الزراعة اليوم» in its
-  // last paragraph. «اليوم» is on the explicit-search list, so the whole document became a web-search
-  // request and the search query became the document; the second identical search ended the turn. The
-  // ask is what gets classified when the message is a document plus an instruction.
-  const pasted = "ضيف المادة دي عندي في قسم التعلم وابدأ اسألني منها:\n\n" +
-    "الدرس ١ — النيل وأصله\n\n" +
-    "النيل أطول أنهار العالم، وطوله حوالي ٦٦٥٠ كيلومتر من منابعه في هضبة البحيرات والحبشة حتى مصبه في البحر المتوسط. يمر النيل في السودان ومصر. ".repeat(3) +
-    "\n\nالدرس ٢ — الزراعة\n\n" +
-    "تعتمد الزراعة في الدلتا على الري المستمر من الترع، وتقليل الفاقد في الري من أهم مشاكل الزراعة اليوم.";
-  assertEquals(isWebSearchRequest(pasted), false, "a pasted document must not become a search");
-  // The same word in a short question is still a search: the keyword path is kept for short asks.
-  assertEquals(isWebSearchRequest("أخبار الزراعة في مصر اليوم"), true);
-  // A long message whose ask itself asks for a search still searches.
-  assertEquals(isWebSearchRequest("ابحث على النت عن أسعار الأرز النهاردة\n\n" + "ملاحظاتي عن السوق ".repeat(30)), true);
+Deno.test("the tool's window argument maps to the days the news lane filters by", () => {
+  // These three strings are the whole of time_range on the tool. The day counts are what the Bing
+  // lane filters with, and they used to come from planWebSearch reading "today" and "this week" off
+  // the sentence. The model picks the window now, so the mapping is pinned here instead.
+  assertEquals([...SEARCH_TIME_RANGES].sort(), ["day", "month", "week"]);
+  assertEquals(windowDaysForRange("day"), 1);
+  assertEquals(windowDaysForRange("week"), 7);
+  assertEquals(windowDaysForRange("month"), 30);
+  assertEquals(windowDaysForRange(null), null);
+  assertEquals(windowDaysForRange("year"), null);
 });

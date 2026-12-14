@@ -1,6 +1,7 @@
-import { isFeatureResourceRequest, buildFeatureSystemContext, shouldSearchWebForMessage, type FeatureContext } from "./feature_resource_context.ts";
+import { isFeatureResourceRequest, buildFeatureSystemContext, type FeatureContext } from "./feature_resource_context.ts";
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "./feature_flags.ts";
-import { isWebSearchRequest } from "./tavily.ts";
+import { needsToolWork } from "./tool_need.ts";
+import { floorFamilies } from "../ai-router/agent/skill_tools.ts";
 
 Deno.test("ordinary greetings do not request private feature resources", () => {
   for (const message of ["هلا", "إزيك", "صباح الخير", "تمام", "شكراً"]) {
@@ -27,19 +28,17 @@ Deno.test("study explanations are not mistaken for lecture-file requests", () =>
   if (!isFeatureResourceRequest("عايز ملخص المحاضرة")) throw new Error("explicit summary-file request was missed");
 });
 
-Deno.test("lecture delivery requests do not trigger web search, but study explanations do", () => {
+Deno.test("a lecture request and a study explanation both reach a surface where the choice exists", () => {
+  // shouldSearchWebForMessage decided between them before a model read either sentence, and it is
+  // gone: the model sees the resources block and the tools, and picks. What the router still owns is
+  // whether the loop exists, and both of these sentences need one.
   const delivery = "ابعتلي ملخص المحاضرة";
   if (!isFeatureResourceRequest(delivery)) throw new Error("lecture delivery was not recognized");
-  if (shouldSearchWebForMessage(delivery, isWebSearchRequest)) throw new Error("lecture delivery should not route to web search");
+  if (!needsToolWork(delivery)) throw new Error("a lecture delivery must reach the tool loop");
   const explanation = "اشرحلي محاضرة المحاسبة";
   if (isFeatureResourceRequest(explanation)) throw new Error("study explanation should not request a file");
-  if (!shouldSearchWebForMessage(explanation, isWebSearchRequest)) throw new Error("general study explanation should trigger research");
-});
-
-Deno.test("general academic questions use research while greetings do not", () => {
-  if (!isWebSearchRequest("إيه الفرق بين المحاسبة المالية والإدارية؟")) throw new Error("academic comparison should trigger research");
-  if (!isWebSearchRequest("اعمل بحث عن نظم المعلومات الإدارية")) throw new Error("academic research request should trigger web search");
-  if (isWebSearchRequest("هلا")) throw new Error("greeting should not trigger web search");
+  if (floorFamilies(explanation).length === 0) throw new Error("a study explanation must open a family, which opens the loop");
+  if (needsToolWork("هلا")) throw new Error("a greeting must not open the tool loop");
 });
 
 Deno.test("feature context never exposes internal feature labels or activation names", () => {

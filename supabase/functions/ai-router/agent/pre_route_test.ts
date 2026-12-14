@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { asksForHeadline, classifyPreRoute, firstUrl, guardPageClaims, imageUnavailableReply, lastUrlInContext, normalizeForMatch, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, quotedSpans, refersToPage, requestedImage, ungroundedSpans, wantsLinkRead } from "./pre_route.ts";
+import { asksForHeadline, classifyPreRoute, firstUrl, guardPageClaims, lastUrlInContext, normalizeForMatch, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, quotedSpans, refersToPage, ungroundedSpans, wantsLinkRead } from "./pre_route.ts";
 
 Deno.test("a file request is not decided here: the model chooses the document tool", () => {
   // This used to route straight to the builder from a word list. A word list cannot survive a
@@ -76,25 +76,24 @@ Deno.test("a read that claims success but came back empty is treated as a failed
   assertEquals(guarded, pageReadFailedReply("https://example.com/x", true));
 });
 
-Deno.test("an image request is pre-routed to the honest sentence, not to a planner", () => {
-  assertEquals(requestedImage("اعمل لي صورة لقطة بتشرب قهوة"), true);
-  assertEquals(requestedImage("ممكن تعملي صورة عن البحر؟"), true);
-  assertEquals(requestedImage("عدّل الصورة دي وخليها أفتح"), true);
-  assertEquals(classifyPreRoute("اعمل لي صورة لقطة")?.kind, "image");
+Deno.test("no picture request is decided here any more, in either direction", () => {
+  // The decision moved to the model: media.image_generate is a tool on its surface, and the sentence
+  // that asks for a picture and the sentence that only mentions one reach the same surface. What this
+  // module must not do is dispatch either of them.
+  for (const text of ["اعمل لي صورة لقطة بتشرب قهوة", "ممكن تعملي صورة عن البحر؟", "عدّل الصورة دي وخليها أفتح"]) {
+    assertEquals(classifyPreRoute(text), null, `a picture request was still pre-routed: ${text}`);
+  }
+  for (const text of ["بعتلك الصورة امبارح", "الصورة دي حلوة"]) {
+    assertEquals(classifyPreRoute(text), null, `a picture mention was pre-routed: ${text}`);
+  }
 });
 
-Deno.test("a passing mention of a picture is not an image request", () => {
-  assertEquals(requestedImage("بعتلك الصورة امبارح"), false);
-  assertEquals(requestedImage("الصورة دي حلوة"), false);
-  assertEquals(classifyPreRoute("الصورة دي حلوة"), null);
+Deno.test("a picture request that carries a link still reads the link, not the picture", () => {
+  // The one thing this module still decides is a link, because a link is in the message or it is not.
+  const routed = classifyPreRoute("شوف الصورة دي https://example.com/a.png");
+  assertEquals(routed?.kind, "link");
 });
 
-Deno.test("the image sentence says it is off, names no failure and promises the switch", () => {
-  const reply = imageUnavailableReply(true);
-  assertEquals(reply.includes("مش متفعّل"), true);
-  assertEquals(reply.includes("نموذج الصور"), true);
-  assertEquals(/error|فشل/.test(reply), false);
-});
 
 Deno.test("a page reference with no link in the message resolves the link from the recent turns", () => {
   const context = "المصدر: https://openai.com/news\nشكراً";
@@ -190,7 +189,9 @@ Deno.test("pre-route: a family's own door word beats the bare link beside it", (
   assertEquals(classifyPreRoute(`لخص لي ${link}`, "", { familyDoor: true }), { kind: "link", url: link });
 });
 
-Deno.test("pre-route: a picture still wins over a door word, and a file request is left to the model", () => {
+Deno.test("pre-route: a picture request and a file request are both left to the model", () => {
+  // Neither is decided here any more. The door word keeps the link route closed, which is the only
+  // thing this test was ever protecting.
   assertEquals(classifyPreRoute("ساهم بيه واعمل لي ملف Word بالكلام ده", "", { familyDoor: true }), null);
-  assertEquals(classifyPreRoute("اعمل لي صورة عن الشركة", "", { familyDoor: true })?.kind, "image");
+  assertEquals(classifyPreRoute("اعمل لي صورة عن الشركة", "", { familyDoor: true }), null);
 });

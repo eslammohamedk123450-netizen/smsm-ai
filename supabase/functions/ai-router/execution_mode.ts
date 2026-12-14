@@ -7,7 +7,6 @@ export interface ExecutionModeDecisionInput {
   intent: ClassifiedIntent;
   hasConnectorRequest: boolean;
   hasAttachments: boolean;
-  requiresLiveSearch: boolean;
   internalBrainCall: boolean;
   /** The message asks for work a skill, a file or a connector has to do. */
   needsSkillWork?: boolean;
@@ -28,14 +27,13 @@ export function resolveExecutionMode(input: ExecutionModeDecisionInput): Executi
   if (input.voiceRequest) return "chat";
   if (input.requestedMode !== "auto") return "agent";
   if (input.internalBrainCall) return "agent";
-  if (input.hasConnectorRequest || input.hasAttachments || input.requiresLiveSearch) return "agent";
+  if (input.hasConnectorRequest || input.hasAttachments) return "agent";
   return input.intent === "complex_task" ? "agent" : "chat";
 }
 
 export interface PublicExecutionModeInput {
   requestedMode: RequestedExecutionMode;
   hasConnectorRequest: boolean;
-  requiresLiveSearch: boolean;
   /** The message asks for work a skill, a file or a connector has to do (see _shared/tool_need.ts). */
   needsSkillWork?: boolean;
   /** The message asks for a recording of the answer. */
@@ -55,7 +53,7 @@ export function resolvePublicExecutionMode(input: PublicExecutionModeInput): Exe
   // asking for the tool loop, which is how the registered skills are reachable.
   // "auto" and a missing mode keep the tool gate below unchanged.
   if (input.requestedMode === "agent") return "agent";
-  return input.hasConnectorRequest || input.requiresLiveSearch || input.needsSkillWork === true ? "agent" : "chat";
+  return input.hasConnectorRequest || input.needsSkillWork === true ? "agent" : "chat";
 }
 
 /**
@@ -69,7 +67,6 @@ export function resolveRequestExecutionMode(input: ExecutionModeDecisionInput): 
     requestedMode: input.requestedMode,
     voiceRequest: input.voiceRequest,
     hasConnectorRequest: input.hasConnectorRequest,
-    requiresLiveSearch: input.requiresLiveSearch,
     needsSkillWork: input.needsSkillWork,
   });
 }

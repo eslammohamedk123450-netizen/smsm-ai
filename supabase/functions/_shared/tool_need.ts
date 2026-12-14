@@ -35,6 +35,27 @@ const LINK_TERMS = /https?:\/\/[^\s<>"')\]]+/iu;
 // list at all, or sends one and lets a made-up summary stand, because the guard below only fires
 // when this function says the turn needed work.
 const MAIL_TERMS = /(إيميل|ايميل|إيميلات|ايميلات|جيميل|بريد|بريدي|إنبوكس|انبوكس|inbox|gmail|مرفقات|مرفق|مسودة|مسودات)/iu;
+/**
+ * A question whose answer lives outside this conversation: a price, a schedule, a score, the
+ * weather, the news, who holds an office.
+ *
+ * This is an entry list, not a decision, and the difference is the whole point of the change it
+ * sits in. A word list that decides WHAT to do is what this codebase is removing: it reads a
+ * sentence before a model does and acts on the reading. This list decides only WHETHER the tool
+ * loop exists for this turn, which is the same question every family in FAMILY_TERMS answers, and
+ * the model still chooses the tool from meaning once the loop is open.
+ *
+ * It is here because plain chat has no tools at all. Without these words «الدولار بكام النهاردة؟»
+ * is a chat message, answered from the model's training data, and a price read out of training
+ * data is the fabricated number the whole live path exists to prevent. Removing this line does
+ * not make the agent smarter; it makes that sentence unreachable.
+ *
+ * It is deliberately not a FAMILY_TERMS key: that table is checked against the skill registry, one
+ * key per family, and this opens no skill. What it opens is web.search.
+ */
+const LIVE_FACT_TERMS =
+  /(بكام|سعر|أسعار|اسعار|السعر|مواعيد|ميعاد|نتيجة|نتائج|أخبار|اخبار|الطقس|الجو|الدولار|اليورو|الجنيه|الذهب|الدهب|بيتكوين|البورصة|الدوري|مباراة|ماتش|درجة\s*الحرارة|توقعات|price|rate|weather|news|score)/iu;
+
 const ACTION_VERBS = /(اعمل|أعمل|اعملي|اعملولي|نفّذ|نفذ|جهّز|جهز|حضّر|حضر|سوّي|سوي|أنشئ|انشئ|أنشأ|صمم|ولّد|ولد|توليد|انتج|أنتج|ركّب|برمج|اكتب\s*لي|طلع\s*لي|هات\s*لي|ابعت\s*لي|create|make|generate|build|draft|prepare|design|produce)/iu;
 
 /**
@@ -157,6 +178,7 @@ export function needsToolWork(message: string): boolean {
   if (FILE_TERMS.test(text)) return true;
   if (LINK_TERMS.test(text)) return true;
   if (MAIL_TERMS.test(text)) return true;
+  if (LIVE_FACT_TERMS.test(text)) return true;
   if (ACTION_VERBS.test(text)) return true;
   const normalized = normalizeArabicText(text).text;
   for (const terms of Object.values(FAMILY_TERMS)) {

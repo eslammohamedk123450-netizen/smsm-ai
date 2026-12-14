@@ -20,6 +20,50 @@ export function answerDeniesSearchRan(answer: string): boolean {
   return DENIALS.some((pattern) => pattern.test(text));
 }
 
+/**
+ * The other direction: does this answer say a search happened?
+ *
+ * answerDeniesSearchRan catches a draft that denies a search which ran. Nothing caught the opposite,
+ * and it is the worse one: the model says it looked, quotes a number, and no search ever ran. Before
+ * this change the router decided whether to search with a word list, so a turn with no search in it
+ * was a turn whose words said it did not need one. Now the model decides, which means a turn can
+ * answer a live question with no search at all, and the sentence "بحثت ولقيت" has to be impossible
+ * in that turn.
+ */
+const SEARCH_CLAIMS = [
+  /(?:^|\s)(?:بحثت|دورت|فتشت|لقيت\s+(?:على|في)\s+(?:النت|الإنترنت|الانترنت)|دخلت\s+(?:على|في)\s+(?:النت|الإنترنت))/iu,
+  /(?:^|\s)(?:من\s+نتايج\s+البحث|نتايج\s+البحث|المصادر\s+اللي\s+لقيتها|أحدث\s+المصادر|احدث\s+المصادر)/iu,
+  /\b(?:i\s+(?:searched|looked\s+it\s+up|checked\s+online)|my\s+search|search\s+results|according\s+to\s+(?:my|the)\s+search)\b/iu,
+];
+
+/** True when the text says the turn searched the web. */
+export function claimsSearchRan(answer: string): boolean {
+  const text = String(answer ?? "").normalize("NFKC");
+  return SEARCH_CLAIMS.some((pattern) => pattern.test(text));
+}
+
+/** The sentence a turn gets when it claims a search it did not run. */
+export function noSearchClaimReply(arabic = true): string {
+  return arabic
+    ? "ما بحثتش على النت في الرد ده، فمش هقولك إني لقيت حاجة. لو تحب أدور دلوقتي قوللي وأنا أدور."
+    : "I did not search the web in this reply, so I will not tell you I found something. Say the word and I will search now.";
+}
+
+/**
+ * The claim, when no search step completed in this turn.
+ *
+ * It refuses rather than rewrites: the number the draft carries came from somewhere, and cutting the
+ * sentence around it would leave the number standing with no source at all.
+ */
+export function guardSearchClaims(
+  content: string,
+  searchRan: boolean,
+  arabic: boolean,
+): { content: string; withheld: boolean } {
+  if (searchRan || !claimsSearchRan(content)) return { content, withheld: false };
+  return { content: noSearchClaimReply(arabic), withheld: true };
+}
+
 export type SearchRow = { title?: unknown; url?: unknown; content?: unknown; published_date?: unknown };
 
 function text(value: unknown): string {

@@ -16,8 +16,6 @@
 // shape of a conversion, which is not the same thing as an honest admission that the number could not
 // be found?
 
-import { asksForFigure } from "./live_retry.ts";
-
 const DATE = /\d{4}-\d{2}-\d{2}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}/g;
 const TIME = /\d{1,2}:\d{2}/g;
 const NUMBER = /\d+(?:[.,]\d+)?/g;
@@ -118,30 +116,36 @@ export type FigureGuardResult = {
  *
  * "3 شهور" is prose; "54 جنيه" is a figure. The distinction is the currency beside it, because a
  * three-digit number or anything with a decimal point is a figure on its own.
+ *
+ * A bare four-digit year is the one exception, and it exists because this guard no longer asks what
+ * kind of question the turn was. It runs whenever a search returned rows, so a news answer that says
+ * "في 2026" would otherwise be refused for stating a figure no row carries. A year beside a currency
+ * is a price, not a year, and is still checked.
  */
 function isFigureToken(token: string, answer: string): boolean {
-  if (token.includes(".") || token.replace(/\D/g, "").length >= 3) return true;
   const at = answer.indexOf(token);
+  const window = at < 0 ? "" : answer.slice(Math.max(0, at - 12), at + token.length + 12);
+  if (/^(?:19|20)\d{2}$/.test(token)) return CURRENCY.test(window);
+  if (token.includes(".") || token.replace(/\D/g, "").length >= 3) return true;
   if (at < 0) return false;
-  return CURRENCY.test(answer.slice(Math.max(0, at - 12), at + token.length + 12));
+  return CURRENCY.test(window);
 }
 
 /**
  * Refuse an answer whose figures come from nowhere, or whose only content is the shape of a rate.
  *
  * An answer that states no figure and asserts no conversion is not refused: "مقدرتش أأكد سعر الدولار"
- * is an honest answer and has no number to check. It runs only for a figure question, and only when a
- * search actually ran: a figure that came from another tool (an invoice, a spreadsheet) is not this
- * guard's business.
+ * is an honest answer and has no number to check. It runs whenever a search actually returned rows: a
+ * figure that came from another tool (an invoice, a spreadsheet) is not this guard's business, and the
+ * turn's own step list is what says whether a search ran. It used to ask whether the sentence looked
+ * like a figure question, which was a word test, and the word test is what this change removes.
  */
 export function figureGuard(
   answer: string,
   rows: Array<{ text: string }>,
-  request: string,
 ): FigureGuardResult {
   const figures = figuresInAnswer(answer);
   const none = { refused: false, figures, supported: figures, unsupported: [] as string[] };
-  if (!asksForFigure(request)) return none;
   // No row to check against means the figure did not come from this search: a total read from an
   // invoice, a balance from a spreadsheet. Refusing those would be the false refusal this guard must
   // never make, and a search that returned nothing is already a failure the loop reports as one.

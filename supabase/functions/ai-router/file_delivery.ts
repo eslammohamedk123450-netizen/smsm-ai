@@ -104,6 +104,61 @@ export function noFileNote(arabic: boolean): string {
     : "Note: no real file was created in this reply and there is no real download link. Disregard anything above that mentions a file or a link. The content is in this chat, so you can copy it.";
 }
 
+// ---------------------------------------------------------------------------------------------
+// The picture claim
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The words that say a picture was made, and the markdown image a draft writes to stand in for one.
+ *
+ * This is the file claim's picture half, and it exists for the same reason the file half does: the
+ * sentence is written by a model, the picture is made by a skill, and the two can disagree. Before
+ * the picture decision moved to the model, the pre-route made the picture itself before any model
+ * spoke, so "اتفضل الصورة" only ever appeared above a real file. Now the model writes that sentence
+ * whether or not media.image_generate ran, and this is what keeps it from standing over a failure.
+ */
+const PICTURE_NOUN = /(صورة|صور|رسمة|لوجو|تصميم|image|picture|photo|drawing|logo)/iu;
+const MARKDOWN_IMAGE = /!\[[^\]]*\]\([^)]*\)/gu;
+const PICTURE_CLAIMS: RegExp[] = [
+  new RegExp(String.raw`(?:اتفضل|دي|هي|جاهزة|عملت|عملتلك|رسمت|صممت|طلعت|generated|made|created|here(?:'s| is))[^.!?\n]{0,40}${PICTURE_NOUN.source}`, "iu"),
+  new RegExp(String.raw`${PICTURE_NOUN.source}[^.!?\n]{0,25}(?:جاهزة|اتعملت|تحت|دي|above|below)`, "iu"),
+];
+
+/** The sentence a turn gets when no picture came out of it. */
+export function noPictureNote(arabic: boolean): string {
+  return arabic
+    ? "ملحوظة: ما اتعملتش صورة فعلية في الرد ده. لو عايزها جرّب تطلبها تاني."
+    : "Note: no picture was actually made in this reply. Ask for it again if you want it.";
+}
+
+/**
+ * The reply with any claim of a picture removed, when the turn produced no picture file.
+ *
+ * It refuses rather than rewrites: the sentences that claim a picture are dropped and the rest stands,
+ * because the rest is usually a real answer that happened to end in a promise.
+ */
+export function guardPictureClaims(text: string, made: boolean, arabic: boolean): { text: string; changed: boolean } {
+  const original = String(text ?? "");
+  if (made) return { text: original, changed: false };
+  const claims = (sentence: string): boolean => {
+    if (NEGATION.test(sentence)) return false;
+    return PICTURE_CLAIMS.some((pattern) => pattern.test(sentence));
+  };
+  const kept = original
+    .split("\n")
+    .map((line) => {
+      if (!line.trim()) return line;
+      const parts = line.split(/(?<=[.!?؟])\s+/u).filter((part) => !claims(part));
+      return parts.join(" ");
+    })
+    .join("\n")
+    .replace(MARKDOWN_IMAGE, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trimEnd();
+  if (kept === original.trimEnd()) return { text: original, changed: false };
+  return { text: `${kept}\n\n${noPictureNote(arabic)}`.trimStart(), changed: true };
+}
+
 /**
  * The line that hands a file over. The app turns this into a download card that fetches the file
  * with the person's own session, so the message carries our own reference and never a provider URL
