@@ -360,29 +360,51 @@ export function buildDayView(input: {
  */
 export function collapseRepeats(orders: DayOrder[]): DayOrder[] {
   const kept: DayOrder[] = [];
-  const waitingByWords = new Map<string, DayOrder>();
+  const waitingByKey = new Map<string, DayOrder>();
   for (const order of orders) {
-    const waiting = (order.status === "triage" || order.status === "held") && order.desks.length === 0;
-    const key = waiting ? normalizeText(order.objective) : "";
-    const twin = key ? waitingByWords.get(key) : undefined;
+    const key = repeatKey(order);
+    const twin = key ? waitingByKey.get(key) : undefined;
     if (twin) {
       twin.askedTimes += 1;
-      twin.askedLine = askedLine(twin.askedTimes);
+      twin.askedLine = askedLine(twin.askedTimes, twin.desks.length ? "refused" : "asked");
       twin.duplicateOrderIds = [...(twin.duplicateOrderIds ?? []), order.id];
       continue;
     }
-    if (key) waitingByWords.set(key, order);
+    if (key) waitingByKey.set(key, order);
     kept.push(order);
   }
   return kept;
 }
 
-/** «اتسألت مرتين» reads like a person; «اتسألت 2 مرات» does not. */
-export function askedLine(times: number): string | null {
+/**
+ * What makes two orders the same request.
+ *
+ * The words, the status, the desks that were given it, and the reviewer's own
+ * sentence about each. A held order that reached the desks and came back with a
+ * different reason is a different thing to tell him, so it keeps its own card -
+ * the three refusals on his campaign carry three different price contradictions
+ * and each one is its own fact.
+ */
+function repeatKey(order: DayOrder): string {
+  if (order.status !== "triage" && order.status !== "held") return "";
+  const desks = order.desks.map((desk) => desk.departmentKey).sort().join(",");
+  const reasons = order.desks
+    .map((desk) => `${normalizeText(desk.reviewNote ?? "")}:${(desk.reviewCodes ?? []).join("+")}`)
+    .join("|");
+  return [normalizeText(order.objective), order.status, desks, reasons].join("::");
+}
+
+/**
+ * «اتسألت مرتين» reads like a person; «اتسألت 2 مرات» does not. An order that
+ * reached the desks and came back was not asked again, it was refused again, and
+ * the card says which one happened.
+ */
+export function askedLine(times: number, kind: "asked" | "refused" = "asked"): string | null {
   if (times <= 1) return null;
-  if (times === 2) return "اتسألت مرتين";
-  if (times <= 10) return `اتسألت ${times} مرات`;
-  return `اتسألت ${times} مرة`;
+  const verb = kind === "refused" ? "اترفضت" : "اتسألت";
+  if (times === 2) return `${verb} مرتين`;
+  if (times <= 10) return `${verb} ${times} مرات`;
+  return `${verb} ${times} مرة`;
 }
 
 /** The one line he reads first: the whole day in a sentence. */
