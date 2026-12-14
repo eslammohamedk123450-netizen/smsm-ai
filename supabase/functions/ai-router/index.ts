@@ -4874,7 +4874,19 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             return { ok: true };
           };
           const approvedWritePayload = asRecord(body.connector_approval_payload);
-          const useApprovedWrite = expectedIntent === "write" && Object.keys(approvedWritePayload).length > 0;
+          // Absent is not unchanged. A confirmed write with no payload used to fall through to a
+          // fresh composition, so the card was decoration; now the plan refuses before anything
+          // runs, and the approval is left unconsumed so a proper retry still works.
+          const writePlan = connectorWritePlan({
+            intent: expectedIntent,
+            confirmed: confirmedWrite,
+            approvedPayload: approvedWritePayload,
+          });
+          if (!writePlan.ok) {
+            operationalReply = writePlan.reply;
+            return { status: "rejected", reason: writePlan.reason };
+          }
+          const useApprovedWrite = writePlan.ok && writePlan.mode === "approved";
           if (expectedIntent === "write" && !useApprovedWrite) {
             const consumed = await consumeApproval();
             if (!consumed.ok) {
@@ -7166,6 +7178,7 @@ import {
 } from "../_shared/composio.ts";
 import { argumentRefusalReply, buildApprovalPreview, prepareApprovedPayload, previewEnvelope, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
 import { type ApprovedWrite, writeApprovalReply, writeApprovalVerdict } from "./agent/write_approval.ts";
+import { connectorWritePlan } from "../_shared/connector_write_approval.ts";
 import { isLiveFactQuery, isWebSearchRequest, planWebSearch, readTavilyApiKey, runWebSearchOn } from "../_shared/tavily.ts";
 import { isolateDistributor } from "../_shared/request_distributor.ts";
 import { isConcreteSearchQuery, searchIntentGate } from "../_shared/search_intent.ts";
