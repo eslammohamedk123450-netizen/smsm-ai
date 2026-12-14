@@ -52,10 +52,11 @@ import {
   type RepoSummary,
   type WorkflowRunSummary,
 } from "../lib/github_api.ts";
-import { readGithubScope, repositoryLine } from "../lib/github_scope.ts";
+import { accessPhrase, describeRepoAccess, readGithubScope, repositoriesWithRecency, repositoryLine, type RepoAccess } from "../lib/github_scope.ts";
+import { githubAccessAnswer } from "../../../_shared/github_access_answer.ts";
 
 const NOT_CONNECTED =
-  "محتاج تربط حساب GitHub بتاعك الأول عشان أقدر أشتغل على الريبوهات. اربطه من صفحة الربط اللي هبعتهالك، وبعدها ارجع لي.";
+  "محتاج تربط حساب GitHub بتاعك الأول عشان أقدر أشتغل على الريبوهات. اربطه من شاشة التطبيقات المتصلة، وبعدها ارجع لي.";
 const AMBIGUOUS_ACCOUNT =
   "فيه أكتر من حساب GitHub متصل، ومش عارف أشتغل على أنهي واحد. سيب حساب واحد متصل وجرب تاني.";
 const NO_SERVICE =
@@ -95,6 +96,34 @@ function refusal(error: unknown): SkillResult {
   return fail(TOOL_FAILED, "tool_failed");
 }
 
+/**
+ * A read that failed, explained from the installation's own repository list.
+ *
+ * «معاكش صلاحية للقراءة» used to be inferred from a failed request. The list decides instead: the
+ * repository is either not in the installation (nothing to do with permissions, he did not tick it)
+ * or in it with a weaker permission. Both are sentences he can act on, and neither is a guess.
+ */
+async function accessRefusal(error: unknown, ctx: GithubContext, owner: string, repo: string): Promise<SkillResult> {
+  const generic = refusal(error);
+  if (!(error instanceof GithubError) || error.failure !== "tool_failed") return generic;
+  const access: RepoAccess | null = await describeRepoAccess(ctx as { supabase?: unknown; userId?: string }, owner, repo);
+  if (!access) return generic;
+  // The sentence is the shared one, and it is fed the outcome of the attempt that already happened:
+  // the read was tried and GitHub refused it, so this is a refusal, not a permission level we read
+  // off a field. The refusal reason is GitHub's own words, not our guess at a level.
+  if (!access.inInstallation) {
+    return fail(
+      githubAccessAnswer({ kind: "not_in_installation", repository: `${owner}/${repo}`, covered: access.repositories }),
+      "repo_not_in_installation",
+    );
+  }
+  const reason = error instanceof GithubError ? String(error.message ?? "").trim() : "";
+  return fail(
+    githubAccessAnswer({ kind: "read_refused", repository: `${owner}/${repo}`, reason: reason || "GitHub refused the read" }),
+    "missing_permission",
+  );
+}
+
 function repoOf(input: Record<string, unknown>): { owner: string; repo: string } | null {
   return splitRepo(input.owner, input.repo);
 }
@@ -106,12 +135,11 @@ function positiveInt(value: unknown): number | null {
   return Math.trunc(number);
 }
 
-function repoLine(repo: RepoSummary, withDate = false): string {
+function repoLine(repo: RepoSummary): string {
   const visibility = repo.private ? "خاص" : "عام";
   const stars = repo.stars === null ? "" : ` — ${repo.stars} نجمة`;
   const description = repo.description ? ` — ${repo.description}` : "";
-  const updated = withDate && repo.updatedAt ? ` — آخر تحديث ${repo.updatedAt.slice(0, 10)}` : "";
-  return `- ${repo.fullName || "(بدون اسم)"} (${visibility}${stars})${description}${updated}`;
+  return `- ${repo.fullName || "(بدون اسم)"} (${visibility}${stars})${description}`;
 }
 
 function issueLine(issue: IssueSummary): string {
@@ -199,6 +227,72 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     },
   },
   {
+    id: "github.my_repos",
+    title: "هات آخر ريبو ليا",
+    family: "github",
+    description:
+      "يرجّع ريبوهات المستخدم اللي تطبيق سولينا شايفها على GitHub، الأحدث تعديلًا الأول، ويقول بصراحة إن اللي برّه التثبيت مش ظاهر. استخدمها لما يقول «هات آخر ريبو ليا» أو «إيه آخر حاجة شغال عليها» أو يسأل عن ترتيب مشاريعه.",
+    runner: "llm",
+    effect: "read",
+    tier: "act",
+    props: {},
+    required: [],
+    source: "supabase/functions/ai-router/skills/lib/github_scope.ts#repositoriesWithRecency",
+    status: "ported_needs_key",
+    needs: ["a connected GitHub account with the app installed on the repositories"],
+    notes:
+      "الترتيب من تاريخ آخر دفعة على GitHub نفسه، مش من ترتيب التثبيت (التثبيت مبيعرفش تواريخ). الليستة دي هي اللي التطبيق شايفه؛ ريبو على حسابه ومش متثبت مش هيظهر، والرد بيقول ده بدل ما يبان إنه مش موجود.",
+    run: async (_input, ctx) => {
+      const scope = await readGithubScope(ctx as { supabase?: unknown; userId?: string });
+      if (!scope.ok) {
+        if (scope.unavailable === "not_connected") return fail(NOT_CONNECTED, "not_connected");
+        if (scope.unavailable === "no_installation") {
+          return fail("الربط موجود، بس التطبيق نفسه لسه متثبتش على حسابك، فمفيش ريبو أقدر أقرأه. ابدأ الربط من صفحة الاتصالات واختار الريبو.", "no_installation");
+        }
+        if (scope.unavailable === "app_not_configured") return fail(NO_SERVICE, "app_not_configured");
+        return fail(TOOL_FAILED, "request_failed");
+      }
+      if (scope.repositories.length === 0) {
+        return {
+          ok: true,
+          text:
+            "التطبيق متثبت على حسابك، بس مفيش ولا ريبو مختار عليه، فمفيش ريبو أقدر أرتّبه لك. ده مش عطل: تختار الريبو من إعدادات التطبيق على GitHub وأنا أشوفه على طول.",
+          data: { selection: scope.selection, repositories: [] },
+        };
+      }
+
+      const rows = await repositoriesWithRecency(ctx as { supabase?: unknown; userId?: string }, scope.repositories);
+      const day = (value: string | null): string => {
+        if (!value) return "مفيش تاريخ تحديث من GitHub";
+        const parsed = new Date(value);
+        if (Number.isNaN(parsed.getTime())) return "مفيش تاريخ تحديث من GitHub";
+        return parsed.toISOString().slice(0, 10);
+      };
+      const line = (row: typeof rows[number]): string => {
+        const visibility = row.private ? "خاص" : "عام";
+        return `- ${row.fullName} (${visibility}) — ${accessPhrase(row)} — آخر تحديث ${day(row.pushedAt)}`;
+      };
+      const head = rows.length === 1
+        ? "أحدث ريبو عندي وصول ليه:"
+        : `أحدث ${rows.length} ريبو عندي وصول ليهم، الأحدث الأول:`;
+      const caveat =
+        "\n(دي الريبوهات اللي التطبيق متثبت عليها بس. أي ريبو على حسابك مش متثبت مش هيظهر هنا، ومش معناه إنه مش موجود - تثبّته من إعدادات التطبيق وأنا أشوفه.)";
+      return {
+        ok: true,
+        text: `${head}\n${rows.map(line).join("\n")}${caveat}`,
+        data: {
+          selection: scope.selection,
+          repositories: rows.map((row) => ({
+            full_name: row.fullName,
+            private: row.private,
+            level: accessPhrase(row),
+            pushed_at: row.pushedAt,
+          })),
+        },
+      };
+    },
+  },
+  {
     id: "github.search_repos",
     title: "بحث في ريبوهات GitHub",
     family: "github",
@@ -209,32 +303,17 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     tier: "act",
     toolPath: "github:GITHUB_SEARCH_REPOSITORIES",
     props: {
-      q: str("كلمة البحث بصيغة GitHub، زي smsm-ai أو user:eslammohamedk123450-netizen. سيبها فاضية لو السؤال عن ريبوهاته هو."),
+      q: str("كلمة البحث بصيغة GitHub، زي smsm-ai أو user:eslammohamedk123450-netizen"),
       per_page: int("عدد النتائج (1-30)"),
     },
-    required: [],
+    required: ["q"],
     source: "supabase/functions/ai-router/skills/lib/github_rest.ts#GITHUB_ROUTES",
     status: "ported_needs_key",
     needs: ["a connected GitHub account"],
     notes: "قراءة فقط: تعمل لوحدها. البحث على كل GitHub، ولو عايز ريبوهاته بس يضيف user:اسم الحساب.",
     run: async (input, ctx) => {
-      // «هات آخر ريبو ليا» has no search word in it, and it does not need one: the answer is his own
-      // repositories, newest first. Asking for a query he never said made the tool unusable for the
-      // question he actually asks (13 Dec 01:13: whoami worked, the search was refused, and he got
-      // "I stopped" instead of a repository).
-      let query = String(input.q ?? "").trim();
-      const mine = query.length === 0;
-      if (mine) {
-        let who: unknown;
-        try {
-          who = await runGithubTool(ctx as GithubContext, "GITHUB_GET_THE_AUTHENTICATED_USER", {});
-        } catch (error) {
-          return refusal(error);
-        }
-        const login = identityOf(who).login;
-        if (!login) return fail("الحساب المتصل مش راجع باسم حساب، فمش هخمّن ريبوهات مين. جرّب تاني بعد شوية.", "unknown_account");
-        query = `user:${login}`;
-      }
+      const query = String(input.q ?? "").trim();
+      if (!query) return fail("محتاج الكلمة اللي أدور بيها.", "no_query");
       let payload: unknown;
       try {
         payload = await runGithubTool(ctx as GithubContext, "GITHUB_SEARCH_REPOSITORIES", {
@@ -244,19 +323,26 @@ export const GITHUB_SKILLS: SkillSpec[] = [
       } catch (error) {
         return refusal(error);
       }
-      const found = recordList(payload, ["items", "repositories", "repos", "result"]).map(normalizeRepo)
+      const repos = recordList(payload, ["items", "repositories", "repos", "result"]).map(normalizeRepo)
         .filter((repo) => repo.fullName);
-      // Newest first, because "last" is what he asked for and GitHub's default order is best match.
-      const repos = mine
-        ? [...found].sort((left, right) => (right.updatedAt ?? "").localeCompare(left.updatedAt ?? ""))
-        : found;
+      // A search result proves the repository exists on GitHub and nothing else. What the app may
+      // read comes from the installation's own list, so every line says which of the two it is.
+      const scope = await readGithubScope(ctx as { supabase?: unknown; userId?: string });
+      const covered = new Set(scope.ok ? scope.repositories.map((entry) => entry.fullName.toLowerCase()) : []);
+      const mark = (repo: RepoSummary): string => {
+        if (!scope.ok) return "";
+        return covered.has(repo.fullName.toLowerCase()) ? " — عندي وصول" : " — مش جوه التثبيت";
+      };
       const head = repos.length === 0
-        ? (mine ? "مفيش ريبوهات ظاهرة على الحساب المتصل." : `مفيش ريبو ظهر لـ «${query}».`)
-        : (mine ? `آخر ريبوهاتك على GitHub:` : `لقيت ${repos.length} ريبو لـ «${query}».`);
+        ? `مفيش ريبو ظهر لـ «${query}».`
+        : `لقيت ${repos.length} ريبو لـ «${query}».`;
+      const caveat = scope.ok
+        ? "\n(النتيجة دي من البحث في GitHub كله، ومش دليل على الوصول. اللي عندي وصول ليه هو اللي مكتوب جنبه «عندي وصول» بس.)"
+        : "\n(النتيجة دي من البحث في GitHub كله، ومش دليل على إن التطبيق عنده وصول للريبو ده.)";
       return {
         ok: true,
-        text: repos.length === 0 ? head : `${head}\n${repos.map((repo) => repoLine(repo, mine)).join("\n")}`,
-        data: { query, repos, mine },
+        text: repos.length === 0 ? head : `${head}\n${repos.map((repo) => `${repoLine(repo)}${mark(repo)}`).join("\n")}${caveat}`,
+        data: { query, repos, installation_covered: scope.ok ? [...covered] : null },
       };
     },
   },
@@ -296,7 +382,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
           ...(ref ? { ref } : {}),
         });
       } catch (error) {
-        return refusal(error);
+        return await accessRefusal(error, ctx as GithubContext, target.owner, target.repo);
       }
       const file = fileTextOf(payload);
       if (!file) {

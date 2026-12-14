@@ -59,6 +59,11 @@ verify_jwt = false
 [functions.agent-task-scheduler]
 verify_jwt = false
 
+[functions.sentry-selftest]
+# One call that answers whether the error tracker's key can ingest an event. It authenticates the
+# caller itself, with the project's service role key, so the platform's JWT check is off.
+verify_jwt = false
+
 [functions.skills-catalog]
 verify_jwt = true
 

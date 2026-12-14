@@ -5,7 +5,6 @@
 // is reported as "installed, nothing ticked" rather than as a broken connection.
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { GITHUB_SKILLS } from "./github.ts";
-import type { SkillSpec } from "../types.ts";
 import { accessLevel } from "../lib/github_scope.ts";
 
 const UID = "d3bf43e3-2032-4b96-90cf-e5328dff58e7";
@@ -36,6 +35,7 @@ function context(options: {
   tokenStatus?: number;
   listStatus?: number;
   privateKey?: string;
+  repoDetails?: Record<string, { pushed_at?: string } | number>;
 }) {
   const calls: Call[] = [];
   const repositories = options.repositories ?? [];
@@ -56,6 +56,14 @@ function context(options: {
         status,
         headers: { "content-type": "application/json" },
       });
+    }
+    const detail = Object.entries(options.repoDetails ?? {}).find(([name]) => url.endsWith(`/repos/${name}`));
+    if (detail) {
+      const value = detail[1];
+      if (typeof value === "number") {
+        return new Response(JSON.stringify({ message: "nope" }), { status: value, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify({ full_name: detail[0], ...value }), { status: 200, headers: { "content-type": "application/json" } });
     }
     return new Response("{}", { status: 404, headers: { "content-type": "application/json" } });
   }) as unknown as typeof fetch;
@@ -97,13 +105,10 @@ function context(options: {
   return { ctx, calls };
 }
 
-// Type-only change from the deploy lane: SkillSpec.run is optional, so every call below was a
-// type-check error (TS2532/TS2722) and the registry gate refused every skill as infra_failed. The
-// helper now hands back an entry whose run is known to exist. No assertion in this file changed.
-function skill(): SkillSpec & { run: NonNullable<SkillSpec["run"]> } {
+function skill() {
   const found = GITHUB_SKILLS.find((entry) => entry.id === "github.connection_scope");
-  if (!found || !found.run) throw new Error("github.connection_scope is missing");
-  return { ...found, run: found.run };
+  if (!found) throw new Error("github.connection_scope is missing");
+  return found;
 }
 
 Deno.test("github.connection_scope: the answer names the one repository the app was given, from GitHub", async () => {
@@ -179,4 +184,65 @@ Deno.test("access levels read the strongest permission first", () => {
   assertEquals(accessLevel({ admin: false, maintain: false, push: true, triage: true, pull: true }), "كتابة");
   assertEquals(accessLevel({ admin: false, maintain: false, push: false, triage: false, pull: true }), "قراءة");
   assertEquals(accessLevel({ admin: false, maintain: false, push: false, triage: false, pull: false }), "مفيش صلاحية");
+});
+
+
+function myRepos() {
+  const found = GITHUB_SKILLS.find((entry) => entry.id === "github.my_repos");
+  if (!found) throw new Error("github.my_repos is missing");
+  return found;
+}
+
+Deno.test("github.my_repos: his own repositories, newest first by GitHub's own timestamps", async () => {
+  const key = await testPrivateKeyPem();
+  const { ctx, calls } = context({
+    privateKey: key,
+    selection: "all",
+    repositories: [
+      { full_name: "o/old", private: true, permissions: { push: true, pull: true } },
+      { full_name: "o/new", private: true, permissions: { push: true, pull: true } },
+    ],
+    repoDetails: {
+      "o/old": { pushed_at: "2026-11-02T10:00:00Z" },
+      "o/new": { pushed_at: "2026-12-13T22:41:00Z" },
+    },
+  });
+  const result = await myRepos().run({}, ctx as never);
+  assertEquals(result.ok, true);
+  const text = result.text;
+  assert(text.includes("أحدث 2 ريبو"), text);
+  assert(text.indexOf("o/new") < text.indexOf("o/old"), "the newest repository comes first");
+  assert(text.includes("آخر تحديث 2026-12-13"), "the date is GitHub's own");
+  assert(text.includes("مش متثبت مش هيظهر هنا"), "the list says what it does not cover");
+  assert(!calls.some((call) => call.auth.includes(USER_TOKEN)), "the user token must never be used");
+  assertEquals(calls.filter((call) => call.url.includes("/repos/o/")).length, 2, "one metadata read per repository");
+});
+
+Deno.test("github.my_repos: a repository whose date cannot be read is still listed, without an invented date", async () => {
+  const key = await testPrivateKeyPem();
+  const { ctx } = context({
+    privateKey: key,
+    selection: "selected",
+    repositories: [
+      { full_name: "o/known", private: false, permissions: { pull: true } },
+      { full_name: "o/unknown", private: true, permissions: {} },
+    ],
+    repoDetails: { "o/known": { pushed_at: "2026-12-01T00:00:00Z" }, "o/unknown": 403 },
+  });
+  const result = await myRepos().run({}, ctx as never);
+  assertEquals(result.ok, true);
+  assert(result.text.includes("o/unknown"), "a failed metadata read does not drop the repository");
+  assert(result.text.includes("مفيش تاريخ تحديث من GitHub"), result.text);
+  assert(!result.text.includes("مفيش صلاحية"), `an empty permission set is not a denial: ${result.text}`);
+  assert(result.text.includes("o/unknown"), "the repository is still listed and named");
+  assert(result.text.indexOf("o/known") < result.text.indexOf("o/unknown"), "the dated one comes first");
+});
+
+Deno.test("github.my_repos: installed with nothing ticked is an answer, not a broken connection", async () => {
+  const key = await testPrivateKeyPem();
+  const { ctx } = context({ privateKey: key, selection: "selected", repositories: [] });
+  const result = await myRepos().run({}, ctx as never);
+  assertEquals(result.ok, true);
+  assert(result.text.includes("مفيش ولا ريبو مختار"), result.text);
+  assert(!result.text.includes("مش مربوط"), "it must not read as a missing connection");
 });

@@ -15,8 +15,7 @@ import {
   MAX_TTS_CHARS,
   MediaError,
   mediaFailureText,
-  resolveMediaChain,
-  speakFromChain,
+  speakForUser,
 } from "../_shared/media_generation.ts";
 
 export type FetchLike = (
@@ -93,17 +92,13 @@ export async function speakAnswer(input: {
   }
 
   try {
-    const chain = await resolveMediaChain(
-      { rpc: input.rpc },
-      input.userId,
-      "speechOut",
-      input.env ?? Deno.env,
-    );
-    const spoken = await speakFromChain({
-      chain,
+    const spoken = await speakForUser({
+      client: { rpc: input.rpc },
+      userId: input.userId,
       text: words,
       voiceId: input.voiceId,
       fetchImpl: input.fetchImpl,
+      env: input.env ?? Deno.env,
     });
     if (!spoken.bytes.length) {
       return failed(

@@ -336,6 +336,45 @@ export async function runWebSearch(apiKey: string | null, query: string, timeRan
   return { provider: null, answer: null, results: [], attempts };
 }
 
+/**
+ * One search on one named provider, with the keyless news feed behind it.
+ *
+ * The router uses this when the distributor has already chosen which account should carry the
+ * request: Tavily and Exa are the same job on different accounts, so the choice is made before the
+ * call rather than inside it.
+ */
+export async function runWebSearchOn(
+  service: string | null | undefined,
+  key: string | null,
+  query: string,
+  timeRange: string | null = null,
+  options: { news?: boolean; domains?: string[] | null; windowDays?: number | null } = {},
+): Promise<JsonRecord> {
+  const name = (service ?? "tavily").trim().toLowerCase();
+  const attempts: string[] = [];
+  const primary = name === "exa"
+    ? async () => (key ? await fetchExa(key, query, options) : Promise.reject(new Error("exa_key_missing")))
+    : async () => await fetchTavily(key, query, timeRange, options);
+  try {
+    const result = await primary();
+    attempts.push(`${name}:ok`);
+    if (result.results.length > 0 || result.answer) {
+      return { answer: result.answer, results: result.results, provider: result.provider, attempts, window_days: options.windowDays ?? null };
+    }
+    attempts.push(`${name}:empty`);
+  } catch (error) {
+    attempts.push(`${name}:${String(error instanceof Error ? error.message : error).slice(0, 80)}`);
+  }
+  try {
+    const feed = await fetchBingNews(query, options.windowDays ?? null);
+    attempts.push("bing_news:ok");
+    return { answer: feed.answer, results: feed.results, provider: feed.provider, attempts, window_days: options.windowDays ?? null };
+  } catch (error) {
+    attempts.push(`bing_news:${String(error instanceof Error ? error.message : error).slice(0, 80)}`);
+  }
+  throw new Error("Web search unavailable on every provider.");
+}
+
 export async function runTavilySearch(apiKey: string | null, query: string, timeRange: string | null = null, options: { news?: boolean; domains?: string[] | null; windowDays?: number | null } = {}, extraKeys: ExtraSearchKeys = {}): Promise<JsonRecord> {
   const result = await runWebSearch(apiKey, query, timeRange, options, extraKeys);
   if (!result.provider) throw new Error("Web search unavailable on every provider.");

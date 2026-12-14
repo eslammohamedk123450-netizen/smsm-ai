@@ -7,8 +7,9 @@
 // in this run. A link nobody opened is a link nobody can click, and a source nobody read is a source
 // nobody checked.
 import { str, fail, type SkillSpec } from "../types.ts";
-import { readPage, safeHttpUrl, searchWithChain } from "../lib/web.ts";
+import { readPage, safeHttpUrl, searchWeb } from "../lib/web.ts";
 import { SERVICE_SLOTS, resolveServiceKey, serviceKeyChain } from "../../../_shared/service_keys.ts";
+import { isolateDistributor, withDistributedKey } from "../../../_shared/request_distributor.ts";
 
 /**
  * Why a search failed, in the words the person reads. Three different things, three different
@@ -19,7 +20,10 @@ import { SERVICE_SLOTS, resolveServiceKey, serviceKeyChain } from "../../../_sha
  */
 export function describeSearchFailure(error: unknown): { words: string; code: string } {
   const message = error instanceof Error ? error.message : String(error ?? "");
-  if (message === "tavily_key_missing" || message === "exa_key_missing" || message === "search_key_missing") {
+  if (
+    message === "tavily_key_missing" || message === "exa_key_missing" ||
+    message === "search_key_missing" || message === "no_key_available"
+  ) {
     return {
       code: "provider_key_missing",
       words: "البحث المعمّق مش متظبّط: مفيش مفتاح لخدمة البحث عندي. ضيف المفتاح من صفحة المفاتيح وأنا أبحث فوراً. ما بحثتش ولا اخترعت مصادر.",
@@ -85,15 +89,22 @@ export const RESEARCH_SKILLS: SkillSpec[] = [
       if (query.length < 4) return fail("لا يوجد سؤال للبحث عنه.", "no_query");
       let hits: Array<{ title: string; url: string; content: string }> = [];
       try {
+        // The search keys are ranked by how far each account is from its own published ceiling, so a
+        // busy minute spreads over Tavily and Exa instead of landing on whichever came first.
         const chain = await serviceKeyChain(ctx.supabase, ctx.userId, SERVICE_SLOTS.search);
-        hits = await searchWithChain(query, 6, chain);
+        hits = await withDistributedKey({
+          chain,
+          distributor: isolateDistributor,
+          run: (resolved) => searchWeb({ query, maxResults: 6, key: resolved.key, service: resolved.service }),
+        });
       } catch (error) {
         const failure = describeSearchFailure(error);
         return fail(failure.words, failure.code);
       }
       if (hits.length === 0) return fail("لم أجد نتائج لهذا السؤال.", "no_results");
       const wanted = Math.min(5, Math.max(1, Number(input.pages) || 3));
-      const crawlKey = await resolveServiceKey(ctx.supabase, ctx.userId, SERVICE_SLOTS.crawl);
+      const crawlChain = await serviceKeyChain(ctx.supabase, ctx.userId, SERVICE_SLOTS.crawl);
+      const crawlKey = await isolateDistributor.pick(crawlChain);
       // Only a page that opened is a source. A search result's snippet is not the page, so it is
       // never cited as one: citing it would be a link the person clicks and finds nothing behind.
       const pages: Array<{ url: string; title: string; text: string }> = [];

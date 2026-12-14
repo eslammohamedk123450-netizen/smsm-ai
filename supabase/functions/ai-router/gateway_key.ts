@@ -15,6 +15,7 @@
 //    candidate pool and the ordinary models serve the turn. A missing gateway key is not an error
 //    to report and must never take chat down.
 import { SERVICE_SLOTS, resolveServiceKey } from "../_shared/service_keys.ts";
+import { PLATFORM_OWNER_USER_ID } from "../_shared/error_report.ts";
 
 export type GatewayKey = { keyId: null; apiKey: string; consecutiveFailures: 0 };
 
@@ -74,7 +75,7 @@ export function isGatewayProvider(
  * else is refused or told anything: their pool simply does not contain them, and the turn runs on
  * the free models exactly as it would without the gateway.
  */
-const GATEWAY_OWNER_USER_ID = "f980820b-f59d-453c-9df8-2b9afc695c74";
+const GATEWAY_OWNER_USER_ID = PLATFORM_OWNER_USER_ID;
 
 export function mayUseGateway(userId: string | null | undefined): boolean {
   return (userId ?? "").trim().toLowerCase() === GATEWAY_OWNER_USER_ID;

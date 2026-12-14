@@ -11,6 +11,7 @@
 //    is the caller's decision; this file only spends a key.
 //  - A generated file is bytes plus what they are. The caller decides where it is stored and how it
 //    is delivered, so the same call serves a chat turn and a Studio screen.
+import { isolateDistributor, withDistributedKey } from "./request_distributor.ts";
 import {
   SERVICE_SLOTS,
   resolveServiceKey,
@@ -679,6 +680,83 @@ export async function transcribeFromChain(input: {
     }
   }
   throw lastError ?? new MediaError("key_missing", "media_speech_in_no_key");
+}
+
+/**
+ * Hear one recording with the key the distributor likes best, and the next best if it is refused.
+ *
+ * This is the entry point the chat uses. It reads the person's keys for speech in, ranks them by how
+ * far each is from its own published ceiling, and hands the recording to the furthest one.
+ */
+export async function transcribeForUser(input: {
+  client: unknown;
+  userId: string;
+  bytes: Uint8Array;
+  filename?: string;
+  mime?: string;
+  language?: string;
+  fetchImpl?: FetchLike;
+  wait?: (ms: number) => Promise<void>;
+  env?: { get: (key: string) => string | undefined };
+}): Promise<TranscriptResult> {
+  if (!input.bytes?.length) throw new MediaError("no_source", "media_no_audio");
+  if (input.bytes.length > MAX_AUDIO_IN_BYTES) throw new MediaError("too_large", "media_audio_too_large");
+  const chain = await resolveMediaChain(input.client, input.userId, "speechIn", input.env ?? Deno.env);
+  try {
+    return await withDistributedKey({
+    chain,
+    distributor: isolateDistributor,
+    fatal: (error) => error instanceof MediaError && (error.code === "no_source" || error.code === "too_large"),
+    run: async (resolved) => {
+      const provider = speechInProvider(resolved.service);
+      if (!provider) throw new MediaError("provider_failed", "media_speech_in_unsupported");
+      return await transcribeWithProvider(provider, {
+        bytes: input.bytes,
+        filename: input.filename,
+        mime: input.mime,
+        language: input.language,
+        key: resolved.key,
+        fetchImpl: input.fetchImpl,
+        wait: input.wait,
+      });
+    },
+    });
+  } catch (error) {
+    // "There is no key at all" is a configuration answer, not a failed transcription: it has its own
+    // sentence, and the caller shows it.
+    if (error instanceof Error && error.message === "no_key_available") {
+      throw new MediaError("key_missing", "media_speech_in_no_key");
+    }
+    throw error;
+  }
+}
+
+/** Speak one answer with the key the distributor likes best, and the next best if it is refused. */
+export async function speakForUser(input: {
+  client: unknown;
+  userId: string;
+  text: string;
+  voiceId?: string;
+  fetchImpl?: FetchLike;
+  env?: { get: (key: string) => string | undefined };
+}): Promise<SpeechResult> {
+  const text = input.text.trim();
+  if (!text) throw new MediaError("no_source", "media_no_text");
+  if (text.length > MAX_TTS_CHARS) throw new MediaError("too_long", "media_tts_too_long");
+  const chain = await resolveMediaChain(input.client, input.userId, "speechOut", input.env ?? Deno.env);
+  try {
+    return await withDistributedKey({
+      chain,
+      distributor: isolateDistributor,
+      fatal: (error) => error instanceof MediaError && error.code === "too_long",
+      run: (resolved) => speak({ text, key: resolved.key, voiceId: input.voiceId, fetchImpl: input.fetchImpl }),
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === "no_key_available") {
+      throw new MediaError("key_missing", "media_speech_out_no_key");
+    }
+    throw error;
+  }
 }
 
 /** One Arabic sentence per failure code: what happened, and what the person can do next. */

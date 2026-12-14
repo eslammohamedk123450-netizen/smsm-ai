@@ -15,7 +15,13 @@ export type ServiceKeySource = "vault" | "env";
  * family with several providers needs a different request shape per key, and the caller is the only
  * one that can tell. It is internal: nothing a person reads ever carries it.
  */
-export type ResolvedServiceKey = { key: string; source: ServiceKeySource; service?: string };
+export type ResolvedServiceKey = {
+  key: string;
+  source: ServiceKeySource;
+  service?: string;
+  /** The vault slot it came from, so a caller can exclude it when it fails. Null for an env key. */
+  slotKey?: string;
+};
 
 /**
  * Slot keys as the vault stores them, one per service family.
@@ -136,6 +142,15 @@ export const SERVICE_SLOTS = {
     aliases: ["resend"],
     env: ["RESEND_API_KEY"],
   },
+  // The error tracker. Its key is not a bearer token and no tool spends it: the reporter parses it
+  // as a DSN and posts an envelope, and a value that is not a DSN reports nothing.
+  errors: {
+    slotKey: "sentry",
+    actionKey: "read",
+    attempts: [{ slotKey: "sentry", actionKey: "read" }],
+    aliases: ["sentry"],
+    env: ["SENTRY_DSN"],
+  },
   modelsGroq: {
     slotKey: "groq",
     actionKey: "read",
@@ -206,8 +221,27 @@ export function actionForEntry(entry: Pick<VaultEntry, "allowedActions">, slot: 
   return declared[0] ?? slot.actionKey;
 }
 
+/** One key the person could spend for a family, with what the vault knows about its ceiling. */
+export type ServiceCandidate = {
+  slotKey: string;
+  actionKey: string;
+  /** Which member of the family this key belongs to: `speechify`, `deepgram`, `tavily`. */
+  service: string;
+  /** Uses already spent, and the ceiling the entry declares. 0 means the entry declares none. */
+  usesCount: number;
+  maxUses: number;
+  lastUsedAt: string | null;
+};
+
 export type ServiceKeyChain = {
   readonly slot: ServiceSlot;
+  /**
+   * Every key this person could spend for the family, without spending any: the fixed names plus the
+   * adopted siblings, filtered by `accept`. This is what the distributor ranks.
+   */
+  candidates(): Promise<ServiceCandidate[]>;
+  /** Spend one named candidate. Null when it is refused, missing, or already spent by this chain. */
+  spend(candidate: ServiceCandidate): Promise<ResolvedServiceKey | null>;
   /**
    * The next key to spend, resolved only when it is asked for. A key's ceiling is spent on a real
    * attempt, never on the list of candidates: eleven adopted keys are one `next()` per failure, not
@@ -248,38 +282,84 @@ export async function serviceKeyChain(
   let cursor = 0;
   let discovered = false;
   let envRead = false;
+  let listing: Promise<VaultEntry[]> | null = null;
+
+  /** The vault's own list, read at most once per chain and never fatal. */
+  const entries = (): Promise<VaultEntry[]> => {
+    if (!client || !userId) return Promise.resolve([]);
+    if (!listing) listing = listUserVaultEntries(client as VaultClient, userId).catch(() => []);
+    return listing;
+  };
 
   const usable = (candidate: Candidate): boolean =>
     options.accept ? options.accept(candidate.service, candidate.slotKey) : true;
 
-  const discover = async (): Promise<Candidate[]> => {
-    if (!client || !userId) return [];
+  const discover = async (): Promise<ServiceCandidate[]> => {
     try {
-      const entries = await listUserVaultEntries(client as VaultClient, userId);
+      const rows = await entries();
       const aliases = slot.aliases ?? [slot.slotKey];
       const belongs = (entry: { slotKey: string; label: string }): boolean =>
         aliases.some((alias) => slotMatchesAlias(entry.slotKey, alias)) ||
         aliases.some((alias) => serviceFromLabel(entry.label) === alias);
-      return entries
+      return rows
         .filter((entry) => entry.hasValue)
         .filter(belongs)
         .map((entry) => ({
           slotKey: entry.slotKey,
           actionKey: actionForEntry(entry, slot),
           service: serviceForSlot(entry.slotKey, slot, entry.label),
+          usesCount: entry.usesCount,
+          maxUses: entry.maxUses,
+          lastUsedAt: entry.lastUsedAt,
           // Least used first: eleven keys of one service should take turns.
           pressure: entry.maxUses > 0 ? entry.usesCount / entry.maxUses : entry.usesCount,
         }))
         .sort((left, right) => left.pressure - right.pressure)
-        .map(({ slotKey, actionKey, service }) => ({ slotKey, actionKey, service }));
+        .map(({ slotKey, actionKey, service, usesCount, maxUses, lastUsedAt }) => ({ slotKey, actionKey, service, usesCount, maxUses, lastUsedAt }));
     } catch {
       // No listing (old schema, no permission): the attempts above are still worth trying.
       return [];
     }
   };
 
+  const spendCandidate = async (candidate: { slotKey: string; actionKey: string; service?: string }): Promise<ResolvedServiceKey | null> => {
+    if (!client || !userId) return null;
+    const id = `${candidate.slotKey}:${candidate.actionKey}`;
+    if (spent.has(id)) return null;
+    spent.add(id);
+    try {
+      const key = await useUserSecret(client as never, userId, candidate.slotKey, candidate.actionKey);
+      if (!key) return null;
+      return { key, source: "vault", service: candidate.service ?? serviceForSlot(candidate.slotKey, slot), slotKey: candidate.slotKey };
+    } catch {
+      return null;
+    }
+  };
+
   return {
     slot,
+    async candidates(): Promise<ServiceCandidate[]> {
+      const fixed: ServiceCandidate[] = attempts.map((attempt) => ({
+        slotKey: attempt.slotKey,
+        actionKey: attempt.actionKey,
+        service: serviceForSlot(attempt.slotKey, slot),
+        usesCount: 0,
+        maxUses: 0,
+        lastUsedAt: null,
+      }));
+      const found = slot.single === true ? [] : await discover();
+      const seen = new Set<string>();
+      const out: ServiceCandidate[] = [];
+      for (const candidate of [...fixed, ...found]) {
+        const id = `${candidate.slotKey}:${candidate.actionKey}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        if (!usable(candidate)) continue;
+        out.push(candidate);
+      }
+      return out;
+    },
+    spend: spendCandidate,
     async next(): Promise<ResolvedServiceKey | null> {
       for (;;) {
         if (cursor < queue.length) {
@@ -290,7 +370,7 @@ export async function serviceKeyChain(
           if (!client || !userId) continue;
           try {
             const key = await useUserSecret(client as never, userId, candidate.slotKey, candidate.actionKey);
-            if (key) return { key, source: "vault", service: candidate.service };
+            if (key) return { key, source: "vault", service: candidate.service, slotKey: candidate.slotKey };
           } catch {
             // No row under this name, no grant, or the use ceiling is spent: next candidate.
           }

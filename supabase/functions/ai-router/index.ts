@@ -101,6 +101,7 @@ import { failureSentenceFor, isLiveSourceEnding, liveSourceAnswer, OWNED_SENTENC
 import { createRefusalGate, guardRefusalTurn } from "../_shared/refusal.ts";
 import { gatewayModelsAllowedFor, isGatewayProvider, resolveGatewayKey, type GatewayKey } from "./gateway_key.ts";
 import { resolveVaultProviderKey } from "./vault_provider_key.ts";
+import { reportFailure } from "../_shared/error_report.ts";
 import { buildModelLogRows, type ModelAttempt } from "./agent/model_log.ts";
 
 /**
@@ -4868,7 +4869,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         try {
           // The person's own key first: a search they granted in their vault is the one to spend,
           // with its action and its use ceiling. The platform key is the fallback, not the default.
-          const vaultSearchKey = await resolveServiceKey(supabase, user.id, SERVICE_SLOTS.search);
+          // The distributor ranks the person's search accounts by how far each is from its own
+          // published ceiling, so a busy minute is spread over Tavily and Exa instead of landing on
+          // whichever name came first. The platform key is still the fallback when the vault is empty.
+          const searchChain = await serviceKeyChain(supabase, user.id, SERVICE_SLOTS.search);
+          const vaultSearchKey = await isolateDistributor.pick(searchChain);
           const apiKey = vaultSearchKey?.key ?? await readTavilyApiKey(supabase);
           // A live-fact question ("الدولار بكام النهاردة؟") must not be answered
           // from pages published months ago: ask the provider for recent pages.
@@ -4892,25 +4897,17 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           // The same rule at the tool boundary: a query that is one generic word, or a word lifted
           // from the sentence with nothing added, is a planning failure and does not run.
           if (!isConcreteSearchQuery(attemptPlan.query)) return { status: "failed", reason: "search_query_not_concrete" };
-          const searchResult = await runTavilySearch(apiKey, attemptPlan.query, attemptPlan.timeRange, {
-            news: attemptPlan.news,
-            domains: attemptPlan.domains,
-            windowDays: attemptPlan.windowDays,
-          }, {
-            // The person's second search account, resolved only when the primary lane has failed:
-            // a working Tavily key never spends an Exa use.
-            exa: async () => {
-              try {
-                const chain = await serviceKeyChain(supabase, user.id, SERVICE_SLOTS.search, {
-                  accept: (service: string) => service === "exa",
-                });
-                const resolved = await chain.next();
-                return resolved?.key ?? null;
-              } catch {
-                return null;
-              }
+          const searchResult = await runWebSearchOn(
+            vaultSearchKey?.service ?? "tavily",
+            apiKey,
+            attemptPlan.query,
+            attemptPlan.timeRange,
+            {
+              news: attemptPlan.news,
+              domains: attemptPlan.domains,
+              windowDays: attemptPlan.windowDays,
             },
-          });
+          );
           // The attempt is spent whichever way the search went: the cap is on searches made, not on
           // searches that happened to be useful.
           if (retryAttempt > 0) liveRetryAttempts = retryAttempt;
@@ -6898,6 +6895,15 @@ Deno.serve(async (req: Request) => {
       });
       if (error) console.error("Could not finalize unhandled AI request:", error.message);
       activeAiClaims.delete(req);
+      // The details of an unhandled failure otherwise die with the isolate: the person gets a
+      // sentence and nobody learns what broke. One event, a code and a service, and never the
+      // request's text. Fire-and-forget: a report must not delay the error reply.
+      void reportFailure({
+        client: claim.supabase,
+        userId: claim.userId,
+        code: clientCancelled ? "client_cancelled" : "unhandled_router_error",
+        service: "ai-router",
+      }).catch(() => undefined);
     }
     // A workspace this request owned is closed here if it is still open. The turn's own terminal
     // writes are all on the success path, so an unhandled failure or a client cancellation otherwise
@@ -7004,7 +7010,8 @@ import {
   runComposioWriteTask,
 } from "../_shared/composio.ts";
 import { argumentRefusalReply, buildApprovalPreview, prepareApprovedPayload, previewEnvelope, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
-import { isWebSearchRequest, planWebSearch, readTavilyApiKey, runTavilySearch } from "../_shared/tavily.ts";
+import { isWebSearchRequest, planWebSearch, readTavilyApiKey, runWebSearchOn } from "../_shared/tavily.ts";
+import { isolateDistributor } from "../_shared/request_distributor.ts";
 import { isConcreteSearchQuery, searchIntentGate } from "../_shared/search_intent.ts";
 import { connectionCapabilities, connectionContextFor, lastConnectionState } from "./connection_context.ts";
 import { readConnectionState } from "./connection_state.ts";

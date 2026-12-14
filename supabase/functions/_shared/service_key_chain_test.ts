@@ -1,6 +1,11 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { SERVICE_SLOTS, serviceKeyChain, slotMatchesAlias } from "./service_keys.ts";
 
+
+/** The public shape of a resolved key, without the internal slot name a distributor uses. */
+const shape = (resolved: { key: string; source: string; service?: string } | null) =>
+  resolved ? { key: resolved.key, source: resolved.source, service: resolved.service } : null;
+
 const envWith = (values: Record<string, string>) => ({ get: (key: string) => values[key] });
 
 type Entry = {
@@ -68,9 +73,9 @@ Deno.test("chain: the exact slot is spent first, the adopted siblings after it",
   const vault = vaultWith([entry("speechify-solina-2"), entry("speechify-solina-3")], ["speechify", "speechify_api_key"]);
   const chain = await serviceKeyChain(vault.client, "user-1", SERVICE_SLOTS.speechOut, { env: envWith({}) });
 
-  assertEquals(await chain.next(), { key: "key-of-speechify-solina-2", source: "vault", service: "speechify" });
-  assertEquals(await chain.next(), { key: "key-of-speechify-solina-3", source: "vault", service: "speechify" });
-  assertEquals(await chain.next(), null);
+  assertEquals(shape(await chain.next()), { key: "key-of-speechify-solina-2", source: "vault", service: "speechify" });
+  assertEquals(shape(await chain.next()), { key: "key-of-speechify-solina-3", source: "vault", service: "speechify" });
+  assertEquals(shape(await chain.next()), null);
   assertEquals(vault.used, ["speechify:read", "speechify_api_key:read", "speechify-solina-2:read", "speechify-solina-3:read"]);
 });
 
@@ -108,7 +113,7 @@ Deno.test("chain: a provider with no adapter is skipped without spending its key
     accept: (service) => service === "groq" || service === "deepgram" || service === "assemblyai",
   });
 
-  assertEquals(await chain.next(), { key: "key-of-deepgram", source: "vault", service: "deepgram" });
+  assertEquals(shape(await chain.next()), { key: "key-of-deepgram", source: "vault", service: "deepgram" });
   assertEquals(vault.used.includes("gladia:read"), false);
 });
 
@@ -118,15 +123,15 @@ Deno.test("chain: the environment answers only after every vault key is spent", 
     env: envWith({ TAVILY_API_KEY: "env-tavily" }),
   });
 
-  assertEquals(await chain.next(), { key: "env-tavily", source: "env", service: "tavily" });
-  assertEquals(await chain.next(), null);
+  assertEquals(shape(await chain.next()), { key: "env-tavily", source: "env", service: "tavily" });
+  assertEquals(shape(await chain.next()), null);
 });
 
 Deno.test("chain: an entry's declared action is the one spent", async () => {
   const vault = vaultWith([entry("exa", { allowed_actions: ["search.web"] })], ["tavily", "tavily_api_key"]);
   const chain = await serviceKeyChain(vault.client, "user-1", SERVICE_SLOTS.search, { env: envWith({}) });
 
-  assertEquals(await chain.next(), { key: "key-of-exa", source: "vault", service: "exa" });
+  assertEquals(shape(await chain.next()), { key: "key-of-exa", source: "vault", service: "exa" });
   assertEquals(vault.used.includes("exa:search.web"), true);
 });
 
@@ -140,13 +145,13 @@ Deno.test("chain: a vault that cannot be listed still tries the exact names", as
     },
   };
   const chain = await serviceKeyChain(client, "user-1", SERVICE_SLOTS.crawl, { env: envWith({}) });
-  assertEquals(await chain.next(), { key: "the-key", source: "vault", service: "firecrawl" });
+  assertEquals(shape(await chain.next()), { key: "the-key", source: "vault", service: "firecrawl" });
 });
 
 Deno.test("chain: an entry with no stored value is not a candidate", async () => {
   const vault = vaultWith([entry("speechify-1", { has_value: false })], ["speechify", "speechify_api_key"]);
   const chain = await serviceKeyChain(vault.client, "user-1", SERVICE_SLOTS.speechOut, { env: envWith({}) });
-  assertEquals(await chain.next(), null);
+  assertEquals(shape(await chain.next()), null);
 });
 
 Deno.test("chain: a slot named without the service is still found by its label", async () => {
@@ -155,5 +160,5 @@ Deno.test("chain: a slot named without the service is still found by its label",
     env: envWith({}),
     accept: (service) => service !== "gladia",
   });
-  assertEquals(await chain.next(), { key: "key-of-key-12", source: "vault", service: "deepgram" });
+  assertEquals(shape(await chain.next()), { key: "key-of-key-12", source: "vault", service: "deepgram" });
 });

@@ -18,8 +18,7 @@
 import {
   MediaError,
   mediaFailureText,
-  resolveMediaChain,
-  transcribeFromChain,
+  transcribeForUser,
 } from "../_shared/media_generation.ts";
 
 export type FetchLike = (
@@ -84,18 +83,14 @@ export async function hearVoice(input: {
 
   let heard;
   try {
-    const chain = await resolveMediaChain(
-      { rpc: input.rpc },
-      input.userId,
-      "speechIn",
-      input.env ?? Deno.env,
-    );
-    heard = await transcribeFromChain({
-      chain,
+    heard = await transcribeForUser({
+      client: { rpc: input.rpc },
+      userId: input.userId,
       bytes: input.bytes,
       filename: input.filename ?? "voice.ogg",
       mime: input.mime ?? "audio/ogg",
       fetchImpl: input.fetchImpl,
+      env: input.env ?? Deno.env,
     });
   } catch (error) {
     return failed(mediaFailureText(error));
