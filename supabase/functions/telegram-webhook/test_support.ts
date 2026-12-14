@@ -155,6 +155,13 @@ export function telegramUpdate(options: {
     mimeType: string;
     fileSize: number;
   };
+  /** A recording, as Telegram sends it: the update carries it as `voice`, not as a document. */
+  voice?: {
+    fileId: string;
+    mimeType?: string;
+    fileSize?: number;
+    duration?: number;
+  };
 }): Record<string, unknown> {
   const message: Record<string, unknown> = {
     message_id: 100 + (options.updateId ?? 1),
@@ -178,6 +185,14 @@ export function telegramUpdate(options: {
       file_name: options.document.fileName,
       mime_type: options.document.mimeType,
       file_size: options.document.fileSize,
+    };
+  }
+  if (options.voice) {
+    message.voice = {
+      file_id: options.voice.fileId,
+      mime_type: options.voice.mimeType ?? "audio/ogg",
+      file_size: options.voice.fileSize ?? 4,
+      duration: options.voice.duration ?? 4,
     };
   }
   return { update_id: options.updateId ?? 1, message };

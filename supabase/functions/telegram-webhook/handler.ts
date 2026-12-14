@@ -27,6 +27,8 @@ import { copy } from "./copy.ts";
 import { renderCallbackPage, renderLinkPage } from "./linking.ts";
 import type { SessionProvider } from "./session.ts";
 import { hearVoice } from "./voice_in.ts";
+import { readVoiceModeCommand, readVoiceModeIntent } from "./voice_mode.ts";
+import { stripVoiceMarker } from "../_shared/voice_marker.ts";
 import { NO_TOOL_WORDS } from "../_shared/tool_need.ts";
 import { OWNED_SENTENCES, PRESSURE_ANSWER } from "../_shared/turn_failure.ts";
 import { PLAIN_FAILURE, plainReply, stripControlBlocks } from "../_shared/plumbing.ts";
@@ -273,6 +275,44 @@ export function createHandler(
     }
   }
 
+  /**
+   * The mode, read once per message.
+   *
+   * A failed read is "off". The mode adds a recording to an answer; a database hiccup must never be
+   * the reason he gets no answer at all. The failure is logged so it does not disappear.
+   */
+  async function voiceModeOn(chatId: number): Promise<boolean> {
+    try {
+      return await store.getVoiceMode(chatId);
+    } catch (error) {
+      log(
+        `telegram: voice mode could not be read for chat ${chatId}: ${
+          (error as Error).message
+        }`,
+      );
+      return false;
+    }
+  }
+
+  /** Writes the mode. False means the switch did not happen, and the chat is told so. */
+  async function switchVoiceMode(
+    chatId: number,
+    telegramUserId: number,
+    enabled: boolean,
+  ): Promise<boolean> {
+    try {
+      await store.setVoiceMode(chatId, telegramUserId, enabled);
+      return true;
+    } catch (error) {
+      log(
+        `telegram: voice mode could not be written for chat ${chatId}: ${
+          (error as Error).message
+        }`,
+      );
+      return false;
+    }
+  }
+
   async function issueLink(
     chatId: number,
     telegramUserId: number,
@@ -343,6 +383,18 @@ export function createHandler(
     message: string,
     options: {
       executionMode?: "chat" | "agent";
+      /**
+       * True when this turn arrived by voice, or in the voice mode. The router reads a spoken turn
+       * differently: he is talking, not filing a request, and the answer will be read out loud.
+       */
+      voiceTurn?: boolean;
+      /**
+       * What the transcript keeps, when the words the router reads carry a marker of ours.
+       *
+       * A recording reaches the router with a line saying it was a recording, because the model has
+       * to know that; the thread he reads in the app keeps his own words, without our plumbing.
+       */
+      storedText?: string;
       approval?: { requestId: string; originalText: string; payload: Record<string, unknown> | null; objectRef: string | null } | null;
       /** The turn the approval is bound to. Reusing it is what keeps the request id the same. */
       reuseUserMessageId?: string | null;
@@ -355,7 +407,11 @@ export function createHandler(
     let [userMessageId, rows] = await Promise.all([
       options.reuseUserMessageId
         ? Promise.resolve(options.reuseUserMessageId)
-        : store.saveUserMessage(conversationId, link.userId, message),
+        : store.saveUserMessage(
+          conversationId,
+          link.userId,
+          options.storedText ?? message,
+        ),
       store.recentMessages(conversationId, MAX_HISTORY_MESSAGES + 1),
     ]);
     let history: ChatMessageRow[] = rows
@@ -412,6 +468,7 @@ export function createHandler(
         history,
         message,
         executionMode: options.executionMode,
+        voiceTurn: options.voiceTurn === true,
         approval: options.approval ?? null,
       },
       { onText: schedulePaint },
@@ -431,7 +488,7 @@ export function createHandler(
       userMessageId = await store.saveUserMessage(
         conversationId,
         link.userId,
-        message,
+        options.storedText ?? message,
       );
       history = [];
       result = await askAgentStream(
@@ -444,6 +501,7 @@ export function createHandler(
           history: [],
           message,
           executionMode: options.executionMode,
+          voiceTurn: options.voiceTurn === true,
           approval: options.approval ?? null,
         },
         { onText: schedulePaint },
@@ -715,6 +773,34 @@ export function createHandler(
           markdown: false,
         });
         return;
+      case "voice": {
+        if (!link) {
+          await telegram.sendText(chatId, copy.refusal(), { markdown: false });
+          return;
+        }
+        const intent = readVoiceModeCommand(command) ?? "status";
+        if (intent === "status") {
+          await telegram.sendText(
+            chatId,
+            copy.voiceMode.status(await voiceModeOn(chatId)),
+            { markdown: false },
+          );
+          return;
+        }
+        const enabled = intent === "on";
+        if (!(await switchVoiceMode(chatId, telegramUserId, enabled))) {
+          await telegram.sendText(chatId, copy.voiceMode.failed(), {
+            markdown: false,
+          });
+          return;
+        }
+        await telegram.sendText(
+          chatId,
+          enabled ? copy.voiceMode.on() : copy.voiceMode.off(),
+          { markdown: false },
+        );
+        return;
+      }
       case "memory":
         if (!link) {
           await telegram.sendText(chatId, copy.refusal(), { markdown: false });
@@ -842,7 +928,29 @@ export function createHandler(
     const message = update.text
       ? `${update.text}\n\n${heard.marker}`
       : heard.marker;
-    await answer(link, chatId, update.telegramUserId as number, message);
+    // A recording is the door into the mode: he spoke, so she speaks back, and the mode stays on
+    // until he says otherwise. The line that says so is one message, sent once, before the answer.
+    if (!(await voiceModeOn(chatId))) {
+      // The line is sent only when the switch actually happened: a write that failed must not be
+      // announced as a mode that is on.
+      if (await switchVoiceMode(chatId, update.telegramUserId as number, true)) {
+        await telegram.sendText(chatId, copy.voiceMode.started(), {
+          markdown: false,
+        });
+      }
+    }
+    const reply = await answer(
+      link,
+      chatId,
+      update.telegramUserId as number,
+      message,
+      {
+        voiceTurn: true,
+        // The router reads the marker; the thread he opens in the app reads his own words.
+        storedText: stripVoiceMarker(message),
+      },
+    );
+    await sendSpoken(chatId, link, reply?.text ?? null);
   }
 
   /**
@@ -1142,9 +1250,36 @@ export function createHandler(
         }
       }
       const said = update.text as string;
+      // The mode is a channel affordance, so it is switched here and never costs a model call:
+      // «وضع الصوت» said as a request, and not as a remark, is the whole test.
+      const modeIntent = readVoiceModeIntent(said);
+      if (modeIntent) {
+        if (modeIntent === "status") {
+          await telegram.sendText(
+            chatId,
+            copy.voiceMode.status(await voiceModeOn(chatId)),
+            { markdown: false },
+          );
+          return;
+        }
+        const enabled = modeIntent === "on";
+        if (!(await switchVoiceMode(chatId, telegramUserId, enabled))) {
+          await telegram.sendText(chatId, copy.voiceMode.failed(), {
+            markdown: false,
+          });
+          return;
+        }
+        await telegram.sendText(
+          chatId,
+          enabled ? copy.voiceMode.on() : copy.voiceMode.off(),
+          { markdown: false },
+        );
+        return;
+      }
       // A voice request is answered on the chat path: the words are a request for a recording, not
       // a task for the tool router, and routing them was how a failed turn got spoken out loud.
       const asked = wantsVoice(said);
+      const voiceOn = await voiceModeOn(chatId);
       const reply = await withTyping(
         chatId,
         () =>
@@ -1153,12 +1288,13 @@ export function createHandler(
             chatId,
             telegramUserId,
             said,
-            asked ? { executionMode: "chat" } : {},
+            { ...(asked ? { executionMode: "chat" as const } : {}), voiceTurn: voiceOn },
           ),
       );
-      // He asked for a voice, so the answer he already got is also spoken. The words are the same
-      // words: this adds the recording, it does not produce a second answer.
-      if (asked) await sendSpoken(chatId, link, reply?.text ?? null);
+      // He asked for a voice, or the mode is on: either way the answer he already got is also
+      // spoken. The words are the same words; this adds the recording, it does not produce a
+      // second answer.
+      if (asked || voiceOn) await sendSpoken(chatId, link, reply?.text ?? null);
     }
   }
 

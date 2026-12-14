@@ -52,6 +52,7 @@ import { connectReply, freshSiteConnectLink, notConnectedTurnReply } from "../_s
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
 import { companyActionFor, companyFailureLine, companyOrderBody, companyStateBody, dayReport, orderAcceptedLine, orderObjectiveFrom } from "../_shared/company_chat.ts";
 import { stripVoiceMarker } from "../_shared/voice_marker.ts";
+import { isVoiceTurn, voiceTurnInstruction } from "../_shared/voice_mode_prompt.ts";
 import { dropRepeatedOffer } from "../_shared/next_step_offer.ts";
 import { READ_PATH_PROBE_SETTING, readPathProbeOn, readPathProbeRow } from "../_shared/read_path_probe.ts";
 import { guardLoadExcuse, plainReply, plainReplyAfterRead, stripControlBlocks } from "../_shared/plumbing.ts";
@@ -1500,6 +1501,10 @@ async function handleRequest(req: Request): Promise<Response> {
   // The Telegram channel has no agent-mode button, so it never gets the card instruction: the block
   // it produces is a message to a client and reached him as raw JSON once already.
   const surface = typeof body.surface === "string" ? body.surface : "app";
+  // A turn that arrived as a recording, or in the voice mode, is read differently: he is talking,
+  // not filing a request, and the answer will be read out loud. The flag is the channel's word for
+  // it; the marker on the message is the same fact, kept for clients that do not send the flag.
+  const voiceTurn = isVoiceTurn({ bodyFlag: body.voice_turn, message: latestUserMessage });
   const identityContext = buildSulyIdentityContext(
     executionMode === "agent",
     { isOwner: speakerIsOwner, name: profile.full_name ?? null },
@@ -3099,8 +3104,9 @@ async function handleRequest(req: Request): Promise<Response> {
     readState: async () => readConnectionState(supabase, user.id),
   }).catch(() => null);
 
+  const voiceContextBlock = voiceTurn ? voiceTurnInstruction() : null;
   const contextBlocks = (basicChatOnly
-    ? [...personalContextBlocks, accountMemoryBlock, workLogBlock, connectionContext, deliveryDirective, featureSystemContext, inviteSystemContext, vaultChatInstruction(), egyptGrounding?.block ?? null]
+    ? [...personalContextBlocks, accountMemoryBlock, workLogBlock, connectionContext, deliveryDirective, featureSystemContext, inviteSystemContext, vaultChatInstruction(), egyptGrounding?.block ?? null, voiceContextBlock]
     : [
       ...personalContextBlocks,
       accountMemoryBlock,
@@ -3111,6 +3117,7 @@ async function handleRequest(req: Request): Promise<Response> {
       egyptGrounding?.block ?? null,
       featureSystemContext,
       inviteSystemContext,
+      voiceContextBlock,
     ]).filter((block): block is string => typeof block === "string" && block.length > 0);
   if (contextBlocks.length > 0) {
     const context = contextBlocks.join("\n\n");
@@ -6087,11 +6094,13 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     if (!internalBrainCall) {
       await rememberTurn(supabase, {
         userId: user.id,
-        request: latestUserMessage,
+        // The voice marker is our plumbing, not something he said: what is remembered is his words.
+        request: stripVoiceMarker(latestUserMessage),
         answer: content,
         surface: turnSurface,
         conversationId,
         didWork: agentToolsRan || producedFiles.length > 0,
+        spoken: voiceTurn,
       });
     }
     if (!noToolCompletion) {
@@ -6373,10 +6382,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     if (!trustedAttachments.length) {
       await rememberTurn(supabase, {
         userId: user.id,
-        request: latestUserMessage,
+        // Same rule on the chat path: a recording is remembered as the words in it.
+        request: stripVoiceMarker(latestUserMessage),
         answer,
         surface: turnSurface,
         conversationId,
+        spoken: voiceTurn,
       });
     }
     if (basicChatOnly) return;

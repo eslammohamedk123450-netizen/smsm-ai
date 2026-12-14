@@ -112,6 +112,34 @@ export const copy = {
     return "بدأنا محادثة جديدة. ابعت اللي عايزه.";
   },
 
+  /**
+   * Voice mode: the three lines the chat itself says about it.
+   *
+   * They say what changed, how it looks, and how to undo it - in one line each, because he reads
+   * them in a chat he asked to be a conversation.
+   */
+  voiceMode: {
+    /** Said once, when a recording turns the mode on. */
+    started(): string {
+      return "وضع الصوت شغال: هسمعك وأرد عليك بصوت، وهفتكر اللي قلته. /voice off لما تحب ترجع كتابة.";
+    },
+    on(): string {
+      return "وضع الصوت شغال. اتكلم عادي وأنا هرد عليك بصوت وهفتكر اللي قلته. /voice off يقفله.";
+    },
+    off(): string {
+      return "قفلت وضع الصوت: هرد كتابة. ولو بعتت ريكورد هرد عليه بصوت برضه، لأن ده اللي بعتّه. /voice on يشغّله تاني.";
+    },
+    status(on: boolean): string {
+      return on
+        ? "وضع الصوت شغال دلوقتي. /voice off يقفله."
+        : "وضع الصوت مقفول. /voice on يشغّله، أو ابعت ريكورد وأنا هرد بصوت.";
+    },
+    /** The switch itself failed. It says the mode did not change, never that it did. */
+    failed(): string {
+      return "مش قدرت أغير وضع الصوت دلوقتي. جرّب تاني بعد شوية.";
+    },
+  },
+
   account(email: string | null, linkedAt: string): string {
     return `الحساب المربوط: ${
       email ?? "بدون إيميل"
@@ -124,8 +152,9 @@ export const copy = {
       "• أرد على أسئلتك بنفس الوكيل، بنفس ذاكرة حسابك ومهاراته وأدواته.",
       "• المحادثة بتكمل من رسالة لرسالة، ومحفوظة في حسابك على الموقع.",
       "• الملفات النصية (txt, md, csv, json) بقراها وأرد عليها.",
+      "• ابعت ريكورد وأنا أسمعه وأرد عليك بصوت. ولو عايز كل الردود صوت: /voice on.",
       "",
-      "الأوامر: /new محادثة جديدة · /memory اللي فاكره عنك · /account الحساب المربوط · /unlink فصل الحساب · /help القائمة دي",
+      "الأوامر: /new محادثة جديدة · /voice وضع الصوت · /memory اللي فاكره عنك · /account الحساب المربوط · /unlink فصل الحساب · /help القائمة دي",
       "",
       "حدود تليجرام اللي شغال بيها: 4096 حرف في الرسالة (الردود الطويلة بتتقسم على رسايل)، رسالة واحدة كل ثانية، وملفات لحد 20 ميجا داخلة و50 ميجا خارجة.",
     ].join("\n");

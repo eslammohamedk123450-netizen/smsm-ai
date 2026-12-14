@@ -67,6 +67,16 @@ export interface TelegramStore {
     telegramUserId: number,
     conversationId: string | null,
   ): Promise<void>;
+  /**
+   * Whether this chat is in voice mode. A chat with no row, or an unreadable one, is off: the mode
+   * adds a recording to an answer, and it must never be the reason a message goes unanswered.
+   */
+  getVoiceMode(telegramChatId: number): Promise<boolean>;
+  setVoiceMode(
+    telegramChatId: number,
+    telegramUserId: number,
+    enabled: boolean,
+  ): Promise<void>;
   createConversation(userId: string, title: string): Promise<string>;
   /** The account's one conversation, whatever door it was opened from. */
   findAccountConversation(userId: string): Promise<string | null>;
@@ -372,6 +382,42 @@ export class SupabaseStore implements TelegramStore {
   }
 
 
+  /** The one column the mode lives in. A missing row means the chat never turned it on. */
+  async getVoiceMode(telegramChatId: number): Promise<boolean> {
+    const rows = await this.request<{ voice_mode?: boolean | null }[]>(
+      "getVoiceMode",
+      `/telegram_chats?telegram_chat_id=eq.${telegramChatId}&select=voice_mode&limit=1`,
+    );
+    return rows?.[0]?.voice_mode === true;
+  }
+
+  /**
+   * Writes the flag and nothing else.
+   *
+   * The row also holds the chat's conversation id, and a merge here must not clear it: only the
+   * columns in the body are written on conflict, so the thread he is in survives the switch.
+   */
+  async setVoiceMode(
+    telegramChatId: number,
+    telegramUserId: number,
+    enabled: boolean,
+  ): Promise<void> {
+    await this.request(
+      "setVoiceMode",
+      "/telegram_chats?on_conflict=telegram_chat_id",
+      {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify({
+          telegram_chat_id: telegramChatId,
+          telegram_user_id: telegramUserId,
+          voice_mode: enabled,
+          updated_at: new Date(this.now()).toISOString(),
+        }),
+      },
+    );
+  }
+
   async createConversation(userId: string, title: string): Promise<string> {
     const rows = await this.request<{ id: string }[]>(
       "createConversation",
@@ -594,6 +640,22 @@ export class MemoryStore implements TelegramStore {
   ): Promise<void> {
     if (conversationId === null) this.chats.delete(telegramChatId);
     else this.chats.set(telegramChatId, conversationId);
+  }
+
+  /** Voice mode, kept per chat the same way the real store keeps it. */
+  private readonly voiceModes = new Map<number, boolean>();
+
+  async getVoiceMode(telegramChatId: number): Promise<boolean> {
+    return this.voiceModes.get(telegramChatId) === true;
+  }
+
+  async setVoiceMode(
+    telegramChatId: number,
+    _telegramUserId: number,
+    enabled: boolean,
+  ): Promise<void> {
+    if (enabled) this.voiceModes.set(telegramChatId, true);
+    else this.voiceModes.delete(telegramChatId);
   }
 
   async createConversation(userId: string, title: string): Promise<string> {

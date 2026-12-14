@@ -82,6 +82,13 @@ export interface AgentInput {
    */
   executionMode?: "chat" | "agent";
   /**
+   * This turn arrived by voice, or in the voice mode.
+   *
+   * The words are unchanged; the flag only tells the router how to read them (he is talking, not
+   * filing a request) and that the answer will be spoken.
+   */
+  voiceTurn?: boolean;
+  /**
    * A write he has already been shown and pressed yes on. The router binds this to the exact request
    * id and the exact text, and consumes it once in Postgres; the chat never rebuilds the payload.
    */
@@ -131,6 +138,7 @@ export function buildAgentBody(input: AgentInput): Record<string, unknown> {
     routing_mode: "auto",
     model_profile_key: "auto",
     execution_mode: input.executionMode ?? "auto",
+    ...(input.voiceTurn ? { voice_turn: true } : {}),
     // This channel has no agent-mode card, so the router must not be told to emit one.
     surface: "telegram",
     stream: false,

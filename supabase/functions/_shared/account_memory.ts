@@ -225,6 +225,15 @@ export interface DistillTurnInput {
   answer: string;
   /** True when the turn actually did something: ran a tool, produced a file, finished a task. */
   didWork?: boolean;
+  /**
+   * True when he spoke this turn instead of typing it.
+   *
+   * A spoken turn is him talking, not filing a request: «أنا زهقان من الشغل النهاردة» names a day,
+   * and the day is when he said it, not a fact that expires. The time-bound rule stays for typed
+   * requests («عايز أعرف ميعاد القطار بكرة» is a question, not a fact about him) and the spoken
+   * note is kept at a lower importance so it never outranks an identity fact.
+   */
+  spoken?: boolean;
 }
 
 /**
@@ -249,12 +258,16 @@ export function distillTurnMemory(input: DistillTurnInput): DistilledMemory | nu
   }
 
   const isQuestion = /[?؟]\s*$/.test(request);
-  if (!isQuestion && FIRST_PERSON.test(request) && request.length <= 400 && !INFORMATION_ASK.test(request) && !TIME_BOUND.test(request)) {
+  const timeBound = TIME_BOUND.test(request);
+  if (
+    !isQuestion && FIRST_PERSON.test(request) && request.length <= 400 &&
+    !INFORMATION_ASK.test(request) && (!timeBound || input.spoken === true)
+  ) {
     const preference = /(?:بحب|بكره|مش\s+بحب|عايز|عاوز|نفسي|أفضل|افضل|i\s+like|i\s+love|i\s+hate|i\s+prefer|i\s+want)/i.test(request);
     return {
       content: request,
-      kind: preference ? "preference" : "fact",
-      importance: 4,
+      kind: preference ? "preference" : timeBound ? "note" : "fact",
+      importance: timeBound ? 3 : 4,
       title: null,
     };
   }
@@ -284,12 +297,15 @@ export async function rememberTurn(
     surface: string;
     conversationId?: string | null;
     didWork?: boolean;
+    /** True when the turn was spoken rather than typed. */
+    spoken?: boolean;
   },
 ): Promise<string | null> {
   const distilled = distillTurnMemory({
     request: input.request,
     answer: input.answer ?? "",
     didWork: input.didWork === true,
+    spoken: input.spoken === true,
   });
   if (!distilled) return null;
   return rememberAccountMemory(supabase, {
