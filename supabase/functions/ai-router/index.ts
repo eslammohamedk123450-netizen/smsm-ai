@@ -4658,7 +4658,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           available: true,
         };
         if (!validateToolInput(skillTool, input)) {
-          throw new Error("tool_not_registered_or_invalid_input");
+          // Name what is missing. The generic sentence taught the planner nothing, so on 14 Dec it
+          // sent `github.read_file` with no input twice in a row, the loop guard stopped the turn,
+          // and the person read «لقيت نفسي بعيد نفس الخطوة». A field name is something it can fill.
+          const missing = (skill.required ?? []).filter((key) => input[key] === undefined);
+          throw new Error(missing.length > 0 ? `missing_required_input:${missing.join(",")}` : "tool_not_registered_or_invalid_input");
         }
         let skillModules: [typeof import("./skills/runner.ts"), typeof import("./skills/lib/llm.ts"), typeof import("./skills/lib/storage.ts")];
         try {
