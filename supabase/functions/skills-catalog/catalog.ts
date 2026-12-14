@@ -42,6 +42,7 @@ export const FAMILY_LABELS: Array<{ key: string; labelAr: string; labelEn: strin
   { key: "mobile", labelAr: "تطبيقات الموبايل", labelEn: "Mobile" },
   { key: "mail", labelAr: "مراقبة البريد", labelEn: "Mail watch" },
   { key: "device", labelAr: "الكمبيوتر", labelEn: "Your computer" },
+  { key: "meet", labelAr: "الاجتماعات", labelEn: "Meetings" },
 ];
 
 /** What a connected-account check found for one toolkit. */
@@ -91,6 +92,12 @@ export interface CatalogSkill {
   connectionGated: boolean;
   /** The requirements in the person's words. Empty when the reason line already says it. */
   needs: string[];
+  /**
+   * The connected account this row waits on, as a Composio toolkit slug, or null when a connection
+   * is not what is missing. The screen needs the slug, not just the sentence: a row that says
+   * "connect your account" and has nowhere to tap is the complaint this field answers.
+   */
+  connectToolkit: string | null;
 }
 
 export interface CatalogFamily {
@@ -168,6 +175,17 @@ const TOOLKIT_BY_ACCOUNT: Array<{ toolkit: string; pattern: RegExp }> = [
 ];
 
 /** The Composio toolkit a "connected ... account" need names, or null when it names none. */
+/**
+ * The toolkit a requirement would be satisfied by, or null when connecting an account would not
+ * help. A requirement that names a secret is met by that secret: a skill can mention an account in
+ * its wording and still be waiting on a key, and offering a connection there sends the person to a
+ * screen that fixes nothing.
+ */
+export function connectionToolkitForNeed(need: string): string | null {
+  if (secretTokens(need).length > 0) return null;
+  return toolkitForNeed(need);
+}
+
 export function toolkitForNeed(need: string): string | null {
   if (!CONNECTED_ACCOUNT_NEED.test(need)) return null;
   return TOOLKIT_BY_ACCOUNT.find((entry) => entry.pattern.test(need))?.toolkit ?? null;
@@ -226,6 +244,8 @@ interface RequirementCheck {
   reasonAr: string | null;
   /** The requirement in his words; empty when the reason line already says it. */
   words: string;
+  /** The toolkit whose connection would satisfy this requirement, when one would. */
+  toolkit: string | null;
 }
 
 function checkRequirement(need: string, probe: CatalogProbe): RequirementCheck {
@@ -237,14 +257,16 @@ function checkRequirement(need: string, probe: CatalogProbe): RequirementCheck {
       : probe.hasVisionModel === null
       ? "تعذر التحقق من موديل يقرأ الصور الآن."
       : "لا يوجد موديل يقرأ الصور في المنصة الآن.";
-    return { connectionGated: false, reasonAr, words: keyWords || ADAPTATION_REASON };
+    return { connectionGated: false, reasonAr, words: keyWords || ADAPTATION_REASON, toolkit: null };
   }
   // A skill that runs on the person's own connected account has no key to configure: what it needs
   // is the connection itself. The probe answers per toolkit, so a connected account turns the family
   // on, a missing one says where to make it, and a failed check says it could not tell instead of
   // claiming either.
+  // A requirement that names a key is met by that key. If it also mentions a connected account,
+  // the key is what it is waiting for, so it must never carry a connect target.
   if (CONNECTED_ACCOUNT_NEED.test(need)) {
-    const toolkit = toolkitForNeed(need);
+    const toolkit = connectionToolkitForNeed(need);
     const state = toolkit ? probe.connections?.[toolkit] : undefined;
     const reasonAr = state === "connected"
       ? null
@@ -252,14 +274,14 @@ function checkRequirement(need: string, probe: CatalogProbe): RequirementCheck {
       ? UNVERIFIED_CONNECTION_REASON
       : CONNECT_ACCOUNT_REASON;
     // The reason line already carries this sentence, so the row's own words stay empty.
-    return { connectionGated: true, reasonAr, words: "" };
+    return { connectionGated: true, reasonAr, words: "", toolkit };
   }
-  if (tokens.length === 0) return { connectionGated: false, reasonAr: ADAPTATION_REASON, words: ADAPTATION_REASON };
+  if (tokens.length === 0) return { connectionGated: false, reasonAr: ADAPTATION_REASON, words: ADAPTATION_REASON, toolkit: null };
   const missing = tokens.filter((token) => !secretConfigured(probe.secretNames, token) && !vaultHolds(probe, token));
   const reasonAr = missing.length === 0
     ? null
     : `محتاجة ${[...new Set(missing.map(secretWords))].join(" و ")}، ولسه ما اتظبطش في إعدادات المشروع.`;
-  return { connectionGated: false, reasonAr, words: keyWords };
+  return { connectionGated: false, reasonAr, words: keyWords, toolkit: null };
 }
 
 function describe(skill: SkillSpec, probe: CatalogProbe, state: CatalogState, gateReasonAr: string | null): CatalogSkill {
@@ -297,6 +319,7 @@ function describe(skill: SkillSpec, probe: CatalogProbe, state: CatalogState, ga
     billingMode,
     connectionGated,
     needs: checks.map((check) => check.words).filter((words) => words.length > 0),
+    connectToolkit: connectionGated ? checks.find((check) => check.toolkit)?.toolkit ?? null : null,
   };
 }
 
