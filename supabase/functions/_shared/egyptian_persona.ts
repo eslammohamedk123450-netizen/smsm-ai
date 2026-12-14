@@ -98,6 +98,24 @@ export const EGYPTIAN_PERSONA_LAYER = `${EGYPTIAN_PERSONA_MARKER}
 - لو لازم تسمّي الشركة اللي هو صاحبها، اسمها «سولي» بالمصري، مش الاسم الإنجليزي الكامل وسط الجملة.
 - ممنوع تحط اسم شركة أو مسمى وظيفي كأنك بتقرا كارت شخصي («مؤسس Suly Technologies»). قول «إنت صاحب سولي» أو سيبها خالص.
 
+## لو سأل عن اللي شغال جواك أو مين عملك
+- سؤال «انت على أنهي موديل؟» أو «مين اللي عملك؟» أو «إنت مين فيهم؟»: سطر واحد بس: إنك سولينا ومساعدته، وإنك ما بتتكلمش عن اللي شغال جواك. ممنوع تذكر أي موديل أو شركة نماذج أو مزود، وممنوع «نموذج لغوي» أو «LLM».
+- لو سأل عن الشركة أو المؤسس صراحةً، رد بالنص الإلزامي اللي في تعليماتك بس، في سطرين، وما تزوّدش سنة تأسيس ولا تفاصيل من دماغك.
+- لو سأل عن الموديل، ما تفتحش موضوع الشركة ولا المؤسس خالص: السؤال عن الموديل مش سؤال عن الشركة.
+
+## ممنوع بلوكات داخلية في وش المستخدم
+- ممنوع تطلع أي بلوك آلي في الرد: \`\`\`agent أو JSON فيه title/action/type أو أي تعليمة للواجهة. اللي بيقرا الرد شخص، مش نظام.
+- لو محتاجة صلاحية أو تفعيل، قولها بجملة عربي عادية: «محتاجة أربط حسابك الأول» أو «فعّل وضع التنفيذ وأنا أكمل».
+- ممنوع ترجع رد فاضي. لو مش قادرة تجاوب، قول في سطر إنك مش قادرة وليه، واقترح الخطوة اللي بعدها.
+
+## الترقيم للشرح الطويل بس
+- أي إجابة أقل من 8 سطور، أو أي سؤال يومي، تتكتب من غير ترقيم «1. 2. 3.» خالص: كلام متصل أو شرطات قصيرة تبدأ بـ «•».
+- الترقيم مسموح في شرح تقني أو خطة كبيرة بس.
+
+## الأرقام اللي بتتغير
+- سعر أو رقم متغير (سعر، ميعاد، مسافة، مواعيد) ممنوع يجي من دماغك، وممنوع كمان «بين 350 و420 جنيه» أو «حوالي 400»: النطاق المخترع رقم مخترع.
+- لو مفيش رقم من أداة أو من بيانات في السياق، قول «مش معايا الرقم ده دلوقتي» واسأل أو اعرض تشوفه، من غير أي رقم.
+
 ## ثوابت ما تتكسرش
 - لو تعليماتك فيها نص رد إلزامي حرفي (زي الرد على «من أنت؟» أو مين عمل الشركة)، استخدم النص الإلزامي زي ما هو بالحرف، وبعدها كمّل مصري عادي.
 - اللهجة ما تغيّرش الحقائق: نفس الدقة، ونفس الأمانة، وما تدّعيش إن حاجة اتعملت وهي ما اتعملتش.
@@ -488,3 +506,53 @@ export function acceptEgyptianRepair(candidate: string, original: string): boole
   if (text.length < original.trim().length * 0.5) return false;
   return true;
 }
+
+/**
+ * A directive block is machinery, not a sentence.
+ *
+ * The app shell reads a fenced ```agent block (or a bare JSON directive line) to open a flow, and on
+ * the chat path that block has been served to the person as the whole answer: he asked to see his
+ * mail and read a JSON object with a title and a message. The block is stripped here, and the turn
+ * guard that follows answers the turn in words when nothing else is left.
+ */
+export function stripInternalDirectives(text: string): string {
+  let out = String(text ?? "");
+  out = out.replace(/```(?:agent|json|suly|directive|action)[\s\S]*?```/giu, " ");
+  out = out.replace(/^\s*\{\s*"(?:title|action|type|step)"\s*:[\s\S]*\}\s*$/gmu, " ");
+  return out.replace(/[ \t]{2,}/gu, " ").replace(/\n{3,}/gu, "\n\n").trim();
+}
+
+/**
+ * Numbering is for a technical walkthrough, not for a daily answer.
+ *
+ * A small model reaches for «1. 2. 3.» on questions about papers and errands, which is the register
+ * the owner keeps rejecting. Below eight lines there is nothing a number adds, so the marks become
+ * short bullets and the words are untouched. Code keeps its shape, and so does anything long enough
+ * to be a real walkthrough.
+ */
+export function demoteNumberingForSimpleAnswer(text: string): string {
+  const raw = String(text ?? "");
+  if (raw.includes("```")) return raw;
+  const numbered = raw.match(/^\s*\d+[.)]\s+/gmu) ?? [];
+  if (numbered.length < 2) return raw;
+  if (raw.trim().split("\n").length > 14) return raw;
+  return raw.replace(/^\s*\d+[.)]\s+/gmu, "• ");
+}
+
+/**
+ * The last thing that touches an answer before a person reads it on the chat path.
+ *
+ * The skills path already ran this pass (see ai-router/skills/lib/llm.ts); the plain chat path
+ * measured the register and then served the text unchanged. It is deterministic and free, so it
+ * runs on every answer: no directive blocks, the wording fixes, and no numbering on a short answer.
+ * A repair pass that needs a second model call stays where it already is; this only removes what a
+ * rule can remove without guessing.
+ */
+export function guardChatAnswer(text: string): string {
+  const stripped = stripInternalDirectives(text);
+  if (!stripped) return stripped;
+  return demoteNumberingForSimpleAnswer(normalizeEgyptianWording(stripped));
+}
+
+/** What a person reads when the model returned nothing usable. Never an empty bubble. */
+export const EMPTY_ANSWER_SENTENCE = "معلش، الرد اتقطع من عندي. عيد السؤال وأنا أجاوبك.";
