@@ -198,6 +198,14 @@ jobs:
           deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/assistant_message_store_test.ts
           deno test --allow-read --node-modules-dir=auto supabase/functions/_shared/turn_failure_test.ts
           deno test --allow-read --node-modules-dir=auto supabase/functions/_shared/egyptian_persona.test.ts
+          # Found by the matrix's citation gate: four row tests that ran nowhere, all four green when
+          # run by hand. A row that cites a test nobody runs is a record of a proof nobody produced.
+          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/staged_stream_test.ts
+          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/agent/staged_stream_wiring_test.ts
+          deno test --allow-read --node-modules-dir=auto supabase/functions/ai-router/skills/families/github_test.ts
+          deno test --allow-read --node-modules-dir=auto supabase/functions/_shared/reply_grounding_test.ts
+          # The matrix's own citation gate: it reads the tree, so it takes --allow-read.
+          deno test --allow-read --node-modules-dir=auto supabase/functions/_shared/failure_matrix_citations_test.ts
           deno test --node-modules-dir=auto supabase/functions/ai-router/resilience.test.ts
           deno test --node-modules-dir=auto supabase/functions/ai-router/openai_compat_stream.test.ts
           deno test --node-modules-dir=auto supabase/functions/ai-router/agent/agent_profiles.test.ts
