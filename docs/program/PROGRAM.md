@@ -70,19 +70,25 @@ Measured by the program office between 04:06 and 04:20 EET on 14 Dec 2026.
 | Supabase tokens in the vault | each of the three tried against the management API | two (`Supabase personal access token`, `Supabase edge functions token`) are refused with `Missing required permission(s): projects_read`; only `Supabase personal access token (instinct auth config)` reads the project. Lanes that need to inspect deployments must use that one, or a scope gets added |
 | The GitHub token's reach | a push that touched a file under `.github/workflows/` | refused: `refusing to allow a Personal Access Token to create or update workflow … without 'workflow' scope`. Code and docs push fine; CI changes are his to make |
 
-### The seven empty families, before and after
+### The seven empty families: why each one is empty
 
-Measured from the catalog itself at 04:12 on 14 Dec. This is the "before"; every sweep rewrites it.
+Read from the catalog's own reason fields at 04:12 on 14 Dec. Three different causes, and they must
+never be reported as one. The skills lane's measurement the same hour: 106 of 175 skills offered with
+nothing connected, 172 with every connection and secret present. This office reads 104 of 179 from the
+same endpoint; the difference is real and small, and the sweep tracks this office's number.
 
-| Family | Usable now | Needs |
-|---|---|---|
-| gmail | 0 of 22 | the Gmail connection, on his account, plus the send/reply approvals |
-| github | 0 of 25 | the GitHub connection; the app registration is mid-move from Composio to our own |
-| research | 0 of 1 | a web-search key in the project settings (`ported_needs_key`) |
-| calendar | 0 of 11 | the Google Calendar connection |
-| drive | 0 of 8 | the Google Drive connection |
-| supabase | 0 of 2 | a Supabase management connection with project read |
-| cloudflare | 0 of 3 | a Cloudflare token with zone read |
+| Family | Usable | Why, in the catalog's own words | Cause |
+|---|---|---|---|
+| gmail | 0 of 22 | «محتاجة حساب مربوط من شاشة التطبيقات المتصلة قبل ما تشتغل» | not connected |
+| calendar | 0 of 11 | same | not connected |
+| drive | 0 of 8 | same | not connected |
+| github | 0 of 25 | same | not connected — for a person. The skills lane reports a real list-repos and get-file-content succeeding at 04:12 through the system's own app, so the runner works and the gap is the per-user connection |
+| supabase | 0 of 2 | same | not connected, per the catalog. Main's reading is that the family does not exist at all; one real call settles which |
+| research | 0 of 1 | «محتاجة مفتاح بحث على الويب، ولسه ما اتظبطش في إعدادات المشروع» | a missing key |
+| cloudflare | 0 of 3 | «تحتاج نقل جزء من ستوديو إلى هذه المنصة قبل أن تعمل» | the runner is not ported yet — a build gap, the only one of the seven |
+
+gmail + calendar + drive are 41 skills behind one Google connection. That is the cheapest 41 skills in
+the product, and it needs his tap, not a build.
 
 What this table already tells us: the download-and-run path for the computer is real and works on
 Linux tonight; the double-click desktop app does not exist; the social side has no accounts behind
@@ -441,35 +447,49 @@ on someone else's platform. It is a retention idea, and its test is whether it f
 ### H. The seven families that have nothing usable
 
 Main's order at 04:12: these are the top of the night's work, because they are what he would test
-first. Order of work: gmail, github, research, calendar, then the rest. Lane: chat skills and content.
-Reviewer: quality gate. **Evidence for every one of these is the same shape: one real call against his
-real account, the request and the result captured, and the family's usable count after it.** A family
-that is still empty in the morning reads as empty — not as "in progress".
+first. Order: gmail, github, research, calendar, then the rest. Lane: chat skills and content.
+Reviewer: quality gate. **Evidence for every one is the same shape: one real call against his real
+account, the request and the result captured, and the family's usable count after it.** Each family is
+stated as *empty because not connected*, *empty because a key is missing*, or *empty because the runner
+is not built* — never as one undifferentiated "not working". A family still empty at 08:15 reads empty.
 
-**H1 · Gmail, 22 skills, 0 usable**
-- Closes with: one real search or read of his own inbox returning real messages, then `gmail.send`
-  producing a draft or a sent message he approved; usable count after.
+**H1 · Gmail, 22 skills — empty because not connected**
+- Closes with: Google connected in his signed-in browser, then one real search or read of his own inbox
+  returning real messages, then one draft; count after (22 of 22 expected).
 
-**H2 · GitHub, 25 skills, 0 usable**
-- Closes with: one real read (a repo, a file, an issue list) on his account through our own app, not
-  Composio; usable count after.
+**H2 · GitHub, 25 skills — empty because not connected for a person**
+- The runner works (a real list-repos and get-file-content succeeded at 04:12 through our own app); the
+  per-user connection is what is missing.
+- Closes with: one real read on his account through a user connection, not the system token; count after.
 
-**H3 · Research, 1 skill, 0 usable**
-- Closes with: a web-search key wired and `research.deep_search` answering one question with sources;
-  usable count after.
+**H3 · Research, 1 skill — empty because a key is missing**
+- The keys lane is adding the web-search key tonight.
+- Closes with: the key wired and `research.deep_search` answering one question with sources; count after.
 
-**H4 · Calendar, 11 skills, 0 usable**
-- Closes with: one real list of his own events, and one event created and then deleted; usable count
-  after.
+**H4 · Calendar, 11 skills — empty because not connected**
+- Closes with: one real list of his own events, and one event created and then deleted; count after.
 
-**H5 · Drive, 8 skills, 0 usable**
-- Closes with: one real search of his own Drive returning a real file; usable count after.
+**H5 · Drive, 8 skills — empty because not connected**
+- Closes with: one real search of his own Drive returning a real file; count after.
 
-**H6 · Supabase, 2 skills, 0 usable**
-- Closes with: one real project read on his account; usable count after.
+**H6 · Supabase, 2 skills — the catalog says not connected; main says the family does not exist**
+- One of those is wrong and a real call settles it.
+- Closes with: either one real project read on his account, or the finding that there is no runner
+  behind it — written down as such.
 
-**H7 · Cloudflare, 3 skills, 0 usable**
-- Closes with: one real zone read on his account; usable count after.
+**H7 · Cloudflare, 3 skills — empty because the runner is not ported**
+- The catalog's own words: it needs part of Studio moved to this platform first. This is the one of the
+  seven that is real work rather than a connection.
+- Closes with: one real zone read on his account; count after.
+
+**H8 · One tap connects a family**
+- He should not have to hunt for the connected-apps screen to get 41 skills. A connect control on the
+  skills screen, on the family that is empty, that starts the same OAuth and comes back to the same
+  place.
+- Lane: site lane + integrations and connect. Reviewer: quality gate.
+- State: OPEN — main asked for it at 04:12.
+- Closes with: tapping it on an empty family connects the account and the family's count moves, in one
+  flow, captured.
 
 ## 3. The review table
 
@@ -512,15 +532,16 @@ failed, in this table, not in a message.
 | F3 | OPEN | 14 Dec 04:25 | program office | no two-account run | 14 Dec 08:20 |
 | F4 | OPEN | 14 Dec 04:25 | program office | no bar measured yet | 14 Dec 08:20 |
 | G1 | OPEN | 14 Dec 04:11 | program office | nothing built; depends on A1 | 15 Dec 04:20 |
-| H1 | OPEN | 14 Dec 04:12 | program office | 0 usable | 14 Dec 08:20 |
-| H2 | OPEN | 14 Dec 04:12 | program office | 0 usable | 14 Dec 08:20 |
-| H3 | OPEN | 14 Dec 04:12 | program office | 0 usable | 14 Dec 08:20 |
-| H4 | OPEN | 14 Dec 04:12 | program office | 0 usable | 14 Dec 08:20 |
-| H5 | OPEN | 14 Dec 04:12 | program office | 0 usable | 14 Dec 08:20 |
-| H6 | OPEN | 14 Dec 04:12 | program office | 0 usable | 14 Dec 08:20 |
-| H7 | OPEN | 14 Dec 04:12 | program office | 0 usable | 14 Dec 08:20 |
+| H1 | OPEN (not connected) | 14 Dec 04:12 | program office | 0/22 | 14 Dec 08:20 |
+| H2 | OPEN (runner works, no user connection) | 14 Dec 04:12 | program office | 0/25 | 14 Dec 08:20 |
+| H3 | OPEN (key missing) | 14 Dec 04:12 | program office | 0/1 | 14 Dec 08:20 |
+| H4 | OPEN (not connected) | 14 Dec 04:12 | program office | 0/11 | 14 Dec 08:20 |
+| H5 | OPEN (not connected) | 14 Dec 04:12 | program office | 0/8 | 14 Dec 08:20 |
+| H6 | OPEN (disputed: connection vs no runner) | 14 Dec 04:12 | program office | 0/2 | 14 Dec 08:20 |
+| H7 | OPEN (runner not ported) | 14 Dec 04:12 | program office | 0/3 | 14 Dec 08:20 |
+| H8 | OPEN | 14 Dec 04:12 | program office | not built | 14 Dec 08:20 |
 
-Count at 04:12 on 14 Dec: **2 VERIFIED**, 12 CLAIMED, 24 OPEN, 2 BLOCKED-OWNER, 0 REGRESSED — 40 items.
+Count at 04:13 on 14 Dec: **2 VERIFIED**, 12 CLAIMED, 25 OPEN, 2 BLOCKED-OWNER, 0 REGRESSED — 41 items.
 
 ### The probes are a program, not a habit
 
@@ -623,3 +644,8 @@ and the running system says another, which is the same failure he is angry about
 - 14 Dec 04:12 EET — main made the seven empty families the top of the night's work. They are now H1-H7,
   one item each, with the same closing evidence (one real call against his real account) and a
   before/after usable count per family in section 1. A family still empty at 08:15 will read empty.
+- 14 Dec 04:13 EET — main's correction folded in, and it matters: the families are empty for three
+  different reasons, not one. gmail, calendar and drive are 41 skills behind a single Google
+  connection; github's runner works and only the per-user connection is missing; research is one key;
+  cloudflare is the only genuine build gap; supabase is disputed (the catalog says connection, main
+  says no family) and one real call settles it. Added H8, the one-tap connect control.
