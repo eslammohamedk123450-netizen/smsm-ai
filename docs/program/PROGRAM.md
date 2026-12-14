@@ -586,6 +586,10 @@ Checked by the program office on a 4-hour sweep, and independently by the qualit
 item is allowed to become VERIFIED. A failing probe moves the item to REGRESSED with the output that
 failed, in this table, not in a message.
 
+**Sweep at 08:20 on 14 Dec: eleven probes, all pass, nothing regressed.** The deploy probe still reads
+RED on `691cf1b` for the marker reason in defect 5, not for a broken build. Every row below was
+re-checked in that sweep; only the rows whose evidence changed carry a new line.
+
 | ID | State | Last checked | By | Probe result | Next due |
 |---|---|---|---|---|---|
 | A1 | CLAIMED | 14 Dec 04:20 | program office | not exercised | 14 Dec 08:20 |
