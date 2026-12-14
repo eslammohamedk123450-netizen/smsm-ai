@@ -4048,9 +4048,8 @@ async function handleRequest(req: Request): Promise<Response> {
       ? "لم أنفذ الطلب المختلط بين الخدمات؛ القراءة من عدة خدمات مدعومة فقط إذا كان الطلب قراءةً بحتة، أما الإرسال أو التعديل فيجب أن يكون طلبًا منفصلًا مع موافقة صريحة."
       : null;
     let connectorReadCompleted = false;
-    // The answer to a read, composed from the rows it returned (see composeConnectorReadAnswer).
-    let connectorReadAnswer: string | null = null;
-    // The rows behind that answer, so the content summary reads the same records and nothing else.
+    // The rows a read returned. They are the model's evidence for the answer it writes, and the same
+    // records the content summary reads, so the two can never describe different things.
     let connectorReadRecords: ConnectorRecord[] = [];
     // True when what he reads came from those rows: the truncation note below speaks about "the
     // tool's result", and a sentence about the tool is exactly what a composed answer never carries.
@@ -4875,15 +4874,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             }
           }
           connectorReadCompleted = completedReads > 0;
-          const composed = sources
-            .filter((source) => source.status === "read")
-            .map((source) => composeConnectorReadAnswer(
-              parseComposioToolkit(source.toolkit) ?? "gmail",
-              latestUserMessage,
-              source.result,
-            ))
-            .filter((line): line is string => Boolean(line));
-          if (composed.length > 0) connectorReadAnswer = composed.join("\n\n");
+          // The rows are shaped here and handed to the model; nothing composes his answer out of them.
           connectorReadRecords = sources
             .filter((source) => source.status === "read")
             .flatMap((source) => shapedConnectorRecords(
@@ -5004,7 +4995,6 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             if (!hasVerifiableComposioReadResult(result)) operationalReply = `اتأكدت إن ${connectorWords(toolkit)} متصل وجبت البيانات، لكن اللي رجع مش قابل للتحقق؛ فمش هأأكد محتوى الإيميل أو الملفات من غير دليل.`;
             else {
               connectorReadCompleted = true;
-              connectorReadAnswer = composeConnectorReadAnswer(toolkit, latestUserMessage, result) ?? connectorReadAnswer;
               connectorReadRecords = shapedConnectorRecords(toolkit, latestUserMessage, result);
             }
           } else connectorWriteCompleted = true;
@@ -5429,8 +5419,30 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         }
         if (!new Set(["connected_app.read", "connected_app.read_multiple", "web.search"]).has(tool)) {
           // A skill's result goes to the planner the same way, in the step note, bounded once.
-          let skillSerialized = "null";
-          try { skillSerialized = JSON.stringify(result ?? null); } catch { skillSerialized = "[result could not be serialized]"; }
+          //
+          // A tool that has a sentence gets read as that sentence, and its structured fields are not
+          // sent beside it. On 15 Dec github.connection_scope returned both - «عندي وصول لريبو واحد...
+          // قراءة فقط» and a data shape carrying {admin:false, maintain:false, push:false...} - and
+          // the model read the booleans out loud and concluded she could do nothing on the repository.
+          // Two truths in one note is one too many, and a prompt cannot say which to trust: the fix is
+          // not sending the second one. A tool with no sentence still sends its fields, and a field a
+          // person could read as a verdict belongs in the tool's own sentence, in words.
+          const spoken = typeof (result as { text?: unknown } | null)?.text === "string"
+            ? String((result as { text: string }).text).trim()
+            : "";
+          let skillSerialized = spoken || "null";
+          if (spoken) {
+            // A sentence plus the handles the next step needs, and nothing else. Forty-four skills
+            // require an id their predecessor returned - calendar.update_event needs the event_id of
+            // the event just created, drive.read_file the file_id of the file just listed - and those
+            // ids live in the data shape, not in the sentence. So the handles travel and the rest of
+            // the shape does not: scalars only, from a fixed list of handle names, never an object.
+            // That is what keeps a permission record out of the note while the event id gets through.
+            const handles = evidenceHandles(result);
+            if (Object.keys(handles).length > 0) skillSerialized = JSON.stringify({ text: spoken, handles });
+          } else {
+            try { skillSerialized = JSON.stringify(result ?? null); } catch { skillSerialized = "[result could not be serialized]"; }
+          }
           // The same result also joins the turn's evidence, because the evidence list is what the
           // reviewer, the summarizer and the honesty notes read: a skill result that only reached the
           // planner left the reviewer looking at an empty evidence list, and it approved a refusal
@@ -5790,7 +5802,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // evidence there, and on 13 Dec it rejected the composed paragraph on a mail question and
         // withheld the whole turn. The honesty guards and the machinery filter still run on it below;
         // what is skipped is one model reading a list it cannot improve.
-        answerIsTheRows = connectorReadCompleted && !!connectorReadAnswer && !operationalReply;
+        // No skip on a connector turn any more: the answer is prose the model wrote from the rows, so a
+        // reviewer can read it and say something about it. The old skip existed because the answer WAS
+        // the rows, and that is the thing this change removes.
+        answerIsTheRows = false;
         // A failed turn never skips the review: the skip would write a completed label on a turn that
         // failed, which is the bug this area exists to prevent.
         skipReason = reviewSkipReason({ loopStatus: loopResult.status, answerIsTheRows, freshnessPreRetry });
@@ -6197,13 +6212,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // the reason erased from the envelope so nothing downstream could catch it (14 Dec, English turn).
     // The composed answer is a value, not a flag: null means there is nothing to serve, and then the
     // turn keeps whatever it already had (the failure sentence, or the loop's own answer).
-    const composedRead = connectorReadCompleted && !operationalReply ? connectorReadAnswer : null;
-    if (composedRead && loopResult.status !== "failed") {
-      content = composedRead;
-      servedFromConnectorRows = true;
-      withheldBy = null;
-      agentFailureReason = null;
-    }
+    // The composed read used to be served here: a template in _shared/composio.ts wrote his answer out
+    // of the rows and this line put it in the reply, clearing withheldBy because the string was "true by
+    // construction". It was true and it was not an answer - on 15 Dec he said the Gmail reply read like
+    // raw text pasted into the chat. Rows are now an input to an answer: the model reads them, writes
+    // the sentence, and the reviewer sees prose it can actually review.
     // When he asks what the messages say, not only who sent them, the summary is its own bounded step:
     // one call, the records as its only source, and a guard that drops any sentence naming something
     // they do not contain. A summary that fails the guard is not edited into shape; the composed answer
@@ -6262,7 +6275,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             result: JSON.stringify(readPathProbeRow({
               requestId: billingTaskId,
               connectorReadCompleted,
-              composedChars: (connectorReadAnswer as string | null)?.length ?? 0,
+              composedChars: 0,
               recordsCount: connectorReadRecords.length,
               summaryRequested: connectorSummaryRequested(latestUserMessage),
               summaryRan,
@@ -7166,6 +7179,36 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
 }
 
 
+/**
+ * The handles in a tool result, and only the handles.
+ *
+ * A tool that answers in a sentence still has to hand the next step the id it will need: an event just
+ * created, a file just listed, a thread just read. These are the names a tool takes as input, so these
+ * are the names that travel. Everything else in the data shape stays behind - a permission record, a
+ * nested list, a boolean - because a field the model can read as a verdict is how «كل الصلاحيات false»
+ * became a sentence about his repository on 15 Dec.
+ */
+const HANDLE_KEYS = new Set([
+  "id", "ids", "file_id", "file_ids", "document_id", "message_id", "thread_id", "event_id",
+  "draft_id", "attachment_id", "job_id", "sheet_id", "calendar_id", "folder_id", "repo",
+  "repository", "full_name", "owner", "path", "url", "link", "slug",
+]);
+
+function evidenceHandles(result: unknown): Record<string, string | string[]> {
+  const source = (result as { data?: unknown } | null)?.data;
+  if (!source || typeof source !== "object" || Array.isArray(source)) return {};
+  const out: Record<string, string | string[]> = {};
+  for (const [key, value] of Object.entries(source as Record<string, unknown>)) {
+    if (!HANDLE_KEYS.has(key)) continue;
+    if (typeof value === "string" && value.trim()) out[key] = value.trim();
+    else if (Array.isArray(value) && value.every((entry) => typeof entry === "string")) {
+      const list = (value as string[]).map((entry) => entry.trim()).filter(Boolean);
+      if (list.length > 0) out[key] = list;
+    }
+  }
+  return out;
+}
+
 Deno.serve(async (req: Request) => {
   try {
     return await handleRequest(req);
@@ -7284,7 +7327,6 @@ function missingToolFields(tool: { inputSchema?: Record<string, unknown> }, inpu
 /** Did a read actually bring something back? An empty mailbox keeps the surface open. */
 import {
   buildConnectorAnalysisContext,
-  composeConnectorReadAnswer,
   shapedConnectorRecords,
   ComposioRequestError,
   detectComposioMultiReadRequest,

@@ -5,6 +5,7 @@
 import { assert } from "jsr:@std/assert";
 
 const SOURCE = await Deno.readTextFile(new URL("../ai-router/index.ts", import.meta.url));
+const COMPOSIO = await Deno.readTextFile(new URL("./composio.ts", import.meta.url));
 
 Deno.test("a mailbox is read once per turn, and the surface shrinks after it lands", () => {
   assert(SOURCE.includes("let mailboxReadLanded = false"), "the per-turn read flag is declared");
@@ -40,15 +41,13 @@ Deno.test("the mailbox-read guard is the tested module, not a closure in the han
   assert(SOURCE.includes("if (!mailboxReadLanded && connectorReadLanded(tool, result))"), "a landed read sets the flag");
 });
 
-Deno.test("a failed turn never ships a composed read, and never clears the failure", () => {
-  assert(
-    SOURCE.includes("const composedRead = connectorReadCompleted && !operationalReply ? connectorReadAnswer : null;"),
-    "the composed read is a value, so null means there is nothing to serve",
-  );
-  assert(SOURCE.includes("if (composedRead && loopResult.status !== \"failed\") {"), "a failed turn does not serve it");
-  // The clears stay, but only inside the guarded block: on a completed turn they are correct, and on a
-  // failed one the block does not run at all.
-  const guardAt = SOURCE.indexOf('if (composedRead && loopResult.status !== "failed") {');
-  const clearsAt = SOURCE.indexOf("agentFailureReason = null", guardAt);
-  assert(clearsAt > guardAt && clearsAt - guardAt < 400, "the clears are inside the guarded block, not before it");
+Deno.test("no composed read is served at all, and a connector turn is reviewed like any other", () => {
+  // This used to pin the opposite: that a failed turn never served the composed read. The composed
+  // read itself is gone - a template in _shared/composio.ts wrote his answer out of the rows and the
+  // reply was that string, which on 15 Dec read to him like raw text pasted into the chat. Rows are
+  // now the model's evidence, so what is pinned is that the string path cannot come back quietly.
+  assert(!SOURCE.includes("const composedRead"), "the composed read is not served any more");
+  assert(!SOURCE.includes("composeConnectorReadAnswer(toolkit"), "and nothing composes an answer from the rows");
+  assert(SOURCE.includes("answerIsTheRows = false"), "a connector turn is reviewed like any other");
+  assert(COMPOSIO.includes("telling:"), "the connector context carries how to tell him, not just the rows");
 });
