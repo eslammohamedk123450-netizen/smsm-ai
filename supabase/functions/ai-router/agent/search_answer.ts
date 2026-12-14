@@ -31,14 +31,32 @@ export function answerDeniesSearchRan(answer: string): boolean {
  * in that turn.
  */
 const SEARCH_CLAIMS = [
+  // The act of searching is a claim only when the sentence is not also saying the search came up
+  // empty: «بحثت ومقدرتش أوصل» is the most honest sentence a failed search can produce, and reading
+  // the verb alone as a claim withheld it (15 Dec, caught by a test). The denial veto below is what
+  // separates the two, because the verb is identical in both.
   /(?:^|\s)(?:بحثت|دورت|فتشت|لقيت\s+(?:على|في)\s+(?:النت|الإنترنت|الانترنت)|دخلت\s+(?:على|في)\s+(?:النت|الإنترنت))/iu,
   /(?:^|\s)(?:من\s+نتايج\s+البحث|نتايج\s+البحث|المصادر\s+اللي\s+لقيتها|أحدث\s+المصادر|احدث\s+المصادر)/iu,
   /\b(?:i\s+(?:searched|looked\s+it\s+up|checked\s+online)|my\s+search|search\s+results|according\s+to\s+(?:my|the)\s+search)\b/iu,
 ];
 
+/**
+ * Sentences that say the search did not deliver, which veto a claim.
+ *
+ * The detector leans towards letting a draft stand: a false positive costs her voice on a truthful
+ * sentence, a false negative costs a fabricated number. Those are not equal, and the code leans
+ * towards the sentence rather than the number: when it cannot tell «لقيت» from «مش لاقي», it does
+ * not withhold.
+ */
+const SEARCH_DENIALS = [
+  /(?:مش|ما|ملقيتش|مقدرتش|معرفتش|مفيش|لم)\s*(?:\S+\s+){0,2}(?:لاقي|لقيت|أوصل|اوصل|ألاقي|الاقي|نتايج|نتائج|نتيجة|بحث)/iu,
+  /\b(?:could\s*n[o']?t\s+find|did\s*n[o']?t\s+find|no\s+results|search\s+failed)\b/iu,
+];
+
 /** True when the text says the turn searched the web. */
 export function claimsSearchRan(answer: string): boolean {
   const text = String(answer ?? "").normalize("NFKC");
+  if (SEARCH_DENIALS.some((pattern) => pattern.test(text))) return false;
   return SEARCH_CLAIMS.some((pattern) => pattern.test(text));
 }
 

@@ -199,6 +199,17 @@ export function shouldRefuseNoToolCompletion(input: {
   toolStepsCompleted: number;
   toolWorkRequired: boolean;
   /**
+   * Tool steps that ran and came back failed.
+   *
+   * A failed step is not the same as no step. The model saw the failure and answered it, so the
+   * answer is its own; replacing it with a sentence about not understanding threw away the only
+   * account of what happened. Measured on 14 Dec: the dollar question ran web.search, the call
+   * failed, and the person got «مش فاهم طلبك صح» about a question that was perfectly clear.
+   * A draft that claims the failed work went through is a separate matter, and guardSearchClaims
+   * withholds it because a search that never came back is not evidence.
+   */
+  toolStepsFailed?: number;
+  /**
    * True when the answer itself is the deliverable: a company desk writing its part.
    *
    * The rule below exists because a chat request for work ("اعمليلي بوست") answered in prose is a
@@ -211,7 +222,8 @@ export function shouldRefuseNoToolCompletion(input: {
   writtenDeliverable?: boolean;
 }): boolean {
   if (input.writtenDeliverable === true) return false;
-  return input.status === "completed" && input.toolWorkRequired && input.toolStepsCompleted === 0;
+  return input.status === "completed" && input.toolWorkRequired && input.toolStepsCompleted === 0 &&
+    (input.toolStepsFailed ?? 0) === 0;
 }
 
 /** What the person reads when that happens: no claim, no apology theatre, and a way forward. */

@@ -5282,9 +5282,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // model can produce a friendly sentence without doing any of the work, and that sentence must
     // never be shown as a result: it is the same broken promise as a file link that does not exist.
     const toolStepsCompleted = completedToolSteps;
+    // A step that ran and failed is not a step that never ran: the model has the failure in front
+    // of it and its answer stands. Only a turn with nothing completed and nothing failed is the
+    // turn this guard is for.
+    const toolStepsFailed = loopResult.steps.filter((step) => step.kind === "tool" && step.status === "failed").length;
     const noToolCompletion = shouldRefuseNoToolCompletion({
       status: loopResult.status,
       toolStepsCompleted,
+      toolStepsFailed,
       toolWorkRequired: needsToolWork(stripVoiceMarker(latestUserMessage)),
       writtenDeliverable,
     });

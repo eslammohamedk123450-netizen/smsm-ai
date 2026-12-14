@@ -7,6 +7,7 @@ import {
   shouldRefuseNoToolCompletion,
 } from "./tool_need.ts";
 import { skillCatalog } from "../ai-router/skills/registry.ts";
+import { claimsSearchRan, guardSearchClaims } from "../ai-router/agent/search_answer.ts";
 
 // Each case names what the person actually typed, because the gate's job is to
 // read intent from words, not to be generous. A false "needs tools" spends a
@@ -137,4 +138,59 @@ Deno.test("his voice note's spelling of «المستودع» reaches GitHub", ()
   // turn stayed in plain chat, and she told him to switch agent mode on in the app.
   const said = "طيب ايه المستوضع اللي تقدر توصل اليه دلوقتي اللي عليك صلحي عليك";
   if (!needsToolWork(said)) throw new Error("his own sentence must need a tool");
+});
+
+Deno.test("a step that ran and failed is not a step that never ran", () => {
+  // 15 Dec 01:38, v368, probe 1: «الدولار بكام النهاردة؟» ran web.search, the call failed, and the
+  // guard fired because completed steps were zero. The model had the failure in front of it and had
+  // written an answer; that answer was replaced with «مش فاهم طلبك صح».
+  const refused = shouldRefuseNoToolCompletion({
+    status: "completed",
+    toolWorkRequired: true,
+    toolStepsCompleted: 0,
+    toolStepsFailed: 1,
+  });
+  if (refused) throw new Error("a failed step must not be treated as no step");
+});
+
+Deno.test("a turn where nothing ran at all still refuses", () => {
+  const refused = shouldRefuseNoToolCompletion({
+    status: "completed",
+    toolWorkRequired: true,
+    toolStepsCompleted: 0,
+    toolStepsFailed: 0,
+  });
+  if (!refused) throw new Error("a turn with no step and no failure is the turn the guard is for");
+});
+
+Deno.test("a failed search with a draft that says it searched is withheld, not shipped", () => {
+  // The other half of the pair. A search that never came back is not evidence, so the claim guard
+  // must fire even though a search step exists in the loop's step list.
+  const claimed = guardSearchClaims("بحثت ولقيت إن الدولار بـ54 جنيه النهاردة.", false, true);
+  if (!claimed.withheld) throw new Error("a claim of a search that failed must be withheld");
+});
+
+Deno.test("a failed search with an honest draft stands", () => {
+  const honest = guardSearchClaims("بحثت ومقدرتش أوصل للسعر دلوقتي، جرّب تاني بعد شوية.", false, true);
+  if (honest.withheld) throw new Error("an honest failure sentence must not be withheld");
+});
+
+Deno.test("looking and not finding is not a claim", () => {
+  for (const honest of [
+    "بحثت ومقدرتش أوصل للسعر دلوقتي، جرّب تاني بعد شوية.",
+    "مش لاقي رقم مؤكد للسعر النهاردة.",
+    "دورت على النت ومفيش نتايج واضحة.",
+  ]) {
+    if (claimsSearchRan(honest)) throw new Error(`an honest failure sentence was read as a claim: ${honest}`);
+  }
+});
+
+Deno.test("a search that reports a finding is a claim", () => {
+  for (const claiming of [
+    "بحثت ولقيت إن الدولار بـ54.19 جنيه النهاردة.",
+    "من نتايج البحث: الدولار 54.19 جنيه.",
+    "لقيت في النت إن السعر 54.19.",
+  ]) {
+    if (!claimsSearchRan(claiming)) throw new Error(`a claim went unread: ${claiming}`);
+  }
 });

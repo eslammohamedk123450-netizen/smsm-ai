@@ -467,7 +467,12 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       } else {
         const safeReason = savedStep.toolError?.slice(0, 300) || "tool_failed";
         await options.onToolError?.(tool.name, decision.input, safeReason, index);
-        const step: AgentLoopStep = { index, kind: "tool", tool: tool.name, status: "failed" };
+        // The reason travels on the step, not only in the workspace ledger: `response_metadata.agent_steps`
+        // is this array verbatim, and on 15 Dec a failed web.search reached the record as
+        // `status: "failed"` with nothing else, so whether the provider refused us or returned nothing
+        // could not be told afterwards. The reason is a short code (web_search_empty,
+        // web_search_unavailable, ...), never the provider's body.
+        const step: AgentLoopStep = { index, kind: "tool", tool: tool.name, status: "failed", error: safeReason };
         steps.push(step);
         await options.onStep?.(step);
         messages.push({ role: "system", content: toolFailureNote(tool.name, safeReason) });
@@ -611,7 +616,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     } catch (error) {
       const safeReason = error instanceof Error ? error.message.slice(0, 300) : "tool_failed";
       await options.onToolError?.(tool.name, decision.input, safeReason, index);
-      const step: AgentLoopStep = { index, kind: "tool", tool: tool.name, status: "failed" };
+      const step: AgentLoopStep = { index, kind: "tool", tool: tool.name, status: "failed", error: safeReason };
       steps.push(step);
       await options.onStep?.(step);
       // A call that arrives without a required field is a routing problem, not a repeat: the model has
