@@ -23,3 +23,8 @@ Deno.test("a completed request reads back the text it served", () => {
   assertStringIncludes(source, "shouldReadServedText(status, responseMessageId, servedText)", "a completed request can again end with no record of what it served");
   assertStringIncludes(source, "p_response_text: servedText", "the served text is no longer the one stored");
 });
+
+Deno.test("a request records the question it was asked", () => {
+  assertStringIncludes(source, "requestTextForRecord(originalUserInstruction)", "a request no longer records what it was asked");
+  assertStringIncludes(source, ".update({ request_text: recordedRequestText })", "the question is no longer written onto the request row");
+});

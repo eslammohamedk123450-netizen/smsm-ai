@@ -101,6 +101,7 @@ import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "../_
 import { listUserVaultEntries, listUserVaultLabelAddresses } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey, serviceKeyChain } from "../_shared/service_keys.ts";
 import { shouldReadServedText } from "./agent/served_text.ts";
+import { requestTextForRecord } from "./agent/request_text.ts";
 import { failureSentenceFor, isLiveSourceEnding, liveSourceAnswer, OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode, showsPressure, turnFailureInsertRow, type TurnFailure } from "../_shared/turn_failure.ts";
 import { createRefusalGate, guardRefusalTurn } from "../_shared/refusal.ts";
 import { gatewayModelsAllowedFor, isGatewayProvider, resolveGatewayKey, type GatewayKey } from "./gateway_key.ts";
@@ -1361,6 +1362,20 @@ async function handleRequest(req: Request): Promise<Response> {
     return jsonResponse({ error: message, code: claimCode, request_id: billingTaskId }, claimStatus, req);
   }
   activeAiClaims.set(req, { supabase, requestId: billingTaskId, userId: user.id });
+  // What he asked belongs to the request, not only to the caller's message list. A caller that writes
+  // no user row - the harness, a direct API turn - otherwise leaves a completed request that cannot
+  // say what it was asked: on 14 Dec a turn's question had to be inferred from a reviewer's refusal.
+  // Written the moment the claim succeeds, so a turn that dies mid-flight still leaves the question.
+  {
+    const recordedRequestText = requestTextForRecord(originalUserInstruction);
+    if (recordedRequestText) {
+      const { error: requestTextError } = await supabase.from("suly_ai_requests")
+        .update({ request_text: recordedRequestText })
+        .eq("request_id", billingTaskId)
+        .eq("user_id", user.id);
+      if (requestTextError) console.error("Could not record the request text:", requestTextError.message);
+    }
+  }
   const finishAiRequest = async (
     status: "completed" | "failed" | "cancelled",
     responseMessageId: string | null = null,
