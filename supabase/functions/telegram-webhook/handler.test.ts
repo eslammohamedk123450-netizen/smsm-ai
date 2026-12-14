@@ -46,6 +46,10 @@ function makeHarness(options: {
   transcriptionFails?: boolean;
   /** True when the mode cannot be written, so the chat has to be told the switch did not happen. */
   voiceModeFails?: boolean;
+  /** The prompt path this account's row says it runs on. */
+  promptMode?: "pruned";
+  /** True when reading the prompt path throws, so the turn has to take the current path. */
+  promptModeFails?: boolean;
 } = {}) {
   const clock = { value: 1_800_000_000_000 };
   const now = options.now ?? (() => clock.value);
@@ -65,6 +69,10 @@ function makeHarness(options: {
   const store = new MemoryStore(now);
   if (options.voiceModeFails) {
     store.setVoiceMode = () => Promise.reject(new Error("voice mode write failed"));
+  }
+  if (options.promptMode) store.setPromptMode(USER_ID, options.promptMode);
+  if (options.promptModeFails) {
+    store.promptMode = () => Promise.reject(new Error("prompt mode read failed"));
   }
   const telegram = new FakeTelegram();
   const routerCalls: RouterCall[] = [];
@@ -1675,4 +1683,58 @@ Deno.test("no mode announcement follows a recording", async () => {
   const modeAt = texts.findIndex((text) => text.includes(copy.voiceMode.started()));
   assertEquals(modeAt, -1, `no announcement is sent: ${JSON.stringify(texts)}`);
   assert(texts.some((text) => text.includes("ده رد الوكيل.")), "and the answer is sent");
+});
+
+// The prompt path is a setting on the account, read per turn. Three things have to hold before it
+// can be switched on for anyone: an account with no setting runs the current path unchanged, an
+// account that is switched on says so on the request, and a read that fails still answers the turn.
+
+Deno.test("an account with no prompt setting sends the request it always sent", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+
+  await harness.webhook(
+    telegramUpdate({ updateId: 201, text: "إيه الأخبار", chatId: CHAT_ID, userId: TELEGRAM_USER_ID }),
+  );
+
+  assertEquals(harness.routerCalls.length, 1);
+  assertEquals(
+    "prompt_mode" in harness.routerCalls[0].body,
+    false,
+    "the current path is the absence of the field, not a value that has to be recognised",
+  );
+  assertEquals(harness.telegram.lastText, "ده رد الوكيل.");
+});
+
+Deno.test("a switched-on account carries prompt_mode on the request", async () => {
+  const harness = makeHarness({ promptMode: "pruned" });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+
+  await harness.webhook(
+    telegramUpdate({ updateId: 202, text: "إيه الأخبار", chatId: CHAT_ID, userId: TELEGRAM_USER_ID }),
+  );
+
+  assertEquals(harness.routerCalls.length, 1);
+  assertEquals(harness.routerCalls[0].body.prompt_mode, "pruned");
+  assertEquals(harness.telegram.lastText, "ده رد الوكيل.");
+});
+
+Deno.test("a prompt setting that cannot be read takes the current path and still answers", async () => {
+  const harness = makeHarness({ promptModeFails: true });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+
+  await harness.webhook(
+    telegramUpdate({ updateId: 203, text: "إيه الأخبار", chatId: CHAT_ID, userId: TELEGRAM_USER_ID }),
+  );
+
+  assertEquals(harness.routerCalls.length, 1);
+  assertEquals(
+    "prompt_mode" in harness.routerCalls[0].body,
+    false,
+    "a failed read is the current path, never a broken turn",
+  );
+  assertEquals(harness.telegram.lastText, "ده رد الوكيل.");
 });

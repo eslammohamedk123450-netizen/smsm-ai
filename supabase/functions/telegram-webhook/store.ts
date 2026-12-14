@@ -28,6 +28,14 @@ export type ConsumeResult =
   | { ok: true; telegramUserId: number; chatId: number }
   | { ok: false; reason: "unknown" | "expired" | "used" | "too_many_attempts" };
 
+/**
+ * Which prompt path a turn runs on.
+ *
+ * "pruned" is the second, shorter prompt ai-router already knows how to build. null is the path
+ * every account is on today: it is what a missing row, a missing value and a failed read all mean.
+ */
+export type PromptMode = "pruned" | null;
+
 export interface ChatMessageRow {
   role: "user" | "assistant";
   content: string;
@@ -51,6 +59,14 @@ export interface TelegramStore {
    * owner's keys. The app's own check protects a screen; this is the door behind it.
    */
   isAdmitted(userId: string): Promise<boolean>;
+  /**
+   * The prompt path this account runs on, read per turn from the account's own row.
+   *
+   * Only the exact value "pruned" selects the second path. A row that is missing, a column that is
+   * not there yet, a value that says anything else, or a read that throws all return null, which is
+   * the current path: a prompt experiment must never be the reason a turn fails.
+   */
+  promptMode(userId: string): Promise<PromptMode>;
   countLinkRequestsSince(
     telegramUserId: number,
     sinceIso: string,
@@ -260,6 +276,28 @@ export class SupabaseStore implements TelegramStore {
     );
     const admittedAt = rows[0]?.admitted_at;
     return typeof admittedAt === "string" ? admittedAt.trim().length > 0 : Boolean(admittedAt);
+  }
+
+  /**
+   * The one column the mode lives in, read the same way admission is.
+   *
+   * The catch is deliberate and is the whole point of this method: PostgREST answers 400 for a
+   * column that does not exist yet, so a deploy that lands before its migration reads as null here
+   * instead of failing a turn. Nothing about a prompt experiment may reach the person as an error.
+   */
+  async promptMode(userId: string): Promise<PromptMode> {
+    try {
+      const rows = await this.request<{ prompt_mode?: string | null }[]>(
+        "promptMode",
+        `/suly_profiles?id=eq.${encodeURIComponent(userId)}&select=prompt_mode&limit=1`,
+      );
+      const value = rows?.[0]?.prompt_mode;
+      return typeof value === "string" && value.trim().toLowerCase() === "pruned"
+        ? "pruned"
+        : null;
+    } catch {
+      return null;
+    }
   }
 
   async countLinkRequestsSince(
@@ -640,6 +678,18 @@ export class MemoryStore implements TelegramStore {
   ): Promise<void> {
     if (conversationId === null) this.chats.delete(telegramChatId);
     else this.chats.set(telegramChatId, conversationId);
+  }
+
+  /** The prompt path, kept per account the same way the real store keeps it. */
+  private readonly promptModes = new Map<string, PromptMode>();
+
+  async promptMode(userId: string): Promise<PromptMode> {
+    return this.promptModes.get(userId) ?? null;
+  }
+
+  setPromptMode(userId: string, mode: PromptMode): void {
+    if (mode === null) this.promptModes.delete(userId);
+    else this.promptModes.set(userId, mode);
   }
 
   /** Voice mode, kept per chat the same way the real store keeps it. */

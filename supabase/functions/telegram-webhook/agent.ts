@@ -89,6 +89,14 @@ export interface AgentInput {
    */
   voiceTurn?: boolean;
   /**
+   * Which prompt path this turn runs on, when the account has been switched.
+   *
+   * Absent means the current path. The webhook reads it from the account's row and only ever sends
+   * "pruned" when that row says so; anything else leaves the key off the body entirely, so a router
+   * that does not know the field yet is sent exactly what it was sent before.
+   */
+  promptMode?: "pruned" | null;
+  /**
    * A write he has already been shown and pressed yes on. The router binds this to the exact request
    * id and the exact text, and consumes it once in Postgres; the chat never rebuilds the payload.
    */
@@ -138,6 +146,7 @@ export function buildAgentBody(input: AgentInput): Record<string, unknown> {
     routing_mode: "auto",
     model_profile_key: "auto",
     execution_mode: input.executionMode ?? "auto",
+    ...(input.promptMode === "pruned" ? { prompt_mode: "pruned" } : {}),
     ...(input.voiceTurn ? { voice_turn: true } : {}),
     // This channel has no agent-mode card, so the router must not be told to emit one.
     surface: "telegram",

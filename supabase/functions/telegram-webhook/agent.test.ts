@@ -361,3 +361,17 @@ Deno.test("a stream that breaks before any text is a plain failure", async () =>
   if (answer.ok) return;
   assertEquals(answer.partial, undefined);
 });
+
+Deno.test("the prompt path is left off the request unless the account is switched on", () => {
+  const base = {
+    userId: "user-1",
+    userEmail: "user@example.com",
+    conversationId: "11111111-1111-4111-8111-111111111111",
+    userMessageId: "22222222-2222-4222-8222-222222222222",
+    history: [],
+    message: "سؤال",
+  };
+  assertEquals("prompt_mode" in buildAgentBody(base), false);
+  assertEquals("prompt_mode" in buildAgentBody({ ...base, promptMode: null }), false);
+  assertEquals(buildAgentBody({ ...base, promptMode: "pruned" }).prompt_mode, "pruned");
+});

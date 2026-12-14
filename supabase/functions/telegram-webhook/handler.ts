@@ -39,7 +39,12 @@ import { stripUnsolicitedIdentity } from "../_shared/identity_guard.ts";
 import { stripMarkdownEmphasis } from "../_shared/text_hygiene.ts";
 import { pdfMessageFor, readPdfText } from "../_shared/pdf_text.ts";
 import { speakAnswer, wantsVoice } from "./voice_out.ts";
-import type { ChatMessageRow, LinkRecord, TelegramStore } from "./store.ts";
+import type {
+  ChatMessageRow,
+  LinkRecord,
+  PromptMode,
+  TelegramStore,
+} from "./store.ts";
 import type { FetchLike, TelegramClient } from "./telegram_api.ts";
 import { createDeviceApprovals } from "./device-approval.ts";
 import { createCodeLinking, normalizeLinkCode } from "./code_link.ts";
@@ -487,6 +492,20 @@ export function createHandler(
       paintChain = paintChain.then(() => paint(text)).catch(() => {});
     };
 
+    // Which prompt path this account runs on, read per turn from its own row. The catch is the
+    // point of the read, not a formality: the mode is an experiment, and it must never be the reason
+    // a message goes unanswered. A failed read is the current path.
+    let promptMode: PromptMode = null;
+    try {
+      promptMode = await store.promptMode(link.userId);
+    } catch (error) {
+      log(
+        `telegram: prompt mode could not be read, running the current path: ${
+          (error as Error).message
+        }`,
+      );
+    }
+
     let result = await askAgentStream(
       { config, session, fetchImpl, now },
       {
@@ -498,6 +517,7 @@ export function createHandler(
         message,
         executionMode: options.executionMode,
         voiceTurn: options.voiceTurn === true,
+        promptMode,
         approval: options.approval ?? null,
       },
       { onText: schedulePaint },
@@ -531,6 +551,7 @@ export function createHandler(
           message,
           executionMode: options.executionMode,
           voiceTurn: options.voiceTurn === true,
+          promptMode,
           approval: options.approval ?? null,
         },
         { onText: schedulePaint },
