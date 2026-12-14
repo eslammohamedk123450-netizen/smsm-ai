@@ -122,7 +122,12 @@ worst experience of the night and the purest form of the thing he is angry about
   chat shows the real result from the provider. Pressing twice does not run it twice.
 - Lane: ai-router deploy and gates (the router holds the claim and the approval). Reviewer: deploy lane
   reviewer.
-- State: OPEN — the failure is recorded and understood, not fixed.
+- State: **FIXED IN THE LIVE FUNCTION, NEVER PRESSED.** This is not a live defect and it must not be
+  reported as one. EVIDENCE P0: commit `4dd41bc` (02:18Z) adds `approvalContinuationId` so an approved
+  press claims an id of its own instead of re-sending the finished turn's id; the deployed bundle of
+  `ai-router` v332 (03:41Z, ACTIVE) was downloaded from the management API and contains
+  `approvalContinuationId`, `approval_continuation` and the comment "An approved press is a new claim"
+  — read at 08:23 by the program office. What is missing is a person pressing the button once.
 - Closes with: one real write approved from the chat that lands on the provider, the provider's answer
   in the chat, and a second press that is refused as already used — all three captured.
 
@@ -637,9 +642,9 @@ re-checked in that sweep; only the rows whose evidence changed carry a new line.
 | H7 | OPEN (runner not ported) | 14 Dec 04:13 | program office | 0/3 | 14 Dec 08:20 |
 | H8 | OPEN | 14 Dec 04:13 | program office | not built | 14 Dec 08:20 |
 | H9 | OPEN | 14 Dec 04:13 | program office | catalog and connections page disagree | 14 Dec 08:20 |
-| P0 | OPEN | 14 Dec 04:13 | program office | approval press does not execute; claim refused on a completed turn | 14 Dec 08:20 |
+| P0 | SHIPPED L2 (fix live, never pressed) | 14 Dec 08:23 | program office | ai-router v332 bundle carries approvalContinuationId; no real press yet | 14 Dec 12:20 |
 
-Count at 06:05 on 14 Dec: **2 VERIFIED**, 3 SHIPPED (2 at proof level L2, 1 at L1), 12 CLAIMED, 27 OPEN, 2 BLOCKED-OWNER, 0 REGRESSED — 46 items.
+Count at 08:23 on 14 Dec: **2 VERIFIED**, 4 SHIPPED (3 at proof level L2, 1 at L1), 12 CLAIMED, 26 OPEN, 2 BLOCKED-OWNER, 0 REGRESSED — 46 items.
 
 ### The probes are a program, not a habit
 
@@ -716,7 +721,8 @@ lead the morning report:
 
 1. **The end-to-end save-and-recall turn** — she is told something, and a later turn uses it. Nothing
    has watched this.
-2. **The approval press** — P0. Pressing yes does not run the write.
+2. **The approval press** — P0. The fix is live in ai-router v332 and nobody has pressed the button
+   once. Not a broken loop; an unproven one.
 3. **The 20:00 company fire** — the scheduler is live; nobody has watched a task fire and report.
 4. **The sentry selftest call** — deployed as v1 and never called once.
 5. **The real voice note** — G3 is shipped and unproven until he sends one.
