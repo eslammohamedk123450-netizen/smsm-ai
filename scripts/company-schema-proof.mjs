@@ -30,8 +30,10 @@ const MIGRATIONS = [
   "supabase/migrations/20261213070000_virtual_company_daybook.sql",
   "supabase/migrations/20261213090000_virtual_company_reports.sql",
   "supabase/migrations/20261213100000_virtual_company_schedules.sql",
+  "supabase/migrations/20261214130000_virtual_company_order_thread.sql",
 ];
 const ROLLBACKS = [
+  "supabase/rollbacks/20261214130000_virtual_company_order_thread_rollback.sql",
   "supabase/rollbacks/20261213100000_virtual_company_schedules_rollback.sql",
   "supabase/rollbacks/20261213090000_virtual_company_reports_rollback.sql",
   "supabase/rollbacks/20261213070000_virtual_company_daybook_rollback.sql",
@@ -153,6 +155,16 @@ await db.query(
           ('task_b:design','task_b',$2,$3,'2026-12-13','design','التصميم','سلمى','بريف','شغل','done')`,
   [companyA, companyB, userA],
 );
+// The manager's thread on the order: stored as jsonb, read back as the same
+// conversation, and still null on an order that never had one.
+await db.query(
+  `update company_orders set thread = $1::jsonb where id = 'task_a'`,
+  [JSON.stringify({ messages: [{ role: "manager", text: "قولّي السعر", at: "2026-12-13T20:00:00Z" }], awaiting: true, cleared: false, revision: 1 })],
+);
+const threadRow = await db.query(`select thread->'messages'->0->>'text' as said, thread->>'awaiting' as awaiting, thread is null as empty from company_orders order by id`);
+check(threadRow.rows[0].said === "قولّي السعر" && threadRow.rows[0].awaiting === "true", "the order keeps the manager's thread");
+check(threadRow.rows[1].empty === true, "an order with no conversation carries a null thread, not an invented one");
+
 await db.query(
   `insert into company_reports (company_id, user_id, day) values ($1,$2,'2026-12-13')`,
   [companyA, userA],

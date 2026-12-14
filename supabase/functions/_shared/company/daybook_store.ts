@@ -32,6 +32,7 @@ function orderColumns(order: OrderRow) {
     status: order.status,
     created_at: order.createdAt,
     closed_at: order.closedAt,
+    thread: order.thread ?? null,
   };
 }
 
@@ -93,6 +94,7 @@ function orderFromColumns(row: Record<string, unknown>): OrderRow {
     status: String(row.status) as OrderRow["status"],
     createdAt: String(row.created_at),
     closedAt: (row.closed_at as string | null) ?? null,
+    ...(row.thread ? { thread: row.thread as OrderRow["thread"] } : {}),
   };
 }
 

@@ -13,7 +13,7 @@
  */
 
 import { splitReply } from "./dispatch.ts";
-import type { Company, CompanyTaskResult, DepartmentKey, Stage } from "./types.ts";
+import type { Company, CompanyTaskResult, DepartmentKey, OrderThread, Stage } from "./types.ts";
 
 export const COMPANY_TIMEZONE = "Africa/Cairo";
 
@@ -34,6 +34,11 @@ export type OrderRow = {
   status: OrderStatus;
   createdAt: string;
   closedAt: string | null;
+  /**
+   * The manager's conversation about this order, when there is one. A question
+   * he has to answer is the most useful thing on the row, so it travels with it.
+   */
+  thread?: OrderThread;
 };
 
 export type AssignmentRow = {
@@ -82,6 +87,9 @@ export type DayOrder = {
   /** The clock time he reads next to the order, in Cairo. */
   time: string;
   closedAt: string | null;
+  /** The manager's last sentence while he waits for an answer, or null. */
+  openQuestion: string | null;
+  thread?: OrderThread;
   desks: DayDesk[];
 };
 
@@ -162,6 +170,7 @@ export function orderFromTask(input: {
     status: task.status as OrderStatus,
     createdAt: input.at,
     closedAt: isTerminal(task.status as OrderStatus) ? input.at : null,
+    ...(task.thread ? { thread: task.thread } : {}),
   };
 }
 
@@ -268,6 +277,17 @@ export function applyTaskToDaybook(input: {
   return { order, assignments };
 }
 
+/**
+ * The manager's last sentence while the order waits on him, or null. Only the
+ * last one: an order that has been settled has nothing left to answer, and a
+ * settled thread must not read like an open question.
+ */
+export function openQuestionOf(thread: OrderThread | undefined): string | null {
+  if (!thread || !thread.awaiting) return null;
+  const last = [...thread.messages].reverse().find((message) => message.role === "manager");
+  return last?.text.trim() || null;
+}
+
 export function buildDayView(input: {
   day: string;
   orders: OrderRow[];
@@ -284,6 +304,8 @@ export function buildDayView(input: {
     createdAt: order.createdAt,
     time: timeInCairo(order.createdAt),
     closedAt: order.closedAt,
+    openQuestion: openQuestionOf(order.thread),
+    ...(order.thread ? { thread: order.thread } : {}),
     desks: input.assignments
       .filter((row) => row.orderId === order.id)
       .map((row) => ({ ...row, departmentOrder: orderOf(row.departmentKey) }))

@@ -10,7 +10,10 @@ import {
   orderObjective,
   tooThinToBrief,
 } from "./conversation.ts";
+import { buildDayView, orderFromTask } from "./daybook.ts";
+import type { AssignmentRow } from "./daybook.ts";
 import { partObjective } from "./dispatch.ts";
+import { buildDailyReport } from "./report.ts";
 import { routeCompanyTask } from "./routing.ts";
 import type { Company, CompanyTaskResult, OrderThread } from "./types.ts";
 
@@ -355,4 +358,36 @@ Deno.test("a price the brief does not settle is a question on the order, not a n
   const brief = partObjective(company, running.route.departmentKeys[0], running.objective, running.notes ?? []);
   assert(brief.includes("350"), "the desk was not given the price he settled on");
   assert(briefs.length === 0, "a desk ran before the price was settled");
+});
+
+Deno.test("the question travels into the day book, and stops being open once he answers", async () => {
+  const store = memoryStore();
+  const company = await companyWith(store);
+  const { runner } = scriptedDepartment(() => "الشغل: حاجة");
+  const sent = await handleCompanyRequest({
+    body: { action: "task", objective: "حملة تسويق" },
+    userId: "user-1",
+    store,
+    runDepartment: runner,
+    writeDaybook: async () => {},
+    now: () => AT,
+  });
+  const order = sent.body.task as CompanyTaskResult;
+
+  const view = () => buildDayView({
+    day: "2026-12-14",
+    orders: [orderFromTask({ task: order, company, userId: "user-1", at: AT })],
+    assignments: [] as AssignmentRow[],
+    departments: company.departments.map((desk) => ({ key: desk.key, name: desk.name })),
+  });
+
+  const open = view().orders[0];
+  assert(open.openQuestion !== null, "the day book lost the manager's question");
+  assert(open.thread?.awaiting === true, "the day book says nothing is waiting");
+  assert(open.openQuestion === order.thread?.messages[order.thread.messages.length - 1].text, "a different sentence reached the day book");
+
+  // The report reads the same day, so it says what the page says.
+  const report = buildDailyReport(view());
+  assert(report.text.includes(open.openQuestion as string), "the 8pm report does not carry the manager's question");
+  assert(report.text.includes("محتاج قرارك"), "the question is not in the part he acts on");
 });
