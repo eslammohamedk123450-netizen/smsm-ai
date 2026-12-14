@@ -23,6 +23,8 @@
 //   - A greeting, an explanation or an opinion still has no capability word in
 //     it, so it still answers directly and still costs one call.
 
+import { matchesArabic, normalizeArabicText } from "./arabic_normalize.ts";
+
 const VAULT_TERMS = /(خزنة|خزنتي|خزنة\s*الأسرار|سر\b|أسرار|مفتاح\s*(api|واجهة)?|vault|secret|api[_\s-]?key)/iu;
 const FILE_TERMS = /(ملف|مستند|docx|pdf|word|excel|xlsx|pptx|powerpoint|csv|تقرير|عرض\s*تقديمي|report)/iu;
 // A pasted link is work: plain chat has no tool that can open it, so a link answered there is
@@ -76,7 +78,9 @@ export const FAMILY_TERMS: Record<string, RegExp> = {
   writing:
     /(ترجم|ترجمة|translate|تشكيل|تدقيق|صحّح|صحح|proofread|كفر\s*ليتر|cover\s*letter|بوست|كابشن|caption)/iu,
   // cv.*
-  cv: /(سيرة\s*ذاتية|cv|resume|سي\s*في)/iu,
+  // Written in the form the normaliser produces, so the definite article cannot defeat it:
+  // «ظبطلي السيرة الذاتية» matched nothing here until this line was normalised (14 Dec).
+  cv: /(سيره\s*ذاتيه|cv|resume|سي\s*في)/iu,
   // reading.*
   reading: /(فاتورة|فواتير|invoice|ocr|استخرج\s*النص|لخص\s*الرابط|لخّص\s*الرابط)/iu,
   // research.*
@@ -154,8 +158,9 @@ export function needsToolWork(message: string): boolean {
   if (LINK_TERMS.test(text)) return true;
   if (MAIL_TERMS.test(text)) return true;
   if (ACTION_VERBS.test(text)) return true;
+  const normalized = normalizeArabicText(text).text;
   for (const terms of Object.values(FAMILY_TERMS)) {
-    if (terms.test(text)) return true;
+    if (matchesArabic(terms, text, normalized)) return true;
   }
   return false;
 }

@@ -218,13 +218,21 @@ export const ROUTING_CASES: ReadonlyArray<RoutingCase> = [
     text: "جهزلي سيرة ذاتية",
   },
   {
-    // The definite article alone breaks the list: «سيرة ذاتية» matches and «السيرة الذاتية» does not,
-    // and that is how Arabic is written. This case exists so the door covers the shape the list cannot.
-    id: "cv/door-article",
+    // The definite article used to break both lists: «سيرة ذاتية» matched and «السيرة الذاتية» did not,
+    // and that is how Arabic is written. The normaliser (arabic_normalize.ts) now carries this one
+    // through the words, so it is a floor case: if it ever goes back to the door, the normaliser broke.
+    id: "cv/floor-article",
+    family: "cv",
+    carrier: "floor",
+    skill: "cv.write",
+    text: "ظبطلي السيرة الذاتية",
+  },
+  {
+    id: "cv/door-egyptian",
     family: "cv",
     carrier: "door",
     skill: "cv.write",
-    text: "ظبطلي السيرة الذاتية",
+    text: "عايز أقدم على شغلانة، جهزلي الورق",
   },
   {
     id: "cv/door-english",

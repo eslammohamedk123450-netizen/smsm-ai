@@ -18,6 +18,7 @@
 // The list is intent-gated, not "all 130 skills": the tool block is paid for on every turn, so a
 // plain question carries none of it.
 import { featureFor } from "../../_shared/memory_scopes.ts";
+import { matchesArabic, normalizeArabicText } from "../../_shared/arabic_normalize.ts";
 import { getSkill, isSkillTool, SKILLS } from "../skills/registry.ts";
 import type { SkillSpec } from "../skills/types.ts";
 import type { AgentTool } from "./orchestrator.ts";
@@ -148,7 +149,9 @@ export const FAMILY_OFFERS: Record<string, { intent: RegExp; skills: ReadonlyArr
     skills: ["study.summary", "study.explain", "study.flashcards", "study.quiz", "study.plan"],
   },
   cv: {
-    intent: /(سي\s*في|سيرة\s*ذاتية|cv|resume|وظيفة|مقابلة\s*عمل|job\s*description)/iu,
+    // Normalised form: the definite article is how the language is written, and «السيرة الذاتية» used to
+    // match neither this list nor the work list (14 Dec).
+    intent: /(سي\s*في|سيره\s*ذاتيه|cv|resume|وظيفه|مقابله\s*عمل|job\s*description)/iu,
     skills: ["cv.write", "cv.match", "cv.tailor"],
   },
   content: {
@@ -395,8 +398,9 @@ export function plannerSkillTools(userText: string): AgentTool[] {
     if (PDF_LINK.test(text)) wanted.add("reading.pdf_text");
   }
   for (const id of mediaSkillIntents(text)) wanted.add(id);
+  const normalized = normalizeArabicText(text).text;
   for (const offer of Object.values(FAMILY_OFFERS)) {
-    if (!offer.intent.test(text)) continue;
+    if (!matchesArabic(offer.intent, text, normalized)) continue;
     for (const id of offer.skills) wanted.add(id);
   }
   const tools: AgentTool[] = [];
@@ -480,8 +484,9 @@ export function floorFamilies(text: string): string[] {
   if (FILE_WORDS.test(source) || SPREADSHEET_WORDS.test(source) || SLIDES_WORDS.test(source)) opened.add("documents");
   if (URL_PATTERN.test(source)) opened.add("reading");
   if (mediaSkillIntents(source).length > 0) opened.add("media");
+  const normalized = normalizeArabicText(source).text;
   for (const [key, offer] of Object.entries(FAMILY_OFFERS)) {
-    if (offer.intent.test(source)) opened.add(key);
+    if (matchesArabic(offer.intent, source, normalized)) opened.add(key);
   }
   return FAMILY_INDEX_ORDER.filter((key) => opened.has(key));
 }
