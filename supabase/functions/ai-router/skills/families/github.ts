@@ -53,7 +53,6 @@ import {
   type WorkflowRunSummary,
 } from "../lib/github_api.ts";
 import { readGithubScope, repositoryLine } from "../lib/github_scope.ts";
-import { readGithubConnection } from "../lib/github_rest.ts";
 
 const NOT_CONNECTED =
   "محتاج تربط حساب GitHub بتاعك الأول عشان أقدر أشتغل على الريبوهات. اربطه من صفحة الربط اللي هبعتهالك، وبعدها ارجع لي.";
@@ -64,8 +63,7 @@ const NO_SERVICE =
 const TOOL_NOT_ALLOWED = "الأداة دي مش مسموحة للوكيل، فما عملتش حاجة.";
 const TOOL_FAILED =
   "GitHub رفض الطلب أو مش راضي يرد دلوقتي، فما اتعملش حاجة. جرّب تاني بعد شوية، ولو الحكاية كررت راجع صلاحيات الحساب المتصل.";
-const BAD_REPO =
-  "محتاج اسم الريبو بصيغة owner/repo، زي eslammohamedk123450-netizen/smsm-ai. ولو الريبو بتاعك، اتأكد إن حساب GitHub متصل عشان آخد اسم صاحبه من الحساب.";
+const BAD_REPO = "محتاج اسم الريبو بصيغة owner/repo، زي eslammohamedk123450-netizen/smsm-ai.";
 
 /** The status values GitHub accepts on a workflow-run filter. Anything else is refused here rather
  *  than sent and bounced, so a typo reads as a typo and not as "the repo has no runs". */
@@ -99,35 +97,6 @@ function refusal(error: unknown): SkillResult {
 
 function repoOf(input: Record<string, unknown>): { owner: string; repo: string } | null {
   return splitRepo(input.owner, input.repo);
-}
-
-/**
- * The repo a skill should act on, with the owner taken from the connected account when the model
- * did not name one.
- *
- * The failure this exists to stop: GitHub was connected, the person said "اقرأ README من ريبو
- * smsm-ai", and the bot answered «ما هو حساب GitHub (owner) الخاص بك؟». The account it is already
- * using knows its own login, so asking him is a question we can answer ourselves. A repo name
- * without an owner is the connected login's repo; a slash in either field still wins, so an
- * organisation's repo is reachable by saying it.
- */
-async function repoFor(
-  input: Record<string, unknown>,
-  ctx: { supabase?: unknown; userId?: string },
-): Promise<{ owner: string; repo: string } | null> {
-  const direct = repoOf(input);
-  if (direct) return direct;
-  const repo = String(input.repo ?? "").trim();
-  if (!repo) return null;
-  try {
-    const connection = await readGithubConnection(ctx.supabase as never, String(ctx.userId ?? ""));
-    if (!connection.ok) return null;
-    const login = connection.connection.login.trim();
-    if (!login) return null;
-    return { owner: login, repo };
-  } catch {
-    return null;
-  }
 }
 
 /** An issue or pull request number, or null when what came in is not one. */
@@ -302,18 +271,18 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     tier: "act",
     toolPath: "github:GITHUB_GET_REPOSITORY_CONTENT",
     props: {
-      owner: str("صاحب الريبو، أو owner/repo كامل. سيبه فاضي لو الريبو بتاعك: باخده من حساب GitHub المتصل"),
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
       repo: str("اسم الريبو"),
       path: str("مسار الملف جوه الريبو، زي README.md"),
       ref: str("الفرع أو التاج أو الكوميت، وافتراضيه الفرع الأساسي"),
     },
-    required: ["repo", "path"],
+    required: ["owner", "repo", "path"],
     source: "supabase/functions/ai-router/skills/lib/github_rest.ts#GITHUB_ROUTES",
     status: "ported_needs_key",
     needs: ["a connected GitHub account"],
     notes: "قراءة فقط: تعمل لوحدها. الملفات اللي مش نص بترفض بدل ما تتعرض كنص بايظ.",
     run: async (input, ctx) => {
-      const target = await repoFor(input, ctx as { supabase?: unknown; userId?: string });
+      const target = repoOf(input);
       if (!target) return fail(BAD_REPO, "bad_repo");
       const path = String(input.path ?? "").trim().replace(/^\/+/, "");
       if (!path) return fail("محتاج مسار الملف جوه الريبو.", "no_path");
@@ -356,18 +325,18 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     tier: "act",
     toolPath: "github:GITHUB_LIST_REPOSITORY_ISSUES",
     props: {
-      owner: str("صاحب الريبو، أو owner/repo كامل. سيبه فاضي لو الريبو بتاعك: باخده من حساب GitHub المتصل"),
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
       repo: str("اسم الريبو"),
       state: str("open أو closed أو all، وافتراضيه open"),
       per_page: int("عدد النتائج (1-50)"),
     },
-    required: ["repo"],
+    required: ["owner", "repo"],
     source: "supabase/functions/ai-router/skills/lib/github_rest.ts#GITHUB_ROUTES",
     status: "ported_needs_key",
     needs: ["a connected GitHub account"],
     notes: "قراءة فقط: تعمل لوحدها. البول ريكوستات مستبعدة من القائمة لأن GitHub بيرجعها مع الإيشوز.",
     run: async (input, ctx) => {
-      const target = await repoFor(input, ctx as { supabase?: unknown; userId?: string });
+      const target = repoOf(input);
       if (!target) return fail(BAD_REPO, "bad_repo");
       const state = ["open", "closed", "all"].includes(String(input.state ?? "").trim())
         ? String(input.state).trim()
@@ -407,18 +376,18 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     tier: "act",
     toolPath: "github:GITHUB_LIST_PULL_REQUESTS",
     props: {
-      owner: str("صاحب الريبو، أو owner/repo كامل. سيبه فاضي لو الريبو بتاعك: باخده من حساب GitHub المتصل"),
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
       repo: str("اسم الريبو"),
       state: str("open أو closed أو all، وافتراضيه open"),
       per_page: int("عدد النتائج (1-50)"),
     },
-    required: ["repo"],
+    required: ["owner", "repo"],
     source: "supabase/functions/ai-router/skills/lib/github_rest.ts#GITHUB_ROUTES",
     status: "ported_needs_key",
     needs: ["a connected GitHub account"],
     notes: "قراءة فقط: تعمل لوحدها.",
     run: async (input, ctx) => {
-      const target = await repoFor(input, ctx as { supabase?: unknown; userId?: string });
+      const target = repoOf(input);
       if (!target) return fail(BAD_REPO, "bad_repo");
       const state = ["open", "closed", "all"].includes(String(input.state ?? "").trim())
         ? String(input.state).trim()
@@ -501,18 +470,18 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     tier: "act",
     toolPath: "github:GITHUB_LIST_BRANCHES",
     props: {
-      owner: str("صاحب الريبو، أو owner/repo كامل. سيبه فاضي لو الريبو بتاعك: باخده من حساب GitHub المتصل"),
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
       repo: str("اسم الريبو"),
       protected_only: { type: "boolean", description: "true لو عايز الفروع المحمية بس" },
       per_page: int("عدد النتائج (1-100)"),
     },
-    required: ["repo"],
+    required: ["owner", "repo"],
     source: "supabase/functions/ai-router/skills/lib/github_rest.ts#GITHUB_ROUTES",
     status: "ported_needs_key",
     needs: ["a connected GitHub account"],
     notes: "قراءة فقط: تعمل لوحدها.",
     run: async (input, ctx) => {
-      const target = await repoFor(input, ctx as { supabase?: unknown; userId?: string });
+      const target = repoOf(input);
       if (!target) return fail(BAD_REPO, "bad_repo");
       let payload: unknown;
       try {
@@ -545,17 +514,17 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     tier: "act",
     toolPath: "github:GITHUB_LIST_RELEASES",
     props: {
-      owner: str("صاحب الريبو، أو owner/repo كامل. سيبه فاضي لو الريبو بتاعك: باخده من حساب GitHub المتصل"),
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
       repo: str("اسم الريبو"),
       per_page: int("عدد النتائج (1-50)"),
     },
-    required: ["repo"],
+    required: ["owner", "repo"],
     source: "supabase/functions/ai-router/skills/lib/github_rest.ts#GITHUB_ROUTES",
     status: "ported_needs_key",
     needs: ["a connected GitHub account"],
     notes: "قراءة فقط: تعمل لوحدها. عمل إصدار جديد مش هنا؛ ده github.create_release اللي بيرجع له الخطوات.",
     run: async (input, ctx) => {
-      const target = await repoFor(input, ctx as { supabase?: unknown; userId?: string });
+      const target = repoOf(input);
       if (!target) return fail(BAD_REPO, "bad_repo");
       let payload: unknown;
       try {
@@ -587,19 +556,19 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     tier: "act",
     toolPath: "github:GITHUB_LIST_WORKFLOW_RUNS_FOR_A_REPOSITORY",
     props: {
-      owner: str("صاحب الريبو، أو owner/repo كامل. سيبه فاضي لو الريبو بتاعك: باخده من حساب GitHub المتصل"),
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
       repo: str("اسم الريبو"),
       status: str("فلتر الحالة: success أو failure أو in_progress وغيرها، اختياري"),
       branch: str("فلتر الفرع، اختياري"),
       per_page: int("عدد النتائج (1-50)"),
     },
-    required: ["repo"],
+    required: ["owner", "repo"],
     source: "supabase/functions/ai-router/skills/lib/github_rest.ts#GITHUB_ROUTES",
     status: "ported_needs_key",
     needs: ["a connected GitHub account"],
     notes: "قراءة فقط: تعمل لوحدها. الحالة بتترفض هنا لو مش من القيم اللي GitHub بيقبلها.",
     run: async (input, ctx) => {
-      const target = await repoFor(input, ctx as { supabase?: unknown; userId?: string });
+      const target = repoOf(input);
       if (!target) return fail(BAD_REPO, "bad_repo");
       const status = String(input.status ?? "").trim();
       if (status && !WORKFLOW_STATUSES.includes(status)) {
@@ -641,7 +610,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     tier: "act",
     toolPath: "github:GITHUB_GET_A_PULL_REQUEST then composio:GITHUB_COMPARE_TWO_COMMITS",
     props: {
-      owner: str("صاحب الريبو، أو owner/repo كامل. سيبه فاضي لو الريبو بتاعك: باخده من حساب GitHub المتصل"),
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
       repo: str("اسم الريبو"),
       pull_number: int("رقم البول ريكوست"),
     },
@@ -652,7 +621,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     notes:
       "قراءة فقط: تعمل لوحدها، وما بتعدّلش حاجة. الباتش بيتقص عند حد معيّن والتغيير بيقول إنه مقصوص، فإجابة واحدة مش بتغرق في ميجابايتات.",
     run: async (input, ctx) => {
-      const target = await repoFor(input, ctx as { supabase?: unknown; userId?: string });
+      const target = repoOf(input);
       if (!target) return fail(BAD_REPO, "bad_repo");
       const number = Number(input.pull_number);
       if (!Number.isFinite(number) || number <= 0) return fail("محتاج رقم البول ريكوست.", "no_pull");
@@ -757,7 +726,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     tier: "act",
     toolPath: "github:GITHUB_GET_AN_ISSUE",
     props: {
-      owner: str("صاحب الريبو، أو owner/repo كامل. سيبه فاضي لو الريبو بتاعك: باخده من حساب GitHub المتصل"),
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
       repo: str("اسم الريبو"),
       issue_number: int("رقم الإيشو"),
     },
@@ -768,7 +737,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     notes:
       "قراءة فقط: تعمل لوحدها. النص بيتقص عند حد معيّن والتغيير بيقول إنه مقصوص. ولو الرقم طلع بول ريكوست بتقول كده وتحوّل لـ github.pr_diff.",
     run: async (input, ctx) => {
-      const target = await repoFor(input, ctx as { supabase?: unknown; userId?: string });
+      const target = repoOf(input);
       if (!target) return fail(BAD_REPO, "bad_repo");
       const number = positiveInt(input.issue_number);
       if (number === null) return fail("محتاج رقم الإيشو.", "no_issue");
@@ -826,21 +795,21 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     tier: "act",
     toolPath: "github:GITHUB_LIST_COMMITS",
     props: {
-      owner: str("صاحب الريبو، أو owner/repo كامل. سيبه فاضي لو الريبو بتاعك: باخده من حساب GitHub المتصل"),
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
       repo: str("اسم الريبو"),
       branch: str("الفرع أو الكوميت اللي نبدأ منه، وافتراضيه الفرع الأساسي"),
       path: str("مسار ملف لو عايز كوميتاته هو بس"),
       author: str("اسم حساب أو بريد الكاتب لو عايز كوميتاته هو بس"),
       per_page: int("عدد النتائج (1-50)"),
     },
-    required: ["repo"],
+    required: ["owner", "repo"],
     source: "supabase/functions/ai-router/skills/lib/github_rest.ts#GITHUB_ROUTES",
     status: "ported_needs_key",
     needs: ["a connected GitHub account"],
     notes:
       "قراءة فقط: تعمل لوحدها. حجم الصفحة بيتبعت دايماً، لأن GitHub بيرجع كوميت واحد بس لو الصفحة ناقصة. ومن كل كوميت بيظهر أول سطر من الرسالة بس، لأن رسالة الكوميت ممكن تبقى صفحات.",
     run: async (input, ctx) => {
-      const target = await repoFor(input, ctx as { supabase?: unknown; userId?: string });
+      const target = repoOf(input);
       if (!target) return fail(BAD_REPO, "bad_repo");
       const branch = String(input.branch ?? "").trim();
       const path = String(input.path ?? "").trim().replace(/^\/+/, "");
@@ -889,7 +858,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     tier: "act",
     toolPath: "github:GITHUB_LIST_ISSUE_COMMENTS",
     props: {
-      owner: str("صاحب الريبو، أو owner/repo كامل. سيبه فاضي لو الريبو بتاعك: باخده من حساب GitHub المتصل"),
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
       repo: str("اسم الريبو"),
       issue_number: int("رقم الإيشو أو البول ريكوست"),
       per_page: int("عدد الكومنتات (1-50)"),
@@ -901,7 +870,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     notes:
       "قراءة فقط: تعمل لوحدها. الكومنتات كلام ناس تانية مكتوب بإيديهم، فبتتعرض كمعلومة مش كتعليمات، وبتتقص عند حد معيّن والتغيير بيقول إنها مقصوصة.",
     run: async (input, ctx) => {
-      const target = await repoFor(input, ctx as { supabase?: unknown; userId?: string });
+      const target = repoOf(input);
       if (!target) return fail(BAD_REPO, "bad_repo");
       const number = positiveInt(input.issue_number);
       if (number === null) return fail("محتاج رقم الإيشو اللي أقرا كومنتاته.", "no_issue");
@@ -958,7 +927,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     requiresApproval: true,
     toolPath: "github:GITHUB_CREATE_AN_ISSUE",
     props: {
-      owner: str("صاحب الريبو، أو owner/repo كامل. سيبه فاضي لو الريبو بتاعك: باخده من حساب GitHub المتصل"),
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
       repo: str("اسم الريبو"),
       title: str("عنوان الإيشو"),
       body: str("نص الإيشو، اختياري"),
@@ -971,7 +940,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     notes:
       "كتابة: ما تنفذش غير بعد موافقة صريحة على المعاينة. ما بتسندش الإيشو لحد تاني، ومفيش مدعوين ومفيش إشعار لحد غير متابعين الريبو.",
     run: async (input, ctx) => {
-      const target = await repoFor(input, ctx as { supabase?: unknown; userId?: string });
+      const target = repoOf(input);
       if (!target) return fail(BAD_REPO, "bad_repo");
       const title = String(input.title ?? "").trim();
       if (!title) return fail("محتاج عنوان الإيشو.", "no_title");
@@ -1012,7 +981,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     requiresApproval: true,
     toolPath: "github:GITHUB_CREATE_AN_ISSUE_COMMENT",
     props: {
-      owner: str("صاحب الريبو، أو owner/repo كامل. سيبه فاضي لو الريبو بتاعك: باخده من حساب GitHub المتصل"),
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
       repo: str("اسم الريبو"),
       issue_number: int("رقم الإيشو أو البول ريكوست"),
       body: str("نص التعليق"),
@@ -1024,7 +993,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     notes:
       "كتابة: ما تنفذش غير بعد موافقة صريحة. الكومنت بيوصل لكل متابعين الإيشو على GitHub، فالنص بيتعرض في المعاينة قبل ما يتبعت.",
     run: async (input, ctx) => {
-      const target = await repoFor(input, ctx as { supabase?: unknown; userId?: string });
+      const target = repoOf(input);
       if (!target) return fail(BAD_REPO, "bad_repo");
       const number = Number(input.issue_number);
       if (!Number.isFinite(number) || number <= 0) {
@@ -1064,7 +1033,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     requiresApproval: true,
     toolPath: "github:GITHUB_CREATE_OR_UPDATE_FILE_CONTENTS",
     props: {
-      owner: str("صاحب الريبو، أو owner/repo كامل. سيبه فاضي لو الريبو بتاعك: باخده من حساب GitHub المتصل"),
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
       repo: str("اسم الريبو"),
       branch: str("اسم فرع الشغل اللي هيتكتب عليه، مطلوب صريحاً"),
       path: str("مسار الملف جوه الريبو"),
@@ -1078,7 +1047,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     notes:
       "كتابة: ما تنفذش غير بعد موافقة صريحة. الفرع لازم يتقال، لأن الأداة بترجع للفرع الأساسي لو الفرع ناقص؛ والفرع الأساسي مرفوض. ما بيتبعتش author ولا committer، فالكوميت بيتنسب للحساب المتصل.",
     run: async (input, ctx) => {
-      const target = await repoFor(input, ctx as { supabase?: unknown; userId?: string });
+      const target = repoOf(input);
       if (!target) return fail(BAD_REPO, "bad_repo");
       const branch = String(input.branch ?? "").trim();
       if (!branch) {
@@ -1161,7 +1130,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     requiresApproval: true,
     toolPath: "github:GITHUB_CREATE_A_PULL_REQUEST",
     props: {
-      owner: str("صاحب الريبو، أو owner/repo كامل. سيبه فاضي لو الريبو بتاعك: باخده من حساب GitHub المتصل"),
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
       repo: str("اسم الريبو"),
       base: str("الفرع اللي التغييرات هتدخل عليه، مطلوب صريحاً"),
       head: str("فرع الشغل اللي فيه التغييرات، مطلوب صريحاً"),
@@ -1176,7 +1145,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     notes:
       "كتابة: ما تنفذش غير بعد موافقة صريحة. الفرعين لازم يتقالوا، ولو واحد ناقص أو الاتنين نفس الفرع بيرفض قبل أي نداء. وبعد الفتح بيقرا البول ريكوست اللي رجع ويتأكد إن الأساس والفرع زي ما اتقالوا، ولو مختلفين أو مش باينين بيقول كده ويدّي اللينك بدل ما يعتبره تم.",
     run: async (input, ctx) => {
-      const target = await repoFor(input, ctx as { supabase?: unknown; userId?: string });
+      const target = repoOf(input);
       if (!target) return fail(BAD_REPO, "bad_repo");
       const base = String(input.base ?? "").trim();
       if (!base) {
@@ -1258,7 +1227,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     effect: "read",
     tier: "hand_back",
     props: {
-      owner: str("صاحب الريبو، أو owner/repo كامل. سيبه فاضي لو الريبو بتاعك: باخده من حساب GitHub المتصل"),
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
       repo: str("اسم الريبو"),
       pull_number: int("رقم البول ريكوست"),
     },
@@ -1268,7 +1237,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     needs: ["a connected GitHub account to find the pull request"],
     notes: "تسليم: ما بتنفذش أي أداة أصلاً. الدمج ممكن يشغّل نشر تلقائي، فهو قراره هو.",
     run: async (input) => {
-      const target = await repoFor(input, ctx as { supabase?: unknown; userId?: string });
+      const target = repoOf(input);
       if (!target) return fail(BAD_REPO, "bad_repo");
       const number = Number(input.pull_number);
       if (!Number.isFinite(number) || number <= 0) return fail("محتاج رقم البول ريكوست.", "no_pull");
@@ -1297,7 +1266,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     effect: "read",
     tier: "hand_back",
     props: {
-      owner: str("صاحب الريبو، أو owner/repo كامل. سيبه فاضي لو الريبو بتاعك: باخده من حساب GitHub المتصل"),
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
       repo: str("اسم الريبو"),
       tag: str("اسم التاج، زي v1.2.0"),
       title: str("عنوان الإصدار، اختياري"),
@@ -1308,7 +1277,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     needs: ["a connected GitHub account to find the repository"],
     notes: "تسليم: ما بتنفذش أي أداة أصلاً. الإصدار بيعلن نسخة للناس، فالتوقيت والتاج قراره.",
     run: async (input) => {
-      const target = await repoFor(input, ctx as { supabase?: unknown; userId?: string });
+      const target = repoOf(input);
       if (!target) return fail(BAD_REPO, "bad_repo");
       const tag = String(input.tag ?? "").trim();
       if (!tag) return fail("محتاج اسم التاج، زي v1.2.0.", "no_tag");
@@ -1340,13 +1309,13 @@ export const GITHUB_SKILLS: SkillSpec[] = [
       owner: str("صاحب الريبو الأصلي، أو owner/repo كامل"),
       repo: str("اسم الريبو"),
     },
-    required: ["repo"],
+    required: ["owner", "repo"],
     source: "supabase/functions/_shared/composio.ts#COMPOSIO_EXPLICIT_TOOLS.github (forks are deliberately absent)",
     status: "ported_needs_key",
     needs: ["a connected GitHub account to find the repository"],
     notes: "تسليم: ما بتنفذش أي أداة أصلاً. النسخة بتتحسب على حسابه، وقرارها له.",
     run: async (input) => {
-      const target = await repoFor(input, ctx as { supabase?: unknown; userId?: string });
+      const target = repoOf(input);
       if (!target) return fail(BAD_REPO, "bad_repo");
       const url = repoWebUrl(target.owner, target.repo, "/fork");
       return handoff(
@@ -1371,7 +1340,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     effect: "read",
     tier: "hand_back",
     props: {
-      owner: str("صاحب الريبو، أو owner/repo كامل. سيبه فاضي لو الريبو بتاعك: باخده من حساب GitHub المتصل"),
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
       repo: str("اسم الريبو"),
       branch: str("اسم الفرع اللي هيتحذف"),
     },
@@ -1381,7 +1350,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     needs: ["a connected GitHub account to find the repository"],
     notes: "تسليم: ما بتنفذش أي أداة أصلاً. حذف فرع مش راجع، فقراره هو.",
     run: async (input) => {
-      const target = await repoFor(input, ctx as { supabase?: unknown; userId?: string });
+      const target = repoOf(input);
       if (!target) return fail(BAD_REPO, "bad_repo");
       const branch = String(input.branch ?? "").trim();
       if (!branch) return fail("محتاج اسم الفرع اللي هيتحذف.", "no_branch");
@@ -1409,7 +1378,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     effect: "read",
     tier: "hand_back",
     props: {
-      owner: str("صاحب الريبو، أو owner/repo كامل. سيبه فاضي لو الريبو بتاعك: باخده من حساب GitHub المتصل"),
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
       repo: str("اسم الريبو"),
       change: str("التغيير المطلوب بكلامه، زي: يبقى خاص، أو أرشفة الريبو"),
     },
@@ -1420,7 +1389,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     notes:
       "تسليم: ما بتنفذش أي أداة أصلاً. تغيير الظهور لعام بيكشف كل تاريخ الريبو، والفوركات اللي اتعملت قبل كده مش بترجع.",
     run: async (input) => {
-      const target = await repoFor(input, ctx as { supabase?: unknown; userId?: string });
+      const target = repoOf(input);
       if (!target) return fail(BAD_REPO, "bad_repo");
       const change = String(input.change ?? "").trim();
       if (!change) return fail("محتاج التغيير المطلوب في الإعدادات.", "no_change");
@@ -1448,7 +1417,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     effect: "read",
     tier: "hand_back",
     props: {
-      owner: str("صاحب الريبو، أو owner/repo كامل. سيبه فاضي لو الريبو بتاعك: باخده من حساب GitHub المتصل"),
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
       repo: str("اسم الريبو"),
       login: str("اسم حساب GitHub للشخص"),
       permission: str("الصلاحية المطلوبة: read أو triage أو write أو maintain أو admin"),
@@ -1459,7 +1428,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     needs: ["a connected GitHub account to find the repository"],
     notes: "تسليم: ما بتنفذش أي أداة أصلاً. الوصول على ريبو قراره، و write و admin معناهم حد يقدر يغيّر الكود والإعدادات.",
     run: async (input) => {
-      const target = await repoFor(input, ctx as { supabase?: unknown; userId?: string });
+      const target = repoOf(input);
       if (!target) return fail(BAD_REPO, "bad_repo");
       const login = String(input.login ?? "").trim();
       if (!login) return fail("محتاج اسم حساب GitHub للشخص.", "no_login");
@@ -1490,7 +1459,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     effect: "read",
     tier: "hand_back",
     props: {
-      owner: str("صاحب الريبو، أو owner/repo كامل. سيبه فاضي لو الريبو بتاعك: باخده من حساب GitHub المتصل"),
+      owner: str("صاحب الريبو، أو owner/repo كامل"),
       repo: str("اسم الريبو"),
       secret_name: str("اسم السر، زي SUPABASE_SERVICE_ROLE_KEY"),
     },
@@ -1500,7 +1469,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     needs: ["a connected GitHub account to find the repository"],
     notes: "تسليم: ما بتنفذش أي أداة أصلاً، وما بتطلبش قيمة السر في المحادثة. السر بيتكتب في صفحة GitHub نفسها.",
     run: async (input) => {
-      const target = await repoFor(input, ctx as { supabase?: unknown; userId?: string });
+      const target = repoOf(input);
       if (!target) return fail(BAD_REPO, "bad_repo");
       const secretName = String(input.secret_name ?? "").trim();
       if (!secretName) return fail("محتاج اسم السر.", "no_secret_name");
