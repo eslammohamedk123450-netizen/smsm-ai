@@ -37,6 +37,17 @@ States: `OPEN` · `CLAIMED` (someone says it works, no evidence) · `VERIFIED` (
 line present) · `REGRESSED` (was VERIFIED, probe now fails) · `BLOCKED-OWNER` (needs something only
 he can give: an account, a budget, a decision).
 
+**Two standing rules for every lane, from main, 14 Dec 04:10:**
+
+7. **Only `Supabase personal access token (instinct auth config)` can read the Solina project.** The
+   other two Supabase entries in the vault return `Missing required permission(s): projects_read`. A
+   lane that checks a deployment with the wrong one gets a 403, and a 403 is not "the function is
+   unavailable" — it is "use the other token". Reporting the second as the first is the same false
+   report he is angry about.
+8. **Nothing is built on top of a blocked item.** No lane invents a desktop build, a posting path or
+   an ad account that does not exist. If the thing needs his account, his machine or a scope he has
+   not granted, the item stays BLOCKED-OWNER here and the lane works on something it can finish.
+
 ## 1. Where things actually stand — measured tonight, not remembered
 
 Measured by the program office between 04:06 and 04:20 EET on 14 Dec 2026.
