@@ -40,7 +40,18 @@ fi
 
 FILE="${1:?migration file required}"
 VERIFY=""
-if [ "${2:-}" = "--verify" ]; then VERIFY="${3:-}"; fi
+NOTE=""
+shift || true
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --verify) VERIFY="${2:-}"; shift 2 ;;
+    # What was verified, in words, kept beside the file. The company lane's record carries an honest
+    # note - including that its first version changed nothing and was re-run - and that is the shape
+    # worth having: a record that is not tidier than what happened.
+    --note) NOTE="${2:-}"; shift 2 ;;
+    *) shift ;;
+  esac
+done
 [ -f "$FILE" ] || { echo "apply-migration: no such file: $FILE" >&2; exit 2; }
 
 if refuses_to_split "$FILE"; then
@@ -62,9 +73,9 @@ if printf '%s' "$VERSION" | grep -qE '^[0-9]{14}$'; then
   fi
 fi
 
-python3 - "$FILE" "$TOKEN_FILE" "$REF" "${VERIFY}" <<'PY'
+python3 - "$FILE" "$TOKEN_FILE" "$REF" "${VERIFY}" "${NOTE}" <<'PY'
 import hashlib, json, sys, urllib.error, urllib.request
-path, token_file, ref, verify = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+path, token_file, ref, verify, note = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
 sql = open(path, "rb").read().decode("utf-8")
 token = open(token_file).read().strip()
 def run(statement):
@@ -94,6 +105,18 @@ if m:
     run("insert into supabase_migrations.schema_migrations (version, name, created_by) "
         "values ('%s', '%s', 'deploy-lane') on conflict (version) do nothing;" % (esc(version), esc(name)))
     print("apply-migration: ledger row %s %s" % (version, name))
+    # The file itself, its hash and what was checked, beside the ledger row. The ledger says a version
+    # ran; this says which bytes ran and what the person who ran them verified. A re-run with a
+    # corrected file updates the hash rather than leaving the old one standing.
+    # migration_sources.version carries no unique constraint, so an ON CONFLICT has nothing to match
+    # and the server refuses it (42P10). Replace rather than upsert: the row says which bytes ran, so
+    # the newest apply of a version wins.
+    run("delete from public.migration_sources where version = '%s';" % esc(version))
+    run("insert into public.migration_sources (version, file, sha256, ledger_name, recorded_at, note) "
+        "values ('%s', '%s', '%s', '%s', now(), %s);"
+        % (esc(version), esc(base), hashlib.sha256(sql.encode()).hexdigest(), esc(name),
+           ("'" + esc(note) + "'") if note else "null"))
+    print("apply-migration: source row %s %s" % (version, hashlib.sha256(sql.encode()).hexdigest()[:16]))
 if verify:
     print("apply-migration: verify ->", json.dumps(run(verify), ensure_ascii=False)[:600])
 PY
