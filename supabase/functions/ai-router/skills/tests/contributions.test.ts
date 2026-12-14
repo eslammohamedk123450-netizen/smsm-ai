@@ -132,7 +132,7 @@ Deno.test("contributions.community: an unreadable list is a refusal, never an em
   assert.equal(result.refused, "contributions_unavailable");
 });
 
-Deno.test("contributions: two reads and one carded write, now that the backend answers", () => {
+Deno.test("contributions.mine and contributions.community and contributions.add: the family is two reads and one carded write, now that the backend answers", () => {
   // The family was reads-only while `functions/v1/contributions` answered 404. It answers 401 without
   // a token now, so the submit exists - and it is a write, which is what makes the router stop at the
   // card before anything is sent.
