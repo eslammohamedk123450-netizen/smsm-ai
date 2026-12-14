@@ -66,7 +66,10 @@ Deno.test("a department he types becomes a real department", () => {
   assert(added.persona.includes("الضيافة"), "the persona does not name the department");
   assert(added.persona.includes("بيت القهوة"), "the persona does not name the company");
   assert(/[\u0600-\u06FF]/.test(added.owns), "what the department owns is not in Arabic");
-  assert(added.skills.length === 0, "a department he typed claims a catalog skill it was never given");
+  // A desk that exists and can do nothing is worse than no desk: the skills come
+  // from the name it was given, and every one of them has to be a real slug.
+  assert(added.skills.length > 0, "a department he typed was born unable to do anything");
+  for (const skill of added.skills) assert(/^[a-z][a-z ]+$/.test(skill), `not a catalogue skill: ${skill}`);
   assert(added.keywords.includes("الضيافه"), `the department's own name is not its routing word: ${added.keywords.join(",")}`);
   // The nine are untouched, and nothing else in the company moved.
   assert(before.departments.length === 9, "the original company was mutated");
@@ -96,14 +99,17 @@ Deno.test("a typed department is refused when there is nothing to name", () => {
 
 Deno.test("people are suggested for a department he typed, with its name in their role", () => {
   const withKitchen = addDepartment(company(), { name: "الضيافة" });
-  const key = withKitchen.departments[withKitchen.departments.length - 1].key;
+  const department = withKitchen.departments[withKitchen.departments.length - 1];
+  const key = department.key;
   const offers = suggestEmployees(withKitchen, { departmentKey: key, count: 2 });
 
   assert(offers.length === 2, `expected two people, got ${offers.length}`);
   for (const person of offers) {
     assert(person.departmentKey === key, "a person was offered for another desk");
     assert(person.role.includes("الضيافة"), `the role is not built from the department's name: ${person.role}`);
-    assert(person.skills.length === 0, `a person was given a skill the department does not have: ${person.skills.join(",")}`);
+    for (const skill of person.skills) {
+      assert(department.skills.includes(skill), `a person was given a skill the department does not have: ${skill}`);
+    }
     assert(/[\u0600-\u06FF]/.test(person.name), "the offered name is not Arabic");
   }
 });
@@ -183,4 +189,16 @@ Deno.test("a name he already has suggests for that department instead of making 
   assert(store.saved === savesBefore, "suggesting for a department he already has wrote the company again");
   const offers = response.body.suggestions as Array<{ departmentKey: string }>;
   assert(offers[0].departmentKey === marketing?.key, "the person was offered for the wrong desk");
+});
+
+Deno.test("a department he types can do something: its skills follow its name, and never nothing", () => {
+  const company = buildCompany({ name: "بيت القهوة", field: "كافيه ومحمصة" });
+  const content = addDepartment(company, { name: "قسم المحتوى" });
+  const added = content.departments[content.departments.length - 1];
+  assert(added.skills.length > 0, "a typed department was born with no skills");
+  assert(added.skills.includes("write post"), `a content desk cannot write: ${added.skills.join(", ")}`);
+
+  const odd = addDepartment(company, { name: "الضيافة" });
+  const guest = odd.departments[odd.departments.length - 1];
+  assert(guest.skills.length > 0, "an unmatched name still has to be able to answer");
 });
