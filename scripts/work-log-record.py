@@ -49,6 +49,16 @@ def main():
         return 2
     sha, slug, version, lane = sys.argv[1:5]
 
+    # How many attempts the deploy took. A deploy that needed retries is still a deploy, but it is
+    # not a clean one, and the log has to be able to say which versions were fragile.
+    try:
+        attempts = int(os.environ.get("DEPLOY_ATTEMPTS", "1") or "1")
+    except ValueError:
+        attempts = 1
+    tags = [lane] if lane else []
+    if attempts > 1:
+        tags.append(f"deploy-needed-{attempts}-attempts")
+
     message = subprocess.run(
         ["git", "show", "-s", "--format=%B", sha],
         capture_output=True, text=True, check=False,
@@ -101,7 +111,7 @@ def main():
         f"p_commit_ref => {sql_quote(sha[:40])}, "
         f"p_deploy_slug => {sql_quote(slug)}, "
         f"p_deploy_version => {int(version or 0)}, "
-        f"p_tags => array[{sql_quote(lane)}]"
+        f"p_tags => array[{(', '.join(sql_quote(t) for t in tags))}]"
         ")"
     )
 
@@ -115,7 +125,9 @@ def main():
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             response.read()
-        print(f"work-log: recorded {slug} v{version} from {sha[:8]}")
+        print(f"work-log: recorded {slug} v{version} from {sha[:8]}" + (
+            f" (needed {attempts} attempts)" if attempts > 1 else ""
+        ))
         return 0
     except Exception as error:  # a missing work row never undoes a deploy that landed
         print(f"WARNING: the deploy landed but the work row did not: {error}", file=sys.stderr)

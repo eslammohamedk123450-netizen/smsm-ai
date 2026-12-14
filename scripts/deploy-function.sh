@@ -84,17 +84,37 @@ deploy_flags=(--project-ref "$REF" --use-api --yes)
 [ "$JWT" = "nojwt" ] && deploy_flags+=(--no-verify-jwt)
 
 for attempt in 1 2 3 4; do
+  attempt_started="$(date -u +%H:%M:%S)"
+  attempt_epoch="$(date +%s)"
   # `|| true` because the CLI exits non-zero on a 500, and under `set -e` a failing command
   # substitution kills the script before the retry line is ever reached.
   out="$(cd "$WORK" && "$CLI" functions deploy "$SLUG" "${deploy_flags[@]}" 2>&1 | tail -2 || true)"
-  echo "attempt $attempt: $(echo "$out" | tr '\n' ' ' | cut -c1-140)"
-  echo "$out" | grep -qi 'Deployed Functions' && break
+  if echo "$out" | grep -qi 'Deployed Functions'; then
+    echo "attempt $attempt at $attempt_started: deployed"
+    break
+  fi
+  # A failed attempt prints its whole answer, not the first 140 characters: the message alone
+  # ("Function deploy failed due to an internal error") has cost us a night of guessing, and a
+  # request id or a rate-limit line is the part that would explain it. Nothing secret is in this
+  # output - the access token is in the environment, never in the CLI's reply.
+  echo "attempt $attempt at $attempt_started FAILED (${attempt_epoch}s): $out"
   # A concurrent deploy means another lane is mid-flight: stop rather than fight it.
   echo "$out" | grep -qi 'concurrently' && { echo "409 concurrent - stopping"; exit 1; }
   # Under `set -e` a bare `[ ... ] && exit 1` aborts the script on the first failed attempt.
   if [ "$attempt" = 4 ]; then exit 1; fi
   sleep 4
 done
+# A deploy that took more than one attempt is recorded as what it was. The version is the same and
+# the artifact is verified the same way, but a night where four deploys needed retries has to be
+# visible in the log later, not something only this lane remembers.
+DEPLOY_ATTEMPTS="$attempt"
+export DEPLOY_ATTEMPTS
+if [ "$attempt" -gt 1 ]; then
+  echo "MARK: this deploy needed $attempt attempts"
+  # The row that answers "what is live" says it too, so a fragile deploy is not remembered only by
+  # the lane that ran it.
+  NOTE="$NOTE [needed $attempt attempts]"
+fi
 
 # What the platform says is live now: the version is the platform's, never the one we hoped for.
 read -r VERSION STATUS <<<"$(curl -s -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
