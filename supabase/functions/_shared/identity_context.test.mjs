@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { answerCompanyTurn } from "./company_tiers.ts";
+import { COMPANY } from "./company_truth.ts";
 import {
   buildSulyIdentityContext,
   COMPANY_ANSWER_TEXT,
@@ -43,9 +45,16 @@ test("identity query and company answers are deterministic", () => {
   assert.equal(isIdentityQuestion("من تكون؟"), true);
   assert.equal(getIdentityAnswer("من أنت؟"), IDENTITY_ANSWER_TEXT);
   assert.equal(getIdentityAnswer("مين طورك؟"), CREATOR_ANSWER_TEXT);
-  assert.equal(getIdentityAnswer("شركة Suly-Technologies دي بتاعة مين؟"), COMPANY_ANSWER_TEXT);
-  assert.equal(getIdentityAnswer("كلمني عن Suly-Technologies"), COMPANY_ANSWER_TEXT);
-  assert.equal(getIdentityAnswer("مين مؤسس الشركة؟"), COMPANY_ANSWER_TEXT);
+  // A company question is not answered by this card any more: `company_tiers` answers it, from his own
+  // record for his company and from the truth block for Suly, so the two can never be confused again.
+  // The confusion is what made «الشركة بتاعتي اسمها ايه» come back as «Suly Technologies».
+  assert.equal(getIdentityAnswer("شركة Suly-Technologies دي بتاعة مين؟"), null);
+  assert.equal(getIdentityAnswer("كلمني عن Suly-Technologies"), null);
+  assert.equal(getIdentityAnswer("مين مؤسس الشركة؟"), null);
+  const sulySide = answerCompanyTurn("كلمني عن Suly-Technologies", null, null).answer ?? "";
+  assert.ok(sulySide.includes(COMPANY.name), "Suly's answer names the company");
+  assert.ok(sulySide.includes(COMPANY.founder), "and the founder");
+  assert.ok(sulySide.includes(String(COMPANY.founded)), "and the year it was founded");
   assert.ok(IDENTITY_ANSWER_TEXT.includes("أنا سولينا، مساعدتك"));
   assert.ok(!IDENTITY_ANSWER_TEXT.includes("مساعدة Suly"));
   assert.equal(getIdentityAnswer("انت تبع مين؟"), getIdentityAnswer("انت مساعد مين؟"));

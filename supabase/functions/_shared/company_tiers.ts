@@ -36,10 +36,17 @@ export function companyTierFor(text: string): CompanyTier | null {
   const t = text.trim();
   if (!t) return null;
   const hisOwn = /(شركتي|شركتى|الشركة بتاعتي|الشركه بتاعتي|بتاعتي|اللي عندي|عندي شركا|شركاتي|شركاتى)/u.test(t);
-  const suly = /(سولي|سولينا|suly|الشركة اللي عاملة|مين عامل|من صنع|منتجات)/u.test(t);
-  if (hisOwn && !suly) return "his";
-  if (suly && !hisOwn) return "suly";
-  if (hisOwn && suly) return "both";
+  // `i` on the Latin half: «Suly-Technologies» and «suly» are the same company, and without the flag
+  // the detector only knew the lower-case spelling, so a question naming the company in its written
+  // form was not a company question at all.
+  const suly = /(سولي|سولينا|suly|الشركة اللي عاملة|مين عامل|من صنع|منتجات)/iu.test(t);
+  // «مين مؤسس الشركة؟» names no company at all, and it used to be answered from Suly's card. The
+  // founder-and-founding questions are Suly's side unless his own words are in the sentence, which is
+  // checked first: «مين مؤسس شركتي» is his company, and the record does not hold a founder to recite.
+  const founding = /(مؤسس|اتأسست|تأسست|نشأت|founded|founder)/iu.test(t) && /(الشرك|شركه|شركة|company|suly)/iu.test(t);
+  if (hisOwn && !suly && !founding) return "his";
+  if ((suly || founding) && !hisOwn) return "suly";
+  if (hisOwn && (suly || founding)) return "both";
   return null;
 }
 
@@ -114,6 +121,14 @@ export function detailPointer(): string {
 }
 
 /**
+ * His own company has no page on the site, so the pointer above would send him to somebody else's
+ * company. What his record holds is what she can say, and the honest end of a long answer is that.
+ */
+function hisDetailLine(): string {
+  return "ده اللي عندي عن شركتك: الاسم، والمجال، والأقسام، والفريق. لو عايز حاجة معينة فيها، اسألني عنها بالإسم.";
+}
+
+/**
  * The answer to a company question, resolved in the order that cannot confuse the two companies.
  *
  * Depth follows his asking: one or two sentences first, the pointer when he asks for more. The first
@@ -128,7 +143,7 @@ export function answerCompanyQuestion(text: string, company: HisCompany | null, 
   if (tier === "suly" || tier === "both") {
     parts.push(tier === "suly" && /من صنع|مين عامل/u.test(text) && !detail ? whoMadeSolinaAnswer() : sulyAnswer());
   }
-  if (detail) parts.push(detailPointer());
+  if (detail) parts.push(tier === "his" ? hisDetailLine() : detailPointer());
   return stripRegisterTells(parts.join("\n\n"));
 }
 
@@ -167,6 +182,6 @@ export function answerCompanyTurn(
   if (tier === "suly" || tier === "both") {
     parts.push(tier === "suly" && /من صنع|مين عامل/u.test(text) && !detail ? whoMadeSolinaAnswer() : sulyAnswer());
   }
-  if (detail) parts.push(detailPointer());
+  if (detail) parts.push(tier === "his" ? hisDetailLine() : detailPointer());
   return { answer: stripRegisterTells(parts.join("\n\n")), tier };
 }

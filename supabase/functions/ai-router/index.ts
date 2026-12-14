@@ -12,6 +12,7 @@ import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureConte
 import { buildFeatureSystemContext, isFeatureResourceRequest, shouldSearchWebForMessage } from "../_shared/feature_resource_context.ts";
 import { inviteContextFor } from "../_shared/invite_context.ts";
 import { buildSulyIdentityContext, getIdentityAnswer, getSulyProductAnswer, IDENTITY_ANSWER_TEXT, INACTIVE_UNKNOWN_ANSWER } from "../_shared/identity_context.ts";
+import { answerCompanyTurn, type CompanyTier, type HisCompany } from "../_shared/company_tiers.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
 import { asksForSensitivePaste, findUnrunActionClaim, sensitivePasteReply, unrunActionReply } from "../_shared/action_claims.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift, guardChatAnswer, EMPTY_ANSWER_SENTENCE } from "../_shared/egyptian_persona.ts";
@@ -1729,7 +1730,15 @@ async function handleRequest(req: Request): Promise<Response> {
     text = filterModelMentions(text, IDENTITY_ANSWER_TEXT).text;
     const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, null, text);
     await recordEvent(null, status, eventSummary);
-    const responseInfo = { ...info, user_metadata: userMetadata };
+    // A canned answer is labelled as one, and says which rule produced it. Without this a canned row
+    // carried no route at all, so a reader could not tell it from a turn that failed to record how it
+    // was answered - the same invisibility as a silent failure, wearing different clothes.
+    const responseInfo = {
+      ...info,
+      route: (info as Record<string, unknown>).route ?? "canned",
+      canned_by: eventSummary,
+      user_metadata: userMetadata,
+    };
     await finishAiRequest("completed", messageId, messageId ? null : text, responseInfo);
     if (streamRequested) return sseTextResponse(text, responseInfo, req, steps);
     return jsonResponse({ ...responseInfo, response: { choices: [{ message: { role: "assistant", content: text } }] } }, 200, req);
@@ -1809,11 +1818,27 @@ async function handleRequest(req: Request): Promise<Response> {
   // about the product. On 13 Dec «اعمل مسودة إيميل لنفسي عنوانها تجربة سولينا» was answered with the
   // app description in 0.7s because the draft subject contained the product name, so no tool was ever
   // offered. Detection already ran above; a connector request takes precedence over the blurb.
-  const productAnswer = !internalBrainCall && !detectedToolkitRequest && trustedAttachments.length === 0
+  //
+  // In this tree the product card answers one thing only: «إزاي أفعّل وضع الوكيل». That answer is a
+  // correction - there is no such button - so it stays where it is; the description of the products
+  // moved to the truth block, which is the one place that knows what they are called.
+  const agentModeAnswer = !internalBrainCall && !detectedToolkitRequest && trustedAttachments.length === 0
     ? getSulyProductAnswer(latestUserMessage)
     : null;
-  if (productAnswer) {
-    return respondDeterministically(productAnswer, { billing: null }, "verified_product_knowledge");
+  if (agentModeAnswer) {
+    return respondDeterministically(agentModeAnswer, { billing: null }, "agent_mode_answer");
+  }
+
+  // Company questions are answered from one place, and it is the one that knows whose company is
+  // whose: his company from his company record, Suly from the truth block, and a follow-up carrying
+  // the subject of the turn before it. This replaced the company card and the product card in
+  // identity_context.ts, which answered «الشركة بتاعتي اسمها ايه» with «Suly Technologies» and
+  // «سولينا من صنع مين» with رفيق's description.
+  const companyRecordAnswer = !internalBrainCall && trustedAttachments.length === 0 && !detectedToolkitRequest
+    ? await companyAnswerForTurn(supabase, user.id, conversationId, latestUserMessage)
+    : null;
+  if (companyRecordAnswer) {
+    return respondDeterministically(companyRecordAnswer, { billing: null }, "company_record");
   }
 
   // Same rule as the product card above: getIdentityAnswer falls through to productAnswer on a bare
@@ -7202,6 +7227,85 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     });
     return jsonResponse({ error: sentence, code: attemptStatus === "timeout" ? "model_timeout" : "stream_error", billing }, 502, req);
   }
+}
+
+
+/**
+ * The company answer for one turn, from his own record.
+ *
+ * His company comes from `companies`, Suly's from the truth block, and a follow-up («تفاصيل اكتر»)
+ * inherits the subject of the previous user message. Returns null when the turn is not a company
+ * question at all, which is the signal for the rest of the answer path to carry on untouched.
+ */
+async function companyAnswerForTurn(
+  supabase: { from: (table: string) => unknown },
+  userId: string,
+  conversationId: string | null,
+  text: string,
+): Promise<string | null> {
+  const client = supabase as {
+    from: (table: string) => {
+      select: (columns: string) => {
+        eq: (column: string, value: unknown) => {
+          order: (column: string, options?: { ascending?: boolean }) => {
+            limit: (count: number) => Promise<{ data: Array<Record<string, unknown>> | null }>;
+          };
+        };
+      };
+    };
+  };
+  const { data: rows } = await client
+    .from("companies")
+    .select("name, field, roster")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: true })
+    .limit(1);
+  const row = rows?.[0] ?? null;
+  let company: HisCompany | null = null;
+  if (row) {
+    const roster = (row.roster ?? {}) as Record<string, unknown>;
+    const departments = Array.isArray(roster.departments)
+      ? (roster.departments as Array<Record<string, unknown>>).map((entry) => String(entry.name ?? "")).filter(Boolean)
+      : [];
+    const employees = Array.isArray(roster.employees)
+      ? (roster.employees as Array<Record<string, unknown>>).map((entry) => String(entry.name ?? "")).filter(Boolean)
+      : [];
+    const person = (key: string): string | undefined => {
+      const entry = roster[key] as Record<string, unknown> | undefined;
+      return entry && typeof entry.name === "string" ? entry.name : undefined;
+    };
+    company = {
+      name: String(row.name ?? ""),
+      field: String(row.field ?? ""),
+      departments,
+      manager: person("manager"),
+      coordinator: person("coordinator"),
+      reviewer: person("reviewer"),
+      employees,
+    };
+  }
+
+  // The subject of the previous turn, so «تفاصيل اكتر» has something to be about. A turn with no
+  // conversation has no previous message, so the lookup is skipped rather than handed an empty string
+  // that would match nothing anyway and hide the difference between the two cases.
+  let previousTier: CompanyTier | null = null;
+  const previous = conversationId
+    ? (await client
+      .from("suly_messages")
+      .select("content")
+      .eq("conversation_id", conversationId)
+      .order("created_at", { ascending: false })
+      .limit(4)).data
+    : null;
+  for (const entry of previous ?? []) {
+    const content = typeof entry.content === "string" ? entry.content : "";
+    if (!content || content === text) continue;
+    const { tier } = answerCompanyTurn(content, company, null);
+    if (tier) { previousTier = tier; break; }
+  }
+
+  const { answer } = answerCompanyTurn(text, company, previousTier);
+  return answer;
 }
 
 Deno.serve(async (req: Request) => {

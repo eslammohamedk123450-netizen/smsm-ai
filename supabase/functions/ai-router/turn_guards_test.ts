@@ -164,7 +164,7 @@ Deno.test("wiring: a connector request is not swallowed by the product descripti
   const text = await source();
   const product = text.indexOf("getSulyProductAnswer(latestUserMessage)");
   check(product > 0, "the product answer moved; this test can no longer see it");
-  const gate = text.slice(text.lastIndexOf("const productAnswer", product), product);
+  const gate = text.slice(text.lastIndexOf("const agentModeAnswer", product), product);
   check(
     gate.includes("!detectedToolkitRequest"),
     "a message asking for a connector action is answered with the product description instead of being run",

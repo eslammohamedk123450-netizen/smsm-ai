@@ -114,14 +114,16 @@ export function getIdentityAnswer(text: string, namedAnswer?: string | null): st
   if (/(?:مين\s+(?:اللي\s+)?(?:عملك|طورك|عامل\s+سولينا|صنعك)|من\s+صنع|مين\s+صاحبك)/u.test(normalized)) return CREATOR_ANSWER;
   if (/^(?:ابعتلي|اديني|هاتلي|عايز|ممكن)?\s*(?:لينك|رابط|عنوان)?\s*(?:الموقع|موقعكم|site|website|link)/iu.test(normalized)) return SITE_ANSWER;
   // A product question is answered from the card, but the agent-mode questions belong to their own
-  // route below, and a bare mention of the app's own name is not a question about the product.
+  // route above, and a bare mention of the app's own name is not a question about the product.
   if (!/(?:وضع\s+الوكيل|الوكيل|agent\s*mode)/iu.test(comparable)) {
     const product = productAnswer(normalized);
     if (product) return product;
   }
-  const mentionsCompany = /(?:suly[-\s]?technologies|الشرك(?:ة|ه)|شركة)/iu.test(comparable);
-  const asksAboutCompany = /(?:كلمني|حدثني|احكي|خبرني|عرفني|ما\s+هي|ماهي|ماذا|ايه|ايش|مين|من|مؤسس|تعمل|بتعمل|تقدم|بتقدم|نشأت|تأسست|لماذا|ليه|what|tell|who|founder|does|do)/iu.test(comparable);
-  if (mentionsCompany && asksAboutCompany) return COMPANY_ANSWER;
+  // A question about a COMPANY is not answered here any more. It belongs to `_shared/company_tiers.ts`,
+  // which reads his company record for his company and the truth block for Suly - one source per
+  // question. This card kept answering «الشركة بتاعتي اسمها ايه» with «Suly Technologies», which is how
+  // she told him his own company was called Suly. What stays here are the questions about her and about
+  // the products themselves, which the card still knows correctly.
   return null;
 }
 
