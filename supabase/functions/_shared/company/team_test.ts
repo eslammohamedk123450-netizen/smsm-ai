@@ -41,10 +41,17 @@ Deno.test("the manager and the reviewer own no part of the work", () => {
     assert(slot.slotKey.startsWith("dept:"), `a non-department owns a part: ${slot.slotKey}`);
   }
   validateDivision(team, slots);
+  // Officers are not members at all: the manager routes before any call is spent and the reviewer
+  // reads the joined deliverable afterwards, so neither can author a part. `TeamMemberRole` only
+  // admits "coordinator" and "specialist", so the check names the one officer role the type can
+  // hold and every member's identity, which is how a division row is keyed.
   assert(
-    !team.members.some((member) => member.role === "reviewer" || member.role === "coordinator"),
-    "an officer was put in the division, so the reviewer could be checking its own work",
+    !team.members.some((member) => member.role === "coordinator"),
+    "the coordinator was put in the division, so it could be checking work it took part in",
   );
+  for (const member of team.members) {
+    assert(member.id.startsWith("dept:"), `an officer was put in the division: ${member.id}`);
+  }
 });
 
 Deno.test("a department can never be handed a tool the company does not have", () => {

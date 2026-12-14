@@ -96,8 +96,9 @@ Deno.test("a desk that proposes real values closes the task done, in its own wor
   });
   const settled = applyTaskToDaybook({ order, assignments: rows, task: closed, at: "2026-12-14T01:10:20.000Z" });
   const assignment = settled.assignments.find((row) => row.departmentKey === priceRoute.departmentKeys[0]);
-  assert(assignment?.did.includes("120"), "the day book's did lost the work");
-  assert(!/\[[^\]]+\]/.test(assignment!.did), "the day book's did carries a blank");
+  assert(assignment, "the day book has no row for the desk that worked");
+  assert(assignment.did.includes("120"), "the day book's did lost the work");
+  assert(!/\[[^\]]+\]/.test(assignment.did), "the day book's did carries a blank");
 });
 
 Deno.test("a task is not closed while a department is still running", () => {

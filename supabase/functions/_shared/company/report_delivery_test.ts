@@ -97,11 +97,13 @@ const company: Company = {
   id: "company-1",
   name: "بيت القهوة",
   field: "كافيه ومحمصة",
+  sector: "food",
   createdAt: "2026-12-13T06:00:00.000Z",
-  manager: { role: "manager", name: "ماهر", departmentKey: "admin", job: "", tools: [] } as unknown as Company["manager"],
-  reviewer: { role: "reviewer", name: "ليلى", departmentKey: "admin", job: "", tools: [] } as unknown as Company["reviewer"],
+  manager: { name: "ماهر", owns: "بيوزع الشغل على الأقسام.", persona: "ماهر، مدير بيت القهوة." },
+  reviewer: { name: "ليلى", owns: "بتقرأ التسليم قبل ما يوصله.", persona: "ليلى، المراجعة في بيت القهوة." },
+  coordinator: { name: "سيف", owns: "بيمنع إن اتنين يكتبوا نفس الحاجة.", persona: "سيف، المنسق في بيت القهوة." },
   departments: [],
-} as Company;
+};
 
 function report(overrides: Partial<DailyReport> = {}): DailyReport {
   return {

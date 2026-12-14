@@ -29,6 +29,8 @@ export type OrderRow = {
   objective: string;
   /** The manager's instruction in his words: why this desk, or why he took it. */
   managerNote: string;
+  /** The reviewer's line when she approved it. Null while it is open or when she held it. */
+  reviewLine: string | null;
   status: OrderStatus;
   createdAt: string;
   closedAt: string | null;
@@ -50,8 +52,16 @@ export type AssignmentRow = {
   /** What it actually did: its part of the deliverable. */
   did: string;
   status: DeskStatus;
-  /** The reviewer's line, when the work was held. */
+  /** The reviewer's line, when the work was held. Refusals only, by design. */
   reviewNote: string | null;
+  /**
+   * The reviewer's line when she approved it.
+   *
+   * `reviewNote` only ever holds a refusal, so an approved order had no verdict anywhere on a
+   * screen: on 14 Dec an order she approved printed nothing under the reviewer line and read as a
+   * hole. This is that line, and it is null unless she approved.
+   */
+  reviewLine: string | null;
   /** The findings the reviewer raised. Empty means he refused without naming anything. */
   reviewCodes: string[];
   startedAt: string | null;
@@ -65,6 +75,8 @@ export type DayOrder = {
   id: string;
   objective: string;
   managerNote: string;
+  /** The reviewer's line when she approved the order, else null. */
+  reviewLine: string | null;
   status: OrderStatus;
   createdAt: string;
   /** The clock time he reads next to the order, in Cairo. */
@@ -146,6 +158,7 @@ export function orderFromTask(input: {
     managerNote: task.route.triage
       ? `${company.manager.name} خدها: ${task.route.reason}`
       : `${company.manager.name}: ${task.route.reason}`,
+    reviewLine: null,
     status: task.status as OrderStatus,
     createdAt: input.at,
     closedAt: isTerminal(task.status as OrderStatus) ? input.at : null,
@@ -181,6 +194,7 @@ export function assignmentsFromTask(input: {
       did: "",
       status: "queued" as DeskStatus,
       reviewNote: null,
+      reviewLine: null,
       reviewCodes: [],
       startedAt: null,
       finishedAt: null,
@@ -214,9 +228,11 @@ export function applyTaskToDaybook(input: {
   at: string;
 }): { order: OrderRow; assignments: AssignmentRow[] } {
   const { task } = input;
+  const approved = task.review?.verdict === "approve";
   const order: OrderRow = {
     ...input.order,
     status: task.status as OrderStatus,
+    reviewLine: approved ? (task.review?.line ?? input.order.reviewLine) : null,
     closedAt: isTerminal(task.status as OrderStatus) ? input.at : null,
   };
 
@@ -241,6 +257,7 @@ export function applyTaskToDaybook(input: {
       // done: the row has to agree with the order above it.
       status: held && work.status === "completed" ? "held" : deskStatusOf(work.status),
       reviewNote: held ? (task.review?.findings[0]?.note ?? task.review?.line ?? null) : null,
+      reviewLine: approved ? (task.review?.line ?? null) : null,
       reviewCodes: held ? (task.review?.findings ?? []).map((finding) => finding.code) : [],
       startedAt: started,
       finishedAt: finished,
@@ -262,6 +279,7 @@ export function buildDayView(input: {
     id: order.id,
     objective: order.objective,
     managerNote: order.managerNote,
+    reviewLine: order.reviewLine,
     status: order.status,
     createdAt: order.createdAt,
     time: timeInCairo(order.createdAt),

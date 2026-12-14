@@ -310,6 +310,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
 .co-text{font-size:11.5px;line-height:1.85;margin:0;white-space:pre-wrap;word-break:break-word}
 .co-more summary{font-size:10px;color:var(--chev);cursor:pointer;margin-top:2px}
 .co-review{font-size:11px;color:#8A5316;line-height:1.7;margin:7px 0 0}
+.co-approved{font-size:11px;color:#2F7A45;line-height:1.7;margin:7px 0 0}
 .co-idle{font-size:11px;color:var(--ink2);line-height:1.7;margin:11px 0 0}
 .co-hire-form{display:grid;grid-template-columns:1fr 78px;gap:8px;margin-top:10px}
 .co-hire-suggestions{margin-top:12px;border-top:1px solid var(--line);padding-top:11px}
@@ -1070,6 +1071,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
               + longText('نظّم', today.row.organised)
               + longText('عمل', today.row.did)
               + (today.row.reviewNote ? '<p class="co-review">' + esc(today.row.reviewNote) + '</p>' : '')
+              + (today.row.reviewLine ? '<p class="co-approved">' + esc(today.row.reviewLine) + '</p>' : '')
               + (today.row.durationMs != null ? '<p class="co-dur">' + esc(durationText(today.row.durationMs)) + '</p>' : '')
             : '<p class="co-idle">مفيش شغل للقسم ده النهاردة.</p>')
         + '<h4 class="of-h4">الفريق</h4>'
@@ -1133,6 +1135,7 @@ main#root{direction:rtl;text-align:right;padding:6px var(--pad) 0}
                         + ' — <span class="s-' + word.cls + '">' + esc(word.label) + '</span></p>'
                         + (desk.did ? '<p class="co-text of-clamp">' + esc(desk.did) + '</p>' : '');
                     }).join('')
+                  + (order.reviewLine ? '<p class="co-approved">' + esc(order.reviewLine) + '</p>' : '')
                   + '</div>';
               }).join('')
             : '<p class="co-idle">مفيش أمر النهاردة.</p>');

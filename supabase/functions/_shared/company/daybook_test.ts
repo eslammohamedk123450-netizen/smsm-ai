@@ -159,6 +159,40 @@ Deno.test("a desk that never answered is not given work it did not do", () => {
   assert(closed.assignments[0].status === "queued", "a silent desk was reported as done");
 });
 
+Deno.test("an approved order carries her line, on the order and on the desk", () => {
+  // 14 Dec: ليلى approved task_ee8e2c0c and the day book had nowhere to put her line, because
+  // reviewNote only ever holds a refusal. An approval is a verdict too, and it is what he reads.
+  const approved = task();
+  const order = orderFromTask({ task: approved, company, userId: "user-1", at: "2026-12-13T19:00:00.000Z" });
+  const rows = assignmentsFromTask({ task: approved, company, userId: "user-1", briefFor: () => "بريف", at: "2026-12-13T19:00:00.000Z" });
+  const closed = applyTaskToDaybook({ order, assignments: rows, task: approved, at: "2026-12-13T19:00:30.000Z" });
+  assert(closed.order.reviewLine === "ليلى قريت التسليم.", `the order lost her line: ${closed.order.reviewLine}`);
+  assert(closed.assignments[0].reviewLine === "ليلى قريت التسليم.", "the desk row lost her line");
+  assert(closed.assignments[0].reviewNote === null, "an approval was written into the refusal column");
+
+  const view = buildDayView({
+    day: "2026-12-13",
+    orders: [closed.order],
+    assignments: closed.assignments,
+    departments: company.departments.map((d) => ({ key: d.key, name: d.name })),
+  });
+  assert(view.orders[0].reviewLine === "ليلى قريت التسليم.", "the day view lost her line");
+  assert(view.orders[0].desks[0].reviewLine === "ليلى قريت التسليم.", "the day view lost her line on the desk");
+});
+
+Deno.test("a held order carries her reason and no approval line", () => {
+  const held = task({
+    status: "held",
+    review: { verdict: "revise", findings: [{ code: "missing_price", note: "الطلب فيه سعر والتسليم مفيهوش رقم." }], line: "ليلى وقفت التسليم." },
+  });
+  const order = orderFromTask({ task: held, company, userId: "user-1", at: "2026-12-13T19:00:00.000Z" });
+  const rows = assignmentsFromTask({ task: held, company, userId: "user-1", briefFor: () => "بريف", at: "2026-12-13T19:00:00.000Z" });
+  const closed = applyTaskToDaybook({ order, assignments: rows, task: held, at: "2026-12-13T19:00:30.000Z" });
+  assert(closed.assignments[0].reviewNote === "الطلب فيه سعر والتسليم مفيهوش رقم.", "the refusal note is missing");
+  assert(closed.assignments[0].reviewLine === null, "a refusal was written into the approval column");
+  assert(closed.order.reviewLine === null, "a refused order carries an approval line");
+});
+
 Deno.test("the whole day reads as one line, then the orders, then the desks that did nothing", () => {
   const order = orderFromTask({ task: task(), company, userId: "user-1", at: "2026-12-13T19:00:00.000Z" });
   const rows = applyTaskToDaybook({

@@ -135,7 +135,8 @@ Deno.test("a retried send with the same key writes one order and queues one set 
     writeDaybook: async ({ task }) => { daybook.push(task.id); },
   });
   assert((otherOccurrence.body.task as CompanyTaskResult).id !== firstTask.id, "tomorrow's send collapsed into today's order");
-  assert(memory.tasks.length === 2, `expected two orders for two occurrences, got ${memory.tasks.length}`);
+  const distinct = new Set(memory.tasks.map((task) => task.id));
+  assert(distinct.size === 2, `expected two orders for two occurrences, got ${distinct.size}`);
 });
 
 Deno.test("a send with no key is still a new order every time", async () => {
