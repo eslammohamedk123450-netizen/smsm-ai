@@ -9,8 +9,32 @@
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+
+const HOME = process.env.HOME ?? "";
+const TOKENS = {
+  telegram: join(HOME, ".vault/smsm-ai-telegram-bot-token-33996f/password"),
+  supabase: join(HOME, ".vault/supabase-personal-access-token-instinct-auth-config-f62038/password"),
+};
+const PROJECT = "razvryvazmqvvqkzetuo";
+
+async function token(kind) {
+  try { return (await readFile(TOKENS[kind], "utf8")).trim(); } catch { return ""; }
+}
+
+function run(command, args, cwd, timeoutMs) {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { cwd });
+    let text = "";
+    const collect = (chunk) => { text += chunk.toString(); };
+    child.stdout.on("data", collect);
+    child.stderr.on("data", collect);
+    const kill = setTimeout(() => { child.kill("SIGKILL"); resolve({ text, timedOut: true }); }, timeoutMs);
+    child.on("exit", (code) => { clearTimeout(kill); resolve({ text, code }); });
+  });
+}
 
 const SITE = "https://solina.suly.cloud";
 const RAW = "https://raw.githubusercontent.com/eslammohamedk123450-netizen/smsm-ai/release/v1/bridge";
@@ -116,6 +140,85 @@ const probes = [
       return { ok: found.length > 0, detail: found.length ? found.join(", ") : "no desktop packaging in the repo", reportOnly: true };
     },
   },
+  {
+    id: "A1",
+    name: "the Telegram door is alive and wired",
+    async run() {
+      const bot = await token("telegram");
+      if (!bot) return { ok: false, skip: true, detail: "no bot token available to this office" };
+      const me = await (await fetch(`https://api.telegram.org/bot${bot}/getMe`)).json().catch(() => ({}));
+      const hook = await (await fetch(`https://api.telegram.org/bot${bot}/getWebhookInfo`)).json().catch(() => ({}));
+      const ok = me?.ok === true && Boolean(hook?.result?.url) && !hook?.result?.last_error_message;
+      return {
+        ok,
+        detail: ok
+          ? `@${me.result.username} alive, webhook ${hook.result.pending_update_count} pending, no last error`
+          : JSON.stringify({ me, hook }).slice(0, 300),
+      };
+    },
+  },
+  {
+    id: "E1-deploy",
+    name: "every deployed function is ACTIVE",
+    async run() {
+      const pat = await token("supabase");
+      if (!pat) return { ok: false, skip: true, detail: "no management token available to this office" };
+      const res = await fetch(`https://api.supabase.com/v1/projects/${PROJECT}/functions`, {
+        headers: { Authorization: `Bearer ${pat}` },
+      });
+      if (!res.ok) return { ok: false, detail: `management API ${res.status}` };
+      const list = await res.json();
+      const down = list.filter((fn) => fn.status !== "ACTIVE").map((fn) => `${fn.slug}:${fn.status}`);
+      const router = list.find((fn) => fn.slug === "ai-router");
+      return {
+        ok: down.length === 0,
+        detail: down.length ? down.join(", ") : `${list.length} functions ACTIVE, ai-router v${router?.version}`,
+      };
+    },
+  },
+  {
+    id: "C1-policy",
+    name: "the bridge asks before it changes anything, and refuses outside its folders",
+    async run() {
+      const { classify, loadPolicy, DEFAULT_POLICY, execute } = await import(join(REPO, "bridge", "lib", "exec.mjs"));
+      const policy = loadPolicy(DEFAULT_POLICY);
+      const expect = [
+        ["shell.run", { command: "ls" }, "approval"],
+        ["fs.write", { path: "/tmp/x", content: "x" }, "approval"],
+        ["fs.read", { path: "/home/x/.env" }, "approval"],
+        ["fs.read", { path: "/home/x/notes.txt" }, "auto"],
+      ];
+      const wrong = [];
+      for (const [action, args, want] of expect) {
+        const got = classify(action, args, policy).decision;
+        if (got !== want) wrong.push(`${action} ${args.path ?? args.command}: ${got} not ${want}`);
+      }
+      const outside = await execute("fs.read", { path: "/etc/passwd" }, policy);
+      if (outside?.status !== "error") wrong.push("a read outside the allowed folders was not refused");
+      const classifiedOutside = classify("fs.read", { path: "/etc/passwd" }, policy).decision;
+      return {
+        ok: wrong.length === 0,
+        detail: wrong.length
+          ? wrong.join("; ")
+          : `approval rules hold; outside read refused (classify still says ${classifiedOutside} — known defect, C1)`,
+      };
+    },
+  },
+  {
+    id: "C1-tests",
+    name: "the bridge's own tests still pass",
+    async run() {
+      const { text, code } = await run(
+        process.execPath,
+        ["--test", "test/approval-expiry.test.mjs", "test/pair-name.test.mjs"],
+        join(REPO, "bridge"),
+        120000,
+      );
+      const pass = text.match(/# pass (\d+)/)?.[1];
+      const fail = text.match(/# fail (\d+)/)?.[1];
+      return { ok: code === 0, detail: `pass ${pass ?? "?"}, fail ${fail ?? "?"}` };
+    },
+  },
 ];
 
 const results = [];
@@ -136,11 +239,11 @@ if (process.argv.includes("--json")) {
   const pad = (value, width) => String(value).padEnd(width);
   console.log(`sweep ${new Date().toISOString()}`);
   for (const r of results) {
-    const mark = r.reportOnly ? (r.ok ? "PRESENT" : "ABSENT ") : (r.ok ? "PASS   " : "FAIL   ");
+    const mark = r.skip ? "SKIP   " : r.reportOnly ? (r.ok ? "PRESENT" : "ABSENT ") : (r.ok ? "PASS   " : "FAIL   ");
     console.log(`${mark} ${pad(r.id, 7)} ${r.name} — ${r.detail} (${r.ms}ms)`);
   }
-  const failed = results.filter((r) => !r.ok && !r.reportOnly);
+  const failed = results.filter((r) => !r.ok && !r.reportOnly && !r.skip);
   console.log(failed.length ? `\n${failed.length} probe(s) failed` : "\nall probes passed");
 }
 
-process.exit(results.some((r) => !r.ok && !r.reportOnly) ? 1 : 0);
+process.exit(results.some((r) => !r.ok && !r.reportOnly && !r.skip) ? 1 : 0);
