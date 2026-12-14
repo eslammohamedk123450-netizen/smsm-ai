@@ -195,7 +195,7 @@ jobs:
           echo "===== type errors and errors, full text ====="
           grep -E "^TS[0-9]+|^error:" /tmp/whole-tree.log || echo "none"
           echo "===== test count ====="
-          grep -cE "^running [0-9]+ tests" /tmp/whole-tree.log || echo 0
+          grep -oE "[0-9]+ passed" /tmp/whole-tree.log | tail -1 || echo "no count line: the run did not get that far"
           exit $status
 
   edge-function-typecheck:

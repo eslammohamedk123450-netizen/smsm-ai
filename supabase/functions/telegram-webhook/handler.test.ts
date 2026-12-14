@@ -269,6 +269,73 @@ function makeHarness(options: {
   };
 }
 
+// The webhook answers Telegram 200 before it does the work, so a throw after that has no reply of
+// its own. These three are the guard's proof: one speaks when nothing was said, one stays quiet when
+// the answer is already delivered, and one proves the flag is per update rather than per chat.
+
+Deno.test("a failure before anything was said gets one sentence in the chat", async () => {
+  const harness = makeHarness();
+  await harness.store.saveLink({
+    telegramUserId: TELEGRAM_USER_ID,
+    userId: USER_ID,
+    userEmail: "qa@smsm-ai.example",
+    telegramUsername: null,
+    telegramFirstName: null,
+    linkedAt: new Date(harness.now()).toISOString(),
+  });
+  harness.store.getLink = () => Promise.reject(new Error("the store is down"));
+
+  await harness.webhook(telegramUpdate({ text: "ازيك" }));
+
+  assertEquals(harness.telegram.sent.length, 1, "exactly one message, not zero and not two");
+  assertEquals(harness.telegram.sent[0].text, copy.failureLine());
+});
+
+Deno.test("a failure after the answer was delivered says nothing more", async () => {
+  const harness = makeHarness();
+  await harness.store.saveLink({
+    telegramUserId: TELEGRAM_USER_ID,
+    userId: USER_ID,
+    userEmail: "qa@smsm-ai.example",
+    telegramUsername: null,
+    telegramFirstName: null,
+    linkedAt: new Date(harness.now()).toISOString(),
+  });
+  // The answer lands, then the spoken copy fails: he has his answer, so a second bubble would turn a
+  // small failure into a visible one.
+  await harness.store.setVoiceMode(CHAT_ID, TELEGRAM_USER_ID, true);
+  harness.telegram.sendVoice = () => Promise.reject(new Error("voice send failed"));
+
+  await harness.webhook(telegramUpdate({ text: "ازيك" }));
+
+  const texts = harness.telegram.sent.map((message) => message.text);
+  assert(!texts.includes(copy.failureLine()), "the failure line must not follow a delivered answer");
+  assertEquals(harness.telegram.sent.length, 1, "only the answer itself");
+});
+
+Deno.test("a chat that answered before still hears about a later failure", async () => {
+  const harness = makeHarness();
+  await harness.store.saveLink({
+    telegramUserId: TELEGRAM_USER_ID,
+    userId: USER_ID,
+    userEmail: "qa@smsm-ai.example",
+    telegramUsername: null,
+    telegramFirstName: null,
+    linkedAt: new Date(harness.now()).toISOString(),
+  });
+
+  await harness.webhook(telegramUpdate({ text: "ازيك", updateId: 9001 }));
+  assertEquals(harness.telegram.sent.length, 1, "the first turn answers");
+
+  // Same chat, a later update that dies before it says anything. If the flag were per chat rather
+  // than per update, this silence would come straight back.
+  harness.store.getLink = () => Promise.reject(new Error("the store is down"));
+  await harness.webhook(telegramUpdate({ text: "عاملة ايه", updateId: 9002 }));
+
+  assertEquals(harness.telegram.sent.length, 2, "the second turn speaks");
+  assertEquals(harness.telegram.sent[1].text, copy.failureLine());
+});
+
 Deno.test("without a bot token the endpoint still answers, and says so", async () => {
   const harness = makeHarness({ botToken: null });
   const response = await harness.handler(
