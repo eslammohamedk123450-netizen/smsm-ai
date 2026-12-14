@@ -151,3 +151,40 @@ Deno.test("tiers match the tool slugs: read skills use read tools, the rest use 
   }
   assertEquals(GMAIL_SKILLS.filter((s) => s.tier === "send").map((s) => s.id), ["gmail.send_message"]);
 });
+
+Deno.test("a sentence is refused as a Gmail query instead of being sent to the vendor", async () => {
+  const result = await runGmailSkill(
+    "gmail.search",
+    { query: "what was my last email and who from in my inbox" },
+    { userId: "00000000-0000-0000-0000-000000000001", execute: async () => ({ ok: true, data: {} }) },
+  );
+  if (result.ok) throw new Error("a natural-language question was sent through as a search query");
+  if (result.refused !== "query_is_a_sentence") throw new Error(`wrong refusal: ${result.refused}`);
+  const real = await runGmailSkill(
+    "gmail.search",
+    { query: "from:ahmed newer_than:7d" },
+    { userId: "00000000-0000-0000-0000-000000000001", execute: async () => ({ ok: true, data: { messages: [] } }) },
+  );
+  if (!real.ok && real.refused === "query_is_a_sentence") throw new Error("a real Gmail query was refused as a sentence");
+});
+
+Deno.test("a failed Gmail call leaves a row we can read later", async () => {
+  // The connector path recorded its failures and the skill path recorded nothing, so a failing skill
+  // was invisible unless someone read the turn's step detail. The recorder is handed in by the
+  // family, which owns the database client; the runner only names the failure.
+  const recorded: Array<{ slug: string; reason: string }> = [];
+  const result = await runGmailSkill(
+    "gmail.search",
+    { query: "from:ahmed newer_than:7d" },
+    {
+      userId: "00000000-0000-0000-0000-000000000001",
+      execute: async () => ({ ok: false, error: "tool_did_not_confirm_success" }),
+      recordFailure: async (slug, reason) => { recorded.push({ slug, reason }); },
+    },
+  );
+  if (result.ok) throw new Error("a failed tool call was reported as a success");
+  if (result.refused !== "tool_failed") throw new Error(`wrong refusal: ${result.refused}`);
+  if (recorded.length !== 1) throw new Error(`expected one recorded failure, got ${recorded.length}`);
+  if (recorded[0].slug !== "GMAIL_FETCH_EMAILS") throw new Error(`wrong slug: ${recorded[0].slug}`);
+  if (!recorded[0].reason.includes("tool_did_not_confirm_success")) throw new Error(`wrong reason: ${recorded[0].reason}`);
+});

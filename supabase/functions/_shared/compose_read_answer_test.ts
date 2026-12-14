@@ -37,7 +37,9 @@ Deno.test("the answer is Telegram formatting, not literal asterisks", () => {
 });
 
 Deno.test("the body is read out, and its links are not", () => {
-  const answer = composeConnectorReadAnswer("gmail", "اخر بريد من جميل", inbox(2)) ?? "";
+  // «اخر ايميلين» is two messages. The question's own count decides how many are read out, so this
+  // fixture asks for two instead of leaning on the old default of ten.
+  const answer = composeConnectorReadAnswer("gmail", "اخر ايميلين من جميل", inbox(2)) ?? "";
   assert(answer.includes("Innovation Guide"), "the body of the first message is quoted");
   assert(answer.includes("newsletter reviews the most recent launches"), "and so is the second");
   assert(!answer.includes("http"), "tracking links are not part of what the message says");

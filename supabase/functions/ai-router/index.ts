@@ -6202,8 +6202,15 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // mail question, withheldBy was set, and this block skipped — so the person got the withheld
     // sentence for a read whose rows were sitting right there. A rejection of the model's words says
     // nothing about the rows.
-    if (connectorReadCompleted && connectorReadAnswer && !operationalReply) {
-      content = connectorReadAnswer;
+    // A turn that ended failed keeps its failure. This block used to run whatever the loop's status
+    // was: the read landed, a later tool failed, and the answer was the earlier composed text with
+    // `withheldBy` and `agentFailureReason` cleared - a failed read shipped as a confident answer, and
+    // the reason erased from the envelope so nothing downstream could catch it (14 Dec, English turn).
+    // The composed answer is a value, not a flag: null means there is nothing to serve, and then the
+    // turn keeps whatever it already had (the failure sentence, or the loop's own answer).
+    const composedRead = connectorReadCompleted && !operationalReply ? connectorReadAnswer : null;
+    if (composedRead && loopResult.status !== "failed") {
+      content = composedRead;
       servedFromConnectorRows = true;
       withheldBy = null;
       agentFailureReason = null;
@@ -7286,6 +7293,12 @@ function connectorReadLanded(tool: string, result: unknown): boolean {
   // Who the account is, or whether it is connected, is not a read of the person's data: hiding the
   // real read tools after it is how «هات آخر ريبو ليا» lost its search tool right after whoami.
   if (/(?:whoami|status|connect)/i.test(tool)) return false;
+  // The connector's own result shape: `{status:"executed", toolkit, tool, result}`. This branch was
+  // missing, so a connector read never set the flag, the surface shrink and the repeat-read refusal
+  // were written and never once fired, and on 14 Dec the English turn read the same mailbox a second
+  // time through gmail.search, failed twice, and answered from the older read as if it were fresh.
+  const executed = result as { status?: string; result?: unknown } | null;
+  if (executed?.status === "executed" && hasVerifiableComposioReadResult(executed.result)) return true;
   const record = result as { data?: { records?: unknown; messages?: unknown; threads?: unknown }; result?: { records?: unknown }; ok?: boolean } | null;
   const records = record?.data?.records ?? record?.result?.records;
   if (Array.isArray(records)) return records.length > 0;

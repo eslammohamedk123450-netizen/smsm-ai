@@ -204,7 +204,22 @@ export const GMAIL_SKILL_SPECS: SkillSpec[] = [
     } catch {
       return fail("ربط جيميل غير مهيأ على الخادم الآن. لم يتم أي شيء.", "composio_unavailable");
     }
-    const out = await runGmailSkill(skill.id, input, { userId: ctx.userId, execute, approval: ctx.approval, log: ctx.log });
+    const out = await runGmailSkill(skill.id, input, {
+      userId: ctx.userId,
+      execute,
+      approval: ctx.approval,
+      log: ctx.log,
+      // The same row the connector path writes, so a failing Gmail skill leaves a trace we can read.
+      recordFailure: async (toolSlug: string, reason: string) => {
+        await ctx.supabase.rpc("suly_record_connector_failure", {
+          p_fingerprint: `gmail|${toolSlug}|0|${reason}`.slice(0, 300),
+          p_toolkit: "gmail",
+          p_call: toolSlug,
+          p_status: null,
+          p_reason: reason,
+        });
+      },
+    });
     // A send cannot run without an approval, and the approval is a card. The card is built from the
     // draft this turn recorded when it wrote it, never from a provider read: an unapproved request
     // must not reach Gmail at all, and that is what makes the refusal honest when the connection is

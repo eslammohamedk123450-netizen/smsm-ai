@@ -30,3 +30,23 @@ Deno.test("a composed answer carries neither the review note nor the truncation 
   assert(SOURCE.includes("reviewUnavailable: reviewUnavailable && withheldBy === null && !answerIsTheRows"), "the review note is off for the rows");
   assert(SOURCE.includes("truncated: evidenceTruncated && !servedFromConnectorRows && !answerIsTheRows"), "and so is the truncation note");
 });
+
+Deno.test("a connector read that landed counts as the mailbox read", () => {
+  assert(
+    SOURCE.includes('if (executed?.status === "executed" && hasVerifiableComposioReadResult(executed.result)) return true;'),
+    "the connector's own result shape must set the flag, or the same mailbox is read twice",
+  );
+});
+
+Deno.test("a failed turn never ships a composed read, and never clears the failure", () => {
+  assert(
+    SOURCE.includes("const composedRead = connectorReadCompleted && !operationalReply ? connectorReadAnswer : null;"),
+    "the composed read is a value, so null means there is nothing to serve",
+  );
+  assert(SOURCE.includes("if (composedRead && loopResult.status !== \"failed\") {"), "a failed turn does not serve it");
+  // The clears stay, but only inside the guarded block: on a completed turn they are correct, and on a
+  // failed one the block does not run at all.
+  const guardAt = SOURCE.indexOf('if (composedRead && loopResult.status !== "failed") {');
+  const clearsAt = SOURCE.indexOf("agentFailureReason = null", guardAt);
+  assert(clearsAt > guardAt && clearsAt - guardAt < 400, "the clears are inside the guarded block, not before it");
+});

@@ -824,7 +824,10 @@ function requestedGmailResultLimit(request: string): number {
   if (!parsed && /(?:إيميلين|ايميلين|رسالتين|ايميلتين|إيميلتين)/u.test(normalized)) return 2;
   // The dual form carries its number inside the word: «هات آخر إيميلين» is two, not one.
   if (!parsed && /(?:إيميلين|ايميلين|رسالتين|ايميلتين|إيميلتين)/u.test(normalized)) return 2;
-  if (!parsed && /\bemail\b|\bmessage\b|إيميل(?!ات)|ايميل(?!ات)|رسالة(?!s)/iu.test(normalized)) return 1;
+  // «بريد» is how he says one message («آخر بريد إلكتروني جالي»), and it was not in this list, so his
+  // question asked the vendor for ten messages, listed ten, and then said it had only read part of
+  // the result. The noun covers «بريدي» and «البريد».
+  if (!parsed && /\bemail\b|\bmessage\b|إيميل(?!ات)|ايميل(?!ات)|رسالة(?!s)|بريد(?!ات)/iu.test(normalized)) return 1;
   return Math.max(1, Math.min(50, Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 10));
 }
 

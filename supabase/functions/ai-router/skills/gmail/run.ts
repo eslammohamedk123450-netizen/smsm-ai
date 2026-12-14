@@ -35,6 +35,12 @@ function validate(id: string, input: Record<string, unknown>): string | null {
   if (extra) return extra;
   const name = String(input.file_name ?? "");
   if (name && /[\\/]|\.\./.test(name)) return "bad_file_name";
+  if (id === "gmail.search") {
+    // Gmail search syntax is operators and words, never a question. A query with no operator and more
+    // than six words is the person's sentence, and the vendor refuses it.
+    const query = String(input.query ?? "").trim();
+    if (query && !/[:"]/u.test(query) && query.split(/\s+/u).length > 6) return "query_is_a_sentence";
+  }
   return null;
 }
 
@@ -69,6 +75,13 @@ export async function runGmailSkill(id: string, input: Record<string, unknown>, 
   if (!ctx.userId) return refuse("No signed-in user for this turn.", "no_user");
 
   const problem = validate(id, input);
+  // A sentence is not a Gmail query. The connector path builds its own query and asks for the newest
+  // message; a model-authored sentence goes to the vendor verbatim and comes back refused (14 Dec,
+  // English turn: gmail.search failed twice on the same question the connector had already answered).
+  // Refusing here costs nothing and sends the planner back to the path that works.
+  if (problem === "query_is_a_sentence") {
+    return refuse("ده سؤال، مش كويري بحث. اقرأ آخر رسالة من مسار التطبيق المتصل بدل ما تحوّل الجملة لكويري.", "query_is_a_sentence");
+  }
   if (problem) return refuse(`The input is not valid (${problem}). Ask the user for what is missing; do not guess it.`, problem);
 
   const list = skill.tier === "read" ? GMAIL_READ_SLUGS : GMAIL_WRITE_SLUGS;
@@ -106,7 +119,17 @@ export async function runGmailSkill(id: string, input: Record<string, unknown>, 
   if (!res.ok && res.error === "gmail_account_not_active") {
     return refuse("الجيميل متصل، بس مش جاهز في اللحظة دي. استنى لحظة وجرّب تاني؛ مش محتاج تربطه من جديد.", "gmail_account_not_active");
   }
-  if (!res.ok) return refuse(`Gmail did not complete the call (${res.error ?? "no detail"}). Say so plainly; do not claim it worked.`, "tool_failed");
+  if (!res.ok) {
+    // The connector path writes a failure row and the skill path did not, so a failing skill left no
+    // trace anyone could read: the only copy of the vendor's reason was the step detail. One row per
+    // distinct failure, and recording never blocks the reply.
+    try {
+      await ctx.recordFailure?.(skill.toolSlug, String(res.error ?? "no_detail").slice(0, 200));
+    } catch (recordError) {
+      console.error("Could not record the gmail skill failure:", recordError instanceof Error ? recordError.message : String(recordError));
+    }
+    return refuse(`Gmail did not complete the call (${res.error ?? "no detail"}). Say so plainly; do not claim it worked.`, "tool_failed");
+  }
 
   switch (skill.id) {
     case "gmail.list_attachments": {

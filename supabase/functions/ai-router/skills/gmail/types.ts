@@ -47,6 +47,11 @@ export interface GmailContext {
   execute: (userId: string, toolSlug: string, args: Record<string, unknown>) => Promise<{ ok: boolean; data?: unknown; error?: string }>;
   approval?: GmailApproval;
   log?: (event: Record<string, unknown>) => void;
+  /** Records a failed tool call where it can be read later, one row per distinct failure. The
+   *  connector path writes one; without this the skill path left no trace at all, so a failing skill
+   *  was invisible unless someone read the turn's step detail. Optional: a context built without a
+   *  database (a test) simply records nothing. */
+  recordFailure?: (toolSlug: string, reason: string) => Promise<void>;
 }
 
 export interface GmailResult {

@@ -73,7 +73,9 @@ export const INTEGRATION_ACTIONS: readonly IntegrationActionRule[] = [
     why: "Reading his own mail changes nothing and reaches nobody; the connection itself is his grant.",
     patterns: [
       /\b(?:search|find|list|read|show|get|fetch|open|check|summari[sz]e|unread)\b/iu,
-      /ابحث|دور|هات|جيب|اعرض|أظهر|اظهر|اقرأ|اقرا|لخص|لخّص|راجع|افحص|وريني|شوف|وصلني|وصلتني|آخر|اخر|رسائل|رسالة|الوارد|غير مقروء/iu,
+      // «بريد» is the noun he uses («إيه اللي في بريدي النهاردة؟»), and without it a sentence whose only
+      // mail word is that one classified as nothing, so the read had no rule to run under.
+      /ابحث|دور|هات|جيب|اعرض|أظهر|اظهر|اقرأ|اقرا|لخص|لخّص|راجع|افحص|وريني|شوف|وصلني|وصلتني|آخر|اخر|رسائل|رسالة|بريد|الوارد|غير مقروء/iu,
     ],
   },
   {

@@ -311,3 +311,21 @@ Deno.test("a mailbox that exists but is not ACTIVE is not 'not connected'", asyn
     globalThis.fetch = realFetch;
   }
 });
+
+Deno.test("«آخر بريد» asks for one message, not ten", () => {
+  // 14 Dec: the Arabic turn listed ten emails for a question about the last one, then said it had only
+  // read part of the result. The singular test knew «إيميل» and «رسالة» but not «بريد».
+  const shaped = shapeComposioReadResult("gmail", "عايز أعرف آخر بريد إلكتروني جالي إيه؟ من مين؟", {
+    messages: Array.from({ length: 12 }, (_, index) => ({
+      sender: `sender${index}@example.com`,
+      subject: `subject ${index}`,
+      messageTimestamp: `2026-12-${String(20 - index).padStart(2, "0")}T09:00:00Z`,
+    })),
+  });
+  if (shaped.requested_limit !== 1) throw new Error(`asked the vendor for ${shaped.requested_limit} messages`);
+  if ((shaped.records as unknown[]).length !== 1) throw new Error("the answer carried more than one message");
+  const english = shapeComposioReadResult("gmail", "what was my last email and who from?", {
+    messages: [{ sender: "a@example.com", subject: "one" }, { sender: "b@example.com", subject: "two" }],
+  });
+  if (english.requested_limit !== 1) throw new Error(`the English question asked for ${english.requested_limit}`);
+});
