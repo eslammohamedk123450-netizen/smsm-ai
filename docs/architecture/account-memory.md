@@ -131,3 +131,25 @@ The live proof was run against the real project with the QA account
   exists, `p_embedding` is already a parameter of the write function.
 - `user_task_memories` still holds its 13 old rows. They are not read; a cleanup
   migration can archive them once the new path has run in production for a while.
+
+## A row written to be consumed is not a row to compare against
+
+Measured on 15 Dec, twice in one hour, and both times it looked like a memory defect and was not one.
+
+The turn writes a provisional row before the reply so that a save claim is true when it is made. That
+row holds the turn's own words, which means every fact inside the sentence looks already stored to the
+comparison that runs after the reply. Two consequences, both seen live:
+
+- «أختي اسمها منة، وهي ساكنة في إسكندرية» stored the city and lost the name, because the name was
+  inside the stamp.
+- A single-fact turn stored nothing at all, because the one fact it found was "already" in the stamp,
+  and then the stamp was dropped as unsettled. The replies still sounded right, which is why nothing
+  looked wrong for an hour.
+
+The rule this leaves: a row that exists to be consumed must be consumed before anything is compared
+against it, and until it is consumed it must not be visible to the comparison. Here the stamp settles
+with the turn's first fact before the loop reads the account, so by the time anything is compared the
+row is a fact rather than a sentence.
+
+The general shape is worth remembering: two writers over one turn, and a placeholder that both of them
+can see, produce either a duplicate or a silent loss depending on which one looks first.
