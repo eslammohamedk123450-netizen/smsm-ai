@@ -15,6 +15,7 @@ export const CLOSING_FACT_CODES: ReadonlySet<string> = new Set([
   "repeated_tool",
   "max_steps",
   "invalid_decision",
+  "invalid_decision_at_step_zero",
   "unknown_tool",
   "planner_failed",
   "agent_incomplete",
@@ -33,6 +34,10 @@ export const CLOSING_FACTS: Readonly<Record<string, string>> = {
   repeated_tool: "جرّبت نفس الخطوة أكتر من مرة وكل مرة بترجع نفس النتيجة، فوقفت.",
   max_steps: "الطلب طلع أطول من الخطوات المسموح بيها في رسالة واحدة، فوقفت عند آخر خطوة.",
   invalid_decision: "خطوة التنفيذ اللي كانت جاهزة مكانتش سليمة، فوقفت قبل ما أنفّذ حاجة غلط.",
+  // The same code with no step behind it is a different event. Nothing was ready and nothing was
+  // stopped, so the line above made her apologise for a step that never existed - the sentence a
+  // dollar question got on 15 Dec, and the fact the closing model then invented details around.
+  invalid_decision_at_step_zero: "ما عرفتش أطلّع من رسالتك خطوة أنفّذها، فمش عملت حاجة.",
   unknown_tool: "الحاجة اللي الطلب محتاجها مش كانت متاحة في الرسالة دي، فمش نفّذت.",
   planner_failed: "ما عرفتش أرتّب خطوات الطلب بشكل ينفّذ.",
   agent_incomplete: "الطلب ما كمّلش لآخره، فوقفت.",

@@ -54,6 +54,16 @@ Deno.test("a respond envelope with no answer string is refused, not served as an
   assertEquals(withoutDecisionEnvelope(empty, REFUSAL), REFUSAL);
 });
 
+Deno.test("his JSON with a decision-shaped action key is his data, not an envelope", () => {
+  // The false positive the reviewer found: an action string outside the decision's three actions.
+  const hisObject = '{"action":"like","text":"hi"}';
+  assertEquals(readDecisionEnvelope(hisObject).kind, "none");
+  assertEquals(withoutDecisionEnvelope(hisObject, REFUSAL), hisObject);
+  const hisTool = '{"action":"open","tool":"door"}';
+  assertEquals(readDecisionEnvelope(hisTool).kind, "none");
+  assertEquals(withoutDecisionEnvelope(hisTool, REFUSAL), hisTool);
+});
+
 Deno.test("his own JSON is not an envelope and is never rewritten", () => {
   // A file he asked to see. It has an action key and other keys of its own, so it is his data.
   const hisFile = '{"action":"deploy","target":"prod","owner":"eslam","steps":["build","push"]}';

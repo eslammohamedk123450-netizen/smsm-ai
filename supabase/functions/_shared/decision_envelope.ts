@@ -13,6 +13,9 @@
 // only treated as a decision when its shape is the decision's shape - an `action` plus nothing but
 // the keys a decision carries. A file with its own keys is never rewritten.
 
+/** The three actions a decision can carry. Any other action makes the object his data, not ours. */
+const DECISION_ACTIONS = new Set(["respond", "clarify", "tool"]);
+
 /** The keys a decision object is allowed to carry. Anything else makes the object his data, not ours. */
 const DECISION_KEYS = new Set(["action", "answer", "tool", "input", "reason", "question", "plan", "steps", "text"]);
 
@@ -46,7 +49,9 @@ export function readDecisionEnvelope(raw: string): DecisionEnvelopeRead {
   const keys = Object.keys(record);
   if (keys.some((key) => !DECISION_KEYS.has(key))) return { kind: "none" };
   const action = typeof record.action === "string" ? record.action.trim() : "";
-  if (!action) return { kind: "none" };
+  // The action is the decision's own vocabulary. `{"action":"like","text":"hi"}` is a file he asked to
+  // see, and serving him a refusal for it was the false positive this line removes.
+  if (!action || !DECISION_ACTIONS.has(action)) return { kind: "none" };
 
   if (action === "respond") {
     const answer = typeof record.answer === "string" ? record.answer.trim() : "";

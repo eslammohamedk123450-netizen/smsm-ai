@@ -270,6 +270,17 @@ type AttemptRecorder = (candidate: Candidate, status: AttemptStatus, durationMs:
  * there. A vendor's sign-in URL is plumbing, and on 13 Dec one landed in his chat as
  * connect.composio.dev.
  */
+/**
+ * Our step note is instructions to the model, not the person's message.
+ *
+ * It used to be appended as a plain user turn, which meant a model that failed to produce the JSON
+ * object answered OUR notes in the person's seat - the repair copy that never related to what he
+ * asked, and the one that invented an explanation about the branch. It now travels in the system
+ * message with this label, and the person's own last message is the last user turn of the call.
+ */
+const STEP_NOTE_LABEL =
+  "OPERATOR NOTE - everything below is an instruction to you, not something the person said. Never answer it as if it were their message; the person's own message is the last user turn.";
+
 function withoutForeignLinks(body: unknown): unknown {
   const record = body as Record<string, unknown> | null;
   const response = record?.response as Record<string, unknown> | undefined;
@@ -4207,16 +4218,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             nativeOk ? {} : { schemaTools: matchedTools(latestUserMessage, plannerSurface.filter((tool) => tool.available !== false), 10) },
           );
           const planningMessages: ChatMessage[] = [
-            { role: "system", content: plannerSystem },
+            // The step note is ours and it rides in the system message. As a trailing user turn it
+            // was the last thing a failing model read, and it answered that instead of the person.
+            { role: "system", content: `${plannerSystem}\n\n${STEP_NOTE_LABEL}\n${foldPlannerNotes(plannerStepNote, plannerCorrections)}` },
             ...plannerConversation(history).map((message) => ({ role: message.role as ChatRole, content: message.content })),
           ];
-          // Attachments are attached to the real question by providerMessagesForModel,
-          // so the step note is appended after that call instead of being one more
-          // message it could mistake for the question.
-          const requestMessages = [
-            ...providerMessagesForModel(planningMessages, trustedAttachments),
-            { role: "user" as ChatRole, content: foldPlannerNotes(plannerStepNote, plannerCorrections) },
-          ];
+          const requestMessages = providerMessagesForModel(planningMessages, trustedAttachments);
           const collectedStep = await collectStep(makePlanningCandidate(baseCandidate, nativeOk, plannerSurface, requestMessages), pool.timeoutMs, 8000);
           const ready = collectedStep.ready;
           const collected = collectedStep.collected;
@@ -4323,14 +4330,17 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           // it only earns this repair request.
           if (plannerAttemptCount < 3 && !(await checkAgentCancellation())) {
             plannerAttemptCount += 1;
+            // The repair call ends on his message, not on our notes: a prose reply to this call can
+            // then only ever be an answer to him, which is the failure this whole path used to make.
+            const repairBase = providerMessagesForModel(planningMessages, trustedAttachments);
             const repairMessages = [
-              ...providerMessagesForModel(planningMessages, trustedAttachments),
-              { role: "user" as ChatRole, content: plannerStepNote },
-              { role: "assistant" as ChatRole, content: collected.content.slice(0, 4000) },
               {
-                role: "user" as ChatRole,
-                content: 'Your reply was not the required JSON object. Return ONLY one JSON object and nothing else, in exactly this shape: {"action":"respond","answer":"..."} or {"action":"clarify","question":"..."} or {"action":"tool","tool":"<one registered tool name>","input":{}}. No markdown and no prose outside the JSON.',
+                role: "system" as ChatRole,
+                content: `${String(repairBase[0]?.content ?? plannerSystem)}\n\n${STEP_NOTE_LABEL}\n${foldPlannerNotes(plannerStepNote, plannerCorrections)}\n\nYour previous reply was not the required JSON object. Return ONLY one JSON object and nothing else, in exactly this shape: {"action":"respond","answer":"..."} or {"action":"clarify","question":"..."} or {"action":"tool","tool":"<one registered tool name>","input":{}}. No markdown and no prose outside the JSON.`,
               },
+              ...repairBase.slice(1),
+              { role: "assistant" as ChatRole, content: collected.content.slice(0, 4000) },
+              { role: "user" as ChatRole, content: latestUserMessage },
             ];
             const repairReady = await firstReady(
               [{
@@ -4356,8 +4366,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
               plannerCandidatesUsed.push(repairReady);
               plannerInputTokens += repairReady.inputTokens > 0 ? repairReady.inputTokens : estimateTokens(repairMessages.map((message) => typeof message.content === "string" ? message.content : JSON.stringify(message.content)).join("\n"));
               plannerOutputTokens += repairReady.outputTokens > 0 ? repairReady.outputTokens : estimateTokens(repairCollected.content);
-              const repaired = parseAgentDecision(repairCollected.content)
-                ?? (step > 0 ? parseAgentProseAnswer(repairCollected.content) : null);
+              // Refused, not rewritten: a prose reply to a repair call is a model talking past the
+              // decision format, and accepting it is how a sentence about our notes reached a person.
+              const repaired = parseAgentDecision(repairCollected.content);
               if (repaired) {
                 await recordAttempt(repairReady, "success", Date.now() - repairReady.startedAtMs, "format_repair_accepted", "The planner's first reply failed to parse; the repair reply was accepted.");
                 return repaired;
@@ -5421,8 +5432,13 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // The detail is the wording lane's "<tool>: <reason>" for tool_failed. Without it the closing
       // turn knows a tool failed but not which way - found nothing, could not read, could not write -
       // and that difference is the whole sentence.
-      const closingResult = closingFactLine(failureCause.reason, failureCause.detail)
-        ? await closingSentenceDetailed({ supabase, identity: systemPrompt, code: failureCause.reason, detail: failureCause.detail })
+      // An invalid decision with no step behind it is not a stopped step: nothing was ready and
+      // nothing ran, and the fact for a stopped step made her apologise for work she never did.
+      const closingCode = failureCause.reason === "invalid_decision" && completedToolSteps === 0
+        ? "invalid_decision_at_step_zero"
+        : failureCause.reason;
+      const closingResult = closingFactLine(closingCode, failureCause.detail)
+        ? await closingSentenceDetailed({ supabase, identity: systemPrompt, code: closingCode, detail: failureCause.detail })
         : { text: null, miss: "no_fact" as const };
       // Four different reasons, one floor sentence. Without this line a run of floors reads as "the
       // model failed" when it may be "the model wrote five lines", and those are different repairs.
