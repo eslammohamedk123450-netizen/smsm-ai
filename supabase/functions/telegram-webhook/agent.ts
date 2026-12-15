@@ -287,7 +287,7 @@ export async function askAgent(
   // A plain conversational turn is answered by one model call before any of the machinery
   // below runs. Null means the turn was not plain chat, or that call failed: both leave this
   // function doing exactly what it did before.
-  const minimal = await askMinimalChat(deps, input);
+  const minimal = await askMinimalChat(deps, input, { surface: "telegram" });
   if (minimal.kind === "answered") return minimal.answer;
   // A picture has no other path: the router cannot see one, and an answer written without looking is
   // the invented description this channel must never send. So a picture turn that did not reach the
@@ -435,7 +435,7 @@ export async function askAgentStream(
   // The same one-call path askAgent uses: a plain conversational turn is answered whole,
   // before the stream is opened. Null means it did not apply or did not answer, and the
   // stream below then runs exactly as it did before.
-  const minimal = await askMinimalChat(deps, input);
+  const minimal = await askMinimalChat(deps, input, { surface: "telegram" });
   if (minimal.kind === "answered") {
     handlers.onText?.(minimal.answer.ok ? minimal.answer.text : "");
     return minimal.answer;

@@ -101,8 +101,9 @@ Deno.test("history is capped so the prompt cannot grow into the router's problem
   assertEquals(body.messages.length, 14);
 });
 
-/** Answers the routing question with CHAT without consuming the scripted responses, so each test
-    still describes the provider call it is about. */
+/** Answers the routing question with CHAT, and the memory read with an empty account, without
+    consuming the scripted responses - so each test still describes the provider call it is about.
+    A test that is about memory answers those two itself. */
 function withClassifier(
   inner: (url: string, init?: RequestInit) => Promise<Response>,
 ): (url: string, init?: RequestInit) => Promise<Response> {
@@ -112,6 +113,20 @@ function withClassifier(
       return Promise.resolve(
         new Response(JSON.stringify({ choices: [{ message: { content: "CHAT" } }] }), { status: 200 }),
       );
+    }
+    if (url.includes("/rpc/suly_memory_context")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ person: [], conversation: [], work: { state: [], entries: [] }, company: [], self: [] }),
+          { status: 200 },
+        ),
+      );
+    }
+    if (url.includes("/rest/v1/agent_memories") || url.includes("/rest/v1/suly_conversations")) {
+      return Promise.resolve(new Response("[]", { status: 200 }));
+    }
+    if (url.includes("/rpc/suly_memory_write")) {
+      return Promise.resolve(new Response(JSON.stringify("memory-1"), { status: 200 }));
     }
     return inner(url, init);
   };

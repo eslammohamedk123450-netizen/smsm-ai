@@ -109,6 +109,8 @@ Deno.serve(async (request) => {
   } as never;
 
   const outcome = await askMinimalChat(deps, input, {
+    // Which surface this turn came from: the memory it reads and writes is labelled with it.
+    surface: "site",
     // His own message, written before the turn. The site used to store only her replies, so a
     // reload lost his half of the conversation and the history she read was one-sided.
     beforeAnswer: async (turn) => {
