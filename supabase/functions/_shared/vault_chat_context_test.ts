@@ -6,6 +6,7 @@ import {
   planVaultChatQuestion,
   vaultChatAnswer,
   vaultChatInstruction,
+  vaultFactsFor,
 } from "./vault_chat_context.ts";
 import type { VaultEntry, VaultGrant } from "./user_vault.ts";
 
@@ -97,3 +98,57 @@ Deno.test("the plan for a message separates listing, minting and asking", () => 
   assertEquals(planVaultChatQuestion("عامل ايه"), null);
 });
 
+
+// vaultFactsFor is the one that answers the vault question on every chat turn, so it gets tests and
+// not a comment. Two rules, both his: a mint must not double the reply, and a listing may name what
+// the vault holds and never what it holds it in.
+
+Deno.test("a mint plan returns null, so the link reply is not doubled", async () => {
+  let touched = false;
+  const client = {
+    rpc() {
+      touched = true;
+      throw new Error("a mint must not read the vault through the facts path");
+    },
+  } as any;
+  for (const message of ["عايز أضيف مفتاح OpenAI", "ابعتلي رابط أضيف فيه توكن GitHub"]) {
+    const facts = await vaultFactsFor(client, UID, message);
+    assertEquals(facts, null, `a mint must hand the turn to the link reply: ${message}`);
+  }
+  assertEquals(touched, false, "the facts path read the vault for a mint");
+});
+
+Deno.test("a listing names the labels and the counts, and no value reaches the text", async () => {
+  // The row carries a value on purpose. The RPC must never return one, and this asserts the second
+  // wall as well: even if it did, the answer built from it cannot contain it.
+  const client = {
+    rpc(name: string) {
+      if (name === "suly_service_vault_list") {
+        return {
+          data: [{
+            slot_key: "openai_api_key",
+            label: "مفتاح OpenAI",
+            description: null,
+            allowed_actions: ["openai.chat"],
+            max_uses: 500,
+            uses_count: 12,
+            created_at: "2026-12-01T10:00:00Z",
+            updated_at: "2026-12-01T10:00:00Z",
+            last_used_at: "2026-12-09T18:30:00Z",
+            has_value: true,
+            value: SECRET,
+          }],
+          error: null,
+        };
+      }
+      return { data: [], error: null };
+    },
+  } as any;
+  const facts = await vaultFactsFor(client, UID, "إيه اللي في الخزنة");
+  assert(facts !== null, "a listing must produce facts for her to answer from");
+  assert(facts!.includes("مفتاح OpenAI"), "the label is missing");
+  assert(facts!.includes("12"), "the use count is missing");
+  assert(facts!.includes("500"), "the use limit is missing");
+  assertEquals(facts!.includes(SECRET), false, "a secret value reached the text");
+
+});
