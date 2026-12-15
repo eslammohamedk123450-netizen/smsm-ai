@@ -39,6 +39,10 @@ export interface ExtractedMemory {
    * same row and the newer one wins, because the store upserts on this key.
    */
   key?: string | null;
+  /** What the fact is about, in the model's words, and the fixed category it maps to. */
+  subject?: string;
+  attribute?: string;
+  category?: string | null;
 }
 
 /** The one instruction the extraction call carries. Not her prompt: a separate, internal question. */
@@ -87,10 +91,13 @@ function parseMemories(raw: string): ExtractedMemory[] {
     const importance = Math.min(5, Math.max(1, Math.trunc(Number(row?.importance ?? 3)) || 3));
     const subject = String(row?.subject ?? "").replace(/\s+/g, " ").trim();
     const attribute = String(row?.attribute ?? "").replace(/\s+/g, " ").trim();
+    const category = attribute ? categoryOf(attribute) : null;
     // The value is deliberately not in the key: subject and attribute are the row, the value is what
     // that row currently says. A key with the value in it appends a correction beside the old fact.
-    const key = subject && attribute ? factKey(`${subject} ${attribute}`) : null;
-    out.push({ content, kind, importance, key });
+    // The key is the subject's words plus the category, never the sentence: «أخته اسمها منة» and
+    // «لديه أخت اسمها منة» are one row, whatever words the model chose that time.
+    const key = subject && (category || attribute) ? factKey(`${subject} ${category ?? attribute}`) : null;
+    out.push({ content, kind, importance, key, subject, attribute, category });
     if (out.length >= 3) break;
   }
   return out;
@@ -127,6 +134,19 @@ function anchoredIn(message: string, content: string): boolean {
  * the turn: a memory whose words are already in the block she was handed teaches nothing new, and a
  * question that happens to state a new fact still writes it, because those words are not in the block.
  */
+/** The words a fact and a stored row can share, with the endings and the hamza forms taken off. */
+function stemWords(value: string): string[] {
+  return String(value ?? "")
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670]/g, "")
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/ى/g, "ي")
+    .split(/[^\p{L}\p{N}]+/u)
+    .map((word) => word.replace(/^(?:وال|بال|كال|فال|لل|ال|و|ب|ل|ف|ك)/u, ""))
+    .map((word) => word.replace(/(?:ها|هم|هما|كم|كن|نا|ين|ون|ات|ي|ه|ة|ك)$/u, ""))
+    .filter((word) => word.length >= 3);
+}
+
 function wordsOf(value: string): Set<string> {
   return new Set(
     String(value ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u)
@@ -157,6 +177,76 @@ function dedupeWithinTurn(rows: ExtractedMemory[]): ExtractedMemory[] {
     if (!swallowed) kept.push(row);
   }
   return kept;
+}
+
+/**
+ * The attribute a fact is about, from a fixed vocabulary rather than the model's own word.
+ *
+ * Measured on 15 Dec: the same fact stated twice left two rows, «أخته اسمها منة.» beside «لديه أخت
+ * اسمها منة.», because the key was built from whatever the model called the subject that time. A key
+ * that depends on the model's phrasing is not a key. The category is ours; the words are the model's.
+ */
+const ATTRIBUTE_STEMS: { category: string; stems: string[] }[] = [
+  { category: "city", stems: ["سكن", "يسكن", "تسكن", "مدين", "محافظ", "عنوان", "بلد"] },
+  { category: "job", stems: ["شغل", "يعمل", "بتشتغل", "وظيف", "مهن", "يدرس", "بيدرس", "دراس"] },
+  { category: "name", stems: ["اسم", "اسام", "باسم"] },
+  { category: "family", stems: ["اخت", "اخو", "ابو", "امه", "ابن", "بنت", "زوج", "جوز", "اب"] },
+  { category: "taste", stems: ["يحب", "بحب", "بتحب", "يكره", "بكره", "تفضيل", "بيفضل"] },
+  { category: "age", stems: ["سن", "عمر", "مواليد"] },
+  { category: "health", stems: ["صح", "مرض", "دوا", "علاج", "دكتور"] },
+  { category: "plan", stems: ["خط", "ناوي", "هيعمل", "ينوي", "هدف"] },
+];
+
+function categoryOf(attribute: string): string | null {
+  const stems = stemWords(attribute);
+  if (stems.length === 0) return null;
+  for (const entry of ATTRIBUTE_STEMS) {
+    if (stems.some((word) => entry.stems.some((stem) => word.startsWith(stem)))) return entry.category;
+  }
+  return null;
+}
+
+/**
+ * The same fact said another way is the same row.
+ *
+ * The model names the subject in its own words each time, so the row is identified by the subject's
+ * words and the attribute's category, never by the sentence. A row already in the account with the
+ * same subject words and the same category is the row this memory belongs to, and the store's upsert
+ * updates it instead of a second row being written beside it.
+ */
+async function alreadyStored(
+  store: unknown,
+  input: { userId: string; content: string; subject: string; attribute: string },
+): Promise<boolean> {
+  const category = categoryOf(input.attribute);
+  if (!category) return false;
+  const subjectWords = stemWords(input.subject).filter((word) => word.length >= 3);
+  if (subjectWords.length === 0) return false;
+  try {
+    const rpc = (store as { rpc?: (name: string, params: Record<string, unknown>) => Promise<{ data?: unknown; error?: unknown }> })?.rpc;
+    if (typeof rpc !== "function") return false;
+    const { data } = await rpc.call(store, "suly_account_memory_read", {
+      p_user_id: input.userId,
+      p_query: `${input.subject} ${input.attribute}`,
+      p_limit: 25,
+    });
+    const rows = Array.isArray(data) ? data : [];
+    // Already stored means the row says what this memory says. A corrected value is not "already
+    // stored": it carries a word the row does not have, so it is written, and because the key is the
+    // subject and the category it updates that row instead of adding one beside it.
+    const mine = stemWords(input.content);
+    return rows.some((row) => {
+      const content = String((row as { content?: unknown })?.content ?? "");
+      const words = stemWords(content);
+      const sameSubject = subjectWords.some((word) => words.includes(word));
+      const sameCategory = ATTRIBUTE_STEMS.find((entry) => entry.category === category)?.stems
+        .some((stem) => words.some((word) => word.startsWith(stem))) ?? false;
+      const saysTheSame = mine.length > 0 && mine.every((word) => words.includes(word));
+      return sameSubject && sameCategory && saysTheSame;
+    });
+  } catch {
+    return false;
+  }
 }
 
 /** One model call, no tools, low ceiling: what in this turn is worth carrying forward. */
@@ -279,6 +369,12 @@ export async function rememberWhatMatters(
   let written = 0;
   for (const memory of memories) {
     try {
+      if (
+        memory.subject && memory.attribute &&
+        await alreadyStored(store, { userId: turn.userId, content: memory.content, subject: memory.subject, attribute: memory.attribute })
+      ) {
+        continue;
+      }
       const id = await rememberAccountMemory(store as never, {
         userId: turn.userId,
         content: memory.content,
