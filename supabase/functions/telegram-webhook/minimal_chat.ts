@@ -43,6 +43,7 @@ import {
 } from "../_shared/direct_loop.ts";
 import { directLoopTools, searchKeyResolver, workOpenTool } from "../_shared/direct_loop_tools.ts";
 import { writeMemoryThenPersist } from "../_shared/memory_write_order.ts";
+import { documentsDeliveryTool } from "../_shared/documents_delivery.ts";
 import {
   clearDirectResume,
   readDirectResume,
@@ -1221,6 +1222,34 @@ export async function askMinimalChat(
         ),
       );
     }
+    // The file he asked for, made inside the turn: the text she produced becomes a PDF in his own
+    // account, and the answer carries the reference this channel already sends. Without it the promise
+    // rule can only forbid a promise; with it, «هجهزلك ملخص في PDF» can be true.
+    tools.push(
+      documentsDeliveryTool({
+        render: async (format, title, content) => {
+          if (format === "docx") {
+            const { buildDocx } = await import("../ai-router/skills/studio/documents/docx.ts");
+            return buildDocx(title, content);
+          }
+          const { buildPdf } = await import("../ai-router/skills/studio/documents/pdf.ts");
+          return await buildPdf(title, content);
+        },
+        store: async (path, bytes, mime) => {
+          const response = await fetchImpl(`${deps.config.supabaseUrl}/storage/v1/object/suly-media/${path}`, {
+            method: "POST",
+            headers: {
+              apikey: deps.config.serviceRoleKey,
+              Authorization: `Bearer ${deps.config.serviceRoleKey}`,
+              "Content-Type": mime,
+              "x-upsert": "true",
+            },
+            body: bytes as unknown as BodyInit,
+          });
+          return response.ok;
+        },
+      }),
+    );
     const loop = await runDirectLoop(
       {
         requestId: requestIdFor(input.userMessageId),
