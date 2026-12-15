@@ -40,7 +40,7 @@ export class VaultCryptoError extends Error {
   }
 }
 
-function base64ToBytes(value: string): Uint8Array {
+function base64ToBytes(value: string): Uint8Array<ArrayBuffer> {
   const binary = atob(value.trim());
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
@@ -57,7 +57,7 @@ function bytesToBase64(bytes: Uint8Array): string {
 async function importKey(raw: string | undefined, name: string): Promise<CryptoKey> {
   const value = (raw ?? "").trim();
   if (!value) throw new VaultCryptoError("vault_key_missing", name);
-  let bytes: Uint8Array;
+  let bytes: Uint8Array<ArrayBuffer>;
   try {
     bytes = base64ToBytes(value);
   } catch {
@@ -81,7 +81,7 @@ export function isCiphertext(value: string): boolean {
 
 /** Encrypts one value for one entry. `aad` is `<user id>:<slot key>`. */
 export async function encryptSecret(plaintext: string, aad: string, keys: VaultKeys): Promise<string> {
-  const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
+  const iv = crypto.getRandomValues(new Uint8Array(new ArrayBuffer(IV_BYTES)));
   const ciphertext = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv, additionalData: new TextEncoder().encode(aad) },
     keys.current,
@@ -101,8 +101,8 @@ export async function decryptSecret(blob: string, aad: string, keys: VaultKeys):
   const dot = rest.indexOf(".");
   if (dot <= 0) throw new VaultCryptoError("vault_secret_unreadable", "malformed");
 
-  let iv: Uint8Array;
-  let body: Uint8Array;
+  let iv: Uint8Array<ArrayBuffer>;
+  let body: Uint8Array<ArrayBuffer>;
   try {
     iv = base64ToBytes(rest.slice(0, dot));
     body = base64ToBytes(rest.slice(dot + 1));
