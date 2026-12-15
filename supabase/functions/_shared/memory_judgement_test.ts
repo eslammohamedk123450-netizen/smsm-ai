@@ -217,6 +217,58 @@ Deno.test("a fact said in two sentences in one turn is one name row and one city
   assertEquals(writes.filter((write) => write.content.includes("إسكندرية")).length, 1, "one row for the city");
 });
 
+Deno.test("the loop's row and the pipeline's row for one turn are one fact", async () => {
+  // Reported live at 22:52 by the capabilities lane: a loop turn wrote 8683435c «يحب القهوة السادة»
+  // under fact:other-الحساب-صاحب-قهو, and the ordinary post-turn pipeline wrote 53058d55
+  // «هو بيحب القهوة السادة.» under fact:السادة-القهوة-بيحب eighteen seconds later.
+  const writes: string[] = [];
+  let stored: { content: string }[] = [];
+  const store = {
+    rpc: (name: string, params: Record<string, unknown>) => {
+      if (name === "suly_memory_write") {
+        writes.push(String(params.p_memory_key ?? ""));
+        stored = [...stored, { content: String(params.p_content ?? "") }];
+        return Promise.resolve({ data: "row-1", error: null });
+      }
+      if (name === "suly_account_memory_read") return Promise.resolve({ data: stored, error: null });
+      return Promise.resolve({ data: null, error: null });
+    },
+  };
+  const write = (content: string, subject: string, attribute: string): typeof fetch =>
+    (() =>
+      Promise.resolve(new Response(JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              memories: [{ content, subject, attribute, kind: "preference", importance: 4, about: "him" }],
+            }),
+          },
+        }],
+      }), { status: 200 }))) as unknown as typeof fetch;
+
+  // The loop's write, then the pipeline's write for the same turn.
+  for (
+    const [content, subject, attribute] of [
+      ["يحب القهوة السادة", "الحساب صاحب قهو", "القهوة السادة"],
+      ["هو بيحب القهوة السادة.", "السادة القهوة بيحب", "بيحب"],
+    ] as const
+  ) {
+    await rememberWhatMatters(store as never, {
+      userId: "u1",
+      message: "خلي بالك، أنا بحب القهوة السادة",
+      answer: "تمام.",
+      conversationId: "c1",
+      surface: "site",
+      model: "m",
+      endpoint: "https://provider.example/v1/chat/completions",
+      key: "k",
+      fetchImpl: write(content, subject, attribute),
+      knownText: null,
+    });
+  }
+  assertEquals(writes.length, 1, `one row for one taste: ${JSON.stringify(writes)}`);
+});
+
 Deno.test("the same fact written by two passes over one turn is one row", async () => {
   // Measured live at 22:52 on v122/v35: the reply's pass wrote fact:city-الحساب-صاحب «يسكن في طنطا»,
   // and the queued second pass wrote fact:city-مكانه with the same words thirty seconds later. The
