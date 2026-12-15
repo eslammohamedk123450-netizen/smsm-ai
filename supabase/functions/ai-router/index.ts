@@ -941,6 +941,12 @@ async function handleRequest(req: Request): Promise<Response> {
   if (!isAdmittedProfile(profile)) {
     return jsonResponse({ error: sentenceForCode("admission_required"), code: "admission_required" }, 403, req);
   }
+  // A build probe, behind the same authentication and admission as every other call and before any
+  // model work: it reads nothing, writes nothing and spends nothing, and answers with the id of the
+  // source that is running. A turn cannot ask for it and be charged for it.
+  if (body.probe === "build") {
+    return jsonResponse({ build_id: ROUTER_BUILD_ID, answered_at: new Date().toISOString() }, 200, req);
+  }
   // The owner of the account is the founder, and the agent knows who it is talking to.
   const { data: ownerRow } = await supabase.from("suly_admins").select("user_id").eq("user_id", user.id).maybeSingle();
   const speakerIsOwner = Boolean(ownerRow);
@@ -7006,3 +7012,9 @@ import { leakGuard, redactLeakedIdentifiers } from "./agent/leak_guard.ts";
 import { addressesIn } from "../_shared/account_masking.ts";
 import { dropSelfConversions } from "./agent/row_quality.ts";
 import { deniesHeldEvidence, reviewRecord, shouldReviseAfterReview, turnStatusFields, WITHHELD_CODES, WITHHELD_TEXT, type WithheldBy, reviewSkipReason } from "./agent/withheld.ts";
+
+// The build id: the digest of the source this bundle was built from, injected by the bundling step
+// (see scripts/router-build-id.mjs). It answers "is the code that just answered me the code in this
+// tree" from the running function itself, not from a deploy log or a platform read.
+declare const __ROUTER_BUILD_ID__: string | undefined;
+const ROUTER_BUILD_ID: string = typeof __ROUTER_BUILD_ID__ === "string" && __ROUTER_BUILD_ID__ ? __ROUTER_BUILD_ID__ : "unbuilt";
