@@ -541,4 +541,12 @@ Deno.test("every block carries the one rule that keeps her out of the store", ()
   // or says she will fill it.
   assert(block.includes("متوعديش بيه"), block);
   assert(block.includes("هفتكر هنا"), block);
+  // Two more claims about her own machinery, measured by the quality benchmark on 15 Dec:
+  // T5 answered a price question with live numbers and no source, and T9 answered a news question with
+  // «مش قادرة أقرأ الأخبار الحالية» on the same build where another turn read a live page. So the rule
+  // names both cases: what she can do is not guessed, and a number that came from a tool carries the
+  // link that tool returned.
+  assert(block.includes("مش حاجة تخمّنيها"), block);
+  assert(block.includes("الأداة فشلت"), block);
+  assert(block.includes("اللينك اللي الأداة رجّعته"), block);
 });
