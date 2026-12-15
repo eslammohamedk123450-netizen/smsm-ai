@@ -15,6 +15,7 @@
 
 import type { AgentAnswer, AgentDeps, AgentInput } from "./agent.ts";
 import type { FetchLike } from "./telegram_api.ts";
+import { fingerprintAiRequest } from "../_shared/ai_request_idempotency.ts";
 
 /**
  * The persona he approved, character for character as the minimal-chat lane measured it
@@ -41,6 +42,16 @@ export const MINIMAL_CHAT_PERSONA =
 /** The model and provider the lane measured: 3.6-3.9 s per reply, five for five. */
 export const MINIMAL_CHAT_PROVIDER_ID = 8;
 export const MINIMAL_CHAT_MODEL = "deepseek-v4-flash:free";
+/** The registry row this model is, so its attempts and its turns are readable by every lane. */
+export const MINIMAL_CHAT_MODEL_ID = 20;
+const MINIMAL_CHAT_TEMPERATURE = 0.7;
+const MINIMAL_CHAT_MAX_TOKENS = 2048;
+/**
+ * How long the direct call may take. Measured at 3.6-3.9 s on his own messages; a failure that
+ * costs more than this should hand over to the router quickly, not sit on the turn. On 15 Dec an
+ * 11.5 s attempt plus the router's 12 s made a two-word message take 24 s.
+ */
+export const MINIMAL_CHAT_TIMEOUT_MS = 4500;
 const DEFAULT_ENDPOINT = "https://tokenharbor.ai/v1/chat/completions";
 
 /** How much of the conversation travels. The lane measured one turn at a time; this keeps continuity without a prompt that grows into the router's problem. */
@@ -80,8 +91,8 @@ export function buildMinimalChatBody(input: AgentInput): MinimalChatBody {
       ...history,
       { role: "user", content: input.message },
     ],
-    temperature: 0.7,
-    max_tokens: 2048,
+    temperature: MINIMAL_CHAT_TEMPERATURE,
+    max_tokens: MINIMAL_CHAT_MAX_TOKENS,
     stream: false,
   };
 }
@@ -155,6 +166,143 @@ async function resolveKey(
   }
 }
 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/** The app's own rule for the request id (agent.ts requestIdFor, repeated to avoid an import cycle). */
+function requestIdFor(userMessageId: string | null): string {
+  return userMessageId && UUID_PATTERN.test(userMessageId)
+    ? userMessageId
+    : crypto.randomUUID();
+}
+
+interface RestContext {
+  base: string;
+  service: string;
+  fetchImpl: FetchLike;
+}
+
+function restHeaders(service: string, prefer?: string): Record<string, string> {
+  return {
+    apikey: service,
+    Authorization: `Bearer ${service}`,
+    "Content-Type": "application/json",
+    ...(prefer ? { Prefer: prefer } : {}),
+  };
+}
+
+/**
+ * The turn's record, written the way the router writes it and before the answer is delivered.
+ *
+ * On 15 Dec the direct path answered «ازيك» and left nothing behind: no request row, no message
+ * row, no model, no timing. A path that answers without a trace cannot be measured, and the next
+ * turn's history is missing her own line. Claim, store her message, finish, record the event -
+ * the same four writes the router makes.
+ */
+async function persistTurn(
+  rest: RestContext,
+  input: AgentInput,
+  text: string,
+  durationMs: number,
+): Promise<void> {
+  const requestId = requestIdFor(input.userMessageId);
+  const fingerprint = await fingerprintAiRequest({
+    conversationId: input.conversationId,
+    userMessageId: input.userMessageId,
+    messages: [
+      ...input.history.map((row) => ({ role: row.role, content: row.content })),
+      { role: "user" as const, content: input.message },
+    ],
+    mediaAssetIds: [],
+    featureKey: "",
+    routingMode: "auto",
+    executionMode: input.executionMode ?? "auto",
+    modelId: null,
+    modelProfileKey: "auto",
+    temperature: MINIMAL_CHAT_TEMPERATURE,
+    maxTokens: MINIMAL_CHAT_MAX_TOKENS,
+  });
+  const claim = await rest.fetchImpl(`${rest.base}/rest/v1/rpc/suly_claim_ai_request`, {
+    method: "POST",
+    headers: restHeaders(rest.service),
+    body: JSON.stringify({
+      p_request_id: requestId,
+      p_user_id: input.userId,
+      p_conversation_id: input.conversationId,
+      p_user_message_id: input.userMessageId,
+      p_request_fingerprint: fingerprint,
+    }),
+  });
+  if (!claim.ok) return;
+  await rest.fetchImpl(`${rest.base}/rest/v1/suly_messages`, {
+    method: "POST",
+    headers: restHeaders(rest.service, "return=minimal"),
+    body: JSON.stringify({
+      conversation_id: input.conversationId,
+      user_id: input.userId,
+      role: "assistant",
+      content: text,
+    }),
+  });
+  await rest.fetchImpl(`${rest.base}/rest/v1/rpc/suly_finish_ai_request`, {
+    method: "POST",
+    headers: restHeaders(rest.service),
+    body: JSON.stringify({
+      p_request_id: requestId,
+      p_user_id: input.userId,
+      p_status: "completed",
+      p_response_message_id: null,
+      p_response_text: text,
+      p_response_metadata: {
+        path: "minimal_chat",
+        model: MINIMAL_CHAT_MODEL,
+        duration_ms: durationMs,
+      },
+      p_error_code: null,
+    }),
+  });
+  await rest.fetchImpl(`${rest.base}/rest/v1/suly_ai_request_events`, {
+    method: "POST",
+    headers: restHeaders(rest.service, "return=minimal"),
+    body: JSON.stringify({
+      user_id: input.userId,
+      conversation_id: input.conversationId,
+      model_id: MINIMAL_CHAT_MODEL_ID,
+      status: "success",
+      duration_ms: durationMs,
+      error_summary: null,
+    }),
+  });
+}
+
+/**
+ * Why the direct call did not answer, written where a lane can read it. Without this the only
+ * trace of a failed attempt was a slower turn and no explanation.
+ */
+async function recordAttempt(
+  rest: RestContext,
+  input: AgentInput,
+  status: "success" | "error",
+  durationMs: number,
+  code: string | null,
+  reason: string | null,
+): Promise<void> {
+  await rest.fetchImpl(`${rest.base}/rest/v1/rpc/record_ai_model_attempt`, {
+    method: "POST",
+    headers: restHeaders(rest.service),
+    body: JSON.stringify({
+      p_model_id: MINIMAL_CHAT_MODEL_ID,
+      p_provider_id: MINIMAL_CHAT_PROVIDER_ID,
+      p_model_name: MINIMAL_CHAT_MODEL,
+      p_user_id: input.userId,
+      p_status: status,
+      p_duration_ms: durationMs,
+      p_error_code: code,
+      p_error_reason: reason ? reason.slice(0, 300) : null,
+    }),
+  });
+}
+
 /**
  * The whole minimal path. Null means "not this path": the caller then runs the router
  * exactly as before, so a provider outage, a missing key or a slow answer costs nothing
@@ -168,9 +316,15 @@ export async function askMinimalChat(
   const fetchImpl = deps.fetchImpl ?? ((url: string, init?: RequestInit) => fetch(url, init));
   const resolved = await resolveKey(deps, fetchImpl);
   if (!resolved) return null;
+  const rest: RestContext = {
+    base: deps.config.supabaseUrl,
+    service: deps.config.serviceRoleKey,
+    fetchImpl,
+  };
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), deps.timeoutMs ?? 25_000);
+  const timer = setTimeout(() => controller.abort(), MINIMAL_CHAT_TIMEOUT_MS);
+  const started = Date.now();
   try {
     const response = await fetchImpl(resolved.endpoint, {
       method: "POST",
@@ -181,14 +335,32 @@ export async function askMinimalChat(
       body: JSON.stringify(buildMinimalChatBody(input)),
       signal: controller.signal,
     });
-    if (!response.ok) return null;
+    const durationMs = Date.now() - started;
+    if (!response.ok) {
+      const body = await response.text().catch(() => "");
+      await recordAttempt(rest, input, "error", durationMs, `provider_http_${response.status}`, body)
+        .catch(() => {});
+      return null;
+    }
     const payload = (await response.json()) as {
       choices?: { message?: { content?: unknown } }[];
     };
     const content = payload.choices?.[0]?.message?.content;
-    if (typeof content !== "string" || content.trim().length === 0) return null;
-    return { ok: true, text: content.trim(), model: MINIMAL_CHAT_MODEL, minimal: true };
-  } catch {
+    if (typeof content !== "string" || content.trim().length === 0) {
+      await recordAttempt(rest, input, "error", durationMs, "empty_response", "the provider returned no text")
+        .catch(() => {});
+      return null;
+    }
+    const text = content.trim();
+    await recordAttempt(rest, input, "success", durationMs, null, null).catch(() => {});
+    // The trace goes in before the answer goes out, so a delivered reply is always a recorded one.
+    await persistTurn(rest, input, text, durationMs).catch(() => {});
+    return { ok: true, text, model: MINIMAL_CHAT_MODEL, minimal: true };
+  } catch (error) {
+    const durationMs = Date.now() - started;
+    const reason = error instanceof Error ? error.message : String(error);
+    const code = /abort/i.test(reason) ? "model_timeout" : "provider_unreachable";
+    await recordAttempt(rest, input, "error", durationMs, code, reason).catch(() => {});
     return null;
   } finally {
     clearTimeout(timer);

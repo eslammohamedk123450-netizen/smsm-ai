@@ -5,6 +5,7 @@ import {
   isPlainChat,
   MINIMAL_CHAT_MODEL,
   MINIMAL_CHAT_PERSONA,
+  MINIMAL_CHAT_TIMEOUT_MS,
 } from "./minimal_chat.ts";
 import type { AgentInput } from "./agent.ts";
 
@@ -138,6 +139,61 @@ Deno.test("a provider refusal means the router runs instead", async () => {
     input(),
   );
   assertEquals(answer, null);
+});
+
+Deno.test("the turn is recorded before the answer is handed back", async () => {
+  const calls: string[] = [];
+  const d = deps([]);
+  let index = 0;
+  const scripted = [
+    new Response(JSON.stringify([{ configured: true, key_id: "k", api_key: "sk-test" }]), { status: 200 }),
+    new Response(JSON.stringify([{ base_url: "https://tokenharbor.ai/v1" }]), { status: 200 }),
+    new Response(JSON.stringify({ choices: [{ message: { content: "مسا النور يا حبي، نورت." } }] }), { status: 200 }),
+    new Response("{}", { status: 200 }),
+    new Response("{}", { status: 201 }),
+    new Response("{}", { status: 200 }),
+    new Response("{}", { status: 201 }),
+  ];
+  (d as { fetchImpl: (url: string) => Promise<Response> }).fetchImpl = (url: string) => {
+    calls.push(url);
+    return Promise.resolve(scripted[index++] ?? new Response("{}", { status: 200 }));
+  };
+  const answer = await askMinimalChat(d, input());
+  assert(answer && answer.ok);
+  const joined = calls.join("\n");
+  assert(joined.includes("suly_claim_ai_request"), "claim");
+  assert(joined.includes("/rest/v1/suly_messages"), "her message row");
+  assert(joined.includes("suly_finish_ai_request"), "finish");
+  assert(joined.includes("suly_ai_request_events"), "the event every lane reads");
+  assert(joined.includes("record_ai_model_attempt"), "the attempt");
+});
+
+Deno.test("a failed direct call records why, and hands over to the router", async () => {
+  const calls: string[] = [];
+  const d = deps([]);
+  let index = 0;
+  const scripted = [
+    new Response(JSON.stringify([{ configured: true, key_id: "k", api_key: "sk-test" }]), { status: 200 }),
+    new Response(JSON.stringify([{ base_url: "https://tokenharbor.ai/v1" }]), { status: 200 }),
+    new Response(JSON.stringify({ error: { message: "rate limit" } }), { status: 429 }),
+    new Response("{}", { status: 200 }),
+  ];
+  (d as { fetchImpl: (url: string, init?: RequestInit) => Promise<Response> }).fetchImpl = (
+    url: string,
+    init?: RequestInit,
+  ) => {
+    calls.push(`${url} ${init?.body ?? ""}`);
+    return Promise.resolve(scripted[index++] ?? new Response("{}", { status: 200 }));
+  };
+  const answer = await askMinimalChat(d, input());
+  assertEquals(answer, null);
+  const attempt = calls.find((call) => call.includes("record_ai_model_attempt")) ?? "";
+  assert(attempt.includes("provider_http_429"), attempt);
+  assert(!calls.some((call) => call.includes("suly_claim_ai_request")), "no request row for a turn that did not answer");
+});
+
+Deno.test("the direct call is cut off well before the router's budget", () => {
+  assert(MINIMAL_CHAT_TIMEOUT_MS <= 5000);
 });
 
 Deno.test("a turn that is not plain chat never calls the provider", async () => {
