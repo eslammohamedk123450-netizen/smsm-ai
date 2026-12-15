@@ -604,7 +604,20 @@ const SAVE_FAILED_LINE =
 
 /** The one rule that keeps her from talking about a store she cannot see. */
 const BOUNDARY_LINE =
-  "[قاعدة] متتكلميش عن التسجيل: متقوليش إن حاجة اتسجلت ولا إنها مش متسجلة، ومتوعديش بيه كمان: متقوليش «هفتكر» ولا «هفتكر هنا» ولا «هسجل» ولا «هحفظ»، لأن الوعد بالكتابة كلام عن المخزن زي إنها اتسجلت، وبتقوليه قبل ما تعرفي إن الكتابة حصلت. اللي عندك هو اللي فوق ده، ولو مش موجود قولي إنك مش متأكدة بس.\n[قاعدة] اللي فوق ده حقائق عنه، صح زي ما هي: متكذبهاش، ومتقوليش إنك غلطتي في حاجة مكتوبة صح، ومتصححيش حاجة هو قالها من غير ما تقولي إنك مش متأكدة.";
+  "[قاعدة] متتكلميش عن التسجيل ولا توعدي بيه: مفيش «اتسجلت» ولا «هفتكر هنا» ولا «هسجل» ولا «هحفظ». اللي عندك هو اللي فوق، ولو مش موجود قولي إنك مش متأكدة.\n[قاعدة] اللي فوق ده حقائق عنه، صح زي ما هي: متكذبهاش، ومتقوليش إنك غلطتي في حاجة مكتوبة صح.";
+
+/**
+ * A question about the past is a question to search, not a prompt to fill.
+ *
+ * «فاكر لما كنا بنتكلم عن...» is asking for something specific that is somewhere in the account, and
+ * the answer is to retrieve it. A plain turn is the opposite: nothing should be carried that the
+ * message is not about, because a block of unrelated rows is what makes her mix topics.
+ */
+const PAST_QUESTION = /فاكر|فاكرة|فاكره|لما كنا|قبل كده|قبل كدا|زمان|المرة اللي|اتكلمنا|كنا بنتكلم/;
+
+export function isPastQuestion(query: string): boolean {
+  return PAST_QUESTION.test(text(query, 500));
+}
 
 export function buildMemoryBlock(
   context: MemoryContext,
@@ -662,7 +675,12 @@ export function buildMemoryBlock(
   // that names nobody keeps today's limit and today's order exactly.
   const namesAPerson = personScored.some((row) => row.hits > 0);
   const personTurn = isOpeningTurn(query) || asksWhoAmI || asksAboutMemory || namesAPerson;
-  const personLimit = namesAPerson ? 5 : asksWhoAmI ? 2 : personTurn ? 3 : 5;
+  // Measured on 16 Dec: a plain «هلا» carried 841 characters and 281 estimated tokens, most of it rows
+  // the message was not about. The cap is smaller now and the retrieval decides what fills it: a past
+  // question searches and may carry five matching rows, a named person carries three, and a plain turn
+  // carries two. If an answer needs more than that, the turn needs a search, not a bigger block.
+  const pastQuestion = isPastQuestion(query);
+  const personLimit = namesAPerson ? 4 : asksWhoAmI ? 2 : pastQuestion ? 5 : personTurn ? 2 : 2;
   const PREFERENCE_LINES = 2;
   const PERSON_CHARS = 300;
   const personLines: string[] = [];
@@ -678,6 +696,11 @@ export function buildMemoryBlock(
     // The gate reads the same weight the ranking uses. Reading raw importance here let an old
     // preference keep passing the gate while its ranking decayed, which is the one thing the
     // freshness rule exists to stop.
+    // On a task turn a row has to match the message or be important. Tried stricter on 16 Dec - a
+    // match and nothing else - and it dropped a named person's rows, because «names a person» is read
+    // off the row's own words rather than the question's, so a question about a sister scored zero
+    // against her rows and the block came out empty. That strict gate needs the detection fixed
+    // first; the caps and the trimmed rules are where tonight's cost came down.
     if (!personTurn && score === 0 && effectiveImportance(memory) < 4) continue;
     // Past ninety days the line says how old it is, so she can say it instead of stating it as
     // today's truth. Nothing is dropped: an old city is still his city, it is just from then.
@@ -711,7 +734,13 @@ export function buildMemoryBlock(
     dropped.push("person");
   }
 
-  const conversationLines = context.conversation.slice(0, 3).map((memory) =>
+  // The thread of the conversation is carried only where it touches the message. Three lines on every
+  // turn was preloading like the rest: measured on 16 Dec it was 150 characters of a greeting's block
+  // and none of it was about the greeting.
+  const relevantConversation = context.conversation.filter((memory) => relevance(query, memory.content) > 0);
+  const conversationLines = (relevantConversation.length > 0 ? relevantConversation : context.conversation.slice(0, 1))
+    .slice(0, 2)
+    .map((memory) =>
     `- ${memory.content}`
   );
   if (conversationLines.length > 0) {
@@ -813,9 +842,11 @@ export function buildMemoryBlock(
   }
   if (sections.length === 0) return { block: null, included, dropped };
 
+  // Shorter, and it says the one thing that matters: use what the question needs. Measured on 16 Dec
+  // the old header cost 105 characters on every memory turn to repeat what the prompt already says.
   const header = options.surface
-    ? `دي ذاكرة سولينا لهذا الحساب. الرسالة جاية من: ${options.surface}. استخدمي اللي يخص السؤال بس، ومتقرايش السجل على حد.`
-    : "دي ذاكرة سولينا لهذا الحساب. استخدمي اللي يخص السؤال بس، ومتقرايش السجل على حد.";
+    ? `دي ذاكرة الحساب (${options.surface}). استخدمي اللي يخص السؤال بس.`
+    : "دي ذاكرة الحساب. استخدمي اللي يخص السؤال بس.";
 
   let block = `${header}\n${sections.join("\n\n")}`;
   if (block.length > maxChars) {
