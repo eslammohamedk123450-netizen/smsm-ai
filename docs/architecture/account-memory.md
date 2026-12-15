@@ -175,3 +175,28 @@ Measured on 15 Dec: the same city came out as `fact:city-...` on one build and
 The comparison still caught the repeat, but a key that moves with the model's wording is not a key. City
 now knows مكان and منطق, and the rule stands for every category: a word the vocabulary does not know
 belongs in the vocabulary, not in the key.
+
+## The block was expensive because of what we wrote for ourselves, not because of what he told us
+
+Measured on 16 Dec with a twelve-row account and the same builder, four kinds of turn:
+
+| turn | before | after |
+| --- | --- | --- |
+| plain greeting | 841 chars / 281 est. tokens | 521 / 174 |
+| past question | 870 / 290 | 567 / 189 |
+| named person | 891 / 297 | 567 / 189 |
+| work turn | 949 / 317 | 600 / 200 |
+
+A greeting's 841 characters broke down as roughly 530 of rule lines and header, 150 of conversation
+thread, and about 60 of his facts. The rows he asked about were never what made the prompt expensive;
+the instructions we wrote for ourselves were. That is the opposite of the assumption everyone starts
+with, and it is why the three changes that mattered were the rules, the thread and the caps, in that
+order, rather than better retrieval of facts.
+
+The test for compressing a rule line, since this is where the cost is: every clause has a live failure
+behind it, or it goes. A clause that cannot name the failure it prevents is padding.
+
+The strict relevance gate - a row on a task turn must match the message - was written, measured and
+taken back out the same night. It emptied the block on «اسم أختي إيه وفين ساكنة؟»: "names a person" was
+read off the row's own words rather than the question's, so a question about a sister scored zero
+against her rows. When that detection is rebuilt, it is built from the question, not from the row.
