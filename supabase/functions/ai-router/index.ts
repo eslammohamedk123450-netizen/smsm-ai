@@ -73,7 +73,7 @@ import { advanceProviderKey, keyFailureFromError, resolveProviderKeyForModel } f
 import { MAX_KEY_HOPS_PER_ATTEMPT } from "../_shared/provider_key_rotation.ts";
 import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoopResumeStep, type AgentLoopStep, type AgentTool, type AgentDecision } from "./agent/orchestrator.ts";
 import { answerDeniesSearchRan, denialFactFor, guardSearchClaims } from "./agent/search_answer.ts";
-import { closingSentence } from "../_shared/closing_turn.ts";
+import { closingFactLine, closingSentence } from "../_shared/closing_turn.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
 import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey, spreadToNextKey } from "./agent/provider_keys.ts";
@@ -5329,7 +5329,17 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     if (failureCause && completedToolSteps > 0 && isLiveSourceEnding(failureCause.reason) && searchRan()) {
       failureCause = { ...failureCause, reason: "live_source_unavailable" };
     }
-    if (failureCause) content = await pressureAnswer(failureCause);
+    if (failureCause) {
+      // The cause is written first, by the door that owns it. Then the sentence is hers: the fact of
+      // what failed goes into the closing turn and she says it in her own words. The floor sentence is
+      // the fallback for the case where no model answers at all, so the map is the last resort and the
+      // two never fire on the same turn.
+      const floor = await pressureAnswer(failureCause);
+      const closing = closingFactLine(failureCause.reason)
+        ? await closingSentence({ supabase, identity: systemPrompt, code: failureCause.reason })
+        : null;
+      content = closing ?? floor;
+    }
     if (failureCause?.reason === "live_source_unavailable") content = liveSourceAnswer(latestUserMessage);
     let summarizerCandidateUsed: ReadyCandidate | null = null;
     let summarizerInputTokens = 0;
