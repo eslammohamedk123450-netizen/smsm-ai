@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {
   buildSulyIdentityContext,
   IDENTITY_ANSWER_TEXT,
-  INACTIVE_UNKNOWN_ANSWER,
 } from "./identity_context.ts";
 
 test("سولينا identity remains consistent, useful, and professional", () => {

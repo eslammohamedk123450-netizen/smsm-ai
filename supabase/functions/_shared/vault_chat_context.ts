@@ -167,61 +167,75 @@ export function vaultChatInstruction(): string {
  * The one write it can make is a capture link for the person's own account, and only when the
  * message asks for one and names the service: one call, one link, never a retry.
  */
-export async function answerVaultChatQuestion(input: {
+/**
+ * The vault, as a reply, is now one thing: the capture link.
+ *
+ * `answerVaultChatQuestion` served the listing, the where-is-it paragraph and the ask-which-service
+ * question from metadata, and every one of those is a fact she can say herself. It is gone. The link
+ * stays in `vaultLinkReplyIfAsked` because a link must carry its exact URL, and the facts stay in
+ * `vaultFactsFor` for her to answer from.
+ */
+
+/**
+ * The reply that must be exact: the capture link, and only that.
+ *
+ * Same body as the mint branch of `answerVaultChatQuestion`, exposed on its own so the router can stop
+ * serving the listing answer without losing the one reply that carries a URL. Returns null for every
+ * other vault question: those become facts for her (`vaultFactsFor`), not sentences from us.
+ */
+export async function vaultLinkReplyIfAsked(input: {
   client: VaultClient;
   userId: string;
   text: string;
   webBaseUrl?: string;
-  /** "agent" means the tool path is live: listing the vault there is the agent's job, so this
-   *  returns null and the agent calls vault.list with its steps. A link is different: it is a
-   *  mechanical action with a fixed reply that must carry the URL, so it runs in every mode. */
-  mode?: "chat" | "agent" | "auto";
-  /** Called once, after a link was issued and before its reply is returned, so the caller can
-   *  leave a record of the one write this path makes. It receives the service, never the link. */
   onMint?: (mint: { slotKey: string; label: string; action: string }) => void | Promise<void>;
 }): Promise<string | null> {
   const plan = planVaultChatQuestion(input.text);
-  if (!plan) return null;
-  if (plan.kind === "mint") {
-    try {
-      const link = await issueVaultCaptureLink(input.client, {
-        userId: input.userId,
-        slotKey: plan.slotKey,
-        label: plan.label,
-        allowedActions: [plan.action],
-        description: null,
-        webBaseUrl: input.webBaseUrl ?? vaultChatWebBase(),
-      });
-      // The record is best effort: a link that was issued is already the person's, so a failed
-      // write here is logged and never turns into a lost link.
-      try {
-        await input.onMint?.({ slotKey: plan.slotKey, label: link.label, action: plan.action });
-      } catch (err) {
-        console.error("Could not record the vault link:", err instanceof Error ? err.message : String(err));
-      }
-      return vaultLinkChatReply({
-        url: link.url,
-        label: link.label,
-        action: plan.action,
-        maxUses: VAULT_MAX_USES.default,
-        ttlMinutes: VAULT_LINK_TTL.default,
-      });
-    } catch {
-      // A vault that is not there yet is named as that, and nothing is minted.
-      return NOT_PROVISIONED_ANSWER;
-    }
-  }
-  // In agent mode every non-mint branch falls through to the loop: a message that carries a secret
-  // word but names no known service is exactly the message an agent holding vault tools should
-  // answer, by looking and asking a real question instead of sending a fixed sentence.
-  if (input.mode === "agent") return null;
-  if (plan.kind === "ask_service") return ASK_SERVICE_ANSWER;
-  if (plan.text) return plan.text;
+  if (!plan || plan.kind !== "mint") return null;
   try {
-    const entries = await listUserVaultEntries(input.client, input.userId);
-    const grants = await listUserVaultGrants(input.client, input.userId);
-    return vaultChatAnswer(entries, grants);
+    const link = await issueVaultCaptureLink(input.client, {
+      userId: input.userId,
+      slotKey: plan.slotKey,
+      label: plan.label,
+      allowedActions: [plan.action],
+      description: null,
+      webBaseUrl: input.webBaseUrl ?? vaultChatWebBase(),
+    });
+    try {
+      await input.onMint?.({ slotKey: plan.slotKey, label: link.label, action: plan.action });
+    } catch (err) {
+      console.error("Could not record the vault link:", err instanceof Error ? err.message : String(err));
+    }
+    return vaultLinkChatReply({
+      url: link.url,
+      label: link.label,
+      action: plan.action,
+      maxUses: VAULT_MAX_USES.default,
+      ttlMinutes: VAULT_LINK_TTL.default,
+    });
   } catch {
     return NOT_PROVISIONED_ANSWER;
+  }
+}
+
+/**
+ * What the vault holds, as facts for her to answer from.
+ *
+ * The listing answer and the where-is-it answer were served instead of her until 15 Dec. The facts do
+ * not change; what changes is who writes the sentence. Null when the message is not about the vault,
+ * and null when the vault cannot be read, so the turn keeps its own honest answer instead of a claim.
+ */
+export async function vaultFactsFor(client: VaultClient, userId: string, text: string): Promise<string | null> {
+  const plan = planVaultChatQuestion(text);
+  if (!plan) return null;
+  if (plan.kind === "mint") return null;
+  if (plan.kind === "ask_service") return "الأسرار المتاحة للإضافة: OpenAI، Anthropic، GitHub، Google، Supabase، Stripe، أو تيليجرام.";
+  if (plan.text) return plan.text;
+  try {
+    const entries = await listUserVaultEntries(client, userId);
+    const grants = await listUserVaultGrants(client, userId);
+    return vaultChatAnswer(entries, grants);
+  } catch {
+    return null;
   }
 }
