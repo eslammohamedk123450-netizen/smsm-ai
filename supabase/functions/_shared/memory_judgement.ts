@@ -10,7 +10,7 @@
 // Nothing here may fail a turn. A judgement that throws is a turn without a memory: the caller has
 // already delivered the answer, and this file never throws and never returns anything to act on.
 
-import { rememberAccountMemory, restatesTheTurn } from "./account_memory.ts";
+import { factKey, rememberAccountMemory, restatesTheTurn } from "./account_memory.ts";
 
 /** One line of why something failed, for the log. Never thrown, never shown to him. */
 function errorMessage(error: unknown): string {
@@ -30,6 +30,15 @@ export interface ExtractedMemory {
   content: string;
   kind: MemoryKindName;
   importance: number;
+  /**
+   * The row's identity: subject and attribute, never the value.
+   *
+   * One fact is one row, and a corrected value is the same row. On 15 Dec one statement of a sister,
+   * her city and her taste became three rows and then a fourth; with the key built from subject and
+   * attribute only, «أخته منة تسكن في إسكندرية» and a later «أخته منة ساكنة في القاهرة» land on the
+   * same row and the newer one wins, because the store upserts on this key.
+   */
+  key?: string | null;
 }
 
 /** The one instruction the extraction call carries. Not her prompt: a separate, internal question. */
@@ -37,10 +46,12 @@ export const MEMORY_EXTRACTION_SYSTEM = `اقري رسالة صاحب الحسا
 مش كل دور فيه حاجة تستاهل: التحية، والسؤال اللي مالهوش حاجة عنه، والأمر اللي مفيهوش كلام عنه، دول بياخدوا [] وخلاص.
 ولو رسالته أمر أو طلب منك تعملي حاجة - زي «شوفي كده» أو «ابعتيللي» - ده مش حقيقة عنه، متكتبيش منه حاجة عن صاحب الحساب.
 والتعليمات اللي بتقولك إنت تتكلمي إزاي أو تتصرفي إزاي - اللغة، الأسلوب، الطول، إمتى تردي، تنادي عليه بإيه، تفتكري إيه - دي تعليمات ليكي إنت، مش حقيقة عنه، ومكانهاش في ذاكرته. «خلي بالك من دلوقتي إنت ترد عليّ بالعامية المصرية دايماً» تعليم ليكي إنت، مش تفضيل عنه، حتى لو اتكتب بصيغة «يفضل». اللي يتكتب هو اللي بيقول هو مين أو بيحب إيه أو بيعمل إيه في حياته هو - زي «أنا بحب القهوة التركي».
+وكل حاجة تكتبيها حدّدي موضوعها وخاصيتها: "subject" هو اللي الحاجة عنه (زي «أخته منة»)، و"attribute" هي الخاصية (زي «المدينة» أو «الشغل» أو «الاسم»). نفس الموضوع ونفس الخاصية معناها نفس الحاجة، حتى لو القيمة اتغيرت: «أخته منة تسكن في إسكندرية» و«أخته منة ساكنة في القاهرة» ليهم نفس subject ونفس attribute.
 وكل حاجة تكتبيها حدّدي about بتاعها: "him" لو الحاجة عنه هو، و"her" لو هي تعليم ليكي إنت. وأي حاجة about بتاعها "her" متكتبيهاش خالص.
 ولو رسالته سؤال ومفيش جوّاه حاجة عن نفسه - زي «أنا ساكن فين؟» وهو لسه مقالش مكانه - سيبيها []. إنما لو قال حاجة عن نفسه وهو بيسأل - زي «مش فاكرة إني بحب القهوة السادة؟» - اكتبي الحاجة اللي قالها هو، مش السؤال.
 اكتبي JSON بس، من غير أي كلام تاني، بالشكل ده:
-{"memories":[{"content":"جملة قصيرة بصيغة الغائب عن صاحب الحساب","kind":"fact|preference|event|note","importance":1,"about":"him"}]}
+{"memories":[{"content":"جملة قصيرة بصيغة الغائب عن صاحب الحساب","kind":"fact|preference|event|note","importance":1,"about":"him","subject":"اللي الحاجة عنه","attribute":"الخاصية"}]}
+حاجة واحدة في سطر واحد: لو نفس الحاجة اتقسمت على أكتر من سطر، اكتبيها مرة واحدة بس.
 importance من 1 لـ 5: 5 لحاجة عن هويته (اسمه، شغله، سكنه)، و3 لتفضيل أو خطة، و1 لتفصيلة عابرة. أقصى حاجة ٣ عناصر. ولو مفيش حاجة تستاهل، اكتبي {"memories":[]}.`;
 
 const EXTRACTION_MAX_TOKENS = 400;
@@ -60,7 +71,7 @@ function parseMemories(raw: string): ExtractedMemory[] {
   if (!Array.isArray(list)) return [];
   const out: ExtractedMemory[] = [];
   for (const item of list) {
-    const row = item as { content?: unknown; kind?: unknown; importance?: unknown; about?: unknown };
+    const row = item as { content?: unknown; kind?: unknown; importance?: unknown; about?: unknown; subject?: unknown; attribute?: unknown };
     // A rule for her is not a fact about him. The extraction is asked to mark every row with who it
     // is about, and the ones it marks "her" are dropped here: on 15 Dec «خلي بالك من دلوقتي إنت ترد
     // عليّ بالعامية المصرية دايماً» was stored as «يفضل أن تكون الردود عليه بالعامية المصرية دائمًا»,
@@ -74,7 +85,12 @@ function parseMemories(raw: string): ExtractedMemory[] {
       ? (String(row.kind) as MemoryKindName)
       : "note";
     const importance = Math.min(5, Math.max(1, Math.trunc(Number(row?.importance ?? 3)) || 3));
-    out.push({ content, kind, importance });
+    const subject = String(row?.subject ?? "").replace(/\s+/g, " ").trim();
+    const attribute = String(row?.attribute ?? "").replace(/\s+/g, " ").trim();
+    // The value is deliberately not in the key: subject and attribute are the row, the value is what
+    // that row currently says. A key with the value in it appends a correction beside the old fact.
+    const key = subject && attribute ? factKey(`${subject} ${attribute}`) : null;
+    out.push({ content, kind, importance, key });
     if (out.length >= 3) break;
   }
   return out;
@@ -102,6 +118,47 @@ function anchoredIn(message: string, content: string): boolean {
  * something his words did not already carry, so a row made only of the question's own words is
  * dropped when the turn is a question.
  */
+/**
+ * What she was already holding is not something he just told her.
+ *
+ * Measured on 15 Dec on a fresh account: he asked «اسم أختي إيه وفين ساكنة؟», she answered from the
+ * block she was given, and the judgement wrote her answer back as «اسم أخته منة.» - a fourth row for
+ * a fact already stored three times. The guard is on where the words came from, not on the shape of
+ * the turn: a memory whose words are already in the block she was handed teaches nothing new, and a
+ * question that happens to state a new fact still writes it, because those words are not in the block.
+ */
+function wordsOf(value: string): Set<string> {
+  return new Set(
+    String(value ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u)
+      .map((word) => word.replace(/^ال/, ""))
+      .filter((word) => word.length >= 3),
+  );
+}
+
+function cameFromTheBlock(knownText: string | null | undefined, content: string): boolean {
+  const block = String(knownText ?? "").trim();
+  if (!block) return false;
+  const claimed = [...wordsOf(content)];
+  if (claimed.length === 0) return false;
+  const known = wordsOf(block);
+  const already = claimed.filter((word) => known.has(word)).length;
+  return already / claimed.length >= 0.6;
+}
+
+/** One fact, one row: a row whose words are all inside another row is the same row twice. */
+function dedupeWithinTurn(rows: ExtractedMemory[]): ExtractedMemory[] {
+  const kept: ExtractedMemory[] = [];
+  for (const row of rows) {
+    const words = wordsOf(row.content);
+    const swallowed = kept.some((other) => {
+      const otherWords = wordsOf(other.content);
+      return words.size > 0 && [...words].every((word) => otherWords.has(word));
+    });
+    if (!swallowed) kept.push(row);
+  }
+  return kept;
+}
+
 /** One model call, no tools, low ceiling: what in this turn is worth carrying forward. */
 export async function extractTurnMemories(
   fetchImpl: JudgementFetch,
@@ -117,6 +174,11 @@ export async function extractTurnMemories(
      * tokens. The caller records it as its own attempt row with route `memory_judgement`.
      */
     onUsage?: (usage: { promptTokens: number; completionTokens: number; durationMs: number }) => void;
+    /**
+     * The memory block this turn was handed. A row whose words are already in it came from memory,
+     * not from him, and is not written again.
+     */
+    knownText?: string | null;
   },
 ): Promise<ExtractedMemory[]> {
   const message = input.message.trim();
@@ -151,9 +213,15 @@ export async function extractTurnMemories(
       durationMs: Date.now() - startedAt,
     });
     const raw = String(payload.choices?.[0]?.message?.content ?? "");
-    return parseMemories(raw)
+    // The judgement is the one step with no row of its own: on 15 Dec a plain «أنا ساكن في طنطا»
+    // stored nothing and there was no way to tell whether the model returned [] or a filter dropped
+    // it. The raw answer is logged so the next miss is read, not guessed.
+    console.log(JSON.stringify({ fn: "memory_judgement", said: raw.slice(0, 400) }));
+    const parsed = parseMemories(raw)
       .filter((memory) => anchoredIn(message, memory.content))
-      .filter((memory) => !restatesTheTurn(message, memory.content));
+      .filter((memory) => !restatesTheTurn(message, memory.content))
+      .filter((memory) => !cameFromTheBlock(input.knownText, memory.content));
+    return dedupeWithinTurn(parsed);
   } catch (error) {
     console.warn("memory_extraction_failed", errorMessage(error));
     return [];
@@ -164,6 +232,8 @@ export interface JudgedTurn {
   userId: string;
   message: string;
   surface?: string | null;
+  /** The block this turn was handed, so a memory that came from it is not written back. */
+  knownText?: string | null;
   answer: string;
   conversationId?: string | null;
   /** The model that answers the turn, so the extraction speaks the same model. */
@@ -189,6 +259,7 @@ export async function rememberWhatMatters(
     answer: turn.answer,
     model: turn.model,
     onUsage: turn.onJudged,
+    knownText: turn.knownText ?? null,
   });
   let written = 0;
   for (const memory of memories) {
@@ -201,6 +272,7 @@ export async function rememberWhatMatters(
         surface: turn.surface ?? "app",
         sourceRef: turn.conversationId ?? null,
         importance: memory.importance,
+        memoryKey: memory.key ?? null,
       });
       if (typeof id === "string" && id.length > 0) written += 1;
     } catch (error) {
