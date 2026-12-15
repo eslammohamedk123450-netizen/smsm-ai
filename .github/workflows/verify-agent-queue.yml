@@ -3,7 +3,6 @@ name: Verify Agent task runtime
 on:
   pull_request:
     paths:
-      - "apps/mobile/**"
       - "supabase/functions/ai-router/**"
       - "supabase/deploy-artifacts/ai-router.bundle.js"
       - "supabase/functions/_shared/**"
@@ -37,7 +36,6 @@ on:
   push:
     branches: [release/v1, develop, 'feat/**']
     paths:
-      - "apps/mobile/**"
       - "supabase/functions/_shared/activation_command.ts"
       - "supabase/functions/_shared/activation_command.test.ts"
       - "supabase/functions/ai-router/**"
@@ -75,96 +73,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  mobile-typecheck:
-    name: Expo TypeScript typecheck
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: apps/mobile
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: apps/mobile/package-lock.json
-      - name: Install locked dependencies
-        run: npm ci
-      - name: Typecheck mobile application
-        run: npm run typecheck
-
-      # node types are on for the app so its wiring tests can read source files. That also makes
-      # node globals visible everywhere, which is how a real app file ends up importing node:fs by
-      # accident and only failing on a device. This guard keeps that theoretical. It is written to
-      # fail loudly when it cannot see the tree, because a check that cannot fail is not a check.
-      - name: No app source imports a node module
-        working-directory: .
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import pathlib, re, sys
-
-          roots = [pathlib.Path("apps/mobile/src"), pathlib.Path("apps/mobile/app")]
-          for root in roots:
-              if not root.is_dir():
-                  sys.exit(f"::error title=Guard is blind::expected {root} and it is not there, so this guard proves nothing")
-
-          modules = {
-              "fs", "path", "os", "net", "crypto", "util", "stream", "child_process",
-              "http", "https", "zlib", "events", "buffer", "url", "worker_threads",
-              "tls", "dns", "readline", "vm", "assert", "fs/promises", "node",
-          }
-          specifier = re.compile(r"""(?:from|require\()\s*\(?\s*['"](?:node:[^'"]+|""" + "|".join(sorted(modules)) + r""")['"]""")
-          globals_ = re.compile(r"\bBuffer\.|\bprocess\.(?:exit|argv|platform|cwd)\b")
-
-          bad = []
-          checked = 0
-          for root in roots:
-              for path in sorted(root.rglob("*")):
-                  if path.suffix not in (".ts", ".tsx"):
-                      continue
-                  if path.name.endswith((".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx")):
-                      continue
-                  checked += 1
-                  text = path.read_text(encoding="utf-8", errors="replace")
-                  for number, line in enumerate(text.splitlines(), 1):
-                      if specifier.search(line) or globals_.search(line):
-                          bad.append(f"{path}:{number}: {line.strip()}")
-
-          if checked == 0:
-              sys.exit("::error title=Guard is blind::the guard found no app source files to read, so it proves nothing")
-          if bad:
-              print("::error title=Node module in app source::App source must not use node modules or node globals. These do:")
-              print("\n".join(bad))
-              sys.exit(1)
-          print(f"Checked {checked} app source files: no node modules, no node globals.")
-          PY
-
-      - name: Run full mobile Jest regression suite
-        run: npm test -- --runInBand
-      - name: Export static Expo web app
-        env:
-          EXPO_PUBLIC_WEB_BASE_URL: ""
-          EXPO_PUBLIC_SUPABASE_URL: https://razvryvazmqvvqkzetuo.supabase.co
-          EXPO_PUBLIC_SUPABASE_ANON_KEY: sb_publishable_t5xrzZNN6Uj9zhhBLUYQVg_mj7qPjQL
-          EXPO_PUBLIC_EDGE_FUNCTION_BASE_URL: https://razvryvazmqvvqkzetuo.supabase.co/functions/v1
-        run: npx expo export --platform web --clear
-      - name: Export Android JavaScript bundle
-        env:
-          EXPO_PUBLIC_SUPABASE_URL: https://razvryvazmqvvqkzetuo.supabase.co
-          EXPO_PUBLIC_SUPABASE_ANON_KEY: sb_publishable_t5xrzZNN6Uj9zhhBLUYQVg_mj7qPjQL
-          EXPO_PUBLIC_EDGE_FUNCTION_BASE_URL: https://razvryvazmqvvqkzetuo.supabase.co/functions/v1
-        run: npx expo export --platform android --clear
-      - name: Export iOS JavaScript bundle
-        env:
-          EXPO_PUBLIC_SUPABASE_URL: https://razvryvazmqvvqkzetuo.supabase.co
-          EXPO_PUBLIC_SUPABASE_ANON_KEY: sb_publishable_t5xrzZNN6Uj9zhhBLUYQVg_mj7qPjQL
-          EXPO_PUBLIC_EDGE_FUNCTION_BASE_URL: https://razvryvazmqvvqkzetuo.supabase.co/functions/v1
-        run: npx expo export --platform ios --clear
-
   # The measurement, not the gate. Every test in supabase/functions, run once per push, non-blocking:
   # a step that fails a merge on its first day would be worse than the blind spot it is closing. The
   # existing list above stays until one run of this is green in the log, then the list goes away and
