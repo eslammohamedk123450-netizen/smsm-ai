@@ -190,7 +190,7 @@ const ATTRIBUTE_STEMS: { category: string; stems: string[] }[] = [
   { category: "city", stems: ["سكن", "يسكن", "تسكن", "مدين", "محافظ", "عنوان", "بلد"] },
   { category: "job", stems: ["شغل", "يعمل", "بتشتغل", "وظيف", "مهن", "يدرس", "بيدرس", "دراس"] },
   { category: "name", stems: ["اسم", "اسام", "باسم"] },
-  { category: "family", stems: ["اخت", "اخو", "ابو", "امه", "ابن", "بنت", "زوج", "جوز", "اب"] },
+  { category: "family", stems: ["اخت", "اخو", "ابو", "امه", "ابن", "بنت", "زوج", "جوز", "اب", "عائل", "اسر", "عيل", "قراب", "اهل"] },
   { category: "taste", stems: ["يحب", "بحب", "بتحب", "يكره", "بكره", "تفضيل", "بيفضل"] },
   { category: "age", stems: ["سن", "عمر", "مواليد"] },
   { category: "health", stems: ["صح", "مرض", "دوا", "علاج", "دكتور"] },
@@ -239,8 +239,11 @@ async function alreadyStored(
 ): Promise<boolean> {
   const key = attributeKey(input.attribute);
   if (!key) return false;
+  // A subject that is only a person's name - «منة» - leaves nothing after stemming, because a
+  // two-letter name is not a word to match on. Measured on 15 Dec: that empty subject made the check
+  // bail out, so «عنده أخت اسمها منة» was written beside «اسم أخته منة», two keys and two rows. An
+  // empty subject now means the attribute and the content decide, not that the check is skipped.
   const subjectWords = stemWords(input.subject).filter((word) => word.length >= 3);
-  if (subjectWords.length === 0) return false;
   try {
     const rpc = (store as { rpc?: (name: string, params: Record<string, unknown>) => Promise<{ data?: unknown; error?: unknown }> })?.rpc;
     if (typeof rpc !== "function") return false;
@@ -257,12 +260,18 @@ async function alreadyStored(
     return rows.some((row) => {
       const content = String((row as { content?: unknown })?.content ?? "");
       const words = stemWords(content);
-      const sameSubject = subjectWords.some((word) => words.includes(word));
+      const sameSubject = subjectWords.length === 0 || subjectWords.some((word) => words.includes(word));
       const attributeStems = key.startsWith("other:")
         ? key.slice("other:".length).split("_")
         : ATTRIBUTE_STEMS.find((entry) => entry.category === key)?.stems ?? [];
       const sameAttribute = attributeStems.some((stem) => words.some((word) => word.startsWith(stem)));
-      const saysTheSame = mine.length > 0 && mine.every((word) => words.includes(word));
+      // Same fact, not same sentence: the two rows share most of their words. A subset test was too
+      // strict for live phrasing («عنده أخت اسمها منة» against «اسم أخته منة» carries «عند», which the
+      // stored row never had), and a correction still writes because a new value adds a word the
+      // stored row does not have, which drops the overlap below the line.
+      const shared = mine.filter((word) => words.includes(word)).length;
+      const union = new Set([...mine, ...words]).size;
+      const saysTheSame = mine.length > 0 && union > 0 && shared / union >= 0.6;
       return sameSubject && sameAttribute && saysTheSame;
     });
   } catch {

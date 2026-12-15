@@ -128,6 +128,49 @@ Deno.test("the same subject and attribute is one row, whatever the value says", 
 });
 
 
+Deno.test("a subject that is only a name still matches the row already stored", async () => {
+  // Measured live on 15 Dec, site-chat v29: «أنا عندي أخت اسمها منة» wrote fact:name-أخته-منة, then
+  // «عندي أخت اسمها منة برضه» wrote fact:family-منة beside it. The second turn's subject was the bare
+  // name, stemming left nothing of it, and the check bailed out instead of comparing the content.
+  const writes: string[] = [];
+  let stored: string[] = [];
+  const store = {
+    rpc: (name: string, params: Record<string, unknown>) => {
+      if (name === "suly_memory_write") {
+        writes.push(String(params.p_memory_key ?? ""));
+        stored = [...stored, String(params.p_content ?? "")];
+        return Promise.resolve({ data: "row-1", error: null });
+      }
+      if (name === "suly_account_memory_read") {
+        return Promise.resolve({ data: stored.map((content) => ({ content })), error: null });
+      }
+      return Promise.resolve({ data: null, error: null });
+    },
+  };
+  const turns = [
+    { content: "اسم أخته منة", subject: "أخته منة", attribute: "الاسم" },
+    { content: "عنده أخت اسمها منة", subject: "منة", attribute: "العائلة" },
+  ];
+  for (const turn of turns) {
+    await rememberWhatMatters(store as never, {
+      userId: "u1",
+      message: "أنا عندي أخت اسمها منة",
+      answer: "تمام.",
+      conversationId: "c1",
+      surface: "site",
+      model: "m",
+      endpoint: "https://provider.example/v1/chat/completions",
+      key: "k",
+      fetchImpl: (() =>
+        Promise.resolve(new Response(JSON.stringify({
+          choices: [{ message: { content: JSON.stringify({ memories: [{ ...turn, kind: "fact", importance: 3, about: "him" }] }) } }],
+        }), { status: 200 }))) as unknown as typeof fetch,
+      knownText: null,
+    });
+  }
+  assertEquals(writes.length, 1, `one row, not two: ${JSON.stringify(writes)}`);
+});
+
 Deno.test("a fact outside the eight categories is stored, and two phrasings are one row", async () => {
   // The vocabulary cannot name everything: a fear, a promise, a pet, a religion, a deadline. Those
   // must still be stored, and the second way of saying the same one must not sit beside it.
