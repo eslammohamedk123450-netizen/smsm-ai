@@ -185,6 +185,25 @@ Deno.test("the assistant's own answers travel with the request, and the current 
   check(!history.some((line) => line.includes("خليها بكرة")), "the current message was sent twice");
 });
 
+Deno.test("the router's own system message is not the person's earlier words", () => {
+  // In a brand-new conversation the message list is [system, user]. The head used to be handed the
+  // system prompt as "المستخدم: ..." under the heading "Earlier in this conversation", which told it
+  // there was a thread where there was none.
+  const first = historyFromMessages([
+    { role: "system", content: "أنت سولينا، مساعدة ذكية…" },
+    { role: "user", content: "صباح الخير" },
+  ]);
+  check(first.length === 0, "a first message must carry no history at all");
+  const second = historyFromMessages([
+    { role: "system", content: "SYS" },
+    { role: "user", content: "u1" },
+    { role: "assistant", content: "a1" },
+    { role: "user", content: "u2" },
+  ]);
+  check(second.length === 2, `expected two earlier turns, got ${second.length}`);
+  check(second[0].startsWith("المستخدم: u1"), `unexpected first line: ${second[0]}`);
+});
+
 Deno.test("the head refuses a plan longer than its own cap, and nothing runs", async () => {
   const step = (index: number) => `{"task":"t1","skill":"writing.proofread","input":{"text":"${index}"},"why":"بلخص"}`;
   const { llm } = scriptedLlm({
