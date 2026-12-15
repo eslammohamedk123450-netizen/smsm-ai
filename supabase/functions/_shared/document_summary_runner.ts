@@ -11,11 +11,11 @@
 // many times the book has been handed back. The parts are the work, and they are claimed by anyone.
 
 import { readDocumentParts } from "./document_store.ts";
+import { laneComplete } from "./model_lanes.ts";
 import { deliverSummaryOnce } from "./summary_delivery.ts";
 import {
   downloadTelegramFile,
   NO_DOCUMENT_SENTENCE,
-  providerCompleteChain,
   telegramFileIdForConversation,
 } from "./document_summary_job.ts";
 import { openPdfPages } from "./media_content.ts";
@@ -157,11 +157,14 @@ export async function runQueuedDocumentSummary(deps: QueuedSummaryDeps): Promise
     {
       client: deps.client,
       workerId: deps.workerId,
-      // The approved order, not one provider: a key at its spending limit is capacity, and a book
-      // must not become unsummarisable because the first model in the order cannot be paid for.
-      complete: await providerCompleteChain({
+      // The document lane, read from the one table: gemini-3.5-flash first, and a refusal moves along
+      // the lane's own order. No provider id is named here, which is what the pinned provider 9 cost
+      // us when that key passed its spending limit.
+      complete: await laneComplete({
         supabaseUrl: deps.supabaseUrl,
         serviceRoleKey: deps.serviceRoleKey,
+        lane: "document",
+        log: (event) => console.log(JSON.stringify({ fn: "agent-task-worker", job_id: deps.job.id, ...event })),
       }),
       source,
       deliver,
