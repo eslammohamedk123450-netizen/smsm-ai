@@ -16,13 +16,29 @@ const source = await Deno.readTextFile(ROUTER);
 const structured = await Deno.readTextFile(new URL("./structured_output.ts", import.meta.url));
 
 Deno.test("the planner and its repair ask for a JSON object, and nothing else does", () => {
-  // Two now, and each one is named: the repair path and the reviewer, which returns a verdict object.
-  // The planner was the third and is gone from this list on purpose - it speaks native tool calls, and
-  // asking one request for both a tools array and a JSON object is how a provider that accepts one
-  // refuses the other. A third would mean a prose call was quietly asked for JSON, so the count stays
-  // exact; it is two because the planner moved, not because a guard was relaxed.
-  const jsonModeCandidates = source.split("jsonMode: true").length - 1;
-  assert(jsonModeCandidates === 2, `expected the repair and the reviewer to set jsonMode, found ${jsonModeCandidates}`);
+  // The set, not the count. A count says how many calls ask for a JSON object, not which ones: a prose
+  // call quietly switched to JSON passes it as long as another call stops asking, and the arithmetic
+  // holds while the guard is blind. Each occurrence now has to be one of the two calls that is allowed
+  // to ask, named by the schema it asks with - the repair and the reviewer, which returns a verdict
+  // object. The planner is not on the list on purpose: it speaks native tool calls, and asking one
+  // request for both a tools array and a JSON object is how a provider that accepts one refuses the
+  // other. A new call that asks for JSON is red until it is added here with its schema and a reason.
+  const allowed = [
+    { marker: "responseSchema: AGENT_DECISION_SCHEMA", what: "the decision-format repair" },
+    { marker: "responseSchema: REVIEW_VERDICT_SCHEMA", what: "the reviewer" },
+  ];
+  const seen = new Set<string>();
+  let cursor = 0;
+  while (true) {
+    const at = source.indexOf("jsonMode: true", cursor);
+    if (at < 0) break;
+    const context = source.slice(Math.max(0, at - 300), at + 300);
+    const match = allowed.find((entry) => context.includes(entry.marker));
+    if (!match) throw new Error(`a call asks for a JSON object without one of the named schemas: ...${source.slice(Math.max(0, at - 120), at + 120)}...`);
+    seen.add(match.marker);
+    cursor = at + 1;
+  }
+  for (const entry of allowed) assert(seen.has(entry.marker), `${entry.what} no longer asks for a JSON object`);
   // The planner and its repair share one step key, `agent-loop-planner-${step}`: the repair is the
   // same step asked again, which is why the count is three call sites and two step names.
   assert(source.includes("usageStepKey: `agent-loop-planner-${step}`"), "the planner's step key is gone");
