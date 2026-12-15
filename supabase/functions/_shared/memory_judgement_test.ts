@@ -217,6 +217,67 @@ Deno.test("a fact said in two sentences in one turn is one name row and one city
   assertEquals(writes.filter((write) => write.content.includes("إسكندرية")).length, 1, "one row for the city");
 });
 
+Deno.test("a stamp holding the whole sentence does not swallow the facts inside it", async () => {
+  // Measured live on site-chat v37 at 23:17: «أختي اسمها منة، وهي ساكنة في إسكندرية» stored the city
+  // and lost the name, because the stamp row held the sentence and the name looked already stored.
+  const writes: { name: string; key: string; content: string }[] = [];
+  let stored: { content: string }[] = [{ content: "أختي اسمها منة، وهي ساكنة في إسكندرية" }];
+  const store = {
+    rpc: (name: string, params: Record<string, unknown>) => {
+      if (name === "suly_memory_settle") {
+        writes.push({
+          name,
+          key: String(params.p_memory_key ?? ""),
+          content: String(params.p_content ?? ""),
+        });
+        stored = [...stored, { content: String(params.p_content ?? "") }];
+        return Promise.resolve({ data: "row-1", error: null });
+      }
+      if (name === "suly_memory_write") {
+        writes.push({
+          name,
+          key: String(params.p_memory_key ?? ""),
+          content: String(params.p_content ?? ""),
+        });
+        stored = [...stored, { content: String(params.p_content ?? "") }];
+        return Promise.resolve({ data: "row-2", error: null });
+      }
+      if (name === "suly_account_memory_read") return Promise.resolve({ data: stored, error: null });
+      return Promise.resolve({ data: null, error: null });
+    },
+  };
+  await rememberWhatMatters(store as never, {
+    userId: "u1",
+    message: "أختي اسمها منة، وهي ساكنة في إسكندرية",
+    answer: "تمام.",
+    conversationId: "c1",
+    surface: "site",
+    model: "m",
+    endpoint: "https://provider.example/v1/chat/completions",
+    key: "k",
+    stampId: "stamp-1",
+    fetchImpl: (() =>
+      Promise.resolve(new Response(JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              memories: [
+                { content: "أخته اسمها منة", subject: "أخته", attribute: "الاسم", kind: "fact", importance: 4, about: "him" },
+                { content: "أخته ساكنة في إسكندرية", subject: "أخته", attribute: "المدينة", kind: "fact", importance: 4, about: "him" },
+              ],
+            }),
+          },
+        }],
+      }), { status: 200 }))) as unknown as typeof fetch,
+    knownText: null,
+  });
+  assertEquals(writes.length, 2, `the name settled and the city written: ${JSON.stringify(writes)}`);
+  assertEquals(writes[0].name, "suly_memory_settle", "the first fact takes the row the stamp wrote");
+  assertEquals(writes[0].content.includes("منة"), true, "and it is the name");
+  assertEquals(writes[1].name, "suly_memory_write", "the second fact is a normal write");
+  assertEquals(writes[1].content.includes("إسكندرية"), true, "and it is the city");
+});
+
 Deno.test("the loop's row and the pipeline's row for one turn are one fact", async () => {
   // Reported live at 22:52 by the capabilities lane: a loop turn wrote 8683435c «يحب القهوة السادة»
   // under fact:other-الحساب-صاحب-قهو, and the ordinary post-turn pipeline wrote 53058d55
