@@ -100,3 +100,36 @@ Deno.test("a format is read from the word he used, in either language", () => {
   assertEquals(formatFrom("بوربوينت"), "pptx");
   assertEquals(formatFrom("something-else"), null);
 });
+
+Deno.test("a produced file is recorded where documents live, and the id comes back with the reference", async () => {
+  const recorded: { name: string; mime: string; chars: number; conversationId: string | null }[] = [];
+  const t = documentsDeliveryTool({
+    render: () => Promise.resolve(new Uint8Array([1, 2, 3])),
+    store: () => Promise.resolve(true),
+    record: (input) => {
+      recorded.push({ name: input.name, mime: input.mime, chars: input.chars, conversationId: input.conversationId });
+      return Promise.resolve("doc-1");
+    },
+  });
+  const result = await t.run({ format: "pdf", title: "ملخص", content: "نص عربي" }, ctx);
+  assertEquals(result.ok, true);
+  assertEquals((result.data as { documentId: string }).documentId, "doc-1");
+  assertEquals(recorded.length, 1);
+  assertEquals(recorded[0].name, "ملخص.pdf");
+  assertEquals(recorded[0].mime, "application/pdf");
+  assertEquals(recorded[0].chars, "نص عربي".length);
+  assertEquals(recorded[0].conversationId, "c-1");
+});
+
+Deno.test("a record that fails costs the pointer, not the file", async () => {
+  const t = documentsDeliveryTool({
+    render: () => Promise.resolve(new Uint8Array([1, 2, 3])),
+    store: () => Promise.resolve(true),
+    record: () => Promise.reject(new Error("insert failed")),
+  });
+  const result = await t.run({ format: "docx", title: "خطاب", content: "نص" }, ctx);
+  assertEquals(result.ok, true);
+  const data = result.data as { documentId: string | null; reference: string };
+  assertEquals(data.documentId, null);
+  assert(data.reference.includes("solina-file:"), data.reference);
+});

@@ -32,6 +32,21 @@ export interface DocumentsDeliveryDeps {
   store: (path: string, bytes: Uint8Array, mime: string) => Promise<boolean>;
   /** A name a person can read, with the extension the channel looks for. */
   nameFor?: (title: string, format: DocumentFormat) => string;
+  /**
+   * Records the produced file where documents already live.
+   *
+   * A produced document is not a third writer: it goes into reference_documents beside the files he
+   * sends, the turn stays a normal turn so the judgement sees it, and if it earns a memory row that is
+   * one row of kind event with the title and this id - a pointer, never a copy of the text. Returns
+   * the document id, or null when the record could not be written; the file is still his either way.
+   */
+  record?: (input: {
+    userId: string;
+    conversationId: string | null;
+    name: string;
+    mime: string;
+    chars: number;
+  }) => Promise<string | null>;
 }
 
 const EXTENSION: Record<DocumentFormat, string> = { pdf: "pdf", docx: "docx", xlsx: "xlsx", pptx: "pptx" };
@@ -97,9 +112,20 @@ export function documentsDeliveryTool(deps: DocumentsDeliveryDeps): LoopTool {
       const stored = await deps.store(path, bytes, documentMime(format)).catch(() => false);
       if (!stored) return { ok: false, code: "store_failed", sentence: "مقدرتش أحفظ الملف" };
       const reference = documentReference(name, path);
+      // Where documents already live, so the turn that produced it can name it later. A record that
+      // fails costs the pointer, not the file: he asked for a document, and he gets one.
+      const documentId = deps.record
+        ? await deps.record({
+          userId: ctx.userId,
+          conversationId: ctx.conversationId ?? null,
+          name,
+          mime: documentMime(format),
+          chars: content.length,
+        }).catch(() => null)
+        : null;
       return {
         ok: true,
-        data: { format, name, bytes: bytes.byteLength, reference },
+        data: { format, name, bytes: bytes.byteLength, reference, documentId },
         sentence: `الملف اتعمل. السطر اللي تبعته في ردك زي ما هو: ${reference}`,
       };
     },

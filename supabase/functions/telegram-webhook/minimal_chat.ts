@@ -1254,6 +1254,35 @@ export async function askMinimalChat(
           });
           return response.ok;
         },
+        // The produced file goes where documents already live, beside the ones he sends, so a later
+        // turn can name it the same way. Never a copy of the text: the row is the pointer.
+        record: async (input) => {
+          try {
+            const response = await fetchImpl(`${deps.config.supabaseUrl}/rest/v1/reference_documents`, {
+              method: "POST",
+              headers: {
+                apikey: deps.config.serviceRoleKey,
+                Authorization: `Bearer ${deps.config.serviceRoleKey}`,
+                "Content-Type": "application/json",
+                Prefer: "return=representation",
+              },
+              body: JSON.stringify({
+                user_id: input.userId,
+                conversation_id: input.conversationId,
+                name: input.name,
+                mime: input.mime,
+                chars: input.chars,
+                parts: 0,
+                source: "file.make",
+              }),
+            });
+            if (!response.ok) return null;
+            const rows = await response.json().catch(() => null) as { id?: string }[] | null;
+            return rows?.[0]?.id ?? null;
+          } catch {
+            return null;
+          }
+        },
       }),
     );
     const loop = await runDirectLoop(
