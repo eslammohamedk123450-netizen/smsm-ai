@@ -21,7 +21,7 @@
  */
 import { guardLoadExcuse } from "../_shared/plumbing.ts";
 import { serveAnswer } from "../_shared/served_answer.ts";
-import { keepGreetingWarm } from "../_shared/greeting_guard.ts";
+import { keepGreetingWarm, readGreeting } from "../_shared/greeting_guard.ts";
 import { stripUnsolicitedIdentity } from "../_shared/identity_guard.ts";
 import { stripUnsupportedAttribution } from "../_shared/attribution_guard.ts";
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
@@ -46,7 +46,42 @@ export interface ReplyContext {
   storageHosts?: string[];
   /** The door the reply leaves through. */
   door?: ReplyDoor;
+  /**
+   * Which warm line a greeting gets. Defaults to a hash of the reply text, which is the same on every
+   * path for the same turn - the clock is not, and that alone made a streamed greeting differ from the
+   * JSON one.
+   */
+  seed?: number;
+  /**
+   * The guards that already fired in this turn.
+   *
+   * A guard that fires once must not fire again: the sentence gate finalises a streamed answer one
+   * sentence at a time, and without this the greeting guard saw the second sentence of a greeting turn
+   * as a fresh greeting and replaced it with another one - two greetings back to back, and a streamed
+   * answer that did not equal the JSON answer. The gate shares one set across every sentence.
+   */
+  appliedGuards?: Set<ReplyGuard>;
 }
+
+/**
+ * A stable number for a piece of text.
+ *
+ * keepGreetingWarm picks one of two warm lines per greeting, and with no seed it picks by the clock -
+ * so the same turn finalised twice, once for a stream and once for a JSON answer, came back with two
+ * different greetings. The reply text is the same on both paths, so it is the seed: one turn, one
+ * line, and a different line for the next reply.
+ */
+function seedOf(text: string): number {
+  let hash = 2166136261;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return Math.abs(hash);
+}
+
+/** The guards, by the name the set above remembers them by. */
+export type ReplyGuard = "serving" | "greeting" | "attribution" | "identity" | "links" | "loadExcuse";
 
 /**
  * The reply a person reads.
@@ -59,12 +94,23 @@ export function finalizeReply(text: string, ctx: ReplyContext = {}): string {
   // A caller that knows the recent conversation passes it; a caller that knows only this turn passes
   // nothing, and the guard then checks the attribution against this turn alone, which clips more.
   const hisWords = ctx.hisWords ?? hisMessage;
-  const prepared = serveAnswer(text, { readWorked: ctx.readWorked ?? false });
-  const guarded = stripUnsolicitedIdentity(
-    stripUnsupportedAttribution(keepGreetingWarm(prepared, hisMessage), hisWords),
-    hisMessage,
-  );
-  return guardLoadExcuse(stripForeignLinks(guarded, ctx.storageHosts ?? []));
+  const applied = ctx.appliedGuards ?? new Set<ReplyGuard>();
+  // One guard, once per turn. A guard that changed the text is remembered, and a later sentence - or a
+  // later call from the same gate - runs the rest of the chain without it.
+  const step = (guard: ReplyGuard, input: string, run: (text: string) => string): string => {
+    if (applied.has(guard)) return input;
+    const output = run(input);
+    if (output !== input) applied.add(guard);
+    return output;
+  };
+  let out = text;
+  out = step("serving", out, (t) => serveAnswer(t, { readWorked: ctx.readWorked ?? false }));
+  out = step("greeting", out, (t) => keepGreetingWarm(t, hisMessage, undefined, ctx.seed ?? seedOf(text)));
+  out = step("attribution", out, (t) => stripUnsupportedAttribution(t, hisWords));
+  out = step("identity", out, (t) => stripUnsolicitedIdentity(t, hisMessage));
+  out = step("links", out, (t) => stripForeignLinks(t, ctx.storageHosts ?? []));
+  out = step("loadExcuse", out, (t) => guardLoadExcuse(t));
+  return out;
 }
 
 /**
@@ -92,11 +138,34 @@ const SENTENCE_END = [".", "؟", "?", "!", "…", "\n"];
 export function createSentenceGate(ctx: ReplyContext = {}, options: { maxHold?: number } = {}): SentenceGate {
   const maxHold = Math.max(80, Number(options.maxHold) || 400);
   let buffer = "";
-  const finalise = (text: string) => (text ? finalizeReply(text, ctx) : "");
-  return {
-    push(text: string) {
+  // A space that arrives after a sentence was released belongs to the seam between the two sentences,
+  // not to the next one: the guards trim what they return, so a leading space handed to them is lost
+  // and «صباح النور.» + «آخر إيميل» reads as one run-on.
+  let pendingGap = "";
+  const applied: Set<ReplyGuard> = ctx.appliedGuards ?? new Set<ReplyGuard>();
+  const shared: ReplyContext = { ...ctx, appliedGuards: applied };
+  const finalise = (text: string) => (text ? finalizeReply(text, shared) : "");
+  // A greeting turn is held whole. The greeting guard answers a greeting by replacing the answer with
+  // one warm line - a decision about the answer, not about a sentence - so a gate that released the
+  // first sentence and then replaced the second would send two greetings, and a different answer from
+  // the JSON door. Greeting turns are one or two lines, so holding them costs nothing anyone can feel.
+  const holdWhole = readGreeting(ctx.hisMessage ?? "").isGreeting;
+  const push = (text: string): { emitText: string } => {
       if (!text) return { emitText: "" };
+      if (pendingGap) {
+        // Peel the whitespace off the front and paint it now, so the two sentences stay separated.
+        const gap = /^\s+/.exec(text)?.[0] ?? "";
+        if (gap) {
+          text = text.slice(gap.length);
+          pendingGap = "";
+          if (!text) return { emitText: gap };
+          const rest = push(text);
+          return { emitText: gap + rest.emitText };
+        }
+        pendingGap = "";
+      }
       buffer += text;
+      if (holdWhole) return { emitText: "" };
       let boundary = -1;
       for (const mark of SENTENCE_END) boundary = Math.max(boundary, buffer.lastIndexOf(mark));
       if (boundary >= 0) {
@@ -107,7 +176,23 @@ export function createSentenceGate(ctx: ReplyContext = {}, options: { maxHold?: 
         const complete = buffer.slice(0, boundary + 1);
         const gap = buffer.slice(boundary + 1, gapEnd);
         buffer = buffer.slice(gapEnd);
-        return { emitText: `${finalise(complete)}${gap}` };
+        // A comma the guard removed because it dangled at the end of a fragment is not dangling when
+        // the answer continues: «أهلاً بيك،» + the next sentence is what the JSON door sends.
+        const finalised = finalise(complete);
+        // The guard drops a comma that dangles at the end of what it is given, because at the end of a
+        // whole answer it does dangle. Mid-answer it does not: «أهلاً بيك، أنا سولينا مساعدتك» becomes
+        // «أهلاً بيك» here and «أهلاً بيك،» on the JSON door, where the answer continues. So when
+        // something was removed from a fragment that had an inner comma, the comma comes back.
+        const comma = /[،,]\s*$/u.exec(complete)?.[0]?.trim() ?? "";
+        const lostText = finalised.length < complete.length;
+        const hadInnerComma = /[،,]\s+\S/u.test(complete);
+        const needsComma = (comma || hadInnerComma) && lostText && !/[،,]\s*$/u.test(finalised) && !/[.!؟?…]\s*$/u.test(finalised);
+        const kept = needsComma ? `${finalised}${comma || "،"}` : finalised;
+        // A sentence the guards removed leaves nothing to paint, and the space that followed it goes
+        // with it: a leading space on the next sentence is the seam of a sentence nobody will read.
+        if (!kept) return { emitText: "" };
+        if (!buffer) pendingGap = "pending";
+        return { emitText: `${kept}${gap}` };
       }
       if (buffer.length >= maxHold) {
         const held = buffer;
@@ -115,8 +200,11 @@ export function createSentenceGate(ctx: ReplyContext = {}, options: { maxHold?: 
         return { emitText: finalise(held) };
       }
       return { emitText: "" };
-    },
+  };
+  return {
+    push,
     finish() {
+      pendingGap = "";
       const held = buffer;
       buffer = "";
       return { emitText: finalise(held) };
