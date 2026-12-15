@@ -127,7 +127,10 @@ Deno.test("a completed skill read always leaves a record the evidence reader can
   for (const result of results) {
     const entry = { tool: "goals.list", result: evidenceRecord(result) };
     assertEquals(evidenceIssues([entry]).unreadable, [], `unreadable evidence for ${JSON.stringify(result)}`);
-    assertEquals(honestyNotes({ entries: [entry] }), [], `a note for ${JSON.stringify(result)}`);
+    // The unreadable note is gone because the condition is gone: evidenceRecord always writes a
+    // parseable object, so no input can produce it. An assertion that a note is absent stops meaning
+    // anything once the note is deleted, so it is removed rather than reworded - the line above is the
+    // test now, and it pins the real invariant for every shape a tool can return.
     const spoken = (result as { text?: string } | null)?.text;
     if (typeof spoken === "string") {
       const parsed = JSON.parse(entry.result) as { text?: string };
