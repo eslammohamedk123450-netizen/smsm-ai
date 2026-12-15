@@ -2,7 +2,8 @@
 //
 // A provider that is busy right now, told apart from a request that is wrong.
 //
-// The live turn that named this, 16 Dec 01:23 EET: gpt-6-luna answered 503 after 6,599ms, the free
+// The live turn that named this, 16 Dec 01:23 EET: the first model in the chat order answered 503
+// after 6,599ms, the free
 // chain's 5s window had already closed, the next candidate was never tried, and the turn ended by
 // repeating the provider's own sentence back to him. A 503 means busy now, not impossible, and a
 // chain that gives up because the first horse was slow to say "busy" is a chain with one horse.

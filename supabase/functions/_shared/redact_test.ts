@@ -5,7 +5,7 @@ import { redactSecrets, redactUrl } from "./redact.ts";
 const KEY = "AIzaSyD-EXAMPLEKEYVALUE0123456789abcdef";
 
 Deno.test("removes the key it was told about, wherever it appears", () => {
-  const message = `error sending request for url (https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${KEY})`;
+  const message = `error sending request for url (https://generativelanguage.googleapis.com/v1beta/models/example-model:generateContent?key=${KEY})`;
   const redacted = redactSecrets(message, KEY);
   assertEquals(redacted.includes(KEY), false);
   assertStringIncludes(redacted, "[redacted]");
