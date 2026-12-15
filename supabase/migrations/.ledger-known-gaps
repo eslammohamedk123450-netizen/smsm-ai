@@ -3,3 +3,4 @@
 20261214130000  # virtual_company_order_thread: another lane's, not verified by the deploy lane; handed to the company lane on 14 Dec
 20261214140000  # virtual_company_price_question_thread: same
 20261215060000  # key_resting_state_is_not_a_removal: written 15 Dec, not applied yet - it changes the order gate that guards production model rows, so it waits for the parent apply window with 050000/070000
+20261215070000  # clear_request_rule: written and gated 15 Dec, NOT applied; the live boundary row already carries the sentence from the approved 01:55 update, so this is the reproducible record, apply in the next window
