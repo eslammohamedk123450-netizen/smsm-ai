@@ -78,3 +78,26 @@ from pg_proc where proname = 'suly_memory_write';
 answers the same question by writing, and when the guard is absent it leaves a row behind that nobody
 asked for. This applies to every function whose name begins with a verb: read `prosrc`, `pg_get_functiondef`,
 `proacl` or `pg_get_function_arguments` first, and call only when the call cannot write.
+
+## The build id the probe answers is computed at deploy, from the tree being deployed
+
+`scripts/inject-build-id.mjs` computes `scripts/router-build-id.mjs` over the checkout and writes one
+generated line into the staged copy of `supabase/functions/ai-router/index.ts`:
+
+```
+Deno.env.set("ROUTER_BUILD_ID", "<sha256 of the router and shared tree>");
+```
+
+The deploy runs it, not a person, and the line is never committed. That ordering is what makes the
+number checkable: the digest covers the sources, so a line that lived in the repository would be
+inside its own digest and nobody could recompute it. Anyone with the commit can run
+
+```bash
+node scripts/router-build-id.mjs
+```
+
+in a clean checkout and get the number the live function answers. If they get a different number, the
+probe is decoration and the deploy is not what the repo says it is.
+
+The injector refuses rather than writes a placeholder: a generator that returns something that is not
+a sha256, or a staged entry that already carries an id, both exit non-zero and deploy nothing.
