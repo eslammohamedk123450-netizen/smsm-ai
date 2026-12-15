@@ -1319,6 +1319,17 @@ async function handleRequest(req: Request): Promise<Response> {
       if (requestTextError) console.error("Could not record the request text:", requestTextError.message);
     }
   }
+  // The second prompt path, chosen per request with `prompt_mode: "pruned"`. It exists so the same
+  // sentence can be run through both paths and the answers put side by side; nothing selects it by
+  // default, and the current path is untouched. What changes: the static prompt (identity + the
+  // dialect layer + facts + renderer contracts, 3,502 characters instead of 20,768), and the company
+  // detail moves behind the company.facts tool on the agent path.
+  //
+  // Declared here, above the writer, because the request row now records which path ran. On 15 Dec a
+  // question about which prompt produced an answer could only be argued from the code, because the
+  // flag was read and then dropped; a setting nobody can see in the record is a setting nobody can
+  // test. One field, no behaviour change.
+  const prunedPrompt = body.prompt_mode === "pruned";
   const finishAiRequest = async (
     status: "completed" | "failed" | "cancelled",
     responseMessageId: string | null = null,
@@ -1346,7 +1357,7 @@ async function handleRequest(req: Request): Promise<Response> {
       p_status: status,
       p_response_message_id: responseMessageId,
       p_response_text: servedText,
-      p_response_metadata: responseMetadata,
+      p_response_metadata: { ...responseMetadata, prompt_mode: prunedPrompt ? "pruned" : null },
       p_error_code: errorCode,
     });
     if (error) {
@@ -1516,12 +1527,8 @@ async function handleRequest(req: Request): Promise<Response> {
   // The Telegram channel has no agent-mode button, so it never gets the card instruction: the block
   // it produces is a message to a client and reached him as raw JSON once already.
   const surface = typeof body.surface === "string" ? body.surface : "app";
-  // The second prompt path, chosen per request with `prompt_mode: "pruned"`. It exists so the same
-  // sentence can be run through both paths and the answers put side by side; nothing selects it by
-  // default, and the current path is untouched. What changes: the static prompt (identity + the
-  // dialect layer + facts + renderer contracts, 3,502 characters instead of 20,768), and the company
-  // detail moves behind the company.facts tool on the agent path.
-  const prunedPrompt = body.prompt_mode === "pruned";
+  // The prompt path was read here before; the flag is declared above finishAiRequest so the request
+  // row can record which path ran.
   // A turn that arrived as a recording, or in the voice mode, is read differently: he is talking,
   // not filing a request, and the answer will be read out loud. The flag is the channel's word for
   // it; the marker on the message is the same fact, kept for clients that do not send the flag.
