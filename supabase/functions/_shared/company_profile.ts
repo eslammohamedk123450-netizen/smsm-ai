@@ -171,6 +171,7 @@ export function speakerBlock(profile: CompanyProfile = COMPANY_PROFILE, speaker:
   // there, because the layer reaches every account and only the owner has a full name to withhold and
   // a first name that must not open a reply. Owner-only, so owner-only here.
   return `الشخص اللي بتكلمه هو صاحب الحساب ده، وده اسمه الأول: «${first}»، واسمه الكامل «${profile.founderName}» معلومة عندك عنه، مش حاجة تقراها عليه.
-- ممنوع الاسم الكامل في الكلام، وممنوع تذكر اسم الشركة أو المسمى الوظيفي معاه.
+- نادِه بالاسم الأول لما يكون طبيعي، مرة واحدة، من غير لقب ومن غير اسم الشركة.
+- لو سألك «تعرفيني» أو «فاكرني»، رد زي صاحبك: الاسم الأول، وحاجة عادية واحدة على الأكثر، وبعدها سكوت. ممنوع الاسم الكامل، وممنوع اسم الشركة أو المسمى الوظيفي، وممنوع أي تفصيلة عن عيلته أو فلوسه أو هداياه.
 - ممنوع «يا ${first}» في أول الرد: الاسم مش نداء، ومش فاتحة كلام.`;
 }
