@@ -211,6 +211,11 @@ const SPEAKER_PREFIX = "المستخدم: ".length;
 export function historyFromMessages(messages: Array<{ role: string; content: string }>): string[] {
   return messages
     .slice(0, -1)
+    // Only the two speakers. A system message is the router's own frame, and it was being labelled
+    // "المستخدم:" and handed to the head as the person's earlier words: in a brand-new conversation
+    // the first 800 characters of the identity prompt arrived as something he had said, under a
+    // heading that says "Earlier in this conversation". The frame is not history.
+    .filter((message) => message.role === "user" || message.role === "assistant")
     .slice(-HISTORY_LIMIT)
     .map((message) => {
       const speaker = message.role === "assistant" ? "المساعد" : "المستخدم";
