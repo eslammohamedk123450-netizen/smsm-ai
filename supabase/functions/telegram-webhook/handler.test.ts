@@ -13,7 +13,6 @@ import {
   telegramUpdate,
 } from "./test_support.ts";
 import { OWNED_SENTENCES, PRESSURE_ANSWER } from "../_shared/turn_failure.ts";
-import { NO_TOOL_WORDS } from "../_shared/tool_need.ts";
 import {
   CONNECTOR_DONE_WORDS,
   CONNECTOR_NOT_RUN_WORDS,
@@ -988,7 +987,7 @@ Deno.test("a failure sentence is never spoken out loud", async () => {
       new Response(
         JSON.stringify({
           response: {
-            choices: [{ message: { role: "assistant", content: NO_TOOL_WORDS } }],
+            choices: [{ message: { role: "assistant", content: PRESSURE_ANSWER } }],
           },
         }),
         { status: 200 },
@@ -1007,7 +1006,7 @@ Deno.test("a failure sentence is never spoken out loud", async () => {
     }),
   );
 
-  assertEquals(harness.telegram.lastText, NO_TOOL_WORDS, "he still reads it");
+  assertEquals(harness.telegram.lastText, PRESSURE_ANSWER, "he still reads it");
   assertEquals(
     harness.telegram.voices.length,
     0,

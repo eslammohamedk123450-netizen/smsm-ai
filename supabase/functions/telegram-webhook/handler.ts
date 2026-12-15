@@ -29,7 +29,6 @@ import type { SessionProvider } from "./session.ts";
 import { hearVoice } from "./voice_in.ts";
 import { readVoiceModeCommand, readVoiceModeIntent } from "./voice_mode.ts";
 import { stripVoiceMarker } from "../_shared/voice_marker.ts";
-import { NO_TOOL_WORDS } from "../_shared/tool_need.ts";
 import { OWNED_SENTENCES, PRESSURE_ANSWER } from "../_shared/turn_failure.ts";
 import { PLAIN_FAILURE, stripControlBlocks } from "../_shared/plumbing.ts";
 import { serveAnswer } from "../_shared/served_answer.ts";
@@ -1067,7 +1066,7 @@ export function createHandler(
   function isFailureText(text: string): boolean {
     const clean = text.trim();
     if (!clean) return true;
-    if (clean === NO_TOOL_WORDS.trim() || clean === PRESSURE_ANSWER.trim()) return true;
+    if (clean === PRESSURE_ANSWER.trim()) return true;
     for (const sentence of Object.values(OWNED_SENTENCES)) {
       if (typeof sentence === "string" && clean === sentence.trim()) return true;
     }

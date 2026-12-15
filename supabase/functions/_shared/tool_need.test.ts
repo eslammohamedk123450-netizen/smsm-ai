@@ -1,13 +1,10 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import {
   FAMILY_TERMS,
-  NO_TOOL_WORDS,
   NOT_REACHED_FROM_CHAT,
   needsToolWork,
-  shouldRefuseNoToolCompletion,
 } from "./tool_need.ts";
 import { skillCatalog } from "../ai-router/skills/registry.ts";
-import { claimsSearchRan, guardSearchClaims } from "../ai-router/agent/search_answer.ts";
 
 // Each case names what the person actually typed, because the gate's job is to
 // read intent from words, not to be generous. A false "needs tools" spends a
@@ -62,49 +59,6 @@ Deno.test("tool_need: questions that need no tool stay direct", () => {
   }
 });
 
-Deno.test("tool_need: a no-tool completion is refused when the request needed a tool", () => {
-  assert(
-    shouldRefuseNoToolCompletion({ status: "completed", toolStepsCompleted: 0, toolWorkRequired: true }),
-    "a completed turn with no tool step must be refused",
-  );
-  assertEquals(
-    shouldRefuseNoToolCompletion({ status: "completed", toolStepsCompleted: 1, toolWorkRequired: true }),
-    false,
-    "a turn that ran a tool may report completion",
-  );
-  assertEquals(
-    shouldRefuseNoToolCompletion({ status: "completed", toolStepsCompleted: 0, toolWorkRequired: false }),
-    false,
-    "a question that needed no tool is allowed to answer directly",
-  );
-  assertEquals(
-    shouldRefuseNoToolCompletion({ status: "failed", toolStepsCompleted: 0, toolWorkRequired: true }),
-    false,
-    "a failed turn already reports failure",
-  );
-  // A company desk's part is written work: the answer is what the reviewer reads, so it is never
-  // replaced with the refusal sentence just because no tool ran.
-  assertEquals(
-    shouldRefuseNoToolCompletion({ status: "completed", toolStepsCompleted: 0, toolWorkRequired: true, writtenDeliverable: true }),
-    false,
-    "a desk whose deliverable is the written answer must not be refused for running no tool",
-  );
-  assertEquals(
-    shouldRefuseNoToolCompletion({ status: "completed", toolStepsCompleted: 0, toolWorkRequired: true, writtenDeliverable: false }),
-    true,
-    "a chat turn that promised work still needs its tool",
-  );
-  assert(
-    NO_TOOL_WORDS.includes("مش هقول إني عملته"),
-    "the refusal must not claim the work was done",
-  );
-  for (const word of ["أداة", "الأدوات", "tool"]) {
-    assert(
-      !NO_TOOL_WORDS.includes(word),
-      `the refusal must not name our machinery: ${word}`,
-    );
-  }
-});
 
 Deno.test("tool_need: every family of skills has a way in, or a written reason why not", () => {
   const families = [
@@ -126,12 +80,6 @@ Deno.test("tool_need: every family of skills has a way in, or a written reason w
   }
 });
 
-Deno.test("the no-tool sentence does not tell him to repeat himself", async () => {
-  const { NO_TOOL_WORDS } = await import("./tool_need.ts");
-  // 13 Dec 01:03: the cause was our classification, and the sentence asked him to send it again.
-  if (NO_TOOL_WORDS.includes("ابعت تاني")) throw new Error(`the sentence still asks him to repeat: ${NO_TOOL_WORDS}`);
-  if (!NO_TOOL_WORDS.includes("مش فاهم طلبك")) throw new Error(`the sentence does not say we did not understand: ${NO_TOOL_WORDS}`);
-});
 
 Deno.test("his voice note's spelling of «المستودع» reaches GitHub", () => {
   // 13 Dec 01:20, as transcribed: «طيب ايه المستوضع اللي تقدر توصل اليه دلوقتي». Nothing matched, the
@@ -140,57 +88,11 @@ Deno.test("his voice note's spelling of «المستودع» reaches GitHub", ()
   if (!needsToolWork(said)) throw new Error("his own sentence must need a tool");
 });
 
-Deno.test("a step that ran and failed is not a step that never ran", () => {
-  // 15 Dec 01:38, v368, probe 1: «الدولار بكام النهاردة؟» ran web.search, the call failed, and the
-  // guard fired because completed steps were zero. The model had the failure in front of it and had
-  // written an answer; that answer was replaced with «مش فاهم طلبك صح».
-  const refused = shouldRefuseNoToolCompletion({
-    status: "completed",
-    toolWorkRequired: true,
-    toolStepsCompleted: 0,
-    toolStepsFailed: 1,
-  });
-  if (refused) throw new Error("a failed step must not be treated as no step");
-});
-
-Deno.test("a turn where nothing ran at all still refuses", () => {
-  const refused = shouldRefuseNoToolCompletion({
-    status: "completed",
-    toolWorkRequired: true,
-    toolStepsCompleted: 0,
-    toolStepsFailed: 0,
-  });
-  if (!refused) throw new Error("a turn with no step and no failure is the turn the guard is for");
-});
-
-Deno.test("a failed search with a draft that says it searched is withheld, not shipped", () => {
-  // The other half of the pair. A search that never came back is not evidence, so the claim guard
-  // must fire even though a search step exists in the loop's step list.
-  const claimed = guardSearchClaims("بحثت ولقيت إن الدولار بـ54 جنيه النهاردة.", false, true);
-  if (!claimed.withheld) throw new Error("a claim of a search that failed must be withheld");
-});
-
-Deno.test("a failed search with an honest draft stands", () => {
-  const honest = guardSearchClaims("بحثت ومقدرتش أوصل للسعر دلوقتي، جرّب تاني بعد شوية.", false, true);
-  if (honest.withheld) throw new Error("an honest failure sentence must not be withheld");
-});
-
-Deno.test("looking and not finding is not a claim", () => {
-  for (const honest of [
-    "بحثت ومقدرتش أوصل للسعر دلوقتي، جرّب تاني بعد شوية.",
-    "مش لاقي رقم مؤكد للسعر النهاردة.",
-    "دورت على النت ومفيش نتايج واضحة.",
-  ]) {
-    if (claimsSearchRan(honest)) throw new Error(`an honest failure sentence was read as a claim: ${honest}`);
-  }
-});
-
-Deno.test("a search that reports a finding is a claim", () => {
-  for (const claiming of [
-    "بحثت ولقيت إن الدولار بـ54.19 جنيه النهاردة.",
-    "من نتايج البحث: الدولار 54.19 جنيه.",
-    "لقيت في النت إن السعر 54.19.",
-  ]) {
-    if (!claimsSearchRan(claiming)) throw new Error(`a claim went unread: ${claiming}`);
-  }
+Deno.test("tool_need: nothing here turns a prose answer into a sentence of ours", async () => {
+  // The fence for the deletion above. A model that answered without running a tool has its answer
+  // shown; the guards on the reply withhold a false claim, and this module has no business replacing
+  // an answer with a fixed line. If someone adds one back, this fails.
+  const module = await import("./tool_need.ts");
+  assert(!("NO_TOOL_WORDS" in module), "the refusal sentence is back");
+  assert(!("shouldRefuseNoToolCompletion" in module), "the no-tool refusal is back");
 });

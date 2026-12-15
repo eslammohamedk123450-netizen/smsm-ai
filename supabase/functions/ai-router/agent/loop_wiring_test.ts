@@ -311,3 +311,22 @@ Deno.test("wiring: the answer is filtered before it is stored or streamed, and t
     "the store no longer filters by default, so a caller that forgets to sanitize stores a model name",
   );
 });
+
+Deno.test("wiring: a turn that ran no tool is not replaced by a sentence of ours", async () => {
+  // 15 Dec 02:53: «حاسس إن الردود دي بتيجي جاهزة أصلا». He was right. NO_TOOL_WORDS replaced the
+  // model's own answer with a fixed line whenever the planner had named work and no tool step ran,
+  // and on a live-fact question the model had answered in prose. A model that answered in good faith
+  // shows its answer; the claim guards below are what withhold a false claim.
+  const text = await source();
+  check(!text.includes("NO_TOOL_WORDS"), "the sentence that replaced the answer is back in the path");
+  check(!text.includes("shouldRefuseNoToolCompletion"), "the no-tool refusal is back in the path");
+  check(!text.includes('agentFailureReason = agentFailureReason ?? "no_tool_ran"'), "a prose answer is recorded as a failure again");
+});
+
+Deno.test("wiring: the claim guards still run on the answer after that deletion", async () => {
+  // The protection this deletion must not take with it: a reply that claims a file, a page or a
+  // picture that was not produced is still withheld, whatever the prose says.
+  const text = await source();
+  check(text.includes("content = guardFileClaims(content"), "the file-claim guard left the path");
+  check(text.includes("content = guardPageClaims(content"), "the page-claim guard left the path");
+});

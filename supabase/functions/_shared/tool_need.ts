@@ -35,27 +35,6 @@ const LINK_TERMS = /https?:\/\/[^\s<>"')\]]+/iu;
 // list at all, or sends one and lets a made-up summary stand, because the guard below only fires
 // when this function says the turn needed work.
 const MAIL_TERMS = /(إيميل|ايميل|إيميلات|ايميلات|جيميل|بريد|بريدي|إنبوكس|انبوكس|inbox|gmail|مرفقات|مرفق|مسودة|مسودات)/iu;
-/**
- * A question whose answer lives outside this conversation: a price, a schedule, a score, the
- * weather, the news, who holds an office.
- *
- * This is an entry list, not a decision, and the difference is the whole point of the change it
- * sits in. A word list that decides WHAT to do is what this codebase is removing: it reads a
- * sentence before a model does and acts on the reading. This list decides only WHETHER the tool
- * loop exists for this turn, which is the same question every family in FAMILY_TERMS answers, and
- * the model still chooses the tool from meaning once the loop is open.
- *
- * It is here because plain chat has no tools at all. Without these words «الدولار بكام النهاردة؟»
- * is a chat message, answered from the model's training data, and a price read out of training
- * data is the fabricated number the whole live path exists to prevent. Removing this line does
- * not make the agent smarter; it makes that sentence unreachable.
- *
- * It is deliberately not a FAMILY_TERMS key: that table is checked against the skill registry, one
- * key per family, and this opens no skill. What it opens is web.search.
- */
-const LIVE_FACT_TERMS =
-  /(بكام|سعر|أسعار|اسعار|السعر|مواعيد|ميعاد|نتيجة|نتائج|أخبار|اخبار|الطقس|الجو|الدولار|اليورو|الجنيه|الذهب|الدهب|بيتكوين|البورصة|الدوري|مباراة|ماتش|درجة\s*الحرارة|توقعات|price|rate|weather|news|score)/iu;
-
 const ACTION_VERBS = /(اعمل|أعمل|اعملي|اعملولي|نفّذ|نفذ|جهّز|جهز|حضّر|حضر|سوّي|سوي|أنشئ|انشئ|أنشأ|صمم|ولّد|ولد|توليد|انتج|أنتج|ركّب|برمج|اكتب\s*لي|طلع\s*لي|هات\s*لي|ابعت\s*لي|create|make|generate|build|draft|prepare|design|produce)/iu;
 
 /**
@@ -171,6 +150,27 @@ export const NOT_REACHED_FROM_CHAT: Record<string, string> = {
 };
 
 /** True when the message asks for work a skill, a file or a connector has to do. */
+/**
+ * A question whose answer lives outside this conversation: a price, a schedule, a score, the
+ * weather, the news, who holds an office.
+ *
+ * This is an entry list, not a decision, and the difference is the whole point of the change it
+ * sits in. A word list that decides WHAT to do is what this codebase is removing: it reads a
+ * sentence before a model does and acts on the reading. This list decides only WHETHER the tool
+ * loop exists for this turn, which is the same question every family in FAMILY_TERMS answers, and
+ * the model still chooses the tool from meaning once the loop is open.
+ *
+ * It is here because plain chat has no tools at all. Without these words «الدولار بكام النهاردة؟»
+ * is a chat message, answered from the model's training data, and a price read out of training
+ * data is the fabricated number the whole live path exists to prevent. Removing this line does
+ * not make the agent smarter; it makes that sentence unreachable.
+ *
+ * It is deliberately not a FAMILY_TERMS key: that table is checked against the skill registry, one
+ * key per family, and this opens no skill. What it opens is web.search.
+ */
+const LIVE_FACT_TERMS =
+  /(بكام|سعر|أسعار|اسعار|السعر|مواعيد|ميعاد|نتيجة|نتائج|أخبار|اخبار|الطقس|الجو|الدولار|اليورو|الجنيه|الذهب|الدهب|بيتكوين|البورصة|الدوري|مباراة|ماتش|درجة\s*الحرارة|توقعات|price|rate|weather|news|score)/iu;
+
 export function needsToolWork(message: string): boolean {
   const text = typeof message === "string" ? message.trim() : "";
   if (!text) return false;
@@ -187,45 +187,14 @@ export function needsToolWork(message: string): boolean {
   return false;
 }
 
-/**
- * A turn that needed a tool and completed without running one did not do the job.
- *
- * The loop reports "completed" when it has an answer, and a model that skipped the work can still
- * produce a friendly sentence. That sentence must never stand as a result, so the router asks this
- * before it shows anything: completed, tool work was required, and no tool step finished.
- */
-export function shouldRefuseNoToolCompletion(input: {
-  status: string;
-  toolStepsCompleted: number;
-  toolWorkRequired: boolean;
-  /**
-   * Tool steps that ran and came back failed.
-   *
-   * A failed step is not the same as no step. The model saw the failure and answered it, so the
-   * answer is its own; replacing it with a sentence about not understanding threw away the only
-   * account of what happened. Measured on 14 Dec: the dollar question ran web.search, the call
-   * failed, and the person got «مش فاهم طلبك صح» about a question that was perfectly clear.
-   * A draft that claims the failed work went through is a separate matter, and guardSearchClaims
-   * withholds it because a search that never came back is not evidence.
-   */
-  toolStepsFailed?: number;
-  /**
-   * True when the answer itself is the deliverable: a company desk writing its part.
-   *
-   * The rule below exists because a chat request for work ("اعمليلي بوست") answered in prose is a
-   * promise nobody kept. A desk's part is the opposite case: its brief asks it to write the work,
-   * and the written text is what the reviewer reads and what the person receives. Measured on
-   * 14 Dec: two company orders came back as the refusal sentence although the desk had written its
-   * part, because the brief names work ("جهّز") and no tool ran. Only an authenticated internal
-   * Brain call can set this, and the claim checks on the reply still run.
-   */
-  writtenDeliverable?: boolean;
-}): boolean {
-  if (input.writtenDeliverable === true) return false;
-  return input.status === "completed" && input.toolWorkRequired && input.toolStepsCompleted === 0 &&
-    (input.toolStepsFailed ?? 0) === 0;
-}
 
 /** What the person reads when that happens: no claim, no apology theatre, and a way forward. */
-export const NO_TOOL_WORDS =
-  "مش فاهم طلبك صح، ومش هقول إني عملته. لو توضحلي أكتر أنا أنفّذ على طول.";
+// There is no sentence here for a turn that ran no tool.
+//
+// This module used to own one: NO_TOOL_WORDS, shown whenever the planner promised work and no tool
+// step ran. On 15 Dec it produced a refusal line for a live-fact question the model had answered in
+// prose, and he said it himself at 02:53: the replies arrive already made. A model that answered in
+// good faith has its answer shown. The protection against claiming work that did not happen stays
+// where it belongs, in the claim guards on the reply itself (guardFileClaims, guardPageClaims,
+// guardPictureClaims, claimsSearchRan): those withhold a false claim, where this withheld an answer
+// and put a sentence of ours in its place.

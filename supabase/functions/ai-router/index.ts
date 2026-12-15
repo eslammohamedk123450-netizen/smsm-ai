@@ -92,7 +92,7 @@ import { agentReplyFor, agentReplyIsFailure } from "./agent/agent_reply.ts";
 import { directAnswerMessages } from "./agent/direct_answer.ts";
 import { learnFromStagedTurn } from "./agent/turn_learning.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
-import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "../_shared/tool_need.ts";
+import { needsToolWork } from "../_shared/tool_need.ts";
 import { pastedBodyFrom } from "../_shared/pasted_body.ts";
 import { listUserVaultEntries, listUserVaultLabelAddresses } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey, serviceKeyChain } from "../_shared/service_keys.ts";
@@ -5466,29 +5466,8 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         detail: lastPlannerFailureDetail ?? agentFailureReason ?? null,
       };
     }
-    // A turn that needed a tool and ran none did not do the job, whatever the loop reported. The
-    // model can produce a friendly sentence without doing any of the work, and that sentence must
-    // never be shown as a result: it is the same broken promise as a file link that does not exist.
-    const toolStepsCompleted = completedToolSteps;
-    // A step that ran and failed is not a step that never ran: the model has the failure in front
-    // of it and its answer stands. Only a turn with nothing completed and nothing failed is the
-    // turn this guard is for.
-    const toolStepsFailed = loopResult.steps.filter((step) => step.kind === "tool" && step.status === "failed").length;
-    const noToolCompletion = shouldRefuseNoToolCompletion({
-      status: loopResult.status,
-      toolStepsCompleted,
-      toolStepsFailed,
-      toolWorkRequired: needsToolWork(stripVoiceMarker(latestUserMessage)),
-      writtenDeliverable,
-    });
-    if (noToolCompletion) {
-      content = NO_TOOL_WORDS;
-      // Honest words, not a failure of the service: this one keeps its own sentence and writes no
-      // pressure row.
-      failureCause = null;
-      agentFailureReason = agentFailureReason ?? "no_tool_ran";
-      taskUpdates.push({ task: "تنفيذ خطوة الوكيل", status: "failed" });
-    }
+    // A turn that ran no tool is not a failure by itself. A model that answered in good faith shows
+    // its answer; the claim guards below withhold a claim of work that did not happen.
     // The sentence is already in `content`; the cause is written before it is delivered.
     // The sentence comes from the one door, which writes the cause before returning it. `content`
     // already holds the same string from `agentReplyFor`; taking it from the door keeps the two in
@@ -6077,9 +6056,6 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       readOk: pageRead.ok,
       arabic: isArabic(latestUserMessage),
     });
-    // The summarizer and the reviewer both rewrite `content`; a refusal must survive them, so it is
-    // re-applied last, right before the reply is stored and streamed.
-    if (noToolCompletion) content = NO_TOOL_WORDS;
     // A search that ran is evidence. If the text still tells the person a live search is impossible,
     // the answer is built from the rows instead: the step row shows the search ran, so that sentence
     // would be a false statement about our own work.
