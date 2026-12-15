@@ -92,7 +92,7 @@ import { agentReplyFor, agentReplyIsFailure } from "./agent/agent_reply.ts";
 import { directAnswerMessages } from "./agent/direct_answer.ts";
 import { learnFromStagedTurn } from "./agent/turn_learning.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
-import { needsToolWork } from "../_shared/tool_need.ts";
+import { liveFactProseNeedsACall, needsToolWork } from "../_shared/tool_need.ts";
 import { pastedBodyFrom } from "../_shared/pasted_body.ts";
 import { listUserVaultEntries, listUserVaultLabelAddresses } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey, serviceKeyChain } from "../_shared/service_keys.ts";
@@ -4379,6 +4379,15 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             // that needs no tool, a turn that already has its result in the conversation.
             const nativeAnswer = String(collected.content ?? "").trim();
             if (nativeAnswer) {
+              // A live-fact question answered in prose at the first step is the model skipping the
+              // work, not finishing it: a price or a schedule written from training data is the
+              // number the live path exists to prevent. Ask once more, with the tool named, before
+              // the prose is allowed to stand.
+              if (liveFactProseNeedsACall({ question: latestUserMessage, step, correctionsIssued: plannerCorrections.length })) {
+                plannerCorrections.push("The person asked for a fact that lives outside this conversation. Call web.search with their question before you answer, and answer from what it returns. Do not answer from memory.");
+                await recordAttempt(ready, "error", Date.now() - ready.startedAtMs, "live_fact_answered_without_a_tool", "The planner answered a live-fact question in prose; asked again to call the tool.");
+                continue;
+              }
               await recordAttempt(ready, "success", Date.now() - ready.startedAtMs, "native_prose_answer", "The planner answered without calling a tool; accepted as the answer.");
               return { action: "respond" as const, answer: nativeAnswer };
             }

@@ -171,6 +171,38 @@ export const NOT_REACHED_FROM_CHAT: Record<string, string> = {
 const LIVE_FACT_TERMS =
   /(بكام|سعر|أسعار|اسعار|السعر|مواعيد|ميعاد|نتيجة|نتائج|أخبار|اخبار|الطقس|الجو|الدولار|اليورو|الجنيه|الذهب|الدهب|بيتكوين|البورصة|الدوري|مباراة|ماتش|درجة\s*الحرارة|توقعات|price|rate|weather|news|score)/iu;
 
+/**
+ * True when the question asks for a fact that lives outside this conversation.
+ *
+ * The same list that decides whether the tool loop exists for this turn decides, later, that the
+ * loop has not finished its job. One list, two questions - and the second is the one that was
+ * missing: measured on 15 Dec, «الدولار بكام انهارده» was answered in prose with no tool call, the
+ * answer was accepted as the turn's result, and a price read out of training data is the fabricated
+ * number the live path exists to prevent.
+ */
+export function isLiveFactQuestion(message: string): boolean {
+  const text = typeof message === "string" ? message.trim() : "";
+  return text !== "" && LIVE_FACT_TERMS.test(text);
+}
+
+/**
+ * True when a prose answer to this question is not the turn's result, so the planner is asked again.
+ *
+ * Only the first step: at step 0 nothing has run, so prose is the model skipping the work. After a
+ * tool has run the answer is built on evidence and stands. The correction budget is the loop's own,
+ * so a model that keeps answering in prose costs three attempts and then falls through to the path
+ * it would have taken anyway - it cannot loop.
+ */
+export function liveFactProseNeedsACall(input: {
+  question: string;
+  step: number;
+  correctionsIssued: number;
+}): boolean {
+  if (input.step !== 0) return false;
+  if (input.correctionsIssued >= 3) return false;
+  return isLiveFactQuestion(input.question);
+}
+
 export function needsToolWork(message: string): boolean {
   const text = typeof message === "string" ? message.trim() : "";
   if (!text) return false;

@@ -2,6 +2,7 @@ import { assert, assertEquals } from "jsr:@std/assert@1";
 import {
   FAMILY_TERMS,
   NOT_REACHED_FROM_CHAT,
+  liveFactProseNeedsACall,
   needsToolWork,
 } from "./tool_need.ts";
 import { skillCatalog } from "../ai-router/skills/registry.ts";
@@ -95,4 +96,32 @@ Deno.test("tool_need: nothing here turns a prose answer into a sentence of ours"
   const module = await import("./tool_need.ts");
   assert(!("NO_TOOL_WORDS" in module), "the refusal sentence is back");
   assert(!("shouldRefuseNoToolCompletion" in module), "the no-tool refusal is back");
+});
+
+Deno.test("a live-fact question answered in prose at the first step is asked again", () => {
+  // 15 Dec, the complaint in his words: «الدولار بكام انهارده» came back in prose with no tool call,
+  // and the price a model writes from training data is the number this path exists to prevent.
+  for (const question of ["الدولار بكام انهارده", "مواعيد القطارات بكرة", "أخبار النهاردة إيه"]) {
+    if (!liveFactProseNeedsACall({ question, step: 0, correctionsIssued: 0 })) {
+      throw new Error(`a live fact answered in prose must be asked again: ${question}`);
+    }
+  }
+});
+
+Deno.test("a greeting is not a live fact and its prose stands", () => {
+  for (const question of ["مساء الخير", "عامل إيه النهاردة", "اسمك إيه"]) {
+    if (liveFactProseNeedsACall({ question, step: 0, correctionsIssued: 0 })) {
+      throw new Error(`a plain sentence must not be re-asked: ${question}`);
+    }
+  }
+});
+
+Deno.test("after a step, and after three corrections, the prose stands", () => {
+  const question = "الدولار بكام انهارده";
+  if (liveFactProseNeedsACall({ question, step: 1, correctionsIssued: 0 })) {
+    throw new Error("after a tool step the answer is built on evidence and must stand");
+  }
+  if (liveFactProseNeedsACall({ question, step: 0, correctionsIssued: 3 })) {
+    throw new Error("the correction budget is the loop's own; it must not loop");
+  }
 });
