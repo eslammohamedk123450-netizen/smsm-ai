@@ -229,6 +229,28 @@ Deno.test("an explicit remember request keeps the words, not the command", () =>
   assertEquals(kept!.content, "موعد تسليم المشروع يوم 20 يناير");
 });
 
+Deno.test("what he did to her is an event, not a fact about who he is", () => {
+  // The row this comes from, verbatim: it was stored as a fact about him, importance 4, and the
+  // block handed it back to him the next day as something she knew. It is a message about an action
+  // with an instruction inside it, and a fact has to describe a standing attribute.
+  assertEquals(
+    distillTurnMemory({ request: "انا حدتلك صلاحيه مستودع اسمه سولي بلس شوفي كده", answer: "تمام" }),
+    null,
+  );
+  // A past action toward her, with no attribute in it.
+  assertEquals(distillTurnMemory({ request: "بعتلك الملف على الواتساب", answer: "وصل" }), null);
+  // An instruction in the middle of a sentence, where IMPERATIVE_OPENING cannot see it.
+  assertEquals(distillTurnMemory({ request: "شوفي كده المشروع", answer: "..." }), null);
+
+  // And the standing attributes still land, including one that mentions telling her before.
+  const lives = distillTurnMemory({ request: "أنا ساكن في طنطا", answer: "..." });
+  assert(lives);
+  assertEquals(lives!.kind, "fact");
+  const told = distillTurnMemory({ request: "قولتلك إني بحب القهوة السادة", answer: "..." });
+  assert(told, "a preference survives the word that reports telling her");
+  assertEquals(told!.kind, "preference");
+});
+
 Deno.test("a question is not turned into a fact about the person", () => {
   const asked = distillTurnMemory({ request: "أنا عايز إيه من الشهر ده؟", answer: "..." });
   assertEquals(asked, null);

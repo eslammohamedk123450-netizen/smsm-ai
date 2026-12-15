@@ -275,6 +275,31 @@ const EXPLICIT_REMEMBER =
 const INFORMATION_ASK =
   /(?:أعرف|اعرف|أسأل|اسأل|تشوفي|تشوف|تجبلي|تجيبلي|تقولي|قولّي|قولي|وريني|ورّيني|فكرني|فكّرني)/i;
 
+/**
+ * Words that describe a standing attribute or a preference: where he lives, what he does, what he
+ * likes. A sentence with one of these says something about him; a sentence without one that only
+ * reports something he did is a moment, not a trait.
+ */
+const DURABLE_ATTRIBUTE =
+  /(?:اسمي|ساكن|بشتغل|بدرس|شغلي|عندي|بتكلم|خطتي|هدفي|هدفى|بحب|بكره|مش\s+بحب|عايز|عاوز|محتاج|محتاجة|نفسي|my\s+name|i\s+am|i'?m|i\s+live|i\s+work|i\s+like|i\s+love|i\s+hate|i\s+need|i\s+want|my\s+goal)/i;
+
+/**
+ * He did something to her: «حدتلك»، «بعتلك»، «قولتلك». That is an event in the turn, not a trait.
+ *
+ * On 13 Dec «انا حدتلك صلاحيه مستودع اسمه سولي بلس شوفي كده» was stored as a fact about him,
+ * importance 4, and the next day the block handed it back to him as something she knew. It is not a
+ * fact about who he is; it is a message about an action, with an instruction to her inside it.
+ */
+const DID_SOMETHING_TO_HER =
+  /(?:^|\s)(?:حدتلك|اديتك|أديتك|إديتك|بعتلك|بعتتلك|قولتلك|كلمتك|عملتلك|فتحتلك|سجلتلك|وريتك|علمتك|دخلتك|كلمتلك)(?:\s|$)/i;
+
+/**
+ * He is talking to her inside the sentence: «شوفي كده»، «هاتيلي»، «جربي». An instruction in the
+ * middle of a sentence is still an instruction, and IMPERATIVE_OPENING only sees the first word.
+ */
+const TALKING_TO_HER =
+  /(?:^|\s)(?:شوفي|شوف|بصي|بص|قولي|قولّي|جربي|جرّبي|اعملي|هاتيلي|هاتلي|افحصي|روحي|افتحي|سجلي|علمي|وريني|ورّيني|اسمعي|استني|كملي|ساعديني|بعتيهالي)(?:\s|$)/i;
+
 /** A moment, not a durable fact: what is true about tomorrow is not true about him. */
 const TIME_BOUND =
   /(?:بكرة|بكره|النهاردة|النهارده|امبارح|إمبارح|دلوقتي|حالًا|حالا|الليلة|بعد\s+شوية|الأسبوع\s+الجاي|الاسبوع\s+الجاي|tomorrow|today|yesterday|tonight)/i;
@@ -409,6 +434,15 @@ function statementAboutPerson(text: string, spoken: boolean): DistilledMemory | 
   if (INFORMATION_ASK.test(statement)) return null;
   if (/[?؟]\s*$/.test(statement)) return null;
   if (!FIRST_PERSON.test(statement)) return null;
+  // A fact has to be about him and durable. «انا حدتلك صلاحيه ... شوفي كده» is first person and not a
+  // question, so it passed every check above and was stored as a fact about him - a message, read
+  // back to him later as though she knew something about who he is. A sentence that reports what he
+  // did to her, or that talks to her inside itself, and carries no standing attribute, writes
+  // nothing: an empty memory is honest, and a memory that says he is a request is worse than empty.
+  if (
+    !DURABLE_ATTRIBUTE.test(statement) &&
+    (DID_SOMETHING_TO_HER.test(statement) || TALKING_TO_HER.test(statement))
+  ) return null;
   const timeBound = TIME_BOUND.test(statement);
   if (timeBound && !spoken) return null;
   const preference = /(?:بحب|بكره|مش\s+بحب|عايز|عاوز|نفسي|أفضل|افضل|i\s+like|i\s+love|i\s+hate|i\s+prefer|i\s+want)/i.test(statement);

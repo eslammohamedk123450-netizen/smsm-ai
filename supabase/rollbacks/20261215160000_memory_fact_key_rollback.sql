@@ -84,6 +84,8 @@ begin
   if char_length(v_content) < 3 then
     return null;
   end if;
+  -- The guard. Refused here rather than filtered at the read, and refused loudly: a caller that
+  -- forgets its source gets an error it can see, not a row nobody can trace.
   if nullif(btrim(coalesce(p_source_ref, '')), '') is null then
     raise exception 'account memory needs a source: name the turn or the note this came from'
       using errcode = '22023';
@@ -97,6 +99,8 @@ begin
     when p_scope in ('person', 'conversation') then p_scope
     else 'person'
   end;
+  -- A feature name that is not a slug is dropped rather than stored: an unreadable tag would load
+  -- in no turn at all, which is worse than an untagged memory that always loads.
   v_feature := case
     when p_feature is null then null
     when btrim(p_feature) ~ '^[a-z0-9_]{2,40}$' then btrim(p_feature)
