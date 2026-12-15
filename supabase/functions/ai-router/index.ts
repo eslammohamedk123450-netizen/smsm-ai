@@ -25,7 +25,8 @@ import { answerVaultChatQuestion, vaultChatInstruction } from "../_shared/vault_
 import { buildEgyptGrounding, detectEgyptIntent, type EgyptGrounding } from "../_shared/egypt_grounding.ts";
 import { buildLearnedSkillsContext, extractExplicitSkillLearningRequest, makeSkillTitle, searchLearnedSkills, storeLearnedSkillCandidate } from "../_shared/learned_skills.ts";
 import { normalizeFeatureKey } from "../_shared/prompt_keys.ts";
-import { capabilityDeclaredByAnyModel, capabilityForMime, supportsModelCapabilities, type ModelCapability } from "../_shared/model_capabilities.ts";
+import { capabilityDeclaredByAnyModel, capabilityForMime, modelCapabilitiesForAttachments, supportsModelCapabilities, type ModelCapability } from "../_shared/model_capabilities.ts";
+import { ATTACHMENT_SENTENCES, attachmentSentenceForMissingCapabilities } from "../_shared/attachment_sentences.ts";
 import { collectSourceDates, extractSourceDate, newestEvidenceDateFromEvidence, type SourceDate } from "../_shared/source_dates.ts";
 import { cloudinaryAuthenticatedDeliveryUrl } from "../_shared/cloudinary_delivery.ts";
 import { draftNeedsSummarizer } from "../_shared/draft_ready.ts";
@@ -1206,6 +1207,37 @@ async function handleRequest(req: Request): Promise<Response> {
           if (error instanceof media.MediaProcessingError) return jsonResponse({ error: error.message }, error.code === "media_too_large" ? 413 : 415);
           return jsonResponse({ error: "تعذر تجهيز الملف النصي للتحليل." }, 415);
         }
+      } else if (capability === "audio") {
+        // A recording sent as a file is heard, not refused. The transcription the Telegram voice-note
+        // path already runs turns it into her input, so no model has to declare an audio capability
+        // and the turn stays servable. The transcript is never announced: he sent a voice note to be
+        // heard, not to be told about the plumbing. Only a failure is spoken, and with one sentence.
+        const mediaGeneration = await import("../_shared/media_generation.ts");
+        try {
+          const bytes = await downloadAttachmentBytes(mediaGeneration.MAX_AUDIO_IN_BYTES);
+          const heard = await mediaGeneration.transcribeForUser({
+            client: {
+              rpc: (name: string, args?: Record<string, unknown>) =>
+                Promise.resolve(supabase.rpc(name, args)).then((r) => ({
+                  data: (r as { data: unknown }).data,
+                  error: (r as { error: unknown }).error,
+                })),
+            },
+            userId: user.id,
+            bytes,
+            filename,
+            mime: String(asset.mime_type ?? "audio/ogg"),
+            env: Deno.env,
+          });
+          const transcript = String(heard.text ?? "").trim();
+          if (!transcript) return jsonResponse({ error: ATTACHMENT_SENTENCES.audio }, 415);
+          attachment.extractedText = transcript.slice(0, Math.min(media.MAX_EXTRACTED_DOCUMENT_CHARS, 12000));
+        } catch (error) {
+          if (error instanceof mediaGeneration.MediaError && error.code === "too_large") {
+            return jsonResponse({ error: "حجم التسجيل أكبر من الحد المسموح (٢٥ ميجابايت)؛ ابعت مقطعًا أقصر." }, 413);
+          }
+          return jsonResponse({ error: ATTACHMENT_SENTENCES.audio }, 415);
+        }
       } else if (capability === "video") {
         const metadata = asRecord(asset.metadata);
         const duration = Number(metadata.duration_seconds ?? metadata.duration ?? 0);
@@ -1506,10 +1538,15 @@ async function handleRequest(req: Request): Promise<Response> {
     .filter((toolkit): toolkit is "gmail" | "googledrive" | "github" => toolkit !== "googlecalendar");
   const connectorCapabilities: ModelCapability[] = connectorToolkits
     .map((toolkit) => toolkit === "googledrive" ? "google_drive" : toolkit);
+  // Only media the model actually receives counts as a model capability. A PDF, a Word file or a
+  // text file is converted to text at intake and appended to the message, so requiring 'pdf' of a
+  // model that will never see a PDF took the eligible set to zero on 15 Dec and answered a file
+  // with no_eligible_model. The attachments still gate the turn: intake refuses what it cannot
+  // process, before routing is ever reached.
   const requiredCapabilities: ModelCapability[] = [
     "chat",
     ...connectorCapabilities,
-    ...trustedAttachments.map((asset) => asset.capability),
+    ...modelCapabilitiesForAttachments(trustedAttachments),
   ];
   let uniqueRequiredCapabilities = [...new Set(requiredCapabilities)];
   const profileIntent = mind.intent === "complex_task"
@@ -2448,7 +2485,10 @@ async function handleRequest(req: Request): Promise<Response> {
       ...connectorCapabilities.map(capabilityLabel),
       ...trustedAttachments.map((asset) => capabilityLabel(asset.capability)),
     ])].join(" و");
-    return await failedResponse(jsonResponse({ error: OWNED_SENTENCES.no_eligible_model }, 422, req), "no_eligible_model", { step: "serve", detail: labels ? `no_eligible_model: ${labels}` : "no_eligible_model" });
+    // A medium the pool cannot read is not a temporary fault: say which one, rather than asking
+    // someone to try again in a moment for something that will not change by trying.
+    const attachmentSentence = attachmentSentenceForMissingCapabilities(uniqueRequiredCapabilities);
+    return await failedResponse(jsonResponse({ error: attachmentSentence ?? OWNED_SENTENCES.no_eligible_model }, 422, req), "no_eligible_model", { step: "serve", detail: labels ? `no_eligible_model: ${labels}` : "no_eligible_model" });
   }
   const manuallyRequested = routingMode === "manual" ? (allModels ?? []).find((m: ModelRow) => m.id === modelId) : null;
   const manualHealth = manuallyRequested ? healthByModel.get(manuallyRequested.id) : null;

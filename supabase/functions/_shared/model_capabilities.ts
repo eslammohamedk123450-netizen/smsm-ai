@@ -132,3 +132,39 @@ export function capabilityForMime(mimeType: string, filename = ""): ModelCapabil
   }
   return null;
 }
+
+/**
+ * What a turn with attachments actually needs from the model.
+ *
+ * Only media the router hands to the model as media counts. A PDF, a Word file or a text file is
+ * converted to text at intake (extractPdfText / extractDocxText) and appended to the user message,
+ * so the model reads it as text and needs nothing beyond chat. Asking for 'pdf' on a model that
+ * will never receive a PDF emptied the eligible set on 15 Dec: a turn carrying a PDF returned
+ * no_eligible_model while the same sentence without the file answered normally on the same build.
+ *
+ * The pool's own data explains the rest: automatic placement asserts `capabilities: { chat: true }`
+ * and nothing else ("the probe proves the model answers, nothing else"), and sync-models only ever
+ * touches `chat`, so no model in the free pool declares pdf, word, vision or video. A requirement
+ * for a capability nothing declares is a requirement nothing can meet.
+ */
+export function modelCapabilitiesForAttachments(
+  attachments: readonly { capability: ModelCapability }[],
+): ModelCapability[] {
+  return [...new Set(
+    attachments
+      .map((attachment) => attachment.capability)
+      .filter((capability) => capability === "vision" || capability === "video"),
+  )];
+}
+
+/**
+ * A media type the router accepts at intake but cannot deliver to any model.
+ *
+ * Audio is the one: it is recognised by capabilityForMime, but the model never receives it. Since
+ * 15 Dec intake transcribes a recording and appends the transcript to the message, so no model has
+ * to declare an audio capability - the same shape as a PDF. This helper stays as the statement of
+ * that fact: audio is never a capability a model is required to have.
+ */
+export function isUndeliverableAttachment(capability: ModelCapability): boolean {
+  return capability === "audio";
+}
