@@ -23,6 +23,7 @@ import {
   readSupabaseOAuthApp,
   SUPABASE_CALLBACK_URL,
 } from "../_shared/supabase_oauth.ts";
+import { PLATFORM_OWNER_USER_ID } from "../_shared/owner.ts";
 
 const ALLOWED_METHODS = "POST, OPTIONS";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
@@ -30,7 +31,7 @@ const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const service = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false } });
 
 /** The product owner. Registering the app is his to run; nobody else's session opens it. */
-const OWNER_USER_ID = "f980820b-f59d-453c-9df8-2b9afc695c74";
+
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -75,7 +76,7 @@ Deno.serve(async (request: Request) => {
 
   if (action === "register") {
     const userId = await callerUserId(request);
-    if (!userId || userId !== OWNER_USER_ID) return json(403, { ok: false, reason: "not_owner" }, request);
+    if (!userId || userId !== PLATFORM_OWNER_USER_ID) return json(403, { ok: false, reason: "not_owner" }, request);
     const clientId = typeof body.client_id === "string" ? body.client_id.trim() : "";
     const clientSecret = typeof body.client_secret === "string" ? body.client_secret.trim() : "";
     if (!clientId || !clientSecret) return json(400, { ok: false, reason: "missing_credentials" }, request);

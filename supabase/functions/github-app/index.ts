@@ -18,6 +18,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { corsHeadersForRequest, handleCorsPreflight } from "../_shared/cors.ts";
 import { appManifest, convertManifest, readGithubApp } from "../_shared/github_app.ts";
 import { type RegistrationAction, registrationGate } from "../_shared/github_app_owner.ts";
+import { PLATFORM_OWNER_USER_ID } from "../_shared/owner.ts";
 
 const ALLOWED_METHODS = "POST, OPTIONS";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
@@ -25,7 +26,7 @@ const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const service = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false } });
 
 /** The product owner. Registration is his to run once; nobody else's session opens it. */
-const OWNER_USER_ID = "f980820b-f59d-453c-9df8-2b9afc695c74";
+
 
 const json = (status: number, body: Record<string, unknown>, request: Request): Response =>
   new Response(JSON.stringify(body), {
@@ -75,7 +76,7 @@ Deno.serve(async (request: Request) => {
     const caller = await readCaller(request);
     const decision = registrationGate("start", {
       configured,
-      ownerUserId: OWNER_USER_ID,
+      ownerUserId: PLATFORM_OWNER_USER_ID,
       callerUserId: caller.userId,
       callerAdmitted: caller.admitted,
     });
@@ -83,7 +84,7 @@ Deno.serve(async (request: Request) => {
       ok: true,
       // The identity part is reported on its own, so it can be checked even now that an app is
       // registered and the full gate answers already_configured for everyone.
-      owner: caller.userId !== null && caller.userId === OWNER_USER_ID,
+      owner: caller.userId !== null && caller.userId === PLATFORM_OWNER_USER_ID,
       admitted: caller.admitted,
       signed_in: caller.userId !== null,
       configured,
@@ -100,7 +101,7 @@ Deno.serve(async (request: Request) => {
   const caller = await readCaller(request);
   const decision = registrationGate(action, {
     configured,
-    ownerUserId: OWNER_USER_ID,
+    ownerUserId: PLATFORM_OWNER_USER_ID,
     callerUserId: caller.userId,
     callerAdmitted: caller.admitted,
   });

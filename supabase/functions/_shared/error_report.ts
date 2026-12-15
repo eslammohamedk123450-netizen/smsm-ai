@@ -164,7 +164,7 @@ export function createErrorReporter(options: {
  * of its own (a webhook that could not even read the update). One constant, imported by everything
  * that needs it, so the gateway lane and this one cannot drift apart.
  */
-export const PLATFORM_OWNER_USER_ID = "f980820b-f59d-453c-9df8-2b9afc695c74";
+export { PLATFORM_OWNER_USER_ID } from "./owner.ts";
 
 /** One budget for the whole isolate, shared by every call site that reports a failure. */
 const sharedBudget = { windowStart: 0, spent: 0 };
