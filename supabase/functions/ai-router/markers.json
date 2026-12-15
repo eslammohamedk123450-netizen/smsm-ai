@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "note": "Markers a publish from this branch must carry. Each one is a string that survives minification, so it can be found in the built bundle: a tool id, a skill id, a refusal code. The list is the record of two things at once - what changed (the newest markers) and what was already live (every older one) - so a publish that adds what it meant to add and drops something nobody looked for fails here instead of shipping.",
+  "markers": [
+    {
+      "id": "chat-door",
+      "string": "capability.open",
+      "since": "eaeff6d6",
+      "note": "the one tool plain chat may open a family with"
+    },
+    {
+      "id": "reading-link",
+      "string": "reading.link_summary",
+      "since": "4b21cb47",
+      "note": "the page reader, both modes"
+    },
+    {
+      "id": "reading-pdf",
+      "string": "reading.pdf_text",
+      "since": "4b21cb47",
+      "note": "PDF text extraction"
+    },
+    {
+      "id": "document-pdf",
+      "string": "document.pdf",
+      "since": "4b21cb47",
+      "note": "the PDF builder"
+    },
+    {
+      "id": "document-word",
+      "string": "document.word",
+      "since": "4b21cb47",
+      "note": "the Word builder"
+    },
+    {
+      "id": "research-deep",
+      "string": "research.deep_search",
+      "since": "4b21cb47",
+      "note": "deep search"
+    },
+    {
+      "id": "web-search",
+      "string": "web.search",
+      "since": "49a66d34",
+      "note": "the search tool the model names"
+    },
+    {
+      "id": "vault-list",
+      "string": "vault.list",
+      "since": "cdaf5edd",
+      "note": "the vault listing that never shows a value"
+    },
+    {
+      "id": "contributions",
+      "string": "contributions.add",
+      "since": "d56f748e",
+      "note": "the contribution tool a link is an argument to"
+    },
+    {
+      "id": "admission",
+      "string": "admission_required",
+      "since": "0ecb4442",
+      "note": "the invite-only refusal code"
+    },
+    {
+      "id": "pool-empty",
+      "string": "no_eligible_model",
+      "since": "971eb12b",
+      "note": "the code a turn dies with when the pool empties"
+    }
+  ]
+}
