@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { asksForHeadline, classifyPreRoute, firstUrl, guardPageClaims, lastUrlInContext, normalizeForMatch, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, quotedSpans, refersToPage, ungroundedSpans, wantsLinkRead } from "./pre_route.ts";
+import { asksForHeadline, classifyPreRoute, firstUrl, guardPageClaims, lastUrlInContext, normalizeForMatch, pageHeadlineReply, pageNoHeadlineReply, pageReadFailedReply, quotedSpans, ungroundedSpans, wantsLinkRead } from "./pre_route.ts";
 
 Deno.test("a file request is not decided here: the model chooses the document tool", () => {
   // This used to route straight to the builder from a word list. A word list cannot survive a
@@ -95,22 +95,17 @@ Deno.test("a picture request that carries a link still reads the link, not the p
 });
 
 
-Deno.test("a page reference with no link in the message resolves the link from the recent turns", () => {
-  const context = "المصدر: https://openai.com/news\nشكراً";
-  const route = classifyPreRoute("إيه أول عنوان خبر ظاهر في الصفحة دي؟", context);
-  assertEquals(route, { kind: "link", url: "https://openai.com/news" });
-  assertEquals(refersToPage("إيه أول عنوان خبر ظاهر في الصفحة دي؟"), true);
-  assertEquals(refersToPage("كمل اللي فوق"), true);
-  assertEquals(refersToPage("إزاي أطبخ رز؟"), false);
-});
-
-Deno.test("a page reference with no link anywhere is answered as no page, never with content", () => {
-  assertEquals(classifyPreRoute("إيه أول عنوان خبر في الصفحة دي؟", "مفيش روابط هنا"), { kind: "no_page" });
-  assertEquals(classifyPreRoute("إيه أول عنوان خبر في الصفحة دي؟"), { kind: "no_page" });
-  const words = pageMissingReply(true);
-  assert(words.includes("مفيش عندي صفحة"));
-  assert(words.includes("ابعتلي الرابط"));
-  assert(words.includes("ذاكرتي"));
+Deno.test("a page phrase with no link is not pre-routed at all: the model reads the meaning", () => {
+  // PAGE_REFERENCE and the stored-turn lookup it fed are gone. A sentence that points at a page
+  // without carrying its link is answered by the model, which has the reading family behind the door
+  // and the conversation in front of it - not by a word list and a fixed sentence.
+  assertEquals(classifyPreRoute("إيه أول عنوان خبر ظاهر في الصفحة دي؟"), null);
+  assertEquals(classifyPreRoute("كمل اللي فوق"), null);
+  // A link the message carries is still read, and that is the whole of the route.
+  assertEquals(classifyPreRoute("إيه أول عنوان خبر ظاهر في الصفحة دي؟ https://openai.com/news"), {
+    kind: "link",
+    url: "https://openai.com/news",
+  });
 });
 
 Deno.test("the newest link in the conversation wins", () => {
@@ -161,37 +156,39 @@ Deno.test("a page that opened with no headline of its own says so and names the 
 });
 
 Deno.test("the plainest way he asks for his last email is not a page request", () => {
-  // The exact sentence that came back «مفيش عندي صفحة أقراها ... ابعتلي الرابط» on 13 Dec.
+  // The exact sentence that came back «مفيش عندي صفحة أقراها ... ابعتلي الرابط» on 13 Dec. Nothing in
+  // this module can answer it now: no page word list, and no link in the sentence.
   const asked = "هاتلي آخر إيميل وصلني، وعايز أعرف مين اللي بعته والموضوع";
   assertEquals(classifyPreRoute(asked), null);
-  assertEquals(refersToPage(asked), false);
   assertEquals(classifyPreRoute("مين اللي بعته؟"), null);
   assertEquals(classifyPreRoute("ابعتلي آخر رسالة في جميل"), null);
 });
 
-Deno.test("a real page reference still reaches the page route", () => {
-  assertEquals(refersToPage("المقال اللي بعته ليا مفيهوش رقم"), true);
-  assertEquals(refersToPage("الصفحة اللي بعتها لي مش شغالة"), true);
-  assertEquals(refersToPage("الصفحة دي فيها إيه؟"), true);
-  const routed = classifyPreRoute("الصفحة اللي بعتها لي مش شغالة");
-  assertEquals(routed, { kind: "no_page" });
+Deno.test("a page reference is the model's now, and the mailbox sentence it used to swallow is not routed", () => {
+  for (const text of [
+    "المقال اللي بعته ليا مفيهوش رقم",
+    "الصفحة اللي بعتها لي مش شغالة",
+    "الصفحة دي فيها إيه؟",
+  ]) {
+    assertEquals(classifyPreRoute(text), null, `a page phrase was still pre-routed: ${text}`);
+  }
 });
 
 Deno.test("pre-route: a family's own door word beats the bare link beside it", () => {
   const link = "https://raw.githubusercontent.com/eslam/skills/main/skills/hello.md";
   // The words are what he actually types, and the link is the thing he is contributing.
-  assertEquals(classifyPreRoute(`ساهم بيه ${link}`, "", { familyDoor: true }), null);
+  assertEquals(classifyPreRoute(`ساهم بيه ${link}`, { familyDoor: true }), null);
   // The same sentence with nothing else to go on is still a page to read.
-  assertEquals(classifyPreRoute(link, "", { familyDoor: false }), { kind: "link", url: link });
+  assertEquals(classifyPreRoute(link, { familyDoor: false }), { kind: "link", url: link });
   // No option passed is the old behaviour, so no other caller changes shape.
   assertEquals(classifyPreRoute(link), { kind: "link", url: link });
   // «لخص» is the study family's word, but the ask is the page itself, so the page still wins.
-  assertEquals(classifyPreRoute(`لخص لي ${link}`, "", { familyDoor: true }), { kind: "link", url: link });
+  assertEquals(classifyPreRoute(`لخص لي ${link}`, { familyDoor: true }), { kind: "link", url: link });
 });
 
 Deno.test("pre-route: a picture request and a file request are both left to the model", () => {
   // Neither is decided here any more. The door word keeps the link route closed, which is the only
   // thing this test was ever protecting.
-  assertEquals(classifyPreRoute("ساهم بيه واعمل لي ملف Word بالكلام ده", "", { familyDoor: true }), null);
-  assertEquals(classifyPreRoute("اعمل لي صورة عن الشركة", "", { familyDoor: true }), null);
+  assertEquals(classifyPreRoute("ساهم بيه واعمل لي ملف Word بالكلام ده", { familyDoor: true }), null);
+  assertEquals(classifyPreRoute("اعمل لي صورة عن الشركة", { familyDoor: true }), null);
 });

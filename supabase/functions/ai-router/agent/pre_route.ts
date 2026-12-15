@@ -13,14 +13,18 @@
 // direction: a sentence that asks for one reaches the same surface as a sentence that only mentions
 // one, and the difference between them is the meaning the model reads.
 //
+// The page-reference route left on 15 Dec, the third decision to go the same way. PAGE_REFERENCE read
+// «الصفحة دي», «اللي فوق», «المقال ده» to decide that a sentence pointed at a page, resolved the link
+// against the recent turns, and answered «مفيش عندي صفحة أقراها» when it found none. That is a
+// judgement about meaning made by a word list, and it failed both ways: it fired on «اللي بعته» in a
+// mailbox question, and it answered a fixed sentence where a model could have read the page or asked
+// which one. The reading family is behind the door now. Nothing here recognises a page reference.
+//
 // The module still carries the guard for the worst failure of the link route: a page that could not
 // be read, then summarised from the model's memory. That reads as an answer, and it is invention.
 // When the page was not read, the reply is the failure sentence and nothing else.
 
-export type PreRoute =
-  | { kind: "link"; url: string }
-  /** The message points at a page ("الصفحة دي", "الرابط ده") and the conversation holds no link. */
-  | { kind: "no_page" };
+export type PreRoute = { kind: "link"; url: string };
 
 const URL_PATTERN = /https?:\/\/[^\s<>"')\]]+/iu;
 /** The first http(s) link in the message, or null. */
@@ -42,39 +46,12 @@ export function wantsLinkRead(text: string): string | null {
 }
 
 /**
- * What to do with this message before the planner sees it. A link the message carries is read, because
- * that is the thing the person asked to receive and no reading of the sentence is needed to see it.
- *
- * A message that points at a page without carrying its link: "الصفحة دي", "الرابط ده", "اللي فوق".
- * This is how the fabricated headline got through the guard: no URL in the message meant no read was
- * attempted, so nothing could fail, and the model answered from memory about a page it never saw.
- */
-const PAGE_REFERENCE = /(الصفح[ةه]\s*(دي|ده|دى|ديه)|الرابط\s*(ده|دي|دى|ديه)|اللينك\s*(ده|دي)|اللي\s*فوق|اللى\s*فوق|نفس\s*الصفح[ةه]|المقال\s*(ده|دي)|الخبر\s*(ده|دي)|في\s*الصفح[ةه]\s*دي|من\s*الصفح[ةه]|(?:الصفح[ةه]|المقال|الخبر|الرابط|اللينك|الموقع)\s*(?:اللي|اللى|التي)\s*بعته(?:ها|ه)?|that\s+(page|link|article)|the\s+(page|link|article)\s+(above|i\s+sent)|this\s+(page|link|article))/iu;
-
-/**
- * Words that mean a mailbox, so a loose page phrase cannot swallow a mail request.
- *
- * On 13 Dec «هاتلي آخر إيميل وصلني، وعايز أعرف مين اللي بعته والموضوع» was answered with «مفيش عندي
- * صفحة أقراها ... ابعتلي الرابط»: the bare phrase «اللي بعته» read as «the page you sent», when in his
- * sentence it meant «who sent it». The page phrase now needs a page noun in front of it, and a mailbox
- * mention with no page noun is never a page reference.
- */
-const MAILBOX_MENTION = /جيميل|جى ميل|جميل|بريدي|البريد|إيميلي|ايميلي|إيميل|ايميل|الايميل|الإيميل|رسائلي|\binbox\b|\bgmail\b|\be-?mail\b/iu;
-
-/**
  * A verb that asks for the page itself: summarise it, read it, tell me what is in it. A sentence
- * like that keeps the page-read route even when a family's door word is also in it («لخص لي اللينك
- * ده» carries «لخص», which is the study family's word), because what the person asked for is the
- * page, not the family's work.
+ * like that keeps the link route even when a family's door word is also in it («لخص لي اللينك ده»
+ * carries «لخص», which is the study family's word), because what the person asked for is the page,
+ * not the family's work. This is a guard on a route that stays, not a way into one.
  */
 const READ_PAGE_VERB = /(لخص|تلخيص|ملخص|اقرا|اقرأ|قراءة|شوف|إيه\s*رأيك|ايه\s*رايك|summar|\bread\b|headline|عنوان\s*الخبر|اللي\s*في\s*الصفحة)/iu;
-
-/** An explicit page noun, which keeps the page route even when a mailbox is mentioned too. */
-const PAGE_NOUN = /الصفح[ةه]|المقال|الخبر|الرابط|اللينك|الموقع/iu;
-
-export function refersToPage(text: string): boolean {
-  return PAGE_REFERENCE.test(String(text ?? ""));
-}
 
 /** The most recent http(s) link in the conversation, newest first, or null. */
 export function lastUrlInContext(context: string): string | null {
@@ -87,13 +64,11 @@ export function lastUrlInContext(context: string): string | null {
 }
 
 /**
- * What to do with this message before the planner sees it: read a link it carries, and resolve a page
- * reference against the conversation's own recent turns. If there is no link in either place, the
- * answer is that there is no page to read, never content.
+ * What to do with this message before the planner sees it: read the link it carries, and nothing
+ * else. A message that points at a page without carrying its link is the model's to read now.
  */
 export function classifyPreRoute(
   text: string,
-  context = "",
   options: { familyDoor?: boolean } = {},
 ): PreRoute | null {
   // A door word in the sentence means the person is doing something with the link, not asking about
@@ -101,22 +76,7 @@ export function classifyPreRoute(
   // turn that carries a URL, so a skill that needs the page opens it from inside the family.
   if (options.familyDoor && !READ_PAGE_VERB.test(String(text ?? ""))) return null;
   const link = wantsLinkRead(text);
-  if (link) return { kind: "link", url: link };
-  if (refersToPage(text)) {
-    // A mail request is not a page request, even when it says «اللي بعته».
-    if (MAILBOX_MENTION.test(text) && !PAGE_NOUN.test(text)) return null;
-    const fromContext = lastUrlInContext(context);
-    return fromContext ? { kind: "link", url: fromContext } : { kind: "no_page" };
-  }
-  return null;
-}
-
-/** The words for a page reference with no link anywhere in the conversation. */
-export function pageMissingReply(arabic = true): string {
-  if (!arabic) {
-    return "I do not have a page to read: your message has no link and neither do the recent turns. Send the link and I will read it. I will not answer from memory about a page I have not opened.";
-  }
-  return "مفيش عندي صفحة أقراها: رسالتك مفيهاش رابط، والرسايل اللي قبلها مفيهاش رابط كمان. ابعتلي الرابط وأنا أقراه. مش هأجاوب من ذاكرتي عن صفحة ما فتحتهاش.";
+  return link ? { kind: "link", url: link } : null;
 }
 
 /** The words for a page that could not be read. Names what failed, promises nothing, invents nothing. */

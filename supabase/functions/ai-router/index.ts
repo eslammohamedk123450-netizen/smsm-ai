@@ -137,7 +137,7 @@ import { describeRoutingConflicts, gateCapability, gateToolSurface, keepConnecto
 import { SKILL_STEP_LABELS, chatSkillsIndex, familySkillTools, floorFamilies, opensFamilyDoor, plannerSkillTools, turnFeatureFor } from "./agent/skill_tools.ts";
 import { CAPABILITY_DOOR_TOOL, capabilityDoorTool, doorOpenedNote, doorRefusalNote, doorToolsFor, familyFromDoorInput, resolveRoute, routeDecisionRecord, type RouteDecision } from "./agent/capability_door.ts";
 import { stagedStreamResponse } from "./agent/staged_stream.ts";
-import { asksForHeadline, classifyPreRoute, guardPageClaims, lastUrlInContext, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, pageReadOutcome, refersToPage, wantsLinkRead } from "./agent/pre_route.ts";
+import { asksForHeadline, classifyPreRoute, guardPageClaims, lastUrlInContext, pageHeadlineReply, pageNoHeadlineReply, pageReadFailedReply, pageReadOutcome, wantsLinkRead } from "./agent/pre_route.ts";
 import { imageStateUnknownReply, mediaReadiness, type MediaReadiness } from "./agent/media_readiness.ts";
 
 // The skills tree (../skills) is imported on the first tool call that needs it, never at boot: the
@@ -187,30 +187,6 @@ async function runPageHeadline(url: string): Promise<{ ok: boolean; title: strin
   } catch (error) {
     console.error(JSON.stringify({ fn: "ai-router", page_headline_failed: String(error).slice(0, 200) }));
     return { ok: false, title: "", headlines: [] };
-  }
-}
-
-/**
- * The stored turns of this conversation, newest last. A page reference ("الصفحة دي") is answerable
- * only when the link the person sent a turn ago is in front of the router, and a client that sends
- * one message per turn leaves nothing to resolve. Reading the stored turns closes that hole; it is
- * the same conversation the person is looking at, so nothing new is disclosed to anyone.
- */
-async function recentConversationText(supabase: any, conversationId: string, userId: string): Promise<string> {
-  try {
-    const { data } = await supabase
-      .from("suly_messages")
-      .select("role,content,created_at")
-      .eq("conversation_id", conversationId)
-      .eq("user_id", userId)
-      .order("created_at", { ascending: false })
-      .limit(10);
-    return (Array.isArray(data) ? data : [])
-      .map((row: any) => String(row?.content ?? ""))
-      .reverse()
-      .join("\n");
-  } catch {
-    return "";
   }
 }
 
@@ -1813,17 +1789,13 @@ async function handleRequest(req: Request): Promise<Response> {
   // read goes to the reader. The planner was given both skills and still answered in prose with
   // formatting advice, so it no longer gets the choice. No model decides here; a model only writes
   // the document text or the summary, and the link path refuses to summarise a page it did not read.
-  // The conversation's own recent turns, so "الصفحة دي" can find the link the person sent a turn ago.
-  // A page reference with no link in either place answers that there is no page, never content.
-  const recentTurns = messages.slice(-8).map((message) => message.content).join("\n");
-  // A page reference whose link is not in the messages the client sent is resolved against the
-  // conversation this router already holds, before the answer becomes "there is no page".
-  const preRouteContext = refersToPage(latestUserMessage) && !lastUrlInContext(recentTurns) && conversationId
-    ? `${recentTurns}\n${await recentConversationText(supabase, conversationId, user.id)}`
-    : recentTurns;
+  // The link the message itself carries is the whole of the pre-route. A sentence that points at a
+  // page without carrying its link is the model's to read: the reading family is behind the door, so
+  // it can open the page or ask which one he means. The page-reference word list and the stored-turn
+  // lookup that fed it are gone with the fixed «مفيش عندي صفحة أقراها» answer.
   const preRoute = internalBrainCall
     ? null
-    : classifyPreRoute(latestUserMessage, preRouteContext, { familyDoor: opensFamilyDoor(latestUserMessage) });
+    : classifyPreRoute(latestUserMessage, { familyDoor: opensFamilyDoor(latestUserMessage) });
   // Direct calls are now down to one row. The picture row left with the picture decision: the model
   // chooses media.image_generate from the offered surface, so nothing here has to recognise a picture
   // request before a model reads it. What is left is the transcribe row, whose input is a URL the
@@ -1883,10 +1855,6 @@ async function handleRequest(req: Request): Promise<Response> {
   if (preRoute) {
     const steps: Array<{ task: string; status: "running" | "completed" | "failed" }> = [];
     const arabic = isArabic(latestUserMessage);
-    if (preRoute.kind === "no_page") {
-      // No link in the message and none in the recent turns. Saying so is the whole answer.
-      return respondDeterministically(pageMissingReply(arabic), { billing: null, pre_route: "no_page" }, "pre_route:no_page", "error");
-    }
     // A question about the page's own headline is answered with the page's own words: a model
     // writing about a page it read can still hand back a headline the page does not carry, and a
     // headline that is not on the page is an invented one however plausible it reads.
