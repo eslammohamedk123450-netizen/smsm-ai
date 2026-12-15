@@ -102,6 +102,10 @@ export type AgentMedia =
     pages?: number | null;
     /** True when only the front of the file was kept, so the model can say so. */
     truncated?: boolean;
+    /** How many pages were actually read, when the read stopped before the last page. */
+    pagesRead?: number | null;
+    /** One sample per position in the file, each with the page it came from. */
+    samples?: ReadonlyArray<{ page: number; text: string }>;
   };
 
 export interface AgentInput {

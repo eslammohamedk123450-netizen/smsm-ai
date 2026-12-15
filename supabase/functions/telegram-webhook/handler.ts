@@ -35,7 +35,7 @@ import { pdfMessageFor, readPdfText, PDF_TEXT_LIMIT } from "../_shared/pdf_text.
 // text-operator reader turns those into mojibake - measured on a 21-page LibreOffice PDF on 15 Dec,
 // where readPdfText produced 17k characters of garbage and this one produced the document. The old
 // reader stays as the fallback, because it is the one that needs no dependency at all.
-import { extractPdfText } from "../_shared/media_content.ts";
+import { BOOK_TEXT_LIMIT, extractPdfDocument } from "../_shared/media_content.ts";
 // A document is kept, not pasted. The envelope is the one place the file's text travels, and the router
 // takes it out before the model is called: it stores the parts and sends her a reference plus, when
 // this turn asks something, the one part that answers. 12,000 characters is the envelope's ceiling,
@@ -841,7 +841,14 @@ export function createHandler(
 
   async function describeAttachment(
     attachment: NonNullable<ParsedUpdate["attachment"]>,
-  ): Promise<{ message: string; text: string | null; reason: string | null } | null> {
+  ): Promise<{
+    message: string;
+    text: string | null;
+    reason: string | null;
+    pages?: number | null;
+    pagesRead?: number | null;
+    samples?: ReadonlyArray<{ page: number; text: string }>;
+  } | null> {
     if (attachment.kind !== "document") return null;
     if (attachment.fileSize > TELEGRAM_MAX_INBOUND_FILE_BYTES) return null;
     const name = attachment.fileName ?? "ملف";
@@ -853,24 +860,37 @@ export function createHandler(
         log(`telegram: pdf download failed: ${pdfDownload.error}`);
         return { message: `[ملف PDF ما اتنزّلش: ${name}] ${pdfDownload.error}`, text: null, reason: "unreadable" };
       }
-      // Two readers, in order: pdfjs, then the dependency-free one. The first that returns text wins.
-      let text: string | null = null;
+      // The file is read as a document: its own page count, its text up to a bound sized to a book,
+      // and three samples read from the first, the middle and the last page. The old single call
+      // stopped at forty pages and twenty thousand characters, so a book was its own front matter and
+      // a three-hundred-page file could be described as forty pages.
+      let pdf: Awaited<ReturnType<typeof extractPdfDocument>> | null = null;
       try {
-        // A copy, because pdfjs transfers the buffer it is handed: the fallback below would then be
-        // reading a detached ArrayBuffer and throw instead of falling back.
-        const extracted = await extractPdfText(new Uint8Array(pdfDownload.file.bytes), PDF_TEXT_LIMIT);
-        log(`telegram: pdf ${name}: pdfjs returned ${extracted.trim().length} chars`);
-        if (extracted.trim().length > 0) text = extracted;
+        pdf = await extractPdfDocument(new Uint8Array(pdfDownload.file.bytes), { maxChars: BOOK_TEXT_LIMIT });
+        log(
+          `telegram: pdf ${name}: ${pdf.numPages} pages, read ${pdf.pagesRead}, ${pdf.text.length} chars, ${pdf.samples.length} samples`,
+        );
       } catch (error) {
-        log(`telegram: pdfjs could not read the file: ${error instanceof Error ? error.message : String(error)}`);
+        log(`telegram: pdf ${name}: pdfjs could not read the file: ${error instanceof Error ? error.message : String(error)}`);
       }
-      if (!text) {
-        const outcome = await readPdfText(pdfDownload.file.bytes);
-        log(`telegram: pdf ${name}: fallback reader ${outcome.kind}`);
-        if (outcome.kind === "text") text = outcome.text;
-        else return { message: pdfMessageFor(name, outcome), text: null, reason: outcome.kind };
+      if (pdf) {
+        return {
+          message: `[محتوى الملف: ${name}]\n${pdf.text}`,
+          text: pdf.text,
+          reason: null,
+          pages: pdf.numPages,
+          pagesRead: pdf.pagesRead,
+          samples: pdf.samples,
+        };
       }
-      return { message: `[محتوى الملف: ${name}]\n${text}`, text, reason: null };
+      // pdfjs failed, so the dependency-free reader gets one attempt. It reads raw streams: text or
+      // nothing, and nothing is named as the reader's failure rather than as the file being unclear.
+      const outcome = await readPdfText(pdfDownload.file.bytes);
+      log(`telegram: pdf ${name}: fallback reader ${outcome.kind}`);
+      if (outcome.kind !== "text") {
+        return { message: pdfMessageFor(name, outcome), text: null, reason: outcome.kind, pages: null, pagesRead: null, samples: [] };
+      }
+      return { message: `[محتوى الملف: ${name}]\n${outcome.text}`, text: outcome.text, reason: null, pages: null, pagesRead: null, samples: [] };
     }
     if (!isTextLikeFile(attachment.mimeType, attachment.fileName)) return null;
     const download = await telegram.downloadFile(attachment.fileId);
@@ -1119,9 +1139,9 @@ export function createHandler(
             truncated: documentTruncated,
             bytes: attachment.fileSize,
             // The extractor marks every page it reads, so the count is the file's own, not a guess.
-            pages: isPdfFile(attachment.mimeType, attachment.fileName)
-              ? (documentText.match(/\[صفحة \d+\]/gu) ?? []).length || null
-              : null,
+            pages: described.pages ?? null,
+            pagesRead: described.pagesRead ?? null,
+            samples: described.samples ?? [],
           },
           storedText: update.text?.trim() || `[ملف: ${name}]`,
         }),

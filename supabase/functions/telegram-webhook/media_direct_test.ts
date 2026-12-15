@@ -137,3 +137,38 @@ Deno.test("a file too big to keep whole says so, and the cap is sized to a book"
   // The facts carry the cut, so she can tell him rather than summarise the front and call it the book.
   assert(content.includes("أطول من اللي أقدر أقراه"), content);
 });
+
+Deno.test("the opening carries the file's own page count and three places in it", async () => {
+  const { documentOpeningLine } = await import("../_shared/document_store.ts");
+  const line = documentOpeningLine({
+    name: "كتاب إدارة الأعمال.pdf",
+    chars: 400_000,
+    text: "نص مقروء",
+    pages: 312,
+    pagesRead: 220,
+    samples: [
+      { page: 1, text: "مقدمة الكتاب عن الإدارة" },
+      { page: 156, text: "الفصل السابع عن القرار" },
+      { page: 312, text: "الخاتمة والمراجع" },
+    ],
+  });
+  // The file's own count, never the number of pages that were read.
+  assert(line.includes("312 صفحة"), line);
+  // A partial read says it is partial, and says of what.
+  assert(line.includes("اتقرأ 220 منها"), line);
+  // Three different places, each with its page.
+  assert(line.includes("من الأول — صفحة 1"), line);
+  assert(line.includes("من النص — صفحة 156"), line);
+  assert(line.includes("من الآخر — صفحة 312"), line);
+  // And a three-hundred-page book can never be described as forty pages.
+  const whole = documentOpeningLine({
+    name: "كتاب.pdf",
+    chars: 900_000,
+    text: "نص",
+    pages: 312,
+    pagesRead: 312,
+    samples: [{ page: 1, text: "بداية" }],
+  });
+  assert(!whole.includes("40 صفحة"), whole);
+  assert(whole.includes("312 صفحة"), whole);
+});

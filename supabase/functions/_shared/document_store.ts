@@ -145,6 +145,10 @@ export function documentOpeningLine(input: {
   chars: number;
   text: string;
   pages?: number | null;
+  /** How many pages were actually read, when the read stopped before the last page. */
+  pagesRead?: number | null;
+  /** One sample per position, read on their own, each with the page it came from. */
+  samples?: ReadonlyArray<{ page: number; text: string }>;
   documentId?: string | null;
   /** True when only the front of the file was kept, so the facts say so instead of pretending. */
   truncated?: boolean;
@@ -152,17 +156,35 @@ export function documentOpeningLine(input: {
   const name = String(input.name ?? "ملف").trim() || "ملف";
   // A PDF has pages and a text file does not. Saying "0 صفحة" for a text file would be a small lie,
   // so the count is left out when there is none, and the characters carry the size instead.
-  const size = input.pages && input.pages > 0
-    ? `${input.pages} صفحة — ${input.chars} حرف`
+  //
+  // A count that is partial says it is partial, and says of what: the file's own page count is the
+  // number in front, and the read is named when it stopped short. A three-hundred-page book is never
+  // described as forty pages, and a half-read book is never described as read.
+  const pages = Number(input.pages ?? 0);
+  const read = Number(input.pagesRead ?? 0);
+  const size = pages > 0
+    ? read > 0 && read < pages
+      ? `${pages} صفحة — اتقرأ ${read} منها — ${input.chars} حرف`
+      : `${pages} صفحة — ${input.chars} حرف`
     : `${input.chars} حرف`;
   const handle = input.documentId ? ` — solina-doc:${input.documentId}` : "";
   // A file too long to keep whole is a fact she needs, so she can say it rather than summarise the
   // front and call it the book.
   const cut = input.truncated ? " — الملف أطول من اللي أقدر أقراه كله، فالمتاح منه الجزء الأول بس" : "";
-  const samples = sampleLines(input.text);
-  const shown = samples.length > 0
-    ? `\n[من الأول: ${samples[0]}]\n[من النص: ${samples[1] ?? samples[0]}]\n[من الآخر: ${samples[2] ?? samples[0]}]`
-    : "";
+  const given = (input.samples ?? []).filter((sample) => String(sample.text ?? "").trim().length > 0);
+  const shown = given.length > 0
+    ? given
+      .map((sample, index) => {
+        const where = index === 0 ? "من الأول" : index === given.length - 1 ? "من الآخر" : "من النص";
+        return `\n[${where} — صفحة ${sample.page}: ${String(sample.text).trim().slice(0, SAMPLE_CHARS)}]`;
+      })
+      .join("")
+    : (() => {
+      const samples = sampleLines(input.text);
+      return samples.length > 0
+        ? `\n[من الأول: ${samples[0]}]\n[من النص: ${samples[1] ?? samples[0]}]\n[من الآخر: ${samples[2] ?? samples[0]}]`
+        : "";
+    })();
   return `[ملف: ${name} — ${size}${handle}${cut}]${shown}`;
 }
 

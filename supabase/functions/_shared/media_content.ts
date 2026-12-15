@@ -144,3 +144,101 @@ export async function extractPdfText(bytes: Uint8Array, maxChars = MAX_EXTRACTED
     await document?.destroy().catch(() => undefined);
   }
 }
+
+/**
+ * How much of a book is read in one go. Sized to a book, not to a turn: 400,000 characters is about
+ * two hundred Arabic pages. A file longer than this is read up to the bound and the fact line says
+ * how much of it was read, so a partial read is never presented as the whole.
+ */
+export const BOOK_TEXT_LIMIT = 400_000;
+
+/** The most one sample may carry. A sample is a sense of the page, not the page. */
+const SAMPLE_CHARS = 200;
+
+export interface PdfSample {
+  page: number;
+  text: string;
+}
+
+export interface PdfDocumentText {
+  /** The file's own page count, read from its page tree. Never the number of pages we opened. */
+  numPages: number;
+  text: string;
+  /** How many pages were actually read. Equal to numPages when the whole file was read. */
+  pagesRead: number;
+  /** True when the bound stopped the read before the last page. */
+  truncated: boolean;
+  /** One sample from near the start, the middle and the end, each with its page number. */
+  samples: PdfSample[];
+}
+
+/**
+ * A PDF read as a document rather than as a prompt.
+ *
+ * Three things this does that the old single call could not:
+ *   - the page count comes from the file's own page tree, so a three-hundred-page book is never
+ *     described as forty pages;
+ *   - the read is bounded by characters sized to a book, and says when the bound stopped it;
+ *   - the samples are taken by position - first, middle, last page - so they are three different
+ *     places in the book, not three lines from wherever the read happened to stop.
+ */
+export async function extractPdfDocument(
+  bytes: Uint8Array,
+  options: { maxChars?: number } = {},
+): Promise<PdfDocumentText> {
+  const maxChars = options.maxChars ?? BOOK_TEXT_LIMIT;
+  if (bytes.length < 5 || new TextDecoder().decode(bytes.subarray(0, Math.min(bytes.length, 1024))).indexOf("%PDF-") < 0) {
+    throw new MediaProcessingError("invalid_pdf", "الملف المرفق ليس PDF صالحًا.");
+  }
+  let document: any = null;
+  try {
+    const task = getDocument({ data: bytes, useSystemFonts: false, isEvalSupported: false, disableFontFace: true, verbosity: 0 });
+    document = await task.promise;
+    const numPages = Number(document.numPages ?? 0);
+    const readPage = async (pageNumber: number): Promise<string> => {
+      const page = await document.getPage(pageNumber);
+      const content = await page.getTextContent();
+      return content.items
+        .map((item: { str?: string }) => item.str ?? "")
+        .filter(Boolean)
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim();
+    };
+
+    const pages: string[] = [];
+    let totalChars = 0;
+    let pagesRead = 0;
+    for (let pageNumber = 1; pageNumber <= numPages && totalChars < maxChars; pageNumber++) {
+      const pageText = await readPage(pageNumber);
+      pagesRead = pageNumber;
+      if (!pageText) continue;
+      const entry = `[صفحة ${pageNumber}]\n${pageText}`;
+      pages.push(entry.slice(0, Math.max(0, maxChars - totalChars)));
+      totalChars += entry.length;
+    }
+    const text = pages.join("\n\n").slice(0, maxChars).trim();
+    if (!text) {
+      throw new MediaProcessingError("scanned_pdf", "لم يُعثر على نص داخل PDF؛ يبدو أنه ممسوح ضوئيًا ويحتاج OCR.");
+    }
+
+    // Three positions in the file, read on their own so the bound above cannot decide where they come
+    // from. The last page is the file's last page, not the last one the read reached.
+    const positions = [...new Set([1, Math.max(1, Math.ceil(numPages / 2)), Math.max(1, numPages)])];
+    const samples: PdfSample[] = [];
+    for (const page of positions) {
+      try {
+        const sample = await readPage(page);
+        if (sample) samples.push({ page, text: sample.slice(0, SAMPLE_CHARS) });
+      } catch {
+        // A page that will not open is one missing sample, never a failed read.
+      }
+    }
+    return { numPages, text, pagesRead, truncated: pagesRead < numPages, samples };
+  } catch (error) {
+    if (error instanceof MediaProcessingError) throw error;
+    throw new MediaProcessingError("pdf_extract_failed", "تعذر استخراج النص من PDF.");
+  } finally {
+    await document?.destroy().catch(() => undefined);
+  }
+}

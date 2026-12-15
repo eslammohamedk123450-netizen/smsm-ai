@@ -173,6 +173,8 @@ export function userContentFor(input: AgentInput): string | MinimalChatPart[] {
         chars: text.length,
         text,
         pages: input.media.pages ?? null,
+        pagesRead: input.media.pagesRead ?? null,
+        samples: input.media.samples ?? [],
         documentId: input.media.documentId ?? null,
         truncated: input.media.truncated === true,
       });
