@@ -892,7 +892,7 @@ function lastResortClient(): any | null {
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
-async function handleRequest(req: Request): Promise<Response> {
+async function handleRequest(req: Request, turnClock: TurnClock = createTurnClock()): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeadersFor(req) });
   if (req.method !== "POST") return jsonResponse({ error: "Method not allowed; use POST." }, 405);
 
@@ -1318,6 +1318,7 @@ async function handleRequest(req: Request): Promise<Response> {
     p_user_message_id: userMessageId,
     p_request_fingerprint: requestFingerprint,
   });
+  turnClock.mark("claim");
   if (claimError) {
     console.error("Could not claim AI request:", claimError.message);
     // The person reads the sentence, so the cause is written before it is returned. This path used to
@@ -1407,13 +1408,14 @@ async function handleRequest(req: Request): Promise<Response> {
       if (servedError) console.error("Could not read the served reply for the request row:", servedError.message);
       if (typeof served?.content === "string") servedText = served.content;
     }
+    turnClock.mark("finish");
     const { data, error } = await supabase.rpc("suly_finish_ai_request", {
       p_request_id: billingTaskId,
       p_user_id: user.id,
       p_status: status,
       p_response_message_id: responseMessageId,
       p_response_text: servedText,
-      p_response_metadata: { ...responseMetadata, prompt_mode: prunedPrompt ? "pruned" : null },
+      p_response_metadata: { ...responseMetadata, prompt_mode: prunedPrompt ? "pruned" : null, turn_timings: turnClock.summary() },
       p_error_code: errorCode,
     });
     if (error) {
@@ -1585,6 +1587,7 @@ async function handleRequest(req: Request): Promise<Response> {
   // places: the identity block below, and the answer to "انت مين؟" further down. A person who
   // named his agent hears that name; a person who did not gets plain Solina, exactly as before.
   const agentPersona = await loadAgentPersona(supabase, user.id);
+  turnClock.mark("context");
   // The Telegram channel has no agent-mode button, so it never gets the card instruction: the block
   // it produces is a message to a client and reached him as raw JSON once already.
   const surface = typeof body.surface === "string" ? body.surface : "app";
@@ -1606,6 +1609,7 @@ async function handleRequest(req: Request): Promise<Response> {
   let systemPrompt = prunedPrompt
     ? buildPrunedSystemPrompt()
     : [identityContext.systemPrompt, personaPromptBlock].filter(Boolean).join("\n\n");
+  turnClock.mark("prompt");
   let workspaceId: string | null = null;
   const updateWorkspace = async (status: "planning" | "executing" | "reviewing" | "waiting_approval" | "retrying" | "completed" | "failed" | "cancelled", finalResult?: Record<string, unknown>) => {
     if (!workspaceId) return;
@@ -3358,6 +3362,7 @@ async function handleRequest(req: Request): Promise<Response> {
       console.error("Could not create agent workspace:", workspaceError?.message);
       throw new Error("Durable Agent workspace is unavailable; refusing to execute without checkpoints.");
     } else workspaceId = String(workspaceRow.id);
+    turnClock.mark("workspace");
     if (existingWorkspaceId && workspaceId !== existingWorkspaceId) {
       throw new Error("Durable Agent workspace identity changed during retry.");
     }
@@ -7112,4 +7117,5 @@ import { figureGuard } from "./agent/figure_guard.ts";
 import { leakGuard, redactLeakedIdentifiers } from "./agent/leak_guard.ts";
 import { addressesIn } from "../_shared/account_masking.ts";
 import { dropSelfConversions } from "./agent/row_quality.ts";
+import { createTurnClock, type TurnClock } from "./agent/turn_phases.ts";
 import { deniesHeldEvidence, evidenceRetryMessages, EVIDENCE_RETRY_BUDGET_MS, reviewRecord, shouldRetryDeniedEvidence, shouldReviseAfterReview, turnStatusFields, WITHHELD_EVIDENCE_TEXT, WITHHELD_CODES, WITHHELD_TEXT, type WithheldBy, reviewSkipReason } from "./agent/withheld.ts";
