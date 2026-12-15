@@ -883,6 +883,23 @@ export function createHandler(
     return btoa(binary);
   }
 
+  /**
+   * Whether these bytes are a PDF, whatever the file is called.
+   *
+   * The header is the file's own claim about itself and it is the only one worth trusting here: a
+   * name can be wrong, a mime type can be generic, and a reader chosen by either loses the text.
+   */
+  function looksBinary(bytes: Uint8Array): boolean {
+    const head = bytes.subarray(0, Math.min(bytes.length, 512));
+    for (const byte of head) if (byte === 0) return true;
+    return false;
+  }
+
+  function looksLikePdfBytes(bytes: Uint8Array): boolean {
+    const head = bytes.subarray(0, Math.min(bytes.length, 1024));
+    return new TextDecoder("latin1").decode(head).includes("%PDF-");
+  }
+
   async function describeAttachment(
     attachment: NonNullable<ParsedUpdate["attachment"]>,
   ): Promise<{
@@ -896,14 +913,18 @@ export function createHandler(
     if (attachment.kind !== "document") return null;
     if (attachment.fileSize > TELEGRAM_MAX_INBOUND_FILE_BYTES) return null;
     const name = attachment.fileName ?? "ملف";
-    // A PDF is opened, not refused. Before this, the type gate below dropped it and the person got a
-    // canned «مش عارف أقرا الملف ده» in the same second he sent it - no download, no attempt.
-    if (isPdfFile(attachment.mimeType, attachment.fileName)) {
-      const pdfDownload = await telegram.downloadFile(attachment.fileId);
-      if (!pdfDownload.ok) {
-        log(`telegram: pdf download failed: ${pdfDownload.error}`);
-        return { message: `[ملف PDF ما اتنزّلش: ${name}] ${pdfDownload.error}`, text: null, reason: "unreadable" };
-      }
+    // The reader is chosen by the bytes, not by the name. A text file called «كتاب.pdf» used to be
+    // handed to the PDF reader because of its extension and lose its text entirely: the same silent
+    // empty as a scan, and just as much a lie. So the file is fetched once, and what it is decides
+    // who reads it.
+    const fetched = await telegram.downloadFile(attachment.fileId);
+    if (!fetched.ok) {
+      log(`telegram: document download failed: ${fetched.error}`);
+      return { message: `[ملف ما اتنزّلش: ${name}] ${fetched.error}`, text: null, reason: "unreadable" };
+    }
+    const looksPdf = isPdfFile(attachment.mimeType, attachment.fileName) || looksLikePdfBytes(fetched.file.bytes);
+    if (looksPdf) {
+      const pdfDownload = fetched;
       // The file is read as a document: its own page count, its text up to a bound sized to a book,
       // and three samples read from the first, the middle and the last page. The old single call
       // stopped at forty pages and twenty thousand characters, so a book was its own front matter and
@@ -936,14 +957,13 @@ export function createHandler(
       }
       return { message: `[محتوى الملف: ${name}]\n${outcome.text}`, text: outcome.text, reason: null, pages: null, pagesRead: null, samples: [] };
     }
-    if (!isTextLikeFile(attachment.mimeType, attachment.fileName)) return null;
-    const download = await telegram.downloadFile(attachment.fileId);
-    if (!download.ok) {
-      log(`telegram: document download failed: ${download.error}`);
-      return { message: "", text: null, reason: "unreadable" };
+    // Not a PDF and not text: a format we do not open, named as such rather than decoded into noise.
+    if (looksBinary(fetched.file.bytes) && !isTextLikeFile(attachment.mimeType, attachment.fileName)) {
+      log(`telegram: ${name}: binary file, no reader`);
+      return null;
     }
     const text = new TextDecoder("utf-8", { fatal: false })
-      .decode(download.file.bytes)
+      .decode(fetched.file.bytes)
       .replace(/\u0000/g, "")
       .trim();
     log(`telegram: file ${attachment.fileName ?? "ملف"}: ${text.length} chars`);

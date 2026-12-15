@@ -184,14 +184,14 @@ Deno.test("the handle comes from the conversation, newest first", async () => {
 
 Deno.test("the job reads the whole book itself, batch by batch, and says what it covered", async () => {
   const { PAGES_PER_BATCH, coverageLine } = await import("./document_summary_job.ts");
-  assertEquals(PAGES_PER_BATCH, 40);
+  assertEquals(PAGES_PER_BATCH, 20);
   const read: string[] = [];
   const calls: string[] = [];
   const delivered: string[] = [];
   const h = harness();
   const deps = {
     ...h.deps,
-    // A 100-page book: three batches, and the turn's own read is irrelevant to the coverage.
+    // A 100-page book: five batches, and the turn's own read is irrelevant to the coverage.
     pages: {
       totalPages: 100,
       readPages: (from: number, to: number) => {
@@ -210,7 +210,7 @@ Deno.test("the job reads the whole book itself, batch by batch, and says what it
   };
   const run = await runDocumentSummaryJob(deps as never, h.job as never);
   assertEquals(run.status, "completed");
-  assertEquals(read, ["1-40", "41-80", "81-100"]);
+  assertEquals(read, ["1-20", "21-40", "41-60", "61-80", "81-100"]);
   // Each batch carries the summary before it, so the last call knows the first ninety pages.
   assert(calls[1].includes("ملخص 1"));
   assert(calls[2].includes("ملخص 2"));

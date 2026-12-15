@@ -13,6 +13,7 @@ import {
   telegramFileIdForConversation,
 } from "../_shared/document_summary_job.ts";
 import { openPdfPages } from "../_shared/media_content.ts";
+import { newestDocumentForConversation } from "../_shared/document_store.ts";
 import { deliverWorkAnswer, type ChatWorkClient } from "../_shared/chat_work.ts";
 import { deliverMessage } from "../_shared/telegram_delivery.ts";
 
@@ -137,7 +138,13 @@ async function processOne(url: string, serviceKey: string, userId: string, userJ
     // the model decided to work, and the file decides the shape of the work.
     const payload = (job.payload ?? {}) as Record<string, unknown>;
     const conversationId = typeof payload.conversation_id === "string" ? payload.conversation_id : null;
+    // The document row knows its conversation, so the lookup is a row and not a marker in the text.
+    // The old marker scan stays as a fallback for a conversation whose rows predate the column.
+    const known = conversationId
+      ? await newestDocumentForConversation(admin, { userId: job.user_id, conversationId }).catch(() => null)
+      : null;
     const documentId = (typeof payload.document_id === "string" ? payload.document_id : null) ??
+      known?.id ??
       await documentIdForConversation(admin, conversationId ?? "");
     if (documentId) {
       await runDocumentSummary(payload, documentId);

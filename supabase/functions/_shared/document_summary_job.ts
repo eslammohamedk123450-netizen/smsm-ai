@@ -64,7 +64,7 @@ export interface DocumentSummaryRun {
 }
 
 /** How many pages one batch carries. One call per batch, so a book is a loop, not one context. */
-export const PAGES_PER_BATCH = 40;
+export const PAGES_PER_BATCH = 20;
 
 /** A book read page by page, so the job can read what the turn did not. */
 export interface PageSource {
@@ -77,7 +77,7 @@ export const SUMMARY_CHARS = 2400;
 /** What one part's answer may cost. A part is 1,200 characters; its summary is not longer. */
 const PART_MAX_TOKENS = 500;
 
-const SUMMARIZER_SYSTEM = `انت تلخص كتابًا عربيًا جزءًا جزءًا. هتوصلك الأجزاء بالترتيب، ومع كل جزء الملخص المتراكم لحد دلوقتي. اكتب الملخص المتراكم الجديد: أهم ما في الكتاب من أول جزء لحد الجزء ده، في حدود ٢٠٠ كلمة، بجمل قصيرة، من غير مقدمات ولا كلام عن نفسك. لو الجزء فيه تفاصيل مش مهمة، سيبها.`;
+const SUMMARIZER_SYSTEM = `انت بتلخص كتابًا عربيًا جزءًا جزءًا، وبترد على صاحبه. هتوصلك الأجزاء بالترتيب، ومع كل جزء الملخص المتراكم لحد دلوقتي. اكتب الملخص المتراكم الجديد: أهم ما في الكتاب من أول جزء لحد الجزء ده، في حدود ٢٠٠ كلمة، بجمل قصيرة، من غير مقدمات ولا كلام عن نفسك. اكتب بالعامية المصرية زي ما بتتكلمي معاه، مش بالفصحى. لو الجزء فيه تفاصيل مش مهمة، سيبها. ومتطلبيش منه يبعت الملف ولا لينك: الملف موجود عندك، ولو حاجة مش واضحة قوللي إنها مش واضحة.`;
 
 /**
  * The rolling summary after one more part.
@@ -131,8 +131,15 @@ export function coverageLine(input: { totalPages: number; coveredThrough: number
   return `(الملخص ده بيغطي من صفحة 1 لصفحة ${through} من ${total}${gaps}.)`;
 }
 
-/** Nothing to summarise: the file is not this account's, or it was not kept. */
-export const NO_DOCUMENT_SENTENCE = "الملف ده مش موجود عندي دلوقتي، فمش قادرة ألخصه. ابعتلي الملف تاني وأنا أقراه.";
+/**
+ * The file is there and the reader failed.
+ *
+ * It says what happened and never asks him for a link or for the file again: he sent it, it is in
+ * the conversation, and the failure is ours. Asking for a link to a file already sent is the exact
+ * answer that made him angry.
+ */
+export const NO_DOCUMENT_SENTENCE =
+  "الملف اللي بعتّه وصل، بس مش قادرة أفتحه من هنا عشان ألخصه. المشكلة عندي مش عندك، وهحاول تاني.";
 
 /**
  * Runs the summary and answers it.
