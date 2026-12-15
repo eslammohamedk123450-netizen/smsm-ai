@@ -75,6 +75,11 @@ verify_jwt = false
 [functions.skills-catalog]
 verify_jwt = true
 
+# The site door's voice. The caller is the person's own Supabase session, and the function checks it
+# itself before it spends a key; the platform's check stays on, as it is for site-chat.
+[functions.site-voice]
+verify_jwt = true
+
 [functions.admin-storage]
 verify_jwt = false
 

@@ -113,6 +113,19 @@ button.go[disabled] { opacity: .55; cursor: default; }
 .bubble.pending { opacity: .55; }
 .thread-empty { color: var(--ink2); font-size: 13px; line-height: 1.8; text-align: center; padding: 10px 0; }
 #composer textarea { min-height: 74px; resize: none; font-family: 'PlexAr','Plex',-apple-system,sans-serif; font-size: 14.5px; direction: rtl; text-align: right; }
+
+/* The composer's second row: the button he presses to talk, and the one he presses to type. */
+.sendrow { display: flex; gap: 8px; align-items: stretch; }
+.sendrow button.go { flex: 1 1 auto; width: auto; }
+button.mic { flex: 0 0 auto; width: 54px; border: 1px solid var(--line); border-radius: 12px; background: #fff;
+  color: var(--nav); display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
+button.mic svg { width: 22px; height: 22px; }
+button.mic[disabled] { opacity: .5; cursor: default; }
+button.mic.rec { background: #fdecea; border-color: rgba(163,52,43,.35); color: #a3342b; }
+button.mic.rec svg { display: none; }
+button.mic.rec::after { content: ""; width: 14px; height: 14px; border-radius: 3px; background: #a3342b; }
+button.play { align-self: flex-end; border: 1px solid var(--line); background: #fff; color: var(--nav);
+  border-radius: 10px; padding: 8px 12px; font: 500 12.5px/1 'PlexAr','Plex',sans-serif; cursor: pointer; margin-top: -4px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>
 <link rel="manifest" href="/manifest.json">
@@ -139,7 +152,12 @@ button.go[disabled] { opacity: .55; cursor: default; }
         <textarea id="msg" name="msg" placeholder="اكتب رسالتك…"></textarea>
         <p class="ferr" id="eMsg" hidden></p>
       </div>
-      <button class="go" id="send" type="submit">ابعت</button>
+      <div class="sendrow">
+        <button class="mic" id="mic" type="button" aria-label="اتكلم" title="اتكلم بصوتك">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+        </button>
+        <button class="go" id="send" type="submit">ابعت</button>
+      </div>
     </form>
     <div class="foot" id="foot">الرسايل بتتحفظ في نفس المحادثة، فالبوت بيكمل من نفس النقطة اللي سبتها.</div>
   </section>
@@ -194,6 +212,7 @@ button.go[disabled] { opacity: .55; cursor: default; }
   var sendEl = document.getElementById('send');
   var footEl = document.getElementById('foot');
   var errEl = document.getElementById('eMsg');
+  var micEl = document.getElementById('mic');
 
   var session = null;
   var conversationId = null;
@@ -325,7 +344,12 @@ button.go[disabled] { opacity: .55; cursor: default; }
         } else {
           rows.forEach(function (m) {
             if (!m.content) return;
-            bubble(m.role === 'user' ? 'user' : 'assistant', String(m.content));
+            var text = String(m.content);
+            var spoken = VOICE_MARK.test(text);
+            if (spoken) text = text.replace(VOICE_MARK, '');
+            if (!text) return;
+            if (spoken && m.role === 'user') spokenBubble(text);
+            else bubble(m.role === 'user' ? 'user' : 'assistant', text);
           });
         }
         say('المحادثة جاهزة.', 'good');
@@ -338,15 +362,206 @@ button.go[disabled] { opacity: .55; cursor: default; }
     });
   }
 
+  /* Voice: he talks, and the answer comes back as a recording.
+     Nothing about her words happens here. The recording goes to site-voice, which hears it and hands
+     the words to the same site-chat a typed message goes to, then sends the answer back spoken. The
+     typed path is untouched: nothing below runs unless he presses the mic. */
+  var recorder = null;
+  var chunks = [];
+  var recordTimer = null;
+  var voiceAudio = null;
+  var MAX_RECORD_MS = 120000;
+  var VOICE_MARK = /^\[رسالة صوتية[^\]]*\]\s*\n?/;
+  var MIC_ICON = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;opacity:.75"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+  var SPEAKER_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M16 9a4 4 0 0 1 0 6"/></svg>';
+
+  /* What he said, marked as said rather than typed. The words are the transcript, unchanged. */
+  function spokenBubble(text) {
+    var el = bubble('user', text);
+    el.innerHTML = MIC_ICON + ' ' + esc(text);
+    return el;
+  }
+
+  function micSupported() {
+    return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+  }
+
+  function setRecording(on) {
+    micEl.classList.toggle('rec', !!on);
+    micEl.setAttribute('aria-label', on ? 'اقفل التسجيل' : 'اتكلم');
+    micEl.title = on ? 'اقفل التسجيل' : 'اتكلم بصوتك';
+    sendEl.disabled = !!on || busy;
+  }
+
+  function stopTracks(stream) {
+    try {
+      if (stream && stream.getTracks) stream.getTracks().forEach(function (t) { t.stop(); });
+    } catch (e) {}
+  }
+
+  function startRecording() {
+    if (busy || recorder) return;
+    errEl.hidden = true;
+    if (!micSupported()) {
+      say('المتصفح ده مش بيسجّل صوت. اكتب رسالتك.', 'bad');
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      chunks = [];
+      var mime = '';
+      try {
+        if (window.MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) mime = 'audio/webm;codecs=opus';
+      } catch (e) {}
+      try {
+        /* 32 kbps of speech is what a transcription needs and nothing more: a two-minute recording is
+           about half a megabyte, so a long thought never becomes a body too big to send. */
+        recorder = mime
+          ? new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 32000 })
+          : new MediaRecorder(stream, { audioBitsPerSecond: 32000 });
+      } catch (e) {
+        recorder = new MediaRecorder(stream);
+      }
+      recorder.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+      recorder.onstop = function () {
+        var type = (recorder && recorder.mimeType) || mime || 'audio/webm';
+        var blob = new Blob(chunks, { type: type });
+        chunks = [];
+        stopTracks(stream);
+        recorder = null;
+        clearTimeout(recordTimer);
+        setRecording(false);
+        if (!blob.size || blob.size < 1200) {
+          say('التسجيل قصير جدًا. جرّب تاني واتكلم شوية أطول.', 'bad');
+          return;
+        }
+        sendVoice(blob, type);
+      };
+      recorder.start();
+      setRecording(true);
+      say('بسمعك… دوس على المايك تاني لما تخلص.', 'work');
+      recordTimer = setTimeout(function () {
+        if (recorder && recorder.state === 'recording') recorder.stop();
+      }, MAX_RECORD_MS);
+    }).catch(function () {
+      say('مش قادر أوصل للمايك. اسمح للموقع بالميكروفون وجرّب تاني.', 'bad');
+      footEl.textContent = 'الصلاحية بتتظبط من إعدادات المتصفح: الموقع ← الميكروفون ← اسمح.';
+    });
+  }
+
+  function stopRecording() {
+    if (recorder && recorder.state === 'recording') recorder.stop();
+  }
+
+  function blobToBase64(blob) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var data = String(reader.result || '');
+        resolve(data.slice(data.indexOf(',') + 1));
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function playVoice(base64, mime) {
+    try {
+      if (voiceAudio) { voiceAudio.pause(); }
+      voiceAudio = new Audio('data:' + (mime || 'audio/mpeg') + ';base64,' + base64);
+      var started = voiceAudio.play();
+      if (started && started.catch) started.catch(function () {});
+    } catch (e) {}
+  }
+
+  /* Her answer, and the way to hear it again. The recording is the answer he already has as text:
+     it never replaces the words, and a turn whose sound failed still shows them. */
+  function answerBubble(text, base64, mime) {
+    var el = bubble('assistant', text);
+    if (!base64) return el;
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'play';
+    btn.innerHTML = SPEAKER_ICON + ' سمعيني تاني';
+    btn.addEventListener('click', function () { playVoice(base64, mime); });
+    threadEl.appendChild(btn);
+    threadEl.scrollTop = threadEl.scrollHeight;
+    return el;
+  }
+
+  function sendVoice(blob, type) {
+    if (busy) return;
+    busy = true;
+    sendEl.disabled = true;
+    micEl.disabled = true;
+    say('بفهم اللي قلته…', 'work');
+    var pending = bubble('assistant', 'بسولينا بتسمعك…', true);
+
+    blobToBase64(blob).then(function (audio) {
+      return fetch(CFG.url + '/functions/v1/site-voice', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + session.access_token
+        },
+        body: JSON.stringify({
+          conversation_id: conversationId,
+          request_id: newRequestId(),
+          audio: audio,
+          mime: type
+        })
+      });
+    }).then(function (res) {
+      return res.text().then(function (t) {
+        var body = null;
+        try { body = t ? JSON.parse(t) : null; } catch (e) { body = null; }
+        return { ok: res.ok, status: res.status, body: body };
+      });
+    }).then(function (res) {
+      if (pending && pending.parentNode) pending.parentNode.removeChild(pending);
+      if (res.ok && res.body && res.body.heard) {
+        if (res.body.transcript) spokenBubble(res.body.transcript);
+        var answer = String(res.body.text || '');
+        if (answer) answerBubble(answer, res.body.audio, res.body.audio_mime);
+        if (res.body.audio) playVoice(res.body.audio, res.body.audio_mime);
+        if (res.body.note) say(res.body.note, 'bad');
+        else say('المحادثة جاهزة.', 'good');
+      } else if (res.status === 401) {
+        say('جلستك انتهت. سجّل الدخول تاني.', 'bad');
+        footEl.textContent = 'سجّل دخولك من جديد وهتلاقي الرسايل زي ما هي.';
+      } else {
+        var sentence = (res.body && typeof res.body.error === 'string' && res.body.error) || '';
+        say(sentence || 'مش قادر أسمع التسجيل دلوقتي. جرّب تاني.', 'bad');
+      }
+    }).catch(function () {
+      if (pending && pending.parentNode) pending.parentNode.removeChild(pending);
+      say('مش قادرين نوصل بالسيرفر دلوقتي.', 'bad');
+      footEl.textContent = 'اتأكد من النت وجرّب تاني.';
+    }).then(function () {
+      busy = false;
+      sendEl.disabled = false;
+      micEl.disabled = false;
+      msgEl.focus();
+    });
+  }
+
+  if (micEl) {
+    if (!micSupported()) micEl.hidden = true;
+    micEl.addEventListener('click', function () {
+      if (recorder) stopRecording();
+      else startRecording();
+    });
+  }
+
   formEl.addEventListener('submit', function (e) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || recorder) return;
     var text = msgEl.value.trim();
     errEl.hidden = true;
     if (!text) { errEl.textContent = 'اكتب رسالة الأول.'; errEl.hidden = false; return; }
 
     busy = true;
     sendEl.disabled = true;
+    if (micEl) micEl.disabled = true;
     sendEl.textContent = 'بتبعت…';
     var mine = bubble('user', text);
     var pending = bubble('assistant', 'بسولينا بتكتب…', true);
@@ -376,6 +591,7 @@ button.go[disabled] { opacity: .55; cursor: default; }
     }).then(function () {
       busy = false;
       sendEl.disabled = false;
+      if (micEl) micEl.disabled = false;
       sendEl.textContent = 'ابعت';
     });
   });
