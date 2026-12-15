@@ -445,8 +445,46 @@ export function offeredSkillIds(): string[] {
  * that are not in FAMILY_OFFERS are named here with their own ids, because their tools are decided
  * by the file, link and media predicates rather than by an intent regex.
  */
+/**
+ * The door key a skill opens.
+ *
+ * A family that is too large to carry whole declares sub-families, and the door opens one of those
+ * instead of the family: "gmail.read" rather than "gmail". The key is derived from the skill's own
+ * fields, so a family that declares nothing behaves exactly as it did before.
+ */
+export function doorKeyFor(skill: { family?: string; subfamily?: string }): string {
+  const family = String(skill.family ?? "").trim();
+  const sub = String(skill.subfamily ?? "").trim();
+  return sub ? `${family}.${sub}` : family;
+}
+
+/** The sub-family groups a family declares, in catalogue order, with the ids in each. */
+export function subfamilyGroups(family: string): Array<{ key: string; ids: string[] }> {
+  const wanted = String(family ?? "").trim().toLowerCase();
+  const groups = new Map<string, string[]>();
+  for (const skill of SKILLS) {
+    if (String(skill.family ?? "").trim().toLowerCase() !== wanted) continue;
+    if (!String(skill.subfamily ?? "").trim()) continue;
+    const key = doorKeyFor(skill);
+    const list = groups.get(key) ?? [];
+    list.push(skill.id);
+    groups.set(key, list);
+  }
+  return [...groups.entries()].map(([key, ids]) => ({ key, ids }));
+}
+
 export function familySkillIds(family: string): string[] {
   const key = String(family ?? "").trim().toLowerCase();
+  // A sub-family key ("gmail.read") answers with its own tools; the family key ("gmail") answers
+  // with all of them, so a caller that names the whole family still gets the whole family.
+  if (key.includes(".")) {
+    return SKILLS.filter((skill) => doorKeyFor(skill).toLowerCase() === key).map((skill) => skill.id);
+  }
+  // A family that declares sub-families answers with the registry's own list, so naming the whole
+  // family still gets every tool in it. A family that does not is answered exactly as before.
+  if (SKILLS.some((skill) => String(skill.family ?? "").trim().toLowerCase() === key && String(skill.subfamily ?? "").trim())) {
+    return SKILLS.filter((skill) => String(skill.family ?? "").trim().toLowerCase() === key).map((skill) => skill.id);
+  }
   if (key === "documents") return ["document.word", "document.pdf", "document.excel", "document.presentation"];
   if (key === "reading") return ["reading.link_summary", "reading.pdf_text"];
   if (key === "media") return [...MEDIA_SKILLS];

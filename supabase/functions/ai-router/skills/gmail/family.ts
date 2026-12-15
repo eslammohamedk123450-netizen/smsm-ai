@@ -21,6 +21,7 @@ const GMAIL_HAND_BACK: SkillSpec[] = [
     id: "gmail.forward_and_delegate",
     title: "خطوات تحويل البريد والوصول لحسابه",
     family: "gmail",
+    subfamily: "action",
     description:
       "يجهّز خطوات تحويل كل البريد لعنوان تاني، أو إعطاء حد وصول لحساب جيميل بتاعه. ما بيعملش أي منهم بنفسه. استخدمها لما يطلب تحويل بريده أو إن حد يقرأ إيميله.",
     runner: "llm",
@@ -67,6 +68,7 @@ const GMAIL_HAND_BACK: SkillSpec[] = [
     id: "gmail.delete_permanently",
     title: "خطوات حذف بريد نهائياً",
     family: "gmail",
+    subfamily: "action",
     description:
       "يجهّز خطوات حذف رسائل من جيميل نهائياً (تجاوز السلة). ما بيحذفش أي بريد بنفسه. استخدمها بس لما يطلب حذف نهائي صراحة.",
     runner: "llm",
@@ -176,11 +178,50 @@ async function recordedDraft(
   }
 }
 
+/**
+ * Which part of the mailbox each tool belongs to.
+ *
+ * gmail is twenty-two tools and, in Arabic, 15,464 bytes of tool definition: too much to carry beside
+ * the capability door and the conversation inside the planner's input ceiling. The fix is not to trim
+ * the family or to give one tool an exception, it is to say which part of the mailbox a tool is for,
+ * so the door opens "gmail.read" or "gmail.draft" and the whole family stays reachable one part at a
+ * time. Data only: every tool is in exactly one part, and the four parts add back up to the family.
+ */
+export const GMAIL_SUBFAMILIES: Readonly<Record<string, "read" | "search" | "draft" | "action">> = {
+  // reading one thing in full
+  "gmail.read_thread": "read",
+  "gmail.read_message": "read",
+  "gmail.list_attachments": "read",
+  "gmail.download_attachment": "read",
+  // finding things
+  "gmail.search": "search",
+  "gmail.find": "search",
+  "gmail.from_sender": "search",
+  "gmail.with_attachments": "search",
+  "gmail.unread": "search",
+  "gmail.list_threads": "search",
+  // writing something that could be sent
+  "gmail.create_draft": "draft",
+  "gmail.reply_in_thread": "draft",
+  "gmail.forward_as_draft": "draft",
+  "gmail.get_draft": "draft",
+  "gmail.list_drafts": "draft",
+  "gmail.send_message": "draft",
+  // changing the mailbox itself
+  "gmail.label_message": "action",
+  "gmail.list_labels": "action",
+  "gmail.mark_read": "action",
+  "gmail.mark_unread": "action",
+  "gmail.forward_and_delegate": "action",
+  "gmail.delete_permanently": "action",
+};
+
 export const GMAIL_SKILL_SPECS: SkillSpec[] = [
   ...GMAIL_SKILLS.map((skill): SkillSpec => ({
   id: skill.id,
   title: skill.title,
   family: "gmail",
+  subfamily: GMAIL_SUBFAMILIES[skill.id],
   description: skill.description,
   runner: "job",
   effect: skill.tier === "read" ? "read" : "write",

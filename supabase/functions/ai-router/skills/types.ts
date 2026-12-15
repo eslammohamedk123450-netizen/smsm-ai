@@ -120,6 +120,16 @@ export interface SkillSpec {
   /** Arabic label for logs and the catalog. */
   title: string;
   family: string;
+  /**
+   * The door key this skill opens, when its family is too large to carry whole.
+   *
+   * A family of twenty-two tools does not fit beside the capability door and the conversation inside
+   * the planner's input ceiling, and the fix is not to trim the family or to give one of its tools an
+   * exception: it is to say which part of the family this tool belongs to. The door then opens
+   * "gmail.read" instead of "gmail", and the whole family is still reachable, one part at a time.
+   * Data, not code: the door reads the key, and nothing in the loop changes.
+   */
+  subfamily?: string;
   /** What the planner reads to choose this skill. Written for disambiguation. */
   description: string;
   runner: SkillRunner;
