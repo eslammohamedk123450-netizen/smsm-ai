@@ -80,6 +80,7 @@ import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoop
 import { runChatDoorTurn } from "./agent/chat_door.ts";
 import { answerDeniesSearchRan, denialFactFor, guardSearchClaims } from "./agent/search_answer.ts";
 import { closingFactLine, closingSentence, closingSentenceDetailed } from "../_shared/closing_turn.ts";
+import { readDecisionEnvelope, withoutDecisionEnvelope } from "../_shared/decision_envelope.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
 import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey, spreadToNextKey } from "./agent/provider_keys.ts";
@@ -291,7 +292,11 @@ function withoutForeignLinks(body: unknown): unknown {
   // the answer around it stays. It used to be a whole-answer replacement unless the turn happened to
   // have a completed connector read, and that is how a made picture was served as a failure.
   const prepared = serveAnswer(message.content, { readWorked: readCompleted });
-  const clean = guardLoadExcuse(stripForeignLinks(prepared, storageHost));
+  // An answer is words. A decision envelope that reached this far is machinery, so the exit is the
+  // last place it can be stopped: the answer field when the envelope carries one, the honest sentence
+  // when it carries none. A JSON file he asked to see is his data and is not touched here.
+  const words = withoutDecisionEnvelope(prepared, EMPTY_ANSWER_SENTENCE);
+  const clean = guardLoadExcuse(stripForeignLinks(words, storageHost));
   if (clean === message.content) return body;
   return {
     ...record,
@@ -317,11 +322,13 @@ function sseTextResponse(
   req?: Request,
   taskUpdates: Array<{ task: string; status: "pending" | "running" | "completed" | "failed" }> = [],
 ): Response {
+  // The stream is a second exit, and it carries the same rule: no decision envelope reaches the text.
+  const served = withoutDecisionEnvelope(text, EMPTY_ANSWER_SENTENCE);
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       for (const update of taskUpdates) controller.enqueue(encoder.encode(taskEvent(update.task, update.status)));
-      controller.enqueue(encoder.encode(formatSseDataEvent({ chunk: text, done: false, ...info })));
+      controller.enqueue(encoder.encode(formatSseDataEvent({ chunk: served, done: false, ...info })));
       controller.enqueue(encoder.encode(formatSseDataEvent({ done: true, ...info })));
       controller.close();
     },
@@ -4257,6 +4264,19 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             // that needs no tool, a turn that already has its result in the conversation.
             const nativeAnswer = String(collected.content ?? "").trim();
             if (nativeAnswer) {
+              // A native reply can still be the decision object its own format asks for - the parser
+              // missed it, or the model answered the repair with one. The answer field is the answer;
+              // a tool call is not an answer at all, and accepting it as prose is how one reached chat.
+              const envelope = readDecisionEnvelope(nativeAnswer);
+              if (envelope.kind === "answer") {
+                await recordAttempt(ready, "success", Date.now() - ready.startedAtMs, "native_prose_answer", "The planner replied with a decision envelope; its answer field is the answer.");
+                return { action: "respond" as const, answer: envelope.text };
+              }
+              if (envelope.kind === "envelope") {
+                plannerFailureDetail = `native_decision_envelope: ${envelope.action}`;
+                await recordAttempt(ready, "error", Date.now() - ready.startedAtMs, "native_decision_envelope", "The planner's native reply was a decision envelope with no answer in it.");
+                continue;
+              }
               // A live-fact question answered in prose at the first step is the model skipping the
               // work, not finishing it: a price or a schedule written from training data is the
               // number the live path exists to prevent. Ask once more, with the tool named, before
