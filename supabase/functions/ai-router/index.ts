@@ -133,6 +133,7 @@ import { blockedCapabilityNotes, describeRoutingConflicts, gateCapability, gateT
 import { SKILL_STEP_LABELS, chatSkillsIndex, familySkillTools, floorFamilies, opensFamilyDoor, plannerSkillTools, turnFeatureFor } from "./agent/skill_tools.ts";
 import { CAPABILITY_DOOR_TOOL, capabilityDoorTool, doorOpenedNote, doorRefusalNote, doorToolsFor, familyFromDoorInput, resolveRoute, routeDecisionRecord, type RouteDecision } from "./agent/capability_door.ts";
 import { stagedStreamResponse } from "./agent/staged_stream.ts";
+import { sseTextResponse } from "./sse_answer.ts";
 import { asksForHeadline, classifyPreRoute, guardPageClaims, lastUrlInContext, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, pageReadOutcome, refersToPage, wantsLinkRead } from "./agent/pre_route.ts";
 import { imageStateUnknownReply, mediaReadiness, type MediaReadiness } from "./agent/media_readiness.ts";
 
@@ -374,38 +375,6 @@ function jsonResponse(body: unknown, status = 200, req?: Request, hisMessage = "
     status,
     headers: { ...corsHeadersFor(req ?? new Request("https://localhost")), "Content-Type": "application/json; charset=utf-8" },
   });
-}
-
-// Deterministic responses (feature activation, semantic cache hits) reuse the
-// same SSE contract as model output so the client needs no special path.
-function sseTextResponse(
-  text: string,
-  info: Record<string, unknown> = {},
-  req?: Request,
-  taskUpdates: Array<{ task: string; status: "pending" | "running" | "completed" | "failed" }> = [],
-): Response {
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      for (const update of taskUpdates) controller.enqueue(encoder.encode(taskEvent(update.task, update.status)));
-      controller.enqueue(encoder.encode(formatSseDataEvent({ chunk: text, done: false, ...info })));
-      controller.enqueue(encoder.encode(formatSseDataEvent({ done: true, ...info })));
-      controller.close();
-    },
-  });
-  return new Response(stream, {
-    status: 200,
-    headers: {
-      ...corsHeadersFor(req ?? new Request("https://localhost")),
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      "Connection": "keep-alive",
-    },
-  });
-}
-
-function taskEvent(task: string, status: "pending" | "running" | "completed" | "failed") {
-  return formatSseDataEvent({ task, status });
 }
 
 function estimateTokens(text: string): number {
@@ -1792,7 +1761,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
       user_metadata: userMetadata,
     };
     await finishAiRequest("completed", messageId, messageId ? null : text, responseInfo);
-    if (streamRequested) return sseTextResponse(text, responseInfo, req, steps);
+    if (streamRequested) return sseTextResponse(text, responseInfo, req, steps, { hisMessage: latestUserMessage, hisWords: hisWordsForGuards });
     return jsonResponse({ ...responseInfo, response: { choices: [{ message: { role: "assistant", content: text } }] } }, 200, req, latestUserMessage, hisWordsForGuards);
   };
 
@@ -3750,7 +3719,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
       user_metadata: userMetadata,
     };
     await finishAiRequest("completed", messageId, messageId ? null : merged, info);
-    if (streamRequested) return sseTextResponse(merged, info, req);
+    if (streamRequested) return sseTextResponse(merged, info, req, [], { hisMessage: latestUserMessage, hisWords: hisWordsForGuards });
     return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content: merged } }] } }, 200, req, latestUserMessage, hisWordsForGuards);
   }
 
@@ -6392,7 +6361,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       user_metadata: userMetadata,
     };
     await finishAiRequest(agentWorkspaceStatus === "cancelled" ? "cancelled" : "completed", messageId, messageId ? null : content, info, agentWorkspaceStatus === "cancelled" ? "client_cancelled" : null);
-    if (streamRequested) return sseTextResponse(content, info, req, taskUpdates);
+    if (streamRequested) return sseTextResponse(content, info, req, taskUpdates, { hisMessage: latestUserMessage, hisWords: hisWordsForGuards });
     return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content } }] } }, 200, req, latestUserMessage, hisWordsForGuards);
   }
 
