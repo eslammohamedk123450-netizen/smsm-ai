@@ -171,6 +171,98 @@ Deno.test("a subject that is only a name still matches the row already stored", 
   assertEquals(writes.length, 1, `one row, not two: ${JSON.stringify(writes)}`);
 });
 
+Deno.test("a fact said in two sentences in one turn is one name row and one city row", async () => {
+  // The other half of the same live failure: «أختي اسمها منة» then «وهي ساكنة في إسكندرية» is one
+  // person with two facts, so it must land as exactly two rows - never two rows for the name.
+  const writes: { content: string; key: string }[] = [];
+  let stored: { content: string }[] = [];
+  const store = {
+    rpc: (name: string, params: Record<string, unknown>) => {
+      if (name === "suly_memory_write") {
+        writes.push({ content: String(params.p_content ?? ""), key: String(params.p_memory_key ?? "") });
+        stored = [...stored, { content: String(params.p_content ?? "") }];
+        return Promise.resolve({ data: "row-1", error: null });
+      }
+      if (name === "suly_account_memory_read") return Promise.resolve({ data: stored, error: null });
+      return Promise.resolve({ data: null, error: null });
+    },
+  };
+  await rememberWhatMatters(store as never, {
+    userId: "u1",
+    message: "أختي اسمها منة، وهي ساكنة في إسكندرية",
+    answer: "تمام.",
+    conversationId: "c1",
+    surface: "site",
+    model: "m",
+    endpoint: "https://provider.example/v1/chat/completions",
+    key: "k",
+    fetchImpl: (() =>
+      Promise.resolve(new Response(JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              memories: [
+                { content: "أخته اسمها منة", subject: "أخته", attribute: "الاسم", kind: "fact", importance: 4, about: "him" },
+                { content: "أخته تُدعى منة", subject: "أخته", attribute: "العائلة", kind: "fact", importance: 3, about: "him" },
+                { content: "أخته ساكنة في إسكندرية", subject: "أخته", attribute: "المدينة", kind: "fact", importance: 4, about: "him" },
+              ],
+            }),
+          },
+        }],
+      }), { status: 200 }))) as unknown as typeof fetch,
+    knownText: null,
+  });
+  assertEquals(writes.length, 2, `one name row and one city row: ${JSON.stringify(writes)}`);
+  assertEquals(writes.filter((write) => write.content.includes("منة")).length, 1, "one row for the name");
+  assertEquals(writes.filter((write) => write.content.includes("إسكندرية")).length, 1, "one row for the city");
+});
+
+Deno.test("naming a thing two ways in one turn is one fact", async () => {
+  // Measured live on 15 Dec, site-chat v32: one sentence about a sister's name wrote two rows,
+  // fact:name-أخته-منة and fact:family-منة, because the model called the predicate «الاسم» once and
+  // «العائلة» once, and «اسمها» and «تُدعى» shared no word after stemming.
+  const writes: string[] = [];
+  let stored: string[] = [];
+  const store = {
+    rpc: (name: string, params: Record<string, unknown>) => {
+      if (name === "suly_memory_write") {
+        writes.push(String(params.p_content ?? ""));
+        stored = [...stored, String(params.p_content ?? "")];
+        return Promise.resolve({ data: "row-1", error: null });
+      }
+      if (name === "suly_account_memory_read") {
+        return Promise.resolve({ data: stored.map((content) => ({ content })), error: null });
+      }
+      return Promise.resolve({ data: null, error: null });
+    },
+  };
+  await rememberWhatMatters(store as never, {
+    userId: "u1",
+    message: "أنا عندي أخت اسمها منة، ساكنة في إسكندرية، وبتحب المشمش",
+    answer: "تمام.",
+    conversationId: "c1",
+    surface: "site",
+    model: "m",
+    endpoint: "https://provider.example/v1/chat/completions",
+    key: "k",
+    fetchImpl: (() =>
+      Promise.resolve(new Response(JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              memories: [
+                { content: "لديه أخت اسمها منة", subject: "أخته منة", attribute: "الاسم", kind: "fact", importance: 4, about: "him" },
+                { content: "لديه أخت تُدعى منة", subject: "منة", attribute: "العائلة", kind: "fact", importance: 3, about: "him" },
+              ],
+            }),
+          },
+        }],
+      }), { status: 200 }))) as unknown as typeof fetch,
+    knownText: null,
+  });
+  assertEquals(writes.length, 1, `one row for one name: ${JSON.stringify(writes)}`);
+});
+
 Deno.test("a fact outside the eight categories is stored, and two phrasings are one row", async () => {
   // The vocabulary cannot name everything: a fear, a promise, a pet, a religion, a deadline. Those
   // must still be stored, and the second way of saying the same one must not sit beside it.

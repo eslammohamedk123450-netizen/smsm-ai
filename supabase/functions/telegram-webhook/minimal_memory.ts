@@ -149,7 +149,7 @@ export interface MemoryTurn {
  */
 export async function memoryBlockForTurn(
   store: MemoryStore | null,
-  turn: MemoryTurn,
+  turn: MemoryTurn & { saveFailed?: boolean },
 ): Promise<string | null> {
   if (!store || !turn.userId) return null;
   try {
@@ -161,6 +161,7 @@ export async function memoryBlockForTurn(
       query: turn.message,
       surface: turn.surface ?? null,
       conversation: turn.conversation ?? [],
+      saveFailed: turn.saveFailed === true,
     });
     const block = typeof selection.block === "string" ? selection.block.trim() : "";
     return block.length > 0 ? block : null;

@@ -11,6 +11,7 @@
 // already delivered the answer, and this file never throws and never returns anything to act on.
 
 import { factKey, rememberAccountMemory, restatesTheTurn } from "./account_memory.ts";
+import { dropStampedMemory, settleStampedMemory } from "./memory_stamp.ts";
 
 /** One line of why something failed, for the log. Never thrown, never shown to him. */
 function errorMessage(error: unknown): string {
@@ -135,6 +136,24 @@ function anchoredIn(message: string, content: string): boolean {
  * question that happens to state a new fact still writes it, because those words are not in the block.
  */
 /** The words a fact and a stored row can share, with the endings and the hamza forms taken off. */
+/**
+ * Predicates that mean the same thing, folded to one word before stemming.
+ *
+ * Measured live on 15 Dec, site-chat v32: one sentence about a sister's name was stored twice,
+ * «لديه أخت اسمها منة» and «لديه أخت تُدعى منة», because after stemming the two sentences shared only
+ * «أخت» and the second read as a new fact. Naming is naming, however the model words it.
+ */
+const PREDICATE_ALIASES: Record<string, string> = {
+  "تدعي": "اسم",
+  "تسمي": "اسم",
+  "ينادي": "اسم",
+  "بتنادي": "اسم",
+  "اسمها": "اسم",
+  "اسمه": "اسم",
+  "باسم": "اسم",
+  "يدعي": "اسم",
+};
+
 function stemWords(value: string): string[] {
   return String(value ?? "")
     .toLowerCase()
@@ -143,6 +162,7 @@ function stemWords(value: string): string[] {
     .replace(/ى/g, "ي")
     .split(/[^\p{L}\p{N}]+/u)
     .map((word) => word.replace(/^(?:وال|بال|كال|فال|لل|ال|و|ب|ل|ف|ك)/u, ""))
+    .map((word) => PREDICATE_ALIASES[word] ?? word)
     .map((word) => word.replace(/(?:ها|هم|هما|كم|كن|نا|ين|ون|ات|ي|ه|ة|ك)$/u, ""))
     .filter((word) => word.length >= 3);
 }
@@ -377,6 +397,14 @@ export interface JudgedTurn {
   onJudged?: (usage: { promptTokens: number; completionTokens: number; durationMs: number }) => void;
   /** Called when the judgement did not answer, so a missing memory has a record behind it. */
   onJudgementFailed?: (info: { status: number | null; reason: string; durationMs: number }) => void;
+  /**
+   * The provisional row this turn wrote before it answered.
+   *
+   * The reply may only claim a save when that insert returned, so the row is already in the table
+   * when she speaks. The judgement then decides what the row becomes: the fact it named, a fold into
+   * a fact that already had a row, or nothing at all.
+   */
+  stampId?: string | null;
 }
 
 /**
@@ -397,6 +425,7 @@ export async function rememberWhatMatters(
     knownText: turn.knownText ?? null,
   });
   let written = 0;
+  let stampSettled = false;
   for (const memory of memories) {
     try {
       if (
@@ -404,6 +433,23 @@ export async function rememberWhatMatters(
         await alreadyStored(store, { userId: turn.userId, content: memory.content, subject: memory.subject, attribute: memory.attribute })
       ) {
         continue;
+      }
+      // The first fact this turn named takes the stamp's row over, so the row written before the
+      // reply is the row the fact lives in. Every later fact is a normal write.
+      if (!stampSettled && typeof turn.stampId === "string" && turn.stampId.length > 0) {
+        const settledId = await settleStampedMemory(store as never, {
+          userId: turn.userId,
+          stampId: turn.stampId,
+          content: memory.content,
+          memoryKey: memory.key ?? factKey(memory.content),
+          kind: memory.kind,
+          importance: memory.importance,
+        });
+        if (typeof settledId === "string" && settledId.length > 0) {
+          stampSettled = true;
+          written += 1;
+          continue;
+        }
       }
       const id = await rememberAccountMemory(store as never, {
         userId: turn.userId,
@@ -419,6 +465,11 @@ export async function rememberWhatMatters(
     } catch (error) {
       console.warn("memory_write_failed", errorMessage(error));
     }
+  }
+  // A turn that taught nothing worth keeping leaves no row behind: the stamp was only ever a
+  // placeholder for a fact that turned out not to be one.
+  if (!stampSettled && typeof turn.stampId === "string" && turn.stampId.length > 0) {
+    await dropStampedMemory(store as never, { userId: turn.userId, stampId: turn.stampId });
   }
   return written;
 }

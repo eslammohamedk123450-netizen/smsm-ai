@@ -7,6 +7,7 @@ import { settleCreditHold } from "./agent/credit_settlement.ts";
 import { surfaceFromRequest } from "../_shared/account_memory.ts";
 import { rememberWhatMatters } from "../_shared/memory_judgement.ts";
 import { buildMemoryBlock, EMPTY_MEMORY_CONTEXT, readMemoryContext } from "../_shared/memory_scopes.ts";
+import { stampTurnMemory } from "../_shared/memory_stamp.ts";
 import { readCornerContext } from "../_shared/quiet_corner/context.ts";
 import { activationOutcomeMessage, parseActivationCommand, shouldReportActivationFailure } from "../_shared/activation_command.ts";
 import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureContext } from "../_shared/feature_flags.ts";
@@ -3107,6 +3108,18 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // no feature, or two at once, carries none: a memory tagged with a feature then stays out of it,
   // which is the direction this has to fail in.
   const turnFeature = internalBrainCall ? null : turnFeatureFor(latestUserMessage);
+  // The row exists before the reply does: one insert, milliseconds, on the reply's path. The
+  // judgement that decides what the row becomes runs after delivery, on the model that answered, so
+  // nothing here costs the reply a model call. `saved` is true only when the insert returned, and it
+  // is the only thing a save claim may rest on.
+  const turnStamp = internalBrainCall
+    ? { stampId: null as string | null, saved: false, attempted: false }
+    : await stampTurnMemory(supabase, {
+      userId: user.id,
+      message: latestUserMessage,
+      sourceRef: conversationId ?? "turn",
+      surface: turnSurface,
+    });
   const accountMemories = internalBrainCall
     ? EMPTY_MEMORY_CONTEXT
     : await readMemoryContext(supabase, user.id, latestUserMessage, { limit: 12, feature: turnFeature });
@@ -3115,6 +3128,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     : buildMemoryBlock(accountMemories, {
       query: latestUserMessage,
       surface: turnSurface,
+      saveFailed: turnStamp.attempted && !turnStamp.saved,
       capabilities: connectionCapabilities(lastConnectionState(user.id)),
       // Work rides on the conversation, not on the account: the last few things he said decide
       // whether this turn is about the work at all.
@@ -6388,6 +6402,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         conversationId,
         surface: turnSurface,
         fetchImpl: fetch,
+        stampId: turnStamp.stampId,
       });
     }
     const completedSkillSteps = loopResult.steps.filter((step) => step.kind === "tool" && step.status === "completed" && typeof step.tool === "string");
@@ -6649,6 +6664,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         conversationId,
         surface: turnSurface,
         fetchImpl: fetch,
+        stampId: turnStamp.stampId,
       });
     }
     if (basicChatOnly) return;
@@ -7260,6 +7276,8 @@ async function judgeDeliveredTurn(
     answer: string;
     conversationId: string | null;
     surface: string | null;
+    /** The provisional row written before the reply, if the insert landed. */
+    stampId?: string | null;
     fetchImpl: typeof fetch;
   },
 ): Promise<void> {
@@ -7278,6 +7296,7 @@ async function judgeDeliveredTurn(
       endpoint,
       key,
       fetchImpl: input.fetchImpl,
+      stampId: input.stampId ?? null,
     });
   } catch (error) {
     console.error(JSON.stringify({ fn: "ai-router", memory_judgement_failed: String(error).slice(0, 200) }));
