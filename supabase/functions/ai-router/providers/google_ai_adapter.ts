@@ -29,7 +29,7 @@ export class GoogleAIAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      await this.failForResponse("Google AI", response);
+      throw await this.responseError("Google AI", response);
     }
 
     const stream = response.body.pipeThrough(
@@ -67,7 +67,7 @@ export class GoogleAIAdapter extends BaseProvider {
     };
   }
 
-  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>>> {
+  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>> {
     return [
       { name: 'gemini-1.5-pro', displayName: 'Gemini 1.5 Pro', maxTokens: 1048576 },
       { name: 'gemini-1.5-flash', displayName: 'Gemini 1.5 Flash', maxTokens: 1048576 },

@@ -26,7 +26,7 @@ export class XAIAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      await this.failForResponse("xAI", response);
+      throw await this.responseError("xAI", response);
     }
 
     const stream = response.body.pipeThrough(
@@ -65,7 +65,7 @@ export class XAIAdapter extends BaseProvider {
     };
   }
 
-  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>>> {
+  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>> {
     return [
       { name: 'grok-beta', displayName: 'Grok Beta', maxTokens: 131072 },
     ];

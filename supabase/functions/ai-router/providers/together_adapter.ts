@@ -26,7 +26,7 @@ export class TogetherAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      await this.failForResponse("Together AI", response);
+      throw await this.responseError("Together AI", response);
     }
 
     const stream = response.body.pipeThrough(
@@ -65,7 +65,7 @@ export class TogetherAdapter extends BaseProvider {
     };
   }
 
-  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>>> {
+  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>> {
     return [
       { name: 'meta-llama/Meta-Llama-3.1-70B-Instruct-Turbo', displayName: 'Llama 3.1 70B (Together)', maxTokens: 131072 },
       { name: 'meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo', displayName: 'Llama 3.1 8B (Together)', maxTokens: 131072 },

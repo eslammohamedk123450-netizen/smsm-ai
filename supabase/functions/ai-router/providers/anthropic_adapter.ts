@@ -31,7 +31,7 @@ export class AnthropicAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      await this.failForResponse("Anthropic", response);
+      throw await this.responseError("Anthropic", response);
     }
 
     const stream = response.body.pipeThrough(
@@ -71,7 +71,7 @@ export class AnthropicAdapter extends BaseProvider {
     };
   }
 
-  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>>> {
+  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>> {
     return [
       { name: 'claude-3-5-sonnet-20241022', displayName: 'Claude 3.5 Sonnet', maxTokens: 200000 },
       { name: 'claude-3-haiku-20240307', displayName: 'Claude 3 Haiku', maxTokens: 200000 },

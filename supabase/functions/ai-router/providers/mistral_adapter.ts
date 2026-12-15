@@ -26,7 +26,7 @@ export class MistralAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      await this.failForResponse("Mistral", response);
+      throw await this.responseError("Mistral", response);
     }
 
     const stream = response.body.pipeThrough(
@@ -65,7 +65,7 @@ export class MistralAdapter extends BaseProvider {
     };
   }
 
-  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>>> {
+  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>> {
     return [
       { name: 'mistral-large-latest', displayName: 'Mistral Large', maxTokens: 128000 },
       { name: 'mistral-medium-latest', displayName: 'Mistral Medium', maxTokens: 128000 },

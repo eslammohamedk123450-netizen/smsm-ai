@@ -26,7 +26,7 @@ export class GroqAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      await this.failForResponse("Groq", response);
+      throw await this.responseError("Groq", response);
     }
 
     const stream = response.body.pipeThrough(
@@ -65,7 +65,7 @@ export class GroqAdapter extends BaseProvider {
     };
   }
 
-  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>>> {
+  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>> {
     return [
       { name: 'llama-3.1-70b-versatile', displayName: 'Llama 3.1 70B', maxTokens: 131072 },
       { name: 'llama-3.1-8b-instant', displayName: 'Llama 3.1 8B', maxTokens: 131072 },

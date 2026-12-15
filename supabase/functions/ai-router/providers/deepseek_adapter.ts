@@ -26,7 +26,7 @@ export class DeepSeekAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      await this.failForResponse("DeepSeek", response);
+      throw await this.responseError("DeepSeek", response);
     }
 
     const stream = response.body.pipeThrough(
@@ -65,7 +65,7 @@ export class DeepSeekAdapter extends BaseProvider {
     };
   }
 
-  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>>> {
+  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>> {
     return [
       { name: 'deepseek-chat', displayName: 'DeepSeek Chat', maxTokens: 32768 },
       { name: 'deepseek-coder', displayName: 'DeepSeek Coder', maxTokens: 32768 },
