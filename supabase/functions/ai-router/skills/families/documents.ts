@@ -75,7 +75,7 @@ export const DOCUMENT_SKILLS: SkillSpec[] = [
     effect: "read",
     props: {
       title: str("عنوان الملف. سيبه فاضي وأنا أسميه «ملف»."),
-      content: str("نص الملف كاملاً بصيغة Markdown مبسطة"),
+      content: str("نص الملف كاملاً بصيغة Markdown مبسطة. لو مش معاك النص لأن الملف عند المستخدم، متستخدمهاش واستخدم drive.read_file."),
       format: { type: "string", enum: ["docx", "txt", "md"], description: "نوع الملف: docx لمستند Word، txt لملف نصي عادي، md لملف Markdown. الافتراضي docx." },
       page_size: { type: "string", enum: ["a4", "letter"], description: "حجم الورق. الافتراضي a4." },
       orientation: { type: "string", enum: ["portrait", "landscape"], description: "اتجاه الصفحة. الافتراضي portrait." },
@@ -235,7 +235,7 @@ export const DOCUMENT_SKILLS: SkillSpec[] = [
     effect: "read",
     props: {
       title: str("عنوان الملف"),
-      content: str("نص الملف كاملاً بصيغة Markdown مبسطة"),
+      content: str("نص الملف كاملاً بصيغة Markdown مبسطة. لو مش معاك النص لأن الملف عند المستخدم، متستخدمهاش واستخدم drive.read_file."),
       toc: { type: "boolean", description: "أضف صفحة فهرس محتويات إن كان النص فيه عناوين." },
     },
     required: ["title", "content"],
