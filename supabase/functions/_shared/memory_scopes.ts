@@ -7,7 +7,9 @@
 // The scopes and where they live (migration 20261213220000_memory_scopes.sql):
 //
 //   الشخص        person        agent_memories, scope 'person'        private to the account
-//   الكلام       conversation  agent_memories, scope 'conversation'  private to the account
+//   الكلام       conversation  agent_memories, scope 'conversation'  private to the account, and to
+//                               the one conversation the turn is in: source_ref is the thread, and a
+//                               turn with no thread loads none of these rows at all.
 //   الشغل        work          suly_work_log + suly_work_state       the project's own record
 //   الشركة       company       suly_company_memory                   shared, never volunteered
 //   عن نفسها     self          suly_self_memory                      shared, carried every turn
@@ -137,7 +139,7 @@ export async function readMemoryContext(
   supabase: any,
   userId: string,
   query: string,
-  options: { limit?: number; feature?: string | null } = {},
+  options: { limit?: number; feature?: string | null; conversationId?: string | null } = {},
 ): Promise<MemoryContext> {
   if (!userId) return EMPTY_MEMORY_CONTEXT;
   try {
@@ -147,6 +149,9 @@ export async function readMemoryContext(
       p_limit: Math.min(40, Math.max(1, Math.trunc(options.limit ?? 12))),
       // Null when this turn is not in a feature, which is what keeps a tagged row out of it.
       p_feature: options.feature ?? null,
+      // The thread this turn is in. Null loads no conversation row: a thread the read cannot name
+      // is not a thread it may borrow from, which is the failure this argument exists to stop.
+      p_conversation_id: options.conversationId ?? null,
     });
     if (error) throw new Error(error.message);
     const raw = (data ?? {}) as Record<string, unknown>;
@@ -442,7 +447,7 @@ export function buildMemoryBlock(
   if (conversationLines.length > 0) {
     included.push("conversation");
     sections.push(
-      `[الكلام] خيط الكلام اللي قبله، عشان متبدأيش من الصفر:\n${
+      `[الكلام] آخر حاجات في المحادثة دي نفسها، عشان متبدأيش من الصفر:\n${
         conversationLines.join("\n")
       }`,
     );

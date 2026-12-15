@@ -227,6 +227,36 @@ Deno.test("readMemoryContext maps the five slices and survives a missing one", a
   assertEquals(read.conversation.length, 0);
 });
 
+Deno.test("the read asks for this thread, and a turn with no thread asks for none", async () => {
+  const seen: Array<Record<string, unknown>> = [];
+  const supabase = {
+    rpc(_name: string, params: Record<string, unknown>) {
+      seen.push(params);
+      return Promise.resolve({ data: {}, error: null });
+    },
+  };
+  const thread = "3b6c1a52-6a1f-4f4a-9a4e-9d0f0f2f6b21";
+  await readMemoryContext(supabase, "user-1", "إيه اللي فات؟", { conversationId: thread });
+  assertEquals(seen[0].p_conversation_id, thread, "the conversation is part of the read");
+  // A turn with no conversation loads no conversation row: the store is told null, and its own rule
+  // is that null returns none. A thread the read cannot name is not a thread it may borrow from.
+  await readMemoryContext(supabase, "user-1", "إيه اللي فات؟");
+  assertEquals(seen[1].p_conversation_id, null);
+});
+
+Deno.test("the conversation section says this conversation, not the one before it", () => {
+  const context = {
+    person: [],
+    conversation: [{ id: "c1", content: "طلب منّي: آخر حاجة كنا بنتكلم عنها", kind: "task", title: null, surface: "app", importance: 3, updated_at: null }],
+    work: { state: [], entries: [] },
+    company: [],
+    self: [],
+  };
+  const { block } = buildMemoryBlock(context, { query: "صباح الخير" });
+  assertEquals(block?.includes("المحادثة دي نفسها"), true);
+  assertEquals(block?.includes("اللي قبله"), false, "the section no longer claims an earlier conversation");
+});
+
 Deno.test("a store failure is an empty memory, never a thrown turn", async () => {
   const supabase = {
     rpc: () => Promise.resolve({ data: null, error: { message: "boom" } }),
