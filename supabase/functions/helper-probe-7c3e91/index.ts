@@ -32,7 +32,7 @@ Deno.serve(async (req) => {
   const uid = (session as any)?.user?.id ?? (createdBody as any)?.id ?? null;
   let admitted: unknown = null;
   if (uid) {
-    const patched = await fetch(url + "/rest/v1/suly_profiles?user_id=eq." + uid, {
+    const patched = await fetch(url + "/rest/v1/suly_profiles?id=eq." + uid, {
       method: "PATCH",
       headers: { ...admin, Prefer: "return=representation" },
       body: JSON.stringify({ admitted_at: new Date().toISOString() }),
@@ -43,7 +43,7 @@ Deno.serve(async (req) => {
       const inserted = await fetch(url + "/rest/v1/suly_profiles", {
         method: "POST",
         headers: { ...admin, Prefer: "return=representation" },
-        body: JSON.stringify({ user_id: uid, admitted_at: new Date().toISOString() }),
+        body: JSON.stringify({ id: uid, email, admitted_at: new Date().toISOString() }),
       });
       const insRows = await inserted.json().catch(() => []);
       admitted = {
@@ -59,7 +59,7 @@ Deno.serve(async (req) => {
   const deleted: string[] = [];
   for (
     const id of [
-      "ac74b104-238e-4255-9368-e81b248f51d6",
+      "7046c822-76f9-4f7b-b6dd-5f4a1b6c6f1c",
       "96d8d3f9-d034-4b11-93e7-488e40e46d55",
       "8804c0ca-785f-4e6b-83ac-652e560c0c3f",
       "330856f3-0a9c-4529-80d5-ca07b57a2d26",
