@@ -977,6 +977,10 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // The owner of the account is the founder, and the agent knows who it is talking to.
   const { data: ownerRow } = await supabase.from("suly_admins").select("user_id").eq("user_id", user.id).maybeSingle();
   const speakerIsOwner = Boolean(ownerRow);
+  // The plain-chat fast path: answer first, and only do work when there is work. Platform level, on
+  // by default, one env var to turn it off everywhere - see _shared/plain_chat.ts for why there is no
+  // matcher here.
+  const plainChat = plainChatEnabled();
   // TEMPORARY BASIC CHAT MODE:
   // Subscription tiers and plan entitlements are intentionally bypassed.
   // Keep authentication, account suspension, provider credentials, model
@@ -1499,7 +1503,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // 13 Dec «[رسالة صوتية … مفرّغة إلى نص] لخصيلي اخر خمس ايميل» was read as a request to SEND mail because
   // of «رسالة … إلى» inside our marker. The read tool was never offered and the turn ended in a refusal.
   const intentText = stripVoiceMarker(originalUserInstruction);
-  const detectedToolkitRequest = detectComposioToolkitRequestFromConversation(intentText, previousUserMessages.map(stripVoiceMarker));
+  const detectedToolkitRequest = plainChat ? null : detectComposioToolkitRequestFromConversation(intentText, previousUserMessages.map(stripVoiceMarker));
   // Google Calendar is reached only through its named skills (skills/families/calendar.ts), whose
   // slugs are the reviewed list in COMPOSIO_EXPLICIT_TOOLS. Detection is still needed so a plain
   // "مواعيدي بكرة" enters Agent mode, but it must never become a natural-language connector
@@ -1507,7 +1511,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // calendar refuses to do.
   const detectedCalendarRequest = detectedToolkitRequest?.toolkit === "googlecalendar" ? detectedToolkitRequest : null;
   const detectedConnectorRequest = detectedToolkitRequest && detectedToolkitRequest.toolkit !== "googlecalendar" ? detectedToolkitRequest : null;
-  const detectedMultiReadToolkits = detectComposioMultiReadRequest(intentText);
+  const detectedMultiReadToolkits = plainChat ? [] : detectComposioMultiReadRequest(intentText);
   let latestUserMessage = originalUserInstruction;
 
   // "The mind thinks first": a zero-token internal decision made before any
@@ -1526,7 +1530,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // New clients select Chat or Agent explicitly. Internal Brain workers keep
   // their separately authenticated Agent execution path; a public request runs
   // on Agent only when it actually needs a tool, and stays direct chat otherwise.
-  const executionMode: ExecutionMode = resolveRequestExecutionMode({
+  const executionMode: ExecutionMode = plainChat ? "chat" : resolveRequestExecutionMode({
     requestedMode: body.execution_mode === "chat" || body.execution_mode === "agent" || body.execution_mode === "auto"
       ? body.execution_mode
       : undefined,
@@ -1864,7 +1868,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   const preRouteContext = refersToPage(latestUserMessage) && !lastUrlInContext(recentTurns) && conversationId
     ? `${recentTurns}\n${await recentConversationText(supabase, conversationId, user.id)}`
     : recentTurns;
-  const preRoute = internalBrainCall
+  const preRoute = internalBrainCall || plainChat
     ? null
     : classifyPreRoute(latestUserMessage, preRouteContext, { familyDoor: opensFamilyDoor(latestUserMessage) });
   // Direct calls are now down to one row. The picture row left with the picture decision: the model
@@ -7182,6 +7186,7 @@ import { isOwnAppToolkit, retireOwnAppConnector, retireOwnAppToolkits } from "./
 import { productChoices } from "./agent/product_choices.ts";
 import { guardFileClaims, guardPictureClaims, hasSandboxLink, isArabic, removeSandboxLinks, type RealFile } from "./file_delivery.ts";
 import { guardAvailabilityClaims } from "./availability_claim.ts";
+import { plainChatEnabled } from "../_shared/plain_chat.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
 import { buildEvidenceDigest } from "./agent/evidence_digest.ts";
 import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from "./agent/workspace_lifecycle.ts";
