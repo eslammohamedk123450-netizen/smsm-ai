@@ -27,9 +27,11 @@ Deno.test("a read that already ran cannot run again, whatever the surface says",
   assert(SOURCE.includes("tool_read_already_ran:"), "and the refusal names itself");
 });
 
-Deno.test("a composed answer carries neither the review note nor the truncation note", () => {
+Deno.test("a composed answer carries no review note", () => {
   assert(SOURCE.includes("reviewUnavailable: reviewUnavailable && withheldBy === null && !answerIsTheRows"), "the review note is off for the rows");
-  assert(SOURCE.includes("truncated: evidenceTruncated && !servedFromConnectorRows && !answerIsTheRows"), "and so is the truncation note");
+  // The truncation note used to be asserted absent here too. It is gone from the tree: a cut result is
+  // stored as a parseable envelope with truncated: true, so the note that described the cut in her
+  // voice no longer exists to be absent. Asserting absence of a deleted string proves nothing.
 });
 
 Deno.test("the mailbox-read guard is the tested module, not a closure in the handler", () => {
