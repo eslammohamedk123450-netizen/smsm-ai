@@ -1,0 +1,80 @@
+// The handoff is wired, not just written.
+//
+// Every rule below is one line of the router or of a worker, and each one is load-bearing: without it
+// the module compiles, its own tests pass, and the person still waits for the work or reads a fence
+// and a raw JSON body. This is the same guard shape as plain_chat_test.ts: the source is the thing
+// that has to hold, because the alternative is a test that mocks the router it is testing.
+
+function check(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+async function read(path: string): Promise<string> {
+  return await Deno.readTextFile(new URL(path, import.meta.url));
+}
+
+Deno.test("plain chat is offered the one door, and nothing else", async () => {
+  const index = await read("../index.ts");
+  check(index.includes('from "../_shared/chat_work.ts"'), "the router does not import the handoff");
+  check(index.includes("workBlockInstruction()"), "the chat prompt carries no instruction about the block");
+  // The instruction is added on the plain path only: the agent path already has tools.
+  const plainBranch = index.slice(index.indexOf("if (basicChatOnly) {"), index.indexOf("if (basicChatOnly) {") + 700);
+  check(plainBranch.includes("workBlockInstruction()"), "the instruction is not inside the plain-chat branch");
+});
+
+Deno.test("the block is held back as it streams and read before the reply is stored", async () => {
+  const index = await read("../index.ts");
+  check(index.includes("const workFilter = createWorkBlockFilter();"), "the stream has no block filter");
+  check(index.includes("const visible = workFilter.push(gated.emitText);"), "the stream does not pass through the filter");
+  check(index.includes("fullContent += visible;"), "the filtered text is not what the turn keeps");
+  const flushAt = index.indexOf("fullContent += workFilter.flush();");
+  const persistAt = index.indexOf("const messageId = await persistAssistant(supabase, conversationId, user.id, billingTaskId, activeCandidate, fullContent);");
+  check(flushAt > 0, "the stream never flushes the filter");
+  check(persistAt > flushAt, "the reply is stored before the block is removed from it");
+  check(index.includes("const streamedWork = readWorkBlock(fullContent);"), "the stream never reads the order");
+});
+
+Deno.test("the work is opened after the reply, never before, and never as words", async () => {
+  const index = await read("../index.ts");
+  const helper = index.slice(index.indexOf("const handOffReply = async"), index.indexOf("const handOffReply = async") + 900);
+  check(helper.includes("handOffWork("), "the reply helper does not open the work");
+  check(helper.includes("wakeChatWorker("), "the worker is never woken");
+  check(!helper.includes("jsonResponse"), "the handoff writes a response body");
+  check(!helper.includes("content +="), "the handoff writes words");
+  const streamCall = index.indexOf("if (streamComplete && streamedWork?.order) await handOffReply(streamedWork.order);");
+  const streamFinish = index.indexOf('await finishAiRequest(streamComplete ? "completed" : "failed"');
+  check(streamCall > streamFinish, "the stream opens the work before the reply is finished");
+  const plainCall = index.indexOf("if (plainWork?.order) await handOffReply(plainWork.order);");
+  const plainFinish = index.indexOf('await finishAiRequest("completed", messageId, messageId ? null : content, finalInfo);');
+  check(plainCall > plainFinish, "the plain turn opens the work before the reply is finished");
+  const plainRead = index.indexOf("const plainWork = basicChatOnly ? readWorkBlock(content) : null;");
+  const plainPersist = index.indexOf("const messageId = await persistAssistant(supabase, conversationId, user.id, billingTaskId, winner, content);");
+  check(plainRead > 0 && plainPersist > plainRead, "the plain turn stores the block in the message");
+});
+
+Deno.test("the handed-off turn runs the agent path, and only with the queue's own proof", async () => {
+  const index = await read("../index.ts");
+  check(index.includes('req.headers.get("x-suly-chat-work-key") === serviceRoleKey'), "the work route has no proof");
+  check(index.includes('const executionMode: ExecutionMode = chatWorkCall ? "agent"'), "a work turn is forced back to plain chat");
+  check(index.includes("if (!basicChatOnly || !chatWorkEnabled()) return;"), "the handoff can run on the agent path, or ignores its switch");
+  check(index.includes("chatWorkEnabled() ? workBlockInstruction() : \"\""), "the instruction ignores the kill switch");
+});
+
+Deno.test("she reads what is in flight on every plain turn", async () => {
+  const index = await read("../index.ts");
+  check(index.includes("inFlightBlock(await readInFlight(supabase, { userId: user.id }), conversationId, new Date())"), "the in-flight record is not read");
+  const blocks = index.slice(index.indexOf("const contextBlocks = (basicChatOnly"), index.indexOf("const contextBlocks = (basicChatOnly") + 500);
+  check(blocks.includes("inFlight"), "the in-flight record never reaches the prompt");
+});
+
+Deno.test("both the worker and the tick can run a chat job", async () => {
+  const worker = await read("../../agent-task-worker/index.ts");
+  const scheduler = await read("../../agent-task-scheduler/index.ts");
+  check(worker.includes('job.job_type === "chat_work"'), "the worker cannot run a chat job");
+  check(worker.includes("speakUnspokenFailures("), "the worker never speaks for a job the queue killed");
+  const chatBranch = scheduler.indexOf('job.job_type === "chat_work"');
+  const fallback = scheduler.indexOf('errorCode: "unsupported_job_type"');
+  check(chatBranch > 0, "the tick cannot run a chat job");
+  // The fallback stays for genuinely unknown types, and a chat job must be dispatched before it.
+  check(chatBranch < fallback, "a chat job still reaches the unsupported-type fallback");
+});

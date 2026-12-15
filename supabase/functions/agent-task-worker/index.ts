@@ -4,6 +4,7 @@ import { handleCorsPreflight, withCors } from "../_shared/cors.ts";
 import { claimAgentTasks, finishAgentTask } from "../_shared/agent_task_queue.ts";
 import { readBrainTaskPayload } from "../_shared/brain_task_payload.ts";
 import { settleTerminalAgentTaskUsage, type AgentSettlementClient, type TerminalAgentTaskStatus } from "../_shared/agent_usage_settlement.ts";
+import { runChatWorkJob, speakUnspokenFailures } from "../_shared/chat_work_job.ts";
 
 declare const EdgeRuntime: {
   waitUntil(promise: Promise<unknown>): void;
@@ -33,11 +34,43 @@ async function finishAndSettle(
 }
 
 async function processOne(url: string, serviceKey: string, userId: string, userJwt: string): Promise<void> {
+  // Set before the claim so the finisher always knows which job it is ending.
+  let chatJobId = "";
   const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
   const workerId = `brain-worker-${crypto.randomUUID()}`;
+
+  // One chat job is the work a plain reply handed off. It is claimed and run by the same worker, so
+  // there is no second runtime for it; the person's own token is the session it runs with.
+  const chatWorkDeps = {
+    client: admin as never,
+    supabaseUrl: url,
+    serviceRoleKey: serviceKey,
+    botToken: Deno.env.get("TELEGRAM_BOT_TOKEN") ?? null,
+    sessionForUser: async () => ({ accessToken: userJwt }),
+    finish: async (input: { status: "completed" | "failed" | "cancelled"; result?: Record<string, unknown>; errorCode?: string; errorMessage?: string }) =>
+      await finishAndSettle(admin, chatJobId, workerId, userId, null, input.status, input),
+    fetchImpl: fetch,
+    log: (event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "agent-task-worker", ...event })),
+  };
+  // A job the queue killed itself never ran a line of our code, so nobody spoke for it. The sweep
+  // says the one sentence, once, before this wake claims anything.
+  await speakUnspokenFailures(chatWorkDeps, { userId, limit: 3 }).catch(() => 0);
+
   const jobs = await claimAgentTasks(admin, workerId, userId, 1, 180);
   if (!jobs.length) return;
   const job = jobs[0];
+  chatJobId = job.id;
+
+  if (job.job_type === "chat_work") {
+    await runChatWorkJob(chatWorkDeps, {
+      id: job.id,
+      user_id: job.user_id,
+      job_type: job.job_type,
+      payload: (job.payload ?? null) as Record<string, unknown> | null,
+      attempt_count: job.attempt_count,
+    });
+    return;
+  }
 
   if (job.job_type !== "brain_task") {
     await finishAndSettle(admin, job.id, workerId, userId, job.task_id ?? null, "failed", {

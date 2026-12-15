@@ -910,6 +910,10 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   catch { return jsonResponse({ error: "Request body must be valid JSON." }, 400); }
   const internalBrainCall = req.headers.get("x-suly-internal-brain-key") === serviceRoleKey
     && normalizeFeatureKey(body.feature_key) === "brain_system";
+  // The work a plain reply handed off comes back here from the worker: the person's own session for
+  // who it is, and the service-role proof for what it is. A public caller cannot set the proof, so no
+  // one can reach the agent path by claiming to be the queue.
+  const chatWorkCall = Boolean(body.work) && req.headers.get("x-suly-chat-work-key") === serviceRoleKey;
   // A company department's part is written work: the answer is the deliverable the reviewer reads,
   // not a promise that a tool did something. Only an authenticated internal Brain call can say so,
   // so no public request can switch the rule off for itself, and the claim checks on the reply
@@ -1536,7 +1540,9 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // A brain call is not a plain turn: it carries an agent job and keeps its separately
   // authenticated agent path, which resolveRequestExecutionMode decides for it. Forcing chat here
   // would downgrade every brain worker to prose.
-  const executionMode: ExecutionMode = plainChat && !internalBrainCall ? "chat" : resolveRequestExecutionMode({
+  // A handed-off work turn is the one thing that runs the agent path while plain chat is on: it is not
+  // a plain turn, it is the work the plain turn could not do.
+  const executionMode: ExecutionMode = chatWorkCall ? "agent" : plainChat && !internalBrainCall ? "chat" : resolveRequestExecutionMode({
     requestedMode: body.execution_mode === "chat" || body.execution_mode === "agent" || body.execution_mode === "auto"
       ? body.execution_mode
       : undefined,
@@ -2065,8 +2071,11 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   latestUserMessage = originalUserInstruction;
   // Basic public chat sends the conversation directly to the selected model.
   if (basicChatOnly) {
-    if (systemPrompt.trim()) {
-      messages.unshift({ role: "system", content: systemPrompt });
+    // The one door out of plain chat. No matcher, no word list: the model decides whether the message
+    // needs work, and says so in a block the server reads and the person never sees.
+    const chatSystemPrompt = [systemPrompt, chatWorkEnabled() ? workBlockInstruction() : ""].filter((part) => part.trim().length > 0).join("\n\n");
+    if (chatSystemPrompt.trim()) {
+      messages.unshift({ role: "system", content: chatSystemPrompt });
     }
   } else {
     // Plain chat has no tool list, so the only thing that tells her what she can do is this block.
@@ -3082,8 +3091,14 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   }).catch(() => null) ?? connectionBlock(null);
 
   const voiceContextBlock = voiceTurn ? voiceTurnInstruction() : null;
+  // What is running right now, read from the queue itself on every plain turn. It is not held in a
+  // request: a job that outlives the turn that started it is still on this line when he asks about
+  // something else, and a job in another conversation is named and never described.
+  const inFlight = basicChatOnly
+    ? inFlightBlock(await readInFlight(supabase, { userId: user.id }), conversationId, new Date())
+    : "";
   const contextBlocks = (basicChatOnly
-    ? [...personalContextBlocks, accountMemoryBlock, workLogBlock, cornerBlock, connectionContext, deliveryDirective, featureSystemContext, inviteSystemContext, vaultChatInstruction(), egyptGrounding?.block ?? null, voiceContextBlock]
+    ? [...personalContextBlocks, accountMemoryBlock, workLogBlock, cornerBlock, connectionContext, deliveryDirective, featureSystemContext, inviteSystemContext, vaultChatInstruction(), egyptGrounding?.block ?? null, voiceContextBlock, inFlight]
     : [
       ...personalContextBlocks,
       accountMemoryBlock,
@@ -6544,6 +6559,32 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
   };
 
 
+  /**
+   * Opens the work the reply just handed off.
+   *
+   * It runs after the reply is stored, so a queue that is down costs him nothing: he keeps the words
+   * he already read, no row is left behind, and the turn says nothing about work it did not start.
+   * Nothing here is added to the response - he has already read the reply, and a "started" line would
+   * be a second answer to a question he is no longer waiting on.
+   */
+  const handOffReply = async (order: ChatWorkOrder): Promise<void> => {
+    if (!basicChatOnly || !chatWorkEnabled()) return;
+    await handOffWork(
+      {
+        client: supabase,
+        wake: () => wakeChatWorker({ supabaseUrl, userJwt: callerToken ?? "" }),
+        log: (event) => console.log(JSON.stringify({ fn: "ai-router", ...event })),
+      },
+      {
+        userId: user.id,
+        conversationId,
+        userMessageId: userMessageId ?? null,
+        channel: turnSurface,
+        order,
+      },
+    );
+  };
+
   if (streamRequested) {
     const encoder = new TextEncoder();
     let clientCancelled = false;
@@ -6580,6 +6621,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           try { controller.enqueue(encoder.encode(formatSseDataEvent(value))); } catch { /* disconnected client */ }
         };
         const refusalGate = createRefusalGate();
+        // The work block is a message to the server. It is held back here, as it streams, so no part
+        // of it is ever painted: a fence and a raw JSON body on his screen is the defect this filter
+        // exists to prevent.
+        const workFilter = createWorkBlockFilter();
         const appendRaw = (raw: string) => {
           if (!raw || outputGuard.reason) return;
           const clean = outputSanitizer.push(raw);
@@ -6588,8 +6633,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           // The opening of the answer waits just long enough to tell a refusal from an answer, so no
           // part of a canned refusal is ever painted on the screen before it can be caught.
           const gated = refusalGate.push(guarded.text);
-          fullContent += gated.emitText;
-          if (gated.emitText) emit({ chunk: gated.emitText, done: false });
+          const visible = workFilter.push(gated.emitText);
+          fullContent += visible;
+          if (visible) emit({ chunk: visible, done: false });
           if (guarded.stopped) activeCandidate.controller.abort();
         };
         const consumeCandidate = async (candidate: ReadyCandidate) => {
@@ -6824,6 +6870,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           // merely carried a link had its whole answer replaced with «مقدرتش أفتح الرابط». A message
           // with a link is routed to the link route before it can reach this path (pre_route.ts:148);
           // the one case that gets here is a family-door sentence where the page was never the subject.
+          fullContent += workFilter.flush();
+          const streamedWork = readWorkBlock(fullContent);
+          if (streamedWork) fullContent = streamedWork.text;
           const messageId = await persistAssistant(supabase, conversationId, user.id, billingTaskId, activeCandidate, fullContent);
           await logMessageModel({
             messageId,
@@ -6872,6 +6921,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             total_ms: Date.now() - startedAt,
           };
           await finishAiRequest(streamComplete ? "completed" : "failed", messageId, messageId ? null : fullContent, finalInfo, streamComplete ? null : "stream_incomplete");
+          if (streamComplete && streamedWork?.order) await handOffReply(streamedWork.order);
           emit({ done: true, ...finalInfo });
           try { controller.close(); } catch { /* disconnected client */ }
         } catch (error) {
@@ -6990,6 +7040,8 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         detail: "guard_left_nothing",
       });
     }
+    const plainWork = basicChatOnly ? readWorkBlock(content) : null;
+    if (plainWork) content = plainWork.text;
     const messageId = await persistAssistant(supabase, conversationId, user.id, billingTaskId, winner, content);
     await persistLearning(winner, content);
     await recordAttempt(winner, "success", Date.now() - winner.startedAtMs);
@@ -7015,6 +7067,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       total_ms: Date.now() - startedAt,
     };
     await finishAiRequest("completed", messageId, messageId ? null : content, finalInfo);
+    if (plainWork?.order) await handOffReply(plainWork.order);
     return jsonResponse({ ...finalInfo, response: { choices: [{ message: { role: "assistant", content } }] } }, 200, req, latestUserMessage);
   } catch (error) {
     const summary = error instanceof Error ? error.message : String(error);
@@ -7210,6 +7263,7 @@ import { productChoices } from "./agent/product_choices.ts";
 import { guardFileClaims, guardPictureClaims, hasSandboxLink, isArabic, removeSandboxLinks, type RealFile } from "./file_delivery.ts";
 import { guardAvailabilityClaims } from "./availability_claim.ts";
 import { plainChatEnabled } from "../_shared/plain_chat.ts";
+import { chatWorkEnabled, createWorkBlockFilter, handOffWork, inFlightBlock, readInFlight, readWorkBlock, wakeChatWorker, workBlockInstruction, type ChatWorkOrder } from "../_shared/chat_work.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
 import { buildEvidenceDigest } from "./agent/evidence_digest.ts";
 import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from "./agent/workspace_lifecycle.ts";

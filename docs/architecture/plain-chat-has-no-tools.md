@@ -24,6 +24,12 @@ Pick one, in this order:
    denying the feature. `vaultChatInstruction()` is the shape: three lines, not a policy document.
 3. **Never** rely on the model discovering a tool-only feature by itself in chat. It cannot.
 
+## The way out of chat
+
+A plain turn cannot do work, so it hands work off instead: one fenced `work` block at the end of the
+reply, which the server reads and the person never sees. It has its own switch, `S0LY_CHAT_WORK`
+(default on). See [chat-work-handoff.md](chat-work-handoff.md).
+
 ## When a chat reply may write
 
 Chat has no tool path, so a write there is server code you chose to run, not a tool the model picked.

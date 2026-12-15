@@ -3,6 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { enqueueAgentTask, finishAgentTask } from "../_shared/agent_task_queue.ts";
 import { readBrainTaskPayload } from "../_shared/brain_task_payload.ts";
 import { settleTerminalAgentTaskUsage, type AgentSettlementClient, type TerminalAgentTaskStatus } from "../_shared/agent_usage_settlement.ts";
+import { runChatWorkJob } from "../_shared/chat_work_job.ts";
 import { buildUserTaskPrompt, readUserTaskPayload, taskReportSummary } from "../_shared/user_task_prompt.ts";
 import { deliverMessage, deliverTaskReport, type TelegramDeliveryClient } from "../_shared/telegram_delivery.ts";
 import {
@@ -413,6 +414,31 @@ async function askForMailHelp(
 }
 
 async function processJob(job: QueueJob, ctx: RunContext): Promise<void> {
+  if (job.job_type === "chat_work") {
+    // The work a plain reply handed off. The worker normally takes it the moment it is opened; this
+    // tick is what carries it when that wake never landed.
+    const session = await ctx.sessions.forUser(job.user_id, null);
+    const deps = {
+      client: ctx.admin,
+      supabaseUrl: ctx.supabaseUrl,
+      serviceRoleKey: ctx.serviceRoleKey,
+      botToken: ctx.botToken,
+      sessionForUser: async () => (session?.accessToken ? { accessToken: session.accessToken } : null),
+      finish: async (input: { status: "completed" | "failed" | "cancelled"; result?: Record<string, unknown>; errorCode?: string; errorMessage?: string }) =>
+        await finishAndSettle(ctx.admin, job, ctx.workerId, job.task_id ?? null, input.status, input),
+      fetchImpl: fetch,
+      log: (event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "agent-task-scheduler", ...event })),
+    };
+    await runChatWorkJob(deps, {
+      id: job.id,
+      user_id: job.user_id,
+      job_type: job.job_type,
+      payload: job.payload,
+      attempt_count: job.attempt_count,
+    });
+    return;
+  }
+
   if (job.job_type === "user_task") {
     await processUserTask(job, ctx);
     return;
