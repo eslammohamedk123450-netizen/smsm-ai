@@ -304,7 +304,21 @@ Deno.test("a model that calls a tool nobody offered does not get the stage that 
   assert(!mayServeStage("openai/gpt-oss-120b", "planner"), "the planner prompt lists tools, so gpt-oss cannot serve it");
   assert(mayServeStage("openai/gpt-oss-120b", "summarizer"), "the summarizer prompt never mentions tools");
   assert(mayServeStage("openai/gpt-oss-120b", "chat"), "plain chat offers no tools at all");
-  assert(mayServeStage("qwen/qwen3.8-27b", "planner"), "a model that returns text keeps the planner");
+  assert(mayServeStage("qwen/qwen3.8-27b", "planner", { promptTokens: 100 }), "a model that returns text keeps the planner when its own allowance can carry the floor");
+});
+
+Deno.test("the ceiling is judged on the real prompt, and the pool build does not pretend to know it", () => {
+  // Measured 2026-12-15: qwen's key allows 1,000 tokens a minute in total, and this lane's
+  // planner prompt is thousands of tokens, so every planner attempt on qwen was refused before a
+  // token was generated. The pool build cannot know the prompt, so it does not refuse qwen on a
+  // guess; the attempt loop measures the messages it is about to send and skips it there.
+  assert(mayServeStage("qwen/qwen3.8-27b", "planner"), "a pool build with no prompt must not invent one");
+  assert(!mayServeStage("qwen/qwen3.8-27b", "planner", { promptTokens: 3_239 }), "with the real prompt, 1000 a minute cannot carry a 900-token floor");
+  assert(mayServeStage("qwen/qwen3.8-27b", "planner", { promptTokens: 100 }), "and the same model is offerable again once the prompt fits under its allowance");
+  assert(mayServeStage("qwen/qwen3.8-27b", "chat"), "plain chat has no floor, so the ceiling never touches it");
+  assert(mayServeStage("gemini-3.5-flash-lite", "planner", { promptTokens: 100 }), "a 65536-token maximum carries the floor easily");
+  assert(mayServeStage("some/unmeasured-model", "planner"), "an unmeasured model is not refused on a guess");
+  assert(!mayServeStage("openai/gpt-oss-120b", "planner", { promptTokens: 100 }), "gpt-oss keeps its tool-call refusal whatever the ceiling");
 });
 
 Deno.test("one job's order failing drops that job and keeps the turn", () => {

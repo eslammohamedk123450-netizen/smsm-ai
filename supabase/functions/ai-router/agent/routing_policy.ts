@@ -1,3 +1,6 @@
+import { carriesStage } from "./model_output_caps.ts";
+import { outputFloorFor } from "./reasoning_budget.ts";
+
 export type AgentRole = "chat" | "planner" | "worker" | "reviewer" | "summarizer";
 
 export type MeasuredState =
@@ -686,9 +689,36 @@ export function attemptsToolsUnasked(modelIdentifier: string | null | undefined)
 /** The stages whose prompt lists the tools by name. Today that is the planner alone. */
 export const TOOL_LISTING_ROLES: readonly AgentRole[] = ["planner"];
 
-/** Whether a model may serve a stage at all, before its declared roles are considered. */
-export function mayServeStage(modelIdentifier: string | null | undefined, role: AgentRole): boolean {
+/**
+ * Whether a model may serve a stage at all, before its declared roles are considered.
+ *
+ * Two different refusals live here, and they are different facts:
+ *   * a model that answers an unasked question with a tool call cannot serve a stage whose
+ *     prompt lists tools, because the provider kills the stream after HTTP 200;
+ *   * a model whose own ceiling cannot carry the stage's output floor cannot serve it either,
+ *     because the request is refused before a token is generated. That is a per-key number
+ *     (model_output_caps.ts), not a property of the model, so it is read fresh on every call.
+ *
+ * The floor gate here answers only the half of the question that does not move: a bucket that
+ * cannot hold the floor with no prompt at all, or a declared maximum below it, can never carry
+ * this stage. What the prompt costs is a fact about the request, not about the model, so it is
+ * measured on the real messages at the moment of the attempt (see the planner loop in
+ * index.ts). A stored prompt size would be a gate that silently stops firing the day the
+ * prompt changes, and nobody would notice until a model was being refused again.
+ */
+export function mayServeStage(
+  modelIdentifier: string | null | undefined,
+  role: AgentRole,
+  context: { promptTokens?: number } = {},
+): boolean {
   if (TOOL_LISTING_ROLES.includes(role) && attemptsToolsUnasked(modelIdentifier)) return false;
+  if (TOOL_LISTING_ROLES.includes(role)) {
+    const floor = outputFloorFor(modelIdentifier);
+    // A caller that already holds the real prompt gets the exact verdict. A pool build does
+    // not, and is refused only on what the ceiling cannot do even with an empty prompt.
+    const promptTokens = context.promptTokens ?? 0;
+    if (!carriesStage(modelIdentifier, promptTokens, floor).carries) return false;
+  }
   return true;
 }
 

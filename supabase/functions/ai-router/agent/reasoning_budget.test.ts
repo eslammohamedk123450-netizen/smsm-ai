@@ -38,3 +38,19 @@ Deno.test("a nonsensical request falls back to the floor instead of sending zero
   assert(maxTokensForModel("qwen/qwen3.8-27b", 0) === JSON_DECISION_FLOOR, "zero tokens is a broken request, not an answer");
   assert(maxTokensForModel("qwen/qwen3.8-27b", Number.NaN) === JSON_DECISION_FLOOR, "NaN is the same");
 });
+
+Deno.test("the floor is never clamped down to fit a model's own ceiling", () => {
+  // Measured 2026-12-15: qwen's key allows 1000 tokens a minute and the planner prompt spends
+  // most of it. Clamping the budget to what is left would send a number under the floor, which
+  // is the 200-token request that returned empty content from six working models. The model
+  // leaves the pool instead (model_output_caps.ts, routing_policy.mayServeStage).
+  assert(maxTokensForModel("qwen/qwen3.8-27b", 900, "json_decision", 521) === JSON_DECISION_FLOOR, "521 prompt tokens leave 479, and 479 is not a budget we send");
+  assert(maxTokensForModel("qwen/qwen3.8-27b", 900, "json_decision", 100) === JSON_DECISION_FLOOR, "900 available carries 900 exactly");
+});
+
+Deno.test("a ceiling above the floor is respected without shrinking the floor", () => {
+  assert(maxTokensForModel("qwen/qwen3.8-27b", 3000, "json_decision", 0) === 1000, "the per-minute allowance caps a 3000-token request at 1000");
+  assert(maxTokensForModel("openai/gpt-oss-120b", 9000, "json_decision", 0) === 7000, "and Groq's 7000 a minute caps its own");
+  assert(maxTokensForModel("gemini-3.5-flash-lite", 3000, "json_decision", 0) === 3000, "a 65536 maximum does not touch a 3000-token request");
+  assert(maxTokensForModel("some/unmeasured-model", 4000) === 4000, "no ceiling on record leaves the caller's number alone");
+});

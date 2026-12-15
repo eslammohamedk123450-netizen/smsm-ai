@@ -77,7 +77,8 @@ import { guardSearchClaims, replaceDeniedSearchAnswer } from "./agent/search_ans
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
 import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey, spreadToNextKey } from "./agent/provider_keys.ts";
-import { maxTokensForModel, REVIEWER_BUDGET } from "./agent/reasoning_budget.ts";
+import { maxTokensForModel, outputFloorFor, REVIEWER_BUDGET } from "./agent/reasoning_budget.ts";
+import { carriesStage } from "./agent/model_output_caps.ts";
 import { AGENT_DECISION_SCHEMA, isStructuredOutputRejection, responseFormatFor, REVIEW_VERDICT_SCHEMA, structuredOutputModes, type ResponseSchema, type StructuredMode } from "./agent/structured_output.ts";
 import { buildPlannerSystemPrompt, foldPlannerNotes, matchedTools, plannerConversation } from "./agent/planner_prompt.ts";
 import { evaluateUserBudget } from "./agent/user_request_budget.ts";
@@ -4275,6 +4276,26 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         for (const baseCandidate of pool.candidates) {
           if (plannerAttemptCount >= 3) break;
           if (await checkAgentCancellation()) throw new Error("agent_cancelled");
+          // A candidate is skipped, not attempted, when this key cannot be asked for the
+          // planner floor next to the prompt this attempt would really send. Measured on the
+          // real messages, not on a stored prompt size: the prompt changes, and a constant
+          // that stops matching it is a gate that silently stops firing. Measured
+          // 2026-12-15: qwen's key allows 1,000 tokens a minute in total and the planner
+          // prompt alone is over that, so every attempt on it was refused before a token was
+          // generated, once per turn.
+          const plannerPromptText = requestMessages
+            .map((message) => (typeof message.content === "string" ? message.content : JSON.stringify(message.content)))
+            .join("\n");
+          const ceilingVerdict = carriesStage(
+            baseCandidate.model.model_identifier,
+            estimateTokens(plannerPromptText),
+            outputFloorFor(baseCandidate.model.model_identifier),
+          );
+          if (!ceilingVerdict.carries) {
+            console.log(JSON.stringify({ fn: "ai-router", planner_ceiling_skip: baseCandidate.model.model_identifier, reason: ceilingVerdict.reason }));
+            plannerFailureDetail = `candidate_ceiling_${baseCandidate.model.model_identifier}`;
+            continue;
+          }
           plannerAttemptCount += 1;
           // Re-gate for the model that is about to answer this attempt: a fallback to a measured
           // model widens what is offered, a fallback to an unmeasured one narrows it, and either

@@ -16,6 +16,8 @@
 //     budget at which every measured row produced a complete answer;
 //   * a request that asks for more than the floor keeps its own number.
 
+import { outputBudgetFor } from "./model_output_caps.ts";
+
 /** Smallest budget at which every measured row produced a complete answer. */
 export const JSON_DECISION_FLOOR = 900;
 
@@ -59,16 +61,40 @@ export function isReasoningModel(modelIdentifier: string | null | undefined): bo
 }
 
 /**
+ * The floor for this model's class. Exported because a stage that cannot carry it must not
+ * offer the model at all (model_output_caps.ts carriesStage), and that decision needs the
+ * same number this budget sends.
+ */
+export function outputFloorFor(
+  modelIdentifier: string | null | undefined,
+  floor: "json_decision" | "none" = "json_decision",
+): number {
+  if (floor === "none") return 0;
+  return isReasoningModel(modelIdentifier) ? REASONING_FLOOR : JSON_DECISION_FLOOR;
+}
+
+/**
  * The output budget to actually send. `requested` is what the caller worked out; the
  * floor only ever raises it, so a caller asking for more is never cut down.
+ *
+ * The floor is then clamped to what this key can actually be asked for on this model: a
+ * provider's declared maximum completion, or what is left of the key's per-minute token
+ * allowance once the prompt is paid for (model_output_caps.ts). The clamp never goes below
+ * the floor. A model whose ceiling cannot carry the floor is not clamped into a smaller
+ * answer - it is kept out of the stage's pool, because a budget under the floor is the
+ * 200-token measurement that returned empty content from six models that were working fine.
  */
 export function maxTokensForModel(
   modelIdentifier: string | null | undefined,
   requested: number,
   floor: "json_decision" | "none" = "json_decision",
+  promptTokens = 0,
 ): number {
   const safeRequested = Number.isFinite(requested) && requested > 0 ? Math.floor(requested) : JSON_DECISION_FLOOR;
   if (floor === "none") return safeRequested;
-  const minimum = isReasoningModel(modelIdentifier) ? REASONING_FLOOR : JSON_DECISION_FLOOR;
-  return Math.max(safeRequested, minimum);
+  const minimum = outputFloorFor(modelIdentifier, floor);
+  const wanted = Math.max(safeRequested, minimum);
+  const { budget } = outputBudgetFor(modelIdentifier, promptTokens);
+  if (budget === null || budget < minimum) return wanted;
+  return Math.min(wanted, budget);
 }
