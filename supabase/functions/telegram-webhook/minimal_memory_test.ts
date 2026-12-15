@@ -5,7 +5,7 @@ import {
   MINIMAL_CHAT_MODEL,
   MINIMAL_CHAT_PERSONA,
 } from "./minimal_chat.ts";
-import { memoryStore } from "./minimal_memory.ts";
+import { MEMORY_EXTRACTION_SYSTEM, memoryStore } from "./minimal_memory.ts";
 import type { AgentInput } from "./agent.ts";
 
 function input(overrides: Partial<AgentInput> = {}): AgentInput {
@@ -220,6 +220,57 @@ Deno.test("a memory the model invented is dropped: it has to be anchored in what
   assertEquals(writes.length, 1, "only the anchored row is written");
   assert(writes[0].body.includes("طنطا"), writes[0].body);
   assert(!writes[0].body.includes("بنك"), writes[0].body);
+});
+
+Deno.test("an instruction about how she should talk is not a fact about him", async () => {
+  // His account, 15 Dec on the live build: «خلي بالك من دلوقتي إنت ترد عليّ بالعامية المصرية دايماً
+  // ومفيش فصحى» was written down as «يفضل أن تكون الردود عليه بالعامية المصرية دائمًا ومن دون فصحى»,
+  // a preference about him he never stated. The turn tells her how to behave and says nothing about
+  // him, so the judgement marks it "her" and the writer refuses it whatever words it uses.
+  const { deps, calls } = fakeTurn({
+    extraction: JSON.stringify({
+      memories: [{
+        content: "يفضل أن تكون الردود عليه بالعامية المصرية دائمًا",
+        kind: "preference",
+        importance: 3,
+        about: "her",
+      }],
+    }),
+  });
+  const answer = await askMinimalChat(
+    deps,
+    input({ message: "خلي بالك من دلوقتي إنت ترد عليّ بالعامية المصرية دايماً ومفيش فصحى" }),
+  );
+  assert(answer.kind === "answered");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert(
+    !calls.some((call) => call.url.includes("/rpc/suly_memory_write")),
+    "an instruction to her is not written as something about him",
+  );
+});
+
+Deno.test("a fact he stated in the same turn still writes when it is marked as his", async () => {
+  const { deps, calls } = fakeTurn({
+    extraction: JSON.stringify({
+      memories: [{ content: "هو ساكن في طنطا", kind: "fact", importance: 5, about: "him" }],
+    }),
+  });
+  const answer = await askMinimalChat(
+    deps,
+    input({ message: "كلمني بالعامية، أنا ساكن في طنطا" }),
+  );
+  assert(answer.kind === "answered");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const writes = calls.filter((call) => call.url.includes("/rpc/suly_memory_write"));
+  assertEquals(writes.length, 1, "the fact about him is kept");
+  assert(writes[0].body.includes("طنطا"), writes[0].body);
+});
+
+Deno.test("the extraction is told that a rule for her is not a fact about him", () => {
+  // The instruction is the decision; the code filter only carries it out. A prompt edit that drops
+  // the rule would leave the filter guessing, so the rule itself is pinned here.
+  assert(MEMORY_EXTRACTION_SYSTEM.includes("تعليمات ليكي إنت"), "the prompt names rules for her");
+  assert(MEMORY_EXTRACTION_SYSTEM.includes('"about":"him"'), "the prompt asks who each memory is about");
 });
 
 Deno.test("an extraction that fails writes nothing and leaves the answer alone", async () => {
