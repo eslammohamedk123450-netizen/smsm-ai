@@ -58,3 +58,23 @@ usable.
 
 A page that moves for this reason is published like any other page: it ships when a marker commit
 carrying `.publish/approve` lands, and not before.
+
+## A write function cannot be used as a probe
+
+On 15 Dec the deploy lane applied a guard to `suly_memory_write` and then called the function to find
+out whether the guard was live. The migration had failed to apply, so the guard was not live - and the
+call wrote a row into the account it was testing, with a blank source, which is the exact shape the
+guard exists to refuse. The row was deleted by id a minute later and the owner's account was checked
+and untouched, but the call itself was the damage.
+
+To test whether a guard on a write is live, read the definition, not the behaviour:
+
+```sql
+select position('account memory needs a source' in prosrc) > 0 as guard
+from pg_proc where proname = 'suly_memory_write';
+```
+
+`prosrc` costs nothing, writes nothing, and answers the question. A probe that calls a write function
+answers the same question by writing, and when the guard is absent it leaves a row behind that nobody
+asked for. This applies to every function whose name begins with a verb: read `prosrc`, `pg_get_functiondef`,
+`proacl` or `pg_get_function_arguments` first, and call only when the call cannot write.
