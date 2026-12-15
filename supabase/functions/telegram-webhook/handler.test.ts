@@ -2,6 +2,7 @@ import { readConfig } from "./config.ts";
 import { createHandler, secretsMatch } from "./handler.ts";
 import { MemoryStore } from "./store.ts";
 import { copy } from "./copy.ts";
+import { MINIMAL_CHAT_MODEL, MINIMAL_CHAT_PERSONA } from "./minimal_chat.ts";
 import type { SessionProvider } from "./session.ts";
 import type { TelegramClient } from "./telegram_api.ts";
 import {
@@ -55,6 +56,12 @@ function makeHarness(options: {
   connectorWrite?: (input: { row: { requestId: string; payload: Record<string, unknown> | null }; userId: string }) => Promise<
     { ok: true; result: unknown } | { ok: false; reason: ApprovedWriteRefusal; words: string }
   >;
+
+  /**
+   * A provider key for the direct chat path. With it the harness answers that path, so a test can
+   * read the exact body the model was sent and prove a turn never went to the router.
+   */
+  minimalChatKey?: string;
 } = {}) {
   const clock = { value: 1_800_000_000_000 };
   const now = options.now ?? (() => clock.value);
@@ -81,6 +88,10 @@ function makeHarness(options: {
   }
   const telegram = new FakeTelegram();
   const routerCalls: RouterCall[] = [];
+  /** Every body the direct chat path posted, in order: the request the model actually received. */
+  const minimalChatBodies: Record<string, unknown>[] = [];
+  /** The one-word routing questions asked before those, kept apart from the answers. */
+  const classifierBodies: Record<string, unknown>[] = [];
   const otherCalls: string[] = [];
   const connectorWrites: Array<{ row: { requestId: string; payload: Record<string, unknown> | null }; userId: string }> = [];
   const pending: Promise<void>[] = [];
@@ -146,6 +157,40 @@ function makeHarness(options: {
         new Response(
           (options.storage ?? new Uint8Array([80, 75, 3, 4])) as unknown as BodyInit,
           { status: 200 },
+        ),
+      );
+    }
+    if (url.endsWith("/rest/v1/rpc/suly_service_get_active_provider_key")) {
+      return Promise.resolve(
+        new Response(JSON.stringify([{ api_key: options.minimalChatKey ?? "" }]), {
+          status: 200,
+        }),
+      );
+    }
+    if (url.includes("/rest/v1/ai_providers?")) {
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+    }
+    if (url.endsWith("/chat/completions")) {
+      const posted = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      // The routing question is a four-token call to the same model, asked before the answer is
+      // built. It is not an answer, so it is recorded apart and answered the way the model would:
+      // this is conversation, not a tool call.
+      if (posted.max_tokens === 4) {
+        classifierBodies.push(posted);
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ choices: [{ message: { role: "assistant", content: "CHAT" } }] }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+      minimalChatBodies.push(posted);
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { role: "assistant", content: "ده ردها المباشر." } }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
         ),
       );
     }
@@ -279,6 +324,8 @@ function makeHarness(options: {
     storedUserMessages,
     telegram,
     routerCalls,
+    minimalChatBodies,
+    classifierBodies,
     otherCalls,
     connectorWrites,
     webhook,
@@ -708,6 +755,47 @@ Deno.test("a text document is read and handed to the agent", async () => {
   assertIncludes(sent, "<</solina-file>>");
 });
 
+Deno.test("a text document is read and answered on the direct path, with the router never asked", async () => {
+  const harness = makeHarness({ minimalChatKey: "mk" });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.downloads.set(
+    "file-2",
+    new TextEncoder().encode("سطر أول\nسطر تاني"),
+  );
+
+  await harness.webhook(telegramUpdate({
+    updateId: 71,
+    chatId: CHAT_ID,
+    userId: TELEGRAM_USER_ID,
+    document: {
+      fileId: "file-2",
+      fileName: "notes.md",
+      mimeType: "text/markdown",
+      fileSize: 200,
+    },
+  }));
+
+  assertEquals(harness.routerCalls.length, 0);
+  // The classifier is asked, and told the file is already read here, so a question about it is
+  // conversation. Without that fact it reads «قراءة ملف» in its own instructions and sends it away.
+  const asked = String((harness.classifierBodies.at(-1)!.messages as { content: string }[]).at(-1)!.content);
+  assertIncludes(asked, "محتواه متقرأ");
+  const messages = harness.minimalChatBodies.at(-1)!.messages as {
+    role: string;
+    content: unknown;
+  }[];
+  assertEquals(messages[0].content, MINIMAL_CHAT_PERSONA);
+  const sent = messages.at(-1)!.content;
+  assert(typeof sent === "string", "a file turn sends one string, like the router path reads");
+  // The same envelope the router is handed, so a file read on either path reads the same thing.
+  assertIncludes(sent, '<<solina-file name="notes.md">>');
+  assertIncludes(sent, "سطر تاني");
+  assertIncludes(harness.telegram.lastText, "ده ردها المباشر");
+  // The thread keeps the file he sent, not the phrase handed to the model.
+  assertEquals(await harness.storedUserMessages(), ["[ملف: notes.md]"]);
+});
+
 Deno.test("a photo is refused in plain words rather than silently dropped", async () => {
   const harness = makeHarness();
   const secret = await harness.startLinking();
@@ -724,6 +812,85 @@ Deno.test("a photo is refused in plain words rather than silently dropped", asyn
   await harness.webhook(update);
   assertIncludes(harness.telegram.lastText, "مش قادرة أستقبل صور");
   assertEquals(harness.routerCalls.length, 0);
+});
+
+Deno.test("a picture he sends reaches the model as the picture, and the router is never asked", async () => {
+  const harness = makeHarness({ minimalChatKey: "mk" });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.downloads.set("p1", new Uint8Array([255, 216, 255, 224]));
+  const update = telegramUpdate({
+    updateId: 81,
+    chatId: CHAT_ID,
+    userId: TELEGRAM_USER_ID,
+  });
+  (update.message as Record<string, unknown>).photo = [{
+    file_id: "p1",
+    file_size: 5000,
+  }];
+  await harness.webhook(update);
+
+  // The picture is the question, so it is answered by the direct path and the router never sees it.
+  assertEquals(harness.routerCalls.length, 0);
+  const body = harness.minimalChatBodies.at(-1)!;
+  assertEquals(body.model, MINIMAL_CHAT_MODEL);
+  const content = (body.messages as { content: unknown }[]).at(-1)!.content;
+  assert(Array.isArray(content), "a picture turn must send content parts");
+  const parts = content as { type: string; text?: string; image_url?: { url: string } }[];
+  assertEquals(parts[0].type, "text");
+  assertEquals(parts[1].type, "image_url");
+  assert(
+    String(parts[1].image_url?.url).startsWith("data:image/jpeg;base64,"),
+    String(parts[1].image_url?.url),
+  );
+  assertIncludes(harness.telegram.lastText, "ده ردها المباشر");
+  // And the thread he reads keeps what he sent, not the phrase handed to the model.
+  assertEquals(await harness.storedUserMessages(), ["[صورة]"]);
+});
+
+Deno.test("a plain turn on the direct path is the same body it was before pictures moved", async () => {
+  const harness = makeHarness({ minimalChatKey: "mk" });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  await harness.webhook(telegramUpdate({
+    updateId: 82,
+    chatId: CHAT_ID,
+    userId: TELEGRAM_USER_ID,
+    text: "ازيك",
+  }));
+
+  assertEquals(harness.routerCalls.length, 0);
+  const body = harness.minimalChatBodies.at(-1)!;
+  assertEquals(body.model, MINIMAL_CHAT_MODEL);
+  const messages = body.messages as { role: string; content: unknown }[];
+  assertEquals(messages[0].role, "system");
+  assertEquals(messages[0].content, MINIMAL_CHAT_PERSONA);
+  // One string, his words, not a parts array: the shape the lane measured.
+  assertEquals(typeof messages.at(-1)!.content, "string");
+  assertEquals(messages.at(-1)!.content, "ازيك");
+  assertEquals(await harness.storedUserMessages(), ["ازيك"]);
+});
+
+Deno.test("a picture the provider never saw is said in words, never answered blind", async () => {
+  // No provider key, so the direct path cannot look at the picture. The router cannot see one either,
+  // and an answer written without looking is the invented description this channel must never send.
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.downloads.set("p2", new Uint8Array([255, 216, 255, 224]));
+  const update = telegramUpdate({
+    updateId: 83,
+    chatId: CHAT_ID,
+    userId: TELEGRAM_USER_ID,
+  });
+  (update.message as Record<string, unknown>).photo = [{ file_id: "p2", file_size: 5000 }];
+  await harness.webhook(update);
+
+  assertEquals(harness.routerCalls.length, 0);
+  assertIncludes(harness.telegram.lastText, "مش قادرة أبص على الصورة");
+  // And it says nothing about his account: a picture cannot be looked at here, whatever he holds.
+  assertNotIncludes(harness.telegram.lastText, "حسابك");
+  assertNotIncludes(harness.telegram.lastText, "الرصيد");
 });
 
 Deno.test("an oversized file is refused before it is fetched", async () => {

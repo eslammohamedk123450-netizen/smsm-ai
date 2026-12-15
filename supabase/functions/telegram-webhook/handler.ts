@@ -12,11 +12,7 @@
  * agent answer must not turn into a duplicate answer.
  */
 
-import {
-  type AgentAnswer,
-  type AgentFailureCode,
-  askAgentStream,
-} from "./agent.ts";
+import { type AgentAnswer, type AgentFailureCode, askAgentStream, type AgentMedia } from "./agent.ts";
 import {
   bootStatus,
   type ChannelConfig,
@@ -498,6 +494,12 @@ export function createHandler(
        * to know that; the thread he reads in the app keeps his own words, without our plumbing.
        */
       storedText?: string;
+      /**
+       * A picture he sent, or a file whose text was read, when this turn carried one. The direct path
+       * puts it in the request; the router path turns a document back into the envelope it has always
+       * read, so nothing that still comes to the router changes.
+       */
+      media?: AgentMedia | null;
       approval?: { requestId: string; originalText: string; payload: Record<string, unknown> | null; objectRef: string | null } | null;
       /** The turn the approval is bound to. Reusing it is what keeps the request id the same. */
       reuseUserMessageId?: string | null;
@@ -587,6 +589,7 @@ export function createHandler(
         executionMode: options.executionMode,
         voiceTurn: options.voiceTurn === true,
         promptMode,
+        media: options.media ?? null,
         approval: options.approval ?? null,
       },
       { onText: schedulePaint },
@@ -621,6 +624,7 @@ export function createHandler(
           executionMode: options.executionMode,
           voiceTurn: options.voiceTurn === true,
           promptMode,
+          media: options.media ?? null,
           approval: options.approval ?? null,
         },
         { onText: schedulePaint },
@@ -821,6 +825,16 @@ export function createHandler(
     }
   }
 
+  /** Bytes as base64, for the data URL a picture travels as. Chunked so a photo cannot blow the stack. */
+  function bytesToBase64(bytes: Uint8Array): string {
+    let binary = "";
+    const chunk = 0x8000;
+    for (let offset = 0; offset < bytes.length; offset += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + chunk));
+    }
+    return btoa(binary);
+  }
+
   async function describeAttachment(
     attachment: NonNullable<ParsedUpdate["attachment"]>,
   ): Promise<{ message: string; text: string | null } | null> {
@@ -998,9 +1012,29 @@ export function createHandler(
       return;
     }
     if (attachment.kind === "photo") {
-      await telegram.sendText(chatId, copy.attachment.photo(), {
-        markdown: false,
-      });
+      // A picture he sends is a question about the picture, and the direct path can look at it. The
+      // bytes are downloaded here and travel as a data URL: a Telegram file link carries the bot
+      // token, and a token in a provider's request body is a secret spent on a third party. A failed
+      // download keeps the sentence he used to get, because that is the truth in that case.
+      const download = await telegram.downloadFile(attachment.fileId);
+      if (!download.ok) {
+        log(`telegram: photo download failed: ${download.error}`);
+        await telegram.sendText(chatId, copy.attachment.photo(), { markdown: false });
+        return;
+      }
+      const mimeType = attachment.mimeType ?? "image/jpeg";
+      const dataUrl = `data:${mimeType};base64,${bytesToBase64(download.file.bytes)}`;
+      // His own words if he wrote any. "الصورة دي" is not an instruction, it names what he sent, so
+      // the thread keeps what he actually sent and not the phrase we handed the model.
+      const caption = update.text?.trim() ?? "";
+      await withTyping(
+        chatId,
+        () =>
+          answer(link, chatId, update.telegramUserId as number, caption || "الصورة دي", {
+            media: { kind: "photo", dataUrl, mimeType },
+            storedText: caption || "[صورة]",
+          }),
+      );
       return;
     }
     if (attachment.kind === "voice" || attachment.kind === "audio") {
@@ -1036,9 +1070,24 @@ export function createHandler(
     // text of its own (a scan, a PDF that would not open) still says its own sentence, unchanged.
     const DOCUMENT_ENVELOPE_LIMIT = 12000;
     const documentText = described.text?.trim() ?? "";
-    const body = documentText
-      ? documentEnvelope(attachment.fileName ?? "ملف", documentText.slice(0, DOCUMENT_ENVELOPE_LIMIT))
-      : described.message;
+    if (documentText) {
+      // The text is the file, and it travels beside his words rather than inside them: the direct path
+      // reads it from here, and the router path turns it back into the envelope it has always read, so
+      // a turn that still needs the router sees exactly what it saw before.
+      const name = attachment.fileName ?? "ملف";
+      await withTyping(
+        chatId,
+        () =>
+          answer(link, chatId, update.telegramUserId as number, update.text?.trim() || "الملف ده", {
+            media: { kind: "document", name, text: documentText.slice(0, DOCUMENT_ENVELOPE_LIMIT) },
+            storedText: update.text?.trim() || `[ملف: ${name}]`,
+          }),
+      );
+      return;
+    }
+    // No text of its own: a scan, or a PDF neither reader could open. Its own sentence travels as the
+    // message, unchanged, and the turn is answered the way it was before this field existed.
+    const body = described.message;
     const message = update.text ? `${update.text}\n\n${body}` : body;
     await withTyping(
       chatId,

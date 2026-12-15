@@ -20,6 +20,7 @@
 import type { AgentAnswer, AgentDeps, AgentInput } from "./agent.ts";
 import type { FetchLike } from "./telegram_api.ts";
 import { fingerprintAiRequest } from "../_shared/ai_request_idempotency.ts";
+import { documentEnvelope } from "../_shared/document_store.ts";
 import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
 import { carriesLink, firstLink, pageNote, type PageReading } from "./link_turn.ts";
 
@@ -97,9 +98,17 @@ const HISTORY_LIMIT = 12;
 export const TURN_CLASSIFIER_SYSTEM =
   `صنّف رسالة واحدة. اكتب TOOL لو الطلب محتاج تنفيذ فعل على حسابات صاحبها أو أجهزته أو بياناته (إرسال، حجز، شراء، دفع، مكالمة، بحث في الويب، قراءة ملف، تغيير إعداد، تذكير، حذف). واكتب CHAT لو الكلام عادي: تحية، سؤال، رأي، فضفضة، تعريف بالنفس، طلب إنك تتكلمي معاه. ولو الرسالة فيها لينك وهو عايز يعرف اللي فيه أو رأيك فيه، اكتب CHAT: الصفحة بتتقري هنا وبتتقرا ليك. اكتب TOOL لو طالب حاجة تانية غير قراءة الصفحة، زي إنك تبعت اللينك لحد أو تحجز منه. كلمة واحدة بس، من غير شرح.`;
 
+/**
+ * One part of a user turn. A plain chat turn is one text part, which is the same bytes the lane
+ * measured; a turn carrying a picture adds the picture beside the words.
+ */
+export type MinimalChatPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } };
+
 export interface MinimalChatBody {
   model: string;
-  messages: { role: "system" | "user" | "assistant"; content: string }[];
+  messages: { role: "system" | "user" | "assistant"; content: string | MinimalChatPart[] }[];
   temperature: number;
   max_tokens: number;
   stream: boolean;
@@ -116,12 +125,36 @@ export function buildMinimalChatBody(input: AgentInput): MinimalChatBody {
     messages: [
       { role: "system", content: MINIMAL_CHAT_PERSONA },
       ...history,
-      { role: "user", content: input.message },
+      { role: "user", content: userContentFor(input) },
     ],
     temperature: MINIMAL_CHAT_TEMPERATURE,
     max_tokens: MINIMAL_CHAT_MAX_TOKENS,
     stream: false,
   };
+}
+
+/**
+ * What the model receives as his turn.
+ *
+ * A document is the text that was read from it, under the same heading the router path uses, so the
+ * answer is grounded in the file and the two paths read the same thing. A picture is the picture: the
+ * words go first as a text part and the image follows, which is the shape every OpenAI-compatible
+ * vision endpoint accepts.
+ */
+export function userContentFor(input: AgentInput): string | MinimalChatPart[] {
+  const words = input.message.trim();
+  if (input.media?.kind === "document") {
+    // The same envelope the router path is given, so a file read on either path reads the same thing.
+    const body = documentEnvelope(input.media.name, input.media.text);
+    return words ? `${words}\n\n${body}` : body;
+  }
+  if (input.media?.kind === "photo") {
+    return [
+      { type: "text", text: words },
+      { type: "image_url", image_url: { url: input.media.dataUrl } },
+    ];
+  }
+  return input.message;
 }
 
 /**
@@ -135,7 +168,10 @@ export function isDirectPathEligible(input: AgentInput): boolean {
   if (input.voiceTurn) return false;
   if (input.executionMode === "agent") return false;
   const text = input.message.trim();
-  if (text.length === 0) return false;
+  // A file's text lives in `media`, not in the message, so the words that matter are his own, and a
+  // picture may arrive with no words at all. Nothing else may arrive empty.
+  const carriesMedia = input.media?.kind === "document" || input.media?.kind === "photo";
+  if (text.length === 0 && !carriesMedia) return false;
   if (text.startsWith("/")) return false;
   return true;
 }
@@ -508,7 +544,19 @@ export async function askMinimalChat(
   const resolved = await resolveKey(deps, fetchImpl);
   if (!resolved) return { kind: "not_applicable" };
   // The model decides whether this turn needs a tool. No word list, no length rule.
-  if (await turnNeedsTools(fetchImpl, resolved.endpoint, resolved.key, input.message)) {
+  //
+  // Two facts about a turn carrying something he sent are added to that question, because the
+  // classifier cannot see them and would answer from his words alone. A picture is not a request
+  // for a tool: no other path can look at one, so a picture turn is never handed to the router. A
+  // file's text is already read and in hand here, so a question about it is conversation; a request
+  // to do something with it (send it, book from it) is still a tool call and still the router's.
+  const classifierMessage = input.media?.kind === "document"
+    ? `${input.message}\n\n[ملف مرفق: ${input.media.name} — محتواه متقرأ وجاهز هنا]`
+    : input.message;
+  if (
+    input.media?.kind !== "photo" &&
+    await turnNeedsTools(fetchImpl, resolved.endpoint, resolved.key, classifierMessage)
+  ) {
     return { kind: "not_applicable" };
   }
   if (options.beforeAnswer) {

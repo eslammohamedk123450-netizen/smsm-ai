@@ -14,6 +14,7 @@ import type { SessionProvider } from "./session.ts";
 import type { ChatMessageRow } from "./store.ts";
 import type { FetchLike } from "./telegram_api.ts";
 import { askMinimalChat, MINIMAL_CHAT_FAILURE_SENTENCE } from "./minimal_chat.ts";
+import { documentEnvelope } from "../_shared/document_store.ts";
 
 export type AgentFailureCode =
   | "auth"
@@ -75,6 +76,18 @@ export type AgentAnswer =
     retryable: boolean;
   };
 
+/**
+ * What he sent with the message.
+ *
+ * A picture travels as a data URL, not as a Telegram file link: the file link carries the bot token,
+ * and a token in a provider's request body is a secret spent on a third party. A file travels as the
+ * text that was already extracted from it, because that is what the router path puts in the message
+ * today and the two paths must not disagree about what the model reads.
+ */
+export type AgentMedia =
+  | { kind: "photo"; dataUrl: string; mimeType: string }
+  | { kind: "document"; name: string; text: string };
+
 export interface AgentInput {
   userId: string;
   userEmail: string | null;
@@ -82,6 +95,13 @@ export interface AgentInput {
   userMessageId: string | null;
   history: ChatMessageRow[];
   message: string;
+  /**
+   * A picture he sent, or a file whose text was read, when this turn carried one.
+   *
+   * The direct path puts it in the request itself. The router path appends a document's text to the
+   * message exactly as it always did, so nothing it sees changes.
+   */
+  media?: AgentMedia | null;
   /**
    * How this turn is allowed to run. «ابعتيلي صوت» is a request for a voice, not a task, so it is
    * answered on the chat path: the tool router never sees it, and a turn that would have ended in
@@ -156,12 +176,42 @@ export function requestIdFor(userMessageId: string | null): string {
     : crypto.randomUUID();
 }
 
+/**
+ * What he reads when a picture could not be looked at on this turn.
+ *
+ * It is the sentence the channel already sent for every photo before the direct path could look at
+ * one, kept in the same spirit: a picture nobody looked at is not a picture she may describe.
+ */
+export function photoUnreadable(): AgentAnswer {
+  return {
+    ok: true,
+    text: "مش قادرة أبص على الصورة دلوقتي. ابعتلي الصورة تاني بعد شوية أو اكتب لي اللي فيها.",
+    model: null,
+    minimal: true,
+  };
+}
+
+/**
+ * The message the router reads.
+ *
+ * A file's text goes into the message exactly as it did before this field existed: `[محتوى الملف: name]`
+ * and the text under it. The direct path takes the same text from `media` instead, so moving a turn
+ * onto that path changes nothing the router sees on the turns that still come to it.
+ */
+export function routerMessage(input: AgentInput): string {
+  if (input.media?.kind === "document") {
+    const body = documentEnvelope(input.media.name, input.media.text);
+    return input.message.trim() ? `${input.message}\n\n${body}` : body;
+  }
+  return input.message;
+}
+
 export function buildAgentBody(input: AgentInput): Record<string, unknown> {
   return {
     conversation_id: input.conversationId,
     user_message_id: input.userMessageId,
     request_id: requestIdFor(input.userMessageId),
-    messages: [...input.history, { role: "user", content: input.message }],
+    messages: [...input.history, { role: "user", content: routerMessage(input) }],
     routing_mode: "auto",
     model_profile_key: "auto",
     execution_mode: input.executionMode ?? "auto",
@@ -239,6 +289,10 @@ export async function askAgent(
   // function doing exactly what it did before.
   const minimal = await askMinimalChat(deps, input);
   if (minimal.kind === "answered") return minimal.answer;
+  // A picture has no other path: the router cannot see one, and an answer written without looking is
+  // the invented description this channel must never send. So a picture turn that did not reach the
+  // provider says so in words instead of falling through to a blind answer.
+  if (minimal.kind === "not_applicable" && input.media?.kind === "photo") return photoUnreadable();
   // His decision on 15 Dec: once the turn is the direct path's, it is the only path. A failure
   // is said out loud rather than handed to the router, which answered a two-word message in 24
   // seconds and in a different voice. A turn that never reached the provider falls through.
@@ -387,6 +441,12 @@ export async function askAgentStream(
     return minimal.answer;
   }
   if (minimal.kind === "failed") return minimalChatFailure();
+  // The same rule as askAgent: a picture the provider never saw is said in words, never answered blind.
+  if (minimal.kind === "not_applicable" && input.media?.kind === "photo") {
+    const answer = photoUnreadable();
+    handlers.onText?.(answer.ok ? answer.text : "");
+    return answer;
+  }
   const fetchImpl = deps.fetchImpl ??
     ((url: string, init?: RequestInit) => fetch(url, init));
   let session;
