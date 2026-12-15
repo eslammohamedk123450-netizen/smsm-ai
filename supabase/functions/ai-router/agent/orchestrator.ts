@@ -650,7 +650,14 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         // running keeps writeAttempted, because that one may have landed.
         if (tool.effect === "write") writeAttempted = false;
         if (missingInputTools.has(tool.name)) {
-          return { status: "failed", reason: "missing_required_input", steps };
+          // Told once, called empty twice. The turn used to die here with a failure sentence, which on
+          // 15 Dec is what «الدولار بكام النهاردة» reached him as: two failed research.deep_search steps
+          // and «الطلب محتاج المحتوى نفسه». The owner's rule is that every path ends in her reply, so the
+          // second empty call asks for the field in her words instead of ending the turn.
+          const step: AgentLoopStep = { index, kind: "tool", tool: tool.name, status: "failed", error: `missing_required_input:${field}` };
+          steps.push(step);
+          await options.onStep?.(step);
+          return { status: "needs_clarification", question: missingFieldQuestion(tool, [field]), steps };
         }
         missingInputTools.add(tool.name);
         const correction = `Agent tool ${tool.name} was called without its required field "${field}". The person's own message already contains that content: copy it into "${field}" exactly as he sent it, or ask him for it. Do not call ${tool.name} again with "${field}" empty.`;

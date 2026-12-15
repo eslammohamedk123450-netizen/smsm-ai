@@ -153,11 +153,11 @@ Deno.test("an empty required field is re-planned once with the field named, then
     },
   });
 
-  // Narrowed by control flow, not by an assertion: the message for the reason is then read on a value
-  // whose type is known, and there is no unreachable "or the status" branch for the type checker to
-  // report as `never`. The reason is what this test is about, so it gets its own assertion.
-  if (result.status !== "failed") throw new Error(`the turn must fail closed, got ${result.status}`);
-  assert(result.reason === "missing_required_input", `expected missing_required_input, got ${result.reason}`);
+  // 15 Dec, the owner's rule: every path ends in her reply, never in a failure sentence. The second
+  // empty call asks for the field in her words instead of ending the turn - on the live dollar
+  // sentence the old behaviour reached him as «الطلب محتاج المحتوى نفسه».
+  if (result.status !== "needs_clarification") throw new Error(`the turn must end in her question, got ${result.status}`);
+  assert(result.question.trim().length > 0, "the question names what is missing");
   assertEqual(executions, 2, "the empty call runs once, is told the field, and runs at most once more");
 });
 
