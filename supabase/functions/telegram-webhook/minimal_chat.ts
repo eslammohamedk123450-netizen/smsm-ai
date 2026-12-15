@@ -24,6 +24,12 @@ import { documentFactLine, documentOpeningLine } from "../_shared/document_store
 import { keepAlive, memoryBlockForTurn, memoryStore, rememberWhatMatters } from "./minimal_memory.ts";
 import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
 import { carriesLink, firstLink, pageNote, type PageReading } from "./link_turn.ts";
+import {
+  chatWorkEnabled,
+  readWorkBlock,
+  workBlockInstruction,
+  type ChatWorkOrder,
+} from "../_shared/chat_work.ts";
 
 /**
  * The persona he approved, character for character as the minimal-chat lane measured it
@@ -133,6 +139,23 @@ export type MinimalChatPart =
   | { type: "text"; text: string }
   | { type: "image_url"; image_url: { url: string } };
 
+/**
+ * Where the work a reply hands off is opened.
+ *
+ * Passed in, never discovered. A caller that passes no door gets the persona and the memory and
+ * nothing else, so a plain turn on that surface is exactly what it was, and no work can be opened
+ * from it. The channel supplies it because starting work is a row, and the channel already holds the
+ * client that writes one.
+ */
+export interface MinimalChatWorkDoor {
+  handOff: (input: {
+    userId: string;
+    conversationId: string | null;
+    userMessageId: string | null;
+    order: ChatWorkOrder;
+  }) => Promise<{ enqueued: boolean; jobId?: string; reason?: string }>;
+}
+
 export interface MinimalChatBody {
   model: string;
   messages: { role: "system" | "user" | "assistant"; content: string | MinimalChatPart[] }[];
@@ -153,6 +176,7 @@ export interface MinimalChatBody {
 export function buildMinimalChatBody(
   input: AgentInput,
   memoryBlock?: string | null,
+  workInstruction?: string | null,
 ): MinimalChatBody {
   const history = input.history
     .filter((row) => row.content.trim().length > 0)
@@ -161,7 +185,7 @@ export function buildMinimalChatBody(
   return {
     model: MINIMAL_CHAT_MODEL,
     messages: [
-      { role: "system", content: systemContentFor(memoryBlock) },
+      { role: "system", content: systemContentFor(memoryBlock, workInstruction) },
       ...history,
       { role: "user", content: userContentFor(input) },
     ],
@@ -171,10 +195,20 @@ export function buildMinimalChatBody(
   };
 }
 
-/** The one system message: his persona, character for character, then the account's memory. */
-function systemContentFor(memoryBlock?: string | null): string {
+/**
+ * The one system message, built in one place and in one order: his persona character for character,
+ * then the account's memory, then the work block instruction.
+ *
+ * The order is the point. The instruction is the rule that shapes this reply, so it is the last thing
+ * she reads before his message; memory is what she knows and goes before it. Both ride inside this
+ * single message because the gateway keeps only the last system message it is given - measured on the
+ * live provider on 15 Dec: a 1542-character persona sent first came back with prompt_tokens 96 and
+ * «مين إنتي؟» answered «أنا مساعد ذكاء اصطناعي».
+ */
+function systemContentFor(memoryBlock?: string | null, workInstruction?: string | null): string {
   const block = typeof memoryBlock === "string" ? memoryBlock.trim() : "";
-  return block ? `${MINIMAL_CHAT_PERSONA}\n\n${block}` : MINIMAL_CHAT_PERSONA;
+  const work = typeof workInstruction === "string" ? workInstruction.trim() : "";
+  return [MINIMAL_CHAT_PERSONA, block, work].filter((part) => part.length > 0).join("\n\n");
 }
 
 
@@ -329,8 +363,9 @@ export function buildLinkChatBody(
   input: AgentInput,
   reading: PageReading,
   memoryBlock?: string | null,
+  workInstruction?: string | null,
 ): MinimalChatBody {
-  const body = buildMinimalChatBody(input, memoryBlock);
+  const body = buildMinimalChatBody(input, memoryBlock, workInstruction);
   body.messages.push({ role: "user", content: pageNote(reading) });
   return body;
 }
@@ -708,6 +743,11 @@ export async function askMinimalChat(
      */
     onOfferAccepted?: () => Promise<boolean>;
     /**
+     * The work door this surface opens. Absent means this caller can never open work, which is what
+     * keeps a surface that has not opted in exactly as it was.
+     */
+    workDoor?: MinimalChatWorkDoor;
+    /**
      * Which surface this turn came from, recorded on the memory it reads and writes: `site` or
      * `telegram`. One account's memory is the same memory on both, so this is a label, not a scope.
      */
@@ -781,9 +821,13 @@ export async function askMinimalChat(
   const reading = carriesLink(input.message)
     ? await readLinkPage(input.message, fetchImpl as unknown as typeof fetch)
     : null;
+  // The instruction travels only with a door, and only while the handoff is switched on. Without
+  // both, the prompt is the persona, the memory and the conversation, exactly as the lane measured.
+  const workOpen = Boolean(options.workDoor) && chatWorkEnabled();
+  const workInstruction = workOpen ? workBlockInstruction() : "";
   const body = reading
-    ? buildLinkChatBody(input, reading, memoryBlock)
-    : buildMinimalChatBody(input, memoryBlock);
+    ? buildLinkChatBody(input, reading, memoryBlock, workInstruction)
+    : buildMinimalChatBody(input, memoryBlock, workInstruction);
   // The job is already open, so she is told to say it started: a second message is coming, and no
   // time is promised for it.
   if (offerAccepted) {
@@ -814,9 +858,19 @@ export async function askMinimalChat(
     const result = await attemptOnce(fetchImpl, stepKey.endpoint, stepKey.key, stepBody);
     last = result;
     if (result.ok) {
+      // The block is a control payload, never words for him: what he reads, what is stored as her
+      // message and what memory learns is the text around it. A reply that was only a block has
+      // nothing to say yet, and the work it asked for is not opened on words he never received.
+      const handed = readWorkBlock(result.text);
+      const spoken = handed ? handed.text : result.text;
+      if (spoken.trim().length === 0) {
+        await recordAttempt(rest, input, "error", result.durationMs, "empty_response", "the reply was only a work block", step)
+          .catch(() => {});
+        return { kind: "failed", reason: "empty_response" };
+      }
       await recordAttempt(rest, input, "success", result.durationMs, null, null, step).catch(() => {});
       // The trace goes in before the answer goes out, so a delivered reply is always recorded.
-      await persistTurn(rest, input, result.text, result.durationMs, pageMeta).catch(() => {});
+      await persistTurn(rest, input, spoken, result.durationMs, pageMeta).catch(() => {});
       // What this turn taught the account, written after the answer exists and after it is
       // delivered: the reply never waits on a memory write, and a write that fails costs the
       // memory, never the turn.
@@ -824,18 +878,28 @@ export async function askMinimalChat(
         rememberWhatMatters(store, {
           userId: input.userId,
           message: input.message,
-          answer: result.text,
+          answer: spoken,
           conversationId: input.conversationId,
           surface: options.surface ?? null,
-          model: MINIMAL_CHAT_MODEL,
-          endpoint: resolved.endpoint,
-          key: resolved.key,
+          model: step.model,
+          endpoint: stepKey.endpoint,
+          key: stepKey.key,
           fetchImpl,
         }),
       );
+      // And the work opens after the reply is written: a queue that is down costs him nothing he has
+      // already read, and a handoff that throws still leaves the answer in place.
+      if (handed?.order && workOpen && options.workDoor) {
+        await options.workDoor.handOff({
+          userId: input.userId,
+          conversationId: input.conversationId,
+          userMessageId: input.userMessageId,
+          order: handed.order,
+        }).catch(() => ({ enqueued: false }));
+      }
       return {
         kind: "answered",
-        answer: { ok: true, text: result.text, model: step.model, minimal: true },
+        answer: { ok: true, text: spoken, model: step.model, minimal: true },
       };
     }
     await recordAttempt(rest, input, "error", result.durationMs, result.code, result.reason, step)

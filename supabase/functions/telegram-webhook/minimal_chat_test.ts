@@ -9,6 +9,8 @@ import {
   MINIMAL_CHAT_TIMEOUT_MS,
 } from "./minimal_chat.ts";
 import type { AgentInput } from "./agent.ts";
+import { workBlockInstruction } from "../_shared/chat_work.ts";
+import type { MinimalChatWorkDoor } from "./minimal_chat.ts";
 
 function input(overrides: Partial<AgentInput> = {}): AgentInput {
   return {
@@ -303,4 +305,148 @@ Deno.test("a turn the model calls a tool request goes to the router without answ
   };
   const answer = await askMinimalChat(d, input({ message: "ابعت ايميل لأحمد" }));
   assertEquals(answer, { kind: "not_applicable" });
+});
+
+// ---------------------------------------------------------------------------
+// The work door: a turn the classifier keeps on this path can still need work, and the model is the
+// one that says so. «فيه إيه جديد في الميل؟» is a question, so it stays here; the answer to it is a
+// read, so the reply ends with a work block and the channel opens the job.
+//
+// The first test is the one that protects her voice and the lanes' merge: one system message, and
+// one order inside it - persona, memory, work block - because this gateway keeps only the last
+// system message it is given, and because memory and the block both append here.
+// ---------------------------------------------------------------------------
+
+const WORK_REPLY = [
+  "هبصلك على الميل دلوقتي وأقولك اللي فيه.",
+  "",
+  "```work",
+  '{"objective": "افتح الميل وهات آخر رسالة: مين اللي باعتها والموضوع", "expected_seconds": 60}',
+  "```",
+].join("\n");
+
+const MAILBOX_QUESTION = "فيه إيه جديد في الميل؟";
+const MEMORY = "ذكريات الحساب: بيحب القهوة السادة، وبيشتغل من طنطا.";
+
+function answering(text: string) {
+  return [
+    new Response(JSON.stringify([{ configured: true, key_id: "k", api_key: "sk-test" }]), { status: 200 }),
+    new Response(JSON.stringify([{ base_url: "https://tokenharbor.ai/v1" }]), { status: 200 }),
+    new Response(JSON.stringify({ choices: [{ message: { content: text } }] }), { status: 200 }),
+  ];
+}
+
+function scriptedDeps(responses: Response[], calls: string[] = []) {
+  let index = 0;
+  return {
+    config: {
+      supabaseUrl: "https://project.supabase.co",
+      serviceRoleKey: "service",
+      anonKey: "anon",
+      agentUrl: "https://project.supabase.co/functions/v1/ai-router",
+    },
+    session: { forUser: () => Promise.reject(new Error("not used")) },
+    fetchImpl: withClassifier((url: string, init?: RequestInit) => {
+      calls.push(`${url} ${init?.body ?? ""}`.trim());
+      return Promise.resolve(responses[index++] ?? new Response("{}", { status: 200 }));
+    }),
+  } as never;
+}
+
+function doorRecorder() {
+  const orders: Array<{ objective: string; expectedSeconds: number | null }> = [];
+  const door: MinimalChatWorkDoor = {
+    handOff: (turn) => {
+      orders.push(turn.order);
+      return Promise.resolve({ enqueued: true, jobId: "job-1" });
+    },
+  };
+  return { door, orders };
+}
+
+Deno.test("one system message, and the order inside it is persona, memory, work block", () => {
+  const withAll = buildMinimalChatBody(input(), MEMORY, workBlockInstruction());
+  assertEquals(withAll.messages.filter((message) => message.role === "system").length, 1);
+  const system = withAll.messages[0].content as string;
+  assert(system.startsWith(MINIMAL_CHAT_PERSONA), "the persona must stay first, character for character");
+  const personaAt = system.indexOf(MINIMAL_CHAT_PERSONA);
+  const memoryAt = system.indexOf(MEMORY);
+  const workAt = system.indexOf(workBlockInstruction());
+  assert(memoryAt > personaAt, "memory must come after the persona");
+  assert(workAt > memoryAt, "the work block must come after memory, last before his message");
+  assertEquals(withAll.messages[withAll.messages.length - 1], { role: "user", content: "مسا الفل يا حبي" });
+
+  const noMemory = buildMinimalChatBody(input(), null, workBlockInstruction());
+  assertEquals(noMemory.messages.filter((message) => message.role === "system").length, 1);
+  assert((noMemory.messages[0].content as string).includes(workBlockInstruction()));
+  assertEquals(buildMinimalChatBody(input()).messages[0].content, MINIMAL_CHAT_PERSONA);
+});
+
+Deno.test("a reply that hands off work: he reads her words, and the order is opened once, after they are stored", async () => {
+  const calls: string[] = [];
+  const { door, orders } = doorRecorder();
+  const answer = await askMinimalChat(scriptedDeps(answering(WORK_REPLY), calls), input({ message: MAILBOX_QUESTION }), { workDoor: door });
+
+  assert(answer.kind === "answered");
+  assertEquals(answer.answer.text, "هبصلك على الميل دلوقتي وأقولك اللي فيه.");
+  assert(!answer.answer.text.includes("```"), "the block reached the reply he reads");
+
+  assertEquals(orders.length, 1, "the order was not opened exactly once");
+  assertEquals(orders[0].objective, "افتح الميل وهات آخر رسالة: مين اللي باعتها والموضوع");
+  assertEquals(orders[0].expectedSeconds, 60);
+
+  const storedAt = calls.findIndex((call) => call.includes("/rest/v1/suly_messages"));
+  assert(storedAt >= 0, "her message was not stored");
+  assert(!calls[storedAt].includes("```work"), "the stored message carries the block");
+  assert(calls[storedAt].includes("هبصلك على الميل"), "the stored message is not her words");
+});
+
+Deno.test("no block, no work: a reply that answers leaves the door shut", async () => {
+  const { door, orders } = doorRecorder();
+  const answer = await askMinimalChat(scriptedDeps(answering("مسا النور يا حبي، نورت.")), input({ message: MAILBOX_QUESTION }), { workDoor: door });
+  assert(answer.kind === "answered");
+  assertEquals(orders.length, 0);
+});
+
+Deno.test("no door, no instruction, and no work even if the model writes a block", async () => {
+  const answer = await askMinimalChat(scriptedDeps(answering(WORK_REPLY)), input({ message: MAILBOX_QUESTION }));
+  assert(answer.kind === "answered");
+  assert(!answer.answer.text.includes("```"));
+});
+
+Deno.test("a queue that is down costs him nothing he already read", async () => {
+  const door: MinimalChatWorkDoor = {
+    handOff: () => Promise.reject(new Error("queue unavailable")),
+  };
+  const answer = await askMinimalChat(scriptedDeps(answering(WORK_REPLY)), input({ message: MAILBOX_QUESTION }), { workDoor: door });
+  assert(answer.kind === "answered");
+  assertEquals(answer.answer.text, "هبصلك على الميل دلوقتي وأقولك اللي فيه.");
+});
+
+Deno.test("a reply that is only a block is not delivered and opens nothing", async () => {
+  const calls: string[] = [];
+  const { door, orders } = doorRecorder();
+  const onlyBlock = "```work\n{\"objective\": \"افتح الميل\", \"expected_seconds\": 30}\n```";
+  const answer = await askMinimalChat(scriptedDeps(answering(onlyBlock), calls), input({ message: MAILBOX_QUESTION }), { workDoor: door });
+  assertEquals(answer, { kind: "failed", reason: "empty_response" });
+  assertEquals(orders.length, 0, "work was opened on words he never received");
+  assert(!calls.some((call) => call.includes("/rest/v1/suly_messages")), "an empty message was stored");
+});
+
+Deno.test("the classifier's own decision is untouched: a TOOL turn still leaves this path", async () => {
+  const d = scriptedDeps([]);
+  (d as { fetchImpl: (url: string, init?: RequestInit) => Promise<Response> }).fetchImpl = (url: string, init?: RequestInit) => {
+    const body = typeof init?.body === "string" ? init.body : "";
+    if (body.includes("صنّف رسالة واحدة")) {
+      return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: "TOOL" } }] }), { status: 200 }));
+    }
+    if (url.includes("suly_service_get_active_provider_key")) {
+      return Promise.resolve(new Response(JSON.stringify([{ configured: true, key_id: "k", api_key: "sk-test" }]), { status: 200 }));
+    }
+    return Promise.resolve(new Response(JSON.stringify([{ base_url: "https://tokenharbor.ai/v1" }]), { status: 200 }));
+  };
+  const { door, orders } = doorRecorder();
+  const answer = await askMinimalChat(d, input({ message: "ابعت ايميل لأحمد" }), { workDoor: door });
+  assertEquals(answer, { kind: "not_applicable" });
+  assertEquals(orders.length, 0);
 });

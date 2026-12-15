@@ -13,7 +13,9 @@ import type { ChannelConfig } from "./config.ts";
 import type { SessionProvider } from "./session.ts";
 import type { ChatMessageRow } from "./store.ts";
 import type { FetchLike } from "./telegram_api.ts";
-import { askMinimalChat, MINIMAL_CHAT_FAILURE_SENTENCE } from "./minimal_chat.ts";
+import { askMinimalChat, MINIMAL_CHAT_FAILURE_SENTENCE, type MinimalChatWorkDoor } from "./minimal_chat.ts";
+import { documentRest } from "../_shared/document_store.ts";
+import { CHAT_WORK_JOB_TYPE, CHAT_WORK_PRIORITY, chatWorkIdempotencyKey, wakeChatWorker } from "../_shared/chat_work.ts";
 import { documentEnvelope, documentFactLine } from "../_shared/document_store.ts";
 
 export type AgentFailureCode =
@@ -324,6 +326,53 @@ function noInboundMessage(): AgentAnswer {
   };
 }
 
+/**
+ * The work door this surface opens.
+ *
+ * Starting work is a row, not a tool call, and the channel already holds the client that writes one:
+ * the same documentRest the document-summary job uses, the same job type the worker already claims,
+ * and the same idempotency key the router's own handoff uses, so one message can never open two jobs.
+ * A turn the classifier keeps on this path can still turn out to need work - «فيه إيه جديد في الميل؟»
+ * is a question, and the answer to it is a read - and the model is the one that says so.
+ */
+function telegramWorkDoor(deps: AgentDeps): MinimalChatWorkDoor {
+  const fetchImpl = deps.fetchImpl ?? ((url: string, init?: RequestInit) => fetch(url, init));
+  return {
+    async handOff(input) {
+      if (!input.order.objective.trim()) return { enqueued: false, reason: "empty_objective" };
+      const key = chatWorkIdempotencyKey(input.userMessageId ?? crypto.randomUUID());
+      try {
+        await documentRest(deps.config.supabaseUrl, deps.config.serviceRoleKey, fetchImpl)
+          .from("agent_task_jobs")
+          .insert({
+            user_id: input.userId,
+            job_type: CHAT_WORK_JOB_TYPE,
+            priority: CHAT_WORK_PRIORITY,
+            idempotency_key: key,
+            payload: {
+              conversation_id: input.conversationId,
+              user_message_id: input.userMessageId,
+              channel: "telegram",
+              objective: input.order.objective,
+              expected_seconds: input.order.expectedSeconds,
+              requested_at: new Date().toISOString(),
+            },
+          });
+      } catch {
+        // The reply he already read is not taken back because the queue was unavailable.
+        return { enqueued: false, reason: "enqueue_failed" };
+      }
+      const woke = await wakeChatWorker({
+        supabaseUrl: deps.config.supabaseUrl,
+        userJwt: deps.config.serviceRoleKey,
+        fetchImpl: fetchImpl as typeof fetch,
+      }).catch(() => false);
+      // A failed wake costs latency, not the work: the scheduler tick claims the job either way.
+      return { enqueued: true, reason: woke ? undefined : "wake_failed" };
+    },
+  };
+}
+
 export async function askAgent(
   deps: AgentDeps,
   input: AgentInput,
@@ -339,7 +388,7 @@ export async function askAgent(
   // reach that same function with no message row and they are not answering anybody: they are work
   // the account asked for. The door that must never speak without a message is this one.
   if (!input.userMessageId) return noInboundMessage();
-  const minimal = await askMinimalChat(deps, input, { surface: "telegram" });
+  const minimal = await askMinimalChat(deps, input, { surface: "telegram", workDoor: telegramWorkDoor(deps) });
   if (minimal.kind === "answered") return minimal.answer;
   // A picture has no other path: the router cannot see one, and an answer written without looking is
   // the invented description this channel must never send. So a picture turn that did not reach the
@@ -489,7 +538,7 @@ export async function askAgentStream(
   // stream below then runs exactly as it did before.
   // The same rule as askAgent, before the direct path or the router can be asked.
   if (!input.userMessageId) return noInboundMessage();
-  const minimal = await askMinimalChat(deps, input, { surface: "telegram" });
+  const minimal = await askMinimalChat(deps, input, { surface: "telegram", workDoor: telegramWorkDoor(deps) });
   if (minimal.kind === "answered") {
     handlers.onText?.(minimal.answer.ok ? minimal.answer.text : "");
     return minimal.answer;
