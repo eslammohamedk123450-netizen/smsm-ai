@@ -33,6 +33,7 @@ import {
 } from "../_shared/chat_work.ts";
 import {
   directLoopEnabledForUser,
+  directLoopEnabledForUserFromStore,
   resumeLineFor,
   runDirectLoop,
   type LoopCall,
@@ -984,7 +985,12 @@ export async function askMinimalChat(
   // it is done or the budget is spent, and only what does not fit hands off. Off is the line below,
   // unchanged, so the switch reverts a surface without a deploy of anything else.
   // The flag can be narrowed to named accounts, so a proof never runs in his own chat.
-  const useLoop = needsTools && directLoopEnabledForUser(input.userId);
+  const useLoop = needsTools &&
+    await directLoopEnabledForUserFromStore(input.userId, {
+      supabaseUrl: deps.config.supabaseUrl,
+      serviceRoleKey: deps.config.serviceRoleKey,
+      fetchImpl,
+    });
   if (needsTools && !useLoop) {
     await noteDecline(deps, fetchImpl, input, "classifier_tool", startedAt);
     return { kind: "not_applicable" };

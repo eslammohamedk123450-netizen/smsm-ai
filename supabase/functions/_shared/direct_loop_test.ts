@@ -2,6 +2,8 @@ import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.t
 import {
   assertNoCommittingTool,
   directLoopEnabledForUser,
+  directLoopEnabledForUserFromStore,
+  resetLoopFlagCache,
   readToolBlock,
   resumeLineFor,
   runDirectLoop,
@@ -198,4 +200,63 @@ Deno.test("the flag can be narrowed to named accounts, so a proof never runs in 
   assertEquals(directLoopEnabledForUser(" acct-2 ", onForOne), true);
   assertEquals(directLoopEnabledForUser("someone-else", onForOne), false);
   assertEquals(directLoopEnabledForUser(null, onForOne), false);
+});
+
+
+// The switch is a row now, not two secrets: the secrets needed a permission neither lane holds, so a
+// flag nobody could flip. These are the four readings that decide a turn, and the fifth that decides
+// what a turn does when the row cannot be read at all.
+
+const PROOF = "a0568e9e-4919-447b-b69e-f129739711dc";
+
+function flagRow(options: { enabled?: boolean; users?: string[]; fail?: boolean } = {}) {
+  const fetchImpl = ((url: string) => {
+    if (options.fail) return Promise.resolve(new Response("no", { status: 500 }));
+    assert(url.includes("suly_direct_loop"), url);
+    return Promise.resolve(
+      new Response(JSON.stringify([{ enabled: options.enabled === true, users: options.users ?? [] }]), { status: 200 }),
+    );
+  }) as unknown as typeof fetch;
+  return { supabaseUrl: "https://project.supabase.co", serviceRoleKey: "service", fetchImpl };
+}
+
+const noEnv = () => undefined;
+
+Deno.test("the row turns the loop on for the account it names", async () => {
+  resetLoopFlagCache();
+  const on = await directLoopEnabledForUserFromStore(PROOF, flagRow({ enabled: true, users: [PROOF] }), noEnv);
+  assertEquals(on, true);
+});
+
+Deno.test("the row keeps every other account on the old path", async () => {
+  resetLoopFlagCache();
+  const other = await directLoopEnabledForUserFromStore("11111111-1111-4111-8111-111111111111", flagRow({ enabled: true, users: [PROOF] }), noEnv);
+  assertEquals(other, false);
+});
+
+Deno.test("a row that is off is off, whatever account asks", async () => {
+  resetLoopFlagCache();
+  const off = await directLoopEnabledForUserFromStore(PROOF, flagRow({ enabled: false, users: [PROOF] }), noEnv);
+  assertEquals(off, false);
+});
+
+Deno.test("a row that cannot be read keeps the turn on the path that shipped before the loop", async () => {
+  resetLoopFlagCache();
+  const unreadable = await directLoopEnabledForUserFromStore(PROOF, flagRow({ fail: true }), noEnv);
+  assertEquals(unreadable, false);
+});
+
+Deno.test("the environment still wins when it is set at all", async () => {
+  resetLoopFlagCache();
+  // Row off, environment on: the kill switch keeps working without a database read.
+  const on = await directLoopEnabledForUserFromStore(PROOF, flagRow({ enabled: false }), (key) =>
+    key === "S0LY_DIRECT_LOOP" ? "on" : undefined
+  );
+  assertEquals(on, true);
+  // Row on, environment off: the environment decides, so a flag set by hand still stops the loop.
+  resetLoopFlagCache();
+  const off = await directLoopEnabledForUserFromStore(PROOF, flagRow({ enabled: true, users: [PROOF] }), (key) =>
+    key === "S0LY_DIRECT_LOOP" ? "off" : undefined
+  );
+  assertEquals(off, false);
 });

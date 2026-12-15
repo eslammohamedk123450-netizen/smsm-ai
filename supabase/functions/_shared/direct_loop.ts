@@ -90,6 +90,80 @@ export function directLoopEnabledForUser(
   return id.length > 0 && listed.includes(id);
 }
 
+export interface LoopFlag {
+  enabled: boolean;
+  users: string[];
+}
+
+/**
+ * The flag row, read once per isolate.
+ *
+ * It used to be two environment variables, and setting them needed a permission neither lane holds,
+ * so the switch could not be flipped at all. It is a row now, like the lane table: a data change turns
+ * the loop on for named accounts and a data change turns it off again.
+ *
+ * The environment still wins when it is set at all. That keeps the old kill switch working without a
+ * database read, and it means a deploy that cannot reach the table falls back to the behaviour the
+ * function was shipped with rather than guessing.
+ */
+let loopFlagCache: Promise<LoopFlag | null> | null = null;
+
+export function resetLoopFlagCache(): void {
+  loopFlagCache = null;
+}
+
+export async function loadLoopFlag(options: {
+  supabaseUrl: string;
+  serviceRoleKey: string;
+  fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
+}): Promise<LoopFlag | null> {
+  const fetchImpl = options.fetchImpl ?? ((url: string, init?: RequestInit) => fetch(url, init));
+  try {
+    const response = await fetchImpl(
+      `${options.supabaseUrl}/rest/v1/suly_direct_loop?select=enabled,users&limit=1`,
+      {
+        headers: {
+          apikey: options.serviceRoleKey,
+          Authorization: `Bearer ${options.serviceRoleKey}`,
+        },
+      },
+    );
+    if (!response.ok) return null;
+    const rows = await response.json().catch(() => []);
+    const row = Array.isArray(rows) ? rows[0] : rows;
+    if (!row) return null;
+    const users = Array.isArray(row.users) ? row.users.map((id: unknown) => String(id)) : [];
+    return { enabled: row.enabled === true, users };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether this account may run the loop, from the row, with the environment winning when it is set.
+ *
+ * A row that cannot be read is off: the loop is the newer path, and a turn that cannot tell whether it
+ * is allowed to take it keeps the path that shipped before the loop existed.
+ */
+export async function directLoopEnabledForUserFromStore(
+  userId: string | null | undefined,
+  options: {
+    supabaseUrl: string;
+    serviceRoleKey: string;
+    fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
+  },
+  env: (key: string) => string | undefined = (key) => Deno.env.get(key),
+): Promise<boolean> {
+  const fromEnv = String(env("S0LY_DIRECT_LOOP") ?? "").trim();
+  if (fromEnv.length > 0) return directLoopEnabledForUser(userId, env);
+  if (!loopFlagCache) loopFlagCache = loadLoopFlag(options);
+  const flag = await loopFlagCache;
+  if (!flag || !flag.enabled) return false;
+  if (flag.users.length === 0) return true;
+  const id = String(userId ?? "").trim();
+  return id.length > 0 && flag.users.includes(id);
+}
+
 /** Past this a turn is not a conversation any more. Both numbers are budgets, not targets. */
 export const MAX_STEPS = 6;
 export const WALL_CLOCK_MS = 90_000;
