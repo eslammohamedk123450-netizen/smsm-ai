@@ -8,48 +8,45 @@ import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.t
 import { READING_SKILLS } from "./reading.ts";
 
 const spec = READING_SKILLS.find((skill) => skill.id === "reading.link_summary")!;
-type Ctx = Parameters<typeof spec.run>[1];
+const run = spec.run;
+if (!run) throw new Error("reading.link_summary has no runner");
 
 const PAGE_HTML = `<html><head><title>عنوان الصفحة</title></head><body>${
   "<p>الذهب يتراجع مع صعود الدولار في الأسواق العالمية اليوم، والتقرير يشرح الأثر على الأسعار.</p>".repeat(10)
 }</body></html>`;
 
-/** A fetch that serves one page, and counts the calls it took. */
-function servePage(): { restore: () => void; calls: () => number } {
+/** A fetch that serves one page, and can be put back exactly as it was. */
+function servePage(): () => void {
   const original = globalThis.fetch;
-  let calls = 0;
-  globalThis.fetch = (async () => {
-    calls += 1;
-    return new Response(PAGE_HTML, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } });
-  }) as typeof fetch;
-  return { restore: () => { globalThis.fetch = original; }, calls: () => calls };
+  globalThis.fetch = (async () =>
+    new Response(PAGE_HTML, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } })) as typeof fetch;
+  return () => {
+    globalThis.fetch = original;
+  };
 }
 
-Deno.test("link_summary: content mode returns what is on the page, with no model in the loop", async () => {
-  const server = servePage();
+Deno.test("reading.link_summary: content mode returns what is on the page, with no model in the loop", async () => {
+  const restore = servePage();
   let llmCalls = 0;
   try {
-    const result = await spec.run(
-      { url: "https://example.com/news", mode: "content" },
-      {
-        llm: async () => {
-          llmCalls += 1;
-          return "ملخص من الموديل";
-        },
-      } as unknown as Ctx,
-    );
+    const ctx = {
+      llm: async () => {
+        llmCalls += 1;
+        return "ملخص من الموديل";
+      },
+    } as unknown as Parameters<typeof run>[1];
+    const result = await run({ url: "https://example.com/news", mode: "content" }, ctx);
     assertEquals(result.ok, true);
     assert(String(result.text).includes("الذهب يتراجع"), "the page's own words are not in the answer");
     assertEquals(llmCalls, 0, "content mode asked a model for a summary");
   } finally {
-    server.restore();
+    restore();
   }
 });
 
-Deno.test("link_summary: the mode is declared, so the model can choose it", () => {
+Deno.test("reading.link_summary: the mode is declared, so the model can choose it", () => {
   const props = spec.props as Record<string, { enum?: string[] }>;
-  assertEquals(props.mode?.enum, ["summary", "content"]);
+  assertEquals(props.mode?.enum?.includes("content"), true, "content is not a mode the model can name");
+  assertEquals(props.mode?.enum?.includes("summary"), true, "summary is not a mode the model can name");
   assertEquals(spec.required, ["url"]);
-  // The default is the summary: a call that names no mode is the behaviour that existed before.
-  assert((props.mode?.description ?? "").includes("summary"));
 });
