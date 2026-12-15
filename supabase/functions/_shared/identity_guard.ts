@@ -15,10 +15,21 @@
  */
 
 /** Questions that genuinely ask about her, where an introduction is the answer. */
-const ASKS_ABOUT_HER = /(انتي مين|إنتي مين|انتى مين|مين إنتي|مين انتي|اسمك ايه|اسمك إيه|اسمك اي|مين سولينا|سولينا مين|بتشتغلي فين|بتشتغل فين|انتي ايه|إنتي إيه|عرفيني بنفسك)/u;
+const ASKS_ABOUT_HER =
+  /(انتي مين|إنتي مين|انتى مين|مين إنتي|مين انتي|انت مين|إنت مين|مين انت|مين إنت|انت ايه|إنت إيه|اسمك ايه|اسمك إيه|اسمك اي|مين سولينا|سولينا مين|بتشتغلي فين|بتشتغل فين|انتي ايه|إنتي إيه|عرفيني بنفسك|عرف بنفسك|مين اللي عملك|مين طورك)/u;
 
 /** An opening that performs an identity instead of answering. */
 const SELF_INTRODUCTION = /^\s*(أنا|انا)\s+(سولينا|سولي)(?![\p{L}])/u;
+
+/**
+ * A sentence that is nothing but the introduction.
+ *
+ * The guard used to drop any opening that began with «أنا سولينا», which also took «أنا سولينا، ومش
+ * هسيبك» - warmth he asked for, removed by us after she wrote it. What it removes now is a sentence
+ * that carries the name and a pleasantry and nothing else.
+ */
+const BARE_INTRODUCTION =
+  /^\s*(?:أنا|انا)\s+(?:سولينا|سولي)(?:[\s،,]+(?:مساعد(?:تك|ك|ة|ة شخصيه)?|تحت أمرك|معاك|هنا|جاهزة|جاهز|في الشغل والكتابة والبرمجة والأسئلة|Suly))*\s*[.!؟?]*\s*$/u;
 
 /** Sentences that announce where she lives rather than answering. */
 const SURFACES_LIST = /(تليجرام\s+و(الموقع|موقع|التطبيق))|((الموقع|التطبيق)\s+و(تليجرام|التطبيق|الموقع))|على\s+تليجرام\s+و|بتكلمه\s+على|بتتكلموا\s+على/u;
@@ -57,7 +68,7 @@ export function stripUnsolicitedIdentity(reply: string, userText: string): strin
     // only for a surface list, so an answer that later says "التفاصيل على الموقع" is not touched
     // unless it is naming where SHE lives.
     const isOpening = index === 0 || kept.length === 0;
-    const introduces = isOpening && SELF_INTRODUCTION.test(sentence);
+    const introduces = isOpening && SELF_INTRODUCTION.test(sentence) && BARE_INTRODUCTION.test(sentence);
     const namesSurfaces = SURFACES_LIST.test(sentence);
     if (introduces || namesSurfaces) continue;
     kept.push(sentence);
