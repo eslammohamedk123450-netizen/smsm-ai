@@ -214,6 +214,9 @@ export interface LoopCall {
   ok: boolean;
   text?: string;
   reason?: string;
+  /** What this call cost, when the provider said. The loop's own cost was invisible without it. */
+  promptTokens?: number;
+  completionTokens?: number;
 }
 
 export interface LoopEngineDeps {
@@ -251,6 +254,9 @@ export interface LoopResult {
   steps: LoopStepRow[];
   turnMs: number;
   reason?: string;
+  /** Every call this turn made, summed: the loop answers in more than one call and both are its cost. */
+  promptTokens: number;
+  completionTokens: number;
 }
 
 const FENCE = "```";
@@ -391,6 +397,18 @@ export async function runDirectLoop(deps: LoopEngineDeps, input: LoopInput): Pro
   ];
   if (input.resumeLine) messages.push({ role: "user", content: input.resumeLine });
 
+  // What the loop costs is every call it makes, not the last one. The provider's usage was dropped
+  // here before, so a loop turn recorded a duration and no tokens at all - which is why the first
+  // after-pass rows at 23:18 came back with null counts while the plain path had numbers.
+  let promptTokens = 0;
+  let completionTokens = 0;
+  const callModel = async (messages: LoopMessage[], options: { maxTokens?: number }): Promise<LoopCall> => {
+    const call = await deps.callModel(messages, options);
+    promptTokens += call.promptTokens ?? 0;
+    completionTokens += call.completionTokens ?? 0;
+    return call;
+  };
+
   let askedUnknown: string | null = null;
   let heartbeats = 0;
 
@@ -404,7 +422,7 @@ export async function runDirectLoop(deps: LoopEngineDeps, input: LoopInput): Pro
     if (input.onResume) {
       await input.onResume({ objective: input.objective, done: done || "مفيش خطوة خلصت" }).catch(() => {});
     }
-    const closing = await deps.callModel(
+    const closing = await callModel(
       [...messages, { role: "user", content: budgetInstruction(steps, input.objective) }],
       { maxTokens: 220 },
     );
@@ -414,8 +432,7 @@ export async function runDirectLoop(deps: LoopEngineDeps, input: LoopInput): Pro
       stopped: "budget",
       text: text || "الشغل ده محتاج وقت أكتر من اللي عندي دلوقتي. خلصت جزء، والباقي هكمّل فيه المرة الجاية.",
       steps,
-      turnMs: now() - startedAt,
-    };
+      turnMs: now() - startedAt, promptTokens, completionTokens };
   };
 
   for (let index = 0; index <= maxSteps; index += 1) {
@@ -425,13 +442,13 @@ export async function runDirectLoop(deps: LoopEngineDeps, input: LoopInput): Pro
       heartbeats += 1;
       await deps.heartbeat().catch(() => {});
     }
-    const call = await deps.callModel(messages, {});
+    const call = await callModel(messages, {});
     if (!call.ok) {
-      return { ok: false, stopped: "failed", text: "", steps, turnMs: now() - startedAt, reason: call.reason };
+      return { ok: false, stopped: "failed", text: "", steps, turnMs: now() - startedAt, reason: call.reason, promptTokens, completionTokens };
     }
     const parsed = readToolBlock(call.text ?? "");
     if (!parsed.call) {
-      return { ok: true, stopped: "answered", text: parsed.text, steps, turnMs: now() - startedAt };
+      return { ok: true, stopped: "answered", text: parsed.text, steps, turnMs: now() - startedAt, promptTokens, completionTokens };
     }
     if (steps.length >= maxSteps || now() - startedAt > wallClockMs) return await finishOnBudget();
 
@@ -453,7 +470,7 @@ export async function runDirectLoop(deps: LoopEngineDeps, input: LoopInput): Pro
         turn_ms: now() - startedAt,
       });
       if (askedUnknown === tool) {
-        return { ok: true, stopped: "unknown_tool", text: UNKNOWN_TOOL_SENTENCE, steps, turnMs: now() - startedAt };
+        return { ok: true, stopped: "unknown_tool", text: UNKNOWN_TOOL_SENTENCE, steps, turnMs: now() - startedAt, promptTokens, completionTokens };
       }
       askedUnknown = tool;
       messages.push({ role: "assistant", content: call.text ?? "" });

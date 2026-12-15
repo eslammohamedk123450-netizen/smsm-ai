@@ -1186,7 +1186,9 @@ export async function askMinimalChat(
           messages,
           max_tokens: limits.maxTokens ?? body.max_tokens,
         });
-        if (result.ok) return { ok: true, text: result.text };
+        if (result.ok) {
+          return { ok: true, text: result.text, promptTokens: result.promptTokens, completionTokens: result.completionTokens };
+        }
         // A fatal error fails the same way on every model in the chain, so only a provider fault is
         // worth the next step.
         if (!result.retry) return { ok: false, reason: result.code };
@@ -1263,7 +1265,18 @@ export async function askMinimalChat(
       return { kind: "failed", reason: loop.reason ?? "loop_failed" };
     }
     const spoken = loop.text.trim() || MINIMAL_CHAT_FAILURE_SENTENCE;
-    await recordAttempt(rest, input, "success", loop.turnMs, null, null).catch(() => {});
+    // The loop's own cost, on the loop's own row: the chat lane's first model, with every call this
+    // turn made summed. Without this the row said a loop turn happened and nothing about what it cost.
+    await recordAttempt(
+      rest,
+      input,
+      "success",
+      loop.turnMs,
+      null,
+      null,
+      { model: first.model, modelId: first.id },
+      { providerId: first.providerId, promptTokens: loop.promptTokens, completionTokens: loop.completionTokens },
+    ).catch(() => {});
     // The fact first, the sentence second: a turn that dies between the two loses what he can ask
     // for again, not what he cannot. A memory write that fails is recorded on the turn instead of
     // vanishing, so the rows say a reply went out that kept nothing.
