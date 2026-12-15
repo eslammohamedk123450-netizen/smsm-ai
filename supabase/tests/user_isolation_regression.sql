@@ -99,7 +99,13 @@ begin
         join information_schema.columns col on col.table_schema = 'public' and col.table_name = c.relname and col.column_name = 'workspace_id'
         where n.nspname = 'public' and c.relkind = 'r' and has_table_privilege('authenticated', c.oid, 'select')
     )
-    select distinct relname, col from cols order by relname, col
+    -- Usage tables are admin-gated, not owner-owned, and are asserted on their own below. The only
+    -- policy on ai_model_attempt_logs is "Admins read model attempt logs", and suly_ai_request_events
+    -- has RLS on with no policy at all - so "a non-admin owner sees their own rows" is the wrong
+    -- question to ask of them, and asking it made a real product property look like a broken policy.
+    select distinct relname, col from cols
+     where relname not in ('ai_model_attempt_logs', 'suly_ai_request_events')
+     order by relname, col
   loop
     -- How many rows of this shape does the owner actually have? Counted as the table owner, so
     -- RLS cannot hide them from the question.
@@ -254,5 +260,49 @@ begin
   end if;
 end;
 $route_order$;
+
+-- ---------------------------------------------------------------------------
+-- Usage tables: admin-gated, and asserted the way the schema actually works.
+-- ai_model_attempt_logs has one policy, "Admins read model attempt logs", using suly_is_admin().
+-- suly_ai_request_events has RLS on and no policy, so only service_role reads it. The owner of this
+-- database is the admin, which is why the owner reads his own usage: because he is the admin, not
+-- because the rows are his. Both halves are asserted: the admin sees his own, a non-admin sees none
+-- of the admin's. The reverse claim - that a non-admin owner reads their own attempts - is not what
+-- this schema does, and if a non-admin account is ever meant to read its own usage that is a product
+-- decision, not a policy to add quietly.
+-- ---------------------------------------------------------------------------
+do $usage_tables$
+declare
+  v_admin uuid;
+  v_stranger uuid := current_setting('test.stranger')::uuid;
+  v_own bigint;
+  v_foreign bigint;
+begin
+  select user_id into v_admin from public.suly_admins order by user_id limit 1;
+  if v_admin is null then
+    raise exception 'usage tables: no row in suly_admins to test the admin half against';
+  end if;
+
+  execute 'set local role authenticated';
+  perform set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
+  execute 'select count(*) from public.ai_model_attempt_logs where user_id = $1' into v_own using v_admin;
+  execute 'reset role';
+  if v_own = 0 then
+    raise exception 'ai_model_attempt_logs: the admin cannot read their own rows (0 returned)';
+  end if;
+
+  execute 'set local role authenticated';
+  perform set_config('request.jwt.claims', json_build_object('sub', v_stranger, 'role', 'authenticated')::text, true);
+  execute 'select count(*) from public.ai_model_attempt_logs where user_id = $1' into v_foreign using v_admin;
+  execute 'select count(*) from public.suly_ai_request_events where user_id = $1' into v_own using v_admin;
+  execute 'reset role';
+  if v_foreign > 0 then
+    raise exception 'ai_model_attempt_logs: a non-admin read % of the admin''s rows', v_foreign;
+  end if;
+  if v_own > 0 then
+    raise exception 'suly_ai_request_events: a non-admin read % of the admin''s rows', v_own;
+  end if;
+end;
+$usage_tables$;
 
 rollback;
