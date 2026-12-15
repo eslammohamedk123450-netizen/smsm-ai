@@ -22,7 +22,7 @@ import type { FetchLike } from "./telegram_api.ts";
 import { fingerprintAiRequest } from "../_shared/ai_request_idempotency.ts";
 import { documentFactLine, documentOpeningLine, documentRest } from "../_shared/document_store.ts";
 import { laneModels } from "../_shared/model_lanes.ts";
-import { finishMemoryWrite, keepAlive, memoryBlockForTurn, memoryStore, rememberWhatMatters } from "./minimal_memory.ts";
+import { enqueueMemoryJudgement, finishMemoryWrite, keepAlive, memoryBlockForTurn, memoryStore, rememberWhatMatters } from "./minimal_memory.ts";
 import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
 import { carriesLink, firstLink, pageNote, type PageReading } from "./link_turn.ts";
 import {
@@ -1072,7 +1072,17 @@ export async function askMinimalChat(
         );
       },
     });
-    await finishMemoryWrite(judged, input.conversationId);
+    // Past the budget the runtime holds the write, and the queue keeps a copy of the work, so a
+    // runtime that drops the promise costs a retry instead of the memory.
+    await finishMemoryWrite(judged, input.conversationId, () =>
+      enqueueMemoryJudgement(store, {
+        userId: input.userId,
+        message: input.message,
+        answer: spoken,
+        conversationId: input.conversationId,
+        surface: options.surface ?? null,
+        knownText: memoryBlock,
+      }));
   };
 
   // The loop. A turn with work in it runs here: she asks for a tool, the server runs it, the result

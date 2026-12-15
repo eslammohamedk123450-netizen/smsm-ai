@@ -74,6 +74,10 @@ export function jobRoute(jobType: string): JobRoute {
     case "document_summary":
       // Owned by the worker. This function only wakes it.
       return "worker";
+    case "memory_judgement":
+      // The write a turn could not wait for. Same owner, same wake: the worker asks the model and
+      // writes the row, and this function never judges anything itself.
+      return "worker";
     case "user_task":
       return "user_task";
     case "mail_check":
