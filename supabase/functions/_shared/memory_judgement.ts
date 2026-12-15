@@ -446,30 +446,38 @@ export async function rememberWhatMatters(
   });
   let written = 0;
   let stampSettled = false;
+  // The stamp has to be consumed before anything is compared against the account. It holds the
+  // turn's own words, so every fact whose words sit inside that sentence looks already stored and
+  // gets dropped. Measured live on site-chat v37 at 23:17: «أختي اسمها منة، وهي ساكنة في إسكندرية»
+  // stored the city and lost the name, because the name was already inside the stamp's row.
+  const first = memories[0];
+  if (first && typeof turn.stampId === "string" && turn.stampId.length > 0) {
+    try {
+      const settledId = await settleStampedMemory(store as never, {
+        userId: turn.userId,
+        stampId: turn.stampId,
+        content: first.content,
+        memoryKey: first.key ?? factKey(first.content),
+        kind: first.kind,
+        importance: first.importance,
+      });
+      if (typeof settledId === "string" && settledId.length > 0) {
+        stampSettled = true;
+        written += 1;
+      }
+    } catch (error) {
+      console.warn("memory_stamp_settle_failed", errorMessage(error));
+    }
+  }
   for (const memory of memories) {
     try {
+      // The first fact already lives in the row the stamp wrote, so it is not written again.
+      if (stampSettled && memory === first) continue;
       if (
         memory.subject && memory.attribute &&
         await alreadyStored(store, { userId: turn.userId, content: memory.content, subject: memory.subject, attribute: memory.attribute })
       ) {
         continue;
-      }
-      // The first fact this turn named takes the stamp's row over, so the row written before the
-      // reply is the row the fact lives in. Every later fact is a normal write.
-      if (!stampSettled && typeof turn.stampId === "string" && turn.stampId.length > 0) {
-        const settledId = await settleStampedMemory(store as never, {
-          userId: turn.userId,
-          stampId: turn.stampId,
-          content: memory.content,
-          memoryKey: memory.key ?? factKey(memory.content),
-          kind: memory.kind,
-          importance: memory.importance,
-        });
-        if (typeof settledId === "string" && settledId.length > 0) {
-          stampSettled = true;
-          written += 1;
-          continue;
-        }
       }
       const id = await rememberAccountMemory(store as never, {
         userId: turn.userId,
