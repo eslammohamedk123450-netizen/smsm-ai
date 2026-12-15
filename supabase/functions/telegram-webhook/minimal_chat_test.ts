@@ -11,6 +11,7 @@ import {
 } from "./minimal_chat.ts";
 import type { AgentInput } from "./agent.ts";
 import { workBlockInstruction } from "../_shared/chat_work.ts";
+import { STATE_CLAIM_RULE } from "../_shared/state_claim_rule.ts";
 import type { MinimalChatWorkDoor } from "./minimal_chat.ts";
 
 function input(overrides: Partial<AgentInput> = {}): AgentInput {
@@ -569,7 +570,9 @@ Deno.test("the persona stays inside its measured size, and a growth fails with t
     "بيستنى كلمته الأول",
     // The two rules added on 15 Dec night, each from a live failure: a state she never read, and a
     // Japanese fragment inside an Arabic word.
-    "إلا لو نتيجة أداة في الدور ده قالتلك كده",
+    // The state rule is one constant shared with the router's identity block, so the assertion is
+    // about the constant being included, not about a sentence that could drift in either prompt.
+    STATE_CLAIM_RULE,
     "مفيش ولا حرف من خط تاني جوه الكلمة",
     "متوعديش بحاجة مفيش أداة تعملها",
   ]) {

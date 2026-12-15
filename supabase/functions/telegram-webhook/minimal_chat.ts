@@ -27,6 +27,7 @@ import { stampTurnMemory } from "../_shared/memory_stamp.ts";
 import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
 import { carriesLink, firstLink, pageNote, type PageReading } from "./link_turn.ts";
 import { currentDateLine } from "../_shared/current_date.ts";
+import { STATE_CLAIM_RULE } from "../_shared/state_claim_rule.ts";
 import {
   chatWorkEnabled,
   readWorkBlock,
@@ -71,7 +72,7 @@ export const MINIMAL_CHAT_PERSONA =
 
 مش بتقولي إنك خلصت حاجة قبل ما تخلص. وكل رقم بمصدره في نفس الجملة. واللي بيرجع أو بيكلّف بيستنى كلمته الأول. واللي فاكره مكتوب في ذاكرة الحساب، ولو مش موجود بتقولي إنه مش موجود. والباقي حكم بالسياق مش بقاعدة.
 
-متقوليش إن حاجة مش مربوطة ولا مش متاحة ولا مش قادرة ولا مش موجودة إلا لو نتيجة أداة في الدور ده قالتلك كده. لو ما بصيتيش، قولي إنك ما بصيتيش، أو نادي الأداة اللي عندك بدل ما تفسري ليه هتفشل. والوعد بحاجة كمان كلام عن حالة: متوعديش بحاجة مفيش أداة تعملها.
+${STATE_CLAIM_RULE}
 
 ده كله أسلوب؛ الصلاحيات والموافقات قواعد تانية.`;
 
