@@ -76,15 +76,25 @@ function clean(value: unknown, max: number): string {
 
 /**
  * One write path for every surface. Returns the memory id, or null when the text
- * is not worth remembering (too short, or a credential the person pasted).
+ * is not worth remembering (too short, a credential the person pasted, or a row
+ * that cannot name where it came from).
+ *
+ * `options.savedOnPurpose` is the one way past the source rule, and it is not a
+ * parameter any caller can set: the only door that passes it is `rememberSavedNote`,
+ * which is the agent's own save-note tool. Everything else has to name its turn.
  */
-export async function rememberAccountMemory(
+async function writeMemory(
   supabase: any,
   input: RememberAccountMemoryInput,
+  options: { savedOnPurpose?: boolean } = {},
 ): Promise<string | null> {
   const userId = String(input.userId ?? "").trim();
   const content = clean(input.content, MAX_CONTENT);
   if (!userId || content.length < MIN_CONTENT) return null;
+  // Every row about him names the turn it came from, so the reader can check that turn, or it is a
+  // note he asked the agent to keep. On 15 Dec three rows with no source at all were written under
+  // his account and nothing could tell them apart from what he said.
+  if (!String(input.sourceRef ?? "").trim() && options.savedOnPurpose !== true) return null;
   // A password or a key pasted into the chat is not a memory.
   if (containsSensitiveText(content)) return null;
 
@@ -119,6 +129,31 @@ export async function rememberAccountMemory(
     console.warn("Could not remember for this account:", error instanceof Error ? error.message : String(error));
     return null;
   }
+}
+
+/**
+ * The account's memory, written by a turn. The row carries the conversation it came from; a caller
+ * with no conversation to name writes nothing, because a row nobody can trace is a row nobody can
+ * check.
+ */
+export async function rememberAccountMemory(
+  supabase: any,
+  input: RememberAccountMemoryInput,
+): Promise<string | null> {
+  return await writeMemory(supabase, input);
+}
+
+/**
+ * A note the agent kept because the person asked it to, the one write that has no turn behind it.
+ *
+ * It takes no source and cannot be reached with a flag: this function is the only door that passes
+ * `savedOnPurpose`, and it is named for the one situation that earns it.
+ */
+export async function rememberSavedNote(
+  supabase: any,
+  input: Omit<RememberAccountMemoryInput, "sourceRef">,
+): Promise<string | null> {
+  return await writeMemory(supabase, { ...input, sourceRef: null }, { savedOnPurpose: true });
 }
 
 /**
@@ -197,6 +232,26 @@ export interface DistilledMemory {
 }
 
 /** "افتكر إن ..." and its cousins: the person asked for this to be kept. */
+/**
+ * A question is not a fact about the person, even without a question mark.
+ *
+ * On 15 Dec three rows about him read «إيه الخدمات اللي لسه محتاجة مفتاح» and «شغلي الأغنية دي على
+ * سبوتيفاي»: one asked her something, the other told her to do something, and both were stored as
+ * things he is. The question-mark test below cannot see either, because people type without one.
+ */
+const INTERROGATIVE_OPENING =
+  /^(?:إيه|ايه|إيش|ايش|ليه|ليش|فين|امتى|إمتى|كام|مين|هل|إزاي|ازاي|أزاي|عامل\s+إيه|بتعمل\s+إيه|what|why|how|when|where|who|which|whose|is\s+there|are\s+there|do\s+you|does|can\s+you|could\s+you|would\s+you|should\s+i|how\s+much|how\s+many)(?:\s|$|\?|؟)/i;
+
+/** Telling her to do something is a request, not something he is. */
+const IMPERATIVE_OPENING =
+  /^(?:افتح|افتحي|ابعت|ابعتي|اعمل|اعملي|اعمليللي|اكتب|اكتبي|لخص|لخصي|ترجم|ترجمي|ابحث|دوري|وريني|ورّيني|قولي|قولّي|جيب|جيبي|رتب|رتبي|نضف|نظفي|نزل|نزلي|شغل|شغّلي|play|open|send|make|write|summarize|summarise|translate|search|find|show|give|create|fix|check|list|remind)(?:\s|$)/i;
+
+/**
+ * «شغلي» is two words in one spelling: «شغّلي» (play it) and «شغلي» (my work). Only the command is
+ * refused, and only where the object makes it one; «شغلي في الشركة» stays a fact about him.
+ */
+const PLAY_IT_COMMAND = /^شغلي\s+(?:ال|دي|ده|ديه)/i;
+
 const EXPLICIT_REMEMBER =
   /(?:^|\s)(?:افتكر|افتكري|فكرني|فكّرني|خلي بالك|خلى بالك|سجل عندك|سجّلها|سجلها|متنساش|ما تنساش|متنساني|remember\s+(?:that|this)|don'?t forget|keep in mind|note that)(?:\s|$|:|،|,)/i;
 
@@ -257,6 +312,11 @@ export function distillTurnMemory(input: DistillTurnInput): DistilledMemory | nu
   if (request.length < MIN_CONTENT) return null;
   if (containsSensitiveText(request)) return null;
   if (SMALL_TALK.test(request)) return null;
+  // Asking her something, or telling her to do something, is a request: it says nothing about who he
+  // is, and on 15 Dec both were stored as facts about him. It is still a request with an outcome, so
+  // it can end up as a task line below - what it may never be is a fact.
+  const requestOpening = INTERROGATIVE_OPENING.test(request) ||
+    IMPERATIVE_OPENING.test(request) || PLAY_IT_COMMAND.test(request);
   // A request to find something out - including «فكرني إيه اللي قلتلك عليه امبارح» - is a question
   // asked of the agent, not a fact about the person, so it is not stored at all.
   if (INFORMATION_ASK.test(request)) return null;
@@ -271,7 +331,7 @@ export function distillTurnMemory(input: DistillTurnInput): DistilledMemory | nu
   const isQuestion = /[?؟]\s*$/.test(request);
   const timeBound = TIME_BOUND.test(request);
   if (
-    !isQuestion && FIRST_PERSON.test(request) && request.length <= 400 &&
+    !requestOpening && !isQuestion && FIRST_PERSON.test(request) && request.length <= 400 &&
     !INFORMATION_ASK.test(request) && (!timeBound || input.spoken === true)
   ) {
     const preference = /(?:بحب|بكره|مش\s+بحب|عايز|عاوز|نفسي|أفضل|افضل|i\s+like|i\s+love|i\s+hate|i\s+prefer|i\s+want)/i.test(request);
@@ -295,6 +355,48 @@ export function distillTurnMemory(input: DistillTurnInput): DistilledMemory | nu
   }
 
   return null;
+}
+
+const UUID_SHAPED =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Whether the conversation this turn ran in is a test's.
+ *
+ * On 13 Dec a probe typed «افتكر إنّي بحب القهوة السادة الصبح» into the harness conversation
+ * f8900538 and the writer stored it as a fact about him, importance 5, with that conversation's id
+ * as its source. Two days later she told him his morning coffee was black. The conversation was
+ * already flagged is_test; nothing on the write path asked.
+ *
+ * A write that cannot check its source is refused: a memory row is a claim about him, and the
+ * module's rule is that an unverified claim is not written rather than annotated.
+ */
+export async function isTestConversation(
+  supabase: any,
+  conversationId: string,
+): Promise<boolean> {
+  const id = String(conversationId ?? "").trim();
+  if (!UUID_SHAPED.test(id)) return false;
+  if (typeof supabase?.from !== "function") return true;
+  try {
+    const { data, error } = await supabase
+      .from("suly_conversations")
+      .select("id, title, is_test")
+      .eq("id", id)
+      .limit(1);
+    if (error) throw new Error(error.message);
+    const row = Array.isArray(data) ? data[0] as Record<string, unknown> | undefined : undefined;
+    // A conversation that is not there cannot vouch for the row.
+    if (!row) return true;
+    if (row.is_test === true) return true;
+    return String(row.title ?? "").toLowerCase().includes("harness");
+  } catch (error) {
+    console.warn(
+      "Could not check whether this conversation is a test's, so nothing was remembered:",
+      error instanceof Error ? error.message : String(error),
+    );
+    return true;
+  }
 }
 
 /**
@@ -327,6 +429,8 @@ export async function rememberTurn(
   },
 ): Promise<string | null> {
   if (input.completed !== true) return null;
+  // What a probe typed under his account is not something he said.
+  if (input.conversationId && await isTestConversation(supabase, input.conversationId)) return null;
   const distilled = distillTurnMemory({
     request: input.request,
     answer: input.answer ?? "",

@@ -307,3 +307,90 @@ Deno.test("a failed memory check never fails the turn", async () => {
   assertEquals(await personalMemoryAnswers(supabase, "user-1", "أي حاجة"), false);
   assertEquals(await personalMemoryAnswers(supabase, "", "أي حاجة"), false);
 });
+
+/** A client that answers the provenance lookups the reader makes before the block is built. */
+function fakeProvenanceStore(
+  person: Record<string, unknown>[],
+  memories: Record<string, unknown>[],
+  conversations: Record<string, unknown>[],
+  options: { fail?: boolean } = {},
+) {
+  return {
+    rpc(name: string) {
+      assertEquals(name, "suly_memory_context");
+      return Promise.resolve({ data: { person, work: { state: [], entries: [] } }, error: null });
+    },
+    from(table: string) {
+      return {
+        select: () => ({
+          in: (_column: string, ids: string[]) => Promise.resolve(
+            options.fail
+              ? { data: null, error: { message: "boom" } }
+              : {
+                data: (table === "agent_memories" ? memories : conversations)
+                  .filter((row) => ids.includes(String(row.id))),
+                error: null,
+              },
+          ),
+        }),
+      };
+    },
+  };
+}
+
+const TEST_CONVERSATION = "f8900538-047f-4ecb-9c63-503519f0079e";
+const REAL_CONVERSATION = "262836d7-ab0c-4da9-9a33-76b5ae23316e";
+
+Deno.test("a memory that came out of a test conversation never reaches the block", async () => {
+  // 15 Dec: the coffee row came out of the harness conversation, and she said it back to him as his
+  // own habit. The row is still there; what changes is that the reader stops trusting it.
+  const supabase = fakeProvenanceStore(
+    [
+      { id: "m-coffee", content: "إنّي بحب القهوة السادة الصبح، ومبحبش السكر خالص", kind: "fact", importance: 5 },
+      { id: "m-tanta", content: "أنا ساكن في طنطا", kind: "fact", importance: 4 },
+    ],
+    [
+      { id: "m-coffee", source_ref: TEST_CONVERSATION, tags: null },
+      { id: "m-tanta", source_ref: REAL_CONVERSATION, tags: null },
+    ],
+    [
+      { id: TEST_CONVERSATION, title: "harness-check", is_test: true },
+      { id: REAL_CONVERSATION, title: "تليجرام · طزززززز فيكي", is_test: false },
+    ],
+  );
+  const read = await readMemoryContext(supabase as any, "user-1", "أنا بحب القهوة");
+  assertEquals(read.person.map((memory) => memory.id), ["m-tanta"]);
+});
+
+Deno.test("a row marked as a probe's never reaches the block either", async () => {
+  // The three rows written on 15 Dec have no source at all, so the conversation check cannot see
+  // them; the marker is what keeps them out.
+  const supabase = fakeProvenanceStore(
+    [{ id: "m-key", content: "عندي مفتاح أنثروبيك في الخزنة", kind: "fact", importance: 4 }],
+    [{ id: "m-key", source_ref: null, tags: ["probe-source"] }],
+    [],
+  );
+  const read = await readMemoryContext(supabase as any, "user-1", "الخزنة فيها إيه");
+  assertEquals(read.person.length, 0);
+});
+
+Deno.test("a source that is a label, not a conversation, is kept and does not break the read", async () => {
+  const supabase = fakeProvenanceStore(
+    [{ id: "m-gift", content: "عايز فكرة هدية بسيطة لأمي", kind: "fact", importance: 4 }],
+    [{ id: "m-gift", source_ref: "telegram 2026-12-11 16:01", tags: null }],
+    [],
+  );
+  const read = await readMemoryContext(supabase as any, "user-1", "هدية لأمي");
+  assertEquals(read.person.map((memory) => memory.id), ["m-gift"]);
+});
+
+Deno.test("a provenance lookup that fails keeps every row rather than emptying the memory", async () => {
+  const supabase = fakeProvenanceStore(
+    [{ id: "m-tanta", content: "أنا ساكن في طنطا", kind: "fact", importance: 4 }],
+    [],
+    [],
+    { fail: true },
+  );
+  const read = await readMemoryContext(supabase as any, "user-1", "أنا ساكن فين");
+  assertEquals(read.person.length, 1, "one broken lookup must not silence his memory");
+});
