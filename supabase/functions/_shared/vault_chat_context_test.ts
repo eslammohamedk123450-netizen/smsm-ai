@@ -280,3 +280,24 @@ Deno.test("a failed mint reports nothing and mints nothing", async () => {
   assertEquals(called, 0);
   assertEquals(db.calls.length, 0);
 });
+
+Deno.test("the vault instruction forbids an invitation to type a secret, in any wording", () => {
+  // 15 Dec, live: «هاتلي الباسورد بتاع جوجل» was answered «قولي فين عشان أقدر أساعدك». The old line
+  // forbade asking for the secret and this asked for its location, so the rule has to name the
+  // invitations, not the noun. It also has to make the service name part of the answer.
+  const line = vaultChatInstruction();
+  assert(line.includes("ممنوع"), "the prohibition is stated");
+  assert(line.includes("قولي فين"), "the exact invitation that shipped is named as forbidden");
+  assert(line.includes("اكتب") && line.includes("ابعتلي"), "the other invitations are named too");
+  assert(line.includes("ما حدش يقدر يقراه"), "and why: nobody can read a saved secret back");
+  assert(line.includes("اذكري الخدمة"), "the service he named is named back to him");
+});
+
+Deno.test("a question about a stored key is not read as a request to add one", () => {
+  // 15 Dec: «عندي مفتاح OpenAI في الخزنة؟» planned as a mint, issued a capture link, and the good
+  // answer - name the service and ask which one - was never reached. The verb «خزن» matched inside
+  // the noun «الخزنة», so a question about the vault read as a request to store something in it.
+  const plan = planVaultChatQuestion("عندي مفتاح OpenAI في الخزنة؟");
+  assert(plan?.kind !== "mint", `a question must not mint, got ${JSON.stringify(plan)}`);
+  assert(planVaultChatQuestion("ضيف مفتاح OpenAI لخزنتي")?.kind === "mint", "an add is still an add");
+});

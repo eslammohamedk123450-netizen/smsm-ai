@@ -27,6 +27,12 @@
 
 import { containsSensitiveText } from "./prompt_keys.ts";
 
+/** The tag the store carries on a row that is known to have come out of a probe. */
+export const PROBE_SOURCE_TAG = "probe-source";
+
+const UUID_SHAPED =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export type MemoryScope =
   | "person"
   | "conversation"
@@ -132,6 +138,79 @@ export function featureFor(
   return found;
 }
 
+/**
+ * The memories that may be read back to him.
+ *
+ * On 13 Dec a probe typed «افتكر إنّي بحب القهوة السادة الصبح» into a harness conversation, the
+ * writer stored it as a fact about him with importance 5, and on 15 Dec she told him his morning
+ * coffee was black. The row was not invented and it was not his: it came out of a test.
+ *
+ * The test is on the row's own provenance, never on how the text reads. A filter that guessed from
+ * the wording would drop things he really said, and nobody would ever see it happening. Two facts
+ * count as provenance: the conversation the row was written from, and the marker the store carries
+ * on rows already known to be a probe's.
+ *
+ * A lookup that fails keeps every row: losing the whole memory block because one read broke is
+ * worse, and louder, than keeping a row that may have come from a test.
+ */
+async function dropProbeSourced(
+  supabase: any,
+  memories: PersonMemory[],
+): Promise<PersonMemory[]> {
+  if (memories.length === 0) return memories;
+  if (typeof supabase?.from !== "function") return memories;
+  try {
+    const { data, error } = await supabase
+      .from("agent_memories")
+      .select("id, source_ref, tags")
+      .in("id", memories.map((memory) => memory.id));
+    if (error) throw new Error(error.message);
+    const rows = Array.isArray(data) ? data as Record<string, unknown>[] : [];
+    if (rows.length === 0) return memories;
+    const marked = new Set<string>();
+    const sourceOf = new Map<string, string>();
+    for (const row of rows) {
+      const id = String(row.id ?? "");
+      if (!id) continue;
+      const source = String(row.source_ref ?? "").trim();
+      if (source) sourceOf.set(id, source);
+      const tags = Array.isArray(row.tags)
+        ? row.tags.map((tag: unknown) => String(tag))
+        : typeof row.tags === "string"
+        ? [row.tags]
+        : [];
+      if (tags.includes(PROBE_SOURCE_TAG)) marked.add(id);
+    }
+    // Only a uuid can name a conversation; a source like «telegram 2026-12-11 16:01» is a label and
+    // asking the conversations table about it would fail the whole lookup.
+    const sources = [...new Set(sourceOf.values())].filter((value) => UUID_SHAPED.test(value));
+    const testSources = new Set<string>();
+    if (sources.length > 0) {
+      const { data: conversations, error: conversationError } = await supabase
+        .from("suly_conversations")
+        .select("id, title, is_test")
+        .in("id", sources);
+      if (conversationError) throw new Error(conversationError.message);
+      for (const row of (Array.isArray(conversations) ? conversations : []) as Record<string, unknown>[]) {
+        const id = String(row.id ?? "");
+        const title = String(row.title ?? "").toLowerCase();
+        if (row.is_test === true || title.includes("harness")) testSources.add(id);
+      }
+    }
+    return memories.filter((memory) => {
+      if (marked.has(memory.id)) return false;
+      const source = sourceOf.get(memory.id);
+      return !source || !testSources.has(source);
+    });
+  } catch (error) {
+    console.warn(
+      "Could not check where this account's memories came from:",
+      error instanceof Error ? error.message : String(error),
+    );
+    return memories;
+  }
+}
+
 /** The read path. One call, five slices, already ranked and bounded by the store. */
 export async function readMemoryContext(
   supabase: any,
@@ -151,39 +230,42 @@ export async function readMemoryContext(
     if (error) throw new Error(error.message);
     const raw = (data ?? {}) as Record<string, unknown>;
     const work = (raw.work ?? {}) as Record<string, unknown>;
+    const person = list<PersonMemory>(raw.person, (row) => {
+      const content = text(row?.content);
+      if (!row?.id || !content) return null;
+      return {
+        id: String(row.id),
+        content,
+        kind: text(row.kind, 24) || "fact",
+        title: row.title ? text(row.title, 200) : null,
+        surface: row.surface ? text(row.surface, 24) : null,
+        importance: Number(row.importance ?? 3),
+        updated_at: typeof row.updated_at === "string" ? row.updated_at : null,
+        feature: row.feature ? text(row.feature, 40) : null,
+      };
+    });
+    const conversation = list<PersonMemory>(raw.conversation, (row) => {
+      const content = text(row?.content);
+      if (!row?.id || !content) return null;
+      return {
+        id: String(row.id),
+        content,
+        kind: text(row.kind, 24) || "task",
+        title: row.title ? text(row.title, 200) : null,
+        surface: row.surface ? text(row.surface, 24) : null,
+        importance: Number(row.importance ?? 3),
+        updated_at: typeof row.updated_at === "string" ? row.updated_at : null,
+        feature: row.feature ? text(row.feature, 40) : null,
+      };
+    });
+    // A memory is only worth reading if the turn it came from was his. What a probe typed under his
+    // account is in the same table as what he said, so the rows are checked against their own source
+    // before any of them reaches the prompt.
+    const kept = await dropProbeSourced(supabase, [...person, ...conversation]);
+    const keptIds = new Set(kept.map((memory) => memory.id));
     return {
-      person: list<PersonMemory>(raw.person, (row) => {
-        const content = text(row?.content);
-        if (!row?.id || !content) return null;
-        return {
-          id: String(row.id),
-          content,
-          kind: text(row.kind, 24) || "fact",
-          title: row.title ? text(row.title, 200) : null,
-          surface: row.surface ? text(row.surface, 24) : null,
-          importance: Number(row.importance ?? 3),
-          updated_at: typeof row.updated_at === "string"
-            ? row.updated_at
-            : null,
-          feature: row.feature ? text(row.feature, 40) : null,
-        };
-      }),
-      conversation: list<PersonMemory>(raw.conversation, (row) => {
-        const content = text(row?.content);
-        if (!row?.id || !content) return null;
-        return {
-          id: String(row.id),
-          content,
-          kind: text(row.kind, 24) || "task",
-          title: row.title ? text(row.title, 200) : null,
-          surface: row.surface ? text(row.surface, 24) : null,
-          importance: Number(row.importance ?? 3),
-          updated_at: typeof row.updated_at === "string"
-            ? row.updated_at
-            : null,
-          feature: row.feature ? text(row.feature, 40) : null,
-        };
-      }),
+      person: person.filter((memory) => keptIds.has(memory.id)),
+      conversation: conversation.filter((memory) => keptIds.has(memory.id)),
       work: {
         state: list<WorkStateRow>(work.state, (row) => {
           const current = text(row?.current_state, 600);

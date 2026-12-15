@@ -103,7 +103,9 @@ export function evidenceIssues(entries: EvidenceEntry[]): { unreadable: string[]
 /** The sentences the answer carries for the gaps above. Empty when there is nothing to say. */
 export function honestyNotes(input: { reviewUnavailable?: boolean; entries?: EvidenceEntry[]; truncated?: boolean }): string[] {
   const notes: string[] = [];
-  if (input.reviewUnavailable === true) notes.push(REVIEW_UNAVAILABLE_NOTE);
+  // An unreviewed draft ships as her answer with nothing appended. The owner's decision, 15 Dec: a
+  // disclaimer about our review process is machinery in his words, and it does not make the answer
+  // truer. `review_unavailable` stays in the turn record, where it is a fact about the turn.
   const issues = evidenceIssues(input.entries ?? []);
   if (issues.unreadable.length > 0) notes.push(EVIDENCE_UNREADABLE_NOTE);
   if (input.truncated === true || issues.truncated.length > 0) notes.push(EVIDENCE_TRUNCATED_NOTE);

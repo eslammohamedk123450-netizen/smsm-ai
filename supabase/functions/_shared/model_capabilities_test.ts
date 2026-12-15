@@ -1,4 +1,4 @@
-import { capabilityDeclaredByAnyModel, capabilityForMime, parseModelCapabilities, supportsModelCapabilities } from "./model_capabilities.ts";
+import { capabilityDeclaredByAnyModel, capabilityForMime, isUndeliverableAttachment, modelCapabilitiesForAttachments, parseModelCapabilities, supportsModelCapabilities } from "./model_capabilities.ts";
 
 Deno.test("legacy model capabilities remain text-chat capable by default", () => {
   const capabilities = parseModelCapabilities('{"streaming":true}');
@@ -44,5 +44,41 @@ Deno.test("a capability no model declares is never required", () => {
   }
   if (!parseModelCapabilities('{"google_calendar":true}').google_calendar) {
     throw new Error("The calendar capability must parse from capabilities_json");
+  }
+});
+
+// A turn carrying a document needs the model to read text, not to accept a document: the file is
+// converted to text at intake. Measured 2026-12-15: the PDF requirement took the eligible set to
+// zero, and a PDF turn answered no_eligible_model while the same sentence without the file worked.
+Deno.test("only media the model actually receives is required of the model", () => {
+  if (modelCapabilitiesForAttachments([{ capability: "pdf" }]).length !== 0) {
+    throw new Error("A PDF is extracted to text at intake, so it must not require a model capability");
+  }
+  if (modelCapabilitiesForAttachments([{ capability: "word" }, { capability: "chat" }]).length !== 0) {
+    throw new Error("Word and text files are extracted too, and must not require a model capability");
+  }
+  const mixed = modelCapabilitiesForAttachments([{ capability: "pdf" }, { capability: "vision" }, { capability: "vision" }]);
+  if (mixed.join(",") !== "vision") throw new Error("Only delivered media may be required, and once each");
+  if (modelCapabilitiesForAttachments([{ capability: "video" }]).join(",") !== "video") {
+    throw new Error("A video is delivered as media, so it is still required");
+  }
+});
+
+Deno.test("a PDF turn finds the pool, and an image turn still does not", () => {
+  // The shape of every automatically placed row: the probe proves the model answers, nothing else.
+  const poolRow = '{"chat":true,"catalog_discovered":true}';
+  if (supportsModelCapabilities(poolRow, ["chat", "pdf"])) throw new Error("the old requirement could never be met");
+  if (!supportsModelCapabilities(poolRow, ["chat", ...modelCapabilitiesForAttachments([{ capability: "pdf" }])])) {
+    throw new Error("a PDF is text by the time a model sees it, so the pool can serve it");
+  }
+  if (supportsModelCapabilities(poolRow, ["chat", ...modelCapabilitiesForAttachments([{ capability: "vision" }])])) {
+    throw new Error("an image really does need a vision model, and the pool has none");
+  }
+});
+
+Deno.test("a media type that is accepted but never delivered is refused at intake", () => {
+  if (!isUndeliverableAttachment("audio")) throw new Error("Audio is transcribed at intake and never reaches a model, so it is never a required capability");
+  if (isUndeliverableAttachment("vision") || isUndeliverableAttachment("pdf")) {
+    throw new Error("Only the undelivered type is refused");
   }
 });

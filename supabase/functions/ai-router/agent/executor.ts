@@ -316,7 +316,7 @@ async function taskMemorySave(args: any, userId?: string) {
   const owner = requireUser(userId);
   const content = String(args.content ?? "").trim();
   if (content.length < 12) throw new Error("content is too short to be remembered");
-  const id = await rememberAccountMemory(supabase, {
+  const id = await rememberSavedNote(supabase, {
     userId: owner,
     content,
     kind: "note",

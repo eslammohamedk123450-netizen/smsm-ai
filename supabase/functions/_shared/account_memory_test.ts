@@ -12,6 +12,7 @@ import {
   memoryKeyFor,
   readAccountMemory,
   rememberAccountMemory,
+  rememberSavedNote,
   rememberTurn,
   surfaceFromRequest,
 } from "./account_memory.ts";
@@ -98,11 +99,29 @@ function fakeStore() {
       }
       return Promise.resolve({ data: null, error: { message: `unexpected rpc ${name}` } });
     },
+    // Every write names its turn, so the store answers the one question the writer asks first: is
+    // this conversation a test's? These rows all come from his own thread.
+    from(table: string) {
+      return {
+        select: () => ({
+          eq: (_column: string, id: string) => ({
+            limit: () => Promise.resolve({
+              data: table === "suly_conversations" && id === CONV
+                ? [{ id: CONV, title: "تليجرام · طزززززز فيكي", is_test: false }]
+                : [],
+              error: null,
+            }),
+          }),
+        }),
+      };
+    },
   };
   return { supabase, rows };
 }
 
 const USER_A = "11111111-1111-4111-8111-111111111111";
+/** Every write now has to name the turn it came from; this is his own thread. */
+const CONV = "262836d7-ab0c-4da9-9a33-76b5ae23316e";
 const USER_B = "22222222-2222-4222-8222-222222222222";
 
 Deno.test("a fact said on telegram is read back from the site", async () => {
@@ -114,6 +133,7 @@ Deno.test("a fact said on telegram is read back from the site", async () => {
     request: "افتكر إن أمي بتحب الورد الأبيض",
     answer: "تمام، هفتكرها.",
     surface: "telegram",
+    conversationId: CONV,
   });
   assert(written, "the turn should have written a memory");
 
@@ -158,6 +178,7 @@ Deno.test("saying the same thing twice is one memory", async () => {
       userId: USER_A,
       request: "أنا ساكن في طنطا",
       surface: "app",
+      conversationId: CONV,
     });
   }
   assertEquals(rows.length, 1);
@@ -165,7 +186,13 @@ Deno.test("saying the same thing twice is one memory", async () => {
 
 Deno.test("one account never reads another account's memory", async () => {
   const { supabase } = fakeStore();
-  await rememberAccountMemory(supabase, { userId: USER_A, content: "بيشتغل في شركة سولي", kind: "fact" });
+  await rememberAccountMemory(supabase, {
+    userId: USER_A,
+    content: "بيشتغل في شركة سولي",
+    kind: "fact",
+    // A row has to name the turn it came from; this test is about whose memory it lands in.
+    sourceRef: "262836d7-ab0c-4da9-9a33-76b5ae23316e",
+  });
   const other = await readAccountMemory(supabase, USER_B, "شركة سولي", { limit: 12 });
   assertEquals(other.length, 0);
   const own = await readAccountMemory(supabase, USER_A, "شركة سولي", { limit: 12 });
@@ -222,7 +249,13 @@ Deno.test("a pasted credential is never remembered", () => {
   );
   const saved = rememberAccountMemory({
     rpc: () => Promise.resolve({ data: "x", error: null }),
-  } as any, { userId: USER_A, content: "password: hunter2hunter2", kind: "note" });
+  } as any, {
+    userId: USER_A,
+    content: "password: hunter2hunter2",
+    kind: "note",
+    // Named so the refusal is about the credential and not about a missing source.
+    sourceRef: "262836d7-ab0c-4da9-9a33-76b5ae23316e",
+  });
   return saved.then((id) => assertEquals(id, null));
 });
 
@@ -269,16 +302,180 @@ Deno.test("a fact about the person and a task line land in different scopes", as
       if (name === "suly_memory_write") scopes.push(String(params.p_scope ?? ""));
       return store.supabase.rpc(name, params);
     },
+    from: (table: string) => (store.supabase as any).from(table),
   };
-  await rememberTurn(spy as any, { userId: "u1", request: "أنا ساكن في طنطا", surface: "telegram", completed: true });
+  await rememberTurn(spy as any, {
+    userId: "u1",
+    request: "أنا ساكن في طنطا",
+    surface: "telegram",
+    conversationId: CONV,
+    completed: true,
+  });
   await rememberTurn(spy as any, {
     userId: "u1",
     request: "ظبط لي ملف الأسعار",
     answer: "ظبطته وحفظته",
     surface: "telegram",
+    conversationId: CONV,
     didWork: true,
     completed: true,
   });
   assertEquals(scopes[0], "person");
   assertEquals(scopes[1], "conversation");
+});
+
+/** A store that can also answer the one question the writer now asks: is this conversation a test's? */
+function fakeProvenance(conversation: Record<string, unknown> | null, fail = false) {
+  const written: Record<string, unknown>[] = [];
+  const supabase = {
+    rpc(name: string, params: Record<string, unknown>) {
+      if (name === "suly_memory_write") written.push(params);
+      return Promise.resolve({ data: `mem-${written.length}`, error: null });
+    },
+    from(table: string) {
+      return {
+        select: () => ({
+          eq: (_column: string, id: string) => ({
+            limit: () => Promise.resolve(
+              fail
+                ? { data: null, error: { message: "boom" } }
+                : {
+                  data: table === "suly_conversations" && conversation && String(conversation.id) === id
+                    ? [conversation]
+                    : [],
+                  error: null,
+                },
+            ),
+          }),
+        }),
+      };
+    },
+  };
+  return { supabase, written };
+}
+
+const REAL_CONVERSATION = "262836d7-ab0c-4da9-9a33-76b5ae23316e";
+
+Deno.test("a turn that ran in a test conversation writes no memory", async () => {
+  const { supabase, written } = fakeProvenance({
+    id: REAL_CONVERSATION,
+    title: "sentence-run-4",
+    is_test: true,
+  });
+  const result = await rememberTurn(supabase as any, {
+    completed: true,
+    userId: USER_A,
+    request: "افتكر إنّي بحب القهوة السادة الصبح، ومبحبش السكر خالص",
+    answer: "تمام، هفتكرها.",
+    surface: "app",
+    conversationId: REAL_CONVERSATION,
+  });
+  assertEquals(result, null);
+  assertEquals(written.length, 0, "nothing a probe typed becomes a fact about him");
+});
+
+Deno.test("a turn that ran in a harness conversation writes no memory", async () => {
+  const { supabase, written } = fakeProvenance({
+    id: REAL_CONVERSATION,
+    title: "harness-check",
+    is_test: false,
+  });
+  const result = await rememberTurn(supabase as any, {
+    completed: true,
+    userId: USER_A,
+    request: "أنا ساكن في طنطا",
+    answer: "تمام.",
+    surface: "app",
+    conversationId: REAL_CONVERSATION,
+  });
+  assertEquals(result, null);
+  assertEquals(written.length, 0);
+});
+
+Deno.test("a turn in his own conversation is still remembered", async () => {
+  const { supabase, written } = fakeProvenance({
+    id: REAL_CONVERSATION,
+    title: "تليجرام · طزززززز فيكي",
+    is_test: false,
+  });
+  const result = await rememberTurn(supabase as any, {
+    completed: true,
+    userId: USER_A,
+    request: "أنا ساكن في طنطا",
+    answer: "تمام.",
+    surface: "telegram",
+    conversationId: REAL_CONVERSATION,
+  });
+  assert(result, "his own turn still writes");
+  assertEquals(written.length, 1);
+  assertEquals(written[0].p_source_ref, REAL_CONVERSATION);
+});
+
+Deno.test("a write whose source cannot be checked is refused", async () => {
+  const { supabase, written } = fakeProvenance(null, true);
+  const result = await rememberTurn(supabase as any, {
+    completed: true,
+    userId: USER_A,
+    request: "أنا ساكن في طنطا",
+    answer: "تمام.",
+    surface: "app",
+    conversationId: REAL_CONVERSATION,
+  });
+  assertEquals(result, null);
+  assertEquals(written.length, 0, "an unverified claim about him is not written");
+});
+
+Deno.test("a question and a command are not facts about him", () => {
+  // The three rows written on 15 Dec: two of them were a probe asking her something and telling her
+  // to do something, and both were stored as things he is.
+  assertEquals(distillTurnMemory({ request: "إيه الخدمات اللي لسه محتاجة مفتاح", answer: "دي الخدمات" }), null);
+  assertEquals(distillTurnMemory({ request: "شغلي الأغنية دي على سبوتيفاي", answer: "شغلتها" }), null);
+  assertEquals(distillTurnMemory({ request: "فين أقرب صيدلية", answer: "قريبة منك" }), null);
+  assertEquals(distillTurnMemory({ request: "افتح لي خزنة الأسرار", answer: "فتحتها" }), null);
+  // A statement about himself is still a fact, including the one word that looks like both.
+  const fact = distillTurnMemory({ request: "شغلي في الشركة تعبني الأسبوع ده", answer: "تمام." });
+  assert(fact, "«شغلي في» is his work, not a command to play something");
+  assertEquals(fact!.kind, "fact");
+  const real = distillTurnMemory({ request: "أنا ساكن في طنطا", answer: "تمام." });
+  assert(real);
+});
+
+Deno.test("a turn with no conversation to name writes nothing", async () => {
+  const { supabase, written } = fakeProvenance(null, false);
+  const result = await rememberTurn(supabase as any, {
+    completed: true,
+    userId: USER_A,
+    request: "أنا ساكن في طنطا",
+    answer: "تمام.",
+    surface: "app",
+  });
+  assertEquals(result, null);
+  assertEquals(written.length, 0, "a row nobody can trace is a row nobody can check");
+});
+
+Deno.test("the public writer cannot be talked past the source rule", async () => {
+  const { supabase, written } = fakeProvenance(null, false);
+  // A caller that invents the private option gets nothing: the only door that skips the rule is
+  // rememberSavedNote, and it is a different function, not a flag.
+  const result = await rememberAccountMemory(supabase as any, {
+    userId: USER_A,
+    content: "بيحب القهوة الصبح من غير سكر",
+    kind: "fact",
+    savedOnPurpose: true,
+  } as any);
+  assertEquals(result, null);
+  assertEquals(written.length, 0);
+});
+
+Deno.test("a note he asked the agent to keep is written with no turn behind it", async () => {
+  const { supabase, written } = fakeProvenance(null, false);
+  const result = await rememberSavedNote(supabase as any, {
+    userId: USER_A,
+    content: "بيحب القهوة الصبح من غير سكر",
+    kind: "note",
+    surface: "worker",
+  });
+  assert(result, "the save-note door still works");
+  assertEquals(written.length, 1);
+  assertEquals(written[0].p_source_ref, null);
 });

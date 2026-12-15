@@ -44,7 +44,7 @@ export const ASSEMBLYAI_POLL_MS = 1_500;
 export const ASSEMBLYAI_POLL_ATTEMPTS = 40;
 
 const MAX_IMAGE_BYTES = 24 * 1024 * 1024;
-const MAX_AUDIO_IN_BYTES = 25 * 1024 * 1024;
+export const MAX_AUDIO_IN_BYTES = 25 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 120_000;
 
 /** One short speech request. Past this the caller splits the text instead of paying for a cut one. */

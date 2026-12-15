@@ -25,7 +25,8 @@ import { answerVaultChatQuestion, vaultChatInstruction } from "../_shared/vault_
 import { buildEgyptGrounding, detectEgyptIntent, type EgyptGrounding } from "../_shared/egypt_grounding.ts";
 import { buildLearnedSkillsContext, extractExplicitSkillLearningRequest, makeSkillTitle, searchLearnedSkills, storeLearnedSkillCandidate } from "../_shared/learned_skills.ts";
 import { normalizeFeatureKey } from "../_shared/prompt_keys.ts";
-import { capabilityDeclaredByAnyModel, capabilityForMime, supportsModelCapabilities, type ModelCapability } from "../_shared/model_capabilities.ts";
+import { capabilityDeclaredByAnyModel, capabilityForMime, modelCapabilitiesForAttachments, supportsModelCapabilities, type ModelCapability } from "../_shared/model_capabilities.ts";
+import { ATTACHMENT_SENTENCES, attachmentSentenceForMissingCapabilities } from "../_shared/attachment_sentences.ts";
 import { collectSourceDates, extractSourceDate, newestEvidenceDateFromEvidence, type SourceDate } from "../_shared/source_dates.ts";
 import { cloudinaryAuthenticatedDeliveryUrl } from "../_shared/cloudinary_delivery.ts";
 import { draftNeedsSummarizer } from "../_shared/draft_ready.ts";
@@ -295,6 +296,12 @@ type Candidate = {
   usageCallKey?: string;
   usageReported?: boolean;
   finishReason?: string | null;
+  /**
+   * The empty-answer retry. A model asked with no tools can still emit a tool call; the stack accepts
+   * the request, the content comes back empty, and the turn dies with no words. The retry states the
+   * empty tool surface and asks for plain text. One per attempt, set by openCandidate.
+   */
+  noToolsRetry?: boolean;
   /** Output tokens the model spent thinking, reported by the provider inside completion_tokens. */
   reasoningTokens?: number | null;
   /** Machine-parsed calls (planner, reviewer, plan repair) opt out of the persona layer. */
@@ -540,7 +547,7 @@ async function openCandidateOnce(candidate: Candidate, controller: AbortControll
     // One provider, one dispatch point. The tool-call retry goes through the same call: a second
     // fetch here would be a second place the persona layer, the headers and the body builder could
     // drift apart.
-    let noToolsRetryUsed = false;
+    let noToolsRetryUsed = candidate.noToolsRetry === true;
     // The structured-output ladder: ask for the schema, then for a bare JSON object, then for
     // nothing. It only ever degrades, and it always ends at a plain request, so a provider with no
     // structured output support still gets its attempt instead of losing the candidate.
@@ -634,6 +641,24 @@ async function openCandidate(candidate: Candidate, controller: AbortController):
     } catch (error) {
       if (controller.signal.aborted) throw error;
       const errorText = error instanceof Error ? error.message : String(error);
+      // 62 of 78 empty planner attempts on 15 Dec finished with finish_reason tool_calls: the model
+      // reached for a tool it was never offered, the stack answered 200, and the content was empty.
+      // The provider's refusal path is handled inside openCandidateOnce; this is the same candidate
+      // asked once more with the empty tool surface stated and plain text requested. Only an empty
+      // answer earns it - a timeout or a real provider error still ends the candidate here.
+      if (shouldRetryEmptyAnswer(errorText, attempt.noToolsRetry === true)) {
+        attempt = {
+          ...attempt,
+          noToolsRetry: true,
+          requestMessages: withNoToolsInstruction(attempt.requestMessages),
+        };
+        console.log(JSON.stringify({
+          fn: "ai-router",
+          provider_retry: "empty_answer_with_tool_call",
+          model: attempt.model.model_identifier,
+        }));
+        continue;
+      }
       const failure = keyFailureFromError(errorText, attempt.keyId ?? null, attempt.apiKey, attempt.keyFailures ?? 0);
       if (!failure || hop >= MAX_KEY_HOPS_PER_ATTEMPT) throw error;
       const nextKey = await advanceProviderKey(attempt.provider.id, attempt.model.model_identifier, attempt.keyId as string, failure);
@@ -867,7 +892,7 @@ function lastResortClient(): any | null {
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
-async function handleRequest(req: Request): Promise<Response> {
+async function handleRequest(req: Request, turnClock: TurnClock = createTurnClock()): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeadersFor(req) });
   if (req.method !== "POST") return jsonResponse({ error: "Method not allowed; use POST." }, 405);
 
@@ -1206,6 +1231,37 @@ async function handleRequest(req: Request): Promise<Response> {
           if (error instanceof media.MediaProcessingError) return jsonResponse({ error: error.message }, error.code === "media_too_large" ? 413 : 415);
           return jsonResponse({ error: "تعذر تجهيز الملف النصي للتحليل." }, 415);
         }
+      } else if (capability === "audio") {
+        // A recording sent as a file is heard, not refused. The transcription the Telegram voice-note
+        // path already runs turns it into her input, so no model has to declare an audio capability
+        // and the turn stays servable. The transcript is never announced: he sent a voice note to be
+        // heard, not to be told about the plumbing. Only a failure is spoken, and with one sentence.
+        const mediaGeneration = await import("../_shared/media_generation.ts");
+        try {
+          const bytes = await downloadAttachmentBytes(mediaGeneration.MAX_AUDIO_IN_BYTES);
+          const heard = await mediaGeneration.transcribeForUser({
+            client: {
+              rpc: (name: string, args?: Record<string, unknown>) =>
+                Promise.resolve(supabase.rpc(name, args)).then((r) => ({
+                  data: (r as { data: unknown }).data,
+                  error: (r as { error: unknown }).error,
+                })),
+            },
+            userId: user.id,
+            bytes,
+            filename,
+            mime: String(asset.mime_type ?? "audio/ogg"),
+            env: Deno.env,
+          });
+          const transcript = String(heard.text ?? "").trim();
+          if (!transcript) return jsonResponse({ error: ATTACHMENT_SENTENCES.audio }, 415);
+          attachment.extractedText = transcript.slice(0, Math.min(media.MAX_EXTRACTED_DOCUMENT_CHARS, 12000));
+        } catch (error) {
+          if (error instanceof mediaGeneration.MediaError && error.code === "too_large") {
+            return jsonResponse({ error: "حجم التسجيل أكبر من الحد المسموح (٢٥ ميجابايت)؛ ابعت مقطعًا أقصر." }, 413);
+          }
+          return jsonResponse({ error: ATTACHMENT_SENTENCES.audio }, 415);
+        }
       } else if (capability === "video") {
         const metadata = asRecord(asset.metadata);
         const duration = Number(metadata.duration_seconds ?? metadata.duration ?? 0);
@@ -1262,6 +1318,7 @@ async function handleRequest(req: Request): Promise<Response> {
     p_user_message_id: userMessageId,
     p_request_fingerprint: requestFingerprint,
   });
+  turnClock.mark("claim");
   if (claimError) {
     console.error("Could not claim AI request:", claimError.message);
     // The person reads the sentence, so the cause is written before it is returned. This path used to
@@ -1351,13 +1408,14 @@ async function handleRequest(req: Request): Promise<Response> {
       if (servedError) console.error("Could not read the served reply for the request row:", servedError.message);
       if (typeof served?.content === "string") servedText = served.content;
     }
+    turnClock.mark("finish");
     const { data, error } = await supabase.rpc("suly_finish_ai_request", {
       p_request_id: billingTaskId,
       p_user_id: user.id,
       p_status: status,
       p_response_message_id: responseMessageId,
       p_response_text: servedText,
-      p_response_metadata: { ...responseMetadata, prompt_mode: prunedPrompt ? "pruned" : null },
+      p_response_metadata: { ...responseMetadata, prompt_mode: prunedPrompt ? "pruned" : null, turn_timings: turnClock.summary() },
       p_error_code: errorCode,
     });
     if (error) {
@@ -1506,10 +1564,15 @@ async function handleRequest(req: Request): Promise<Response> {
     .filter((toolkit): toolkit is "gmail" | "googledrive" | "github" => toolkit !== "googlecalendar");
   const connectorCapabilities: ModelCapability[] = connectorToolkits
     .map((toolkit) => toolkit === "googledrive" ? "google_drive" : toolkit);
+  // Only media the model actually receives counts as a model capability. A PDF, a Word file or a
+  // text file is converted to text at intake and appended to the message, so requiring 'pdf' of a
+  // model that will never see a PDF took the eligible set to zero on 15 Dec and answered a file
+  // with no_eligible_model. The attachments still gate the turn: intake refuses what it cannot
+  // process, before routing is ever reached.
   const requiredCapabilities: ModelCapability[] = [
     "chat",
     ...connectorCapabilities,
-    ...trustedAttachments.map((asset) => asset.capability),
+    ...modelCapabilitiesForAttachments(trustedAttachments),
   ];
   let uniqueRequiredCapabilities = [...new Set(requiredCapabilities)];
   const profileIntent = mind.intent === "complex_task"
@@ -1524,6 +1587,7 @@ async function handleRequest(req: Request): Promise<Response> {
   // places: the identity block below, and the answer to "انت مين؟" further down. A person who
   // named his agent hears that name; a person who did not gets plain Solina, exactly as before.
   const agentPersona = await loadAgentPersona(supabase, user.id);
+  turnClock.mark("context");
   // The Telegram channel has no agent-mode button, so it never gets the card instruction: the block
   // it produces is a message to a client and reached him as raw JSON once already.
   const surface = typeof body.surface === "string" ? body.surface : "app";
@@ -1545,6 +1609,7 @@ async function handleRequest(req: Request): Promise<Response> {
   let systemPrompt = prunedPrompt
     ? buildPrunedSystemPrompt()
     : [identityContext.systemPrompt, personaPromptBlock].filter(Boolean).join("\n\n");
+  turnClock.mark("prompt");
   let workspaceId: string | null = null;
   const updateWorkspace = async (status: "planning" | "executing" | "reviewing" | "waiting_approval" | "retrying" | "completed" | "failed" | "cancelled", finalResult?: Record<string, unknown>) => {
     if (!workspaceId) return;
@@ -2448,7 +2513,10 @@ async function handleRequest(req: Request): Promise<Response> {
       ...connectorCapabilities.map(capabilityLabel),
       ...trustedAttachments.map((asset) => capabilityLabel(asset.capability)),
     ])].join(" و");
-    return await failedResponse(jsonResponse({ error: OWNED_SENTENCES.no_eligible_model }, 422, req), "no_eligible_model", { step: "serve", detail: labels ? `no_eligible_model: ${labels}` : "no_eligible_model" });
+    // A medium the pool cannot read is not a temporary fault: say which one, rather than asking
+    // someone to try again in a moment for something that will not change by trying.
+    const attachmentSentence = attachmentSentenceForMissingCapabilities(uniqueRequiredCapabilities);
+    return await failedResponse(jsonResponse({ error: attachmentSentence ?? OWNED_SENTENCES.no_eligible_model }, 422, req), "no_eligible_model", { step: "serve", detail: labels ? `no_eligible_model: ${labels}` : "no_eligible_model" });
   }
   const manuallyRequested = routingMode === "manual" ? (allModels ?? []).find((m: ModelRow) => m.id === modelId) : null;
   const manualHealth = manuallyRequested ? healthByModel.get(manuallyRequested.id) : null;
@@ -2978,10 +3046,12 @@ async function handleRequest(req: Request): Promise<Response> {
   // Which apps this account has connected, as a fact in the prompt rather than a tool call the
   // turn may never make. The failure this prevents: a person connects Gmail, asks about his mail,
   // and the bot answers that it cannot see a connection while an active one exists.
+  // A failed read is not silence: the block then says the state is unknown and forbids both claims and
+  // a connect link. Without this the turn has no fact at all and answers account state it never read.
   const connectionContext = await connectionContextFor({
     userId: user.id,
     readState: async () => readConnectionState(supabase, user.id),
-  }).catch(() => null);
+  }).catch(() => null) ?? connectionBlock(null);
 
   const voiceContextBlock = voiceTurn ? voiceTurnInstruction() : null;
   const contextBlocks = (basicChatOnly
@@ -3292,6 +3362,7 @@ async function handleRequest(req: Request): Promise<Response> {
       console.error("Could not create agent workspace:", workspaceError?.message);
       throw new Error("Durable Agent workspace is unavailable; refusing to execute without checkpoints.");
     } else workspaceId = String(workspaceRow.id);
+    turnClock.mark("workspace");
     if (existingWorkspaceId && workspaceId !== existingWorkspaceId) {
       throw new Error("Durable Agent workspace identity changed during retry.");
     }
@@ -6000,16 +6071,56 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // so it is not judged as one.
     const servedByFailureDoor = failureCause?.reason === "live_source_unavailable";
     if (!servedByFailureDoor && withheldBy === null && !agentCancellationObserved && deniesHeldEvidence(content, agentEvidence.map((entry) => ({ tool: entry.tool, result: entry.result })))) {
-      withheldBy = "evidence_denial";
-      await recordTurnFailure({
-        requestId: billingTaskId,
-        step: "serve",
-        reason: WITHHELD_CODES.evidence_denial,
-        detail: `tool_steps=${completedToolSteps} evidence_entries=${agentEvidence.length}`,
-        rawExcerpt: content,
-      });
-      await recordAnswerGate("evidence_denial", content, WITHHELD_TEXT, "the draft denied data the turn already held");
-      content = WITHHELD_TEXT;
+      // A gate that withholds on the first draft turns a good search into a sentence of ours, and that
+      // is what he got at 11:01 on «الدولار بكام النهاردة»: the read step completed, the draft denied
+      // it, and the reply was the paragraph. So the draft is re-asked once with the tool results quoted
+      // and nothing else added - no instruction to use them, because the instruction is the thing that
+      // made her deny them. The retry is bounded by the turn's own clock, not by how short the draft is.
+      const elapsedMs = Date.now() - agentStartedAt;
+      const deniedEvidence = agentEvidence.map((entry) => ({ tool: entry.tool, result: entry.result }));
+      let retriedContent: string | null = null;
+      const quotedEvidence = boundedReviewerEvidence(agentEvidence).text;
+      if (shouldRetryDeniedEvidence({ elapsedMs, quotedEvidenceChars: quotedEvidence.trim().length, poolsAvailable: summarizerPools.length })) {
+        const retryMessages: ChatMessage[] = evidenceRetryMessages(latestUserMessage, quotedEvidence);
+        for (const pool of summarizerPools) {
+          for (const baseCandidate of pool.candidates) {
+            if (await checkAgentCancellation()) { agentCancellationObserved = true; break; }
+            const candidate: Candidate = { ...baseCandidate, requestMessages: providerMessagesForModel(retryMessages, []), usageStepKey: "evidence-retry", temperature: 0.1, maxTokens: Math.min(1800, Math.max(256, maxTokens)), inputTokens: 0, outputTokens: 0 };
+            const collectedStep = await collectStep(candidate, pool.timeoutMs, 8000);
+            const ready = collectedStep.ready;
+            const collected = collectedStep.collected;
+            if (!ready || !collected) continue;
+            summarizerInputTokens += ready.inputTokens > 0 ? ready.inputTokens : estimateTokens(retryMessages.map((message) => message.content).join("\n"));
+            summarizerOutputTokens += ready.outputTokens > 0 ? ready.outputTokens : estimateTokens(collected.content);
+            if (await checkAgentCancellation()) { agentCancellationObserved = true; break; }
+            const text = collected.content.trim();
+            if (text.length < 1 || text.length > 6000) continue;
+            // The second draft is judged exactly as the first was: if it denies the evidence too, the
+            // retry is spent and the turn says the one line. It is also leak-checked, because the
+            // serve-time leak check above already ran on a draft that is no longer being served.
+            if (deniesHeldEvidence(text, deniedEvidence)) continue;
+            if ((await contentLeakCheck(text)).refused) continue;
+            retriedContent = text;
+            break;
+          }
+          if (retriedContent || agentCancellationObserved) break;
+        }
+      }
+      if (retriedContent) {
+        await recordAnswerGate("evidence_denial_retry", content, retriedContent, `the first draft denied held evidence; the retry shipped at elapsed_ms=${elapsedMs}`);
+        content = retriedContent;
+      } else {
+        withheldBy = "evidence_denial";
+        await recordTurnFailure({
+          requestId: billingTaskId,
+          step: "serve",
+          reason: WITHHELD_CODES.evidence_denial,
+          detail: `tool_steps=${completedToolSteps} evidence_entries=${agentEvidence.length} retried=${elapsedMs <= EVIDENCE_RETRY_BUDGET_MS} elapsed_ms=${elapsedMs}`,
+          rawExcerpt: content,
+        });
+        await recordAnswerGate("evidence_denial", content, WITHHELD_EVIDENCE_TEXT, "the draft denied data the turn already held, and the retry did not produce a sentence that stopped denying it");
+        content = WITHHELD_EVIDENCE_TEXT;
+      }
     }
     if (!agentCancellationObserved) {
       const notes = honestyNotes({
@@ -6989,6 +7100,7 @@ import { isConcreteSearchQuery } from "../_shared/search_intent.ts";
 import { connectionCapabilities, connectionContextFor, lastConnectionState } from "./connection_context.ts";
 import { connectorReadLanded, sameServiceReadTool } from "./read_landed.ts";
 import { readConnectionState } from "./connection_state.ts";
+import { connectionBlock } from "./connection_context.ts";
 import { isOwnAppToolkit, retireOwnAppConnector, retireOwnAppToolkits } from "./connector_retirement.ts";
 import { productChoices } from "./agent/product_choices.ts";
 import { guardFileClaims, guardPictureClaims, hasSandboxLink, isArabic, removeSandboxLinks, type RealFile } from "./file_delivery.ts";
@@ -6997,7 +7109,7 @@ import { buildEvidenceDigest } from "./agent/evidence_digest.ts";
 import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from "./agent/workspace_lifecycle.ts";
 import { answerFreshnessDate, liveFactNewestEvidence, newestSubjectFigure } from "./agent/live_retry.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
-import { isToolCallRejection, noToolsBody, withNoToolsInstruction } from "./agent/provider_retry.ts";
+import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { boundedReviewerEvidence, boundEvidenceResult, evidenceIssues, honestyNotes, SINGLE_READ_CHAR_LIMIT } from "./agent/evidence_state.ts";
 import { parseReviewerVerdict } from "./agent/review_verdict.ts";
 import { chainDeadline, nextCandidateBudget } from "./agent/chain_budget.ts";
@@ -7005,4 +7117,5 @@ import { figureGuard } from "./agent/figure_guard.ts";
 import { leakGuard, redactLeakedIdentifiers } from "./agent/leak_guard.ts";
 import { addressesIn } from "../_shared/account_masking.ts";
 import { dropSelfConversions } from "./agent/row_quality.ts";
-import { deniesHeldEvidence, reviewRecord, shouldReviseAfterReview, turnStatusFields, WITHHELD_CODES, WITHHELD_TEXT, type WithheldBy, reviewSkipReason } from "./agent/withheld.ts";
+import { createTurnClock, type TurnClock } from "./agent/turn_phases.ts";
+import { deniesHeldEvidence, evidenceRetryMessages, EVIDENCE_RETRY_BUDGET_MS, reviewRecord, shouldRetryDeniedEvidence, shouldReviseAfterReview, turnStatusFields, WITHHELD_EVIDENCE_TEXT, WITHHELD_CODES, WITHHELD_TEXT, type WithheldBy, reviewSkipReason } from "./agent/withheld.ts";

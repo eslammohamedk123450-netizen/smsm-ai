@@ -110,6 +110,35 @@ export function prefillRequiredFromMessage(
  * It names what is ambiguous in his terms, and it never picks for him: a write with the wrong link in
  * it is a write to the wrong place.
  */
+/**
+ * A search phrase the model left empty is the sentence the person already wrote.
+ *
+ * 15 Dec, live: «الدولار بكام النهاردة» reached the planner, it chose research.deep_search, and it sent
+ * the call with no `query` - three times, on two sentences, twice in a row. Nothing in the message was
+ * a URL or an address, so the URL/address prefill had nothing to offer and the turn ended asking him
+ * for the topic he had just given. A required field whose name says "the thing to search for" is the
+ * request itself; filling it with his own words is not a guess.
+ */
+export function fillEmptyQueryFromMessage(
+  tool: AgentTool,
+  input: unknown,
+  message: string,
+): { input: Record<string, unknown>; filled: string[] } | null {
+  const text = String(message ?? "").trim();
+  if (!text) return null;
+  const payload: Record<string, unknown> = input && typeof input === "object" && !Array.isArray(input)
+    ? { ...(input as Record<string, unknown>) }
+    : {};
+  const filled: string[] = [];
+  for (const field of requiredStringFields(tool)) {
+    if (!isEmptyValue(payload[field])) continue;
+    if (!/^(query|q|search|search_query|text|prompt)$/i.test(field)) continue;
+    payload[field] = text.slice(0, 2000);
+    filled.push(field);
+  }
+  return filled.length > 0 ? { input: payload, filled } : null;
+}
+
 export function ambiguousValueQuestion(ambiguity: PrefillAmbiguity): string {
   if (ambiguity === "more_than_one_url") return "رسالتك فيها أكتر من لينك. حدد أنهي واحد تحب أشتغل عليه وأنا أكمّل.";
   if (ambiguity === "more_than_one_email") return "رسالتك فيها أكتر من إيميل. حدد أنهي واحد تحب أشتغل عليه وأنا أكمّل.";

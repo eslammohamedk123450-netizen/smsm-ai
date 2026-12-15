@@ -52,10 +52,13 @@ Deno.test("a truncated envelope is reported as truncated, not as a source", () =
 
 Deno.test("each gap brings exactly one plain sentence, and no gap brings none", () => {
   assertEquals(honestyNotes({}), []);
-  assertEquals(honestyNotes({ reviewUnavailable: true }), [REVIEW_UNAVAILABLE_NOTE]);
+  // 15 Dec, the owner's decision: no note. The answer ships as her answer and the unreviewed fact
+  // lives in the turn record (`review_unavailable`), not in a paragraph about our process.
+  assertEquals(honestyNotes({ reviewUnavailable: true }), []);
   assertEquals(honestyNotes({ entries: [{ tool: "web.search", result: "not json" }] }), [EVIDENCE_UNREADABLE_NOTE]);
   assertEquals(honestyNotes({ truncated: true }), [EVIDENCE_TRUNCATED_NOTE]);
-  assertEquals(honestyNotes({ reviewUnavailable: true, truncated: true }).length, 2);
+  // The unreviewed flag adds nothing to the text, so only the truncation note comes out.
+  assertEquals(honestyNotes({ reviewUnavailable: true, truncated: true }), [EVIDENCE_TRUNCATED_NOTE]);
 });
 
 // The reviewer half of row 31. The reviewer judges whether the answer is faithful to the evidence, so
