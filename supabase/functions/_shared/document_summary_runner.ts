@@ -15,7 +15,7 @@ import { deliverSummaryOnce } from "./summary_delivery.ts";
 import {
   downloadTelegramFile,
   NO_DOCUMENT_SENTENCE,
-  providerComplete,
+  providerCompleteChain,
   telegramFileIdForConversation,
 } from "./document_summary_job.ts";
 import { openPdfPages } from "./media_content.ts";
@@ -157,11 +157,11 @@ export async function runQueuedDocumentSummary(deps: QueuedSummaryDeps): Promise
     {
       client: deps.client,
       workerId: deps.workerId,
-      complete: await providerComplete({
+      // The approved order, not one provider: a key at its spending limit is capacity, and a book
+      // must not become unsummarisable because the first model in the order cannot be paid for.
+      complete: await providerCompleteChain({
         supabaseUrl: deps.supabaseUrl,
         serviceRoleKey: deps.serviceRoleKey,
-        providerId: 9,
-        model: "gpt-6-luna",
       }),
       source,
       deliver,

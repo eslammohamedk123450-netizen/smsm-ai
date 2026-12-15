@@ -1,5 +1,6 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { rememberWhatMatters } from "./memory_judgement.ts";
+import { extractTurnMemories, rememberWhatMatters } from "./memory_judgement.ts";
+import type { JudgementFetch } from "./memory_judgement.ts";
 
 // The two defects measured on a fresh account on 15 Dec: a question turn wrote «اسم أخته منة.» because
 // her answer repeated the block she was handed, and one statement became three rows for one fact.
@@ -122,4 +123,23 @@ Deno.test("the same subject and attribute is one row, whatever the value says", 
   assertEquals(keys.length, 2);
   assertEquals(keys[0], keys[1], "a corrected city is the same row, so the store updates it in place");
   assertEquals(keys[0].includes("الإسكندرية") || keys[0].includes("القاهرة"), false, "the value is not in the key");
+});
+
+
+Deno.test("a judgement that the provider refused leaves a record instead of vanishing", async () => {
+  const failures: { status: number | null; reason: string }[] = [];
+  const usages: unknown[] = [];
+  const fetchImpl = (() => Promise.resolve(new Response("quota", { status: 402 }))) as unknown as JudgementFetch;
+  const memories = await extractTurnMemories(fetchImpl, "https://gateai.online/api/v1/chat/completions", "key", {
+    message: "أنا ساكن في طنطا",
+    answer: "تمام",
+    model: "gpt-6-luna",
+    onUsage: (usage) => usages.push(usage),
+    onFailure: (info) => failures.push({ status: info.status, reason: info.reason }),
+  });
+  assertEquals(memories, []);
+  assertEquals(usages.length, 0, "a refused call did not cost anything");
+  assertEquals(failures.length, 1);
+  assertEquals(failures[0].status, 402);
+  assertEquals(failures[0].reason, "judgement_http_402");
 });

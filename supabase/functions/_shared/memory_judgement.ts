@@ -175,6 +175,14 @@ export async function extractTurnMemories(
      */
     onUsage?: (usage: { promptTokens: number; completionTokens: number; durationMs: number }) => void;
     /**
+     * The judgement did not answer, and why, as far as the response says.
+     *
+     * A judgement that fails used to leave nothing behind at all: no usage, no row, no code, only a
+     * console line nobody reads at the moment it matters. On 15 Dec that is why nobody could say
+     * whether a missing memory was the model's answer, a filter, or a provider refusing the call.
+     */
+    onFailure?: (info: { status: number | null; reason: string; durationMs: number }) => void;
+    /**
      * The memory block this turn was handed. A row whose words are already in it came from memory,
      * not from him, and is not written again.
      */
@@ -202,7 +210,10 @@ export async function extractTurnMemories(
         stream: false,
       }),
     });
-    if (!response.ok) return [];
+    if (!response.ok) {
+      input.onFailure?.({ status: response.status, reason: `judgement_http_${response.status}`, durationMs: Date.now() - startedAt });
+      return [];
+    }
     const payload = (await response.json()) as {
       choices?: { message?: { content?: unknown } }[];
       usage?: { prompt_tokens?: number; completion_tokens?: number };
@@ -224,6 +235,7 @@ export async function extractTurnMemories(
     return dedupeWithinTurn(parsed);
   } catch (error) {
     console.warn("memory_extraction_failed", errorMessage(error));
+    input.onFailure?.({ status: null, reason: `judgement_failed: ${errorMessage(error)}`.slice(0, 200), durationMs: Date.now() - startedAt });
     return [];
   }
 }
@@ -243,6 +255,8 @@ export interface JudgedTurn {
   fetchImpl: JudgementFetch;
   /** Called with what the judgement cost, so the owner's bill is measured rather than estimated. */
   onJudged?: (usage: { promptTokens: number; completionTokens: number; durationMs: number }) => void;
+  /** Called when the judgement did not answer, so a missing memory has a record behind it. */
+  onJudgementFailed?: (info: { status: number | null; reason: string; durationMs: number }) => void;
 }
 
 /**
@@ -259,6 +273,7 @@ export async function rememberWhatMatters(
     answer: turn.answer,
     model: turn.model,
     onUsage: turn.onJudged,
+    onFailure: turn.onJudgementFailed,
     knownText: turn.knownText ?? null,
   });
   let written = 0;

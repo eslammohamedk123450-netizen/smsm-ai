@@ -1008,6 +1008,14 @@ export async function askMinimalChat(
           },
           // The block she was handed: a memory that only repeats it came from memory, not from him.
           knownText: memoryBlock,
+          // A judgement that did not answer leaves a row too, so the next missing memory is read from
+          // the record instead of guessed at.
+          onJudgementFailed: (info: { status: number | null; reason: string; durationMs: number }) => {
+            keepAlive(
+              recordAttempt(rest, input, "error", info.durationMs, info.reason.slice(0, 60), info.reason, step)
+                .catch(() => {}),
+            );
+          },
       });
       await finishMemoryWrite(judged, input.conversationId);
       // And the work opens after the reply is written: a queue that is down costs him nothing he has
