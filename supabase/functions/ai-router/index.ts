@@ -5173,7 +5173,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           const spoken = typeof (result as { text?: unknown } | null)?.text === "string"
             ? String((result as { text: string }).text).trim()
             : "";
-          let skillSerialized = spoken || "null";
+          let skillSerialized = "null";
           if (spoken) {
             // A sentence plus the handles the next step needs, and nothing else. Forty-four skills
             // require an id their predecessor returned - calendar.update_event needs the event_id of
@@ -5182,7 +5182,15 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             // the shape does not: scalars only, from a fixed list of handle names, never an object.
             // That is what keeps a permission record out of the note while the event id gets through.
             const handles = evidenceHandles(result);
-            if (Object.keys(handles).length > 0) skillSerialized = JSON.stringify({ text: spoken, handles });
+            // Always a JSON object, handles or none. This used to be the bare sentence when a skill
+            // returned no handles, and the evidence list is read by a parser: a raw Arabic string
+            // fails JSON.parse, the tool is counted as unreadable, and honestyNotes appends «خطوة
+            // القراءة اشتغلت فعلًا، بس نتيجتها ما وصلتش ليّ» to a turn whose result is sitting right
+            // there. Measured on the live dollar turn, 15 Dec: the person was told a read was lost
+            // while the read was in her hands.
+            skillSerialized = Object.keys(handles).length > 0
+              ? JSON.stringify({ text: spoken, handles })
+              : JSON.stringify({ text: spoken });
           } else {
             try { skillSerialized = JSON.stringify(result ?? null); } catch { skillSerialized = "[result could not be serialized]"; }
           }
