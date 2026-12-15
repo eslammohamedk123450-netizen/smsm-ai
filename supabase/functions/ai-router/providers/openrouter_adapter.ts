@@ -28,8 +28,7 @@ export class OpenRouterAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      const errorText = await response.text().catch(() => 'Unknown error');
-      throw new Error(`OpenRouter API error: ${response.status} ${errorText}`);
+      throw await this.responseError("OpenRouter", response);
     }
 
     const stream = response.body.pipeThrough(
@@ -68,7 +67,7 @@ export class OpenRouterAdapter extends BaseProvider {
     };
   }
 
-  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>>> {
+  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>> {
     return [
       { name: 'anthropic/claude-3.5-sonnet', displayName: 'Claude 3.5 Sonnet (OpenRouter)', maxTokens: 200000 },
       { name: 'meta-llama/llama-3.1-70b-instruct', displayName: 'Llama 3.1 70B (OpenRouter)', maxTokens: 131072 },

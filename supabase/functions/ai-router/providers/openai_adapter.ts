@@ -26,8 +26,7 @@ export class OpenAIAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      const errorText = await response.text().catch(() => 'Unknown error');
-      throw new Error(`OpenAI API error: ${response.status} ${errorText}`);
+      throw await this.responseError("OpenAI", response);
     }
 
     const stream = response.body.pipeThrough(
@@ -66,7 +65,7 @@ export class OpenAIAdapter extends BaseProvider {
     };
   }
 
-  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>>> {
+  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>> {
     return [
       { name: 'gpt-4o', displayName: 'GPT-4o', maxTokens: 128000 },
       { name: 'gpt-4o-mini', displayName: 'GPT-4o Mini', maxTokens: 128000 },

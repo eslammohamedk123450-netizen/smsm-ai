@@ -1,5 +1,6 @@
 import { BaseProvider } from '../base_provider.ts';
 import { ProviderConfig, HealthCheckResult, StreamResult } from '../types.ts';
+import { redactSecrets } from '../redact.ts';
 
 export class GoogleAIAdapter extends BaseProvider {
   async chatStream(messages: Array<{ role: string; content: string }>): Promise<StreamResult> {
@@ -28,8 +29,7 @@ export class GoogleAIAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      const errorText = await response.text().catch(() => 'Unknown error');
-      throw new Error(`Google AI API error: ${response.status} ${errorText}`);
+      throw await this.responseError("Google AI", response);
     }
 
     const stream = response.body.pipeThrough(
@@ -67,7 +67,7 @@ export class GoogleAIAdapter extends BaseProvider {
     };
   }
 
-  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>>> {
+  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>> {
     return [
       { name: 'gemini-1.5-pro', displayName: 'Gemini 1.5 Pro', maxTokens: 1048576 },
       { name: 'gemini-1.5-flash', displayName: 'Gemini 1.5 Flash', maxTokens: 1048576 },
@@ -85,7 +85,7 @@ export class GoogleAIAdapter extends BaseProvider {
       );
       return { provider: 'google_ai', model: this.config.model, healthy: true, responseTimeMs: Date.now() - start, error: null };
     } catch (err) {
-      return { provider: 'google_ai', model: this.config.model, healthy: false, responseTimeMs: Date.now() - start, error: err instanceof Error ? err.message : String(err) };
+      return { provider: 'google_ai', model: this.config.model, healthy: false, responseTimeMs: Date.now() - start, error: redactSecrets(err, this.config.apiKey) };
     }
   }
 }

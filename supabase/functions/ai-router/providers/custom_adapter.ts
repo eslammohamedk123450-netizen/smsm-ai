@@ -26,8 +26,7 @@ export class CustomAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      const errorText = await response.text().catch(() => 'Unknown error');
-      throw new Error(`Custom API error: ${response.status} ${errorText}`);
+      throw await this.responseError("Custom", response);
     }
 
     const stream = response.body.pipeThrough(
@@ -66,7 +65,7 @@ export class CustomAdapter extends BaseProvider {
     };
   }
 
-  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>>> {
+  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>> {
     return [
       { name: this.config.model, displayName: this.config.model, maxTokens: this.config.max_tokens ?? 4096 },
     ];

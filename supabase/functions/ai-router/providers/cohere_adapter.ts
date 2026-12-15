@@ -34,8 +34,7 @@ export class CohereAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      const errorText = await response.text().catch(() => 'Unknown error');
-      throw new Error(`Cohere API error: ${response.status} ${errorText}`);
+      throw await this.responseError("Cohere", response);
     }
 
     const stream = response.body.pipeThrough(
@@ -73,7 +72,7 @@ export class CohereAdapter extends BaseProvider {
     };
   }
 
-  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>>> {
+  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>> {
     return [
       { name: 'command-r-plus', displayName: 'Command R+', maxTokens: 128000 },
       { name: 'command-r', displayName: 'Command R', maxTokens: 128000 },

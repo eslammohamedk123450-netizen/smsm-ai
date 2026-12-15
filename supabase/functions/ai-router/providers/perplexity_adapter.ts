@@ -26,8 +26,7 @@ export class PerplexityAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      const errorText = await response.text().catch(() => 'Unknown error');
-      throw new Error(`Perplexity API error: ${response.status} ${errorText}`);
+      throw await this.responseError("Perplexity", response);
     }
 
     const stream = response.body.pipeThrough(
@@ -66,7 +65,7 @@ export class PerplexityAdapter extends BaseProvider {
     };
   }
 
-  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>>> {
+  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>> {
     return [
       { name: 'llama-3.1-sonar-huge-128k-online', displayName: 'Sonar Huge (Perplexity)', maxTokens: 128000 },
       { name: 'llama-3.1-sonar-small-128k-online', displayName: 'Sonar Small (Perplexity)', maxTokens: 128000 },

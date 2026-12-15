@@ -26,8 +26,7 @@ export class XAIAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      const errorText = await response.text().catch(() => 'Unknown error');
-      throw new Error(`xAI API error: ${response.status} ${errorText}`);
+      throw await this.responseError("xAI", response);
     }
 
     const stream = response.body.pipeThrough(
@@ -66,7 +65,7 @@ export class XAIAdapter extends BaseProvider {
     };
   }
 
-  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>>> {
+  async getModels(): Promise<Array<{ name: string; displayName: string; maxTokens: number }>> {
     return [
       { name: 'grok-beta', displayName: 'Grok Beta', maxTokens: 131072 },
     ];
