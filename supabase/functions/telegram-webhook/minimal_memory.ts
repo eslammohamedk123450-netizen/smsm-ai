@@ -98,7 +98,7 @@ export function memoryStore(
     from(table) {
       const filters: string[] = [];
       let columns = "*";
-      const query: MemoryQuery = {
+      const query: MemoryQuery & { insert?: (rows: Record<string, unknown>[]) => Promise<MemoryRpcResult> } = {
         select(value: string) {
           columns = value;
           return query;
@@ -115,6 +115,13 @@ export function memoryStore(
         limit(count: number) {
           filters.push(`limit=${Math.max(1, Math.trunc(count))}`);
           return query;
+        },
+        insert(rows: Record<string, unknown>[]) {
+          return run(`${base}/rest/v1/${table}`, {
+            method: "POST",
+            headers: { ...headers, Prefer: "return=minimal" },
+            body: JSON.stringify(rows),
+          });
         },
         then(resolve, reject) {
           const params = [`select=${encodeURIComponent(columns)}`, ...filters].join("&");
@@ -190,6 +197,39 @@ export function keepAlive(work: Promise<unknown>): void {
   void work;
 }
 
+/**
+ * The judgement as a durable job, for a write that did not finish inside the turn.
+ *
+ * A promise the runtime holds is better than a bare one and is still not durable: if the runtime drops
+ * it the row is gone. This writes the same question as a job row, the worker asks the model and writes
+ * the row, and a slow provider costs the reply nothing. A second run is harmless - the store keys a
+ * row on its subject and attribute and upserts, so it lands on the first row instead of beside it.
+ */
+export async function enqueueMemoryJudgement(
+  store: MemoryStore | null,
+  input: { userId: string; message: string; answer: string; conversationId?: string | null; surface?: string | null; knownText?: string | null },
+): Promise<boolean> {
+  const table = (store as unknown as { from?: (name: string) => { insert?: (rows: Record<string, unknown>[]) => Promise<MemoryRpcResult> } })?.from?.("agent_task_jobs");
+  if (!table?.insert) return false;
+  try {
+    const result = await table.insert([{
+      user_id: input.userId,
+      job_type: "memory_judgement",
+      status: "queued",
+      payload: {
+        conversation_id: input.conversationId ?? null,
+        message: input.message,
+        answer: input.answer,
+        surface: input.surface ?? null,
+        known_text: input.knownText ?? null,
+      },
+    }]);
+    return !result.error;
+  } catch {
+    return false;
+  }
+}
+
 /** How long a turn waits for its judgement before the runtime is asked to carry it. */
 export const MEMORY_WRITE_BUDGET_MS = 300;
 
@@ -206,6 +246,7 @@ export const MEMORY_WRITE_BUDGET_MS = 300;
 export async function finishMemoryWrite(
   work: Promise<unknown>,
   conversationId?: string | null,
+  onSlow?: () => Promise<unknown>,
 ): Promise<void> {
   let settled = false;
   const guarded = work.then(
@@ -226,6 +267,10 @@ export async function finishMemoryWrite(
     conversation_id: conversationId ?? null,
     budget_ms: MEMORY_WRITE_BUDGET_MS,
   }));
+  // Past the budget the write is handed to the runtime and, when the caller can, written down as a
+  // job so it survives a runtime that drops the promise. The enqueue is a small insert; the turn does
+  // not wait for the model, only for the row that says to ask it.
+  if (onSlow) await onSlow().catch(() => undefined);
   keepAlive(guarded);
 }
 

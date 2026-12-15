@@ -9,6 +9,7 @@ import { documentIdForConversation } from "../_shared/document_summary_job.ts";
 import { runQueuedDocumentSummary } from "../_shared/document_summary_runner.ts";
 import { newestDocumentForConversation } from "../_shared/document_store.ts";
 import { claimTurnDelivery, deliverWorkAnswer, type ChatWorkClient } from "../_shared/chat_work.ts";
+import { runMemoryJudgementJob } from "../_shared/memory_judgement_job.ts";
 import { deliverMessage } from "../_shared/telegram_delivery.ts";
 
 declare const EdgeRuntime: {
@@ -143,6 +144,24 @@ async function processOne(url: string, serviceKey: string, userId: string, userJ
       payload: (job.payload ?? null) as Record<string, unknown> | null,
       attempt_count: job.attempt_count,
     });
+    return;
+  }
+
+  // The judgement a turn could not wait for. It writes the account's memory and nothing else: no
+  // message goes out from here, because the reply it belongs to was delivered before this job existed.
+  if (job.job_type === "memory_judgement") {
+    await runMemoryJudgementJob(
+      {
+        client: admin,
+        supabaseUrl: url,
+        serviceRoleKey: serviceKey,
+        finishJob: async (input) => {
+          await finishAndSettle(admin, job.id, workerId, userId, null, input.status, input);
+        },
+        log: (event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "agent-task-worker", ...event })),
+      },
+      { id: job.id, user_id: job.user_id, payload: (job.payload ?? null) as Record<string, unknown> | null },
+    );
     return;
   }
 

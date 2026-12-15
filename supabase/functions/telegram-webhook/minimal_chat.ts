@@ -21,7 +21,7 @@ import type { AgentAnswer, AgentDeps, AgentInput } from "./agent.ts";
 import type { FetchLike } from "./telegram_api.ts";
 import { fingerprintAiRequest } from "../_shared/ai_request_idempotency.ts";
 import { documentFactLine, documentOpeningLine } from "../_shared/document_store.ts";
-import { finishMemoryWrite, keepAlive, memoryBlockForTurn, memoryStore, rememberWhatMatters } from "./minimal_memory.ts";
+import { enqueueMemoryJudgement, finishMemoryWrite, keepAlive, memoryBlockForTurn, memoryStore, rememberWhatMatters } from "./minimal_memory.ts";
 import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
 import { carriesLink, firstLink, pageNote, type PageReading } from "./link_turn.ts";
 import {
@@ -1009,7 +1009,15 @@ export async function askMinimalChat(
           // The block she was handed: a memory that only repeats it came from memory, not from him.
           knownText: memoryBlock,
       });
-      await finishMemoryWrite(judged, input.conversationId);
+      await finishMemoryWrite(judged, input.conversationId, () =>
+        enqueueMemoryJudgement(store, {
+          userId: input.userId,
+          message: input.message,
+          answer: spoken,
+          conversationId: input.conversationId,
+          surface: options.surface ?? null,
+          knownText: memoryBlock,
+        }));
       // And the work opens after the reply is written: a queue that is down costs him nothing he has
       // already read, and a handoff that throws still leaves the answer in place.
       if (handed?.order && workOpen && options.workDoor) {

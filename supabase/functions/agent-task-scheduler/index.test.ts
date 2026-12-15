@@ -44,6 +44,8 @@ Deno.test("a document summary job belongs to the worker, not to the fallback tic
   // summary he asked for was never produced - the chat_work job beside it answered instead, on the
   // generic agent route, with «الرجاء إرسال رابط ملف». The route is the guard against that.
   assertEquals(jobRoute("document_summary"), "worker");
+  // The write a turn could not wait for: the worker asks the model and writes the row.
+  assertEquals(jobRoute("memory_judgement"), "worker");
   assertEquals(jobRoute("chat_work"), "chat_work");
   assertEquals(jobRoute("brain_task"), "brain_task");
   assertEquals(jobRoute("user_task"), "user_task");

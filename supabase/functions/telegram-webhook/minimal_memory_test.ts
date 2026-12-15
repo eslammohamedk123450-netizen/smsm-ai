@@ -5,7 +5,7 @@ import {
   MINIMAL_CHAT_MODEL,
   MINIMAL_CHAT_PERSONA,
 } from "./minimal_chat.ts";
-import { finishMemoryWrite, MEMORY_EXTRACTION_SYSTEM, MEMORY_WRITE_BUDGET_MS, memoryStore } from "./minimal_memory.ts";
+import { enqueueMemoryJudgement, finishMemoryWrite, MEMORY_EXTRACTION_SYSTEM, MEMORY_WRITE_BUDGET_MS, memoryStore } from "./minimal_memory.ts";
 import type { AgentInput } from "./agent.ts";
 
 function input(overrides: Partial<AgentInput> = {}): AgentInput {
@@ -374,4 +374,36 @@ Deno.test("a slow memory write is held by the runtime, never left floating", asy
 Deno.test("a memory write that fails still does not fail the turn", async () => {
   const broken = Promise.reject(new Error("store down"));
   await finishMemoryWrite(broken, "c3");
+});
+
+Deno.test("a slow judgement is written down as a job, not only held", async () => {
+  // The durable half: past the budget the turn writes the question down, so a runtime that drops the
+  // promise costs a retry instead of the memory. The insert is one small row; the model call is the
+  // worker's.
+  const posts: { url: string; body: string }[] = [];
+  const store = memoryStore("https://project.supabase.co", "service", (url: string, init?: RequestInit) => {
+    posts.push({ url, body: typeof init?.body === "string" ? init.body : "" });
+    return Promise.resolve(json([], 201));
+  });
+  const ok = await enqueueMemoryJudgement(store, {
+    userId: "u1",
+    message: "أنا ساكن في طنطا",
+    answer: "تمام",
+    conversationId: "c1",
+    surface: "site",
+    knownText: "- ساكن في طنطا",
+  });
+  assertEquals(ok, true);
+  assertEquals(posts.length, 1);
+  assert(posts[0].url.endsWith("/rest/v1/agent_task_jobs"), posts[0].url);
+  assert(posts[0].body.includes('"job_type":"memory_judgement"'), posts[0].body);
+  assert(posts[0].body.includes('"message":"أنا ساكن في طنطا"'), posts[0].body);
+
+  let queued = 0;
+  const tooSlow = new Promise<void>((resolve) => setTimeout(resolve, MEMORY_WRITE_BUDGET_MS + 200));
+  await finishMemoryWrite(tooSlow, "c1", () => {
+    queued += 1;
+    return Promise.resolve(true);
+  });
+  assertEquals(queued, 1);
 });
