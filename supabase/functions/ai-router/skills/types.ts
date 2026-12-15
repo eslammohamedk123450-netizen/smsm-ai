@@ -52,6 +52,11 @@ export interface SkillResult {
   files?: SkillFile[];
   data?: unknown;
   refused?: string;
+  /** How many things a read actually returned, or null when the answer could not be counted.
+   *  Never zero-by-default: a zero is a claim about the user's data, null says we could not read it. */
+  observed?: number | null;
+  /** The connected account a read ran against, so the row can say whose mailbox or drive answered. */
+  account?: string | null;
 }
 
 export interface LlmMessage {

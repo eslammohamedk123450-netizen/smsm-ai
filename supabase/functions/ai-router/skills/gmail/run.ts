@@ -4,6 +4,7 @@ import { isConnectorApprovalBoundToRequest } from "../../../_shared/connector_ap
 import { GMAIL_READ_SLUGS, GMAIL_WRITE_SLUGS, getGmailSkill } from "./skills.ts";
 import { collectAttachments, collectLabels, draftId, readMessage } from "./shapes.ts";
 import type { GmailContext, GmailResult } from "./types.ts";
+import { countObserved } from "../observed.ts";
 
 const refuse = (text: string, refused: string): GmailResult => ({ ok: false, text, refused });
 const EMAIL = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
@@ -152,7 +153,15 @@ export async function runGmailSkill(id: string, input: Record<string, unknown>, 
     case "gmail.get_draft":
     case "gmail.list_drafts":
     case "gmail.read_thread":
-      return { ok: true, text: `${UNTRUSTED}\n${clip(res.data)}`, data: res.data };
+      // The count and the account, on the row: without them a read leaves {ok, refused, files} and
+      // the number beside it describes documents a mail read never produces.
+      return {
+        ok: true,
+        text: `${UNTRUSTED}\n${clip(res.data)}`,
+        data: res.data,
+        observed: countObserved(res.data),
+        account: res.accountId ?? null,
+      };
     case "gmail.download_attachment":
       return {
         ok: true,

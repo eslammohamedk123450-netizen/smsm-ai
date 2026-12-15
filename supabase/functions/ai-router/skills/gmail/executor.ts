@@ -34,7 +34,9 @@ export function composioGmailExecutor(apiKey: string): Execute {
         }),
       });
       if (!hasExplicitComposioExecutionSuccess(res)) return { ok: false, error: "tool_did_not_confirm_success" };
-      return { ok: true, data: res.data };
+      // The account travels back with the answer: a read row that cannot say which mailbox it
+      // read is a row that cannot prove anything, and on 13 Dec two of them could not.
+      return { ok: true, data: res.data, accountId };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message.slice(0, 120) : "tool_failed" };
     }

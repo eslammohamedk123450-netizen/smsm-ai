@@ -4724,10 +4724,17 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           await supabase.from("tool_execution_logs").insert({
             tool_name: tool,
             args: JSON.stringify(input).slice(0, 8000),
+            // `files` counts the documents a skill produced, and for a read it is always zero -
+            // measured on 16 Dec, the two Gmail read rows from 13 Dec carried nothing else and the
+            // question "did his inbox have anything" could not be answered from them at all. The
+            // observed count and the account the read ran against are the two fields that make a
+            // read row mean something; null is "could not count", never zero.
             result: JSON.stringify({
               ok: skillResult.ok,
               refused: skillResult.refused ?? null,
               files: skillResult.files?.length ?? 0,
+              observed: typeof skillResult.observed === "number" ? skillResult.observed : null,
+              account: typeof skillResult.account === "string" ? skillResult.account : null,
             }).slice(0, 8000),
             status: skillResult.ok ? "success" : "error",
             latency_ms: Date.now() - startedAt,

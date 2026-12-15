@@ -44,7 +44,7 @@ export interface GmailContext {
   /** The signed-in user the turn belongs to. Every call is made for this user only. */
   userId: string;
   /** Runs one Composio tool for that user. */
-  execute: (userId: string, toolSlug: string, args: Record<string, unknown>) => Promise<{ ok: boolean; data?: unknown; error?: string }>;
+  execute: (userId: string, toolSlug: string, args: Record<string, unknown>) => Promise<{ ok: boolean; data?: unknown; error?: string; accountId?: string }>;
   approval?: GmailApproval;
   log?: (event: Record<string, unknown>) => void;
   /** Records a failed tool call where it can be read later, one row per distinct failure. The
@@ -63,4 +63,9 @@ export interface GmailResult {
   refused?: string;
   /** Set when the planner must stop and ask the user before anything else happens. */
   needsUser?: "approve_draft" | "approve_send";
+  /** How many things the read actually returned, or null when the answer could not be counted.
+   *  Never zero-by-default: zero is a claim about the user's mailbox, null says we could not read it. */
+  observed?: number | null;
+  /** The connected account the read ran against, so a row can say whose mailbox answered. */
+  account?: string | null;
 }
