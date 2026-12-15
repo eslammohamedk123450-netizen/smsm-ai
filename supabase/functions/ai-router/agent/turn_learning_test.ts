@@ -45,7 +45,15 @@ const BASE = {
 
 Deno.test("a staged turn writes the account memory and nothing else", async () => {
   const { client, calls } = recordingClient();
-  const result = await learnFromStagedTurn({ ...BASE, supabase: client, surface: "telegram" });
+  // The request carries the fact as well as the ask. A staged turn is a real turn, so it keeps its
+  // account memory write - but the write rule is the same one every surface has: a request alone is
+  // a log line, and this test is about the write surviving the staged path, not about log lines.
+  const result = await learnFromStagedTurn({
+    ...BASE,
+    request: "لخص لي التقرير، أنا بشتغل في شركة سولي",
+    supabase: client,
+    surface: "telegram",
+  });
 
   // The memory write goes to the one account store, not to a per-feature table.
   // The RPC is suly_memory_write now: the five account scopes replaced suly_account_memory_write, and

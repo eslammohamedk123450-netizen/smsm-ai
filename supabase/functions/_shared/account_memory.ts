@@ -339,13 +339,10 @@ export function distillTurnMemory(input: DistillTurnInput): DistilledMemory | nu
   if (request.length < MIN_CONTENT) return null;
   if (containsSensitiveText(request)) return null;
   if (SMALL_TALK.test(request)) return null;
-  // Asking her something, or telling her to do something, is a request: it says nothing about who he
-  // is, and on 15 Dec both were stored as facts about him. It is still a request with an outcome, so
-  // it can end up as a task line below - what it may never be is a fact.
-  const requestOpening = INTERROGATIVE_OPENING.test(request) ||
-    IMPERATIVE_OPENING.test(request) || PLAY_IT_COMMAND.test(request);
-  // A request to find something out - including «فكرني إيه اللي قلتلك عليه امبارح» - is a question
-  // asked of the agent, not a fact about the person, so it is not stored at all.
+
+  // A request to find something out is never a fact about him, and «فكرني» is one of the words that
+  // asks for it: «فكرني إيه اللي قلتلك عليه امبارح» was stored as an importance-5 fact because the
+  // remember door opened before this check. The question has to be refused before the door, not after.
   if (INFORMATION_ASK.test(request)) return null;
 
   if (EXPLICIT_REMEMBER.test(request)) {
@@ -355,33 +352,69 @@ export function distillTurnMemory(input: DistillTurnInput): DistilledMemory | nu
     }
   }
 
-  const isQuestion = /[?؟]\s*$/.test(request);
-  const timeBound = TIME_BOUND.test(request);
-  if (
-    !requestOpening && !isQuestion && FIRST_PERSON.test(request) && request.length <= 400 &&
-    !INFORMATION_ASK.test(request) && (!timeBound || input.spoken === true)
-  ) {
-    const preference = /(?:بحب|بكره|مش\s+بحب|عايز|عاوز|نفسي|أفضل|افضل|i\s+like|i\s+love|i\s+hate|i\s+prefer|i\s+want)/i.test(request);
-    return {
-      content: request,
-      kind: preference ? "preference" : timeBound ? "note" : "fact",
-      importance: timeBound ? 3 : 4,
-      title: null,
-    };
+  const direct = statementAboutPerson(request, input.spoken === true);
+  if (direct) return direct;
+
+  // A message can be a request and a fact at once: «اعملي موقع، أنا بشتغل في شركة سولي». The clause
+  // after the comma is the thing that teaches something, and the request in front of it is no reason
+  // to forget the rest of the sentence.
+  for (const clause of clausesOf(request)) {
+    if (clause === request) continue;
+    const fact = statementAboutPerson(clause, input.spoken === true);
+    if (fact) return fact;
   }
 
-  // A request line is a request with an outcome. Work that ran and returned nothing has no outcome
-  // to record, and a row saying «طلب منّي» with an empty answer behind it reads as a finished turn.
-  if (input.didWork && input.answer.trim().length > 0) {
-    return {
-      content: `طلب منّي: ${clean(request, 300)}`,
-      kind: "task",
-      importance: 3,
-      title: clean(request, 120),
-    };
-  }
-
+  // A request that only restates a command writes nothing. On 15 Dec his ten rows read «طلب منّي:
+  // <his message>» - a transcript of what he asked for, not a fact about him. A memory that is a log
+  // teaches her that he is a list of tasks, which is worse than an empty memory. The thread itself
+  // already carries the requests, in the history the client sends.
   return null;
+}
+
+/**
+ * One clause of a message: a sentence between the punctuation a person actually types.
+ *
+ * The question mark stays on the clause it ended. Splitting it away turned «أنا عايز إيه من الشهر
+ * ده؟» into a statement, and a question became a preference about him - the exact bug the guard
+ * above exists to stop.
+ */
+function clausesOf(request: string): string[] {
+  const parts = request.split(/([.،؛!؟\n]+)/);
+  const clauses: string[] = [];
+  for (let index = 0; index < parts.length; index += 2) {
+    const body = (parts[index] ?? "").replace(/^(?:و|ثم|بعدين)\s+/, "").trim();
+    const punctuation = parts[index + 1] ?? "";
+    const clause = (/[?؟]/.test(punctuation) ? `${body}؟` : body).trim();
+    if (clause.length >= MIN_CONTENT) clauses.push(clause);
+  }
+  return clauses;
+}
+
+/** A durable statement about the person, or null when the words are a question or a command. */
+function statementAboutPerson(text: string, spoken: boolean): DistilledMemory | null {
+  const statement = clean(text, 400);
+  if (statement.length < MIN_CONTENT) return null;
+  if (containsSensitiveText(statement)) return null;
+  if (SMALL_TALK.test(statement)) return null;
+  // Asking her something, or telling her to do something, says nothing about who he is.
+  if (
+    INTERROGATIVE_OPENING.test(statement) || IMPERATIVE_OPENING.test(statement) ||
+    PLAY_IT_COMMAND.test(statement)
+  ) return null;
+  // A request to find something out - including «فكرني إيه اللي قلتلك عليه امبارح» - is a question
+  // asked of the agent, not a fact about the person, so it is not stored at all.
+  if (INFORMATION_ASK.test(statement)) return null;
+  if (/[?؟]\s*$/.test(statement)) return null;
+  if (!FIRST_PERSON.test(statement)) return null;
+  const timeBound = TIME_BOUND.test(statement);
+  if (timeBound && !spoken) return null;
+  const preference = /(?:بحب|بكره|مش\s+بحب|عايز|عاوز|نفسي|أفضل|افضل|i\s+like|i\s+love|i\s+hate|i\s+prefer|i\s+want)/i.test(statement);
+  return {
+    content: statement,
+    kind: preference ? "preference" : timeBound ? "note" : "fact",
+    importance: timeBound ? 3 : 4,
+    title: null,
+  };
 }
 
 /** The source a note carries when the agent kept it because the person asked it to. */

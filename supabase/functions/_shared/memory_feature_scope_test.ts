@@ -124,13 +124,15 @@ Deno.test("a write with no feature says so, rather than leaving the argument to 
 
 Deno.test("the turn memory writes the feature the turn was in, and the read looks for the same one", async () => {
   const { client, calls } = stubSupabase("memory-id");
-  const said = "اعمل شركة تسويق للملابس";
+  // A request alone no longer writes a row, so the sentence carries the fact too: the write this
+  // test is about is the one that stores something about the person, tagged with the feature.
+  const said = "اعمل شركة تسويق للملابس، أنا بشتغل في التسويق";
   await rememberTurn(client, {
     userId: "00000000-0000-4000-8000-000000000001",
     request: said,
     answer: "الشركة بدأت في الأمر ده على: التسويق.",
     surface: "telegram",
-    // The agent turn that sends an order ran a tool, which is what makes it worth a task line.
+    // The agent turn ran a tool; what makes it a row is the fact in it, not the work.
     didWork: true,
     completed: true,
     // Every write names the turn it came from; this test is about the feature tag, not the source.

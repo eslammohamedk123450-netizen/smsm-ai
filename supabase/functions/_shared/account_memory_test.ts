@@ -160,15 +160,18 @@ Deno.test("a turn that did not complete writes no memory row", async () => {
   assertEquals(rows.length, 0, "an unfinished turn must leave the store untouched");
 });
 
-Deno.test("a request line needs an answer behind it", () => {
-  // Work ran, nothing came back: there is no outcome to record, so there is no memory.
+Deno.test("a request that only restates a command is not a memory", () => {
+  // On 15 Dec his ten rows read «طلب منّي: <his message>»: a transcript of what he asked for, not a
+  // fact about him. The thread already carries the request; a memory that is a log teaches her that
+  // he is a list of tasks, which is worse than an empty memory.
   assertEquals(
-    distillTurnMemory({ request: "ابحث في ريبو smsm-ai عن loop guard", answer: "", didWork: true }),
+    distillTurnMemory({ request: "ابحث في ريبو smsm-ai عن loop guard", answer: "لقيت تلات ملفات", didWork: true }),
     null,
   );
-  const line = distillTurnMemory({ request: "ابحث في ريبو smsm-ai عن loop guard", answer: "لقيت تلات ملفات", didWork: true });
-  assert(line, "a request with an answer is still remembered");
-  assert(line!.content.startsWith("طلب منّي"));
+  assertEquals(
+    distillTurnMemory({ request: "اعمل لي ملف فيه ملخص الاجتماع", answer: "تم، الملف جاهز", didWork: true }),
+    null,
+  );
 });
 
 Deno.test("saying the same thing twice is one memory", async () => {
@@ -231,16 +234,17 @@ Deno.test("a question is not turned into a fact about the person", () => {
   assertEquals(asked, null);
 });
 
-Deno.test("a turn that did work leaves one task line", () => {
-  const task = distillTurnMemory({
-    request: "اعمل لي ملف فيه ملخص الاجتماع",
-    answer: "تم، الملف جاهز",
+Deno.test("a message that carries a request and a fact keeps the fact", () => {
+  // The request in front of the fact is no reason to forget the fact: this is the shape most of his
+  // real messages have, a thing he wants and a thing about himself in the same sentence.
+  const fact = distillTurnMemory({
+    request: "اعملي موقع للشركة، أنا بشتغل في شركة سولي",
+    answer: "تمام، هبدأ",
     didWork: true,
   });
-  assert(task);
-  assertEquals(task!.kind, "task");
-  assertEquals(task!.importance, 3);
-  assertEquals(task!.content, "طلب منّي: اعمل لي ملف فيه ملخص الاجتماع");
+  assert(fact, "the clause after the comma is a fact about him");
+  assertEquals(fact!.kind, "fact");
+  assertEquals(fact!.content, "أنا بشتغل في شركة سولي");
 });
 
 Deno.test("a pasted credential is never remembered", () => {
@@ -295,7 +299,7 @@ Deno.test("caller-supplied keys are namespaced and stable", () => {
   assert(memoryKeyFor("tool", "x") !== memoryKeyFor("site", "x"));
 });
 
-Deno.test("a fact about the person and a task line land in different scopes", async () => {
+Deno.test("a fact lands as a person row, and a request alone lands as nothing", async () => {
   const store = fakeStore();
   const scopes: string[] = [];
   const spy = {
@@ -322,7 +326,7 @@ Deno.test("a fact about the person and a task line land in different scopes", as
     completed: true,
   });
   assertEquals(scopes[0], "person");
-  assertEquals(scopes[1], "conversation");
+  assertEquals(scopes.length, 1, "a request with an answer is a log line, not a memory row");
 });
 
 /** A store that can also answer the one question the writer now asks: is this conversation a test's? */
