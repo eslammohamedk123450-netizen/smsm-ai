@@ -16,11 +16,13 @@ const source = await Deno.readTextFile(ROUTER);
 const structured = await Deno.readTextFile(new URL("./structured_output.ts", import.meta.url));
 
 Deno.test("the planner and its repair ask for a JSON object, and nothing else does", () => {
-  // Three now, and each one is named: the planner, its repair, and the reviewer, which returns a
-  // verdict object and was switched to JSON mode after this test was written. A fourth would mean a
-  // prose call was quietly asked for JSON, so the count still has to be exact.
+  // Two now, and each one is named: the repair path and the reviewer, which returns a verdict object.
+  // The planner was the third and is gone from this list on purpose - it speaks native tool calls, and
+  // asking one request for both a tools array and a JSON object is how a provider that accepts one
+  // refuses the other. A third would mean a prose call was quietly asked for JSON, so the count stays
+  // exact; it is two because the planner moved, not because a guard was relaxed.
   const jsonModeCandidates = source.split("jsonMode: true").length - 1;
-  assert(jsonModeCandidates === 3, `expected the planner, its repair and the reviewer to set jsonMode, found ${jsonModeCandidates}`);
+  assert(jsonModeCandidates === 2, `expected the repair and the reviewer to set jsonMode, found ${jsonModeCandidates}`);
   // The planner and its repair share one step key, `agent-loop-planner-${step}`: the repair is the
   // same step asked again, which is why the count is three call sites and two step names.
   assert(source.includes("usageStepKey: `agent-loop-planner-${step}`"), "the planner's step key is gone");
