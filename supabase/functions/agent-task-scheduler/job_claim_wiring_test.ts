@@ -28,9 +28,12 @@ Deno.test("an unread claim and an already-claimed job both stop the run", () => 
 
 Deno.test("every path that produces nothing gives the claim back", () => {
   const releases = (source.match(/releaseAgentJobClaim\(/g) ?? []).length;
+  // Six since the hand-off: a job the worker owns (a document summary, or a chat_work the fallback
+  // tick could not wake the worker for) releases this tick's claim in handJobToWorker, after the
+  // wake, so a worker that claimed it in the meantime keeps it and an unwoken job stays queued.
   assertEquals(
     releases,
-    5,
+    6,
     "a path that produces nothing was added or removed without deciding what happens to the claim",
   );
 });

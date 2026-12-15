@@ -1,5 +1,6 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { readBrainTaskPayload } from "../_shared/brain_task_payload.ts";
+import { handJobToWorker, jobRoute, wakeWorkerForUser } from "./index.ts";
 
 const owner = "123e4567-e89b-42d3-a456-426614174000";
 const other = "123e4567-e89b-42d3-a456-426614174001";
@@ -36,4 +37,66 @@ Deno.test("a company part carries companyPart, which is what the router reads", 
     user_id: owner,
     payload: { user_id: owner, task_id: taskId, objective: "write the marketing part", company_part: true },
   }), { userId: owner, taskId, jobId, objective: "write the marketing part", companyPart: true });
+});
+
+Deno.test("a document summary job belongs to the worker, not to the fallback tick", () => {
+  // On 15 Dec at 20:33 the tick claimed this job, found no handler for it and failed it, so the
+  // summary he asked for was never produced - the chat_work job beside it answered instead, on the
+  // generic agent route, with «الرجاء إرسال رابط ملف». The route is the guard against that.
+  assertEquals(jobRoute("document_summary"), "worker");
+  assertEquals(jobRoute("chat_work"), "chat_work");
+  assertEquals(jobRoute("brain_task"), "brain_task");
+  assertEquals(jobRoute("user_task"), "user_task");
+  assertEquals(jobRoute("mail_check"), "mail_check");
+  assertEquals(jobRoute("something_else"), "unsupported");
+});
+
+Deno.test("the fallback tick wakes the worker with the user's own token", async () => {
+  const calls: { url: string; init: RequestInit }[] = [];
+  const fetchImpl = ((url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    return Promise.resolve(new Response(JSON.stringify({ accepted: true }), { status: 202 }));
+  }) as unknown as typeof fetch;
+  const woken = await wakeWorkerForUser(
+    { supabaseUrl: "https://project.example", accessToken: "user-jwt" },
+    fetchImpl,
+  );
+  assertEquals(woken, true);
+  assertEquals(calls.length, 1);
+  assertEquals(calls[0].url, "https://project.example/functions/v1/agent-task-worker");
+  assertEquals(calls[0].init.method, "POST");
+  assertEquals((calls[0].init.headers as Record<string, string>).Authorization, "Bearer user-jwt");
+});
+
+Deno.test("no user token means no wake and no request", async () => {
+  let called = false;
+  const fetchImpl = (() => {
+    called = true;
+    return Promise.resolve(new Response("{}", { status: 202 }));
+  }) as unknown as typeof fetch;
+  assertEquals(await wakeWorkerForUser({ supabaseUrl: "https://project.example", accessToken: null }, fetchImpl), false);
+  assertEquals(called, false);
+});
+
+Deno.test("a hand-off releases the claim even when the worker cannot be woken", async () => {
+  const rpc: { name: string; args: Record<string, unknown> }[] = [];
+  const ctx = {
+    supabaseUrl: "https://project.example",
+    serviceRoleKey: "service-key",
+    admin: {
+      rpc: (name: string, args: Record<string, unknown>) => {
+        rpc.push({ name, args });
+        return Promise.resolve({ data: true, error: null });
+      },
+    },
+    workerId: "scheduled-batch-1",
+    sessions: { forUser: () => Promise.resolve(null) },
+    botToken: null,
+  } as unknown as Parameters<typeof handJobToWorker>[1];
+  const woken = await handJobToWorker({ id: jobId, user_id: owner }, ctx);
+  assertEquals(woken, false);
+  assertEquals(rpc.length, 1);
+  assertEquals(rpc[0].name, "suly_release_agent_job_claim");
+  assertEquals(rpc[0].args.p_job_id, jobId);
+  assertEquals(rpc[0].args.p_claimed_by, "scheduled-batch-1");
 });

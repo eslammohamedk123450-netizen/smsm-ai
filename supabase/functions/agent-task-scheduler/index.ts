@@ -45,13 +45,83 @@ declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
 type QueueJob = { id: string; user_id: string; task_id?: string | null; job_type: string; payload: Record<string, unknown> | null; attempt_count: number };
 
-interface RunContext {
+export interface RunContext {
   supabaseUrl: string;
   serviceRoleKey: string;
   admin: any;
   workerId: string;
   sessions: SessionProvider;
   botToken: string | null;
+}
+
+/**
+ * Which function owns a queued job, decided in one place and tested by name.
+ *
+ * "worker" is the agent-task-worker's job: it is the only function that opens a document, reads its
+ * pages and calls the summariser with the text. On 15 Dec at 20:33 a file turn was answered
+ * «الرجاء إرسال رابط ملف «كتاب إدارة الأعمال.pdf» لتتمكن من تلخيصه» because this fallback tick ran a
+ * chat_work job itself, through the generic agent route and a free model that had nothing to read.
+ * A second way to run the work is a second answer, so the tick wakes the worker instead.
+ */
+export type JobRoute = "chat_work" | "worker" | "user_task" | "mail_check" | "brain_task" | "unsupported";
+
+export function jobRoute(jobType: string): JobRoute {
+  switch (jobType) {
+    case "chat_work":
+      return "chat_work";
+    case "document_summary":
+      // Owned by the worker. This function only wakes it.
+      return "worker";
+    case "user_task":
+      return "user_task";
+    case "mail_check":
+      return "mail_check";
+    case "brain_task":
+      return "brain_task";
+    default:
+      return "unsupported";
+  }
+}
+
+/**
+ * Wake the worker for one user, with that user's own access token.
+ *
+ * The worker accepts only a real user token: a service key would let this tick wake every account's
+ * work, which is not what a fallback for one queued job may do.
+ */
+export async function wakeWorkerForUser(
+  input: { supabaseUrl: string; accessToken: string | null },
+  fetchImpl: typeof fetch = fetch,
+): Promise<boolean> {
+  const token = input.accessToken;
+  if (!token) return false;
+  try {
+    const response = await fetchImpl(`${input.supabaseUrl}/functions/v1/agent-task-worker`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ scope: "current_user" }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Hand a job back to the worker that owns it: wake it, then release our own claim. */
+export async function handJobToWorker(
+  job: { id: string; user_id: string },
+  ctx: RunContext,
+  fetchImpl: typeof fetch = fetch,
+): Promise<boolean> {
+  const session = await ctx.sessions.forUser(job.user_id, null).catch(() => null);
+  const woken = await wakeWorkerForUser(
+    { supabaseUrl: ctx.supabaseUrl, accessToken: session?.accessToken ?? null },
+    fetchImpl,
+  );
+  // Released after the wake: a worker that claimed it in the meantime keeps it, and an unwoken job
+  // stays queued for the next tick rather than failing as if no handler existed.
+  await releaseAgentJobClaim(ctx.admin, { jobId: job.id, workerId: ctx.workerId });
+  return woken;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -498,7 +568,13 @@ async function processJob(job: QueueJob, ctx: RunContext): Promise<void> {
   }
   if (job.job_type === "chat_work") {
     // The work a plain reply handed off. The worker normally takes it the moment it is opened; this
-    // tick is what carries it when that wake never landed.
+    // tick is what carries it when that wake never landed. It wakes the worker rather than running
+    // the work here, because only the worker knows that a file turn is a document summary.
+    if (await handJobToWorker(job, ctx)) {
+      console.info("chat_work handed to the worker:", job.id);
+      return;
+    }
+    // The wake did not land. He is owed a reply, so the work runs here after all rather than waiting.
     const session = await ctx.sessions.forUser(job.user_id, null);
     const deps = {
       client: ctx.admin,
@@ -528,6 +604,17 @@ async function processJob(job: QueueJob, ctx: RunContext): Promise<void> {
 
   if (job.job_type === "mail_check") {
     await processMailCheck(job, ctx);
+    return;
+  }
+
+  if (jobRoute(job.job_type) === "worker") {
+    // A document summary: the worker opens the file, reads the pages the turn never saw, and
+    // summarises with the chat lane's own model. Not run here, and not failed here either - a failed
+    // row was the whole of 15 Dec 20:33's summary.
+    const woken = await handJobToWorker(job, ctx);
+    if (!woken) {
+      console.error("A document summary job is queued and the worker could not be woken:", job.id);
+    }
     return;
   }
 
