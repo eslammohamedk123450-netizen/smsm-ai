@@ -563,3 +563,15 @@ Deno.test("a negation over different words is a separate fact", async () => {
   }
   assertEquals(rows.length, 2, "two different preferences were merged into one");
 });
+
+Deno.test("a question about him is not a fact about him, on the rule-based writer too", () => {
+  // His own account, 15 Dec 18:10: these two were stored as facts and would have been the first
+  // thing she said when he asked what she remembered. The direct path's judgement was guarded
+  // first and the same words came straight back through this writer on the router path.
+  assertEquals(distillTurnMemory({ request: "أنا ساكن فين", answer: "إنت ساكن في طنطا" }), null);
+  assertEquals(distillTurnMemory({ request: "بقول أنا ساكن فين", answer: "إنت ساكن في طنطا" }), null);
+  // The door that should stay open: a statement still writes a fact.
+  const kept = distillTurnMemory({ request: "أنا ساكن في طنطا", answer: "تمام" });
+  assert(kept, "a statement about him must still be kept");
+  assert(kept.content.includes("طنطا"), kept.content);
+});

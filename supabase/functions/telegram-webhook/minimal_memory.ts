@@ -27,7 +27,7 @@
  */
 
 import { buildMemoryBlock, readMemoryContext } from "../_shared/memory_scopes.ts";
-import { rememberAccountMemory, rememberTurn } from "../_shared/account_memory.ts";
+import { rememberAccountMemory, rememberTurn, restatesTheQuestion } from "../_shared/account_memory.ts";
 import type { FetchLike } from "./telegram_api.ts";
 
 export interface MemoryRpcResult {
@@ -295,24 +295,6 @@ function anchoredIn(message: string, content: string): boolean {
  * something his words did not already carry, so a row made only of the question's own words is
  * dropped when the turn is a question.
  */
-const QUESTION_SHAPE =
-  /[?؟]|(?:^|\s)(?:فين|إيه|ايه|إيش|ايش|مين|امتى|إمتى|ليه|ازاي|إزاي|كام|هل)(?:\s|$)/i;
-
-function bareWords(value: string): string[] {
-  return value
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .map((word) => word.replace(/^ال/, ""))
-    .filter((word) => word.length >= 3);
-}
-
-function restatesTheQuestion(message: string, content: string): boolean {
-  if (!QUESTION_SHAPE.test(message)) return false;
-  const said = new Set(bareWords(message));
-  const claimed = bareWords(content);
-  return claimed.length > 0 && claimed.every((word) => said.has(word));
-}
-
 /** One model call, no tools, low ceiling: what in this turn is worth carrying forward. */
 export async function extractTurnMemories(
   fetchImpl: FetchLike,

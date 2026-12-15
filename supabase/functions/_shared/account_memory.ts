@@ -362,6 +362,33 @@ export interface DistillTurnInput {
  * "مساء الخير" teaches nothing, and a turn that says "أنا ساكن في طنطا" teaches a
  * fact. The person can always add or correct a memory on the site.
  */
+/**
+ * A question whose answer is inside the question is not a statement of fact.
+ *
+ * On 15 Dec, on his own account, «أنا ساكن فين» and «بقول أنا ساكن فين» were written down as facts
+ * about him: they look like a sentence and they ask where he lives. The direct path's judgement was
+ * guarded first, and the same words came straight back through this rule-based writer on the router
+ * path, which is why the guard lives here - one place both paths write through.
+ */
+const QUESTION_SHAPE =
+  /[?؟]|(?:^|\s)(?:فين|إيه|ايه|إيش|ايش|مين|امتى|إمتى|ليه|ازاي|إزاي|كام|هل)(?:\s|$)/i;
+
+function bareWords(value: string): string[] {
+  return String(value ?? "")
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .map((word) => word.replace(/^ال/, ""))
+    .filter((word) => word.length >= 3);
+}
+
+/** True when a memory only repeats the question back, adding nothing he said. */
+export function restatesTheQuestion(message: string, content: string): boolean {
+  if (!QUESTION_SHAPE.test(String(message ?? ""))) return false;
+  const said = new Set(bareWords(message));
+  const claimed = bareWords(content);
+  return claimed.length > 0 && claimed.every((word) => said.has(word));
+}
+
 export function distillTurnMemory(input: DistillTurnInput): DistilledMemory | null {
   const request = clean(input.request, 600);
   if (request.length < MIN_CONTENT) return null;
@@ -375,13 +402,13 @@ export function distillTurnMemory(input: DistillTurnInput): DistilledMemory | nu
 
   if (EXPLICIT_REMEMBER.test(request)) {
     const content = stripRememberCommand(request);
-    if (content.length >= MIN_CONTENT) {
+    if (content.length >= MIN_CONTENT && !restatesTheQuestion(request, content)) {
       return { content: clean(content, MAX_CONTENT), kind: "fact", importance: 5, title: null };
     }
   }
 
   const direct = statementAboutPerson(request, input.spoken === true);
-  if (direct) return direct;
+  if (direct) return restatesTheQuestion(request, direct.content) ? null : direct;
 
   // A message can be a request and a fact at once: «اعملي موقع، أنا بشتغل في شركة سولي». The clause
   // after the comma is the thing that teaches something, and the request in front of it is no reason
@@ -389,7 +416,7 @@ export function distillTurnMemory(input: DistillTurnInput): DistilledMemory | nu
   for (const clause of clausesOf(request)) {
     if (clause === request) continue;
     const fact = statementAboutPerson(clause, input.spoken === true);
-    if (fact) return fact;
+    if (fact && !restatesTheQuestion(request, fact.content)) return fact;
   }
 
   // A request that only restates a command writes nothing. On 15 Dec his ten rows read «طلب منّي:
