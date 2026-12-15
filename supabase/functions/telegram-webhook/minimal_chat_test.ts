@@ -68,6 +68,12 @@ Deno.test("the body is the persona, the conversation, and the measured parameter
   assertEquals(body.messages.filter((message) => message.role === "system").length, 1);
 });
 
+Deno.test("the persona tells her he is a man, so she does not hedge between the two", () => {
+  // Measured on the live model: without this line she writes «إنتي/إنت» and «حبيبي/حبيبتي» to a man.
+  assert(MINIMAL_CHAT_PERSONA.includes("اللي بتكلميه راجل"));
+  assert(MINIMAL_CHAT_PERSONA.includes("خاطبيه بالمذكر"));
+});
+
 Deno.test("history is capped so the prompt cannot grow into the router's problem", () => {
   const history = Array.from({ length: 40 }, (_, index) => ({
     role: (index % 2 === 0 ? "user" : "assistant") as "user" | "assistant",
