@@ -229,6 +229,11 @@ export const copy = {
     network(): string {
       return PRESSURE_ANSWER;
     },
+    // Only reached if a turn with no message behind it ever has to speak. The handler stays silent
+    // for this code; the sentence exists so the table is total, not because he should see it.
+    no_message(): string {
+      return "مفيش رسالة أرد عليها هنا. ابعت تاني.";
+    },
     unknown(): string {
       return PRESSURE_ANSWER;
     },

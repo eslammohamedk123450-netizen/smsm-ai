@@ -254,6 +254,40 @@ function makeHarness(options: {
     },
   });
 
+  /**
+   * A second handler over the same store: what the platform starts when it spins up another instance.
+   * Its in-memory Set of seen updates is empty, which is the whole reason the durable claim exists.
+   */
+  function freshInstance() {
+    const second = createHandler({
+      config,
+      store,
+      telegram: telegram as unknown as TelegramClient,
+      session,
+      fetchImpl,
+      now,
+      logger: () => {},
+      background: (task) => {
+        pending.push(task);
+      },
+      connectorWrite: async () => ({ ok: true as const, result: { toolSlug: "GMAIL_SEND_MESSAGE" } }),
+    });
+    return async (update: Record<string, unknown>): Promise<Response> => {
+      const response = await second(
+        new Request("https://project.supabase.co/functions/v1/telegram-webhook", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Telegram-Bot-Api-Secret-Token": SECRET,
+          },
+          body: JSON.stringify(update),
+        }),
+      );
+      await settle();
+      return response;
+    };
+  }
+
   async function settle(): Promise<void> {
     while (pending.length > 0) {
       const batch = pending.splice(0, pending.length);
@@ -330,6 +364,7 @@ function makeHarness(options: {
     otherCalls,
     connectorWrites,
     webhook,
+    freshInstance,
     completeLink,
     startLinking,
     settle,
@@ -1972,4 +2007,75 @@ Deno.test("a greeting is answered with a greeting, never with a brief", async ()
   const said = harness.telegram.sent.at(-1)?.text ?? "";
   assertEquals(/نشتغل على/.test(said), false, `a brief came back: ${said}`);
   assert(said.includes("حبي"), `the endearment is answered: ${said}`);
+});
+
+// ---------------------------------------------------------------------------
+// Speaking twice, and speaking without being asked
+// ---------------------------------------------------------------------------
+
+Deno.test("the same delivery twice reaches him once", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  const link = (await harness.store.getLink(TELEGRAM_USER_ID))!;
+  const body = {
+    chat_id: CHAT_ID,
+    telegram_user_id: TELEGRAM_USER_ID,
+    user_id: link.userId,
+    conversation_id: "3f0a1e2c-1111-4222-8333-444455556666",
+    text: "أنا سولينا، مساعدتك الشخصية وصاحبتك.",
+    delivery_id: "delivery-1",
+    job_id: "job-1",
+  };
+  const before = harness.telegram.sent.length;
+  const first = await harness.handler(deliverRequest(body, "service-role-key"));
+  const second = await harness.handler(deliverRequest(body, "service-role-key"));
+
+  assertEquals(first.status, 200);
+  assertEquals(second.status, 200);
+  // On 15 Dec at 18:29 the same words went to him thirteen minutes after the first time, with no
+  // message from him in between, because this door had no key at all.
+  assertEquals(harness.telegram.sent.length - before, 1, "the same delivery was sent twice");
+  assertIncludes(JSON.stringify(await second.json()), "duplicate");
+  assertEquals(harness.store.deliveredMessages.length, 1, "the repeat wrote a second row");
+  // The row says what delivered it, so a delivery is never mistaken for a turn again.
+  assertEquals(harness.store.deliveredMessages[0].deliveryId, "delivery-1");
+  assertEquals(harness.store.deliveredMessages[0].jobId, "job-1");
+});
+
+Deno.test("a caller that sends no delivery id is still deduped on its text", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  const link = (await harness.store.getLink(TELEGRAM_USER_ID))!;
+  const body = {
+    chat_id: CHAT_ID,
+    telegram_user_id: TELEGRAM_USER_ID,
+    user_id: link.userId,
+    conversation_id: "3f0a1e2c-1111-4222-8333-444455556666",
+    text: "نفس الكلام بالحرف",
+  };
+  const before = harness.telegram.sent.length;
+  await harness.handler(deliverRequest(body, "service-role-key"));
+  await harness.handler(deliverRequest(body, "service-role-key"));
+  assertEquals(harness.telegram.sent.length - before, 1, "an id-less repeat was sent twice");
+});
+
+Deno.test("a redelivered update is answered once, even by a fresh instance", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  const update = telegramUpdate({ text: "ازيك", updateId: 9101 });
+  await harness.webhook(update);
+  const callsAfterFirst = harness.routerCalls.length;
+  const sentAfterFirst = harness.telegram.sent.length;
+  assertEquals(callsAfterFirst > 0, true, "the first delivery did not answer");
+
+  // The same update again, on an instance that has seen nothing: the Set in the handler is empty,
+  // and only the durable claim can tell this one that the turn already ran.
+  const second = harness.freshInstance();
+  await second(update);
+
+  assertEquals(harness.routerCalls.length, callsAfterFirst, "a redelivery asked the model again");
+  assertEquals(harness.telegram.sent.length, sentAfterFirst, "a redelivery spoke again");
 });

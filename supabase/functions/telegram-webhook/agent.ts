@@ -25,6 +25,7 @@ export type AgentFailureCode =
   | "maintenance"
   | "model"
   | "network"
+  | "no_message"
   | "unknown";
 
 /**
@@ -292,6 +293,23 @@ function readApproval(payload: RouterPayload): ConnectorApprovalEnvelope | null 
   return { tool, preview, request_id: requestId, original_text: originalText };
 }
 
+/**
+ * A turn with no inbound message row.
+ *
+ * The handler stores his message before the turn starts, so this should be unreachable from the
+ * update door - which is exactly why it is checked: a door that forgets the row used to reach the
+ * model and deliver an answer to a question nobody asked.
+ */
+function noInboundMessage(): AgentAnswer {
+  return {
+    ok: false,
+    code: "no_message",
+    routerCode: null,
+    detail: "no inbound message row for this turn",
+    retryable: false,
+  };
+}
+
 export async function askAgent(
   deps: AgentDeps,
   input: AgentInput,
@@ -299,6 +317,14 @@ export async function askAgent(
   // A plain conversational turn is answered by one model call before any of the machinery
   // below runs. Null means the turn was not plain chat, or that call failed: both leave this
   // function doing exactly what it did before.
+  // No inbound message row, no model call. A turn with nothing to answer is not a turn: on 15 Dec a
+  // reply was delivered at 18:29 with no message from him behind it, and nothing in the path asked
+  // whether there was anything to answer.
+  //
+  // This sits at the chat door and not inside askMinimalChat, because a task brief and a mail summary
+  // reach that same function with no message row and they are not answering anybody: they are work
+  // the account asked for. The door that must never speak without a message is this one.
+  if (!input.userMessageId) return noInboundMessage();
   const minimal = await askMinimalChat(deps, input, { surface: "telegram" });
   if (minimal.kind === "answered") return minimal.answer;
   // A picture has no other path: the router cannot see one, and an answer written without looking is
@@ -447,6 +473,8 @@ export async function askAgentStream(
   // The same one-call path askAgent uses: a plain conversational turn is answered whole,
   // before the stream is opened. Null means it did not apply or did not answer, and the
   // stream below then runs exactly as it did before.
+  // The same rule as askAgent, before the direct path or the router can be asked.
+  if (!input.userMessageId) return noInboundMessage();
   const minimal = await askMinimalChat(deps, input, { surface: "telegram" });
   if (minimal.kind === "answered") {
     handlers.onText?.(minimal.answer.ok ? minimal.answer.text : "");

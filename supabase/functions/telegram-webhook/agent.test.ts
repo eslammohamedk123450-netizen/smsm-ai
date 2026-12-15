@@ -99,7 +99,7 @@ Deno.test("a good answer comes back as text", async () => {
       userId: "user-1",
       userEmail: null,
       conversationId: null,
-      userMessageId: null,
+      userMessageId: "22222222-2222-4222-8222-222222222222",
       history: [],
       message: "ازيك",
     },
@@ -126,7 +126,7 @@ Deno.test("the call carries the user's session, never the service role key", asy
       userId: "user-1",
       userEmail: null,
       conversationId: null,
-      userMessageId: null,
+      userMessageId: "22222222-2222-4222-8222-222222222222",
       history: [],
       message: "hi",
     },
@@ -152,7 +152,7 @@ Deno.test("router failures map to codes the bot can explain", async () => {
         userId: "user-1",
         userEmail: null,
         conversationId: null,
-        userMessageId: null,
+        userMessageId: "22222222-2222-4222-8222-222222222222",
         history: [],
         message: "hi",
       },
@@ -175,7 +175,7 @@ Deno.test("a session that cannot be minted is an auth failure, not a crash", asy
       userId: "user-1",
       userEmail: null,
       conversationId: null,
-      userMessageId: null,
+      userMessageId: "22222222-2222-4222-8222-222222222222",
       history: [],
       message: "hi",
     },
@@ -191,7 +191,7 @@ Deno.test("a network failure is retryable", async () => {
       userId: "user-1",
       userEmail: null,
       conversationId: null,
-      userMessageId: null,
+      userMessageId: "22222222-2222-4222-8222-222222222222",
       history: [],
       message: "hi",
     },
@@ -374,4 +374,31 @@ Deno.test("the prompt path is left off the request unless the account is switche
   assertEquals("prompt_mode" in buildAgentBody(base), false);
   assertEquals("prompt_mode" in buildAgentBody({ ...base, promptMode: null }), false);
   assertEquals(buildAgentBody({ ...base, promptMode: "pruned" }).prompt_mode, "pruned");
+});
+
+Deno.test("a turn with no inbound message row never reaches the model", async () => {
+  // On 15 Dec a reply was delivered with no message from him behind it. Nothing in the path asked
+  // whether there was anything to answer; the door to the provider is now shut for that turn.
+  const urls: string[] = [];
+  const answer = await askAgent(
+    deps((url) => {
+      urls.push(String(url));
+      return Promise.resolve(jsonResponse({ response: { choices: [{ message: { content: "x" } }] } }));
+    }),
+    {
+      userId: "user-1",
+      userEmail: null,
+      conversationId: null,
+      userMessageId: null,
+      history: [],
+      message: "ازيك",
+    },
+  );
+  assertEquals(
+    urls.filter((url) => url.includes("chat/completions")).length,
+    0,
+    "the provider was asked with no message to answer",
+  );
+  assertEquals(answer.ok, false);
+  assertEquals((answer as { code?: string }).code, "no_message");
 });

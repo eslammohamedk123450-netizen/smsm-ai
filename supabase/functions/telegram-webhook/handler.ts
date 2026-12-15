@@ -42,6 +42,7 @@ import { extractPdfText } from "../_shared/media_content.ts";
 // under the router's 16,000 per message, and twice what the old inline carried.
 import { documentEnvelope } from "../_shared/document_store.ts";
 import { speakAnswer, wantsVoice } from "./voice_out.ts";
+import { sha256Hex } from "./store.ts";
 import type {
   ChatMessageRow,
   ConnectorApprovalRow,
@@ -639,6 +640,9 @@ export function createHandler(
       log(
         `telegram: agent failed for chat ${chatId}: ${result.code} ${result.detail}`,
       );
+      // A turn with no message behind it is not a failure he should read about: there is nothing to
+      // apologise for and nothing he asked. It is logged and dropped.
+      if (result.code === "no_message") return null;
       const sentence = forDelivery(failureText(result));
       // A stream that broke after text arrived keeps what the person already read, with the
       // failure sentence under it. Losing the partial would be worse, and showing it alone would
@@ -1758,8 +1762,34 @@ export function createHandler(
     }
     const delivered = forDelivery(text);
     if (!delivered.trim()) return json({ ok: false, error: "nothing to deliver" }, 422);
+    const deliveryId = typeof body.delivery_id === "string" && body.delivery_id.trim()
+      ? body.delivery_id.trim()
+      : null;
+    const jobId = typeof body.job_id === "string" && body.job_id.trim() ? body.job_id.trim() : null;
+    // A delivery that has already gone out is not sent again, whatever called it.
+    //
+    // On 15 Dec at 18:29 the same text reached him thirteen minutes after the first time, with no
+    // message from him in between, and this door had no key of any kind: no job id, no delivery id,
+    // no unique row. The key is the caller's delivery id when it sends one, and the chat plus the
+    // exact text when it does not - so a caller that was never taught to send an id is covered too.
+    const textSha = await sha256Hex(delivered);
+    const deliveryKey = deliveryId ? `id:${deliveryId}` : `text:${chatId}:${textSha}`;
+    if (
+      !(await store.claimDelivery({
+        deliveryKey,
+        deliveryId,
+        jobId,
+        chatId,
+        userId,
+        conversationId,
+        textSha256: textSha,
+      }))
+    ) {
+      log(`telegram: refused a repeat delivery ${deliveryKey}`);
+      return json({ ok: true, duplicate: true, delivery_id: deliveryId });
+    }
     if (conversationId) {
-      await store.saveAssistantMessage(conversationId, userId, delivered).catch((error) => {
+      await store.saveAssistantMessage(conversationId, userId, delivered, { deliveryId, jobId }).catch((error) => {
         log(`telegram: delivered but could not store the message: ${(error as Error).message}`);
       });
     }
@@ -1791,6 +1821,13 @@ export function createHandler(
 
     const update = parseUpdate(payload);
     if (!rememberUpdate(update.updateId)) {
+      return json({ ok: true, duplicate: true });
+    }
+    // The Set above only knows what this one instance has seen, and an instance does not live long
+    // enough to remember a redelivery thirteen minutes later. The durable claim is what makes a
+    // redelivery a no-op on any instance, whatever Telegram does.
+    if (!(await store.claimUpdate(update.updateId, update.chatId ?? 0))) {
+      log(`telegram: update ${update.updateId} was already handled`);
       return json({ ok: true, duplicate: true });
     }
     if (update.kind === "unsupported") {

@@ -101,7 +101,33 @@ export interface TelegramStore {
     conversationId: string,
     userId: string,
     content: string,
+    meta?: { deliveryId?: string | null; jobId?: string | null },
   ): Promise<void>;
+  /**
+   * Whether this Telegram update has not been handled yet.
+   *
+   * Durable on purpose: the in-memory Set in the handler lives inside one function instance, so a
+   * redelivery that lands on a fresh instance used to run the whole turn again. The first caller gets
+   * true and the rest get false, on any instance, for as long as the row lives.
+   */
+  claimUpdate(updateId: number, chatId: number): Promise<boolean>;
+  /**
+   * Whether this delivery has not already gone out.
+   *
+   * A job that retries, or anything holding the service token that posts the same text twice, gets
+   * false the second time and does nothing: no row, no message. The key is the caller's delivery id
+   * when it has one, and the chat plus the exact text when it does not, so a caller that was never
+   * taught to send an id is still covered.
+   */
+  claimDelivery(input: {
+    deliveryKey: string;
+    deliveryId?: string | null;
+    jobId?: string | null;
+    chatId: number;
+    userId?: string | null;
+    conversationId?: string | null;
+    textSha256?: string | null;
+  }): Promise<boolean>;
   saveUserMessage(
     conversationId: string,
     userId: string,
@@ -499,6 +525,7 @@ export class SupabaseStore implements TelegramStore {
     conversationId: string,
     userId: string,
     content: string,
+    meta: { deliveryId?: string | null; jobId?: string | null } = {},
   ): Promise<void> {
     await this.request(
       "saveAssistantMessage",
@@ -511,9 +538,74 @@ export class SupabaseStore implements TelegramStore {
           user_id: userId,
           role: "assistant",
           content,
+          // What delivered this row, when it was not a turn. Null on a turn, which is what makes a
+          // delivered row tellable apart from an answer he asked for.
+          delivery_id: meta.deliveryId ?? null,
+          job_id: meta.jobId ?? null,
         }),
       },
     );
+  }
+
+  async claimUpdate(updateId: number, chatId: number): Promise<boolean> {
+    // Fail open on purpose: an update the claim could not record is still a message from him, and
+    // dropping it to protect a dedupe would lose a turn. The Set in the handler still covers the
+    // common case inside one instance.
+    try {
+      const claimed = await this.request<boolean>(
+        "claimUpdate",
+        "/rpc/suly_claim_telegram_update",
+        {
+          method: "POST",
+          headers: { Prefer: "return=representation" },
+          body: JSON.stringify({ p_update_id: updateId, p_chat_id: chatId }),
+        },
+      );
+      return claimed !== false;
+    } catch (error) {
+      console.warn(
+        `telegram: could not claim update ${updateId}, running it anyway:`,
+        (error as Error).message,
+      );
+      return true;
+    }
+  }
+
+  async claimDelivery(input: {
+    deliveryKey: string;
+    deliveryId?: string | null;
+    jobId?: string | null;
+    chatId: number;
+    userId?: string | null;
+    conversationId?: string | null;
+    textSha256?: string | null;
+  }): Promise<boolean> {
+    try {
+      const claimed = await this.request<boolean>(
+        "claimDelivery",
+        "/rpc/suly_claim_telegram_delivery",
+        {
+          method: "POST",
+          headers: { Prefer: "return=representation" },
+          body: JSON.stringify({
+            p_delivery_key: input.deliveryKey,
+            p_delivery_id: input.deliveryId ?? null,
+            p_job_id: input.jobId ?? null,
+            p_chat_id: input.chatId,
+            p_user_id: input.userId ?? null,
+            p_conversation_id: input.conversationId ?? null,
+            p_text_sha256: input.textSha256 ?? null,
+          }),
+        },
+      );
+      return claimed !== false;
+    } catch (error) {
+      console.warn(
+        `telegram: could not claim delivery ${input.deliveryKey}, sending it anyway:`,
+        (error as Error).message,
+      );
+      return true;
+    }
   }
 
   async saveUserMessage(
@@ -609,10 +701,43 @@ export class MemoryStore implements TelegramStore {
   }
 
   /** Delivered job messages, kept so a test can read what the chat would have stored. */
-  readonly deliveredMessages: { conversationId: string; userId: string; content: string }[] = [];
+  readonly deliveredMessages: {
+    conversationId: string;
+    userId: string;
+    content: string;
+    deliveryId?: string | null;
+    jobId?: string | null;
+  }[] = [];
 
-  async saveAssistantMessage(conversationId: string, userId: string, content: string): Promise<void> {
-    this.deliveredMessages.push({ conversationId, userId, content });
+  async saveAssistantMessage(
+    conversationId: string,
+    userId: string,
+    content: string,
+    meta: { deliveryId?: string | null; jobId?: string | null } = {},
+  ): Promise<void> {
+    this.deliveredMessages.push({
+      conversationId,
+      userId,
+      content,
+      deliveryId: meta.deliveryId ?? null,
+      jobId: meta.jobId ?? null,
+    });
+  }
+
+  /** The same two doors, in memory: a test can redeliver an update or repeat a delivery. */
+  readonly claimedUpdates = new Set<number>();
+  readonly claimedDeliveries = new Map<string, number>();
+
+  async claimUpdate(updateId: number, _chatId: number): Promise<boolean> {
+    if (this.claimedUpdates.has(updateId)) return false;
+    this.claimedUpdates.add(updateId);
+    return true;
+  }
+
+  async claimDelivery(input: { deliveryKey: string; chatId: number }): Promise<boolean> {
+    if (this.claimedDeliveries.has(input.deliveryKey)) return false;
+    this.claimedDeliveries.set(input.deliveryKey, Date.now());
+    return true;
   }
 
   /** Stopped writes, as a test sets them up: nothing here touches a database. */
