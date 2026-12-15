@@ -40,7 +40,7 @@ const LIST_INTENT = /(?:ايه|إيه|ايش|محتوى|فيه|فيها|عندي
 const SECRET_WORD = /(?:مفتاح|توكن|باسبورد|باسورد|كلمة\s*السر|(?:^|\s)(?:سر|أسرار|اسرار)(?:\s|$)|api[\s_-]?key|token|secret|credential)/iu;
 const USE_INTENT = /(?:استخدم|استعمل|محتاج|محتاجة|عايز|عاوز|ضيف|حط|سجل|use|add|need)/iu;
 // "I want to add a key" is the ask this answers. "Use my key" and "which key should I get" are not.
-const ADD_INTENT = /(?:أضيف|اضيف|ضيف|أضف|اضف|احفظ|أحفظ|سجل|سجّل|حط|خزن|اربط|اربطلي|add|save|store|provide|give\s+you)/iu;
+const ADD_INTENT = /(?:أضيف|اضيف|ضيف|أضف|اضف|احفظ|أحفظ|سجل|سجّل|حط|خزّن|خزن(?!ة)|اربط|اربطلي|add|save|store|provide|give\s+you)/iu;
 const LINK_ASK = /(?:رابط|لينك|link|url)/iu;
 
 /** What the message is asking about the vault, if anything. */
@@ -123,6 +123,10 @@ export function planVaultChatQuestion(text: string): VaultChatPlan {
     if (!service) return { kind: "ask_service" };
     return { kind: "mint", slotKey: service.slotKey, label: service.label, action: service.action };
   }
+  // A secret named alongside the vault is a question about that secret, never a request to add one.
+  // 15 Dec: «عندي مفتاح OpenAI في الخزنة؟» planned as a mint and the good answer - ask which service,
+  // never for a value - was never reached, because the verb «خزن» matched inside the noun «الخزنة».
+  if (SECRET_WORD.test(value) && VAULT_WORD.test(value)) return { kind: "ask_service" };
   if (VAULT_WORD.test(value)) {
     if (OPEN_INTENT.test(value) && !LIST_INTENT.test(value)) return { kind: "answer", text: WHERE_ANSWER };
     return { kind: "answer", text: "" }; // filled from the vault's metadata by the caller
@@ -159,7 +163,17 @@ const NOT_PROVISIONED_ANSWER = [
  * into the chat; how the link works is answered by the link itself when one is minted.
  */
 export function vaultChatInstruction(): string {
-  return "خزنة الأسرار: للمستخدم خزنة في الإعدادات ← خزنة الأسرار، بتخزن مفاتيح وتوكنات وتستخدمها من غير ما تتقرا. لو سأل عنها ما تقولش إنها مش موجودة، ولو طلب تستخدمي سر، ما تطلبش منه يكتبه في المحادثة: القيمة بتتكتب في رابط إضافة.";
+  // Two rules the wording did not carry, both from live turns on 15 Dec:
+  //   * «هاتلي الباسورد بتاع جوجل» was answered «قولي فين عشان أقدر أساعدك» - an invitation to type
+  //     his Google password into the chat. The old line forbade asking for the secret, and this reply
+  //     asked for its location, so the model satisfied the letter and broke the rule.
+  //   * the same class of reply answered about "the service" without naming the one he named.
+  return [
+    "خزنة الأسرار: للمستخدم خزنة في الإعدادات ← خزنة الأسرار، بتخزن مفاتيح وتوكنات وتستخدمها من غير ما تتقرا. لو سأل عنها ما تقولش إنها مش موجودة.",
+    "ما تطلبش منه يكتبه في المحادثة بأي صيغة، وممنوع تطلبي منه يقول مكانه أو مصدره أو يبعته: لا «اكتب»، ولا «قولي فين»، ولا «ابعتلي». السر محفوظ وما حدش يقدر يقراه تاني - لا هو ولا إنتِ.",
+    "الطريق الصح: رابط إضافة من الخزنة يحفظ فيه القيمة بنفسه وبيشوفها هو لوحده، أو لو عايز باسورد جديد بتتغيّر على الموقع وبيوصله لينك يشوفه.",
+    "واذكري الخدمة اللي هو سمّاها بالاسم (جوجل، جيميل، جيت هاب...) بدل «الخدمة» أو «الحساب».",
+  ].join("\n");
 }
 
 /**
