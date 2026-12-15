@@ -88,40 +88,29 @@ function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-/**
- * A plain answer built from the rows a search returned, used when the model's own text would
- * otherwise deny the search. No invented numbers: it quotes the provider's snippets and links.
- */
-export function composeSearchAnswer(rows: SearchRow[], isArabic: boolean): string {
-  const usable = rows
-    .map((row) => ({ title: text(row.title), url: text(row.url), content: text(row.content), published: text(row.published_date) }))
-    .filter((row) => row.url && (row.title || row.content))
-    .slice(0, 3);
-  if (usable.length === 0) return "";
-  const lines = usable.map((row, index) => {
-    const head = row.title || row.url;
-    const date = row.published ? ` (${row.published})` : "";
-    const snippet = row.content ? ` — ${row.content.slice(0, 220)}` : "";
-    return `${index + 1}. ${head}${date}${snippet}\n${row.url}`;
-  });
-  const intro = isArabic
-    ? "البحث الحي رجع النتائج دي. الرقم النهائي محتاج تأكيد من المصدر لأن الصفحات ممكن تتأخر:"
-    : "The live search returned these results. Confirm the final figure on the source page, since pages can lag:";
-  return `${intro}\n\n${lines.join("\n\n")}`;
-}
+
 
 /**
- * Row 32 of the failure matrix: the join between "rows exist" and "the draft denies the search".
- * The draft is dropped and the answer is written from the rows; when the rows cannot make an answer
- * the draft stays, because replacing it with nothing would leave the person with no reply at all.
- * `replaced` is what the caller records as the turn's failure reason.
+ * The fact for the closing turn when her answer denies a search that did run.
+ *
+ * The composed sentence that used to replace her words is going: it was a template she never saw, and
+ * the rows it was built from are the same rows this line carries. What she gets now is the fact, and
+ * the sentence is hers.
  */
-export function replaceDeniedSearchAnswer(
-  content: string,
-  rows: SearchRow[],
-  isArabic: boolean,
-): { content: string; replaced: boolean } {
-  if (rows.length === 0 || !answerDeniesSearchRan(content)) return { content, replaced: false };
-  const composed = composeSearchAnswer(rows, isArabic);
-  return composed ? { content: composed, replaced: true } : { content, replaced: false };
+export function denialFactFor(rows: ReadonlyArray<{ title?: unknown; url?: unknown; content?: unknown; published?: unknown }>): string {
+  const named = rows
+    .slice(0, 3)
+    .map((row) => {
+      const title = String(row.title ?? "").trim();
+      const url = String(row.url ?? "").trim();
+      const date = String(row.published ?? "").trim();
+      const said = String(row.content ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
+      return [title || url, date ? `(${date})` : "", said].filter(Boolean).join(" ");
+    })
+    .filter(Boolean);
+  if (named.length === 0) return "البحث اشتغل ورجع نتيجة، والإجابة اللي كنت هكتبها قالت إن البحث مش ممكن.";
+  return `البحث اشتغل ورجع ${rows.length} نتيجة، وده اللي فيها: ${named.join(" | ")}`;
+}
+
+ : { content, replaced: false };
 }

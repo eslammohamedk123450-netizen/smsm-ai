@@ -28,11 +28,14 @@ export const PRESSURE_ANSWER = "الطلب ما اتنفذش، ومش هديك �
  * trying; a person who reads "the service is under pressure" learns to stop asking.
  */
 export const FAILURE_SENTENCES: Readonly<Record<string, string>> = {
+  // Seven sentences were deleted from this map on 15 Dec: repeated_tool, max_steps, invalid_decision,
+  // unknown_tool, planner_failed, agent_incomplete and missing_required_input. Each one described our
+  // own loop to the person - «لقيت نفسي بعيد نفس الخطوة من غير ما أتقدّم», «الطلب محتاج المحتوى نفسه
+  // (نص أو ملف) ووصلني من غير محتوى» - and he read two of them at 01:56 for a dollar price and a
+  // picture. The cause is still written to the row, so nothing is lost to us; what changed is that he
+  // now reads the floor sentence instead of a report on our machinery.
+
   // The tool the task needed was not in the surface the turn offered its planner.
-  unknown_tool: "المهمة دي محتاجة أداة مش كانت متاحة في اللحظة دي، فمش هديك جواب من غير ما أنفّذها. تحب أعيد المحاولة؟",
-  invalid_decision: "الطلب ما وصلش لخطوة تنفيذ سليمة، فمش هديك جواب مش مبني على تنفيذ. تحب أعيد المحاولة؟",
-  planner_failed: "ما قدرتش أرتّب خطوات الطلب، فمش هديك جواب من غير تنفيذ. تحب أعيد المحاولة؟",
-  agent_incomplete: "الطلب ما اكتملش، فمش هديك جواب ناقص. تحب أعيد المحاولة؟",
   model_no_response: "مفيش رد جه في الوقت المتاح، فمفيش جواب أقدر أديه. تحب أعيد المحاولة؟",
   model_timeout: "الرد اتأخر أكتر من الوقت المتاح، فمش هبعتلك نص ناقص. تحب أعيد المحاولة؟",
   stream_error: "الرد اتقطع وأنا بكتبه، فمش هبعتلك نص ناقص. تحب أعيد المحاولة؟",
@@ -40,11 +43,8 @@ export const FAILURE_SENTENCES: Readonly<Record<string, string>> = {
   stream_finalize_error: "الرد اتقطع وأنا ببعته، فمش هبعتلك نص ناقص. تحب أعيد المحاولة؟",
   review_rejected: "اللي اتكتب مكنش مبني على حاجة أتأكد منها، فمش هبعته. تحب أعيد المحاولة؟",
   answer_leaked_identifier: "اللي اتكتب كان فيه حاجة من حسابك مش المفروض تظهر، فمش هبعته. تحب أعيد المحاولة؟",
-  repeated_tool: "لقيت نفسي بعيد نفس الخطوة من غير ما أتقدّم، فوقفت. تحب أعيد المحاولة بطريقة تانية؟",
   // A tool that needs the content itself arrived without it. Nothing was attempted, so the person is
   // told what was missing and what to send, instead of reading that the turn went round in a circle.
-  missing_required_input: "الطلب محتاج المحتوى نفسه (نص أو ملف) ووصلني من غير محتوى، فمش هنفّذ حاجة ناقصة. ابعته في رسالة واحدة، تحب أعيد المحاولة؟",
-  max_steps: "الطلب طلع أطول من الخطوات المسموح بيها، فوقفت عند آخر خطوة. تحب أكمّل من مكاني؟",
 };
 
 /**

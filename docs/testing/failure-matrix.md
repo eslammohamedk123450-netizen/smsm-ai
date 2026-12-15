@@ -166,7 +166,7 @@ or saw words nobody pinned. Each one now has a test that was shown to fail with 
   what the screen actually shows; the old row said `stream_incomplete`, and that code is a server-side
   attempt reason the person never reads.
 - **32** — a search that ran and an answer that denies it. The join was inline in `index.ts` and
-  untested; it is now `replaceDeniedSearchAnswer` in `agent/search_answer.ts`, with three cases: a
+  untested; it is now `denialFactFor + the closing turn` in `agent/search_answer.ts`, with three cases: a
   denial is replaced by the rows, a real answer is left alone, and a denial with no usable rows keeps
   the draft rather than leaving an empty reply. Returning `{content, replaced: false}` fails the first.
 - **35 / 36 / 37** — the three stream endings in `sse-transport.ts`, which had no test file at all.

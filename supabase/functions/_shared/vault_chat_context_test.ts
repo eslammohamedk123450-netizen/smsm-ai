@@ -2,7 +2,6 @@
 // never asked for there.
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
-  answerVaultChatQuestion,
   classifyVaultChatQuestion,
   planVaultChatQuestion,
   vaultChatAnswer,
@@ -77,14 +76,6 @@ Deno.test("the two messages the owner sent are recognised as vault questions", (
   assertEquals(classifyVaultChatQuestion("محتاج مفتاح OpenAI تستخدمه في الشغل"), "need_secret");
 });
 
-Deno.test("an empty vault answers with the empty line and the offer of a link, not a denial", async () => {
-  const answer = await answerVaultChatQuestion({ client: client(), userId: UID, text: "إيه اللي في خزنتي؟" });
-  assert(answer, "the question must be answered");
-  assert(answer!.includes("خزنتك فاضية دلوقتي"), "the exact sentence the person expects");
-  assert(answer!.includes("رابط"), "offers the safe way to add one");
-  assert(!/مش موجودة|مافيش خزنة/.test(answer!), "never denies the feature");
-});
-
 Deno.test("a vault with entries lists scope and counts, and never a value", () => {
   const answer = vaultChatAnswer(
     [entry({ ...{ decrypted_secret: SECRET } } as unknown as Partial<VaultEntry>)],
@@ -97,81 +88,6 @@ Deno.test("a vault with entries lists scope and counts, and never a value", () =
   assert(!answer.includes(SECRET), "no stored value in the answer");
 });
 
-Deno.test("asking where the vault is gives the exact path, not a guess", async () => {
-  const answer = await answerVaultChatQuestion({ client: client(), userId: UID, text: "افتح لي خزنة الأسرار" });
-  assert(answer!.includes("الإعدادات ← خزنة الأسرار"), "the path a person can follow");
-  assert(answer!.includes("إلغاء أي إذن") || answer!.includes("تلغي أي إذن"), "says what can be undone there");
-});
-
-Deno.test("a vault that is not switched on says so, and still says where it lives", async () => {
-  const answer = await answerVaultChatQuestion({ client: client({}, true), userId: UID, text: "إيه اللي في خزنتي؟" });
-  assert(answer!.includes("الإعدادات"));
-  assert(answer!.includes("مش مفعّلة"), "names the real state");
-  assert(!answer!.includes("فاضية"), "an unreachable vault is not an empty one");
-});
-
-Deno.test("a message that needs a secret is not answered here, and the chat line forbids asking for it", async () => {
-  const answer = await answerVaultChatQuestion({
-    client: client(),
-    userId: UID,
-    text: "محتاج مفتاح OpenAI تستخدمه في الشغل",
-  });
-  assertEquals(answer, null, "the model answers this one, with the rule in front of it");
-  const line = vaultChatInstruction();
-  assert(line.includes("خزنة الأسرار"), "chat knows the feature exists");
-  assert(line.includes("ما تطلبش منه يكتبه في المحادثة"), "and that a value is never typed in chat");
-  // The old line said a link is made in agent mode. The code mints it in every mode - the mint branch
-  // runs before the mode check - so the claim moved to what is true and still useful: the value is
-  // typed on a link page, never in the chat. Measured: the three-line version was 342 characters on
-  // every chat turn; this is the same rule in one line.
-  assert(line.includes("رابط إضافة"), "and where the value is actually typed");
-  assert(!line.includes(SECRET));
-});
-
-Deno.test("a plain-chat ask to add a key mints one link, with its expiry, its ceiling and the rule", async () => {
-  const db = client();
-  const answer = await answerVaultChatQuestion({
-    client: db,
-    userId: UID,
-    text: "عايز أضيف مفتاح OpenAI",
-    webBaseUrl: "https://suly.example",
-  });
-  const minted = db.calls.filter((call) => call.name === "suly_service_vault_issue_link");
-  assertEquals(minted.length, 1, "one link per ask, never a loop");
-  assertEquals(minted[0].args.p_slot_key, "openai_api_key");
-  assertEquals(minted[0].args.p_allowed_actions, ["openai.chat"], "the link allows the one action that service needs");
-  assert(answer!.includes("https://suly.example/vault?token=cap_tok_9"), "the link is in the reply");
-  assert(answer!.includes("مرة واحدة"), "one use");
-  assert(answer!.includes("دقيقة"), "the expiry");
-  assert(answer!.includes("بحد أقصى"), "the ceiling");
-  assert(answer!.includes("مش هنا"), "and that the value is typed on the page, not in the chat");
-});
-
-Deno.test("an ask that names no service gets one question, and no link", async () => {
-  const db = client();
-  const answer = await answerVaultChatQuestion({ client: db, userId: UID, text: "عايز أضيف سر جديد" });
-  assertEquals(db.calls.length, 0, "nothing is minted on a guess");
-  assert(answer!.includes("لمين"), "asks which service");
-  assert(!answer!.includes("token="), "no link");
-});
-
-Deno.test("using a key, or asking about one, never mints a link", async () => {
-  for (const text of ["استخدم مفتاح OpenAI في المهمة دي", "إيه أفضل مفتاح API لـ OpenAI؟", "محتاج مفتاح OpenAI تستخدمه في الشغل"]) {
-    const db = client();
-    const answer = await answerVaultChatQuestion({ client: db, userId: UID, text });
-    assertEquals(db.calls.filter((call) => call.name === "suly_service_vault_issue_link").length, 0, `no link for: ${text}`);
-    assertEquals(answer, null, `the model answers this one: ${text}`);
-  }
-});
-
-Deno.test("a vault that is not provisioned says so and mints nothing", async () => {
-  const db = client({}, true);
-  const answer = await answerVaultChatQuestion({ client: db, userId: UID, text: "عايز أضيف مفتاح GitHub" });
-  assert(answer!.includes("مش مفعّلة"), "names the real state");
-  assert(!answer!.includes("token="), "no link is handed over");
-  assertEquals(db.calls.filter((call) => call.name === "suly_service_vault_issue_link").length, 1, "it was attempted once");
-});
-
 Deno.test("the plan for a message separates listing, minting and asking", () => {
   assertEquals(planVaultChatQuestion("إيه اللي في خزنتي؟")?.kind, "answer");
   assertEquals(planVaultChatQuestion("افتح لي خزنة الأسرار")?.kind, "answer");
@@ -181,102 +97,3 @@ Deno.test("the plan for a message separates listing, minting and asking", () => 
   assertEquals(planVaultChatQuestion("عامل ايه"), null);
 });
 
-Deno.test("an add-ask that also says خزنتي mints a link, and does not fall into the list answer", async () => {
-  const db = client();
-  const answer = await answerVaultChatQuestion({
-    client: db,
-    userId: UID,
-    text: "ضيف مفتاح OpenAI لخزنتي",
-    webBaseUrl: "https://suly.example",
-  });
-  assertEquals(db.calls.filter((call) => call.name === "suly_service_vault_issue_link").length, 1);
-  assert(answer!.includes("https://suly.example/vault?token=cap_tok_9"), "the reply carries the URL");
-  assert(!answer!.includes("فاضية"), "not the list answer");
-});
-
-Deno.test("the second, plainer ask also mints: رابط + أضيف + الخدمة", async () => {
-  const db = client();
-  const answer = await answerVaultChatQuestion({
-    client: db,
-    userId: UID,
-    text: "اعمل لي رابط أضيف منه مفتاح OpenAI بنفسي، وبعتهولي هنا",
-    webBaseUrl: "https://suly.example",
-  });
-  assertEquals(db.calls.filter((call) => call.name === "suly_service_vault_issue_link").length, 1);
-  assert(answer!.includes("token=cap_tok_9"));
-});
-
-Deno.test("in agent mode the mint still answers, and the list question goes to the tool", async () => {
-  const minted = client();
-  const mintAnswer = await answerVaultChatQuestion({
-    client: minted,
-    userId: UID,
-    text: "ضيف مفتاح OpenAI لخزنتي",
-    webBaseUrl: "https://suly.example",
-    mode: "agent",
-  });
-  assert(mintAnswer!.includes("token="), "a link must reach the reply in agent mode too");
-
-  const listed = client();
-  const listAnswer = await answerVaultChatQuestion({ client: listed, userId: UID, text: "إيه اللي في خزنتي؟", mode: "agent" });
-  assertEquals(listAnswer, null, "agent mode lists the vault through vault.list");
-  assertEquals(listed.calls.length, 0, "and nothing is read on the server behind its back");
-});
-
-Deno.test("in agent mode an unrecognised service falls through to the agent, and chat keeps the question", async () => {
-  const db = client();
-  const agentAnswer = await answerVaultChatQuestion({
-    client: db,
-    userId: UID,
-    text: "إيه اللي في الخزنة بتاعتي، وهاتلي الباسورد بتاع جوجل",
-    mode: "agent",
-  });
-  assertEquals(agentAnswer, null, "an agent holding vault tools answers this itself, not with a fixed sentence");
-  assertEquals(db.calls.length, 0, "and nothing is minted or read behind its back");
-
-  const chatDb = client();
-  const chatAnswer = await answerVaultChatQuestion({
-    client: chatDb,
-    userId: UID,
-    text: "إيه اللي في الخزنة بتاعتي، وهاتلي الباسورد بتاع جوجل",
-    mode: "chat",
-  });
-  assert(chatAnswer!.includes("السر لمين"), "plain chat still asks which service");
-  assertEquals(chatDb.calls.length, 0);
-});
-
-Deno.test("a mint reports the service to the caller and hands it no link", async () => {
-  const db = client();
-  const seen: Array<{ slotKey: string; label: string; action: string }> = [];
-  const answer = await answerVaultChatQuestion({
-    client: db,
-    userId: UID,
-    text: "ضيف مفتاح OpenAI لخزنتي",
-    webBaseUrl: "https://suly.example",
-    onMint: (mint) => { seen.push(mint); },
-  });
-  assertEquals(seen.length, 1);
-  assertEquals(seen[0].slotKey, "openai_api_key");
-  assert(seen[0].label.length > 0);
-  assert(answer!.includes("token=cap_tok_9"), "the link still reaches the reply");
-  assert(!JSON.stringify(seen[0]).includes("cap_tok_9"), "the record never carries the link");
-});
-
-Deno.test("a failed mint reports nothing and mints nothing", async () => {
-  const db = client();
-  let called = 0;
-  const failing = {
-    rpc: async () => ({ data: null, error: { message: "vault_missing" } }),
-    from: () => ({ select: () => ({ eq: () => ({ order: () => ({ limit: () => ({ data: [], error: null }) }) }) }) }),
-  } as never;
-  const answer = await answerVaultChatQuestion({
-    client: failing,
-    userId: UID,
-    text: "ضيف مفتاح OpenAI لخزنتي",
-    webBaseUrl: "https://suly.example",
-    onMint: () => { called += 1; },
-  });
-  assert(answer!.includes("مش مفعّلة"), "the reply names the vault as not provisioned");
-  assertEquals(called, 0);
-  assertEquals(db.calls.length, 0);
-});

@@ -303,9 +303,13 @@ Deno.test("a failure sentence says what happened and offers the retry", async ()
     assert(!sentence.includes("الخدمة"), `${code} still speaks about the service: ${sentence}`);
     assert(/تحب أعيد المحاولة|تحب أكمّل/.test(sentence), `${code} does not offer the retry: ${sentence}`);
   }
-  // The cause he actually hit names what happened: the tool was not there to run.
-  const unknown = failureSentenceFor("unknown_tool");
-  assert(unknown.includes("أداة"), unknown);
+  // The cause is recorded in the row, not spoken to him. Seven codes lost their own sentences on
+  // 15 Dec - unknown_tool, repeated_tool, max_steps, invalid_decision, planner_failed,
+  // agent_incomplete, missing_required_input - because each one described our loop to the person.
+  // What he reads for any of them is the floor sentence, which is true and offers the retry.
+  for (const code of ["unknown_tool", "repeated_tool", "max_steps", "invalid_decision", "planner_failed", "agent_incomplete", "missing_required_input"]) {
+    assertEquals(failureSentenceFor(code), generic, `${code} still has a sentence of its own`);
+  }
   assertEquals(failureSentenceFor("a_code_nobody_defined"), generic);
 });
 

@@ -109,4 +109,3 @@ export function buildSulyIdentityContext(
 // it - what is gone is the code that put it in front of a person without a model in between.
 
 export const IDENTITY_ANSWER_TEXT = IDENTITY_ANSWER;
-export const INACTIVE_UNKNOWN_ANSWER = "لا أملك معلومات حول ذلك.";

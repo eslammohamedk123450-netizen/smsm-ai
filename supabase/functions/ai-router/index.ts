@@ -21,7 +21,7 @@ import { loadAgentPersona, loadGoalsForPrompt } from "../_shared/goals.ts";
 import { buildGoalsLine, buildGoalsPrompt, buildPersonaPrompt } from "../_shared/goals_context.ts";
 import { loadSkillCostGate } from "../_shared/skill_cost_gate.ts";
 import { buildDeliveryDirective } from "../_shared/file_and_link_intent.ts";
-import { answerVaultChatQuestion, vaultChatInstruction } from "../_shared/vault_chat_context.ts";
+import { vaultChatInstruction, vaultFactsFor, vaultLinkReplyIfAsked } from "../_shared/vault_chat_context.ts";
 import { buildEgyptGrounding, detectEgyptIntent, type EgyptGrounding } from "../_shared/egypt_grounding.ts";
 import { buildLearnedSkillsContext, extractExplicitSkillLearningRequest, makeSkillTitle, searchLearnedSkills, storeLearnedSkillCandidate } from "../_shared/learned_skills.ts";
 import { normalizeFeatureKey } from "../_shared/prompt_keys.ts";
@@ -1904,6 +1904,10 @@ async function handleRequest(req: Request): Promise<Response> {
   // The vault, in plain chat too. A person asking about his own vault is asking about a fact the
   // server holds, so it is answered here from metadata rather than by a model that has never heard
   // of the feature. Agent mode keeps the tool path: there the agent lists it and shows its steps.
+  // The vault's own facts, when this turn is a question about what he holds. Filled below, where the
+  // vault block already reads that state, and joined to the context blocks further down: the facts go
+  // into the prompt as fact, and the sentence that uses them is the model's.
+  let vaultFactsBlock: string | null = null;
   if (!internalBrainCall && trustedAttachments.length === 0) {
     // A link is the one write this path can make, so it is the one thing here that leaves a record.
     // The row names the service and says a link was issued; the link itself is never written to a
@@ -1952,17 +1956,19 @@ async function handleRequest(req: Request): Promise<Response> {
         console.error("Could not record the vault link step:", err instanceof Error ? err.message : String(err));
       }
     };
-    const vaultAnswer = await answerVaultChatQuestion({
+    const vaultAnswer = await vaultLinkReplyIfAsked({
       client: supabase,
       userId: user.id,
       text: latestUserMessage,
-      mode: executionMode === "agent" ? "agent" : "chat",
       onMint: recordVaultLinkStep,
     });
     // A link for a secret is the one write this path can make: the person asked for it, it is his
     // own account, it expires, and it reveals nothing. It is answered in every mode, because a
     // reply that describes a link instead of carrying one is a link the person cannot use.
     if (vaultAnswer) return respondDeterministically(vaultAnswer, { billing: null }, "vault_chat");
+    // No link to hand back, so the turn is a question about what he holds: the facts go in the prompt
+    // and the answer is written from them rather than composed by a word list.
+    vaultFactsBlock = await vaultFactsFor(supabase, user.id, latestUserMessage);
   }
 
   // The quick-reply cache is gone: an exact-string match is the purest form of deciding what a message
@@ -2998,6 +3004,7 @@ async function handleRequest(req: Request): Promise<Response> {
       featureSystemContext,
       inviteSystemContext,
       voiceContextBlock,
+      vaultFactsBlock,
     ]).filter((block): block is string => typeof block === "string" && block.length > 0);
   if (contextBlocks.length > 0) {
     const context = contextBlocks.join("\n\n");
