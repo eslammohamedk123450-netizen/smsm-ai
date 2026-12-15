@@ -7,7 +7,11 @@
 import { assert } from "jsr:@std/assert";
 import { MEDIA_SKILLS } from "../skills/families/media.ts";
 
+// The 13 Dec seed is applied, so its row will never run again: the bounded rule lives in its own
+// migration, and a test that read the applied file would be proving a fix that never reached a
+// database. The seed is still read, to pin what actually ran.
 const seed = await Deno.readTextFile(new URL("../../../migrations/20261213221000_memory_seed.sql", import.meta.url));
+const ruleMigration = await Deno.readTextFile(new URL("../../../migrations/20261215070000_clear_request_rule_is_a_migration.sql", import.meta.url));
 
 const imageTool = MEDIA_SKILLS.find((skill) => skill.id === "media.image_generate");
 if (!imageTool) throw new Error("media.image_generate is gone");
@@ -25,7 +29,10 @@ Deno.test("the image tool's one required field asks for the subject, not for det
 });
 
 Deno.test("the no-invention rule governs claims, and says so", () => {
-  const line = seed.split("\n").find((row) => row.includes("مفيش بينات وهمية"));
+  const applied = seed.split("\n").find((row) => row.includes("مفيش بينات وهمية"));
+  assert(applied, "the applied seed lost its no-invention line");
+  assert(!applied!.includes("مش عن الطلبات"), "the applied seed was edited; an applied migration does not run again");
+  const line = ruleMigration.split("\n").find((row) => row.includes("مفيش بينات وهمية") && row.includes("مش عن الطلبات"));
   assert(line, "the no-invention boundary line is gone from the seed");
   // His rule stays: no fact without a source.
   assert(line!.includes("مش متسجلة"), "the rule no longer names unsourced facts");
