@@ -5,7 +5,7 @@ import {
   MINIMAL_CHAT_MODEL,
   MINIMAL_CHAT_PERSONA,
 } from "./minimal_chat.ts";
-import { MEMORY_EXTRACTION_SYSTEM, memoryStore } from "./minimal_memory.ts";
+import { finishMemoryWrite, MEMORY_EXTRACTION_SYSTEM, MEMORY_WRITE_BUDGET_MS, memoryStore } from "./minimal_memory.ts";
 import type { AgentInput } from "./agent.ts";
 
 function input(overrides: Partial<AgentInput> = {}): AgentInput {
@@ -345,4 +345,33 @@ Deno.test("a fact he states inside a question is still kept", async () => {
   await new Promise((resolve) => setTimeout(resolve, 0));
   const writes = calls.filter((call) => call.url.includes("/rpc/suly_memory_write"));
   assertEquals(writes.length, 1, "the preference he stated is kept");
+});
+
+Deno.test("a slow memory write is held by the runtime, never left floating", async () => {
+  // The failure measured on 15 Dec: the same fact stored when the judgement took 83ms and vanished
+  // when it took 1138ms, because the write was a bare promise that died with the response.
+  const held: Promise<unknown>[] = [];
+  (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime = {
+    waitUntil: (p: Promise<unknown>) => {
+      held.push(p);
+    },
+  };
+  try {
+    const slow = new Promise<void>((resolve) => setTimeout(resolve, 50));
+    await finishMemoryWrite(slow, "c1");
+    // Inside the budget the turn waited for it and there was nothing left to hand over.
+    assertEquals(held.length, 0);
+
+    const tooSlow = new Promise<void>((resolve) => setTimeout(resolve, MEMORY_WRITE_BUDGET_MS + 200));
+    await finishMemoryWrite(tooSlow, "c2");
+    assertEquals(held.length, 1, "a write past the budget is handed to the runtime");
+    await held[0];
+  } finally {
+    delete (globalThis as { EdgeRuntime?: unknown }).EdgeRuntime;
+  }
+});
+
+Deno.test("a memory write that fails still does not fail the turn", async () => {
+  const broken = Promise.reject(new Error("store down"));
+  await finishMemoryWrite(broken, "c3");
 });
