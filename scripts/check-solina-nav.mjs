@@ -60,6 +60,7 @@ if (/<nav id="nav"/.test(canon)) fail(`canonical page ${CANON} still carries the
 // What the drawer must say, in the order the reader reaches it: the four destinations first, then
 // the rest of the product.
 const DRAWER = [
+  ['/chat/', 'محادثة'],
   ['/connections/', 'الاتصالات'],
   ['/skills/', 'المهارات'],
   ['/memory/', 'ذاكرة سولينا'],

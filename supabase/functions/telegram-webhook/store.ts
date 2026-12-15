@@ -406,9 +406,33 @@ export class SupabaseStore implements TelegramStore {
    * door used to start a second transcript.
    */
   async findAccountConversation(userId: string): Promise<string | null> {
+    // One rule, one place. suly_account_conversation owns "the account's conversation" and the site
+    // chat door calls the same function, so a new door cannot join a different thread than this one.
+    try {
+      const viaFunction = await this.request<string | null>(
+        "findAccountConversation",
+        "/rpc/suly_account_conversation",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ p_user_id: userId }),
+        },
+      );
+      if (viaFunction === null || typeof viaFunction === "string") return viaFunction;
+    } catch (error) {
+      // Before the migration reaches an environment the function is absent; the query below is the
+      // same rule and keeps the bot working until it lands.
+      // Any store failure falls through to the query below: a turn must not die because a read
+      // failed, which is the rule the rest of this file follows. Only a non-store error propagates.
+      if (!(error instanceof StoreError)) throw error;
+    }
+
     const rows = await this.request<Record<string, unknown>[]>(
       "findAccountConversation",
-      `/suly_conversations?user_id=eq.${encodeURIComponent(userId)}&select=id,title,is_test,created_at&order=created_at.desc&limit=50`,
+      // Filtered in the query, not in the loop: fifty harness conversations above the newest real one
+      // must not make this answer null while the function answers the real thread. A NULL title is
+      // kept, which is what the old loop did with String(null).
+      `/suly_conversations?user_id=eq.${encodeURIComponent(userId)}&select=id,title,is_test,created_at&is_test=not.is.true&or=(title.is.null,title.not.ilike.*harness*)&order=created_at.desc&limit=50`,
     );
     for (const row of rows ?? []) {
       if (row.is_test === true) continue;

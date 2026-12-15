@@ -76,7 +76,11 @@ Deno.test("both surfaces take the same guard", async () => {
   const channel = await Deno.readTextFile(new URL("telegram-webhook/handler.ts", root));
   assert(router.includes("finalizeReply("), "the router does not pass through the shared exit");
   assert(exit.includes("keepGreetingWarm("), "the shared exit does not take the greeting guard");
-  assert(channel.includes("keepGreetingWarm("), "the channel does not take the greeting guard");
+  // The channel used to call keepGreetingWarm itself. It now calls the shared exit, so the assertion
+  // follows the call instead of the file: what must be true is that the bot reaches the same guards,
+  // not that it spells the same import. Bypassing that call turns the channel's own tests red, which
+  // is the behaviour this line is a proxy for.
+  assert(channel.includes("finalizeReply("), "the channel does not pass through the shared exit");
 });
 
 Deno.test("every variant is warm, answers his endearment, and the two differ", () => {
