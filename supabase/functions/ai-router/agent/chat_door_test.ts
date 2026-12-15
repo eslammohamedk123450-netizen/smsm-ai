@@ -1,0 +1,128 @@
+// agent/chat_door_test.ts
+//
+// The door in chat, tested with decision objects exactly as the loop speaks them. The transport that
+// writes those decisions is not this file's concern: when it moves from a JSON protocol to native tool
+// parameters, these tests do not change.
+
+import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { CHAT_DOOR_MAX_STEPS, CHAT_DOOR_TOOL, runChatDoorTurn } from "./chat_door.ts";
+import type { AgentDecision, AgentMessage, AgentTool } from "./orchestrator.ts";
+
+const messages: AgentMessage[] = [{ role: "user", content: "اقرا آخر إيميل جالي" }];
+
+/** A planner that reads a script, and records what it was offered on each step. */
+function scripted(decisions: AgentDecision[], seen: AgentTool[][] = []) {
+  return async (_messages: AgentMessage[], tools: AgentTool[]): Promise<AgentDecision> => {
+    seen.push([...tools]);
+    const next = decisions.shift();
+    if (!next) return { action: "respond", answer: "خلصت" };
+    return next;
+  };
+}
+
+Deno.test("a chat turn that answers straight away carries the door and nothing else", async () => {
+  const seen: AgentTool[][] = [];
+  const result = await runChatDoorTurn({
+    messages,
+    text: "صباح الخير",
+    plan: scripted([{ action: "respond", answer: "صباح النور" }], seen),
+    run: async () => {
+      throw new Error("nothing should run");
+    },
+  });
+  assertEquals(result.answer, "صباح النور");
+  assertEquals(result.fallback, false);
+  assertEquals(result.steps, 1);
+  assertEquals(seen[0].map((tool) => tool.name), [CHAT_DOOR_TOOL]);
+});
+
+Deno.test("opening a family permits a tool and never requires one: she may look and then answer", async () => {
+  const seen: AgentTool[][] = [];
+  let ran = 0;
+  const result = await runChatDoorTurn({
+    messages,
+    text: "عندي إيميلات كتير؟",
+    plan: scripted([
+      { action: "tool", tool: CHAT_DOOR_TOOL, input: { family: "gmail" } },
+      { action: "respond", answer: "أيوه، عندك إيميلات، وأقدر أقراها لو عايز" },
+    ], seen),
+    run: async () => {
+      ran += 1;
+      return {};
+    },
+  });
+  assertEquals(result.answer.includes("أقدر أقراها"), true, "the answer after a door call was lost");
+  assertEquals(result.opened, ["gmail"]);
+  assertEquals(ran, 0, "the door ran something");
+  assertEquals(result.steps, 2);
+  // Step 1 is the only step that carries a family's tools, and it carries that family's only.
+  assertEquals(seen[1].some((tool) => tool.name === "gmail.search"), true);
+  assertEquals(seen[1].some((tool) => tool.name === "calendar.list_events"), false);
+});
+
+Deno.test("open, call, answer: the shape of a chat turn that does work", async () => {
+  const seen: AgentTool[][] = [];
+  const calls: string[] = [];
+  const result = await runChatDoorTurn({
+    messages,
+    text: "اقرا آخر إيميل جالي",
+    plan: scripted([
+      { action: "tool", tool: CHAT_DOOR_TOOL, input: { family: "gmail" } },
+      { action: "tool", tool: "gmail.search", input: { query: "آخر إيميل" } },
+      { action: "respond", answer: "آخر إيميل من البنك" },
+    ], seen),
+    run: async (tool) => {
+      calls.push(tool);
+      return { messages: [{ subject: "البنك" }] };
+    },
+  });
+  assertEquals(calls, ["gmail.search"]);
+  assertEquals(result.answer, "آخر إيميل من البنك");
+  assertEquals(result.steps, 3);
+  assertEquals(CHAT_DOOR_MAX_STEPS, 3, "the useful shape needs three steps");
+});
+
+Deno.test("a family that does not exist is named back, and the turn still answers", async () => {
+  const seen: AgentTool[][] = [];
+  const result = await runChatDoorTurn({
+    messages,
+    text: "شوف حاجة",
+    plan: scripted([
+      { action: "tool", tool: CHAT_DOOR_TOOL, input: { family: "payroll" } },
+      { action: "respond", answer: "مفيش عندي حاجة اسمها كده" },
+    ], seen),
+    run: async () => ({}),
+  });
+  assertEquals(result.opened, []);
+  assertEquals(result.answer, "مفيش عندي حاجة اسمها كده");
+  assertEquals(result.fallback, false);
+  // The surface after a refusal is the one it had: the door and nothing else.
+  assertEquals(seen[1].map((tool) => tool.name), [CHAT_DOOR_TOOL]);
+});
+
+Deno.test("a chat turn that never reaches an answer hands the turn back instead of losing it", async () => {
+  const result = await runChatDoorTurn({
+    messages,
+    text: "اقرا آخر إيميل جالي",
+    plan: async () => ({ action: "tool", tool: "gmail.search", input: {} }),
+    run: async () => ({}),
+  });
+  assertEquals(result.fallback, true);
+  assertEquals(result.answer, "");
+});
+
+Deno.test("a door that throws is a fallback, never a broken message", async () => {
+  const result = await runChatDoorTurn({
+    messages,
+    text: "صباح الخير",
+    plan: async () => {
+      throw new Error("planner down");
+    },
+    run: async () => ({}),
+  });
+  assertEquals(result.fallback, true);
+  // The loop owns the failure's name, not the thrown message: a planner that cannot be reached is an
+  // invalid decision to the loop, and the caller falls back to the path it had.
+  assertEquals(typeof result.reason, "string");
+  assertEquals(result.reason !== "", true);
+});
