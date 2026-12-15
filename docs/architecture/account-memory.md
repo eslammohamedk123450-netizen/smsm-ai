@@ -153,3 +153,25 @@ row is a fact rather than a sentence.
 
 The general shape is worth remembering: two writers over one turn, and a placeholder that both of them
 can see, produce either a duplicate or a silent loss depending on which one looks first.
+
+## When an order has to satisfy two rules at once, one of the two things is not what it looks like
+
+The stamp has to be consumed before anything is compared, or the turn's own sentence swallows the
+facts inside it. The comparison has to run before the stamp is settled, or a fact the account already
+has becomes a second row. Both were measured live within an hour of each other, on 15 Dec, and each
+fix broke the other.
+
+No ordering satisfies both, because the stamp was doing two jobs: it was a placeholder that had to be
+written early, and it was a row the comparison could see. The thing that breaks the circle is deciding
+what the row is for, not finding a better order: the comparison now ignores any row whose content is
+exactly the message the turn sent, so the stamp stops being evidence of anything and the order stops
+mattering. The same reasoning is why a produced document is a pointer in `source_ref` rather than a copy
+of the text - a row that is two things at once will always need an ordering that cannot exist.
+
+## The vocabulary decides the key, the model's word never does
+
+Measured on 15 Dec: the same city came out as `fact:city-...` on one build and
+`fact:other-الحساب-صاحب-مكان` on the next, because the judgement named the attribute «مكان» that time.
+The comparison still caught the repeat, but a key that moves with the model's wording is not a key. City
+now knows مكان and منطق, and the rule stands for every category: a word the vocabulary does not know
+belongs in the vocabulary, not in the key.
