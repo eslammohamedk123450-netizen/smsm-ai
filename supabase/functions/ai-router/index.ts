@@ -2356,26 +2356,32 @@ async function handleRequest(req: Request): Promise<Response> {
     return await failedResponse(jsonResponse({ error: "لا يوجد نموذج مفعّل في هذا المستوى يدعم السياق الطويل حاليًا. راجع ربط نماذج Max من لوحة الإدارة." }, 503, req), "profile_context_unavailable");
   }
   const basicChatRecoveryMode = !internalBrainCall && executionMode === "chat" && routingMode === "auto";
-  // During the temporary basic-chat phase, model health is a ranking signal,
-  // not a permanent deny-list: keep enabled, assigned text models available
-  // as ordered fallbacks when every healthy candidate has been auto-restricted.
-  const restrictedChatFallbackModels = basicChatRecoveryMode
+  // Model health is a ranking signal, never a deny-list that can empty the pool.
+  //
+  // A turn that fails marks a model auto_restricted, and when the last model in the pool goes the
+  // next turn dies with no_eligible_model before it tries anything - so one bad hour takes the
+  // service down for the next hour, and the only thing that could clear it is a successful turn.
+  // A restricted model that answers is worth more than no model at all, so restricted models stay
+  // in the pool, ordered after every healthy one. The chat path already worked this way; the agent
+  // path did not, which is how the planner pool went empty on 15 Dec.
+  const restrictedRecoveryMode = !internalBrainCall && routingMode === "auto";
+  const restrictedFallbackModels = restrictedRecoveryMode
     ? (allModels ?? []).filter((model: ModelRow) =>
       healthByModel.get(model.id)?.auto_restricted === true
-      && isEligibleModel(model, "chat", allowedAutoRoutingGroups, {
+      && isEligibleModel(model, requiredModelRole, allowedAutoRoutingGroups, {
         allowRestricted: true,
         ignoreCapabilityEvidence: true,
       }))
     : [];
-  const assignedRestrictedChatFallbackModels = restrictModelsToAssignedRoute(
-    restrictedChatFallbackModels,
+  const assignedRestrictedFallbackModels = restrictModelsToAssignedRoute(
+    restrictedFallbackModels,
     orderedRouteAssignments,
     routeRole,
   ).filter((model) => model.routing_group === "free_race");
   const anyCapabilityEligible = profileEligibleModels.some((model: ModelRow) =>
     isEligibleModel(model, requiredModelRole, allowedAutoRoutingGroups, {
       ignoreCapabilityEvidence: basicChatRecoveryMode,
-    })) || assignedRestrictedChatFallbackModels.length > 0;
+    })) || assignedRestrictedFallbackModels.length > 0;
   if (routingMode === "auto" && !anyCapabilityEligible) {
     const labels = [...new Set([
       ...connectorCapabilities.map(capabilityLabel),
@@ -2404,9 +2410,9 @@ async function handleRequest(req: Request): Promise<Response> {
       orderedRouteAssignments,
       routeRole,
     );
-    if (basicChatRecoveryMode && assignedRestrictedChatFallbackModels.length > 0) {
+    if (assignedRestrictedFallbackModels.length > 0) {
       const recoveryOrdered = orderModelsByRoute(
-        assignedRestrictedChatFallbackModels,
+        assignedRestrictedFallbackModels,
         orderedRouteAssignments,
         routeRole,
       );
