@@ -25,7 +25,9 @@ Deno.test("a read request keeps connected_app.read on the surface", () => {
   const byName = new Map(kept.map((tool) => [tool.name, (tool as { available?: boolean }).available]));
   assertEquals(byName.get("connected_app.read"), true, "a read request lost its own tool");
   assertEquals(byName.get("connected_app.write"), false, "a read request was offered a write tool");
-  assertEquals(byName.get("web.search"), false, "an unrelated gated tool came back");
+  // Not `false`: web.search is not gated on the model or on a key any more, and the gate leaves the
+  // raw tool object untouched when it allows one, so these fixtures carry no availability of their own.
+  assert(byName.get("web.search") !== false, "the search tool was removed with the connector gate");
 });
 
 Deno.test("a write request keeps connected_app.write, and a write needs no read tool", () => {
