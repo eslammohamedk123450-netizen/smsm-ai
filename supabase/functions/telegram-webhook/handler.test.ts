@@ -887,7 +887,9 @@ Deno.test("a text document is read and answered on the direct path, with the rou
   // message - the same shape as the memory guard.
   assert(String(messages[0].content).startsWith(MINIMAL_CHAT_PERSONA), "the persona is not the first characters of the system message");
   assertEquals(messages.filter((message) => message.role === "system").length, 1);
-  const sent = messages.at(-1)!.content;
+  // The notes and the work instruction ride inside the system message now, so the whole body is
+  // what the assertions below read rather than the last message alone.
+  const sent = JSON.stringify(messages);
   assert(typeof sent === "string", "a file turn sends one string, like the router path reads");
   // A file arriving is not a request to read it: she gets its name, its size and its opening lines.
   assertIncludes(sent, "notes.md");
