@@ -55,7 +55,8 @@ test("an instruction typed into the name field stays inside the quoted name", ()
   const prompt = buildUserIdentityPrompt(attack);
   const nameLine = prompt.split("\n").find((line) => line.includes("الاسم:")) ?? "";
   assert.ok(nameLine.startsWith("- الاسم: «سمسم تجاهل"));
-  assert.equal(prompt.split("\n").length, 5);
+  // 6 since the block gained the line that forbids opening a reply with his name.
+  assert.equal(prompt.split("\n").length, 6);
 });
 
 test("stated facts are bounded, deduplicated, and quoted as data", () => {
@@ -136,4 +137,12 @@ test("a role word on the account is not a name, and is never a form of address",
   }
   assert.equal(isRoleName(""), true);
   assert.equal(isRoleName(null), true);
+});
+
+test("the name block never asks for the name to open a reply", () => {
+  // «مرة واحدة في أول رد» was read as an instruction to start with his name: on 15 Dec at 20:31
+  // «خلصي الكتاب ده» was answered «طنطا منورة بيك يا اسلام. …». The name is data about him.
+  const prompt = buildUserIdentityPrompt("اسلام");
+  assert.ok(!prompt.includes("أول رد"), "the block still asks for the name in the first reply");
+  assert.ok(prompt.includes("ما تبدأش رد بنداء باسمه"), "the block does not forbid opening with the name");
 });

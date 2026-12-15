@@ -575,3 +575,12 @@ Deno.test("a question about him is not a fact about him, on the rule-based write
   assert(kept, "a statement about him must still be kept");
   assert(kept.content.includes("طنطا"), kept.content);
 });
+
+Deno.test("the memory block forbids opening a reply with a fact from it", () => {
+  // A block of facts about a person, with no line saying when they may be said, is a block a model
+  // warms up with: «طنطا منورة بيك يا اسلام» answered «خلصي الكتاب ده» on 15 Dec at 20:31.
+  const block = buildAccountMemoryBlock([
+    { kind: "fact", content: "ساكن في طنطا", importance: 4, title: null },
+  ] as never);
+  assert((block ?? "").includes("وما تفتحيش رد بحقيقة من هنا"), "the block does not forbid opening with a fact");
+});
