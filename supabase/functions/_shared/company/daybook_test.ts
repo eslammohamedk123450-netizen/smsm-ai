@@ -339,12 +339,11 @@ function heldOrder(id: string, objective: string, createdAt: string): Parameters
     userId: "user_1",
     day: "2026-12-14",
     objective,
-    managerNote: null,
+    managerNote: "",
     reviewLine: null,
     status: "held",
     createdAt,
     closedAt: createdAt,
-    thread: null,
   };
 }
 
