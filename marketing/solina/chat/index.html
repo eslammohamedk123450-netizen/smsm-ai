@@ -285,7 +285,7 @@ button.go[disabled] { opacity: .55; cursor: default; }
   }
 
   function send(text) {
-    return fetch(CFG.url + '/functions/v1/ai-router', {
+    return fetch(CFG.url + '/functions/v1/site-chat', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
