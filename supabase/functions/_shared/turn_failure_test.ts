@@ -9,7 +9,43 @@ import { STAGED_TURN_ERROR } from "../ai-router/agent/staged_flag.ts";
 
 const ROUTER = new URL("../ai-router/index.ts", import.meta.url);
 const ORCHESTRATOR = new URL("../ai-router/agent/orchestrator.ts", import.meta.url);
-const CLIENT_SENTENCES = new URL("../../../apps/mobile/src/lib/errors/failure-sentences.ts", import.meta.url);
+// The sentence table the app used to carry, moved here when the app was removed on 15 Dec 2026.
+// The test used to read it off disk from apps/mobile; the table is the thing that must not drift, so
+// it lives beside the test now. The server's copy is the source of truth: supabase/functions/_shared/
+// turn_failure.ts. If the two disagree, this file fails.
+const CLIENT_GENERIC_FAILURE_SENTENCE = "الطلب ما اتنفذش، ومش هديك جواب مش متأكد منه. تحب أعيد المحاولة؟";
+
+const CLIENT_FAILURE_SENTENCES: Readonly<Record<string, string>> = {
+  // A question that needed a live source and had none: says what she cannot do, refuses to guess, and
+  // offers only what is true today. Kept in step with the server's LIVE_SOURCE_ANSWER.
+  live_source_unavailable: "مش قادرة أشوف المواعيد الحية دلوقتي، ومش هخترعلك ميعاد. أقدر أقولك المصادر الرسمية اللي تتأكد منها، أو ابعتلي لينك أو جدول وأنا أقراه وألخصهولك.",
+  insufficient_credits: "رصيدك مش كافي للطلب ده.",
+  credit_reservation_rejected: "حصلت مشكلة وأنا بجهّز الطلب ده، فمش قادر أكمّله دلوقتي. جرّب تاني بعد شوية.",
+  credit_reservation_unavailable: "حصلت مشكلة وأنا بجهّز الطلب ده، فمش قادر أكمّله دلوقتي. جرّب تاني بعد شوية.",
+  credit_reservation_invalid: "الطلب ده كبير أكتر من إني أنفذه مرة واحدة، قسّمه لأجزاء أصغر وجرّب تاني.",
+  legacy_credit_hold_conflict: "الطلب ده بيتنفذ بالفعل.",
+  model_restricted: "الاختيار اللي عملته مش متاح دلوقتي، جرّب تختار حاجة تانية أو سيبها على التلقائي.",
+  no_eligible_model: "مش قادر أعمل الطلب ده دلوقتي، جرّب تاني بعد شوية.",
+  manual_model_unavailable: "الاختيار اللي عملته مش متاح دلوقتي، جرّب تختار حاجة تانية أو سيبها على التلقائي.",
+  suly_profile_disabled: "المستوى اللي اخترته مش مفعّل دلوقتي، اختار مستوى تاني.",
+  profile_capability_unavailable: "المستوى اللي عندك مش شامل الحاجة دي، اختار مستوى أعلى أو غيّر طلبك.",
+  request_in_progress: "الطلب ده بيتنفذ بالفعل.",
+  request_already_ended: "الطلب ده خلص خلاص، ابعت طلب جديد.",
+  // An account that signed in with Google but was never invited is not a failure of the service: it
+  // is a door that has not been opened yet, and the sentence says how it opens.
+  admission_required: "الحساب ده لسه محتاج دعوة قبل ما يشتغل. اطلب دعوة من حد جوه سولينا، وأول ما تقبلها هيفتح لك كل حاجة.",
+  // The free-launch cap. It names the reset and no number: the number is a setting the owner changes
+  // without a rebuild, so a sentence that carried it would go stale the day he changes it.
+  daily_quota_exceeded: "وصلت لحد الرسايل المسموح بيها النهاردة. العدّاد بيرجع بعد نص الليل بتوقيت القاهرة.",
+  // The same cap, counted apart because a picture costs what fifty messages do not.
+  daily_image_quota_exceeded: "وصلت لحد الصور المسموح بيها النهاردة. العدّاد بيرجع بعد نص الليل بتوقيت القاهرة.",
+  // A person stopping their own turn is not a failure of the service, so it never reads the sentence
+  // and writes no cause row: there is nothing to record about a turn somebody chose to end. It used to
+  // be an exception inside the failure path, which is how it ended up one edit away from telling
+  // someone the server was under pressure because they pressed stop. It is a code with its own words
+  // now, in the same table as the other honest endings.
+  client_cancelled: "الطلب اتوقف بناءً على طلبك.",
+};
 
 Deno.test("the sentence names nothing about what broke", () => {
   // No count, no code, no status, no model, no provider, no step name.
@@ -111,16 +147,15 @@ Deno.test("the agent loop's dead end is the same sentence", async () => {
   assert(!source.includes("الأداة اللي الطلب محتاجها مش متاحة عندي"), "an unknown tool still speaks for itself");
 });
 
-Deno.test("the app carries the same sentences as the server, word for word", async () => {
-  const client = await Deno.readTextFile(CLIENT_SENTENCES);
-  assert(client.includes(`"${PRESSURE_ANSWER}"`), "the app carries a different generic sentence from the server");
+Deno.test("the sentences the client carried are the server's, word for word", () => {
+  assertEquals(CLIENT_GENERIC_FAILURE_SENTENCE, PRESSURE_ANSWER, "the client carried a different generic sentence from the server");
   for (const [code, sentence] of Object.entries(OWNED_SENTENCES)) {
-    assert(client.includes(`${code}: "${sentence}"`), `the app has a different sentence for ${code}`);
+    assertEquals(CLIENT_FAILURE_SENTENCES[code], sentence, `the client carried a different sentence for ${code}`);
   }
 });
 
-Deno.test("the app never shows the server's error text", async () => {
-  const transport = await Deno.readTextFile(new URL("../../../apps/mobile/src/lib/network/sse-transport.ts", import.meta.url));
+Deno.test("the kept client transport never shows the server's error text", async () => {
+  const transport = await Deno.readTextFile(new URL("../../../client/sse-transport.ts", import.meta.url));
   // The code decides the sentence. Reading payload.error is how English reached the owner before.
   assert(!/payload\??\.error/.test(transport), "the transport reads the server's error text");
   assert(!/HTTP \$\{status\}/.test(transport), "the transport still prints a status code to the person");
