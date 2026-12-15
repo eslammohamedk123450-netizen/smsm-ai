@@ -91,11 +91,22 @@ for slug in "${FUNCTIONS[@]}"; do
   # Its test files type-check in the same pass. A test payload that no longer matches the type it is
   # handed is invisible to an entrypoint-only check: agent-task-scheduler/index.test.ts lost the
   # required companyPart field and turned CI red on a change that was not its own.
+  test_files=()
   while IFS= read -r test_file; do
-    [ -n "$test_file" ] || continue
-    "$DENO" check --node-modules-dir=auto "$test_file" >/dev/null \
-      || fail "deno check failed on $test_file"
+    [ -n "$test_file" ] && test_files+=("$test_file")
   done < <(find "supabase/functions/$slug" -maxdepth 2 \( -name '*.test.ts' -o -name '*_test.ts' \) -print)
+  # An empty list is said out loud. On 15 Dec a lane ran `deno check` with the file list from this
+  # find on a directory that has no tests, and deno checked the working directory instead: 706 errors,
+  # none of them from this repo. The next person to see a number like that dismisses the gate. So the
+  # list is counted here, the empty case names itself, and deno is never handed nothing.
+  if [ ${#test_files[@]} -eq 0 ]; then
+    echo "pre-push: $slug has no test files; nothing to type-check there (this line is not a pass)"
+  else
+    for test_file in "${test_files[@]}"; do
+      "$DENO" check --node-modules-dir=auto "$test_file" >/dev/null \
+        || fail "deno check failed on $test_file"
+    done
+  fi
 done
 echo "pre-push: deno check ok on ${FUNCTIONS[*]} and their test files"
 
