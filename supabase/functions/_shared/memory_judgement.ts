@@ -50,7 +50,7 @@ export const MEMORY_EXTRACTION_SYSTEM = `اقري رسالة صاحب الحسا
 مش كل دور فيه حاجة تستاهل: التحية، والسؤال اللي مالهوش حاجة عنه، والأمر اللي مفيهوش كلام عنه، دول بياخدوا [] وخلاص.
 ولو رسالته أمر أو طلب منك تعملي حاجة - زي «شوفي كده» أو «ابعتيللي» - ده مش حقيقة عنه، متكتبيش منه حاجة عن صاحب الحساب.
 والتعليمات اللي بتقولك إنت تتكلمي إزاي أو تتصرفي إزاي - اللغة، الأسلوب، الطول، إمتى تردي، تنادي عليه بإيه، تفتكري إيه - دي تعليمات ليكي إنت، مش حقيقة عنه، ومكانهاش في ذاكرته. «خلي بالك من دلوقتي إنت ترد عليّ بالعامية المصرية دايماً» تعليم ليكي إنت، مش تفضيل عنه، حتى لو اتكتب بصيغة «يفضل». اللي يتكتب هو اللي بيقول هو مين أو بيحب إيه أو بيعمل إيه في حياته هو - زي «أنا بحب القهوة التركي».
-وكل حاجة تكتبيها حدّدي موضوعها وخاصيتها: "subject" هو اللي الحاجة عنه (زي «أخته منة»)، و"attribute" هي الخاصية (زي «المدينة» أو «الشغل» أو «الاسم»). نفس الموضوع ونفس الخاصية معناها نفس الحاجة، حتى لو القيمة اتغيرت: «أخته منة تسكن في إسكندرية» و«أخته منة ساكنة في القاهرة» ليهم نفس subject ونفس attribute.
+وكل حاجة تكتبيها حدّدي موضوعها وخاصيتها: "subject" هو اللي الحاجة عنه (زي «أخته منة»)، و"attribute" هي الخاصية (زي «المدينة» أو «الشغل» أو «الاسم»). نفس الموضوع ونفس الخاصية معناها نفس الحاجة، حتى لو القيمة اتغيرت: «أخته منة تسكن في إسكندرية» و«أخته منة ساكنة في القاهرة» ليهم نفس subject ونفس attribute. ولو الخاصية مش من اللي فوق (زي الخوف أو الوعد أو اسم حيوان أو الدين أو ميعاد)، اكتبها كلمة واحدة ثابتة واستخدمها هي نفسها كل مرة تحكي فيها عن نفس الحاجة.
 وكل حاجة تكتبيها حدّدي about بتاعها: "him" لو الحاجة عنه هو، و"her" لو هي تعليم ليكي إنت. وأي حاجة about بتاعها "her" متكتبيهاش خالص.
 ولو رسالته سؤال ومفيش جوّاه حاجة عن نفسه - زي «أنا ساكن فين؟» وهو لسه مقالش مكانه - سيبيها []. إنما لو قال حاجة عن نفسه وهو بيسأل - زي «مش فاكرة إني بحب القهوة السادة؟» - اكتبي الحاجة اللي قالها هو، مش السؤال.
 اكتبي JSON بس، من غير أي كلام تاني، بالشكل ده:
@@ -91,7 +91,7 @@ function parseMemories(raw: string): ExtractedMemory[] {
     const importance = Math.min(5, Math.max(1, Math.trunc(Number(row?.importance ?? 3)) || 3));
     const subject = String(row?.subject ?? "").replace(/\s+/g, " ").trim();
     const attribute = String(row?.attribute ?? "").replace(/\s+/g, " ").trim();
-    const category = attribute ? categoryOf(attribute) : null;
+    const category = attribute ? attributeKey(attribute) : null;
     // The value is deliberately not in the key: subject and attribute are the row, the value is what
     // that row currently says. A key with the value in it appends a correction beside the old fact.
     // The key is the subject's words plus the category, never the sentence: «أخته اسمها منة» and
@@ -207,6 +207,25 @@ function categoryOf(attribute: string): string | null {
 }
 
 /**
+ * The row a fact belongs to: one of the eight categories, or the model's own attribute word for
+ * everything the vocabulary does not name - a fear, a promise, a pet, a religion, a deadline.
+ *
+ * The fallback is the attribute as the model wrote it, stemmed, so that «الخوف» and «خوف» are the
+ * same row, and prefixed so it can never collide with a category name. It is a weaker key than a
+ * category: the model has to reach for the same word twice. When it reaches for a different one, the
+ * content check below still catches the repeat if the words overlap; a paraphrase that shares no
+ * word at all and is named differently is the one case that can still leave two rows, and the
+ * extraction instruction now asks for one fixed word per fact to keep that rare.
+ */
+function attributeKey(attribute: string): string | null {
+  const category = categoryOf(attribute);
+  if (category) return category;
+  const stems = stemWords(attribute);
+  if (stems.length === 0) return null;
+  return `other:${stems.slice(0, 2).join("_")}`;
+}
+
+/**
  * The same fact said another way is the same row.
  *
  * The model names the subject in its own words each time, so the row is identified by the subject's
@@ -218,8 +237,8 @@ async function alreadyStored(
   store: unknown,
   input: { userId: string; content: string; subject: string; attribute: string },
 ): Promise<boolean> {
-  const category = categoryOf(input.attribute);
-  if (!category) return false;
+  const key = attributeKey(input.attribute);
+  if (!key) return false;
   const subjectWords = stemWords(input.subject).filter((word) => word.length >= 3);
   if (subjectWords.length === 0) return false;
   try {
@@ -239,10 +258,12 @@ async function alreadyStored(
       const content = String((row as { content?: unknown })?.content ?? "");
       const words = stemWords(content);
       const sameSubject = subjectWords.some((word) => words.includes(word));
-      const sameCategory = ATTRIBUTE_STEMS.find((entry) => entry.category === category)?.stems
-        .some((stem) => words.some((word) => word.startsWith(stem))) ?? false;
+      const attributeStems = key.startsWith("other:")
+        ? key.slice("other:".length).split("_")
+        : ATTRIBUTE_STEMS.find((entry) => entry.category === key)?.stems ?? [];
+      const sameAttribute = attributeStems.some((stem) => words.some((word) => word.startsWith(stem)));
       const saysTheSame = mine.length > 0 && mine.every((word) => words.includes(word));
-      return sameSubject && sameCategory && saysTheSame;
+      return sameSubject && sameAttribute && saysTheSame;
     });
   } catch {
     return false;
