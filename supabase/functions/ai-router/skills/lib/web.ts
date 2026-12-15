@@ -40,11 +40,13 @@ export function safeHttpUrl(value: unknown): URL | null {
   }
 }
 
-export async function readPage(url: URL, providedKey?: string): Promise<{ text: string; title: string; source: string }> {
+export async function readPage(url: URL, providedKey?: string, fetchImpl: typeof fetch = fetch): Promise<{ text: string; title: string; source: string; thin: boolean }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
   try {
-    const response = await fetch(url.toString(), {
+    // The caller's own fetch, so a path with an injected transport reads pages through it instead
+    // of reaching around it to the global one.
+    const response = await fetchImpl(url.toString(), {
       headers: {
         "User-Agent": "Mozilla/5.0 (compatible; smsm-ai/1.0)",
         Accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5",
@@ -70,10 +72,14 @@ export async function readPage(url: URL, providedKey?: string): Promise<{ text: 
     }
     const title = (html.match(/<title[^>]*>([\s\S]{0,300}?)<\/title>/i)?.[1] ?? "").trim();
     const text = htmlToText(html).slice(0, MAX_CHARS);
-    if (text.length >= 400) return { text, title, source: "fetch" };
+    // Under this, the read is thin: it is what sends the page to Firecrawl, and it is also the fact a
+    // caller needs to tell a one-line page from a block page. Measured on 15 Dec: a block page gives
+    // 159 characters of text and the title "Request Rejected", and a genuinely short page gives about
+    // the same - so this is a fact for the caller to judge, not a refusal here.
+    if (text.length >= 400) return { text, title, source: "fetch", thin: false };
     const firecrawl = await firecrawlRead(url, providedKey);
-    if (firecrawl) return { text: firecrawl.slice(0, MAX_CHARS), title, source: "firecrawl" };
-    return { text, title, source: "fetch" };
+    if (firecrawl) return { text: firecrawl.slice(0, MAX_CHARS), title, source: "firecrawl", thin: false };
+    return { text, title, source: "fetch", thin: true };
   } finally {
     clearTimeout(timer);
   }

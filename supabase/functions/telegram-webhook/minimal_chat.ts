@@ -11,11 +11,17 @@
  * being the same agent; that is still true, and this file is the deliberate exception he
  * asked for. Anything that is not a plain conversational turn, and any failure at all
  * inside this path, falls through to askAgent untouched.
+ *
+ * The one thing it reads for itself is a page: a message carrying a link is answered here from the
+ * page behind it, through the router's own reader, so a link costs one fetch and one call instead of
+ * a different voice after 24 seconds. link_turn.ts owns the page's shape and the note she answers from.
  */
 
 import type { AgentAnswer, AgentDeps, AgentInput } from "./agent.ts";
 import type { FetchLike } from "./telegram_api.ts";
 import { fingerprintAiRequest } from "../_shared/ai_request_idempotency.ts";
+import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
+import { carriesLink, firstLink, pageNote, type PageReading } from "./link_turn.ts";
 
 /**
  * The persona he approved, character for character as the minimal-chat lane measured it
@@ -88,8 +94,8 @@ const HISTORY_LIMIT = 12;
  * as work. Both are gone. The only question asked now is the one the model can answer, and it is
  * asked of the same model, in a four-token call, before the answer is built.
  */
-const TURN_CLASSIFIER_SYSTEM =
-  `صنّف رسالة واحدة. اكتب TOOL لو الطلب محتاج تنفيذ فعل على حسابات صاحبها أو أجهزته أو بياناته (إرسال، حجز، شراء، دفع، مكالمة، بحث في الويب، قراءة ملف، تغيير إعداد، تذكير، حذف). واكتب CHAT لو الكلام عادي: تحية، سؤال، رأي، فضفضة، تعريف بالنفس، طلب إنك تتكلمي معاه. كلمة واحدة بس، من غير شرح.`;
+export const TURN_CLASSIFIER_SYSTEM =
+  `صنّف رسالة واحدة. اكتب TOOL لو الطلب محتاج تنفيذ فعل على حسابات صاحبها أو أجهزته أو بياناته (إرسال، حجز، شراء، دفع، مكالمة، بحث في الويب، قراءة ملف، تغيير إعداد، تذكير، حذف). واكتب CHAT لو الكلام عادي: تحية، سؤال، رأي، فضفضة، تعريف بالنفس، طلب إنك تتكلمي معاه. ولو الرسالة فيها لينك وهو عايز يعرف اللي فيه أو رأيك فيه، اكتب CHAT: الصفحة بتتقري هنا وبتتقرا ليك. اكتب TOOL لو طالب حاجة تانية غير قراءة الصفحة، زي إنك تبعت اللينك لحد أو تحجز منه. كلمة واحدة بس، من غير شرح.`;
 
 export interface MinimalChatBody {
   model: string;
@@ -173,6 +179,19 @@ export async function turnNeedsTools(
   }
 }
 
+/**
+ * The body for a link turn: the measured body, plus one message with the page.
+ *
+ * `buildMinimalChatBody` is called unchanged, so the persona, the history, his message, the model
+ * and the three numbers are exactly what a plain turn sends. The page is appended after his
+ * message, which is the only difference, and it is one user message labelled as untrusted data.
+ */
+export function buildLinkChatBody(input: AgentInput, reading: PageReading): MinimalChatBody {
+  const body = buildMinimalChatBody(input);
+  body.messages.push({ role: "user", content: pageNote(reading) });
+  return body;
+}
+
 interface ActiveKeyRow {
   configured?: boolean;
   key_id?: string | null;
@@ -225,6 +244,28 @@ async function resolveKey(
   }
 }
 
+/**
+ * The page behind the link, or the reason there is none.
+ *
+ * The reader is the router's own (`readPage`): plain fetch first, Firecrawl only when a key is
+ * configured and the plain read came back too thin, both bounded at 2 MB and 12k characters. One
+ * reader, so a page read here and a page read there cannot disagree about what the page says.
+ */
+async function readLinkPage(text: string, fetchImpl: typeof fetch): Promise<PageReading | null> {
+  const raw = firstLink(text);
+  if (!raw) return null;
+  const url = safeHttpUrl(raw);
+  if (!url) return { ok: false, url: raw, reason: "page_address_not_allowed" };
+  try {
+    const page = await readPage(url, undefined, fetchImpl);
+    if (!page.text.trim()) return { ok: false, url: raw, reason: "page_came_back_empty" };
+    return { ok: true, url: raw, title: page.title, text: page.text, source: page.source, thin: page.thin };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return { ok: false, url: raw, reason: reason.slice(0, 120) };
+  }
+}
+
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -263,6 +304,7 @@ async function persistTurn(
   input: AgentInput,
   text: string,
   durationMs: number,
+  page: Record<string, unknown> | null = null,
 ): Promise<void> {
   const requestId = requestIdFor(input.userMessageId);
   const fingerprint = await fingerprintAiRequest({
@@ -316,6 +358,9 @@ async function persistTurn(
         path: "minimal_chat",
         model: MINIMAL_CHAT_MODEL,
         duration_ms: durationMs,
+        // A link turn says which page it answered from, so the next lane can tell a page read from
+        // a page that was not read without guessing from the words.
+        ...(page ?? {}),
       },
       p_error_code: null,
     }),
@@ -475,7 +520,21 @@ export async function askMinimalChat(
     service: deps.config.serviceRoleKey,
     fetchImpl,
   };
-  const body = buildMinimalChatBody(input);
+  // A link turn reads its page here, after the routing decision and before the model is asked, once
+  // per turn and not once per attempt. A page that cannot be read is a fact handed to the model, not
+  // a silent fallback: she says it in her own words, and the turn never becomes the router's.
+  const reading = carriesLink(input.message)
+    ? await readLinkPage(input.message, fetchImpl as unknown as typeof fetch)
+    : null;
+  const body = reading ? buildLinkChatBody(input, reading) : buildMinimalChatBody(input);
+  const pageMeta = reading
+    ? {
+      page_url: reading.url,
+      page_read: reading.ok ? reading.source : "failed",
+      page_chars: reading.ok ? reading.text.length : 0,
+      ...(reading.ok ? { page_thin: reading.thin } : { page_reason: reading.reason }),
+    }
+    : null;
 
   let last: AttemptResult | null = null;
   for (let attempt = 1; attempt <= MINIMAL_CHAT_ATTEMPTS; attempt++) {
@@ -484,7 +543,7 @@ export async function askMinimalChat(
     if (result.ok) {
       await recordAttempt(rest, input, "success", result.durationMs, null, null).catch(() => {});
       // The trace goes in before the answer goes out, so a delivered reply is always recorded.
-      await persistTurn(rest, input, result.text, result.durationMs).catch(() => {});
+      await persistTurn(rest, input, result.text, result.durationMs, pageMeta).catch(() => {});
       return {
         kind: "answered",
         answer: { ok: true, text: result.text, model: MINIMAL_CHAT_MODEL, minimal: true },
