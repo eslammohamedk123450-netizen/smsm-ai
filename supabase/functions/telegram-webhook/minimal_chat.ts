@@ -564,6 +564,37 @@ async function persistTurn(
  * Why the direct call did not answer, written where a lane can read it. Without this the only
  * trace of a failed attempt was a slower turn and no explanation.
  */
+/**
+ * One row per memory judgement: what it was, which model answered it, and what it cost.
+ *
+ * Written straight to `ai_model_attempt_logs` rather than through the attempt RPC, because the RPC
+ * predates the route and token columns and this row must carry all three. A failure here is a missing
+ * row, never a broken turn.
+ */
+async function recordJudgement(
+  rest: RestContext,
+  input: AgentInput,
+  model: { providerId: number; model: string; modelId: number },
+  usage: { promptTokens: number; completionTokens: number; durationMs: number },
+): Promise<void> {
+  await rest.fetchImpl(`${rest.base}/rest/v1/ai_model_attempt_logs`, {
+    method: "POST",
+    headers: { ...restHeaders(rest.service), Prefer: "return=minimal" },
+    body: JSON.stringify({
+      model_id: model.modelId,
+      model_name: model.model,
+      provider_id: model.providerId,
+      user_id: input.userId ?? null,
+      attempt_status: "success",
+      duration_ms: usage.durationMs,
+      route: "memory_judgement",
+      prompt_tokens: usage.promptTokens,
+      completion_tokens: usage.completionTokens,
+      created_at: new Date().toISOString(),
+    }),
+  });
+}
+
 async function recordAttempt(
   rest: RestContext,
   input: AgentInput,
@@ -886,6 +917,11 @@ export async function askMinimalChat(
           endpoint: stepKey.endpoint,
           key: stepKey.key,
           fetchImpl,
+          // The judgement is a real call he pays for on every delivered turn: it gets its own attempt
+          // row with route memory_judgement and its own token counts, so the memory bill is measured.
+          onJudged: (usage) => {
+            keepAlive(recordJudgement(rest, input, step, usage).catch(() => {}));
+          },
         }),
       );
       // And the work opens after the reply is written: a queue that is down costs him nothing he has

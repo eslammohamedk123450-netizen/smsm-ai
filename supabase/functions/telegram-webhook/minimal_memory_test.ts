@@ -266,3 +266,32 @@ Deno.test("the extraction is asked with the same model, no tools, and a ceiling"
   assertEquals(body.stream, false);
   assert(body.max_tokens <= 500, String(body.max_tokens));
 });
+
+Deno.test("a question whose answer is inside the question writes no fact", async () => {
+  // His own account, 15 Dec: «أنا ساكن فين» and «بقول أنا ساكن فين» were stored as two facts.
+  const { deps, calls } = fakeTurn({
+    extraction: JSON.stringify({
+      memories: [
+        { content: "بقول أنا ساكن فين", kind: "fact", importance: 4 },
+        { content: "أنا ساكن فين", kind: "fact", importance: 4 },
+      ],
+    }),
+  });
+  const answer = await askMinimalChat(deps, input({ message: "بقول أنا ساكن فين" }));
+  assert(answer.kind === "answered");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert(!calls.some((call) => call.url.includes("/rpc/suly_memory_write")), "a question is not a fact");
+});
+
+Deno.test("a fact he states inside a question is still kept", async () => {
+  const { deps, calls } = fakeTurn({
+    extraction: JSON.stringify({
+      memories: [{ content: "هو بيحب القهوة السادة", kind: "preference", importance: 3 }],
+    }),
+  });
+  const answer = await askMinimalChat(deps, input({ message: "مش فاكرة إني بحب القهوة السادة؟" }));
+  assert(answer.kind === "answered");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const writes = calls.filter((call) => call.url.includes("/rpc/suly_memory_write"));
+  assertEquals(writes.length, 1, "the preference he stated is kept");
+});

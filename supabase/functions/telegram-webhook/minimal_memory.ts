@@ -238,6 +238,7 @@ export interface ExtractedMemory {
 /** The one instruction the extraction call carries. Not her prompt: a separate, internal question. */
 export const MEMORY_EXTRACTION_SYSTEM = `اقري رسالة صاحب الحساب وردّ سولينا عليها، واكتبي الحاجات اللي تخصه هو وتستاهل تفتكريها في محادثة تانية: حقيقة عنه، تفضيل، خطة، شخص مهم، تاريخ، همّ أو قلق، حاجة بيكرهها.
 مش كل دور فيه حاجة تستاهل: التحية، والسؤال اللي مالهوش حاجة عنه، والأمر اللي مفيهوش كلام عنه، دول بياخدوا [] وخلاص.
+ولو رسالته سؤال ومفيش جوّاه حاجة عن نفسه - زي «أنا ساكن فين؟» وهو لسه مقالش مكانه - سيبيها []. إنما لو قال حاجة عن نفسه وهو بيسأل - زي «مش فاكرة إني بحب القهوة السادة؟» - اكتبي الحاجة اللي قالها هو، مش السؤال.
 اكتبي JSON بس، من غير أي كلام تاني، بالشكل ده:
 {"memories":[{"content":"جملة قصيرة بصيغة الغائب عن صاحب الحساب","kind":"fact|preference|event|note","importance":1}]}
 importance من 1 لـ 5: 5 لحاجة عن هويته (اسمه، شغله، سكنه)، و3 لتفضيل أو خطة، و1 لتفصيلة عابرة. أقصى حاجة ٣ عناصر. ولو مفيش حاجة تستاهل، اكتبي {"memories":[]}.`;
@@ -286,15 +287,52 @@ function anchoredIn(message: string, content: string): boolean {
   return words(content).some((word) => said.has(word));
 }
 
+/**
+ * A question whose answer is inside the question is not a statement of fact.
+ *
+ * On 15 Dec, on his own account, «أنا ساكن فين» and «بقول أنا ساكن فين» were written down as two
+ * facts about him - they look like a sentence and they ask where he lives. A memory has to add
+ * something his words did not already carry, so a row made only of the question's own words is
+ * dropped when the turn is a question.
+ */
+const QUESTION_SHAPE =
+  /[?؟]|(?:^|\s)(?:فين|إيه|ايه|إيش|ايش|مين|امتى|إمتى|ليه|ازاي|إزاي|كام|هل)(?:\s|$)/i;
+
+function bareWords(value: string): string[] {
+  return value
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .map((word) => word.replace(/^ال/, ""))
+    .filter((word) => word.length >= 3);
+}
+
+function restatesTheQuestion(message: string, content: string): boolean {
+  if (!QUESTION_SHAPE.test(message)) return false;
+  const said = new Set(bareWords(message));
+  const claimed = bareWords(content);
+  return claimed.length > 0 && claimed.every((word) => said.has(word));
+}
+
 /** One model call, no tools, low ceiling: what in this turn is worth carrying forward. */
 export async function extractTurnMemories(
   fetchImpl: FetchLike,
   endpoint: string,
   key: string,
-  input: { message: string; answer: string; model: string },
+  input: {
+    message: string;
+    answer: string;
+    model: string;
+    /**
+     * What the judgement cost, reported the moment it comes back. It runs on every delivered turn, so
+     * an unlogged call is a bill the owner cannot see: measured on his key, one judgement is about 404
+     * tokens. The caller records it as its own attempt row with route `memory_judgement`.
+     */
+    onUsage?: (usage: { promptTokens: number; completionTokens: number; durationMs: number }) => void;
+  },
 ): Promise<ExtractedMemory[]> {
   const message = input.message.trim();
   if (message.length < 3) return [];
+  const startedAt = Date.now();
   try {
     const response = await fetchImpl(endpoint, {
       method: "POST",
@@ -314,9 +352,19 @@ export async function extractTurnMemories(
       }),
     });
     if (!response.ok) return [];
-    const payload = (await response.json()) as { choices?: { message?: { content?: unknown } }[] };
+    const payload = (await response.json()) as {
+      choices?: { message?: { content?: unknown } }[];
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+    };
+    input.onUsage?.({
+      promptTokens: Math.max(0, Math.trunc(Number(payload.usage?.prompt_tokens ?? 0)) || 0),
+      completionTokens: Math.max(0, Math.trunc(Number(payload.usage?.completion_tokens ?? 0)) || 0),
+      durationMs: Date.now() - startedAt,
+    });
     const raw = String(payload.choices?.[0]?.message?.content ?? "");
-    return parseMemories(raw).filter((memory) => anchoredIn(message, memory.content));
+    return parseMemories(raw)
+      .filter((memory) => anchoredIn(message, memory.content))
+      .filter((memory) => !restatesTheQuestion(message, memory.content));
   } catch (error) {
     console.warn("memory_extraction_failed", errorMessage(error));
     return [];
@@ -331,6 +379,8 @@ export interface JudgedTurn extends MemoryTurn {
   endpoint: string;
   key: string;
   fetchImpl: FetchLike;
+  /** Called with what the judgement cost, so the owner's bill is measured rather than estimated. */
+  onJudged?: (usage: { promptTokens: number; completionTokens: number; durationMs: number }) => void;
 }
 
 /**
@@ -346,6 +396,7 @@ export async function rememberWhatMatters(
     message: turn.message,
     answer: turn.answer,
     model: turn.model,
+    onUsage: turn.onJudged,
   });
   let written = 0;
   for (const memory of memories) {
