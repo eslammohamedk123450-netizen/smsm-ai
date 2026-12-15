@@ -20,7 +20,7 @@
 import type { AgentAnswer, AgentDeps, AgentInput } from "./agent.ts";
 import type { FetchLike } from "./telegram_api.ts";
 import { fingerprintAiRequest } from "../_shared/ai_request_idempotency.ts";
-import { documentFactLine, documentOpeningLine } from "../_shared/document_store.ts";
+import { documentFactLine, documentOpeningLine, documentRest } from "../_shared/document_store.ts";
 import { laneModels } from "../_shared/model_lanes.ts";
 import { finishMemoryWrite, keepAlive, memoryBlockForTurn, memoryStore, rememberWhatMatters } from "./minimal_memory.ts";
 import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
@@ -31,6 +31,20 @@ import {
   workBlockInstruction,
   type ChatWorkOrder,
 } from "../_shared/chat_work.ts";
+import {
+  directLoopEnabled,
+  resumeLineFor,
+  runDirectLoop,
+  type LoopCall,
+  type LoopMessage,
+} from "../_shared/direct_loop.ts";
+import { directLoopTools, searchKeyResolver } from "../_shared/direct_loop_tools.ts";
+import {
+  clearDirectResume,
+  readDirectResume,
+  recordDirectStep,
+  writeDirectResume,
+} from "../_shared/direct_loop_store.ts";
 
 /**
  * The persona he approved, character for character as the minimal-chat lane measured it
@@ -780,7 +794,7 @@ async function noteDecline(
   deps: AgentDeps,
   fetchImpl: FetchLike,
   input: AgentInput,
-  branch: "not_eligible" | "no_key" | "classifier_tool" | "provider_failed",
+  branch: "not_eligible" | "no_key" | "classifier_tool" | "provider_failed" | "loop_failed",
   startedAt: number,
 ): Promise<void> {
   const asUuid = (value: unknown): string | null =>
@@ -846,6 +860,11 @@ export async function askMinimalChat(
      * `telegram`. One account's memory is the same memory on both, so this is a label, not a scope.
      */
     surface?: string | null;
+    /**
+     * Keeps the surface's "she is working" signal alive on a long turn. The loop calls it when a
+     * turn passes SLOW_TURN_MS; a door that has no signal passes nothing and loses nothing.
+     */
+    heartbeat?: () => Promise<void>;
   } = {},
 ): Promise<MinimalChatOutcome> {
   const startedAt = performance.now();
@@ -926,7 +945,11 @@ export async function askMinimalChat(
       conversation: input.history.filter((row) => row.role === "user").slice(-3).map((row) => row.content),
     }),
   ]);
-  if (needsTools) {
+  // A turn with work in it stays here when the loop is on: it runs in the turn, step by step, until
+  // it is done or the budget is spent, and only what does not fit hands off. Off is the line below,
+  // unchanged, so the switch reverts a surface without a deploy of anything else.
+  const useLoop = needsTools && directLoopEnabled();
+  if (needsTools && !useLoop) {
     await noteDecline(deps, fetchImpl, input, "classifier_tool", startedAt);
     return { kind: "not_applicable" };
   }
@@ -948,7 +971,9 @@ export async function askMinimalChat(
   // The instruction travels only with a door, and only while the handoff is switched on. Without
   // both, the prompt is the persona, the memory and the conversation, exactly as the lane measured.
   const workOpen = Boolean(options.workDoor) && chatWorkEnabled();
-  const workInstruction = workOpen ? workBlockInstruction() : "";
+  // One block protocol per turn: the loop carries its own tool instruction, so the handoff's
+  // instruction is not sent with it.
+  const workInstruction = workOpen && !useLoop ? workBlockInstruction() : "";
   const body = reading
     ? buildLinkChatBody(input, reading, memoryBlock, workInstruction)
     : buildMinimalChatBody(input, memoryBlock, workInstruction, fileWorkOpened ? "silent" : "offer");
@@ -977,6 +1002,132 @@ export async function askMinimalChat(
       ...(reading.ok ? { page_thin: reading.thin } : { page_reason: reading.reason }),
     }
     : null;
+
+  /**
+   * What this turn taught the account, written after the answer exists and after it is delivered.
+   *
+   * Shared by the single call and the loop: both deliver one reply, and both owe the same judgement.
+   * A judgement that fails costs the memory, never the turn.
+   */
+  const writeMemoryForTurn = async (
+    spoken: string,
+    judge: { model: string; endpoint: string; key: string; step: { providerId: number; model: string; modelId: number } },
+  ): Promise<void> => {
+    const judged = rememberWhatMatters(store, {
+      userId: input.userId,
+      message: input.message,
+      answer: spoken,
+      conversationId: input.conversationId,
+      surface: options.surface ?? null,
+      model: judge.model,
+      endpoint: judge.endpoint,
+      key: judge.key,
+      fetchImpl,
+      onJudged: (usage) => {
+        keepAlive(recordJudgement(rest, input, judge.step, usage).catch(() => {}));
+      },
+      knownText: memoryBlock,
+      onJudgementFailed: (info: { status: number | null; reason: string; durationMs: number }) => {
+        keepAlive(
+          recordAttempt(rest, input, "error", info.durationMs, info.reason.slice(0, 60), info.reason, judge.step)
+            .catch(() => {}),
+        );
+      },
+    });
+    await finishMemoryWrite(judged, input.conversationId);
+  };
+
+  // The loop. A turn with work in it runs here: she asks for a tool, the server runs it, the result
+  // goes back to her as data, and the first reply with no block in it is the one he reads.
+  if (useLoop) {
+    const loopStore = {
+      supabaseUrl: deps.config.supabaseUrl,
+      serviceRoleKey: deps.config.serviceRoleKey,
+      fetchImpl,
+    };
+    const resume = await readDirectResume(loopStore, {
+      userId: input.userId,
+      conversationId: input.conversationId,
+    }).catch(() => null);
+    const callModel = async (messages: LoopMessage[], limits: { maxTokens?: number }): Promise<LoopCall> => {
+      for (const chainStep of MINIMAL_CHAT_ATTEMPT_CHAIN) {
+        const stepKey = chainStep.model === MINIMAL_CHAT_MODEL
+          ? resolved
+          : await resolveKey(deps, fetchImpl, chainStep.providerId, chainStep.model);
+        if (!stepKey) continue;
+        const result = await attemptOnce(fetchImpl, stepKey.endpoint, stepKey.key, {
+          ...body,
+          model: chainStep.model,
+          messages,
+          max_tokens: limits.maxTokens ?? body.max_tokens,
+        });
+        if (result.ok) return { ok: true, text: result.text };
+        // A fatal error fails the same way on every model in the chain, so only a provider fault is
+        // worth the next step.
+        if (!result.retry) return { ok: false, reason: result.code };
+      }
+      return { ok: false, reason: "chain_exhausted" };
+    };
+    const tools = directLoopTools({
+      supabaseUrl: deps.config.supabaseUrl,
+      serviceRoleKey: deps.config.serviceRoleKey,
+      fetchImpl,
+      client: documentRest(deps.config.supabaseUrl, deps.config.serviceRoleKey, fetchImpl),
+      searchKey: searchKeyResolver({
+        supabaseUrl: deps.config.supabaseUrl,
+        serviceRoleKey: deps.config.serviceRoleKey,
+        fetchImpl,
+      }),
+    });
+    const loop = await runDirectLoop(
+      {
+        requestId: requestIdFor(input.userMessageId),
+        callModel,
+        tools,
+        recordStep: async (row) => {
+          await recordDirectStep(loopStore, { userId: input.userId, conversationId: input.conversationId, row });
+        },
+        heartbeat: options.heartbeat,
+      },
+      {
+        systemPrompt: String(body.messages[0]?.content ?? MINIMAL_CHAT_PERSONA),
+        context: {
+          userId: input.userId,
+          conversationId: input.conversationId,
+          surface: options.surface ?? null,
+        },
+        // The loop only takes a turn with work in it, and such a turn is text: a photo or a document
+        // is answered by the single call above. Parts are dropped rather than guessed at.
+        messages: body.messages.slice(1)
+          .map((message) => ({
+            role: message.role,
+            content: typeof message.content === "string" ? message.content : "",
+          }))
+          .filter((message) => message.content.length > 0),
+        objective: input.message,
+        resumeLine: resume ? resumeLineFor(resume) : null,
+        onResume: async (next) => {
+          await writeDirectResume(loopStore, { userId: input.userId, conversationId: input.conversationId, resume: next });
+        },
+      },
+    );
+    // The resume row is spent once it has been used, so a continuation cannot fire twice.
+    if (resume) await clearDirectResume(loopStore, { conversationId: input.conversationId }).catch(() => false);
+    if (!loop.ok) {
+      await noteDecline(deps, fetchImpl, input, "loop_failed", startedAt);
+      return { kind: "failed", reason: loop.reason ?? "loop_failed" };
+    }
+    const spoken = loop.text.trim() || MINIMAL_CHAT_FAILURE_SENTENCE;
+    await recordAttempt(rest, input, "success", loop.turnMs, null, null).catch(() => {});
+    await persistTurn(rest, input, spoken, loop.turnMs, pageMeta).catch(() => {});
+    await writeMemoryForTurn(spoken, {
+      model: MINIMAL_CHAT_MODEL,
+      endpoint: resolved.endpoint,
+      key: resolved.key,
+      step: { providerId: MINIMAL_CHAT_PROVIDER_ID, model: MINIMAL_CHAT_MODEL, modelId: MINIMAL_CHAT_MODEL_ID },
+    });
+    return { kind: "answered", answer: { ok: true, text: spoken, model: MINIMAL_CHAT_MODEL, minimal: true } };
+  }
 
   let last: AttemptResult | null = null;
   for (const laneModel of chatLane) {
@@ -1027,33 +1178,7 @@ export async function askMinimalChat(
       // the runtime holds it (`waitUntil`) instead of a bare promise, and the delay is logged so the
       // slow case is visible rather than silent. A judgement that fails still costs the memory, never
       // the turn.
-      const judged = rememberWhatMatters(store, {
-          userId: input.userId,
-          message: input.message,
-          answer: spoken,
-          conversationId: input.conversationId,
-          surface: options.surface ?? null,
-          model: step.model,
-          endpoint: stepKey.endpoint,
-          key: stepKey.key,
-          fetchImpl,
-          // The judgement is a real call he pays for on every delivered turn: it gets its own attempt
-          // row with route memory_judgement and its own token counts, so the memory bill is measured.
-          onJudged: (usage) => {
-            keepAlive(recordJudgement(rest, input, step, usage).catch(() => {}));
-          },
-          // The block she was handed: a memory that only repeats it came from memory, not from him.
-          knownText: memoryBlock,
-          // A judgement that did not answer leaves a row too, so the next missing memory is read from
-          // the record instead of guessed at.
-          onJudgementFailed: (info: { status: number | null; reason: string; durationMs: number }) => {
-            keepAlive(
-              recordAttempt(rest, input, "error", info.durationMs, info.reason.slice(0, 60), info.reason, step)
-                .catch(() => {}),
-            );
-          },
-      });
-      await finishMemoryWrite(judged, input.conversationId);
+      await writeMemoryForTurn(spoken, { model: step.model, endpoint: stepKey.endpoint, key: stepKey.key, step });
       // And the work opens after the reply is written: a queue that is down costs him nothing he has
       // already read, and a handoff that throws still leaves the answer in place.
       if (handed?.order && workOpen && options.workDoor) {

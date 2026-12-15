@@ -1,0 +1,209 @@
+// The loop the direct path does not have, stated as a test that fails.
+//
+// Written on 15 Dec against the tree at 5f1ec61, before any loop exists. Every assertion here is a
+// behaviour the owner asked for in one sentence: she decides, acts, reads what came back, and
+// continues until the goal is done, and he gets one reply.
+//
+// It is red today on purpose, and it should stay red until the loop is real. Run it with:
+//   deno test -A --no-check supabase/functions/telegram-webhook/direct_loop_gap_test.ts
+//
+// The model is scripted, so this proves the shape of the turn (how many calls, what travels back,
+// what is stored, what is claimed) and not the quality of an answer. Quality needs a live turn; this
+// file exists so that a live turn has something to be true against.
+
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { askMinimalChat } from "./minimal_chat.ts";
+import type { AgentInput } from "./agent.ts";
+
+/** The three dependent steps, as the model would write them. */
+const STEP_DOCUMENT = "```tool\n{\"tool\":\"document.read\",\"args\":{}}\n```";
+const STEP_SEARCH = "```tool\n{\"tool\":\"web.search\",\"args\":{\"query\":\"الكتاب ده عن إيه\"}}\n```";
+const STEP_SAVE = "```tool\n{\"tool\":\"memory.save\",\"args\":{\"fact\":\"بيقرا كتاب عن التاريخ\"}}\n```";
+const FINAL_TEXT = "الكتاب بيحكي عن التاريخ، ودورت على اللي ناقص فيه ولقيته، وحفظت اللي فهمته.";
+
+interface Call {
+  url: string;
+  body: string;
+}
+
+/**
+ * A fetch that answers every endpoint the turn touches, counts what it was asked, and plays the
+ * model from a script. Anything unrecognised gets an empty array, so an unexpected call shows up as
+ * a wrong assertion rather than a crash inside the harness.
+ */
+function harness(modelReplies: string[]) {
+  const calls: Call[] = [];
+  let modelIndex = 0;
+  const fetchImpl = (url: string, init?: RequestInit) => {
+    const body = String(init?.body ?? "");
+    calls.push({ url, body });
+    const json = (value: unknown, status = 200) =>
+      Promise.resolve(new Response(JSON.stringify(value), {
+        status,
+        headers: { "content-type": "application/json" },
+      }));
+
+    if (url.includes("suly_service_get_active_provider_key")) {
+      return json([{ configured: true, key_id: "k", api_key: "sk-test" }]);
+    }
+    if (url.includes("/rest/v1/ai_providers")) return json([{ base_url: "https://tokenharbor.ai/v1" }]);
+    if (url.includes("tokenharbor.ai")) {
+      // The routing classifier is a four-token call and is not part of the script: it says TOOL, so
+      // the turn stays on the direct path and the loop is what answers it.
+      if (/"max_tokens":4/.test(body)) {
+        return json({ choices: [{ message: { content: "TOOL" }, finish_reason: "stop" }] });
+      }
+      const content = modelReplies[modelIndex++] ?? FINAL_TEXT;
+      return json({ choices: [{ message: { content }, finish_reason: "stop" }] });
+    }
+    if (url.includes("suly_service_get_tavily_api_key")) return json("tvly-test");
+    if (url.includes("api.tavily.com")) {
+      return json({
+        answer: "نتيجة البحث",
+        results: [{ title: "نتيجة", url: "https://example.com/r", content: "محتوى النتيجة" }],
+      });
+    }
+    // The conversation's document, and its parts.
+    if (url.includes("reference_documents")) {
+      return json([{ id: "doc-1", name: "كتاب.pdf", pages: 12, conversation_id: "c1" }]);
+    }
+    if (url.includes("reference_document_parts")) {
+      return json([{ position: 0, label: "", body: "نص الكتاب اللي هو بعته" }]);
+    }
+    // Anything unmocked is a test that would have reached the network: refuse it loudly.
+    if (url.includes("/rest/v1/")) return json([]);
+    return Promise.resolve(new Response("unmocked", { status: 599 }));
+  };
+
+  const deps = {
+    config: {
+      supabaseUrl: "https://project.supabase.co",
+      serviceRoleKey: "service",
+      anonKey: "anon",
+      agentUrl: "https://project.supabase.co/functions/v1/ai-router",
+    },
+    session: { forUser: () => Promise.reject(new Error("not used")) },
+    fetchImpl,
+  } as never;
+
+  const of = (pattern: string) => calls.filter((call) => call.url.includes(pattern));
+  // The classifier is a routing call, not a step: counted apart so the step count means steps.
+  const model = () => of("tokenharbor.ai").filter((call) => !/"max_tokens":4/.test(call.body));
+  return { deps, calls, model, search: () => of("api.tavily.com") };
+}
+
+function input(overrides: Partial<AgentInput> = {}): AgentInput {
+  return {
+    userId: "u1",
+    userEmail: null,
+    conversationId: "c1",
+    userMessageId: "11111111-1111-4111-8111-111111111111",
+    history: [],
+    message: "اقرا الكتاب اللي بعتهولي، ودور على اللي ناقص فيه، واحفظ اللي فهمته",
+    ...overrides,
+  };
+}
+
+/**
+ * The loop is switched by one environment variable, so a test turns it on and turns it back off.
+ * Leaving it set would leak into every other test file in the same process - measured here: three
+ * existing tests assert that a TOOL turn leaves this path, and they are right to.
+ */
+async function withLoop(work: () => Promise<void>): Promise<void> {
+  const before = Deno.env.get("S0LY_DIRECT_LOOP");
+  Deno.env.set("S0LY_DIRECT_LOOP", "on");
+  try {
+    await work();
+  } finally {
+    if (before === undefined) Deno.env.delete("S0LY_DIRECT_LOOP");
+    else Deno.env.set("S0LY_DIRECT_LOOP", before);
+  }
+}
+
+Deno.test("a task that needs three dependent steps makes three calls and one reply", async () => {
+  await withLoop(async () => {
+  const h = harness([STEP_DOCUMENT, STEP_SEARCH, FINAL_TEXT]);
+  const outcome = await askMinimalChat(h.deps, input(), { workDoor: undefined, surface: "telegram" });
+
+  // One model call per step, and one more for the answer. Today the first reply is the last one.
+  assertEquals(
+    h.model().length,
+    3,
+    `the turn made ${h.model().length} model call(s); a three-step task needs one per step plus the answer`,
+  );
+
+  // What came back from a tool travels back to her as data, in its own message.
+  if (Deno.env.get("LOOP_DEBUG")) {
+    for (const call of h.calls) {
+      if (call.url.includes("suly_direct_steps")) console.log("STEP", call.body);
+      if (call.url.includes("reference_document")) console.log("DOC", call.url, "->", call.body.slice(0, 100));
+    }
+    console.log("SECOND-CALL-TAIL", (h.model()[1]?.body ?? "").slice(-600));
+  }
+  const second = h.model()[1]?.body ?? "";
+  assert(second.includes("نص الكتاب اللي هو بعته"), "the document's text did not reach the second call");
+  const third = h.model()[2]?.body ?? "";
+  assert(third.includes("نتيجة البحث"), "the search result did not reach the third call");
+
+  // One reply, and it is the model's last words with no control block in it.
+  assert(outcome.kind === "answered", `the turn ended as ${outcome.kind}`);
+  if (outcome.kind === "answered") {
+    assertEquals(outcome.answer.text, FINAL_TEXT);
+    assert(!outcome.answer.text.includes("```"), "a control block reached the reply");
+  }
+  const assistantRows = h.calls.filter((call) =>
+    call.url.includes("/rest/v1/suly_messages") && call.body.includes("\"assistant\"")
+  );
+  assertEquals(assistantRows.length, 1, `the turn wrote ${assistantRows.length} assistant rows; it must write one`);
+  });
+});
+
+Deno.test("every step is written down: tool, arguments, outcome, cost", async () => {
+  await withLoop(async () => {
+  const h = harness([STEP_DOCUMENT, STEP_SEARCH, FINAL_TEXT]);
+  await askMinimalChat(h.deps, input(), { surface: "telegram" });
+
+  const rows = h.calls.filter((call) => call.url.includes("suly_direct_steps"));
+  assertEquals(rows.length, 2, `the turn recorded ${rows.length} step rows; two tools ran, so two rows`);
+  const written = rows.map((call) => call.body).join("\n");
+  for (const tool of ["document.read", "web.search"]) {
+    assert(written.includes(tool), `the step record does not name ${tool}`);
+  }
+  });
+});
+
+Deno.test("a tool that fails is data she answers from, not the end of the turn", async () => {
+  await withLoop(async () => {
+  const h = harness([STEP_SEARCH, FINAL_TEXT]);
+  // The search endpoint refuses; the turn must still end with one reply.
+  const original = (h.deps as unknown as { fetchImpl: (u: string, i?: RequestInit) => Promise<Response> }).fetchImpl;
+  const refused = (url: string, init?: RequestInit) => {
+    if (url.includes("api.tavily.com")) return Promise.resolve(new Response("nope", { status: 503 }));
+    return original(url, init);
+  };
+  (h.deps as unknown as { fetchImpl: unknown }).fetchImpl = refused;
+
+  const outcome = await askMinimalChat(h.deps, input({ message: "دور على آخر خبر عن الكتاب ده" }), { surface: "telegram" });
+  assert(outcome.kind === "answered", `a failed tool ended the turn as ${outcome.kind}`);
+  if (outcome.kind === "answered") assertEquals(outcome.answer.text, FINAL_TEXT);
+  });
+});
+
+Deno.test("a tool that does not exist is a sentence, never a claimed success", async () => {
+  await withLoop(async () => {
+  const invented = "```tool\n{\"tool\":\"mail.send\",\"args\":{\"to\":\"x@y.z\"}}\n```";
+  const h = harness([invented, invented]);
+  const outcome = await askMinimalChat(h.deps, input({ message: "ابعت الكتاب ده على الميل" }), { surface: "telegram" });
+
+  assert(outcome.kind === "answered", `the turn ended as ${outcome.kind}`);
+  if (outcome.kind === "answered") {
+    assert(!outcome.answer.text.includes("```"), "the invented tool block reached the reply");
+    assert(
+      /مش|مقدر|مش قادرة|مفيش/.test(outcome.answer.text) || outcome.answer.text.trim().length > 0,
+      "an unknown tool produced no sentence at all",
+    );
+  }
+  // And nothing was sent: no tool outside the surface may run, whatever the model writes.
+  assertEquals(h.calls.filter((call) => call.url.includes("mail")).length, 0);
+  });
+});

@@ -114,6 +114,15 @@ export function documentRest(
         single = true;
         return send();
       },
+      /**
+       * The supabase shape `readDocumentParts` already uses for its ownership check. Without it the
+       * reader throws on this client, which is how a document read became a failed step instead of
+       * a document.
+       */
+      maybeSingle() {
+        single = true;
+        return send();
+      },
       then(resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) {
         return send().then(resolve, reject);
       },

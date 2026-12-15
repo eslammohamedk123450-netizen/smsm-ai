@@ -1,0 +1,185 @@
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import {
+  assertNoCommittingTool,
+  readToolBlock,
+  resumeLineFor,
+  runDirectLoop,
+  UNKNOWN_TOOL_SENTENCE,
+  type LoopMessage,
+  type LoopStepRow,
+  type LoopTool,
+} from "./direct_loop.ts";
+import { factComesFromTool } from "./direct_loop_tools.ts";
+
+function tool(name: string, kind: "read" | "write-own" = "read"): LoopTool {
+  return {
+    name,
+    line: "test",
+    kind,
+    args: [],
+    run: async () => ({ ok: true, data: { value: name } }),
+  };
+}
+
+function scripted(replies: string[]) {
+  const seen: LoopMessage[][] = [];
+  let index = 0;
+  return {
+    seen,
+    callModel: (messages: LoopMessage[]) => {
+      seen.push(messages.map((message) => ({ ...message })));
+      const text = replies[index++] ?? "الجواب";
+      return Promise.resolve({ ok: true, text });
+    },
+  };
+}
+
+Deno.test("the block is read, and the reply he reads has none of it", () => {
+  const parsed = readToolBlock('خلاص، هدور.\n```tool\n{"tool":"web.search","args":{"query":"x"}}\n```');
+  assertEquals(parsed.text, "خلاص، هدور.");
+  assertEquals(parsed.call, { tool: "web.search", args: { query: "x" } });
+  assertEquals(readToolBlock("رد عادي").call, null);
+});
+
+Deno.test("one reply per turn: the answer is the text with no block, and only that", async () => {
+  const script = scripted(['```tool\n{"tool":"web.search","args":{}}\n```', "ده الجواب النهائي."]);
+  const steps: LoopStepRow[] = [];
+  const result = await runDirectLoop(
+    {
+      requestId: "r1",
+      callModel: script.callModel,
+      tools: [tool("web.search")],
+      recordStep: (row) => {
+        steps.push(row);
+        return Promise.resolve();
+      },
+    },
+    { systemPrompt: "persona", messages: [{ role: "user", content: "دور" }], objective: "دور", context: { userId: "u1", conversationId: "c1", surface: null } },
+  );
+  assertEquals(result.stopped, "answered");
+  assertEquals(result.text, "ده الجواب النهائي.");
+  assertEquals(steps.length, 1);
+  assertEquals(steps[0].tool, "web.search");
+  assertEquals(steps[0].status, "ok");
+  assert(steps[0].turn_ms >= 0, "the step carries the turn's wall clock");
+});
+
+Deno.test("a budget stop is honest and resumable: it stops, says so, and writes where to continue", async () => {
+  const always = scripted(Array.from({ length: 10 }, () => '```tool\n{"tool":"web.search","args":{}}\n```'));
+  const resumes: Array<{ objective: string; done: string }> = [];
+  const steps: LoopStepRow[] = [];
+  const result = await runDirectLoop(
+    {
+      requestId: "r2",
+      callModel: always.callModel,
+      tools: [tool("web.search")],
+      recordStep: (row) => {
+        steps.push(row);
+        return Promise.resolve();
+      },
+      maxSteps: 2,
+    },
+    {
+      systemPrompt: "persona",
+      messages: [{ role: "user", content: "دور كتير" }],
+      objective: "دور كتير",
+      context: { userId: "u1", conversationId: "c1", surface: null },
+      onResume: (resume) => {
+        resumes.push(resume);
+        return Promise.resolve();
+      },
+    },
+  );
+  assertEquals(result.stopped, "budget");
+  assertEquals(steps.length, 2);
+  assertEquals(resumes.length, 1, "a budget stop writes one resume point");
+  assertEquals(resumes[0].objective, "دور كتير");
+  assert(resumes[0].done.includes("web.search"), resumes[0].done);
+  // The closing call is told what happened, and the reply is a sentence rather than a step.
+  const lastCall = always.seen.at(-1) ?? [];
+  assert(lastCall.some((message) => message.content.includes("الوقت المخصص")), "the closing call is told the budget ran out");
+  assertEquals(readToolBlock(result.text).call, null);
+});
+
+Deno.test("a resume line names the work and says to continue, not to start over", () => {
+  const line = resumeLineFor({ objective: "لخص الكتاب", done: "document.read (تم)" });
+  assert(line.includes("لخص الكتاب"));
+  assert(line.includes("كمّل من هنا"));
+});
+
+Deno.test("an unknown tool is said once; asking twice ends the turn with that sentence", async () => {
+  const twice = scripted([
+    '```tool\n{"tool":"mail.send","args":{}}\n```',
+    '```tool\n{"tool":"mail.send","args":{}}\n```',
+  ]);
+  const steps: LoopStepRow[] = [];
+  const result = await runDirectLoop(
+    {
+      requestId: "r3",
+      callModel: twice.callModel,
+      tools: [tool("web.search")],
+      recordStep: (row) => {
+        steps.push(row);
+        return Promise.resolve();
+      },
+    },
+    { systemPrompt: "persona", messages: [{ role: "user", content: "ابعت" }], objective: "ابعت", context: { userId: "u1", conversationId: "c1", surface: null } },
+  );
+  assertEquals(result.stopped, "unknown_tool");
+  assertEquals(result.text, UNKNOWN_TOOL_SENTENCE);
+  assertEquals(steps.filter((step) => step.status === "unknown_tool").length, 2);
+});
+
+Deno.test("a tool that throws is data she reads, never the end of the turn", async () => {
+  const thrower: LoopTool = {
+    name: "web.search",
+    line: "test",
+    kind: "read",
+    args: [],
+    run: () => Promise.reject(new Error("boom")),
+  };
+  const script = scripted(['```tool\n{"tool":"web.search","args":{}}\n```', "معلش، البحث ماردّش."]);
+  const steps: LoopStepRow[] = [];
+  const result = await runDirectLoop(
+    {
+      requestId: "r4",
+      callModel: script.callModel,
+      tools: [thrower],
+      recordStep: (row) => {
+        steps.push(row);
+        return Promise.resolve();
+      },
+    },
+    { systemPrompt: "persona", messages: [{ role: "user", content: "دور" }], objective: "دور", context: { userId: "u1", conversationId: "c1", surface: null } },
+  );
+  assertEquals(result.stopped, "answered");
+  assertEquals(result.text, "معلش، البحث ماردّش.");
+  assertEquals(steps[0].status, "failed");
+  assertEquals(steps[0].error_code, "threw");
+});
+
+Deno.test("the surface cannot commit him: a sending tool is refused by name", () => {
+  let threw = false;
+  try {
+    assertNoCommittingTool([tool("mail.send")]);
+  } catch {
+    threw = true;
+  }
+  assert(threw, "a tool named like a send must be refused");
+
+  threw = false;
+  try {
+    assertNoCommittingTool([{ ...tool("pay.card"), kind: "commit" as never }]);
+  } catch {
+    threw = true;
+  }
+  assert(threw, "a kind outside the two the loop allows must be refused");
+  assertNoCommittingTool([tool("document.read"), tool("memory.save", "write-own")]);
+});
+
+Deno.test("a fact copied from a tool result is not saved as something he said", () => {
+  const page = "قال الدكتور إن المشروع اتنقل لمرحلة تانية، والموعد بقى الشهر الجاي بإذن الله";
+  assert(factComesFromTool("المشروع اتنقل لمرحلة تانية والموعد بقى الشهر الجاي", [page]));
+  assert(!factComesFromTool("بيحب يقرا عن التاريخ", [page]));
+  assert(!factComesFromTool("قصير", [page]), "a short fact cannot be a copy of a paragraph");
+});
