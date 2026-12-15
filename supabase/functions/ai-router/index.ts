@@ -3250,7 +3250,9 @@ async function handleRequest(req: Request): Promise<Response> {
         usageStepKey: `chat-door-${step}`,
         usageAttemptNo: 1,
         requestMessages,
-        personaEnabled: false,
+        // personaEnabled is not restated here. This step writes prose too, and the chat candidate it
+        // spreads is the one place that decides whether an answer carries the laws - restating the
+        // flag here is exactly how this step drifted from the planner's answer in the first place.
         jsonMode: false,
         responseSchema: undefined,
         // The wire format is the transport's own: the same definitions, the same dotted names.
