@@ -686,8 +686,13 @@ Deno.test("a text document is read and handed to the agent", async () => {
     role: string;
     content: string;
   }[];
-  assertIncludes(messages.at(-1)!.content, "[محتوى الملف: notes.md]");
-  assertIncludes(messages.at(-1)!.content, "سطر تاني");
+  // The file travels as an envelope, not as text in the prompt: the router takes it out, writes the
+  // parts down and sends her a reference plus the one part that answers. What the channel owes the
+  // router is the file's text and its name, in a shape the router can find.
+  const sent = messages.at(-1)!.content;
+  assertIncludes(sent, '<<solina-file name="notes.md">>');
+  assertIncludes(sent, "سطر تاني");
+  assertIncludes(sent, "<</solina-file>>");
 });
 
 Deno.test("a photo is refused in plain words rather than silently dropped", async () => {

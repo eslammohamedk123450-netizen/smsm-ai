@@ -71,6 +71,17 @@ Deno.test("a file with no page breaks splits into parts that fit, and a part is 
   }
 });
 
+Deno.test("the pdfjs extractor's page markers are page labels too", () => {
+  // The extractor that reads a real PDF writes «[صفحة ١]» into the text instead of a form feed. Both
+  // are the same thing to a person looking at the file, so both have to be a page.
+  const extracted = "[صفحة 1]\nمقدمة قصيرة.\n[صفحة 2]\nسؤال 2: إمتى بنستخدم التخزين المؤقت؟\n[صفحة 3]\nخاتمة قصيرة.";
+  const parts = splitDocumentParts(extracted);
+  assertEquals(parts.length, 3);
+  assertEquals(parts[1].label.startsWith("صفحة 2"), true, `the second part is labelled ${parts[1].label}`);
+  const answer = documentPartAnswer(parts, "سؤال 2");
+  assertEquals(answer.part?.id, "p2");
+});
+
 Deno.test("a question with only stopwords reaches nothing", () => {
   const parts = splitDocumentParts(DOCUMENT);
   assertEquals(searchDocumentParts(parts, "إيه ده؟"), []);

@@ -34,7 +34,17 @@ import { OWNED_SENTENCES, PRESSURE_ANSWER } from "../_shared/turn_failure.ts";
 import { PLAIN_FAILURE, stripControlBlocks } from "../_shared/plumbing.ts";
 import { finalizeReply } from "../ai-router/reply_finalize.ts";
 import { stripMarkdownEmphasis } from "../_shared/text_hygiene.ts";
-import { pdfMessageFor, readPdfText } from "../_shared/pdf_text.ts";
+import { pdfMessageFor, readPdfText, PDF_TEXT_LIMIT } from "../_shared/pdf_text.ts";
+// The pdfjs extractor first: a real PDF from a modern generator embeds subset fonts, and the simple
+// text-operator reader turns those into mojibake - measured on a 21-page LibreOffice PDF on 15 Dec,
+// where readPdfText produced 17k characters of garbage and this one produced the document. The old
+// reader stays as the fallback, because it is the one that needs no dependency at all.
+import { extractPdfText } from "../_shared/media_content.ts";
+// A document is kept, not pasted. The envelope is the one place the file's text travels, and the router
+// takes it out before the model is called: it stores the parts and sends her a reference plus, when
+// this turn asks something, the one part that answers. 12,000 characters is the envelope's ceiling,
+// under the router's 16,000 per message, and twice what the old inline carried.
+import { documentEnvelope } from "../_shared/document_store.ts";
 import { speakAnswer, wantsVoice } from "./voice_out.ts";
 import type {
   ChatMessageRow,
@@ -751,7 +761,7 @@ export function createHandler(
 
   async function describeAttachment(
     attachment: NonNullable<ParsedUpdate["attachment"]>,
-  ): Promise<string | null> {
+  ): Promise<{ message: string; text: string | null } | null> {
     if (attachment.kind !== "document") return null;
     if (attachment.fileSize > TELEGRAM_MAX_INBOUND_FILE_BYTES) return null;
     const name = attachment.fileName ?? "ملف";
@@ -761,10 +771,24 @@ export function createHandler(
       const pdfDownload = await telegram.downloadFile(attachment.fileId);
       if (!pdfDownload.ok) {
         log(`telegram: pdf download failed: ${pdfDownload.error}`);
-        return `[ملف PDF ما اتنزّلش: ${name}] ${pdfDownload.error}`;
+        return { message: `[ملف PDF ما اتنزّلش: ${name}] ${pdfDownload.error}`, text: null };
       }
-      const outcome = await readPdfText(pdfDownload.file.bytes);
-      return pdfMessageFor(name, outcome);
+      // Two readers, in order: pdfjs, then the dependency-free one. The first that returns text wins.
+      let text: string | null = null;
+      try {
+        // A copy, because pdfjs transfers the buffer it is handed: the fallback below would then be
+        // reading a detached ArrayBuffer and throw instead of falling back.
+        const extracted = await extractPdfText(new Uint8Array(pdfDownload.file.bytes), PDF_TEXT_LIMIT);
+        if (extracted.trim().length > 0) text = extracted;
+      } catch (error) {
+        log(`telegram: pdfjs could not read the file: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      if (!text) {
+        const outcome = await readPdfText(pdfDownload.file.bytes);
+        if (outcome.kind === "text") text = outcome.text;
+        else return { message: pdfMessageFor(name, outcome), text: null };
+      }
+      return { message: `[محتوى الملف: ${name}]\n${text}`, text };
     }
     if (!isTextLikeFile(attachment.mimeType, attachment.fileName)) return null;
     const download = await telegram.downloadFile(attachment.fileId);
@@ -780,7 +804,7 @@ export function createHandler(
     // Named apart from the `name` above: both are in this function's scope, and the duplicate made the
     // module fail to load rather than fail a test. Found by deno check, not by the suite.
     const textName = attachment.fileName ?? "ملف";
-    return `[محتوى الملف: ${textName}]\n${text.slice(0, MAX_EXTRACTED_CHARS)}`;
+    return { message: `[محتوى الملف: ${textName}]\n${text.slice(0, MAX_EXTRACTED_CHARS)}`, text };
   }
 
   async function handleCommand(
@@ -945,13 +969,15 @@ export function createHandler(
       });
       return;
     }
-    // A book is not a prompt. 20k characters of it makes the turn too big to finish, and the person
-    // gets silence rather than an answer, so a document contributes a bounded excerpt and says so.
-    const DOCUMENT_TURN_LIMIT = 6000;
-    const bounded = described.length > DOCUMENT_TURN_LIMIT
-      ? `${described.slice(0, DOCUMENT_TURN_LIMIT)}\n\n[الملف أطول من كده، فده جزء منه. لو محتاج حاجة معينة فيه قوللي عليها وأنا أروح لها.]`
-      : described;
-    const message = update.text ? `${update.text}\n\n${bounded}` : bounded;
+    // A file she keeps. The text travels in the envelope so the router can write its parts down; what
+    // reaches the model is the router's business, and it is a reference, not the file. A file with no
+    // text of its own (a scan, a PDF that would not open) still says its own sentence, unchanged.
+    const DOCUMENT_ENVELOPE_LIMIT = 12000;
+    const documentText = described.text?.trim() ?? "";
+    const body = documentText
+      ? documentEnvelope(attachment.fileName ?? "ملف", documentText.slice(0, DOCUMENT_ENVELOPE_LIMIT))
+      : described.message;
+    const message = update.text ? `${update.text}\n\n${body}` : body;
     await withTyping(
       chatId,
       () => answer(link, chatId, update.telegramUserId as number, message),

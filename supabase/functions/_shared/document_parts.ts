@@ -90,8 +90,16 @@ export function splitDocumentParts(text: string, options: SplitOptions = {}): Do
   const maxChars = Math.max(200, options.maxChars ?? 1200);
   const source = String(text ?? "");
   if (!source.trim()) return [];
-  const pages = source.split("\f");
+  // Two kinds of page break reach this function: the form feed a PDF extractor leaves, and the
+  // «[صفحة ٣]» marker the pdfjs extractor writes into the text. Both mean the same thing to a person
+  // looking at the file, so both become a page label rather than an anonymous part number.
+  const markerPages = [...source.matchAll(/\[صفحة\s*(\d+)\]/gu)].map((match) => Number(match[1]));
+  const byMarker = markerPages.length > 1;
+  const pages = byMarker
+    ? source.split(/\[صفحة\s*\d+\]/gu).slice(1)
+    : source.split("\f");
   const hasPages = pages.length > 1;
+  const pageNumberOf = (index: number) => (byMarker ? markerPages[index] : index + 1);
   const parts: DocumentPart[] = [];
   let partNumber = 0;
   const push = (body: string, pageNumber: number | null) => {
@@ -108,7 +116,7 @@ export function splitDocumentParts(text: string, options: SplitOptions = {}): Do
   };
   const blocks = (page: string): string[] => page.split(/\n\s*\n/u).map((block) => block.trim()).filter(Boolean);
   pages.forEach((page, pageIndex) => {
-    const pageNumber = pageIndex + 1;
+    const pageNumber = pageNumberOf(pageIndex);
     let buffer = "";
     const flush = () => {
       if (buffer.trim()) push(buffer, hasPages ? pageNumber : null);

@@ -10,6 +10,8 @@
 // The character counts are here; the token counts are in the harness beside it, because a character
 // count is the same on every model and a token count is not.
 import { buildPrunedSystemPrompt } from "../supabase/functions/_shared/pruned_prompt.ts";
+import { buildSulyIdentityContext } from "../supabase/functions/_shared/identity_context.ts";
+import { EGYPTIAN_PERSONA_LAYER } from "../supabase/functions/_shared/egyptian_persona.ts";
 import { referenceBlockForTurn } from "../supabase/functions/_shared/reference_library.ts";
 import { documentPartAnswer, splitDocumentParts } from "../supabase/functions/_shared/document_parts.ts";
 
@@ -76,6 +78,15 @@ const cases: Case[] = [
   },
 ];
 
+// The default path, which is the one his messages actually take: identity prompt + persona layer, with
+// the reference block the router resolves. Before this change the company, the products and the founder
+// were written into that identity prompt, so a greeting carried them.
+const defaultPrompt = (block: string) => [
+  buildSulyIdentityContext(false, { isOwner: false, name: null }, { canOfferAgentCard: true }).systemPrompt,
+  EGYPTIAN_PERSONA_LAYER,
+  block,
+].filter(Boolean).join("\n\n");
+
 const measured = cases.map((entry) => {
   const block = referenceBlockForTurn(entry.question);
   const nowPrompt = buildPrunedSystemPrompt(block ? [block] : []);
@@ -87,6 +98,8 @@ const measured = cases.map((entry) => {
     reference_chars: block.length,
     prompt_today: todayPrompt,
     prompt_now: nowPrompt,
+    default_prompt_now: defaultPrompt(block),
+    default_prompt_chars: defaultPrompt(block).length,
     prompt_today_chars: todayPrompt.length,
     prompt_now_chars: nowPrompt.length,
     turn_today: `${todayPrompt}\n\n${entry.carried_today}`,

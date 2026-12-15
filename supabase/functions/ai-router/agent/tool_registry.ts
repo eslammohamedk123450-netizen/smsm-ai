@@ -81,6 +81,27 @@ const registry: RegisteredTool[] = [
     available: true,
   },
   {
+    // One part of a file the person sent, with its place in the file. Read-only, and scoped to the
+    // account: the document id alone opens nothing.
+    name: "reference.part",
+    description: "جزء من ملف المستخدم: بترجع الجزء اللي بيجاوب على السؤال بس، بمكانه في الملف (صفحة أو سؤال). نادِها لما يسأل عن حاجة في ملف بعته، بدل ما تقرا الملف كله.",
+    provider: "internal",
+    effect: "read",
+    inputSchema: {
+      type: "object",
+      required: ["document", "question"],
+      properties: {
+        document: { type: "string", minLength: 8, maxLength: 200 },
+        question: { type: "string", minLength: 2, maxLength: 300 },
+      },
+      additionalProperties: false,
+    },
+    requiredCapabilities: ["tools"],
+    requiresApproval: false,
+    boundary: "proceed",
+    available: true,
+  },
+  {
     name: "connected_app.read_multiple",
     description: "قراءة فقط من موصلات ذكرها المستخدم صراحة.",
     provider: "composio",
