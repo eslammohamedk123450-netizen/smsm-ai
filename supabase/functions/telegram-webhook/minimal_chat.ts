@@ -32,7 +32,7 @@ import {
   type ChatWorkOrder,
 } from "../_shared/chat_work.ts";
 import {
-  directLoopEnabled,
+  directLoopEnabledForUser,
   resumeLineFor,
   runDirectLoop,
   type LoopCall,
@@ -983,7 +983,8 @@ export async function askMinimalChat(
   // A turn with work in it stays here when the loop is on: it runs in the turn, step by step, until
   // it is done or the budget is spent, and only what does not fit hands off. Off is the line below,
   // unchanged, so the switch reverts a surface without a deploy of anything else.
-  const useLoop = needsTools && directLoopEnabled();
+  // The flag can be narrowed to named accounts, so a proof never runs in his own chat.
+  const useLoop = needsTools && directLoopEnabledForUser(input.userId);
   if (needsTools && !useLoop) {
     await noteDecline(deps, fetchImpl, input, "classifier_tool", startedAt);
     return { kind: "not_applicable" };

@@ -68,6 +68,28 @@ export function directLoopEnabled(env: (key: string) => string | undefined = (ke
   return String(env("S0LY_DIRECT_LOOP") ?? "").trim().toLowerCase() === "on";
 }
 
+/**
+ * Whether this account may run the loop, when the flag is on.
+ *
+ * `S0LY_DIRECT_LOOP_USERS` is a comma-separated list of user ids. With the flag on and the list set,
+ * only those accounts take the loop and everyone else keeps the path they have today, so a proof can
+ * run against a throwaway account while his own chat is untouched. An empty list means the flag alone
+ * decides, which is how it shipped before the list existed.
+ */
+export function directLoopEnabledForUser(
+  userId: string | null | undefined,
+  env: (key: string) => string | undefined = (key) => Deno.env.get(key),
+): boolean {
+  if (!directLoopEnabled(env)) return false;
+  const listed = String(env("S0LY_DIRECT_LOOP_USERS") ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+  if (listed.length === 0) return true;
+  const id = String(userId ?? "").trim();
+  return id.length > 0 && listed.includes(id);
+}
+
 /** Past this a turn is not a conversation any more. Both numbers are budgets, not targets. */
 export const MAX_STEPS = 6;
 export const WALL_CLOCK_MS = 90_000;

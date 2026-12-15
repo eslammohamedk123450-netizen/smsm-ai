@@ -1,6 +1,7 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
   assertNoCommittingTool,
+  directLoopEnabledForUser,
   readToolBlock,
   resumeLineFor,
   runDirectLoop,
@@ -182,4 +183,19 @@ Deno.test("a fact copied from a tool result is not saved as something he said", 
   assert(factComesFromTool("المشروع اتنقل لمرحلة تانية والموعد بقى الشهر الجاي", [page]));
   assert(!factComesFromTool("بيحب يقرا عن التاريخ", [page]));
   assert(!factComesFromTool("قصير", [page]), "a short fact cannot be a copy of a paragraph");
+});
+
+Deno.test("the flag can be narrowed to named accounts, so a proof never runs in his own chat", () => {
+  const envWith = (values: Record<string, string>) => (key: string) => values[key];
+  const on = envWith({ S0LY_DIRECT_LOOP: "on" });
+  const onForOne = envWith({ S0LY_DIRECT_LOOP: "on", S0LY_DIRECT_LOOP_USERS: "acct-1, acct-2" });
+  // Off is off, whoever asks.
+  assertEquals(directLoopEnabledForUser("acct-1", envWith({})), false);
+  // On with no list keeps the old meaning: the flag alone decides.
+  assertEquals(directLoopEnabledForUser("acct-1", on), true);
+  // On with a list is only those accounts.
+  assertEquals(directLoopEnabledForUser("acct-1", onForOne), true);
+  assertEquals(directLoopEnabledForUser(" acct-2 ", onForOne), true);
+  assertEquals(directLoopEnabledForUser("someone-else", onForOne), false);
+  assertEquals(directLoopEnabledForUser(null, onForOne), false);
 });
