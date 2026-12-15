@@ -137,7 +137,7 @@ export const TASK_SKILLS: SkillSpec[] = [
     title: "مهمة يرجع لها الوكيل لوحده",
     family: TASKS_FAMILY,
     description:
-      "أنشئ مهمة تخص المستخدم، والوكيل يرجع لها لوحده حسب الجدول: كل يوم، كل أسبوع، كل عدد ساعات، مرة واحدة، أو بدون جدول لما يطلبها. استخدمها لما يقول «اعمل مهمة»، «خليها مهمة كل يوم»، «تابع لي حاجة كل أسبوع». المهمة تظهر في صفحة المهام على الموقع كمان.",
+      "أنشئ مهمة تخص المستخدم، والوكيل يرجع لها لوحده حسب الجدول: كل يوم، كل أسبوع، كل عدد ساعات، مرة واحدة، أو بدون جدول لما يطلبها. استخدمها لما يقول «اعمل مهمة»، «خليها مهمة كل يوم»، «تابع لي حاجة كل أسبوع». وهي كمان الطريق الوحيد لأي تذكير: «فكريني»، «ذكرني»، «فكرني بعد عشر دقايق أشرب مياه»، «نبهني بكرة الصبح». التذكير مهمة مرة واحدة في وقته، مش رسالة رد، ومينفعش تقولي له استخدم تطبيق تاني. المهمة تظهر في صفحة المهام على الموقع كمان.",
     runner: "llm",
     effect: "read",
     tier: "act",
@@ -149,6 +149,7 @@ export const TASK_SKILLS: SkillSpec[] = [
       weekday: int("يوم الأسبوع من 0 (الأحد) لـ 6 (السبت)، مطلوب لو weekly."),
       interval_hours: int("كل كام ساعة، من 1 لـ 168، مطلوب لو every_hours."),
       run_at: str("لو مرة واحدة: الوقت بصيغة ISO 8601 مع المنطقة الزمنية."),
+      after_minutes: int("لو قال «بعد كام دقيقة/ساعة»: عدد الدقايق من دلوقتي (بعد عشر دقايق = 10، بعد ساعة = 60). استخدمه بدل run_at لما الوقت نسبي."),
       timezone: str("المنطقة الزمنية، الافتراضي Africa/Cairo."),
     },
     required: ["title", "brief", "cadence"],
@@ -177,9 +178,18 @@ export const TASK_SKILLS: SkillSpec[] = [
       if (cadence === "every_hours" && !(Number.isInteger(interval) && interval! >= 1 && interval! <= 168)) {
         return fail("قولي كل كام ساعة، من 1 لـ 168.", "interval_required");
       }
-      const runAt = cadence === "once" ? String(input.run_at ?? "").trim() : "";
+      // A reminder is said relative to now: «بعد عشر دقايق». The model converts the words to a
+      // number and this turns it into the timestamp, so the time is arithmetic here and not a guess
+      // in a sentence. An absolute run_at still wins when both are given.
+      const afterMinutes = Number(input.after_minutes ?? NaN);
+      const relative = Number.isFinite(afterMinutes) && afterMinutes > 0 && afterMinutes <= 60 * 24 * 30
+        ? new Date(Date.now() + Math.round(afterMinutes) * 60_000).toISOString()
+        : "";
+      const runAt = cadence === "once"
+        ? String(input.run_at ?? "").trim() || relative
+        : "";
       if (cadence === "once" && !runAt) {
-        return fail("قولي إمتى بالظبط عايز المهمة تشتغل (وقت واضح بالسنة والشهر واليوم).", "run_at_required");
+        return fail("قولي إمتى بالظبط عايز المهمة تشتغل، أو بعد كام دقيقة من دلوقتي.", "run_at_required");
       }
 
       const timezone = String(input.timezone ?? "").trim() || "Africa/Cairo";

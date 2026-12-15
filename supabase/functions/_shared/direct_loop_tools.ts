@@ -18,6 +18,26 @@ import { assertNoCommittingTool, type LoopTool, type LoopToolContext, type LoopT
 
 /** The document's text travels to the model, so it is bounded here rather than by the model's window. */
 const DOCUMENT_TEXT_LIMIT = 6000;
+/** A reminder is a one-off task; a month out is the edge of what "فكريني" means and a typo's guard. */
+const REMINDER_MAX_MINUTES = 60 * 24 * 30;
+/** The account's clock. The tasks table defaults to it and every door reads the same one. */
+const TASK_TIMEZONE = "Africa/Cairo";
+
+/** The time a person reads, in the account's timezone, with Latin digits so it cannot be misread. */
+function localTime(iso: string): string {
+  const when = new Date(iso);
+  if (Number.isNaN(when.getTime())) return iso;
+  try {
+    return new Intl.DateTimeFormat("ar-EG-u-nu-latn", {
+      timeZone: TASK_TIMEZONE,
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    }).format(when);
+  } catch {
+    return iso;
+  }
+}
 const SEARCH_RESULTS_LIMIT = 5;
 
 export interface ToolSurfaceDeps {
@@ -127,6 +147,65 @@ export function directLoopTools(deps: ToolSurfaceDeps): LoopTool[] {
     },
   };
 
+  /**
+   * A reminder, made where he said it.
+   *
+   * The one failure this tool exists for, measured on the live build on 15 Dec: «فكريني بعد عشر
+   * دقايق أشرب مياه» was answered with advice to open a reminders app. A person who asks her to
+   * remember something and is handed a chore has been refused, and the smallest unit of "she does
+   * things" is a row in user_tasks with a time on it.
+   *
+   * The time is arithmetic here, not a sentence: the model turns «عشر دقايق» into 10 and this
+   * multiplies it by 60,000, so a wrong clock can only come from the database. The reply carries the
+   * local time back in `at_local`, so the confirmation he reads is the time the row holds.
+   */
+  const reminder: LoopTool = {
+    name: "task.create",
+    line:
+      "بتعمل تذكير أو مهمة في حسابه في وقت معيّن، وهو بيوصله في ميعاده. arguments: title (مطلوب) — اللي المفروض يحصل، زي «أشرب مياه»؛ after_minutes (مطلوب لما الوقت نسبي) — عدد الدقايق من دلوقتي، «بعد عشر دقايق» = 10. وبعد ما تنجح قوليله الوقت اللي في النتيجة بالظبط، من غير ما تحسبيها بنفسك.",
+    kind: "write-own",
+    args: ["title", "after_minutes"],
+    async run(args, ctx): Promise<LoopToolResult> {
+      const title = String(args.title ?? "").trim();
+      if (!title) return { ok: false, code: "empty_title", sentence: "مفيش حاجة أذكّره بيها" };
+      if (title.length > 120) return { ok: false, code: "title_too_long", sentence: "الجملة طويلة، اختصرها" };
+      const minutes = Number(args.after_minutes ?? NaN);
+      if (!Number.isFinite(minutes) || minutes <= 0 || minutes > REMINDER_MAX_MINUTES) {
+        return { ok: false, code: "bad_time", sentence: "محتاجة أعرف بعد قد إيه بالظبط، بالدقايق" };
+      }
+      const runAt = new Date(Date.now() + Math.round(minutes) * 60_000).toISOString();
+      const { data, error } = await deps.client.rpc("suly_task_create_for", {
+        p_user_id: ctx.userId,
+        p_title: title,
+        p_brief: title,
+        p_cadence: "once",
+        p_at_time: null,
+        p_weekday: null,
+        p_interval_hours: null,
+        p_run_at: runAt,
+        p_timezone: TASK_TIMEZONE,
+        p_source: "chat",
+      });
+      if (error) {
+        return {
+          ok: false,
+          code: "not_created",
+          detail: String((error as { message?: string }).message ?? error),
+          sentence: "مقدرتش أظبط التذكير",
+        };
+      }
+      const row = (Array.isArray(data) ? data[0] : data) as { id?: string; next_run_at?: string } | null;
+      if (!row?.id) {
+        return { ok: false, code: "not_created", detail: "suly_task_create_for returned no row", sentence: "مقدرتش أظبط التذكير" };
+      }
+      const at = row.next_run_at ?? runAt;
+      return {
+        ok: true,
+        data: { task_id: row.id, title, at, at_local: localTime(at), in_minutes: Math.round(minutes) },
+      };
+    },
+  };
+
   const memory: LoopTool = {
     name: "memory.save",
     line: "بتحفظ حاجة في ذاكرة حسابه. arguments: fact (مطلوب) - جملة واحدة عن اللي هو قاله، مش كلام من أداة.",
@@ -161,7 +240,7 @@ export function directLoopTools(deps: ToolSurfaceDeps): LoopTool[] {
     },
   };
 
-  const tools = [document, search, memory];
+  const tools = [reminder, document, search, memory];
   // The rule, enforced where the surface is built rather than in a review: a tool that could send a
   // message, spend money or change an account is refused by name, and a kind outside the two the loop
   // allows is refused outright. Adding one without the approval path is a failing test.
