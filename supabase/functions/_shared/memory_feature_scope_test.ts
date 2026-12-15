@@ -50,6 +50,17 @@ function stubSupabase(payload: unknown) {
         calls.push({ name, args: args ?? {} });
         return Promise.resolve({ data: payload, error: null });
       },
+      // The write now asks which conversation it came from before it stores anything.
+      from: () => ({
+        select: () => ({
+          eq: (_column: string, id: string) => ({
+            limit: () => Promise.resolve({
+              data: [{ id, title: "تليجرام · طزززززز فيكي", is_test: false }],
+              error: null,
+            }),
+          }),
+        }),
+      }),
     },
   };
 }
@@ -93,6 +104,7 @@ Deno.test("the write path carries the turn's feature, so a row is never written 
     content: "الشركة اسمها نور وبتبيع منتجات غذائية",
     kind: "fact",
     feature: "company",
+    sourceRef: "262836d7-ab0c-4da9-9a33-76b5ae23316e",
   });
   assertEquals(id, "memory-id");
   assertEquals(calls[0].name, "suly_memory_write");
@@ -105,6 +117,7 @@ Deno.test("a write with no feature says so, rather than leaving the argument to 
     userId: "00000000-0000-4000-8000-000000000001",
     content: "بيحب القهوة الصبح من غير سكر",
     kind: "fact",
+    sourceRef: "262836d7-ab0c-4da9-9a33-76b5ae23316e",
   });
   assertEquals(calls[0].args.p_feature, null);
 });
@@ -120,6 +133,8 @@ Deno.test("the turn memory writes the feature the turn was in, and the read look
     // The agent turn that sends an order ran a tool, which is what makes it worth a task line.
     didWork: true,
     completed: true,
+    // Every write names the turn it came from; this test is about the feature tag, not the source.
+    conversationId: "262836d7-ab0c-4da9-9a33-76b5ae23316e",
     feature: turnFeatureFor(said),
   });
   assertEquals(calls[0].args.p_feature, "company");
