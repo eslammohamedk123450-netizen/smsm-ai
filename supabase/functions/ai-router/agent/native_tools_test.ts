@@ -36,7 +36,8 @@ const NO_ARGS: AgentTool = {
 Deno.test("a tool becomes the definition a provider expects, with its fields and required list", () => {
   const [definition] = nativeToolDefinitions([DOC]);
   assertEquals(definition.type, "function");
-  assertEquals(definition.function.name, "document.word");
+  // The dot is ours; the wire gets an underscore. See wireToolName.
+  assertEquals(definition.function.name, "document_word");
   assertEquals(definition.function.description, DOC.description);
   const parameters = definition.function.parameters as { properties: Record<string, unknown>; required: string[] };
   assertEquals(Object.keys(parameters.properties).sort(), ["content", "title"]);
@@ -60,7 +61,7 @@ Deno.test("an unavailable tool is not defined, and a duplicate name is defined o
     { ...NO_ARGS, available: false },
     { ...NO_ARGS, name: "  " },
   ]);
-  assertEquals(definitions.map((definition) => definition.function.name), ["document.word"]);
+  assertEquals(definitions.map((definition) => definition.function.name), ["document_word"]);
 });
 
 Deno.test("the request offers the tools and lets the model choose", () => {
@@ -162,4 +163,22 @@ Deno.test("text beside a call is a preamble, not the answer", () => {
   assert(contentIsPreamble(1));
   assert(contentIsPreamble(2));
   assertEquals(contentIsPreamble(0), false);
+});
+
+Deno.test("a provider's underscored name resolves back to the tool we offered", () => {
+  // The wire constraint, both directions. The provider answers with the name we sent it; the loop,
+  // the ledger and the prompt all keep the dotted one. A name we never offered is left alone so the
+  // loop's own unknown-tool path can say so.
+  const decision = decisionFromNativeCall(
+    { id: "call_1", name: "document_word", arguments: '{"title":"x","content":"y"}' },
+    [DOC, NO_ARGS],
+  );
+  assertEquals(decision?.action, "tool");
+  assertEquals(decision?.tool, "document.word");
+  // A provider that accepts dots is not changed by the mapping.
+  const dotted = decisionFromNativeCall({ id: "call_2", name: "document.word", arguments: "{}" }, [DOC]);
+  assertEquals(dotted?.tool, "document.word");
+  // And a name we never offered does not get guessed into one.
+  const unknown = decisionFromNativeCall({ id: "call_3", name: "nothing_here", arguments: "{}" }, [DOC]);
+  assertEquals(unknown?.tool, "nothing_here");
 });

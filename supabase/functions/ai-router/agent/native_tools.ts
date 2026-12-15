@@ -39,20 +39,54 @@ export interface NativeToolDefinition {
  * "parameters: {}" treats it as free-form and a provider that is told nothing at all may refuse the
  * definition outright. The empty object is the honest shape for a read that takes no arguments.
  */
+/**
+ * A tool name as a provider will accept it.
+ *
+ * This is a wire constraint, not a preference. Some providers validate the function name against
+ * [a-zA-Z0-9_-] and reject the whole request when it fails - measured 15 Dec on OpenRouter's nemotron
+ * family and on deepseek-v4.1-flash, which answered 400 "Function at index 0 has an invalid name:
+ * probe.write_note" and looked, to a probe that did not read the message, exactly like five models
+ * that refuse to call tools. With the dot replaced, all five called.
+ *
+ * So the dot is ours and the underscore is theirs: every name keeps its dotted form in the registry,
+ * the prompts, the ledger and the code, and only the definition that goes out and the call that comes
+ * back pass through here.
+ */
+export function wireToolName(name: string): string {
+  return String(name ?? "").trim().replace(/\./g, "_");
+}
+
+/**
+ * The real tool name behind a provider's call.
+ *
+ * The reverse cannot be a regex: media_image_generate could come from media.image_generate or from a
+ * tool literally named with underscores, and guessing wrong runs the wrong tool. The map is built from
+ * the tools actually offered this turn, so a call only resolves to something the model was shown, and
+ * an unknown name comes back unchanged for the loop's own unknown-tool path.
+ */
+export function realToolNameFromWire(name: string, tools: readonly AgentTool[]): string {
+  const wanted = String(name ?? "").trim();
+  if (!wanted) return wanted;
+  const exact = tools.find((tool) => tool.name === wanted);
+  if (exact) return exact.name;
+  const byWire = tools.find((tool) => wireToolName(tool.name) === wanted);
+  return byWire ? byWire.name : wanted;
+}
+
 export function nativeToolDefinitions(tools: readonly AgentTool[]): NativeToolDefinition[] {
   const seen = new Set<string>();
   const definitions: NativeToolDefinition[] = [];
   for (const tool of tools) {
     const name = String(tool.name ?? "").trim();
-    if (!name || seen.has(name) || tool.available === false) continue;
-    seen.add(name);
+    if (!name || seen.has(wireToolName(name)) || tool.available === false) continue;
+    seen.add(wireToolName(name));
     const schema = tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : {};
     const properties = schema.properties && typeof schema.properties === "object" ? schema.properties : {};
     const required = Array.isArray(schema.required) ? schema.required : [];
     definitions.push({
       type: "function",
       function: {
-        name,
+        name: wireToolName(name),
         description: String(tool.description ?? "").trim(),
         parameters: { type: "object", properties, required, additionalProperties: false },
       },
@@ -151,8 +185,11 @@ export class ToolCallAccumulator {
  * kind of plausible-but-wrong step this change exists to remove. An empty string parses as an empty
  * object, which is the honest reading of a tool that declared no fields.
  */
-export function decisionFromNativeCall(call: NativeToolCall): Extract<AgentDecision, { action: "tool" }> | null {
-  const name = String(call.name ?? "").trim();
+export function decisionFromNativeCall(
+  call: NativeToolCall,
+  offeredTools: readonly AgentTool[] = [],
+): Extract<AgentDecision, { action: "tool" }> | null {
+  const name = realToolNameFromWire(String(call.name ?? "").trim(), offeredTools);
   if (!name) return null;
   const raw = String(call.arguments ?? "").trim();
   if (!raw) return { action: "tool", tool: name, input: {} };
