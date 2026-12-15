@@ -1,6 +1,18 @@
 -- One fact is one row: the store keyed a memory by a hash of its exact text, so «بحب القهوة السادة»
 -- and «أنا بحب القهوة السادة» were two rows that both looked true. The key is the content words now.
 --
+-- It is written against the live table, read at 17:03 on 15 Dec, not against a guess:
+--   * the unique constraint is agent_memories_user_key_unique, and there is a SECOND unique object on
+--     the same columns, the index agent_memories_user_key_uniq. Neither has a WHERE clause, so a
+--     partial index beside them replaces nothing: the migration drops both by those exact names, and
+--     the rollback recreates both, with those names;
+--   * memory_key carries a CHECK, agent_memories_key_check: memory_key ~ '^[a-z0-9][a-z0-9_-]{1,63}$'.
+--     A key of «fact:السادة-القهوة-بحب» cannot be stored under it at all - not the colon, not the
+--     Arabic. The check is replaced with the guard that still means something (two characters or more,
+--     two hundred or fewer, no whitespace) and the rollback puts the original text back verbatim;
+--   * datcollate and datctype are en_US.UTF-8, not the C the first proof ran under. The key is
+--     produced by the same expression on both sides and was compared on the live database itself.
+--
 -- This migration does five things and changes nothing else:
 --   1. adds public.suly_memory_fact_key(text), the same rule the write path uses in TypeScript
 --      (lowercase, diacritics and punctuation out, words of three letters or more, scaffolding and
@@ -92,12 +104,20 @@ alter table public.memory_rekey_archive enable row level security;
 revoke all on table public.memory_rekey_archive from public, anon, authenticated;
 grant select on table public.memory_rekey_archive to service_role;
 
--- The old constraint covered archived rows too, which is the only reason the key had to carry the
--- scope and the kind in front of it. Only an active row has to be unique now. Dropping the
--- constraint first is also what lets the re-key below put two rows on one key for as long as it takes
--- to choose between them.
-alter table public.agent_memories drop constraint if exists agent_memories_user_id_memory_key_key;
-drop index if exists public.agent_memories_user_id_memory_key_key;
+-- Both live unique objects, by their live names. They cover archived rows too, which is the only
+-- reason the key had to carry the scope and the kind in front of it; only an active row has to be
+-- unique now. Dropping them first is also what lets the re-key below put two rows on one key for as
+-- long as it takes to choose between them.
+alter table public.agent_memories drop constraint if exists agent_memories_user_key_unique;
+drop index if exists public.agent_memories_user_key_uniq;
+
+-- The key is the words of the fact, so the column's own CHECK has to admit them. The old check was
+-- '^[a-z0-9][a-z0-9_-]{1,63}$': no colon, no Arabic letter, so it would refuse every key this
+-- migration writes. The guard that still means something is kept - bounded, and no whitespace.
+alter table public.agent_memories drop constraint if exists agent_memories_key_check;
+alter table public.agent_memories
+  add constraint agent_memories_key_check
+  check (char_length(memory_key) between 2 and 200 and memory_key !~ '\s');
 
 -- The older of any pair that collapses onto one key is archived, never deleted, and the set is named
 -- before it moves.
@@ -176,7 +196,7 @@ where named.memory_id = m.id;
 -- The index is the guard now. Two active rows holding one key is exactly what the archive step above
 -- exists to prevent; if one is left, this statement fails and the whole migration rolls back instead
 -- of leaving a memory with a fact in it twice.
-create unique index if not exists agent_memories_active_memory_key_uidx
+create unique index if not exists agent_memories_active_user_key_uniq
   on public.agent_memories (user_id, memory_key)
   where status = 'active';
 

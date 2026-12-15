@@ -102,8 +102,11 @@ await db.exec(`
     feature text,
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now(),
-    constraint agent_memories_user_id_memory_key_key unique (user_id, memory_key)
+    constraint agent_memories_user_key_unique unique (user_id, memory_key),
+    constraint agent_memories_key_check check (memory_key ~ '^[a-z0-9][a-z0-9_-]{1,63}$')
   );
+  -- The live table carries both: the constraint above and this separate index, neither partial.
+  create unique index agent_memories_user_key_uniq on public.agent_memories (user_id, memory_key);
 `);
 
 const auditColumns = await db.query(
@@ -146,6 +149,20 @@ await db.query(
 
 const before = await db.query("select count(*)::int as n from public.agent_memories");
 check("the store starts with four rows", before.rows[0].n === 4, JSON.stringify(before.rows));
+
+// The live CHECK refuses the new key outright: no colon, no Arabic letter. Proving that here is the
+// reason the migration has to replace the check rather than assume it passes.
+let oldCheckRefused = false;
+try {
+  await db.query(
+    `insert into public.agent_memories (user_id, memory_key, content, kind, scope)
+     values ($1, 'fact:ساكن-طنطا', 'أنا ساكن في طنطا', 'fact', 'person')`,
+    [USER],
+  );
+} catch (error) {
+  oldCheckRefused = /agent_memories_key_check|check constraint/i.test(String(error?.message ?? ""));
+}
+check("the live key CHECK refuses «fact:ساكن-طنطا» before the migration", oldCheckRefused);
 
 // The migration, executed as written.
 await db.exec(readFileSync(resolve(ROOT, MIGRATION), "utf8"));
@@ -268,8 +285,17 @@ check(
 );
 
 // 8. the index is partial, and it is the guard
+const oldObjects = await db.query(
+  `select (select count(*)::int from pg_constraint where conname = 'agent_memories_user_key_unique') as constraint_left,
+          (select count(*)::int from pg_indexes where indexname = 'agent_memories_user_key_uniq') as index_left`,
+);
+check(
+  "both live unique objects are gone, so the partial index is the only one left",
+  oldObjects.rows[0].constraint_left === 0 && oldObjects.rows[0].index_left === 0,
+  JSON.stringify(oldObjects.rows),
+);
 const indexDef = await db.query(
-  "select indexdef from pg_indexes where schemaname = 'public' and indexname = 'agent_memories_active_memory_key_uidx'",
+  "select indexdef from pg_indexes where schemaname = 'public' and indexname = 'agent_memories_active_user_key_uniq'",
 );
 check(
   "the unique index covers active rows only",
@@ -288,6 +314,18 @@ try {
   secondActiveRefused = /duplicate key|23505/i.test(String(error?.message ?? ""));
 }
 check("a second active row on one key is refused by the index", secondActiveRefused);
+
+let whitespaceRefused = false;
+try {
+  await db.query(
+    `insert into public.agent_memories (user_id, memory_key, content, kind, scope, status)
+     values ($1, 'fact:two words', 'x y z', 'fact', 'person', 'active')`,
+    [USER],
+  );
+} catch (error) {
+  whitespaceRefused = /agent_memories_key_check|check constraint/i.test(String(error?.message ?? ""));
+}
+check("the replacement CHECK still refuses a key with whitespace in it", whitespaceRefused);
 
 const archivedCopy = await db.query(
   `insert into public.agent_memories (user_id, memory_key, content, kind, scope, status)
@@ -348,12 +386,23 @@ check(
   seeded.every((row) => row.memory_key === OLD_KEY(row.content)),
   JSON.stringify(seeded.map((row) => row.memory_key)),
 );
-const constraint = await db.query(
-  "select count(*)::int as n from pg_constraint where conname = 'agent_memories_user_id_memory_key_key'",
+const restored = await db.query(
+  `select (select count(*)::int from pg_constraint where conname = 'agent_memories_user_key_unique') as constraint_back,
+          (select count(*)::int from pg_indexes where indexname = 'agent_memories_user_key_uniq') as index_back,
+          (select pg_get_constraintdef(oid) from pg_constraint where conname = 'agent_memories_key_check') as check_def`,
 );
-check("the rollback puts the original constraint back", constraint.rows[0].n === 1, JSON.stringify(constraint.rows));
+check(
+  "the rollback puts both live unique objects back, by their live names",
+  restored.rows[0].constraint_back === 1 && restored.rows[0].index_back === 1,
+  JSON.stringify(restored.rows),
+);
+check(
+  "the rollback puts the original key CHECK back verbatim",
+  /\^\[a-z0-9\]\[a-z0-9_-\]\{1,63\}\$/.test(restored.rows[0].check_def ?? ""),
+  JSON.stringify(restored.rows[0].check_def),
+);
 const indexAfter = await db.query(
-  "select count(*)::int as n from pg_indexes where indexname = 'agent_memories_active_memory_key_uidx'",
+  "select count(*)::int as n from pg_indexes where indexname = 'agent_memories_active_user_key_uniq'",
 );
 check("the rollback drops the partial index", indexAfter.rows[0].n === 0, JSON.stringify(indexAfter.rows));
 const fn = await db.query("select to_regprocedure('public.suly_memory_fact_key(text)') as f");

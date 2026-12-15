@@ -27,12 +27,29 @@ from (
 ) a
 where a.memory_id = m.id;
 
--- 2. The index the migration created, and the constraint it replaced.
-drop index if exists public.agent_memories_active_memory_key_uidx;
+-- 1b. Rows written after the migration carry a signature key, and the CHECK this rollback puts back
+--     cannot hold one. They get the key the old writer would have given them, before the constraint
+--     that guards the shape comes back.
+update public.agent_memories
+set memory_key = md5(lower(content))
+where memory_key !~ '^[a-z0-9][a-z0-9_-]{1,63}$';
 
-alter table public.agent_memories drop constraint if exists agent_memories_user_id_memory_key_key;
+-- 2. The index the migration created, and the two unique objects it replaced - by their live names,
+--    because the database has to come back the way it left: a constraint and a separate index, both
+--    on (user_id, memory_key), both with no WHERE clause.
+drop index if exists public.agent_memories_active_user_key_uniq;
+
+alter table public.agent_memories drop constraint if exists agent_memories_user_key_unique;
 alter table public.agent_memories
-  add constraint agent_memories_user_id_memory_key_key unique (user_id, memory_key);
+  add constraint agent_memories_user_key_unique unique (user_id, memory_key);
+create unique index if not exists agent_memories_user_key_uniq
+  on public.agent_memories (user_id, memory_key);
+
+-- The key CHECK as it was, verbatim from the live table.
+alter table public.agent_memories drop constraint if exists agent_memories_key_check;
+alter table public.agent_memories
+  add constraint agent_memories_key_check
+  check (memory_key ~ '^[a-z0-9][a-z0-9_-]{1,63}$');
 
 -- 3. The write path as it was before this migration (body from 20261215140000, unchanged).
 create or replace function public.suly_memory_write(
