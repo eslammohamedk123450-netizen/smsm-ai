@@ -87,6 +87,24 @@ That means the classifier's TOOL verdict stops meaning "leave" and starts meanin
 work in it". It is also the only version where "she does the thing" is true rather than "she says she
 will".
 
+## What the loop may do, and what it may never do
+
+The line is not "does it write a row". A task in his own list is one tap to remove, and it is the
+thing he keeps asking her to do; refusing that turns her back into a chatbot.
+
+> The loop may write inside his account, and may never act outside it.
+
+So: `document.read` and `web.search` read; `task.create`, `memory.save` and `work.open` write rows
+that belong to him and to nobody else. Nothing on the surface sends to another person, spends,
+deletes, or changes an account. A tool that would do any of those needs the approval path first, and
+`assertNoCommittingTool` in `direct_loop.ts` makes adding one without it a failing test.
+
+The surface itself is pinned by `direct_loop_surface_test.ts`: the five names in order, each with its
+kind and a line saying which side of the boundary it is on. A sixth tool fails that test until
+somebody writes down why it is allowed, which is how this stays a decision instead of a drift.
+
+---
+
 ## What proves it
 
 `direct_loop_gap_test.ts`, run against the current tree, red today. One real task that needs three
