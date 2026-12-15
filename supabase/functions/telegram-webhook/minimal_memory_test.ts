@@ -1,0 +1,190 @@
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import {
+  askMinimalChat,
+  buildMinimalChatBody,
+  MINIMAL_CHAT_MODEL,
+  MINIMAL_CHAT_PERSONA,
+} from "./minimal_chat.ts";
+import { memoryStore } from "./minimal_memory.ts";
+import type { AgentInput } from "./agent.ts";
+
+function input(overrides: Partial<AgentInput> = {}): AgentInput {
+  return {
+    userId: "u1",
+    userEmail: null,
+    conversationId: "c1",
+    userMessageId: "m1",
+    history: [],
+    message: "مسا الفل يا حبي",
+    ...overrides,
+  };
+}
+
+const EMPTY_CONTEXT = {
+  person: [],
+  conversation: [],
+  work: { state: [], entries: [] },
+  company: [],
+  self: [],
+};
+
+const PERSON_ROW = {
+  id: "aaaaaaaa-0000-4000-8000-000000000001",
+  content: "ساكن في طنطا",
+  kind: "fact",
+  title: null,
+  surface: "telegram",
+  importance: 5,
+  updated_at: "2026-12-15T10:00:00+00:00",
+};
+
+function json(value: unknown, status = 200): Response {
+  return new Response(JSON.stringify(value), { status });
+}
+
+const CLASSIFIER = "صنّف رسالة واحدة";
+
+/**
+ * A fake that answers the routing question with CHAT, the memory read from `memory`, the provider
+ * with `answer`, and everything else with an empty success - and records every call it received.
+ */
+function fakeTurn(options: {
+  memory?: () => Promise<Response> | Response;
+  answer?: string;
+  key?: boolean;
+}) {
+  const calls: { url: string; body: string }[] = [];
+  const fetchImpl = (url: string, init?: RequestInit) => {
+    const body = typeof init?.body === "string" ? init.body : "";
+    calls.push({ url, body });
+    if (body.includes(CLASSIFIER)) {
+      return Promise.resolve(json({ choices: [{ message: { content: "CHAT" } }] }));
+    }
+    if (url.includes("/rpc/suly_memory_context")) {
+      return Promise.resolve(options.memory ? options.memory() : json(EMPTY_CONTEXT));
+    }
+    if (url.includes("/rest/v1/agent_memories") || url.includes("/rest/v1/suly_conversations")) {
+      return Promise.resolve(json([]));
+    }
+    if (url.includes("/rpc/suly_memory_write")) {
+      return Promise.resolve(json("memory-1"));
+    }
+    if (url.includes("suly_service_get_active_provider_key")) {
+      return Promise.resolve(
+        json([{ configured: true, key_id: "k", api_key: options.key === false ? null : "sk-test" }]),
+      );
+    }
+    if (url.includes("/rest/v1/ai_providers")) {
+      return Promise.resolve(json([{ base_url: "https://tokenharbor.ai/v1" }]));
+    }
+    if (url.endsWith("/chat/completions")) {
+      return Promise.resolve(
+        json({ choices: [{ message: { content: options.answer ?? "أهلاً يا حبي." } }] }),
+      );
+    }
+    return Promise.resolve(json({}));
+  };
+  const deps = {
+    config: {
+      supabaseUrl: "https://project.supabase.co",
+      serviceRoleKey: "service",
+      anonKey: "anon",
+      agentUrl: "https://project.supabase.co/functions/v1/ai-router",
+    },
+    session: { forUser: () => Promise.reject(new Error("not used")) },
+    fetchImpl,
+  };
+  return { deps: deps as never, calls };
+}
+
+function providerBodies(calls: { url: string; body: string }[]): { messages: { role: string; content: string }[] }[] {
+  return calls
+    .filter((call) => call.url.endsWith("/chat/completions") && !call.body.includes(CLASSIFIER))
+    .map((call) => JSON.parse(call.body));
+}
+
+Deno.test("a turn with no memory sends exactly the request it sends today", () => {
+  const plain = buildMinimalChatBody(input());
+  assertEquals(JSON.stringify(plain), JSON.stringify(buildMinimalChatBody(input(), null)));
+  assertEquals(JSON.stringify(plain), JSON.stringify(buildMinimalChatBody(input(), "   ")));
+  assertEquals(plain.messages[0], { role: "system", content: MINIMAL_CHAT_PERSONA });
+  assertEquals(plain.messages.filter((message) => message.role === "system").length, 1);
+});
+
+Deno.test("memory rides inside the persona's own system message, never as a second one", () => {
+  // Measured on the live provider on 15 Dec: with two system messages the gateway keeps the last
+  // and drops the first, which deleted the persona (prompt_tokens 96, and «مين إنتي؟» answered as a
+  // generic assistant). One message carrying both is the shape that keeps her.
+  const block = "دي ذاكرة سولينا لهذا الحساب.\n[الشخص]\n- ساكن في طنطا";
+  const body = buildMinimalChatBody(input({ history: [{ role: "user", content: "ازيك" }] }), block);
+  assertEquals(body.messages.filter((message) => message.role === "system").length, 1);
+  assertEquals(body.messages[0], { role: "system", content: `${MINIMAL_CHAT_PERSONA}\n\n${block}` });
+  assert((body.messages[0].content as string).startsWith(MINIMAL_CHAT_PERSONA));
+  assertEquals(body.messages[1], { role: "user", content: "ازيك" });
+  assertEquals(body.messages[2], { role: "user", content: "مسا الفل يا حبي" });
+  assertEquals(body.model, MINIMAL_CHAT_MODEL);
+  assertEquals(body.temperature, 0.7);
+  assertEquals(body.max_tokens, 2048);
+  assertEquals(body.stream, false);
+});
+
+Deno.test("what the account remembers reaches the model on a plain turn", async () => {
+  const { deps, calls } = fakeTurn({ memory: () => json({ ...EMPTY_CONTEXT, person: [PERSON_ROW] }) });
+  const answer = await askMinimalChat(deps, input({ message: "هلا" }), { surface: "site" });
+  assert(answer.kind === "answered");
+  const [sent] = providerBodies(calls);
+  assert(sent, "the provider was called");
+  assertEquals(sent.messages.filter((message) => message.role === "system").length, 1);
+  assert(sent.messages[0].content.startsWith(MINIMAL_CHAT_PERSONA), "the persona is first, untouched");
+  assert(sent.messages[0].content.includes("طنطا"), sent.messages[0].content);
+});
+
+Deno.test("a memory read that fails answers with the persona alone", async () => {
+  const { deps, calls } = fakeTurn({ memory: () => new Response("down", { status: 500 }) });
+  const answer = await askMinimalChat(deps, input({ message: "هلا" }));
+  assert(answer.kind === "answered");
+  const [sent] = providerBodies(calls);
+  assertEquals(sent.messages[0], { role: "system", content: MINIMAL_CHAT_PERSONA });
+});
+
+Deno.test("a fact he says is written to the account after the answer", async () => {
+  const { deps, calls } = fakeTurn({});
+  const answer = await askMinimalChat(
+    deps,
+    input({ message: "أنا ساكن في طنطا" }),
+    { surface: "telegram" },
+  );
+  assert(answer.kind === "answered");
+  // The write is handed to the runtime; give the chain its microtasks before reading the calls.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const write = calls.find((call) => call.url.includes("/rpc/suly_memory_write"));
+  assert(write, "the turn wrote a memory");
+  assert(write.body.includes("طنطا"), write.body);
+  assert(write.body.includes('"p_source_ref":"c1"'), write.body);
+  assert(write.body.includes('"p_surface":"telegram"'), write.body);
+});
+
+Deno.test("a greeting teaches nothing, so nothing is written", async () => {
+  const { deps, calls } = fakeTurn({});
+  const answer = await askMinimalChat(deps, input({ message: "مسا الفل يا حبي" }));
+  assert(answer.kind === "answered");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert(!calls.some((call) => call.url.includes("/rpc/suly_memory_write")), "no memory for a greeting");
+});
+
+Deno.test("the store speaks the PostgREST the memory modules use", async () => {
+  const seen: string[] = [];
+  const store = memoryStore("https://project.supabase.co", "service", (url: string) => {
+    seen.push(url);
+    return Promise.resolve(json([]));
+  });
+  assert(store);
+  await store!.rpc("suly_memory_context", { p_user_id: "u1" });
+  await store!.from("agent_memories").select("id, source_ref, tags").in("id", ["a", "b"]);
+  await store!.from("suly_conversations").select("id, title, is_test").eq("id", "c1").limit(1);
+  assert(seen[0].endsWith("/rest/v1/rpc/suly_memory_context"), seen[0]);
+  assert(seen[1].includes("select=id%2C%20source_ref%2C%20tags"), seen[1]);
+  assert(seen[1].includes('id=in.("a","b")'), seen[1]);
+  assert(seen[2].includes("id=eq.c1"), seen[2]);
+  assert(seen[2].includes("limit=1"), seen[2]);
+});

@@ -21,6 +21,7 @@ import type { AgentAnswer, AgentDeps, AgentInput } from "./agent.ts";
 import type { FetchLike } from "./telegram_api.ts";
 import { fingerprintAiRequest } from "../_shared/ai_request_idempotency.ts";
 import { documentEnvelope } from "../_shared/document_store.ts";
+import { keepAlive, memoryBlockForTurn, memoryStore, rememberThisTurn } from "./minimal_memory.ts";
 import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
 import { carriesLink, firstLink, pageNote, type PageReading } from "./link_turn.ts";
 
@@ -114,8 +115,19 @@ export interface MinimalChatBody {
   stream: boolean;
 }
 
-/** The exact body the lane measured, with the persona as the only system message. */
-export function buildMinimalChatBody(input: AgentInput): MinimalChatBody {
+/**
+ * The exact body the lane measured, with the persona as the only system message.
+ *
+ * `memoryBlock` is the account's memory when it has any, and it rides inside that one system
+ * message, after the persona and before anything another lane appends: measured on the live
+ * provider on 15 Dec, two system messages make the gateway keep the last and drop the first, which
+ * deleted the persona (prompt_tokens 96 for a 1542-character persona, and «مين إنتي؟» came back
+ * «أنا مساعد ذكاء اصطناعي»). With no memory the content is `MINIMAL_CHAT_PERSONA` itself.
+ */
+export function buildMinimalChatBody(
+  input: AgentInput,
+  memoryBlock?: string | null,
+): MinimalChatBody {
   const history = input.history
     .filter((row) => row.content.trim().length > 0)
     .slice(-HISTORY_LIMIT)
@@ -123,7 +135,7 @@ export function buildMinimalChatBody(input: AgentInput): MinimalChatBody {
   return {
     model: MINIMAL_CHAT_MODEL,
     messages: [
-      { role: "system", content: MINIMAL_CHAT_PERSONA },
+      { role: "system", content: systemContentFor(memoryBlock) },
       ...history,
       { role: "user", content: userContentFor(input) },
     ],
@@ -131,6 +143,12 @@ export function buildMinimalChatBody(input: AgentInput): MinimalChatBody {
     max_tokens: MINIMAL_CHAT_MAX_TOKENS,
     stream: false,
   };
+}
+
+/** The one system message: his persona, character for character, then the account's memory. */
+function systemContentFor(memoryBlock?: string | null): string {
+  const block = typeof memoryBlock === "string" ? memoryBlock.trim() : "";
+  return block ? `${MINIMAL_CHAT_PERSONA}\n\n${block}` : MINIMAL_CHAT_PERSONA;
 }
 
 /**
@@ -222,8 +240,12 @@ export async function turnNeedsTools(
  * and the three numbers are exactly what a plain turn sends. The page is appended after his
  * message, which is the only difference, and it is one user message labelled as untrusted data.
  */
-export function buildLinkChatBody(input: AgentInput, reading: PageReading): MinimalChatBody {
-  const body = buildMinimalChatBody(input);
+export function buildLinkChatBody(
+  input: AgentInput,
+  reading: PageReading,
+  memoryBlock?: string | null,
+): MinimalChatBody {
+  const body = buildMinimalChatBody(input, memoryBlock);
   body.messages.push({ role: "user", content: pageNote(reading) });
   return body;
 }
@@ -537,6 +559,11 @@ export async function askMinimalChat(
      * which becomes the turn's user message id.
      */
     beforeAnswer?: (input: AgentInput) => Promise<string | null>;
+    /**
+     * Which surface this turn came from, recorded on the memory it reads and writes: `site` or
+     * `telegram`. One account's memory is the same memory on both, so this is a label, not a scope.
+     */
+    surface?: string | null;
   } = {},
 ): Promise<MinimalChatOutcome> {
   if (!isDirectPathEligible(input)) return { kind: "not_applicable" };
@@ -553,12 +580,21 @@ export async function askMinimalChat(
   const classifierMessage = input.media?.kind === "document"
     ? `${input.message}\n\n[ملف مرفق: ${input.media.name} — محتواه متقرأ وجاهز هنا]`
     : input.message;
-  if (
-    input.media?.kind !== "photo" &&
-    await turnNeedsTools(fetchImpl, resolved.endpoint, resolved.key, classifierMessage)
-  ) {
-    return { kind: "not_applicable" };
-  }
+  // The account's memory is read beside the routing question, not after it: one Postgres call that
+  // overlaps a provider call instead of adding to the turn's wait. A read that fails is a turn
+  // without memory, never a turn without an answer.
+  const store = memoryStore(deps.config.supabaseUrl, deps.config.serviceRoleKey, fetchImpl);
+  const [needsTools, memoryBlock] = await Promise.all([
+    input.media?.kind === "photo"
+      ? Promise.resolve(false)
+      : turnNeedsTools(fetchImpl, resolved.endpoint, resolved.key, classifierMessage),
+    memoryBlockForTurn(store, {
+      userId: input.userId,
+      message: input.message,
+      surface: options.surface ?? null,
+    }),
+  ]);
+  if (needsTools) return { kind: "not_applicable" };
   if (options.beforeAnswer) {
     const storedId = await options.beforeAnswer(input).catch(() => null);
     if (storedId) input = { ...input, userMessageId: storedId };
@@ -574,7 +610,9 @@ export async function askMinimalChat(
   const reading = carriesLink(input.message)
     ? await readLinkPage(input.message, fetchImpl as unknown as typeof fetch)
     : null;
-  const body = reading ? buildLinkChatBody(input, reading) : buildMinimalChatBody(input);
+  const body = reading
+    ? buildLinkChatBody(input, reading, memoryBlock)
+    : buildMinimalChatBody(input, memoryBlock);
   const pageMeta = reading
     ? {
       page_url: reading.url,
@@ -592,6 +630,18 @@ export async function askMinimalChat(
       await recordAttempt(rest, input, "success", result.durationMs, null, null).catch(() => {});
       // The trace goes in before the answer goes out, so a delivered reply is always recorded.
       await persistTurn(rest, input, result.text, result.durationMs, pageMeta).catch(() => {});
+      // What this turn taught the account, written after the answer exists and after it is
+      // delivered: the reply never waits on a memory write, and a write that fails costs the
+      // memory, never the turn.
+      keepAlive(
+        rememberThisTurn(store, {
+          userId: input.userId,
+          message: input.message,
+          answer: result.text,
+          conversationId: input.conversationId,
+          surface: options.surface ?? null,
+        }),
+      );
       return {
         kind: "answered",
         answer: { ok: true, text: result.text, model: MINIMAL_CHAT_MODEL, minimal: true },
