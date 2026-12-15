@@ -19,7 +19,9 @@
 --      reached the database. The page posts the value to an edge function, which encrypts and calls
 --      this; the database never sees plaintext.
 --   4. vault_settings + `plaintext_reads_allowed` — the cutover flag, enforced in the new reader and
---      in the new redeem.
+--      in the new redeem. It is written as `true` here because plaintext rows exist until the
+--      re-encryptor has been over them, and the readers treat a *missing* row as false: the default
+--      fails closed, so a partial apply cannot silently hand out plaintext.
 --
 -- Order of operations, and this is the part that removes the unreadable window: ship dual-read in
 -- _shared/user_vault.ts first (ciphertext when enc_version = 1, plaintext when 0), then run the
@@ -66,6 +68,16 @@ on conflict (key) do nothing;
 
 comment on table public.vault_settings is
   'Operational switches for the user secret vault. plaintext_reads_allowed flips to false only after every row has enc_version = 1.';
+
+-- The row the readers fall back from. It is created above, and a deployment that somehow lost it
+-- must not finish this migration: the readers would then be deciding the cutover from a default.
+do $$
+begin
+  if not exists (select 1 from public.vault_settings where key = 'plaintext_reads_allowed') then
+    raise exception 'vault_settings.plaintext_reads_allowed is missing: the cutover lever must exist before any reader runs';
+  end if;
+end
+$$;
 
 -- 3. One implementation, two readers, so their checks cannot drift.
 --
@@ -117,13 +129,22 @@ begin
     raise exception 'vault_usage_ceiling_reached' using errcode = '42501';
   end if;
 
-  select coalesce(s.value, 'true') = 'true' into v_plaintext_allowed
+  -- Fail closed. A missing settings row must not mean "plaintext is fine": the flag is the cutover
+  -- lever, and in a partial apply a lever that defaults to on is a lever that is not there. The
+  -- migration asserts the row below, so the only way to reach this fallback is damage.
+  select coalesce(s.value, 'false') = 'true' into v_plaintext_allowed
   from public.vault_settings s
   where s.key = 'plaintext_reads_allowed';
-  v_plaintext_allowed := coalesce(v_plaintext_allowed, true);
+  v_plaintext_allowed := coalesce(v_plaintext_allowed, false);
 
   -- Both refusals happen before a counter moves: a read that cannot produce a value must not spend
   -- a use, and a caller that then asks the ciphertext reader must not be charged twice.
+  --
+  -- INVARIANT, and nothing in the test suite can see it: the no-double-charge property depends on
+  -- this ordering. Both raises above sit before the grant update and before the uses_count update,
+  -- so a refused read spends nothing and the ciphertext reader charges exactly once. The gate has no
+  -- database, so no test under supabase/functions/ can assert it. If either raise moves below a
+  -- counter, the only thing that will tell anyone is a person reading this. Keep them here.
   if v_entry.enc_version = 1 and p_mode = 'plaintext' then
     raise exception 'vault_secret_encrypted' using errcode = 'P0001';
   end if;
