@@ -16,6 +16,7 @@ import {
   matchedTools,
   PLANNER_RULES,
   plannerConversation,
+  requiredFieldNote,
   TOOL_DECISION_EXAMPLE,
 } from "./planner_prompt.ts";
 import type { AgentTool } from "./orchestrator.ts";
@@ -67,6 +68,24 @@ Deno.test("every tool is named in the listing even when only some schemas are sh
   assert(prompt.includes("calendar.list_events - "), "a tool without a schema must still be named");
   assert(!prompt.includes("calendar.list_events: {"), "a schema was shown for a tool that was not shortlisted");
   assertEquals(describeTools([WRITE]).split("\n").length, 1);
+});
+
+Deno.test("a tool outside the schema shortlist still names its required fields", () => {
+  // The shortlist is chosen by word overlap with the person's sentence. A tool the words missed used
+  // to be listed by name and purpose only, so the planner could not know it takes a field and called
+  // it with {} - the empty call this whole line exists to stop. The names travel with every tool now.
+  const other: AgentTool = { name: "calendar.list_events", description: "اقرا المواعيد", effect: "read" };
+  const prompt = buildPlannerSystemPrompt([WRITE, other], { schemaTools: [other] });
+  assert(prompt.includes("contributions.add - "), "the tool is missing from the listing");
+  assert(prompt.includes("[required: link]"), "a tool outside the shortlist does not name its required field");
+  // A tool that declares nothing gets nothing appended: the line says only what is true of it.
+  const calendarLine = prompt.split("\n").find((line) => line.startsWith("calendar.list_events - ")) ?? "";
+  assert(!calendarLine.includes("[required:"), `a tool with no required field got a note: ${calendarLine}`);
+  // And the note is names only. The schema, with its types and its own descriptions, stays in the
+  // argument block: this line is the cheap half, and it must stay cheap.
+  assertEquals(requiredFieldNote(WRITE), " [required: link]");
+  assert(requiredFieldNote(WRITE).length < 80, "the note grew into a schema");
+  assertEquals(requiredFieldNote(other), "");
 });
 
 Deno.test("a correction written for the planner travels where the planner reads", () => {

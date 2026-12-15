@@ -58,8 +58,28 @@ export const PLANNER_RULES: readonly string[] = [
 export function describeTools(tools: readonly AgentTool[]): string {
   return tools
     .filter((tool) => tool.available !== false)
-    .map((tool) => `${tool.name} - ${shortDescription(tool.description)}`)
+    .map((tool) => `${tool.name} - ${shortDescription(tool.description)}${requiredFieldNote(tool)}`)
     .join("\n");
+}
+
+/**
+ * The names of the fields a tool's own schema marks required, on the tool's own line.
+ *
+ * Why they are here and not only in the argument block below: that block carries full schemas for a
+ * shortlist chosen by word overlap with the person's sentence (`matchedTools`), so a tool the words
+ * did not match is listed by name and one line of purpose and nothing else. A planner reading that
+ * list cannot know the tool takes a field at all, so it calls it with `{}` - measured on 14 Dec,
+ * contributions.add twice with an empty input while the link was in the message it was reading. The
+ * names cost a few dozen bytes per tool; the schema itself stays in the shortlist, where the cost is.
+ *
+ * A tool with no required field gets nothing appended, so the line says only what is true of it.
+ */
+export function requiredFieldNote(tool: AgentTool): string {
+  const schema = tool.inputSchema as { required?: unknown } | undefined;
+  const required = Array.isArray(schema?.required)
+    ? schema!.required.filter((field): field is string => typeof field === "string")
+    : [];
+  return required.length > 0 ? ` [required: ${required.join(", ")}]` : "";
 }
 
 /** Argument schemas, only where a tool actually takes arguments. */
