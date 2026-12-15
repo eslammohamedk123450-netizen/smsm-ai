@@ -26,6 +26,7 @@
 // break that was already fixed and written down.
 
 import { containsSensitiveText } from "./prompt_keys.ts";
+import { isOpeningTurn } from "./account_memory.ts";
 
 /** The tag the store carries on a row that is known to have come out of a probe. */
 export const PROBE_SOURCE_TAG = "probe-source";
@@ -443,6 +444,14 @@ export function companyIntent(query: string): boolean {
 const IDENTITY_INTENT =
   /(?:تعرفيني|تعرفني|فاكرني|فاكر\s+إني|فاكر\s+اني|بتفتكرني|تفتكرني|عارفني|عرفني\s+نفسي|مين\s+أنا|مين\s+انا|do\s+you\s+know\s+me|remember\s+me)/i;
 
+/**
+ * "إيه اللي فاكره عني؟" - the question that asks what she remembers, which is the same turn from
+ * the block's point of view as a greeting: it is about the person, not about a task. Without this
+ * the gift preference he stated on 11 Dec scored nothing here and the block was identical to «هلا».
+ */
+const MEMORY_QUESTION =
+  /(?:فاكره?\s+عني|فاكرة\s+عني|عارفه?\s+عني|اللي\s+فاكره|اللي\s+فاكرة|إيه\s+اللي\s+تعرفه?\s+عني|ايه\s+اللي\s+تعرفه?\s+عني|بتفتكري\s+إيه|بتفتكري\s+ايه|إيه\s+اللي\s+في\s+ذاكرتك|ايه\s+اللي\s+في\s+ذاكرتك|what\s+do\s+you\s+remember\s+about\s+me)/i;
+
 export function identityIntent(query: string): boolean {
   return IDENTITY_INTENT.test(text(query, 500));
 }
@@ -495,20 +504,48 @@ export function buildMemoryBlock(
   // not in a per-turn block that re-reads the database to say it again.
   dropped.push("self");
 
+  // What the block carries about the person. On a turn about a task a row has to earn its place: a
+  // word match, or importance 4 and above. On a turn about the person - a greeting, «تعرفيني؟»,
+  // «إيه اللي فاكره عني؟» - the few rows that matter are carried without a match, because a greeting
+  // scores nothing against anything and a block that says nothing on «هلا» is the whole reason she
+  // does not feel like she remembers him.
+  //
+  // A stated preference is carried on a person turn whatever its importance: «عايز فكرة هدية بسيطة
+  // لأمي مش غالية» is importance 3, scores nothing, and was stored and never said. Importance is a
+  // number the writer guesses; the kind is not. Two lines at most, so it can never become a dump.
   const personScored = context.person
     .map((memory) => ({
       memory,
       score: relevance(query, `${memory.title ?? ""} ${memory.content}`),
     }))
-    .filter((row) => row.score > 0 || row.memory.importance >= 4)
     .sort((a, b) =>
-      b.score - a.score || b.memory.importance - a.memory.importance
+      b.score - a.score || b.memory.importance - a.memory.importance ||
+      String(b.memory.updated_at ?? "").localeCompare(
+        String(a.memory.updated_at ?? ""),
+      )
     );
   const asksWhoAmI = identityIntent(query);
-  const personLimit = asksWhoAmI ? 2 : 5;
-  const personLines = personScored.slice(0, personLimit).map(({ memory }) =>
-    `- ${memory.content}`
-  );
+  const asksAboutMemory = MEMORY_QUESTION.test(text(query, 500));
+  const personTurn = isOpeningTurn(query) || asksWhoAmI || asksAboutMemory;
+  const personLimit = asksWhoAmI ? 2 : personTurn ? 3 : 5;
+  const PREFERENCE_LINES = 2;
+  const PERSON_CHARS = 300;
+  const personLines: string[] = [];
+  let preferenceLines = 0;
+  let personChars = 0;
+  for (const { memory, score } of personScored) {
+    if (personLines.length >= personLimit) break;
+    const isPreference = memory.kind === "preference";
+    if (isPreference && preferenceLines >= PREFERENCE_LINES) continue;
+    // On a task turn only a match or an important row is carried; on a person turn the row is here
+    // because it is about him, which is the only reason a greeting can carry anything at all.
+    if (!personTurn && score === 0 && memory.importance < 4) continue;
+    const line = `- ${memory.content}`;
+    if (personChars + line.length > PERSON_CHARS) break;
+    personLines.push(line);
+    personChars += line.length;
+    if (isPreference) preferenceLines += 1;
+  }
   if (personLines.length > 0) {
     included.push("person");
     sections.push(

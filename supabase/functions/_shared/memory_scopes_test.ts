@@ -420,3 +420,85 @@ Deno.test("a fail-open says so, with the number of rows it kept", async () => {
   assert(event, `the fail-open must be named in the record: ${JSON.stringify(lines)}`);
   assertStringIncludes(event!, '"kept":2');
 });
+
+// --- What a greeting carries, and what it must never turn into -------------------------------
+//
+// On 15 Dec the block for «هلا» was 493 characters: one stale sentence about a repo permission and
+// three old task lines. The one thing he had told her about himself - «عايز فكرة هدية بسيطة لأمي مش
+// غالية» - was stored at importance 3 and scored nothing against a greeting, so it was dropped
+// before the block existed. A memory she can never say is worse than no memory.
+
+const GIFT = {
+  id: "gift",
+  content: "عايز فكرة هدية بسيطة لأمي مش غالية",
+  kind: "preference" as const,
+  title: null,
+  surface: "telegram",
+  importance: 3,
+  updated_at: "2026-12-11T00:00:00Z",
+};
+
+Deno.test("a greeting carries what the account knows about the person, and the block stays small", () => {
+  const selection = buildMemoryBlock(
+    context({ person: [GIFT], conversation: [] }),
+    { query: "هلا", surface: "telegram" },
+  );
+  assertStringIncludes(selection.block ?? "", "فكرة هدية");
+  assert(
+    (selection.block ?? "").length < 1000,
+    `the block for a greeting grew to ${(selection.block ?? "").length} characters`,
+  );
+});
+
+Deno.test("a preference reaches the block without a word match, and never more than two of them", () => {
+  const preferences = [1, 2, 3, 4].map((index) => ({
+    ...GIFT,
+    id: `pref${index}`,
+    content: `تفضيل رقم ${index}`,
+  }));
+  const selection = buildMemoryBlock(
+    context({ person: preferences, conversation: [] }),
+    { query: "إيه اللي فاكره عني", surface: "telegram" },
+  );
+  const lines = (selection.block ?? "").split("\n").filter((line) =>
+    line.startsWith("- ") && line.includes("تفضيل")
+  );
+  assertEquals(lines.length, 2, "a preference is carried, but two lines is the hard limit");
+});
+
+Deno.test("a work question carries the work section and does not become a person dump", () => {
+  const selection = buildMemoryBlock(
+    context({ person: [GIFT], conversation: [] }),
+    { query: "فين وصلنا في الشغل", surface: "telegram" },
+  );
+  assertStringIncludes(selection.block ?? "", "[الشغل]");
+  assertEquals((selection.block ?? "").includes("[الشخص]"), false);
+  assertEquals(selection.included.includes("person"), false);
+});
+
+Deno.test("an account with no person rows gets no person section at all", () => {
+  const selection = buildMemoryBlock(
+    context({ person: [], conversation: [] }),
+    { query: "هلا", surface: "telegram" },
+  );
+  assertEquals(selection.included.includes("person"), false);
+  assertEquals((selection.block ?? "").includes("[الشخص]"), false);
+});
+
+Deno.test("a greeting carries three rows at most, however much the account holds", () => {
+  const person = [1, 2, 3, 4, 5].map((index) => ({
+    ...GIFT,
+    id: `f${index}`,
+    content: `حاجة رقم ${index}`,
+    kind: "fact" as const,
+    importance: 5,
+  }));
+  const selection = buildMemoryBlock(
+    context({ person, conversation: [], company: [] }),
+    { query: "صباح الخير", surface: "telegram" },
+  );
+  const lines = (selection.block ?? "").split("\n").filter((line) =>
+    line.startsWith("- ")
+  );
+  assertEquals(lines.length, 3);
+});

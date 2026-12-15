@@ -276,11 +276,31 @@ const INFORMATION_ASK =
 const TIME_BOUND =
   /(?:بكرة|بكره|النهاردة|النهارده|امبارح|إمبارح|دلوقتي|حالًا|حالا|الليلة|بعد\s+شوية|الأسبوع\s+الجاي|الاسبوع\s+الجاي|tomorrow|today|yesterday|tonight)/i;
 
+/**
+ * A greeting at the head of a short turn: «هلا»، «صباح الخير يا سولينا»، «hi».
+ *
+ * The first thing a person says is the moment they judge whether she knows them, and a greeting
+ * scores nothing against any stored memory. This is the test that says a turn is an opening rather
+ * than a question, so the block can carry what the account knows instead of nothing.
+ */
+const GREETING_OPENING =
+  /^(?:يا\s+\S+\s*[،,]?\s*)?(?:مرحبا|مرحبتين|أهلا|اهلا|هاي|هلا|سلام|صباح\s+الخير|مساء\s+الخير|صباح\s+النور|مساء\s+النور|ازيك|إزيك|عامل\s+ايه|عاملة\s+ايه|اخبارك|إيه\s+الأخبار|ايه\s+الاخبار|hi|hello|hey|good\s+morning|good\s+evening)/i;
+
+/** Whether this turn opens a conversation instead of asking for something. */
+export function isOpeningTurn(query: string): boolean {
+  const q = clean(query, 200);
+  if (q.length === 0) return true;
+  if (SMALL_TALK.test(q)) return true;
+  if (/[?؟]/.test(q)) return false;
+  if (q.split(/\s+/).length > 5) return false;
+  return GREETING_OPENING.test(q);
+}
+
 /** A statement about the person, not a question and not small talk. */
 const FIRST_PERSON =
   /(?:^|\s)(?:أنا|انا|إحنا|احنا|بحب|بكره|مش\s+بحب|عايز|عاوز|محتاج|محتاجة|اسمي|شغلي|بشتغل|بدرس|ساكن|عندي|بتكلم|نفسي|خطتي|هدفي|هدفى|my\s+name\s+is|i\s+am|i'?m|i\s+live|i\s+work|i\s+like|i\s+love|i\s+hate|i\s+need|i\s+want|i'?m\s+planning|my\s+goal)(?:\s|$)/i;
 
-const SMALL_TALK =
+export const SMALL_TALK =
   /^(?:مرحبا|مرحبتين|أهلا|اهلا|هاي|هلا|سلام|صباح\s+الخير|مساء\s+الخير|صباح\s+النور|مساء\s+النور|ازيك|إزيك|عامل\s+ايه|عاملة\s+ايه|اخبارك|إيه\s+الأخبار|ايه\s+الاخبار|تمام|ماشي|شكرا|شكرًا|تسلم|تسلمي|سلام|bye|hi|hello|hey|thanks|thank\s+you|ok|okay)[\s!.،؟?]*$/i;
 
 function stripRememberCommand(text: string): string {
