@@ -48,12 +48,25 @@ const CLASSIFIER = "صنّف رسالة واحدة";
  * A fake that answers the routing question with CHAT, the memory read from `memory`, the provider
  * with `answer`, and everything else with an empty success - and records every call it received.
  */
+/**
+ * A fact lands one of two ways now: it takes the stamp's row over (settle) or it is a plain write.
+ * Both are "the memory was stored", so the tests count them together.
+ */
+function memoryStored(calls: { url: string }[]): { url: string; body: string }[] {
+  return calls.filter((call) => call.url.includes("/rpc/suly_memory_write") || call.url.includes("/rpc/suly_memory_settle")) as {
+    url: string;
+    body: string;
+  }[];
+}
+
 function fakeTurn(options: {
   memory?: () => Promise<Response> | Response;
   answer?: string;
   key?: boolean;
   /** What her judgement returns for this turn: the JSON the extraction call answers with. */
   extraction?: string;
+  /** What the stamp call answers, so a failed insert can be proved to change the reply. */
+  stamp?: () => Promise<Response> | Response;
 }) {
   const calls: { url: string; body: string }[] = [];
   const fetchImpl = (url: string, init?: RequestInit) => {
@@ -70,6 +83,16 @@ function fakeTurn(options: {
     }
     if (url.includes("/rpc/suly_memory_write")) {
       return Promise.resolve(json("memory-1"));
+    }
+    if (url.includes("/rpc/suly_memory_stamp")) {
+      // The row that exists before the reply. A turn can fail this on purpose.
+      return Promise.resolve(options.stamp ? options.stamp() : json("stamp-1"));
+    }
+    if (url.includes("/rpc/suly_memory_settle")) {
+      return Promise.resolve(json("memory-1"));
+    }
+    if (url.includes("/rpc/suly_memory_stamp_drop")) {
+      return Promise.resolve(json(true));
     }
     if (url.includes("/rpc/suly_lane_models")) {
       // Two lanes, two answers: chat is luna, the judgement is the lite model. A judgement that
@@ -165,7 +188,26 @@ Deno.test("what the account remembers reaches the model on a plain turn", async 
 });
 
 Deno.test("a memory read that fails answers with the persona alone", async () => {
+  // The read is down but the row still landed, so there is nothing to confess and the turn is the
+  // turn it always was: persona, untouched, nothing added.
   const { deps, calls } = fakeTurn({ memory: () => new Response("down", { status: 500 }) });
+  const answer = await askMinimalChat(deps, input({ message: "هلا" }));
+  assert(answer.kind === "answered");
+  const [sent] = providerBodies(calls);
+  assertEquals(sent.messages[0], { role: "system", content: MINIMAL_CHAT_PERSONA });
+});
+
+Deno.test("a stamp that did not land tells her, so the reply cannot claim a save that did not happen", async () => {
+  const { deps, calls } = fakeTurn({ stamp: () => new Response("down", { status: 500 }) });
+  const answer = await askMinimalChat(deps, input({ message: "أنا عندي أخت اسمها منة" }), { surface: "site" });
+  assert(answer.kind === "answered");
+  const [sent] = providerBodies(calls);
+  assert(sent.messages[0].content.startsWith(MINIMAL_CHAT_PERSONA), "the persona is still first");
+  assert(sent.messages[0].content.includes("الحفظ ماحصلش"), sent.messages[0].content);
+});
+
+Deno.test("a turn that stored nothing and failed nothing carries no memory rule at all", async () => {
+  const { deps, calls } = fakeTurn({});
   const answer = await askMinimalChat(deps, input({ message: "هلا" }));
   assert(answer.kind === "answered");
   const [sent] = providerBodies(calls);
@@ -186,11 +228,16 @@ Deno.test("what her judgement keeps is written to the account after the answer",
   assert(answer.kind === "answered");
   // The write is handed to the runtime; give the chain its microtasks before reading the calls.
   await new Promise((resolve) => setTimeout(resolve, 0));
-  const write = calls.find((call) => call.url.includes("/rpc/suly_memory_write"));
-  assert(write, "the turn wrote a memory");
+  // The row existed before the answer, and it carries the turn it came from.
+  const stamp = calls.find((call) => call.url.includes("/rpc/suly_memory_stamp"));
+  assert(stamp, "the row was written before the answer");
+  assert(stamp.body.includes('"p_source_ref":"c1"'), stamp.body);
+  assert(stamp.body.includes('"p_surface":"telegram"'), stamp.body);
+  // Then the judgement named the fact, and that same row became it.
+  const write = memoryStored(calls)[0];
+  assert(write, "the turn stored a memory");
   assert(write.body.includes("طنطا"), write.body);
-  assert(write.body.includes('"p_source_ref":"c1"'), write.body);
-  assert(write.body.includes('"p_surface":"telegram"'), write.body);
+  assert(write.body.includes('"p_stamp_id":"stamp-1"'), write.body);
 });
 
 Deno.test("the judgement runs on the judgement lane, never on the model that talked to him", async () => {
@@ -217,7 +264,7 @@ Deno.test("a greeting teaches nothing, so nothing is written", async () => {
   const answer = await askMinimalChat(deps, input({ message: "مسا الفل يا حبي" }));
   assert(answer.kind === "answered");
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert(!calls.some((call) => call.url.includes("/rpc/suly_memory_write")), "no memory for a greeting");
+  assert(memoryStored(calls).length === 0, "no memory for a greeting");
 });
 
 Deno.test("the store speaks the PostgREST the memory modules use", async () => {
@@ -249,7 +296,7 @@ Deno.test("a memory the model invented is dropped: it has to be anchored in what
   const answer = await askMinimalChat(deps, input({ message: "أنا ساكن في طنطا" }));
   assert(answer.kind === "answered");
   await new Promise((resolve) => setTimeout(resolve, 0));
-  const writes = calls.filter((call) => call.url.includes("/rpc/suly_memory_write"));
+  const writes = memoryStored(calls);
   assertEquals(writes.length, 1, "only the anchored row is written");
   assert(writes[0].body.includes("طنطا"), writes[0].body);
   assert(!writes[0].body.includes("بنك"), writes[0].body);
@@ -277,7 +324,7 @@ Deno.test("an instruction about how she should talk is not a fact about him", as
   assert(answer.kind === "answered");
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert(
-    !calls.some((call) => call.url.includes("/rpc/suly_memory_write")),
+    memoryStored(calls).length === 0,
     "an instruction to her is not written as something about him",
   );
 });
@@ -294,7 +341,7 @@ Deno.test("a fact he stated in the same turn still writes when it is marked as h
   );
   assert(answer.kind === "answered");
   await new Promise((resolve) => setTimeout(resolve, 0));
-  const writes = calls.filter((call) => call.url.includes("/rpc/suly_memory_write"));
+  const writes = memoryStored(calls);
   assertEquals(writes.length, 1, "the fact about him is kept");
   assert(writes[0].body.includes("طنطا"), writes[0].body);
 });
@@ -349,7 +396,7 @@ Deno.test("an extraction that fails writes nothing and leaves the answer alone",
   assert(answer.kind === "answered");
   assertEquals(answer.answer.ok ? answer.answer.text : "", "أهلاً يا حبي.");
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert(!calls.some((call) => call.url.includes("/rpc/suly_memory_write")), "nothing written");
+  assert(memoryStored(calls).length === 0, "nothing written");
 });
 
 Deno.test("the extraction is asked on the judgement lane, with no tools and a ceiling", async () => {
@@ -381,7 +428,7 @@ Deno.test("a question whose answer is inside the question writes no fact", async
   const answer = await askMinimalChat(deps, input({ message: "بقول أنا ساكن فين" }));
   assert(answer.kind === "answered");
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert(!calls.some((call) => call.url.includes("/rpc/suly_memory_write")), "a question is not a fact");
+  assert(memoryStored(calls).length === 0, "a question is not a fact");
 });
 
 Deno.test("a fact he states inside a question is still kept", async () => {
@@ -393,7 +440,7 @@ Deno.test("a fact he states inside a question is still kept", async () => {
   const answer = await askMinimalChat(deps, input({ message: "مش فاكرة إني بحب القهوة السادة؟" }));
   assert(answer.kind === "answered");
   await new Promise((resolve) => setTimeout(resolve, 0));
-  const writes = calls.filter((call) => call.url.includes("/rpc/suly_memory_write"));
+  const writes = memoryStored(calls);
   assertEquals(writes.length, 1, "the preference he stated is kept");
 });
 

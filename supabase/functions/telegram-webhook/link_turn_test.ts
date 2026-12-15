@@ -162,6 +162,10 @@ function turnDeps(options: TurnOptions = {}) {
         headers: { "content-type": "text/html" },
       }));
     }
+    // The row written before the reply. Answered with an id, so this turn is not a failed save.
+    if (url.includes("rpc/suly_memory_stamp")) return Promise.resolve(json("stamp-1"));
+    if (url.includes("rpc/suly_memory_settle")) return Promise.resolve(json("memory-1"));
+    if (url.includes("rpc/suly_memory_stamp_drop")) return Promise.resolve(json(true));
     if (url.includes("chat/completions")) {
       return Promise.resolve(json({ choices: [{ message: { content: options.answer ?? "الدولار النهاردة 54.26 في البنك المركزي." } }] }));
     }

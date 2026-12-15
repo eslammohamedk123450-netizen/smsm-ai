@@ -29,6 +29,8 @@ export interface StampedTurn {
   stampId: string | null;
   /** True only when the row is in the table, which is the only thing a save claim may rest on. */
   saved: boolean;
+  /** True when there was something to save and the write was tried. Distinguishes "nothing to save". */
+  attempted: boolean;
 }
 
 /** Write the turn's own words as a provisional row. Milliseconds, and it never throws. */
@@ -37,9 +39,9 @@ export async function stampTurnMemory(
   input: { userId: string; message: string; sourceRef: string; surface?: string | null },
 ): Promise<StampedTurn> {
   const content = String(input.message ?? "").trim();
-  if (content.length < 3) return { stampId: null, saved: false };
+  if (content.length < 3) return { stampId: null, saved: false, attempted: false };
   const rpc = (store as StampStore)?.rpc;
-  if (typeof rpc !== "function") return { stampId: null, saved: false };
+  if (typeof rpc !== "function") return { stampId: null, saved: false, attempted: false };
   try {
     const { data, error } = await rpc.call(store, "suly_memory_stamp", {
       p_user_id: input.userId,
@@ -47,11 +49,11 @@ export async function stampTurnMemory(
       p_source_ref: input.sourceRef,
       p_surface: input.surface ?? null,
     });
-    if (error) return { stampId: null, saved: false };
+    if (error) return { stampId: null, saved: false, attempted: true };
     const id = typeof data === "string" ? data : null;
-    return { stampId: id, saved: id !== null };
+    return { stampId: id, saved: id !== null, attempted: true };
   } catch {
-    return { stampId: null, saved: false };
+    return { stampId: null, saved: false, attempted: true };
   }
 }
 

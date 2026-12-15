@@ -11,6 +11,7 @@
 // already delivered the answer, and this file never throws and never returns anything to act on.
 
 import { factKey, rememberAccountMemory, restatesTheTurn } from "./account_memory.ts";
+import { dropStampedMemory, settleStampedMemory } from "./memory_stamp.ts";
 
 /** One line of why something failed, for the log. Never thrown, never shown to him. */
 function errorMessage(error: unknown): string {
@@ -377,6 +378,14 @@ export interface JudgedTurn {
   onJudged?: (usage: { promptTokens: number; completionTokens: number; durationMs: number }) => void;
   /** Called when the judgement did not answer, so a missing memory has a record behind it. */
   onJudgementFailed?: (info: { status: number | null; reason: string; durationMs: number }) => void;
+  /**
+   * The provisional row this turn wrote before it answered.
+   *
+   * The reply may only claim a save when that insert returned, so the row is already in the table
+   * when she speaks. The judgement then decides what the row becomes: the fact it named, a fold into
+   * a fact that already had a row, or nothing at all.
+   */
+  stampId?: string | null;
 }
 
 /**
@@ -397,6 +406,7 @@ export async function rememberWhatMatters(
     knownText: turn.knownText ?? null,
   });
   let written = 0;
+  let stampSettled = false;
   for (const memory of memories) {
     try {
       if (
@@ -404,6 +414,23 @@ export async function rememberWhatMatters(
         await alreadyStored(store, { userId: turn.userId, content: memory.content, subject: memory.subject, attribute: memory.attribute })
       ) {
         continue;
+      }
+      // The first fact this turn named takes the stamp's row over, so the row written before the
+      // reply is the row the fact lives in. Every later fact is a normal write.
+      if (!stampSettled && typeof turn.stampId === "string" && turn.stampId.length > 0) {
+        const settledId = await settleStampedMemory(store as never, {
+          userId: turn.userId,
+          stampId: turn.stampId,
+          content: memory.content,
+          memoryKey: memory.key ?? factKey(memory.content),
+          kind: memory.kind,
+          importance: memory.importance,
+        });
+        if (typeof settledId === "string" && settledId.length > 0) {
+          stampSettled = true;
+          written += 1;
+          continue;
+        }
       }
       const id = await rememberAccountMemory(store as never, {
         userId: turn.userId,
@@ -419,6 +446,11 @@ export async function rememberWhatMatters(
     } catch (error) {
       console.warn("memory_write_failed", errorMessage(error));
     }
+  }
+  // A turn that taught nothing worth keeping leaves no row behind: the stamp was only ever a
+  // placeholder for a fact that turned out not to be one.
+  if (!stampSettled && typeof turn.stampId === "string" && turn.stampId.length > 0) {
+    await dropStampedMemory(store as never, { userId: turn.userId, stampId: turn.stampId });
   }
   return written;
 }
