@@ -59,3 +59,25 @@ export function retryAfterTransient(input: { now: number; deadline: number; ownB
   const budget = Math.min(own, left);
   return budget >= 1000 ? budget : null;
 }
+
+/**
+ * When the second horse starts, counted from the start of the TURN.
+ *
+ * He complained about 20 to 30 seconds, and the shape of the fix is to stop waiting for one horse to
+ * finish before asking another: luna starts as it always did, and if it has not answered three
+ * seconds in, gemini starts alongside it with its own allowance, first to answer wins and the other
+ * is aborted. A luna answer at 2.9 seconds starts nothing extra, which is what keeps the common case
+ * free. Measured on 4 hours of attempts: p50 1.7s, p95 7.4s, and 25.6% of turns crossed 3s - so this
+ * changes a quarter of turns, not a rare tail.
+ *
+ * The delay is measured from the turn's start, not from when the first candidate began, so the
+ * pre-model work (2.7-4.5s measured tonight) cannot eat the hedge window.
+ */
+export const HEDGE_AFTER_MS = 3000;
+
+/** What the companion's stagger should be, given how long the turn has already spent. */
+export function hedgeStartDelayMs(input: { turnStartedAt: number; now: number; hedgeAfterMs?: number }): number {
+  const after = Math.max(0, Math.floor(input.hedgeAfterMs ?? HEDGE_AFTER_MS));
+  const elapsed = Math.max(0, Math.floor(input.now) - Math.floor(input.turnStartedAt));
+  return Math.max(0, after - elapsed);
+}

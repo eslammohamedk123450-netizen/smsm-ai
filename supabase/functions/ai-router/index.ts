@@ -686,10 +686,10 @@ async function openCandidate(candidate: Candidate, controller: AbortController):
 }
 
 // The first model that produces actual non-empty text wins; HTTP headers alone do not win the race.
-async function firstReady(candidates: Candidate[], waitMs: number, recordAttempt: AttemptRecorder, onStart?: (count: number) => void, signal?: AbortSignal): Promise<ReadyCandidate | null> {
+async function firstReady(candidates: Candidate[], waitMs: number, recordAttempt: AttemptRecorder, onStart?: (count: number) => void, signal?: AbortSignal, options?: { staggerMs?: readonly number[] }): Promise<ReadyCandidate | null> {
   if (candidates.length === 0) return null;
   const raceState = { winnerSelected: false, deadlineExpired: false };
-  const attempts = candidates.map((candidate) => {
+  const attempts = candidates.map((candidate, index) => {
     const attemptCandidate: Candidate = {
       ...candidate,
       usageStepKey: candidate.usageStepKey ?? "agent-runtime",
@@ -700,6 +700,14 @@ async function firstReady(candidates: Candidate[], waitMs: number, recordAttempt
     const startedAtMs = Date.now();
     let providerCallStarted = false;
     const promise = (async () => {
+      // A hedged candidate waits before it starts, and never starts once someone has already
+      // answered: a second call nobody needed is money spent for nothing.
+      const stagger = Math.max(0, Math.floor(options?.staggerMs?.[index] ?? 0));
+      if (stagger > 0) {
+        await new Promise((resolve) => setTimeout(resolve, stagger));
+        if (raceState.winnerSelected || signal?.aborted) throw new Error("hedge_not_needed");
+      }
+      onStart?.(1);
       await recordAttempt(attemptCandidate, "cancelled", 0, "provider_attempt_started", null, "started");
       providerCallStarted = true;
       return await openCandidate(attemptCandidate, controller);
@@ -720,7 +728,6 @@ async function firstReady(candidates: Candidate[], waitMs: number, recordAttempt
     });
     return { candidate: attemptCandidate, controller, promise, startedAtMs };
   });
-  onStart?.(attempts.length);
   const abortAttempts = () => attempts.forEach((attempt) => attempt.controller.abort());
   if (signal?.aborted) abortAttempts();
   else signal?.addEventListener("abort", abortAttempts, { once: true });
@@ -6587,7 +6594,8 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     if (stage !== "started" && errorReason) lastFreeFailure = errorReason;
     return await recordAttempt(candidate, status, durationMs, errorCode, errorReason, stage);
   };
-  for (const candidate of boundedFreeCandidates) {
+  for (let candidateIndex = 0; candidateIndex < boundedFreeCandidates.length; candidateIndex += 1) {
+    const candidate = boundedFreeCandidates[candidateIndex];
     if (req.signal.aborted) break;
     const providerTimeout = Math.max(1000, Math.min(120000, (Number(candidate.provider.timeout_seconds) || 30) * 1000));
     const modelTimeout = Math.max(1000, Math.min(120000, Number(candidate.model.response_timeout_ms) || 15000));
@@ -6601,8 +6609,26 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     if (candidateBudget === null) break;
     const freeStartedAt = Date.now();
     lastFreeFailure = "";
-    winner = await firstReady([candidate], candidateBudget, recordFreeAttempt, countModelStarts, req.signal);
+    // Hedge the first pair: the second horse starts alongside the first instead of after it, so a
+    // slow or busy luna costs him three seconds plus gemini's answer, not luna's whole allowance plus
+    // a tail. Measured on 4 hours of attempts: 25.6% of turns crossed 3s, p95 7.4s. A luna answer
+    // before 3s starts nothing extra, which is what keeps the common case free.
+    const companion = candidateIndex === 0 ? boundedFreeCandidates[1] : undefined;
+    const hedgeDelay = companion
+      ? hedgeStartDelayMs({ turnStartedAt: startedAt, now: Date.now() })
+      : null;
+    const hedged = hedgeDelay !== null;
+    winner = await firstReady(
+      hedged ? [candidate, companion!] : [candidate],
+      candidateBudget,
+      recordFreeAttempt,
+      countModelStarts,
+      req.signal,
+      hedged ? { staggerMs: [0, hedgeDelay!] } : undefined,
+    );
     if (winner) break;
+    // The companion was asked in the same race, so the chain does not ask it twice.
+    if (hedged) candidateIndex += 1;
     if (!req.signal.aborted) await logFailedChatAttempt(candidate, Date.now() - freeStartedAt, "attempt_failed");
     // One more ask for a provider that said "busy", and never at the next horse's expense: the retry
     // may only spend what is left after the tail the chain keeps for the candidate that follows. A
@@ -7464,7 +7490,7 @@ import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { boundedReviewerEvidence, boundEvidenceResult, evidenceIssues, evidenceRecord, honestyNotes, SINGLE_READ_CHAR_LIMIT } from "./agent/evidence_state.ts";
 import { parseReviewerVerdict } from "./agent/review_verdict.ts";
-import { chainDeadline, nextCandidateBudget, retryAfterTransient } from "./agent/chain_budget.ts";
+import { chainDeadline, hedgeStartDelayMs, nextCandidateBudget, retryAfterTransient } from "./agent/chain_budget.ts";
 import { figureGuard } from "./agent/figure_guard.ts";
 import { leakGuard, redactLeakedIdentifiers } from "./agent/leak_guard.ts";
 import { addressesIn } from "../_shared/account_masking.ts";

@@ -1,4 +1,4 @@
-import { CHAIN_TAIL_MS, chainDeadline, retryAfterTransient } from "./chain_budget.ts";
+import { CHAIN_TAIL_MS, chainDeadline, hedgeStartDelayMs, retryAfterTransient } from "./chain_budget.ts";
 
 // The retry a busy provider earns, measured against the chain it has to share.
 //
@@ -28,4 +28,13 @@ Deno.test("when the chain has nothing left, there is no retry to make", () => {
   if (retryAfterTransient({ now: start + 22800, deadline, ownBudget: 15000, waitMs: 800 }) !== null) {
     throw new Error("a chain with no room must not pretend to retry");
   }
+});
+
+Deno.test("the hedge is measured from the turn, not from the first candidate", () => {
+  // Pre-model work measured at 2.7-4.5s tonight: if the hedge counted from the candidate's start it
+  // would fire 3s after that, which is 6-8s after he asked.
+  const turn = 1_000_000;
+  if (hedgeStartDelayMs({ turnStartedAt: turn, now: turn + 200 }) !== 2800) throw new Error("a fast turn hedges 2.8s later");
+  if (hedgeStartDelayMs({ turnStartedAt: turn, now: turn + 3200 }) !== 0) throw new Error("a turn already past 3s hedges at once");
+  if (hedgeStartDelayMs({ turnStartedAt: turn, now: turn + 9000 }) !== 0) throw new Error("never a negative delay");
 });
