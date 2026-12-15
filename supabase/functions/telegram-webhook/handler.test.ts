@@ -2265,3 +2265,80 @@ Deno.test("a file with no instruction is the one case that gets the offer", asyn
   assert(sent.includes("تحب تلخصه ولا نذاكر منه"), sent);
   assert(!sent.includes("بدأ الملخص في الخلفية"), sent);
 });
+
+Deno.test("a fresh account: file, «لخصه», and the summary arrives as a second message", async () => {
+  // Not his account and not his history: a new store, a new chat, nothing kept and nothing said
+  // before. The flow has to work from zero, because that is how every other account starts.
+  const harness = makeHarness({ minimalChatKey: "mk" });
+  // A fresh store is a fresh account as far as the code can see: nothing kept, nothing said, no
+  // history to lean on. The chat id is the harness's linked one; the state is what is new.
+  const FRESH_CHAT = CHAT_ID;
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.downloads.set(
+    "fresh-1",
+    new TextEncoder().encode(
+      Array.from({ length: 30 }, (_, i) => `سطر رقم ${i + 1} عن الإدارة والتكلفة والقرار`).join("\n"),
+    ),
+  );
+
+  await harness.webhook(telegramUpdate({
+    updateId: 301,
+    chatId: FRESH_CHAT,
+    userId: TELEGRAM_USER_ID,
+    document: { fileId: "fresh-1", fileName: "كتاب.txt", mimeType: "text/plain", fileSize: 900 },
+  }));
+  assertEquals(harness.keptDocuments.length, 1);
+  assertEquals(harness.queuedJobs.length, 0, "a file alone opens nothing");
+
+  await harness.webhook(telegramUpdate({
+    updateId: 302,
+    chatId: FRESH_CHAT,
+    userId: TELEGRAM_USER_ID,
+    text: "لخصه",
+  }));
+  assertEquals(harness.queuedJobs.length, 1, "the acceptance opens the job");
+
+  // The worker half, run against the job the channel wrote: it reads the file, walks it in batches,
+  // and delivers one second message with the coverage line.
+  const { runDocumentSummaryJob } = await import("../_shared/document_summary_job.ts");
+  const job = harness.queuedJobs[0];
+  const payload = job.payload as Record<string, unknown>;
+  const delivered: string[] = [];
+  const batches: string[] = [];
+  const finished: Record<string, unknown>[] = [];
+  const run = await runDocumentSummaryJob({
+    client: { from: () => ({ select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: "doc-1" }, error: null }) }), order: () => Promise.resolve({ data: [{ position: 0, label: "الجزء 1", body: "نص" }], error: null }) }) }) }) },
+    complete: (messages: { role: string; content: string }[]) => {
+      batches.push(messages[1].content);
+      return Promise.resolve("ملخص بالعامية عن الإدارة");
+    },
+    finish: (input: Record<string, unknown>) => {
+      finished.push(input);
+      return Promise.resolve(true);
+    },
+    saveProgress: () => Promise.resolve(),
+    deliver: (text: string) => {
+      delivered.push(text);
+      return Promise.resolve({ delivered: true, messageId: "second-1" });
+    },
+    pages: {
+      totalPages: 60,
+      readPages: (from: number, to: number) => Promise.resolve({ text: `صفحات ${from}-${to}`, pages: [from, to] }),
+    },
+    log: () => {},
+  }, {
+    id: "job-fresh",
+    user_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    job_type: "document_summary",
+    payload,
+  });
+
+  assertEquals(run.status, "completed");
+  // One second message, in her words, and it says what it covered: the whole book, not a slice.
+  assertEquals(delivered.length, 1);
+  assert(delivered[0].includes("ملخص بالعامية"), delivered[0]);
+  assert(delivered[0].includes("بيغطي الكتاب كله — 60 صفحة"), delivered[0]);
+  assertEquals(batches.length, 3, "60 pages in batches of 20");
+  assertEquals(finished.at(-1)!.status, "completed");
+});
