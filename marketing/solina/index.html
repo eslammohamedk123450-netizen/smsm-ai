@@ -276,6 +276,26 @@ body.gate-field{min-height:100vh;background:linear-gradient(180deg,#e8f1ff 0%,#f
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 </head>
 <body data-page="account">
+<script>
+/* The conversation is the landing.
+   His words, 15 Dec: «خلي المحادثة أول ما أدخل تكون هي صفحة المحادثة… وأقدر أتنقل، القائمة الجانبية زي ما هي».
+   So an account that is already signed in opens the thread instead of this page, and the drawer on
+   the thread is the way to everything else. Three things are never redirected: a link carrying an
+   invite or a permission token, a hash route, and a visitor with no stored session - those are the
+   flows that must land exactly where they were sent. */
+(function () {
+  try {
+    var path = location.pathname.replace(/index\.html$/, '');
+    if (path !== '/' || location.search || location.hash) return;
+    var signedIn = false;
+    for (var i = 0; i < localStorage.length; i++) {
+      var key = localStorage.key(i);
+      if (/^sb-.*-auth-token$/.test(key) && localStorage.getItem(key)) { signedIn = true; break; }
+    }
+    if (signedIn) location.replace('/chat/');
+  } catch (e) {}
+})();
+</script>
 <div class="wrap">
   <header>
     <span class="brand"><img class="brandmark" src="/icons/icon-192.png" alt="" width="20" height="20">سولينا</span>
