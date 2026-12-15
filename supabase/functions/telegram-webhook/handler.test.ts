@@ -1534,7 +1534,7 @@ Deno.test("a recording is heard and answered in words, and the mode stays off", 
   );
   assertEquals(harness.telegram.voices.length, 0, "no recording comes back from a recording");
   const said = harness.telegram.sent.map((message) => message.text).join("\n");
-  assertNotIncludes(said, copy.voiceMode.started(), "nothing is announced");
+  assertNotIncludes(said, REMOVED_MODE_ANNOUNCEMENT, "nothing is announced");
   assertIncludes(said, "ده رد الوكيل.", "the answer is there to read");
   assertEquals(await harness.store.getVoiceMode(CHAT_ID), false, "the mode is not switched on");
   const stored = await harness.storedUserMessages();
@@ -1631,7 +1631,7 @@ Deno.test("a recording that cannot be heard switches nothing and says one senten
   assertEquals(harness.telegram.voices.length, 0);
   assertEquals(await harness.store.getVoiceMode(CHAT_ID), false, "the mode is not switched by a failure");
   const said = harness.telegram.sent.map((message) => message.text).join("\n");
-  assertNotIncludes(said, copy.voiceMode.started());
+  assertNotIncludes(said, REMOVED_MODE_ANNOUNCEMENT);
   assert(said.trim().length > 0, "he is told, in one sentence, that it was not heard");
 });
 
@@ -1652,7 +1652,7 @@ Deno.test("a recording answers in words even when the store is unhappy, and anno
   await sendRecording(harness, { updateId: 105 });
 
   const said = harness.telegram.sent.map((message) => message.text).join("\n");
-  assertNotIncludes(said, copy.voiceMode.started(), "nothing is announced");
+  assertNotIncludes(said, REMOVED_MODE_ANNOUNCEMENT, "nothing is announced");
   assertEquals(harness.telegram.voices.length, 0, "and nothing is spoken");
   assertIncludes(said, "ده رد الوكيل.", "the answer arrives as words");
 });
@@ -1674,13 +1674,23 @@ Deno.test("the mode survives a new conversation: it belongs to the chat, not the
   assertEquals(harness.telegram.voices.length, 1, "still spoken after /new");
 });
 
+/**
+ * The mode announcement that used to follow a recording, frozen here.
+ *
+ * `REMOVED_MODE_ANNOUNCEMENT` is deleted: the switch it announced no longer exists. The string stays
+ * in this file so the four assertions below keep guarding against its return - a dead rule that reads
+ * like a live one is worse than no rule, and a sentence nobody can find is a sentence nobody misses.
+ */
+const REMOVED_MODE_ANNOUNCEMENT =
+  "وضع الصوت شغال: هسمعك وأرد عليك بصوت، وهفتكر اللي قلته. /voice off لما تحب ترجع كتابة.";
+
 Deno.test("no mode announcement follows a recording", async () => {
   const harness = await linkedHarness();
 
   await sendRecording(harness);
 
   const texts = harness.telegram.sent.map((message) => message.text);
-  const modeAt = texts.findIndex((text) => text.includes(copy.voiceMode.started()));
+  const modeAt = texts.findIndex((text) => text.includes(REMOVED_MODE_ANNOUNCEMENT));
   assertEquals(modeAt, -1, `no announcement is sent: ${JSON.stringify(texts)}`);
   assert(texts.some((text) => text.includes("ده رد الوكيل.")), "and the answer is sent");
 });

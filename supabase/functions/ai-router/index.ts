@@ -2492,7 +2492,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     ? healthyModels.filter((model: ModelRow) => Number(model.context_window ?? 0) >= 65536)
     : healthyModels;
   if (selectedProfileKey && profileCapabilities.extended_context === true && profileEligibleModels.length === 0) {
-    return await failedResponse(jsonResponse({ error: "لا يوجد نموذج مفعّل في هذا المستوى يدعم السياق الطويل حاليًا. راجع ربط نماذج Max من لوحة الإدارة." }, 503, req), "profile_context_unavailable");
+    return await failedResponse(jsonResponse({ error: "لا يوجد نموذج مفعّل في هذا المستوى يدعم السياق الطويل حاليًا." }, 503, req), "profile_context_unavailable");
   }
   const basicChatRecoveryMode = !internalBrainCall && executionMode === "chat" && routingMode === "auto";
   // During the temporary basic-chat phase, model health is a ranking signal,

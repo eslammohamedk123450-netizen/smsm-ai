@@ -139,7 +139,9 @@ async function requireKey(ctx: SkillContext, slot: MediaSlot): Promise<string | 
   return null;
 }
 
-const NO_KEY = "الخدمة دي مش مربوطة على الحساب ده لسه، فمقدرتش أنفّذ الطلب. كلّم المسؤول عن الحساب يربطها.";
+// There is no admin to send him to: he is the only account on this product. The sentence says what
+// is true - the service is not set up on this installation yet - and stops.
+const NO_KEY = "الخدمة دي مش متظبطة على التركيبة دي لسه، فمقدرتش أنفّذ الطلب.";
 
 /**
  * The platform's own key for the image provider, for a person who has not connected one of their

@@ -3,7 +3,7 @@ import { assert, assertEquals, assertIncludes } from "./test_support.ts";
 
 const SENTENCE = {
   key_missing:
-    "الخدمة مش مربوطة على الحساب ده لسه، فمقدرتش أنفّذ الطلب. كلّم المسؤول عن الحساب يربطها.",
+    "الخدمة مش متظبطة على التركيبة دي لسه، فمقدرتش أنفّذ الطلب.",
   provider_failed:
     "حصلت مشكلة عند الخدمة وما خلّصتش الطلب. جرّب تاني بعد شوية.",
 };

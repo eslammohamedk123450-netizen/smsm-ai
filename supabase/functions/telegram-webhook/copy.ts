@@ -120,16 +120,17 @@ export const copy = {
   },
 
   /**
-   * Voice mode: the three lines the chat itself says about it.
+   * Voice mode: the lines the chat itself says about it.
+   *
+   * There is no «started» line any more. It was said once, when a recording switched the mode on, and
+   * that switch no longer exists: a recording is answered, it does not turn anything on. The sentence
+   * is frozen in handler.test.ts as REMOVED_MODE_ANNOUNCEMENT so a future change cannot bring it back
+   * without that test failing.
    *
    * They say what changed, how it looks, and how to undo it - in one line each, because he reads
    * them in a chat he asked to be a conversation.
    */
   voiceMode: {
-    /** Said once, when a recording turns the mode on. */
-    started(): string {
-      return "وضع الصوت شغال: هسمعك وأرد عليك بصوت، وهفتكر اللي قلته. /voice off لما تحب ترجع كتابة.";
-    },
     on(): string {
       return "وضع الصوت شغال. اتكلم عادي وأنا هرد عليك بصوت وهفتكر اللي قلته. /voice off يقفله.";
     },

@@ -761,8 +761,8 @@ export async function speakForUser(input: {
 
 /** One Arabic sentence per failure code: what happened, and what the person can do next. */
 export const MEDIA_FAILURE_TEXT: Record<MediaErrorCode, string> = {
-  key_missing: "الخدمة مش مربوطة على الحساب ده لسه، فمقدرتش أنفّذ الطلب. كلّم المسؤول عن الحساب يربطها.",
-  key_refused: "المفتاح اللي بيشغّل الخدمة اترفض. جرّب بعد شوية، ولو اتكرر قول للمسؤول يراجع المفتاح.",
+  key_missing: "الخدمة مش متظبطة على التركيبة دي لسه، فمقدرتش أنفّذ الطلب.",
+  key_refused: "المفتاح اللي بيشغّل الخدمة اترفض. جرّب بعد شوية، ولو اتكرر قوللي وأنا أراجع المفتاح.",
   rate_limited: "الخدمة مشغولة شوية دلوقتي. استنى دقيقة وجرّب تاني.",
   provider_unreachable: "مقدرتش أوصل للخدمة دلوقتي. جرّب تاني بعد شوية.",
   provider_failed: "حصلت مشكلة عند الخدمة وما خلّصتش الطلب. جرّب تاني بعد شوية.",
