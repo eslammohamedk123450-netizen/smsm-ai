@@ -358,6 +358,45 @@ export async function readsAsAcceptance(
 }
 
 /**
+ * Whether his message already says what to do with the file he sent.
+ *
+ * The offer exists for the case where he said nothing: «لخص لي الكتاب» is an instruction, and asking
+ * him again whether he wants it summarised is asking a person who already told you. The model reads
+ * his words; nothing here matches them.
+ */
+export const FILE_INSTRUCTION_SYSTEM =
+  `انت بتقرأ رسالة وصلت مع ملف. اكتب YES لو صاحب الرسالة بيقول هو عايز يعمل إيه في الملف: يلخصه، يذاكر منه، يستخرج حاجة منه، أو يسأل عن محتواه. واكتب NO لو الرسالة مجرد كلام مع الملف من غير طلب، زي إنه يبعته أو يسلم عليه. كلمة واحدة بس.`;
+
+export async function readsFileInstruction(
+  fetchImpl: FetchLike,
+  endpoint: string,
+  key: string,
+  message: string,
+): Promise<boolean> {
+  try {
+    const response = await fetchImpl(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model: MINIMAL_CHAT_MODEL,
+        messages: [
+          { role: "system", content: FILE_INSTRUCTION_SYSTEM },
+          { role: "user", content: message },
+        ],
+        temperature: 0,
+        max_tokens: 4,
+        stream: false,
+      }),
+    });
+    if (!response.ok) return false;
+    const payload = (await response.json()) as { choices?: { message?: { content?: unknown } }[] };
+    return String(payload.choices?.[0]?.message?.content ?? "").trim().toLowerCase().startsWith("yes");
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The body for a link turn: the measured body, plus one message with the page.
  *
  * `buildMinimalChatBody` is called unchanged, so the persona, the history, his message, the model
@@ -826,6 +865,19 @@ export async function askMinimalChat(
     if (offerAccepted) offerAccepted = await options.onOfferAccepted();
   }
 
+  // A file that arrives with his words attached is his instruction, not an invitation to offer one.
+  // When his message says what to do with it, the work opens now and nobody asks him again.
+  let fileWorkOpened = false;
+  if (input.media?.kind === "document" && input.message.trim() && options.onOfferAccepted) {
+    const instructed = await readsFileInstruction(
+      fetchImpl,
+      resolved.endpoint,
+      resolved.key,
+      input.message,
+    );
+    if (instructed) fileWorkOpened = await options.onOfferAccepted();
+  }
+
   const store = memoryStore(deps.config.supabaseUrl, deps.config.serviceRoleKey, fetchImpl);
   const [needsTools, memoryBlock] = await Promise.all([
     input.media || offerAccepted
@@ -866,11 +918,19 @@ export async function askMinimalChat(
     : buildMinimalChatBody(input, memoryBlock, workInstruction);
   // The job is already open, so she is told to say it started: a second message is coming, and no
   // time is promised for it.
-  if (offerAccepted) {
+  if (offerAccepted || fileWorkOpened) {
     body.messages.push({
       role: "user",
       content:
         "[بدأ الملخص في الخلفية، وهيوصلك في رسالة تانية لوحده. قوللي له إنه بدأ وإن الرسالة جاية، من غير ما تحدد وقت.]",
+    });
+  } else if (input.media?.kind === "document") {
+    // No instruction came with the file, so this is the one case that gets an offer: what it is, and
+    // whether he wants it summarised or studied.
+    body.messages.push({
+      role: "user",
+      content:
+        "استخدمي الملاحظات دي عشان تقوللي له اسم الملف وعدد صفحاته، وسطر واحد عن موضوعه، واسأليه تحب تلخصه ولا نذاكر منه.",
     });
   }
   const pageMeta = reading

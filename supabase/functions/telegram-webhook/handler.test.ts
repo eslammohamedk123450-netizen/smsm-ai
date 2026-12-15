@@ -233,7 +233,9 @@ function makeHarness(options: {
         // Two four-token questions exist: whether the turn needs a tool, and whether it takes the
         // offer. The model answers each in its own voice; the harness answers both as the model would.
         const asked = String((posted.messages as { role: string; content: string }[])[0]?.content ?? "");
-        const answer = asked.includes("موافقة على العرض") ? "YES" : "CHAT";
+        const answer = asked.includes("موافقة على العرض") || asked.includes("عايز يعمل إيه في الملف")
+          ? "YES"
+          : "CHAT";
         return Promise.resolve(
           new Response(
             JSON.stringify({ choices: [{ message: { role: "assistant", content: answer } }] }),
@@ -935,7 +937,7 @@ Deno.test("a file with no text in it reaches the model as facts, and she says it
   assertEquals(harness.routerCalls.length, 0);
   assertEquals(harness.classifierBodies.length, 0);
   const body = harness.minimalChatBodies.at(-1)!;
-  const sent = String((body.messages as { content: unknown }[]).at(-1)!.content);
+  const sent = JSON.stringify(body.messages);
   assertIncludes(sent, "كتاب إدارة الأعمال.pdf");
   assertIncludes(sent, "0 حرف");
   assertNotIncludes(sent, "<<solina-file");
@@ -2208,4 +2210,56 @@ Deno.test("a file, then «لخصه»: the job opens on the direct path, and the 
   const body = harness.minimalChatBodies.at(-1)!;
   const sent = JSON.stringify(body.messages);
   assert(sent.includes("بدأ الملخص في الخلفية"), sent);
+});
+
+Deno.test("a file that arrives with «لخص لي الكتاب» is work, not an offer", async () => {
+  const harness = makeHarness({ minimalChatKey: "mk" });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.downloads.set(
+    "file-3",
+    new TextEncoder().encode(
+      Array.from({ length: 12 }, (_, i) => `سطر رقم ${i + 1} فيه كلام عن الإدارة والتكلفة`).join("\n"),
+    ),
+  );
+
+  await harness.webhook(telegramUpdate({
+    updateId: 87,
+    chatId: CHAT_ID,
+    userId: TELEGRAM_USER_ID,
+    text: "لخص لي الكتاب",
+    document: { fileId: "file-3", fileName: "كتاب.txt", mimeType: "text/plain", fileSize: 400 },
+  }));
+
+  // He said what he wanted, so the work opened on the spot and nobody asked him again.
+  assertEquals(harness.queuedJobs.length, 1);
+  assertEquals((harness.queuedJobs[0].payload as Record<string, unknown>).document_id, "doc-1");
+  const sent = JSON.stringify(harness.minimalChatBodies.at(-1)!.messages);
+  assert(sent.includes("بدأ الملخص في الخلفية"), sent);
+  assert(!sent.includes("تحب تلخصه ولا نذاكر منه"), sent);
+});
+
+Deno.test("a file with no instruction is the one case that gets the offer", async () => {
+  const harness = makeHarness({ minimalChatKey: "mk" });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.downloads.set(
+    "file-4",
+    new TextEncoder().encode(
+      Array.from({ length: 12 }, (_, i) => `سطر رقم ${i + 1} فيه كلام عن الإدارة والتكلفة`).join("\n"),
+    ),
+  );
+
+  await harness.webhook(telegramUpdate({
+    updateId: 88,
+    chatId: CHAT_ID,
+    userId: TELEGRAM_USER_ID,
+    document: { fileId: "file-4", fileName: "كتاب.txt", mimeType: "text/plain", fileSize: 400 },
+  }));
+
+  // No words came with it, so no work opens yet: she says what it is and offers.
+  assertEquals(harness.queuedJobs.length, 0);
+  const sent = JSON.stringify(harness.minimalChatBodies.at(-1)!.messages);
+  assert(sent.includes("تحب تلخصه ولا نذاكر منه"), sent);
+  assert(!sent.includes("بدأ الملخص في الخلفية"), sent);
 });

@@ -589,10 +589,16 @@ export function createHandler(
     // The offer is a fact of the conversation: a document was kept here and she offered it. Her exact
     // words are the best evidence and are used when they are there; the fact stands when they are not,
     // so a lost assistant row cannot quietly disable the offer.
-    const offerOptions = offerDocument
+    // On a file turn the document is the one he just sent, and the opener targets it. On any other
+    // turn it is the newest document in the conversation, which is the offer she made.
+    const sentDocument = options.media?.kind === "document" ? options.media : null;
+    const targetDocument = sentDocument?.documentId
+      ? { id: sentDocument.documentId, telegramFileId: sentDocument.fileId ?? null }
+      : offerDocument;
+    const offerOptions = targetDocument
       ? {
         offer: {
-          words: lastHerWords.trim() || `عرض عليها تلخيص الملف «${offerDocument.name}»`,
+          words: lastHerWords.trim() || "عرض عليها تلخيص الملف اللي بعته",
         },
         onOfferAccepted: async () => {
           const queued = await documentRest(config.supabaseUrl, config.serviceRoleKey, fetchImpl)
@@ -602,11 +608,11 @@ export function createHandler(
               job_type: "document_summary",
               payload: {
                 conversation_id: conversationId,
-                document_id: offerDocument.id,
-                file_id: offerDocument.telegramFileId,
+                document_id: targetDocument.id,
+                file_id: targetDocument.telegramFileId,
                 objective: message,
               },
-              idempotency_key: `document_summary:${offerDocument.id}`,
+              idempotency_key: `document_summary:${targetDocument.id}`,
             })
             .then(() => true)
             .catch(() => false);
@@ -1172,7 +1178,9 @@ export function createHandler(
     await withTyping(
       chatId,
       () =>
-        answer(link, chatId, update.telegramUserId as number, update.text?.trim() || `[ملف: ${name}]`, {
+        // His own words, and only his own. The marker is what the thread keeps, not what she is
+        // asked about: a file with no words must not read as an instruction to act on it.
+        answer(link, chatId, update.telegramUserId as number, update.text?.trim() || "", {
           media: {
             kind: "document",
             name,

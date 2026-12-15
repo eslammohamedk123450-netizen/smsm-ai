@@ -165,7 +165,6 @@ Deno.test("the opening carries the file's own page count and three places in it"
   // The notes are marked as notes, and she is told what to say and what not to show.
   assert(line.includes("مش للعرض"), line);
   assert(line.includes("متعرضيش الملاحظات"), line);
-  assert(line.includes("تحب تلخصه ولا نذاكر منه"), line);
   // And a three-hundred-page book can never be described as forty pages.
   const whole = documentOpeningLine({
     name: "كتاب.pdf",
