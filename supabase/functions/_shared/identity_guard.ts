@@ -29,7 +29,7 @@ const SELF_INTRODUCTION = /^\s*(أنا|انا)\s+(سولينا|سولي)(?![\p{L
  * that carries the name and a pleasantry and nothing else.
  */
 const BARE_INTRODUCTION =
-  /^\s*(?:أنا|انا)\s+(?:سولينا|سولي)(?:[\s،,]+(?:مساعد(?:تك|ك|ة|ة شخصيه)?|تحت أمرك|معاك|هنا|جاهزة|جاهز|في الشغل والكتابة والبرمجة والأسئلة|Suly))*\s*[.!؟?]*\s*$/u;
+  /^\s*(?:أنا|انا)\s+(?:سولينا|سولي)(?:[\s،,]+(?:مساعد(?:تك|ك|تكم|ة|ة شخصيه)?|تحت أمرك|معاك|هنا|جاهزة|جاهز|في الشغل والكتابة والبرمجة والأسئلة|Suly))*(?:\s+(?:الذكية|الجميلة|الشاطرة|بتاعتك|الحقيقية))?\s*[.!؟?]*\s*$/u;
 
 /** Sentences that announce where she lives rather than answering. */
 const SURFACES_LIST = /(تليجرام\s+و(الموقع|موقع|التطبيق))|((الموقع|التطبيق)\s+و(تليجرام|التطبيق|الموقع))|على\s+تليجرام\s+و|بتكلمه\s+على|بتتكلموا\s+على/u;
@@ -37,6 +37,23 @@ const SURFACES_LIST = /(تليجرام\s+و(الموقع|موقع|التطبيق
 /** His own question, so the guard can tell "asked" from "not asked". */
 function asksAboutHer(userText: string): boolean {
   return ASKS_ABOUT_HER.test(userText);
+}
+
+/**
+ * Drop an introduction clause that sits after a comma inside a longer sentence.
+ *
+ * On 15 Dec «أهلاً بيك، أنا سولينا مساعدتك الذكية.» passed this guard. It was one sentence to the
+ * splitter, it began with a greeting rather than with «أنا», and the introduction after the comma was
+ * never seen. A comma is where an introduction begins in the way people actually write, so the
+ * sentence is also read clause by clause - and only the introduction clause is dropped, which leaves
+ * the greeting that was in front of it.
+ */
+function withoutIntroductionClause(sentence: string): string {
+  const clauses = sentence.split(/(?<=[،,])\s*/u);
+  for (let index = 1; index < clauses.length; index += 1) {
+    if (BARE_INTRODUCTION.test(clauses[index])) return clauses.slice(0, index).join(" ").trim();
+  }
+  return sentence;
 }
 
 /** Split into sentences, keeping the separators out of the result. */
@@ -63,7 +80,7 @@ export function stripUnsolicitedIdentity(reply: string, userText: string): strin
 
   const kept: string[] = [];
   for (let index = 0; index < sentences.length; index += 1) {
-    const sentence = sentences[index];
+    const sentence = withoutIntroductionClause(sentences[index]);
     // The opening sentence is the only one treated as an introduction; later sentences are judged
     // only for a surface list, so an answer that later says "التفاصيل على الموقع" is not touched
     // unless it is naming where SHE lives.
