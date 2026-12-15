@@ -41,3 +41,21 @@ export function nextCandidateBudget(input: { now: number; deadline: number; ownB
   if (left <= 0 || own <= 0) return null;
   return Math.min(own, left);
 }
+
+/**
+ * What one more ask may spend after a provider said "busy".
+ *
+ * A 503 at 01:23 EET ended a turn with the provider's own sentence. A busy provider is not an
+ * impossible request, so it earns exactly one more ask - but never at the next horse's expense: the
+ * retry may only spend what is left of the chain after the tail the candidate that follows will
+ * need. Below a second of room there is no retry to make, because a truncated ask is the same
+ * failure with a longer wait.
+ */
+export function retryAfterTransient(input: { now: number; deadline: number; ownBudget: number; waitMs: number }): number | null {
+  const afterWait = Math.floor(input.now) + Math.max(0, Math.floor(input.waitMs));
+  const own = Math.max(0, Math.floor(input.ownBudget));
+  const left = Math.floor(input.deadline) - CHAIN_TAIL_MS - afterWait;
+  if (left <= 0 || own <= 0) return null;
+  const budget = Math.min(own, left);
+  return budget >= 1000 ? budget : null;
+}

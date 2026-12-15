@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { classifyProviderAttemptFailure, formatSseDataEvent, formatSseKeepAlive, partialStreamChars, providerStreamTimeoutMs, readOpenAiResponse, shouldRetryIncompleteStream } from "./openai_compat_stream.ts";
+import { isTransientProviderFailure, TRANSIENT_RETRY_WAIT_MS } from "./transient_failure.ts";
 import { corsHeadersForRequest } from "../_shared/cors.ts";
 import { buildAgentUsageLedgerRecord } from "./agent_usage_ledger.ts";
 import { persistAssistantText } from "./agent/assistant_message_store.ts";
@@ -6568,6 +6569,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
   // to say its first word. A horse that answers inside its allowance is untouched.
   const freeChainStartedAt = Date.now();
   const freeChainDeadline = chainDeadline(freeChainStartedAt, settings.freeRaceTimeoutMs);
+  // The reason the last free attempt failed, so a busy provider can be told apart from a wrong
+  // request. A 503 at 01:23 ended a turn by repeating the provider's own sentence back to him; the
+  // chain had other horses and never asked them, because nothing classified the failure.
+  let lastFreeFailure = "";
+  const recordFreeAttempt: AttemptRecorder = async (candidate, status, durationMs, errorCode, errorReason, stage) => {
+    if (stage !== "started" && errorReason) lastFreeFailure = errorReason;
+    return await recordAttempt(candidate, status, durationMs, errorCode, errorReason, stage);
+  };
   for (const candidate of boundedFreeCandidates) {
     if (req.signal.aborted) break;
     const providerTimeout = Math.max(1000, Math.min(120000, (Number(candidate.provider.timeout_seconds) || 30) * 1000));
@@ -6581,9 +6590,29 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       : nextCandidateBudget({ now: Date.now(), deadline: freeChainDeadline, ownBudget });
     if (candidateBudget === null) break;
     const freeStartedAt = Date.now();
-    winner = await firstReady([candidate], candidateBudget, recordAttempt, countModelStarts, req.signal);
+    lastFreeFailure = "";
+    winner = await firstReady([candidate], candidateBudget, recordFreeAttempt, countModelStarts, req.signal);
     if (winner) break;
     if (!req.signal.aborted) await logFailedChatAttempt(candidate, Date.now() - freeStartedAt, "attempt_failed");
+    // One more ask for a provider that said "busy", and never at the next horse's expense: the retry
+    // may only spend what is left after the tail the chain keeps for the candidate that follows. A
+    // 4xx that means the request itself is wrong earns nothing here - asking again spends the same
+    // allowance on the same refusal.
+    if (!req.signal.aborted && isTransientProviderFailure(lastFreeFailure)) {
+      const retryBudget = retryAfterTransient({
+        now: Date.now(),
+        deadline: freeChainDeadline,
+        ownBudget: candidateBudget,
+        waitMs: TRANSIENT_RETRY_WAIT_MS,
+      });
+      if (retryBudget !== null) {
+        await new Promise((resolve) => setTimeout(resolve, TRANSIENT_RETRY_WAIT_MS));
+        lastFreeFailure = "";
+        winner = await firstReady([candidate], retryBudget, recordFreeAttempt, countModelStarts, req.signal);
+        if (winner) break;
+        if (!req.signal.aborted) await logFailedChatAttempt(candidate, Date.now() - freeStartedAt, "attempt_retried_failed");
+      }
+    }
   }
 
   if (!winner && !req.signal.aborted && routingMode === "auto" && settings.paidFallbackEnabled) {
@@ -7425,7 +7454,7 @@ import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { boundedReviewerEvidence, boundEvidenceResult, evidenceIssues, evidenceRecord, honestyNotes, SINGLE_READ_CHAR_LIMIT } from "./agent/evidence_state.ts";
 import { parseReviewerVerdict } from "./agent/review_verdict.ts";
-import { chainDeadline, nextCandidateBudget } from "./agent/chain_budget.ts";
+import { chainDeadline, nextCandidateBudget, retryAfterTransient } from "./agent/chain_budget.ts";
 import { figureGuard } from "./agent/figure_guard.ts";
 import { leakGuard, redactLeakedIdentifiers } from "./agent/leak_guard.ts";
 import { addressesIn } from "../_shared/account_masking.ts";

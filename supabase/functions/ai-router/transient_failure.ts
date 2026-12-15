@@ -32,6 +32,3 @@ export function isTransientProviderFailure(errorText: string): boolean {
   if (/provider returned no text/i.test(text)) return false;
   return TRANSIENT_NETWORK.test(text);
 }
-
-/** The sentence a person reads after the one retry also failed. It says what happened, not why. */
-export const TRANSIENT_FAILED_TWICE = "حاولت مرتين والخدمة كانت مشغولة في الاتنين، فماوصلتلكش إجابة. جرّب تاني بعد شوية.";
