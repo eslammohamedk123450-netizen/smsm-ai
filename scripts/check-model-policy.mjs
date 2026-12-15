@@ -23,6 +23,16 @@ const BASELINE = "scripts/model-policy-baseline.txt";
 // Provider model ids. A model identifier is a name a provider chose; it belongs in the lane table.
 const MODEL_ID =
   /\b(?:gpt-[0-9][0-9a-z.-]*|o[13](?:-[a-z0-9]+)+|claude-[0-9][0-9a-z.-]*|gemini-[0-9][0-9a-z.-]*|llama-[0-9][0-9a-z.-]*|mistral-[0-9][0-9a-z.-]*|qwen[0-9][0-9a-z.-]*|deepseek-[a-z0-9][0-9a-z.:-]*|grok-[0-9][0-9a-z.-]*|agnes-[0-9][0-9a-z.-]*|text-embedding-[0-9][0-9a-z-]*)/g;
+// The same defect with a provider nobody listed. A model identifier is `name-<major>[.<minor>][-tag]`
+// and the list above only knows the providers we had seen by the day it was written, so the next
+// provider's slug would have shipped unseen. This is the shape, not a list: it is checked only in
+// source, only on a line that is choosing a model, and never in a test file, because a fixture is
+// allowed to name a model the product does not call. Measured before it was added: shape alone in
+// source matched 255 tokens, almost all uuid fragments and fixture labels; gated on the line naming a
+// model, route, lane or provider and excluding tests, it matched three real files.
+const MODEL_SLUG_SHAPE = /\b[a-z][a-z0-9]*(?:[.-][0-9][0-9a-z.:-]*)+/g;
+const MODEL_CONTEXT = /\b(model|modelId|model_id|model_name|model_identifier|route|lane|provider)\b/i;
+
 // A model order or model set written as a constant: the second way the same policy gets restated.
 const MODEL_LIST = /\b(?:APPROVED_MODEL_CHAIN|MODEL_CHAIN|[A-Z_]*MODELS?|MODEL_ORDER|MODEL_PREFERENCE)\s*(?::[^=]+)?=\s*[[{]/;
 
@@ -37,15 +47,27 @@ function walk(dir, out = []) {
   return out;
 }
 
+/** A test file may name a model the product does not call; source may not. */
+function isTestFile(path) {
+  return /(_test\.tsx?|\.test\.tsx?)$/.test(path) || /\/(tests?)\//.test(path);
+}
+
 function violationsIn(path) {
   const text = readFileSync(path, "utf8");
   const ids = new Set();
   for (const match of text.matchAll(MODEL_ID)) ids.add(match[0]);
   const lists = [];
+  const slugs = new Set();
+  const source = !isTestFile(path);
   text.split("\n").forEach((line, index) => {
     if (MODEL_LIST.test(line) && !/^\s*(\/\/|\*)/.test(line)) lists.push(index + 1);
+    if (!source || /^\s*(\/\/|\*)/.test(line) || !MODEL_CONTEXT.test(line)) return;
+    for (const literal of line.matchAll(/"([^"\n]{2,60})"|'([^'\n]{2,60})'/g)) {
+      const value = literal[1] ?? literal[2] ?? "";
+      for (const slug of value.matchAll(MODEL_SLUG_SHAPE)) slugs.add(slug[0]);
+    }
   });
-  return { ids: [...ids].sort(), lists };
+  return { ids: [...ids].sort(), lists, slugs: [...slugs].sort() };
 }
 
 function readBaseline() {
@@ -69,8 +91,8 @@ const baseline = readBaseline();
 const found = new Map();
 for (const path of walk(ROOT)) {
   const rel = relative(".", path);
-  const { ids, lists } = violationsIn(path);
-  if (ids.length || lists.length) found.set(rel, { ids, lists });
+  const { ids, lists, slugs } = violationsIn(path);
+  if (ids.length || lists.length || slugs.length) found.set(rel, { ids, lists, slugs });
 }
 
 const known = [...found.keys()].filter((path) => baseline.has(path));
