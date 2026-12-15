@@ -417,58 +417,6 @@ export async function downloadTelegramFile(options: {
  * which cannot import that function's module graph without pulling Telegram in with it. This is the
  * same two reads and the same POST, kept here so the job owns no secret of its own.
  */
-/**
- * The approved model order, in his words: luna, then deepseek, then gemini-3.5-flash-lite, then agnes.
- *
- * The document job and the memory judgement used to name luna and only luna. On 15 Dec that key hit
- * its spending limit and the whole product stopped summarising and stopped remembering: a 402 is not
- * a bad book and not a bad turn, it is one provider with no credit left, and there is an approved
- * order to move along. The chat path has walked this order since 15 Dec; the jobs now walk it too.
- */
-export const APPROVED_MODEL_CHAIN: readonly { providerId: number; model: string }[] = [
-  { providerId: 9, model: "gpt-6-luna" },
-  { providerId: 8, model: "deepseek-v4-flash:free" },
-  { providerId: 2, model: "gemini-3.5-flash-lite" },
-  { providerId: 3, model: "agnes-3.0-flash" },
-];
-
-/**
- * One complete that walks the approved order.
- *
- * A provider that refuses, is out of credit, or cannot be reached is capacity, not a verdict on the
- * work: the next model in the order is asked. Only when the order is exhausted does the failure
- * leave this function, so the caller's own retry still has something to classify.
- */
-export async function providerCompleteChain(options: {
-  supabaseUrl: string;
-  serviceRoleKey: string;
-  fetchImpl?: typeof fetch;
-  chain?: readonly { providerId: number; model: string }[];
-}): Promise<(messages: { role: "system" | "user"; content: string }[], call: { maxTokens: number }) => Promise<string>> {
-  const chain = options.chain ?? APPROVED_MODEL_CHAIN;
-  const completes = await Promise.all(
-    chain.map((model) =>
-      providerComplete({
-        supabaseUrl: options.supabaseUrl,
-        serviceRoleKey: options.serviceRoleKey,
-        fetchImpl: options.fetchImpl,
-        providerId: model.providerId,
-        model: model.model,
-      })
-    ),
-  );
-  return async (messages, call) => {
-    let lastError: unknown = null;
-    for (const complete of completes) {
-      try {
-        return await complete(messages, call);
-      } catch (error) {
-        lastError = error;
-      }
-    }
-    throw lastError instanceof Error ? lastError : new Error("all_models_exhausted");
-  };
-}
 
 export async function providerComplete(options: {
   supabaseUrl: string;

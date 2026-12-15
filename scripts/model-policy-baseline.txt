@@ -3,7 +3,6 @@
 # line whose file is already clean, so the list can only shrink. The lane table is the one place a
 # model is decided; _shared/model_lanes.ts is the one reader.
 supabase/functions/_shared/direct_turn_test.ts  # gpt-6-luna
-supabase/functions/_shared/document_summary_job.ts  # agnes-3.0-flash, deepseek-v4-flash:free, gemini-3.5-flash-lite, gpt-6-luna (model list, line 428)
 supabase/functions/_shared/document_summary_runner.ts  # gemini-3.5-flash
 supabase/functions/_shared/identity_filter.ts  # gpt-4, gpt-4o, gpt-5
 supabase/functions/_shared/memory_judgement_job_test.ts  #  (model list, line 15)
