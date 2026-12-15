@@ -1727,6 +1727,10 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   let systemPrompt = prunedPrompt
     ? buildPrunedSystemPrompt([referenceBlock, documentBlock])
     : [identityContext.systemPrompt, personaPromptBlock, referenceBlock, documentBlock].filter(Boolean).join("\n\n");
+  // A message he asked for is the answer, on every door and in both modes: the draft instruction is
+  // part of the prompt rather than a rule in the persona layer, because it is about the shape of the
+  // deliverable and not about who she is.
+  systemPrompt = [systemPrompt, draftInstruction()].filter((part) => part.trim().length > 0).join("\n\n");
   turnClock.mark("prompt");
   let workspaceId: string | null = null;
   const updateWorkspace = async (status: "planning" | "executing" | "reviewing" | "waiting_approval" | "retrying" | "completed" | "failed" | "cancelled", finalResult?: Record<string, unknown>) => {
@@ -7450,6 +7454,7 @@ import { guardFileClaims, guardPictureClaims, hasSandboxLink, isArabic, removeSa
 import { guardAvailabilityClaims } from "./availability_claim.ts";
 import { plainChatEnabled } from "../_shared/plain_chat.ts";
 import { chatWorkEnabled, createWorkBlockFilter, handOffWork, inFlightBlock, readInFlight, readWorkBlock, wakeChatWorker, workBlockInstruction, type ChatWorkOrder } from "../_shared/chat_work.ts";
+import { draftInstruction } from "../_shared/draft_instruction.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
 import { buildEvidenceDigest } from "./agent/evidence_digest.ts";
 import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from "./agent/workspace_lifecycle.ts";
