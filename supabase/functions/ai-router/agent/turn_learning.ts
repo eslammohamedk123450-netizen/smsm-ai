@@ -8,7 +8,7 @@
 // the turn: the answer has already been delivered by the time this runs.
 
 import { extractExplicitSkillLearningRequest, storeLearnedSkillCandidate } from "../../_shared/learned_skills.ts";
-import { rememberTurn } from "../../_shared/account_memory.ts";
+import { rememberWhatMatters } from "../../_shared/memory_judgement.ts";
 import { turnFeatureFor } from "./skill_tools.ts";
 
 export interface StagedTurnLearningInput {
@@ -24,6 +24,11 @@ export interface StagedTurnLearningInput {
   surface?: string;
   modelIdentifier?: string | null;
   providerType?: string | null;
+  /** The provider the staged turn answered on, so the judgement is asked of the same model. */
+  endpoint?: string | null;
+  apiKey?: string | null;
+  /** The path's own fetch, so a test never reaches the network. */
+  fetchImpl?: typeof fetch;
   /** Where the answer came from, recorded on the memory row. */
   route?: string;
   /** Tests inject a store that throws to prove one failing store cannot take the other. */
@@ -32,12 +37,12 @@ export interface StagedTurnLearningInput {
 
 export interface StagedTurnLearningStores {
   storeLearnedSkillCandidate: typeof storeLearnedSkillCandidate;
-  rememberTurn: typeof rememberTurn;
+  rememberWhatMatters: typeof rememberWhatMatters;
 }
 
 const REAL_STORES: StagedTurnLearningStores = {
   storeLearnedSkillCandidate,
-  rememberTurn,
+  rememberWhatMatters,
 };
 
 export interface StagedTurnLearningResult {
@@ -88,23 +93,27 @@ export async function learnFromStagedTurn(input: StagedTurnLearningInput): Promi
     });
   }
 
-  // 2. The account's one memory, the same store every surface reads.
-  await step("account_memory", async () => {
-    await stores.rememberTurn(input.supabase, {
-      userId: input.userId,
-      request,
-      answer,
-      surface: input.surface ?? "app",
-      conversationId: input.conversationId,
-      // A staged turn is an agent turn: it ran a loop to get its answer, so the request
-      // is worth one task line even when the person's words were not a personal fact.
-      didWork: true,
-      // One derivation for both sides: what this turn is tagged with is what the read will look for.
-      feature: turnFeatureFor(request),
-      // A staged turn is only remembered when it finished: an answer is the outcome the task line claims.
-      completed: Boolean(answer && answer.trim()),
+  // 2. The account's one memory, through the one judgement every other surface uses. A staged turn
+  // used to reach a word rule here while the direct path asked the model: two writers, one decision.
+  // The judgement needs the provider that answered, so a staged turn without one records why it
+  // could not ask instead of falling back to a rule nobody else runs.
+  if (!input.modelIdentifier || !input.endpoint || !input.apiKey) {
+    result.skipped.push({ step: "account_memory", reason: "no_provider_key" });
+  } else {
+    await step("account_memory", async () => {
+      await stores.rememberWhatMatters(input.supabase, {
+        userId: input.userId,
+        message: request,
+        answer,
+        surface: input.surface ?? "app",
+        conversationId: input.conversationId,
+        model: input.modelIdentifier as string,
+        endpoint: input.endpoint as string,
+        key: input.apiKey as string,
+        fetchImpl: input.fetchImpl ?? fetch,
+      });
     });
-  });
+  }
 
   return result;
 }

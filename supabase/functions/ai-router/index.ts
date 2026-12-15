@@ -4,7 +4,8 @@ import { corsHeadersForRequest } from "../_shared/cors.ts";
 import { buildAgentUsageLedgerRecord } from "./agent_usage_ledger.ts";
 import { persistAssistantText } from "./agent/assistant_message_store.ts";
 import { settleCreditHold } from "./agent/credit_settlement.ts";
-import { rememberTurn, surfaceFromRequest } from "../_shared/account_memory.ts";
+import { surfaceFromRequest } from "../_shared/account_memory.ts";
+import { rememberWhatMatters } from "../_shared/memory_judgement.ts";
 import { buildMemoryBlock, EMPTY_MEMORY_CONTEXT, readMemoryContext } from "../_shared/memory_scopes.ts";
 import { readCornerContext } from "../_shared/quiet_corner/context.ts";
 import { activationOutcomeMessage, parseActivationCommand, shouldReportActivationFailure } from "../_shared/activation_command.ts";
@@ -6341,18 +6342,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       || Boolean(operationalReply);
     // The agent path remembers through the same store as every other mode.
     if (!internalBrainCall) {
-      await rememberTurn(supabase, {
-        completed: true,
+      await judgeDeliveredTurn(supabase, selected, {
         userId: user.id,
-        // The voice marker is our plumbing, not something he said: what is remembered is his words.
-        request: stripVoiceMarker(latestUserMessage),
+        // The voice marker is our plumbing, not something he said: what is judged is his words.
+        message: stripVoiceMarker(latestUserMessage),
         answer: content,
-        surface: turnSurface,
         conversationId,
-        didWork: agentToolsRan || producedFiles.length > 0,
-        spoken: voiceTurn,
-        // The same derivation the read above used, so the row and the turn agree.
-        feature: turnFeatureFor(stripVoiceMarker(latestUserMessage)),
+        surface: turnSurface,
+        fetchImpl: fetch,
       });
     }
     const completedSkillSteps = loopResult.steps.filter((step) => step.kind === "tool" && step.status === "completed" && typeof step.tool === "string");
@@ -6606,16 +6603,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // An attachment turn still teaches nothing about the person from the attachment's
     // contents, so only the words they typed are remembered.
     if (!trustedAttachments.length) {
-      await rememberTurn(supabase, {
-        completed: true,
+      await judgeDeliveredTurn(supabase, candidate, {
         userId: user.id,
-        // Same rule on the chat path: a recording is remembered as the words in it.
-        request: stripVoiceMarker(latestUserMessage),
+        // Same rule on the chat path: a recording is judged on the words in it.
+        message: stripVoiceMarker(latestUserMessage),
         answer,
-        surface: turnSurface,
         conversationId,
-        spoken: voiceTurn,
-        feature: turnFeatureFor(stripVoiceMarker(latestUserMessage)),
+        surface: turnSurface,
+        fetchImpl: fetch,
       });
     }
     if (basicChatOnly) return;
@@ -7203,6 +7198,52 @@ function evidenceHandles(result: unknown): Record<string, string | string[]> {
     }
   }
   return out;
+}
+
+
+/**
+ * The judgement, asked once for a delivered turn, on the candidate that answered it.
+ *
+ * The router used to write memory through a word rule (`distillTurnMemory`) while the direct path
+ * asked the model. Two writers for one decision, and a shape could pass one door and not the other.
+ * There is one judgement now, and this is the router's door to it: it gets the candidate's own
+ * endpoint, key and model, so the question is asked of the model that answered.
+ *
+ * It cannot change the reply. It runs after delivery, `rememberWhatMatters` swallows its own
+ * failures, and this wrapper swallows anything left. A judgement that breaks is a turn without a
+ * memory, never a turn that went wrong.
+ */
+async function judgeDeliveredTurn(
+  supabase: any,
+  candidate: Candidate | null,
+  input: {
+    userId: string;
+    message: string;
+    answer: string;
+    conversationId: string | null;
+    surface: string | null;
+    fetchImpl: typeof fetch;
+  },
+): Promise<void> {
+  const model = candidate?.model?.model_identifier;
+  const endpoint = candidate?.endpoint;
+  const key = candidate?.apiKey;
+  if (!model || !endpoint || !key) return;
+  try {
+    await rememberWhatMatters(supabase, {
+      userId: input.userId,
+      message: input.message,
+      answer: input.answer,
+      conversationId: input.conversationId,
+      surface: input.surface,
+      model,
+      endpoint,
+      key,
+      fetchImpl: input.fetchImpl,
+    });
+  } catch (error) {
+    console.error(JSON.stringify({ fn: "ai-router", memory_judgement_failed: String(error).slice(0, 200) }));
+  }
 }
 
 Deno.serve(async (req: Request) => {

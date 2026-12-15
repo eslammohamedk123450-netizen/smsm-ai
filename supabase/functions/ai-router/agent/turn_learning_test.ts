@@ -34,10 +34,22 @@ function recordingClient(options: { throwOn?: string } = {}) {
   return { client, calls };
 }
 
+/** The extraction call the judgement makes: one JSON answer, no network. */
+function judgementAnswer(content: string): typeof fetch {
+  return (() =>
+    Promise.resolve(
+      new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ memories: [{ content, kind: "fact", importance: 4, about: "him" }] }) } }] }), { status: 200 }),
+    )) as unknown as typeof fetch;
+}
+
 const BASE = {
   userId: "user-1",
   conversationId: "conv-1",
   featureKey: "general",
+  modelIdentifier: "model-x",
+  endpoint: "https://provider.example/v1/chat/completions",
+  apiKey: "sk-test",
+  fetchImpl: judgementAnswer("هو بيشتغل في شركة سولي"),
   request: "لخص لي التقرير",
   answer: "التقرير اتلخص في ثلاث نقط، وأهم حاجة فيه الميزانية.",
   intent: "task",
@@ -88,7 +100,7 @@ Deno.test("one store being down never takes the other three with it", async () =
     supabase: client,
     stores: {
       // A store that throws, the way a database that is down would.
-      rememberTurn: (() => { throw new Error("memory is down"); }) as never,
+      rememberWhatMatters: (() => { throw new Error("memory is down"); }) as never,
       storeLearnedSkillCandidate: async () => null,
     },
   });
