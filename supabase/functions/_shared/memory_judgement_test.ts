@@ -128,6 +128,56 @@ Deno.test("the same subject and attribute is one row, whatever the value says", 
 });
 
 
+Deno.test("a fact outside the eight categories is stored, and two phrasings are one row", async () => {
+  // The vocabulary cannot name everything: a fear, a promise, a pet, a religion, a deadline. Those
+  // must still be stored, and the second way of saying the same one must not sit beside it.
+  const keys: string[] = [];
+  const capture = {
+    rpc: (name: string, params: Record<string, unknown>) => {
+      if (name === "suly_memory_write") keys.push(String(params.p_memory_key ?? ""));
+      if (name === "suly_account_memory_read") return Promise.resolve({ data: [], error: null });
+      return Promise.resolve({ data: "row-1", error: null });
+    },
+  };
+  const fear = (content: string, attribute: string): typeof fetch =>
+    (() =>
+      Promise.resolve(
+        new Response(JSON.stringify({
+          choices: [{
+            message: {
+              content: JSON.stringify({
+                memories: [{
+                  content,
+                  kind: "fact",
+                  importance: 4,
+                  about: "him",
+                  subject: "هو",
+                  attribute,
+                }],
+              }),
+            },
+          }],
+        }), { status: 200 }),
+      )) as unknown as typeof fetch;
+
+  for (const [content, attribute] of [["بيخاف من المرتفعات.", "الخوف"], ["عنده خوف كبير من الأماكن العالية.", "خوف"]] as const) {
+    await rememberWhatMatters(capture as never, {
+      userId: "u1",
+      message: content,
+      answer: "تمام.",
+      conversationId: "c1",
+      surface: "site",
+      model: "m",
+      endpoint: "https://provider.example/v1/chat/completions",
+      key: "k",
+      fetchImpl: fear(content, attribute),
+      knownText: null,
+    });
+  }
+  assertEquals(keys.length, 2, "an uncategorised fact is still stored, not dropped for being off-list");
+  assertEquals(keys[0], keys[1], "the same fear said twice is one row, whatever the value says");
+});
+
 Deno.test("a judgement that the provider refused leaves a record instead of vanishing", async () => {
   const failures: { status: number | null; reason: string }[] = [];
   const usages: unknown[] = [];
