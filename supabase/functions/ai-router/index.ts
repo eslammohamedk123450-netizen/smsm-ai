@@ -5367,39 +5367,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           }
         }
         if (!new Set(["connected_app.read", "connected_app.read_multiple", "web.search"]).has(tool)) {
-          // A skill's result goes to the planner the same way, in the step note, bounded once.
-          //
-          // A tool that has a sentence gets read as that sentence, and its structured fields are not
-          // sent beside it. On 15 Dec github.connection_scope returned both - «عندي وصول لريبو واحد...
-          // قراءة فقط» and a data shape carrying {admin:false, maintain:false, push:false...} - and
-          // the model read the booleans out loud and concluded she could do nothing on the repository.
-          // Two truths in one note is one too many, and a prompt cannot say which to trust: the fix is
-          // not sending the second one. A tool with no sentence still sends its fields, and a field a
-          // person could read as a verdict belongs in the tool's own sentence, in words.
-          const spoken = typeof (result as { text?: unknown } | null)?.text === "string"
-            ? String((result as { text: string }).text).trim()
-            : "";
-          let skillSerialized = "null";
-          if (spoken) {
-            // A sentence plus the handles the next step needs, and nothing else. Forty-four skills
-            // require an id their predecessor returned - calendar.update_event needs the event_id of
-            // the event just created, drive.read_file the file_id of the file just listed - and those
-            // ids live in the data shape, not in the sentence. So the handles travel and the rest of
-            // the shape does not: scalars only, from a fixed list of handle names, never an object.
-            // That is what keeps a permission record out of the note while the event id gets through.
-            const handles = evidenceHandles(result);
-            // Always a JSON object, handles or none. This used to be the bare sentence when a skill
-            // returned no handles, and the evidence list is read by a parser: a raw Arabic string
-            // fails JSON.parse, the tool is counted as unreadable, and honestyNotes appends «خطوة
-            // القراءة اشتغلت فعلًا، بس نتيجتها ما وصلتش ليّ» to a turn whose result is sitting right
-            // there. Measured on the live dollar turn, 15 Dec: the person was told a read was lost
-            // while the read was in her hands.
-            skillSerialized = Object.keys(handles).length > 0
-              ? JSON.stringify({ text: spoken, handles })
-              : JSON.stringify({ text: spoken });
-          } else {
-            try { skillSerialized = JSON.stringify(result ?? null); } catch { skillSerialized = "[result could not be serialized]"; }
-          }
+          // A skill's result goes to the planner in the step note and to the turn's evidence list, and
+          // both read the same record: the sentence the tool answered with, the handles the next step
+          // needs, and nothing else. `evidenceRecord` owns that shape, and it is always a JSON object -
+          // see its comment for why a bare sentence there cost six answers their own evidence.
+          const skillSerialized = evidenceRecord(result);
           // The same result also joins the turn's evidence, because the evidence list is what the
           // reviewer, the summarizer and the honesty notes read: a skill result that only reached the
           // planner left the reviewer looking at an empty evidence list, and it approved a refusal
@@ -7236,37 +7208,6 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
 
 
 /**
- * The handles in a tool result, and only the handles.
- *
- * A tool that answers in a sentence still has to hand the next step the id it will need: an event just
- * created, a file just listed, a thread just read. These are the names a tool takes as input, so these
- * are the names that travel. Everything else in the data shape stays behind - a permission record, a
- * nested list, a boolean - because a field the model can read as a verdict is how «كل الصلاحيات false»
- * became a sentence about his repository on 15 Dec.
- */
-const HANDLE_KEYS = new Set([
-  "id", "ids", "file_id", "file_ids", "document_id", "message_id", "thread_id", "event_id",
-  "draft_id", "attachment_id", "job_id", "sheet_id", "calendar_id", "folder_id", "repo",
-  "repository", "full_name", "owner", "path", "url", "link", "slug",
-]);
-
-function evidenceHandles(result: unknown): Record<string, string | string[]> {
-  const source = (result as { data?: unknown } | null)?.data;
-  if (!source || typeof source !== "object" || Array.isArray(source)) return {};
-  const out: Record<string, string | string[]> = {};
-  for (const [key, value] of Object.entries(source as Record<string, unknown>)) {
-    if (!HANDLE_KEYS.has(key)) continue;
-    if (typeof value === "string" && value.trim()) out[key] = value.trim();
-    else if (Array.isArray(value) && value.every((entry) => typeof entry === "string")) {
-      const list = (value as string[]).map((entry) => entry.trim()).filter(Boolean);
-      if (list.length > 0) out[key] = list;
-    }
-  }
-  return out;
-}
-
-
-/**
  * The judgement, asked once for a delivered turn, on the candidate that answered it.
  *
  * The router used to write memory through a word rule (`distillTurnMemory`) while the direct path
@@ -7468,7 +7409,7 @@ import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from
 import { answerFreshnessDate, liveFactNewestEvidence, newestSubjectFigure } from "./agent/live_retry.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
-import { boundedReviewerEvidence, boundEvidenceResult, evidenceIssues, honestyNotes, SINGLE_READ_CHAR_LIMIT } from "./agent/evidence_state.ts";
+import { boundedReviewerEvidence, boundEvidenceResult, evidenceIssues, evidenceRecord, honestyNotes, SINGLE_READ_CHAR_LIMIT } from "./agent/evidence_state.ts";
 import { parseReviewerVerdict } from "./agent/review_verdict.ts";
 import { chainDeadline, nextCandidateBudget } from "./agent/chain_budget.ts";
 import { figureGuard } from "./agent/figure_guard.ts";

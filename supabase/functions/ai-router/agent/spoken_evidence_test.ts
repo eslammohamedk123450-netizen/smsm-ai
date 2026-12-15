@@ -18,9 +18,11 @@ Deno.test("a spoken sentence is stored as a JSON object, so the evidence parses"
   assertEquals(honestyNotes({ entries: [bounded.entry!] }), [], "the lost-result note fired on a result that is in hand");
 });
 
-Deno.test("the old shape is what produced the false note, and it still does", () => {
-  // Kept as the reason for the change: the raw sentence is exactly what the parser refuses.
+Deno.test("the old shape is still refused by the parser, and it no longer becomes a sentence", () => {
+  // Kept as the reason for the change: the raw sentence is exactly what the parser refuses, and the
+  // entry is still named on the request row where we can see it. What it no longer does is reach him:
+  // the note about our own plumbing was deleted with the branch that appended it.
   const raw = boundEvidenceResult("github.connection_scope", "عندي وصول لريبو واحد، قراءة فقط.", 0, 100000);
   assertEquals(evidenceIssues([raw.entry!]).unreadable, ["github.connection_scope"]);
-  assertEquals(honestyNotes({ entries: [raw.entry!] }).length, 1);
+  assertEquals(honestyNotes({ entries: [raw.entry!] }).length, 0);
 });
