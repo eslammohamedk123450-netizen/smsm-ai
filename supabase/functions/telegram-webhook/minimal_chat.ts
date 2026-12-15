@@ -997,6 +997,8 @@ export async function askMinimalChat(
           onJudged: (usage) => {
             keepAlive(recordJudgement(rest, input, step, usage).catch(() => {}));
           },
+          // The block she was handed: a memory that only repeats it came from memory, not from him.
+          knownText: memoryBlock,
         }),
       );
       // And the work opens after the reply is written: a queue that is down costs him nothing he has
