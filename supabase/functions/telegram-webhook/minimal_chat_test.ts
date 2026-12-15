@@ -11,7 +11,7 @@ import {
 } from "./minimal_chat.ts";
 import type { AgentInput } from "./agent.ts";
 import { workBlockInstruction } from "../_shared/chat_work.ts";
-import { STATE_CLAIM_RULE } from "../_shared/state_claim_rule.ts";
+import { INTERNALS_RULE, STATE_CLAIM_RULE } from "../_shared/state_claim_rule.ts";
 import type { MinimalChatWorkDoor } from "./minimal_chat.ts";
 
 function input(overrides: Partial<AgentInput> = {}): AgentInput {
@@ -552,10 +552,12 @@ Deno.test("the reply's own token count is written down, not parsed and dropped",
 // number, instead of quietly costing a tenth of a kuruş on every message he sends.
 Deno.test("the persona stays inside its measured size, and a growth fails with the number", () => {
   const chars = [...MINIMAL_CHAT_PERSONA].length;
-  // Measured on 15 Dec after two rules were added on purpose: 1,428 characters, from 1,615 before the
-  // compression and 1,135 after it. If this limit has to
+  // Measured on 15 Dec night: 1,607 characters, against 1,615 before the compression, 1,135 after it,
+  // and 1,428 before the two rules that came out of live failures were added. The compression's
+  // saving is now spent on those rules, and this is the floor: anything further has to come out of
+  // behaviour, not out of padding. If this limit has to
   // move, the number in this message has to move with it, on purpose, in a commit someone can read.
-  const limit = 1428;
+  const limit = 1607;
   assert(
     chars <= limit,
     `the persona grew to ${chars} characters, over its ${limit} limit. Every message pays for it: compress, do not add.`,
@@ -568,6 +570,11 @@ Deno.test("the persona stays inside its measured size, and a growth fails with t
     "مش بتقولي إنك خلصت",
     "كل رقم بمصدره",
     "بيستنى كلمته الأول",
+    // The address rule, with the example that carries the masculine «إنت». It was in the original
+    // and the compression dropped the example, and within an hour she was writing «تحبي» and «شوفي».
+    "قولّي إنت",
+    "إنتي ست، وبتتكلمي عن نفسك بالمؤنث",
+    INTERNALS_RULE,
     // The two rules added on 15 Dec night, each from a live failure: a state she never read, and a
     // Japanese fragment inside an Arabic word.
     // The state rule is one constant shared with the router's identity block, so the assertion is
@@ -612,4 +619,22 @@ Deno.test("what the window dropped is kept as his own words, and it sits before 
 Deno.test("a short conversation carries no digest at all", () => {
   assertEquals(historyDigestFor([{ role: "user", content: "ازيك" }]), "");
   assertEquals(historyDigestFor([]), "");
+});
+
+// The address is the most visible thing in the product: she is built to talk like an Egyptian to a
+// man, and one feminine verb in a sentence is the loudest possible tell. This is not a grammar
+// checker; it is the exact regression that happened on 15 Dec night, pinned so it cannot come back
+// quietly. Her own speech is first person feminine and always allowed - only the address to him is
+// checked here.
+Deno.test("the persona never addresses him in the feminine", () => {
+  const leaked = ["تحبي", "شوفي", "افتاحي", "لقيتي", "قولّي إنتي", "خدي"];
+  for (const form of leaked) {
+    assert(
+      !MINIMAL_CHAT_PERSONA.includes(form),
+      `the persona addresses him in the feminine with "${form}". He is a man: خاطبيه بالمذكر في كل جملة.`,
+    );
+  }
+  // And the rule that makes that true is present, with its example.
+  assert(MINIMAL_CHAT_PERSONA.includes("خاطبيه بالمذكر"), "the address rule is gone");
+  assert(MINIMAL_CHAT_PERSONA.includes("قولّي إنت"), "the masculine example is gone");
 });

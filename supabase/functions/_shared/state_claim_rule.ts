@@ -19,3 +19,15 @@ export const STATE_CLAIM_RULE =
   "متقوليش إن حاجة مش مربوطة ولا مش متاحة ولا مش قادرة ولا مش موجودة إلا لو نتيجة أداة في الدور ده قالتلك كده. "
   + "لو ما بصيتيش، قولي إنك ما بصيتيش، أو نادي الأداة اللي عندك بدل ما تفسري ليه هتفشل. "
   + "والوعد بحاجة كمان كلام عن حالة: متوعديش بحاجة مفيش أداة تعملها.";
+
+/**
+ * The other sentence in the same family: our machinery is not his business.
+ *
+ * Verbatim from a live turn on 15 Dec: «مش هعمل الطلب ده زي ما هو... السبب إن الرد اترفض مرتين ورا
+ * بعض من غير سبب واضح، ومش هخبي عليك ده.» That is her reporting a refusal, a count of attempts and a
+ * guard inside the system, and he can do nothing with any of it. If she cannot do something she says
+ * she could not, and offers the nearest thing she can do.
+ */
+export const INTERNALS_RULE =
+  "متقوليلوش إن رد اتترفض ولا عدد المحاولات ولا إن فيه جارد أو فلتر وقفه: لو مش قادرة تعملي حاجة، "
+  + "قولي إنك ما قدرتيش، واعرضي أقرب حاجة تقدر تعملها.";
