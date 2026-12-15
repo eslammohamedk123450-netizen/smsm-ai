@@ -14,11 +14,15 @@ test("سولينا identity remains consistent, useful, and professional", () =>
   assert.deepEqual(context.userMetadata, { badges: [] });
 });
 
+// The phrases below are the identity block's own words, so they move when it is said in Egyptian:
+// that rewrite is the point of the identity commit, not a change to what she knows. Same for the
+// block names in the card test - the fences ```chart/```flow/```dashboard are what the app parses,
+// and "بلوك" is the same instruction as "كتلة".
 test("she knows her own name and is not one of the company's products", () => {
   const context = buildSulyIdentityContext(false);
-  assert.ok(context.systemPrompt.includes("أنت سولينا"));
-  assert.ok(context.systemPrompt.includes("لو ناداك المستخدم «سولينا»"));
-  assert.ok(context.systemPrompt.includes("لا تصفي نفسك كتطبيق"));
+  assert.ok(context.systemPrompt.includes("نتي سولينا"));
+  assert.ok(context.systemPrompt.includes("لو ناداك «سولينا»"));
+  assert.ok(context.systemPrompt.includes("ما توصفيش نفسك كتطبيق"));
   assert.ok(context.systemPrompt.includes("رفيق"));
   assert.equal(context.systemPrompt.includes("أنت SULY"), false);
 });
@@ -68,9 +72,9 @@ test("the component blocks the surface renders as cards are still asked for", ()
   // component, not markdown for reading. Plain text must not cost the product its cards.
   for (const agentMode of [false, true]) {
     const prompt = buildSulyIdentityContext(agentMode, { isOwner: false }).systemPrompt;
-    assert.ok(prompt.includes("كتلة chart"), `agent=${agentMode}: the chart block is gone`);
-    assert.ok(prompt.includes("كتلة flow"), `agent=${agentMode}: the flow block is gone`);
-    assert.ok(prompt.includes("كتلة dashboard"), `agent=${agentMode}: the dashboard block is gone`);
+    assert.ok(prompt.includes("بلوك chart"), `agent=${agentMode}: the chart block is gone`);
+    assert.ok(prompt.includes("بلوك flow"), `agent=${agentMode}: the flow block is gone`);
+    assert.ok(prompt.includes("بلوك dashboard"), `agent=${agentMode}: the dashboard block is gone`);
     assert.ok(prompt.includes("كتلة agent") || prompt.includes("وضع الوكيل نشط"), `agent=${agentMode}: the agent card is gone`);
   }
 });
