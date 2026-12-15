@@ -5,7 +5,7 @@ import { deliverSummaryOnce } from "./summary_delivery.ts";
 // 21:19:04, 21:57:06 - from one stored summary, because the claim was keyed on the turn and every new
 // turn was a fresh claim. These pin the document's mark, which is the record that was missing.
 
-function fakeClient(options: { deliveredAt?: string | null } = {}) {
+function fakeClient(options: { deliveredAt?: string | null; failPush?: boolean } = {}) {
   const claims = new Map<string, string>();
   const pushes: string[] = [];
   const rows: Record<string, unknown>[] = [];
@@ -119,4 +119,33 @@ Deno.test("without a document the claim is still the turn's, and two turns are t
   assertEquals(first.delivered, true);
   assertEquals(second.delivered, true);
   assertEquals(harness.pushes.length, 2);
+});
+
+Deno.test("a push that fails leaves the document unmarked, so the next turn may send it", async () => {
+  const harness = fakeClient();
+  const failing = {
+    client: harness.client,
+    botToken: null,
+    send: async () => ({ delivered: false, reason: "push_failed" }),
+  };
+  const result = await deliverSummaryOnce(failing as never, base);
+  assertEquals(result.delivered, false);
+  assertEquals(harness.documents.get("doc-1")?.delivered_at ?? null, null, "a failed push left the document marked delivered");
+});
+
+Deno.test("the mark is written before the push, never after it", async () => {
+  const harness = fakeClient();
+  let markedAtSend: string | null | undefined;
+  const deps2 = {
+    client: harness.client,
+    botToken: null,
+    send: async ({ text }: { userId: string; text: string }) => {
+      markedAtSend = harness.documents.get("doc-1")?.delivered_at ?? null;
+      harness.pushes.push(text);
+      return { delivered: true };
+    },
+  };
+  const result = await deliverSummaryOnce(deps2 as never, base);
+  assertEquals(result.delivered, true);
+  assert(markedAtSend, "the document was not marked before the push, so a crash there would send it twice");
 });

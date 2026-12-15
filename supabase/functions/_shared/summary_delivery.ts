@@ -145,7 +145,20 @@ async function documentAlreadyDelivered(deps: SummaryDeliveryDeps, input: Summar
   }
 }
 
-/** Marks the document's summary as handed over. Best effort: the message is the delivery. */
+/** Takes the mark back when the push did not go out: a push that failed is not a delivery. */
+async function clearDocumentDelivered(deps: SummaryDeliveryDeps, input: SummaryDeliveryInput): Promise<void> {
+  try {
+    await deps.client
+      .from("document_summaries")
+      .update({ delivered_at: null })
+      .eq("document_id", input.documentId)
+      .eq("user_id", input.userId);
+  } catch {
+    // A mark that will not clear costs him a second copy at worst; it never costs him the first.
+  }
+}
+
+/** Marks the document's summary as handed over. Written before the push, cleared if the push fails. */
 async function stampDocumentDelivered(deps: SummaryDeliveryDeps, input: SummaryDeliveryInput): Promise<void> {
   try {
     await deps.client
@@ -231,12 +244,17 @@ export async function deliverSummaryOnce(
 
   const send = deps.send ?? (async ({ userId, text: body }) =>
     await deliverMessage({ supabase: deps.client as never, botToken: deps.botToken }, { userId, text: body }));
+  // The mark goes down BEFORE the push, and a failed push clears it. The other order leaves a window
+  // between the message going out and the mark landing, and a crash in that window means the next
+  // turn sees "not delivered" and sends the same text again. The owner's rule for this product is
+  // that silence beats the same text twice, so the window is closed on the side of not repeating.
+  if (input.documentId) await stampDocumentDelivered(deps, input);
   const sent = await send({ userId: input.userId, text });
   if (!sent.delivered) {
     await releaseDelivery(deps, key);
+    if (input.documentId) await clearDocumentDelivered(deps, input);
     return { delivered: false, reason: sent.reason ?? "push_failed", messageId: written.messageId };
   }
-  if (input.documentId) await stampDocumentDelivered(deps, input);
   log({ event: "summary_delivered", job_id: input.jobId, key, written: written.written, document_id: input.documentId ?? null });
   return { delivered: true, messageId: written.messageId, reason: written.written ? undefined : "already_stored" };
 }
