@@ -328,7 +328,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     title: "بحث في ريبوهات GitHub",
     family: "github",
     description:
-      "يبحث في ريبوهات GitHub بكلمة أو بفلتر زي user:اسم أو language:typescript. استخدمها لما يسأل المستخدم عن ريبو بالاسم أو يدور على مشروع.",
+      "يبحث في ريبوهات GitHub بكلمة أو بفلتر زي user:اسم أو language:typescript. متعملهاش لو بيدور على كود جوه ريبو؛ ده github.search_code. استخدمها لما يسأل المستخدم عن ريبو بالاسم أو يدور على مشروع.",
     runner: "llm",
     effect: "read",
     tier: "act",
@@ -535,7 +535,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
     title: "بحث في كود GitHub",
     family: "github",
     description:
-      "يبحث عن كود في ريبوهات GitHub بكلمة وفلتر زي repo:owner/name أو language:ts. استخدمها لما يسأل المستخدم فين مكتوب حاجة معيّنة في الكود.",
+      "يبحث عن كود في ريبوهات GitHub بكلمة وفلتر زي repo:owner/name أو language:ts. متعملهاش لو بيدور على ريبو بالاسم أو المشروع؛ ده github.search_repos. استخدمها لما يسأل المستخدم فين مكتوب حاجة معيّنة في الكود.",
     runner: "llm",
     effect: "read",
     tier: "act",
