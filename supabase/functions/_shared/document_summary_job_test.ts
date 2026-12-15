@@ -1,6 +1,7 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
   NO_DOCUMENT_SENTENCE,
+  PAGES_PER_BATCH,
   partialSummaryText,
   runDocumentSummaryJob,
   SUMMARY_CHARS,
@@ -272,4 +273,54 @@ Deno.test("the file handle comes from the conversation, so the job can read the 
     }),
   };
   assertEquals(await telegramFileIdForConversation(none as never, "c1"), null);
+});
+
+Deno.test("a 256-page book walks every batch, keeps a resume point, and says it covered the book", async () => {
+  // The size he is about to send. A fake page source through the real job, so the loop itself is
+  // measured: one model call per batch, a saved progress row after each, one delivery at the end,
+  // and the coverage line that stops a partial reading from sounding like the whole book.
+  const pagesRead: [number, number][] = [];
+  const saved: number[] = [];
+  const delivered: string[] = [];
+  const finished: Record<string, unknown>[] = [];
+  let calls = 0;
+  const rows = [{ position: 0, label: "الكتاب", body: "صفحة ١" }];
+  const deps = {
+    client: clientWith(rows),
+    pages: {
+      totalPages: 256,
+      readPages: (from: number, to: number) => {
+        pagesRead.push([from, to]);
+        return Promise.resolve({ text: `نص الصفحات ${from}-${to}`, pages: [from, to] });
+      },
+    },
+    complete: () => {
+      calls += 1;
+      return Promise.resolve(`ملخص تراكمي بعد ${calls} دفعة`);
+    },
+    finish: (input: Record<string, unknown>) => {
+      finished.push(input);
+      return Promise.resolve(true);
+    },
+    saveProgress: (progress: { parts_done: number }) => {
+      saved.push(progress.parts_done);
+      return Promise.resolve();
+    },
+    deliver: (text: string) => {
+      delivered.push(text);
+      return Promise.resolve({ delivered: true, messageId: "m1" });
+    },
+    log: () => {},
+  };
+  const job = { id: "job-1", user_id: "user-1", job_type: "document_summary", payload: { conversation_id: "c1", document_id: "doc-1" } };
+  const run = await runDocumentSummaryJob(deps as never, job as never);
+  assertEquals(calls, Math.ceil(256 / PAGES_PER_BATCH), "one model call per batch");
+  assertEquals(pagesRead[0], [1, 20], "the first batch is the first pages");
+  assertEquals(pagesRead[pagesRead.length - 1], [241, 256], "the last batch ends on the last page");
+  assertEquals(saved.length, calls, "a resume point after every batch");
+  assertEquals(saved[saved.length - 1], 256, "the resume point reaches the end");
+  assertEquals(delivered.length, 1, "one message, not one per batch");
+  assert(delivered[0].includes("الملخص ده بيغطي الكتاب كله — 256 صفحة."), delivered[0].slice(-80));
+  assertEquals(run.status, "completed");
+  assertEquals(finished[0].status, "completed");
 });
