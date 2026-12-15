@@ -1,4 +1,4 @@
-import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assertEquals, assert} from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { extractTurnMemories, rememberWhatMatters } from "./memory_judgement.ts";
 import type { JudgementFetch } from "./memory_judgement.ts";
 
@@ -530,6 +530,137 @@ Deno.test("a fact outside the eight categories is stored, and two phrasings are 
   }
   assertEquals(keys.length, 2, "an uncategorised fact is still stored, not dropped for being off-list");
   assertEquals(keys[0], keys[1], "the same fear said twice is one row, whatever the value says");
+});
+
+Deno.test("a two-word reply is not a fact", async () => {
+  const memories = await extractTurnMemories(
+    (() =>
+      Promise.resolve(new Response(JSON.stringify({
+        choices: [{ message: { content: JSON.stringify({ memories: [{ content: "بجد", kind: "note", importance: 1, about: "him" }] }) } }],
+      }), { status: 200 }))) as unknown as JudgementFetch,
+    "https://provider.example/v1/chat/completions",
+    "key",
+    { message: "أنا ساكن في طنطا", answer: "تمام", model: "m" },
+  );
+  assertEquals(memories.length, 0, JSON.stringify(memories));
+});
+
+Deno.test("a reminder he asked for is a request, not a fact about him", async () => {
+  // Measured in his account on 16 Dec: «خطته أن يتصل بوالدته بعد أربع دقائق» was a reminder request
+  // stored as a fact, and she recited it back to him at 01:16.
+  const memories = await extractTurnMemories(
+    (() =>
+      Promise.resolve(new Response(JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              memories: [{ content: "خطته أن يتصل بوالدته بعد أربع دقائق", kind: "event", importance: 3, about: "him" }],
+            }),
+          },
+        }],
+      }), { status: 200 }))) as unknown as JudgementFetch,
+    "https://provider.example/v1/chat/completions",
+    "key",
+    { message: "فكريني بعد أربع دقايق أتصل بوالدتي", answer: "تمام", model: "m" },
+  );
+  assertEquals(memories.length, 0, JSON.stringify(memories));
+});
+
+Deno.test("a standing fact said inside a reminder request is still kept", async () => {
+  const memories = await extractTurnMemories(
+    (() =>
+      Promise.resolve(new Response(JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              memories: [{ content: "يسكن في طنطا", kind: "fact", importance: 4, about: "him" }],
+            }),
+          },
+        }],
+      }), { status: 200 }))) as unknown as JudgementFetch,
+    "https://provider.example/v1/chat/completions",
+    "key",
+    { message: "فكريني بعد شوية، وأنا ساكن في طنطا", answer: "تمام", model: "m" },
+  );
+  assertEquals(memories.length, 1, JSON.stringify(memories));
+});
+
+Deno.test("one row holding two facts is split into two", async () => {
+  // The live row in his account: fact:أختي-إسكندرية-اسمها-منة-وساكنة held a name and a city, so a
+  // question about either was answered with both.
+  const memories = await extractTurnMemories(
+    (() =>
+      Promise.resolve(new Response(JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              memories: [{
+                content: "أختي اسمها منة وساكنة في إسكندرية",
+                kind: "fact",
+                importance: 4,
+                about: "him",
+                subject: "أخته",
+                attribute: "الاسم",
+              }],
+            }),
+          },
+        }],
+      }), { status: 200 }))) as unknown as JudgementFetch,
+    "https://provider.example/v1/chat/completions",
+    "key",
+    { message: "أختي اسمها منة وساكنة في إسكندرية", answer: "تمام", model: "m" },
+  );
+  assertEquals(memories.length, 2, JSON.stringify(memories));
+  assertEquals(memories.filter((memory) => memory.content.includes("منة")).length, 1, JSON.stringify(memories));
+  assertEquals(memories.filter((memory) => memory.content.includes("إسكندرية")).length, 1, JSON.stringify(memories));
+});
+
+Deno.test("the transcription marker never reaches a stored fact", async () => {
+  // Measured in his own account on 16 Dec: a voice note was stored with the marker in front, and the
+  // row reached the block, so the marker was read back to her as part of a fact about him.
+  const memories = await extractTurnMemories(
+    (() =>
+      Promise.resolve(new Response(JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              memories: [{
+                content: "[رسالة صوتية من صاحب الحساب، مفرّغة إلى نص] انا ساكن في طنطة وبحب القهوة السادة",
+                kind: "preference",
+                importance: 4,
+                about: "him",
+              }],
+            }),
+          },
+        }],
+      }), { status: 200 }))) as unknown as JudgementFetch,
+    "https://provider.example/v1/chat/completions",
+    "key",
+    { message: "انا ساكن في طنطة وبحب القهوة السادة", answer: "تمام", model: "m" },
+  );
+  assertEquals(memories.length, 1, JSON.stringify(memories));
+  assertEquals(memories[0].content.startsWith("["), false, memories[0].content);
+  assertEquals(memories[0].content.includes("مفرّغة"), false, memories[0].content);
+  assert(memories[0].content.includes("انا ساكن في طنطة"), memories[0].content);
+});
+
+Deno.test("a marker with nothing under it stores nothing", async () => {
+  const memories = await extractTurnMemories(
+    (() =>
+      Promise.resolve(new Response(JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              memories: [{ content: "[رسالة صوتية من صاحب الحساب، مفرّغة إلى نص]", kind: "note", importance: 1, about: "him" }],
+            }),
+          },
+        }],
+      }), { status: 200 }))) as unknown as JudgementFetch,
+    "https://provider.example/v1/chat/completions",
+    "key",
+    { message: "انا ساكن في طنطة وبحب القهوة السادة", answer: "تمام", model: "m" },
+  );
+  assertEquals(memories.length, 0, JSON.stringify(memories));
 });
 
 Deno.test("an English command is not a fact about an Arabic-speaking account", async () => {
