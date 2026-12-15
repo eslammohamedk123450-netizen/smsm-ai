@@ -2,6 +2,7 @@ import { DIRECT_SURFACE_OPTIONAL, DIRECT_SURFACE_REQUIRED, DIRECT_SURFACE_TOOLS,
 import { directLoopTools, workOpenTool } from "./direct_loop_tools.ts";
 import { documentsDeliveryTool } from "./documents_delivery.ts";
 import { gmailReadTool } from "./gmail_read.ts";
+import { calendarReadTool } from "./calendar_read.ts";
 
 const stubDeps = {
   supabaseUrl: "https://example.supabase.co",
@@ -23,6 +24,7 @@ function surfaceFromTheModules(): string[] {
     workOpenTool((() => Promise.resolve({ enqueued: true })) as never).name,
     documentsDeliveryTool({} as never).name,
     gmailReadTool({} as never).name,
+    calendarReadTool({} as never).name,
   ];
 }
 

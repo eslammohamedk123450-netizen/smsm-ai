@@ -28,6 +28,7 @@ import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
 import { carriesLink, firstLink, pageNote, type PageReading } from "./link_turn.ts";
 import { currentDateLine } from "../_shared/current_date.ts";
 import { gmailReadTool } from "../_shared/gmail_read.ts";
+import { calendarReadTool } from "../_shared/calendar_read.ts";
 import { runComposioReadOnlyTask } from "../_shared/composio.ts";
 import { INTERNALS_RULE, STATE_CLAIM_RULE } from "../_shared/state_claim_rule.ts";
 import { SOLINA_CHARACTER } from "../_shared/persona.ts";
@@ -1238,6 +1239,42 @@ export async function askMinimalChat(
       }
       return { ok: false, reason: "chain_exhausted" };
     };
+    /**
+     * One read of a connected account, for every connector on the loop.
+     *
+     * The key, the vendor call and the count are the same for each toolkit, and the count is the part
+     * that must not be guessed: no count is "I could not read the answer", never "zero messages",
+     * because a zero is a claim about his own account that an unparsed response does not support.
+     */
+    type ConnectorReadOutcome =
+      | { ok: true; toolSlug: string; result: unknown; observed: number }
+      | { ok: false; unavailable: "not_connected" | "account_not_active" | "no_read_tool" | "unreadable" | "more_than_one_account" };
+    const readConnector = async (
+      toolkit: "gmail" | "googlecalendar" | "googledrive",
+      input: { userId: string; query: string; limit: number },
+    ): Promise<ConnectorReadOutcome> => {
+      const keyResponse = await fetchImpl(
+        `${deps.config.supabaseUrl}/rest/v1/rpc/suly_service_get_composio_api_key`,
+        {
+          method: "POST",
+          headers: {
+            apikey: deps.config.serviceRoleKey,
+            Authorization: `Bearer ${deps.config.serviceRoleKey}`,
+            "Content-Type": "application/json",
+          },
+          body: "{}",
+        },
+      ).catch(() => null);
+      if (!keyResponse || !keyResponse.ok) return { ok: false, unavailable: "unreadable" };
+      const apiKey = String(await keyResponse.json().catch(() => "")).trim();
+      if (!apiKey) return { ok: false, unavailable: "unreadable" };
+      const outcome = await runComposioReadOnlyTask(apiKey, input.userId, toolkit, input.query, { query: input.query, limit: input.limit });
+      if ("unavailable" in outcome) return { ok: false, unavailable: outcome.unavailable };
+      const shaped = outcome.result as { observed_record_count?: unknown } | null;
+      const observed = Number(shaped?.observed_record_count);
+      if (!Number.isFinite(observed)) return { ok: false, unavailable: "unreadable" };
+      return { ok: true, toolSlug: outcome.toolSlug, result: outcome.result, observed };
+    };
     const tools = directLoopTools({
       supabaseUrl: deps.config.supabaseUrl,
       serviceRoleKey: deps.config.serviceRoleKey,
@@ -1345,36 +1382,12 @@ export async function askMinimalChat(
           }
         },
       }),
-      // Reading his mailbox: inside his account, nothing leaves it. The send half is deliberately
-      // absent — a message sent as him needs his approval of the recipient and the words, which a
-      // loop step cannot carry, and mail.send is refused by name in assertNoCommittingTool.
-      gmailReadTool({
-        read: async ({ userId, query, limit }) => {
-          const keyResponse = await fetchImpl(
-            `${deps.config.supabaseUrl}/rest/v1/rpc/suly_service_get_composio_api_key`,
-            {
-              method: "POST",
-              headers: {
-                apikey: deps.config.serviceRoleKey,
-                Authorization: `Bearer ${deps.config.serviceRoleKey}`,
-                "Content-Type": "application/json",
-              },
-              body: "{}",
-            },
-          ).catch(() => null);
-          if (!keyResponse || !keyResponse.ok) return { ok: false as const, unavailable: "unreadable" as const };
-          const apiKey = String(await keyResponse.json().catch(() => "")).trim();
-          if (!apiKey) return { ok: false as const, unavailable: "unreadable" as const };
-          const outcome = await runComposioReadOnlyTask(apiKey, userId, "gmail", query, { query, limit });
-          if ("unavailable" in outcome) return { ok: false as const, unavailable: outcome.unavailable };
-          const shaped = outcome.result as { observed_record_count?: unknown } | null;
-          const observed = Number(shaped?.observed_record_count);
-          // No count is "I could not read the answer", never "zero messages": a zero is a claim
-          // about his mailbox that an unparsed response does not support.
-          if (!Number.isFinite(observed)) return { ok: false as const, unavailable: "unreadable" as const };
-          return { ok: true as const, toolSlug: outcome.toolSlug, result: outcome.result, observed };
-        },
-      }),
+      // Reading his mailbox and his calendar: inside his account, nothing leaves it. The write half
+      // is deliberately absent - a message sent as him, or an event created for him, needs his
+      // approval of the recipient and the words, which a loop step cannot carry, and both are
+      // refused by name in assertNoCommittingTool.
+      gmailReadTool({ read: (input) => readConnector("gmail", input) }),
+      calendarReadTool({ read: (input) => readConnector("googlecalendar", input) }),
     );
 
     // The surface is assembled by pushing into an array, from four modules, and until now nothing
