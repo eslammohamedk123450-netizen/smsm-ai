@@ -37,7 +37,8 @@ export interface DocumentSummaryDeps {
   complete: (messages: { role: "system" | "user"; content: string }[], options: { maxTokens: number }) => Promise<string>;
   /** Ends the job in the queue, with the settlement the caller owns. */
   finish: (input: {
-    status: "completed" | "failed" | "cancelled";
+    /** `partial` is delivered-and-not-finished, which is not a failure. */
+    status: "completed" | "failed" | "cancelled" | "partial" | "duplicate";
     result?: Record<string, unknown>;
     errorCode?: string;
     errorMessage?: string;
@@ -65,7 +66,7 @@ export interface DocumentSummaryDeps {
 }
 
 export interface DocumentSummaryRun {
-  status: "completed" | "failed";
+  status: "completed" | "failed" | "partial";
   delivered: boolean;
   partsDone: number;
   partsTotal: number;
@@ -228,13 +229,21 @@ export async function runDocumentSummaryJob(
       } catch (error) {
         log({ event: "batch_summary_failed", job_id: job.id, from, to, reason: (error as Error)?.name ?? "error" });
         const spoken = await deps.deliver(`${summary}\n\n${coverageLine({ totalPages, coveredThrough: from - 1, missing })}`);
+        // What he received decides the row. A summary that reached him and stopped at a checkpoint is
+        // `partial` with the coverage it reached; `failed` is reserved for a run where nothing reached
+        // him. On 15 Dec both rows said failed one second after the message arrived.
         await deps.finish({
-          status: "failed",
-          result: { covered_through: from - 1, pages_total: totalPages, summary },
+          status: spoken.delivered ? "partial" : "failed",
+          result: {
+            covered_through: from - 1,
+            pages_total: totalPages,
+            summary,
+            coverage: { covered_through: from - 1, total_pages: totalPages, delivered_message_id: spoken.messageId ?? null },
+          },
           errorCode: "batch_summary_failed",
           errorMessage: `Pages ${from}-${to} were not summarised.`,
         });
-        return { status: "failed", delivered: spoken.delivered, partsDone: from - 1, partsTotal: totalPages, reason: "batch_summary_failed" };
+        return { status: spoken.delivered ? "partial" : "failed", delivered: spoken.delivered, partsDone: from - 1, partsTotal: totalPages, reason: "batch_summary_failed" };
       }
       coveredThrough = to;
       await deps.saveProgress({ parts_done: coveredThrough, summary }).catch(() => {});

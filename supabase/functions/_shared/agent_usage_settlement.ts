@@ -2,7 +2,13 @@ export type AgentSettlementClient = {
   rpc(name: string, args: Record<string, unknown>): PromiseLike<{ data: unknown; error: unknown }>;
 };
 
-export type TerminalAgentTaskStatus = "completed" | "failed" | "cancelled";
+/**
+ * How a job ended. `partial` is delivered-and-not-finished and `duplicate` is a job that lost the
+ * delivery claim for its turn; neither is a failure, and both spent tokens. Settlement reads the
+ * status but does not branch on it today, so widening this union changes no money by itself - any
+ * later rule that bills partial or duplicate differently belongs in that function, not here.
+ */
+export type TerminalAgentTaskStatus = "completed" | "failed" | "cancelled" | "partial" | "duplicate";
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)

@@ -120,6 +120,12 @@ async function processOne(url: string, serviceKey: string, userId: string, userJ
         .catch(() => null)
       : null;
     if (fileId && !pages) log({ event: "file_not_opened", job_id: job.id, file_id: fileId });
+    // The turn this job delivers for. Two jobs opened for one ask on 15 Dec and both delivered,
+    // because the claim was keyed on the job; the claim is taken on the turn now, and the job that
+    // loses it finishes `duplicate` with the winner's id.
+    const turnMessageId = typeof payload.user_message_id === "string" ? payload.user_message_id : null;
+    const turnKey = conversationId && turnMessageId ? `${conversationId}:${turnMessageId}` : null;
+    let duplicateOwner: string | null = null;
     await runDocumentSummaryJob({
       client: admin,
       complete: await providerComplete({
@@ -129,16 +135,26 @@ async function processOne(url: string, serviceKey: string, userId: string, userJ
         model: "gpt-6-luna",
         fetchImpl: fetch,
       }),
-      finish: async (input) =>
-        await finishAndSettle(admin, job.id, workerId, userId, null, input.status, input),
+      finish: async (input) => {
+        // What happened decides the row. A job that lost the turn's delivery claim did not deliver,
+        // and it names the job that did.
+        if (duplicateOwner) {
+          return await finishAndSettle(admin, job.id, workerId, userId, null, "duplicate", {
+            errorCode: input.errorCode,
+            errorMessage: input.errorMessage,
+            result: { ...(input.result ?? {}), delivered_by_job_id: duplicateOwner },
+          });
+        }
+        return await finishAndSettle(admin, job.id, workerId, userId, null, input.status, input);
+      },
       saveProgress: async (progress) => {
         await admin
           .from("agent_task_jobs")
           .update({ payload: { ...payload, progress } })
           .eq("id", job.id);
       },
-      deliver: async (text) =>
-        await deliverWorkAnswer(
+      deliver: async (text) => {
+        const sent = await deliverWorkAnswer(
           {
             client: admin as unknown as ChatWorkClient,
             send: async ({ userId: owner, text: body }) =>
@@ -148,8 +164,11 @@ async function processOne(url: string, serviceKey: string, userId: string, userJ
               ),
             log,
           },
-          { userId: job.user_id, conversationId, jobId: job.id, text },
-        ),
+          { userId: job.user_id, conversationId, jobId: job.id, text, turnKey },
+        );
+        if (sent.reason === "duplicate") duplicateOwner = sent.ownerJobId ?? "unknown";
+        return sent;
+      },
       pages,
       // The lease is extended between batches, and the run stops itself while the lease is still
       // valid rather than dying mid-read with nothing written down.

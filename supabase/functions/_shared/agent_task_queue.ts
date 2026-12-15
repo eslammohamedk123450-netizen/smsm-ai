@@ -1,6 +1,19 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 
-export type AgentTaskStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
+export type AgentTaskStatus =
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  /**
+   * Delivered, and the work did not finish: a summary that reached him and stopped at a checkpoint.
+   * `failed` means nothing reached him, and a row that says failed after a delivery makes every
+   * monitor and every later decision wrong.
+   */
+  | "partial"
+  /** A job that lost the delivery claim for its turn. `result.delivered_by_job_id` names the winner. */
+  | "duplicate";
 
 export interface EnqueueAgentTaskInput {
   userId: string;
@@ -142,7 +155,7 @@ export async function finishAgentTask(
   supabase: SupabaseClient,
   jobId: string,
   workerId: string,
-  status: "completed" | "failed" | "cancelled",
+  status: "completed" | "failed" | "cancelled" | "partial" | "duplicate",
   options: {
     result?: Record<string, unknown>;
     errorCode?: string;

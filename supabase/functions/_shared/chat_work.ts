@@ -249,6 +249,8 @@ export const IN_FLIGHT_RULE =
 
 export interface ChatWorkClient {
   from: (table: string) => any;
+  /** Present on a real client; a test double may omit it and then the turn claim is skipped. */
+  rpc?: (fn: string, args: Record<string, unknown>) => any;
 }
 
 /** Jobs running or waiting for this account, newest first, bounded. */
@@ -409,6 +411,34 @@ export async function insertAssistantOnce(
  * written and whose message he may already have. Written before the send and released if the send
  * fails, so a failed push is retried and a delivered one is not repeated.
  */
+/**
+ * The delivery claim for a turn, not for a job.
+ *
+ * Two jobs opened for one ask on 15 Dec (20:46 with his words, 20:49 «ها») and both ran to a
+ * delivery, because the claim was keyed on the job. The turn is the thing a person asked once, so
+ * the claim is taken on `conversation:user_message_id` under a lock scoped to that turn: the first
+ * job wins, and a second one learns the winner's id and finishes `duplicate`.
+ */
+export async function claimTurnDelivery(
+  client: ChatWorkClient,
+  input: { turnKey: string; jobId: string },
+): Promise<{ claimed: boolean; ownerJobId: string | null }> {
+  try {
+    if (typeof client.rpc !== "function") return { claimed: true, ownerJobId: null };
+    const { data, error } = await client.rpc("suly_claim_turn_delivery", {
+      p_turn_key: input.turnKey,
+      p_job_id: input.jobId,
+    });
+    if (error) return { claimed: true, ownerJobId: null };
+    const owner = typeof data === "string" ? data : null;
+    if (!owner) return { claimed: false, ownerJobId: null };
+    return { claimed: owner === input.jobId, ownerJobId: owner };
+  } catch {
+    // A claim that cannot be read is not permission to speak twice.
+    return { claimed: false, ownerJobId: null };
+  }
+}
+
 export async function claimDelivery(client: ChatWorkClient, jobId: string): Promise<boolean> {
   try {
     const { data } = await client.from("agent_task_jobs").select("payload").eq("id", jobId).maybeSingle();
@@ -445,12 +475,27 @@ export interface DeliverDeps {
 /** Writes the answer into the conversation he asked in, then pushes it once. */
 export async function deliverWorkAnswer(
   deps: DeliverDeps,
-  input: { userId: string; conversationId: string | null; jobId: string; text: string },
-): Promise<{ delivered: boolean; reason?: string; messageId?: string | null }> {
+  input: {
+    userId: string;
+    conversationId: string | null;
+    jobId: string;
+    text: string;
+    /** `conversation:user_message_id`. When present the claim is taken on the turn, not the job. */
+    turnKey?: string | null;
+  },
+): Promise<{ delivered: boolean; reason?: string; messageId?: string | null; ownerJobId?: string | null }> {
   const log = deps.log ?? ((event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "chat_work", ...event })));
   const body = String(input.text ?? "").trim();
   if (!body) return { delivered: false, reason: "empty_answer" };
   if (!input.conversationId) return { delivered: false, reason: "no_conversation" };
+  const turnKey = String(input.turnKey ?? "").trim();
+  if (turnKey) {
+    const claim = await claimTurnDelivery(deps.client, { turnKey, jobId: input.jobId });
+    if (!claim.claimed) {
+      log({ event: "turn_already_delivered", job_id: input.jobId, delivered_by_job_id: claim.ownerJobId });
+      return { delivered: false, reason: "duplicate", ownerJobId: claim.ownerJobId };
+    }
+  }
   const written = await insertAssistantOnce(deps.client, {
     userId: input.userId,
     conversationId: input.conversationId,
