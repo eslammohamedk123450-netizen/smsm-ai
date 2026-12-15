@@ -28,8 +28,15 @@ export const UNSUPPORTED: Record<string, string> = {
 export interface DocumentsDeliveryDeps {
   /** Renders the text to bytes. Injected so the tool can be tested without the real writers. */
   render: (format: DocumentFormat, title: string, content: string) => Promise<Uint8Array>;
-  /** Stores the bytes under the account's own prefix. Returns false when the store refused. */
-  store: (path: string, bytes: Uint8Array, mime: string) => Promise<boolean>;
+  /**
+   * Stores the bytes under the account's own prefix.
+   *
+   * `ok` means the object is in the bucket — confirmed, not assumed. A store that answers "the
+   * request was accepted" and leaves nothing behind is how a reply came back at 23:34 carrying a
+   * reference to a file that was never stored. `detail` says what went wrong, with the key, so the
+   * step row tells the next person which failure it was.
+   */
+  store: (path: string, bytes: Uint8Array, mime: string) => Promise<{ ok: boolean; detail?: string }>;
   /** A name a person can read, with the extension the channel looks for. */
   nameFor?: (title: string, format: DocumentFormat) => string;
   /**
@@ -109,8 +116,20 @@ export function documentsDeliveryTool(deps: DocumentsDeliveryDeps): LoopTool {
       // The account's own prefix: files.ts refuses any reference outside it, so this is what keeps
       // the file inside his account as much as the store does.
       const path = `${ctx.userId}/files/${crypto.randomUUID()}.${EXTENSION[format]}`;
-      const stored = await deps.store(path, bytes, documentMime(format)).catch(() => false);
-      if (!stored) return { ok: false, code: "store_failed", sentence: "مقدرتش أحفظ الملف" };
+      const stored = await deps.store(path, bytes, documentMime(format)).catch((error) => ({
+        ok: false as const,
+        detail: `store threw: ${String((error as Error)?.message ?? error).slice(0, 120)}`,
+      }));
+      if (!stored.ok) {
+        return {
+          ok: false,
+          code: "store_failed",
+          sentence: "مقدرتش أحفظ الملف",
+          // The key, and what the store answered: without it the next turn cannot tell a refusal
+          // from a write that went somewhere else, and somebody has to go looking with a service key.
+          detail: `key=${path} ${stored.detail ?? "store refused"}`,
+        };
+      }
       const reference = documentReference(name, path);
       // Where documents already live, so the turn that produced it can name it later. A record that
       // fails costs the pointer, not the file: he asked for a document, and he gets one.
@@ -126,6 +145,16 @@ export function documentsDeliveryTool(deps: DocumentsDeliveryDeps): LoopTool {
       return {
         ok: true,
         data: { format, name, bytes: bytes.byteLength, reference, documentId },
+        // The file is his and the sentence to him is right, but the row must say whether the pointer
+        // landed: an ok row with a null id past the truncation is how a lost record read as success.
+        fields: {
+          format,
+          name,
+          bytes: bytes.byteLength,
+          reference,
+          document_id: documentId,
+          recorded: documentId !== null,
+        },
         sentence: `الملف اتعمل. السطر اللي تبعته في ردك زي ما هو: ${reference}`,
       };
     },

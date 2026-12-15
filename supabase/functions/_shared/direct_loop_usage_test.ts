@@ -39,8 +39,40 @@ Deno.test("a loop turn reports the tokens of every call it made, not just the la
   assertEquals(result.completionTokens, 35);
 });
 
-Deno.test("a turn whose provider said nothing about usage reports zero rather than nothing at all", async () => {
+Deno.test("a turn whose provider said nothing about usage reports nothing, not zero", async () => {
+  // Changed on purpose, 15 Dec, when the cost columns were added: a zero is a number somebody would
+  // believe later, and "this turn was free" is a claim no missing field supports. The row must read
+  // "not recorded", which is what null means.
   const result = await engine([{ ok: true, text: "تمام." }]);
-  assertEquals(result.promptTokens, 0);
-  assertEquals(result.completionTokens, 0);
+  assertEquals(result.promptTokens, undefined);
+  assertEquals(result.completionTokens, undefined);
+});
+
+Deno.test("a step row carries the cost of the call that asked for it, and never the turn's total", async () => {
+  // The turn total lives on the reply's row. A step that carried it would be added up with the other
+  // steps and the reply's own call would be counted twice.
+  const steps: { prompt_tokens?: number; completion_tokens?: number }[] = [];
+  const calls: LoopCall[] = [
+    { ok: true, text: '```tool\n{"tool":"web.search","args":{"query":"سعر"}}\n```', promptTokens: 600, completionTokens: 20 },
+    { ok: true, text: "السعر ٤٥ جنيه.", promptTokens: 800, completionTokens: 15 },
+  ];
+  let index = 0;
+  const result = await runDirectLoop({
+    requestId: "req-2",
+    callModel: () => Promise.resolve(calls[Math.min(index++, calls.length - 1)]),
+    tools: [tool],
+    recordStep: (row) => {
+      steps.push(row);
+      return Promise.resolve();
+    },
+  }, {
+    systemPrompt: "persona",
+    context: { userId: "u1", conversationId: "c1", surface: "telegram" },
+    messages: [{ role: "user", content: "السعر بكام النهارده؟" }],
+    objective: "السعر بكام النهارده؟",
+  });
+  assertEquals(result.promptTokens, 1400);
+  assertEquals(steps.length, 1);
+  assertEquals(steps[0].prompt_tokens, 600, "the step carries the call that asked for it");
+  assertEquals(steps[0].completion_tokens, 20);
 });

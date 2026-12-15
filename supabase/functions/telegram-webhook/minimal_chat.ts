@@ -27,6 +27,8 @@ import { stampTurnMemory } from "../_shared/memory_stamp.ts";
 import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
 import { carriesLink, firstLink, pageNote, type PageReading } from "./link_turn.ts";
 import { currentDateLine } from "../_shared/current_date.ts";
+import { gmailReadTool } from "../_shared/gmail_read.ts";
+import { runComposioReadOnlyTask } from "../_shared/composio.ts";
 import { INTERNALS_RULE, STATE_CLAIM_RULE } from "../_shared/state_claim_rule.ts";
 import { SOLINA_CHARACTER } from "../_shared/persona.ts";
 import {
@@ -576,6 +578,14 @@ async function persistTurn(
   text: string,
   durationMs: number,
   page: Record<string, unknown> | null = null,
+  /**
+   * What the turn cost, on the row that is the turn.
+   *
+   * The reply's row is the only place a turn's cost belongs: it is the number that answers "what did
+   * this message cost me", the account can read its own messages, and it is already the sum of every
+   * call the loop made. Left off, a row says a reply happened and nothing about what it cost.
+   */
+  usage: { promptTokens?: number; completionTokens?: number } | null = null,
 ): Promise<void> {
   const requestId = requestIdFor(input.userMessageId);
   const fingerprint = await fingerprintAiRequest({
@@ -614,6 +624,10 @@ async function persistTurn(
       user_id: input.userId,
       role: "assistant",
       content: text,
+      // Null when the provider said nothing, so a historical row reads "not recorded" rather than
+      // zero. These are the turn's totals, never one call's.
+      prompt_tokens: usage?.promptTokens ?? null,
+      completion_tokens: usage?.completionTokens ?? null,
     }),
   });
   await rest.fetchImpl(`${rest.base}/rest/v1/rpc/suly_finish_ai_request`, {
@@ -746,7 +760,9 @@ export type MinimalChatOutcome =
   | { kind: "not_applicable" };
 
 type AttemptResult =
-  | { ok: true; text: string; durationMs: number; promptTokens: number; completionTokens: number }
+  // Undefined, not zero, when the provider said nothing about usage: a zero is a number we would
+  // believe later, and "this turn was free" is a claim no missing field supports.
+  | { ok: true; text: string; durationMs: number; promptTokens?: number; completionTokens?: number }
   | { ok: false; retry: boolean; code: string; reason: string; durationMs: number };
 
 async function attemptOnce(
@@ -795,13 +811,20 @@ async function attemptOnce(
         durationMs,
       };
     }
-    // The provider's own count is what a cost is computed from, so it travels with the answer.
+    // The provider's own count is what a cost is computed from, so it travels with the answer, and
+    // it stays absent when the provider said nothing: the difference between "no number" and "zero"
+    // is the difference between a row that says "not recorded" and a row that lies about being free.
+    const count = (value: unknown): number | undefined => {
+      const number = Number(value);
+      if (value === undefined || value === null || !Number.isFinite(number)) return undefined;
+      return Math.max(0, Math.trunc(number));
+    };
     return {
       ok: true,
       text: content.trim(),
       durationMs,
-      promptTokens: Math.max(0, Math.trunc(Number(payload.usage?.prompt_tokens ?? 0)) || 0),
-      completionTokens: Math.max(0, Math.trunc(Number(payload.usage?.completion_tokens ?? 0)) || 0),
+      promptTokens: count(payload.usage?.prompt_tokens),
+      completionTokens: count(payload.usage?.completion_tokens),
     };
   } catch (error) {
     const durationMs = Date.now() - started;
@@ -1238,18 +1261,37 @@ export async function askMinimalChat(
           if (!response.ok) throw new Error(`render_${response.status}`);
           return new Uint8Array(await response.arrayBuffer());
         },
+        // A store that answers "the request was accepted" is not a store that holds the object.
+        // Measured at 23:34: the upload answered 2xx, the tool reported 430,416 bytes and a
+        // reference, and the bucket had nothing at that key — the reply carried a link to a file
+        // that was never written. So the write is confirmed by reading the key back, and the step
+        // fails with the key and what the store said, so the next turn names the cause instead of
+        // sending somebody looking for a service key.
         store: async (path, bytes, mime) => {
-          const response = await fetchImpl(`${deps.config.supabaseUrl}/storage/v1/object/suly-media/${path}`, {
+          const url = `${deps.config.supabaseUrl}/storage/v1/object/suly-media/${path}`;
+          const headers = {
+            apikey: deps.config.serviceRoleKey,
+            Authorization: `Bearer ${deps.config.serviceRoleKey}`,
+          };
+          const upload = await fetchImpl(url, {
             method: "POST",
-            headers: {
-              apikey: deps.config.serviceRoleKey,
-              Authorization: `Bearer ${deps.config.serviceRoleKey}`,
-              "Content-Type": mime,
-              "x-upsert": "true",
-            },
+            headers: { ...headers, "Content-Type": mime, "x-upsert": "true" },
             body: bytes as unknown as BodyInit,
           });
-          return response.ok;
+          if (!upload.ok) {
+            const said = await upload.text().catch(() => "");
+            return { ok: false, detail: `post=${upload.status} body=${said.slice(0, 120)}` };
+          }
+          const head = await fetchImpl(url, { method: "HEAD", headers }).catch(() => null);
+          const length = Number(head?.headers.get("content-length") ?? "-1");
+          if (!head || !head.ok || length !== bytes.byteLength) {
+            return {
+              ok: false,
+              detail: `post=${upload.status} head=${head ? head.status : "no answer"} ` +
+                `head_bytes=${Number.isFinite(length) ? length : "none"} wrote=${bytes.byteLength}`,
+            };
+          }
+          return { ok: true };
         },
         // The produced file goes where documents already live, beside the ones he sends, so a later
         // turn can name it the same way. Never a copy of the text: the row is the pointer.
@@ -1279,6 +1321,36 @@ export async function askMinimalChat(
           } catch {
             return null;
           }
+        },
+      }),
+      // Reading his mailbox: inside his account, nothing leaves it. The send half is deliberately
+      // absent — a message sent as him needs his approval of the recipient and the words, which a
+      // loop step cannot carry, and mail.send is refused by name in assertNoCommittingTool.
+      gmailReadTool({
+        read: async ({ userId, query, limit }) => {
+          const keyResponse = await fetchImpl(
+            `${deps.config.supabaseUrl}/rest/v1/rpc/suly_service_get_composio_api_key`,
+            {
+              method: "POST",
+              headers: {
+                apikey: deps.config.serviceRoleKey,
+                Authorization: `Bearer ${deps.config.serviceRoleKey}`,
+                "Content-Type": "application/json",
+              },
+              body: "{}",
+            },
+          ).catch(() => null);
+          if (!keyResponse || !keyResponse.ok) return { ok: false as const, unavailable: "unreadable" as const };
+          const apiKey = String(await keyResponse.json().catch(() => "")).trim();
+          if (!apiKey) return { ok: false as const, unavailable: "unreadable" as const };
+          const outcome = await runComposioReadOnlyTask(apiKey, userId, "gmail", query, { query, limit });
+          if ("unavailable" in outcome) return { ok: false as const, unavailable: outcome.unavailable };
+          const shaped = outcome.result as { observed_record_count?: unknown } | null;
+          const observed = Number(shaped?.observed_record_count);
+          // No count is "I could not read the answer", never "zero messages": a zero is a claim
+          // about his mailbox that an unparsed response does not support.
+          if (!Number.isFinite(observed)) return { ok: false as const, unavailable: "unreadable" as const };
+          return { ok: true as const, toolSlug: outcome.toolSlug, result: outcome.result, observed };
         },
       }),
     );
@@ -1347,7 +1419,11 @@ export async function askMinimalChat(
     // vanishing, so the rows say a reply went out that kept nothing.
     const kept = await writeMemoryThenPersist(
       async () => writeMemoryForTurn(spoken, await judgementModel()),
-      (delivered) => persistTurn(rest, input, delivered, loop.turnMs, pageMeta),
+      (delivered) =>
+        persistTurn(rest, input, delivered, loop.turnMs, pageMeta, {
+          promptTokens: loop.promptTokens,
+          completionTokens: loop.completionTokens,
+        }),
       spoken,
     );
     if (!kept.memoryWritten) {
@@ -1416,7 +1492,11 @@ export async function askMinimalChat(
       // The fact is written before the reply is stored, so the window between them cannot lose it.
       const kept = await writeMemoryThenPersist(
         async () => writeMemoryForTurn(spoken, await judgementModel()),
-        (delivered) => persistTurn(rest, input, delivered, result.durationMs, pageMeta),
+        (delivered) =>
+          persistTurn(rest, input, delivered, result.durationMs, pageMeta, {
+            promptTokens: result.promptTokens,
+            completionTokens: result.completionTokens,
+          }),
         spoken,
       );
       if (!kept.memoryWritten) {

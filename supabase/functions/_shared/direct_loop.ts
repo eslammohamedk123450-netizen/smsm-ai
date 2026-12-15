@@ -48,6 +48,14 @@ export interface LoopToolResult {
    * this goes into the step row's excerpt, so the next person reads why instead of guessing.
    */
   detail?: string;
+  /**
+   * What this tool must be able to say in full, whatever its prose is cut to.
+   *
+   * A pointer, an id, whether the record landed: the fields whose absence past a truncation made a
+   * step row read as success when it had lost the thing that mattered. Written whole into the step
+   * row's result_fields, never into the excerpt.
+   */
+  fields?: Record<string, unknown>;
 }
 
 export interface LoopTool {
@@ -210,6 +218,17 @@ export interface LoopStepRow {
   duration_ms: number;
   /** The wall clock of the whole turn at the moment the step ended, so a slow turn is visible. */
   turn_ms: number;
+  /**
+   * What the call that asked for this step cost.
+   *
+   * Not the turn: a turn's cost is the sum of every call it makes, and that number lives on the
+   * reply's own row (suly_messages) so that nobody has to add up step rows to get it — and so that
+   * nobody adds them up and gets the judgement's tokens mixed in with the reply's.
+   */
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  /** The tool's declared fields, in full. See LoopToolResult.fields. */
+  result_fields?: Record<string, unknown> | null;
 }
 
 export interface LoopCall {
@@ -266,8 +285,9 @@ export interface LoopResult {
   turnMs: number;
   reason?: string;
   /** Every call this turn made, summed: the loop answers in more than one call and both are its cost. */
-  promptTokens: number;
-  completionTokens: number;
+  /** Absent when no call in this turn reported usage: absent is not zero. */
+  promptTokens?: number;
+  completionTokens?: number;
   /** How many times the work guard nudged this turn. Zero on every turn that did its work. */
   nudges?: number;
   /** What the work guard did to the answer, when it did anything. */
@@ -420,20 +440,38 @@ export async function runDirectLoop(deps: LoopEngineDeps, input: LoopInput): Pro
   // after-pass rows at 23:18 came back with null counts while the plain path had numbers.
   let promptTokens = 0;
   let completionTokens = 0;
+  // Whether any call in this turn reported a count at all. A turn where the provider said nothing
+  // must report nothing, not zero: a zero is a number somebody would believe later.
+  let sawUsage = false;
   const callModel = async (messages: LoopMessage[], options: { maxTokens?: number }): Promise<LoopCall> => {
     const call = await deps.callModel(messages, options);
+    if (call.promptTokens !== undefined || call.completionTokens !== undefined) sawUsage = true;
     promptTokens += call.promptTokens ?? 0;
     completionTokens += call.completionTokens ?? 0;
     return call;
   };
+  const usage = () => ({
+    promptTokens: sawUsage ? promptTokens : undefined,
+    completionTokens: sawUsage ? completionTokens : undefined,
+  });
 
   let askedUnknown: string | null = null;
   let heartbeats = 0;
   let nudges = 0;
 
+  // The call that produced the step, not the turn. Set immediately after each model call, read by
+  // `record` below, so a step row says what asking for it cost without ever carrying a total.
+  let stepPromptTokens = 0;
+  let stepCompletionTokens = 0;
+
   const record = async (row: LoopStepRow): Promise<void> => {
-    steps.push(row);
-    await deps.recordStep(row).catch(() => {});
+    const withCost: LoopStepRow = {
+      ...row,
+      prompt_tokens: stepPromptTokens,
+      completion_tokens: stepCompletionTokens,
+    };
+    steps.push(withCost);
+    await deps.recordStep(withCost).catch(() => {});
   };
 
   const finishOnBudget = async (): Promise<LoopResult> => {
@@ -453,7 +491,7 @@ export async function runDirectLoop(deps: LoopEngineDeps, input: LoopInput): Pro
       stopped: "budget",
       text: text || "الشغل ده محتاج وقت أكتر من اللي عندي دلوقتي. خلصت جزء، والباقي هكمّل فيه المرة الجاية.",
       steps,
-      turnMs: now() - startedAt, promptTokens, completionTokens };
+      turnMs: now() - startedAt, ...usage() };
   };
 
   for (let index = 0; index <= maxSteps; index += 1) {
@@ -464,8 +502,10 @@ export async function runDirectLoop(deps: LoopEngineDeps, input: LoopInput): Pro
       await deps.heartbeat().catch(() => {});
     }
     const call = await callModel(messages, {});
+    stepPromptTokens = call.promptTokens ?? 0;
+    stepCompletionTokens = call.completionTokens ?? 0;
     if (!call.ok) {
-      return { ok: false, stopped: "failed", text: "", steps, turnMs: now() - startedAt, reason: call.reason, promptTokens, completionTokens };
+      return { ok: false, stopped: "failed", text: "", steps, turnMs: now() - startedAt, reason: call.reason, ...usage() };
     }
     const parsed = readToolBlock(call.text ?? "");
     if (!parsed.call) {
@@ -506,11 +546,11 @@ export async function runDirectLoop(deps: LoopEngineDeps, input: LoopInput): Pro
         text: verdict.kind === "refuse" ? verdict.sentence : parsed.text,
         steps,
         turnMs: now() - startedAt,
-        promptTokens,
-        completionTokens,
+        ...usage(),
         nudges,
         ...(verdict.kind === "refuse" ? { workGuard: "refuse" as const } : {}),
       };
+
     }
     if (steps.length >= maxSteps || now() - startedAt > wallClockMs) return await finishOnBudget();
 
@@ -532,7 +572,7 @@ export async function runDirectLoop(deps: LoopEngineDeps, input: LoopInput): Pro
         turn_ms: now() - startedAt,
       });
       if (askedUnknown === tool) {
-        return { ok: true, stopped: "unknown_tool", text: UNKNOWN_TOOL_SENTENCE, steps, turnMs: now() - startedAt, promptTokens, completionTokens };
+        return { ok: true, stopped: "unknown_tool", text: UNKNOWN_TOOL_SENTENCE, steps, turnMs: now() - startedAt, ...usage() };
       }
       askedUnknown = tool;
       messages.push({ role: "assistant", content: call.text ?? "" });
@@ -624,6 +664,7 @@ export async function runDirectLoop(deps: LoopEngineDeps, input: LoopInput): Pro
       error_code: result.ok ? null : (result.code ?? "failed"),
       duration_ms: durationMs,
       turn_ms: now() - startedAt,
+      result_fields: result.fields ?? null,
     });
 
     messages.push({ role: "assistant", content: call.text ?? "" });

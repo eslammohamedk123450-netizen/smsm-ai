@@ -54,6 +54,12 @@ export async function recordDirectStep(
         error_code: input.row.error_code,
         duration_ms: input.row.duration_ms,
         turn_ms: input.row.turn_ms,
+        // Null when the provider said nothing: a zero would be a number we would believe later.
+        prompt_tokens: input.row.prompt_tokens ?? null,
+        completion_tokens: input.row.completion_tokens ?? null,
+        // In full, and never through the excerpt: this is the column that keeps a lost pointer from
+        // hiding past a truncation.
+        result_fields: input.row.result_fields ?? null,
       }),
     });
     return response.ok;

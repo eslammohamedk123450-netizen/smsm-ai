@@ -8,14 +8,14 @@ const ctx = { userId: "u-1", conversationId: "c-1", surface: "telegram", toolTex
 function tool(overrides: Partial<Parameters<typeof documentsDeliveryTool>[0]> = {}) {
   return documentsDeliveryTool({
     render: () => Promise.resolve(new Uint8Array([0x25, 0x50, 0x44, 0x46])),
-    store: () => Promise.resolve(true),
+    store: () => Promise.resolve({ ok: true }),
     ...overrides,
   });
 }
 
 Deno.test("the text becomes a stored file and the answer carries a reference the channel can send", async () => {
   const stored: string[] = [];
-  const t = tool({ store: (path) => { stored.push(path); return Promise.resolve(true); } });
+  const t = tool({ store: (path) => { stored.push(path); return Promise.resolve({ ok: true }); } });
   const result = await t.run({ format: "pdf", title: "ملخص الكتاب", content: "الإدارة ضرورة." }, ctx);
   assertEquals(result.ok, true);
   const data = result.data as { reference: string; name: string };
@@ -29,7 +29,7 @@ Deno.test("the format he asked for is the format that arrives", async () => {
   const seen: string[] = [];
   const t = tool({
     render: (format) => { seen.push(format); return Promise.resolve(new Uint8Array([1, 2, 3])); },
-    store: (path) => Promise.resolve(path.endsWith(".docx")),
+    store: (path) => Promise.resolve({ ok: path.endsWith(".docx") }),
   });
   const result = await t.run({ format: "word", title: "خطاب", content: "نص" }, ctx);
   assertEquals(seen, ["docx"]);
@@ -64,7 +64,7 @@ Deno.test("a render that fails is a failed step, and nothing is promised", async
 });
 
 Deno.test("a store that refuses is a failed step, not a reference to a file that is not there", async () => {
-  const t = tool({ store: () => Promise.resolve(false) });
+  const t = tool({ store: () => Promise.resolve({ ok: false }) });
   const result = await t.run({ format: "pdf", title: "x", content: "y" }, ctx);
   assertEquals(result.ok, false);
   assertEquals(result.code, "store_failed");
@@ -105,7 +105,7 @@ Deno.test("a produced file is recorded where documents live, and the id comes ba
   const recorded: { name: string; mime: string; chars: number; conversationId: string | null }[] = [];
   const t = documentsDeliveryTool({
     render: () => Promise.resolve(new Uint8Array([1, 2, 3])),
-    store: () => Promise.resolve(true),
+    store: () => Promise.resolve({ ok: true }),
     record: (input) => {
       recorded.push({ name: input.name, mime: input.mime, chars: input.chars, conversationId: input.conversationId });
       return Promise.resolve("doc-1");
@@ -124,7 +124,7 @@ Deno.test("a produced file is recorded where documents live, and the id comes ba
 Deno.test("a record that fails costs the pointer, not the file", async () => {
   const t = documentsDeliveryTool({
     render: () => Promise.resolve(new Uint8Array([1, 2, 3])),
-    store: () => Promise.resolve(true),
+    store: () => Promise.resolve({ ok: true }),
     record: () => Promise.reject(new Error("insert failed")),
   });
   const result = await t.run({ format: "docx", title: "خطاب", content: "نص" }, ctx);
@@ -132,4 +132,30 @@ Deno.test("a record that fails costs the pointer, not the file", async () => {
   const data = result.data as { documentId: string | null; reference: string };
   assertEquals(data.documentId, null);
   assert(data.reference.includes("solina-file:"), data.reference);
+});
+
+Deno.test("a file whose pointer was lost says so in its own fields, not past a truncation", async () => {
+  // Measured at 23:34: ok row, excerpt cut at 200 characters, documentId null past the cut. The file
+  // was real and the pointer was not, and the row read as a success.
+  const t = documentsDeliveryTool({
+    render: () => Promise.resolve(new Uint8Array([1, 2, 3])),
+    store: () => Promise.resolve({ ok: true }),
+    record: () => Promise.reject(new Error("insert failed")),
+  });
+  const result = await t.run({ format: "pdf", title: "ملخص", content: "نص عربي" }, ctx);
+  assertEquals(result.ok, true, "the file is his even when the pointer is not");
+  assertEquals(result.fields?.recorded, false);
+  assertEquals(result.fields?.document_id, null);
+  assert(String(result.fields?.reference ?? "").includes("solina-file:"), "the reference is not in the fields");
+});
+
+Deno.test("a file whose pointer landed says so, with the id", async () => {
+  const t = documentsDeliveryTool({
+    render: () => Promise.resolve(new Uint8Array([1, 2, 3])),
+    store: () => Promise.resolve({ ok: true }),
+    record: () => Promise.resolve("doc-9"),
+  });
+  const result = await t.run({ format: "docx", title: "خطاب", content: "نص" }, ctx);
+  assertEquals(result.fields?.recorded, true);
+  assertEquals(result.fields?.document_id, "doc-9");
 });

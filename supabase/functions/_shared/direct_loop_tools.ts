@@ -140,7 +140,9 @@ export function directLoopTools(deps: ToolSurfaceDeps): LoopTool[] {
         if (results.length === 0) {
           return { ok: false, code: "no_results", sentence: `مالقيتش حاجة عن «${query}»` };
         }
-        return { ok: true, data: { query, answer: result.answer ?? null, results } };
+        // The query in full, in its own field: an excerpt cut at 200 characters can lose the tail of
+        // a long query, and the row must always say what was actually asked.
+        return { ok: true, data: { query, answer: result.answer ?? null, results }, fields: { query } };
       } catch {
         return { ok: false, code: "search_failed", sentence: "البحث ماردّش" };
       }
@@ -302,7 +304,13 @@ export function workOpenTool(open: WorkOpener): LoopTool {
       if (!opened.enqueued) {
         return { ok: false, code: opened.reason ?? "not_enqueued", sentence: "مقدرتش أفتح الشغل دلوقتي" };
       }
-      return { ok: true, data: { objective, jobId: opened.jobId ?? null }, sentence: "الشغل اتفتح في الطابور" };
+      return {
+        ok: true,
+        data: { objective, jobId: opened.jobId ?? null },
+        // The job id is the thing a later turn looks up; it must not depend on the front of a string.
+        fields: { job_id: opened.jobId ?? null, objective },
+        sentence: "الشغل اتفتح في الطابور",
+      };
     },
   };
 }

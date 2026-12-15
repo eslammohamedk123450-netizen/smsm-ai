@@ -58,7 +58,11 @@ function harness(modelReplies: string[]) {
         return json({ choices: [{ message: { content: "TOOL" }, finish_reason: "stop" }] });
       }
       const content = modelReplies[modelIndex++] ?? FINAL_TEXT;
-      return json({ choices: [{ message: { content }, finish_reason: "stop" }] });
+      // Every scripted answer reports usage, so the turn's cost is a number a test can hold to.
+      return json({
+        choices: [{ message: { content }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 100, completion_tokens: 5 },
+      });
     }
     if (url.includes("suly_service_get_tavily_api_key")) return json("tvly-test");
     if (url.includes("api.tavily.com")) {
@@ -259,4 +263,159 @@ Deno.test("a plain chat turn is untouched: the date rides the loop, not the repl
   const first = h.model()[0]?.body ?? "";
   assert(first.length > 0, "the plain turn made no direct call at all");
   assert(!first.includes("التاريخ النهارده"), "the date line leaked into a plain chat turn");
+});
+
+Deno.test("the reply's row carries what the turn cost, summed over every call", async () => {
+  await withLoop(async () => {
+  const h = harness([STEP_DOCUMENT, STEP_SEARCH, FINAL_TEXT]);
+  await askMinimalChat(h.deps, input(), { surface: "telegram" });
+
+  const rows = h.calls.filter((call) => call.url.includes("/rest/v1/suly_messages") && call.body.includes("\"assistant\""));
+  assertEquals(rows.length, 1, "the turn wrote more than one assistant row");
+  const written = JSON.parse(rows[0].body);
+  // Three model calls at 100 and 5 each: the turn is the sum, not the last call.
+  assertEquals(written.prompt_tokens, 300, "the reply's row does not carry the turn's prompt tokens");
+  assertEquals(written.completion_tokens, 15, "the reply's row does not carry the turn's completion tokens");
+  });
+});
+
+Deno.test("a step row carries its own call's cost, so the step can be read alone", async () => {
+  await withLoop(async () => {
+  const h = harness([STEP_DOCUMENT, STEP_SEARCH, FINAL_TEXT]);
+  await askMinimalChat(h.deps, input(), { surface: "telegram" });
+
+  const rows = h.calls.filter((call) => call.url.includes("suly_direct_steps"));
+  assertEquals(rows.length, 2);
+  for (const row of rows) {
+    const written = JSON.parse(row.body);
+    assertEquals(written.prompt_tokens, 100, "the step row does not carry the cost of the call that asked for it");
+    assertEquals(written.completion_tokens, 5);
+  }
+  });
+});
+
+Deno.test("a provider that says nothing about usage writes null, never zero", async () => {
+  await withLoop(async () => {
+  const h = harness([FINAL_TEXT]);
+  const original = (h.deps as unknown as { fetchImpl: (u: string, i?: RequestInit) => Promise<Response> }).fetchImpl;
+  (h.deps as unknown as { fetchImpl: unknown }).fetchImpl = (url: string, init?: RequestInit) => {
+    if (url.includes("tokenharbor.ai")) {
+      const body = String(init?.body ?? "");
+      const said = JSON.parse(body).messages.at(-1)?.content ?? "";
+      if (!/"max_tokens":4/.test(body)) {
+        return Promise.resolve(new Response(JSON.stringify({
+          choices: [{ message: { content: said.includes("memory_judgement") ? "" : FINAL_TEXT }, finish_reason: "stop" }],
+        }), { status: 200, headers: { "content-type": "application/json" } }));
+      }
+    }
+    return original(url, init);
+  };
+  await askMinimalChat(h.deps, input({ message: "دور على آخر خبر عن الكتاب ده" }), { surface: "telegram" });
+  const rows = h.calls.filter((call) => call.url.includes("/rest/v1/suly_messages") && call.body.includes("\"assistant\""));
+  const written = JSON.parse(rows[0].body);
+  assertEquals(written.prompt_tokens, null, "a turn with no usage must record null, not zero");
+  assertEquals(written.completion_tokens, null);
+  });
+});
+
+/** A file the model asked to make, as it would write it. */
+const STEP_FILE = "```tool\n{\"tool\":\"file.make\",\"args\":{\"format\":\"pdf\",\"title\":\"ملخص\",\"content\":\"نص الملخص\"}}\n```";
+
+/** A surface with a renderer and a bucket, scripted to answer the way a broken store does. */
+function fileHarness(head: (key: string) => Response) {
+  const h = harness([STEP_FILE, FINAL_TEXT]);
+  const original = (h.deps as unknown as { fetchImpl: (u: string, i?: RequestInit) => Promise<Response> }).fetchImpl;
+  (h.deps as unknown as { fetchImpl: unknown }).fetchImpl = (url: string, init?: RequestInit) => {
+    if (url.includes("/functions/v1/document-render")) {
+      return Promise.resolve(new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 }));
+    }
+    // The record is a separate write from the file: the harness answers it with a refusal, so the
+    // test can see a step that stored the object and lost the pointer.
+    if (url.includes("/rest/v1/reference_documents")) {
+      return Promise.resolve(new Response("denied", { status: 500 }));
+    }
+    if (url.includes("/storage/v1/object/suly-media/")) {
+      if (init?.method === "HEAD") return Promise.resolve(head(url));
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    }
+    return original(url, init);
+  };
+  return h;
+}
+
+function fileStep(h: ReturnType<typeof harness>) {
+  const rows = h.calls
+    .filter((call) => call.url.includes("suly_direct_steps"))
+    .map((call) => JSON.parse(call.body))
+    .filter((row) => row.tool === "file.make");
+  assertEquals(rows.length, 1, `the turn wrote ${rows.length} file.make rows`);
+  return rows[0];
+}
+
+Deno.test("an upload that was accepted but stored nothing is a failed step, not a reference to nothing", async () => {
+  // Measured live at 23:34: the store answered 2xx, the tool reported 430,416 bytes and a
+  // reference, and the bucket had nothing at that key. The reply carried a link to a file that was
+  // never written. response.ok is evidence that a request was answered, not that a thing exists.
+  await withLoop(async () => {
+  const h = fileHarness(() => new Response(null, { status: 404 }));
+  await askMinimalChat(h.deps, input({ message: "اعملي ملخص في ملف PDF" }), { surface: "telegram" });
+
+  const row = fileStep(h);
+  assertEquals(row.status, "failed", "a store that kept nothing must fail the step");
+  assertEquals(row.error_code, "store_failed");
+  assert(row.output_excerpt.includes("head=404"), `the row does not say what the read-back answered: ${row.output_excerpt}`);
+  assert(row.output_excerpt.includes("/files/"), `the row does not carry the key it wrote to: ${row.output_excerpt}`);
+  assert(row.output_excerpt.includes("key="), "the row does not name the key at all");
+  });
+});
+
+Deno.test("an upload that the bucket confirms is an ok step with its reference", async () => {
+  await withLoop(async () => {
+  const h = fileHarness(() =>
+    new Response(null, { status: 200, headers: { "content-length": "4" } })
+  );
+  await askMinimalChat(h.deps, input({ message: "اعملي ملخص في ملف PDF" }), { surface: "telegram" });
+
+  const row = fileStep(h);
+  assertEquals(row.status, "ok", `a confirmed object failed the step: ${row.output_excerpt}`);
+  assert(row.output_excerpt.includes("solina-file:"), "an ok step does not carry the reference");
+  });
+});
+
+Deno.test("a step's declared fields survive in full, whatever the excerpt cut does", async () => {
+  await withLoop(async () => {
+  const h = fileHarness(() => new Response(null, { status: 200, headers: { "content-length": "4" } }));
+  await askMinimalChat(h.deps, input({ message: "اعملي ملخص في ملف PDF" }), { surface: "telegram" });
+
+  const row = fileStep(h);
+  assertEquals(row.status, "ok");
+  const fields = row.result_fields as Record<string, unknown> | null;
+  assert(fields, "the step row carries no fields at all");
+  const reference = String(fields?.reference ?? "");
+  assert(reference.includes("solina-file:"), `the reference is not in the fields: ${reference}`);
+  assert(reference.trim().endsWith(".pdf)"), `the reference was cut: ${reference}`);
+  // The record could not be written on this harness (no insert endpoint), and the row says so
+  // instead of leaving a null past a truncation.
+  assertEquals(fields?.recorded, false);
+  assertEquals(fields?.document_id, null);
+  });
+});
+
+Deno.test("the surface she is actually offered is the pinned list, composed where it is composed", async () => {
+  // direct_loop_surface_test.ts pins what directLoopTools() returns; file.make and gmail.read never go
+  // through it — minimal_chat appends them. So the composed surface is what she is offered, and the
+  // loop instruction lists it, which makes the system prompt the honest place to read it.
+  await withLoop(async () => {
+  const h = harness([FINAL_TEXT]);
+  await askMinimalChat(h.deps, input({ message: "اقرا الكتاب اللي بعتهولي" }), { surface: "telegram" });
+
+  const system = JSON.parse(h.model()[0]?.body ?? "{}").messages?.[0]?.content ?? "";
+  const offered = [...String(system).matchAll(/^- ([a-z.]+): /gm)].map((match) => match[1]);
+  // No door on this harness, so work.open is absent by design — "a surface with no door gets no tool".
+  assertEquals(
+    offered,
+    ["task.create", "document.read", "web.search", "memory.save", "file.make", "gmail.read"],
+    `the composed surface changed: ${offered.join(", ")}`,
+  );
+  });
 });
