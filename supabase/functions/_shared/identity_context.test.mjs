@@ -31,7 +31,7 @@ test("Agent guidance reflects the actual execution mode", () => {
   const inactive = buildSulyIdentityContext(false);
   assert.ok(inactive.systemPrompt.includes("كتلة agent"));
   const active = buildSulyIdentityContext(true);
-  assert.ok(active.systemPrompt.includes("وضع الوكيل نشط"));
+  assert.ok(active.systemPrompt.includes("وضع الوكيل شغال"));
   assert.equal(active.systemPrompt.includes("اعرض بطاقة تفعيل داخل الرد"), false);
 });
 
@@ -72,10 +72,12 @@ test("the component blocks the surface renders as cards are still asked for", ()
   // component, not markdown for reading. Plain text must not cost the product its cards.
   for (const agentMode of [false, true]) {
     const prompt = buildSulyIdentityContext(agentMode, { isOwner: false }).systemPrompt;
-    assert.ok(prompt.includes("بلوك chart"), `agent=${agentMode}: the chart block is gone`);
-    assert.ok(prompt.includes("بلوك flow"), `agent=${agentMode}: the flow block is gone`);
-    assert.ok(prompt.includes("بلوك dashboard"), `agent=${agentMode}: the dashboard block is gone`);
-    assert.ok(prompt.includes("كتلة agent") || prompt.includes("وضع الوكيل نشط"), `agent=${agentMode}: the agent card is gone`);
+    // The fence is what the app parses, not the Arabic word for it: the prompt may say «بلوك» or
+    // «كتلة» and the card still renders, but the fence name is the protocol.
+    assert.ok(prompt.includes("```chart"), `agent=${agentMode}: the chart block is gone`);
+    assert.ok(prompt.includes("```flow"), `agent=${agentMode}: the flow block is gone`);
+    assert.ok(prompt.includes("```dashboard"), `agent=${agentMode}: the dashboard block is gone`);
+    assert.ok(prompt.includes("كتلة agent") || prompt.includes("وضع الوكيل شغال"), `agent=${agentMode}: the agent card is gone`);
   }
 });
 
