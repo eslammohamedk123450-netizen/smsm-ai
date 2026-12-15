@@ -88,6 +88,7 @@ Deno.test("the floor holds for every family in the index, not only the calendar"
     contributions: "إيه مساهماتي؟",
     documents: "اعمل ملف Word",
     reading: "لخص لي https://example.com/a",
+    research: "ابحثلي بعمق عن أسعار الشقق في طنطا",
     media: "اعملي صورة لقطة",
     // Added with the tasks family: the sentence is the patch's own live failure («فكريني بعد عشر
     // دقايق أشرب مياه»), not an invented one. The map exists to prove every family in the index has
@@ -148,6 +149,32 @@ Deno.test("a file named inside a repository is offered one reader, not two", () 
   // Making a document is the one case where both families are the right answer.
   const made = floorFamilies("اعمل لي مستند عن الريبو بتاعي");
   assert(made.includes("documents") && made.includes("github"), `got ${made.join(",")}`);
+});
+
+Deno.test("a depth word opens the research family, the word «ابحث» does not", () => {
+  // `web.search` is one call and already works; `research.deep_search` spends a search call and then
+  // opens pages, so the family opens on the depth words only and every quick search keeps the cheap
+  // path. Its spend is bounded by DEEP_SEARCH_MAX_PAGES, held by a test in the skill's own file.
+  for (const text of [
+    "ابحثلي بعمق عن أسعار الشقق في طنطا",
+    "اعمل بحث معمق عن أفضل شركات الشحن",
+    "عايز بحث شامل بمصادر عن الذكاء الاصطناعي في التعليم",
+    "deep research on EV prices in Egypt",
+  ]) {
+    const floor = floorFamilies(text);
+    assert(floor.includes("research"), `"${text}" should open research, got ${floor.join(",")}`);
+    assert(resolveRoute({ text }).offered.includes("research"), `the surface lost research for "${text}"`);
+    assert(familySkillTools("research").some((tool) => tool.name === "research.deep_search"), "the family has no runnable skill");
+  }
+  for (const text of [
+    "ابحث عن آخر أخبار الذهب",
+    "ابحث لي عن فندق في القاهرة بكرة",
+    "ابحث في ريبو smsm-ai عن loop guard",
+    "ابحث في الدرايف عن العقد",
+  ]) {
+    assert(!floorFamilies(text).includes("research"), `"${text}" opened the deep path`);
+  }
+  assert(floorFamilies("ابحث في ريبو smsm-ai عن loop guard").includes("github"));
 });
 
 Deno.test("the door adds families and records what it could not open", () => {

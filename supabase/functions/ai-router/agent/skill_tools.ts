@@ -7,7 +7,7 @@
 //
 // This module builds the missing half. It offers only skills that cost nothing to run: pure code
 // and the model pool the chat already uses. No provider key, no per-use vendor charge. Every
-// metered skill stays out on purpose (deep search, invoice extraction, OCR, the connected accounts),
+// metered skill stays out on purpose (invoice extraction, OCR, the connected accounts),
 // because the launch is free and a metered skill must not be reachable in free mode.
 //
 // The media family is the one addition: image out, image edit, speech out, speech in. It spends a
@@ -223,6 +223,16 @@ export const FAMILY_OFFERS: Record<string, { intent: RegExp; skills: ReadonlyArr
       "github.pr_diff",
     ],
   },
+  research: {
+    // A depth word, never the word «ابحث». Measured 15 Dec: `web.search` is one call and already
+    // works, while this skill spends a search call and then opens pages, so a plain «ابحث عن آخر
+    // أخبار الذهب» must keep taking the cheap path.
+    //
+    // The gate calls it flat, the database calls it flat (`skill_billing_modes`), and its spend is
+    // bounded by numbers in code: one search call, at most DEEP_SEARCH_MAX_PAGES pages.
+    intent: /(ابحث(?:لي|لى|لنا)?\s*(?:ب?(?:عمق|تعمق|عميق))|بحث\s*(?:معمق|معمّق|عميق|موسع|شامل)|(?:deep\s*(?:search|research))|(?:ابحث|دور|فتّش|بحث)\s*(?:لي|لى)?\s*(?:ب?(?:عمق|تعمق))\s*(?:عن|في|على)?|هات\s*(?:لي|لى)?\s*مصادر|بمصادر|مع\s*المصادر)/iu,
+    skills: ["research.deep_search"],
+  },
   goals: {
     // «أهدافي», the daily check-in, and the name he gave his agent. The words are the ones he uses
     // for the feature, not the tool ids, so "عايز أوصل لـ ٥٠٠ كلمة" is matched by "أوصل" and by the
@@ -316,6 +326,7 @@ const FAMILY_SKILLS: ReadonlyArray<string> = Object.values(FAMILY_OFFERS).flatMa
 export const FAMILY_SUMMARY: Record<string, string> = {
   documents: "ملفات: مستند Word أو PDF أو Excel أو PowerPoint أو ملف نصي عادي، وبيرجعلك رابط تحميل.",
   reading: "روابط وPDF: تلخيص رابط أو استخراج نص من ملف PDF.",
+  research: "بحث حي بعمق: يفتح الصفحات ويجيب مصادر اتقريت فعلاً، للأسئلة اللي محتاجة أكتر من إجابة سريعة.",
   media: "صور وصوت: توليد صورة أو تعديل صورة موجودة، وتحويل نص لصوت أو تسجيل لنص.",
   calendar: "مواعيدك: تقرا الكالندر، تدور في المواعيد، وتقولك أوقاتك الفاضية.",
   gmail: "الإيميل: تقرا آخر الرسايل، تدور في الإنبوكس، وتكتب مسودة.",
@@ -341,6 +352,7 @@ export const FAMILY_SUMMARY: Record<string, string> = {
 const FAMILY_INDEX_ORDER: ReadonlyArray<string> = [
   "documents",
   "reading",
+  "research",
   "media",
   "calendar",
   // Reminders come right after the calendar: it is the same question ("when"), and on 15 Dec she

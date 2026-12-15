@@ -1,5 +1,6 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { chatSkillsIndex, FAMILY_OFFERS, opensFamilyDoor, FAMILY_SUMMARY, FREE_SKILLS, MEDIA_SKILLS, OFFERED_SKILLS, freeSkillIds, mediaSkillIntents, offeredSkillIds, plannerSkillTools, SKILL_STEP_LABELS, turnFeatureFor } from "./skill_tools.ts";
+import { METERED_SKILLS, billingModeFor } from "../../_shared/skill_cost_gate.ts";
 import { isSkillTool, getSkill } from "../skills/registry.ts";
 
 const names = (text: string) => plannerSkillTools(text).map((tool) => tool.name);
@@ -35,9 +36,12 @@ Deno.test("an ordinary question pays for no extra tools", () => {
 });
 
 Deno.test("no metered skill is ever offered, whatever the message asks for", () => {
+  // The list comes from the gate, not from here. It used to be a second hand-maintained copy, and
+  // it drifted: it called `research.deep_search` metered while the gate and the database both call
+  // it flat, so a test was the only thing keeping a working capability unreachable.
   const asked = plannerSkillTools("ابحثلي بحث عميق عن أسعار الذهب، واستخرج بيانات فاتورة، واقرأ الصورة دي");
   const got = asked.map((tool) => tool.name);
-  for (const metered of ["research.deep_search", "reading.invoice_extract", "reading.ocr"]) {
+  for (const metered of Object.keys(METERED_SKILLS)) {
     assertEquals(got.includes(metered), false, `${metered} is metered and must stay unreachable in free mode`);
   }
   for (const tool of asked) assert(OFFERED_SKILLS.includes(tool.name), tool.name);
@@ -99,11 +103,10 @@ Deno.test("no family door opens a skill that spends, or one that is not ready", 
     for (const id of offer.skills) {
       assert(offered.has(id), `${family} offers ${id}, which is not offered at all`);
       assertEquals(isSkillTool(id), true, `${family} offers ${id}, which the executor cannot run`);
-      assertEquals(
-        ["reading.ocr", "reading.invoice_extract", "design.infographic", "research.deep_search", "montage.render"].includes(id),
-        false,
-        `${family} offers the metered ${id}`,
-      );
+      // One source of truth for what is metered: the gate's own table, which mirrors
+      // `skill_billing_modes` in the database. A family door may offer only what the gate calls flat,
+      // because a metered skill behind a door is refused at run time with a sentence about a plan.
+      assertEquals(billingModeFor(id), "flat", `${family} offers the metered ${id}`);
       // The vault was held out of this table while its migration had not landed; it is in
       // now, and the registry checks above are what keep a not-ready skill out of a door.
     }
