@@ -41,3 +41,10 @@ Deno.test("the digest covers the bundle's sources and no test file", async () =>
   assertEquals(paths.some((path) => path.endsWith("_test.ts")), false, "a test file is in the digest, so a test edit would change what the function claims to be");
   assert(paths.includes("supabase/functions/ai-router/index.ts"), "the router entry is not in the digest");
 });
+
+Deno.test("an unset build id is a failure, never a placeholder", async () => {
+  const source = await Deno.readTextFile(new URL("./index.ts", import.meta.url));
+  assert(!source.includes('"unbuilt"'), "a placeholder build id came back: a probe that answers nothing looks like a proof");
+  assert(source.includes('code: "build_id_unavailable"'), "the probe does not refuse when the id is missing");
+  assert(/ROUTER_BUILD_ID\b[^;]*Deno\.env\.get\("ROUTER_BUILD_ID"\)/s.test(source), "the deploy-time secret is not read");
+});
