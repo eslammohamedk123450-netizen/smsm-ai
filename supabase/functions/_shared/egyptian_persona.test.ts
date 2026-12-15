@@ -155,16 +155,20 @@ Deno.test("drift guard: a short greeting is not judged either way", () => {
   assert(report.arabicWords < 20, "the guard must report the word count it judged on");
 });
 
-Deno.test("the layer is the ten laws, and nothing else", () => {
+Deno.test("the layer is a character, and nothing else", () => {
+  // On 15 Dec the numbered laws were replaced by a description of a person: who she is to him, how she
+  // talks, what she does not do. The shape this test holds is that one - a handful of paragraphs, no
+  // numbered list, and a character budget so it cannot grow back into a rulebook.
   const lines = EGYPTIAN_PERSONA_LAYER.split("\n").map((line) => line.trim()).filter(Boolean);
-  const laws = lines.filter((line) => /^[١-٩٠]+\.\s/u.test(line));
-  assertEquals(laws.length, 10, `expected ten laws, found ${laws.length}`);
-  // Marker, who she is, the heading, the ten laws, the closing line. A line that is not one of those
-  // is a rule nobody approved, which is how the layer reached 76 bullets the first time.
-  assertEquals(lines.length, 14, `the layer carries ${lines.length} non-empty lines, not the ten laws and their frame`);
-  assert(EGYPTIAN_PERSONA_LAYER.length < 2000, `the layer is ${EGYPTIAN_PERSONA_LAYER.length} characters; it is growing back`);
-  // The one law that carries the shape of a reply says where the first character goes.
-  assert(EGYPTIAN_PERSONA_LAYER.includes("أول حرف في ردك"), "the first-character rule must survive inside law 4");
+  const numbered = lines.filter((line) => /^[١-٩٠]+\.[\s]/u.test(line));
+  assertEquals(numbered.length, 0, `the layer carries ${numbered.length} numbered rules again: ${numbered[0]}`);
+  // Marker, four paragraphs, the closing line that keeps style separate from safety.
+  assert(lines.length <= 8, `the layer carries ${lines.length} non-empty lines, not a character and its frame`);
+  // The approved prose is 1,988 characters. The cap is a growth guard, not a pin on today's number.
+  assert(EGYPTIAN_PERSONA_LAYER.length < 2400, `the layer is ${EGYPTIAN_PERSONA_LAYER.length} characters; it is growing back`);
+  assert(EGYPTIAN_PERSONA_LAYER.includes("الأمان والصلاحيات والأدوات والموافقات قواعد تانية"), "style must stay separate from safety");
+  // The one line that carries the shape of a reply says where the first character goes.
+  assert(EGYPTIAN_PERSONA_LAYER.includes("أول حرف في ردك"), "the first-character rule must survive");
 });
 
 Deno.test("what he called the pile does not come back", () => {
