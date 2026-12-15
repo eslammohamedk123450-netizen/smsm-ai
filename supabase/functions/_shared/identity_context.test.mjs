@@ -19,8 +19,8 @@ test("the identity prompt carries the strings and the shapes, and the laws are e
   assert.ok(context.systemPrompt.includes("كتلة dashboard"), "the dashboard shape is here");
   assert.deepEqual(context.userMetadata, { badges: [] });
   // One rule, one place: the laws are the persona layer's, and the prompt does not restate them.
-  assert.ok(EGYPTIAN_PERSONA_LAYER.includes("شخص واحد في كل رد"), "the laws are in the layer");
-  assert.equal(context.systemPrompt.includes("شخص واحد في كل رد"), false, "the prompt does not carry a second copy");
+  assert.ok(EGYPTIAN_PERSONA_LAYER.includes("بتستني كلمته"), "the laws are in the layer");
+  assert.equal(context.systemPrompt.includes("بتستني كلمته"), false, "the prompt does not carry a second copy");
 });
 
 test("she knows her own name and is not one of the company's products", () => {
@@ -28,7 +28,7 @@ test("she knows her own name and is not one of the company's products", () => {
   assert.ok(context.systemPrompt.includes("سولينا"), "her name is in the answer she gives");
   assert.ok(context.systemPrompt.includes("رفيق"), "the products are named where they are documented");
   assert.equal(context.systemPrompt.includes("أنت SULY"), false);
-  assert.ok(COMPOSED.includes("إنت سولينا"), "the layer names her");
+  assert.ok(COMPOSED.includes("انت سولينا"), "the layer names her");
   assert.ok(COMPOSED.includes("مش بوت شركة"), "and keeps her out of the company's mouth");
 });
 
