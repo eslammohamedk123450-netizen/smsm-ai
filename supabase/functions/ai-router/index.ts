@@ -6066,16 +6066,56 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // so it is not judged as one.
     const servedByFailureDoor = failureCause?.reason === "live_source_unavailable";
     if (!servedByFailureDoor && withheldBy === null && !agentCancellationObserved && deniesHeldEvidence(content, agentEvidence.map((entry) => ({ tool: entry.tool, result: entry.result })))) {
-      withheldBy = "evidence_denial";
-      await recordTurnFailure({
-        requestId: billingTaskId,
-        step: "serve",
-        reason: WITHHELD_CODES.evidence_denial,
-        detail: `tool_steps=${completedToolSteps} evidence_entries=${agentEvidence.length}`,
-        rawExcerpt: content,
-      });
-      await recordAnswerGate("evidence_denial", content, WITHHELD_TEXT, "the draft denied data the turn already held");
-      content = WITHHELD_TEXT;
+      // A gate that withholds on the first draft turns a good search into a sentence of ours, and that
+      // is what he got at 11:01 on «الدولار بكام النهاردة»: the read step completed, the draft denied
+      // it, and the reply was the paragraph. So the draft is re-asked once with the tool results quoted
+      // and nothing else added - no instruction to use them, because the instruction is the thing that
+      // made her deny them. The retry is bounded by the turn's own clock, not by how short the draft is.
+      const elapsedMs = Date.now() - agentStartedAt;
+      const deniedEvidence = agentEvidence.map((entry) => ({ tool: entry.tool, result: entry.result }));
+      let retriedContent: string | null = null;
+      const quotedEvidence = boundedReviewerEvidence(agentEvidence).text;
+      if (shouldRetryDeniedEvidence({ elapsedMs, quotedEvidenceChars: quotedEvidence.trim().length, poolsAvailable: summarizerPools.length })) {
+        const retryMessages: ChatMessage[] = evidenceRetryMessages(latestUserMessage, quotedEvidence);
+        for (const pool of summarizerPools) {
+          for (const baseCandidate of pool.candidates) {
+            if (await checkAgentCancellation()) { agentCancellationObserved = true; break; }
+            const candidate: Candidate = { ...baseCandidate, requestMessages: providerMessagesForModel(retryMessages, []), usageStepKey: "evidence-retry", temperature: 0.1, maxTokens: Math.min(1800, Math.max(256, maxTokens)), inputTokens: 0, outputTokens: 0 };
+            const collectedStep = await collectStep(candidate, pool.timeoutMs, 8000);
+            const ready = collectedStep.ready;
+            const collected = collectedStep.collected;
+            if (!ready || !collected) continue;
+            summarizerInputTokens += ready.inputTokens > 0 ? ready.inputTokens : estimateTokens(retryMessages.map((message) => message.content).join("\n"));
+            summarizerOutputTokens += ready.outputTokens > 0 ? ready.outputTokens : estimateTokens(collected.content);
+            if (await checkAgentCancellation()) { agentCancellationObserved = true; break; }
+            const text = collected.content.trim();
+            if (text.length < 1 || text.length > 6000) continue;
+            // The second draft is judged exactly as the first was: if it denies the evidence too, the
+            // retry is spent and the turn says the one line. It is also leak-checked, because the
+            // serve-time leak check above already ran on a draft that is no longer being served.
+            if (deniesHeldEvidence(text, deniedEvidence)) continue;
+            if ((await contentLeakCheck(text)).refused) continue;
+            retriedContent = text;
+            break;
+          }
+          if (retriedContent || agentCancellationObserved) break;
+        }
+      }
+      if (retriedContent) {
+        await recordAnswerGate("evidence_denial_retry", content, retriedContent, `the first draft denied held evidence; the retry shipped at elapsed_ms=${elapsedMs}`);
+        content = retriedContent;
+      } else {
+        withheldBy = "evidence_denial";
+        await recordTurnFailure({
+          requestId: billingTaskId,
+          step: "serve",
+          reason: WITHHELD_CODES.evidence_denial,
+          detail: `tool_steps=${completedToolSteps} evidence_entries=${agentEvidence.length} retried=${elapsedMs <= EVIDENCE_RETRY_BUDGET_MS} elapsed_ms=${elapsedMs}`,
+          rawExcerpt: content,
+        });
+        await recordAnswerGate("evidence_denial", content, WITHHELD_EVIDENCE_TEXT, "the draft denied data the turn already held, and the retry did not produce a sentence that stopped denying it");
+        content = WITHHELD_EVIDENCE_TEXT;
+      }
     }
     if (!agentCancellationObserved) {
       const notes = honestyNotes({
@@ -7072,4 +7112,4 @@ import { figureGuard } from "./agent/figure_guard.ts";
 import { leakGuard, redactLeakedIdentifiers } from "./agent/leak_guard.ts";
 import { addressesIn } from "../_shared/account_masking.ts";
 import { dropSelfConversions } from "./agent/row_quality.ts";
-import { deniesHeldEvidence, reviewRecord, shouldReviseAfterReview, turnStatusFields, WITHHELD_CODES, WITHHELD_TEXT, type WithheldBy, reviewSkipReason } from "./agent/withheld.ts";
+import { deniesHeldEvidence, evidenceRetryMessages, EVIDENCE_RETRY_BUDGET_MS, reviewRecord, shouldRetryDeniedEvidence, shouldReviseAfterReview, turnStatusFields, WITHHELD_EVIDENCE_TEXT, WITHHELD_CODES, WITHHELD_TEXT, type WithheldBy, reviewSkipReason } from "./agent/withheld.ts";

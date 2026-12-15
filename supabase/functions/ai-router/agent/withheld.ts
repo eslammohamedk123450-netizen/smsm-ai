@@ -26,6 +26,43 @@
 export const WITHHELD_TEXT = "مش هبعتلك إجابة مش متأكد منها. جرّب تسأل بطريقة تانية.";
 
 /**
+ * The one line a turn says when its own draft denied evidence the turn already held, twice.
+ *
+ * The paragraph above explains the turn; this one only refuses the claim. The owner's rule, 15 Dec:
+ * nothing of ours speaks in her place for two clauses about our own gate. One sentence, then stop.
+ */
+export const WITHHELD_EVIDENCE_TEXT = "مش هبعتلك رقم مش متأكد منه.";
+
+/**
+ * How long a turn may already have run and still be given the second call the evidence-denial gate
+ * asks for. The budget is time, not draft length: a short draft is a symptom, and what decides whether
+ * a second call is worth making is how long he has already waited. Past this, he gets the one line
+ * above instead of a longer wait for a maybe.
+ */
+export const EVIDENCE_RETRY_BUDGET_MS = 30_000;
+
+/** The decision the gate makes before it spends a second call, kept out of the request handler so a
+ * guard can hold it: inside the budget, with evidence to quote and a model to ask. */
+export function shouldRetryDeniedEvidence(input: { elapsedMs: number; quotedEvidenceChars: number; poolsAvailable: number }): boolean {
+  if (!Number.isFinite(input.elapsedMs) || input.elapsedMs < 0) return false;
+  if (input.elapsedMs > EVIDENCE_RETRY_BUDGET_MS) return false;
+  if (input.quotedEvidenceChars < 3) return false;
+  return input.poolsAvailable > 0;
+}
+
+/**
+ * The retry's two messages. The evidence is quoted as the turn received it and nothing else is added:
+ * the first draft denied it, and an instruction to use it would be the same nudge that failed the first
+ * time. The draft itself is deliberately absent - handing it back invites the same sentence again.
+ */
+export function evidenceRetryMessages(request: string, quotedEvidence: string): Array<{ role: "system" | "user"; content: string }> {
+  return [
+    { role: "system", content: "Return only the final answer in the user's language. Do not invent facts or perform new actions." },
+    { role: "user", content: `Request:\n${request}\n\nTool results from this turn:\n${quotedEvidence}` },
+  ];
+}
+
+/**
  * The reason code each stage reports, and the sentence comes from that code rather than from here.
  *
  * Two codes rather than one because the log's cause has to be true: a reviewer rejection and an
