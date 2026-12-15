@@ -80,17 +80,16 @@ const DEFAULT_ENDPOINT = "https://tokenharbor.ai/v1/chat/completions";
 const HISTORY_LIMIT = 12;
 
 /**
- * Words that mean he is asking for work, not talking. Anything matching goes to the router,
- * because a task answered conversationally would be a promise nothing keeps. The list is
- * deliberately narrow and errs toward the router: a miss costs a slower reply, never a
- * silently undone task.
+ * How the turn is classified, and by whom.
+ *
+ * The owner's rule, stated twice on 15 Dec: a decision must not be taken from a word. This file
+ * used to carry a list of work verbs matched with includes(), so «عايز أتكلم معاك شوية» went to
+ * the router because «كلم» sits inside «أتكلم», and any message over 400 characters was treated
+ * as work. Both are gone. The only question asked now is the one the model can answer, and it is
+ * asked of the same model, in a four-token call, before the answer is built.
  */
-const WORK_MARKERS = [
-  "ابعت", "ابعته", "ابعتيلي", "رن", "كلم", "اتصل", "احجز", "الغي", "الغى", "احذف", "امسح",
-  "افتح", "اقفل", "شغل", "شغلي", "نزل", "حمل", "ارسل", "سجل", "ضيف", "عدل", "غير", "دفع",
-  "حوصل", "حول", "ابحث", "دور على", "هات", "جيب", "اعمل", "سوي", "ركب", "جهز", "اكتب",
-  "send", "email", "book", "cancel", "delete", "open", "run", "search", "pay", "remind",
-];
+const TURN_CLASSIFIER_SYSTEM =
+  `صنّف رسالة واحدة. اكتب TOOL لو الطلب محتاج تنفيذ فعل على حسابات صاحبها أو أجهزته أو بياناته (إرسال، حجز، شراء، دفع، مكالمة، بحث في الويب، قراءة ملف، تغيير إعداد، تذكير، حذف). واكتب CHAT لو الكلام عادي: تحية، سؤال، رأي، فضفضة، تعريف بالنفس، طلب إنك تتكلمي معاه. كلمة واحدة بس، من غير شرح.`;
 
 export interface MinimalChatBody {
   model: string;
@@ -120,20 +119,58 @@ export function buildMinimalChatBody(input: AgentInput): MinimalChatBody {
 }
 
 /**
- * Whether this turn is plain conversation. Everything it excludes keeps the router path
- * exactly as it was: an approval, a voice turn, an explicit agent run, a command, a link
- * or a request that names work all go through askAgent.
+ * Whether this turn may be answered on the direct path at all. These are structural facts about
+ * the turn, not readings of his words: a stopped write, a voice turn, an explicit agent run and a
+ * command are different kinds of turn. Everything else - including a request for work - is decided
+ * by the model, not here.
  */
-export function isPlainChat(input: AgentInput): boolean {
+export function isDirectPathEligible(input: AgentInput): boolean {
   if (input.approval) return false;
   if (input.voiceTurn) return false;
   if (input.executionMode === "agent") return false;
   const text = input.message.trim();
-  if (text.length === 0 || text.length > 400) return false;
+  if (text.length === 0) return false;
   if (text.startsWith("/")) return false;
-  if (/https?:\/\//i.test(text)) return false;
-  const lower = text.toLowerCase();
-  return !WORK_MARKERS.some((marker) => lower.includes(marker));
+  return true;
+}
+
+/**
+ * The model's own answer to "does this need a tool", in one word.
+ *
+ * A refusal or a broken call is read as TOOL: the router is a working path, and sending a turn
+ * that may need a tool to the conversational one is the mistake that makes a promise nothing
+ * keeps. A four-token call costs a fraction of a second, and it is the only routing decision left.
+ */
+export async function turnNeedsTools(
+  fetchImpl: FetchLike,
+  endpoint: string,
+  key: string,
+  message: string,
+): Promise<boolean> {
+  try {
+    const response = await fetchImpl(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model: MINIMAL_CHAT_MODEL,
+        messages: [
+          { role: "system", content: TURN_CLASSIFIER_SYSTEM },
+          { role: "user", content: message },
+        ],
+        temperature: 0,
+        max_tokens: 4,
+        stream: false,
+      }),
+    });
+    if (!response.ok) return true;
+    const payload = (await response.json()) as { choices?: { message?: { content?: unknown } }[] };
+    const text = String(payload.choices?.[0]?.message?.content ?? "").trim().toLowerCase();
+    if (text.startsWith("chat")) return false;
+    if (text.startsWith("tool")) return true;
+    return true;
+  } catch {
+    return true;
+  }
 }
 
 interface ActiveKeyRow {
@@ -411,11 +448,28 @@ async function attemptOnce(
 export async function askMinimalChat(
   deps: AgentDeps,
   input: AgentInput,
+  options: {
+    /**
+     * Called once the turn is the direct path's and before the provider is asked. The site door
+     * uses it to write his own message row first, so a reload keeps his half of the conversation
+     * and the twelve-message history she receives contains it. It returns the message row's id,
+     * which becomes the turn's user message id.
+     */
+    beforeAnswer?: (input: AgentInput) => Promise<string | null>;
+  } = {},
 ): Promise<MinimalChatOutcome> {
-  if (!isPlainChat(input)) return { kind: "not_applicable" };
+  if (!isDirectPathEligible(input)) return { kind: "not_applicable" };
   const fetchImpl = deps.fetchImpl ?? ((url: string, init?: RequestInit) => fetch(url, init));
   const resolved = await resolveKey(deps, fetchImpl);
   if (!resolved) return { kind: "not_applicable" };
+  // The model decides whether this turn needs a tool. No word list, no length rule.
+  if (await turnNeedsTools(fetchImpl, resolved.endpoint, resolved.key, input.message)) {
+    return { kind: "not_applicable" };
+  }
+  if (options.beforeAnswer) {
+    const storedId = await options.beforeAnswer(input).catch(() => null);
+    if (storedId) input = { ...input, userMessageId: storedId };
+  }
   const rest: RestContext = {
     base: deps.config.supabaseUrl,
     service: deps.config.serviceRoleKey,

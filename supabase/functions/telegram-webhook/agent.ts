@@ -13,7 +13,7 @@ import type { ChannelConfig } from "./config.ts";
 import type { SessionProvider } from "./session.ts";
 import type { ChatMessageRow } from "./store.ts";
 import type { FetchLike } from "./telegram_api.ts";
-import { askMinimalChat, isPlainChat, MINIMAL_CHAT_FAILURE_SENTENCE } from "./minimal_chat.ts";
+import { askMinimalChat, MINIMAL_CHAT_FAILURE_SENTENCE } from "./minimal_chat.ts";
 
 export type AgentFailureCode =
   | "auth"

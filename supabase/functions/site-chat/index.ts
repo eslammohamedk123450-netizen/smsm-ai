@@ -108,7 +108,27 @@ Deno.serve(async (request) => {
     session: { forUser: () => Promise.reject(new Error("not used")) },
   } as never;
 
-  const outcome = await askMinimalChat(deps, input);
+  const outcome = await askMinimalChat(deps, input, {
+    // His own message, written before the turn. The site used to store only her replies, so a
+    // reload lost his half of the conversation and the history she read was one-sided.
+    beforeAnswer: async (turn) => {
+      if (!turn.conversationId) return null;
+      const response = await fetch(`${url}/rest/v1/suly_messages`, {
+        method: "POST",
+        headers: { ...serviceHeaders, Prefer: "return=representation" },
+        body: JSON.stringify({
+          conversation_id: turn.conversationId,
+          user_id: userId,
+          role: "user",
+          content: turn.message,
+          tokens_used: Math.ceil(turn.message.length / 4),
+        }),
+      });
+      if (!response.ok) return null;
+      const rows = (await response.json()) as { id?: string }[];
+      return rows[0]?.id ? String(rows[0].id) : null;
+    },
+  });
   if (outcome.kind === "answered" && outcome.answer.ok) {
     return json({
       response: { choices: [{ message: { content: outcome.answer.text } }] },
