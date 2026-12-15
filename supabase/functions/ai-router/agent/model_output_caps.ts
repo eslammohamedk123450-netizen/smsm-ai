@@ -10,8 +10,11 @@
 //   * the key's per-minute token allowance for that model, which the prompt and the
 //     completion spend from the same bucket.
 //
-// When the allowance is smaller than the prompt plus the floor, the request is refused
-// before a single token is generated. That is what happened to qwen on 2026-12-15: this key's
+// Two different buckets decide whether a request can start at all. The input bucket bounds the
+// prompt: a prompt that does not fit is a request that never starts. The output bucket bounds
+// the completion, and a model whose output bucket cannot carry the stage's floor cannot answer
+// this stage even with an empty prompt. When either fails, the request is refused before a
+// single token is generated. That is what happened to qwen on 2026-12-15: this key's
 // requests were refused at "Limit 1000, Requested 1421" on tokens per minute, and planner
 // requests from the same lane were refused at "Limit 7000, Requested 7072/7398/7625" on input
 // tokens per minute. The model answered the planner fine when measured on 2026-12-10; it was
@@ -42,11 +45,12 @@ export interface OutputCeiling {
   /** The provider's own maximum completion size for this model. Not a budget: a maximum. */
   declaredMaxOutput?: number;
   /**
-   * Tokens per minute this key may spend on this model, prompt and completion together.
-   * Taken from the provider's own refusal, which states the limit and what it counted.
+   * Output tokens per minute this key may spend on this model. The provider's own refusal
+   * says what it counts: "The request's expected output tokens exceed the enforced limit;
+   * reduce max_tokens", so this bounds the completion alone, not the prompt.
    */
   tokensPerMinute?: number;
-  /** Input-only per-minute allowance, where the provider publishes it separately. */
+  /** Input tokens per minute, a separate bucket: "on input tokens per minute (ITPM)". */
   inputTokensPerMinute?: number;
   /** The provider's per-day request allowance for this model on this key. Health, not ceiling. */
   requestsPerDay?: number;
@@ -128,31 +132,25 @@ export function outputBudgetFor(
   identifier: string | null | undefined,
   promptTokens: number,
   ceilings: readonly OutputCeiling[] = OUTPUT_CEILINGS,
-): { budget: number | null; boundBy: string } {
+): { budget: number | null; boundBy: string; promptFits: boolean | null } {
   const ceiling = outputCeilingFor(identifier, ceilings);
-  if (!ceiling) return { budget: null, boundBy: "no ceiling on record" };
+  if (!ceiling) return { budget: null, boundBy: "no ceiling on record", promptFits: null };
   const prompt = Number.isFinite(promptTokens) && promptTokens > 0 ? Math.floor(promptTokens) : 0;
+  // The input bucket is a different question: it bounds the prompt, not the completion, and a
+  // prompt that does not fit is a request that never starts however small the answer is.
+  const promptFits = typeof ceiling.inputTokensPerMinute !== "number" ? null : prompt < ceiling.inputTokensPerMinute;
   let budget = Number.POSITIVE_INFINITY;
   let boundBy = "declared maximum";
   if (typeof ceiling.declaredMaxOutput === "number" && ceiling.declaredMaxOutput < budget) {
     budget = ceiling.declaredMaxOutput;
     boundBy = `declared maximum ${ceiling.declaredMaxOutput}`;
   }
-  if (typeof ceiling.tokensPerMinute === "number") {
-    const share = ceiling.tokensPerMinute - prompt;
-    if (share < budget) {
-      budget = share;
-      boundBy = `${ceiling.tokensPerMinute} tokens per minute minus a ${prompt}-token prompt`;
-    }
+  if (typeof ceiling.tokensPerMinute === "number" && ceiling.tokensPerMinute < budget) {
+    // Output only. The provider counts the completion against this bucket and says so.
+    budget = ceiling.tokensPerMinute;
+    boundBy = `${ceiling.tokensPerMinute} output tokens per minute`;
   }
-  if (typeof ceiling.inputTokensPerMinute === "number") {
-    const share = ceiling.inputTokensPerMinute - prompt;
-    if (share < budget) {
-      budget = share;
-      boundBy = `${ceiling.inputTokensPerMinute} input tokens per minute minus a ${prompt}-token prompt`;
-    }
-  }
-  return { budget: Number.isFinite(budget) ? budget : null, boundBy };
+  return { budget: Number.isFinite(budget) ? budget : null, boundBy, promptFits };
 }
 
 export interface CarriesVerdict {
@@ -175,7 +173,15 @@ export function carriesStage(
   floor: number,
   ceilings: readonly OutputCeiling[] = OUTPUT_CEILINGS,
 ): CarriesVerdict {
-  const { budget, boundBy } = outputBudgetFor(identifier, promptTokens, ceilings);
+  const { budget, boundBy, promptFits } = outputBudgetFor(identifier, promptTokens, ceilings);
+  if (promptFits === false) {
+    const ceiling = outputCeilingFor(identifier, ceilings);
+    return {
+      carries: false,
+      budget,
+      reason: `a ${promptTokens}-token prompt does not fit ${ceiling?.inputTokensPerMinute} input tokens per minute`,
+    };
+  }
   if (budget === null) {
     return {
       carries: true,

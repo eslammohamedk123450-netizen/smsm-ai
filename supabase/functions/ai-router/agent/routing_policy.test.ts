@@ -308,14 +308,14 @@ Deno.test("a model that calls a tool nobody offered does not get the stage that 
 });
 
 Deno.test("the ceiling is judged on the real prompt, and the pool build does not pretend to know it", () => {
-  // Measured 2026-12-15: qwen's key allows 1,000 tokens a minute in total, and this lane's
-  // planner prompt is thousands of tokens, so every planner attempt on qwen was refused before a
-  // token was generated. The pool build cannot know the prompt, so it does not refuse qwen on a
-  // guess; the attempt loop measures the messages it is about to send and skips it there.
+  // Measured 2026-12-15: a real planner attempt spent 6,388 input tokens against a 7,000 input
+  // bucket, and the next attempt inside the same minute was refused at 7,072 / 7,398 / 7,625.
+  // The pool build cannot know the prompt, so it refuses only on what the ceiling cannot do with
+  // no prompt at all; the attempt loop measures the messages it is about to send.
   assert(mayServeStage("qwen/qwen3.8-27b", "planner"), "a pool build with no prompt must not invent one");
-  assert(!mayServeStage("qwen/qwen3.8-27b", "planner", { promptTokens: 3_239 }), "with the real prompt, 1000 a minute cannot carry a 900-token floor");
-  assert(mayServeStage("qwen/qwen3.8-27b", "planner", { promptTokens: 100 }), "and the same model is offerable again once the prompt fits under its allowance");
-  assert(mayServeStage("qwen/qwen3.8-27b", "chat"), "plain chat has no floor, so the ceiling never touches it");
+  assert(mayServeStage("qwen/qwen3.8-27b", "planner", { promptTokens: 6_388 }), "6,388 fits the 7,000 input bucket, so one request does start");
+  assert(!mayServeStage("qwen/qwen3.8-27b", "planner", { promptTokens: 7_072 }), "7,072 does not fit it, and that is the refusal the rows show");
+  assert(mayServeStage("qwen/qwen3.8-27b", "chat"), "plain chat has no floor, so the output bucket never touches it");
   assert(mayServeStage("gemini-3.5-flash-lite", "planner", { promptTokens: 100 }), "a 65536-token maximum carries the floor easily");
   assert(mayServeStage("some/unmeasured-model", "planner"), "an unmeasured model is not refused on a guess");
   assert(!mayServeStage("openai/gpt-oss-120b", "planner", { promptTokens: 100 }), "gpt-oss keeps its tool-call refusal whatever the ceiling");

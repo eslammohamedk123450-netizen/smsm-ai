@@ -23,19 +23,29 @@ Deno.test("a ceiling is found for both spellings of an identifier", () => {
   assert(outputCeilingFor(null) === null, "no identifier, no claim");
 });
 
-Deno.test("qwen cannot carry the planner floor at the prompt we actually send", () => {
+Deno.test("the output bucket bounds the completion, not the prompt", () => {
+  // The provider's own words: "The request's expected output tokens exceed the enforced limit;
+  // reduce max_tokens". So 1,000 output tokens a minute carries a 900-token floor whatever the
+  // prompt costs. Treating it as prompt plus completion would have been arithmetic nobody said.
   const verdict = carriesStage("qwen/qwen3.8-27b", PLANNER_PROMPT_TOKENS, JSON_DECISION_FLOOR);
-  assert(!verdict.carries, "1000 tokens a minute with a 7072-token prompt cannot carry 900 output tokens");
-  assert(verdict.budget === 1000 - PLANNER_PROMPT_TOKENS, "the budget is the per-minute allowance minus the prompt");
-  assert(/tokens per minute/.test(verdict.reason), `the reason must name the number that decided it: ${verdict.reason}`);
+  assert(verdict.carries, "a 900-token floor fits a 1,000-token output bucket");
+  assert(verdict.budget === 1_000, "the output bucket is the budget");
 });
 
-Deno.test("qwen carries the same floor once the prompt fits under its allowance", () => {
+Deno.test("the input bucket bounds the prompt, and a prompt that does not fit never starts", () => {
+  // Measured 2026-12-15: a real planner attempt spent 6,388 input tokens against a 7,000 input
+  // ceiling, and the next attempt inside the same minute was refused at 7,072 / 7,398 / 7,625.
+  const fits = carriesStage("qwen/qwen3.8-27b", 6_388, JSON_DECISION_FLOOR);
+  assert(fits.carries, "6,388 fits under 7,000: one request does start");
+  const over = carriesStage("qwen/qwen3.8-27b", 7_072, JSON_DECISION_FLOOR);
+  assert(!over.carries, "7,072 does not fit 7,000, and that is the refusal the rows show");
+  assert(/input tokens per minute/.test(over.reason), `the reason must name the input bucket: ${over.reason}`);
+});
+
+Deno.test("a prompt far under the input bucket carries the floor", () => {
   const verdict = carriesStage("qwen/qwen3.8-27b", 100, JSON_DECISION_FLOOR);
-  assert(verdict.carries, "900 tokens of room carries a 900-token floor exactly");
-  assert(verdict.budget === 900, "the allowance minus the prompt is the whole budget");
-  const short = carriesStage("qwen/qwen3.8-27b", 50, JSON_DECISION_FLOOR);
-  assert(short.carries && short.budget === 950, "a smaller prompt leaves more room");
+  assert(verdict.carries, "a short prompt fits the input bucket and the floor fits the output bucket");
+  assert(verdict.budget === 1_000, "the output bucket is unchanged by a small prompt");
 });
 
 Deno.test("the declared maximum is a ceiling even when the per-minute allowance is large", () => {
@@ -52,11 +62,12 @@ Deno.test("a model nobody has measured is not refused on a guess", () => {
   assert(/no ceiling on record/.test(verdict.reason), "the reason says why it was allowed");
 });
 
-Deno.test("the per-minute allowance is shared between prompt and completion", () => {
-  const bigPrompt = outputBudgetFor("qwen/qwen3.8-27b", 5_000);
-  assert(bigPrompt.budget === 1000 - 5000, "the prompt is paid for first, even when it costs more than the allowance");
-  const noPrompt = outputBudgetFor("qwen/qwen3.8-27b", 0);
-  assert(noPrompt.budget === 1_000, "with no prompt the whole allowance is available");
+Deno.test("the two buckets are reported separately", () => {
+  const bigPrompt = outputBudgetFor("qwen/qwen3.8-27b", 6_388);
+  assert(bigPrompt.budget === 1_000, "the completion bucket does not shrink because the prompt is large");
+  assert(bigPrompt.promptFits === true, "and the prompt still fits the input bucket");
+  const tooBig = outputBudgetFor("qwen/qwen3.8-27b", 7_500);
+  assert(tooBig.promptFits === false, "a prompt past the input bucket is reported as not fitting");
 });
 
 Deno.test("every ceiling row says where its number came from", () => {
