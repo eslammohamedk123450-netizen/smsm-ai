@@ -866,7 +866,8 @@ Deno.test("the answer is painted while it is written, then replaced by all of it
   await harness.webhook(
     telegramUpdate({
       updateId: 21,
-      text: "ازيك",
+      // Not a greeting: a greeting is answered with a greeting now, and this test is about the paint.
+      text: "قوليلي إيه اللي ناقص في المشروع",
       chatId: CHAT_ID,
       userId: TELEGRAM_USER_ID,
     }),
@@ -1023,7 +1024,8 @@ Deno.test("an ordinary message is not spoken", async () => {
   await harness.webhook(
     telegramUpdate({
       updateId: 42,
-      text: "ازيك",
+      // Not a greeting: a greeting is answered with a greeting now, and this test is about voice.
+      text: "قوليلي إيه اللي ناقص في المشروع",
       chatId: CHAT_ID,
       userId: TELEGRAM_USER_ID,
     }),
@@ -1737,4 +1739,22 @@ Deno.test("a prompt setting that cannot be read takes the current path and still
     "a failed read is the current path, never a broken turn",
   );
   assertEquals(harness.telegram.lastText, "ده رد الوكيل.");
+});
+
+Deno.test("a greeting is answered with a greeting, never with a brief", async () => {
+  // His own words at 15:42, and the answer he got: a greeting turned into «إيه اللي تحب نشتغل عليه».
+  const harness = makeHarness({
+    answer: "مسا الفل، إيه اللي تحب نشتغل عليه النهاردة؟",
+  });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.sent.length = 0;
+
+  await harness.webhook(
+    telegramUpdate({ updateId: 95, text: "مسا الفل ي حبي", chatId: CHAT_ID, userId: TELEGRAM_USER_ID }),
+  );
+
+  const said = harness.telegram.sent.at(-1)?.text ?? "";
+  assertEquals(/نشتغل على/.test(said), false, `a brief came back: ${said}`);
+  assert(said.includes("حبي"), `the endearment is answered: ${said}`);
 });
