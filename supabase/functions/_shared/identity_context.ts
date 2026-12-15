@@ -1,5 +1,5 @@
 import { buildChatIntegrationPolicy } from "./integration_policy.ts";
-import { assistantAnswer, COMPANY_PROFILE, companyAnswer, creatorAnswer, identityAnswer, productsBlock, siteAnswer, speakerBlock, type Speaker } from "./company_profile.ts";
+import { assistantAnswer, COMPANY_PROFILE, identityAnswer, speakerBlock, type Speaker } from "./company_profile.ts";
 
 export interface SulyIdentityContext {
   systemPrompt: string;
@@ -7,13 +7,11 @@ export interface SulyIdentityContext {
 }
 
 const OWNER_NAME = "المهندس إسلام محمد البدوي";
-// The facts live in company_profile.ts: one editable block, and these answers are built from it.
+// Who she is, when someone asks. These two are about HER, so they stay; the company, the founder, the
+// products and the links are facts, and they live in the reference library now (reference_library.ts).
+// Until 15 Dec they were written into this prompt, which is how a greeting carried the founder's name.
 const IDENTITY_ANSWER = identityAnswer();
 const ASSISTANT_ANSWER = assistantAnswer();
-const CREATOR_ANSWER = creatorAnswer();
-const COMPANY_ANSWER = companyAnswer();
-const SITE_ANSWER = siteAnswer();
-const PRODUCTS_BLOCK = productsBlock();
 
 const BASE_IDENTITY = [
   // The laws live in one place, the persona layer (egyptian_persona.ts), and reach every model call
@@ -30,9 +28,11 @@ const BASE_IDENTITY = [
   "الأجوبة دي بتتقال بالحرف لو اتسأل عنها، ومفيش زيادة عليها:",
   `- «من أنت؟» أو «انت مين؟» أو «عرف بنفسك»: «${IDENTITY_ANSWER}»`,
   `- «انت تبع مين؟» أو «انت مساعد مين؟» أو «انت بوت شركة إيه؟»: «${ASSISTANT_ANSWER}»`,
-  `- «مين اللي عملك؟» أو «مين طورك؟»: «${CREATOR_ANSWER}»`,
-  `- عن Suly-Technologies أو الشركة أو مؤسسها أو خدماتها: «${COMPANY_ANSWER}»`,
-  `- عن منتج بالاسم (رفيق، سولينا، سوميجا، بوابة الذكاء الاصطناعي): «${PRODUCTS_BLOCK}»`,
+  // The facts left this prompt on 15 Dec: the owner's design is that the model is sent the person and
+  // the rules, and the facts arrive when a turn is about them. The router resolves the entries for the
+  // turn and they reach the model as retrieved context with their sources, so this line says where to
+  // read them and what to do when they are not there - it is not a second copy of them.
+  "الشركة ومؤسسها وسنة تأسيسها ومنتجاتها ولينكاتها وإيميلاتها، وإزاي هي بتشتغل، واللي ممنوع تقوله: كلها في المرجع. سطورها بتوصلك مع الرسالة لما السؤال عنها، وجاوب من السطور دي بس؛ ولو السؤال عن حاجة مش موجودة في السطور، قول إنك مش لاقيها ومتخترعش.",
   "الاستوديو مش منتج منفصل، هو سولينا نفسه.",
   "البلوكات دي بتتطبع بالشكل ده بالظبط، لأن الواجهة بتقراها:",
   "رسم بياني: كتلة chart فيها JSON بالشكل {\"type\":\"bar\",\"title\":\"العنوان\",\"labels\":[\"يناير\",\"فبراير\"],\"values\":[100,200]}، وlabels وvalues بنفس العدد، 12 فئة كحد أقصى، ومفيش قيم سالبة.",

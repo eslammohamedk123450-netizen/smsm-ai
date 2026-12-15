@@ -17,6 +17,9 @@ import { buildPrunedSystemPrompt } from "../_shared/pruned_prompt.ts";
 // turn. The lookup is deterministic and runs before the model is called, so a turn that is not
 // about a fact pays nothing for one and a turn that is about one pays for that entry only.
 import { REFERENCE_LOOKUP_TOOL, referenceAnswer, referenceBlockForTurn } from "../_shared/reference_library.ts";
+// A file the channel handed over is stored, not pasted: the turn carries a reference to it and, when
+// the turn asks something, the one part that answers. The file itself never rides in the prompt.
+import { answerFromDocument, DOCUMENT_PART_TOOL, documentRefLine, readDocumentEnvelope, recentDocumentId, storeDocument } from "../_shared/document_store.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
 import { asksForSensitivePaste, findUnrunActionClaim, sensitivePasteReply, unrunActionReply } from "../_shared/action_claims.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift, guardChatAnswer, EMPTY_ANSWER_SENTENCE } from "../_shared/egyptian_persona.ts";
@@ -1148,7 +1151,18 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   if (messages.length === 0 || !messages.some((m) => m.role === "user")) return jsonResponse({ error: "message or messages with a user message is required." }, 400);
   if (messages[messages.length - 1].role !== "user") return jsonResponse({ error: "The final message must be from the user." }, 400);
   if (messages.reduce((sum, item) => sum + item.content.length, 0) > 50000) return jsonResponse({ error: "Conversation context is too long." }, 413);
-  const originalUserInstruction = [...messages].reverse().find((message) => message.role === "user")?.content ?? "";
+  // A document arrives as an envelope. It is taken out of the message here, before anything reads the
+  // sentence - the guards, the intent classifier and the model all see what the person wrote, not the
+  // file. What happens to the file is decided below, where the account's store is in reach.
+  const rawUserInstruction = [...messages].reverse().find((message) => message.role === "user")?.content ?? "";
+  const pendingDocument = readDocumentEnvelope(rawUserInstruction);
+  if (pendingDocument) {
+    for (const message of messages) {
+      const read = readDocumentEnvelope(message.content);
+      if (read) message.content = read.stripped;
+    }
+  }
+  const originalUserInstruction = pendingDocument ? pendingDocument.stripped : rawUserInstruction;
   if (body.user_message_id != null && (typeof body.user_message_id !== "string" || !uuidPattern.test(body.user_message_id))) {
     return jsonResponse({ error: "user_message_id must be a valid UUID." }, 400, req);
   }
@@ -1627,10 +1641,44 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // The entries this turn is about, or nothing. A greeting, a thanks, a request to do something: none
   // of them is a question about a fact, so none of them carries one. The lookup is the same matcher
   // the reference.lookup tool runs, so the chat path and the agent path answer from one library.
-  const referenceBlock = prunedPrompt ? referenceBlockForTurn(latestUserMessage) : "";
+  // On both paths, because the facts left both prompts: on the default path they used to be written
+  // into identity_context.ts, and a greeting carried the founder's name because of it.
+  const referenceBlock = referenceBlockForTurn(latestUserMessage);
+  // The file case: a document that arrived this turn is written down, and a later turn about it reaches
+  // the part that answers. A failure here costs the file, never the turn.
+  let documentBlock = "";
+  try {
+    if (pendingDocument) {
+      const stored = await storeDocument(supabase, {
+        userId: user.id,
+        name: pendingDocument.name,
+        text: pendingDocument.text,
+        source: surface,
+        messageId: typeof body.user_message_id === "string" ? body.user_message_id : null,
+      });
+      if (stored) {
+        documentBlock = documentRefLine(stored.id, stored.name, stored.labels, stored.parts);
+        // The same turn may already ask something about it - «خد الملف ده، إيه سؤال خمسة؟».
+        if (pendingDocument.stripped.trim()) {
+          const answer = await answerFromDocument(supabase, { userId: user.id, documentId: stored.id, question: pendingDocument.stripped });
+          if (answer.found) documentBlock = `${documentBlock}\n\n${answer.text}`;
+        }
+      }
+    } else {
+      // A question about a file that is already in the conversation. The newest handle wins: a person
+      // who sends two files and then asks something means the one he just sent.
+      const documentId = recentDocumentId(messages.map((message) => message.content).join("\n"));
+      if (documentId && latestUserMessage.trim().length > 1) {
+        const answer = await answerFromDocument(supabase, { userId: user.id, documentId, question: latestUserMessage });
+        if (answer.found) documentBlock = answer.text;
+      }
+    }
+  } catch (error) {
+    console.error("Could not resolve the document for this turn:", error instanceof Error ? error.message : String(error));
+  }
   let systemPrompt = prunedPrompt
-    ? buildPrunedSystemPrompt(referenceBlock ? [referenceBlock] : [])
-    : [identityContext.systemPrompt, personaPromptBlock].filter(Boolean).join("\n\n");
+    ? buildPrunedSystemPrompt([referenceBlock, documentBlock])
+    : [identityContext.systemPrompt, personaPromptBlock, referenceBlock, documentBlock].filter(Boolean).join("\n\n");
   turnClock.mark("prompt");
   let workspaceId: string | null = null;
   const updateWorkspace = async (status: "planning" | "executing" | "reviewing" | "waiting_approval" | "retrying" | "completed" | "failed" | "cancelled", finalResult?: Record<string, unknown>) => {
@@ -3865,17 +3913,20 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     const agentTools: AgentTool[] = [
       ...dbTools.filter((tool) => !plannerSkills.some((skill) => skill.name === tool.name)),
       ...plannerSkills,
-      // The pruned path carries no facts in the prompt: they live in the reference library, and this is
-      // the tool that reaches them. Offered there and nowhere else - on the current path the facts are
-      // already in the prompt, and a second way to ask the same question is one more thing to get wrong.
-      ...(prunedPrompt
-        ? [{
-          name: REFERENCE_LOOKUP_TOOL.name,
-          description: REFERENCE_LOOKUP_TOOL.description,
-          inputSchema: REFERENCE_LOOKUP_TOOL.inputSchema as Record<string, unknown>,
-          available: true,
-        } as AgentTool]
-        : []),
+      // No path carries facts in the prompt any more, so the tool that reaches them is offered on both:
+      // the chat path gets the entries resolved for it, and the agent path can ask for more.
+      {
+        name: REFERENCE_LOOKUP_TOOL.name,
+        description: REFERENCE_LOOKUP_TOOL.description,
+        inputSchema: REFERENCE_LOOKUP_TOOL.inputSchema as Record<string, unknown>,
+        available: true,
+      } as AgentTool,
+      {
+        name: DOCUMENT_PART_TOOL.name,
+        description: DOCUMENT_PART_TOOL.description,
+        inputSchema: DOCUMENT_PART_TOOL.inputSchema as Record<string, unknown>,
+        available: true,
+      } as AgentTool,
     ];
     // Capability policy (agent/routing_policy.ts). The surface the planner sees is gated on
     // what this platform can actually do today, and every denial carries the sentence the
@@ -4623,6 +4674,15 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         const question = String(asRecord(input).question ?? "").trim();
         const answer = referenceAnswer(question);
         return { text: answer.text, data: { question, entries: answer.ids, matched: answer.matched } };
+      }
+      if (tool === DOCUMENT_PART_TOOL.name) {
+        // One part of one file this account owns, with its label. The handle is the id the conversation
+        // carries; a handle from another account reads as no document at all.
+        const handle = String(asRecord(input).document ?? "").trim();
+        const documentId = /solina-doc:([0-9a-f-]{36})/iu.exec(handle)?.[1] ?? handle;
+        const question = String(asRecord(input).question ?? "").trim();
+        const answer = await answerFromDocument(supabase, { userId: user.id, documentId, question });
+        return { text: answer.text, data: { document: documentId, found: answer.found, part: answer.part?.label ?? null } };
       }
       if (tool === "connected_app.status") {
         // Each app is asked of whoever owns its connection: the vendor for Google, our own store for

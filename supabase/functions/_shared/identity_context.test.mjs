@@ -26,7 +26,11 @@ test("the identity prompt carries the strings and the shapes, and the laws are e
 test("she knows her own name and is not one of the company's products", () => {
   const context = buildSulyIdentityContext(false);
   assert.ok(context.systemPrompt.includes("سولينا"), "her name is in the answer she gives");
-  assert.ok(context.systemPrompt.includes("رفيق"), "the products are named where they are documented");
+  // The products left this prompt on 15 Dec with the rest of the facts: they are entries in the
+  // reference library, and they reach a turn only when the turn is about them. What the prompt keeps
+  // is where to read them.
+  assert.equal(context.systemPrompt.includes("رفيق"), false, "a product is still riding in the prompt");
+  assert.ok(context.systemPrompt.includes("كلها في المرجع"), "the prompt does not say where the facts are");
   assert.equal(context.systemPrompt.includes("أنت SULY"), false);
   assert.ok(COMPOSED.includes("انت سولينا"), "the layer names her");
   assert.ok(COMPOSED.includes("مش بوت شركة"), "and keeps her out of the company's mouth");
