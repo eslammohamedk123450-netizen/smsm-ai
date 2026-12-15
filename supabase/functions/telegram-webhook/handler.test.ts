@@ -19,6 +19,7 @@ import {
   CONNECTOR_NOT_RUN_WORDS,
   CONNECTOR_UNKNOWN_WORDS,
 } from "./connector-approval.ts";
+import { APPROVED_WRITE_WORDS, type ApprovedWriteRefusal } from "../_shared/approved_write_execution.ts";
 
 const USER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const GOOD_TOKEN = "good-user-token";
@@ -50,6 +51,10 @@ function makeHarness(options: {
   promptMode?: "pruned";
   /** True when reading the prompt path throws, so the turn has to take the current path. */
   promptModeFails?: boolean;
+  /** What the approved-write executor answers; the default says the write ran. */
+  connectorWrite?: (input: { row: { requestId: string; payload: Record<string, unknown> | null }; userId: string }) => Promise<
+    { ok: true; result: unknown } | { ok: false; reason: ApprovedWriteRefusal; words: string }
+  >;
 } = {}) {
   const clock = { value: 1_800_000_000_000 };
   const now = options.now ?? (() => clock.value);
@@ -77,6 +82,7 @@ function makeHarness(options: {
   const telegram = new FakeTelegram();
   const routerCalls: RouterCall[] = [];
   const otherCalls: string[] = [];
+  const connectorWrites: Array<{ row: { requestId: string; payload: Record<string, unknown> | null }; userId: string }> = [];
   const pending: Promise<void>[] = [];
 
   const session: SessionProvider = {
@@ -194,6 +200,12 @@ function makeHarness(options: {
     background: (task) => {
       pending.push(task);
     },
+    connectorWrite: async (input) => {
+      connectorWrites.push(input);
+      const write = options.connectorWrite ??
+        (async () => ({ ok: true as const, result: { toolSlug: "GMAIL_SEND_MESSAGE" } }));
+      return await write(input);
+    },
   });
 
   async function settle(): Promise<void> {
@@ -268,6 +280,7 @@ function makeHarness(options: {
     telegram,
     routerCalls,
     otherCalls,
+    connectorWrites,
     webhook,
     completeLink,
     startLinking,
@@ -1312,25 +1325,23 @@ Deno.test("a stopped write arrives as a card that says what will happen, and run
   assertEquals(harness.routerCalls.length, 1, "nothing was written by the card itself");
 });
 
-Deno.test("pressing موافق sends the same turn back with the approval bound to it", async () => {
+Deno.test("pressing موافق runs the card's own payload and never re-enters the model", async () => {
   const harness = makeHarness();
   const secret = await harness.startLinking();
   await harness.completeLink(GOOD_TOKEN, secret);
-  approvalRow(harness);
+  const row = approvalRow(harness);
   await harness.webhook(callbackUpdate(`cap:yes:${APPROVAL_ID}`));
-  const call = harness.routerCalls.at(-1)!;
-  assertEquals(call.body.connector_approval_request_id, APPROVAL_ID);
-  assertEquals(call.body.connector_approval_original_text, APPROVED_TEXT);
-  assertEquals(call.body.request_id, APPROVED_TURN_ID, "the request id is the approved turn, not a new one");
-  assertEquals(call.body.connector_confirm_object, "object-ref-1");
+  assertEquals(harness.routerCalls.length, 0, "the press went back to the model");
+  assertEquals(harness.connectorWrites.length, 1, "the press did not reach the approved-write executor");
+  const write = harness.connectorWrites[0];
+  assertEquals(write.userId, USER_ID, "the write ran for the wrong account");
+  assertEquals(write.row.requestId, APPROVAL_ID, "the write was not the card that was pressed");
+  assertEquals(write.row.payload, row.payload, "the payload that ran was not the one the card showed");
 });
 
-Deno.test("the card says done only when the router says the step completed", async () => {
+Deno.test("the card says done only when the write names the tool it executed", async () => {
   const harness = makeHarness({
-    router: () => new Response(JSON.stringify({
-      response: { choices: [{ message: { content: "اتبعت." } }] },
-      connector_status: "executed",
-    }), { status: 200 }),
+    connectorWrite: async () => ({ ok: true, result: { toolSlug: "GMAIL_SEND_MESSAGE" } }),
   });
   const secret = await harness.startLinking();
   await harness.completeLink(GOOD_TOKEN, secret);
@@ -1339,12 +1350,9 @@ Deno.test("the card says done only when the router says the step completed", asy
   assertEquals(harness.telegram.edits.at(-1)?.text, CONNECTOR_DONE_WORDS);
 });
 
-Deno.test("a press the router says did not run is not stamped as done", async () => {
+Deno.test("a write that could not run is not stamped as done", async () => {
   const harness = makeHarness({
-    router: () => new Response(JSON.stringify({
-      response: { choices: [{ message: { content: "الطلب ده خلص." } }] },
-      connector_status: "not_executed",
-    }), { status: 200 }),
+    connectorWrite: async () => ({ ok: true, result: { unavailable: "not_connected" } }),
   });
   const secret = await harness.startLinking();
   await harness.completeLink(GOOD_TOKEN, secret);
@@ -1355,21 +1363,17 @@ Deno.test("a press the router says did not run is not stamped as done", async ()
   assertEquals(harness.telegram.edits.at(-1)?.text, CONNECTOR_NOT_RUN_WORDS);
 });
 
-Deno.test("a refused press says the write did not happen instead of saying it ran", async () => {
+Deno.test("a refused claim says the card was already used, in words, and claims nothing ran", async () => {
   const harness = makeHarness({
-    router: () => new Response(JSON.stringify({
-      error: "الطلب ده خلص",
-      code: "request_id_conflict",
-    }), { status: 409 }),
+    connectorWrite: async () => ({ ok: false, reason: "already_decided", words: APPROVED_WRITE_WORDS.already_decided }),
   });
   const secret = await harness.startLinking();
   await harness.completeLink(GOOD_TOKEN, secret);
   approvalRow(harness);
   await harness.webhook(callbackUpdate(`cap:yes:${APPROVAL_ID}`));
   const claimed = harness.telegram.edits.filter((edit) => edit.text.includes("اتنفّذ"));
-  assertEquals(claimed.length, 0, `the card claimed it ran after a 409: ${JSON.stringify(claimed)}`);
-  // The router said nothing about the step, so the card says unknown rather than either verdict.
-  assertEquals(harness.telegram.edits.at(-1)?.text, CONNECTOR_UNKNOWN_WORDS);
+  assertEquals(claimed.length, 0, `the card claimed it ran after a refused claim: ${JSON.stringify(claimed)}`);
+  assertEquals(harness.telegram.edits.at(-1)?.text, APPROVED_WRITE_WORDS.already_decided);
 });
 
 Deno.test("pressing لأ writes nothing at all", async () => {
@@ -1408,9 +1412,9 @@ Deno.test("a typed موافق answers the newest waiting approval", async () => 
   await harness.completeLink(GOOD_TOKEN, secret);
   approvalRow(harness);
   await harness.webhook(telegramUpdate({ text: "موافق", updateId: 402 }));
-  const call = harness.routerCalls.at(-1)!;
-  assertEquals(call.body.connector_approval_request_id, APPROVAL_ID);
-  assertEquals(call.body.request_id, APPROVED_TURN_ID);
+  assertEquals(harness.routerCalls.length, 0, "a typed yes went back to the model");
+  assertEquals(harness.connectorWrites.length, 1, "a typed yes did not run the approved write");
+  assertEquals(harness.connectorWrites[0].row.requestId, APPROVAL_ID);
 });
 
 Deno.test("«موافق» with nothing waiting is ordinary conversation", async () => {

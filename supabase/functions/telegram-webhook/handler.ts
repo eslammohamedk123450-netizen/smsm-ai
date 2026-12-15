@@ -48,6 +48,7 @@ import { documentEnvelope } from "../_shared/document_store.ts";
 import { speakAnswer, wantsVoice } from "./voice_out.ts";
 import type {
   ChatMessageRow,
+  ConnectorApprovalRow,
   LinkRecord,
   PromptMode,
   TelegramStore,
@@ -69,6 +70,9 @@ import {
   readTypedConnectorDecision,
 } from "./connector-approval.ts";
 import { sendApprovedDraft } from "../_shared/mail_approval_send.ts";
+import { runApprovedConnectorWrite, type ApprovedConnectorOutcome } from "../_shared/approved_connector_write.ts";
+import { prepareApprovedPayload } from "../_shared/approved_payload_arguments.ts";
+import { runComposioApprovedWriteTask, type ComposioToolkitKey } from "../_shared/composio.ts";
 
 /**
  * What one answered turn gives back: the words for the chat, and the router's own verdict on the
@@ -94,6 +98,14 @@ export interface HandlerDeps {
   logger?: (line: string) => void;
   /** Runs a task after the response is sent. Edge functions use waitUntil. */
   background?: (task: Promise<void>) => void;
+  /**
+   * Runs a write the person approved on a card, and nothing else.
+   *
+   * Injected so a test can prove the press reaches this with the card's own row and never re-enters
+   * the model. The default is the shared executor: window, payload, validity, claim, write - in that
+   * order, with the single-use claim consumed before anything is sent.
+   */
+  connectorWrite?: (input: { row: ConnectorApprovalRow; userId: string }) => Promise<ApprovedConnectorOutcome>;
 }
 
 const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8" };
@@ -262,6 +274,56 @@ export function createHandler(
       return await sendApprovedDraft(apiKey, userId, draftId);
     },
   });
+  /**
+   * The default way a pressed card runs: the shared executor, with the claim going through the same
+   * service-role RPC the router used, the validity check against the tool the card named, and the
+   * composio write last. Nothing here reads the message text - the row carries what the card showed.
+   */
+  const connectorWrite = deps.connectorWrite ??
+    (async ({ row, userId }: { row: ConnectorApprovalRow; userId: string }): Promise<ApprovedConnectorOutcome> => {
+      const toolkit = row.tool.split(".")[0] as ComposioToolkitKey;
+      return await runApprovedConnectorWrite({
+        row: {
+          requestId: row.requestId,
+          originalText: row.originalText,
+          payload: row.payload,
+          objectRef: row.objectRef,
+          createdAt: row.createdAt,
+        },
+        userId,
+        now,
+        ttlMs: CONNECTOR_APPROVAL_TTL_MS,
+        claim: async (requestId: string, claimUserId: string) => {
+          const { data, error } = await vaultRpc("suly_consume_connector_approval", {
+            p_request_id: requestId,
+            p_user_id: claimUserId,
+          });
+          return !error && data === true;
+        },
+        validate: (payload) => {
+          const prepared = prepareApprovedPayload(row.tool, payload);
+          return prepared.ok ? { ok: true as const } : { ok: false as const, reason: prepared.reason };
+        },
+        execute: async (payload) => {
+          const keyResponse = await fetchImpl(
+            `${config.supabaseUrl.replace(/\/+$/, "")}/rest/v1/rpc/suly_service_get_composio_api_key`,
+            {
+              method: "POST",
+              headers: {
+                apikey: config.serviceRoleKey,
+                Authorization: `Bearer ${config.serviceRoleKey}`,
+                "Content-Type": "application/json",
+              },
+              body: "{}",
+            },
+          );
+          const apiKey = keyResponse.ok ? String((await keyResponse.json()) ?? "") : "";
+          if (!apiKey) throw new Error("composio_not_configured");
+          return await runComposioApprovedWriteTask(apiKey, userId, toolkit, row.tool, payload);
+        },
+      });
+    });
+
   const background = deps.background ?? ((task: Promise<void>) => {
     task.catch((error) =>
       log(`telegram: background task failed: ${(error as Error).message}`)
@@ -1186,7 +1248,7 @@ export function createHandler(
     link: LinkRecord,
     chatId: number,
     telegramUserId: number,
-    row: { requestId: string; userMessageId: string | null; originalText: string; payload: Record<string, unknown> | null; objectRef: string | null; createdAt: string },
+    row: ConnectorApprovalRow,
     decision: "approved" | "denied",
     cardMessageId: number | null,
   ): Promise<void> {
@@ -1202,43 +1264,28 @@ export function createHandler(
       return;
     }
     if (cardMessageId !== null) await telegram.editText(chatId, cardMessageId, "⏳ بنفّذ…", { markdown: false });
-    // The same turn, the same text, the same request id: that is what the router's binding checks, and
-    // the payload it runs is the one stored on the row, not one rebuilt here.
-    const outcome = await answer(link, chatId, telegramUserId, row.originalText, {
-      approval: {
-        requestId: row.requestId,
-        originalText: row.originalText,
-        payload: row.payload,
-        objectRef: row.objectRef,
-      },
-      reuseUserMessageId: row.userMessageId,
-    });
-    await settleConnectorCard(chatId, cardMessageId, outcome);
+    // The press does not go back to the model. The row carries what the card showed - the payload, the
+    // tool, the object - and the shared executor consumes the single-use claim before it writes, so a
+    // second tap, a retry or a replay runs nothing. The text is never re-sent and never re-composed.
+    const outcome = await connectorWrite({ row, userId: link.userId });
+    const words = outcome.ok ? connectorRanWords(outcome.result) : outcome.words;
+    if (cardMessageId !== null) await telegram.editText(chatId, cardMessageId, words, { markdown: false });
+    else await telegram.sendText(chatId, words, { markdown: false });
   }
 
   /**
-   * What the card says once the press has been answered.
+   * What the card says once the write has run.
    *
-   * It reads the router's own statement that the tool step completed - the same connector_status
-   * that decides "executed" in the request record - and not "the call came back". Those were one
-   * branch before: a refused press answered 409, answer() returned nothing, and the card was
-   * stamped "اتنفّذ" for a write that never happened. A non-empty reply is not proof either, since
-   * a refusal can come back 200 with a sentence.
+   * "Done" is claimed only for a result that names the tool it executed. The executor can also come
+   * back saying the provider was not connected, the account was ambiguous, the payload did not fit the
+   * tool, or the write was blocked - each of those is a write that did not happen, and the card says
+   * so rather than the reassuring word.
    */
-  async function settleConnectorCard(
-    chatId: number,
-    cardMessageId: number | null,
-    outcome: AnswerOutcome,
-  ): Promise<void> {
-    // A typed «موافق» has no card of ours to rewrite: the answer itself is what he reads.
-    if (cardMessageId === null) return;
-    const status = outcome?.connectorStatus ?? null;
-    const words = status === "executed"
-      ? CONNECTOR_DONE_WORDS
-      : status === null
-        ? CONNECTOR_UNKNOWN_WORDS
-        : CONNECTOR_NOT_RUN_WORDS;
-    await telegram.editText(chatId, cardMessageId, words, { markdown: false });
+  function connectorRanWords(result: unknown): string {
+    const record = (result ?? {}) as Record<string, unknown>;
+    if (typeof record.toolSlug === "string") return CONNECTOR_DONE_WORDS;
+    if ("unavailable" in record || "refused" in record || "blocked" in record) return CONNECTOR_NOT_RUN_WORDS;
+    return CONNECTOR_UNKNOWN_WORDS;
   }
 
   /**
