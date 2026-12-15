@@ -638,7 +638,7 @@ Deno.test("the log says what failed, not just that something did", async () => {
   const clock = { now: Date.parse("2026-12-15T21:00:00Z") };
   const events: Record<string, unknown>[] = [];
   const { deps } = harness({ totalUnits: 60, clock, capacityAlways: [1] });
-  deps.log = (event: Record<string, unknown>) => events.push(event);
+  (deps as { log?: (event: Record<string, unknown>) => void }).log = (event: Record<string, unknown>) => events.push(event);
   await runDocumentSummaryParts(deps, input());
   const backedOff = events.filter((event) => event.event === "part_backing_off");
   assert(backedOff.length > 0, "the back-off is logged");
