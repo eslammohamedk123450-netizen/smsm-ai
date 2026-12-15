@@ -66,12 +66,18 @@ const EXTRACTION_MAX_TOKENS = 400;
 const ARABIC_LETTER = /[\u0621-\u064A]/;
 
 /**
- * A fact about an Arabic-speaking account is written in Arabic.
+ * A net, not the fix.
  *
- * Measured live on 15 Dec: a turn «فكريني بعد عشر دقايق أشرب مياه» left the row «Set a reminder for
- * the user in 10 minutes to drink water» - English, and a command rather than anything true about
- * him. The instruction already says not to store commands; a model that ignores it is not corrected
- * by the instruction alone, so a memory with no Arabic in it is dropped when the turn was Arabic.
+ * The fix is the instruction: MEMORY_EXTRACTION_SYSTEM says to write the fact in his language, and
+ * that is the reason an Arabic account gets Arabic memories. This catches a judgement that ignored
+ * its instruction. It is not the reason the instruction holds, and it must not be presented as one -
+ * a net that is called a fix means nobody ever asks why the thing it catches keeps happening.
+ *
+ * It is counted, and the count is the signal. Measured live on 15 Dec: one turn «فكريني بعد عشر دقايق
+ * أشرب مياه» left «Set a reminder for the user in 10 minutes to drink water». A handful of these in a
+ * hundred turns means the instruction is working and the net is doing its job. A flood means the
+ * model cannot follow the instruction, and the answer to that is a different model or a different
+ * instruction, never a tighter net.
  */
 function speaksHisLanguage(content: string, message: string): boolean {
   if (!ARABIC_LETTER.test(String(message ?? ""))) return true;
@@ -413,8 +419,14 @@ export async function extractTurnMemories(
     // stored nothing and there was no way to tell whether the model returned [] or a filter dropped
     // it. The raw answer is logged so the next miss is read, not guessed.
     console.log(JSON.stringify({ fn: "memory_judgement", said: raw.slice(0, 400) }));
-    const parsed = parseMemories(raw)
-      .filter((memory) => speaksHisLanguage(memory.content, message))
+    const judged = parseMemories(raw);
+    const inHisLanguage = judged.filter((memory) => speaksHisLanguage(memory.content, message));
+    const droppedByTheNet = judged.length - inHisLanguage.length;
+    if (droppedByTheNet > 0) {
+      // The count, so the net stays a measurement instead of quietly becoming the mechanism.
+      console.log(JSON.stringify({ fn: "memory_judgement", net: "language", dropped: droppedByTheNet }));
+    }
+    const parsed = inHisLanguage
       .filter((memory) => anchoredIn(message, memory.content))
       .filter((memory) => !restatesTheTurn(message, memory.content))
       .filter((memory) => !cameFromTheBlock(input.knownText, memory.content));
