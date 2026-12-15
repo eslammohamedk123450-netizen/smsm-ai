@@ -5,6 +5,7 @@ import { readBrainTaskPayload } from "../_shared/brain_task_payload.ts";
 import { settleTerminalAgentTaskUsage, type AgentSettlementClient, type TerminalAgentTaskStatus } from "../_shared/agent_usage_settlement.ts";
 import { runChatWorkJob } from "../_shared/chat_work_job.ts";
 import { buildUserTaskPrompt, readUserTaskPayload, taskReportSummary } from "../_shared/user_task_prompt.ts";
+import { runDirectTurn } from "../_shared/direct_turn.ts";
 import { deliverMessage, deliverTaskReport, type TelegramDeliveryClient } from "../_shared/telegram_delivery.ts";
 import {
   buildAlertText,
@@ -383,6 +384,19 @@ async function askForMailHelp(
   const ask = rule.action === "draft"
     ? "اكتب مسودة رد قصيرة على الإيميل ده بالمصري، جاهزة للمراجعة. اكتب المسودة بس، من غير شرح."
     : "لخّص الإيميل ده في سطرين بالمصري: مين بيقول إيه، وإيه المطلوب مني.";
+  const words = `${ask}\n\nمن: ${message.from}\nالموضوع: ${message.subject}\n\n${message.snippet}`;
+
+  // The direct path first. A summary or a draft is writing, and writing is what the new path does,
+  // so this surface reaches the same file the chat door reaches instead of the router.
+  // The router call below survives only as the migration's fallback, for the asks the direct path
+  // still refuses - a draft's «اكتب» is a work marker today, and the owner is removing that filter.
+  const direct = await runDirectTurn(
+    { supabaseUrl: ctx.supabaseUrl, serviceRoleKey: ctx.serviceRoleKey },
+    { userId, conversationId: null, message: words },
+  );
+  if (direct.kind === "answered") return direct.text.slice(0, 1500);
+  if (direct.kind === "failed") return null;
+
   try {
     const session = await ctx.sessions.forUser(userId, null);
     const response = await fetch(`${ctx.supabaseUrl}/functions/v1/ai-router`, {
@@ -395,10 +409,7 @@ async function askForMailHelp(
       },
       body: JSON.stringify({
         request_id: crypto.randomUUID(),
-        messages: [{
-          role: "user",
-          content: `${ask}\n\nمن: ${message.from}\nالموضوع: ${message.subject}\n\n${message.snippet}`,
-        }],
+        messages: [{ role: "user", content: words }],
         routing_mode: "auto",
         model_profile_key: "auto",
         execution_mode: "auto",
