@@ -231,6 +231,12 @@ export async function* readOpenAiResponse(
   response: Response,
   onUsage: ProviderUsageReporter,
   onFinishReason?: (reason: string) => void,
+  /**
+   * Every parsed payload, before it is turned into text. A stage that is offered native tools reads
+   * its call out of this channel: the text extractor drops tool_calls, because a tool call is not
+   * text, and dropping it silently is what made a chosen tool look like an empty answer.
+   */
+  onPayload?: (payload: unknown) => void,
 ): AsyncGenerator<string> {
   const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
   if (!response.body) return;
@@ -248,6 +254,7 @@ export async function* readOpenAiResponse(
     }
     const providerError = extractProviderError(payload);
     if (providerError) throw new Error(`provider_error: ${providerError}`);
+    onPayload?.(payload);
     const root = asRecord(payload);
     const choices = Array.isArray(root.choices) ? root.choices : [];
     const finishReason = asRecord(choices[0]).finish_reason;
@@ -280,7 +287,15 @@ export async function* readOpenAiResponse(
       for (const rawLine of lines) {
         const line = rawLine.trimEnd();
         if (!line.startsWith("data:")) continue;
-        const frame = parseSseFrame(line.slice(5).trim(), onUsage, reportFinishReason);
+        const frameData = line.slice(5).trim();
+        if (onPayload && frameData && frameData !== "[DONE]") {
+          try {
+            onPayload(JSON.parse(frameData));
+          } catch {
+            // A keep-alive or a partial frame is not a payload; the text path already ignores both.
+          }
+        }
+        const frame = parseSseFrame(frameData, onUsage, reportFinishReason);
         if (frame.text) yield frame.text;
         if (frame.done) {
           sawDoneMarker = true;
@@ -293,7 +308,15 @@ export async function* readOpenAiResponse(
 
     const finalLine = buffer.trimEnd();
     if (finalLine.startsWith("data:")) {
-      const frame = parseSseFrame(finalLine.slice(5).trim(), onUsage, reportFinishReason);
+      const finalData = finalLine.slice(5).trim();
+      if (onPayload && finalData && finalData !== "[DONE]") {
+        try {
+          onPayload(JSON.parse(finalData));
+        } catch {
+          // Same as above: not a payload.
+        }
+      }
+      const frame = parseSseFrame(finalData, onUsage, reportFinishReason);
       if (frame.text) yield frame.text;
       if (frame.done) sawDoneMarker = true;
     }

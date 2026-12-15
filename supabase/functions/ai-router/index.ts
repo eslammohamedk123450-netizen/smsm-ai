@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { classifyProviderAttemptFailure, formatSseDataEvent, formatSseKeepAlive, partialStreamChars, providerStreamTimeoutMs, readOpenAiResponse, shouldRetryIncompleteStream } from "./openai_compat_stream.ts";
+import { ToolCallAccumulator, decisionFromNativeCall, nativeToolRequest } from "./agent/native_tools.ts";
 import { corsHeadersForRequest } from "../_shared/cors.ts";
 import { buildAgentUsageLedgerRecord } from "./agent_usage_ledger.ts";
 import { persistAssistantText } from "./agent/assistant_message_store.ts";
@@ -79,7 +80,7 @@ import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } fro
 import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey, spreadToNextKey } from "./agent/provider_keys.ts";
 import { maxTokensForModel, REVIEWER_BUDGET } from "./agent/reasoning_budget.ts";
 import { AGENT_DECISION_SCHEMA, isStructuredOutputRejection, responseFormatFor, REVIEW_VERDICT_SCHEMA, structuredOutputModes, type ResponseSchema, type StructuredMode } from "./agent/structured_output.ts";
-import { buildPlannerSystemPrompt, foldPlannerNotes, matchedTools, plannerConversation } from "./agent/planner_prompt.ts";
+import { buildPlannerSystemPrompt, foldPlannerNotes, plannerConversation } from "./agent/planner_prompt.ts";
 import { evaluateUserBudget } from "./agent/user_request_budget.ts";
 import { resolveRoutingMode } from "./agent/routing_mode.ts";
 import { STAGED_TURN_ERROR, stagedLoopEnabled, stagedRequestOutcome, type StagedTurnStatus } from "./agent/staged_flag.ts";
@@ -304,10 +305,20 @@ type Candidate = {
   jsonMode?: boolean;
   /** The shape this stage's reply must have, sent to the provider with the request. */
   responseSchema?: ResponseSchema;
+  /**
+   * The tools this stage is offered in the provider's own format.
+   *
+   * Present means the stage speaks native tool calling: the request carries the definitions, the
+   * provider fills the arguments, and the reply's tool_calls become the decision. Absent means the
+   * old path, unchanged.
+   */
+  nativeTools?: AgentTool[];
 };
 type ReadyCandidate = Candidate & {
   controller: AbortController;
   iterator: AsyncGenerator<string>;
+  /** Reassembled from the stream while it is drained. Only set when the stage was offered tools. */
+  nativeCalls?: ToolCallAccumulator;
   firstChunk: string;
   startedAtMs: number;
   firstChunkAtMs: number;
@@ -518,6 +529,11 @@ async function openCandidateOnce(candidate: Candidate, controller: AbortControll
   try {
     const requestBody = (mode: StructuredMode, noTools = false) => {
       const responseFormat = responseFormatFor(mode, candidate.responseSchema);
+      // A stage offered native tools asks for the call in the provider's format, not for a JSON
+      // object of our own. The two are not sent together: a provider that accepts one and refuses
+      // the other turns a capability into a 400, and the tool call is the stricter of the two
+      // anyway - the arguments cannot be returned without matching the schema.
+      const tools = candidate.nativeTools && candidate.nativeTools.length > 0 ? nativeToolRequest(candidate.nativeTools) : null;
       return JSON.stringify({
       model: candidate.model.model_identifier,
       messages: outgoingMessages,
@@ -528,7 +544,8 @@ async function openCandidateOnce(candidate: Candidate, controller: AbortControll
       // A machine-parsed call asks the provider for the shape instead of trusting the prompt.
       // The prompt alone was not enough: a model that writes a sentence before the object used to
       // cost the whole turn, twice, because the repair goes to the same model.
-      ...(responseFormat ? { response_format: responseFormat } : {}),
+      ...(responseFormat && !tools ? { response_format: responseFormat } : {}),
+      ...(tools ? tools : {}),
       // Nothing in this router offers a tool to a model over the wire, so the only lever left when a
       // serving stack refuses its model's own tool call is to state the empty surface out loud.
       ...(noTools ? noToolsBody() : {}),
@@ -580,6 +597,9 @@ async function openCandidateOnce(candidate: Candidate, controller: AbortControll
       throw new Error(`provider_http_${response?.status ?? 0}${body ? `: ${body.slice(0, 300)}` : ""}${structuredMode === "none" ? "" : ` (asked for ${structuredMode})`}`);
     }
     let readyCandidate: ReadyCandidate | null = null;
+    // Only a stage that was offered tools collects them: for every other stage the payload channel
+    // is unused, so nothing about the existing path changes.
+    const nativeCalls = candidate.nativeTools && candidate.nativeTools.length > 0 ? new ToolCallAccumulator() : null;
     const iterator = readOpenAiResponse(response, (inputTokens, outputTokens, providerCostEgp, reasoningTokens) => {
       if (inputTokens !== null) candidate.inputTokens = inputTokens;
       if (outputTokens !== null) candidate.outputTokens = outputTokens;
@@ -598,13 +618,14 @@ async function openCandidateOnce(candidate: Candidate, controller: AbortControll
     }, (reason) => {
       candidate.finishReason = reason;
       if (readyCandidate) readyCandidate.finishReason = reason;
-    });
+    }, nativeCalls ? (payload) => nativeCalls.push(payload) : undefined);
     const first = await iterator.next();
     if (first.done || !first.value) throw new Error("provider returned no text");
     readyCandidate = {
       ...candidate,
       controller,
       iterator,
+      nativeCalls: nativeCalls ?? undefined,
       firstChunk: first.value,
       startedAtMs,
       firstChunkAtMs: Date.now(),
@@ -4089,9 +4110,21 @@ async function handleRequest(req: Request): Promise<Response> {
       // 3,245 for gpt-oss-120b on a search request, 3,621 / 3,654 on a document request,
       // against a per-request input ceiling of 7,000 and a previous prompt of 67,677 bytes
       // that was refused with 413 on every tool-using turn.
-      const plannerSystem = buildPlannerSystemPrompt(policyTools, {
-        schemaTools: matchedTools(latestUserMessage, policyTools.filter((tool) => tool.available !== false), 10),
-      });
+      // The surface the planner is offered in the provider's own format: the capability door, plus
+      // the families the door has already opened this turn. Never the whole catalog - 195 tools as
+      // real definitions are 125,341 bytes against a 7,000-token input ceiling - and never a word
+      // list deciding what is on it. The door is the entry point, and the model walks through it.
+      //
+      // The text list in the prompt is built from the same surface, so the names the prompt shows
+      // and the functions the provider validates are the same set. A tool the model can see but not
+      // call is the failure this replaces, in the other direction.
+      const nativePlannerSurface: AgentTool[] = (() => {
+        const wanted = new Set<string>([CAPABILITY_DOOR_TOOL, ...doorToolsFor(routeDecision).map((tool) => tool.name)]);
+        const carried = policyTools.filter((tool) => tool.available !== false && wanted.has(tool.name));
+        // A gate that closed even the door would leave the step with no way to ask for anything.
+        return carried.some((tool) => tool.name === CAPABILITY_DOOR_TOOL) ? carried : [capabilityDoorTool(), ...carried];
+      })();
+      const plannerSystem = buildPlannerSystemPrompt(nativePlannerSurface, {});
       // Everything that varies with the step, in one message at the end.
       const plannerStepNote = [
         ...(step > 0
@@ -4174,9 +4207,17 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         usageStepKey: `agent-loop-planner-${step}`,
         usageAttemptNo: Math.max(1, plannerAttemptCount),
         requestMessages,
+        // The line to flip when the twelve laws land and the persona block is cheap enough to carry
+        // on every call: a short answer the planner writes itself should sound like her, not like a
+        // planner. Off today because the block is about sixty bullets.
         personaEnabled: false,
-        jsonMode: true,
-        responseSchema: AGENT_DECISION_SCHEMA,
+        // No JSON decision format any more: the call arrives as the provider's own tool call, with
+        // the arguments validated against the schema we sent. Asking for a JSON object at the same
+        // time would be two formats for one answer, and a provider that accepts only one of them
+        // turns that into a 400.
+        jsonMode: false,
+        responseSchema: undefined,
+        nativeTools: nativePlannerSurface,
         temperature: 0.1,
         // A reasoning model spends output tokens thinking before it answers, and that
         // thinking counts against this budget. Measured: the same prompt scored 0/4 at
@@ -4205,6 +4246,49 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           plannerInputTokens += ready.inputTokens > 0 ? ready.inputTokens : estimateTokens(requestMessages.map((message) => typeof message.content === "string" ? message.content : JSON.stringify(message.content)).join("\n"));
           plannerOutputTokens += ready.outputTokens > 0 ? ready.outputTokens : estimateTokens(collected.content);
           if (await checkAgentCancellation()) throw new Error("agent_cancelled");
+          // The native path: the provider asked for a tool, so the call is already a call and the
+          // arguments were validated against the schema we sent. Nothing is parsed out of the
+          // model's prose, and there is no JSON decision to repair.
+          if (ready.nativeCalls) {
+            const calls = ready.nativeCalls.calls();
+            if (calls.length > 0) {
+              const nativeDecision = decisionFromNativeCall(calls[0]);
+              if (!nativeDecision) {
+                // Arguments that are not a JSON object are the model's slip, not ours to patch up:
+                // the next attempt gets a note naming the tool and the fields it declares.
+                const spec = policyTools.find((tool) => tool.name === calls[0].name);
+                const fields = spec && spec.inputSchema && Array.isArray((spec.inputSchema as { required?: string[] }).required)
+                  ? ((spec.inputSchema as { required?: string[] }).required ?? []).join(", ")
+                  : "";
+                plannerCorrections.push(`The arguments you sent to ${calls[0].name} were not valid JSON${fields ? `; it requires: ${fields}` : ""}. Call it again with every required field filled from the person's message.`);
+                plannerFailureDetail = `native_arguments_unparsed: ${safeOperationalSummary(calls[0].arguments, 200)}`;
+                await recordAttempt(ready, "error", Date.now() - ready.startedAtMs, "native_arguments_unparsed", "The provider returned a tool call whose arguments were not a JSON object.");
+                continue;
+              }
+              // A response that carries text and a call is a call. The text is a preamble ("تمام،
+              // هدور") and shipping it as the answer is the failure this change exists to end.
+              const preamble = String(collected.content ?? "").trim();
+              await recordAttempt(
+                ready,
+                "success",
+                Date.now() - ready.startedAtMs,
+                preamble ? "native_call_with_preamble" : "native_call",
+                preamble ? `The provider called ${nativeDecision.tool} after writing a preamble; the call is the decision and the preamble is not shipped.` : undefined,
+              );
+              return nativeDecision;
+            }
+            // No call, and the stage was offered tools: what came back is the answer, in the
+            // model's own words. This is the common case, not the edge - a greeting, a question
+            // that needs no tool, a turn that already has its result in the conversation.
+            const nativeAnswer = String(collected.content ?? "").trim();
+            if (nativeAnswer) {
+              await recordAttempt(ready, "success", Date.now() - ready.startedAtMs, "native_prose_answer", "The planner answered without calling a tool; accepted as the answer.");
+              return { action: "respond" as const, answer: nativeAnswer };
+            }
+            plannerFailureDetail = "native_empty_response";
+            await recordAttempt(ready, "error", Date.now() - ready.startedAtMs, "native_empty_response", "The planner returned neither a tool call nor text.");
+            continue;
+          }
           const decision = parseAgentDecision(collected.content);
           if (decision) {
             const genericConnectorRefusal = (connectorReadCompleted || connectorWriteCompleted)
