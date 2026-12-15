@@ -14,7 +14,7 @@ import type { SessionProvider } from "./session.ts";
 import type { ChatMessageRow } from "./store.ts";
 import type { FetchLike } from "./telegram_api.ts";
 import { askMinimalChat, MINIMAL_CHAT_FAILURE_SENTENCE } from "./minimal_chat.ts";
-import { documentEnvelope } from "../_shared/document_store.ts";
+import { documentEnvelope, documentFactLine } from "../_shared/document_store.ts";
 
 export type AgentFailureCode =
   | "auth"
@@ -86,7 +86,14 @@ export type AgentAnswer =
  */
 export type AgentMedia =
   | { kind: "photo"; dataUrl: string; mimeType: string }
-  | { kind: "document"; name: string; text: string };
+  | {
+    kind: "document";
+    name: string;
+    /** What was read from it, which is empty for a scan or a file that would not open. */
+    text: string;
+    /** Why there is no text, when there is none: the reader's own verdict, never a sentence. */
+    reason?: string | null;
+  };
 
 export interface AgentInput {
   userId: string;
@@ -200,7 +207,12 @@ export function photoUnreadable(): AgentAnswer {
  */
 export function routerMessage(input: AgentInput): string {
   if (input.media?.kind === "document") {
-    const body = documentEnvelope(input.media.name, input.media.text);
+    const text = input.media.text.trim();
+    // A file with no text travels as its facts, never as an empty envelope: an empty envelope is a
+    // file the router writes down as nothing, and the model then answers about a file it never saw.
+    const body = text
+      ? documentEnvelope(input.media.name, input.media.text)
+      : documentFactLine(input.media.name, input.media.reason);
     return input.message.trim() ? `${input.message}\n\n${body}` : body;
   }
   return input.message;

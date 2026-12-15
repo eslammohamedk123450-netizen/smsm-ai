@@ -837,7 +837,7 @@ export function createHandler(
 
   async function describeAttachment(
     attachment: NonNullable<ParsedUpdate["attachment"]>,
-  ): Promise<{ message: string; text: string | null } | null> {
+  ): Promise<{ message: string; text: string | null; reason: string | null } | null> {
     if (attachment.kind !== "document") return null;
     if (attachment.fileSize > TELEGRAM_MAX_INBOUND_FILE_BYTES) return null;
     const name = attachment.fileName ?? "ملف";
@@ -847,7 +847,7 @@ export function createHandler(
       const pdfDownload = await telegram.downloadFile(attachment.fileId);
       if (!pdfDownload.ok) {
         log(`telegram: pdf download failed: ${pdfDownload.error}`);
-        return { message: `[ملف PDF ما اتنزّلش: ${name}] ${pdfDownload.error}`, text: null };
+        return { message: `[ملف PDF ما اتنزّلش: ${name}] ${pdfDownload.error}`, text: null, reason: "unreadable" };
       }
       // Two readers, in order: pdfjs, then the dependency-free one. The first that returns text wins.
       let text: string | null = null;
@@ -855,32 +855,35 @@ export function createHandler(
         // A copy, because pdfjs transfers the buffer it is handed: the fallback below would then be
         // reading a detached ArrayBuffer and throw instead of falling back.
         const extracted = await extractPdfText(new Uint8Array(pdfDownload.file.bytes), PDF_TEXT_LIMIT);
+        log(`telegram: pdf ${name}: pdfjs returned ${extracted.trim().length} chars`);
         if (extracted.trim().length > 0) text = extracted;
       } catch (error) {
         log(`telegram: pdfjs could not read the file: ${error instanceof Error ? error.message : String(error)}`);
       }
       if (!text) {
         const outcome = await readPdfText(pdfDownload.file.bytes);
+        log(`telegram: pdf ${name}: fallback reader ${outcome.kind}`);
         if (outcome.kind === "text") text = outcome.text;
-        else return { message: pdfMessageFor(name, outcome), text: null };
+        else return { message: pdfMessageFor(name, outcome), text: null, reason: outcome.kind };
       }
-      return { message: `[محتوى الملف: ${name}]\n${text}`, text };
+      return { message: `[محتوى الملف: ${name}]\n${text}`, text, reason: null };
     }
     if (!isTextLikeFile(attachment.mimeType, attachment.fileName)) return null;
     const download = await telegram.downloadFile(attachment.fileId);
     if (!download.ok) {
       log(`telegram: document download failed: ${download.error}`);
-      return null;
+      return { message: "", text: null, reason: "unreadable" };
     }
     const text = new TextDecoder("utf-8", { fatal: false })
       .decode(download.file.bytes)
       .replace(/\u0000/g, "")
       .trim();
-    if (!text) return null;
+    log(`telegram: file ${attachment.fileName ?? "ملف"}: ${text.length} chars`);
+    if (!text) return { message: "", text: null, reason: "empty" };
     // Named apart from the `name` above: both are in this function's scope, and the duplicate made the
     // module fail to load rather than fail a test. Found by deno check, not by the suite.
     const textName = attachment.fileName ?? "ملف";
-    return { message: `[محتوى الملف: ${textName}]\n${text.slice(0, MAX_EXTRACTED_CHARS)}`, text };
+    return { message: `[محتوى الملف: ${textName}]\n${text.slice(0, MAX_EXTRACTED_CHARS)}`, text, reason: null };
   }
 
   async function handleCommand(
@@ -1066,32 +1069,29 @@ export function createHandler(
       return;
     }
     // A file she keeps. The text travels in the envelope so the router can write its parts down; what
-    // reaches the model is the router's business, and it is a reference, not the file. A file with no
-    // text of its own (a scan, a PDF that would not open) still says its own sentence, unchanged.
+    // reaches the model is the router's business, and it is a reference, not the file.
+    //
+    // A file with no text of its own is not the end of the turn either: it reaches the model as the
+    // facts - its name, that nothing was read from it, and the reader's verdict - and she says it in
+    // her own words. No sentence of ours is written for her, and no empty envelope is ever sent.
     const DOCUMENT_ENVELOPE_LIMIT = 12000;
+    const name = attachment.fileName ?? "ملف";
     const documentText = described.text?.trim() ?? "";
-    if (documentText) {
-      // The text is the file, and it travels beside his words rather than inside them: the direct path
-      // reads it from here, and the router path turns it back into the envelope it has always read, so
-      // a turn that still needs the router sees exactly what it saw before.
-      const name = attachment.fileName ?? "ملف";
-      await withTyping(
-        chatId,
-        () =>
-          answer(link, chatId, update.telegramUserId as number, update.text?.trim() || "الملف ده", {
-            media: { kind: "document", name, text: documentText.slice(0, DOCUMENT_ENVELOPE_LIMIT) },
-            storedText: update.text?.trim() || `[ملف: ${name}]`,
-          }),
-      );
-      return;
-    }
-    // No text of its own: a scan, or a PDF neither reader could open. Its own sentence travels as the
-    // message, unchanged, and the turn is answered the way it was before this field existed.
-    const body = described.message;
-    const message = update.text ? `${update.text}\n\n${body}` : body;
+    log(
+      `telegram: ${name}: ${documentText.length} chars${documentText ? "" : `, no text (${described.reason ?? "unknown"})`}`,
+    );
     await withTyping(
       chatId,
-      () => answer(link, chatId, update.telegramUserId as number, message),
+      () =>
+        answer(link, chatId, update.telegramUserId as number, update.text?.trim() || `[ملف: ${name}]`, {
+          media: {
+            kind: "document",
+            name,
+            text: documentText.slice(0, DOCUMENT_ENVELOPE_LIMIT),
+            reason: documentText ? null : described.reason ?? null,
+          },
+          storedText: update.text?.trim() || `[ملف: ${name}]`,
+        }),
     );
   }
 

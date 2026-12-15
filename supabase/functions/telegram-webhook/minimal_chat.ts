@@ -20,7 +20,7 @@
 import type { AgentAnswer, AgentDeps, AgentInput } from "./agent.ts";
 import type { FetchLike } from "./telegram_api.ts";
 import { fingerprintAiRequest } from "../_shared/ai_request_idempotency.ts";
-import { documentEnvelope } from "../_shared/document_store.ts";
+import { documentEnvelope, documentFactLine } from "../_shared/document_store.ts";
 import { keepAlive, memoryBlockForTurn, memoryStore, rememberThisTurn } from "./minimal_memory.ts";
 import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
 import { carriesLink, firstLink, pageNote, type PageReading } from "./link_turn.ts";
@@ -151,6 +151,7 @@ function systemContentFor(memoryBlock?: string | null): string {
   return block ? `${MINIMAL_CHAT_PERSONA}\n\n${block}` : MINIMAL_CHAT_PERSONA;
 }
 
+
 /**
  * What the model receives as his turn.
  *
@@ -162,9 +163,15 @@ function systemContentFor(memoryBlock?: string | null): string {
 export function userContentFor(input: AgentInput): string | MinimalChatPart[] {
   const words = input.message.trim();
   if (input.media?.kind === "document") {
-    // The same envelope the router path is given, so a file read on either path reads the same thing.
-    const body = documentEnvelope(input.media.name, input.media.text);
-    return words ? `${words}\n\n${body}` : body;
+    const text = input.media.text.trim();
+    if (text) {
+      // The same envelope the router path is given, so a file read on either path reads the same thing.
+      const body = documentEnvelope(input.media.name, input.media.text);
+      return words ? `${words}\n\n${body}` : body;
+    }
+    // No text came out of it. She is given the facts and speaks for herself: the file's name, that
+    // nothing was read from it, and the reader's verdict. No sentence of ours is written for her.
+    return documentFactLine(input.media.name, input.media.reason);
   }
   if (input.media?.kind === "photo") {
     return [
@@ -572,22 +579,19 @@ export async function askMinimalChat(
   if (!resolved) return { kind: "not_applicable" };
   // The model decides whether this turn needs a tool. No word list, no length rule.
   //
-  // Two facts about a turn carrying something he sent are added to that question, because the
-  // classifier cannot see them and would answer from his words alone. A picture is not a request
-  // for a tool: no other path can look at one, so a picture turn is never handed to the router. A
-  // file's text is already read and in hand here, so a question about it is conversation; a request
-  // to do something with it (send it, book from it) is still a tool call and still the router's.
-  const classifierMessage = input.media?.kind === "document"
-    ? `${input.message}\n\n[ملف مرفق: ${input.media.name} — محتواه متقرأ وجاهز هنا]`
-    : input.message;
+  // Except when the turn carries something he sent: a file's text or a picture is in hand here and
+  // nowhere else, so there is nothing for a classifier to decide. A turn whose only content is a file
+  // has nothing to classify at all, and asking anyway is how his book went to a path that could not
+  // see it.
+  //
   // The account's memory is read beside the routing question, not after it: one Postgres call that
   // overlaps a provider call instead of adding to the turn's wait. A read that fails is a turn
   // without memory, never a turn without an answer.
   const store = memoryStore(deps.config.supabaseUrl, deps.config.serviceRoleKey, fetchImpl);
   const [needsTools, memoryBlock] = await Promise.all([
-    input.media?.kind === "photo"
+    input.media
       ? Promise.resolve(false)
-      : turnNeedsTools(fetchImpl, resolved.endpoint, resolved.key, classifierMessage),
+      : turnNeedsTools(fetchImpl, resolved.endpoint, resolved.key, input.message),
     memoryBlockForTurn(store, {
       userId: input.userId,
       message: input.message,

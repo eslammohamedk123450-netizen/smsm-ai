@@ -57,6 +57,7 @@ function makeHarness(options: {
     { ok: true; result: unknown } | { ok: false; reason: ApprovedWriteRefusal; words: string }
   >;
 
+
   /**
    * A provider key for the direct chat path. With it the harness answers that path, so a test can
    * read the exact body the model was sent and prove a turn never went to the router.
@@ -777,10 +778,9 @@ Deno.test("a text document is read and answered on the direct path, with the rou
   }));
 
   assertEquals(harness.routerCalls.length, 0);
-  // The classifier is asked, and told the file is already read here, so a question about it is
-  // conversation. Without that fact it reads «قراءة ملف» in its own instructions and sends it away.
-  const asked = String((harness.classifierBodies.at(-1)!.messages as { content: string }[]).at(-1)!.content);
-  assertIncludes(asked, "محتواه متقرأ");
+  // A file turn never asks the classifier: the file is in hand here and nowhere else, and asking a
+  // model whether a file needs a tool is how his book went to a path that could not see it.
+  assertEquals(harness.classifierBodies.length, 0);
   const messages = harness.minimalChatBodies.at(-1)!.messages as {
     role: string;
     content: unknown;
@@ -794,6 +794,45 @@ Deno.test("a text document is read and answered on the direct path, with the rou
   assertIncludes(harness.telegram.lastText, "ده ردها المباشر");
   // The thread keeps the file he sent, not the phrase handed to the model.
   assertEquals(await harness.storedUserMessages(), ["[ملف: notes.md]"]);
+});
+
+Deno.test("a file with no text in it reaches the model as facts, and she says it herself", async () => {
+  // A PDF with a page and no text layer: the shape of a scanned book. Both readers return nothing.
+  // Before this, the file's marker was handed to the model as the message and the model answered a
+  // file it could not see by telling him the file did not exist.
+  const harness = makeHarness({ minimalChatKey: "mk" });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  const scanned = new TextEncoder().encode(
+    "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n" +
+      "2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n" +
+      "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\n" +
+      "trailer<</Root 1 0 R>>\n%%EOF\n",
+  );
+  harness.telegram.downloads.set("scan-1", scanned);
+  await harness.webhook(telegramUpdate({
+    updateId: 84,
+    chatId: CHAT_ID,
+    userId: TELEGRAM_USER_ID,
+    document: {
+      fileId: "scan-1",
+      fileName: "كتاب إدارة الأعمال.pdf",
+      mimeType: "application/pdf",
+      fileSize: 400,
+    },
+  }));
+
+  // It reaches the model, with the facts and never with an empty envelope. No classifier, no router.
+  assertEquals(harness.routerCalls.length, 0);
+  assertEquals(harness.classifierBodies.length, 0);
+  const body = harness.minimalChatBodies.at(-1)!;
+  const sent = String((body.messages as { content: unknown }[]).at(-1)!.content);
+  assertIncludes(sent, "كتاب إدارة الأعمال.pdf");
+  assertIncludes(sent, "0 حرف");
+  assertNotIncludes(sent, "<<solina-file");
+  // And the words he reads are hers, not a sentence of ours.
+  assertIncludes(harness.telegram.lastText, "ده ردها المباشر");
+  assertNotIncludes(harness.telegram.lastText, "مش قادرة أقرا");
 });
 
 Deno.test("a photo is refused in plain words rather than silently dropped", async () => {

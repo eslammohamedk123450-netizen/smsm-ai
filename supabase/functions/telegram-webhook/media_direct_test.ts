@@ -87,3 +87,18 @@ Deno.test("the turns that were never the direct path's still are not, media or n
   assertEquals(isDirectPathEligible(input({ message: "شوف دي", voiceTurn: true, media })), false);
   assertEquals(isDirectPathEligible(input({ message: "شوف دي", executionMode: "agent", media })), false);
 });
+
+Deno.test("a file with no text travels as its facts, never as an empty envelope", () => {
+  const turn = input({
+    message: "",
+    media: { kind: "document", name: "كتاب إدارة الأعمال.pdf", text: "", reason: "no_text_layer" },
+  });
+  assertEquals(isDirectPathEligible(turn), true);
+  const content = userContentFor(turn);
+  assert(typeof content === "string");
+  assert(content.includes("كتاب إدارة الأعمال.pdf"), content);
+  assert(content.includes("0 حرف"), content);
+  assert(!content.includes("<<solina-file"), content);
+  // And the router path is handed the same facts, not an empty envelope it would write down as nothing.
+  assertEquals(routerMessage(turn), content);
+});

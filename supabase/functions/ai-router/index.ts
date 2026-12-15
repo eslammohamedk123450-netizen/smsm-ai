@@ -1663,6 +1663,11 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
           const answer = await answerFromDocument(supabase, { userId: user.id, documentId: stored.id, question: pendingDocument.stripped });
           if (answer.found) documentBlock = `${documentBlock}\n\n${answer.text}`;
         }
+      } else {
+        // The file arrived and could not be written down. Saying so is the difference between "I
+        // could not read your file" and the model inventing that he never sent one.
+        console.error("Could not store the document for this turn:", pendingDocument.name);
+        documentBlock = `[الملف «${pendingDocument.name}» وصل بس مش قادرة أفتحه أو أقراه.] لو محتاجه، قوللي إيه اللي فيه وأنا أشتغل عليه.`;
       }
     } else {
       // A question about a file that is already in the conversation. The newest handle wins: a person

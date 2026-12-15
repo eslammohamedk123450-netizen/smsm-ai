@@ -36,6 +36,23 @@ export function documentEnvelope(name: string, text: string): string {
   return `<<solina-file name="${safeName}">>\n${String(text ?? "").trim()}\n${CLOSE}`;
 }
 
+/**
+ * The facts about a file that carried no text: its name, that nothing was read from it, and why.
+ *
+ * It is data handed to the model, not a reply. She reads the name and the verdict and says it in her
+ * own words, which is the difference between a person answering and a string answering.
+ */
+export function documentFactLine(name: string, reason?: string | null): string {
+  const why = reason === "no_text_layer"
+    ? "الملف صور من غير طبقة نص"
+    : reason === "unreadable"
+    ? "الملف ما اتفتحش"
+    : reason === "empty"
+    ? "الملف فاضي"
+    : "مفيش كلام اتقرأ منه";
+  return `[ملف: ${String(name ?? "ملف").trim() || "ملف"} — اتقرأ 0 حرف، ${why}]`;
+}
+
 export interface ReadEnvelope {
   name: string;
   text: string;
