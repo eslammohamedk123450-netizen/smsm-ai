@@ -72,11 +72,17 @@ function fakeTurn(options: {
       return Promise.resolve(json("memory-1"));
     }
     if (url.includes("/rpc/suly_lane_models")) {
-      return Promise.resolve(json([32]));
+      // Two lanes, two answers: chat is luna, the judgement is the lite model. A judgement that
+      // borrowed the chat model would still pass a test that answered both lanes the same way.
+      const lane = body.includes("judgement") ? [3] : [32];
+      return Promise.resolve(json(lane));
     }
     if (url.includes("/rest/v1/ai_models")) {
       return Promise.resolve(
-        json([{ id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna" }]),
+        json([
+          { id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna" },
+          { id: 3, provider_id: 2, model_identifier: "gemini-3.5-flash-lite", name: "Gemini 3.5 Flash Lite" },
+        ]),
       );
     }
     if (url.includes("suly_service_get_active_provider_key")) {
@@ -185,6 +191,25 @@ Deno.test("what her judgement keeps is written to the account after the answer",
   assert(write.body.includes("طنطا"), write.body);
   assert(write.body.includes('"p_source_ref":"c1"'), write.body);
   assert(write.body.includes('"p_surface":"telegram"'), write.body);
+});
+
+Deno.test("the judgement runs on the judgement lane, never on the model that talked to him", async () => {
+  const { deps, calls } = fakeTurn({
+    extraction: JSON.stringify({ memories: [{ content: "هو ساكن في طنطا", kind: "fact", importance: 5 }] }),
+  });
+  const answer = await askMinimalChat(deps, input({ message: "أنا ساكن في طنطا" }), { surface: "telegram" });
+  assert(answer.kind === "answered");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const judgement = calls.filter((call) => call.body.includes("اقري رسالة صاحب الحساب"));
+  assert(judgement.length === 1, `the judgement ran ${judgement.length} times`);
+  const body = JSON.parse(judgement[0].body) as { model?: string };
+  assertEquals(body.model, "gemini-3.5-flash-lite", "the judgement borrowed the chat model");
+  // And the answer itself still came from the chat lane.
+  const chatCall = calls.find((call) =>
+    call.url.endsWith("/chat/completions") && !call.body.includes("اقري رسالة صاحب الحساب")
+  );
+  assert(chatCall, "the chat lane was never asked");
+  assertEquals(JSON.parse(chatCall.body).model, "gpt-6-luna");
 });
 
 Deno.test("a greeting teaches nothing, so nothing is written", async () => {
@@ -298,11 +323,17 @@ Deno.test("an extraction that fails writes nothing and leaves the answer alone",
       return Promise.resolve(json([]));
     }
     if (url.includes("/rpc/suly_lane_models")) {
-      return Promise.resolve(json([32]));
+      // Two lanes, two answers: chat is luna, the judgement is the lite model. A judgement that
+      // borrowed the chat model would still pass a test that answered both lanes the same way.
+      const lane = body.includes("judgement") ? [3] : [32];
+      return Promise.resolve(json(lane));
     }
     if (url.includes("/rest/v1/ai_models")) {
       return Promise.resolve(
-        json([{ id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna" }]),
+        json([
+          { id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna" },
+          { id: 3, provider_id: 2, model_identifier: "gemini-3.5-flash-lite", name: "Gemini 3.5 Flash Lite" },
+        ]),
       );
     }
     if (url.includes("suly_service_get_active_provider_key")) {
@@ -321,14 +352,17 @@ Deno.test("an extraction that fails writes nothing and leaves the answer alone",
   assert(!calls.some((call) => call.url.includes("/rpc/suly_memory_write")), "nothing written");
 });
 
-Deno.test("the extraction is asked with the same model, no tools, and a ceiling", async () => {
+Deno.test("the extraction is asked on the judgement lane, with no tools and a ceiling", async () => {
+  // This used to assert the chat model, because the judgement borrowed the turn's model. That is the
+  // defect the memory lane measured: every judgement row said gpt-6-luna while the rule is luna for
+  // talking to him and nothing else.
   const { deps, calls } = fakeTurn({ extraction: '{"memories":[]}' });
   await askMinimalChat(deps, input({ message: "أنا ساكن في طنطا" }));
   await new Promise((resolve) => setTimeout(resolve, 0));
   const call = calls.find((entry) => entry.body.includes("اقري رسالة صاحب الحساب"));
   assert(call, "the extraction was asked");
   const body = JSON.parse(call.body);
-  assertEquals(body.model, MINIMAL_CHAT_MODEL);
+  assertEquals(body.model, "gemini-3.5-flash-lite");
   assertEquals(body.temperature, 0);
   assertEquals(body.stream, false);
   assert(body.max_tokens <= 500, String(body.max_tokens));

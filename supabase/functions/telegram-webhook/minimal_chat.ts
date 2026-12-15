@@ -890,6 +890,41 @@ export async function askMinimalChat(
     return { kind: "failed", reason: "chat_lane_unavailable" };
   }
   const first = chatLane[0];
+  // The judgement is a background lane and must never run on the model that talks to him: measured on
+  // 15 Dec, every judgement attempt row named gpt-6-luna because the judgement borrowed the chat
+  // turn's model. It asks its own lane, and a lane that cannot be read is a turn without a memory -
+  // never a turn that quietly spends the chat model on extraction.
+  const judgementModel = async (): Promise<{
+    model: string;
+    endpoint: string;
+    key: string;
+    step: { providerId: number; model: string; modelId: number };
+  } | null> => {
+    try {
+      const lane = await laneModels({
+        supabaseUrl: deps.config.supabaseUrl,
+        serviceRoleKey: deps.config.serviceRoleKey,
+        lane: "judgement",
+        fetchImpl,
+      });
+      const model = lane[0];
+      const key = await resolveKey(deps, fetchImpl, model.providerId, model.model);
+      if (!key) return null;
+      return {
+        model: model.model,
+        endpoint: key.endpoint,
+        key: key.key,
+        step: { providerId: model.providerId, model: model.model, modelId: model.id },
+      };
+    } catch (error) {
+      console.warn(JSON.stringify({
+        fn: "minimal_chat",
+        event: "judgement_lane_unavailable",
+        reason: error instanceof Error ? error.message : String(error),
+      }));
+      return null;
+    }
+  };
   const resolved = await resolveKey(deps, fetchImpl, first.providerId, first.model);
   if (!resolved) {
     await noteDecline(deps, fetchImpl, input, "no_key", startedAt);
@@ -1011,8 +1046,10 @@ export async function askMinimalChat(
    */
   const writeMemoryForTurn = async (
     spoken: string,
-    judge: { model: string; endpoint: string; key: string; step: { providerId: number; model: string; modelId: number } },
+    judge: { model: string; endpoint: string; key: string; step: { providerId: number; model: string; modelId: number } } | null,
   ): Promise<void> => {
+    // No judgement lane, no judgement: the turn still answers and nothing is written.
+    if (!judge) return;
     const judged = rememberWhatMatters(store, {
       userId: input.userId,
       message: input.message,
@@ -1121,12 +1158,7 @@ export async function askMinimalChat(
     const spoken = loop.text.trim() || MINIMAL_CHAT_FAILURE_SENTENCE;
     await recordAttempt(rest, input, "success", loop.turnMs, null, null).catch(() => {});
     await persistTurn(rest, input, spoken, loop.turnMs, pageMeta).catch(() => {});
-    await writeMemoryForTurn(spoken, {
-      model: MINIMAL_CHAT_MODEL,
-      endpoint: resolved.endpoint,
-      key: resolved.key,
-      step: { providerId: MINIMAL_CHAT_PROVIDER_ID, model: MINIMAL_CHAT_MODEL, modelId: MINIMAL_CHAT_MODEL_ID },
-    });
+    await writeMemoryForTurn(spoken, await judgementModel());
     return { kind: "answered", answer: { ok: true, text: spoken, model: MINIMAL_CHAT_MODEL, minimal: true } };
   }
 
@@ -1179,7 +1211,7 @@ export async function askMinimalChat(
       // the runtime holds it (`waitUntil`) instead of a bare promise, and the delay is logged so the
       // slow case is visible rather than silent. A judgement that fails still costs the memory, never
       // the turn.
-      await writeMemoryForTurn(spoken, { model: step.model, endpoint: stepKey.endpoint, key: stepKey.key, step });
+      await writeMemoryForTurn(spoken, await judgementModel());
       // And the work opens after the reply is written: a queue that is down costs him nothing he has
       // already read, and a handoff that throws still leaves the answer in place.
       if (handed?.order && workOpen && options.workDoor) {
