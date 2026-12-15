@@ -72,7 +72,8 @@ import { countsTowardModelHealth, isProtocolSlip } from "./attempt_health.ts";
 import { advanceProviderKey, keyFailureFromError, resolveProviderKeyForModel } from "./provider_keys.ts";
 import { MAX_KEY_HOPS_PER_ATTEMPT } from "../_shared/provider_key_rotation.ts";
 import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoopResumeStep, type AgentLoopStep, type AgentTool, type AgentDecision } from "./agent/orchestrator.ts";
-import { guardSearchClaims, replaceDeniedSearchAnswer } from "./agent/search_answer.ts";
+import { answerDeniesSearchRan, denialFactFor, guardSearchClaims } from "./agent/search_answer.ts";
+import { closingSentence } from "../_shared/closing_turn.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
 import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey, spreadToNextKey } from "./agent/provider_keys.ts";
@@ -5876,12 +5877,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         agentFailureReason = agentFailureReason ?? "search_claim_without_search";
       }
     }
-    {
-      const replaced = replaceDeniedSearchAnswer(content, searchRowsFromEvidence, /[\u0600-\u06FF]/.test(latestUserMessage));
-      if (replaced.replaced) {
-        content = replaced.content;
-        agentFailureReason = agentFailureReason ?? "search_answer_replaced";
-      }
+    // A draft that denies a search we ran is answered from the rows we hold - and the sentence is
+    // hers, not a composition: the fact goes in, the closing turn speaks. When it cannot speak the
+    // draft stands rather than being swapped for a canned line.
+    if (searchRowsFromEvidence.length > 0 && answerDeniesSearchRan(content)) {
+      const closing = await closingSentence({ supabase, identity: systemPrompt, fact: denialFactFor(searchRowsFromEvidence) });
+      if (closing) content = closing;
     }
     // A read that completed is answered from its own rows, with the tool invisible. This is not a
     // fallback: the composed sentence is the answer, so there is no narration for a later guard to
