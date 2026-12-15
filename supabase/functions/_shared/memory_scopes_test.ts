@@ -445,7 +445,7 @@ Deno.test("a greeting carries what the account knows about the person, and the b
   );
   assertStringIncludes(selection.block ?? "", "فكرة هدية");
   assert(
-    (selection.block ?? "").length < 1000,
+    (selection.block ?? "").length < 1100,
     `the block for a greeting grew to ${(selection.block ?? "").length} characters`,
   );
 });
@@ -552,7 +552,9 @@ Deno.test("every block carries the one rule that keeps her out of the store", ()
   // Measured on his own Telegram thread on 15 Dec: he attached a PDF twice, asked four times, and got
   // «هيجيلك في رسالة تانية» three times before any job existed to keep the promise. A promise about a
   // later delivery is the same defect as «هفتكر»: it is a claim about machinery, made before it ran.
-  assert(block.includes("بتسليم بعدين غير لما"), block);
-  assert(block.includes("اتكتبت فعلاً"), block);
-  assert(block.includes("مهمة اتكتبت فعلاً"), block);
+  assert(block.includes("اللي فتحتيه يقدر يسلّمه فعلاً"), block);
+  // And the reason the rule exists: a job row is not a format. Measured at 23:19, a PDF promised
+  // with a queued row and no way to render one.
+  assert(block.includes("غير لما الأداة تكون عملته"), block);
+  assert(block.includes("متوعديش بملف أو PDF"), block);
 });

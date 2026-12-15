@@ -1227,13 +1227,19 @@ export async function askMinimalChat(
     // rule can only forbid a promise; with it, «هجهزلك ملخص في PDF» can be true.
     tools.push(
       documentsDeliveryTool({
+        // The writers live in document-render: pdf-lib and fontkit in this bundle made the webhook
+        // undeployable while the same tree deployed fine from site-chat. One place carries the weight.
         render: async (format, title, content) => {
-          if (format === "docx") {
-            const { buildDocx } = await import("../ai-router/skills/studio/documents/docx.ts");
-            return buildDocx(title, content);
-          }
-          const { buildPdf } = await import("../ai-router/skills/studio/documents/pdf.ts");
-          return await buildPdf(title, content);
+          const response = await fetchImpl(`${deps.config.supabaseUrl}/functions/v1/document-render`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${deps.config.serviceRoleKey}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ format, title, content }),
+          });
+          if (!response.ok) throw new Error(`render_${response.status}`);
+          return new Uint8Array(await response.arrayBuffer());
         },
         store: async (path, bytes, mime) => {
           const response = await fetchImpl(`${deps.config.supabaseUrl}/storage/v1/object/suly-media/${path}`, {
