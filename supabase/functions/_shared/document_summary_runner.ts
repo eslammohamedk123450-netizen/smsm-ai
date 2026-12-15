@@ -1,0 +1,214 @@
+// supabase/functions/_shared/document_summary_runner.ts
+//
+// The one place a queued summary job is run, whichever runtime claimed it.
+//
+// Two things can claim a document_summary job: the worker, woken by the channel, and the scheduler
+// tick, which carries anything the wake did not. Both must run it the same way - the same split, the
+// same ten-at-a-time claims, the same single delivery - or the book is read twice with two different
+// shapes. So the body lives here and both callers pass their own finish and heartbeat.
+//
+// The job is the umbrella: it carries the conversation the answer belongs in, the document, and how
+// many times the book has been handed back. The parts are the work, and they are claimed by anyone.
+
+import { readDocumentParts } from "./document_store.ts";
+import { deliverMessage } from "./telegram_delivery.ts";
+import { insertAssistantOnce } from "./chat_work.ts";
+import {
+  downloadTelegramFile,
+  NO_DOCUMENT_SENTENCE,
+  providerComplete,
+  telegramFileIdForConversation,
+} from "./document_summary_job.ts";
+import { openPdfPages } from "./media_content.ts";
+import {
+  releaseJob,
+  runDocumentSummaryParts,
+  summaryDeliveryKey,
+  type PartRunResult,
+  type UnitSource,
+} from "./document_summary_parts.ts";
+
+export interface QueuedSummaryJob {
+  id: string;
+  user_id: string;
+  payload: Record<string, unknown> | null;
+  attempt_count?: number;
+}
+
+export interface QueuedSummaryDeps {
+  /** Service role: the parts table is closed to clients. */
+  client: any;
+  supabaseUrl: string;
+  serviceRoleKey: string;
+  botToken: string | null;
+  /** The identity that will hold the parts it claims. */
+  workerId: string;
+  job: QueuedSummaryJob;
+  /** The document this job is about, already resolved by the caller. */
+  documentId: string | null;
+  /** Ends the job in the queue, with the settlement the caller owns. */
+  finishJob: (input: {
+    status: "completed" | "failed";
+    result?: Record<string, unknown>;
+    errorCode?: string;
+    errorMessage?: string;
+  }) => Promise<boolean>;
+  /** Renews the umbrella's lease while parts are read. */
+  heartbeat?: () => Promise<void>;
+  budgetMs?: number;
+  concurrency?: number;
+  log?: (event: Record<string, unknown>) => void;
+}
+
+/** How many times a book may be handed back before it is spoken as it stands. */
+function pausesOf(payload: Record<string, unknown>): number {
+  const progress = (payload.progress ?? {}) as Record<string, unknown>;
+  return Math.max(0, Math.floor(Number(progress.pauses ?? 0) || 0));
+}
+
+/**
+ * Where the ranges come from: the file's pages when the file opened, the stored parts otherwise.
+ *
+ * The second is not a lesser path - it is the one the live book needed. A file that never opened
+ * still has its text stored in parts, and reading them twenty at a time, ten parts at once, is what
+ * turns "I stopped at part 18 of 379" into one summary of the book.
+ */
+export async function unitSourceFor(input: {
+  documentId: string;
+  userId: string;
+  fileId: string | null;
+  botToken: string | null;
+  client: any;
+  fetchImpl?: typeof fetch;
+  log?: (event: Record<string, unknown>) => void;
+}): Promise<UnitSource | null> {
+  if (input.fileId && input.botToken) {
+    const bytes = await downloadTelegramFile({
+      botToken: input.botToken,
+      fileId: input.fileId,
+      fetchImpl: input.fetchImpl,
+    }).catch(() => null);
+    if (bytes) {
+      const pages = await openPdfPages(bytes).catch(() => null);
+      if (pages && pages.totalPages > 0) {
+        return {
+          unit: "page",
+          totalUnits: pages.totalPages,
+          read: (from, to) => pages.readPages(from, to),
+        };
+      }
+    }
+    input.log?.({ event: "file_not_opened", file_id: input.fileId });
+  }
+  if (!input.documentId) return null;
+  const parts = await readDocumentParts(input.client, { userId: input.userId, documentId: input.documentId })
+    .catch(() => []);
+  if (!parts.length) return null;
+  return {
+    unit: "part",
+    totalUnits: parts.length,
+    read: (from, to) => {
+      const slice = parts.slice(Math.max(0, from - 1), Math.max(0, to));
+      if (!slice.length) return Promise.resolve(null);
+      return Promise.resolve({ text: slice.map((part) => `[${part.label}]\n${part.text}`).join("\n\n") });
+    },
+  };
+}
+
+/**
+ * Runs one queued summary and answers it.
+ *
+ * Never throws: the caller's job is either finished, or released back into the queue with what it has
+ * already read written down.
+ */
+export async function runQueuedDocumentSummary(deps: QueuedSummaryDeps): Promise<PartRunResult> {
+  const log = deps.log ?? ((event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "document_summary_runner", ...event })));
+  const payload = (deps.job.payload ?? {}) as Record<string, unknown>;
+  const conversationId = typeof payload.conversation_id === "string" ? payload.conversation_id : null;
+  const documentId = deps.documentId ?? (typeof payload.document_id === "string" ? payload.document_id : null);
+  const carriedFileId = typeof payload.file_id === "string" ? payload.file_id : null;
+  const fileId = carriedFileId ?? await telegramFileIdForConversation(deps.client, conversationId ?? "").catch(() => null);
+
+  const source = await unitSourceFor({
+    documentId: documentId ?? "",
+    userId: deps.job.user_id,
+    fileId,
+    botToken: deps.botToken,
+    client: deps.client,
+    log,
+  });
+
+  // One ask is one message, even when two jobs opened for it. The row's request id is derived from
+  // the document, not from the job, so a second job that merges the same book writes nothing and
+  // pushes nothing: the conversation already holds the answer. This is the live failure it fixes -
+  // two jobs for one ask, two summaries delivered a minute apart.
+  const deliver = async (text: string) => {
+    const body = String(text ?? "").trim();
+    if (!body) return { delivered: false, reason: "empty_answer", messageId: null };
+    if (!conversationId) return { delivered: false, reason: "no_conversation", messageId: null };
+    const written = await insertAssistantOnce(deps.client, {
+      userId: deps.job.user_id,
+      conversationId,
+      jobId: summaryDeliveryKey(documentId),
+      text: body,
+    });
+    if (!written.messageId) return { delivered: false, reason: "not_stored", messageId: null };
+    if (!written.written) return { delivered: true, reason: "already_delivered", messageId: written.messageId };
+    const sent = await deliverMessage(
+      { supabase: deps.client as never, botToken: deps.botToken },
+      { userId: deps.job.user_id, text: body },
+    );
+    return { delivered: sent.delivered, reason: sent.reason, messageId: written.messageId };
+  };
+
+  const result = await runDocumentSummaryParts(
+    {
+      client: deps.client,
+      workerId: deps.workerId,
+      complete: await providerComplete({
+        supabaseUrl: deps.supabaseUrl,
+        serviceRoleKey: deps.serviceRoleKey,
+        providerId: 9,
+        model: "gpt-6-luna",
+      }),
+      source,
+      deliver,
+      finishJob: deps.finishJob,
+      heartbeat: deps.heartbeat,
+      budgetMs: deps.budgetMs ?? 150_000,
+      concurrency: deps.concurrency,
+      log,
+    },
+    {
+      userId: deps.job.user_id,
+      documentId: documentId ?? "",
+      jobId: deps.job.id,
+      conversationId,
+      pauses: pausesOf(payload),
+    },
+  );
+
+  if (result.status === "paused") {
+    // Written before the release, so the next claim knows how many times this book has come back.
+    await deps.client
+      .from("agent_task_jobs")
+      .update({
+        payload: {
+          ...payload,
+          progress: {
+            pauses: pausesOf(payload) + 1,
+            parts_done: result.partsDone,
+            parts_total: result.partsTotal,
+          },
+        },
+      })
+      .eq("id", deps.job.id)
+      .then(() => undefined)
+      .catch(() => undefined);
+    const released = await releaseJob(deps.client, { jobId: deps.job.id, workerId: deps.workerId, availableInSeconds: 5 });
+    log({ event: "book_released", job_id: deps.job.id, parts_done: result.partsDone, released });
+  }
+  return result;
+}
+
+export { NO_DOCUMENT_SENTENCE };

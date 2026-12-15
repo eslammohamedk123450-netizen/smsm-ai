@@ -5,14 +5,8 @@ import { claimAgentTasks, finishAgentTask, heartbeatAgentTask } from "../_shared
 import { readBrainTaskPayload } from "../_shared/brain_task_payload.ts";
 import { settleTerminalAgentTaskUsage, type AgentSettlementClient, type TerminalAgentTaskStatus } from "../_shared/agent_usage_settlement.ts";
 import { runChatWorkJob, speakUnspokenFailures } from "../_shared/chat_work_job.ts";
-import {
-  documentIdForConversation,
-  downloadTelegramFile,
-  providerComplete,
-  runDocumentSummaryJob,
-  telegramFileIdForConversation,
-} from "../_shared/document_summary_job.ts";
-import { openPdfPages } from "../_shared/media_content.ts";
+import { documentIdForConversation } from "../_shared/document_summary_job.ts";
+import { runQueuedDocumentSummary } from "../_shared/document_summary_runner.ts";
 import { newestDocumentForConversation } from "../_shared/document_store.ts";
 import { claimTurnDelivery, deliverWorkAnswer, type ChatWorkClient } from "../_shared/chat_work.ts";
 import { deliverMessage } from "../_shared/telegram_delivery.ts";
@@ -101,103 +95,26 @@ async function processOne(url: string, serviceKey: string, userId: string, userJ
   }, 45_000);
   try {
 
-  // The second half of a file turn: he chose "summarise it", and this reads the parts the store kept
-  // and walks them. Same queue, same claim, same once-only delivery as the chat work.
+  // The second half of a file turn: he chose "summarise it", and this reads the book part by part.
+  // Same queue, same claim, same once-only delivery as the chat work; the parts themselves are
+  // claimed one by one, so ten of these runs read ten different parts of the same book.
   const runDocumentSummary = async (payload: Record<string, unknown>, documentId: string | null) => {
-    const conversationId = typeof payload.conversation_id === "string" ? payload.conversation_id : null;
-    const botToken = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? null;
-    const log = (event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "agent-task-worker", ...event }));
-    // The whole book, not only the part the turn could carry: the file handle in the conversation
-    // lets the job open the file and read the pages the turn never saw.
-    // The job carries the file's identity when the channel opened it. The conversation lookup is the
-    // fallback for a job opened by the old path, and it reads the row, not the message text.
-    const carriedDocumentId = typeof payload.document_id === "string" ? payload.document_id : null;
-    const carriedFileId = typeof payload.file_id === "string" ? payload.file_id : null;
-    const fileId = carriedFileId ?? await telegramFileIdForConversation(admin, conversationId ?? "");
-    const pages = fileId && botToken
-      ? await downloadTelegramFile({ botToken, fileId, fetchImpl: fetch })
-        .then((bytes) => (bytes ? openPdfPages(bytes) : null))
-        .catch(() => null)
-      : null;
-    if (fileId && !pages) log({ event: "file_not_opened", job_id: job.id, file_id: fileId });
-    // The turn this job delivers for. Two jobs opened for one ask on 15 Dec and both delivered,
-    // because the claim was keyed on the job; the claim is taken on the turn now, and the job that
-    // loses it finishes `duplicate` with the winner's id.
-    const turnMessageId = typeof payload.user_message_id === "string" ? payload.user_message_id : null;
-    const turnKey = conversationId && turnMessageId ? `${conversationId}:${turnMessageId}` : null;
-    // The claim is taken before a single part is read, not at delivery.
-    //
-    // A second job for a turn that already has an owner must not spend a token: the rule is that
-    // duplicate bills nothing, and tokens burned before losing a delivery claim would still have to
-    // be settled somewhere. So the loser leaves here, with the winner's id on its row.
-    let duplicateOwner: string | null = null;
-    if (turnKey) {
-      const early = await claimTurnDelivery(admin as never, { turnKey, jobId: job.id });
-      if (!early.claimed) {
-        log({ event: "turn_already_owned", job_id: job.id, delivered_by_job_id: early.ownerJobId });
-        await finishAndSettle(admin, job.id, workerId, userId, null, "duplicate", {
-          result: { delivered_by_job_id: early.ownerJobId ?? "unknown" },
-        });
-        return;
-      }
-    }
-    await runDocumentSummaryJob({
+    await runQueuedDocumentSummary({
       client: admin,
-      complete: await providerComplete({
-        supabaseUrl: url,
-        serviceRoleKey: serviceKey,
-        providerId: 9,
-        model: "gpt-6-luna",
-        fetchImpl: fetch,
-      }),
-      finish: async (input) => {
-        // What happened decides the row. A job that lost the turn's delivery claim did not deliver,
-        // and it names the job that did.
-        if (duplicateOwner) {
-          return await finishAndSettle(admin, job.id, workerId, userId, null, "duplicate", {
-            errorCode: input.errorCode,
-            errorMessage: input.errorMessage,
-            result: { ...(input.result ?? {}), delivered_by_job_id: duplicateOwner },
-          });
-        }
-        return await finishAndSettle(admin, job.id, workerId, userId, null, input.status, input);
-      },
-      saveProgress: async (progress) => {
-        await admin
-          .from("agent_task_jobs")
-          .update({ payload: { ...payload, progress } })
-          .eq("id", job.id);
-      },
-      deliver: async (text) => {
-        const sent = await deliverWorkAnswer(
-          {
-            client: admin as unknown as ChatWorkClient,
-            send: async ({ userId: owner, text: body }) =>
-              await deliverMessage(
-                { supabase: admin as never, botToken, fetchImpl: fetch },
-                { userId: owner, text: body },
-              ),
-            log,
-          },
-          { userId: job.user_id, conversationId, jobId: job.id, text, turnKey },
-        );
-        if (sent.reason === "duplicate") duplicateOwner = sent.ownerJobId ?? "unknown";
-        return sent;
-      },
-      pages,
-      // The lease is extended between batches, and the run stops itself while the lease is still
-      // valid rather than dying mid-read with nothing written down.
-      heartbeat: async () => {
+      supabaseUrl: url,
+      serviceRoleKey: serviceKey,
+      botToken: Deno.env.get("TELEGRAM_BOT_TOKEN") ?? null,
+      workerId,
+      job: { id: job.id, user_id: job.user_id, payload, attempt_count: job.attempt_count },
+      documentId,
+      finishJob: async (input) =>
+        await finishAndSettle(admin, job.id, workerId, userId, null, input.status, input),
+      // The lease is extended between batches, so a long book does not outlive its umbrella.
+     heartbeat: async () => {
         await heartbeatAgentTask(admin, job.id, workerId, 180);
       },
       budgetMs: 150_000,
-      log,
-    }, {
-      id: job.id,
-      user_id: job.user_id,
-      job_type: job.job_type,
-      payload: { ...payload, document_id: documentId },
-      attempt_count: job.attempt_count,
+      log: (event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "agent-task-worker", ...event })),
     });
   };
 

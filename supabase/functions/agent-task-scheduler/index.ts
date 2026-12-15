@@ -4,6 +4,8 @@ import { enqueueAgentTask, finishAgentTask } from "../_shared/agent_task_queue.t
 import { readBrainTaskPayload } from "../_shared/brain_task_payload.ts";
 import { settleTerminalAgentTaskUsage, type AgentSettlementClient, type TerminalAgentTaskStatus } from "../_shared/agent_usage_settlement.ts";
 import { runChatWorkJob } from "../_shared/chat_work_job.ts";
+import { runQueuedDocumentSummary } from "../_shared/document_summary_runner.ts";
+import { newestDocumentForConversation } from "../_shared/document_store.ts";
 import { buildUserTaskPrompt, readUserTaskPayload, taskReportSummary } from "../_shared/user_task_prompt.ts";
 import { runDirectTurn } from "../_shared/direct_turn.ts";
 import { deliverMessage, deliverTaskReport, type TelegramDeliveryClient } from "../_shared/telegram_delivery.ts";
@@ -597,6 +599,40 @@ async function processJob(job: QueueJob, ctx: RunContext): Promise<void> {
       job_type: job.job_type,
       payload: job.payload,
       attempt_count: job.attempt_count,
+    });
+    return;
+  }
+
+  if (job.job_type === "document_summary") {
+    // The summary a file turn opened. The worker normally takes it the moment it is opened; this tick
+    // is what carries a book that was handed back between runs, and what keeps a queued summary from
+    // being called an unsupported job type. The parts are claimed one at a time inside, so two ticks
+    // never read the same range.
+    const payload = (job.payload ?? {}) as Record<string, unknown>;
+    const conversationId = typeof payload.conversation_id === "string" ? payload.conversation_id : null;
+    const carried = typeof payload.document_id === "string" ? payload.document_id : null;
+    const known = !carried && conversationId
+      ? await newestDocumentForConversation(ctx.admin, { userId: job.user_id, conversationId }).catch(() => null)
+      : null;
+    await runQueuedDocumentSummary({
+      client: ctx.admin,
+      supabaseUrl: ctx.supabaseUrl,
+      serviceRoleKey: ctx.serviceRoleKey,
+      botToken: ctx.botToken,
+      workerId: ctx.workerId,
+      job: { id: job.id, user_id: job.user_id, payload, attempt_count: job.attempt_count },
+      documentId: carried ?? known?.id ?? null,
+      finishJob: async (input) =>
+        await finishAndSettle(ctx.admin, job, ctx.workerId, job.task_id ?? null, input.status, input),
+      heartbeat: async () => {
+        await ctx.admin.rpc("heartbeat_agent_task_job", {
+          p_job_id: job.id,
+          p_worker_id: ctx.workerId,
+          p_lease_seconds: 180,
+        });
+      },
+      budgetMs: 150_000,
+      log: (event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "agent-task-scheduler", ...event })),
     });
     return;
   }
