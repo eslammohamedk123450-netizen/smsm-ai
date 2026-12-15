@@ -242,6 +242,12 @@ Deno.test("what he did to her is an event, not a fact about who he is", () => {
   // An instruction in the middle of a sentence, where IMPERATIVE_OPENING cannot see it.
   assertEquals(distillTurnMemory({ request: "شوفي كده المشروع", answer: "..." }), null);
 
+  // A question about her memory is a question, not a fact about him. «فاكره اسمي» was stored as a
+  // person fact at 17:14 on 15 Dec, by the writer before this guard, and it loaded into the block.
+  assertEquals(distillTurnMemory({ request: "فاكره اسمي", answer: "..." }), null);
+  assertEquals(distillTurnMemory({ request: "فاكره اسمي؟", answer: "..." }), null);
+  assertEquals(distillTurnMemory({ request: "أنا فاكره إني قلتلك", answer: "..." }), null);
+
   // And the standing attributes still land, including one that mentions telling her before.
   const lives = distillTurnMemory({ request: "أنا ساكن في طنطا", answer: "..." });
   assert(lives);

@@ -250,7 +250,7 @@ export interface DistilledMemory {
  * things he is. The question-mark test below cannot see either, because people type without one.
  */
 const INTERROGATIVE_OPENING =
-  /^(?:إيه|ايه|إيش|ايش|ليه|ليش|فين|امتى|إمتى|كام|مين|هل|إزاي|ازاي|أزاي|عامل\s+إيه|بتعمل\s+إيه|what|why|how|when|where|who|which|whose|is\s+there|are\s+there|do\s+you|does|can\s+you|could\s+you|would\s+you|should\s+i|how\s+much|how\s+many)(?:\s|$|\?|؟)/i;
+  /^(?:فاكره|فاكرة|فاكرا|فاكر|تفتكر|تفتكري|بتفتكر|بتفتكري|إيه|ايه|إيش|ايش|ليه|ليش|فين|امتى|إمتى|كام|مين|هل|إزاي|ازاي|أزاي|عامل\s+إيه|بتعمل\s+إيه|what|why|how|when|where|who|which|whose|is\s+there|are\s+there|do\s+you|does|can\s+you|could\s+you|would\s+you|should\s+i|how\s+much|how\s+many)(?:\s|$|\?|؟)/i;
 
 /** Telling her to do something is a request, not something he is. */
 const IMPERATIVE_OPENING =
@@ -291,7 +291,7 @@ const DURABLE_ATTRIBUTE =
  * fact about who he is; it is a message about an action, with an instruction to her inside it.
  */
 const DID_SOMETHING_TO_HER =
-  /(?:^|\s)(?:حدتلك|اديتك|أديتك|إديتك|بعتلك|بعتتلك|قولتلك|كلمتك|عملتلك|فتحتلك|سجلتلك|وريتك|علمتك|دخلتك|كلمتلك)(?:\s|$)/i;
+  /(?:^|\s)(?:حدتلك|اديتك|أديتك|إديتك|بعتلك|بعتتلك|قولتلك|قلتلك|كلمتك|عملتلك|فتحتلك|سجلتلك|وريتك|علمتك|دخلتك|كلمتلك)(?:\s|$)/i;
 
 /**
  * He is talking to her inside the sentence: «شوفي كده»، «هاتيلي»، «جربي». An instruction in the
