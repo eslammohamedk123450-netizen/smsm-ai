@@ -1,0 +1,237 @@
+// supabase/functions/ai-router/file_delivery.ts
+//
+// One rule for every chat reply: the words may say a file exists, or hand over a link, only when a
+// real file was written to storage in this same turn and has a real https link. Nothing in this
+// module trusts the model's words about files.
+//
+//  - guardFileClaims   the last stop before a reply leaves. Removes `sandbox:` links (they are not
+//                      links, nothing serves them), removes sentences that claim a file that does not
+//                      exist, and adds either the real download link or a plain "no file" note in the
+//                      language of the reply.
+//  - fileLinkLine      the line that hands a real file over.
+//
+// This module no longer decides what a person asked for. It used to hold requestedFileKind, a word
+// list that read a sentence to decide whether it was a file request, and the pre-route that turned
+// that decision into a deterministic build. Both are gone: a word list cannot survive a person who
+// phrases things unusually, and the choice of what to do with a message belongs to the model that
+// reads it. What stays here is the check on the reply, which compares what the words claim against
+// the files the turn actually produced.
+//
+// Dependency-free on purpose: index.ts imports it on every chat turn.
+
+export interface RealFile {
+  name: string;
+  url: string;
+  /** Where the file sits in our own storage. This is the handle the app fetches with, so no URL
+   *  and no expiry ever reaches the screen. */
+  path?: string;
+}
+
+export interface FileGuardResult {
+  /** The full reply to store or return in one piece. */
+  text: string;
+  /** What to append to a reply that has already been streamed. Empty when nothing is added. */
+  suffix: string;
+  changed: boolean;
+  reason: "clean" | "file_attached" | "claim_without_file";
+}
+
+const ARABIC = /[\u0600-\u06FF]/u;
+
+export function isArabic(...samples: string[]): boolean {
+  return samples.some((sample) => ARABIC.test(sample ?? ""));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Reading the words
+// ---------------------------------------------------------------------------------------------
+
+const NEGATION =
+  /(?:لا\s+(?:أستطيع|استطيع|أقدر|اقدر|يمكنني)|ما\s*(?:أقدر|اقدر|قدرتش|عملتش|أنشأتش|انشأتش)|مش\s+(?:قادر|هقدر)|لم\s+(?:أ|ا)|لا\s+(?:أ|ا)نشئ|لسه\s+مش|\b(?:cannot|can't|can not|unable|not able|did not|didn't|haven't|have not|no file|not yet)\b)/iu;
+
+const FILE_NOUN = String.raw`(?:ملف|مستند|وورد|ورد|word|docx?|pdf|بي\s?دي\s?اف|إكسل|اكسل|excel|xlsx?|spreadsheet|عرض\s+تقديمي|بوربوينت|powerpoint|pptx?|file|document|attachment)`;
+const CLAIM_PATTERNS: RegExp[] = [
+  new RegExp(String.raw`(?:أنشأت|انشأت|أنشات|انشات|قمت\s+ب(?:إ|ا)نشاء|تم\s+(?:إ|ا)نشاء|تم\s+(?:حفظ|تجهيز|تحضير|إعداد|اعداد)|عملت|جهّزت|جهزت|حضّرت|حضرت|حفظت|أعددت|اعددت|صنعت|كتبت)[^.!?\n]{0,60}${FILE_NOUN}`, "iu"),
+  new RegExp(String.raw`${FILE_NOUN}[^.!?\n]{0,40}(?:جاهز|اتعمل|تم\s+(?:إ|ا)نشاؤه|تم\s+حفظه|مرفق)`, "iu"),
+  /(?:رابط\s+(?:ال)?تحميل|حمّل(?:ه|ي)?\s+من\s+(?:هنا|الرابط)|تقدر\s+تحمّل|يمكنك\s+(?:تحميل|تنزيل))/iu,
+  new RegExp(String.raw`\b(?:i(?:'ve|\s+have)?\s+)?(?:created|generated|made|saved|prepared|attached|built)\b[^.!?\n]{0,60}\b${FILE_NOUN}`, "iu"),
+  /\b(?:download\s+(?:it|the\s+file|your\s+file|link)|here(?:'s|\s+is)\s+(?:the|your)\s+(?:file|link|download))\b/iu,
+];
+
+// sandbox:/name.docx, [label](sandbox:/name.docx), <sandbox:...>
+const SANDBOX_MARKDOWN = /!?\[([^\]]*)\]\(\s*sandbox:[^)\s]*\s*\)/giu;
+const SANDBOX_BARE = /<?\bsandbox:[^\s)>\]]+>?/giu;
+
+export function hasSandboxLink(text: string): boolean {
+  return /\bsandbox:/iu.test(String(text ?? ""));
+}
+
+/** Removes every sandbox: link and keeps the rest of the words. */
+export function removeSandboxLinks(text: string): string {
+  return String(text ?? "")
+    .replace(SANDBOX_MARKDOWN, (_whole, label: string) => label ?? "")
+    .replace(SANDBOX_BARE, "");
+}
+
+function sentenceClaimsFile(sentence: string): boolean {
+  if (NEGATION.test(sentence)) return false;
+  return CLAIM_PATTERNS.some((pattern) => pattern.test(sentence));
+}
+
+/** True when the words say a file was made or can be downloaded. Denials do not count. */
+export function claimsFileCreated(text: string): boolean {
+  const value = String(text ?? "");
+  if (hasSandboxLink(value)) return true;
+  return value.split(/(?<=[.!?؟\n])/u).some((sentence) => sentenceClaimsFile(sentence));
+}
+
+function baseName(ref: string): string {
+  const cleaned = ref.replace(/^<|>$/g, "").replace(/^sandbox:/i, "").split(/[?#]/)[0] ?? "";
+  try {
+    return decodeURIComponent(cleaned.split("/").pop() ?? "");
+  } catch {
+    return cleaned.split("/").pop() ?? "";
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The guard
+// ---------------------------------------------------------------------------------------------
+
+export function noFileNote(arabic: boolean): string {
+  return arabic
+    ? "ملحوظة: ما اتعملش ملف فعلي في الرد ده، ومفيش رابط تحميل حقيقي. اعتبر أي كلام فوق عن ملف أو رابط غير صحيح. النص موجود هنا في الشات وتقدر تنسخه."
+    : "Note: no real file was created in this reply and there is no real download link. Disregard anything above that mentions a file or a link. The content is in this chat, so you can copy it.";
+}
+
+// ---------------------------------------------------------------------------------------------
+// The picture claim
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The words that say a picture was made, and the markdown image a draft writes to stand in for one.
+ *
+ * This is the file claim's picture half, and it exists for the same reason the file half does: the
+ * sentence is written by a model, the picture is made by a skill, and the two can disagree. Before
+ * the picture decision moved to the model, the pre-route made the picture itself before any model
+ * spoke, so "اتفضل الصورة" only ever appeared above a real file. Now the model writes that sentence
+ * whether or not media.image_generate ran, and this is what keeps it from standing over a failure.
+ */
+const PICTURE_NOUN = /(صورة|صور|رسمة|لوجو|تصميم|image|picture|photo|drawing|logo)/iu;
+const MARKDOWN_IMAGE = /!\[[^\]]*\]\([^)]*\)/gu;
+const PICTURE_CLAIMS: RegExp[] = [
+  new RegExp(String.raw`(?:اتفضل|دي|هي|جاهزة|عملت|عملتلك|رسمت|صممت|طلعت|generated|made|created|here(?:'s| is))[^.!?\n]{0,40}${PICTURE_NOUN.source}`, "iu"),
+  new RegExp(String.raw`${PICTURE_NOUN.source}[^.!?\n]{0,25}(?:جاهزة|اتعملت|تحت|دي|above|below)`, "iu"),
+];
+
+/** The sentence a turn gets when no picture came out of it. */
+export function noPictureNote(arabic: boolean): string {
+  return arabic
+    ? "ملحوظة: ما اتعملتش صورة فعلية في الرد ده. لو عايزها جرّب تطلبها تاني."
+    : "Note: no picture was actually made in this reply. Ask for it again if you want it.";
+}
+
+/**
+ * The reply with any claim of a picture removed, when the turn produced no picture file.
+ *
+ * It refuses rather than rewrites: the sentences that claim a picture are dropped and the rest stands,
+ * because the rest is usually a real answer that happened to end in a promise.
+ */
+export function guardPictureClaims(text: string, made: boolean, arabic: boolean): { text: string; changed: boolean } {
+  const original = String(text ?? "");
+  if (made) return { text: original, changed: false };
+  const claims = (sentence: string): boolean => {
+    if (NEGATION.test(sentence)) return false;
+    return PICTURE_CLAIMS.some((pattern) => pattern.test(sentence));
+  };
+  const kept = original
+    .split("\n")
+    .map((line) => {
+      if (!line.trim()) return line;
+      const parts = line.split(/(?<=[.!?؟])\s+/u).filter((part) => !claims(part));
+      return parts.join(" ");
+    })
+    .join("\n")
+    .replace(MARKDOWN_IMAGE, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trimEnd();
+  if (kept === original.trimEnd()) return { text: original, changed: false };
+  return { text: `${kept}\n\n${noPictureNote(arabic)}`.trimStart(), changed: true };
+}
+
+/**
+ * The line that hands a file over. The app turns this into a download card that fetches the file
+ * with the person's own session, so the message carries our own reference and never a provider URL
+ * with an expiry on it. Without a stored path there is nothing to fetch by, so the old link is the
+ * only way the file can still reach the person, and a working download beats a tidy message.
+ */
+export function fileLinkLine(file: RealFile, arabic: boolean): string {
+  if (file.path) {
+    const ref = `solina-file:${encodeURIComponent(file.path)}`;
+    return arabic ? `الملف جاهز: ${file.name}\n[${file.name}](${ref})` : `Your file is ready: ${file.name}\n[${file.name}](${ref})`;
+  }
+  // No expiry is promised here: the only thing this code knows is that the upload returned a link,
+  // and "one hour" was a number nobody checked.
+  return arabic
+    ? `الملف جاهز، حمّله من هنا:\n[${file.name}](${file.url})`
+    : `Your file is ready. Download it here:\n[${file.name}](${file.url})`;
+}
+
+function isRealUrl(url: string): boolean {
+  return /^https?:\/\/\S+$/iu.test(url);
+}
+
+/**
+ * The last stop before a reply leaves. `files` are the files written in this turn, with real links.
+ * Without a file, the reply cannot carry a claim of one: the claim sentences go, and the plain note
+ * is added. With a file, the reply carries its real link and never a sandbox: one.
+ */
+export function guardFileClaims(text: string, files: RealFile[], userText = ""): FileGuardResult {
+  const original = String(text ?? "");
+  const real = files.filter((file) => file && isRealUrl(file.url));
+  const arabic = isArabic(original, userText);
+  const claimed = claimsFileCreated(original);
+
+  if (!claimed && real.length === 0) return { text: original, suffix: "", changed: false, reason: "clean" };
+
+  let cleaned = original;
+  // 1. A sandbox: link is never kept. If its name matches a real file it becomes that file's link.
+  const byName = new Map(real.map((file) => [file.name.toLowerCase(), file]));
+  const swap = (label: string, ref: string, image = false): string => {
+    const hit = byName.get(baseName(ref).toLowerCase());
+    if (hit && !image) return `[${label || hit.name}](${hit.url})`;
+    return label && !image ? label : "";
+  };
+  cleaned = cleaned.replace(SANDBOX_MARKDOWN, (whole, label: string) => {
+    const ref = /\(\s*(sandbox:[^)\s]*)\s*\)/iu.exec(whole)?.[1] ?? "";
+    return swap(label, ref, whole.startsWith("!"));
+  });
+  cleaned = cleaned.replace(SANDBOX_BARE, (ref) => swap("", ref));
+
+  if (real.length > 0) {
+    const shown = real.filter((file) => !cleaned.includes(file.url));
+    const suffix = shown.length ? `\n\n${shown.map((file) => fileLinkLine(file, arabic)).join("\n")}` : "";
+    const next = `${cleaned.trimEnd()}${suffix}`;
+    return { text: next, suffix, changed: next !== original, reason: "file_attached" };
+  }
+
+  // 2. No real file: drop the sentences that claim one, keep everything else, say it plainly.
+  const lines = cleaned.split("\n").map((line) => {
+    if (!line.trim()) return line;
+    const parts = line.split(/(?<=[.!?؟])\s+/u).filter((part) => !sentenceClaimsFile(part));
+    return parts.join(" ");
+  });
+  cleaned = lines.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
+  const suffix = `\n\n${noFileNote(arabic)}`;
+  return { text: `${cleaned}${suffix}`.trimStart(), suffix, changed: true, reason: "claim_without_file" };
+}
+
+/**
+ * Whether this turn handed the person a real file, read from the guard's own verdict and never from
+ * a link in the words. A file this platform holds is handed over as `solina-file:<path>`, which is
+ * not a URL, so an https test on the reply said "no file" for every delivered file and the failure
+ * sentence replaced the real link.
+ */
+export function deliveredFile(guard: FileGuardResult): boolean {
+  return guard.reason === "file_attached";
+}

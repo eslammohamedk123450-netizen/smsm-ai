@@ -1,0 +1,15 @@
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { answerDeniesSearchRan, denialFactFor } from "./search_answer.ts";
+
+Deno.test("search answer: the denial the person actually saw is caught", () => {
+  const seen = "عذراً، لا أملك القدرة على تصفح الويب حالياً لجلب السعر الفوري للبيتكوين بدقة، حيث أن أداة البحث غير متوفرة لدي في هذه اللحظة.";
+  assertEquals(answerDeniesSearchRan(seen), true);
+  assertEquals(answerDeniesSearchRan("I cannot browse the web right now."), true);
+  assertEquals(answerDeniesSearchRan("The search tool is not available."), true);
+});
+
+Deno.test("search answer: a real answer that mentions sources is not a denial", () => {
+  assertEquals(answerDeniesSearchRan("سعر البيتكوين الآن حوالي 97 ألف دولار حسب CoinMarketCap."), false);
+  assertEquals(answerDeniesSearchRan("Bitcoin is around $97,000 according to CoinMarketCap."), false);
+});
+
