@@ -111,6 +111,3 @@ export function denialFactFor(rows: ReadonlyArray<{ title?: unknown; url?: unkno
   if (named.length === 0) return "البحث اشتغل ورجع نتيجة، والإجابة اللي كنت هكتبها قالت إن البحث مش ممكن.";
   return `البحث اشتغل ورجع ${rows.length} نتيجة، وده اللي فيها: ${named.join(" | ")}`;
 }
-
- : { content, replaced: false };
-}
