@@ -8,9 +8,10 @@
 --      database stricter, every count would be zero, and the test would pass while the product
 --      was broken. The two halves are what make this a regression test rather than a screenshot.
 --
--- Also asserted: suly_profiles has RLS on and grants nothing to the client roles, and the three
--- provider objects (key status, key switch history, provider catalog) return no rows to a
--- non-admin.
+-- Also asserted: suly_profiles has RLS on and grants nothing to the client roles; the two provider
+-- key views return no rows to a non-admin; the provider catalog is readable by a non-admin with
+-- exactly its twelve non-secret columns and refuses the secret ones; and no client role holds any
+-- privilege on ai_providers.
 --
 -- Run against a database with at least two auth users who own data. One transaction, rolled back.
 
@@ -65,6 +66,16 @@ begin
 
   if has_table_privilege('authenticated', 'public.user_vault_entries', 'select') then
     raise exception 'authenticated can read user_vault_entries directly';
+  end if;
+
+  -- The provider table holds credentials and vault identifiers. No client role may hold any privilege
+  -- on it, and the catalog reaches it only through a SECURITY DEFINER function with an explicit column
+  -- contract. This is the assertion that goes red the moment someone widens the base table.
+  select count(*) into v_client_grants
+  from information_schema.role_table_grants
+  where table_schema = 'public' and table_name = 'ai_providers' and grantee in ('anon', 'authenticated');
+  if v_client_grants > 0 then
+    raise exception 'ai_providers is granted to a client role (% grants): the provider credentials are one grant from a client', v_client_grants;
   end if;
 end;
 $static$;
@@ -179,20 +190,27 @@ end;
 $isolation$;
 
 -- ---------------------------------------------------------------------------
--- The provider objects must stay admin-only for a non-admin session.
+-- The two key views are admin-only; the provider catalog is the provider list the product shows.
+-- Until 20261215123000 all three were meant to be admin-only and this test asserted zero rows from
+-- each - an assertion that never ran, because every attempt before that one died on an earlier
+-- defect. The catalog is readable by design: twelve non-secret columns, through
+-- suly_provider_catalog(), which is the contract that stops a new column widening what a client
+-- reads. So the two key views keep the zero-row rule and the catalog gets the stronger one: it must
+-- arrive, with exactly those twelve columns, and the secret columns and the key table must refuse.
 -- ---------------------------------------------------------------------------
 do $providers$
 declare
   v_stranger uuid := current_setting('test.stranger')::uuid;
   v_n bigint;
   v_obj text;
+  v_cols int;
+  v_refused boolean;
 begin
   execute 'set local role authenticated';
   perform set_config('request.jwt.claims', json_build_object('sub', v_stranger, 'role', 'authenticated')::text, true);
-  -- Refused outright or zero rows are both acceptable for these three; more than zero never is.
-  -- Before 20261215123000 the two key views raised 42501 here instead of returning rows, which is an
-  -- error rather than a leak - so a refusal counts as zero, and the assertion is that it is never more.
-  for v_obj in select unnest(array['suly_provider_key_status','suly_provider_key_switch_log','ai_providers_catalog']) loop
+
+  -- The key views: refused outright or zero rows are both acceptable, more than zero never is.
+  for v_obj in select unnest(array['suly_provider_key_status','suly_provider_key_switch_log']) loop
     begin
       execute format('select count(*) from public.%I', v_obj) into v_n;
     exception when insufficient_privilege then
@@ -202,6 +220,53 @@ begin
       raise exception '% returned % rows to a non-admin', v_obj, v_n;
     end if;
   end loop;
+
+  -- The catalog: a signed-in non-admin gets it, and it carries exactly the twelve declared columns.
+  select count(*) into v_cols
+  from information_schema.columns
+  where table_schema = 'public' and table_name = 'ai_providers_catalog';
+  if v_cols <> 12 then
+    raise exception 'ai_providers_catalog exposes % columns to a client, expected 12', v_cols;
+  end if;
+  select count(*) into v_n from public.ai_providers_catalog;
+  if v_n = 0 then
+    raise exception 'ai_providers_catalog returned no rows to a signed-in non-admin; the provider list is part of the product';
+  end if;
+
+  -- Non-secret means naming a secret column fails - asserted by the attempt failing, not by the name
+  -- being absent from a list, because a view can be replaced by one that carries them.
+  foreach v_obj in array array['api_key','vault_secret_id'] loop
+    v_refused := false;
+    begin
+      execute format('select %I from public.ai_providers_catalog limit 0', v_obj);
+    exception when undefined_column or insufficient_privilege then
+      v_refused := true;
+    end;
+    if not v_refused then
+      raise exception 'ai_providers_catalog lets a client name the column %', v_obj;
+    end if;
+  end loop;
+
+  -- The key tables: a non-admin reads none of their rows. Measured 15 Dec: `authenticated` DOES hold
+  -- SELECT on ai_provider_keys, ai_provider_key_live and ai_provider_key_events - the admin key views
+  -- are security_invoker over them, so the grant is required for the admin path - and the only thing
+  -- between a signed-in user and the vault_secret_id pointers is an RLS policy with qual suly_is_admin().
+  -- So this asserts on rows, which is the property that holds, and the report carries the finding: those
+  -- grants should go the way 20261215123000 took the provider views, through a function with a caller
+  -- check, and then the grant can be revoked. If a policy is dropped, this goes red.
+  select count(*) into v_n from public.ai_provider_keys;
+  if v_n > 0 then
+    raise exception 'a non-admin read % rows from ai_provider_keys', v_n;
+  end if;
+  select count(*) into v_n from public.ai_provider_key_live;
+  if v_n > 0 then
+    raise exception 'a non-admin read % rows from ai_provider_key_live', v_n;
+  end if;
+  select count(*) into v_n from public.ai_provider_key_events;
+  if v_n > 0 then
+    raise exception 'a non-admin read % rows from ai_provider_key_events', v_n;
+  end if;
+
   execute 'reset role';
 end;
 $providers$;

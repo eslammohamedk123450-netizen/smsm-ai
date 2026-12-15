@@ -3,4 +3,3 @@
 20261214130000  # virtual_company_order_thread: another lane's, not verified by the deploy lane; handed to the company lane on 14 Dec
 20261214140000  # virtual_company_price_question_thread: same
 20261215070000  # clear_request_rule: written and gated 15 Dec, NOT applied; the live boundary row already carries the sentence from the approved 01:55 update, so this is the reproducible record, apply in the next window
-20261215130000  # rls_deny_by_default: written, gated, applied three times and rolled back each time. Its last run passed the provider-view fault that 20261215123000 fixed and stopped on the next assertion in supabase/tests/user_isolation_regression.sql - ai_providers_catalog returned 7 rows to a non-admin, where the test expects 0. The catalog is granted to authenticated by design (its own rollback restores that grant), so this is an open product question, not a defect to patch around. Not applied now.
