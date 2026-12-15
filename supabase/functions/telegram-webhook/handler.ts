@@ -32,11 +32,7 @@ import { stripVoiceMarker } from "../_shared/voice_marker.ts";
 import { NO_TOOL_WORDS } from "../_shared/tool_need.ts";
 import { OWNED_SENTENCES, PRESSURE_ANSWER } from "../_shared/turn_failure.ts";
 import { PLAIN_FAILURE, stripControlBlocks } from "../_shared/plumbing.ts";
-import { serveAnswer } from "../_shared/served_answer.ts";
-import { stripForeignLinks } from "../_shared/outbound_links.ts";
-import { stripUnsupportedAttribution } from "../_shared/attribution_guard.ts";
-import { stripUnsolicitedIdentity } from "../_shared/identity_guard.ts";
-import { keepGreetingWarm } from "../_shared/greeting_guard.ts";
+import { finalizeReply } from "../ai-router/reply_finalize.ts";
 import { stripMarkdownEmphasis } from "../_shared/text_hygiene.ts";
 import { pdfMessageFor, readPdfText } from "../_shared/pdf_text.ts";
 import { speakAnswer, wantsVoice } from "./voice_out.ts";
@@ -1049,19 +1045,20 @@ export function createHandler(
    * anything else is dropped.
    */
   function forDelivery(text: string, hisWords = "", hisQuestion = ""): string {
-    // Three rules, in order: a sentence that talks about our machinery is replaced, anything
-    // attributed to him that his own messages do not carry comes out, and every link that is not ours
-    // is dropped. The first and last are the functions the router uses; the middle one exists because
-    // she composes these sentences, and a rule without a guard is only a hope.
-    return stripForeignLinks(
-      serveAnswer(stripMarkdownEmphasis(stripUnsolicitedIdentity(
-        // A greeting is answered with a greeting. This runs after the attribution guard and before
-        // the markdown pass: a brief in place of «مسا الفل ي حبي» is the one reply that cannot go out.
-        keepGreetingWarm(stripUnsupportedAttribution(stripControlBlocks(text), hisWords), hisQuestion),
-        hisQuestion,
-      ))),
-      linkHosts,
-    );
+    // One guard set, one order, one owner. This used to compose its own chain here, in its own order,
+    // with its own set - which meant the router and the bot were two products that happened to share
+    // a model. It now calls the same function the router calls, so a guard added or reordered on one
+    // door is a guard on every door, and the only thing left that is Telegram's own is the formatting
+    // it does on the way out: control blocks stripped, emphasis flattened, then the shared guards.
+    // The channel's own failure sentences are not model answers, and the load-excuse guard would
+    // rewrite them: they are the fixed words this door promises, so they leave untouched.
+    if (isFailureText(text)) return stripMarkdownEmphasis(stripControlBlocks(text));
+    return stripMarkdownEmphasis(finalizeReply(stripControlBlocks(text), {
+      hisMessage: hisQuestion,
+      hisWords: hisWords || hisQuestion,
+      storageHosts: linkHosts,
+      door: "telegram",
+    }));
   }
 
   /**
