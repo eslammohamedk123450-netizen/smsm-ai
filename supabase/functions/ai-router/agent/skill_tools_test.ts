@@ -209,6 +209,10 @@ Deno.test("the plain-chat skills index names every family and how to ask for it"
   assert(index.includes("جيت هاب"), "the GitHub line is missing");
   assert(index.includes("ملف نصي"), "the plain-text file is missing");
   assert(index.includes("متقولش «مش قادرة»"), "the index does not forbid the refusal it replaces");
+  // The instruction that sent him back to re-say the request in a service's words is gone: that was
+  // the instruction for feeding the word lists, and the door is how a family opens now.
+  assert(!index.includes("بنفس كلمات الخدمة"), "the index still tells her to ask him to re-say the request");
+  assert(index.includes("capability.open"), "the index does not name the door that opens the family");
 });
 
 Deno.test("a company ask opens the company family, and the order it offers stops for his approval", () => {
