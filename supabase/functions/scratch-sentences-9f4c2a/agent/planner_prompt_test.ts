@@ -1,0 +1,86 @@
+// supabase/functions/ai-router/agent/planner_prompt_test.ts
+//
+// The two prompt facts that made a live write fail twice, held in place.
+//
+// Measured on 14 Dec, live: the planner called contributions.add twice with an empty input while the
+// link was in the message it was reading. The prompt's only worked example of a tool decision showed
+// `"input":{}`, and the correction the loop wrote after the first refusal was a system message, which
+// the planner is handed a conversation with every system message dropped from. So the retry carried no
+// information and the model repeated itself exactly.
+
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import {
+  buildPlannerSystemPrompt,
+  describeTools,
+  foldPlannerNotes,
+  matchedTools,
+  PLANNER_RULES,
+  plannerConversation,
+  TOOL_DECISION_EXAMPLE,
+} from "./planner_prompt.ts";
+import type { AgentTool } from "./orchestrator.ts";
+
+const WRITE: AgentTool = {
+  name: "contributions.add",
+  description: "ابعت لينك GitHub فيه مهارة كتبها المستخدم.",
+  effect: "write",
+  requiresApproval: true,
+  inputSchema: {
+    type: "object",
+    properties: { link: { type: "string", description: "اللينك زي ما المستخدم بعته بالظبط" } },
+    required: ["link"],
+    additionalProperties: false,
+  },
+};
+
+Deno.test("the worked example of a tool decision carries a field, never an empty input", () => {
+  assert(!TOOL_DECISION_EXAMPLE.includes('"input":{}'), `the example is empty again: ${TOOL_DECISION_EXAMPLE}`);
+  const json = TOOL_DECISION_EXAMPLE.trim();
+  const parsed = JSON.parse(json) as { action: string; tool: string; input: Record<string, unknown> };
+  assertEquals(parsed.action, "tool");
+  assert(Object.keys(parsed.input).length > 0, "the example's input has no field");
+  // And it is the example the rules actually show, not a constant nobody reads.
+  assert(PLANNER_RULES.some((rule) => rule.includes(json)), "the rules do not show the example");
+});
+
+Deno.test("the rules say required fields are filled from the person's own message", () => {
+  const joined = PLANNER_RULES.join(" ");
+  assert(/required/i.test(joined), "no rule mentions required fields");
+  assert(/copied exactly|copy the value/i.test(joined), "no rule says to copy the value from the message");
+  assert(/never send an empty input/i.test(joined), "no rule forbids an empty input");
+});
+
+Deno.test("the planner is given the argument schema of a tool the request could need", () => {
+  const request = "ساهم بيه https://github.com/example/repo";
+  const schemaTools = matchedTools(request, [WRITE]);
+  assert(schemaTools.some((tool) => tool.name === WRITE.name), "the tool the request names is not in the schema shortlist");
+  const prompt = buildPlannerSystemPrompt([WRITE], { schemaTools });
+  assert(prompt.includes('"link"'), "the prompt does not name the field");
+  assert(prompt.includes('"required":["link"]'), "the prompt does not say the field is required");
+  assert(prompt.includes("اللينك زي ما المستخدم بعته"), "the prompt dropped the field's own description");
+});
+
+Deno.test("every tool is named in the listing even when only some schemas are shown", () => {
+  const other: AgentTool = { name: "calendar.list_events", description: "اقرا المواعيد", effect: "read" };
+  const prompt = buildPlannerSystemPrompt([WRITE, other], { schemaTools: [WRITE] });
+  assert(prompt.includes("contributions.add - "), "the listed tool is missing");
+  assert(prompt.includes("calendar.list_events - "), "a tool without a schema must still be named");
+  assert(!prompt.includes("calendar.list_events: {"), "a schema was shown for a tool that was not shortlisted");
+  assertEquals(describeTools([WRITE]).split("\n").length, 1);
+});
+
+Deno.test("a correction written for the planner travels where the planner reads", () => {
+  const note = "Agent tool contributions.add was not carded and not run: these required fields are empty: link.";
+  const folded = foldPlannerNotes("A tool has already run.", [note]);
+  assert(folded.includes(note), "the correction is not in the note the planner reads");
+  assert(folded.startsWith("A tool has already run."), "the step note itself must stay first");
+  // And the planner conversation still drops system messages, which is why the fold exists.
+  const dropped = plannerConversation([
+    { role: "system", content: note },
+    { role: "user", content: folded },
+  ]);
+  assertEquals(dropped.length, 1);
+  assertEquals(dropped[0].role, "user");
+  assertEquals(foldPlannerNotes("note", []), "note");
+  assertEquals(foldPlannerNotes("note", ["", "  "]), "note");
+});

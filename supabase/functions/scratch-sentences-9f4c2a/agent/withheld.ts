@@ -1,0 +1,251 @@
+// supabase/functions/ai-router/agent/withheld.ts
+//
+// An answer the loop decided not to send, and the two decisions that kept going wrong about it.
+//
+// Two stages can withhold a draft: the reviewer, when the draft fails its check, and the figure guard,
+// when the number the draft states appears in none of the rows the search returned. Both used to end
+// the turn without saying why, so the envelope carried no reason code and a client rendering failure
+// had nothing to choose a sentence with.
+//
+// The second decision is the one the live dollar turn got wrong. The reviewer rejected a draft that
+// said "1 USD = 1 EGP" against evidence that said 54.05, and named the error in its feedback; the loop
+// treated that rejection as final, so the bounded revision it already owns was never spent and the
+// turn ended as a failure with the reviewer's fix sitting unread.
+
+/**
+ * What the person reads when the loop withholds its own draft.
+ *
+ * One sentence for both stages, because the story is the same one: the loop had an answer and did not
+ * trust it enough to send it. It is not the service-pressure sentence. On the live dollar turn the
+ * reviewer worked, the model answered twice and nothing was under pressure, so telling the person to
+ * try again in a moment named the wrong cause and invited a retry that would fail the same way.
+ *
+ * The sentence names no stage, no model, no count and no code; it promises no time and no fix; and it
+ * blames neither the person nor their connection.
+ */
+export const WITHHELD_TEXT = "مش هبعتلك إجابة مش متأكد منها. جرّب تسأل بطريقة تانية.";
+
+/**
+ * The reason code each stage reports, and the sentence comes from that code rather than from here.
+ *
+ * Two codes rather than one because the log's cause has to be true: a reviewer rejection and an
+ * unsupported figure are different events, and `suly_turn_failures` is read to answer "what happened".
+ * The person's story is decided in `_shared/turn_failure.ts`, where the wording lane maps a code to
+ * its words, so both codes can speak the same sentence without the record losing which one happened.
+ */
+export const WITHHELD_CODES = {
+  reviewer: "review_rejected",
+  figure_guard: "figure_unsupported",
+  evidence_denial: "answer_denied_held_evidence",
+  // Its own code, because its cause is its own: the draft was well formed, faithful to the evidence
+  // and carried an identifier anyway. Filing that under the reviewer's code would say a model refused
+  // a draft it had just approved.
+  content_guard: "answer_leaked_identifier",
+} as const;
+
+export type WithheldBy = "reviewer" | "figure_guard" | "evidence_denial" | "content_guard" | null;
+
+/** The reason code for the stage that withheld the answer. */
+export function withheldCode(by: Exclude<WithheldBy, null>): string {
+  return WITHHELD_CODES[by];
+}
+
+export type ReviewRevisionInput = {
+  verdict: "approved" | "retry" | "rejected";
+  /** True when this turn has not spent its one revision yet. */
+  revisionUnspent: boolean;
+  /** The reviewer's own sentence, which the rewrite carries verbatim. */
+  feedback: string;
+};
+
+/**
+ * Whether the loop should spend its bounded revision instead of ending the turn.
+ *
+ * "retry" is a request to revise. A "rejected" verdict that came with a sentence is the same request
+ * about a worse draft, and it is the case that most needs the rewrite: the reviewer named the defect
+ * and the evidence already holds the fix. A rejection with nothing named, or with the revision already
+ * spent, stays final, so a reviewer cannot spend the turn any more than it could before.
+ */
+export function shouldReviseAfterReview(input: ReviewRevisionInput): boolean {
+  if (input.verdict === "approved") return false;
+  if (input.verdict === "retry") return true;
+  return input.revisionUnspent && input.feedback.trim().length > 0;
+}
+
+export type TurnStatusInput = {
+  withheldBy: WithheldBy;
+  /** The loop's own status, e.g. completed or needs_confirmation. */
+  loopStatus: string;
+  cancelled: boolean;
+  /** The failure reason the loop itself recorded, if any. */
+  failureReason: string | null;
+};
+
+/**
+ * The status fields the turn reports, so the client is not told two things at once.
+ *
+ * Before this, a rejected answer was written to the workspace and the task ledger as failed while the
+ * response envelope said the turn completed, and the envelope carried no reason code at all. Whichever
+ * of the two the client read, the other was false.
+ */
+export function turnStatusFields(
+  input: TurnStatusInput,
+): { agent_status: string; agent_failure_reason: string | null; withheld_by: WithheldBy } {
+  if (input.cancelled) {
+    return { agent_status: "cancelled", agent_failure_reason: input.failureReason, withheld_by: input.withheldBy };
+  }
+  if (input.withheldBy) {
+    return { agent_status: "failed", agent_failure_reason: withheldCode(input.withheldBy), withheld_by: input.withheldBy };
+  }
+  return { agent_status: input.loopStatus, agent_failure_reason: input.failureReason, withheld_by: null };
+}
+
+export type ReviewRecordInput = {
+  /** Whether a reviewer model actually produced the verdict this turn acted on. */
+  reviewerAnswered: boolean;
+  /** How many reviewer candidates the turn could have called at all. Zero is its own defect. */
+  candidatesAvailable?: number;
+  /** How many candidates answered in prose instead of the required verdict. */
+  invalidVerdicts?: number;
+  /**
+   * Why the turn decided not to ask a reviewer at all, or null when it did ask. A skip is a decision,
+   * not a silence, and writing it down as a silence is what made a live turn fail on 14 Dec with "one
+   * candidate, zero attempts" when the reviewer had simply not been called. Two skips need two
+   * reasons: an answer built from the connector's rows, and a freshness retry that is about to run.
+   */
+  skippedBecause?: "answer_is_rows" | "freshness_retry" | null;
+};
+
+/**
+ * What the review stage may write down, and whether the person is told it went unreviewed.
+ *
+ * The row used to be written on every path inside the review block, and `reviewVerdict` starts at
+ * "approved", so a turn where no reviewer answered still left an approved row behind while the answer
+ * told the person it had not been reviewed. The database and the sentence disagreed, and the database
+ * was the one that was wrong: no model approved anything.
+ */
+export type ReviewRecordResult = {
+  recordReview: boolean;
+  taskStatus: "completed" | "failed";
+  unreviewed: boolean;
+  /**
+   * Why no verdict exists, for the cause row. Null when one does.
+   *
+   * "No reviewer answered" has two causes that need different fixes: a pool with nothing in it,
+   * which is a lane defect, and a pool that answered nothing usable, which is a provider defect.
+   * Leaving both as a silent null is what let a whole lane run unreviewed for three turns with no
+   * row anywhere saying so.
+   */
+  reason:
+    | "reviewer_unavailable"
+    | "reviewer_no_verdict"
+    | "reviewer_invalid_verdict"
+    | "review_skipped_answer_is_rows"
+    | "review_skipped_freshness_retry"
+    | null;
+};
+
+export type ReviewSkipInput = {
+  /** The loop's own verdict on the turn. A failed turn is never a candidate for a skip. */
+  loopStatus: string;
+  /** The composer built the answer out of the connector's rows. */
+  answerIsTheRows: boolean;
+  /** A freshness retry is about to run, so this pass will not be the one served. */
+  freshnessPreRetry: boolean;
+};
+
+/**
+ * Whether this pass may skip the reviewer, and why.
+ *
+ * 14 Dec: a live turn failed with "one candidate, zero attempts" because the skip was taken on a turn
+ * that had failed - a failure wearing a completed label, which is the shape of bug this whole area
+ * exists to prevent. The skip is only available when the turn did not fail, and that condition lives
+ * here rather than in the caller so the next person to widen the review block inherits it.
+ */
+export function reviewSkipReason(input: ReviewSkipInput): "answer_is_rows" | "freshness_retry" | null {
+  if (input.loopStatus === "failed") return null;
+  if (input.answerIsTheRows) return "answer_is_rows";
+  if (input.freshnessPreRetry) return "freshness_retry";
+  return null;
+}
+
+export function reviewRecord(input: ReviewRecordInput): ReviewRecordResult {
+  if (input.reviewerAnswered) return { recordReview: true, taskStatus: "completed", unreviewed: false, reason: null };
+  const available = Math.max(0, Math.floor(input.candidatesAvailable ?? 1));
+  const invalid = Math.max(0, Math.floor(input.invalidVerdicts ?? 0));
+  // A turn that chose not to ask is not a turn whose reviewer stayed silent. It keeps the unreviewed
+  // caveat, because nobody read the draft, but it is not a failure and it says what it is: the answer
+  // was built from the rows the connector returned, and a reviewer on that would add seconds and no
+  // evidence.
+  if (input.skippedBecause) {
+    return {
+      recordReview: false,
+      taskStatus: "completed",
+      unreviewed: true,
+      reason: input.skippedBecause === "answer_is_rows" ? "review_skipped_answer_is_rows" : "review_skipped_freshness_retry",
+    };
+  }
+  return {
+    recordReview: false,
+    taskStatus: "failed",
+    unreviewed: true,
+    // Three causes that need three different fixes, and tonight showed how easily one reads as
+    // another: no reviewer in the pool at all, a pool that was asked and answered nothing usable, and
+    // candidates that answered in prose instead of the required verdict. The last one is a model
+    // replying to the request rather than judging the draft, and it must not hide inside "no verdict".
+    reason: available === 0
+      ? "reviewer_unavailable"
+      : invalid > 0 ? "reviewer_invalid_verdict" : "reviewer_no_verdict",
+  };
+}
+
+/**
+ * Does this answer deny data a tool actually returned in this turn?
+ *
+ * The turn that named this: vault.list returned thirty-five secrets, the planner's next call died on
+ * a closed stream, the fallback answered blind, and the person read that it could not see the vault.
+ * The reviewer approved it. A sentence that denies something the same turn just fetched is a
+ * contradiction, and no gate may serve it.
+ *
+ * The scoping is the whole point: a denial of something the tool did not return is a true sentence.
+ * A turn where vault.list returned the vault and the answer says it cannot reach the calendar is
+ * correct and must be served, so the denied object is matched against what the returned data covers,
+ * never against the bare fact that some tool ran.
+ */
+const DENIED_OBJECTS: Array<{ key: string; pattern: RegExp; tools: RegExp }> = [
+  { key: "vault", pattern: /خزنة|خزنت|الأسرار|أسرار|مفاتيح|vault|secrets?|keys?/iu, tools: /^vault\./i },
+  { key: "calendar", pattern: /تقويم|مواعيد|أجندة|اجندة|calendar|events?/iu, tools: /calendar/i },
+  { key: "mail", pattern: /إيميل|ايميل|بريد|وارد|inbox|e-?mail|gmail/iu, tools: /(gmail|mail)/i },
+  { key: "files", pattern: /ملفات|ملف|درايف|drive|files?|documents?/iu, tools: /(drive|document|file)/i },
+  { key: "web", pattern: /النت|الإنترنت|الانترنت|نتائج|بحث|web|search|sources?/iu, tools: /^web\./i },
+];
+
+/** The denial itself, in the two languages a draft comes back in. */
+const DENIAL_MARKERS: RegExp[] = [
+  // No word-boundary escape here: \b is defined on ASCII word characters, so in Arabic it matches
+  // nowhere, and the sentence that started this gate ("ما أقدرش أشوف") slipped straight through.
+  /(?:ما|مش|لا)\s*(?:عنديش|عندي|قادر|قادرة|أقدر|اقدر|أقدرش|اقدرش|أستطيع|استطيع|يمكنني|بقدر)/gu,
+  /(?:can\s*not|cannot|can't|don't\s*have|do\s*not\s*have|no\s+access|unable\s+to\s+(?:access|see|reach))/giu,
+];
+
+export function deniesHeldEvidence(content: string, toolResults: Array<{ tool: string; result: string }>): boolean {
+  const results = (toolResults ?? []).filter((entry) => entry && typeof entry.result === "string" && entry.result.trim().length > 0);
+  if (results.length === 0) return false;
+  const text = String(content ?? "").replace(/\u200f|\u200e/g, "");
+  // What the returned data actually covers: the tool's own family, and anything its text names.
+  const covers = (object: { key: string; pattern: RegExp; tools: RegExp }): boolean => results.some((entry) =>
+    object.tools.test(entry.tool) || object.pattern.test(entry.result.slice(0, 4000)));
+  for (const marker of DENIAL_MARKERS) {
+    marker.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = marker.exec(text)) !== null) {
+      // The denied object is what the sentence says next, not every noun in the paragraph.
+      const clause = text.slice(match.index, match.index + 80);
+      for (const object of DENIED_OBJECTS) {
+        if (!object.pattern.test(clause)) continue;
+        if (covers(object)) return true;
+      }
+    }
+  }
+  return false;
+}
