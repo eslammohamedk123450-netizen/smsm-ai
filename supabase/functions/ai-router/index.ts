@@ -47,8 +47,7 @@ import { isVoiceTurn, voiceTurnInstruction } from "../_shared/voice_mode_prompt.
 import { dropRepeatedOffer } from "../_shared/next_step_offer.ts";
 import { READ_PATH_PROBE_SETTING, readPathProbeOn, readPathProbeRow } from "../_shared/read_path_probe.ts";
 import { guardLoadExcuse, stripControlBlocks } from "../_shared/plumbing.ts";
-import { serveAnswer } from "../_shared/served_answer.ts";
-import { keepGreetingWarm } from "../_shared/greeting_guard.ts";
+import { finalizeReply } from "./reply_finalize.ts";
 
 // COLD START: MEASURED ON 13 DEC 2026. DO NOT TRY TO FIX THIS WITH A KEEP-WARM PING.
 //
@@ -331,7 +330,7 @@ type AttemptRecorder = (candidate: Candidate, status: AttemptStatus, durationMs:
  * there. A vendor's sign-in URL is plumbing, and on 13 Dec one landed in his chat as
  * connect.composio.dev.
  */
-function withoutForeignLinks(body: unknown, hisMessage = ""): unknown {
+export function withoutForeignLinks(body: unknown, hisMessage = "", hisWords = ""): unknown {
   const record = body as Record<string, unknown> | null;
   const response = record?.response as Record<string, unknown> | undefined;
   const choices = response?.choices as Array<Record<string, unknown>> | undefined;
@@ -349,13 +348,17 @@ function withoutForeignLinks(body: unknown, hisMessage = ""): unknown {
   // A turn with a completed connector read behind it keeps its answer: only the sentence that narrates
   // the tool is removed. Everything else still goes through the one plain reply.
   const readCompleted = String((record as Record<string, unknown>).connector_status ?? "") === "executed";
-  // One serving step, whatever the turn did: the sentence that carries our machinery comes out and
-  // the answer around it stays. It used to be a whole-answer replacement unless the turn happened to
-  // have a completed connector read, and that is how a made picture was served as a failure.
-  const prepared = serveAnswer(message.content, { readWorked: readCompleted });
-  // A greeting is answered with a greeting on every surface, not only in the bot: the guard is the
-  // same one the channel uses, and it runs before the links are stripped so the two cannot disagree.
-  const clean = guardLoadExcuse(stripForeignLinks(keepGreetingWarm(prepared, hisMessage), storageHost));
+  // The exit guards belong to the engine, not to one door, so they are one function (reply_finalize.ts)
+  // that every door reaches through this exit: the serving step, the greeting answer, the two guards on
+  // what she says about herself and about him, the links that are not ours, and the load excuse on a
+  // turn that worked. The function takes text and returns text, so the guards are driven by a test with
+  // real sentences rather than proven by a call site existing here.
+  const clean = finalizeReply(message.content, {
+    hisMessage,
+    hisWords,
+    readWorked: readCompleted,
+    storageHosts: storageHost,
+  });
   if (clean === message.content) return body;
   return {
     ...record,
@@ -366,8 +369,8 @@ function withoutForeignLinks(body: unknown, hisMessage = ""): unknown {
   };
 }
 
-function jsonResponse(body: unknown, status = 200, req?: Request, hisMessage = ""): Response {
-  return new Response(JSON.stringify(withoutForeignLinks(body, hisMessage)), {
+function jsonResponse(body: unknown, status = 200, req?: Request, hisMessage = "", hisWords = ""): Response {
+  return new Response(JSON.stringify(withoutForeignLinks(body, hisMessage, hisWords)), {
     status,
     headers: { ...corsHeadersFor(req ?? new Request("https://localhost")), "Content-Type": "application/json; charset=utf-8" },
   });
@@ -1152,6 +1155,8 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   }
 
   const messages: ChatMessage[] = [];
+  /** What he actually wrote this turn and recently, for the attribution guard at the exit. */
+  let hisWordsForGuards = "";
   const requestedMessages = Array.isArray(body.messages) ? body.messages : null;
   if (requestedMessages?.length) {
     if (requestedMessages.length > 20) return jsonResponse({ error: "At most 20 recent messages can be sent." }, 413);
@@ -1520,6 +1525,12 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   const detectedConnectorRequest = detectedToolkitRequest && detectedToolkitRequest.toolkit !== "googlecalendar" ? detectedToolkitRequest : null;
   const detectedMultiReadToolkits = plainChat ? [] : detectComposioMultiReadRequest(intentText);
   let latestUserMessage = originalUserInstruction;
+  // What he wrote, for the attribution guard: the client's own user messages plus this turn's words.
+  // A sentence that attributes something to him is kept only when one of its content words appears
+  // here, so a narrow list clips more rather than less - the safe direction for this guard.
+  hisWordsForGuards = [latestUserMessage, ...messages.filter((message) => message.role === "user").map((message) => message.content)]
+    .filter((line) => line.trim().length > 0)
+    .join("\n");
 
   // "The mind thinks first": a zero-token internal decision made before any
   // response or orchestration. It is never surfaced to the user.
@@ -1788,7 +1799,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     };
     await finishAiRequest("completed", messageId, messageId ? null : text, responseInfo);
     if (streamRequested) return sseTextResponse(text, responseInfo, req, steps);
-    return jsonResponse({ ...responseInfo, response: { choices: [{ message: { role: "assistant", content: text } }] } }, 200, req, latestUserMessage);
+    return jsonResponse({ ...responseInfo, response: { choices: [{ message: { role: "assistant", content: text } }] } }, 200, req, latestUserMessage, hisWordsForGuards);
   };
 
   // Per-user request control: a rolling count in a window, with a polite refusal
@@ -2323,7 +2334,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     const staged = await runStagedTurn();
     if (staged) {
       const { text, info } = await finishStagedTurn(staged);
-      return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content: text } }] } }, 200, req, latestUserMessage);
+      return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content: text } }] } }, 200, req, latestUserMessage, hisWordsForGuards);
     }
   }
 
@@ -3755,7 +3766,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     };
     await finishAiRequest("completed", messageId, messageId ? null : merged, info);
     if (streamRequested) return sseTextResponse(merged, info, req);
-    return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content: merged } }] } }, 200, req, latestUserMessage);
+    return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content: merged } }] } }, 200, req, latestUserMessage, hisWordsForGuards);
   }
 
   if (executionMode === "agent") {
@@ -6397,7 +6408,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     };
     await finishAiRequest(agentWorkspaceStatus === "cancelled" ? "cancelled" : "completed", messageId, messageId ? null : content, info, agentWorkspaceStatus === "cancelled" ? "client_cancelled" : null);
     if (streamRequested) return sseTextResponse(content, info, req, taskUpdates);
-    return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content } }] } }, 200, req, latestUserMessage);
+    return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content } }] } }, 200, req, latestUserMessage, hisWordsForGuards);
   }
 
   // Send immediately to the administrator-selected primary model, then try
@@ -7068,7 +7079,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     };
     await finishAiRequest("completed", messageId, messageId ? null : content, finalInfo);
     if (plainWork?.order) await handOffReply(plainWork.order);
-    return jsonResponse({ ...finalInfo, response: { choices: [{ message: { role: "assistant", content } }] } }, 200, req, latestUserMessage);
+    return jsonResponse({ ...finalInfo, response: { choices: [{ message: { role: "assistant", content } }] } }, 200, req, latestUserMessage, hisWordsForGuards);
   } catch (error) {
     const summary = error instanceof Error ? error.message : String(error);
     const attemptStatus: AttemptStatus = winner.controller.signal.aborted ? "timeout" : "error";

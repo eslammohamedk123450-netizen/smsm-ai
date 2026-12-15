@@ -67,10 +67,15 @@ Deno.test("the same greeting does not get the same line every time", () => {
 Deno.test("both surfaces take the same guard", async () => {
   // One guard, both doors. The bot and the app must not answer the same greeting differently, and a
   // rule that lives on one surface is the bug this test exists to prevent.
+  //
+  // The router reaches the guard through reply_finalize.ts, which is the exit every door passes
+  // through, so the assertion follows the call rather than the file it used to live in.
   const root = new URL("../", import.meta.url);
   const router = await Deno.readTextFile(new URL("ai-router/index.ts", root));
+  const exit = await Deno.readTextFile(new URL("ai-router/reply_finalize.ts", root));
   const channel = await Deno.readTextFile(new URL("telegram-webhook/handler.ts", root));
-  assert(router.includes("keepGreetingWarm("), "the router does not take the greeting guard");
+  assert(router.includes("finalizeReply("), "the router does not pass through the shared exit");
+  assert(exit.includes("keepGreetingWarm("), "the shared exit does not take the greeting guard");
   assert(channel.includes("keepGreetingWarm("), "the channel does not take the greeting guard");
 });
 
