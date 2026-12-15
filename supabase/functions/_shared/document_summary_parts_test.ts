@@ -153,6 +153,8 @@ function harness(options: {
   budgetMs?: number;
   noSource?: boolean;
   storedSummary?: string | null;
+  /** A push that was attempted and did not land, which is not the same as a summary that was finished. */
+  pushLands?: boolean;
 }) {
   const unit: RangeUnit = options.unit ?? "page";
   const store = fakeStore({ clock: options.clock, startWith: options.startWith });
@@ -196,7 +198,7 @@ function harness(options: {
     source,
     deliver: (text: string) => {
       delivered.push(text);
-      return Promise.resolve({ delivered: true, messageId: "msg-1" });
+      return Promise.resolve({ delivered: options.pushLands !== false, messageId: "msg-1" });
     },
     finishJob: (input: Record<string, unknown>) => {
       finished.push(input);
@@ -427,6 +429,22 @@ Deno.test("a book whose every part failed says the file could not be opened, not
   assertEquals(result.status, "failed");
   assertEquals(delivered[0], NO_DOCUMENT_SENTENCE);
   assertEquals(finished[0].status, "failed");
+});
+
+Deno.test("a summary whose push did not land is recorded as partial, never as completed", async () => {
+  const clock = { now: 0 };
+  const { deps, delivered, finished } = harness({ totalUnits: 60, clock, pushLands: false });
+  const outcome = await runDocumentSummaryParts(deps, {
+    userId: "user-1",
+    jobId: "job-unpushed",
+    documentId: "doc-1",
+    conversationId: "conv-1",
+  });
+  assertEquals(delivered.length, 1, "the summary was written once");
+  assertEquals(finished.length, 1);
+  assertEquals(finished[0].status, "partial", "nothing reached him, so the job is not completed");
+  assertEquals((finished[0].result as Record<string, unknown>).delivered, false);
+  assertEquals(outcome.delivered, false);
 });
 
 Deno.test("a file that could not be opened is said, never summarised as an empty book", async () => {

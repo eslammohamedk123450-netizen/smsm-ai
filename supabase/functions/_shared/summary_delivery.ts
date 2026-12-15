@@ -81,6 +81,26 @@ async function releaseDelivery(deps: SummaryDeliveryDeps, key: string): Promise<
   }
 }
 
+
+/** The newest message he sent in this conversation, or null. The turn a job without one belongs to. */
+async function newestUserMessageId(deps: SummaryDeliveryDeps, conversationId: string | null): Promise<string | null> {
+  if (!conversationId) return null;
+  try {
+    const { data, error } = await deps.client
+      .from("suly_messages")
+      .select("id")
+      .eq("conversation_id", conversationId)
+      .eq("role", "user")
+      .order("created_at", { ascending: false })
+      .limit(1);
+    if (error || !Array.isArray(data) || data.length === 0) return null;
+    const id = (data[0] as { id?: unknown }).id;
+    return typeof id === "string" ? id : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Writes and pushes one summary, once, for one turn.
  *
@@ -96,8 +116,17 @@ export async function deliverSummaryOnce(
   if (!text) return { delivered: false, reason: "empty_answer", messageId: null };
   if (!input.conversationId) return { delivered: false, reason: "no_conversation", messageId: null };
 
-  const key = await turnKeyOf(input);
-  const claim = await claimDelivery(deps, { ...input, key, text });
+  // A job that knows its conversation but not its turn must not fall back to keying on itself: that
+  // is exactly how two jobs on one document each took a claim and each wrote an answer (15 Dec,
+  // 8d0a59bf and d0092f36, 56 seconds apart). The turn is found in the conversation, or nothing is
+  // delivered and the caller is told why.
+  const userMessageId = input.userMessageId ?? await newestUserMessageId(deps, input.conversationId);
+  if (!userMessageId) {
+    log({ event: "delivery_turn_unknown", job_id: input.jobId, conversation_id: input.conversationId });
+    return { delivered: false, reason: "turn_unknown", messageId: null };
+  }
+  const key = await turnKeyOf({ ...input, userMessageId });
+  const claim = await claimDelivery(deps, { ...input, userMessageId, key, text });
   if (claim === "taken") {
     log({ event: "delivery_already_claimed", job_id: input.jobId, key });
     return { delivered: true, reason: "already_delivered", messageId: null };
@@ -113,6 +142,16 @@ export async function deliverSummaryOnce(
     jobId: key,
     text,
   });
+  if (written.messageId) {
+    // The claim is stamped onto the row it produced. Without this the message and the delivery cannot
+    // be tied together, and a row with delivery_id null next to a claimed delivery is the same
+    // disagreement between the record and what happened that this path exists to stop.
+    try {
+      await deps.client.from("suly_messages").update({ delivery_id: key }).eq("id", written.messageId);
+    } catch {
+      log({ event: "delivery_id_not_stamped", job_id: input.jobId, message_id: written.messageId });
+    }
+  }
   if (!written.messageId) {
     await releaseDelivery(deps, key);
     log({ event: "answer_not_stored", job_id: input.jobId });

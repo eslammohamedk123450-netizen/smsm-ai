@@ -472,12 +472,17 @@ export interface PartRunDeps {
   source: UnitSource | null;
   /** The single message, written once by the caller's claim on the job. */
   deliver: (text: string) => Promise<{ delivered: boolean; messageId?: string | null; reason?: string }>;
-  finishJob: (input: {
-    status: "completed" | "failed";
-    result?: Record<string, unknown>;
-    errorCode?: string;
-    errorMessage?: string;
-  }) => Promise<boolean>;
+  /**
+   * Ends the job. `completed` cannot be expressed without a delivery: the status carries the proof
+   * in its own type, so a run that wrote an answer and failed to push it cannot claim success even
+   * if someone later adds a branch that tries. On 15 Dec two rows said completed with delivered
+   * false, and a stored row on an account with no Telegram chat read as a message that arrived.
+   */
+  finishJob: (
+    input:
+      | { status: "completed"; result: { delivered: true } & Record<string, unknown>; errorCode?: string; errorMessage?: string }
+      | { status: "failed" | "partial"; result?: Record<string, unknown>; errorCode?: string; errorMessage?: string },
+  ) => Promise<boolean>;
   /** Extends the job's lease while parts are being read. */
   heartbeat?: () => Promise<void>;
   /** A merged summary already stored for this document and covering the whole book, if there is one. */
@@ -504,7 +509,7 @@ export interface PartRunInput {
 }
 
 export interface PartRunResult {
-  status: "completed" | "failed" | "paused";
+  status: "completed" | "failed" | "partial" | "paused";
   delivered: boolean;
   partsDone: number;
   partsTotal: number;
@@ -625,19 +630,26 @@ export async function runDocumentSummaryParts(
       unread: decision.unread.length,
       delivered: spoken.delivered,
     });
-    await deps.finishJob({
-      status: "completed",
-      result: {
-        unit,
-        parts_total: partsTotal,
-        parts_done: partsDone,
-        unread: decision.unread,
-        delivered: spoken.delivered,
-        message_id: spoken.messageId ?? null,
-      },
-    });
+    // What happened decides the row. `completed` means the book was read to the end AND the answer
+    // reached him; a summary that was written and not pushed is `partial` with the reason, because
+    // a row that says completed while delivered is false is a lie the whole ledger then repeats.
+    const outcome = {
+      unit,
+      parts_total: partsTotal,
+      parts_done: partsDone,
+      unread: decision.unread,
+      message_id: spoken.messageId ?? null,
+      delivery_reason: spoken.reason ?? null,
+    };
+    if (spoken.delivered) {
+      await deps.finishJob({ status: "completed", result: { ...outcome, delivered: true } });
+    } else {
+      // A summary that was written and not pushed did not reach him: `partial`, with the reason.
+      await deps.finishJob({ status: "partial", result: { ...outcome, delivered: false } });
+    }
+    const terminal = spoken.delivered ? "completed" as const : "partial" as const;
     return {
-      status: "completed",
+      status: terminal,
       delivered: spoken.delivered,
       partsDone,
       partsTotal,
@@ -664,12 +676,14 @@ export async function runDocumentSummaryParts(
     const text = [summary.trim(), coverage].filter(Boolean).join("\n\n");
     const spoken = text.trim() ? await deps.deliver(text) : await deps.deliver(NO_DOCUMENT_SENTENCE);
     log({ event: "book_paused_out", job_id: input.jobId, parts_done: partsDone, parts_total: partsTotal });
-    await deps.finishJob({
-      status: "completed",
-      result: { unit, parts_total: partsTotal, parts_done: partsDone, paused_out: true, delivered: spoken.delivered },
-    });
+    const pausedOut = { unit, parts_total: partsTotal, parts_done: partsDone, paused_out: true };
+    if (spoken.delivered) {
+      await deps.finishJob({ status: "completed", result: { ...pausedOut, delivered: true } });
+    } else {
+      await deps.finishJob({ status: "partial", result: { ...pausedOut, delivered: false } });
+    }
     return {
-      status: "completed",
+      status: spoken.delivered ? "completed" : "partial",
       delivered: spoken.delivered,
       partsDone,
       partsTotal,

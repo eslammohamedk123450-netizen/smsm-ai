@@ -47,12 +47,11 @@ export interface QueuedSummaryDeps {
   /** The document this job is about, already resolved by the caller. */
   documentId: string | null;
   /** Ends the job in the queue, with the settlement the caller owns. */
-  finishJob: (input: {
-    status: "completed" | "failed";
-    result?: Record<string, unknown>;
-    errorCode?: string;
-    errorMessage?: string;
-  }) => Promise<boolean>;
+  finishJob: (
+    input:
+      | { status: "completed"; result: { delivered: true } & Record<string, unknown>; errorCode?: string; errorMessage?: string }
+      | { status: "failed" | "partial"; result?: Record<string, unknown>; errorCode?: string; errorMessage?: string },
+  ) => Promise<boolean>;
   /** Renews the umbrella's lease while parts are read. */
   heartbeat?: () => Promise<void>;
   budgetMs?: number;
