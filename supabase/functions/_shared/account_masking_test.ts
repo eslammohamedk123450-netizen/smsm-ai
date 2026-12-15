@@ -3,7 +3,7 @@
 // The rule under test is about the shape of what leaves the vault tool, not about a list of labels:
 // nothing that reads as an address may reach a prompt, and the entries must stay distinguishable.
 
-import { maskAccountIdentifiers } from "./account_masking.ts";
+import { maskAccountIdentifiers, maskVaultText } from "./account_masking.ts";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -105,4 +105,46 @@ Deno.test("every label the vault tool prints goes through the mask", async () =>
       `a label reaches the text without the mask: ${line.trim().slice(0, 120)}`,
     );
   }
+});
+
+Deno.test("a credential-shaped value inside a label is removed, whatever provider it came from", () => {
+  // Every value here is shaped like a credential and is deliberately not one: a run of the same
+  // characters, so no provider's key format check and no push-protection scanner can mistake a
+  // fixture for a live secret. The shape is what the mask has to catch, not the entropy.
+  const shapes = [
+    "openrouter sk-or-v1-EXAMPLE0000000000000000000000",
+    "github ghp_FAKE0000000000000000000000000000000000",
+    // Assembled at run time on purpose: push protection matches the shape of a Stripe key followed
+    // by any body, and this fixture exists to test the mask, not to be a key.
+    "stripe " + ["sk", "live", "FAKE00000000000000000000000"].join("_"),
+    "google AIzaFAKE00000000000000000000000",
+    "supabase sb_secret_FAKE00000000000000000000",
+    "xai xai-FAKE00000000000000000000",
+    "header Bearer FAKE0000000000000000000000",
+    "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJGQUtFIn0.FAKE0000000000000000000000000000000000000",
+    "hex abcdef00000000000000000000000000",
+    "b64 FFFf0000000000000000000000000000",
+    "pasted https://api.example.com/v1?key=FAKE000000",
+  ];
+  for (const shape of shapes) {
+    const masked = maskVaultText(shape);
+    assertEquals(masked.includes(shape.split(" ").pop() as string), false, `a value survived in: ${shape}`);
+    assertEquals(masked.includes("[value removed]"), true, `nothing was removed from: ${shape}`);
+  }
+});
+
+Deno.test("a name that is only a name is left alone, so an entry stays identifiable", () => {
+  const names = [
+    "supabase-service-role-key-2026-12",
+    "openai — work account",
+    "OpenRouter",
+    "cloudflare zone token",
+    "stripe test mode",
+  ];
+  for (const name of names) assertEquals(maskVaultText(name), name, `changed a name: ${name}`);
+});
+
+Deno.test("masking a label twice equals masking it once", () => {
+  const once = maskVaultText("openrouter sk-or-v1-EXAMPLE0000000000000000000000 someone@example.com");
+  assertEquals(maskVaultText(once), once, "masking must be idempotent");
 });

@@ -64,3 +64,54 @@ export function maskAccountIdentifiers(text: string): string {
     return `•••.${labels[labels.length - 1]}`;
   });
 }
+
+/**
+ * A value inside a label is still a value.
+ *
+ * The masking above removes account identifiers. It does not remove a secret, and a secret can end
+ * up in a label: an entry named after the key it holds ("OpenRouter sk-or-v1-…"), or a value pasted
+ * into the label field by mistake. The listing quotes labels, so the rule has to be about the shape
+ * of what leaves, not about today's labels: nothing that reads as a credential leaves in a label.
+ *
+ * This is a shape detector, not a proof: it catches the prefixes providers actually use, a bearer
+ * token, a JWT, a credential in a query string, and a long run of hex or base64. A value that looks
+ * like ordinary words is not caught here, and the honest statement of this rule is "a
+ * credential-shaped value never leaves in a label".
+ */
+const VALUE_PATTERNS: RegExp[] = [
+  /\bsk-[A-Za-z0-9_-]{8,}/g,
+  /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{8,}/g,
+  /\bsb_[A-Za-z0-9_-]{12,}/g,
+  /\bgsk_[A-Za-z0-9_-]{8,}/g,
+  /\bxai-[A-Za-z0-9_-]{8,}/g,
+  /\bAIza[0-9A-Za-z_-]{10,}/g,
+  /\bgh[pousr]_[A-Za-z0-9]{16,}/g,
+  /\bgithub_pat_[A-Za-z0-9_]{16,}/g,
+  /\bglpat-[A-Za-z0-9_-]{12,}/g,
+  /\bBearer\s+[A-Za-z0-9._~+/-]{8,}=*/gi,
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
+  /(?:[?&](?:key|api_key|apikey|access_token|token)=)[^&\s]+/gi,
+  // A long run of hex, or of base64 without hyphens, is a value rather than a name. Hyphenated
+  // names are left alone on purpose: `supabase-service-role-key-2026-12` is a label, not a secret.
+  /\b[0-9a-fA-F]{32,}\b/g,
+  /\b(?=[A-Za-z0-9+/]*[0-9])(?=[A-Za-z0-9+/]*[A-Z])(?=[A-Za-z0-9+/]*[a-z])[A-Za-z0-9+/]{32,}={0,2}/g,
+];
+
+/** Removes credential-shaped runs from text that is about to be shown, keeping the rest readable. */
+export function maskSecretShapedValues(text: string): string {
+  if (!text) return text;
+  let masked = String(text);
+  for (const pattern of VALUE_PATTERNS) masked = masked.replace(pattern, "[value removed]");
+  return masked;
+}
+
+/**
+ * Everything that must never leave in a label: values first, then identifiers.
+ *
+ * The order matters for one case: a JWT is two base64 segments and a dot, which the address mask
+ * reads as a domain and would eat half of before the value pattern ever sees it. Removing values
+ * first keeps the whole credential out and leaves a marker where it was.
+ */
+export function maskVaultText(text: string): string {
+  return maskAccountIdentifiers(maskSecretShapedValues(text));
+}
