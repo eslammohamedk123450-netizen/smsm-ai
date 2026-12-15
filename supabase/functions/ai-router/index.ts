@@ -3127,7 +3127,10 @@ async function handleRequest(req: Request): Promise<Response> {
         usageStepKey: `chat-door-${step}`,
         usageAttemptNo: 1,
         requestMessages,
-        personaEnabled: false,
+        // The persona layer is not restated here. This step writes prose as well as decisions - the
+        // words the person reads come from it whenever a family opened - so it carries whatever the
+        // chat path decided, instead of holding a copy of that decision that goes stale the next
+        // time the chat path's own changes. One place decides whether an answer carries the laws.
         jsonMode: false,
         responseSchema: undefined,
         // The wire format is the transport's own: the same definitions, the same dotted names.
@@ -4153,10 +4156,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         usageStepKey: `agent-loop-planner-${step}`,
         usageAttemptNo: Math.max(1, plannerAttemptCount),
         requestMessages,
-        // The line to flip when the twelve laws land and the persona block is cheap enough to carry
-        // on every call: a short answer the planner writes itself should sound like her, not like a
-        // planner. Off today because the block is about sixty bullets.
-        personaEnabled: false,
+        // The laws are in front of this call, and they are cheap: the persona commit on 15 Dec turned
+        // ninety rules into twelve and took the layer from 12,852 characters to 1,775. The planner's
+        // output is a tool call or prose, never a JSON object, so the layer does not interfere with a
+        // parse - which is the only reason a call here ever opted out. A short answer the planner
+        // writes itself now sounds like her.
+        personaEnabled: true,
         // The format is decided per model, not per turn. A model the probe measured as calling
         // functions is asked in its own format: the call arrives as a tool call and the arguments
         // are validated against the schema we sent, so asking for a JSON object at the same time
