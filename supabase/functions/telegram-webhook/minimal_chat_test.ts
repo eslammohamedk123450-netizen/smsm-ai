@@ -8,6 +8,7 @@ import {
   MINIMAL_CHAT_MODEL,
   MINIMAL_CHAT_PERSONA,
   MINIMAL_CHAT_TIMEOUT_MS,
+  TURN_CLASSIFIER_SYSTEM,
 } from "./minimal_chat.ts";
 import type { AgentInput } from "./agent.ts";
 import { workBlockInstruction } from "../_shared/chat_work.ts";
@@ -647,4 +648,17 @@ Deno.test("the persona never addresses him in the feminine", () => {
   // And the rule that makes that true is present, with its example.
   assert(MINIMAL_CHAT_PERSONA.includes("خاطبيه بالمذكر"), "the address rule is gone");
   assert(MINIMAL_CHAT_PERSONA.includes("قولّي إنت"), "the masculine example is gone");
+});
+
+// --- the routing question ------------------------------------------------------------------------
+
+Deno.test("the classifier asks for a live fact, not only for an action on his accounts", () => {
+  // The failing turn ("today's news") was answered on the path that has no search and no clock, and
+  // it answered 2025 as if it were today. The classifier's question is what decides that, so it asks
+  // about live facts as well as about actions.
+  assert(TURN_CLASSIFIER_SYSTEM.includes("أخبار النهاردة"), TURN_CLASSIFIER_SYSTEM);
+  assert(TURN_CLASSIFIER_SYSTEM.includes("سعر"), TURN_CLASSIFIER_SYSTEM);
+  assert(TURN_CLASSIFIER_SYSTEM.includes("معلومة حية"), TURN_CLASSIFIER_SYSTEM);
+  // And it still keeps the link case on the direct path, which is the one that was measured.
+  assert(TURN_CLASSIFIER_SYSTEM.includes("لينك"), TURN_CLASSIFIER_SYSTEM);
 });

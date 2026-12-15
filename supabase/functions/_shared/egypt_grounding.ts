@@ -276,6 +276,54 @@ export async function egyptPrayerTimes(
 /** Videos and social posts are not a price source: a cooking channel or a reel is not the market. */
 const NOT_A_PRICE_SOURCE = /youtube\.com|youtu\.be|tiktok\.com|facebook\.com|instagram\.com|twitter\.com|x\.com/u;
 
+/**
+ * The number inside a piece of text, as it is written: 45000 جنيه, 45,000 EGP, ٤٥٬٠٠٠ جنيه.
+ *
+ * A price is a number with a currency word beside it. A snippet with no such number is not a price,
+ * and a page that carries one is: that distinction is what decides whether a line may be offered to
+ * the model as a source, and it is the difference between "the price is not in my sources" and a
+ * number with the page it came from.
+ */
+export function priceIn(text: string): string | null {
+  const ascii = String(text ?? "")
+    .replace(/[٠-٩]/gu, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+    // The Arabic thousands separator is a digit separator, not a full stop.
+    .replace(/[٬،]/gu, ",");
+  const match = /(\d[\d.,]{1,12})\s*(?:جنيه|جنية|جنيهًا|ج\.م|EGP|LE|L\.E)/iu.exec(ascii)
+    ?? /(?:جنيه|EGP|LE)\s*(\d[\d.,]{1,12})/iu.exec(ascii);
+  if (!match) return null;
+  const value = String(match[1] ?? "").replace(/[.,]$/u, "").trim();
+  return value || null;
+}
+
+/** The query to send for a price: his words, and the two facts that make them a search for Egypt. */
+export function priceSearchQuery(text: string, now: Date = new Date()): string {
+  const base = String(text ?? "").replace(/\s+/gu, " ").trim().slice(0, 160);
+  if (!base) return base;
+  const parts = [base];
+  if (!/مصر|مصري|Egypt/iu.test(base)) parts.push("مصر");
+  const year = String(now.getFullYear());
+  if (!base.includes(year)) parts.push(year);
+  return parts.join(" ");
+}
+
+/** The page behind a hit, as text. A snippet is not the page, so the page is what gets read. */
+async function readPricePage(url: string, fetchImpl: EgyptFetchLike): Promise<string | null> {
+  try {
+    const response = await fetchImpl(url, { headers: { "User-Agent": USER_AGENT } });
+    if (!response.ok) return null;
+    const html = await response.text();
+    return html
+      .replace(/<script[\s\S]*?<\/script>/giu, " ")
+      .replace(/<style[\s\S]*?<\/style>/giu, " ")
+      .replace(/<[^>]+>/gu, " ")
+      .replace(/\s+/gu, " ")
+      .slice(0, 200_000);
+  } catch {
+    return null;
+  }
+}
+
 export async function egyptPriceSearch(query: string, apiKey: string, fetchImpl: EgyptFetchLike = fetch): Promise<EgyptPriceHit[]> {
   if (!apiKey) return [];
   try {
@@ -365,15 +413,46 @@ export async function buildEgyptGrounding(input: {
   }
 
   if (intent.kind === "price") {
-    const hits = await egyptPriceSearch(intent.query, input.tavilyKey ?? "", fetchImpl);
+    // His words are not a search query on their own: "بكام الآيفون ١٧؟" finds a hymn video. The
+    // country and the year are what make it a search for a price in Egypt this year, and the year is
+    // the one fact the model cannot supply for itself.
+    const query = priceSearchQuery(intent.query, now);
+    const hits = await egyptPriceSearch(query, input.tavilyKey ?? "", fetchImpl);
+    // No hits at all is not "I searched and found nothing": nothing was searched, so there is no
+    // block to build and no sentence about a search that did not happen.
     if (!hits.length) return null;
+    // A snippet is not a source. A line is offered to the model only when a number was found in it
+    // or in the page behind it, and every such line carries the URL the number came from.
+    const priced: Array<{ title: string; url: string; price: string }> = [];
+    for (const hit of hits.slice(0, 4)) {
+      const fromSnippet = priceIn(hit.snippet);
+      if (fromSnippet) {
+        priced.push({ title: hit.title, url: hit.url, price: fromSnippet });
+        continue;
+      }
+      const page = await readPricePage(hit.url, fetchImpl);
+      const fromPage = page ? priceIn(page) : null;
+      if (fromPage) priced.push({ title: hit.title, url: hit.url, price: fromPage });
+    }
+    if (!priced.length) {
+      // Nothing carried a number. The block says exactly that, and says what was searched, so the
+      // answer can be an honest "I found no live price" instead of a newspaper named as a source.
+      const block = [
+        "## بيانات مصر (بحث أسعار حي، من غير رقم)",
+        `بحثت عن: «${query}».`,
+        "مفيش رقم سعر ظاهر في الصفحات اللي قدرت أفتحها، فمفيش رقم تقدر تنقله.",
+        "لو سأل عن السعر: قول إنك بحثت ومفيش سعر حي ظاهر، واذكر اللي بحثت عنه. ومتسمّيش موقع أو جريدة على إنه مصدر لرقم، ومتقولش رقم من دماغك.",
+      ].join("\n");
+      return { block, sources: hits.map((hit) => hit.url), kind: "price" };
+    }
     const block = [
-      "## بيانات مصر (أسعار من بحث حي، دي مقتطفات من مواقع مصرية، انقل الرقم مع مصدره)",
-      ...hits.map((hit, index) => `${index + 1}. ${hit.title} — ${hit.snippet} (${hit.url})`),
+      "## بيانات مصر (أسعار من بحث حي)",
+      ...priced.map((hit, index) => `${index + 1}. ${hit.price} جنيه — ${hit.title} — ${hit.url}`),
+      "كل رقم تكتبه لازم يظهر في نفس السطر معاه رابطه من اللي فوق. متذكرش رقم مش موجود هنا، ومتسمّيش مصدر مش من اللي فوق.",
       "لو الأرقام مختلفة بين المصادر، قول إن الأرقام مختلفة واذكر المدى مع اسم الموقع مرة واحدة. ومتقولش سعر من دماغك لو مش موجود هنا.",
       "اكتب الرقم بالمصري: «270 جنيه»، مش «270 جنيهًا». وما تكتبش «بدل 280» من غير ما تقول بدل إيه، وما تخلطش مصدرين في رقم واحد.",
     ].join("\n");
-    return { block, sources: hits.map((hit) => hit.url), kind: "price" };
+    return { block, sources: priced.map((hit) => hit.url), kind: "price" };
   }
 
   const place = await geocodeEgyptPlace(intent.place, fetchImpl);

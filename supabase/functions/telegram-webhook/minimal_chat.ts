@@ -133,8 +133,16 @@ const HISTORY_DIGEST_CHARS = 60;
  * as work. Both are gone. The only question asked now is the one the model can answer, and it is
  * asked of the same model, in a four-token call, before the answer is built.
  */
+/**
+ * TEMPORARY, and it is expected to be deleted.
+ *
+ * The classifier is one of the extra calls per request the owner has said he cannot carry while he is
+ * giving free quotas, so this call is going, not growing. When it goes, the decision it makes here -
+ * a live fact is not a chat turn - has to move into the loop, where the model already decides what to
+ * do with the turn, and this sentence goes with the call. Nothing else should be added to it.
+ */
 export const TURN_CLASSIFIER_SYSTEM =
-  `صنّف رسالة واحدة. اكتب TOOL لو الطلب محتاج تنفيذ فعل على حسابات صاحبها أو أجهزته أو بياناته (إرسال، حجز، شراء، دفع، مكالمة، بحث في الويب، قراءة ملف، تغيير إعداد، تذكير، حذف). واكتب CHAT لو الكلام عادي: تحية، سؤال، رأي، فضفضة، تعريف بالنفس، طلب إنك تتكلمي معاه. ولو الرسالة فيها لينك وهو عايز يعرف اللي فيه أو رأيك فيه، اكتب CHAT: الصفحة بتتقري هنا وبتتقرا ليك. اكتب TOOL لو طالب حاجة تانية غير قراءة الصفحة، زي إنك تبعت اللينك لحد أو تحجز منه. كلمة واحدة بس، من غير شرح.`;
+  `صنّف رسالة واحدة. اكتب TOOL لو الإجابة محتاجة حاجة مش موجودة عندك: معلومة حية أو بتتغير (سعر، أخبار النهاردة، نتيجة مباراة، مواعيد، حاجة حصلت الأيام اللي فاتت)، أو صفحة أو ملف أو حساب أو جهاز صاحبه، أو تنفيذ فعل (إرسال، حجز، شراء، دفع، مكالمة، تغيير إعداد، تذكير، حذف). واكتب CHAT لو تقدر تجاوب من الكلام ومن معرفة عامة مش بتتغير: تحية، رأي، فضفضة، شرح مفهوم، تعريف بالنفس، طلب إنك تتكلمي معاه. ولو الرسالة فيها لينك وهو عايز يعرف اللي فيه أو رأيك فيه، اكتب CHAT: الصفحة بتتقري هنا وبتتقرا ليك. اكتب TOOL لو طالب حاجة تانية غير قراءة الصفحة، زي إنك تبعت اللينك لحد أو تحجز منه. كلمة واحدة بس، من غير شرح.`;
 
 /**
  * One part of a user turn. A plain chat turn is one text part, which is the same bytes the lane
