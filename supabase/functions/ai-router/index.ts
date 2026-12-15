@@ -76,6 +76,7 @@ import { countsTowardModelHealth, isProtocolSlip } from "./attempt_health.ts";
 import { advanceProviderKey, keyFailureFromError, resolveProviderKeyForModel } from "./provider_keys.ts";
 import { MAX_KEY_HOPS_PER_ATTEMPT } from "../_shared/provider_key_rotation.ts";
 import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoopResumeStep, type AgentLoopStep, type AgentTool, type AgentDecision } from "./agent/orchestrator.ts";
+import { runChatDoorTurn } from "./agent/chat_door.ts";
 import { answerDeniesSearchRan, denialFactFor, guardSearchClaims } from "./agent/search_answer.ts";
 import { closingFactLine, closingSentence } from "../_shared/closing_turn.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
@@ -3220,6 +3221,70 @@ async function handleRequest(req: Request): Promise<Response> {
     });
     if (error) console.error("Could not persist message model log:", error.message);
   };
+
+  // The door in plain chat. One call on the model the chat path already chose, one tool on its
+  // surface, and the answer still written by the path that would have written it without the door:
+  // a turn that opens nothing falls through to that path unchanged, and a turn that opens a family
+  // continues in the loop with that family's tools. A model that cannot call a function cannot use a
+  // door, and its turn keeps the path it has.
+  if (basicChatOnly && raceCandidates.length > 0) {
+    const doorCandidate = raceCandidates[0];
+    const askDoorStep = async (
+      history: Array<{ role: string; content: string }>,
+      offered: AgentTool[],
+      step: number,
+    ): Promise<AgentDecision> => {
+      if (!supportsNativeTools(doorCandidate.model.model_identifier)) {
+        return { action: "respond", answer: "" };
+      }
+      const planningMessages: ChatMessage[] = [
+        { role: "system", content: buildPlannerSystemPrompt(offered) },
+        ...plannerConversation(history).map((message) => ({ role: message.role as ChatRole, content: message.content })),
+      ];
+      const requestMessages = [
+        ...providerMessagesForModel(planningMessages, trustedAttachments),
+        { role: "user" as ChatRole, content: foldPlannerNotes(`Loop step ${step + 1}.`, []) },
+      ];
+      const stepCandidate: Candidate = {
+        ...doorCandidate,
+        usageStepKey: `chat-door-${step}`,
+        usageAttemptNo: 1,
+        requestMessages,
+        personaEnabled: false,
+        jsonMode: false,
+        responseSchema: undefined,
+        // The wire format is the transport's own: the same definitions, the same dotted names.
+        nativeTools: offered,
+        temperature: 0.1,
+        maxTokens: maxTokensForModel(doorCandidate.model.model_identifier, agentPlannerMaxTokens),
+        inputTokens: 0,
+        outputTokens: 0,
+      };
+      const { ready, collected } = await collectStep(stepCandidate, 8000, 4000);
+      const calls = ready?.nativeCalls ? ready.nativeCalls.calls() : [];
+      if (calls.length > 0) {
+        // A call is the decision. Arguments that are not an object are the model's slip, and the
+        // turn falls back rather than patching them here.
+        return decisionFromNativeCall(calls[0], offered) ?? { action: "respond", answer: "" };
+      }
+      // No call: she answered in prose. The words are not taken from this step.
+      return { action: "respond", answer: String(collected?.content ?? "") };
+    };
+    const door = await runChatDoorTurn({
+      messages: messages.map((message) => ({ role: message.role, content: message.content })),
+      text: latestUserMessage,
+      plan: askDoorStep,
+      run: (tool, input) => runDirectSkill(tool, input),
+    });
+    if (!door.fallback && door.answer.trim().length > 0) {
+      return respondDeterministically(
+        door.answer,
+        { billing: null, door_opened: door.opened, route: door.route.source },
+        "chat_door",
+        "success",
+      );
+    }
+  }
 
   // One central Agent owns every decision. Do not load independent admin-created agent profiles at runtime.
   const agentProfiles: AgentProfile[] = [];
