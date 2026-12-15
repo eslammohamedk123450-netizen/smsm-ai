@@ -7,7 +7,7 @@
 // work without ever choosing a value on the person's behalf.
 
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { ambiguousValueQuestion, emailsIn, prefillRequiredFromMessage, urlsIn } from "./argument_prefill.ts";
+import { ambiguousValueQuestion, emailsIn, fillEmptyQueryFromMessage, prefillRequiredFromMessage, urlsIn } from "./argument_prefill.ts";
 import type { AgentTool } from "./orchestrator.ts";
 
 const CONTRIBUTION: AgentTool = {
@@ -107,4 +107,22 @@ Deno.test("url and email extraction is deduplicated and keeps order", () => {
   assertEquals(urlsIn(`${URL_ONE} ثم ${URL_ONE}`), [URL_ONE]);
   assertEquals(emailsIn("a@b.com و c@d.com و a@b.com"), ["a@b.com", "c@d.com"]);
   assertEquals(urlsIn("مفيش لينك"), []);
+});
+
+Deno.test("a search phrase the model left empty is filled with the person's own sentence", () => {
+  // 15 Dec, live on v377: «الدولار بكام النهاردة» and «الدهب عيار ٢١ بكام النهاردة» both chose
+  // research.deep_search, both sent it with no `query`, and both ended asking him for the topic he had
+  // just given. Nothing in either sentence is a URL, so the URL prefill had nothing to offer.
+  const tool: AgentTool = {
+    name: "research.deep_search",
+    description: "search",
+    effect: "read",
+    available: true,
+    inputSchema: { type: "object", required: ["query"], properties: { query: { type: "string" }, pages: { type: "integer" } } },
+  };
+  const filled = fillEmptyQueryFromMessage(tool, { pages: 3 }, "الدولار بكام النهاردة");
+  assertEquals(filled?.input.query, "الدولار بكام النهاردة", "the message is the query");
+  assertEquals(filled?.filled.join(), "query", "and the field it filled is named");
+  assertEquals(fillEmptyQueryFromMessage(tool, { query: "سعر الدولار" }, "الدولار بكام النهاردة"), null, "a query the model did send is never overwritten");
+  assertEquals(fillEmptyQueryFromMessage(tool, {}, ""), null, "an empty message fills nothing");
 });

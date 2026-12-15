@@ -1,4 +1,4 @@
-import { ambiguousValueQuestion, prefillRequiredFromMessage } from "./argument_prefill.ts";
+import { ambiguousValueQuestion, fillEmptyQueryFromMessage, prefillRequiredFromMessage } from "./argument_prefill.ts";
 export type AgentMessage = { role: string; content: string };
 
 export type AgentDecision =
@@ -626,6 +626,17 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     }
     executed.add(fingerprint);
     if (tool.effect === "write") writeAttempted = true;
+    // A read tool whose required search phrase is empty gets the person's own sentence: he already
+    // wrote the thing he wants looked up, and asking him for it again is the turn the dollar sentence
+    // died on. A write is never filled this way - a value invented into a write is how something is
+    // sent to the wrong place.
+    if (tool.effect !== "write") {
+      const queryFill = fillEmptyQueryFromMessage(tool, decision.input, options.userMessage ?? "");
+      if (queryFill) {
+        decision = { ...decision, input: queryFill.input };
+        options.plannerNotes?.(`Agent tool ${tool.name} was called with an empty ${queryFill.filled.join(", ")}; it was filled with the person's own request, verbatim.`);
+      }
+    }
     await options.onToolStart?.(tool.name, decision.input);
     await options.onStep?.({ index, kind: "tool", tool: tool.name, status: "running" });
     let result: unknown;
