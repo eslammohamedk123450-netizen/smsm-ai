@@ -143,6 +143,16 @@ function withClassifier(
     if (url.includes("/rpc/suly_memory_write")) {
       return Promise.resolve(new Response(JSON.stringify("memory-1"), { status: 200 }));
     }
+    // The row written before the reply, answered here so it never eats a scripted provider response.
+    if (url.includes("/rpc/suly_memory_stamp")) {
+      return Promise.resolve(new Response(JSON.stringify("stamp-1"), { status: 200 }));
+    }
+    if (url.includes("/rpc/suly_memory_settle")) {
+      return Promise.resolve(new Response(JSON.stringify("memory-1"), { status: 200 }));
+    }
+    if (url.includes("/rpc/suly_memory_stamp_drop")) {
+      return Promise.resolve(new Response(JSON.stringify(true), { status: 200 }));
+    }
     return inner(url, init);
   };
 }

@@ -23,6 +23,7 @@ import { fingerprintAiRequest } from "../_shared/ai_request_idempotency.ts";
 import { documentFactLine, documentOpeningLine, documentRest } from "../_shared/document_store.ts";
 import { laneModels } from "../_shared/model_lanes.ts";
 import { enqueueMemoryJudgement, finishMemoryWrite, keepAlive, memoryBlockForTurn, memoryStore, rememberWhatMatters } from "./minimal_memory.ts";
+import { stampTurnMemory } from "../_shared/memory_stamp.ts";
 import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
 import { carriesLink, firstLink, pageNote, type PageReading } from "./link_turn.ts";
 import {
@@ -969,7 +970,17 @@ export async function askMinimalChat(
   }
 
   const store = memoryStore(deps.config.supabaseUrl, deps.config.serviceRoleKey, fetchImpl);
-  const [needsTools, memoryBlock] = await Promise.all([
+  // The row exists before the reply does: one insert, milliseconds, on the reply's path. The
+  // judgement that decides what the row becomes runs after the answer, so nothing here costs the
+  // reply a model call. `saved` is true only when the insert returned, and it is the only thing a
+  // save claim may rest on.
+  const stampPromise = stampTurnMemory(store, {
+    userId: input.userId,
+    message: input.message,
+    sourceRef: input.conversationId ?? "turn",
+    surface: options.surface ?? null,
+  });
+  const [needsTools, memoryBlock, stamped] = await Promise.all([
     input.media || offerAccepted
       ? Promise.resolve(false)
       : turnNeedsTools(fetchImpl, resolved.endpoint, resolved.key, input.message),
@@ -979,7 +990,20 @@ export async function askMinimalChat(
       surface: options.surface ?? null,
       conversation: input.history.filter((row) => row.role === "user").slice(-3).map((row) => row.content),
     }),
+    stampPromise,
   ]);
+  // A failed insert has one thing to say, and it is not in the memory block the read produced.
+  const saveFailed = stamped.attempted && !stamped.saved;
+  const memoryBlockForReply = saveFailed
+    ? await memoryBlockForTurn(store, {
+      userId: input.userId,
+      message: input.message,
+      surface: options.surface ?? null,
+      conversation: input.history.filter((row) => row.role === "user").slice(-3).map((row) => row.content),
+      saveFailed: true,
+    })
+    : memoryBlock;
+
   // A turn with work in it stays here when the loop is on: it runs in the turn, step by step, until
   // it is done or the budget is spent, and only what does not fit hands off. Off is the line below,
   // unchanged, so the switch reverts a surface without a deploy of anything else.
@@ -1011,8 +1035,8 @@ export async function askMinimalChat(
   // instruction is not sent with it.
   const workInstruction = workOpen && !useLoop ? workBlockInstruction() : "";
   const body = reading
-    ? buildLinkChatBody(input, reading, memoryBlock, workInstruction)
-    : buildMinimalChatBody(input, memoryBlock, workInstruction, fileWorkOpened ? "silent" : "offer");
+    ? buildLinkChatBody(input, reading, memoryBlockForReply, workInstruction)
+    : buildMinimalChatBody(input, memoryBlockForReply, workInstruction, fileWorkOpened ? "silent" : "offer");
   // The job is already open, so she is told to say it started: a second message is coming, and no
   // time is promised for it.
   if (offerAccepted || fileWorkOpened) {
@@ -1064,7 +1088,9 @@ export async function askMinimalChat(
       onJudged: (usage) => {
         keepAlive(recordJudgement(rest, input, judge.step, usage).catch(() => {}));
       },
-      knownText: memoryBlock,
+      knownText: memoryBlockForReply,
+      // The row written before the answer settles into the fact this judgement names.
+      stampId: stamped.stampId,
       onJudgementFailed: (info: { status: number | null; reason: string; durationMs: number }) => {
         keepAlive(
           recordAttempt(rest, input, "error", info.durationMs, info.reason.slice(0, 60), info.reason, judge.step)
@@ -1081,7 +1107,7 @@ export async function askMinimalChat(
         answer: spoken,
         conversationId: input.conversationId,
         surface: options.surface ?? null,
-        knownText: memoryBlock,
+        knownText: memoryBlockForReply,
       }));
   };
 

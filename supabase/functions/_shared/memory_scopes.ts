@@ -458,6 +458,13 @@ export function identityIntent(query: string): boolean {
 
 export interface MemoryBlockOptions {
   query: string;
+  /**
+   * True when this turn tried to write the row and the write did not land.
+   *
+   * It is the only reason a block exists without a memory: a turn that failed to save must not claim
+   * it saved, and a turn with nothing to save keeps answering byte for byte as it does today.
+   */
+  saveFailed?: boolean;
   surface?: string | null;
   /** What this account can actually use right now, from the connection table. */
   capabilities?: string[];
@@ -590,6 +597,10 @@ function namedHits(query: string, memory: { title?: string | null; content: stri
   if (asked.size === 0) return 0;
   return stemWords(`${memory.title ?? ""} ${memory.content}`).filter((word) => asked.has(word)).length;
 }
+
+/** The turn tried to save what he said and the save did not land. She says so, plainly. */
+const SAVE_FAILED_LINE =
+  "[قاعدة] الحفظ ماحصلش: اللي هو قاله دلوقتي مش متسجل عندك. متقوليهوش إنك حفظتيه، ومتوعديهوش إنك هتفتكريه، وقولي بصراحة إنه مش متسجل عندك دلوقتي.";
 
 /** The one rule that keeps her from talking about a store she cannot see. */
 const BOUNDARY_LINE =
@@ -791,7 +802,15 @@ export function buildMemoryBlock(
 
   // The rule rides with a block, never on its own: an account with nothing to remember carries exactly
   // the messages it carries today, so a turn with no memory is byte for byte what it was before.
-  if (sections.length > 0) sections.unshift(BOUNDARY_LINE);
+  //
+  // The one exception is a turn whose write failed. That turn has something to say - that it did not
+  // save - and it says it instead of the boundary rule, because "do not talk about the store" and
+  // "say plainly that this is not saved" cannot both be in the same block.
+  if (options.saveFailed) {
+    sections.unshift(SAVE_FAILED_LINE);
+  } else if (sections.length > 0) {
+    sections.unshift(BOUNDARY_LINE);
+  }
   if (sections.length === 0) return { block: null, included, dropped };
 
   const header = options.surface
