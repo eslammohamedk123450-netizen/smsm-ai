@@ -73,15 +73,41 @@ const MINIMAL_CHAT_MAX_TOKENS = 2048;
  * this constant.
  */
 export const MINIMAL_CHAT_TIMEOUT_MS = 60_000;
-/** One call per turn: with no real cap, a retry would only double the wait on a hung socket. */
-export const MINIMAL_CHAT_ATTEMPTS = 1;
+/**
+ * The chain a direct turn is tried on, in order, one attempt each.
+ *
+ * A provider fault is not a bad request: on 15 Dec at 20:02 the luna gateway answered HTTP 502
+ * with an HTML body after 224 ms while the same model had answered 1.1 s earlier. One attempt
+ * meant that became a refusal in her voice. So the second step is a different provider, and only
+ * a fatal error (a malformed request, an auth failure) stops the chain early.
+ *
+ * His decision of 15 Dec stands unchanged: the direct path is the only path. A failure is never
+ * handed to the router, which answered a two-word message in 24 seconds and in a different voice.
+ */
+export const MINIMAL_CHAT_FALLBACK_PROVIDER_ID = 2;
+export const MINIMAL_CHAT_FALLBACK_MODEL = "gemini-3.8-flash";
+export const MINIMAL_CHAT_FALLBACK_MODEL_ID = 4;
+export const MINIMAL_CHAT_ATTEMPT_CHAIN: readonly {
+  providerId: number;
+  model: string;
+  modelId: number;
+}[] = [
+  { providerId: MINIMAL_CHAT_PROVIDER_ID, model: MINIMAL_CHAT_MODEL, modelId: MINIMAL_CHAT_MODEL_ID },
+  { providerId: MINIMAL_CHAT_FALLBACK_PROVIDER_ID, model: MINIMAL_CHAT_FALLBACK_MODEL, modelId: MINIMAL_CHAT_FALLBACK_MODEL_ID },
+  { providerId: 2, model: "gemini-3.5-flash-lite", modelId: 3 },
+  { providerId: 3, model: "agnes-3.0-flash", modelId: 30 },
+  { providerId: 8, model: "deepseek-v4-flash:free", modelId: 20 },
+];
 
 /**
- * What he reads when the direct call does not answer. He decided on 15 Dec that a plain chat
- * turn takes this path or says so - never a quiet handover to the router, which gave him 24
- * seconds and a different voice on a two-word message.
+ * What he reads when every attempt in the chain has been spent.
+ *
+ * His rule, 15 Dec: a person never hears a technical reason. No provider name, no code, no «502» -
+ * that turns her into a robot describing machinery, and she is meant to be a friend. The numbers go
+ * to the attempt log for the owner; what reaches him is one short human line in her own voice, the
+ * same way she answers a fact she does not have.
  */
-export const MINIMAL_CHAT_FAILURE_SENTENCE = "مش قادرة أرد دلوقتي.";
+export const MINIMAL_CHAT_FAILURE_SENTENCE = "معلش، مش قادرة أرد دلوقتي. ابعت تاني بعد شوية؟";
 const DEFAULT_ENDPOINT = "https://tokenharbor.ai/v1/chat/completions";
 
 /** How much of the conversation travels. The lane measured one turn at a time; this keeps continuity without a prompt that grows into the router's problem. */
@@ -318,6 +344,8 @@ interface ActiveKeyRow {
 async function resolveKey(
   deps: AgentDeps,
   fetchImpl: FetchLike,
+  providerId: number = MINIMAL_CHAT_PROVIDER_ID,
+  model: string = MINIMAL_CHAT_MODEL,
 ): Promise<{ key: string; endpoint: string } | null> {
   const url = deps.config.supabaseUrl;
   const service = deps.config.serviceRoleKey;
@@ -334,8 +362,8 @@ async function resolveKey(
         method: "POST",
         headers,
         body: JSON.stringify({
-          p_provider_id: MINIMAL_CHAT_PROVIDER_ID,
-          p_model_identifier: MINIMAL_CHAT_MODEL,
+          p_provider_id: providerId,
+          p_model_identifier: model,
         }),
       },
     );
@@ -347,7 +375,7 @@ async function resolveKey(
 
     let endpoint = DEFAULT_ENDPOINT;
     const providerResponse = await fetchImpl(
-      `${url}/rest/v1/ai_providers?id=eq.${MINIMAL_CHAT_PROVIDER_ID}&select=base_url`,
+      `${url}/rest/v1/ai_providers?id=eq.${providerId}&select=base_url`,
       { headers },
     );
     if (providerResponse.ok) {
@@ -507,14 +535,15 @@ async function recordAttempt(
   durationMs: number,
   code: string | null,
   reason: string | null,
+  model: { model: string; modelId: number } = { model: MINIMAL_CHAT_MODEL, modelId: MINIMAL_CHAT_MODEL_ID },
 ): Promise<void> {
   await rest.fetchImpl(`${rest.base}/rest/v1/rpc/record_ai_model_attempt`, {
     method: "POST",
     headers: restHeaders(rest.service),
     body: JSON.stringify({
-      p_model_id: MINIMAL_CHAT_MODEL_ID,
+      p_model_id: model.modelId,
       p_provider_id: MINIMAL_CHAT_PROVIDER_ID,
-      p_model_name: MINIMAL_CHAT_MODEL,
+      p_model_name: model.model,
       p_user_id: input.userId,
       p_status: status,
       p_duration_ms: durationMs,
@@ -774,11 +803,18 @@ export async function askMinimalChat(
     : null;
 
   let last: AttemptResult | null = null;
-  for (let attempt = 1; attempt <= MINIMAL_CHAT_ATTEMPTS; attempt++) {
-    const result = await attemptOnce(fetchImpl, resolved.endpoint, resolved.key, body);
+  for (const step of MINIMAL_CHAT_ATTEMPT_CHAIN) {
+    // The first step resolved its key above; a later step resolves its own, and only when it is
+    // actually reached, so a healthy turn never pays for a second lookup.
+    const stepKey = step.model === MINIMAL_CHAT_MODEL
+      ? resolved
+      : await resolveKey(deps, fetchImpl, step.providerId, step.model);
+    if (!stepKey) continue;
+    const stepBody = step.model === MINIMAL_CHAT_MODEL ? body : { ...body, model: step.model };
+    const result = await attemptOnce(fetchImpl, stepKey.endpoint, stepKey.key, stepBody);
     last = result;
     if (result.ok) {
-      await recordAttempt(rest, input, "success", result.durationMs, null, null).catch(() => {});
+      await recordAttempt(rest, input, "success", result.durationMs, null, null, step).catch(() => {});
       // The trace goes in before the answer goes out, so a delivered reply is always recorded.
       await persistTurn(rest, input, result.text, result.durationMs, pageMeta).catch(() => {});
       // What this turn taught the account, written after the answer exists and after it is
@@ -799,11 +835,13 @@ export async function askMinimalChat(
       );
       return {
         kind: "answered",
-        answer: { ok: true, text: result.text, model: MINIMAL_CHAT_MODEL, minimal: true },
+        answer: { ok: true, text: result.text, model: step.model, minimal: true },
       };
     }
-    await recordAttempt(rest, input, "error", result.durationMs, result.code, result.reason)
+    await recordAttempt(rest, input, "error", result.durationMs, result.code, result.reason, step)
       .catch(() => {});
+    // A fatal error (a malformed request, an auth failure) would fail the same way on the next
+    // model, so only a provider fault is worth the next step in the chain.
     if (!result.retry) break;
   }
   await noteDecline(deps, fetchImpl, input, "provider_failed", startedAt);
