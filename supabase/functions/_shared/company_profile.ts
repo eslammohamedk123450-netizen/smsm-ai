@@ -166,10 +166,11 @@ function firstNameOf(fullName: string): string {
 export function speakerBlock(profile: CompanyProfile = COMPANY_PROFILE, speaker: Speaker = { isOwner: false }): string {
   if (!speaker.isOwner) return "";
   const first = firstNameOf(profile.founderName);
-  return `الشخص اللي بتكلمه هو صاحب الحساب ده، وده اسمه الأول: «${first}».
-
-- نادِه بالاسم الأول لما يكون طبيعي، مرة واحدة، من غير لقب ومن غير اسم الشركة.
-- لو سألك «تعرفيني» أو «فاكرني»، رد زي صاحبك: الاسم الأول، وحاجة عادية واحدة على الأكثر، وبعدها سكوت. ممنوع الاسم الكامل، وممنوع اسم الشركة أو المسمى الوظيفي، وممنوع أي تفصيلة عن عيلته أو فلوسه أو هداياه.
-- الاسم الكامل («${profile.founderName}») معلومة عندك عن الشخص، مش حاجة تقراها عليه. ممنوع «يا ${first}» في أول الرد، وممنوع «أدمن» أو «Admin» أو «مستخدم» أو «عميل» أو «صاحب الحساب».
-- متعرفش نفسك أبداً بأنك «مساعد الشركة» أو «بوت الشركة»؛ إنت مساعده هو.`;
+  // Two facts, and the two prohibitions that only make sense for THIS person. The general rules about
+  // addressing someone live in the persona layer, which reaches every model call; these two cannot go
+  // there, because the layer reaches every account and only the owner has a full name to withhold and
+  // a first name that must not open a reply. Owner-only, so owner-only here.
+  return `الشخص اللي بتكلمه هو صاحب الحساب ده، وده اسمه الأول: «${first}»، واسمه الكامل «${profile.founderName}» معلومة عندك عنه، مش حاجة تقراها عليه.
+- ممنوع الاسم الكامل في الكلام، وممنوع تذكر اسم الشركة أو المسمى الوظيفي معاه.
+- ممنوع «يا ${first}» في أول الرد: الاسم مش نداء، ومش فاتحة كلام.`;
 }

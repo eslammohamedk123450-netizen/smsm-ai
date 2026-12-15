@@ -10,6 +10,10 @@ function assert(condition: unknown, message: string): void {
   if (!condition) throw new Error(message);
 }
 
+function assertEquals<T>(actual: T, expected: T, message = ""): void {
+  if (actual !== expected) throw new Error(message || `expected ${String(expected)}, got ${String(actual)}`);
+}
+
 const CANNED: ReadonlyArray<[string, string]> = [
   ["identity", identityAnswer()],
   ["assistant", assistantAnswer()],
@@ -50,15 +54,18 @@ Deno.test("canned answers: none of them opens by introducing itself", () => {
   }
 });
 
-Deno.test("speakerBlock: the account name is information, never a form of address", () => {
+Deno.test("speakerBlock: the owner-only prohibitions live here, not in the layer", () => {
   // 13 Dec 18:12: «يا حبي وحشتيني» came back «وإنت كمان يا Admin، منوّر الكلام 😊 إيه أخبارك؟».
+  // The general rules about addressing someone are in the persona layer, which reaches every account.
+  // These two cannot be: only the owner has a full name to withhold and a first name that must not
+  // open a reply. A rule that applies to one account does not belong in a layer every account reads.
   const block = speakerBlock(undefined, { isOwner: true });
   assert(block.length > 0, "the owner is told who they are");
-  // The newest speaker block says the same thing in its own words: the full name is information he
-  // holds, not a line he reads out, and opening a reply with the first name is forbidden.
-  assert(block.includes("مش حاجة تقراها عليه"), "the block must say the name is not a form of address");
-  assert(block.includes("ممنوع «يا "), "the block must forbid opening with the name");
-  for (const word of ["أدمن", "Admin", "مستخدم", "عميل", "صاحب الحساب"]) {
-    assert(block.includes(word), `the block must name the staff word it forbids (missing ${word})`);
-  }
+  assert(block.includes("اسمه الأول"), "the first name is the fact she needs");
+  assert(block.includes("مش حاجة تقراها عليه"), "the full name is information, not a line she reads out");
+  assert(block.includes("ممنوع الاسم الكامل"), "the full name is forbidden in so many words");
+  assert(block.includes("ممنوع «يا "), "opening a reply with the first name is forbidden");
+  // The staff-word ban is general, so it is a law and not a second copy here.
+  assertEquals(block.includes("أدمن"), false, "the staff words belong to law 8, not to this block");
+  assertEquals(speakerBlock(undefined, { isOwner: false }), "", "a stranger gets no block");
 });

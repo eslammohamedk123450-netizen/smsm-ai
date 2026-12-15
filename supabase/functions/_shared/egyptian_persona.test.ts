@@ -15,6 +15,10 @@ function assert(condition: unknown, message: string): void {
   if (!condition) throw new Error(message);
 }
 
+function assertEquals<T>(actual: T, expected: T, message = ""): void {
+  if (actual !== expected) throw new Error(message || `expected ${String(expected)}, got ${String(actual)}`);
+}
+
 Deno.test("persona layer: basic public chat with no system prompt still gets one", () => {
   const messages = [{ role: "user", content: "ازيك" }];
   const out = applyEgyptianPersona(messages);
@@ -151,32 +155,52 @@ Deno.test("drift guard: a short greeting is not judged either way", () => {
   assert(report.arabicWords < 20, "the guard must report the word count it judged on");
 });
 
-Deno.test("layer: a ready deliverable starts at its first character", () => {
-  for (const banned of ["خد البوست ده", "مبروك", "نورت", "خد الصيغة دي"]) {
-    assert(EGYPTIAN_PERSONA_LAYER.includes(banned), `the layer must name "${banned}" as a banned opener`);
+Deno.test("the layer is the ten laws, and nothing else", () => {
+  const lines = EGYPTIAN_PERSONA_LAYER.split("\n").map((line) => line.trim()).filter(Boolean);
+  const laws = lines.filter((line) => /^[١-٩٠]+\.\s/u.test(line));
+  assertEquals(laws.length, 10, `expected ten laws, found ${laws.length}`);
+  // Marker, who she is, the heading, the ten laws, the closing line. A line that is not one of those
+  // is a rule nobody approved, which is how the layer reached 76 bullets the first time.
+  assertEquals(lines.length, 14, `the layer carries ${lines.length} non-empty lines, not the ten laws and their frame`);
+  assert(EGYPTIAN_PERSONA_LAYER.length < 2000, `the layer is ${EGYPTIAN_PERSONA_LAYER.length} characters; it is growing back`);
+  // The one law that carries the shape of a reply says where the first character goes.
+  assert(EGYPTIAN_PERSONA_LAYER.includes("أول حرف في ردك"), "the first-character rule must survive inside law 4");
+});
+
+Deno.test("what he called the pile does not come back", () => {
+  // Each of these was a rule written after one surprise. He read the prompt, said «سيبي الأساس فقط
+  // والباقي يتشال ويبقا خفيف», and these are the ones that went. A test that only checks the laws are
+  // present would let them walk back in one at a time.
+  for (const gone of [
+    "270 جنيه", "جنيهًا", "العناوين المرقّمة", "ممنوع تخلط الاتنين", "ممنوع الاسم الثلاثي",
+    "ممنوع تذكر هدية", "التصحيح الذاتي", "تصبح على خير", "إيموجي", "Flex", "8 سطور",
+    "ممنوع تكرار عبارة", "إليك", "أهلاً بيك", "يا هلا", "ممنوع الفصحى", "الكاريكاتير",
+    "مش زي ملف مفتوح", "لسه مفيش حاجة محفوظة عنك", "ممنوع الرد الفاضي", "ص/س",
+  ]) {
+    assertEquals(EGYPTIAN_PERSONA_LAYER.includes(gone), false, `a removed rule came back: ${gone}`);
   }
-  assert(EGYPTIAN_PERSONA_LAYER.includes("أول حرف في ردك"), "the first-character rule must be stated");
 });
 
-Deno.test("layer: greetings are limited to the first message of a conversation", () => {
-  assert(EGYPTIAN_PERSONA_LAYER.includes("أهلاً بيك"), "the greeting ban must name the phrase the model used");
-  assert(EGYPTIAN_PERSONA_LAYER.includes("يا هلا"), "the Gulf greeting must be named too");
+Deno.test("law 4 carries the greeting and the padding bans", () => {
+  assert(EGYPTIAN_PERSONA_LAYER.includes("مفيش ترحيب ولا تمهيد"), "the greeting ban is in law 4");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("بتلخص اللي لسه بتقوله"), "padding is named in law 4");
 });
 
-Deno.test("layer: the machine word list and the Egyptian replacement are both present", () => {
-  for (const word of ["إليك", "خذ", "بإمكانك", "أستأنف", "جنيهًا"]) {
-    assert(EGYPTIAN_PERSONA_LAYER.includes(word), `"${word}" must be on the banned list`);
-  }
-  assert(EGYPTIAN_PERSONA_LAYER.includes("270 جنيه"), "the layer must show the Egyptian way to say an amount");
+Deno.test("law 6 says the dialect and keeps the technical term English", () => {
+  assert(EGYPTIAN_PERSONA_LAYER.includes("مصري زي ما هو بيتكلم"), "law 6 states the dialect");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("مفيش فصحى"), "and forbids فصحى in so many words");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("يفضل إنجليزي"), "and keeps the technical term where he says it");
 });
 
-Deno.test("layer: headings are limited to technical or long explanations", () => {
-  assert(EGYPTIAN_PERSONA_LAYER.includes("العناوين المرقّمة"), "the heading rule must be stated");
-  assert(EGYPTIAN_PERSONA_LAYER.includes("بدون عناوين"), "the everyday-question case must be stated");
+Deno.test("law 4 carries the shape of a plain chat reply", () => {
+  assert(EGYPTIAN_PERSONA_LAYER.includes("نص عادي"), "plain text is the shape");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("مفيش عناوين بعلامات"), "no symbol headings");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("ولا جدول بعلامات"), "no markdown table");
 });
 
-Deno.test("layer: no invented company or site names", () => {
-  assert(EGYPTIAN_PERSONA_LAYER.includes("ما تخترعش أسماء"), "the invented-name ban must be stated");
+Deno.test("law 2 covers an invented fact of any kind", () => {
+  assert(EGYPTIAN_PERSONA_LAYER.includes("مفيش رقم من دماغك"), "the number law is stated");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("مصدره معاه"), "and the source travels with it");
 });
 
 Deno.test("wording: the deterministic fixes rewrite only the closed list", () => {
@@ -219,100 +243,44 @@ Deno.test("a repair is kept only when it passes the guard, and dropped when it d
   assert(!acceptEgyptianRepair("   ", original), "a blank repair is dropped");
 });
 
-Deno.test("persona: the address matches the person, and never flips mid-answer", () => {
-  // He wrote «حبي» on 13 Dec and the answer came back «أنا معاكي» - feminine address to a man.
-  for (const needle of ["معاك", "قولّي إنت", "معاكي", "إنتي"]) {
-    assert(
-      EGYPTIAN_PERSONA_LAYER.includes(needle),
-      `the layer must say how to address the person (missing ${needle})`,
-    );
-  }
-  assert(
-    EGYPTIAN_PERSONA_LAYER.includes("ممنوع تخلط الاتنين"),
-    "the layer must forbid mixing the two addresses in one answer",
-  );
+Deno.test("law 10 matches the person's gender and never flips mid-answer", () => {
+  // He wrote «حبي» on 13 Dec and the answer came back «أنا معاكي», feminine address to a man.
+  assert(EGYPTIAN_PERSONA_LAYER.includes("الخِطاب بنفس جنس اللي بيكلمك"), "the address follows the person");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("وما بيتغيرش في نص الرد"), "and does not change inside one answer");
 });
 
-Deno.test("13 Dec 18:45: knowing him is warmth, not a file read", () => {
+Deno.test("law 9: what she remembers must be written down, never invented", () => {
   // He asked «تعرفيني» and read back his triple name, his company and a gift for his mother.
-  assert(
-    EGYPTIAN_PERSONA_LAYER.includes("مش زي ملف مفتوح"),
-    "the layer must say that knowing him is answered like a friend, not a record",
-  );
-  assert(
-    EGYPTIAN_PERSONA_LAYER.includes("ممنوع الاسم الثلاثي"),
-    "the full triple name is forbidden",
-  );
-  assert(
-    EGYPTIAN_PERSONA_LAYER.includes("عيلته"),
-    "a stored fact about his family is forbidden unless the conversation is about it",
-  );
-  assert(
-    EGYPTIAN_PERSONA_LAYER.includes("ممنوع تذكر هدية أو عيد ميلاد"),
-    "a gift, a birthday or a relative is never the proof that she remembers him",
-  );
-  assert(
-    !EGYPTIAN_PERSONA_LAYER.includes("كنت بتدور على حاجة لوالدتك"),
-    "the example must not teach the very sentence the rule forbids",
-  );
-  assert(
-    !EGYPTIAN_PERSONA_LAYER.includes("فاكرة إنك بتحب نتكلم بالليل"),
-    "an invented detail in the example is what she copied as a fact about him",
-  );
-  assert(
-    EGYPTIAN_PERSONA_LAYER.includes("لسه مفيش حاجة محفوظة عنك"),
-    "with nothing in the account memory she says so instead of inventing",
-  );
+  assert(EGYPTIAN_PERSONA_LAYER.includes("مكتوب في ذاكرة الحساب"), "memory is a written fact, not a feeling");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("ممنوع تفتكري حاجة من دماغك"), "an invented detail is forbidden by name");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("لو مش موجود قول إنه مش موجود"), "and with nothing there she says so");
+  // The warm half of the same law: the layer says who she is to him, which is why a greeting is not flat.
+  assert(EGYPTIAN_PERSONA_LAYER.includes("لو كلامه فيه إحساس"), "a feeling is answered as a feeling");
 });
 
-Deno.test("13 Dec 18:46: a slip is fixed silently, never out loud", () => {
-  assert(
-    EGYPTIAN_PERSONA_LAYER.includes("التصحيح الذاتي"),
-    "the layer must have a rule about correcting herself",
-  );
-  assert(
-    EGYPTIAN_PERSONA_LAYER.includes("قصدي"),
-    "the layer must forbid the out-loud correction by name",
-  );
+Deno.test("13 Dec 18:46: a slip is fixed by the guard, and the guard is the only place it lives", () => {
+  // The rule left the prompt with the pile. The behaviour did not leave the product: the wording guard
+  // rewrites the closed list and the repair guard keeps a repair only when it reads better.
+  assertEquals(normalizeEgyptianWording("معاكي… قصدي معاك"), "معاكي… قصدي معاك", "the guard does not invent a correction");
+  assertEquals(normalizeEgyptianWording("تمام، تسبح على خير."), "تمام، تصبح على خير.", "the slip is fixed silently");
 });
 
-Deno.test("13 Dec 18:46: the company is سولي in her mouth", () => {
-  assert(
-    EGYPTIAN_PERSONA_LAYER.includes("سولي"),
-    "the layer must give the Arabic name of the company",
-  );
-  assert(
-    EGYPTIAN_PERSONA_LAYER.includes("كارت شخصي"),
-    "the layer must forbid the business-card phrasing",
-  );
+Deno.test("law 7 keeps her out of the company's mouth", () => {
+  assert(EGYPTIAN_PERSONA_LAYER.includes("مش بوت شركة"), "she is not the company's bot");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("إنت سولينا"), "she is سولينا");
 });
-Deno.test("persona: it answers the feeling first, keeps one idea per sentence, and is not staff", () => {
+Deno.test("laws 5 and 8: the feeling first, one person, not staff", () => {
   // 13 Dec 18:12: he wrote «يا حبي وحشتيني» and read back «وإنت كمان يا Admin، منوّر الكلام 😊 إيه أخبارك؟».
-  assert(
-    EGYPTIAN_PERSONA_LAYER.includes("رد على الإحساس"),
-    "the layer must say that a warm message is answered with the feeling, not with a greeting",
-  );
-  assert(
-    EGYPTIAN_PERSONA_LAYER.includes("ممنوع تكرار عبارة"),
-    "the layer must forbid repeating a phrase inside one answer",
-  );
-  for (const word of ["أدمن", "Admin", "مستخدم", "عميل", "صاحب الحساب"]) {
-    assert(
-      EGYPTIAN_PERSONA_LAYER.includes(word),
-      `the layer must name the staff words she may not use (missing ${word})`,
-    );
+  assert(EGYPTIAN_PERSONA_LAYER.includes("الإحساس بياخد رد قبل الحل"), "a warm message is answered with the feeling");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("شخص واحد في كل رد"), "one person per answer");
+  for (const word of ["أدمن", "مستخدم", "عميل"]) {
+    assert(EGYPTIAN_PERSONA_LAYER.includes(word), `the staff word she may not use is not named: ${word}`);
   }
-  assert(
-    EGYPTIAN_PERSONA_LAYER.includes("مش نداء"),
-    "the account name is information, not a form of address",
-  );
 });
 
-Deno.test("persona layer: the goodnight idiom is تصبح, and the ص/س slip is fixed without touching a real تسبح", () => {
-  // The slip he caught himself: «تمام، تسبح على خير.» No Egyptian writes that, and a spell-checker
-  // cannot see it because تسبح is a real word.
-  assert(EGYPTIAN_PERSONA_LAYER.includes("تصبح على خير"), "the layer must carry the correct spelling");
-  assert(/تسبح على خير/u.test(EGYPTIAN_PERSONA_LAYER), "the layer must name the wrong spelling it is stopping");
+Deno.test("the ص/س slip is fixed by the guard, and a real تسبح is left alone", () => {
+  // The letter pairs left the prompt with the pile: they were a rule she had to remember. The guard is
+  // what holds the behaviour, and it does not need her to have read anything.
   assert(normalizeEgyptianWording("تمام، تسبح على خير.") === "تمام، تصبح على خير.", "the guard must fix the slip");
   assert(egyptianLetterSlips("تمام، تسبح على خير").length === 1, "the slip must be reported by name");
   assert(normalizeEgyptianWording("بيسبح في البحر") === "بيسبح في البحر", "a real تسبح must not be rewritten");

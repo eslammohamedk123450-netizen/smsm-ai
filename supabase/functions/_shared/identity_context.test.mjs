@@ -5,23 +5,31 @@ import {
   IDENTITY_ANSWER_TEXT,
   INACTIVE_UNKNOWN_ANSWER,
 } from "./identity_context.ts";
+import { EGYPTIAN_PERSONA_LAYER } from "./egyptian_persona.ts";
 
-test("سولينا identity remains consistent, useful, and professional", () => {
+// What reaches the model is the identity prompt plus the persona layer, and the split is the point:
+// the prompt carries the strings a person must read verbatim and the block shapes a client parses,
+// and the layer carries the laws. These tests hold that split, not the words of any one rule.
+const COMPOSED = `${buildSulyIdentityContext(false, { isOwner: true, name: "Admin" }).systemPrompt}\n\n${EGYPTIAN_PERSONA_LAYER}`;
+
+test("the identity prompt carries the strings and the shapes, and the laws are elsewhere", () => {
   const context = buildSulyIdentityContext();
-  assert.ok(context.systemPrompt.includes("هوية ثابتة"));
-  assert.ok(context.systemPrompt.includes("مبتكرريش الترحيب في نفس المحادثة"));
-  assert.ok(context.systemPrompt.includes("الرسوم البيانية والمخططات"));
-  assert.ok(context.systemPrompt.includes("Dashboard"));
+  assert.ok(context.systemPrompt.includes("الأجوبة دي بتتقال بالحرف"), "the verbatim answers are here");
+  assert.ok(context.systemPrompt.includes("كتلة chart"), "the chart shape is here");
+  assert.ok(context.systemPrompt.includes("كتلة dashboard"), "the dashboard shape is here");
   assert.deepEqual(context.userMetadata, { badges: [] });
+  // One rule, one place: the laws are the persona layer's, and the prompt does not restate them.
+  assert.ok(EGYPTIAN_PERSONA_LAYER.includes("شخص واحد في كل رد"), "the laws are in the layer");
+  assert.equal(context.systemPrompt.includes("شخص واحد في كل رد"), false, "the prompt does not carry a second copy");
 });
 
 test("she knows her own name and is not one of the company's products", () => {
   const context = buildSulyIdentityContext(false);
-  assert.ok(context.systemPrompt.includes("أنت سولينا"));
-  assert.ok(context.systemPrompt.includes("لو ناداك المستخدم «سولينا»"));
-  assert.ok(context.systemPrompt.includes("لا تصفي نفسك كتطبيق"));
-  assert.ok(context.systemPrompt.includes("رفيق"));
+  assert.ok(context.systemPrompt.includes("سولينا"), "her name is in the answer she gives");
+  assert.ok(context.systemPrompt.includes("رفيق"), "the products are named where they are documented");
   assert.equal(context.systemPrompt.includes("أنت SULY"), false);
+  assert.ok(COMPOSED.includes("إنت سولينا"), "the layer names her");
+  assert.ok(COMPOSED.includes("مش بوت شركة"), "and keeps her out of the company's mouth");
 });
 
 test("Agent guidance reflects the actual execution mode", () => {
@@ -33,11 +41,10 @@ test("Agent guidance reflects the actual execution mode", () => {
 });
 
 test("the agent never names a model or a provider, and answers in Egyptian", () => {
-  const context = buildSulyIdentityContext();
-  assert.ok(context.systemPrompt.includes("متقولش أبداً اسم أي موديل"));
-  assert.ok(context.systemPrompt.includes("اسم الموديل إيه؟"));
-  assert.ok(context.systemPrompt.includes("اتكلم مصري"));
+  assert.ok(EGYPTIAN_PERSONA_LAYER.includes("مفيش اسم موديل"), "law 7 forbids the model name");
+  assert.ok(EGYPTIAN_PERSONA_LAYER.includes("مصري زي ما هو بيتكلم"), "law 6 is the dialect");
   assert.equal(/Gemini|OpenAI|Google/i.test(IDENTITY_ANSWER_TEXT), false);
+  assert.equal(/Gemini|OpenAI|Anthropic|Groq/i.test(COMPOSED), false, "the composed prompt names no provider");
 });
 
 test("the identity answer is Egyptian, not a brochure", () => {
