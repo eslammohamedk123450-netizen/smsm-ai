@@ -187,6 +187,11 @@ export function directLoopTools(deps: ToolSurfaceDeps): LoopTool[] {
         p_run_at: runAt,
         p_timezone: TASK_TIMEZONE,
         p_source: "chat",
+        // Every task this tool creates is a reminder: one shot, brief equal to the title, at a time.
+        // The kind travels in the same call, so the row is born knowing what it is - and the
+        // scheduler delivers its line instead of handing the brief to a model that would try to DO
+        // it (measured on 16 Dec: «أتصل بأمي» was attempted as a call, and there is no calling tool).
+        p_kind: "reminder",
       });
       if (error) {
         return {

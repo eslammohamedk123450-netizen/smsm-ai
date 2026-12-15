@@ -9,6 +9,7 @@ import { newestDocumentForConversation } from "../_shared/document_store.ts";
 import { buildUserTaskPrompt, readUserTaskPayload, taskReportSummary } from "../_shared/user_task_prompt.ts";
 import { runDirectTurn } from "../_shared/direct_turn.ts";
 import { deliverMessage, deliverTaskReport, type TelegramDeliveryClient } from "../_shared/telegram_delivery.ts";
+import { reminderRunOutcome } from "../_shared/reminder_run.ts";
 import { claimAgentJob, releaseAgentJobClaim, requeueAgentTaskJob } from "../_shared/job_claim.ts";
 import {
   buildAlertText,
@@ -216,6 +217,38 @@ async function processUserTask(job: QueueJob, ctx: RunContext): Promise<void> {
   const runId = typeof run.run_id === "string" ? run.run_id : payload.runId;
   const title = typeof run.title === "string" ? run.title : "";
   const conversationId = await conversationForTask(ctx, payload.userId, payload.taskId, title, run.conversation_id);
+
+  // A reminder is not a task. Measured on 16 Dec: «بعد ٤ دقايق قوليلي أتصل بأمي» became a task whose
+  // run handed the brief to a model, which tried to make the call and failed for want of a calling
+  // tool. He asked to be reminded to call, not to have her call. A reminder's run delivers its title
+  // and nothing else: no model is asked for its words, and the line the run records, the line
+  // delivered to his chat and the line the job reports are one string (reminder_run.ts).
+  const { data: kindRow } = await ctx.admin.from("user_tasks").select("kind").eq("id", payload.taskId).maybeSingle();
+  if ((kindRow as { kind?: string } | null)?.kind === "reminder") {
+    const outcome = reminderRunOutcome(title);
+    await ctx.admin.rpc("suly_task_finish_run", {
+      p_run_id: runId,
+      p_status: "completed",
+      p_summary: outcome.summary,
+      p_error: null,
+    });
+    const delivery = await deliverTaskReport(
+      { supabase: ctx.admin, botToken: ctx.botToken },
+      { userId: payload.userId, taskTitle: title, text: outcome.delivered },
+    );
+    if (!delivery.delivered) console.info("Reminder not delivered:", delivery.reason ?? "unknown");
+    await finishAndSettle(ctx.admin, job, ctx.workerId, null, "completed", {
+      result: {
+        task_id: payload.taskId,
+        run_id: runId,
+        response: outcome.response,
+        delivered: delivery.delivered,
+        conversation_id: conversationId,
+        reminder: true,
+      },
+    });
+    return;
+  }
 
   const prompt = buildUserTaskPrompt({
     title,
