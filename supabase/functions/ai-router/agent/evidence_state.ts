@@ -26,13 +26,6 @@ export const SINGLE_READ_CHAR_LIMIT = 8000;
 /** The answer was never independently reviewed. */
 export const REVIEW_UNAVAILABLE_NOTE = "الإجابة دي ما اتراجعتش مراجعة مستقلة قبل ما تتبعت، فاعتبرها مسودة محتاجة تأكيد.";
 
-/** A tool ran and its result could not be read. */
-// These two sentences are ours, and they are read by the same exit filter that keeps our machinery out
-// of his mouth: the unreadable note used to say «خطوة أداة», which that filter turns into the apology
-// sentence, so an honest note about a cut result replaced the whole answer. They are worded without a
-// single machinery word now, and a test holds them to it.
-export const EVIDENCE_UNREADABLE_NOTE = "خطوة القراءة اشتغلت فعلًا، بس نتيجتها ما وصلتش ليّ، فالإجابة دي مش مبنية عليها.";
-
 /** Evidence was cut to fit. */
 export const EVIDENCE_TRUNCATED_NOTE = "النتيجة كانت أطول من المساحة المتاحة، فقريت جزء منها بس، وممكن يكون فيه تفاصيل ناقصة.";
 
@@ -100,12 +93,89 @@ export function evidenceIssues(entries: EvidenceEntry[]): { unreadable: string[]
   return { unreadable, truncated };
 }
 
-/** The sentences the answer carries for the gaps above. Empty when there is nothing to say. */
+/**
+ * The sentences the answer carries for the gaps above. Empty when there is nothing to say.
+ *
+ * There is no sentence for an entry the reader could not parse, and there must not be one. That gap is
+ * ours to close at the point the record is written (`evidenceRecord`), not a thing to tell the person:
+ * a reply that says its own read did not arrive discredits a correct answer, and six of them went out
+ * on 15 Dec for reads that had landed. `evidenceIssues` still names them on the request row, where a
+ * regression is visible to us and not to him.
+ */
 export function honestyNotes(input: { reviewUnavailable?: boolean; entries?: EvidenceEntry[]; truncated?: boolean }): string[] {
   const notes: string[] = [];
   if (input.reviewUnavailable === true) notes.push(REVIEW_UNAVAILABLE_NOTE);
   const issues = evidenceIssues(input.entries ?? []);
-  if (issues.unreadable.length > 0) notes.push(EVIDENCE_UNREADABLE_NOTE);
   if (input.truncated === true || issues.truncated.length > 0) notes.push(EVIDENCE_TRUNCATED_NOTE);
   return notes;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The record one tool result leaves in the turn's evidence
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The handles in a tool result, and only the handles.
+ *
+ * A tool that answers in a sentence still has to hand the next step the id it will need: an event just
+ * created, a file just listed, a thread just read. These are the names a tool takes as input, so these
+ * are the names that travel. Everything else in the data shape stays behind - a permission record, a
+ * nested list, a boolean - because a field the model can read as a verdict is how «كل الصلاحيات false»
+ * became a sentence about his repository on 15 Dec.
+ */
+const HANDLE_KEYS = new Set([
+  "id", "ids", "file_id", "file_ids", "document_id", "message_id", "thread_id", "event_id",
+  "draft_id", "attachment_id", "job_id", "sheet_id", "calendar_id", "folder_id", "repo",
+  "repository", "full_name", "owner", "path", "url", "link", "slug",
+]);
+
+export function evidenceHandles(result: unknown): Record<string, string | string[]> {
+  const source = (result as { data?: unknown } | null)?.data;
+  if (!source || typeof source !== "object" || Array.isArray(source)) return {};
+  const out: Record<string, string | string[]> = {};
+  for (const [key, value] of Object.entries(source as Record<string, unknown>)) {
+    if (!HANDLE_KEYS.has(key)) continue;
+    if (typeof value === "string" && value.trim()) out[key] = value.trim();
+    else if (Array.isArray(value) && value.every((entry) => typeof entry === "string")) {
+      const list = (value as string[]).map((entry) => entry.trim()).filter(Boolean);
+      if (list.length > 0) out[key] = list;
+    }
+  }
+  return out;
+}
+
+/**
+ * What one tool result leaves behind: the sentence it answered with, plus the handles the next step
+ * needs, and nothing else.
+ *
+ * A tool that has a sentence is read as that sentence, and its structured fields are not sent beside
+ * it. On 15 Dec github.connection_scope returned both - «عندي وصول لريبو واحد... قراءة فقط» and a data
+ * shape carrying {admin:false, maintain:false, push:false...} - and the model read the booleans out loud
+ * and concluded she could do nothing on the repository. Two truths in one record is one too many, and a
+ * prompt cannot say which to trust: the fix is not sending the second one.
+ *
+ * The record is always a JSON object, whatever the tool returned. Two consumers read this string: the
+ * planner's step note, which wants the sentence and nothing beside it, and the evidence list, which is
+ * parsed rather than read - `evidenceIssues` decides whether a read landed by asking whether the entry
+ * is an object. A bare sentence satisfies the first and fails the second: six skills that answered in a
+ * sentence with no handle in it (goals.list, invites.link, company.state, contributions.mine,
+ * learning.ask, calendar.list_events) were stored as that sentence, and every one of those answers was
+ * told its own read had not arrived. So the sentence travels inside a record, which is what the handle
+ * case already did.
+ */
+export function evidenceRecord(result: unknown): string {
+  try {
+    const spoken = typeof (result as { text?: unknown } | null)?.text === "string"
+      ? String((result as { text: string }).text).trim()
+      : "";
+    if (spoken) {
+      const handles = evidenceHandles(result);
+      return JSON.stringify(Object.keys(handles).length > 0 ? { text: spoken, handles } : { text: spoken });
+    }
+    // A value is not a record: a bare string, a number or a list cannot be read back as evidence.
+    if (result && typeof result === "object" && !Array.isArray(result)) return JSON.stringify(result);
+    return JSON.stringify({ value: result ?? null });
+  } catch {
+    return JSON.stringify({ value: null, unserializable: true });
+  }
 }
