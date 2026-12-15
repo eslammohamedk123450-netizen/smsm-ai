@@ -80,10 +80,9 @@ Deno.test("every variant is warm, answers his endearment, and the two differ", (
   // is a reply, not an echo - it is that no variant hands him a work question, that the endearment he
   // used is always answered, and that the two are actually different lines.
   const WORK_QUESTION = /نشتغل|إيه اللي تحب|أقدر أساعدك|محتاج إيه|عايز تعمل/u;
-  // Only the greetings readGreeting actually recognises: «أهلاً» with the tanween is not one of them
-  // (measured 15 Dec: isGreeting false, so a bare «أهلاً» gets no warm reply at all). That gap is
-  // reported separately rather than asserted here as if it were correct.
-  const greetings = ["مسا الفل يا حبي", "صباح الفل يا حبي", "السلام عليكم", "أهلا", "وحشتيني يا حبي", "عاملة إيه؟"];
+  // «أهلاً» with the tanween is in this list on purpose: until 16:22 on 15 Dec the pattern carried
+  // «أهلا» and not «أهلاً», so the most common way of writing it got no warm reply at all.
+  const greetings = ["مسا الفل يا حبي", "صباح الفل يا حبي", "السلام عليكم", "أهلا", "أهلاً", "وحشتيني يا حبي", "عاملة إيه؟"];
   for (const his of greetings) {
     const first = keepGreetingWarm("تمام. نشتغل على إيه؟", his, 16, 0);
     const second = keepGreetingWarm("تمام. نشتغل على إيه؟", his, 16, 1);

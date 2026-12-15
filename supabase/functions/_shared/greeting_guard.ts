@@ -10,7 +10,7 @@
 // greeting - and puts a warm line there instead. The persona layer carries the behaviour; this is
 // what holds it when the model forgets.
 
-const GREETING = /^(?:السلام\s+عليكم|سلام\s+عليكم|سلام|صباح\s+(?:الخير|النور|الفل|الورد)|صباحو|مسا\s+(?:الخير|النور|الفل|الورد)|مساء\s+(?:الخير|النور|الفل|الورد)|مساءو|اهلا|أهلا|اهلين|أهلين|هلا|مرحبا|مرحباً|هاي|هالو|ازيك|إزيك|ازيكم|اخبارك|أخبارك|عامل\s+ايه|عامله\s+ايه|how\s+are\s+you|hi|hello|hey)(?=\s|$|[!.،؟?])/iu;
+const GREETING = /^(?:السلام\s+عليكم|سلام\s+عليكم|سلام|صباح\s+(?:الخير|النور|الفل|الورد)|صباحو|مسا\s+(?:الخير|النور|الفل|الورد)|مساء\s+(?:الخير|النور|الفل|الورد)|مساءو|اهلا|أهلا|أهلاً|اهلين|أهلين|هلا|مرحبا|مرحباً|هاي|هالو|ازيك|إزيك|ازيكم|اخبارك|أخبارك|عامل\s+ايه|عامله\s+ايه|how\s+are\s+you|hi|hello|hey)(?=\s|$|[!.،؟?])/iu;
 
 /** «ي حبي», «حبيبي», «يا قمر» - said with a greeting, it is warmth, not a request. */
 /** «ازيك», «اخبارك» - a question about him, not a hello, and it has its own answer. */
