@@ -182,6 +182,10 @@ export function buildMinimalChatBody(
   input: AgentInput,
   memoryBlock?: string | null,
   workInstruction?: string | null,
+  // The file facts are conditional on the branch: "silent" when his message already said what to do
+  // with the file, so the reply is the acknowledgement and carries no name, no page count, no
+  // description; "offer" when the file arrived with no words and the notes are the whole point.
+  documentMode: "offer" | "silent" = "offer",
 ): MinimalChatBody {
   const history = input.history
     .filter((row) => row.content.trim().length > 0)
@@ -192,7 +196,7 @@ export function buildMinimalChatBody(
     messages: [
       { role: "system", content: systemContentFor(memoryBlock, workInstruction) },
       ...history,
-      { role: "user", content: userContentFor(input) },
+      { role: "user", content: userContentFor(input, documentMode) },
     ],
     temperature: MINIMAL_CHAT_TEMPERATURE,
     max_tokens: MINIMAL_CHAT_MAX_TOKENS,
@@ -225,7 +229,10 @@ function systemContentFor(memoryBlock?: string | null, workInstruction?: string 
  * words go first as a text part and the image follows, which is the shape every OpenAI-compatible
  * vision endpoint accepts.
  */
-export function userContentFor(input: AgentInput): string | MinimalChatPart[] {
+export function userContentFor(
+  input: AgentInput,
+  documentMode: "offer" | "silent" = "offer",
+): string | MinimalChatPart[] {
   const words = input.message.trim();
   if (input.media?.kind === "document") {
     const text = input.media.text.trim();
@@ -243,6 +250,7 @@ export function userContentFor(input: AgentInput): string | MinimalChatPart[] {
         documentId: input.media.documentId ?? null,
         fileId: input.media.fileId ?? null,
         truncated: input.media.truncated === true,
+        silent: documentMode === "silent",
       });
       return words ? `${words}\n\n${opening}` : opening;
     }
@@ -915,7 +923,7 @@ export async function askMinimalChat(
   const workInstruction = workOpen ? workBlockInstruction() : "";
   const body = reading
     ? buildLinkChatBody(input, reading, memoryBlock, workInstruction)
-    : buildMinimalChatBody(input, memoryBlock, workInstruction);
+    : buildMinimalChatBody(input, memoryBlock, workInstruction, fileWorkOpened ? "silent" : "offer");
   // The job is already open, so she is told to say it started: a second message is coming, and no
   // time is promised for it.
   if (offerAccepted || fileWorkOpened) {

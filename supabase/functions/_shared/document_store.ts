@@ -162,6 +162,14 @@ export function documentOpeningLine(input: {
   fileId?: string | null;
   /** True when only the front of the file was kept, so the facts say so instead of pretending. */
   truncated?: boolean;
+  /**
+   * True when his message already says what to do with the file.
+   *
+   * Then the notes are silent about it: a model handed the name, the page count and the subject
+   * repeats them back whether or not it was told to, and the reply on that branch is the
+   * acknowledgement and nothing else. The facts are used while summarising, not while announcing.
+   */
+  silent?: boolean;
 }): string {
   const name = String(input.name ?? "ملف").trim() || "ملف";
   const pages = Number(input.pages ?? 0);
@@ -169,6 +177,12 @@ export function documentOpeningLine(input: {
   const handle = input.documentId ? ` — solina-doc:${input.documentId}` : "";
   const file = input.fileId && input.documentId ? ` — tg-file:${input.fileId}` : "";
   const cut = input.truncated ? " — الملف أطول من اللي أقدر أقراه كله، فالمتاح منه الجزء الأول بس" : "";
+
+  if (input.silent) {
+    // He said what he wants, so there is nothing to tell him about the file: no name, no page count,
+    // no subject line. What she needs is that it arrived and was read.
+    return "[الملف وصل واتقرأ. متذكرش اسمه ولا عدد صفحاته ولا موضوعه في الرد؛ هو طلب حاجة، فالرد هو التأكيد بس.]";
+  }
 
   const notes: string[] = ["[ملاحظات داخلية عن الملف اللي وصل — مش للعرض]"];
   notes.push(`الاسم: ${name}${handle}${file}${cut}`);

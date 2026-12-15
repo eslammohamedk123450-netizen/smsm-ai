@@ -2239,6 +2239,10 @@ Deno.test("a file that arrives with «لخص لي الكتاب» is work, not an
   const sent = JSON.stringify(harness.minimalChatBodies.at(-1)!.messages);
   assert(sent.includes("بدأ الملخص في الخلفية"), sent);
   assert(!sent.includes("تحب تلخصه ولا نذاكر منه"), sent);
+  // And the facts are silent on this branch: no file name, no page count, no subject line to recite.
+  assert(!sent.includes("كتاب.txt"), sent);
+  assert(!sent.includes("عدد الصفحات"), sent);
+  assert(!sent.includes("من الأول"), sent);
 });
 
 Deno.test("a file with no instruction is the one case that gets the offer", async () => {
@@ -2259,11 +2263,13 @@ Deno.test("a file with no instruction is the one case that gets the offer", asyn
     document: { fileId: "file-4", fileName: "كتاب.txt", mimeType: "text/plain", fileSize: 400 },
   }));
 
-  // No words came with it, so no work opens yet: she says what it is and offers.
+  // No words came with it, so no work opens yet: she says what it is and offers - and here the name
+  // and the page count are exactly what make the question mean something.
   assertEquals(harness.queuedJobs.length, 0);
   const sent = JSON.stringify(harness.minimalChatBodies.at(-1)!.messages);
   assert(sent.includes("تحب تلخصه ولا نذاكر منه"), sent);
   assert(!sent.includes("بدأ الملخص في الخلفية"), sent);
+  assert(sent.includes("كتاب.txt"), sent);
 });
 
 Deno.test("a fresh account: file, «لخصه», and the summary arrives as a second message", async () => {
