@@ -42,6 +42,7 @@ import {
   type LoopMessage,
 } from "../_shared/direct_loop.ts";
 import { directLoopTools, searchKeyResolver, workOpenTool } from "../_shared/direct_loop_tools.ts";
+import { writeMemoryThenPersist } from "../_shared/memory_write_order.ts";
 import {
   clearDirectResume,
   readDirectResume,
@@ -1263,8 +1264,17 @@ export async function askMinimalChat(
     }
     const spoken = loop.text.trim() || MINIMAL_CHAT_FAILURE_SENTENCE;
     await recordAttempt(rest, input, "success", loop.turnMs, null, null).catch(() => {});
-    await persistTurn(rest, input, spoken, loop.turnMs, pageMeta).catch(() => {});
-    await writeMemoryForTurn(spoken, await judgementModel());
+    // The fact first, the sentence second: a turn that dies between the two loses what he can ask
+    // for again, not what he cannot. A memory write that fails is recorded on the turn instead of
+    // vanishing, so the rows say a reply went out that kept nothing.
+    const kept = await writeMemoryThenPersist(
+      async () => writeMemoryForTurn(spoken, await judgementModel()),
+      () => persistTurn(rest, input, spoken, loop.turnMs, pageMeta),
+    );
+    if (!kept.memoryWritten) {
+      await recordAttempt(rest, input, "error", loop.turnMs, "memory_write_failed", "the turn answered and its memory write failed")
+        .catch(() => {});
+    }
     return { kind: "answered", answer: { ok: true, text: spoken, model: MINIMAL_CHAT_MODEL, minimal: true } };
   }
 
@@ -1311,7 +1321,6 @@ export async function askMinimalChat(
         completionTokens: result.completionTokens,
       }).catch(() => {});
       // The trace goes in before the answer goes out, so a delivered reply is always recorded.
-      await persistTurn(rest, input, spoken, result.durationMs, pageMeta).catch(() => {});
       // What this turn taught the account, written after the answer exists and after it is delivered.
       //
       // It used to be a bare floating promise. Measured on 15 Dec on fresh accounts, the same plain
@@ -1325,7 +1334,15 @@ export async function askMinimalChat(
       // the runtime holds it (`waitUntil`) instead of a bare promise, and the delay is logged so the
       // slow case is visible rather than silent. A judgement that fails still costs the memory, never
       // the turn.
-      await writeMemoryForTurn(spoken, await judgementModel());
+      // The fact is written before the reply is stored, so the window between them cannot lose it.
+      const kept = await writeMemoryThenPersist(
+        async () => writeMemoryForTurn(spoken, await judgementModel()),
+        () => persistTurn(rest, input, spoken, result.durationMs, pageMeta),
+      );
+      if (!kept.memoryWritten) {
+        await recordAttempt(rest, input, "error", result.durationMs, "memory_write_failed", "the turn answered and its memory write failed", step)
+          .catch(() => {});
+      }
       // And the work opens after the reply is written: a queue that is down costs him nothing he has
       // already read, and a handoff that throws still leaves the answer in place.
       if (handed?.order && workOpen && options.workDoor) {
