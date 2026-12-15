@@ -6,11 +6,14 @@
 // that id. So the note is the sentence plus the handle names, never the rest of the shape.
 import { assert } from "jsr:@std/assert";
 
-const SOURCE = await Deno.readTextFile(new URL("./index.ts", import.meta.url));
+// The record is written in agent/evidence_state.ts now: evidenceRecord() owns the sentence-and-handles
+// shape for both consumers, so the guard reads it there. This test asserts behaviour, not location -
+// if the code moves again, move the file it reads rather than deleting the assertion.
+const SOURCE = await Deno.readTextFile(new URL("./agent/evidence_state.ts", import.meta.url));
 
 Deno.test("a tool's sentence travels with its handles, and nothing else", () => {
   assert(SOURCE.includes("const handles = evidenceHandles(result);"), "the handles are read from the result");
-  assert(SOURCE.includes("JSON.stringify({ text: spoken, handles })"), "the sentence and the handles are what the model gets");
+  assert(SOURCE.includes("JSON.stringify(Object.keys(handles).length > 0 ? { text: spoken, handles } : { text: spoken })"), "the sentence and the handles are what the model gets");
 });
 
 Deno.test("a permission record cannot travel as a handle", () => {

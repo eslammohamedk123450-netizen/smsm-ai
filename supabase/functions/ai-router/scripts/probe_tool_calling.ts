@@ -30,7 +30,7 @@ if (!endpoint || !key || models.length === 0) {
 const TOOL = {
   type: "function",
   function: {
-    name: "probe.write_note",
+    name: "probe_write_note",
     description: "Write a note with a given body. Use it whenever the person asks for a note.",
     parameters: {
       type: "object",
