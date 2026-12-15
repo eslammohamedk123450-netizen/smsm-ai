@@ -555,6 +555,56 @@ async function attemptOnce(
   }
 }
 
+
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Every way the direct path declines a turn writes one row that names the branch.
+ *
+ * The 18:58 turn on 15 Dec carried a PDF, produced no classifier call at all, and left nothing
+ * behind that said which of the early returns had fired - so the question "did the key resolve or
+ * was the turn ineligible" could not be answered from the database. A decline is silent by design
+ * (the router is a working path), but it must never be invisible. `route` says direct_path and
+ * `error_code` names the branch: not_eligible, no_key, classifier_tool, or provider_failed.
+ *
+ * The note is a convenience, never a condition: a turn must not fail because the note did.
+ */
+async function noteDecline(
+  deps: AgentDeps,
+  fetchImpl: FetchLike,
+  input: AgentInput,
+  branch: "not_eligible" | "no_key" | "classifier_tool" | "provider_failed",
+  startedAt: number,
+): Promise<void> {
+  const asUuid = (value: unknown): string | null =>
+    typeof value === "string" && UUID_SHAPE.test(value) ? value : null;
+  try {
+    await fetchImpl(`${deps.config.supabaseUrl}/rest/v1/suly_message_model_log`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: deps.config.serviceRoleKey,
+        Authorization: `Bearer ${deps.config.serviceRoleKey}`,
+        Prefer: "return=minimal",
+      },
+      body: JSON.stringify({
+        message_id: asUuid((input as { userMessageId?: string | null }).userMessageId),
+        conversation_id: asUuid((input as { conversationId?: string | null }).conversationId),
+        user_id: asUuid((input as { userId?: string | null }).userId),
+        model_identifier: MINIMAL_CHAT_MODEL,
+        route: "direct_path",
+        attempt_no: 1,
+        duration_ms: Math.max(0, Math.round(performance.now() - startedAt)),
+        attempt_status: "declined",
+        error_code: branch,
+        created_at: new Date().toISOString(),
+      }),
+    });
+  } catch {
+    // Silence is fine here: the row is for us, and the turn goes on.
+  }
+}
+
 export async function askMinimalChat(
   deps: AgentDeps,
   input: AgentInput,
@@ -573,10 +623,17 @@ export async function askMinimalChat(
     surface?: string | null;
   } = {},
 ): Promise<MinimalChatOutcome> {
-  if (!isDirectPathEligible(input)) return { kind: "not_applicable" };
+  const startedAt = performance.now();
   const fetchImpl = deps.fetchImpl ?? ((url: string, init?: RequestInit) => fetch(url, init));
+  if (!isDirectPathEligible(input)) {
+    await noteDecline(deps, fetchImpl, input, "not_eligible", startedAt);
+    return { kind: "not_applicable" };
+  }
   const resolved = await resolveKey(deps, fetchImpl);
-  if (!resolved) return { kind: "not_applicable" };
+  if (!resolved) {
+    await noteDecline(deps, fetchImpl, input, "no_key", startedAt);
+    return { kind: "not_applicable" };
+  }
   // The model decides whether this turn needs a tool. No word list, no length rule.
   //
   // Except when the turn carries something he sent: a file's text or a picture is in hand here and
@@ -598,7 +655,10 @@ export async function askMinimalChat(
       surface: options.surface ?? null,
     }),
   ]);
-  if (needsTools) return { kind: "not_applicable" };
+  if (needsTools) {
+    await noteDecline(deps, fetchImpl, input, "classifier_tool", startedAt);
+    return { kind: "not_applicable" };
+  }
   if (options.beforeAnswer) {
     const storedId = await options.beforeAnswer(input).catch(() => null);
     if (storedId) input = { ...input, userMessageId: storedId };
@@ -655,5 +715,6 @@ export async function askMinimalChat(
       .catch(() => {});
     if (!result.retry) break;
   }
+  await noteDecline(deps, fetchImpl, input, "provider_failed", startedAt);
   return { kind: "failed", reason: last && !last.ok ? last.code : "unknown" };
 }

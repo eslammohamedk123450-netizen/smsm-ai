@@ -272,8 +272,10 @@ Deno.test("the only bound on the direct call is a safety net, not a budget", () 
 Deno.test("a command never reaches the provider", async () => {
   let calls = 0;
   const d = deps([]);
-  (d as { fetchImpl: (url: string, init?: RequestInit) => Promise<Response> }).fetchImpl = withClassifier(() => {
-    calls += 1;
+  (d as { fetchImpl: (url: string, init?: RequestInit) => Promise<Response> }).fetchImpl = withClassifier((url) => {
+    // A row in the direct path's own decline log is not a provider call: the guard is that a
+    // command never reaches a model, and the log table is how a decline stops being invisible.
+    if (!url.includes("/rest/v1/suly_message_model_log")) calls += 1;
     return Promise.resolve(new Response("{}", { status: 500 }));
   });
   const answer = await askMinimalChat(d, input({ message: "/start" }));

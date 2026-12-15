@@ -112,7 +112,10 @@ Deno.test("a department's agent turn is refused before any call, because the pat
     executionMode: "agent",
   });
   assertEquals(outcome, { kind: "not_this_path" });
-  assertEquals(calls.length, 0);
+  // Only provider calls count here: the direct path's decline log is a row about the decision, not
+  // a call to a model, and the guard is that a department turn never reaches one.
+  const providerCalls = calls.filter((call) => !String((call as { url?: string }).url ?? "").includes("suly_message_model_log"));
+  assertEquals(providerCalls.length, 0);
 });
 
 Deno.test("a provider refusal is this surface's failure, not a handover", async () => {
