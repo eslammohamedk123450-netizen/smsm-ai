@@ -158,13 +158,42 @@ function hasFailureFilter(request: string): boolean {
   return /\b(?:failed|failure|failures)\b|فشل|فاشل|فاشلة/iu.test(request);
 }
 
-export function shapeComposioReadResult(toolkit: ComposioToolkitKey, request: string, result: unknown): JsonRecord {
+/**
+ * What a model wrote into the connector read's own fields, when it wrote anything.
+ *
+ * Both are optional on purpose. `connected_app.read` now declares `query` and `limit`, so the model
+ * that already reads the sentence can say what to search for and how many records to return instead
+ * of the router reading «آخر ٣ إيميلات» for a number. When a field is empty the router falls back to
+ * the reading it made before this field existed, which is why this is additive: a model that fills
+ * nothing gets yesterday's behaviour, not a broken read.
+ */
+export interface ConnectorReadOptions {
+  query?: string;
+  limit?: number;
+}
+
+/** The count the vendor is asked for: the model's own number when it gave one, else the sentence's. */
+function connectorReadLimit(toolkit: ComposioToolkitKey, request: string, options: ConnectorReadOptions = {}): number {
+  const asked = Number(options.limit);
+  if (Number.isFinite(asked) && asked > 0) return Math.max(1, Math.min(50, Math.floor(asked)));
+  return toolkit === "gmail" ? requestedGmailResultLimit(request) : 20;
+}
+
+export function shapeComposioReadResult(
+  toolkit: ComposioToolkitKey,
+  request: string,
+  result: unknown,
+  options: ConnectorReadOptions = {},
+): JsonRecord {
   const extracted = collectConnectorRecords(result).map(normalizeConnectorRecord).filter((record) => Object.keys(record).length > 0);
-  const failureFilter = toolkit === "gmail" && hasFailureFilter(request);
+  // A filter the model named in its own query is a filter it chose; one it named nowhere is read from
+  // the sentence, exactly as before.
+  const filterText = typeof options.query === "string" && options.query.trim() ? options.query : request;
+  const failureFilter = toolkit === "gmail" && hasFailureFilter(filterText);
   const matching = failureFilter
     ? extracted.filter((record) => /\b(?:failed|failure|failures)\b|فشل|فاشل|فاشلة/iu.test(Object.values(record).join(" ")))
     : extracted;
-  const limit = toolkit === "gmail" ? requestedGmailResultLimit(request) : 20;
+  const limit = connectorReadLimit(toolkit, request, options);
   let preview: string | undefined;
   if (extracted.length === 0) {
     try { preview = JSON.stringify(result ?? null).slice(0, 3000); } catch { preview = "[unserializable result]"; }
@@ -679,11 +708,31 @@ export function composioToolCatalogParams(toolkit: ComposioToolkitKey, request: 
   return params;
 }
 
+/**
+ * What the vendor is asked to do, in its own words.
+ *
+ * A model that filled `query` wrote the search phrase itself, so its words are the task and the count
+ * it asked for travels in the same sentence, because the vendor's tool takes the limit from the text.
+ * A model that filled neither gets the reading the router always made.
+ */
+export function connectorReadTask(
+  toolkit: ComposioToolkitKey,
+  request: string,
+  options: ConnectorReadOptions = {},
+): string {
+  const query = typeof options.query === "string" ? options.query.replace(/\s+/g, " ").trim().slice(0, 500) : "";
+  if (!query) return connectorSearchQuery(toolkit, request);
+  const limit = connectorReadLimit(toolkit, request, options);
+  const verb = toolkit === "gmail" ? "GMAIL_FETCH_EMAILS fetch emails from the mailbox" : `${toolkit} search and read`;
+  return `${verb} for this request: ${query}. Return no more than ${limit} records.`;
+}
+
 export async function runComposioReadOnlyTask(
   apiKey: string,
   userId: string,
   toolkit: ComposioToolkitKey,
   naturalLanguageTask: string,
+  options: ConnectorReadOptions = {},
 ): Promise<{ toolSlug: string; result: unknown } | { unavailable: "not_connected" | "account_not_active" | "no_read_tool" }> {
   refuseRetiredToolkit(toolkit);
   const accounts = await listComposioAccounts(apiKey, userId, toolkit);
@@ -717,11 +766,11 @@ export async function runComposioReadOnlyTask(
     body: JSON.stringify({
       user_id: userId,
       ...(connectedAccountId ? { connected_account_id: connectedAccountId } : {}),
-      text: `${connectorSearchQuery(toolkit, naturalLanguageTask)}. Use the native mailbox search filter where supported and return sender, subject, date, and body content.`,
+      text: `${connectorReadTask(toolkit, naturalLanguageTask, options)}. Use the native mailbox search filter where supported and return sender, subject, date, and body content.`,
     }),
   });
   if (!hasExplicitComposioExecutionSuccess(executed)) throw new Error("The connected-app read response did not confirm successful tool execution.");
-  return { toolSlug: selected.slug, result: shapeComposioReadResult(toolkit, naturalLanguageTask, executed.data ?? executed) };
+  return { toolSlug: selected.slug, result: shapeComposioReadResult(toolkit, naturalLanguageTask, executed.data ?? executed, options) };
 }
 
 export async function runComposioWriteTask(

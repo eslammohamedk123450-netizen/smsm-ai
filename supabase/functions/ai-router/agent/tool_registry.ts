@@ -33,7 +33,29 @@ const registry: RegisteredTool[] = [
     description: "قراءة بيانات من موصل واحد نشط عبر أداة آمنة.",
     provider: "composio",
     effect: "read",
-    inputSchema: { type: "object", required: ["toolkit"], properties: { toolkit: { type: "string" } }, additionalProperties: false },
+    inputSchema: {
+      type: "object",
+      required: ["toolkit"],
+      properties: {
+        toolkit: { type: "string" },
+        // The two things this tool used to decide by reading the sentence for it. They are fields
+        // now, because a tool that takes an argument is a decision the model makes, and a matcher
+        // that reads «آخر ٣ إيميلات» for a number is the same guess in another place. Empty is not an
+        // error: the executor falls back to the same reading it used before, so a model that leaves
+        // them alone gets exactly the behaviour it got yesterday.
+        query: {
+          type: "string",
+          minLength: 1,
+          maxLength: 500,
+          description: "صياغة البحث نفسها: بتدور على إيه، ومين باعت، وإيه الموضوع - بالكلمات اللي هتلاقيها في الرسالة، من غير أي طلب أو تعليمة. سيبها فاضية لو مش واضح.",
+        },
+        limit: {
+          type: "integer",
+          description: "عدد النتائج اللي ترجع: «آخر إيميل» واحد، «آخر ٣ إيميلات» تلاتة. سيبها فاضية لو الطلب مش محدد العدد.",
+        },
+      },
+      additionalProperties: false,
+    },
     requiredCapabilities: ["tools", "read"],
     requiresApproval: false,
     boundary: "proceed",

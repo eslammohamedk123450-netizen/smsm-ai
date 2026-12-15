@@ -4686,8 +4686,17 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           // A write sends the approved fields, not a sentence the vendor would compose itself:
           // runComposioApprovedWriteTask re-checks the shape and refuses by field name, so what
           // the user approved is what is executed.
+          // The two fields the tool declares: the search phrase and the count. A field left empty is
+          // not an error - the executor reads it from the sentence exactly as it did before the fields
+          // existed - so this opens a door for the model without closing the old one.
+          const readQuery = typeof input.query === "string" && input.query.trim()
+            ? input.query.trim().slice(0, 500)
+            : undefined;
+          const readLimit = typeof input.limit === "number" && Number.isFinite(input.limit)
+            ? Math.max(1, Math.min(50, Math.floor(input.limit)))
+            : undefined;
           const outcome = expectedIntent === "read"
-            ? await runComposioReadOnlyTask(apiKey, user.id, toolkit, latestUserMessage)
+            ? await runComposioReadOnlyTask(apiKey, user.id, toolkit, latestUserMessage, { query: readQuery, limit: readLimit })
             : useApprovedWrite
               ? await runComposioApprovedWriteTask(
                 apiKey,
