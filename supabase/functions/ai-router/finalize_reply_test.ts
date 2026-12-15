@@ -11,7 +11,7 @@
  * the change is for.
  */
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { createSentenceGate, finalizeReply } from "./reply_finalize.ts";
+import { createSentenceGate, finalizeReply, type ReplyGuard } from "./reply_finalize.ts";
 
 /** What he wrote, in the words he used. */
 const HIS_WORDS = "اصل المشروع واقف عند حتة معينة";
@@ -103,7 +103,9 @@ Deno.test("the gate holds the opening until the first sentence is decidable", ()
   // His own exchange: the greeting he sent, and the reply that opens warm and then asks about work.
   const gate = createSentenceGate({ hisMessage: "مساء الفل يا حبي", door: "app" });
   assertEquals(gate.push("مساء الفل يا حبي، ").emitText, "", "half a sentence must not be painted");
-  const released = gate.push("نشتغل على إيه النهاردة؟").emitText;
+  // A greeting turn is held whole now, so the warm line arrives when the stream closes.
+  assertEquals(gate.push("نشتغل على إيه النهاردة؟").emitText, "", "a greeting turn is decided as a whole answer");
+  const released = gate.finish().emitText;
   // The whole reply is a greeting answered with a brief, so the warm line replaces it - and it is the
   // first thing the screen sees, not the brief.
   assertEquals(/نشتغل|نبدأ/.test(released), false, `a brief was painted: ${released}`);
@@ -143,4 +145,59 @@ Deno.test("the token stream paints through the gate, and closes it before the tu
   assert(router.includes("publish(gated.emitText)"), "the refusal gate's output no longer passes through the warmth gate");
   assert(router.includes("publish(tailGate.emitText)"), "the tail flush bypasses the warmth gate");
   assert(router.includes("closeStream();"), "the stream does not release what the gate holds before it closes");
+});
+
+// ── one answer, whether it is streamed or sent whole ─────────────────────────
+
+/** What the stream paints, for a model text fed in pieces. */
+function streamed(text: string, hisMessage: string, chunks?: string[]): string {
+  const gate = createSentenceGate({ hisMessage, door: "app" });
+  let painted = "";
+  for (const chunk of chunks ?? [text]) painted += gate.push(chunk).emitText;
+  painted += gate.finish().emitText;
+  return painted;
+}
+
+Deno.test("a greeting turn streams exactly what the JSON door sends", () => {
+  // The failure this test exists for: the gate finalised the second sentence on its own, the greeting
+  // guard saw a fresh greeting in it, and the person read two greetings back to back - «مسا النور يا
+  // حبي. مسا النور 🌙 وإنت كمان يا حبي» - while Telegram, which sends one JSON answer, read one.
+  for (const his of ["مساء الفل يا حبي", "ازيك يا حبي"]) {
+    for (const model of [
+      "مسا النور يا حبي. تحب نشتغل على إيه النهاردة؟",
+      "أهلاً يا حبي. أنا سولينا مساعدتك. تحب نبدأ بإيه؟",
+      "مسا النور يا حبي. مسا النور يا حبيبي. تحب نبدأ على ايه النهاردة؟",
+    ]) {
+      const whole = finalizeReply(model, { hisMessage: his, door: "telegram" });
+      assertEquals(streamed(model, his), whole, `«${his}» / «${model}» streamed differently`);
+      // Deliberately not asserted here: that the answer carries one greeting. Whether the guard fires
+      // at all is the guard's coverage, not the paths' agreement - «تحب نبدأ» is not in its list, so
+      // both doors currently send that double greeting together. This test is about the two doors
+      // agreeing, and it would hide the coverage gap if it asserted the count too.
+    }
+  }
+});
+
+Deno.test("a guard fires once per turn, not once per sentence", () => {
+  // Two sentences that both ask about work, after a greeting: the guard may answer once. The second
+  // sentence is not a second greeting.
+  const said = finalizeReply("تمام. نشتغل على إيه؟ ومحتاج إيه تاني؟", { hisMessage: "ازيك يا حبي" });
+  assertEquals((said.match(/إزيك|الحمد لله|كويسة/g) ?? []).length <= 1, true, `the guard fired twice: ${said}`);
+});
+
+Deno.test("a non-greeting turn still streams sentence by sentence, and nothing is lost", () => {
+  const text = "المشروع واقف عند خطوة الاختبار. والخطوة اللي بعدها النشر. وبعدها نراجع الأرقام.";
+  const chunks = [text.slice(0, 9), text.slice(9, 30), text.slice(30)];
+  assertEquals(streamed(text, HIS_WORDS, chunks), finalizeReply(text, { hisMessage: HIS_WORDS }), "the stream and the JSON answer differ");
+});
+
+Deno.test("a guard that fired once does not fire again in the same turn", () => {
+  // The set is what the sentence gate shares across sentences. Driven here directly, because the gate's
+  // greeting turns are held whole and would hide a set that stopped working.
+  const applied = new Set<ReplyGuard>();
+  const ctx = { hisMessage: "ازيك يا حبي", appliedGuards: applied };
+  const first = finalizeReply("تمام. نشتغل على إيه؟", ctx);
+  assertEquals(applied.has("greeting"), true, "the greeting guard did not fire on the first sentence");
+  const second = finalizeReply("ومحتاج إيه تاني؟", ctx);
+  assertEquals(second, "ومحتاج إيه تاني؟", `the greeting guard fired a second time: ${second}`);
 });
