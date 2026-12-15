@@ -19,6 +19,7 @@
 // first, then importance, then recency.
 
 import { containsSensitiveText, normalizeText } from "./prompt_keys.ts";
+import { stripVoiceMarker } from "./voice_marker.ts";
 
 export type MemoryKind = "fact" | "preference" | "event" | "task" | "note";
 
@@ -89,7 +90,8 @@ async function writeMemory(
   options: { savedOnPurpose?: boolean } = {},
 ): Promise<string | null> {
   const userId = String(input.userId ?? "").trim();
-  const content = clean(input.content, MAX_CONTENT);
+  // One place, whatever the caller: a stored memory never opens with our own voice marker.
+  const content = clean(stripVoiceMarker(input.content), MAX_CONTENT);
   if (!userId || content.length < MIN_CONTENT) return null;
   // Every row about him names the turn it came from, so the reader can check that turn, or it is a
   // note he asked the agent to keep. On 15 Dec three rows with no source at all were written under
@@ -393,7 +395,10 @@ export function restatesTheQuestion(message: string, content: string): boolean {
 }
 
 export function distillTurnMemory(input: DistillTurnInput): DistilledMemory | null {
-  const request = clean(input.request, 600);
+  // The marker in front of a transcript is ours, not his: he never typed it, so it is not something
+  // to remember him saying. On 15 Dec a row began with it and would have been read back to him as
+  // machinery in her mouth - the same rule as the classifier, one helper.
+  const request = clean(stripVoiceMarker(input.request), 600);
   if (request.length < MIN_CONTENT) return null;
   if (containsSensitiveText(request)) return null;
   if (SMALL_TALK.test(request)) return null;

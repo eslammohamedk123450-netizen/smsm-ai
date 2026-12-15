@@ -89,15 +89,17 @@ Deno.test("a spoken fact is remembered as his words, not as our marker", () => {
   assertEquals(distilled!.content, said);
   assertNotIncludes(distilled!.content, "رسالة صوتية");
 
-  // And the un-stripped text is exactly the bug this strip fixes: the marker would be stored as
-  // part of what he said, and handed back to him later as his own words.
+  // The strip lives in the writer now, not only in the caller. On 15 Dec a row was stored from a
+  // voice note with the marker in front of it, so a caller that forgets is a defect that reaches
+  // him; this is the assertion that it cannot, whatever the caller passes.
   const unstripped = distillTurnMemory({ request: marked, answer: "" });
-  assert(unstripped !== null, "without the strip the turn is still remembered...");
-  assertIncludes(
+  assert(unstripped !== null, "the turn is still remembered");
+  assertNotIncludes(
     unstripped!.content,
     "رسالة صوتية",
-    "...with our plumbing inside it, which is the defect",
+    "our plumbing reached a memory row",
   );
+  assertIncludes(unstripped!.content, "القهوة السادة");
 });
 
 Deno.test("a spoken «افتكر» is kept the way he said it", () => {

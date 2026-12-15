@@ -584,3 +584,11 @@ Deno.test("the memory block forbids opening a reply with a fact from it", () => 
   ] as never);
   assert((block ?? "").includes("وما تفتحيش رد بحقيقة من هنا"), "the block does not forbid opening with a fact");
 });
+
+Deno.test("our voice marker never reaches a memory row", () => {
+  const marked = "[رسالة صوتية من صاحب الحساب، مفرّغة إلى نص] انا ساكن في طنطة وبشتغل مهندس";
+  const distilled = distillTurnMemory({ request: marked, answer: "تمام", spoken: true });
+  assert(distilled, "what he said is still worth keeping");
+  assert(!distilled.content.includes("رسالة صوتية"), distilled.content);
+  assert(distilled.content.includes("طنطة"), distilled.content);
+});
