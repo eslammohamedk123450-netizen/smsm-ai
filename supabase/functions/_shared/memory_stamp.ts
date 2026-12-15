@@ -1,0 +1,101 @@
+/**
+ * The row that exists before the reply does.
+ *
+ * The owner's rule, from 15 Dec: she may only say a thing is remembered when it is. The judgement
+ * that decides whether a turn taught anything worth keeping costs a model call (2-5s measured), and
+ * that cannot ride on the reply. An insert can: it is one row, milliseconds.
+ *
+ * So the turn splits in two:
+ *
+ *   - On the reply's path, `stampTurnMemory` writes what he said as a provisional row. It carries a
+ *     `stamp-` key and `loads_into_context = false`, so the block never shows a raw sentence as a
+ *     fact. It returns the row's id, or null when the write did not land - and null is the answer the
+ *     reply must respect: no row, no claim.
+ *   - After the reply, the judgement runs as it does today and each memory it finds settles the
+ *     stamp through `settleStampedMemory`: a new fact renames the row, an existing fact folds the
+ *     stamp into the row that is already there. `dropStampedMemory` is for a turn that taught
+ *     nothing worth keeping.
+ *
+ * A duplicate that lives for two seconds is invisible; a duplicate that lives forever is the bug
+ * measured tonight.
+ */
+
+export interface StampStore {
+  rpc?(name: string, params: Record<string, unknown>): Promise<{ data?: unknown; error?: unknown }>;
+}
+
+export interface StampedTurn {
+  /** The provisional row, or null when the insert did not land. */
+  stampId: string | null;
+  /** True only when the row is in the table, which is the only thing a save claim may rest on. */
+  saved: boolean;
+}
+
+/** Write the turn's own words as a provisional row. Milliseconds, and it never throws. */
+export async function stampTurnMemory(
+  store: unknown,
+  input: { userId: string; message: string; sourceRef: string; surface?: string | null },
+): Promise<StampedTurn> {
+  const content = String(input.message ?? "").trim();
+  if (content.length < 3) return { stampId: null, saved: false };
+  const rpc = (store as StampStore)?.rpc;
+  if (typeof rpc !== "function") return { stampId: null, saved: false };
+  try {
+    const { data, error } = await rpc.call(store, "suly_memory_stamp", {
+      p_user_id: input.userId,
+      p_content: content,
+      p_source_ref: input.sourceRef,
+      p_surface: input.surface ?? null,
+    });
+    if (error) return { stampId: null, saved: false };
+    const id = typeof data === "string" ? data : null;
+    return { stampId: id, saved: id !== null };
+  } catch {
+    return { stampId: null, saved: false };
+  }
+}
+
+/** Turn a stamp into the fact the judgement named, or fold it into the row that fact already has. */
+export async function settleStampedMemory(
+  store: unknown,
+  input: {
+    userId: string;
+    stampId: string;
+    content: string;
+    memoryKey: string;
+    kind?: string;
+    importance?: number;
+  },
+): Promise<string | null> {
+  const rpc = (store as StampStore)?.rpc;
+  if (typeof rpc !== "function") return null;
+  try {
+    const { data, error } = await rpc.call(store, "suly_memory_settle", {
+      p_user_id: input.userId,
+      p_stamp_id: input.stampId,
+      p_content: input.content,
+      p_memory_key: input.memoryKey,
+      p_kind: input.kind ?? "fact",
+      p_importance: input.importance ?? 3,
+    });
+    if (error) return null;
+    return typeof data === "string" ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A turn that taught nothing worth keeping leaves no row behind. */
+export async function dropStampedMemory(store: unknown, input: { userId: string; stampId: string }): Promise<boolean> {
+  const rpc = (store as StampStore)?.rpc;
+  if (typeof rpc !== "function") return false;
+  try {
+    const { data, error } = await rpc.call(store, "suly_memory_stamp_drop", {
+      p_user_id: input.userId,
+      p_stamp_id: input.stampId,
+    });
+    return !error && data === true;
+  } catch {
+    return false;
+  }
+}
