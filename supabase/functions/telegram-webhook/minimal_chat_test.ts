@@ -196,6 +196,31 @@ Deno.test("a failed direct call records why, and hands over to the router", asyn
   assert(!calls.some((call) => call.includes("suly_claim_ai_request")), "no request row for a turn that did not answer");
 });
 
+Deno.test("a call that never answered gets one more attempt, and the second one lands", async () => {
+  const calls: string[] = [];
+  const d = deps([]);
+  let index = 0;
+  const scripted: Array<Promise<unknown> | Response> = [
+    new Response(JSON.stringify([{ configured: true, key_id: "k", api_key: "sk-test" }]), { status: 200 }),
+    new Response(JSON.stringify([{ base_url: "https://tokenharbor.ai/v1" }]), { status: 200 }),
+    Promise.reject(new DOMException("The signal has been aborted", "AbortError")),
+    new Response("{}", { status: 200 }),
+    new Response(JSON.stringify({ choices: [{ message: { content: "أنا كويسة، وإنت؟" } }] }), { status: 200 }),
+    new Response("{}", { status: 200 }),
+    new Response("{}", { status: 201 }),
+    new Response("{}", { status: 200 }),
+    new Response("{}", { status: 201 }),
+  ];
+  (d as { fetchImpl: (url: string) => Promise<unknown> }).fetchImpl = (url: string) => {
+    calls.push(url);
+    return Promise.resolve(scripted[index++]);
+  };
+  const answer = await askMinimalChat(d, input());
+  assertEquals(answer.kind, "answered");
+  const attempts = calls.filter((call) => call.includes("record_ai_model_attempt"));
+  assertEquals(attempts.length, 2, "one row for the aborted attempt and one for the answer");
+});
+
 Deno.test("the direct call is cut off well before the router's budget", () => {
   // Live calls on 15 Dec answered in 3.6-6.5 s, so the cap sits above that and far below the
   // 24 s the router path took on a two-word message.

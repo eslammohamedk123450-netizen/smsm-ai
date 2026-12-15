@@ -47,15 +47,17 @@ export const MINIMAL_CHAT_MODEL_ID = 20;
 const MINIMAL_CHAT_TEMPERATURE = 0.7;
 const MINIMAL_CHAT_MAX_TOKENS = 2048;
 /**
- * How long the direct call may take before the turn says it cannot answer.
+ * How long one attempt may take, and how many attempts a turn gets.
  *
- * 9 s, and the number comes from measurement, not taste. Three live calls to the provider at
- * 17:55 EET on 15 Dec, same key, same persona, one after another: two were aborted by our own
- * 4.5 s cap and one answered in 5.9 s. The provider is slow and variable, not refusing, so a
- * 4.5 s cap turned a working answer into «مش قادرة أرد دلوقتي» two times in three. 9 s keeps a
- * real answer and is still far below the 24 s the router path took on a two-word message.
+ * Both numbers come from measurement on his own messages on 15 Dec, not from taste: the same
+ * key and persona answered in 4.1, 5.9, 6.9 and 8.6 s, and one call at 18:01 ran past 9 s and
+ * was aborted by our cap (ai_model_attempt_logs ded6e92f, model_timeout, "The signal has been
+ * aborted", 9003 ms, no HTTP status, no provider body). The provider is slow and variable, not
+ * refusing, so a single cap always eventually fails: two attempts at 12 s each keep a real
+ * answer, and the worst case is 24 s with words rather than a refusal at 9 s.
  */
-export const MINIMAL_CHAT_TIMEOUT_MS = 9000;
+export const MINIMAL_CHAT_TIMEOUT_MS = 12000;
+export const MINIMAL_CHAT_ATTEMPTS = 2;
 
 /**
  * What he reads when the direct call does not answer. He decided on 15 Dec that a plain chat
@@ -332,6 +334,71 @@ export type MinimalChatOutcome =
   | { kind: "failed"; reason: string }
   | { kind: "not_applicable" };
 
+type AttemptResult =
+  | { ok: true; text: string; durationMs: number }
+  | { ok: false; retry: boolean; code: string; reason: string; durationMs: number };
+
+async function attemptOnce(
+  fetchImpl: FetchLike,
+  endpoint: string,
+  key: string,
+  body: MinimalChatBody,
+): Promise<AttemptResult> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), MINIMAL_CHAT_TIMEOUT_MS);
+  const started = Date.now();
+  try {
+    const response = await fetchImpl(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${key}`,
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    const durationMs = Date.now() - started;
+    if (!response.ok) {
+      const text = await response.text().catch(() => "");
+      // A refusal is the provider's answer: asking again spends the same wall clock for the same
+      // reply. Only a call that never answered is worth a second attempt.
+      return {
+        ok: false,
+        retry: false,
+        code: `provider_http_${response.status}`,
+        reason: text || `the provider answered ${response.status}`,
+        durationMs,
+      };
+    }
+    const payload = (await response.json()) as {
+      choices?: { message?: { content?: unknown } }[];
+    };
+    const content = payload.choices?.[0]?.message?.content;
+    if (typeof content !== "string" || content.trim().length === 0) {
+      return {
+        ok: false,
+        retry: true,
+        code: "empty_response",
+        reason: "the provider returned no text",
+        durationMs,
+      };
+    }
+    return { ok: true, text: content.trim(), durationMs };
+  } catch (error) {
+    const durationMs = Date.now() - started;
+    const reason = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      retry: true,
+      code: /abort/i.test(reason) ? "model_timeout" : "provider_unreachable",
+      reason,
+      durationMs,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function askMinimalChat(
   deps: AgentDeps,
   input: AgentInput,
@@ -345,48 +412,24 @@ export async function askMinimalChat(
     service: deps.config.serviceRoleKey,
     fetchImpl,
   };
+  const body = buildMinimalChatBody(input);
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), MINIMAL_CHAT_TIMEOUT_MS);
-  const started = Date.now();
-  try {
-    const response = await fetchImpl(resolved.endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${resolved.key}`,
-      },
-      body: JSON.stringify(buildMinimalChatBody(input)),
-      signal: controller.signal,
-    });
-    const durationMs = Date.now() - started;
-    if (!response.ok) {
-      const body = await response.text().catch(() => "");
-      await recordAttempt(rest, input, "error", durationMs, `provider_http_${response.status}`, body)
-        .catch(() => {});
-      return { kind: "failed", reason: `provider_http_${response.status}` };
+  let last: AttemptResult | null = null;
+  for (let attempt = 1; attempt <= MINIMAL_CHAT_ATTEMPTS; attempt++) {
+    const result = await attemptOnce(fetchImpl, resolved.endpoint, resolved.key, body);
+    last = result;
+    if (result.ok) {
+      await recordAttempt(rest, input, "success", result.durationMs, null, null).catch(() => {});
+      // The trace goes in before the answer goes out, so a delivered reply is always recorded.
+      await persistTurn(rest, input, result.text, result.durationMs).catch(() => {});
+      return {
+        kind: "answered",
+        answer: { ok: true, text: result.text, model: MINIMAL_CHAT_MODEL, minimal: true },
+      };
     }
-    const payload = (await response.json()) as {
-      choices?: { message?: { content?: unknown } }[];
-    };
-    const content = payload.choices?.[0]?.message?.content;
-    if (typeof content !== "string" || content.trim().length === 0) {
-      await recordAttempt(rest, input, "error", durationMs, "empty_response", "the provider returned no text")
-        .catch(() => {});
-      return { kind: "failed", reason: "empty_response" };
-    }
-    const text = content.trim();
-    await recordAttempt(rest, input, "success", durationMs, null, null).catch(() => {});
-    // The trace goes in before the answer goes out, so a delivered reply is always a recorded one.
-    await persistTurn(rest, input, text, durationMs).catch(() => {});
-    return { kind: "answered", answer: { ok: true, text, model: MINIMAL_CHAT_MODEL, minimal: true } };
-  } catch (error) {
-    const durationMs = Date.now() - started;
-    const reason = error instanceof Error ? error.message : String(error);
-    const code = /abort/i.test(reason) ? "model_timeout" : "provider_unreachable";
-    await recordAttempt(rest, input, "error", durationMs, code, reason).catch(() => {});
-    return { kind: "failed", reason: code };
-  } finally {
-    clearTimeout(timer);
+    await recordAttempt(rest, input, "error", result.durationMs, result.code, result.reason)
+      .catch(() => {});
+    if (!result.retry) break;
   }
+  return { kind: "failed", reason: last && !last.ok ? last.code : "unknown" };
 }
