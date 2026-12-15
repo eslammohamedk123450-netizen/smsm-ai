@@ -535,4 +535,10 @@ Deno.test("every block carries the one rule that keeps her out of the store", ()
   const out = buildMemoryBlock(context as never, { query: "أنا ساكن في طنطا", maxChars: 1800 } as never);
   const block = typeof out === "string" ? out : String((out as { block?: string }).block ?? "");
   assert(block.includes("متتكلميش عن التسجيل"), block);
+  // A promise to remember is a claim about the store, said before the write is known to have landed.
+  // Measured on 15 Dec: «أنا عندي أخت اسمها منة» got «تمام، هفتكر هنا إن أختك منة...». Same rule as
+  // the denial line, not a second guard: she may not describe the store, whether she says it is full
+  // or says she will fill it.
+  assert(block.includes("متوعديش بيه"), block);
+  assert(block.includes("هفتكر هنا"), block);
 });
