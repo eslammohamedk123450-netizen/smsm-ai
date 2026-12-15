@@ -327,3 +327,70 @@ Deno.test("the count reads like a person wrote it", () => {
   assert(askedLine(3) === "اتسألت 3 مرات", `three reads as ${askedLine(3)}`);
   assert(askedLine(12) === "اتسألت 12 مرة", `twelve reads as ${askedLine(12)}`);
 });
+
+// ---------------------------------------------------------------------------
+// The headline counts the set the report prints
+// ---------------------------------------------------------------------------
+
+function heldOrder(id: string, objective: string, createdAt: string): Parameters<typeof buildDayView>[0]["orders"][number] {
+  return {
+    id,
+    companyId: "company_1",
+    userId: "user_1",
+    day: "2026-12-14",
+    objective,
+    managerNote: null,
+    reviewLine: null,
+    status: "held",
+    createdAt,
+    closedAt: createdAt,
+    thread: null,
+  };
+}
+
+function doneOrder(id: string, objective: string, createdAt: string): Parameters<typeof buildDayView>[0]["orders"][number] {
+  return { ...heldOrder(id, objective, createdAt), status: "done" };
+}
+
+const DEPARTMENTS = company.departments.map((d) => ({ key: d.key, name: d.name }));
+
+Deno.test("the headline adds up after folding: every count is of the same orders", () => {
+  // His own 15 Dec replay: seven identical waiting orders and three delivered ones produced
+  // «9 أوامر، 3 اتسلّم، 12 موقوف» - the orders from the folded list, the statuses from the rows,
+  // and 3 + 12 is not 9. The headline is the one line he reads.
+  const orders = [
+    doneOrder("o1", "اعمل عرض سعر", "2026-12-14T09:00:00.000Z"),
+    doneOrder("o2", "جهّزوا حملة", "2026-12-14T10:00:00.000Z"),
+    doneOrder("o3", "اكتب وصف", "2026-12-14T11:00:00.000Z"),
+    ...Array.from({ length: 7 }, (_, index) =>
+      heldOrder(`h${index}`, "جهّز المنتجات للبيع", `2026-12-14T12:0${index}:00.000Z`)),
+  ];
+  const view = buildDayView({ day: "2026-12-14", orders, assignments: [], departments: DEPARTMENTS });
+  assert(view.orders.length === 4, `expected four cards, got ${view.orders.length}`);
+  assert(view.counts.orders === 4, `the order count is not the printed set: ${view.counts.orders}`);
+  assert(view.counts.done === 3 && view.counts.held === 1, `status counts are not of the printed set: ${JSON.stringify(view.counts)}`);
+  assert(
+    view.counts.orders === view.counts.done + view.counts.held + view.counts.running + view.counts.waiting,
+    `the headline does not add up: ${view.headline}`,
+  );
+  assert(view.headline.includes("4 أوامر"), `wrong order count in the headline: ${view.headline}`);
+});
+
+Deno.test("a different refusal reason still keeps two cards, whatever the words", () => {
+  // The fold may not merge a campaign refused for two different price contradictions: those are two
+  // facts, and the report exists to say them.
+  const rows = [
+    { id: "r1", orderId: "a", companyId: "company_1", userId: "user_1", day: "2026-12-14", departmentKey: "marketing" as const, departmentName: "التسويق", agentName: "سلمى", brief: "", organised: null, did: "", status: "held" as const, reviewNote: "التسليم فيه أكتر من سعر: 350 و315 و200.", reviewLine: null, reviewCodes: [], startedAt: null, finishedAt: null, durationMs: null },
+    { id: "r2", orderId: "b", companyId: "company_1", userId: "user_1", day: "2026-12-14", departmentKey: "marketing" as const, departmentName: "التسويق", agentName: "سلمى", brief: "", organised: null, did: "", status: "held" as const, reviewNote: "التسليم فيه أكتر من سعر: 270 و450.", reviewLine: null, reviewCodes: [], startedAt: null, finishedAt: null, durationMs: null },
+  ];
+  const view = buildDayView({
+    day: "2026-12-14",
+    orders: [
+      heldOrder("a", "جهّزوا حملة لقميص القطن الصيفي", "2026-12-14T09:00:00.000Z"),
+      heldOrder("b", "جهّزوا حملة لقميص القطن الصيفي", "2026-12-14T10:00:00.000Z"),
+    ],
+    assignments: rows as never,
+    departments: DEPARTMENTS,
+  });
+  assert(view.orders.length === 2, "two different refusals were folded into one");
+});

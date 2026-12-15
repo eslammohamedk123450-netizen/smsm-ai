@@ -327,12 +327,15 @@ export function buildDayView(input: {
   }));
 
   const collapsed = collapseRepeats(onePerOrder);
+  // Every count is of the set the report prints. Counting the orders from the folded list and the
+  // statuses from the raw rows produced «9 أوامر، 3 اتسلّم، 12 موقوف» on 15 Dec - a first line that
+  // cannot be true, because 3 + 12 = 15. The headline is the one line he reads.
   const counts = {
     orders: collapsed.length,
-    done: orders.filter((order) => order.status === "done").length,
-    held: orders.filter((order) => order.status === "held").length,
-    running: orders.filter((order) => order.status === "working").length,
-    waiting: orders.filter((order) => order.status === "triage").length,
+    done: collapsed.filter((order) => order.status === "done").length,
+    held: collapsed.filter((order) => order.status === "held").length,
+    running: collapsed.filter((order) => order.status === "working").length,
+    waiting: collapsed.filter((order) => order.status === "triage").length,
   };
 
   const busy = new Set(input.assignments.map((row) => row.departmentKey));
