@@ -1114,7 +1114,7 @@ export async function askMinimalChat(
     : null;
 
   /**
-   * What this turn taught the account, written after the answer exists and after it is delivered.
+   * What this turn taught the account, written before the reply is stored and before it goes out.
    *
    * Shared by the single call and the loop: both deliver one reply, and both owe the same judgement.
    * A judgement that fails costs the memory, never the turn.
@@ -1269,13 +1269,14 @@ export async function askMinimalChat(
     // vanishing, so the rows say a reply went out that kept nothing.
     const kept = await writeMemoryThenPersist(
       async () => writeMemoryForTurn(spoken, await judgementModel()),
-      () => persistTurn(rest, input, spoken, loop.turnMs, pageMeta),
+      (delivered) => persistTurn(rest, input, delivered, loop.turnMs, pageMeta),
+      spoken,
     );
     if (!kept.memoryWritten) {
       await recordAttempt(rest, input, "error", loop.turnMs, "memory_write_failed", "the turn answered and its memory write failed")
         .catch(() => {});
     }
-    return { kind: "answered", answer: { ok: true, text: spoken, model: MINIMAL_CHAT_MODEL, minimal: true } };
+    return { kind: "answered", answer: { ok: true, text: kept.text, model: MINIMAL_CHAT_MODEL, minimal: true } };
   }
 
   let last: AttemptResult | null = null;
@@ -1337,7 +1338,8 @@ export async function askMinimalChat(
       // The fact is written before the reply is stored, so the window between them cannot lose it.
       const kept = await writeMemoryThenPersist(
         async () => writeMemoryForTurn(spoken, await judgementModel()),
-        () => persistTurn(rest, input, spoken, result.durationMs, pageMeta),
+        (delivered) => persistTurn(rest, input, delivered, result.durationMs, pageMeta),
+        spoken,
       );
       if (!kept.memoryWritten) {
         await recordAttempt(rest, input, "error", result.durationMs, "memory_write_failed", "the turn answered and its memory write failed", step)
@@ -1355,7 +1357,7 @@ export async function askMinimalChat(
       }
       return {
         kind: "answered",
-        answer: { ok: true, text: spoken, model: step.model, minimal: true },
+        answer: { ok: true, text: kept.text, model: step.model, minimal: true },
       };
     }
     await recordAttempt(rest, input, "error", result.durationMs, result.code, result.reason, step)

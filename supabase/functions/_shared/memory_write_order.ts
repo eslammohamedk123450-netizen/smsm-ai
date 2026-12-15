@@ -11,14 +11,26 @@
 // So the memory goes first. A turn that dies between the two writes loses the sentence, which he can
 // ask for again, instead of the fact, which he cannot. And a memory write that fails is reported to
 // the caller rather than swallowed, so the turn can record that it answered without keeping anything.
+/**
+ * What she says when the write did not land.
+ *
+ * The approved shape, from the memory lane's own rule: the store is never described when it worked,
+ * and a failure is never hidden. A turn that keeps nothing and says nothing is the worst of both -
+ * he believes a fact is remembered and it is gone. So the sentence says it, in her voice, with no
+ * reason attached, and the attempt row carries the diagnosis for us.
+ */
+export const MEMORY_FAILED_SENTENCE = "معلش، اللي قلتهولي دلوقتي مش متسجل عندي.";
+
 export async function writeMemoryThenPersist(
   write: () => Promise<void>,
-  persist: () => Promise<void>,
-): Promise<{ memoryWritten: boolean }> {
+  persist: (delivered: string) => Promise<void>,
+  text: string,
+): Promise<{ memoryWritten: boolean; text: string }> {
   let memoryWritten = true;
   await write().catch(() => {
     memoryWritten = false;
   });
-  await persist().catch(() => {});
-  return { memoryWritten };
+  const delivered = memoryWritten ? text : `${text}\n\n${MEMORY_FAILED_SENTENCE}`;
+  await persist(delivered).catch(() => {});
+  return { memoryWritten, text: delivered };
 }
