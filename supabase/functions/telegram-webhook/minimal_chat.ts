@@ -21,7 +21,7 @@ import type { AgentAnswer, AgentDeps, AgentInput } from "./agent.ts";
 import type { FetchLike } from "./telegram_api.ts";
 import { fingerprintAiRequest } from "../_shared/ai_request_idempotency.ts";
 import { documentFactLine, documentOpeningLine } from "../_shared/document_store.ts";
-import { keepAlive, memoryBlockForTurn, memoryStore, rememberThisTurn } from "./minimal_memory.ts";
+import { keepAlive, memoryBlockForTurn, memoryStore, rememberWhatMatters } from "./minimal_memory.ts";
 import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
 import { carriesLink, firstLink, pageNote, type PageReading } from "./link_turn.ts";
 
@@ -784,12 +784,16 @@ export async function askMinimalChat(
       // delivered: the reply never waits on a memory write, and a write that fails costs the
       // memory, never the turn.
       keepAlive(
-        rememberThisTurn(store, {
+        rememberWhatMatters(store, {
           userId: input.userId,
           message: input.message,
           answer: result.text,
           conversationId: input.conversationId,
           surface: options.surface ?? null,
+          model: MINIMAL_CHAT_MODEL,
+          endpoint: resolved.endpoint,
+          key: resolved.key,
+          fetchImpl,
         }),
       );
       return {

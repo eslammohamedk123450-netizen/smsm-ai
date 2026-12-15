@@ -166,7 +166,15 @@ function turnDeps(options: TurnOptions = {}) {
     session: { forUser: () => Promise.reject(new Error("not used")) },
     fetchImpl,
   } as never;
-  const providerCalls = () => calls.filter((call) => call.body && !call.body.includes("صنّف رسالة واحدة") && call.url.includes("chat/completions"));
+  // The answer is one provider call. Her judgement of what to remember is a second, asked after
+  // the reply has gone out, so it is counted apart from the answer.
+  const providerCalls = () =>
+    calls.filter((call) =>
+      call.body &&
+      !call.body.includes("صنّف رسالة واحدة") &&
+      !call.body.includes("اقري رسالة صاحب الحساب") &&
+      call.url.includes("chat/completions")
+    );
   return { deps, calls, providerCalls };
 }
 
