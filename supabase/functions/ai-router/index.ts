@@ -1,6 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { classifyProviderAttemptFailure, formatSseDataEvent, formatSseKeepAlive, partialStreamChars, providerStreamTimeoutMs, readOpenAiResponse, shouldRetryIncompleteStream } from "./openai_compat_stream.ts";
-import { ToolCallAccumulator, decisionFromNativeCall, nativeToolRequest } from "./agent/native_tools.ts";
+import { ToolCallAccumulator, decisionFromNativeCall, nativeToolRequest, wireToolName } from "./agent/native_tools.ts";
 import { supportsNativeTools } from "./agent/native_tool_models.ts";
 import { corsHeadersForRequest } from "../_shared/cors.ts";
 import { buildAgentUsageLedgerRecord } from "./agent_usage_ledger.ts";
@@ -4270,11 +4270,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           if (ready.nativeCalls) {
             const calls = ready.nativeCalls.calls();
             if (calls.length > 0) {
-              const nativeDecision = decisionFromNativeCall(calls[0]);
+              const nativeDecision = decisionFromNativeCall(calls[0], policyTools);
               if (!nativeDecision) {
                 // Arguments that are not a JSON object are the model's slip, not ours to patch up:
                 // the next attempt gets a note naming the tool and the fields it declares.
-                const spec = policyTools.find((tool) => tool.name === calls[0].name);
+                const spec = policyTools.find((tool) => wireToolName(tool.name) === calls[0].name);
                 const fields = spec && spec.inputSchema && Array.isArray((spec.inputSchema as { required?: string[] }).required)
                   ? ((spec.inputSchema as { required?: string[] }).required ?? []).join(", ")
                   : "";
