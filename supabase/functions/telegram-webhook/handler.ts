@@ -1589,11 +1589,9 @@ const SENDING = new Set(["sendText", "editText", "sendDocument", "sendVoice", "s
     const chatId = Number(update.chatId ?? 0);
     const messageId = Number(update.messageId ?? 0);
     if (!chatId || !messageId || reactedTo.has(messageId)) return await run();
-    let placed = false;
     const place = () => {
       if (reactedTo.has(messageId)) return;
       reactedTo.add(messageId);
-      placed = true;
       // Fire and forget: the reaction is a courtesy, so its failure can never cost the turn.
       telegram.setMessageReaction(chatId, messageId, WORKING_REACTION).catch(() => {});
     };
@@ -1605,7 +1603,9 @@ const SENDING = new Set(["sendText", "editText", "sendDocument", "sendVoice", "s
       return await run();
     } finally {
       if (timer !== null) clearTimeout(timer);
-      if (placed) await telegram.setMessageReaction(chatId, messageId, null).catch(() => {});
+      // The reaction stays. His words, 16 Dec: «انا مش عايز التفاعل يتمسح، عايز التفاعل يفضل
+      // موجود». Clearing it on turn end made it a flicker, and a flicker is noise: the mark is
+      // that she saw the message, and a mark that disappears has said nothing.
     }
   }
 

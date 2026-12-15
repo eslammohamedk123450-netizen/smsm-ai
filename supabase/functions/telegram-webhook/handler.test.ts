@@ -2365,7 +2365,7 @@ Deno.test("a fresh account: file, «لخصه», and the summary arrives as a sec
   assertEquals(finished.at(-1)!.status, "completed");
 });
 
-Deno.test("the reflex reaction is placed at the turn boundary and cleared when the turn ends", async () => {
+Deno.test("the reflex reaction is placed at the turn boundary and stays on his message after the turn", async () => {
   const harness = makeHarness({ minimalChatKey: "mk" });
   const secret = await harness.startLinking();
   await harness.completeLink(GOOD_TOKEN, secret);
@@ -2381,7 +2381,9 @@ Deno.test("the reflex reaction is placed at the turn boundary and cleared when t
   const placed = harness.telegram.reactions.filter((row) => row.emoji !== null);
   const cleared = harness.telegram.reactions.filter((row) => row.emoji === null);
   assert(placed.length === 1, `expected one reflex, got ${placed.length}`);
-  assert(cleared.length === 1, "the reflex was never cleared");
+  // His instruction, 16 Dec: the reaction stays on his message. A clear row here is the flicker
+  // he asked us to remove.
+  assert(cleared.length === 0, `the reflex was cleared ${cleared.length} times`);
   assert(placed[0].emoji === "👀", `unexpected reflex ${placed[0].emoji}`);
   assert(placed[0].messageId === 910 + 100, `placed on the wrong message: ${placed[0].messageId}`);
 });
