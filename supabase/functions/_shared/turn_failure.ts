@@ -18,33 +18,36 @@
  * It used to be one sentence for everything: «في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية.» That
  * sentence told him our problem was his to wait out, and on 13 Dec it was shown for a turn where
  * nothing was under pressure at all: the planner asked for a tool the turn had not offered it. So the
- * sentence now says what actually happened, in his dialect, offers the retry, and never blames the
- * service, the connection or him.
+ * sentence now says what actually happened, in his dialect, and stops: it never blames the service,
+ * the connection or him, and it does not ask whether he wants another attempt. A retry question on a
+ * failure a retry cannot fix is a promise, and if he wants another attempt he asks in his own words.
  */
-export const PRESSURE_ANSWER = "الطلب ما اتنفذش، ومش هديك جواب مش متأكد منه. تحب أعيد المحاولة؟";
+export const PRESSURE_ANSWER = "الطلب ما اتنفذش، ومش هديك جواب مش متأكد منه.";
 
 /**
- * The same rule, per cause. A person who reads «مفيش رد جه في الوقت المتاح» knows the retry is worth
- * trying; a person who reads "the service is under pressure" learns to stop asking.
+ * The same rule, per cause. A person who reads «مفيش رد جه في الوقت المتاح» knows what happened; a
+ * person who reads "the service is under pressure" learns to stop asking. Every entry states its own
+ * fact and ends there - the same eight words of retry on the end of all of them is the template a
+ * person learns to feel, and it is gone from all sixteen.
  */
 export const FAILURE_SENTENCES: Readonly<Record<string, string>> = {
   // The tool the task needed was not in the surface the turn offered its planner.
-  unknown_tool: "المهمة دي محتاجة أداة مش كانت متاحة في اللحظة دي، فمش هديك جواب من غير ما أنفّذها. تحب أعيد المحاولة؟",
-  invalid_decision: "الطلب ما وصلش لخطوة تنفيذ سليمة، فمش هديك جواب مش مبني على تنفيذ. تحب أعيد المحاولة؟",
-  planner_failed: "ما قدرتش أرتّب خطوات الطلب، فمش هديك جواب من غير تنفيذ. تحب أعيد المحاولة؟",
-  agent_incomplete: "الطلب ما اكتملش، فمش هديك جواب ناقص. تحب أعيد المحاولة؟",
-  model_no_response: "مفيش رد جه في الوقت المتاح، فمفيش جواب أقدر أديه. تحب أعيد المحاولة؟",
-  model_timeout: "الرد اتأخر أكتر من الوقت المتاح، فمش هبعتلك نص ناقص. تحب أعيد المحاولة؟",
-  stream_error: "الرد اتقطع وأنا بكتبه، فمش هبعتلك نص ناقص. تحب أعيد المحاولة؟",
-  stream_incomplete: "الرد اتقطع وأنا بكتبه، فمش هبعتلك نص ناقص. تحب أعيد المحاولة؟",
-  stream_finalize_error: "الرد اتقطع وأنا ببعته، فمش هبعتلك نص ناقص. تحب أعيد المحاولة؟",
-  review_rejected: "اللي اتكتب مكنش مبني على حاجة أتأكد منها، فمش هبعته. تحب أعيد المحاولة؟",
-  answer_leaked_identifier: "اللي اتكتب كان فيه حاجة من حسابك مش المفروض تظهر، فمش هبعته. تحب أعيد المحاولة؟",
-  repeated_tool: "لقيت نفسي بعيد نفس الخطوة من غير ما أتقدّم، فوقفت. تحب أعيد المحاولة بطريقة تانية؟",
+  unknown_tool: "المهمة دي محتاجة أداة مش كانت متاحة في اللحظة دي، فمش هديك جواب من غير ما أنفّذها.",
+  invalid_decision: "الطلب ما وصلش لخطوة تنفيذ سليمة، فمش هديك جواب مش مبني على تنفيذ.",
+  planner_failed: "ما قدرتش أرتّب خطوات الطلب، فمش هديك جواب من غير تنفيذ.",
+  agent_incomplete: "الطلب ما اكتملش، فمش هديك جواب ناقص.",
+  model_no_response: "مفيش رد جه في الوقت المتاح، فمفيش جواب أقدر أديه.",
+  model_timeout: "الرد اتأخر أكتر من الوقت المتاح، فمش هبعتلك نص ناقص.",
+  stream_error: "الرد اتقطع وأنا بكتبه، فمش هبعتلك نص ناقص.",
+  stream_incomplete: "الرد اتقطع وأنا بكتبه، فمش هبعتلك نص ناقص.",
+  stream_finalize_error: "الرد اتقطع وأنا ببعته، فمش هبعتلك نص ناقص.",
+  review_rejected: "اللي اتكتب مكنش مبني على حاجة أتأكد منها، فمش هبعته.",
+  answer_leaked_identifier: "اللي اتكتب كان فيه حاجة من حسابك مش المفروض تظهر، فمش هبعته.",
+  repeated_tool: "لقيت نفسي بعيد نفس الخطوة من غير ما أتقدّم، فوقفت.",
   // A tool that needs the content itself arrived without it. Nothing was attempted, so the person is
   // told what was missing and what to send, instead of reading that the turn went round in a circle.
-  missing_required_input: "الطلب محتاج المحتوى نفسه (نص أو ملف) ووصلني من غير محتوى، فمش هنفّذ حاجة ناقصة. ابعته في رسالة واحدة، تحب أعيد المحاولة؟",
-  max_steps: "الطلب طلع أطول من الخطوات المسموح بيها، فوقفت عند آخر خطوة. تحب أكمّل من مكاني؟",
+  missing_required_input: "الطلب محتاج المحتوى نفسه (نص أو ملف) ووصلني من غير محتوى، فمش هنفّذ حاجة ناقصة. ابعته في رسالة واحدة.",
+  max_steps: "الطلب طلع أطول من الخطوات المسموح بيها، فوقفت عند آخر خطوة.",
 };
 
 /**

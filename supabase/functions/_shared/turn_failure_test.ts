@@ -13,7 +13,11 @@ const ORCHESTRATOR = new URL("../ai-router/agent/orchestrator.ts", import.meta.u
 // The test used to read it off disk from apps/mobile; the table is the thing that must not drift, so
 // it lives beside the test now. The server's copy is the source of truth: supabase/functions/_shared/
 // turn_failure.ts. If the two disagree, this file fails.
-const CLIENT_GENERIC_FAILURE_SENTENCE = "الطلب ما اتنفذش، ومش هديك جواب مش متأكد منه. تحب أعيد المحاولة؟";
+//
+// The generic sentence lost its retry question here in the same change that removed it from the
+// server's sixteen floors: the app is gone from this repo, so this table is the frozen copy, and a
+// frozen copy that kept «تحب أعيد المحاولة؟» would be the drift this test exists to catch.
+const CLIENT_GENERIC_FAILURE_SENTENCE = "الطلب ما اتنفذش، ومش هديك جواب مش متأكد منه.";
 
 const CLIENT_FAILURE_SENTENCES: Readonly<Record<string, string>> = {
   // A question that needed a live source and had none: says what she cannot do, refuses to guess, and
@@ -131,11 +135,12 @@ Deno.test("a cancel is the person's own ending, not the service's failure", () =
   assertEquals(PRESSURE_CODES.has("client_cancelled"), false);
 });
 
-Deno.test("the staged turn's failure words are honest and offer the retry", () => {
+Deno.test("the staged turn's failure words say what happened and stop", () => {
   // It used to be the same generic sentence. Now it says what happened to that turn: the reply was cut
-  // off, so no half answer goes out, and the retry is offered.
+  // off, so no half answer goes out - and it stops there. A floor is a sentence we wrote in her place,
+  // and the retry question on the end of every one of them is the tail a person can feel.
   assert(STAGED_TURN_ERROR.includes("اتقطع"), STAGED_TURN_ERROR);
-  assert(STAGED_TURN_ERROR.includes("تحب أعيد المحاولة"), STAGED_TURN_ERROR);
+  assert(!STAGED_TURN_ERROR.includes("تحب"), STAGED_TURN_ERROR);
   assert(!STAGED_TURN_ERROR.includes("في ضغط على الخدمة"), STAGED_TURN_ERROR);
 });
 
@@ -329,14 +334,18 @@ Deno.test("the sentence has one door, and a cause row has one writer", async () 
   assert(source.includes("lastResortClient()"), "the last resort can still answer with no row");
 });
 
-Deno.test("a failure sentence says what happened and offers the retry", async () => {
+Deno.test("a failure sentence says what happened and stops", async () => {
   const { FAILURE_SENTENCES: sentences, failureSentenceFor, PRESSURE_ANSWER: generic } = await import("./turn_failure.ts");
   // The sentence he read at 18:45 for a tool we had hidden is gone from every entry, including the
-  // generic one, and every entry offers the retry.
+  // generic one. Each entry states what happened in one line and stops: no retry question, because a
+  // floor is the one place we still write a sentence in her place and the same eight words on the end
+  // of every failure is exactly the template a person learns to feel. If he wants another attempt he
+  // asks, in his own words.
   for (const [code, sentence] of Object.entries({ ...sentences, generic })) {
     assert(!sentence.includes("في ضغط على الخدمة"), `${code} still blames the service: ${sentence}`);
     assert(!sentence.includes("الخدمة"), `${code} still speaks about the service: ${sentence}`);
-    assert(/تحب أعيد المحاولة|تحب أكمّل/.test(sentence), `${code} does not offer the retry: ${sentence}`);
+    assert(!sentence.includes("تحب"), `${code} still offers the retry: ${sentence}`);
+    assert(sentence.trim().endsWith("."), `${code} does not end on its fact: ${sentence}`);
   }
   // The cause he actually hit names what happened: the tool was not there to run.
   const unknown = failureSentenceFor("unknown_tool");

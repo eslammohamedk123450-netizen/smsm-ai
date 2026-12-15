@@ -517,11 +517,12 @@ export async function deliverWorkAnswer(
  * What he reads when the work did not finish.
  *
  * It is the sentence the router already uses for a turn that did not complete
- * (turn_failure.ts, agent_incomplete): it says the work did not finish, offers the retry, and names
- * no step, no code and no one to blame. No new line is written for this path.
+ * (turn_failure.ts, agent_incomplete): it says the work did not finish, names no step, no code and no
+ * one to blame, and stops. No new line is written for this path, and the retry question that used to
+ * be on the end of it is gone from there too - one rule, not one file at a time.
  */
 export function workFailureText(): string {
-  return "الطلب ما اكتملش، فمش هديك جواب ناقص. تحب أعيد المحاولة؟";
+  return "الطلب ما اكتملش، فمش هديك جواب ناقص.";
 }
 
 export interface WakeDeps {
