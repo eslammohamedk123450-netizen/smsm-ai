@@ -6,6 +6,7 @@
 // call whose last turn was our own operator note was answered as though the note were his message.
 import { assert, assertEquals } from "jsr:@std/assert";
 import { CLOSING_FACT_CODES, CLOSING_FACTS, closingFactLine } from "./closing_turn.ts";
+import { parseAgentDecision } from "../ai-router/agent/orchestrator.ts";
 
 const index = await Deno.readTextFile(new URL("../ai-router/index.ts", import.meta.url));
 
@@ -64,4 +65,21 @@ Deno.test("a prose reply to a repair call is refused, not accepted as the answer
   }
   const at = index.indexOf("const repaired = parseAgentDecision(repairCollected.content)");
   if (at < 0) throw new Error("the repair reply is no longer required to be a decision");
+});
+
+Deno.test("a clarify reply that arrives as text ends the turn with the question", () => {
+  // The picture request came back as «إيه اللي مش واضح في الرسالة دي؟» and the envelope guard turned
+  // that into a failed attempt, three times. A clarify envelope is a decision, so the parser is asked
+  // first and only what it refuses reaches the guard.
+  const clarify = '```json\n{"action":"clarify","question":"إيه اللي مش واضح في الرسالة دي؟"}\n```';
+  const decision = parseAgentDecision(clarify);
+  assertEquals(decision?.action, "clarify");
+  if (decision?.action !== "clarify") throw new Error("unreachable");
+  assertEquals(decision.question.includes("مش واضح"), true, decision.question);
+  // And the order in the loop is what makes that reachable: the parser runs before the guard.
+  const parserAt = index.indexOf("const parsedNative = parseAgentDecision(nativeAnswer)");
+  const guardAt = index.indexOf("const envelope = readDecisionEnvelope(nativeAnswer)");
+  if (parserAt < 0) throw new Error("the native path no longer asks the parser first");
+  if (guardAt < 0) throw new Error("the envelope guard is gone from the native path");
+  if (parserAt > guardAt) throw new Error("the envelope guard runs before the parser again, so a clarify reply is refused");
 });

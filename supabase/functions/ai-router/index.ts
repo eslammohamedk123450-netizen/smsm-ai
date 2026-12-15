@@ -4280,6 +4280,15 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
               // A native reply can still be the decision object its own format asks for - the parser
               // missed it, or the model answered the repair with one. The answer field is the answer;
               // a tool call is not an answer at all, and accepting it as prose is how one reached chat.
+              // The parser comes first. A decision that arrives as text is still a decision, and a
+              // clarify reply is a legitimate way to end a turn - refusing it turned a question into
+              // a failed attempt, three times, on the picture request. The envelope guard below is
+              // the backstop for what the parser refuses, not the first thing a reply meets.
+              const parsedNative = parseAgentDecision(nativeAnswer);
+              if (parsedNative) {
+                await recordAttempt(ready, "success", Date.now() - ready.startedAtMs, "native_prose_answer", "The planner answered as text with a decision; accepted as the decision it is.");
+                return parsedNative;
+              }
               const envelope = readDecisionEnvelope(nativeAnswer);
               if (envelope.kind === "answer") {
                 await recordAttempt(ready, "success", Date.now() - ready.startedAtMs, "native_prose_answer", "The planner replied with a decision envelope; its answer field is the answer.");
