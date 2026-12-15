@@ -542,3 +542,28 @@ Deno.test("the reply's own token count is written down, not parsed and dropped",
   assert(attempt.includes('"p_prompt_tokens":1615'), attempt);
   assert(attempt.includes('"p_completion_tokens":12'), attempt);
 });
+
+// The persona is the one thing every message pays for on this path, and it grew back once already
+// after a compression. This pins the size: an edit that adds to it fails here, loudly, with the
+// number, instead of quietly costing a tenth of a kuruş on every message he sends.
+Deno.test("the persona stays inside its measured size, and a growth fails with the number", () => {
+  const chars = [...MINIMAL_CHAT_PERSONA].length;
+  // Measured after the compression on 15 Dec: 1,135 characters, from 1,615. If this limit has to
+  // move, the number in this message has to move with it, on purpose, in a commit someone can read.
+  const limit = 1135;
+  assert(
+    chars <= limit,
+    `the persona grew to ${chars} characters, over its ${limit} limit. Every message pays for it: compress, do not add.`,
+  );
+  // And what makes her voice survives every compression, character for character.
+  for (const kept of [
+    "أنا سولينا، مساعدتك الشخصية وصاحبتك",
+    "اللي بتكلميه راجل",
+    "بتتكلمي عن نفسك بالمؤنث",
+    "مش بتقولي إنك خلصت",
+    "كل رقم بمصدره",
+    "بيستنى كلمته الأول",
+  ]) {
+    assert(MINIMAL_CHAT_PERSONA.includes(kept), `the compression dropped "${kept}"`);
+  }
+});
