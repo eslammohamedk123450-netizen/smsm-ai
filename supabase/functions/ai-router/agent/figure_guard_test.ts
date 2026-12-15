@@ -4,7 +4,7 @@
 // copied its shape and said "1 USD إلى EGP" with no rate in it, and no check in the loop could see it.
 // The reviewer caught it, and then the turn ended as a failure.
 
-import { figuresInAnswer, figureGuard, statesRateShape } from "./figure_guard.ts";
+import { figuresInAnswer, figureGuard, statesRateShape, withoutUnsupportedFigures } from "./figure_guard.ts";
 
 function check(condition: unknown, message: string): void {
   if (!condition) throw new Error(message);
@@ -125,4 +125,28 @@ Deno.test("a short figure cannot be supported by a reciprocal of a short figure"
   const rows = [{ text: "the table says 0.25 for this row" }];
   const guard = figureGuard("القيمة النهاردة 4 جنيه.", rows);
   check(guard.refused, "4 must not be supported by a row saying 0.25");
+});
+
+Deno.test("one fabricated figure costs its sentence, not the answer", () => {
+  // The live turn that named this guard shipped "1 USD = 50.68" beside true rows. Refusing the whole
+  // draft is the same disease as replacing an answer for one bad word.
+  const answer = "الدولار النهاردة 54.05 جنيه حسب البنك المركزي. وفي السوق السودا بـ 78.90 جنيه. الفرق بينهم كبير.";
+  const trimmed = withoutUnsupportedFigures(answer, ["78.90"]);
+  check(!trimmed.text.includes("78.90"), "the unsupported figure is gone");
+  check(trimmed.text.includes("54.05"), "the supported figure stays");
+  check(trimmed.text.includes("الفرق بينهم كبير"), "the rest of the answer stays");
+  check(trimmed.removed.length === 1, "one sentence was removed");
+});
+
+Deno.test("a figure inside a longer number is not the same figure", () => {
+  const answer = "المجموع 5400 جنيه. والرقم اللي مش متأكد منه 54.05.";
+  const trimmed = withoutUnsupportedFigures(answer, ["54.05"]);
+  check(trimmed.text.includes("5400"), "5400 is not 54");
+  check(!trimmed.text.includes("54.05"), "the unsupported one is gone");
+});
+
+Deno.test("an answer with nothing left reports nothing left", () => {
+  const trimmed = withoutUnsupportedFigures("الدولار بـ 78.90 جنيه.", ["78.90"]);
+  check(trimmed.text.trim().length === 0, "no sentence survives");
+  check(trimmed.removed.length === 1, "and the removal is reported");
 });

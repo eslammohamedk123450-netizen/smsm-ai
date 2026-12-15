@@ -5688,22 +5688,36 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         reviewPassUsed = reviewAttempt + 1;
         const figureCheck = figureRefusal();
         if (figureCheck?.refused) {
-          withheldBy = "figure_guard";
+          // A fabricated figure costs its sentence, not the answer. Refusing the whole draft for one
+          // number is the same disease as replacing an answer for one machinery word: the person read
+          // «ماقدرتش أتأكد» about a draft that was mostly right, and lost the true sentences with it.
+          // Only when nothing survives is the withheld sentence the honest one.
+          const trimmed = withoutUnsupportedFigures(content, figureCheck.unsupported);
+          const usable = trimmed.text.replace(/[^\p{L}\p{N}]/gu, "").length >= 12;
+          if (!usable) withheldBy = "figure_guard";
           // The guard's own action is recorded here, before it breaks out of the review loop: without
           // this row the turn reads as an unreviewed draft with no reviewer attempt, which is what a
           // reviewer lane failure looks like, and the guard that actually acted is invisible.
-          await recordAnswerGate("figure_guard", content, WITHHELD_TEXT, `figures=${figureCheck.figures.join(",")} supported=${figureCheck.supported.join(",")}`);
+          await recordAnswerGate(
+            "figure_guard",
+            content,
+            usable ? trimmed.text : WITHHELD_TEXT,
+            `figures=${figureCheck.figures.join(",")} supported=${figureCheck.supported.join(",")} removed=${trimmed.removed.length}`,
+          );
           // The draft that failed the guard goes to the cause row, so the refusal can be judged after.
           await recordTurnFailure({
             requestId: billingTaskId,
             step: "verify",
             reason: WITHHELD_CODES.figure_guard,
             modelIdentifier: summarizerCandidateUsed?.model.model_identifier ?? null,
-            detail: `workspace=${workspaceId ?? "none"} figures=${figureCheck.figures.join(",") || "none"} supported=${figureCheck.supported.join(",") || "none"}`,
+            detail: `workspace=${workspaceId ?? "none"} figures=${figureCheck.figures.join(",") || "none"} supported=${figureCheck.supported.join(",") || "none"} removed=${trimmed.removed.length} kept=${usable ? "yes" : "no"}`,
             rawExcerpt: content,
           });
-          content = WITHHELD_TEXT;
-          break;
+          if (!usable) {
+            content = WITHHELD_TEXT;
+            break;
+          }
+          content = trimmed.text;
         }
         // The reviewer below judges shape and fidelity, and the evidence block it is handed can hold
         // the very identifier an answer must never print, so "faithful to the evidence" covered the
@@ -7178,7 +7192,7 @@ import { isToolCallRejection, noToolsBody, withNoToolsInstruction } from "./agen
 import { boundedReviewerEvidence, boundEvidenceResult, cutResultNoteForPlanner, evidenceIssues, evidenceRecord, honestyNotes, SINGLE_READ_CHAR_LIMIT } from "./agent/evidence_state.ts";
 import { parseReviewerVerdict } from "./agent/review_verdict.ts";
 import { chainDeadline, nextCandidateBudget } from "./agent/chain_budget.ts";
-import { figureGuard } from "./agent/figure_guard.ts";
+import { figureGuard, withoutUnsupportedFigures } from "./agent/figure_guard.ts";
 import { leakGuard, redactLeakedIdentifiers } from "./agent/leak_guard.ts";
 import { addressesIn } from "../_shared/account_masking.ts";
 import { dropSelfConversions } from "./agent/row_quality.ts";

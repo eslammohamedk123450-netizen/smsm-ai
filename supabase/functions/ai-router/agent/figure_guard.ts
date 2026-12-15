@@ -101,6 +101,33 @@ function rowSupports(token: string, rowText: string): boolean {
   return false;
 }
 
+/**
+ * The answer with the sentences that carry an unsupported figure taken out.
+ *
+ * The guard used to refuse the whole draft: one fabricated number beside two true sentences withheld
+ * the turn, and the person read «ماقدرتش أتأكد» about a draft that was mostly right. That is the same
+ * disease as the machinery filter replacing an answer for one bad word - the bad unit comes out and the
+ * rest stays. Only when nothing survives is the withheld sentence the honest one.
+ */
+export function withoutUnsupportedFigures(answer: string, unsupported: readonly string[]): { text: string; removed: string[] } {
+  const clean = String(answer ?? "");
+  const tokens = unsupported.map((token) => String(token ?? "").trim()).filter(Boolean);
+  if (tokens.length === 0) return { text: clean, removed: [] };
+  // A figure is matched as a whole number: 54 must not match inside 5400, which is the difference
+  // between removing the sentence that invented a rate and removing the sentence that states a total.
+  const patterns = tokens.map((token) => new RegExp(`(?<![\\d.])${token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\d)`));
+  const units = clean.includes("\n")
+    ? clean.split("\n").map((line) => line.trim()).filter(Boolean)
+    : clean.split(/(?<=[.!؟])\s+/u).map((sentence) => sentence.trim()).filter(Boolean);
+  const kept: string[] = [];
+  const removed: string[] = [];
+  for (const unit of units) {
+    if (patterns.some((pattern) => pattern.test(unit))) removed.push(unit);
+    else kept.push(unit);
+  }
+  return { text: kept.join(clean.includes("\n") ? "\n" : " ").trim(), removed };
+}
+
 export type FigureGuardResult = {
   refused: boolean;
   /** Every figure the answer states, dates and clock times removed. */
