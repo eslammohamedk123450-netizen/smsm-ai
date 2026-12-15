@@ -194,4 +194,65 @@ begin
 end;
 $providers$;
 
+-- ---------------------------------------------------------------------------
+-- A SECURITY DEFINER function that writes must not be callable by a client without a role check.
+-- This is the class the provider-key advance path fell into: granted to PUBLIC, SECURITY DEFINER,
+-- writes to shared tables, no check in the body. Trigger functions are excluded because PostgreSQL
+-- refuses to call a RETURNS trigger function directly. The allowlist holds the functions that are
+-- public on purpose, each with the reason it is safe.
+-- ---------------------------------------------------------------------------
+do $definer_writes$
+declare
+  v_bad text;
+begin
+  select string_agg(p.oid::regprocedure::text, ', ') into v_bad
+  from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public'
+    and p.prosecdef
+    and p.prorettype <> 'pg_catalog.trigger'::regtype
+    and (has_function_privilege('anon', p.oid, 'execute')
+         or has_function_privilege('authenticated', p.oid, 'execute'))
+    and p.prosrc ~* '(insert[[:space:]]+into|delete[[:space:]]+from|update[[:space:]]+public\.)'
+    and p.prosrc !~* '(service_role|suly_is_admin|auth\.uid\(\)|auth\.role\(\))'
+    and p.proname not in (
+      -- anonymous invite lookups: write one rate-limit row keyed to the caller's IP, return no user data
+      'suly_invite_state_public',
+      'suly_invite_code_state',
+      -- the deposit channel: a revocable party key or an expiring form token, a deposit ceiling, writes a
+      -- fresh secret and returns only its id - never a value, never a listing
+      'suly_vault_deposit',
+      'suly_vault_deposit_form',
+      -- the copy link: the token is the capability, and returning the value to its holder is the point
+      'suly_vault_open_handoff'
+    );
+  if v_bad is not null then
+    raise exception 'SECURITY DEFINER function writes to a table and is callable by a client with no role check: %', v_bad;
+  end if;
+end;
+$definer_writes$;
+
+-- ---------------------------------------------------------------------------
+-- The admin route order must refuse a non-admin, now that its name is true.
+-- ---------------------------------------------------------------------------
+do $route_order$
+declare
+  v_stranger uuid := current_setting('test.stranger')::uuid;
+  v_refused boolean := false;
+  v_n bigint;
+begin
+  execute 'set local role authenticated';
+  perform set_config('request.jwt.claims', json_build_object('sub', v_stranger, 'role', 'authenticated')::text, true);
+  begin
+    execute 'select count(*) from public.suly_admin_route_order()' into v_n;
+  exception when insufficient_privilege then
+    v_refused := true;
+  end;
+  execute 'reset role';
+  if not v_refused then
+    raise exception 'suly_admin_route_order returned % rows to a non-admin instead of refusing', v_n;
+  end if;
+end;
+$route_order$;
+
 rollback;
