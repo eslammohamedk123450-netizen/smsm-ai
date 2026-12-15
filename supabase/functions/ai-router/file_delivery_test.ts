@@ -69,3 +69,36 @@ Deno.test("a turn with no file is not a delivered file, whatever its words say",
   assertStringIncludes(linkOnly, "https://example.invalid/a.docx");
 });
 
+
+Deno.test("a saved SVG claimed with an empty link is a file claim, not a clean reply", () => {
+  // The 15 Dec specimen: design.logo_svg completed, and the reply promised a saved file twice with
+  // nothing after either colon, then contradicted itself in a note. The guard's verb list did not
+  // know «تم تصميم» or «الرابط صالح», so both sentences survived it.
+  const observed = "تم تصميم الشعار وحفظه كملف SVG. الرابط صالح لمدة ساعة:\n\nالملف جاهز، حمّله من هنا:";
+  const out = guardFileClaims(observed, [], "اعملي صورة لوجو");
+  assertEquals(out.reason, "claim_without_file");
+  assertEquals(out.text.includes("حفظه كملف"), false);
+  assertEquals(out.text.includes("الرابط صالح"), false);
+  assertEquals(out.text.includes("حمّله من هنا"), false);
+});
+
+Deno.test("a sentence that ends in a colon and promises a link is a claim on its own", () => {
+  // The structure is the claim: a handover with nothing after it. Whatever verb led there.
+  for (const line of ["الرابط هنا:", "الملف جاهز:", "تحميل الملف:", "حمّله من هنا:"]) {
+    const out = guardFileClaims(line, [], "اعمل ملف");
+    assertEquals(out.reason, "claim_without_file", line);
+    assertEquals(out.text.includes(line), false, line);
+  }
+});
+
+Deno.test("his own file, denied files and ordinary answers are untouched", () => {
+  for (const text of [
+    "مفيش ملف بالاسم ده عندك.",
+    "الملف اللي بعتّه امبارح كان كبير.",
+    "النهاردة الجو حر شوية.",
+  ]) {
+    const out = guardFileClaims(text, [], "سؤال");
+    assertEquals(out.reason, "clean", text);
+    assertEquals(out.text, text, text);
+  }
+});

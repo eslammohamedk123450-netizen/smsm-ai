@@ -56,7 +56,21 @@ const CLAIM_PATTERNS: RegExp[] = [
   /(?:رابط\s+(?:ال)?تحميل|حمّل(?:ه|ي)?\s+من\s+(?:هنا|الرابط)|تقدر\s+تحمّل|يمكنك\s+(?:تحميل|تنزيل))/iu,
   new RegExp(String.raw`\b(?:i(?:'ve|\s+have)?\s+)?(?:created|generated|made|saved|prepared|attached|built)\b[^.!?\n]{0,60}\b${FILE_NOUN}`, "iu"),
   /\b(?:download\s+(?:it|the\s+file|your\s+file|link)|here(?:'s|\s+is)\s+(?:the|your)\s+(?:file|link|download))\b/iu,
+  // The verbs a reply actually used on 15 Dec, when a logo skill completed and the words promised a
+  // saved file twice: «تم تصميم الشعار وحفظه كملف SVG»، «الرابط صالح لمدة ساعة». A list of creation
+  // verbs will always be one verb behind the model, so the noun beside it is what makes the claim.
+  new RegExp(String.raw`تم\s+(?:تصميم|إنشاء|انشاء|عمل|تجهيز|تحضير|حفظ|إعداد|اعداد)[^.!?\n]{0,60}(?:${FILE_NOUN}|svg|png|jpe?g|webp|gif|zip)`, "iu"),
+  /(?:الرابط|اللينك)\s+(?:صالح|شغال|متاح|جاهز|ده|هو)|صالح\s+لمدة/iu,
 ];
+
+/**
+ * A handover with nothing after it: the line promises a link and then stops.
+ *
+ * «الرابط صالح لمدة ساعة:» and «الملف جاهز، حمّله من هنا:» are claims on their structure alone - the
+ * colon is where the link should be. Matching the shape rather than the verb is what stops this list
+ * from being one verb behind the model every time.
+ */
+const DANGLING_HANDOVER = /(?:رابط|لينك|تحميل|حمّل|ملف|صورة|download|link|file)[^.!?\n]{0,40}[:：]\s*$/iu;
 
 // sandbox:/name.docx, [label](sandbox:/name.docx), <sandbox:...>
 const SANDBOX_MARKDOWN = /!?\[([^\]]*)\]\(\s*sandbox:[^)\s]*\s*\)/giu;
@@ -75,6 +89,7 @@ export function removeSandboxLinks(text: string): string {
 
 function sentenceClaimsFile(sentence: string): boolean {
   if (NEGATION.test(sentence)) return false;
+  if (DANGLING_HANDOVER.test(sentence.trim())) return true;
   return CLAIM_PATTERNS.some((pattern) => pattern.test(sentence));
 }
 

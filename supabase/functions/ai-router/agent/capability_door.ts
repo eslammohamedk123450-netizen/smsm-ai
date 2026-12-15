@@ -223,9 +223,14 @@ export function doorOpenedNote(family: string, toolNames: readonly string[]): st
   if (toolNames.length === 0) {
     return `العيلة "${family}" مفتوحة، بس مفيش مهارة منها شغالة في النسخة دي. متقولش إنك عملت الشغل؛ قول للشخص إن الحاجة دي مش متاحة دلوقتي.`;
   }
+  // «بقت متاحة» was the claim that reached the person as «العيلة اتفتحت ويبقى متاح دلوقتي» on an
+  // account with nothing connected (15 Dec). The door knows one thing: the family is on the surface.
+  // Whether the account is connected is known only when a skill runs, so the note says that and never
+  // says available.
   return [
-    `العيلة "${family}" مفتوحة. الأدوات اللي بقت متاحة دلوقتي: ${toolNames.join("، ")}.`,
-    "نفّذ المهارة اللي تعمل الطلب في الخطوة اللي بعدها. متقولش إنك عملت حاجة قبل ما تتنفّذ.",
+    `العيلة "${family}" بقت مفتوحة على السطح، وأدواتها: ${toolNames.join("، ")}.`,
+    "كونها مفتوحة مش معناها إن الحساب متوصل: التوصل بيتعرف لما المهارة تشتغل. نفّذ المهارة اللي تعمل الطلب في الخطوة اللي بعدها، ومتقولش للشخص إن الحاجة متاحة قبل ما مهارة منها تنجح.",
+    "متقولش إنك عملت حاجة قبل ما تتنفّذ.",
   ].join(" ");
 }
 

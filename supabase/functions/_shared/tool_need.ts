@@ -227,5 +227,14 @@ export function shouldRefuseNoToolCompletion(input: {
 }
 
 /** What the person reads when that happens: no claim, no apology theatre, and a way forward. */
+/**
+ * The sentence for a turn that understood the request and did not do it.
+ *
+ * It used to open with «مش فاهم طلبك صح», which is a false statement about the person's sentence and
+ * the same words a genuinely unclear request gets. Measured 15 Dec: «إيه آخر إيميل وصلني» and «احفظ إن
+ * الاجتماع يوم التلات الساعة ٥» - both perfectly clear, both answered with "I did not understand you"
+ * because no tool ran. Not understanding and not doing are two different facts, and the person is owed
+ * the true one.
+ */
 export const NO_TOOL_WORDS =
-  "مش فاهم طلبك صح، ومش هقول إني عملته. لو توضحلي أكتر أنا أنفّذ على طول.";
+  "فهمت طلبك، بس لسه ما نفّذتوش، ومش هقول إني عملته. تحب أجرّبه تاني؟";

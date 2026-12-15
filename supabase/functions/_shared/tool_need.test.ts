@@ -130,7 +130,12 @@ Deno.test("the no-tool sentence does not tell him to repeat himself", async () =
   const { NO_TOOL_WORDS } = await import("./tool_need.ts");
   // 13 Dec 01:03: the cause was our classification, and the sentence asked him to send it again.
   if (NO_TOOL_WORDS.includes("ابعت تاني")) throw new Error(`the sentence still asks him to repeat: ${NO_TOOL_WORDS}`);
-  if (!NO_TOOL_WORDS.includes("مش فاهم طلبك")) throw new Error(`the sentence does not say we did not understand: ${NO_TOOL_WORDS}`);
+  // 15 Dec: «مش فاهم طلبك صح» was served for «إيه آخر إيميل وصلني» and «احفظ إن الاجتماع يوم التلات
+  // الساعة ٥» - both understood, neither done. Not understanding and not doing are two different
+  // facts, and this sentence is only ever used for the second.
+  if (NO_TOOL_WORDS.includes("مش فاهم")) throw new Error(`the sentence claims we did not understand: ${NO_TOOL_WORDS}`);
+  if (!NO_TOOL_WORDS.includes("فهمت طلبك")) throw new Error(`the sentence must say the request was understood: ${NO_TOOL_WORDS}`);
+  if (!NO_TOOL_WORDS.includes("ما نفّذتوش")) throw new Error(`the sentence must say it was not done: ${NO_TOOL_WORDS}`);
 });
 
 Deno.test("his voice note's spelling of «المستودع» reaches GitHub", () => {
