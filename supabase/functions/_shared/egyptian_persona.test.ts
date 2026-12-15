@@ -182,7 +182,12 @@ Deno.test("what he called the pile does not come back", () => {
 });
 
 Deno.test("law 4 carries the greeting and the padding bans", () => {
-  assert(EGYPTIAN_PERSONA_LAYER.includes("مفيش ترحيب ولا تمهيد"), "the greeting ban is in law 4");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("مفيش ترحيب ولا تمهيد في رد على طلب"), "the preamble ban is in law 4");
+  // And the other half, which the ban used to swallow: a greeting is answered with a greeting. On
+  // 15 Dec at 15:42 «مسا الفل ي حبي» got «إيه اللي تحب نشتغل عليه النهاردة؟» because the ban was the
+  // only rule about greetings in the layer.
+  assert(EGYPTIAN_PERSONA_LAYER.includes("التحية ليها رد تحية أحلى منها"), "a greeting gets a greeting back");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("ما تسألوش «نشتغل على إيه» في رد على تحية"), "and never a brief");
   assert(EGYPTIAN_PERSONA_LAYER.includes("بتلخص اللي لسه بتقوله"), "padding is named in law 4");
 });
 

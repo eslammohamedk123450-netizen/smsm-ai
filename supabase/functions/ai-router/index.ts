@@ -48,6 +48,7 @@ import { dropRepeatedOffer } from "../_shared/next_step_offer.ts";
 import { READ_PATH_PROBE_SETTING, readPathProbeOn, readPathProbeRow } from "../_shared/read_path_probe.ts";
 import { guardLoadExcuse, stripControlBlocks } from "../_shared/plumbing.ts";
 import { serveAnswer } from "../_shared/served_answer.ts";
+import { keepGreetingWarm } from "../_shared/greeting_guard.ts";
 
 // COLD START: MEASURED ON 13 DEC 2026. DO NOT TRY TO FIX THIS WITH A KEEP-WARM PING.
 //
@@ -330,7 +331,7 @@ type AttemptRecorder = (candidate: Candidate, status: AttemptStatus, durationMs:
  * there. A vendor's sign-in URL is plumbing, and on 13 Dec one landed in his chat as
  * connect.composio.dev.
  */
-function withoutForeignLinks(body: unknown): unknown {
+function withoutForeignLinks(body: unknown, hisMessage = ""): unknown {
   const record = body as Record<string, unknown> | null;
   const response = record?.response as Record<string, unknown> | undefined;
   const choices = response?.choices as Array<Record<string, unknown>> | undefined;
@@ -352,7 +353,9 @@ function withoutForeignLinks(body: unknown): unknown {
   // the answer around it stays. It used to be a whole-answer replacement unless the turn happened to
   // have a completed connector read, and that is how a made picture was served as a failure.
   const prepared = serveAnswer(message.content, { readWorked: readCompleted });
-  const clean = guardLoadExcuse(stripForeignLinks(prepared, storageHost));
+  // A greeting is answered with a greeting on every surface, not only in the bot: the guard is the
+  // same one the channel uses, and it runs before the links are stripped so the two cannot disagree.
+  const clean = guardLoadExcuse(stripForeignLinks(keepGreetingWarm(prepared, hisMessage), storageHost));
   if (clean === message.content) return body;
   return {
     ...record,
@@ -363,8 +366,8 @@ function withoutForeignLinks(body: unknown): unknown {
   };
 }
 
-function jsonResponse(body: unknown, status = 200, req?: Request): Response {
-  return new Response(JSON.stringify(withoutForeignLinks(body)), {
+function jsonResponse(body: unknown, status = 200, req?: Request, hisMessage = ""): Response {
+  return new Response(JSON.stringify(withoutForeignLinks(body, hisMessage)), {
     status,
     headers: { ...corsHeadersFor(req ?? new Request("https://localhost")), "Content-Type": "application/json; charset=utf-8" },
   });
@@ -1779,7 +1782,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     };
     await finishAiRequest("completed", messageId, messageId ? null : text, responseInfo);
     if (streamRequested) return sseTextResponse(text, responseInfo, req, steps);
-    return jsonResponse({ ...responseInfo, response: { choices: [{ message: { role: "assistant", content: text } }] } }, 200, req);
+    return jsonResponse({ ...responseInfo, response: { choices: [{ message: { role: "assistant", content: text } }] } }, 200, req, latestUserMessage);
   };
 
   // Per-user request control: a rolling count in a window, with a polite refusal
@@ -2311,7 +2314,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     const staged = await runStagedTurn();
     if (staged) {
       const { text, info } = await finishStagedTurn(staged);
-      return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content: text } }] } }, 200, req);
+      return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content: text } }] } }, 200, req, latestUserMessage);
     }
   }
 
@@ -3737,7 +3740,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     };
     await finishAiRequest("completed", messageId, messageId ? null : merged, info);
     if (streamRequested) return sseTextResponse(merged, info, req);
-    return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content: merged } }] } }, 200, req);
+    return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content: merged } }] } }, 200, req, latestUserMessage);
   }
 
   if (executionMode === "agent") {
@@ -6379,7 +6382,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     };
     await finishAiRequest(agentWorkspaceStatus === "cancelled" ? "cancelled" : "completed", messageId, messageId ? null : content, info, agentWorkspaceStatus === "cancelled" ? "client_cancelled" : null);
     if (streamRequested) return sseTextResponse(content, info, req, taskUpdates);
-    return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content } }] } }, 200, req);
+    return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content } }] } }, 200, req, latestUserMessage);
   }
 
   // Send immediately to the administrator-selected primary model, then try
@@ -7012,7 +7015,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       total_ms: Date.now() - startedAt,
     };
     await finishAiRequest("completed", messageId, messageId ? null : content, finalInfo);
-    return jsonResponse({ ...finalInfo, response: { choices: [{ message: { role: "assistant", content } }] } }, 200, req);
+    return jsonResponse({ ...finalInfo, response: { choices: [{ message: { role: "assistant", content } }] } }, 200, req, latestUserMessage);
   } catch (error) {
     const summary = error instanceof Error ? error.message : String(error);
     const attemptStatus: AttemptStatus = winner.controller.signal.aborted ? "timeout" : "error";

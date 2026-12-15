@@ -36,6 +36,7 @@ import { serveAnswer } from "../_shared/served_answer.ts";
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
 import { stripUnsupportedAttribution } from "../_shared/attribution_guard.ts";
 import { stripUnsolicitedIdentity } from "../_shared/identity_guard.ts";
+import { keepGreetingWarm } from "../_shared/greeting_guard.ts";
 import { stripMarkdownEmphasis } from "../_shared/text_hygiene.ts";
 import { pdfMessageFor, readPdfText } from "../_shared/pdf_text.ts";
 import { speakAnswer, wantsVoice } from "./voice_out.ts";
@@ -1054,7 +1055,9 @@ export function createHandler(
     // she composes these sentences, and a rule without a guard is only a hope.
     return stripForeignLinks(
       serveAnswer(stripMarkdownEmphasis(stripUnsolicitedIdentity(
-        stripUnsupportedAttribution(stripControlBlocks(text), hisWords),
+        // A greeting is answered with a greeting. This runs after the attribution guard and before
+        // the markdown pass: a brief in place of «مسا الفل ي حبي» is the one reply that cannot go out.
+        keepGreetingWarm(stripUnsupportedAttribution(stripControlBlocks(text), hisWords), hisQuestion),
         hisQuestion,
       ))),
       linkHosts,
