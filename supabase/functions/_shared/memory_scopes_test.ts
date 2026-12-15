@@ -523,3 +523,16 @@ Deno.test("a question that names a person carries that person's rows, the city i
   const plainBlock = typeof plain === "string" ? plain : String((plain as { block?: string }).block ?? "");
   assertEquals(plainBlock.split("\n").filter((line) => line.startsWith("- ")).length, 3);
 });
+
+Deno.test("every block carries the one rule that keeps her out of the store", () => {
+  // The rule lived in the self slice, and the slice is dropped. Measured after that on 15 Dec: the
+  // fact turn wrote one row and she said «أنا سجلت إن منة أختك ساكنة في إسكندرية وبتحب المشمش»,
+  // false about two of the three. The persona is his text and carries no such rule, so it rides here.
+  const context = {
+    person: [{ id: "1", kind: "fact", title: null, content: "ساكن في طنطا.", importance: 4, updated_at: "2026-12-15T19:00:00Z", feature: null, surface: "site" }],
+    conversation: [], work: { state: [], entries: [] }, company: [], self: [],
+  };
+  const out = buildMemoryBlock(context as never, { query: "أنا ساكن في طنطا", maxChars: 1800 } as never);
+  const block = typeof out === "string" ? out : String((out as { block?: string }).block ?? "");
+  assert(block.includes("متتكلميش عن التسجيل"), block);
+});
