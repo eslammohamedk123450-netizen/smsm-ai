@@ -549,4 +549,10 @@ Deno.test("every block carries the one rule that keeps her out of the store", ()
   assert(block.includes("مش حاجة تخمّنيها"), block);
   assert(block.includes("الأداة فشلت"), block);
   assert(block.includes("اللينك اللي الأداة رجّعته"), block);
+  // Measured on his own Telegram thread on 15 Dec: he attached a PDF twice, asked four times, and got
+  // «هيجيلك في رسالة تانية» three times before any job existed to keep the promise. A promise about a
+  // later delivery is the same defect as «هفتكر»: it is a claim about machinery, made before it ran.
+  assert(block.includes("بتسليم بعدين غير لما"), block);
+  assert(block.includes("اتكتبت فعلاً"), block);
+  assert(block.includes("مهمة اتكتبت فعلاً"), block);
 });
