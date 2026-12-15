@@ -1,4 +1,5 @@
 import {
+  VOICE_TRANSCRIPT_MARKER,
   VOICE_TURN_MARKER,
   isVoiceTurn,
   voiceTurnInstruction,
@@ -134,5 +135,58 @@ Deno.test("a question is never remembered, spoken or typed", () => {
   assertEquals(
     distillTurnMemory({ request: "هو ميعاد القطر بكرة كام؟", answer: "", spoken: true }),
     null,
+  );
+});
+
+// ---------------------------------------------------------------------------
+// A recording that did not come through
+// ---------------------------------------------------------------------------
+
+Deno.test("a recording is told its transcript may be wrong; a typed message is not", () => {
+  const typed = voiceTurnInstruction();
+  const heard = voiceTurnInstruction({ transcript: true });
+  assertIncludes(heard, VOICE_TRANSCRIPT_MARKER);
+  assertIncludes(heard, "مش واضح");
+  assertNotIncludes(typed, "مش واضح", "a typed message is exact and is never called unclear");
+  assertNotIncludes(typed, VOICE_TRANSCRIPT_MARKER);
+});
+
+Deno.test("the rule is judgement, not a length: a short clear note is still answered", () => {
+  const heard = voiceTurnInstruction({ transcript: true });
+  assertIncludes(heard, "«تمام»", "the short clear case is named, so the rule cannot become a threshold");
+  assertIncludes(heard, "ما تخمّنيش");
+  assertIncludes(heard, "يقوله تاني أو يكتبه");
+  const rule = heard.split(VOICE_TRANSCRIPT_MARKER)[1] ?? "";
+  assertEquals(/[0-9]/.test(rule), false, "a character count came back into the transcript rule");
+});
+
+Deno.test("she does not describe the machinery when she did not hear it", () => {
+  // The markers are ours and are stripped from what he sees; the words she is given are what matters.
+  const heard = voiceTurnInstruction({ transcript: true })
+    .split(VOICE_TRANSCRIPT_MARKER).join("")
+    .split(VOICE_TURN_MARKER).join("")
+    .toLowerCase();
+  for (
+    const forbidden of [
+      "transcri",
+      "openai",
+      "gemini",
+      "groq",
+      "whisper",
+      "deepgram",
+      "assemblyai",
+      "provider",
+      "model",
+    ]
+  ) {
+    assertNotIncludes(heard, forbidden);
+  }
+  assertIncludes(heard, "ما تشرحيش", "the rule that keeps the machinery out of her answer");
+});
+
+Deno.test("the transcript block is the same every time, so a cache cannot drift", () => {
+  assertEquals(
+    voiceTurnInstruction({ transcript: true }),
+    voiceTurnInstruction({ transcript: true }),
   );
 });

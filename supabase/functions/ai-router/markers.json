@@ -67,6 +67,12 @@
       "string": "no_eligible_model",
       "since": "971eb12b",
       "note": "the code a turn dies with when the pool empties"
+    },
+    {
+      "id": "voice-transcript-unclear",
+      "string": "[[suly-voice-transcript:v1]]",
+      "since": "abe55346",
+      "note": "the transcript rule: a recording that did not come through is not answered as if it had"
     }
   ]
 }
