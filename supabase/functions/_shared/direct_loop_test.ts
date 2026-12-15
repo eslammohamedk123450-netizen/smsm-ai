@@ -7,6 +7,7 @@ import {
   readToolBlock,
   resumeLineFor,
   runDirectLoop,
+  similarArgs,
   UNKNOWN_TOOL_SENTENCE,
   type LoopMessage,
   type LoopStepRow,
@@ -14,12 +15,12 @@ import {
 } from "./direct_loop.ts";
 import { factComesFromTool } from "./direct_loop_tools.ts";
 
-function tool(name: string, kind: "read" | "write-own" = "read"): LoopTool {
+function tool(name: string, kind: "read" | "write-own" = "read", args: string[] = []): LoopTool {
   return {
     name,
     line: "test",
     kind,
-    args: [],
+    args,
     run: async () => ({ ok: true, data: { value: name } }),
   };
 }
@@ -263,4 +264,70 @@ Deno.test("the environment still wins when it is set at all", async () => {
     key === "S0LY_DIRECT_LOOP" ? "off" : undefined
   );
   assertEquals(off, false);
+});
+
+
+// The lane's half of the loop fix, merged by hand into the file that now also carries the flag reader.
+// Both halves are asserted here so neither can be dropped without a red test: the refinement refusal
+// (repeated_step, as data she reads) and the cause on a failed step row.
+
+Deno.test("a refinement of a query that already answered is refused, and she answers with what she has", async () => {
+  const replies = [
+    '```tool\n{"tool":"web.search","args":{"query":"آخر أخبار الذكاء الاصطناعي في مصر اليوم"}}\n```',
+    '```tool\n{"tool":"web.search","args":{"query":"آخر أخبار الذكاء الاصطناعي في مصر اليوم 2026"}}\n```',
+    "ده اللي عندي.",
+  ];
+  const script = scripted(replies);
+  const steps: LoopStepRow[] = [];
+  const result = await runDirectLoop(
+    {
+      requestId: "r5",
+      callModel: script.callModel,
+      tools: [tool("web.search", "read", ["query"])],
+      recordStep: (row) => {
+        steps.push(row);
+        return Promise.resolve();
+      },
+    },
+    { systemPrompt: "persona", messages: [{ role: "user", content: "دور" }], objective: "دور", context: { userId: "u1", conversationId: "c1", surface: null } },
+  );
+  assertEquals(result.stopped, "answered");
+  assertEquals(result.text, "ده اللي عندي.");
+  assertEquals(steps.length, 2);
+  assertEquals(steps[0].status, "ok");
+  assertEquals(steps[1].status, "failed");
+  assertEquals(steps[1].error_code, "repeated_step");
+  assert(steps[1].output_excerpt.startsWith("repeated_step:"), "the row says what was refused");
+});
+
+Deno.test("a genuinely different second query is not a refinement", () => {
+  assert(similarArgs("آخر أخبار الذكاء الاصطناعي في مصر", "Capgemini Egypt AI center announcement") < 0.7);
+  assert(similarArgs("آخر أخبار الذكاء الاصطناعي في مصر", "آخر أخبار الذكاء الاصطناعي في مصر 2026") >= 0.7);
+});
+
+Deno.test("a failed step carries its cause into the row instead of an empty field", async () => {
+  const failing: LoopTool = {
+    name: "memory.save",
+    line: "test",
+    kind: "write-own",
+    args: [],
+    run: async () => ({ ok: false, code: "not_saved", detail: "suly_memory_write returned no row", sentence: "الحفظ ماردّش" }),
+  };
+  const script = scripted(['```tool\n{"tool":"memory.save","args":{}}\n```', "تمام."]);
+  const steps: LoopStepRow[] = [];
+  await runDirectLoop(
+    {
+      requestId: "r6",
+      callModel: script.callModel,
+      tools: [failing],
+      recordStep: (row) => {
+        steps.push(row);
+        return Promise.resolve();
+      },
+    },
+    { systemPrompt: "persona", messages: [{ role: "user", content: "افتكر" }], objective: "افتكر", context: { userId: "u1", conversationId: "c1", surface: null } },
+  );
+  assertEquals(steps.length, 1);
+  assertEquals(steps[0].status, "failed");
+  assertEquals(steps[0].output_excerpt, "suly_memory_write returned no row");
 });

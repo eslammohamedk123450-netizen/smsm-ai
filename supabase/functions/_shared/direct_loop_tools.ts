@@ -149,7 +149,11 @@ export function directLoopTools(deps: ToolSurfaceDeps): LoopTool[] {
           surface: ctx.surface ?? null,
           sourceRef: "direct-loop",
         });
-        if (!id) return { ok: false, code: "not_saved", sentence: "الحفظ ماردّش" };
+        // A row before returning: the writer's own catch can swallow the cause, so the step row
+        // carries what this side knows rather than an empty failure.
+        if (!id) {
+          return { ok: false, code: "not_saved", detail: "suly_memory_write returned no row", sentence: "الحفظ ماردّش" };
+        }
         return { ok: true, data: { saved: true, fact } };
       } catch {
         return { ok: false, code: "save_failed", sentence: "الحفظ ماردّش" };

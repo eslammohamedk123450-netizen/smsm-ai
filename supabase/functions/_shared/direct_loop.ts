@@ -41,6 +41,11 @@ export interface LoopToolResult {
   code?: string;
   /** One plain sentence for the model when the tool did not work. Never shown to him as-is. */
   sentence?: string;
+  /**
+   * The cause, for the record. A failure that leaves nothing behind is a feature nobody built:
+   * this goes into the step row's excerpt, so the next person reads why instead of guessing.
+   */
+  detail?: string;
 }
 
 export interface LoopTool {
@@ -171,6 +176,24 @@ export const TOOL_TIMEOUT_MS = 20_000;
 /** Past this the surface's typing signal is refreshed, so a slow turn never looks dead. */
 export const SLOW_TURN_MS = 10_000;
 
+/** Below this share of shared words, a second call is a new question rather than a refinement. */
+const REPEAT_SIMILARITY = 0.7;
+
+export const REPEATED_STEP_SENTENCE =
+  "البحث ده قريب أوي من اللي عملته قبل شوية، ومش هعيده. جاوبني من اللي عندك، ولو محتاج حاجة جديدة قوللي هي إيه بالظبط.";
+
+/** Word overlap, so "refinement" is a measurement and not a guess. */
+export function similarArgs(a: unknown, b: unknown): number {
+  const words = (value: unknown): Set<string> =>
+    new Set(String(value ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").split(" ").filter((word) => word.length > 1));
+  const left = words(a);
+  const right = words(b);
+  if (left.size === 0 || right.size === 0) return 0;
+  let shared = 0;
+  for (const word of left) if (right.has(word)) shared += 1;
+  return shared / Math.max(left.size, right.size);
+}
+
 export const UNKNOWN_TOOL_SENTENCE = "الأداة دي مش موجودة عندي، فمش هعمل نفسي إني عملتها. أقدر أساعدك في حاجة تانية؟";
 
 export interface LoopStepRow {
@@ -246,6 +269,7 @@ export function loopInstruction(tools: LoopTool[]): string {
     ...tools.map((tool) => `- ${tool.name}: ${tool.line}`),
     "",
     "اللي بيرجع من الأداة بيوصلك في رسالة بعدها، ووقتها تكمّل. متقولش إنك عملت حاجة قبل ما نتيجتها توصلك.",
+    "ولو اللي رجع كفاية عشان تجاوب، جاوب على طول. متعيدش نفس البحث بصيغة تانية لمجرد إنك عايز تتأكد:",
     "ولو الأداة اللي محتاجها مش في اللستة دي، قولله إنك مش قادرة تعملها - متألّفش إنك عملتها.",
     "ولما يبقى عندك الجواب، اكتب الرد النهائي لوحده من غير أي بلوك.",
   ];
@@ -459,6 +483,37 @@ export async function runDirectLoop(deps: LoopEngineDeps, input: LoopInput): Pro
       continue;
     }
 
+    // A second call of the same tool with nearly the same arguments is a refinement, and a loop that
+    // refines is how three searches became twenty-four seconds for one answer. It is refused as data:
+    // she is told to answer with what she has, and the row says why.
+    // The signature of a call is its first declared argument when it has one, and its whole argument
+    // object when it does not: a tool with no declared fields still cannot be asked the same thing
+    // twice in one turn.
+    const signature = (values: Record<string, unknown>): unknown =>
+      found.args.length > 0 ? values[found.args[0]] : JSON.stringify(values);
+    const earlier = steps.filter((step) => step.tool === tool && step.status !== "unknown_tool");
+    const repeated = earlier.find((step) => similarArgs(signature(step.args), signature(args)) >= REPEAT_SIMILARITY);
+    if (repeated) {
+      await record({
+        request_id: deps.requestId,
+        step_index: stepIndex,
+        tool,
+        args,
+        status: "failed",
+        output_chars: 0,
+        output_excerpt: `repeated_step: ${String(signature(args) ?? "").slice(0, 160)}`,
+        error_code: "repeated_step",
+        duration_ms: 0,
+        turn_ms: now() - startedAt,
+      });
+      messages.push({ role: "assistant", content: call.text ?? "" });
+      messages.push({
+        role: "user",
+        content: toolDataMessage(tool, { ok: false, code: "repeated_step", sentence: REPEATED_STEP_SENTENCE }),
+      });
+      continue;
+    }
+
     const stepStarted = now();
     // A tool that throws is a failed step she reads, not an exception that ends his turn. The catch
     // is here rather than in every tool: one place, so a new tool cannot forget it.
@@ -486,7 +541,7 @@ export async function runDirectLoop(deps: LoopEngineDeps, input: LoopInput): Pro
       args,
       status: outcome.ok ? (result.ok ? "ok" : "failed") : "timeout",
       output_chars: body.length,
-      output_excerpt: body.slice(0, 200),
+      output_excerpt: (result.ok ? body : String(result.detail ?? result.sentence ?? "")).slice(0, 200),
       error_code: result.ok ? null : (result.code ?? "failed"),
       duration_ms: durationMs,
       turn_ms: now() - startedAt,
