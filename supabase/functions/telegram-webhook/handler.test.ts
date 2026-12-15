@@ -93,6 +93,9 @@ function makeHarness(options: {
   const minimalChatBodies: Record<string, unknown>[] = [];
   /** The one-word routing questions asked before those, kept apart from the answers. */
   const classifierBodies: Record<string, unknown>[] = [];
+  /** Documents the channel kept, and jobs it opened, as the database would have them. */
+  const keptDocuments: Record<string, unknown>[] = [];
+  const queuedJobs: Record<string, unknown>[] = [];
   const otherCalls: string[] = [];
   const connectorWrites: Array<{ row: { requestId: string; payload: Record<string, unknown> | null }; userId: string }> = [];
   const pending: Promise<void>[] = [];
@@ -169,8 +172,10 @@ function makeHarness(options: {
       );
     }
     if (url.includes("/rest/v1/reference_documents")) {
-      // The document store, as the router writes it: one row, then its parts.
+      // The document store, as the router writes it: one row, then its parts. What was stored is
+      // remembered, so the by-conversation lookup answers the way the database would.
       if (String(init?.method ?? "GET").toUpperCase() === "POST") {
+        keptDocuments.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
         return Promise.resolve(
           new Response(JSON.stringify([{ id: "doc-1" }]), {
             status: 201,
@@ -178,7 +183,25 @@ function makeHarness(options: {
           }),
         );
       }
-      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+      return Promise.resolve(
+        new Response(
+          JSON.stringify(
+            keptDocuments.length > 0
+              ? [{ id: "doc-1", name: "notes.md", telegram_file_id: "file-2" }]
+              : [],
+          ),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    if (url.includes("/rest/v1/agent_task_jobs")) {
+      queuedJobs.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      return Promise.resolve(
+        new Response(JSON.stringify([{ id: "job-1" }]), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        }),
+      );
     }
     if (url.includes("/rest/v1/reference_document_parts")) {
       return Promise.resolve(new Response(JSON.stringify([]), { status: 201 }));
@@ -207,9 +230,13 @@ function makeHarness(options: {
       }
       if (posted.max_tokens === 4) {
         classifierBodies.push(posted);
+        // Two four-token questions exist: whether the turn needs a tool, and whether it takes the
+        // offer. The model answers each in its own voice; the harness answers both as the model would.
+        const asked = String((posted.messages as { role: string; content: string }[])[0]?.content ?? "");
+        const answer = asked.includes("موافقة على العرض") ? "YES" : "CHAT";
         return Promise.resolve(
           new Response(
-            JSON.stringify({ choices: [{ message: { role: "assistant", content: "CHAT" } }] }),
+            JSON.stringify({ choices: [{ message: { role: "assistant", content: answer } }] }),
             { status: 200, headers: { "content-type": "application/json" } },
           ),
         );
@@ -390,6 +417,8 @@ function makeHarness(options: {
     routerCalls,
     minimalChatBodies,
     classifierBodies,
+    keptDocuments,
+    queuedJobs,
     otherCalls,
     connectorWrites,
     webhook,
@@ -851,7 +880,11 @@ Deno.test("a text document is read and answered on the direct path, with the rou
     role: string;
     content: unknown;
   }[];
-  assertEquals(messages[0].content, MINIMAL_CHAT_PERSONA);
+  // The persona opens the one system message; memory and the work-block instruction append after it
+  // inside that same message (0007). Equality would forbid both, so the guard is prefix + one system
+  // message - the same shape as the memory guard.
+  assert(String(messages[0].content).startsWith(MINIMAL_CHAT_PERSONA), "the persona is not the first characters of the system message");
+  assertEquals(messages.filter((message) => message.role === "system").length, 1);
   const sent = messages.at(-1)!.content;
   assert(typeof sent === "string", "a file turn sends one string, like the router path reads");
   // A file arriving is not a request to read it: she gets its name, its size and its opening lines.
@@ -979,7 +1012,11 @@ Deno.test("a plain turn on the direct path is the same body it was before pictur
   assertEquals(body.model, MINIMAL_CHAT_MODEL);
   const messages = body.messages as { role: string; content: unknown }[];
   assertEquals(messages[0].role, "system");
-  assertEquals(messages[0].content, MINIMAL_CHAT_PERSONA);
+  // The persona opens the one system message; memory and the work-block instruction append after it
+  // inside that same message (0007). Equality would forbid both, so the guard is prefix + one system
+  // message - the same shape as the memory guard.
+  assert(String(messages[0].content).startsWith(MINIMAL_CHAT_PERSONA), "the persona is not the first characters of the system message");
+  assertEquals(messages.filter((message) => message.role === "system").length, 1);
   // One string, his words, not a parts array: the shape the lane measured.
   assertEquals(typeof messages.at(-1)!.content, "string");
   assertEquals(messages.at(-1)!.content, "ازيك");
@@ -2119,4 +2156,56 @@ Deno.test("a redelivered update is answered once, even by a fresh instance", asy
 
   assertEquals(harness.routerCalls.length, callsAfterFirst, "a redelivery asked the model again");
   assertEquals(harness.telegram.sent.length, sentAfterFirst, "a redelivery spoke again");
+});
+
+Deno.test("a file, then «لخصه»: the job opens on the direct path, and the classifier is never asked", async () => {
+  const harness = makeHarness({ minimalChatKey: "mk" });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.downloads.set(
+    "file-2",
+    new TextEncoder().encode(
+      Array.from({ length: 12 }, (_, i) => `سطر رقم ${i + 1} فيه كلام عن الإدارة والتكلفة`).join("\n"),
+    ),
+  );
+
+  // The file arrives. The channel keeps it, with its conversation and its Telegram file id.
+  await harness.webhook(telegramUpdate({
+    updateId: 85,
+    chatId: CHAT_ID,
+    userId: TELEGRAM_USER_ID,
+    document: { fileId: "file-2", fileName: "notes.md", mimeType: "text/markdown", fileSize: 400 },
+  }));
+  assertEquals(harness.keptDocuments.length, 1);
+  assertEquals(harness.keptDocuments[0].telegram_file_id, "file-2");
+  assert(typeof harness.keptDocuments[0].conversation_id === "string", "the conversation is kept with the file");
+  // Her offer is what the next turn is measured against, so the harness keeps what she said.
+  assertIncludes(harness.telegram.lastText, "ده ردها المباشر");
+  const before = harness.classifierBodies.length;
+
+  // He takes the offer.
+  await harness.webhook(telegramUpdate({
+    updateId: 86,
+    chatId: CHAT_ID,
+    userId: TELEGRAM_USER_ID,
+    text: "لخصه",
+  }));
+
+  // The job opened, once, for the document that was kept, with the file id the worker needs.
+  assertEquals(harness.queuedJobs.length, 1);
+  const job = harness.queuedJobs[0];
+  assertEquals(job.job_type, "document_summary");
+  const payload = job.payload as Record<string, unknown>;
+  assertEquals(payload.document_id, "doc-1");
+  assertEquals(payload.file_id, "file-2");
+  assertEquals(job.idempotency_key, "document_summary:doc-1");
+  // And the routing question was not asked at all: the offer was read first, because a file in the
+  // conversation is not a word the classifier can see.
+  assertEquals(harness.classifierBodies.length - before, 1, "one four-token question: the acceptance");
+  const asked = String((harness.classifierBodies.at(-1)!.messages as { content: string }[])[0].content);
+  assert(asked.includes("موافقة على العرض"), asked);
+  // The turn was answered on the direct path, and she was told the summary is on its way.
+  const body = harness.minimalChatBodies.at(-1)!;
+  const sent = JSON.stringify(body.messages);
+  assert(sent.includes("بدأ الملخص في الخلفية"), sent);
 });

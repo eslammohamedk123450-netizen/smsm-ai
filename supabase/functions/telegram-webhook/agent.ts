@@ -127,6 +127,18 @@ export interface AgentInput {
    */
   media?: AgentMedia | null;
   /**
+   * The offer the previous turn made, when the conversation holds one: her last answer, verbatim.
+   *
+   * It travels with the turn so the direct path can ask the model whether this message takes the
+   * offer. Without it the offer is only words in the history that nothing reads.
+   */
+  offer?: { words: string } | null;
+  /**
+   * Opens the work when he accepts it. A database write, not a tool call: the channel owns it, and the
+   * direct path calls it the moment the model says this turn takes the offer.
+   */
+  onOfferAccepted?: () => Promise<boolean>;
+  /**
    * How this turn is allowed to run. «ابعتيلي صوت» is a request for a voice, not a task, so it is
    * answered on the chat path: the tool router never sees it, and a turn that would have ended in
    * "no tool ran" ends in words that can be spoken instead.
@@ -388,7 +400,14 @@ export async function askAgent(
   // reach that same function with no message row and they are not answering anybody: they are work
   // the account asked for. The door that must never speak without a message is this one.
   if (!input.userMessageId) return noInboundMessage();
-  const minimal = await askMinimalChat(deps, input, { surface: "telegram", workDoor: telegramWorkDoor(deps) });
+  const minimal = await askMinimalChat(deps, input, {
+    surface: "telegram",
+    // The work door 0007 adds and the offer the channel found, both passed through rather than
+    // re-decided here: the direct path decides what to do with each.
+    workDoor: telegramWorkDoor(deps),
+    offer: input.offer ?? null,
+    onOfferAccepted: input.onOfferAccepted,
+  });
   if (minimal.kind === "answered") return minimal.answer;
   // A picture has no other path: the router cannot see one, and an answer written without looking is
   // the invented description this channel must never send. So a picture turn that did not reach the
@@ -538,7 +557,14 @@ export async function askAgentStream(
   // stream below then runs exactly as it did before.
   // The same rule as askAgent, before the direct path or the router can be asked.
   if (!input.userMessageId) return noInboundMessage();
-  const minimal = await askMinimalChat(deps, input, { surface: "telegram", workDoor: telegramWorkDoor(deps) });
+  const minimal = await askMinimalChat(deps, input, {
+    surface: "telegram",
+    // The work door 0007 adds and the offer the channel found, both passed through rather than
+    // re-decided here: the direct path decides what to do with each.
+    workDoor: telegramWorkDoor(deps),
+    offer: input.offer ?? null,
+    onOfferAccepted: input.onOfferAccepted,
+  });
   if (minimal.kind === "answered") {
     handlers.onText?.(minimal.answer.ok ? minimal.answer.text : "");
     return minimal.answer;

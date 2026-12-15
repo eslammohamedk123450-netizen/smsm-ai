@@ -102,6 +102,14 @@ export function documentRest(
         query = `${query}${query ? "&" : "?"}${column}=eq.${encodeURIComponent(value)}`;
         return chain;
       },
+      order(column: string, options: { ascending?: boolean } = {}) {
+        query = `${query}${query ? "&" : "?"}order=${encodeURIComponent(column)}.${options.ascending === false ? "desc" : "asc"}`;
+        return chain;
+      },
+      limit(count: number) {
+        query = `${query}${query ? "&" : "?"}limit=${Math.max(0, Math.trunc(count))}`;
+        return chain;
+      },
       single() {
         single = true;
         return send();

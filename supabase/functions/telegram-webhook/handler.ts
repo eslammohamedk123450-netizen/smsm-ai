@@ -586,9 +586,14 @@ export function createHandler(
       { userId: link.userId, conversationId },
     ).catch(() => null);
     const lastHerWords = [...history].reverse().find((row) => row.role === "assistant")?.content ?? "";
-    const offerOptions = offerDocument && lastHerWords.trim()
+    // The offer is a fact of the conversation: a document was kept here and she offered it. Her exact
+    // words are the best evidence and are used when they are there; the fact stands when they are not,
+    // so a lost assistant row cannot quietly disable the offer.
+    const offerOptions = offerDocument
       ? {
-        offer: { words: lastHerWords },
+        offer: {
+          words: lastHerWords.trim() || `عرض عليها تلخيص الملف «${offerDocument.name}»`,
+        },
         onOfferAccepted: async () => {
           const queued = await documentRest(config.supabaseUrl, config.serviceRoleKey, fetchImpl)
             .from("agent_task_jobs")

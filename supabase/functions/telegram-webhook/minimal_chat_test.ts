@@ -388,6 +388,9 @@ Deno.test("a reply that hands off work: he reads her words, and the order is ope
   const answer = await askMinimalChat(scriptedDeps(answering(WORK_REPLY), calls), input({ message: MAILBOX_QUESTION }), { workDoor: door });
 
   assert(answer.kind === "answered");
+  // The answer is a union of the success and failure shapes; read it only after saying which.
+  assert(answer.answer.ok, "the direct path refused instead of answering");
+  if (!answer.answer.ok) return;
   assertEquals(answer.answer.text, "هبصلك على الميل دلوقتي وأقولك اللي فيه.");
   assert(!answer.answer.text.includes("```"), "the block reached the reply he reads");
 
@@ -411,6 +414,9 @@ Deno.test("no block, no work: a reply that answers leaves the door shut", async 
 Deno.test("no door, no instruction, and no work even if the model writes a block", async () => {
   const answer = await askMinimalChat(scriptedDeps(answering(WORK_REPLY)), input({ message: MAILBOX_QUESTION }));
   assert(answer.kind === "answered");
+  // The answer is a union of the success and failure shapes; read it only after saying which.
+  assert(answer.answer.ok, "the direct path refused instead of answering");
+  if (!answer.answer.ok) return;
   assert(!answer.answer.text.includes("```"));
 });
 
@@ -420,6 +426,9 @@ Deno.test("a queue that is down costs him nothing he already read", async () => 
   };
   const answer = await askMinimalChat(scriptedDeps(answering(WORK_REPLY)), input({ message: MAILBOX_QUESTION }), { workDoor: door });
   assert(answer.kind === "answered");
+  // The answer is a union of the success and failure shapes; read it only after saying which.
+  assert(answer.answer.ok, "the direct path refused instead of answering");
+  if (!answer.answer.ok) return;
   assertEquals(answer.answer.text, "هبصلك على الميل دلوقتي وأقولك اللي فيه.");
 });
 
