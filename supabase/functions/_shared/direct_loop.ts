@@ -20,6 +20,8 @@
 //   - a budget stop is honest and resumable: what is done is written down, and the next turn
 //     continues from it instead of starting over.
 
+import { directPathWorkGuard } from "./direct_loop_work_guard.ts";
+
 export interface LoopMessage {
   role: "system" | "user" | "assistant";
   content: string;
@@ -245,6 +247,15 @@ export interface LoopInput {
   resumeLine?: string | null;
   /** Writes the resume point. Called only when the turn stops on a budget. */
   onResume?: (resume: { objective: string; done: string }) => Promise<void>;
+  /**
+   * The end-of-turn work guard, when the caller wants one.
+   *
+   * His own words for the turn. Set it and a turn that answers with no tool step while the words
+   * asked for work gets one nudge naming the tool, or the honest sentence when no tool could do it.
+   * Left unset the loop behaves exactly as before, which is what keeps every existing caller and
+   * test unchanged.
+   */
+  workGuard?: { userText: string };
 }
 
 export interface LoopResult {
@@ -257,7 +268,14 @@ export interface LoopResult {
   /** Every call this turn made, summed: the loop answers in more than one call and both are its cost. */
   promptTokens: number;
   completionTokens: number;
+  /** How many times the work guard nudged this turn. Zero on every turn that did its work. */
+  nudges?: number;
+  /** What the work guard did to the answer, when it did anything. */
+  workGuard?: "nudge" | "refuse";
 }
+
+/** One nudge per turn. A second would be the loop arguing with the model at his expense. */
+const MAX_WORK_NUDGES = 1;
 
 const FENCE = "```";
 const TAG = "tool";
@@ -411,6 +429,7 @@ export async function runDirectLoop(deps: LoopEngineDeps, input: LoopInput): Pro
 
   let askedUnknown: string | null = null;
   let heartbeats = 0;
+  let nudges = 0;
 
   const record = async (row: LoopStepRow): Promise<void> => {
     steps.push(row);
@@ -418,7 +437,9 @@ export async function runDirectLoop(deps: LoopEngineDeps, input: LoopInput): Pro
   };
 
   const finishOnBudget = async (): Promise<LoopResult> => {
-    const done = steps.filter((step) => step.status === "ok").map((step) => `${step.tool} (تم)`).join("، ");
+    const done = steps
+      .filter((step) => step.status === "ok" && !step.tool.startsWith("work_guard."))
+      .map((step) => `${step.tool} (تم)`).join("، ");
     if (input.onResume) {
       await input.onResume({ objective: input.objective, done: done || "مفيش خطوة خلصت" }).catch(() => {});
     }
@@ -448,7 +469,48 @@ export async function runDirectLoop(deps: LoopEngineDeps, input: LoopInput): Pro
     }
     const parsed = readToolBlock(call.text ?? "");
     if (!parsed.call) {
-      return { ok: true, stopped: "answered", text: parsed.text, steps, turnMs: now() - startedAt, promptTokens, completionTokens };
+      // A turn that answered with no tool step is not finished until the work guard has read it:
+      // the capability may have been on the surface the whole time. One nudge, never two.
+      const verdict = input.workGuard
+        ? directPathWorkGuard({
+          userText: input.workGuard.userText,
+          surface: deps.tools.map((tool) => tool.name),
+          stopped: "answered",
+          steps,
+          nudged: nudges >= MAX_WORK_NUDGES,
+        })
+        : { kind: "answer" } as const;
+      if (verdict.kind === "nudge") {
+        nudges += 1;
+        // The nudge is counted where the lane already reads: one row per nudge, and its tool name
+        // starts with work_guard. so the guard itself never mistakes it for work that was done.
+        await record({
+          request_id: deps.requestId,
+          step_index: steps.length + 1,
+          tool: "work_guard.nudge",
+          args: { tool: verdict.tool, trigger: verdict.trigger, job: verdict.job },
+          status: "ok",
+          output_chars: 0,
+          output_excerpt: verdict.message.slice(0, 200),
+          error_code: null,
+          duration_ms: 0,
+          turn_ms: now() - startedAt,
+        });
+        messages.push({ role: "assistant", content: call.text ?? "" });
+        messages.push({ role: "user", content: verdict.message });
+        continue;
+      }
+      return {
+        ok: true,
+        stopped: "answered",
+        text: verdict.kind === "refuse" ? verdict.sentence : parsed.text,
+        steps,
+        turnMs: now() - startedAt,
+        promptTokens,
+        completionTokens,
+        nudges,
+        ...(verdict.kind === "refuse" ? { workGuard: "refuse" as const } : {}),
+      };
     }
     if (steps.length >= maxSteps || now() - startedAt > wallClockMs) return await finishOnBudget();
 

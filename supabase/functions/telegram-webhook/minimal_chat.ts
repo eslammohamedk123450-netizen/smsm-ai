@@ -1313,6 +1313,10 @@ export async function askMinimalChat(
           }))
           .filter((message) => message.content.length > 0),
         objective: input.message,
+        // The end-of-turn guard the router has had all along and this path has not. Until it existed,
+        // every rule added to this prompt was a wish: measured 15 Dec 23:55, she held task.create and
+        // answered «مفيش عندي مؤقت» and wrote no row.
+        workGuard: { userText: input.message },
         resumeLine: resume ? resumeLineFor(resume) : null,
         onResume: async (next) => {
           await writeDirectResume(loopStore, { userId: input.userId, conversationId: input.conversationId, resume: next });

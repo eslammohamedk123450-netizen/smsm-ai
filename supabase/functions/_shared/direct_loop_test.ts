@@ -331,3 +331,116 @@ Deno.test("a failed step carries its cause into the row instead of an empty fiel
   assertEquals(steps[0].status, "failed");
   assertEquals(steps[0].output_excerpt, "suly_memory_write returned no row");
 });
+
+// ---------------------------------------------------------------------------------------------
+// The end-of-turn work guard on this path. Until it existed, a rule in the persona was a wish: on
+// 15 Dec 23:55 she held task.create, was asked for a reminder, and answered «مفيش عندي مؤقت» with
+// no row written. These are that turn, and the owner's decision about it: one nudge naming the tool
+// when the tool is on the surface, the honest sentence when it is not, never two nudges.
+// ---------------------------------------------------------------------------------------------
+Deno.test("a reminder answered with no call gets one nudge naming the tool, and the tool then runs", async () => {
+  const script = scripted([
+    "أنا مش هتقدر أذكرك بعد عشر دقايق، لأني مفيش عندي مؤقت.",
+    '```tool\n{"tool":"task.create","args":{"title":"اتصل بأمي","when":"10m"}}\n```',
+    "تمام، عملت التذكير.",
+  ]);
+  const steps: LoopStepRow[] = [];
+  const result = await runDirectLoop(
+    {
+      requestId: "r-nudge",
+      callModel: script.callModel,
+      tools: [tool("task.create", "write-own", ["title"])],
+      recordStep: (row) => {
+        steps.push(row);
+        return Promise.resolve();
+      },
+    },
+    {
+      systemPrompt: "شخصية",
+      context: { userId: "u1", conversationId: "c1", surface: "telegram" },
+      messages: [{ role: "user", content: "فكرني بعد عشر دقايق أتصل بأمي" }],
+      objective: "تذكير",
+      workGuard: { userText: "فكرني بعد عشر دقايق أتصل بأمي" },
+    },
+  );
+
+  assertEquals(result.text, "تمام، عملت التذكير.");
+  assertEquals(result.nudges, 1, "exactly one nudge");
+  assertEquals(steps.filter((step) => step.tool === "work_guard.nudge").length, 1, "the nudge is counted once");
+  assertEquals(steps.filter((step) => step.tool === "task.create" && step.status === "ok").length, 1, "the tool ran");
+  const secondCall = script.seen[1] ?? [];
+  const nudge = secondCall.find((message) => message.role === "user" && message.content.includes("task.create"));
+  assert(nudge, "the second call carries the nudge naming the tool");
+});
+
+Deno.test("with no tool on the surface, the sentence he reads is the honest one and no second call is made", async () => {
+  const script = scripted(["أنا مش هتقدر أذكرك، مفيش عندي مؤقت."]);
+  const result = await runDirectLoop(
+    {
+      requestId: "r-refuse",
+      callModel: script.callModel,
+      tools: [tool("web.search")],
+      recordStep: () => Promise.resolve(),
+    },
+    {
+      systemPrompt: "شخصية",
+      context: { userId: "u1", conversationId: "c1", surface: "telegram" },
+      messages: [{ role: "user", content: "فكرني بعد عشر دقايق أتصل بأمي" }],
+      objective: "تذكير",
+      workGuard: { userText: "فكرني بعد عشر دقايق أتصل بأمي" },
+    },
+  );
+  assertEquals(script.seen.length, 1, "one call, no retry");
+  assertEquals(result.workGuard, "refuse");
+  assertEquals(result.text, "فهمت طلبك، وما نفّذتوش، ومش هقول إني عملته. اللي أقدر أعمله دلوقتي: أقولك إيه الخطوات اللي محتاجة تتعمل.");
+  assert(!result.text.includes("تاني"), "no retry question, so this path and the floors say the same thing about retries");
+});
+
+Deno.test("a nudge that does not work is not repeated, and her claim never ships", async () => {
+  const script = scripted([
+    "أنا مش هتقدر أذكرك.",
+    "معلش، مفيش عندي مؤقت.",
+    "مفيش عندي مؤقت خالص.",
+  ]);
+  const result = await runDirectLoop(
+    {
+      requestId: "r-cap",
+      callModel: script.callModel,
+      tools: [tool("task.create", "write-own", ["title"])],
+      recordStep: () => Promise.resolve(),
+    },
+    {
+      systemPrompt: "شخصية",
+      context: { userId: "u1", conversationId: "c1", surface: "telegram" },
+      messages: [{ role: "user", content: "فكرني بعد عشر دقايق أتصل بأمي" }],
+      objective: "تذكير",
+      workGuard: { userText: "فكرني بعد عشر دقايق أتصل بأمي" },
+    },
+  );
+  assertEquals(result.nudges, 1, "one nudge, never two");
+  assertEquals(script.seen.length, 2, "two calls: the answer and the one retry");
+  assert(!result.text.includes("مفيش عندي مؤقت"), "the incapability claim is not what he reads");
+});
+
+Deno.test("a turn with no work in it is answered exactly as before", async () => {
+  const script = scripted(["أهلاً يا حبي، إنت عامل إيه؟"]);
+  const result = await runDirectLoop(
+    {
+      requestId: "r-chat",
+      callModel: script.callModel,
+      tools: [tool("task.create", "write-own", ["title"])],
+      recordStep: () => Promise.resolve(),
+    },
+    {
+      systemPrompt: "شخصية",
+      context: { userId: "u1", conversationId: "c1", surface: "telegram" },
+      messages: [{ role: "user", content: "إزيك يا سولينا" }],
+      objective: "سلام",
+      workGuard: { userText: "إزيك يا سولينا" },
+    },
+  );
+  assertEquals(result.text, "أهلاً يا حبي، إنت عامل إيه؟");
+  assertEquals(script.seen.length, 1);
+  assertEquals(result.nudges, 0);
+  assertEquals(result.workGuard, undefined);
+});
