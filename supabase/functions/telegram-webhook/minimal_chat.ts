@@ -47,6 +47,7 @@ import {
 } from "../_shared/direct_loop.ts";
 import { directLoopTools, searchKeyResolver, workOpenTool } from "../_shared/direct_loop_tools.ts";
 import { directSurfaceGaps } from "../_shared/direct_surface.ts";
+import { REMINDER_NOT_SET_SENTENCE, reminderClaimWithoutStep } from "../_shared/reminder_claim.ts";
 import { writeMemoryThenPersist } from "../_shared/memory_write_order.ts";
 import { documentsDeliveryTool } from "../_shared/documents_delivery.ts";
 import {
@@ -1438,7 +1439,27 @@ export async function askMinimalChat(
       await noteDecline(deps, fetchImpl, input, "loop_failed", startedAt);
       return { kind: "failed", reason: loop.reason ?? "loop_failed" };
     }
-    const spoken = loop.text.trim() || MINIMAL_CHAT_FAILURE_SENTENCE;
+    // A reply that says a reminder was set, on a turn where task.create never ran, is the worst
+    // sentence she can say: he stops waiting for something that was never queued. Measured on
+    // 16 Dec - «هعملك تذكير تشرب مياه بعد دقيقتين» and «حاضر، هنبّهك تروح تنام بعد ١٥ دقيقة» both
+    // went out with zero steps. The guard is narrow: it fires on an assertion and only when the step
+    // is missing, so a mention, a denial, an offer or his own words echoed back all pass untouched.
+    const claimedReminder = reminderClaimWithoutStep(loop.text, loop.steps);
+    if (claimedReminder) {
+      await recordAttempt(
+        rest,
+        input,
+        "error",
+        loop.turnMs,
+        "reminder_without_step",
+        "the reply promised a reminder and no task.create step ran",
+        { model: first.model, modelId: first.id },
+        { providerId: first.providerId },
+      ).catch(() => {});
+    }
+    const spoken = claimedReminder
+      ? REMINDER_NOT_SET_SENTENCE
+      : loop.text.trim() || MINIMAL_CHAT_FAILURE_SENTENCE;
     // The loop's own cost, on the loop's own row: the chat lane's first model, with every call this
     // turn made summed. Without this the row said a loop turn happened and nothing about what it cost.
     await recordAttempt(
