@@ -77,6 +77,24 @@ const registry: RegisteredTool[] = [
     available: true,
   },
   {
+    // The dollar rate for Egypt: the Central Bank's own published number, spoken with the date the
+    // page prints and never with «النهارده» unless that date is today. The bank's site refuses our own
+    // user agent, so the page is read through the search service; a refusal is a no-rate, never a guess.
+    name: "currency.rate",
+    description: "سعر صرف العملة الأجنبية مقابل الجنيه المصري من البنك المركزي المصري، بتاريخ نشرة البنك نفسه (شراء وبيع). نادِيها لما يسأل عن سعر الدولار أو اليورو أو أي عملة النهاردة.",
+    provider: "internal",
+    effect: "read",
+    inputSchema: {
+      type: "object",
+      properties: { currency: { type: "string", description: "العملة المطلوبة، زي USD أو دولار؛ الافتراضي الدولار." } },
+      additionalProperties: false,
+    },
+    requiredCapabilities: ["tools"],
+    requiresApproval: false,
+    boundary: "proceed",
+    available: true,
+  },
+  {
     name: "connected_app.read_multiple",
     description: "قراءة فقط من موصلات ذكرها المستخدم صراحة.",
     provider: "composio",

@@ -253,6 +253,91 @@ export type ExtraSearchKeys = { exa?: () => Promise<string | null> };
  * as a browser to get past that wall is not something this product does. When no
  * provider answers, the chain says so and the router sends its honest refusal.
  */
+/**
+ * One page's text, fetched by the provider instead of by us.
+ *
+ * Some official pages refuse a bot user agent outright - `www.cbe.org.eg` answers our own agent with
+ * HTTP 200 and a "Request Rejected" page on every path, including robots.txt - and presenting as a
+ * browser to get past that is not something this codebase does. The provider fetches, we parse: the
+ * numbers and the date still come from the page itself, and a refusal here is an answer of "no
+ * reading", never a guess.
+ *
+ * Extract needs the keyed mode; without a key this returns null rather than falling back to a keyless
+ * endpoint that does not serve it.
+ */
+export async function extractPageText(apiKey: string | null, url: string): Promise<string | null> {
+  if (!apiKey) return null;
+  const response = await fetch("https://api.tavily.com/extract", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({ urls: [url], extract_depth: "basic", include_images: false }),
+    redirect: "error",
+    signal: AbortSignal.timeout(25000),
+  });
+  if (!response.ok) throw new Error(`tavily_extract_http_${response.status}`);
+  const body = asRecord(await response.json());
+  const results = Array.isArray(body.results) ? body.results : [];
+  const first = asRecord(results[0]);
+  const raw = typeof first.raw_content === "string" ? first.raw_content.trim() : "";
+  return raw.length > 0 ? raw : null;
+}
+
+/**
+ * One page's text, out of the search index rather than from a fetch.
+ *
+ * This is the floor for a tool that must work with no key at all: the provider's keyless mode serves
+ * search, and search can be asked for a result's raw content. It is not a substitute for extracting
+ * the page - an index may hold an older copy, and a page that changed this morning may come back as
+ * yesterday's - so a caller with a key prefers extract and falls back to this only when it has none.
+ *
+ * `include_domains` keeps the answer to the host we asked about, and the result is only accepted when
+ * its URL is the page we asked for: a snippet from a neighbouring page is not that page.
+ */
+export async function searchPageText(
+  apiKey: string | null,
+  input: { url: string; query: string },
+): Promise<string | null> {
+  let host: string;
+  try {
+    host = new URL(input.url).host;
+  } catch {
+    return null;
+  }
+  const response = await fetch("https://api.tavily.com/search", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : { "X-Tavily-Access-Mode": "keyless" }),
+    },
+    body: JSON.stringify({
+      query: input.query.slice(0, 400),
+      search_depth: "basic",
+      topic: "general",
+      max_results: 5,
+      include_answer: false,
+      include_raw_content: true,
+      include_domains: [host],
+    }),
+    redirect: "error",
+    signal: AbortSignal.timeout(25000),
+  });
+  if (!response.ok) throw new Error(`tavily_search_http_${response.status}`);
+  const body = asRecord(await response.json());
+  const results = Array.isArray(body.results) ? body.results : [];
+  const wanted = input.url.replace(/\/+$/, "").toLowerCase();
+  for (const item of results) {
+    const row = asRecord(item);
+    const url = typeof row.url === "string" ? row.url.replace(/\/+$/, "").toLowerCase() : "";
+    if (url !== wanted) continue;
+    const raw = typeof row.raw_content === "string" ? row.raw_content.trim() : "";
+    if (raw.length > 0) return raw;
+  }
+  return null;
+}
+
 export async function runWebSearch(apiKey: string | null, query: string, timeRange: string | null = null, options: { news?: boolean; domains?: string[] | null; windowDays?: number | null } = {}, extraKeys: ExtraSearchKeys = {}): Promise<WebSearchResult> {
   const attempts: string[] = [];
   const providers: Array<{ name: string; run: () => Promise<Omit<WebSearchResult, "attempts">> }> = [
