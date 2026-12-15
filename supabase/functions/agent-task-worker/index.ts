@@ -14,7 +14,7 @@ import {
 } from "../_shared/document_summary_job.ts";
 import { openPdfPages } from "../_shared/media_content.ts";
 import { newestDocumentForConversation } from "../_shared/document_store.ts";
-import { deliverWorkAnswer, type ChatWorkClient } from "../_shared/chat_work.ts";
+import { claimTurnDelivery, deliverWorkAnswer, type ChatWorkClient } from "../_shared/chat_work.ts";
 import { deliverMessage } from "../_shared/telegram_delivery.ts";
 
 declare const EdgeRuntime: {
@@ -125,7 +125,22 @@ async function processOne(url: string, serviceKey: string, userId: string, userJ
     // loses it finishes `duplicate` with the winner's id.
     const turnMessageId = typeof payload.user_message_id === "string" ? payload.user_message_id : null;
     const turnKey = conversationId && turnMessageId ? `${conversationId}:${turnMessageId}` : null;
+    // The claim is taken before a single part is read, not at delivery.
+    //
+    // A second job for a turn that already has an owner must not spend a token: the rule is that
+    // duplicate bills nothing, and tokens burned before losing a delivery claim would still have to
+    // be settled somewhere. So the loser leaves here, with the winner's id on its row.
     let duplicateOwner: string | null = null;
+    if (turnKey) {
+      const early = await claimTurnDelivery(admin as never, { turnKey, jobId: job.id });
+      if (!early.claimed) {
+        log({ event: "turn_already_owned", job_id: job.id, delivered_by_job_id: early.ownerJobId });
+        await finishAndSettle(admin, job.id, workerId, userId, null, "duplicate", {
+          result: { delivered_by_job_id: early.ownerJobId ?? "unknown" },
+        });
+        return;
+      }
+    }
     await runDocumentSummaryJob({
       client: admin,
       complete: await providerComplete({
