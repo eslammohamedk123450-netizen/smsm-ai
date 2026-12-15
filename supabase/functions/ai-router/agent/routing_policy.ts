@@ -400,6 +400,12 @@ export function capabilityForTool(toolName: string): CapabilityKey {
   // when no provider can serve one refuses these too, with the sentence that says what is missing.
   if (toolName.startsWith("media.image") || toolName.startsWith("image.") || toolName === "image_generate") return "image_generation";
   if (toolName === "web.search" || toolName === "web_search") return "web_search";
+  // research.deep_search spends the same search key web.search does, and it used to fall through to
+  // "tools" - so it was offered with no key check at all, and its failure arrived after the tool ran,
+  // as a sentence about the person's own account ("no key for the search service") rather than as a
+  // refusal before it started. Measured 15 Dec: a turn with six search keys in the vault was told it
+  // had none, because the tool's own key chain failed and the mapper turned that into account state.
+  if (toolName === "research.deep_search") return "web_search";
   if (toolName.startsWith("peer.") || toolName === "peer_message") return "peer_agent";
   return "tools";
 }

@@ -145,6 +145,22 @@ Deno.test("montage, peer messaging and search refuse with the missing piece name
   assert(gateCapability("peer_agent", {}).code === "no_peer_transport", "no peer transport today");
   assert(gateCapability("web_search", {}).code === "no_search_key", "no search key configured");
   assert(gateCapability("web_search", { searchKeyConfigured: true }).allowed, "a configured key allows search");
+
+  // research.deep_search spends the same key. It used to fall through to "tools", so it was offered
+  // with no key check and the person was told by the model, after the tool ran, that their account
+  // had no search key. The mapping is the assertion: the gate must decide it, not the tool.
+  assert(
+    capabilityForTool("research.deep_search") === "web_search",
+    "deep_search is not gated on the search key, so its failure arrives as a claim about the account",
+  );
+  assert(
+    gateCapability(capabilityForTool("research.deep_search"), { searchKeyConfigured: false }).code === "no_search_key",
+    "deep_search must be refused before it runs when no search key is configured",
+  );
+  assert(
+    gateCapability(capabilityForTool("research.deep_search"), { searchKeyConfigured: true }).allowed,
+    "deep_search must be allowed when a search key is configured",
+  );
 });
 
 Deno.test("file writes are allowed only inside the asker's own space", () => {
