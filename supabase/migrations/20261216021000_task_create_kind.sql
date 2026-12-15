@@ -43,3 +43,12 @@ begin
   return v_row;
 end;
 $function$;
+
+-- The ACL does not survive the drop. This is the whole reason a signature change is never a
+-- signature change: dropping the function took its grants with it, and the recreated one carried
+-- Postgres's default, which is EXECUTE to PUBLIC. Measured live at 01:29 EET: proacl read
+-- "=X/postgres | postgres=X/postgres | service_role=X/postgres" — the empty grantee is PUBLIC, and
+-- the anon key ships in the site bundle, so any visitor could call this and choose whose account the
+-- row landed in. Re-granted to service_role only; a fresh database now gets the same thing.
+revoke all on function public.suly_task_create_for(uuid, text, text, text, time, smallint, smallint, timestamptz, text, text, text) from public, anon, authenticated;
+grant execute on function public.suly_task_create_for(uuid, text, text, text, time, smallint, smallint, timestamptz, text, text, text) to service_role;
