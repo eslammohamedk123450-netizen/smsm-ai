@@ -485,7 +485,7 @@ Deno.test("an account with no person rows gets no person section at all", () => 
   assertEquals((selection.block ?? "").includes("[الشخص]"), false);
 });
 
-Deno.test("a greeting carries three rows at most, however much the account holds", () => {
+Deno.test("a greeting carries two rows at most, however much the account holds", () => {
   const person = [1, 2, 3, 4, 5].map((index) => ({
     ...GIFT,
     id: `f${index}`,
@@ -500,7 +500,9 @@ Deno.test("a greeting carries three rows at most, however much the account holds
   const lines = (selection.block ?? "").split("\n").filter((line) =>
     line.startsWith("- ")
   );
-  assertEquals(lines.length, 3);
+  // Two, not three: measured on 16 Dec, a greeting's block was 841 characters and most of it was rows
+  // the message was not about. The cap came down with the retrieval deciding what fills it.
+  assertEquals(lines.length, 2);
 });
 
 Deno.test("a question that names a person carries that person's rows, the city included", () => {
@@ -518,10 +520,10 @@ Deno.test("a question that names a person carries that person's rows, the city i
   const namedBlock = typeof named === "string" ? named : String((named as { block?: string }).block ?? "");
   assert(namedBlock.includes("تسكن في الإسكندرية"), namedBlock);
 
-  // A question that names nobody keeps today's limit and today's order: three lines, no more.
+  // A question that names nobody carries two lines now, down from three.
   const plain = buildMemoryBlock(context as never, { query: "إزيك", maxChars: 1800 } as never);
   const plainBlock = typeof plain === "string" ? plain : String((plain as { block?: string }).block ?? "");
-  assertEquals(plainBlock.split("\n").filter((line) => line.startsWith("- ")).length, 3);
+  assertEquals(plainBlock.split("\n").filter((line) => line.startsWith("- ")).length, 2);
 });
 
 Deno.test("every block carries the one rule that keeps her out of the store", () => {
@@ -539,7 +541,9 @@ Deno.test("every block carries the one rule that keeps her out of the store", ()
   // Measured on 15 Dec: «أنا عندي أخت اسمها منة» got «تمام، هفتكر هنا إن أختك منة...». Same rule as
   // the denial line, not a second guard: she may not describe the store, whether she says it is full
   // or says she will fill it.
-  assert(block.includes("متوعديش بيه"), block);
+  // The wording that survived the merge is the fuller one on release/v1; the law is the same one,
+  // and it names the same promise: «ومتوعديش بيه كمان».
+  assert(block.includes("ومتوعديش بيه كمان"), block);
   assert(block.includes("هفتكر هنا"), block);
   // Two more claims about her own machinery, measured by the quality benchmark on 15 Dec:
   // T5 answered a price question with live numbers and no source, and T9 answered a news question with

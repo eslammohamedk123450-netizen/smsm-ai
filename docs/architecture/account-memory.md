@@ -131,3 +131,72 @@ The live proof was run against the real project with the QA account
   exists, `p_embedding` is already a parameter of the write function.
 - `user_task_memories` still holds its 13 old rows. They are not read; a cleanup
   migration can archive them once the new path has run in production for a while.
+
+## A row written to be consumed is not a row to compare against
+
+Measured on 15 Dec, twice in one hour, and both times it looked like a memory defect and was not one.
+
+The turn writes a provisional row before the reply so that a save claim is true when it is made. That
+row holds the turn's own words, which means every fact inside the sentence looks already stored to the
+comparison that runs after the reply. Two consequences, both seen live:
+
+- «أختي اسمها منة، وهي ساكنة في إسكندرية» stored the city and lost the name, because the name was
+  inside the stamp.
+- A single-fact turn stored nothing at all, because the one fact it found was "already" in the stamp,
+  and then the stamp was dropped as unsettled. The replies still sounded right, which is why nothing
+  looked wrong for an hour.
+
+The rule this leaves: a row that exists to be consumed must be consumed before anything is compared
+against it, and until it is consumed it must not be visible to the comparison. Here the stamp settles
+with the turn's first fact before the loop reads the account, so by the time anything is compared the
+row is a fact rather than a sentence.
+
+The general shape is worth remembering: two writers over one turn, and a placeholder that both of them
+can see, produce either a duplicate or a silent loss depending on which one looks first.
+
+## When an order has to satisfy two rules at once, one of the two things is not what it looks like
+
+The stamp has to be consumed before anything is compared, or the turn's own sentence swallows the
+facts inside it. The comparison has to run before the stamp is settled, or a fact the account already
+has becomes a second row. Both were measured live within an hour of each other, on 15 Dec, and each
+fix broke the other.
+
+No ordering satisfies both, because the stamp was doing two jobs: it was a placeholder that had to be
+written early, and it was a row the comparison could see. The thing that breaks the circle is deciding
+what the row is for, not finding a better order: the comparison now ignores any row whose content is
+exactly the message the turn sent, so the stamp stops being evidence of anything and the order stops
+mattering. The same reasoning is why a produced document is a pointer in `source_ref` rather than a copy
+of the text - a row that is two things at once will always need an ordering that cannot exist.
+
+## The vocabulary decides the key, the model's word never does
+
+Measured on 15 Dec: the same city came out as `fact:city-...` on one build and
+`fact:other-الحساب-صاحب-مكان` on the next, because the judgement named the attribute «مكان» that time.
+The comparison still caught the repeat, but a key that moves with the model's wording is not a key. City
+now knows مكان and منطق, and the rule stands for every category: a word the vocabulary does not know
+belongs in the vocabulary, not in the key.
+
+## The block was expensive because of what we wrote for ourselves, not because of what he told us
+
+Measured on 16 Dec with a twelve-row account and the same builder, four kinds of turn:
+
+| turn | before | after |
+| --- | --- | --- |
+| plain greeting | 841 chars / 281 est. tokens | 521 / 174 |
+| past question | 870 / 290 | 567 / 189 |
+| named person | 891 / 297 | 567 / 189 |
+| work turn | 949 / 317 | 600 / 200 |
+
+A greeting's 841 characters broke down as roughly 530 of rule lines and header, 150 of conversation
+thread, and about 60 of his facts. The rows he asked about were never what made the prompt expensive;
+the instructions we wrote for ourselves were. That is the opposite of the assumption everyone starts
+with, and it is why the three changes that mattered were the rules, the thread and the caps, in that
+order, rather than better retrieval of facts.
+
+The test for compressing a rule line, since this is where the cost is: every clause has a live failure
+behind it, or it goes. A clause that cannot name the failure it prevents is padding.
+
+The strict relevance gate - a row on a task turn must match the message - was written, measured and
+taken back out the same night. It emptied the block on «اسم أختي إيه وفين ساكنة؟»: "names a person" was
+read off the row's own words rather than the question's, so a question about a sister scored zero
+against her rows. When that detection is rebuilt, it is built from the question, not from the row.

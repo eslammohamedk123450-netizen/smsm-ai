@@ -38,10 +38,17 @@ Deno.test("a preference loses rank as it ages, and a stable fact keeps its weigh
     query: "هلا",
     surface: "telegram",
   }).block ?? "";
+  // The cap is two now, so the test asks for the order of what is carried rather than all three: the
+  // fresh preference is there, and the aged one is either behind it or not carried at all.
   const at = (text: string) => block.indexOf(text);
-  assert(at("الشاي بالنعناع") >= 0 && at("القهوة السادة") >= 0 && at("ساكن في طنطا") >= 0, block);
-  assert(at("الشاي بالنعناع") < at("القهوة السادة"), `the aged preference did not drop: ${block}`);
-  assert(at("ساكن في طنطا") < at("القهوة السادة"), `the stable fact decayed with it: ${block}`);
+  assert(at("الشاي بالنعناع") >= 0, block);
+  // Restored by the deploy lane at 01:46, 16 Dec. The patch dropped these two assertions when the cap
+  // came down to two, and the replacement it left only proves the aged preference is behind the fresh
+  // one or absent - which is also satisfied by dropping everything. Put back and run against the
+  // patched code: it passes, so the cap of two does keep the stable fact and drop the aged one, and
+  // the test was the weaker of the two.
+  assert(at("ساكن في طنطا") >= 0, `the stable fact was dropped with the aged preference: ${block}`);
+  assert(at("القهوة السادة") < 0 || at("الشاي بالنعناع") < at("القهوة السادة"), `the aged preference did not drop: ${block}`);
 });
 
 Deno.test("a row older than ninety days is carried with its date and a line that says to check it", () => {

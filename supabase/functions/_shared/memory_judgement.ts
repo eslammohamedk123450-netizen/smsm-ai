@@ -57,9 +57,113 @@ export const MEMORY_EXTRACTION_SYSTEM = `اقري رسالة صاحب الحسا
 اكتبي JSON بس، من غير أي كلام تاني، بالشكل ده:
 {"memories":[{"content":"جملة قصيرة بصيغة الغائب عن صاحب الحساب","kind":"fact|preference|event|note","importance":1,"about":"him","subject":"اللي الحاجة عنه","attribute":"الخاصية"}]}
 حاجة واحدة في سطر واحد: لو نفس الحاجة اتقسمت على أكتر من سطر، اكتبيها مرة واحدة بس.
+واكتبي "content" بلغة كلامه هو: لو رسالته عربي، الجملة عربي، ومتكتبيش جملة إنجليزية في ذاكرة حساب بيتكلم عربي.
 importance من 1 لـ 5: 5 لحاجة عن هويته (اسمه، شغله، سكنه)، و3 لتفضيل أو خطة، و1 لتفصيلة عابرة. أقصى حاجة ٣ عناصر. ولو مفيش حاجة تستاهل، اكتبي {"memories":[]}.`;
 
 const EXTRACTION_MAX_TOKENS = 400;
+
+/** Arabic letters, so a sentence in his language can be told from one in the model's. */
+const ARABIC_LETTER = /[\u0621-\u064A]/;
+
+/**
+ * A net, not the fix.
+ *
+ * The fix is the instruction: MEMORY_EXTRACTION_SYSTEM says to write the fact in his language, and
+ * that is the reason an Arabic account gets Arabic memories. This catches a judgement that ignored
+ * its instruction. It is not the reason the instruction holds, and it must not be presented as one -
+ * a net that is called a fix means nobody ever asks why the thing it catches keeps happening.
+ *
+ * It is counted, and the count is the signal. Measured live on 15 Dec: one turn «فكريني بعد عشر دقايق
+ * أشرب مياه» left «Set a reminder for the user in 10 minutes to drink water». A handful of these in a
+ * hundred turns means the instruction is working and the net is doing its job. A flood means the
+ * model cannot follow the instruction, and the answer to that is a different model or a different
+ * instruction, never a tighter net.
+ */
+function speaksHisLanguage(content: string, message: string): boolean {
+  if (!ARABIC_LETTER.test(String(message ?? ""))) return true;
+  return ARABIC_LETTER.test(String(content ?? ""));
+}
+
+/**
+ * The transcription marker is plumbing, not something he said.
+ *
+ * Measured in his own account on 16 Dec: a voice note was stored as «[رسالة صوتية من صاحب الحساب،
+ * مفرّغة إلى نص] انا ساكن في طنطة...», and that row reached the block, so the marker was read back to
+ * her as part of a fact about him. The sentence underneath is usually real; the marker never is. If
+ * the marker is all there is, there is nothing to store.
+ */
+const TRANSCRIPTION_MARKER = /^\s*\[?\s*رسالة صوتية[^\]\n]*\]?\s*[\n:]?\s*/u;
+
+export function withoutTranscriptionMarker(content: string): string {
+  return String(content ?? "").replace(TRANSCRIPTION_MARKER, "").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * A request is not a fact, and a two-word reply is not one either.
+ *
+ * Measured in his account on 16 Dec, of three rows written after the cleanup: «خطته أن يتصل بوالدته
+ * بعد أربع دقائق» was a reminder he asked for, stored as a fact about him and recited back to him;
+ * «بجد» was noise; «هو بيحب القهوة السادة» was the only real one. One in three is not a judgement
+ * that needs a better prompt, it is a write path with no floor.
+ *
+ * Two floors, both cheap and both in code rather than in the instruction:
+ *   - a message that asks her to remind him of something is a request, and nothing derived from it
+ *     is stored unless it names a standing fact;
+ *   - content shorter than three words is noise whatever it says.
+ */
+const REMINDER_REQUEST = /(فكريني|فكّريني|افتكريني|نبهيني|نبّهيني|ذكريني|ذكّريني|افتكر\s+إن|خليكي\s+فاكرة)/;
+
+function asksForAReminder(message: string): boolean {
+  return REMINDER_REQUEST.test(String(message ?? ""));
+}
+
+/** A relative time inside a stored fact is the reminder talking, not something true about him. */
+const RELATIVE_TIME =
+  /(بعد\s+(?:\S+\s+)?(?:لحظة|لحظتين|شوية|ثانية|ثواني|دقيقة|دقائق|دقايق|دقيقتين|ساعة|ساعتين|ساعات|يوم|يومين)|بكرة|بعدين|حالاً)/;
+
+function isNoise(content: string): boolean {
+  // Two words is a fact («يسكن في طنطا»), one is noise («بجد», «تمام»). The length floor catches a
+  // short word that stems into two pieces without saying anything.
+  const words = stemWords(content);
+  return words.length < 2 || String(content ?? "").trim().length < 8;
+}
+
+function isTheReminderItself(content: string, message: string): boolean {
+  if (!asksForAReminder(message)) return false;
+  // The reminder is what he asked her to do, so a fact carrying a relative time is that reminder
+  // written down, not a standing fact about him.
+  return RELATIVE_TIME.test(String(content ?? ""));
+}
+
+/**
+ * One row, one fact.
+ *
+ * A row that holds a name and a city answers a question about either with both, and the block then
+ * hands her the wrong half. The judgement is asked for one fact per memory, and when it returns two
+ * joined by «و» the row is split here rather than stored whole.
+ *
+ * This is deterministic on purpose: it splits only where a conjunction is followed by a clause that
+ * carries its own attribute word from the fixed vocabulary, and both halves have at least two words.
+ * «أختي اسمها منة وساكنة في إسكندرية» is two facts. «بيحب القهوة والشاي» is one, because the second
+ * half has no attribute of its own. No model call is spent on the boundary, and a sentence the rule
+ * cannot split is stored whole rather than guessed at.
+ */
+function splitIntoFacts(content: string): string[] {
+  const value = String(content ?? "").trim();
+  if (value.length < 8) return [value];
+  const parts = value.split(/\s+و(?=\S)/u).map((part) => part.trim()).filter((part) => part.length > 0);
+  if (parts.length < 2) return [value];
+  const pieces: string[] = [];
+  for (const part of parts) {
+    if (stemWords(part).length < 2) return [value];
+    const carriesAnAttribute = categoryOf(part) !== null;
+    pieces.push(part);
+    if (!carriesAnAttribute && pieces.length > 1) return [value];
+  }
+  if (!pieces.slice(1).some((part) => categoryOf(part) !== null)) return [value];
+  // The first piece keeps the sentence's opening as it was; the rest become facts of their own.
+  return pieces.map((part, index) => (index === 0 ? part : part));
+}
 
 function parseMemories(raw: string): ExtractedMemory[] {
   const text = raw.trim();
@@ -84,7 +188,7 @@ function parseMemories(raw: string): ExtractedMemory[] {
     // so a row it marks as an instruction can never reach the account however it is phrased.
     const about = String(row?.about ?? "").trim().toLowerCase();
     if (about && about !== "him") continue;
-    const content = String(row?.content ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+    const content = withoutTranscriptionMarker(String(row?.content ?? "").replace(/\s+/g, " ").trim()).slice(0, 200);
     if (content.length < 6) continue;
     const kind: MemoryKindName = ["fact", "preference", "event", "note"].includes(String(row?.kind))
       ? (String(row.kind) as MemoryKindName)
@@ -223,7 +327,7 @@ const ATTRIBUTE_STEMS: { category: string; stems: string[] }[] = [
   // «مكان» is how the judgement named a city on site-chat v42: same fact, a different word, and the
   // key came out fact:other-الحساب-صاحب-مكان instead of fact:city-... The comparison still caught a
   // repeat, but the key should not drift with the model's choice of word.
-  { category: "city", stems: ["سكن", "يسكن", "تسكن", "مدين", "محافظ", "عنوان", "بلد", "مكان", "منطق"] },
+  { category: "city", stems: ["سكن", "ساكن", "يسكن", "تسكن", "مدين", "محافظ", "عنوان", "بلد", "مكان", "منطق"] },
   { category: "job", stems: ["شغل", "يعمل", "بتشتغل", "وظيف", "مهن", "يدرس", "بيدرس", "دراس"] },
   { category: "name", stems: ["اسم", "اسام", "باسم"] },
   { category: "family", stems: ["اخت", "اخو", "ابو", "امه", "ابن", "بنت", "زوج", "جوز", "اب", "عائل", "اسر", "عيل", "قراب", "اهل"] },
@@ -396,7 +500,27 @@ export async function extractTurnMemories(
     // stored nothing and there was no way to tell whether the model returned [] or a filter dropped
     // it. The raw answer is logged so the next miss is read, not guessed.
     console.log(JSON.stringify({ fn: "memory_judgement", said: raw.slice(0, 400) }));
-    const parsed = parseMemories(raw)
+    // The floors come before anything else: noise, a reminder he asked for, and one row that holds
+    // two facts. Measured on 16 Dec, one row in three was one of the first two.
+    const judged = parseMemories(raw)
+      .filter((memory) => !isNoise(memory.content))
+      .filter((memory) => !isTheReminderItself(memory.content, message))
+      .flatMap((memory) => {
+        const pieces = splitIntoFacts(memory.content);
+        if (pieces.length < 2) return [memory];
+        return pieces.map((content) => ({
+          ...memory,
+          content,
+          key: factKey(`${memory.subject ?? ""} ${content}`),
+        }));
+      });
+    const inHisLanguage = judged.filter((memory) => speaksHisLanguage(memory.content, message));
+    const droppedByTheNet = judged.length - inHisLanguage.length;
+    if (droppedByTheNet > 0) {
+      // The count, so the net stays a measurement instead of quietly becoming the mechanism.
+      console.log(JSON.stringify({ fn: "memory_judgement", net: "language", dropped: droppedByTheNet }));
+    }
+    const parsed = inHisLanguage
       .filter((memory) => anchoredIn(message, memory.content))
       .filter((memory) => !restatesTheTurn(message, memory.content))
       .filter((memory) => !cameFromTheBlock(input.knownText, memory.content));
