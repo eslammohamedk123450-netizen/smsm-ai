@@ -1136,6 +1136,7 @@ export function createHandler(
             text: documentText.slice(0, DOCUMENT_ENVELOPE_LIMIT),
             reason: documentText ? null : described.reason ?? null,
             documentId,
+            fileId: attachment.fileId,
             truncated: documentTruncated,
             bytes: attachment.fileSize,
             // The extractor marks every page it reads, so the count is the file's own, not a guess.

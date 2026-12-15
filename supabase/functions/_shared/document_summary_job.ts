@@ -46,6 +46,11 @@ export interface DocumentSummaryDeps {
   saveProgress: (progress: DocumentSummaryProgress) => Promise<void>;
   /** The second message, delivered once by the caller's claim. */
   deliver: (text: string) => Promise<{ delivered: boolean; messageId?: string | null; reason?: string }>;
+  /**
+   * The file itself, opened for page reads. Present when the conversation carries a file id: then the
+   * job reads the whole book, not only the part the turn could carry.
+   */
+  pages?: PageSource | null;
   log?: (event: Record<string, unknown>) => void;
 }
 
@@ -56,6 +61,15 @@ export interface DocumentSummaryRun {
   partsTotal: number;
   messageId?: string | null;
   reason?: string;
+}
+
+/** How many pages one batch carries. One call per batch, so a book is a loop, not one context. */
+export const PAGES_PER_BATCH = 40;
+
+/** A book read page by page, so the job can read what the turn did not. */
+export interface PageSource {
+  totalPages: number;
+  readPages(from: number, to: number): Promise<{ text: string; pages: number[] } | null>;
 }
 
 /** How long the rolling summary may get. A summary that grows like the book is the book. */
@@ -100,6 +114,23 @@ export function partialSummaryText(summary: string, partsDone: number, partsTota
   return `${done}\n\n(وقفت عند الجزء ${partsDone} من ${partsTotal}. لو تحب أكمل من هنا، قوللي.)`;
 }
 
+/**
+ * What the summary covers, said plainly and at the end of it.
+ *
+ * A summary of the first two hundred pages of a five-hundred-page book is not a summary of the book,
+ * and it must not read like one. When every page was read, it says so; when something could not be
+ * read, it names the pages that are missing.
+ */
+export function coverageLine(input: { totalPages: number; coveredThrough: number; missing?: number[] }): string {
+  const total = Number(input.totalPages ?? 0);
+  if (total <= 0) return "";
+  const through = Math.max(0, Number(input.coveredThrough ?? 0));
+  const missing = (input.missing ?? []).filter((page) => Number.isFinite(page));
+  if (through >= total && missing.length === 0) return `(الملخص ده بيغطي الكتاب كله — ${total} صفحة.)`;
+  const gaps = missing.length > 0 ? ` — الصفحات ${missing.slice(0, 5).join("، ")}${missing.length > 5 ? " وغيرها" : ""} مش مقروءة` : "";
+  return `(الملخص ده بيغطي من صفحة 1 لصفحة ${through} من ${total}${gaps}.)`;
+}
+
 /** Nothing to summarise: the file is not this account's, or it was not kept. */
 export const NO_DOCUMENT_SENTENCE = "الملف ده مش موجود عندي دلوقتي، فمش قادرة ألخصه. ابعتلي الملف تاني وأنا أقراه.";
 
@@ -128,6 +159,65 @@ export async function runDocumentSummaryJob(
     log({ event: "no_document", job_id: job.id, document_id: documentId });
     await deps.finish({ status: "failed", errorCode: "document_not_found", errorMessage: "The document has no parts for this account." });
     return { status: "failed", delivered: spoken.delivered, partsDone: 0, partsTotal: 0, reason: "document_not_found" };
+  }
+
+  // The book itself, when the caller could open the file: the turn read what one message could carry,
+  // and this reads the rest. Every batch is summarised against the summary so far, so nothing depends
+  // on holding the book in one context, and the coverage line says what was actually read.
+  if (deps.pages && deps.pages.totalPages > 0) {
+    const totalPages = deps.pages.totalPages;
+    let coveredThrough = Math.min(startAt, totalPages);
+    const missing: number[] = [];
+    for (let from = coveredThrough + 1; from <= totalPages; from += PAGES_PER_BATCH) {
+      const to = Math.min(totalPages, from + PAGES_PER_BATCH - 1);
+      let batch: { text: string; pages: number[] } | null = null;
+      try {
+        batch = await deps.pages.readPages(from, to);
+      } catch (error) {
+        log({ event: "batch_failed", job_id: job.id, from, to, reason: (error as Error)?.name ?? "error" });
+        batch = null;
+      }
+      if (!batch) {
+        // A range that would not open is named as missing rather than summarised as if it were empty.
+        for (let page = from; page <= to; page++) missing.push(page);
+        coveredThrough = to;
+        await deps.saveProgress({ parts_done: coveredThrough, summary }).catch(() => {});
+        continue;
+      }
+      try {
+        const answer = await deps.complete(
+          nextSummary(summary, { id: `p${from}`, label: `صفحات ${from}-${to}`, text: batch.text }, 1, 1),
+          { maxTokens: PART_MAX_TOKENS },
+        );
+        if (answer.trim()) summary = trimSummary(answer);
+      } catch (error) {
+        log({ event: "batch_summary_failed", job_id: job.id, from, to, reason: (error as Error)?.name ?? "error" });
+        const spoken = await deps.deliver(`${summary}\n\n${coverageLine({ totalPages, coveredThrough: from - 1, missing })}`);
+        await deps.finish({
+          status: "failed",
+          result: { covered_through: from - 1, pages_total: totalPages, summary },
+          errorCode: "batch_summary_failed",
+          errorMessage: `Pages ${from}-${to} were not summarised.`,
+        });
+        return { status: "failed", delivered: spoken.delivered, partsDone: from - 1, partsTotal: totalPages, reason: "batch_summary_failed" };
+      }
+      coveredThrough = to;
+      await deps.saveProgress({ parts_done: coveredThrough, summary }).catch(() => {});
+    }
+    const spoken = await deps.deliver(`${summary}\n\n${coverageLine({ totalPages, coveredThrough, missing })}`);
+    log({ event: "book_answered", job_id: job.id, pages_total: totalPages, covered_through: coveredThrough, missing: missing.length });
+    await deps.finish({
+      status: "completed",
+      result: { covered_through: coveredThrough, pages_total: totalPages, delivered: spoken.delivered, message_id: spoken.messageId ?? null },
+    });
+    return {
+      status: "completed",
+      delivered: spoken.delivered,
+      partsDone: coveredThrough,
+      partsTotal: totalPages,
+      messageId: spoken.messageId ?? null,
+      reason: spoken.reason,
+    };
   }
 
   let done = Math.min(startAt, parts.length);
@@ -205,6 +295,55 @@ export async function documentIdForConversation(
       .limit(limit);
     if (error || !Array.isArray(data)) return null;
     return recentDocumentId(data.map((row: { content?: unknown }) => String(row.content ?? "")).join("\n"));
+  } catch {
+    return null;
+  }
+}
+
+/** The newest Telegram file handle in a conversation, or null. */
+export async function telegramFileIdForConversation(
+  client: any,
+  conversationId: string,
+  limit = 12,
+): Promise<string | null> {
+  if (!conversationId) return null;
+  try {
+    const { data, error } = await client
+      .from("suly_messages")
+      .select("content")
+      .eq("conversation_id", conversationId)
+      .order("created_at", { ascending: false })
+      .limit(limit);
+    if (error || !Array.isArray(data)) return null;
+    const text = data.map((row: { content?: unknown }) => String(row.content ?? "")).join("\n");
+    const ids = [...text.matchAll(/tg-file:([A-Za-z0-9_:-]+)/gu)].map((match) => match[1]);
+    return ids.length > 0 ? ids[ids.length - 1] : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The file's bytes, from Telegram, for the job that reads the pages the turn could not carry. */
+export async function downloadTelegramFile(options: {
+  botToken: string;
+  fileId: string;
+  fetchImpl?: typeof fetch;
+}): Promise<Uint8Array | null> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const base = `https://api.telegram.org/bot${options.botToken}`;
+  try {
+    const info = await fetchImpl(`${base}/getFile`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ file_id: options.fileId }),
+    });
+    if (!info.ok) return null;
+    const payload = await info.json().catch(() => ({}));
+    const path = payload?.result?.file_path;
+    if (typeof path !== "string" || !path) return null;
+    const file = await fetchImpl(`${base}/file/bot${options.botToken}/${path}`);
+    if (!file.ok) return null;
+    return new Uint8Array(await file.arrayBuffer());
   } catch {
     return null;
   }

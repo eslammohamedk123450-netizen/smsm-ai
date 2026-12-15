@@ -842,13 +842,13 @@ Deno.test("a text document is read and answered on the direct path, with the rou
   assert(typeof sent === "string", "a file turn sends one string, like the router path reads");
   // A file arriving is not a request to read it: she gets its name, its size and its opening lines.
   assertIncludes(sent, "notes.md");
-  // Three samples from across the file: near the start, the middle, near the end.
-  assertIncludes(sent, "[من الأول: سطر رقم 2 ");
-  assertIncludes(sent, "[من النص: سطر رقم 7 ");
-  assertIncludes(sent, "[من الآخر: سطر رقم 11 ");
+  // Notes for her, marked as notes: the samples are from across the file and are not for him to read.
+  assertIncludes(sent, "مش للعرض");
+  assertIncludes(sent, "من الأول");
+  assertIncludes(sent, "تحب تلخصه ولا نذاكر منه");
   // Not the file itself.
   assertNotIncludes(sent, "سطر رقم 12 ");
-  // A text file has no pages, so the line does not claim any.
+  // A text file has no pages, so the notes do not claim any.
   assertNotIncludes(sent, "صفحة");
   assertNotIncludes(sent, "<<solina-file");
   // And the whole of it is kept under a handle a later job can read.

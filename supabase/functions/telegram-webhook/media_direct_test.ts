@@ -69,19 +69,21 @@ Deno.test("a file arrives as its name, its size and three samples from across it
   assert(typeof content === "string");
   // His words, then the facts.
   assert(content.startsWith("الملف ده"), content);
+  assert(content.includes("مش للعرض"), content);
   assert(content.includes("كتاب إدارة الأعمال.pdf"), content);
-  assert(content.includes("312 صفحة"), content);
-  // Three samples from across the file, not three lines from the front.
-  assert(content.includes("[من الأول:"), content);
-  assert(content.includes("[من النص:"), content);
-  assert(content.includes("[من الآخر:"), content);
+  assert(content.includes("عدد الصفحات: 312"), content);
+  // Three samples from across the file, inside the notes and never on their own as a report. This
+  // turn passes no page samples, so the lines come from the text itself.
+  assert(content.includes("من الأول:"), content);
+  assert(content.includes("من النص:"), content);
+  assert(content.includes("من الآخر:"), content);
   // From near the start, the middle and the end: three different places in the file.
   assert(content.includes("سطر رقم 3 "), content);
   assert(content.includes("سطر رقم 21 "), content);
   assert(content.includes("سطر رقم 37 "), content);
   // Tight cap on each sample, and never the whole file.
-  for (const sample of content.split("\n").filter((line) => line.startsWith("[من"))) {
-    assert(sample.length < 140, sample);
+  for (const sample of content.split("\n").filter((line) => line.startsWith("من"))) {
+    assert(sample.length < 160, sample);
   }
   assert(!content.includes("<<solina-file"));
   assert(content.includes("solina-doc:doc-9"));
@@ -153,13 +155,17 @@ Deno.test("the opening carries the file's own page count and three places in it"
     ],
   });
   // The file's own count, never the number of pages that were read.
-  assert(line.includes("312 صفحة"), line);
+  assert(line.includes("عدد الصفحات: 312"), line);
   // A partial read says it is partial, and says of what.
   assert(line.includes("اتقرأ 220 منها"), line);
-  // Three different places, each with its page.
-  assert(line.includes("من الأول — صفحة 1"), line);
-  assert(line.includes("من النص — صفحة 156"), line);
-  assert(line.includes("من الآخر — صفحة 312"), line);
+  // Three different places, each with its page - inside the notes, not in what he reads.
+  assert(line.includes("من الأول (صفحة 1)"), line);
+  assert(line.includes("من النص (صفحة 156)"), line);
+  assert(line.includes("من الآخر (صفحة 312)"), line);
+  // The notes are marked as notes, and she is told what to say and what not to show.
+  assert(line.includes("مش للعرض"), line);
+  assert(line.includes("متعرضيش الملاحظات"), line);
+  assert(line.includes("تحب تلخصه ولا نذاكر منه"), line);
   // And a three-hundred-page book can never be described as forty pages.
   const whole = documentOpeningLine({
     name: "كتاب.pdf",
@@ -169,6 +175,6 @@ Deno.test("the opening carries the file's own page count and three places in it"
     pagesRead: 312,
     samples: [{ page: 1, text: "بداية" }],
   });
-  assert(!whole.includes("40 صفحة"), whole);
-  assert(whole.includes("312 صفحة"), whole);
+  assert(!whole.includes("عدد الصفحات: 40"), whole);
+  assert(whole.includes("عدد الصفحات: 312"), whole);
 });

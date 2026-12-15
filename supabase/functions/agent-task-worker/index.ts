@@ -5,7 +5,14 @@ import { claimAgentTasks, finishAgentTask } from "../_shared/agent_task_queue.ts
 import { readBrainTaskPayload } from "../_shared/brain_task_payload.ts";
 import { settleTerminalAgentTaskUsage, type AgentSettlementClient, type TerminalAgentTaskStatus } from "../_shared/agent_usage_settlement.ts";
 import { runChatWorkJob, speakUnspokenFailures } from "../_shared/chat_work_job.ts";
-import { documentIdForConversation, providerComplete, runDocumentSummaryJob } from "../_shared/document_summary_job.ts";
+import {
+  documentIdForConversation,
+  downloadTelegramFile,
+  providerComplete,
+  runDocumentSummaryJob,
+  telegramFileIdForConversation,
+} from "../_shared/document_summary_job.ts";
+import { openPdfPages } from "../_shared/media_content.ts";
 import { deliverWorkAnswer, type ChatWorkClient } from "../_shared/chat_work.ts";
 import { deliverMessage } from "../_shared/telegram_delivery.ts";
 
@@ -70,6 +77,15 @@ async function processOne(url: string, serviceKey: string, userId: string, userJ
     const conversationId = typeof payload.conversation_id === "string" ? payload.conversation_id : null;
     const botToken = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? null;
     const log = (event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "agent-task-worker", ...event }));
+    // The whole book, not only the part the turn could carry: the file handle in the conversation
+    // lets the job open the file and read the pages the turn never saw.
+    const fileId = await telegramFileIdForConversation(admin, conversationId ?? "");
+    const pages = fileId && botToken
+      ? await downloadTelegramFile({ botToken, fileId, fetchImpl: fetch })
+        .then((bytes) => (bytes ? openPdfPages(bytes) : null))
+        .catch(() => null)
+      : null;
+    if (fileId && !pages) log({ event: "file_not_opened", job_id: job.id, file_id: fileId });
     await runDocumentSummaryJob({
       client: admin,
       complete: await providerComplete({
@@ -100,6 +116,7 @@ async function processOne(url: string, serviceKey: string, userId: string, userJ
           },
           { userId: job.user_id, conversationId, jobId: job.id, text },
         ),
+      pages,
       log,
     }, {
       id: job.id,

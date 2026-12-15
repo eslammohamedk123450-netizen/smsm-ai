@@ -181,3 +181,95 @@ Deno.test("the handle comes from the conversation, newest first", async () => {
   };
   assertEquals(await documentIdForConversation(empty as never, "c1"), null);
 });
+
+Deno.test("the job reads the whole book itself, batch by batch, and says what it covered", async () => {
+  const { PAGES_PER_BATCH, coverageLine } = await import("./document_summary_job.ts");
+  assertEquals(PAGES_PER_BATCH, 40);
+  const read: string[] = [];
+  const calls: string[] = [];
+  const delivered: string[] = [];
+  const h = harness();
+  const deps = {
+    ...h.deps,
+    // A 100-page book: three batches, and the turn's own read is irrelevant to the coverage.
+    pages: {
+      totalPages: 100,
+      readPages: (from: number, to: number) => {
+        read.push(`${from}-${to}`);
+        return Promise.resolve({ text: `نص الصفحات ${from} إلى ${to}`, pages: [from, to] });
+      },
+    },
+    complete: (messages: { role: string; content: string }[]) => {
+      calls.push(messages[1].content);
+      return Promise.resolve(`ملخص ${calls.length}`);
+    },
+    deliver: (text: string) => {
+      delivered.push(text);
+      return Promise.resolve({ delivered: true, messageId: "m2" });
+    },
+  };
+  const run = await runDocumentSummaryJob(deps as never, h.job as never);
+  assertEquals(run.status, "completed");
+  assertEquals(read, ["1-40", "41-80", "81-100"]);
+  // Each batch carries the summary before it, so the last call knows the first ninety pages.
+  assert(calls[1].includes("ملخص 1"));
+  assert(calls[2].includes("ملخص 2"));
+  // The second message says the whole book was covered, because it was.
+  assert(delivered[0].includes("بيغطي الكتاب كله — 100 صفحة"), delivered[0]);
+  assertEquals(run.partsDone, 100);
+});
+
+Deno.test("a range that will not open is named as missing, never summarised as empty", async () => {
+  const delivered: string[] = [];
+  const h = harness();
+  const deps = {
+    ...h.deps,
+    pages: {
+      totalPages: 100,
+      readPages: (from: number) => from === 41 ? Promise.resolve(null) : Promise.resolve({ text: "نص", pages: [from] }),
+    },
+    deliver: (text: string) => {
+      delivered.push(text);
+      return Promise.resolve({ delivered: true, messageId: "m3" });
+    },
+  };
+  const run = await runDocumentSummaryJob(deps as never, h.job as never);
+  assertEquals(run.status, "completed");
+  // It still finished the rest, and the coverage names the gap rather than pretending it was read.
+  assert(delivered[0].includes("من صفحة 1 لصفحة 100"), delivered[0]);
+  assert(delivered[0].includes("41"), delivered[0]);
+  assert(delivered[0].includes("مش مقروءة"), delivered[0]);
+});
+
+Deno.test("the coverage sentence never presents a partial read as the book", async () => {
+  const { coverageLine } = await import("./document_summary_job.ts");
+  assertEquals(coverageLine({ totalPages: 312, coveredThrough: 312 }), "(الملخص ده بيغطي الكتاب كله — 312 صفحة.)");
+  assert(coverageLine({ totalPages: 312, coveredThrough: 220 }).includes("من صفحة 1 لصفحة 220 من 312"));
+  assert(coverageLine({ totalPages: 0, coveredThrough: 0 }) === "");
+});
+
+Deno.test("the file handle comes from the conversation, so the job can read the whole file", async () => {
+  const { telegramFileIdForConversation } = await import("./document_summary_job.ts");
+  const rows = [
+    { content: "أيوه لخصه" },
+    { content: "[ملف: كتاب.pdf — 312 صفحة — solina-doc:11111111-1111-4111-8111-111111111111 — tg-file:BAACAgQAAxU]" },
+  ];
+  const client = {
+    from: () => ({
+      select: () => ({
+        eq: () => ({
+          order: () => ({ limit: () => Promise.resolve({ data: rows, error: null }) }),
+        }),
+      }),
+    }),
+  };
+  assertEquals(await telegramFileIdForConversation(client as never, "c1"), "BAACAgQAAxU");
+  const none = {
+    from: () => ({
+      select: () => ({
+        eq: () => ({ order: () => ({ limit: () => Promise.resolve({ data: [{ content: "ازيك" }], error: null }) }) }),
+      }),
+    }),
+  };
+  assertEquals(await telegramFileIdForConversation(none as never, "c1"), null);
+});

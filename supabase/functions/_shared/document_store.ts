@@ -133,12 +133,12 @@ export function documentFactLine(name: string, reason?: string | null): string {
 }
 
 /**
- * What the model is given about a file on the turn it arrives.
+ * What the model is given about a file on the turn it arrives: notes, not a receipt.
  *
- * Not the file. Its name, how big it is, three short samples - one from near the start, one from the
- * middle, one from near the end - and the handle a later job uses to read the whole thing. The front
- * of a book is a title page and an introduction, so three lines from the front say nothing about what
- * the book is; three lines from across it do. A file arriving is not a request to read all of it.
+ * Not the file, and not a report for him to read either. She gets the name, the page count, what the
+ * read covered, and three samples from the start, the middle and the end - the mechanics she needs to
+ * know what the book is about. What she says is her own: the name, the page count, one line about the
+ * subject, and a question with an offer. The notes are the inside of the turn, never the outside.
  */
 export function documentOpeningLine(input: {
   name: string;
@@ -150,45 +150,48 @@ export function documentOpeningLine(input: {
   /** One sample per position, read on their own, each with the page it came from. */
   samples?: ReadonlyArray<{ page: number; text: string }>;
   documentId?: string | null;
+  /** The Telegram file id, so the job that follows can read the whole file rather than the turn's part. */
+  fileId?: string | null;
   /** True when only the front of the file was kept, so the facts say so instead of pretending. */
   truncated?: boolean;
 }): string {
   const name = String(input.name ?? "ملف").trim() || "ملف";
-  // A PDF has pages and a text file does not. Saying "0 صفحة" for a text file would be a small lie,
-  // so the count is left out when there is none, and the characters carry the size instead.
-  //
-  // A count that is partial says it is partial, and says of what: the file's own page count is the
-  // number in front, and the read is named when it stopped short. A three-hundred-page book is never
-  // described as forty pages, and a half-read book is never described as read.
   const pages = Number(input.pages ?? 0);
   const read = Number(input.pagesRead ?? 0);
-  const size = pages > 0
-    ? read > 0 && read < pages
-      ? `${pages} صفحة — اتقرأ ${read} منها — ${input.chars} حرف`
-      : `${pages} صفحة — ${input.chars} حرف`
-    : `${input.chars} حرف`;
   const handle = input.documentId ? ` — solina-doc:${input.documentId}` : "";
-  // A file too long to keep whole is a fact she needs, so she can say it rather than summarise the
-  // front and call it the book.
+  const file = input.fileId && input.documentId ? ` — tg-file:${input.fileId}` : "";
   const cut = input.truncated ? " — الملف أطول من اللي أقدر أقراه كله، فالمتاح منه الجزء الأول بس" : "";
+
+  const notes: string[] = ["[ملاحظات داخلية عن الملف اللي وصل — مش للعرض]"];
+  notes.push(`الاسم: ${name}${handle}${file}${cut}`);
+  if (pages > 0) {
+    notes.push(`عدد الصفحات: ${pages}${read > 0 && read < pages ? ` (اتقرأ ${read} منها)` : ""}`);
+  } else {
+    notes.push(`الحجم: ${input.chars} حرف`);
+  }
+
   const given = (input.samples ?? []).filter((sample) => String(sample.text ?? "").trim().length > 0);
-  const shown = given.length > 0
-    ? given
-      .map((sample, index) => {
-        const where = index === 0 ? "من الأول" : index === given.length - 1 ? "من الآخر" : "من النص";
-        return `\n[${where} — صفحة ${sample.page}: ${String(sample.text).trim().slice(0, SAMPLE_CHARS)}]`;
-      })
-      .join("")
-    : (() => {
-      const samples = sampleLines(input.text);
-      return samples.length > 0
-        ? `\n[من الأول: ${samples[0]}]\n[من النص: ${samples[1] ?? samples[0]}]\n[من الآخر: ${samples[2] ?? samples[0]}]`
-        : "";
-    })();
-  return `[ملف: ${name} — ${size}${handle}${cut}]${shown}`;
+  if (given.length > 0) {
+    given.forEach((sample, index) => {
+      const where = index === 0 ? "من الأول" : index === given.length - 1 ? "من الآخر" : "من النص";
+      notes.push(`${where} (صفحة ${sample.page}): ${String(sample.text).trim().slice(0, SAMPLE_CHARS)}`);
+    });
+  } else {
+    const samples = sampleLines(input.text);
+    if (samples.length > 0) {
+      notes.push(`من الأول: ${samples[0]}`);
+      notes.push(`من النص: ${samples[1] ?? samples[0]}`);
+      notes.push(`من الآخر: ${samples[2] ?? samples[0]}`);
+    }
+  }
+  notes.push("[آخر الملاحظات]");
+  notes.push(
+    "استخدمي الملاحظات دي بس عشان تعرفي الملف عن إيه. قوللي له اسم الملف وعدد صفحاته، وسطر واحد عن موضوعه، واسأليه تحب تلخصه ولا نذاكر منه. متعرضيش الملاحظات دي ولا سطورها ولا أرقامها.",
+  );
+  return notes.join("\n");
 }
 
-/** The most one sample may say. Three samples are a sense of the book, not a page of it. */
+/** The most one sample may say. A sample is a sense of the book, not a page of it. */
 export const SAMPLE_CHARS = 90;
 
 /**

@@ -176,6 +176,7 @@ export function userContentFor(input: AgentInput): string | MinimalChatPart[] {
         pagesRead: input.media.pagesRead ?? null,
         samples: input.media.samples ?? [],
         documentId: input.media.documentId ?? null,
+        fileId: input.media.fileId ?? null,
         truncated: input.media.truncated === true,
       });
       return words ? `${words}\n\n${opening}` : opening;

@@ -242,3 +242,51 @@ export async function extractPdfDocument(
     await document?.destroy().catch(() => undefined);
   }
 }
+
+export interface PdfPageSource {
+  /** The file's own page count. */
+  totalPages: number;
+  /** Reads a range of pages, in order. Null when the range is empty or nothing could be read. */
+  readPages(from: number, to: number): Promise<{ text: string; pages: number[] } | null>;
+}
+
+/**
+ * A PDF opened once, readable page range by page range.
+ *
+ * The turn reads what it can and stops; the job that follows reads the rest from the same file, so a
+ * book is not defined by how much of it one message could carry. The ranges are inclusive and one
+ * based, the way the page numbers in the file are.
+ */
+export async function openPdfPages(bytes: Uint8Array): Promise<PdfPageSource> {
+  const task = getDocument({ data: bytes, useSystemFonts: false, isEvalSupported: false, disableFontFace: true, verbosity: 0 });
+  const document: any = await task.promise;
+  const totalPages = Number(document.numPages ?? 0);
+  return {
+    totalPages,
+    async readPages(from: number, to: number) {
+      const start = Math.max(1, Math.min(from, totalPages));
+      const end = Math.max(start, Math.min(to, totalPages));
+      const chunks: string[] = [];
+      const pages: number[] = [];
+      for (let pageNumber = start; pageNumber <= end; pageNumber++) {
+        try {
+          const page = await document.getPage(pageNumber);
+          const content = await page.getTextContent();
+          const pageText = content.items
+            .map((item: { str?: string }) => item.str ?? "")
+            .filter(Boolean)
+            .join(" ")
+            .replace(/\s+/g, " ")
+            .trim();
+          if (!pageText) continue;
+          chunks.push(`[صفحة ${pageNumber}]\n${pageText}`);
+          pages.push(pageNumber);
+        } catch {
+          // One page that will not open is one page missing, named by its absence in the coverage.
+        }
+      }
+      if (chunks.length === 0) return null;
+      return { text: chunks.join("\n\n"), pages };
+    },
+  };
+}

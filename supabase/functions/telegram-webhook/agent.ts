@@ -106,6 +106,8 @@ export type AgentMedia =
     pagesRead?: number | null;
     /** One sample per position in the file, each with the page it came from. */
     samples?: ReadonlyArray<{ page: number; text: string }>;
+    /** The Telegram file id, so the summary job can read the whole file. */
+    fileId?: string | null;
   };
 
 export interface AgentInput {
