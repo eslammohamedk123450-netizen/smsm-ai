@@ -1572,6 +1572,16 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   const turnSurface = surfaceFromRequest(req);
   const requestedConnector = executionMode === "agent" && !internalBrainCall ? retireOwnAppConnector(detectedConnectorRequest) : null;
   const requestedMultiReadToolkits = executionMode === "agent" && !internalBrainCall ? retireOwnAppToolkits(detectedMultiReadToolkits) : null;
+  // Which apps this account actually has, read once. This is the fact the connector tools are offered
+  // from now, instead of five word matchers that decided the app, the direction, the multi-read, the
+  // carry-over from the previous turn and the count before any model read the sentence.
+  const accountConnection = executionMode === "agent" && !internalBrainCall
+    ? await readConnectionState(supabase, user.id)
+    : null;
+  const connectorView: ConnectorSurface = connectorSurface([
+    ...(accountConnection?.gmail?.connected === true ? ["gmail"] : []),
+    ...(accountConnection?.googledrive?.connected === true ? ["googledrive"] : []),
+  ]);
   // Calendar is reached through its named skills, never through the natural-language connector
   // path, so it is excluded from the connector capabilities here. Its own capability is added
   // below only when a model actually declares one.
@@ -3823,9 +3833,13 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     }
     const dbTools: AgentTool[] = await getAgentToolsFromDatabase(supabase, {
       "connected_app.status": true,
-      "connected_app.read": !multiConnectorRequest && connectorRequest?.intent === "read" && connectorVerdict?.offer !== false,
-      "connected_app.read_multiple": !multiConnectorRequest && Boolean(requestedMultiReadToolkits),
-      "connected_app.write": !multiConnectorRequest && connectorRequest?.intent === "write" && connectorVerdict?.offer !== false,
+      // Offered from the account's own connections, not from the words in the message. Read or write
+      // is the tool's own name now, more than one app is read_multiple, and the count is a field, so
+      // none of the three needs the sentence to be phrased the way a list expects. The gate still
+      // subtracts: a destructive request it refuses keeps its tool off the surface.
+      "connected_app.read": connectorView.read && connectorVerdict?.offer !== false,
+      "connected_app.read_multiple": connectorView.readMultiple,
+      "connected_app.write": connectorView.write && connectorVerdict?.offer !== false,
       "web.search": profileAllowsWebSearch,
     });
     // The surface the planner sees is the database rows PLUS the skills the executor can run for this
@@ -3833,6 +3847,14 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     // tool to call: the model wrote the article in prose and the turn ended as "no tool ran" with the
     // steps panel showing a failed step. agent/skill_tools.ts owns which skills may be offered, and
     // it offers only free ones.
+    // The model chooses the app now, so the three connector tools say which apps this account has.
+    // Without it a model reads "connected_app.read" and guesses, which is the same failure as the word
+    // list in another place.
+    for (const tool of dbTools) {
+      if (tool.name === "connected_app.read" || tool.name === "connected_app.read_multiple" || tool.name === "connected_app.write") {
+        tool.description = `${tool.description} ${connectorToolNote(connectorView)}`.trim();
+      }
+    }
     const plannerSkills = plannerSkillTools(latestUserMessage);
     const agentTools: AgentTool[] = [
       ...dbTools.filter((tool) => !plannerSkills.some((skill) => skill.name === tool.name)),
@@ -4139,23 +4161,11 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
       let plannerFailureDetail: string | null = null;
       if (multiConnectorRequest) return { action: "respond" as const, answer: operationalReply! };
       if (operationalReply) return { action: "respond" as const, answer: operationalReply };
-      if (step === 0 && requestedMultiReadToolkits) {
-        return { action: "tool" as const, tool: "connected_app.read_multiple", input: { toolkits: requestedMultiReadToolkits } };
-      }
-      if (step === 0 && connectorRequest?.intent === "read") {
-        return { action: "tool" as const, tool: "connected_app.read", input: { toolkit: connectorRequest.toolkit } };
-      }
-      if (step === 0 && connectorRequest?.intent === "write" && !connectorApprovalPreview) {
-        return { action: "tool" as const, tool: "connected_app.write", input: { toolkit: connectorRequest.toolkit } };
-      }
-      if (step === 0 && connectorRequest?.intent === "write" && connectorApprovalPreview) {
-        // Execute exactly the payload the preview showed; the gate and the write path re-check it.
-        return {
-          action: "tool" as const,
-          tool: "connected_app.write",
-          input: { toolkit: connectorRequest.toolkit, ...connectorApprovalPreview.payload },
-        };
-      }
+      // No connector step is forced at step 0 any more. The app, the direction, the multi-read and the
+      // count used to be decided here, from the sentence's words, before the planner was asked: the
+      // turn never made a decision, it executed a match. The tools carry all four now (read and write
+      // are two names, read_multiple is a third, the count is a field), and the executor checks the
+      // app against the account's own connections.
       // Nothing is forced at step 0 any more. A search used to be the turn's first step, decided from
       // the sentence's words before the planner was asked, and the query was the whole sentence. Both
       // are the model's now: it reads the sentence, chooses web.search when the answer depends on the
@@ -4628,14 +4638,15 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         };
       }
       if (tool === "connected_app.read_multiple") {
-        const requested = requestedMultiReadToolkits ?? [];
-        const inputToolkits = Array.isArray(input.toolkits) ? input.toolkits.map(parseComposioToolkit) : [];
-        const inputMatches = inputToolkits.length === requested.length
-          && inputToolkits.every((toolkit, index) => toolkit === requested[index]);
-        if (requested.length < 2 || requested.length > 3 || !inputMatches) {
-          operationalReply = "لم أنفذ القراءة متعددة الخدمات لأن قائمة الخدمات لم تطابق الخدمات التي ذكرتها في الطلب.";
-          return { status: "rejected", reason: "multi_read_toolkit_mismatch" };
+        // The apps are the call's, and the check is against the account: two at least, three at most,
+        // and every one of them connected. It used to be a comparison against the apps the words had
+        // named, which made a correct call fail whenever the words had named none.
+        const multiCall = connectorCallToolkits(input, connectorView, { multiple: true });
+        if (!multiCall.ok) {
+          operationalReply = multiCall.reply;
+          return { status: "rejected", reason: `connector_${multiCall.reason}` };
         }
+        const requested = multiCall.toolkits;
         try {
           const apiKey = await readComposioApiKey(supabase);
           const sources: Array<Record<string, unknown>> = [];
@@ -4677,18 +4688,23 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         }
       }
       if (tool === "connected_app.read" || tool === "connected_app.write") {
+        // The direction is the tool's name and the app is the call's argument. What the executor
+        // enforces is the one thing a model's choice still needs: the app must be one this account
+        // has. It used to require the app to equal the app the words had named, which refused every
+        // correct call the word list had missed.
         const expectedIntent = tool === "connected_app.read" ? "read" : "write";
-        const toolkit = parseComposioToolkit(input.toolkit);
+        const singleCall = connectorCallToolkits(input, connectorView);
+        if (!singleCall.ok) {
+          operationalReply = singleCall.reply;
+          return { status: "rejected", reason: `connector_${singleCall.reason}` };
+        }
+        const toolkit = singleCall.toolkits[0];
         // GitHub is our own app. The vendor holds no GitHub account for anyone, so this path can
         // only answer "not connected" about a connection that exists, and hand out a connect link
         // for an app the person already installed. No reply is set: the planner sees the rejection
         // and reaches for a github skill, which runs on the token we stored for our own app.
         if (toolkit && isOwnAppToolkit(toolkit)) {
           return { status: "rejected", reason: "own_app_is_not_a_vendor_connector" };
-        }
-        if (!connectorRequest || connectorRequest.intent !== expectedIntent || toolkit !== connectorRequest.toolkit) {
-          operationalReply = "لم أنفذ الإجراء: طلب الأداة لا يطابق الخدمة ونوع العملية المحددين في رسالة المستخدم.";
-          return { status: "rejected", reason: "request_tool_mismatch" };
         }
         try {
           const apiKey = await readComposioApiKey(supabase);
@@ -7186,6 +7202,7 @@ import { connectorReadLanded, sameServiceReadTool } from "./read_landed.ts";
 import { readConnectionState } from "./connection_state.ts";
 import { connectionBlock } from "./connection_context.ts";
 import { isOwnAppToolkit, retireOwnAppConnector, retireOwnAppToolkits } from "./connector_retirement.ts";
+import { connectorCallToolkits, connectorSurface, connectorToolNote, type ConnectorSurface } from "./agent/connector_surface.ts";
 import { productChoices } from "./agent/product_choices.ts";
 import { guardFileClaims, guardPictureClaims, hasSandboxLink, isArabic, removeSandboxLinks, type RealFile } from "./file_delivery.ts";
 import { guardAvailabilityClaims } from "./availability_claim.ts";
