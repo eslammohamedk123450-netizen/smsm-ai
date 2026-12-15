@@ -9,6 +9,8 @@ import { assertEquals, assert } from "jsr:@std/assert@1";
 import {
   buildAccountMemoryBlock,
   distillTurnMemory,
+  instructsHer,
+  restatesTheTurn,
   memoryKeyFor,
   readAccountMemory,
   rememberAccountMemory,
@@ -591,4 +593,15 @@ Deno.test("our voice marker never reaches a memory row", () => {
   assert(distilled, "what he said is still worth keeping");
   assert(!distilled.content.includes("رسالة صوتية"), distilled.content);
   assert(distilled.content.includes("طنطة"), distilled.content);
+});
+
+Deno.test("an instruction to her is not a fact about him", () => {
+  // His account, 13 Dec, caught by hand on 15 Dec: «انا حدتلك صلاحيه مستودع اسمه سولي بلس شوفي كده»
+  // was stored as a fact about him, and she would have read it back as one.
+  const told = "انا حدتلك صلاحيه مستودع اسمه سولي بلس شوفي كده";
+  assert(instructsHer(told), "a message that tells her to look is an instruction");
+  assertEquals(distillTurnMemory({ request: told, answer: "تمام" }), null);
+  assertEquals(restatesTheTurn(told, told), true);
+  // And the door that stays open: a statement about him still writes a fact.
+  assert(distillTurnMemory({ request: "أنا ساكن في طنطا", answer: "تمام" }));
 });

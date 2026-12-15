@@ -27,7 +27,7 @@
  */
 
 import { buildMemoryBlock, readMemoryContext } from "../_shared/memory_scopes.ts";
-import { rememberAccountMemory, rememberTurn, restatesTheQuestion } from "../_shared/account_memory.ts";
+import { rememberAccountMemory, rememberTurn, restatesTheTurn } from "../_shared/account_memory.ts";
 import type { FetchLike } from "./telegram_api.ts";
 
 export interface MemoryRpcResult {
@@ -238,6 +238,7 @@ export interface ExtractedMemory {
 /** The one instruction the extraction call carries. Not her prompt: a separate, internal question. */
 export const MEMORY_EXTRACTION_SYSTEM = `اقري رسالة صاحب الحساب وردّ سولينا عليها، واكتبي الحاجات اللي تخصه هو وتستاهل تفتكريها في محادثة تانية: حقيقة عنه، تفضيل، خطة، شخص مهم، تاريخ، همّ أو قلق، حاجة بيكرهها.
 مش كل دور فيه حاجة تستاهل: التحية، والسؤال اللي مالهوش حاجة عنه، والأمر اللي مفيهوش كلام عنه، دول بياخدوا [] وخلاص.
+ولو رسالته أمر أو طلب منك تعملي حاجة - زي «شوفي كده» أو «ابعتيللي» - ده مش حقيقة عنه، متكتبيش منه حاجة عن صاحب الحساب.
 ولو رسالته سؤال ومفيش جوّاه حاجة عن نفسه - زي «أنا ساكن فين؟» وهو لسه مقالش مكانه - سيبيها []. إنما لو قال حاجة عن نفسه وهو بيسأل - زي «مش فاكرة إني بحب القهوة السادة؟» - اكتبي الحاجة اللي قالها هو، مش السؤال.
 اكتبي JSON بس، من غير أي كلام تاني، بالشكل ده:
 {"memories":[{"content":"جملة قصيرة بصيغة الغائب عن صاحب الحساب","kind":"fact|preference|event|note","importance":1}]}
@@ -346,7 +347,7 @@ export async function extractTurnMemories(
     const raw = String(payload.choices?.[0]?.message?.content ?? "");
     return parseMemories(raw)
       .filter((memory) => anchoredIn(message, memory.content))
-      .filter((memory) => !restatesTheQuestion(message, memory.content));
+      .filter((memory) => !restatesTheTurn(message, memory.content));
   } catch (error) {
     console.warn("memory_extraction_failed", errorMessage(error));
     return [];

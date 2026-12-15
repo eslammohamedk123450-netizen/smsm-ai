@@ -386,12 +386,32 @@ function bareWords(value: string): string[] {
     .filter((word) => word.length >= 3);
 }
 
-/** True when a memory only repeats the question back, adding nothing he said. */
-export function restatesTheQuestion(message: string, content: string): boolean {
-  if (!QUESTION_SHAPE.test(String(message ?? ""))) return false;
-  const said = new Set(bareWords(message));
+/** Telling her to do something is a request, not a fact about him. */
+export function instructsHer(message: string): boolean {
+  const said = String(message ?? "");
+  return IMPERATIVE_OPENING.test(said) || TALKING_TO_HER.test(said) || PLAY_IT_COMMAND.test(said);
+}
+
+/**
+ * True when a memory only repeats the turn back, adding nothing he said.
+ *
+ * A question and an instruction are the two shapes that look like a statement and are not one:
+ * «أنا ساكن فين» asks where he lives, and «انا حدتلك صلاحيه مستودع … شوفي كده» tells her to go and
+ * look. Three rows of exactly those shapes were caught by hand tonight, one at a time; the rule
+ * lives here so the fourth is prevented rather than found.
+ */
+export function restatesTheTurn(message: string, content: string): boolean {
+  const said = String(message ?? "");
+  const question = QUESTION_SHAPE.test(said);
+  const instruction = instructsHer(said);
+  if (!question && !instruction) return false;
+  // An instruction in front of a fact is still a fact: «اعملي موقع للشركة، أنا بشتغل في شركة سولي»
+  // is the shape most of his real messages have. What is refused is a row that repeats the
+  // instruction itself - «شوفي كده» - because that is a request wearing the clothes of a fact.
+  if (instruction && !instructsHer(content)) return false;
+  const words = new Set(bareWords(said));
   const claimed = bareWords(content);
-  return claimed.length > 0 && claimed.every((word) => said.has(word));
+  return claimed.length > 0 && claimed.every((word) => words.has(word));
 }
 
 export function distillTurnMemory(input: DistillTurnInput): DistilledMemory | null {
@@ -410,13 +430,13 @@ export function distillTurnMemory(input: DistillTurnInput): DistilledMemory | nu
 
   if (EXPLICIT_REMEMBER.test(request)) {
     const content = stripRememberCommand(request);
-    if (content.length >= MIN_CONTENT && !restatesTheQuestion(request, content)) {
+    if (content.length >= MIN_CONTENT && !restatesTheTurn(request, content)) {
       return { content: clean(content, MAX_CONTENT), kind: "fact", importance: 5, title: null };
     }
   }
 
   const direct = statementAboutPerson(request, input.spoken === true);
-  if (direct) return restatesTheQuestion(request, direct.content) ? null : direct;
+  if (direct) return restatesTheTurn(request, direct.content) ? null : direct;
 
   // A message can be a request and a fact at once: «اعملي موقع، أنا بشتغل في شركة سولي». The clause
   // after the comma is the thing that teaches something, and the request in front of it is no reason
@@ -424,7 +444,7 @@ export function distillTurnMemory(input: DistillTurnInput): DistilledMemory | nu
   for (const clause of clausesOf(request)) {
     if (clause === request) continue;
     const fact = statementAboutPerson(clause, input.spoken === true);
-    if (fact && !restatesTheQuestion(request, fact.content)) return fact;
+    if (fact && !restatesTheTurn(request, fact.content)) return fact;
   }
 
   // A request that only restates a command writes nothing. On 15 Dec his ten rows read «طلب منّي:
