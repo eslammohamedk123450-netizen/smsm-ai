@@ -1,4 +1,5 @@
 import { ProviderConfig, HealthCheckResult, StreamResult } from './types.ts';
+import { redactSecrets } from './redact.ts';
 
 export abstract class BaseProvider {
   protected config: ProviderConfig;
@@ -41,6 +42,11 @@ export abstract class BaseProvider {
     try {
       const response = await fetch(url, { ...options, signal: controller.signal });
       return response;
+    } catch (err) {
+      // A transport-level failure (DNS, reset, abort, a proxy) throws with the request URL in the
+      // message, and for a provider that carries its key in the query string that URL is the key.
+      // Redact here, at the source, so no caller can log it, return it in a tool result or say it.
+      throw new Error(redactSecrets(err, this.config.apiKey));
     } finally {
       clearTimeout(timeoutId);
     }

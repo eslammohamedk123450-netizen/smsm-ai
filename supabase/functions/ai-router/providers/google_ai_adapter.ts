@@ -1,5 +1,6 @@
 import { BaseProvider } from '../base_provider.ts';
 import { ProviderConfig, HealthCheckResult, StreamResult } from '../types.ts';
+import { redactSecrets } from '../redact.ts';
 
 export class GoogleAIAdapter extends BaseProvider {
   async chatStream(messages: Array<{ role: string; content: string }>): Promise<StreamResult> {
@@ -29,7 +30,7 @@ export class GoogleAIAdapter extends BaseProvider {
 
     if (!response.ok || !response.body) {
       const errorText = await response.text().catch(() => 'Unknown error');
-      throw new Error(`Google AI API error: ${response.status} ${errorText}`);
+      throw new Error(redactSecrets(`Google AI API error: ${response.status} ${errorText}`, this.config.apiKey));
     }
 
     const stream = response.body.pipeThrough(
@@ -85,7 +86,7 @@ export class GoogleAIAdapter extends BaseProvider {
       );
       return { provider: 'google_ai', model: this.config.model, healthy: true, responseTimeMs: Date.now() - start, error: null };
     } catch (err) {
-      return { provider: 'google_ai', model: this.config.model, healthy: false, responseTimeMs: Date.now() - start, error: err instanceof Error ? err.message : String(err) };
+      return { provider: 'google_ai', model: this.config.model, healthy: false, responseTimeMs: Date.now() - start, error: redactSecrets(err, this.config.apiKey) };
     }
   }
 }
