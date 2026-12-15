@@ -532,6 +532,46 @@ Deno.test("a fact outside the eight categories is stored, and two phrasings are 
   assertEquals(keys[0], keys[1], "the same fear said twice is one row, whatever the value says");
 });
 
+Deno.test("an English command is not a fact about an Arabic-speaking account", async () => {
+  // Measured live on 15 Dec: «فكريني بعد عشر دقايق أشرب مياه» left the row «Set a reminder for the
+  // user in 10 minutes to drink water» - English, and an instruction rather than anything true.
+  const memories = await extractTurnMemories(
+    (() =>
+      Promise.resolve(new Response(JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              memories: [{ content: "Set a reminder for the user in 10 minutes to drink water", kind: "note", importance: 2, about: "him" }],
+            }),
+          },
+        }],
+      }), { status: 200 }))) as unknown as JudgementFetch,
+    "https://provider.example/v1/chat/completions",
+    "key",
+    { message: "فكريني بعد عشر دقايق أشرب مياه", answer: "تمام", model: "m" },
+  );
+  assertEquals(memories.length, 0, `nothing in his memory in another language: ${JSON.stringify(memories)}`);
+});
+
+Deno.test("his language is kept when he speaks it", async () => {
+  const memories = await extractTurnMemories(
+    (() =>
+      Promise.resolve(new Response(JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              memories: [{ content: "بيحب يشرب مياه كتير", kind: "fact", importance: 2, about: "him" }],
+            }),
+          },
+        }],
+      }), { status: 200 }))) as unknown as JudgementFetch,
+    "https://provider.example/v1/chat/completions",
+    "key",
+    { message: "أنا بشرب مياه كتير", answer: "تمام", model: "m" },
+  );
+  assertEquals(memories.length, 1);
+});
+
 Deno.test("a judgement that the provider refused leaves a record instead of vanishing", async () => {
   const failures: { status: number | null; reason: string }[] = [];
   const usages: unknown[] = [];

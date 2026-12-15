@@ -57,9 +57,26 @@ export const MEMORY_EXTRACTION_SYSTEM = `اقري رسالة صاحب الحسا
 اكتبي JSON بس، من غير أي كلام تاني، بالشكل ده:
 {"memories":[{"content":"جملة قصيرة بصيغة الغائب عن صاحب الحساب","kind":"fact|preference|event|note","importance":1,"about":"him","subject":"اللي الحاجة عنه","attribute":"الخاصية"}]}
 حاجة واحدة في سطر واحد: لو نفس الحاجة اتقسمت على أكتر من سطر، اكتبيها مرة واحدة بس.
+واكتبي "content" بلغة كلامه هو: لو رسالته عربي، الجملة عربي، ومتكتبيش جملة إنجليزية في ذاكرة حساب بيتكلم عربي.
 importance من 1 لـ 5: 5 لحاجة عن هويته (اسمه، شغله، سكنه)، و3 لتفضيل أو خطة، و1 لتفصيلة عابرة. أقصى حاجة ٣ عناصر. ولو مفيش حاجة تستاهل، اكتبي {"memories":[]}.`;
 
 const EXTRACTION_MAX_TOKENS = 400;
+
+/** Arabic letters, so a sentence in his language can be told from one in the model's. */
+const ARABIC_LETTER = /[\u0621-\u064A]/;
+
+/**
+ * A fact about an Arabic-speaking account is written in Arabic.
+ *
+ * Measured live on 15 Dec: a turn «فكريني بعد عشر دقايق أشرب مياه» left the row «Set a reminder for
+ * the user in 10 minutes to drink water» - English, and a command rather than anything true about
+ * him. The instruction already says not to store commands; a model that ignores it is not corrected
+ * by the instruction alone, so a memory with no Arabic in it is dropped when the turn was Arabic.
+ */
+function speaksHisLanguage(content: string, message: string): boolean {
+  if (!ARABIC_LETTER.test(String(message ?? ""))) return true;
+  return ARABIC_LETTER.test(String(content ?? ""));
+}
 
 function parseMemories(raw: string): ExtractedMemory[] {
   const text = raw.trim();
@@ -397,6 +414,7 @@ export async function extractTurnMemories(
     // it. The raw answer is logged so the next miss is read, not guessed.
     console.log(JSON.stringify({ fn: "memory_judgement", said: raw.slice(0, 400) }));
     const parsed = parseMemories(raw)
+      .filter((memory) => speaksHisLanguage(memory.content, message))
       .filter((memory) => anchoredIn(message, memory.content))
       .filter((memory) => !restatesTheTurn(message, memory.content))
       .filter((memory) => !cameFromTheBlock(input.knownText, memory.content));
