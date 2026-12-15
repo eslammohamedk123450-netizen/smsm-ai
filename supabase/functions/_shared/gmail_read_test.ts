@@ -70,3 +70,20 @@ Deno.test("the tool is a read, and the boundary refuses it if it ever stops bein
   assertEquals(t.kind, "read");
   assertEquals(t.name, "gmail.read");
 });
+
+// Two live mailboxes must never become a silent pick.
+//
+// Measured live 16 Dec 01:37: exactly one ACTIVE gmail account (eslammohamedk123450@gmail.com), so
+// nothing is wrong today. The defect is latent: the vendor list is ordered updated_at desc, so
+// accounts[0] means "most recently touched", which is not a choice anyone made, and the send path
+// already refuses in this situation. An answer about the wrong mailbox is worse than a question.
+Deno.test("the read refuses rather than guessing between two mailboxes", async () => {
+  const tool = gmailReadTool({
+    read: async () => ({ ok: false, unavailable: "more_than_one_account" }),
+  });
+  const result = await tool.run({ query: "فاتورة النت" }, { userId: "u-1", conversationId: null, surface: null, toolTexts: [] });
+  if (result.ok) throw new Error("two mailboxes must not read");
+  if (result.code !== "more_than_one_account") throw new Error(`expected the refusal code, got ${String(result.code)}`);
+  if (!String(result.sentence ?? "").includes("أكتر من حساب")) throw new Error("the sentence must say there is more than one account");
+  if (String(result.sentence ?? "").includes("مفيش حساب")) throw new Error("it must not claim nothing is connected");
+});

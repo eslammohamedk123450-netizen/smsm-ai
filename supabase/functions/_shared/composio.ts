@@ -743,10 +743,16 @@ export async function runComposioReadOnlyTask(
   toolkit: ComposioToolkitKey,
   naturalLanguageTask: string,
   options: ConnectorReadOptions = {},
-): Promise<{ toolSlug: string; result: unknown } | { unavailable: "not_connected" | "account_not_active" | "no_read_tool" }> {
+): Promise<{ toolSlug: string; result: unknown } | { unavailable: "not_connected" | "account_not_active" | "no_read_tool" | "more_than_one_account" }> {
   refuseRetiredToolkit(toolkit);
   const accounts = await listComposioAccounts(apiKey, userId, toolkit);
-  const activeAccount = accounts.find((account) => isComposioAccountActive(account));
+  const activeAccounts = accounts.filter((account) => isComposioAccountActive(account));
+  // Two live mailboxes and a silent first-row pick is how an answer about the wrong mailbox happens:
+  // the list is ordered updated_at desc, so "first" means "most recently touched", which is not a
+  // choice anyone made. The send path already refuses with more_than_one_gmail_account; the read
+  // refuses for the same reason, because an answer from the wrong mailbox is worse than a question.
+  if (activeAccounts.length > 1) return { unavailable: "more_than_one_account" };
+  const activeAccount = activeAccounts[0];
   // No account at all is "not connected". An account that exists but is not ACTIVE right now - a
   // token refresh in flight, a link just initiated - is a different sentence, and it must not send
   // him to reconnect a mailbox he already has.

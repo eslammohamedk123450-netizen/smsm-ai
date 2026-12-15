@@ -14,7 +14,7 @@ export type GmailReadOutcome =
   | { ok: true; toolSlug: string; result: unknown; observed: number }
   | { ok: false; unavailable: GmailUnavailable };
 
-export type GmailUnavailable = "not_connected" | "account_not_active" | "no_read_tool" | "unreadable";
+export type GmailUnavailable = "not_connected" | "account_not_active" | "no_read_tool" | "unreadable" | "more_than_one_account";
 
 export interface GmailReadDeps {
   read: (input: { userId: string; query: string; limit: number }) => Promise<GmailReadOutcome>;
@@ -33,6 +33,7 @@ export const GMAIL_UNAVAILABLE: Record<GmailUnavailable, string> = {
   account_not_active: "حساب الجيميل مربوط بس مش شغال دلوقتي، فمش قادرة أقرا منه.",
   no_read_tool: "الحساب مربوط بس مفيش أداة قراءة متاحة دلوقتي.",
   unreadable: "حاولت أقرا من الحساب والرد مش مفهوم، فمش هخمّن.",
+  more_than_one_account: "فيه أكتر من حساب جيميل مربوط، ومش هخمّن أنهي واحد تقصد. قولي أنهي حساب أقرا منه.",
 };
 
 export function gmailReadTool(deps: GmailReadDeps): LoopTool {
