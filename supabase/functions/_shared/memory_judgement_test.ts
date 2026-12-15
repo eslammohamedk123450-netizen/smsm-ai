@@ -217,6 +217,59 @@ Deno.test("a fact said in two sentences in one turn is one name row and one city
   assertEquals(writes.filter((write) => write.content.includes("إسكندرية")).length, 1, "one row for the city");
 });
 
+Deno.test("the same fact written by two passes over one turn is one row", async () => {
+  // Measured live at 22:52 on v122/v35: the reply's pass wrote fact:city-الحساب-صاحب «يسكن في طنطا»,
+  // and the queued second pass wrote fact:city-مكانه with the same words thirty seconds later. The
+  // subject was named differently, so the subject check kept the second row alive.
+  const writes: string[] = [];
+  let stored: { content: string }[] = [];
+  const store = {
+    rpc: (name: string, params: Record<string, unknown>) => {
+      if (name === "suly_memory_write") {
+        writes.push(String(params.p_memory_key ?? ""));
+        stored = [...stored, { content: String(params.p_content ?? "") }];
+        return Promise.resolve({ data: "row-1", error: null });
+      }
+      if (name === "suly_account_memory_read") return Promise.resolve({ data: stored, error: null });
+      return Promise.resolve({ data: null, error: null });
+    },
+  };
+  const pass = (subject: string): typeof fetch =>
+    (() =>
+      Promise.resolve(new Response(JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              memories: [{
+                content: "يسكن في طنطا",
+                subject,
+                attribute: "المدينة",
+                kind: "fact",
+                importance: 4,
+                about: "him",
+              }],
+            }),
+          },
+        }],
+      }), { status: 200 }))) as unknown as typeof fetch;
+
+  for (const subject of ["الحساب صاحب", "مكانه"]) {
+    await rememberWhatMatters(store as never, {
+      userId: "u1",
+      message: "أنا ساكن في طنطا",
+      answer: "تمام.",
+      conversationId: "c1",
+      surface: "site",
+      model: "m",
+      endpoint: "https://provider.example/v1/chat/completions",
+      key: "k",
+      fetchImpl: pass(subject),
+      knownText: null,
+    });
+  }
+  assertEquals(writes.length, 1, `one row for one city: ${JSON.stringify(writes)}`);
+});
+
 Deno.test("naming a thing two ways in one turn is one fact", async () => {
   // Measured live on 15 Dec, site-chat v32: one sentence about a sister's name wrote two rows,
   // fact:name-أخته-منة and fact:family-منة, because the model called the predicate «الاسم» once and

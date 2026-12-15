@@ -152,6 +152,14 @@ const PREDICATE_ALIASES: Record<string, string> = {
   "اسمه": "اسم",
   "باسم": "اسم",
   "يدعي": "اسم",
+  // «يسكن» loses its last two letters to the suffix strip («كن» is a plural ending), which left the
+  // city predicate with nothing to match on: measured in a test at 22:53, «يسكن في طنطا» stemmed to
+  // just «طنطا», so the same fact written twice looked like two.
+  "يسكن": "سكن",
+  "تسكن": "سكن",
+  "بيسكن": "سكن",
+  "ساكن": "سكن",
+  "يعيش": "سكن",
 };
 
 function stemWords(value: string): string[] {
@@ -163,7 +171,12 @@ function stemWords(value: string): string[] {
     .split(/[^\p{L}\p{N}]+/u)
     .map((word) => word.replace(/^(?:وال|بال|كال|فال|لل|ال|و|ب|ل|ف|ك)/u, ""))
     .map((word) => PREDICATE_ALIASES[word] ?? word)
-    .map((word) => word.replace(/(?:ها|هم|هما|كم|كن|نا|ين|ون|ات|ي|ه|ة|ك)$/u, ""))
+    // A suffix is only stripped when a word is still left: «سكن» would otherwise lose «كن» and become
+    // «س», which is how «يسكن في طنطا» lost its predicate and the same city looked like a new fact.
+    .map((word) => {
+      const stripped = word.replace(/(?:ها|هم|هما|كم|كن|نا|ين|ون|ات|ي|ه|ة|ك)$/u, "");
+      return stripped.length >= 3 ? stripped : word;
+    })
     .filter((word) => word.length >= 3);
 }
 
@@ -280,6 +293,10 @@ async function alreadyStored(
     return rows.some((row) => {
       const content = String((row as { content?: unknown })?.content ?? "");
       const words = stemWords(content);
+      // The subject is not required to match word for word: two passes over the same turn name the
+      // subject differently («الحساب صاحب» then «مكانه»), and measured live at 22:52 that difference
+      // was enough to write «يسكن في طنطا» twice, thirty seconds apart, from the queued second pass.
+      // What has to match is the attribute and the fact itself.
       const sameSubject = subjectWords.length === 0 || subjectWords.some((word) => words.includes(word));
       const attributeStems = key.startsWith("other:")
         ? key.slice("other:".length).split("_")
@@ -292,7 +309,10 @@ async function alreadyStored(
       const shared = mine.filter((word) => words.includes(word)).length;
       const union = new Set([...mine, ...words]).size;
       const saysTheSame = mine.length > 0 && union > 0 && shared / union >= 0.6;
-      return sameSubject && sameAttribute && saysTheSame;
+      // A subject that shares nothing with the stored row does not save a duplicate: if the same
+      // attribute is stored with the same words, it is the same fact however the model named who it
+      // is about. When the subject does match, the attribute and the words still have to.
+      return sameAttribute && saysTheSame;
     });
   } catch {
     return false;
