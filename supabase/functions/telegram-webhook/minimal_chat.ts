@@ -253,6 +253,46 @@ export async function turnNeedsTools(
 }
 
 /**
+ * The question that decides whether this turn accepts the offer the last turn made.
+ *
+ * It is asked of the model, over the conversation, because "yes", "يلا" and "لخصه" are the same
+ * answer and no list of words holds them. A refusal or a broken call is read as NO: opening work
+ * nobody asked for spends his budget on a file he did not want summarised.
+ */
+export const OFFER_ACCEPTANCE_SYSTEM =
+  `انت بتقرأ محادثة. الرد الأخير قبل رسالة المستخدم كان عرضًا عليه حاجة (زي تلخيص ملف). اكتب YES لو رسالة المستخدم دي موافقة على العرض، وNO لو هي حاجة تانية أو رفض. كلمة واحدة بس.`;
+
+export async function readsAsAcceptance(
+  fetchImpl: FetchLike,
+  endpoint: string,
+  key: string,
+  offer: string,
+  message: string,
+): Promise<boolean> {
+  try {
+    const response = await fetchImpl(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model: MINIMAL_CHAT_MODEL,
+        messages: [
+          { role: "system", content: OFFER_ACCEPTANCE_SYSTEM },
+          { role: "user", content: `العرض: ${offer}\n\nرسالة المستخدم: ${message}` },
+        ],
+        temperature: 0,
+        max_tokens: 4,
+        stream: false,
+      }),
+    });
+    if (!response.ok) return false;
+    const payload = (await response.json()) as { choices?: { message?: { content?: unknown } }[] };
+    return String(payload.choices?.[0]?.message?.content ?? "").trim().toLowerCase().startsWith("yes");
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The body for a link turn: the measured body, plus one message with the page.
  *
  * `buildMinimalChatBody` is called unchanged, so the persona, the history, his message, the model
@@ -629,6 +669,16 @@ export async function askMinimalChat(
      */
     beforeAnswer?: (input: AgentInput) => Promise<string | null>;
     /**
+     * The offer the previous turn made, when there is one. Present means the conversation holds a file
+     * she offered to summarise, and this turn may be the acceptance.
+     */
+    offer?: { words: string } | null;
+    /**
+     * Opens the work when he accepts. A database write, not a tool call: the direct path can start a
+     * background job without the router and without handing the turn to the old path.
+     */
+    onOfferAccepted?: () => Promise<boolean>;
+    /**
      * Which surface this turn came from, recorded on the memory it reads and writes: `site` or
      * `telegram`. One account's memory is the same memory on both, so this is a label, not a scope.
      */
@@ -656,9 +706,24 @@ export async function askMinimalChat(
   // The account's memory is read beside the routing question, not after it: one Postgres call that
   // overlaps a provider call instead of adding to the turn's wait. A read that fails is a turn
   // without memory, never a turn without an answer.
+  // The offer he was made last turn, and whether this turn takes it. This runs before the routing
+  // question, because the classifier reads words and a file in the conversation is not a word: a turn
+  // that accepts the offer is answered here, and the job it opens is a row, not a tool call.
+  let offerAccepted = false;
+  if (options.offer && options.onOfferAccepted && !input.media) {
+    offerAccepted = await readsAsAcceptance(
+      fetchImpl,
+      resolved.endpoint,
+      resolved.key,
+      options.offer.words,
+      input.message,
+    );
+    if (offerAccepted) offerAccepted = await options.onOfferAccepted();
+  }
+
   const store = memoryStore(deps.config.supabaseUrl, deps.config.serviceRoleKey, fetchImpl);
   const [needsTools, memoryBlock] = await Promise.all([
-    input.media
+    input.media || offerAccepted
       ? Promise.resolve(false)
       : turnNeedsTools(fetchImpl, resolved.endpoint, resolved.key, input.message),
     memoryBlockForTurn(store, {
@@ -689,6 +754,15 @@ export async function askMinimalChat(
   const body = reading
     ? buildLinkChatBody(input, reading, memoryBlock)
     : buildMinimalChatBody(input, memoryBlock);
+  // The job is already open, so she is told to say it started: a second message is coming, and no
+  // time is promised for it.
+  if (offerAccepted) {
+    body.messages.push({
+      role: "user",
+      content:
+        "[بدأ الملخص في الخلفية، وهيوصلك في رسالة تانية لوحده. قوللي له إنه بدأ وإن الرسالة جاية، من غير ما تحدد وقت.]",
+    });
+  }
   const pageMeta = reading
     ? {
       page_url: reading.url,

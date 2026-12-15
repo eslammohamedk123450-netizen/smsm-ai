@@ -40,7 +40,7 @@ import { BOOK_TEXT_LIMIT, extractPdfDocument } from "../_shared/media_content.ts
 // takes it out before the model is called: it stores the parts and sends her a reference plus, when
 // this turn asks something, the one part that answers. 12,000 characters is the envelope's ceiling,
 // under the router's 16,000 per message, and twice what the old inline carried.
-import { documentEnvelope, documentRest, storeDocument } from "../_shared/document_store.ts";
+import { documentEnvelope, documentRest, newestDocumentForConversation, storeDocument } from "../_shared/document_store.ts";
 import { speakAnswer, wantsVoice } from "./voice_out.ts";
 import { sha256Hex } from "./store.ts";
 import type {
@@ -578,6 +578,38 @@ export function createHandler(
       );
     }
 
+    // The offer the last turn made, if it made one: the newest document kept in this conversation and
+    // the words of her last answer. The model decides whether this turn accepts it; when it does, the
+    // job is opened here, in the channel, because starting work is a row and not a tool call.
+    const offerDocument = await newestDocumentForConversation(
+      documentRest(config.supabaseUrl, config.serviceRoleKey, fetchImpl),
+      { userId: link.userId, conversationId },
+    ).catch(() => null);
+    const lastHerWords = [...history].reverse().find((row) => row.role === "assistant")?.content ?? "";
+    const offerOptions = offerDocument && lastHerWords.trim()
+      ? {
+        offer: { words: lastHerWords },
+        onOfferAccepted: async () => {
+          const queued = await documentRest(config.supabaseUrl, config.serviceRoleKey, fetchImpl)
+            .from("agent_task_jobs")
+            .insert({
+              user_id: link.userId,
+              job_type: "document_summary",
+              payload: {
+                conversation_id: conversationId,
+                document_id: offerDocument.id,
+                file_id: offerDocument.telegramFileId,
+                objective: message,
+              },
+              idempotency_key: `document_summary:${offerDocument.id}`,
+            })
+            .then(() => true)
+            .catch(() => false);
+          return queued === true;
+        },
+      }
+      : {};
+
     let result = await askAgentStream(
       { config, session, fetchImpl, now },
       {
@@ -592,6 +624,7 @@ export function createHandler(
         promptMode,
         media: options.media ?? null,
         approval: options.approval ?? null,
+        ...offerOptions,
       },
       { onText: schedulePaint },
     );
@@ -1110,6 +1143,7 @@ export function createHandler(
     let documentId: string | null = null;
     let documentTruncated = false;
     if (documentText) {
+      const documentConversationId = await ensureConversation(link, chatId, name).catch(() => null);
       const kept = await storeDocument(
         documentRest(config.supabaseUrl, config.serviceRoleKey, fetchImpl),
         {
@@ -1118,6 +1152,10 @@ export function createHandler(
           text: documentText,
           mime: attachment.mimeType ?? null,
           source: "telegram",
+          // The conversation and the file: the offer she makes is kept by the conversation, and the
+          // file id lets the summary job read the pages this turn could not carry.
+          conversationId: documentConversationId,
+          telegramFileId: attachment.fileId,
         },
       ).catch(() => null);
       documentId = kept?.id ?? null;

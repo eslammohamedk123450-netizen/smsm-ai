@@ -178,3 +178,25 @@ Deno.test("the opening carries the file's own page count and three places in it"
   assert(!whole.includes("عدد الصفحات: 40"), whole);
   assert(whole.includes("عدد الصفحات: 312"), whole);
 });
+
+Deno.test("accepting the offer is the model's reading of the conversation, not a word list", async () => {
+  const { readsAsAcceptance } = await import("./minimal_chat.ts");
+  const answerWith = (word: string) =>
+    (() => Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: word } }] }), { status: 200 }))) as never;
+  // Every way he might take the offer is the same answer to the model, and none of them is matched here.
+  for (const his of ["لخصه", "يلا", "خليها بسرعة", "ماشي اعملها"]) {
+    assertEquals(
+      await readsAsAcceptance(answerWith("YES"), "https://x/chat/completions", "k", "تحب ألخصه؟", his),
+      true,
+      his,
+    );
+  }
+  // A different request, or a refusal, is not the offer.
+  assertEquals(
+    await readsAsAcceptance(answerWith("NO"), "https://x/chat/completions", "k", "تحب ألخصه؟", "لأ شكرًا"),
+    false,
+  );
+  // A broken call is NO: work nobody asked for spends his budget.
+  const broken = (() => Promise.resolve(new Response("nope", { status: 500 }))) as never;
+  assertEquals(await readsAsAcceptance(broken, "https://x/chat/completions", "k", "عرض", "لخصه"), false);
+});

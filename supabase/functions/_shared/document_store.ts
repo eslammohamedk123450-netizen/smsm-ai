@@ -275,6 +275,10 @@ export interface StoreDocumentInput {
   mime?: string | null;
   source?: string | null;
   messageId?: string | null;
+  /** The conversation the file arrived in, so a later turn that accepts the offer can find it. */
+  conversationId?: string | null;
+  /** The Telegram file id, so the summary job can read the pages the turn could not carry. */
+  telegramFileId?: string | null;
 }
 
 export interface StoredDocument {
@@ -311,6 +315,8 @@ export async function storeDocument(supabase: any, input: StoreDocumentInput): P
       parts: parts.length,
       source: input.source ?? null,
       message_id: input.messageId ?? null,
+      conversation_id: input.conversationId ?? null,
+      telegram_file_id: input.telegramFileId ?? null,
     })
     .select("id")
     .single();
@@ -336,6 +342,38 @@ export async function storeDocument(supabase: any, input: StoreDocumentInput): P
     labels: parts.map((part) => part.label),
     truncated,
   };
+}
+
+/**
+ * The newest document kept in a conversation, or null.
+ *
+ * This is how a later turn finds the file the offer was about: the conversation is the record, not a
+ * marker scraped out of the text and not a word in his message.
+ */
+export async function newestDocumentForConversation(
+  client: any,
+  input: { userId: string; conversationId: string },
+): Promise<{ id: string; name: string; telegramFileId: string | null } | null> {
+  if (!input.userId || !input.conversationId) return null;
+  try {
+    const { data, error } = await client
+      .from("reference_documents")
+      .select("id,name,telegram_file_id")
+      .eq("user_id", input.userId)
+      .eq("conversation_id", input.conversationId)
+      .order("created_at", { ascending: false })
+      .limit(1);
+    if (error || !Array.isArray(data) || data.length === 0) return null;
+    const row = data[0] as { id?: unknown; name?: unknown; telegram_file_id?: unknown };
+    if (typeof row.id !== "string") return null;
+    return {
+      id: row.id,
+      name: String(row.name ?? "ملف"),
+      telegramFileId: typeof row.telegram_file_id === "string" ? row.telegram_file_id : null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /** A stored document's parts, in reading order, or an empty list when it is not this account's. */

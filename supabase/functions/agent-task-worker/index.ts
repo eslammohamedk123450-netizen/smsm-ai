@@ -79,7 +79,11 @@ async function processOne(url: string, serviceKey: string, userId: string, userJ
     const log = (event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "agent-task-worker", ...event }));
     // The whole book, not only the part the turn could carry: the file handle in the conversation
     // lets the job open the file and read the pages the turn never saw.
-    const fileId = await telegramFileIdForConversation(admin, conversationId ?? "");
+    // The job carries the file's identity when the channel opened it. The conversation lookup is the
+    // fallback for a job opened by the old path, and it reads the row, not the message text.
+    const carriedDocumentId = typeof payload.document_id === "string" ? payload.document_id : null;
+    const carriedFileId = typeof payload.file_id === "string" ? payload.file_id : null;
+    const fileId = carriedFileId ?? await telegramFileIdForConversation(admin, conversationId ?? "");
     const pages = fileId && botToken
       ? await downloadTelegramFile({ botToken, fileId, fetchImpl: fetch })
         .then((bytes) => (bytes ? openPdfPages(bytes) : null))
@@ -133,7 +137,8 @@ async function processOne(url: string, serviceKey: string, userId: string, userJ
     // the model decided to work, and the file decides the shape of the work.
     const payload = (job.payload ?? {}) as Record<string, unknown>;
     const conversationId = typeof payload.conversation_id === "string" ? payload.conversation_id : null;
-    const documentId = await documentIdForConversation(admin, conversationId ?? "");
+    const documentId = (typeof payload.document_id === "string" ? payload.document_id : null) ??
+      await documentIdForConversation(admin, conversationId ?? "");
     if (documentId) {
       await runDocumentSummary(payload, documentId);
       return;
