@@ -51,8 +51,11 @@ fi
 # shipped tests that had never been run anywhere; both died on exactly this.
 BRANCH_BASE="$(git merge-base HEAD origin/release/v1 2>/dev/null || true)"
 if [ -n "$BRANCH_BASE" ]; then
-  TOUCHED_TS="$(git diff --name-only "$BRANCH_BASE"..HEAD | grep -E '(_test|\.test)\.ts$' || true)"
-  TOUCHED_MJS="$(git diff --name-only "$BRANCH_BASE"..HEAD | grep -E '(_test|\.test)\.mjs$' || true)"
+  # --diff-filter=ACMR: a deleted test is not a test this branch can run. Without it a branch that
+  # only deletes tests hands the runner a list of paths that no longer exist, the runner finds no
+  # files and exits 1, and the gate reports a failure where the truth is "nothing to run here".
+  TOUCHED_TS="$(git diff --name-only --diff-filter=ACMR "$BRANCH_BASE"..HEAD | grep -E '(_test|\.test)\.ts$' || true)"
+  TOUCHED_MJS="$(git diff --name-only --diff-filter=ACMR "$BRANCH_BASE"..HEAD | grep -E '(_test|\.test)\.mjs$' || true)"
   if [ -n "$TOUCHED_TS$TOUCHED_MJS" ]; then
     echo "pre-push: the tests this branch touches"
     # .ts tests are Deno-style, so they go through scripts/deno-shim - the same runner a lane without
@@ -68,6 +71,8 @@ if [ -n "$BRANCH_BASE" ]; then
         || { tail -25 /tmp/pre-push-touched-mjs.log; fail "a .mjs test this branch touches fails (full log /tmp/pre-push-touched-mjs.log)"; }
       echo "pre-push: $(grep -E '^# pass' /tmp/pre-push-touched-mjs.log | tail -1) in the touched .mjs tests"
     fi
+  else
+    echo "pre-push: this branch adds or changes no test of its own; the whole-tree gate below is the check"
   fi
 fi
 
