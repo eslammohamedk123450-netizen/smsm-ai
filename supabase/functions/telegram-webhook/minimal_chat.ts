@@ -41,7 +41,7 @@ import {
   type LoopCall,
   type LoopMessage,
 } from "../_shared/direct_loop.ts";
-import { directLoopTools, searchKeyResolver } from "../_shared/direct_loop_tools.ts";
+import { directLoopTools, searchKeyResolver, workOpenTool } from "../_shared/direct_loop_tools.ts";
 import {
   clearDirectResume,
   readDirectResume,
@@ -1203,6 +1203,21 @@ export async function askMinimalChat(
         fetchImpl,
       }),
     });
+    // The work door is a tool, not something called after the reply: the row exists before she can
+    // write a sentence about a delivery. Without a door on this surface there is no tool and no work.
+    if (workOpen && options.workDoor) {
+      const door = options.workDoor;
+      tools.push(
+        workOpenTool((order) =>
+          door.handOff({
+            userId: input.userId,
+            conversationId: input.conversationId,
+            userMessageId: input.userMessageId,
+            order: { objective: order.objective, expectedSeconds: order.expectedSeconds ?? null },
+          })
+        ),
+      );
+    }
     const loop = await runDirectLoop(
       {
         requestId: requestIdFor(input.userMessageId),

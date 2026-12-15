@@ -267,3 +267,42 @@ export function searchKeyResolver(
     return await readTavilyApiKey(rpc as unknown as { rpc: Function });
   };
 }
+
+/**
+ * Where a turn's work is opened, as the loop sees it.
+ *
+ * The work door used to be called after the reply was written, which meant a sentence about a
+ * delivery could be composed before the row it promised existed. Measured on his own thread on
+ * 15 Dec: «هيجيلك في رسالة تانية» three times with no row behind it. So the door is a tool now:
+ * the model opens the work, the row is written, the tool answers ok, and only then does she write
+ * the sentence. A promise about a later delivery is only made when a job row exists, and this is
+ * the thing that makes that rule satisfiable instead of impossible.
+ *
+ * The door is passed in, never discovered: a surface with no door gets no tool.
+ */
+export interface WorkOpener {
+  (order: { objective: string; expectedSeconds?: number }): Promise<{ enqueued: boolean; jobId?: string; reason?: string }>;
+}
+
+export function workOpenTool(open: WorkOpener): LoopTool {
+  return {
+    name: "work.open",
+    line:
+      "بتفتحي شغل في الخلفية لما الطلب محتاج أكتر من رد واحد (تلخيص ملف طويل، بحث، تجهيز حاجة). arguments: objective (مطلوب، اللي هيتعمل بالعربي)، expected_seconds اختياري.",
+    kind: "write-own",
+    args: ["objective"],
+    async run(args): Promise<LoopToolResult> {
+      const objective = String(args.objective ?? "").trim();
+      if (!objective) return { ok: false, code: "empty_objective", sentence: "مفيش طلب أكتبه في الطابور" };
+      const seconds = Number(args.expected_seconds);
+      const opened: { enqueued: boolean; jobId?: string; reason?: string } = await open({
+        objective,
+        ...(Number.isFinite(seconds) && seconds > 0 ? { expectedSeconds: Math.round(seconds) } : {}),
+      }).catch(() => ({ enqueued: false, reason: "enqueue_failed" }));
+      if (!opened.enqueued) {
+        return { ok: false, code: opened.reason ?? "not_enqueued", sentence: "مقدرتش أفتح الشغل دلوقتي" };
+      }
+      return { ok: true, data: { objective, jobId: opened.jobId ?? null }, sentence: "الشغل اتفتح في الطابور" };
+    },
+  };
+}
