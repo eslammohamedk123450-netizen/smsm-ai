@@ -77,3 +77,14 @@ Deno.test("an app we could not read is never handed to the model as not connecte
   assert(block.includes("Google Drive: مش معروف"), block);
   assert(block.includes("«مش معروف» مش معناها «مش موصول»"), "the block must name the difference for an app it did not read");
 });
+
+Deno.test("an unread state forbids both claims and forbids a connect link", () => {
+  // 15 Dec, free_race, no connection read in either turn: «جوجلكالندر مش موصول» for a calendar that is
+  // connected, and «سبوتيفاي مش موصول» for a service nobody read. Both offered a connect link. An
+  // unknown state must not become a claim, and must not send him to fix something that is not broken.
+  const line = connectionBlock(null);
+  assert(line.includes("مش قادر أتأكد"), "the unknown is stated");
+  assert(line.includes("متقولش إن مفيش اتصال"), "no not-connected claim without a read");
+  assert(line.includes("ولا إن فيه اتصال"), "and no connected claim either");
+  assert(line.includes("متبعتش لينك ربط"), "and no connect link unless the state said not connected");
+});

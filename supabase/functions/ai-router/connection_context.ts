@@ -41,9 +41,13 @@ export function clearConnectionCache(): void {
 export function connectionBlock(state: ConnectionState | null): string {
   const header = "حالة التطبيقات المربوطة بحساب المستخدم دلوقتي (من الحساب نفسه، استخدمها بدل التخمين):";
   if (!state) {
+    // An unread state is not an empty one. On 15 Dec two free_race turns answered with account state
+    // nobody had read - «جوجلكالندر مش موصول» for a connected calendar, «سبوتيفاي مش موصول» for a
+    // service with no read at all - and offered a connect link. A false "not connected" sends him to
+    // fix something that is not broken, so when the read did not happen the turn may say neither.
     return [
       header,
-      "مش قادر أتأكد من حالة التطبيقات دلوقتي: جرّب أداة التطبيق الأول، ومتقولش إن مفيش اتصال من غير نتيجة أداة.",
+      "مش قادر أتأكد من حالة التطبيقات دلوقتي: جرّب أداة التطبيق الأول، ومتقولش إن مفيش اتصال ولا إن فيه اتصال من غير نتيجة أداة، ومتبعتش لينك ربط إلا لو الحالة اتقريت وقالت إن التطبيق مش متصل.",
     ].join("\n");
   }
   const parts = LABELS.map(({ key, label }) => {

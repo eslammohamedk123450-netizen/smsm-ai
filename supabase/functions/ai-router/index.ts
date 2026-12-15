@@ -3042,10 +3042,12 @@ async function handleRequest(req: Request): Promise<Response> {
   // Which apps this account has connected, as a fact in the prompt rather than a tool call the
   // turn may never make. The failure this prevents: a person connects Gmail, asks about his mail,
   // and the bot answers that it cannot see a connection while an active one exists.
+  // A failed read is not silence: the block then says the state is unknown and forbids both claims and
+  // a connect link. Without this the turn has no fact at all and answers account state it never read.
   const connectionContext = await connectionContextFor({
     userId: user.id,
     readState: async () => readConnectionState(supabase, user.id),
-  }).catch(() => null);
+  }).catch(() => null) ?? connectionBlock(null);
 
   const voiceContextBlock = voiceTurn ? voiceTurnInstruction() : null;
   const contextBlocks = (basicChatOnly
@@ -7053,6 +7055,7 @@ import { isConcreteSearchQuery } from "../_shared/search_intent.ts";
 import { connectionCapabilities, connectionContextFor, lastConnectionState } from "./connection_context.ts";
 import { connectorReadLanded, sameServiceReadTool } from "./read_landed.ts";
 import { readConnectionState } from "./connection_state.ts";
+import { connectionBlock } from "./connection_context.ts";
 import { isOwnAppToolkit, retireOwnAppConnector, retireOwnAppToolkits } from "./connector_retirement.ts";
 import { productChoices } from "./agent/product_choices.ts";
 import { guardFileClaims, guardPictureClaims, hasSandboxLink, isArabic, removeSandboxLinks, type RealFile } from "./file_delivery.ts";
