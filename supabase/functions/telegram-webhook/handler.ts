@@ -610,7 +610,9 @@ export function createHandler(
                 conversation_id: conversationId,
                 document_id: targetDocument.id,
                 file_id: targetDocument.telegramFileId,
-                objective: message,
+                // The objective carries the document, not the turn. A composer that only knows this
+                // turn's attachment writes "the file is not available" for a book that is right here.
+                objective: `${message}\n\n[الملف المطلوب موجود في المحادثة — solina-doc:${targetDocument.id}]`,
               },
               idempotency_key: `document_summary:${targetDocument.id}`,
             })
@@ -635,6 +637,7 @@ export function createHandler(
         promptMode,
         media: options.media ?? null,
         approval: options.approval ?? null,
+        conversationDocument: offerDocument ? { id: offerDocument.id, name: offerDocument.name } : null,
         ...offerOptions,
       },
       { onText: schedulePaint },

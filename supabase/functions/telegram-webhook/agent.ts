@@ -139,6 +139,13 @@ export interface AgentInput {
    */
   onOfferAccepted?: () => Promise<boolean>;
   /**
+   * The newest document kept in this conversation, when there is one.
+   *
+   * A turn with no attachment is not a turn without a file: the book is in the conversation, and the
+   * router path must be told its handle or the work it opens is composed as if the file were missing.
+   */
+  conversationDocument?: { id: string; name: string } | null;
+  /**
    * How this turn is allowed to run. «ابعتيلي صوت» is a request for a voice, not a task, so it is
    * answered on the chat path: the tool router never sees it, and a turn that would have ended in
    * "no tool ran" ends in words that can be spoken instead.
@@ -235,6 +242,12 @@ export function photoUnreadable(): AgentAnswer {
  * onto that path changes nothing the router sees on the turns that still come to it.
  */
 export function routerMessage(input: AgentInput): string {
+  if (!input.media && input.conversationDocument) {
+    // His words, plus the fact that the file is here. The handle is what the router's own document
+    // lookup reads, so the objective it composes knows the book exists instead of asking for it.
+    const ref = `[ملف «${input.conversationDocument.name}» موجود في المحادثة — solina-doc:${input.conversationDocument.id}]`;
+    return input.message.trim() ? `${input.message}\n\n${ref}` : ref;
+  }
   if (input.media?.kind === "document") {
     const text = input.media.text.trim();
     // A file with no text travels as its facts, never as an empty envelope: an empty envelope is a

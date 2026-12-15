@@ -2345,6 +2345,6 @@ Deno.test("a fresh account: file, «لخصه», and the summary arrives as a sec
   assertEquals(delivered.length, 1);
   assert(delivered[0].includes("ملخص بالعامية"), delivered[0]);
   assert(delivered[0].includes("بيغطي الكتاب كله — 60 صفحة"), delivered[0]);
-  assertEquals(batches.length, 3, "60 pages in batches of 20");
+  assertEquals(batches.length, 6, "60 pages in batches of 10");
   assertEquals(finished.at(-1)!.status, "completed");
 });

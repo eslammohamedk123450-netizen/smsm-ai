@@ -44,6 +44,16 @@ export interface DocumentSummaryDeps {
   }) => Promise<boolean>;
   /** Writes the resume point on the job row. Called after every part. */
   saveProgress: (progress: DocumentSummaryProgress) => Promise<void>;
+  /** Extends the lease while the book is being read. A long book must not outlive its claim. */
+  heartbeat?: () => Promise<void>;
+  /**
+   * How long this run may take before it stops and lets the next claim continue.
+   *
+   * A 379-part book cannot be summarised inside one lease, and pretending otherwise is how the
+   * first run died: the lease expired mid-read and nothing had been written down yet. The run now
+   * stops itself while the lease is still valid, with its progress saved.
+   */
+  budgetMs?: number;
   /** The second message, delivered once by the caller's claim. */
   deliver: (text: string) => Promise<{ delivered: boolean; messageId?: string | null; reason?: string }>;
   /**
@@ -64,7 +74,7 @@ export interface DocumentSummaryRun {
 }
 
 /** How many pages one batch carries. One call per batch, so a book is a loop, not one context. */
-export const PAGES_PER_BATCH = 20;
+export const PAGES_PER_BATCH = 10;
 
 /** A book read page by page, so the job can read what the turn did not. */
 export interface PageSource {
@@ -175,7 +185,25 @@ export async function runDocumentSummaryJob(
     const totalPages = deps.pages.totalPages;
     let coveredThrough = Math.min(startAt, totalPages);
     const missing: number[] = [];
+    const startedAt = Date.now();
+    const budget = deps.budgetMs ?? 150_000;
+    // The checkpoint is written before the first batch, so a run that dies on its very first call
+    // still leaves the resume point behind it instead of starting from nothing.
+    await deps.saveProgress({ parts_done: coveredThrough, summary }).catch(() => {});
     for (let from = coveredThrough + 1; from <= totalPages; from += PAGES_PER_BATCH) {
+      // Out of time before the lease is: stop here, with progress saved, and let the next claim
+      // carry on from this page. A run that is cut short is not a failure, it is a pause.
+      if (Date.now() - startedAt > budget) {
+        log({ event: "paused_for_next_claim", job_id: job.id, covered_through: coveredThrough, pages_total: totalPages });
+        return {
+          status: "failed",
+          delivered: false,
+          partsDone: coveredThrough,
+          partsTotal: totalPages,
+          reason: "resume_later",
+        };
+      }
+      await deps.heartbeat?.().catch(() => {});
       const to = Math.min(totalPages, from + PAGES_PER_BATCH - 1);
       let batch: { text: string; pages: number[] } | null = null;
       try {

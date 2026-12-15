@@ -796,6 +796,9 @@ async function noteDecline(
         duration_ms: Math.max(0, Math.round(performance.now() - startedAt)),
         attempt_status: "declined",
         error_code: branch,
+        // What the turn actually said, so "what was she told" is answerable from the row instead of
+        // inferred from a message length. A file turn shows its marker, not its contents.
+        error_reason: String((input as { message?: string }).message ?? "").slice(0, 300) || null,
         created_at: new Date().toISOString(),
       }),
     });

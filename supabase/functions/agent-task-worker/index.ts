@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { handleCorsPreflight, withCors } from "../_shared/cors.ts";
-import { claimAgentTasks, finishAgentTask } from "../_shared/agent_task_queue.ts";
+import { claimAgentTasks, finishAgentTask, heartbeatAgentTask } from "../_shared/agent_task_queue.ts";
 import { readBrainTaskPayload } from "../_shared/brain_task_payload.ts";
 import { settleTerminalAgentTaskUsage, type AgentSettlementClient, type TerminalAgentTaskStatus } from "../_shared/agent_usage_settlement.ts";
 import { runChatWorkJob, speakUnspokenFailures } from "../_shared/chat_work_job.ts";
@@ -151,6 +151,12 @@ async function processOne(url: string, serviceKey: string, userId: string, userJ
           { userId: job.user_id, conversationId, jobId: job.id, text },
         ),
       pages,
+      // The lease is extended between batches, and the run stops itself while the lease is still
+      // valid rather than dying mid-read with nothing written down.
+      heartbeat: async () => {
+        await heartbeatAgentTask(admin, job.id, workerId, 180);
+      },
+      budgetMs: 150_000,
       log,
     }, {
       id: job.id,

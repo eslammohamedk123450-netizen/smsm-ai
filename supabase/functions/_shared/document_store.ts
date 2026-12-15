@@ -325,6 +325,33 @@ export async function storeDocument(supabase: any, input: StoreDocumentInput): P
   const parts = split.slice(0, MAX_DOCUMENT_PARTS);
   const truncated = split.length > MAX_DOCUMENT_PARTS;
   if (parts.length === 0) return null;
+  // The same file sent again is the same document. A second row would be a fragment of the book
+  // living beside the whole of it, and the conversation would pick whichever came last.
+  if (input.telegramFileId) {
+    try {
+      const { data: existing } = await supabase
+        .from("reference_documents")
+        .select("id,name,chars,parts")
+        .eq("user_id", input.userId)
+        .eq("telegram_file_id", input.telegramFileId)
+        .order("created_at", { ascending: false })
+        .limit(1);
+      const row = Array.isArray(existing) ? existing[0] : null;
+      if (row && typeof row.id === "string" && Number(row.parts ?? 0) > 0) {
+        return {
+          id: row.id,
+          name: String(row.name ?? input.name ?? "ملف"),
+          parts: Number(row.parts ?? 0),
+          chars: Number(row.chars ?? 0),
+          labels: [],
+          truncated: false,
+        };
+      }
+    } catch {
+      // A failed lookup is a new document, not a lost file.
+    }
+  }
+
   const { data, error } = await supabase
     .from("reference_documents")
     .insert({
