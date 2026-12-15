@@ -78,7 +78,7 @@ import { MAX_KEY_HOPS_PER_ATTEMPT } from "../_shared/provider_key_rotation.ts";
 import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoopResumeStep, type AgentLoopStep, type AgentTool, type AgentDecision } from "./agent/orchestrator.ts";
 import { runChatDoorTurn } from "./agent/chat_door.ts";
 import { answerDeniesSearchRan, denialFactFor, guardSearchClaims } from "./agent/search_answer.ts";
-import { closingFactLine, closingSentence } from "../_shared/closing_turn.ts";
+import { closingFactLine, closingSentence, closingSentenceDetailed } from "../_shared/closing_turn.ts";
 import { hasCapabilityEvidenceConflict, prioritizeModelCandidate, restrictModelsToAssignedRoute, type ModelCapabilityEvidence } from "./agent/model_routing.ts";
 import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } from "./agent/model_eligibility.ts";
 import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey, spreadToNextKey } from "./agent/provider_keys.ts";
@@ -5511,9 +5511,15 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // The detail is the wording lane's "<tool>: <reason>" for tool_failed. Without it the closing
       // turn knows a tool failed but not which way - found nothing, could not read, could not write -
       // and that difference is the whole sentence.
-      const closing = closingFactLine(failureCause.reason, failureCause.detail)
-        ? await closingSentence({ supabase, identity: systemPrompt, code: failureCause.reason, detail: failureCause.detail })
-        : null;
+      const closingResult = closingFactLine(failureCause.reason, failureCause.detail)
+        ? await closingSentenceDetailed({ supabase, identity: systemPrompt, code: failureCause.reason, detail: failureCause.detail })
+        : { text: null, miss: "no_fact" as const };
+      // Four different reasons, one floor sentence. Without this line a run of floors reads as "the
+      // model failed" when it may be "the model wrote five lines", and those are different repairs.
+      if (closingResult.miss) {
+        console.warn(`closing turn did not speak: ${closingResult.miss} code=${failureCause.reason ?? "none"}${closingResult.detail ? ` detail=${closingResult.detail}` : ""}`);
+      }
+      const closing = closingResult.text;
       content = closing ?? floor;
       closingSpoke = Boolean(closing);
     }
@@ -6084,7 +6090,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // hers, not a composition: the fact goes in, the closing turn speaks. When it cannot speak the
     // draft stands rather than being swapped for a canned line.
     if (searchRowsFromEvidence.length > 0 && answerDeniesSearchRan(content)) {
-      const closing = await closingSentence({ supabase, identity: systemPrompt, fact: denialFactFor(searchRowsFromEvidence) });
+      const closingResult = await closingSentenceDetailed({ supabase, identity: systemPrompt, fact: denialFactFor(searchRowsFromEvidence) });
+      if (closingResult.miss) {
+        console.warn(`closing turn did not speak: ${closingResult.miss} code=denial_over_rows${closingResult.detail ? ` detail=${closingResult.detail}` : ""}`);
+      }
+      const closing = closingResult.text;
       if (closing) content = closing;
     }
     // A read that completed is answered from its own rows, with the tool invisible. This is not a

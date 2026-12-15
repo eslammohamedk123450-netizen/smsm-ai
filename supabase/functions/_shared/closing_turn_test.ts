@@ -1,6 +1,6 @@
 // The closing turn: a fact in, her sentence out.
 import { assert, assertEquals } from "jsr:@std/assert";
-import { CLOSING_FACT_CODES, CLOSING_FACTS, CLOSING_INSTRUCTION, closingFactLine, closingSentence } from "./closing_turn.ts";
+import { CLOSING_FACT_CODES, CLOSING_FACTS, CLOSING_INSTRUCTION, closingFactLine, closingSentence, closingSentenceDetailed } from "./closing_turn.ts";
 import { FAILURE_SENTENCES } from "./turn_failure.ts";
 
 Deno.test("every closing code has one fact line, and no failure sentence of its own", () => {
@@ -35,4 +35,24 @@ Deno.test("a model that cannot answer returns null, so the floor sentence stands
   const broken = { from: () => ({ select: () => ({ eq: () => ({ order: () => ({ limit: () => Promise.resolve({ data: null, error: { message: "down" } }) }) }) }) }) };
   const sentence = await closingSentence({ supabase: broken, identity: "x", code: "repeated_tool" });
   assertEquals(sentence, null);
+});
+
+Deno.test("a code with no fact line never asks a model, and says so", async () => {
+  // The four misses are named because the caller serves the same floor for all of them. This one is
+  // the branch that does not even spend a call: no fact, no model, miss no_fact.
+  let called = false;
+  const supabase = {
+    from() {
+      called = true;
+      throw new Error("the provider must not be asked when there is no fact to say");
+    },
+    rpc() {
+      called = true;
+      throw new Error("the provider must not be asked when there is no fact to say");
+    },
+  };
+  const result = await closingSentenceDetailed({ supabase, identity: "identity", code: "not_a_closing_code" });
+  if (result.miss !== "no_fact") throw new Error(`expected no_fact, got ${result.miss}`);
+  if (result.text !== null) throw new Error("no fact must not produce a sentence");
+  if (called) throw new Error("a model was asked for a fact that does not exist");
 });

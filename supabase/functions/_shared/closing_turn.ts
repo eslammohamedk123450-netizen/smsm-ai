@@ -68,7 +68,18 @@ export function closingFactLine(code: string | null | undefined, detail?: string
  * Null is not a failure of this function: the caller then serves the one honest floor sentence, which
  * is the only canned line left on this path and exists precisely for the case where no model answered.
  */
-export async function closingSentence(input: {
+/**
+ * Why the closing turn did not speak, when it did not.
+ *
+ * Four different things, and the caller serves the same floor sentence for all of them. Without the
+ * reason a run of floor sentences reads as "the model failed" when it may be "the model wrote five
+ * lines", and those are different repairs.
+ */
+export type ClosingMiss = "no_fact" | "empty_answer" | "threw" | "too_long";
+
+export type ClosingResult = { text: string | null; miss: ClosingMiss | null; detail?: string };
+
+export async function closingSentenceDetailed(input: {
   supabase: any;
   identity: string;
   code?: string | null;
@@ -77,9 +88,9 @@ export async function closingSentence(input: {
   /** An explicit fact, for a case that is not one of the failure codes: a denial over rows we hold. */
   fact?: string | null;
   timeoutMs?: number;
-}): Promise<string | null> {
+}): Promise<ClosingResult> {
   const fact = String(input.fact ?? "").trim() || closingFactLine(input.code, input.detail);
-  if (!fact) return null;
+  if (!fact) return { text: null, miss: "no_fact" };
   try {
     const text = await providerCompletion(input.supabase, {
       messages: [
@@ -91,11 +102,26 @@ export async function closingSentence(input: {
       timeoutMs: input.timeoutMs ?? 20_000,
     });
     const clean = String(text ?? "").trim();
-    if (!clean) return null;
+    if (!clean) return { text: null, miss: "empty_answer" };
     // A sentence, not a report: anything longer than four lines is the machinery talking again.
-    if (clean.length > 600 || clean.split("\n").length > 4) return null;
-    return clean;
-  } catch {
-    return null;
+    if (clean.length > 600 || clean.split("\n").length > 4) {
+      return { text: null, miss: "too_long", detail: `${clean.length} chars, ${clean.split("\n").length} lines` };
+    }
+    return { text: clean, miss: null };
+  } catch (error) {
+    return { text: null, miss: "threw", detail: error instanceof Error ? error.message : String(error) };
   }
+}
+
+/** The sentence, or null. Kept for the callers that do not want the reason. */
+export async function closingSentence(input: {
+  supabase: any;
+  identity: string;
+  code?: string | null;
+  detail?: string | null;
+  fact?: string | null;
+  timeoutMs?: number;
+}): Promise<string | null> {
+  const result = await closingSentenceDetailed(input);
+  return result.text;
 }
