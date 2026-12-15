@@ -147,7 +147,27 @@ async function processUserTask(job: QueueJob, ctx: RunContext): Promise<void> {
 
   let answer = "";
   let failure = "";
-  try {
+  // The direct path first, and the model decides what kind of brief this is. A brief that is
+  // writing is answered on the same path a chat message takes; a brief that needs a tool is
+  // refused there, and the router below still has the tools, so the work is not lost in the
+  // migration. A direct failure falls back too: a scheduled run exists to get the work done,
+  // and nobody is waiting on it in real time to be told the fast path was down.
+  const direct = await runDirectTurn(
+    { supabaseUrl: ctx.supabaseUrl, serviceRoleKey: ctx.serviceRoleKey },
+    {
+      userId: payload.userId,
+      conversationId,
+      message: prompt,
+      history: await taskHistory(ctx, conversationId),
+    },
+  );
+  if (direct.kind === "answered" && direct.text.trim()) {
+    answer = direct.text.trim();
+  } else if (direct.kind === "failed") {
+    failure = `direct_${direct.reason}`;
+  }
+
+  if (!answer) try {
     const session = await ctx.sessions.forUser(payload.userId, null);
     const response = await fetch(`${ctx.supabaseUrl}/functions/v1/ai-router`, {
       method: "POST",
@@ -374,6 +394,28 @@ async function processMailCheck(job: QueueJob, ctx: RunContext): Promise<void> {
   });
 }
 
+/**
+ * The task's own thread, so a direct-path run continues the conversation the router used to carry.
+ * Best effort: a task with no conversation yet simply starts from its brief.
+ */
+async function taskHistory(
+  ctx: RunContext,
+  conversationId: string | null,
+): Promise<{ role: "user" | "assistant"; content: string }[]> {
+  if (!conversationId) return [];
+  const { data } = await ctx.admin
+    .from("suly_messages")
+    .select("role,content")
+    .eq("conversation_id", conversationId)
+    .order("created_at", { ascending: false })
+    .limit(12);
+  const rows = Array.isArray(data) ? data : [];
+  return rows
+    .filter((row: { role?: string; content?: string }) => row.role === "user" || row.role === "assistant")
+    .reverse()
+    .map((row: { role: "user" | "assistant"; content: string }) => ({ role: row.role, content: row.content }));
+}
+
 /** A summary or a draft is one model call, on the same route a chat message takes. */
 async function askForMailHelp(
   ctx: RunContext,
@@ -388,8 +430,8 @@ async function askForMailHelp(
 
   // The direct path first. A summary or a draft is writing, and writing is what the new path does,
   // so this surface reaches the same file the chat door reaches instead of the router.
-  // The router call below survives only as the migration's fallback, for the asks the direct path
-  // still refuses - a draft's «اكتب» is a work marker today, and the owner is removing that filter.
+  // The router call below survives only as the migration's fallback, for an ask the direct path
+  // refuses. Since v86 that refusal is the model's own TOOL verdict, not a word list.
   const direct = await runDirectTurn(
     { supabaseUrl: ctx.supabaseUrl, serviceRoleKey: ctx.serviceRoleKey },
     { userId, conversationId: null, message: words },

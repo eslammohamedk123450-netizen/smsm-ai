@@ -8,8 +8,16 @@ interface Call {
   body: unknown;
 }
 
-/** The provider answer plus the reads and writes the direct path makes around it. */
-function scriptedFetch(answer: { status?: number; content?: string } = {}) {
+/**
+ * The provider answer plus the reads and writes the direct path makes around it.
+ *
+ * Since v86 the path asks the model one question before it answers: TOOL or CHAT, in four tokens.
+ * The fake answers that call from `verdict`, so a test states which way the routing went instead of
+ * inferring it from a word list that no longer exists.
+ */
+function scriptedFetch(
+  options: { verdict?: "CHAT" | "TOOL"; status?: number; content?: string } = {},
+) {
   const calls: Call[] = [];
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -22,12 +30,17 @@ function scriptedFetch(answer: { status?: number; content?: string } = {}) {
       return new Response(JSON.stringify([{ base_url: "https://provider.test/v1" }]), { status: 200 });
     }
     if (url.includes("/chat/completions")) {
-      const status = answer.status ?? 200;
-      if (status !== 200) {
-        return new Response("the provider refused", { status });
+      const isClassifier = (body as { max_tokens?: number })?.max_tokens === 4;
+      if (isClassifier) {
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: options.verdict ?? "CHAT" } }] }),
+          { status: 200 },
+        );
       }
+      const status = options.status ?? 200;
+      if (status !== 200) return new Response("the provider refused", { status });
       return new Response(
-        JSON.stringify({ choices: [{ message: { content: answer.content ?? "الملخص جاهز." } }] }),
+        JSON.stringify({ choices: [{ message: { content: options.content ?? "الملخص جاهز." } }] }),
         { status: 200 },
       );
     }
@@ -53,18 +66,16 @@ Deno.test("a mail summary is answered on the path the chat door uses, not on a s
     message: MAIL_SUMMARY_ASK,
   });
   assertEquals(outcome, { kind: "answered", text: "محمد بيسأل عن تجديد العقد آخر الشهر." });
-  const providerCall = calls.find((call) => call.url.includes("/chat/completions"));
-  const body = providerCall?.body as {
-    model: string;
-    messages: { role: string; content: string }[];
-  };
-  assertEquals(body.model, MINIMAL_CHAT_MODEL);
-  assertEquals(body.messages[0], { role: "system", content: MINIMAL_CHAT_PERSONA });
-  assertEquals(body.messages.at(-1), { role: "user", content: MAIL_SUMMARY_ASK });
+  const answer = calls
+    .filter((call) => call.url.includes("/chat/completions"))
+    .map((call) => call.body as { model: string; max_tokens: number; messages: { role: string; content: string }[] })
+    .find((body) => body.max_tokens !== 4);
+  assertEquals(answer?.model, MINIMAL_CHAT_MODEL);
+  assertEquals(answer?.messages[0], { role: "system", content: MINIMAL_CHAT_PERSONA });
+  assertEquals(answer?.messages.at(-1), { role: "user", content: MAIL_SUMMARY_ASK });
 });
 
-Deno.test("a scheduled task's own brief is refused today, and nothing is called", async () => {
-  const { fetchImpl, calls } = scriptedFetch();
+Deno.test("a long task brief is no longer refused for its length - the model decides", async () => {
   const prompt = buildUserTaskPrompt({
     title: "ملخص الإيميلات",
     brief: "لخصلي الإيميلات المهمة النهاردة وابعتلي ملخص",
@@ -73,16 +84,22 @@ Deno.test("a scheduled task's own brief is refused today, and nothing is called"
     runCount: 1,
     lastSummary: null,
   });
-  const outcome = await runDirectTurn(config(fetchImpl), {
-    userId: "u1",
-    conversationId: "c1",
-    message: prompt,
-  });
-  assertEquals(outcome, { kind: "not_this_path" });
-  assertEquals(calls.length, 0);
+  assertEquals(prompt.length > 400, true);
+
+  const chat = scriptedFetch({ verdict: "CHAT", content: "الملخص: مفيش حاجة مهمة." });
+  assertEquals(
+    await runDirectTurn(config(chat.fetchImpl), { userId: "u1", conversationId: "c1", message: prompt }),
+    { kind: "answered", text: "الملخص: مفيش حاجة مهمة." },
+  );
+
+  const tool = scriptedFetch({ verdict: "TOOL" });
+  assertEquals(
+    await runDirectTurn(config(tool.fetchImpl), { userId: "u1", conversationId: "c1", message: prompt }),
+    { kind: "not_this_path" },
+  );
 });
 
-Deno.test("a department's agent turn is refused, because the direct path has no tools yet", async () => {
+Deno.test("a department's agent turn is refused before any call, because the path has no tools", async () => {
   const { fetchImpl, calls } = scriptedFetch();
   const outcome = await runDirectTurn(config(fetchImpl), {
     userId: "u1",
