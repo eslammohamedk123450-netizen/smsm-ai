@@ -16,6 +16,7 @@ import { inviteContextFor } from "../_shared/invite_context.ts";
 import { buildSulyIdentityContext, IDENTITY_ANSWER_TEXT } from "../_shared/identity_context.ts";
 import { buildPrunedSystemPrompt, companyFactsAnswer, COMPANY_FACTS_TOOL, type CompanyFactTopic } from "../_shared/pruned_prompt.ts";
 import { fuelFactsBlock, readFuelPrices } from "../_shared/fuel_prices.ts";
+import { currencyCodeFor, currencyFacts, currencyFactsBlock, readCurrencyRates } from "../_shared/currency_rates.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
 import { asksForSensitivePaste, findUnrunActionClaim, sensitivePasteReply, unrunActionReply } from "../_shared/action_claims.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift, guardChatAnswer, EMPTY_ANSWER_SENTENCE } from "../_shared/egyptian_persona.ts";
@@ -4694,6 +4695,18 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           data: { ok: reading.ok, reason: reading.reason ?? null, decisionDate: reading.decisionDate, source: reading.source },
         };
       }
+      if (tool === "currency.rate") {
+        // The Bank's own number, read through the search service because the Bank refuses our agent.
+        // A refusal is a no-rate: never a guess, never a different user agent.
+        const code = currencyCodeFor(asRecord(input).currency);
+        const apiKey = await readTavilyApiKey(supabase).catch(() => null);
+        const reading = await readCurrencyRates(code, {
+          extract: apiKey ? (url) => extractPageText(apiKey, url) : undefined,
+          search: (page) => searchPageText(apiKey, page),
+          store: supabase,
+        });
+        return { text: currencyFactsBlock(reading, code), data: currencyFacts(reading, code) };
+      }
       if (tool === "connected_app.status") {
         // Each app is asked of whoever owns its connection: the vendor for Google, our own store for
         // GitHub. A key that is missing from the answer means the read failed, which is not the same
@@ -7169,7 +7182,7 @@ import {
 import { argumentRefusalReply, buildApprovalPreview, prepareApprovedPayload, previewEnvelope, shapeActionFor } from "../_shared/approved_payload_arguments.ts";
 import { type ApprovedWrite, writeApprovalReply, writeApprovalVerdict } from "./agent/write_approval.ts";
 import { connectorWritePlan } from "../_shared/connector_write_approval.ts";
-import { readTavilyApiKey, runWebSearchOn, SEARCH_TIME_RANGES, windowDaysForRange } from "../_shared/tavily.ts";
+import { extractPageText, readTavilyApiKey, runWebSearchOn, searchPageText, SEARCH_TIME_RANGES, windowDaysForRange } from "../_shared/tavily.ts";
 import { isolateDistributor } from "../_shared/request_distributor.ts";
 import { isConcreteSearchQuery } from "../_shared/search_intent.ts";
 import { connectionCapabilities, connectionContextFor, lastConnectionState } from "./connection_context.ts";
