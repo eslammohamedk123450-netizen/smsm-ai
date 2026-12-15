@@ -73,3 +73,26 @@ Deno.test("both surfaces take the same guard", async () => {
   assert(router.includes("keepGreetingWarm("), "the router does not take the greeting guard");
   assert(channel.includes("keepGreetingWarm("), "the channel does not take the greeting guard");
 });
+
+Deno.test("every variant is warm, answers his endearment, and the two differ", () => {
+  // v401 shipped two variants per kind so the same greeting would not come back identical twice. What
+  // matters is not that a variant avoids his words - «مسا الفل» answered with «مسا الفل ... إيه الأخبار؟»
+  // is a reply, not an echo - it is that no variant hands him a work question, that the endearment he
+  // used is always answered, and that the two are actually different lines.
+  const WORK_QUESTION = /نشتغل|إيه اللي تحب|أقدر أساعدك|محتاج إيه|عايز تعمل/u;
+  // Only the greetings readGreeting actually recognises: «أهلاً» with the tanween is not one of them
+  // (measured 15 Dec: isGreeting false, so a bare «أهلاً» gets no warm reply at all). That gap is
+  // reported separately rather than asserted here as if it were correct.
+  const greetings = ["مسا الفل يا حبي", "صباح الفل يا حبي", "السلام عليكم", "أهلا", "وحشتيني يا حبي", "عاملة إيه؟"];
+  for (const his of greetings) {
+    const first = keepGreetingWarm("تمام. نشتغل على إيه؟", his, 16, 0);
+    const second = keepGreetingWarm("تمام. نشتغل على إيه؟", his, 16, 1);
+    for (const [seed, line] of [[0, first], [1, second]] as Array<[number, string]>) {
+      assertEquals(WORK_QUESTION.test(line), false, `variant ${seed} for «${his}» asks about work: «${line}»`);
+      if (his.includes("حبي")) {
+        assertEquals(line.includes("حبي"), true, `variant ${seed} for «${his}» left the endearment unanswered: «${line}»`);
+      }
+    }
+    assertEquals(first === second, false, `the two variants for «${his}» are the same line: «${first}»`);
+  }
+});
