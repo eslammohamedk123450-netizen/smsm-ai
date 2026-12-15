@@ -16,6 +16,7 @@ import {
   VAULT_WEB_BASE_ENV,
   type VaultClient,
 } from "./user_vault.ts";
+import { encryptSecret, loadVaultKeys, vaultAad } from "./vault_crypto.ts";
 
 const WEB_BASE = "https://example.test/smsm-ai";
 
@@ -236,8 +237,14 @@ Deno.test("vault.list through the tool layer stays value-free and shows usage", 
 });
 
 Deno.test("a granted use returns the value, and every refusal is typed", async () => {
-  const granted = fakeClient(() => ({ data: "sk-live-value" }));
+  // A legacy row: enc_version 0, stored plaintext. The reader he has always had answers with it.
+  const granted = fakeClient((call) =>
+    call.fn === "suly_service_vault_use_secret"
+      ? { data: "sk-live-value" }
+      : { data: [{ blob: "sk-live-value", enc_version: 0 }] }
+  );
   assertEquals(await useUserSecret(granted.client, "user-1", "openai_api_key", "openai.chat"), "sk-live-value");
+  assertEquals(granted.calls.map((call) => call.fn), ["suly_service_vault_use_secret"]);
 
   const cases: Array<[string, string]> = [
     ["vault_permission_required", "permission_required"],
@@ -255,8 +262,109 @@ Deno.test("a granted use returns the value, and every refusal is typed", async (
     );
   }
 
-  const empty = fakeClient(() => ({ data: "" }));
+  const empty = fakeClient((call) =>
+    call.fn === "suly_service_vault_use_secret"
+      ? { data: null, error: { message: "vault_secret_encrypted" } }
+      : { data: [{ blob: "", enc_version: 1 }] }
+  );
   await assertRejects(() => useUserSecret(empty.client, "user-1", "openai_api_key", "openai.chat"), VaultUseError, "secret_missing");
+});
+
+Deno.test("a ciphertext row is decrypted in memory, and a missing key never falls back to plaintext", async () => {
+  const key = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+  const aad = vaultAad("user-1", "openai_api_key");
+  const keys = await loadVaultKeys({ get: (name: string) => (name === "VAULT_ENC_KEY" ? key : undefined) });
+  const blob = await encryptSecret("sk-ciphertext-value", aad, keys);
+
+  // The reader he already has refuses the row, and the ciphertext reader hands back the blob. Both
+  // calls are asserted, because the order is what keeps every existing caller working.
+  const encrypted = (row: { blob: string; enc_version: number }) =>
+    fakeClient((call) =>
+      call.fn === "suly_service_vault_use_secret"
+        ? { data: null, error: { message: "vault_secret_encrypted" } }
+        : { data: [row] }
+    );
+
+  const previous = Deno.env.get("VAULT_ENC_KEY");
+  try {
+    Deno.env.set("VAULT_ENC_KEY", key);
+    const stored = encrypted({ blob, enc_version: 1 });
+    assertEquals(await useUserSecret(stored.client, "user-1", "openai_api_key", "openai.chat"), "sk-ciphertext-value");
+    assertEquals(stored.calls.map((call) => call.fn), [
+      "suly_service_vault_use_secret",
+      "suly_service_vault_use_secret_ciphertext",
+    ]);
+
+    // Wrong entry: the associated data binds the blob to one row.
+    const wrongRow = encrypted({ blob, enc_version: 1 });
+    await assertRejects(
+      () => useUserSecret(wrongRow.client, "user-1", "github_pat", "github.repo.read"),
+      VaultUseError,
+      "secret_unreadable",
+    );
+
+    Deno.env.delete("VAULT_ENC_KEY");
+    const noKey = encrypted({ blob, enc_version: 1 });
+    // The important one: a missing key is typed and refuses. It must never return the stored bytes.
+    await assertRejects(
+      () => useUserSecret(noKey.client, "user-1", "openai_api_key", "openai.chat"),
+      VaultUseError,
+      "key_missing",
+    );
+  } finally {
+    if (previous === undefined) Deno.env.delete("VAULT_ENC_KEY");
+    else Deno.env.set("VAULT_ENC_KEY", previous);
+  }
+});
+
+Deno.test("a plaintext reader that hands back an envelope is refused, never returned as a secret", async () => {
+  const key = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+  const keys = await loadVaultKeys({ get: (name: string) => (name === "VAULT_ENC_KEY" ? key : undefined) });
+  const blob = await encryptSecret("sk-ciphertext-value", vaultAad("user-1", "openai_api_key"), keys);
+
+  const misordered = fakeClient(() => ({ data: blob }));
+  await assertRejects(
+    () => useUserSecret(misordered.client, "user-1", "openai_api_key", "openai.chat"),
+    VaultUseError,
+    "secret_unreadable",
+  );
+});
+
+Deno.test("a deployment without the ciphertext reader says so, and does not invent a value", async () => {
+  const missing = fakeClient((call) =>
+    call.fn === "suly_service_vault_use_secret"
+      ? { data: null, error: { message: "vault_secret_encrypted" } }
+      : { data: null, error: { message: "PGRST202 Could not find the function public.suly_service_vault_use_secret_ciphertext" } }
+  );
+  await assertRejects(
+    () => useUserSecret(missing.client, "user-1", "openai_api_key", "openai.chat"),
+    VaultUseError,
+    "not_provisioned",
+  );
+});
+
+Deno.test("a value pasted into a label never reaches the vault listing", async () => {
+  const { client } = fakeClient((call) => {
+    if (call.fn === "suly_service_vault_list") {
+      return {
+        data: [
+          { slot_key: "openrouter", label: "OpenRouter sk-or-v1-EXAMPLE0000000000000000000000", allowed_actions: ["llm.chat"], max_uses: 10, uses_count: 0, has_value: true },
+          { slot_key: "github_pat", label: "github ghp_FAKE0000000000000000000000000000000000", allowed_actions: ["github.repo.read"], max_uses: 10, uses_count: 0, has_value: true },
+          { slot_key: "supabase_service", label: "supabase-service-role-key-2026-12", allowed_actions: ["db.read"], max_uses: 10, uses_count: 0, has_value: true },
+        ],
+      };
+    }
+    return { data: [] };
+  });
+
+  const result = await executeUserVaultTool(client, "user-1", "vault.list", {}, WEB_BASE);
+  const serialised = JSON.stringify(result);
+  for (const value of ["sk-or-v1-EXAMPLE0000000000000000000000", "ghp_FAKE0000000000000000000000000000000000"]) {
+    assertEquals(serialised.includes(value), false, "a value inside a label reached the listing");
+  }
+  // A name that is only a name stays readable, so the entry is still identifiable.
+  const entries = result.entries as Array<Record<string, unknown>>;
+  assertEquals(entries[2].label, "supabase-service-role-key-2026-12");
 });
 
 Deno.test("the audit listing keeps counts and statuses and drops anything else", async () => {

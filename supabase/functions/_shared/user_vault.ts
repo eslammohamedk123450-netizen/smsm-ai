@@ -31,7 +31,8 @@
  */
 
 type RpcResult = { data: unknown; error: { message?: string } | null };
-import { addressesIn, maskAccountIdentifiers } from "./account_masking.ts";
+import { addressesIn, maskAccountIdentifiers, maskVaultText } from "./account_masking.ts";
+import { decryptSecret, isCiphertext, loadVaultKeys, vaultAad } from "./vault_crypto.ts";
 
 export type VaultClient = { rpc: (fn: string, args?: Record<string, unknown>) => PromiseLike<RpcResult> };
 
@@ -80,7 +81,13 @@ export type VaultUseRefusal =
   | "action_not_permitted"
   | "usage_ceiling_reached"
   | "permission_required"
-  | "permission_exhausted";
+  | "permission_exhausted"
+  // A stored value that is ciphertext cannot be opened. Configuration and data problems are their
+  // own codes so a caller can tell "the deployment is wrong" from "this key is unreadable".
+  | "not_provisioned"
+  | "plaintext_disabled"
+  | "key_missing"
+  | "secret_unreadable";
 
 export class VaultUseError extends Error {
   readonly code: VaultUseRefusal;
@@ -198,8 +205,9 @@ export async function listUserVaultEntries(client: VaultClient, userId: string):
       // Masked here, once, so every caller gets it: this object is what the vault tool lists, what
       // a step description is built from, and what a workspace row stores. His own naming in the
       // table is untouched - only this copy is.
-      label: maskAccountIdentifiers(text(entry.label)),
-      description: text(entry.description) || null,
+      label: maskVaultText(text(entry.label)),
+      // A description is his text too, and a value pasted there must not leave either.
+      description: maskVaultText(text(entry.description)) || null,
       allowedActions: stringArray(entry.allowed_actions),
       maxUses: Number(entry.max_uses ?? 0),
       usesCount: Number(entry.uses_count ?? 0),
@@ -222,7 +230,7 @@ export async function listUserVaultGrants(client: VaultClient, userId: string): 
     return {
       grantId: text(grant.grant_id),
       slotKey: text(grant.slot_key),
-      label: maskAccountIdentifiers(text(grant.label)),
+      label: maskVaultText(text(grant.label)),
       actionKey: text(grant.action_key),
       scope,
       usesCount: Number(grant.uses_count ?? 0),
@@ -336,12 +344,19 @@ export async function requestVaultPermission(
   return { slotKey, actionKey, url: buildVaultPermissionUrl(input.webBaseUrl, token), expiresAt };
 }
 
+/** PostgREST's answer when the function a caller asked for does not exist in this database. */
+const NOT_PROVISIONED = /PGRST202|Could not find the function|schema cache|does not exist/i;
+
+/** What the plaintext reader answers with when this row cannot be read as plaintext. */
+const NEEDS_CIPHERTEXT = /vault_secret_encrypted|vault_plaintext_disabled|PGRST202|Could not find the function|schema cache|does not exist/i;
+
 const REFUSAL_CODES: VaultUseRefusal[] = [
   "secret_missing",
   "action_not_permitted",
   "usage_ceiling_reached",
   "permission_required",
   "permission_exhausted",
+  "plaintext_disabled",
 ];
 
 /**
@@ -361,18 +376,77 @@ export async function useUserSecret(
   slotKey: string,
   actionKey: string,
 ): Promise<string> {
-  const { data, error } = await client.rpc("suly_service_vault_use_secret", {
+  const normalizedSlot = normalizeSlotKey(slotKey);
+  const args = {
     p_user_id: userId,
-    p_slot_key: normalizeSlotKey(slotKey),
+    p_slot_key: normalizedSlot,
     p_action_key: normalizeActionKey(actionKey),
-  });
-  if (error) {
-    const message = text(error.message);
+  };
+
+  // The reader every caller already uses, asked first. While a row is plaintext it answers with the
+  // value exactly as it always has. Once a row is ciphertext it refuses with `vault_secret_encrypted`
+  // before any counter moves, and the ciphertext reader below does the accounting and hands back the
+  // blob, which is decrypted here, in memory, for the length of this call.
+  const plaintext = await client.rpc("suly_service_vault_use_secret", args);
+
+  if (!plaintext.error) {
+    const value = plaintext.data;
+    if (typeof value !== "string" || value.length === 0) throw new VaultUseError("secret_missing");
+    // A plaintext reader that hands back an envelope is not handing back a secret: the row is
+    // ciphertext and this deployment is misordered. It is refused, never passed on as a value.
+    if (isCiphertext(value)) throw new VaultUseError("secret_unreadable");
+    return value;
+  }
+
+  const message = text(plaintext.error.message);
+  if (!NEEDS_CIPHERTEXT.test(message)) {
     const refusal = REFUSAL_CODES.find((code) => message.includes(code));
     throw new VaultUseError(refusal ?? "permission_required");
   }
-  if (typeof data !== "string" || data.length === 0) throw new VaultUseError("secret_missing");
-  return data;
+  return await readCiphertext(client, userId, normalizedSlot, args);
+}
+
+/** The ciphertext reader: the same checks and counters, and the value is produced here, in memory. */
+async function readCiphertext(
+  client: VaultClient,
+  userId: string,
+  normalizedSlot: string,
+  args: Record<string, unknown>,
+): Promise<string> {
+  const { data, error } = await client.rpc("suly_service_vault_use_secret_ciphertext", args);
+
+  if (error) {
+    const message = text(error.message);
+    // A database without the ciphertext reader has no encrypted row either, so a plaintext row
+    // reaching this branch is a deployment-order problem, not a value to guess at.
+    if (NOT_PROVISIONED.test(message)) throw new VaultUseError("not_provisioned");
+    const refusal = REFUSAL_CODES.find((code) => message.includes(code));
+    throw new VaultUseError(refusal ?? "permission_required");
+  }
+
+  const row = asRecord(Array.isArray(data) ? data[0] : data);
+  const stored = text(row.blob);
+  const version = Number(row.enc_version ?? 0);
+  if (!stored) throw new VaultUseError("secret_missing");
+
+  // A row the re-encryptor has not reached yet. Its stored text is the plaintext the first reader
+  // would have returned, so it is returned here unchanged.
+  if (version === 0) return stored;
+  if (version !== 1) throw new VaultUseError("secret_unreadable");
+
+  let keys;
+  try {
+    keys = await loadVaultKeys();
+  } catch {
+    // No key configured is a configuration error, never a reason to hand back whatever is stored.
+    throw new VaultUseError("key_missing");
+  }
+
+  try {
+    return await decryptSecret(stored, vaultAad(userId, normalizedSlot), keys);
+  } catch {
+    throw new VaultUseError("secret_unreadable");
+  }
 }
 
 /**
