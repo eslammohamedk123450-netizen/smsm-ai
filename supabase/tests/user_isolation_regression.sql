@@ -185,17 +185,23 @@ do $providers$
 declare
   v_stranger uuid := current_setting('test.stranger')::uuid;
   v_n bigint;
+  v_obj text;
 begin
   execute 'set local role authenticated';
   perform set_config('request.jwt.claims', json_build_object('sub', v_stranger, 'role', 'authenticated')::text, true);
-  execute 'select count(*) from public.suly_provider_key_status' into v_n;
-  if v_n > 0 then
-    raise exception 'suly_provider_key_status returned % rows to a non-admin', v_n;
-  end if;
-  execute 'select count(*) from public.suly_provider_key_switch_log' into v_n;
-  if v_n > 0 then
-    raise exception 'suly_provider_key_switch_log returned % rows to a non-admin', v_n;
-  end if;
+  -- Refused outright or zero rows are both acceptable for these three; more than zero never is.
+  -- Before 20261215123000 the two key views raised 42501 here instead of returning rows, which is an
+  -- error rather than a leak - so a refusal counts as zero, and the assertion is that it is never more.
+  for v_obj in select unnest(array['suly_provider_key_status','suly_provider_key_switch_log','ai_providers_catalog']) loop
+    begin
+      execute format('select count(*) from public.%I', v_obj) into v_n;
+    exception when insufficient_privilege then
+      v_n := 0;
+    end;
+    if v_n > 0 then
+      raise exception '% returned % rows to a non-admin', v_obj, v_n;
+    end if;
+  end loop;
   execute 'reset role';
 end;
 $providers$;
