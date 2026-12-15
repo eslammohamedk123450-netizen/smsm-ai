@@ -228,6 +228,18 @@ const DENIAL_MARKERS: RegExp[] = [
   /(?:can\s*not|cannot|can't|don't\s*have|do\s*not\s*have|no\s+access|unable\s+to\s+(?:access|see|reach))/giu,
 ];
 
+/**
+ * The account-state denial: a reply saying an app is not connected after a tool returned that app's
+ * data in the same turn.
+ *
+ * The row that named it, 15 Dec 04:42:38: `capability.open` completed, `calendar.list_events`
+ * completed, and the answer still read «ما قدرتش أشوف مواعيد بكره — حساب جوجل كالندر مش مربوط لسه.
+ * اربطه من صفحة الربط». A tool result the reply contradicts is worse than a state that was never
+ * read: it means the answer was not built from the tool at all, and the connect link sends the person
+ * to fix an account that is already connected.
+ */
+const ACCOUNT_STATE_DENIAL = /(?:مش|غير|ما)\s*(?:مربوط|مربوطة|موصول|موصولة|متصل|متصلة)|(?:not|isn't|is\s+not)\s*(?:connected|linked)/iu;
+
 export function deniesHeldEvidence(content: string, toolResults: Array<{ tool: string; result: string }>): boolean {
   const results = (toolResults ?? []).filter((entry) => entry && typeof entry.result === "string" && entry.result.trim().length > 0);
   if (results.length === 0) return false;
@@ -245,6 +257,14 @@ export function deniesHeldEvidence(content: string, toolResults: Array<{ tool: s
         if (!object.pattern.test(clause)) continue;
         if (covers(object)) return true;
       }
+    }
+  }
+  // A connected account the same turn already read: the reply may not say the opposite, and a connect
+  // offer on it is the most expensive kind of wrong because it sends him to fix what is not broken.
+  if (ACCOUNT_STATE_DENIAL.test(text)) {
+    for (const object of DENIED_OBJECTS) {
+      if (!object.pattern.test(text)) continue;
+      if (covers(object)) return true;
     }
   }
   return false;

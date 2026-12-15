@@ -195,3 +195,14 @@ Deno.test("a failed turn never takes the review skip, and its row says failed", 
   // And a plain completed turn with no skip available still asks the reviewer.
   assertEquals(reviewSkipReason({ loopStatus: "completed", answerIsTheRows: false, freshnessPreRetry: false }), null);
 });
+
+Deno.test("an answer may not deny an account a tool in the same turn already read", () => {
+  // The 04:42:38 row, verbatim: capability.open completed, calendar.list_events completed, and the
+  // reply said the calendar was not connected and offered a connect link.
+  const reply = "ما قدرتش أشوف مواعيد بكره — حساب جوجل كالندر مش مربوط لسه. اربطه من صفحة الربط، وبعدها ارجع لي وأعرضلك مواعيد بكره كلها.";
+  const calendarResult = "أحداث بكره: 10:00 اجتماع، 14:30 مكالمة.";
+  check(deniesHeldEvidence(reply, [{ tool: "calendar.list_events", result: calendarResult }]), "the connected calendar was denied after it was read");
+  check(!deniesHeldEvidence(reply, []), "with no tool result the same sentence is not a contradiction");
+  check(!deniesHeldEvidence(reply, [{ tool: "vault.list", result: "3 secrets" }]), "a different tool does not cover the calendar");
+  check(!deniesHeldEvidence("مواعيد بكره: 10:00 اجتماع و14:30 مكالمة.", [{ tool: "calendar.list_events", result: calendarResult }]), "a faithful answer is served");
+});
