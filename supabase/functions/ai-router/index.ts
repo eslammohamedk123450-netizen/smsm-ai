@@ -2,6 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { classifyProviderAttemptFailure, formatSseDataEvent, formatSseKeepAlive, partialStreamChars, providerStreamTimeoutMs, readOpenAiResponse, shouldRetryIncompleteStream } from "./openai_compat_stream.ts";
 import { isTransientProviderFailure, TRANSIENT_RETRY_WAIT_MS } from "./transient_failure.ts";
 import { findProviderText, PROVIDER_TEXT_REPLACED } from "../_shared/provider_text.ts";
+import { providerFailureText } from "../_shared/redact.ts";
 import { corsHeadersForRequest } from "../_shared/cors.ts";
 import { buildAgentUsageLedgerRecord } from "./agent_usage_ledger.ts";
 import { persistAssistantText } from "./agent/assistant_message_store.ts";
@@ -600,7 +601,10 @@ async function openCandidateOnce(candidate: Candidate, controller: AbortControll
     if (!response || !response.ok || !response.body) {
       const body = await response?.text().catch(() => "") ?? "";
       // The mode is named in the failure so a refused shape is never mistaken for a dead provider.
-      throw new Error(`provider_http_${response?.status ?? 0}${body ? `: ${body.slice(0, 300)}` : ""}${structuredMode === "none" ? "" : ` (asked for ${structuredMode})`}`);
+      // The provider's own body is not carried raw: the key that made the call travels in a URL on
+      // some providers, so an error that quotes the URL quotes the key, and this string goes to a
+      // log line as well as to an answer. Redacted where it is built, so every exit is clean.
+      throw new Error(providerFailureText(response?.status ?? 0, body, candidate.apiKey, structuredMode));
     }
     let readyCandidate: ReadyCandidate | null = null;
     const iterator = readOpenAiResponse(response, (inputTokens, outputTokens, providerCostEgp, reasoningTokens) => {
