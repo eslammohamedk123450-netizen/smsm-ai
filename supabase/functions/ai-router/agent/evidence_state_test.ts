@@ -2,8 +2,9 @@ import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
   boundedReviewerEvidence,
   boundEvidenceResult,
+  cutResultNoteForPlanner,
   EVIDENCE_CHAR_LIMIT,
-  EVIDENCE_TRUNCATED_NOTE,
+  EVIDENCE_CUT_PROMPT,
   evidenceIssues,
   evidenceRecord,
   honestyNotes,
@@ -50,13 +51,31 @@ Deno.test("a truncated envelope is reported as truncated, not as a source", () =
   assertEquals(issues.unreadable, []);
 });
 
-Deno.test("each gap brings exactly one plain sentence, and no gap brings none", () => {
+Deno.test("the reply carries the review sentence and nothing else", () => {
   assertEquals(honestyNotes({}), []);
   assertEquals(honestyNotes({ reviewUnavailable: true }), [REVIEW_UNAVAILABLE_NOTE]);
-  // An entry the reader cannot parse is ours to fix at the record, not his to be told about: no note.
-  assertEquals(honestyNotes({ entries: [{ tool: "web.search", result: "not json" }] }), []);
-  assertEquals(honestyNotes({ truncated: true }), [EVIDENCE_TRUNCATED_NOTE]);
-  assertEquals(honestyNotes({ reviewUnavailable: true, truncated: true }).length, 2);
+  // There is no second sentence to ask for: an unreadable entry is fixed at the record, and a cut
+  // result is a fact for the prompt. The signature has no parameter that could bring one back.
+  assertEquals(honestyNotes({ reviewUnavailable: false }), []);
+});
+
+Deno.test("a cut result stays a fact: marked in the record, instructed in the prompt, absent from the reply", () => {
+  const big = JSON.stringify({ data: { results: Array.from({ length: 400 }, (_, index) => ({ title: `خبر ${index}` })) } });
+  const bounded = boundEvidenceResult("web.search", big, 0, 4000);
+  assertEquals(bounded.truncated, true);
+  if (!bounded.entry) throw new Error("a cut result must still be carried");
+  // The record says so, in a shape the reader can parse.
+  const parsed = JSON.parse(bounded.entry.result) as { truncated?: boolean };
+  assertEquals(parsed.truncated, true);
+  // The reply does not.
+  assertEquals(honestyNotes({}), []);
+  // The prompt does, every step, because the two budgets differ and a cut in one is not a cut in the other.
+  assertEquals(cutResultNoteForPlanner(false), []);
+  assertEquals(cutResultNoteForPlanner(true), [EVIDENCE_CUT_PROMPT]);
+  assertEquals(EVIDENCE_CUT_PROMPT.includes("truncated"), true);
+  // It is an instruction to the model, in the model's language, and it never tells her to talk about it.
+  assertEquals(/[\u0600-\u06FF]/u.test(EVIDENCE_CUT_PROMPT), false);
+  assertEquals(EVIDENCE_CUT_PROMPT.includes("Never mention the cut itself"), true);
 });
 
 // The reviewer half of row 31. The reviewer judges whether the answer is faithful to the evidence, so

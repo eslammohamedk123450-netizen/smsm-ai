@@ -26,8 +26,26 @@ export const SINGLE_READ_CHAR_LIMIT = 8000;
 /** The answer was never independently reviewed. */
 export const REVIEW_UNAVAILABLE_NOTE = "الإجابة دي ما اتراجعتش مراجعة مستقلة قبل ما تتبعت، فاعتبرها مسودة محتاجة تأكيد.";
 
-/** Evidence was cut to fit. */
-export const EVIDENCE_TRUNCATED_NOTE = "النتيجة كانت أطول من المساحة المتاحة، فقريت جزء منها بس، وممكن يكون فيه تفاصيل ناقصة.";
+/**
+ * What the planner is told about a cut result. A fact for the model, never a sentence for the person.
+ *
+ * A result that was cut carries the mark itself - the envelope's `truncated: true` and the note that
+ * says the rest is missing - so the model can see which one it is and weigh it. This line is the one
+ * instruction that goes with the mark, and it is unconditional because the two budgets differ: the
+ * evidence list is cut at 8,000 characters and the planner's copy at 12,000 or 16,000, so a turn whose
+ * evidence was cut is not always a turn whose answer is missing anything. Telling her "your result was
+ * cut" in that case would be false; telling her what a cut looks like is always true.
+ *
+ * What it replaces is the opposite arrangement: a sentence appended to the reply saying our result was
+ * too long for our budget. That is us talking to ourselves, it reads to the person as an excuse for an
+ * answer already given, and it says nothing about whether the answer was affected.
+ */
+export const EVIDENCE_CUT_PROMPT = "If a tool result ends with [result truncated] or carries truncated: true, you are seeing the beginning of it, not the whole. When the answer depends on the part you cannot see, say what you read and what you could not, in your own words. Never mention the cut itself, its size, or why it happened.";
+
+/** The prompt line for a turn whose evidence was cut: the same line, or nothing to say. */
+export function cutResultNoteForPlanner(truncated: boolean): string[] {
+  return truncated ? [EVIDENCE_CUT_PROMPT] : [];
+}
 
 /**
  * Fit one tool result into the budget.
@@ -94,20 +112,18 @@ export function evidenceIssues(entries: EvidenceEntry[]): { unreadable: string[]
 }
 
 /**
- * The sentences the answer carries for the gaps above. Empty when there is nothing to say.
+ * The one sentence a reply may carry about its own making: that it was not independently reviewed.
  *
- * There is no sentence for an entry the reader could not parse, and there must not be one. That gap is
- * ours to close at the point the record is written (`evidenceRecord`), not a thing to tell the person:
- * a reply that says its own read did not arrive discredits a correct answer, and six of them went out
- * on 15 Dec for reads that had landed. `evidenceIssues` still names them on the request row, where a
- * regression is visible to us and not to him.
+ * Everything else that used to be stapled here is gone on purpose. An entry the reader could not parse
+ * is ours to close where the record is written (`evidenceRecord`); a result that was cut is a fact for
+ * the prompt (`EVIDENCE_CUT_PROMPT`), where the model can weigh it and say it in its own words. A reply
+ * that talks about our budget or our plumbing discredits a correct answer: on 15 Dec six of them said
+ * their own read had not arrived, and the reads had landed.
+ *
+ * `evidenceIssues` still runs on the request row, where both facts are visible to us and not to him.
  */
-export function honestyNotes(input: { reviewUnavailable?: boolean; entries?: EvidenceEntry[]; truncated?: boolean }): string[] {
-  const notes: string[] = [];
-  if (input.reviewUnavailable === true) notes.push(REVIEW_UNAVAILABLE_NOTE);
-  const issues = evidenceIssues(input.entries ?? []);
-  if (input.truncated === true || issues.truncated.length > 0) notes.push(EVIDENCE_TRUNCATED_NOTE);
-  return notes;
+export function honestyNotes(input: { reviewUnavailable?: boolean } = {}): string[] {
+  return input.reviewUnavailable === true ? [REVIEW_UNAVAILABLE_NOTE] : [];
 }
 
 // ---------------------------------------------------------------------------------------------
