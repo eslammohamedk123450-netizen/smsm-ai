@@ -1048,3 +1048,48 @@ Deno.test("github.read_file takes the owner from the connection when the planner
   assertEquals(args.owner, "eslammohamedk123450-netizen");
   assertEquals(args.repo, "smsm-ai");
 });
+
+// ---------------------------------------------------------------------------
+// A reply we could not read is not an absence
+// ---------------------------------------------------------------------------
+
+// 15 Dec: the same family of failure as the file turn - code had a reply, could not read it, and the
+// sentence asserted that nothing was there. GitHub answering with a shape we do not know is not the
+// same fact as GitHub answering with an empty list, and the person is owed the true one.
+
+const UNKNOWN_SHAPE = { message: "Not Found", documentation_url: "https://docs.github.com" };
+
+Deno.test("a search reply we cannot read is not reported as no repositories", async () => {
+  const h = harness({ GITHUB_SEARCH_REPOSITORIES: () => UNKNOWN_SHAPE });
+  const result = await runSkill("github.search_repos", { q: "smsm-ai" }, h.ctx);
+  assertEquals(result.ok, true, result.text);
+  assertEquals(result.text.includes("مفيش ريبو"), false, result.text);
+  assertStringIncludes(result.text, "مش قادر أقراه");
+});
+
+Deno.test("an empty list from GitHub is still an empty list", async () => {
+  const h = harness({ GITHUB_SEARCH_REPOSITORIES: () => ({ total_count: 0, items: [] }) });
+  const result = await runSkill("github.search_repos", { q: "nothing-matches-this" }, h.ctx);
+  assertStringIncludes(result.text, "مفيش ريبو ظهر");
+});
+
+Deno.test("a branches reply we cannot read is not reported as no branches", async () => {
+  const h = harness({ GITHUB_LIST_BRANCHES: () => UNKNOWN_SHAPE });
+  const result = await runSkill("github.list_branches", { repo: REPO.repo }, h.ctx);
+  assertEquals(result.text.includes("مفيش فروع"), false, result.text);
+  assertStringIncludes(result.text, "مش قادر أقراه");
+});
+
+Deno.test("a file reply we cannot read is not called binary", async () => {
+  const h = harness({ GITHUB_GET_REPOSITORY_CONTENT: () => UNKNOWN_SHAPE });
+  const result = await runSkill("github.read_file", { repo: REPO.repo, path: "src/answer.ts" }, h.ctx);
+  assertEquals(result.text.includes("باينري"), false, result.text);
+  assertStringIncludes(result.text, "مش قادر أقراه");
+});
+
+Deno.test("a releases reply we cannot read is not reported as no releases", async () => {
+  const h = harness({ GITHUB_LIST_RELEASES: () => UNKNOWN_SHAPE });
+  const result = await runSkill("github.list_releases", { repo: REPO.repo }, h.ctx);
+  assertEquals(result.text.includes("مفيش إصدارات"), false, result.text);
+  assertStringIncludes(result.text, "مش قادر أقراه");
+});

@@ -65,6 +65,29 @@ const NO_SERVICE =
 const TOOL_NOT_ALLOWED = "الأداة دي مش مسموحة للوكيل، فما عملتش حاجة.";
 const TOOL_FAILED =
   "GitHub رفض الطلب أو مش راضي يرد دلوقتي، فما اتعملش حاجة. جرّب تاني بعد شوية، ولو الحكاية كررت راجع صلاحيات الحساب المتصل.";
+/**
+ * Whether GitHub's reply carries the list we asked for, even when that list is empty.
+ *
+ * `{items: []}` is an empty list and «مفيش» is the true sentence for it. `{message: "Not Found"}` is a
+ * reply we could not read, and saying «مفيش» for it is a false claim about his account: the same
+ * disease as the file turn on 15 Dec, where the code had the evidence and did not pass it on. A
+ * capability that did not understand the answer must say that, not assert an absence.
+ */
+function carriesList(payload: unknown, keys: readonly string[]): boolean {
+  if (Array.isArray(payload)) return true;
+  if (!payload || typeof payload !== "object") return false;
+  const record = payload as Record<string, unknown>;
+  return keys.some((key) => key in record);
+}
+
+/** The sentence for a reply we could not read. */
+const UNREADABLE_REPLY =
+  "وصلني رد من جيت هاب، بس مش قادر أقراه، فمش هقول مفيش. جرّب تاني أو ضيّق السؤال.";
+
+/** The sentence for a file reply we could not read. */
+const UNREADABLE_FILE_REPLY =
+  "وصلني رد من جيت هاب على الملف ده، بس مش قادر أقراه، فمش هحكم على محتواه. جرّب تاني.";
+
 const BAD_REPO = "محتاج اسم الريبو بصيغة owner/repo، زي eslammohamedk123450-netizen/smsm-ai.";
 
 /** The status values GitHub accepts on a workflow-run filter. Anything else is refused here rather
@@ -356,6 +379,10 @@ export const GITHUB_SKILLS: SkillSpec[] = [
       }
       const repos = recordList(payload, ["items", "repositories", "repos", "result"]).map(normalizeRepo)
         .filter((repo) => repo.fullName);
+        // A reply we could not read is not an absence: say so instead of «مفيش».
+        if (repos.length === 0 && !carriesList(payload, ["items", "repositories", "repos", "result"])) {
+          return { ok: true, text: UNREADABLE_REPLY, data: { unreadable: true, payload } };
+        }
       // A search result proves the repository exists on GitHub and nothing else. What the app may
       // read comes from the installation's own list, so every line says which of the two it is.
       const scope = await readGithubScope(ctx as { supabase?: unknown; userId?: string });
@@ -417,6 +444,10 @@ export const GITHUB_SKILLS: SkillSpec[] = [
       }
       const file = fileTextOf(payload);
       if (!file) {
+        // A reply with no file fields at all is one we could not read, not a file we refuse to show.
+        const shape = payload && typeof payload === "object" ? payload as Record<string, unknown> : null;
+        const looksLikeFile = Boolean(shape && ("content" in shape || "type" in shape || "encoding" in shape || "size" in shape));
+        if (!looksLikeFile) return fail(UNREADABLE_FILE_REPLY, "unreadable_reply");
         return fail(
           `الملف «${path}» مش نص (صورة أو ملف مضغوط أو باينري)، فمش هعرضه كنص. قولي إيه اللي محتاجه فيه وأنا أدور عليه بطريقة تانية.`,
           "binary_file",
@@ -470,6 +501,10 @@ export const GITHUB_SKILLS: SkillSpec[] = [
         return refusal(error);
       }
       const raw = recordList(payload, ["items", "issues", "result"]);
+      // A reply we could not read is not an absence: say so instead of «مفيش».
+      if (raw.length === 0 && !carriesList(payload, ["items", "issues", "result"])) {
+        return { ok: true, text: UNREADABLE_REPLY, data: { unreadable: true, payload } };
+      }
       // GitHub's issue list includes pull requests; they are a different thing to the person asking.
       const pulls = raw.filter((entry) => entry.pull_request !== undefined).length;
       const issues = raw.filter((entry) => entry.pull_request === undefined).map(normalizeIssue);
@@ -521,6 +556,10 @@ export const GITHUB_SKILLS: SkillSpec[] = [
         return refusal(error);
       }
       const pulls = recordList(payload, ["items", "pull_requests", "result"]).map(normalizePull);
+      // A reply we could not read is not an absence: say so instead of «مفيش».
+      if (pulls.length === 0 && !carriesList(payload, ["items", "pull_requests", "result"])) {
+        return { ok: true, text: UNREADABLE_REPLY, data: { unreadable: true, payload } };
+      }
       const head = `في ${target.owner}/${target.repo} فيه ${pulls.length} بول ريكوست (${state}).`;
       return {
         ok: true,
@@ -564,6 +603,10 @@ export const GITHUB_SKILLS: SkillSpec[] = [
       const record = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
       const total = Number(record.total_count);
       const matches = recordList(payload, ["items", "results"]).map(normalizeCodeMatch).filter((match) => match.path);
+      // A reply we could not read is not an absence: say so instead of «مفيش».
+      if (matches.length === 0 && !carriesList(payload, ["items", "results"])) {
+        return { ok: true, text: UNREADABLE_REPLY, data: { unreadable: true, payload } };
+      }
       const head = matches.length === 0
         ? `مفيش كود ظهر لـ «${query}».`
         : `لقيت ${matches.length} نتيجة لـ «${query}»${Number.isFinite(total) ? ` من ${total}` : ""}.`;
@@ -612,6 +655,10 @@ export const GITHUB_SKILLS: SkillSpec[] = [
         return refusal(error);
       }
       const branches = recordList(payload, ["items", "branches"]).map(normalizeBranch).filter((branch) => branch.name);
+      // A reply we could not read is not an absence: say so instead of «مفيش».
+      if (branches.length === 0 && !carriesList(payload, ["items", "branches"])) {
+        return { ok: true, text: UNREADABLE_REPLY, data: { unreadable: true, payload } };
+      }
       const head = `في ${target.owner}/${target.repo} فيه ${branches.length} فرع.`;
       return {
         ok: true,
@@ -654,6 +701,10 @@ export const GITHUB_SKILLS: SkillSpec[] = [
         return refusal(error);
       }
       const releases = recordList(payload, ["items", "releases"]).map(normalizeRelease).filter((release) => release.tag);
+      // A reply we could not read is not an absence: say so instead of «مفيش».
+      if (releases.length === 0 && !carriesList(payload, ["items", "releases"])) {
+        return { ok: true, text: UNREADABLE_REPLY, data: { unreadable: true, payload } };
+      }
       const head = `في ${target.owner}/${target.repo} فيه ${releases.length} إصدار.`;
       return {
         ok: true,
@@ -708,6 +759,10 @@ export const GITHUB_SKILLS: SkillSpec[] = [
         return refusal(error);
       }
       const runs = recordList(payload, ["items", "workflow_runs"]).map(normalizeWorkflowRun).filter((run) => run.name);
+      // A reply we could not read is not an absence: say so instead of «مفيش».
+      if (runs.length === 0 && !carriesList(payload, ["items", "workflow_runs"])) {
+        return { ok: true, text: UNREADABLE_REPLY, data: { unreadable: true, payload } };
+      }
       const head = `في ${target.owner}/${target.repo} فيه ${runs.length} تشغيل${status ? ` بحالة ${status}` : ""}${branch ? ` على ${branch}` : ""}.`;
       return {
         ok: true,
@@ -949,6 +1004,10 @@ export const GITHUB_SKILLS: SkillSpec[] = [
       const commits = recordList(payload, ["items", "commits", "result"])
         .map(normalizeCommit)
         .filter((commit) => commit.sha);
+        // A reply we could not read is not an absence: say so instead of «مفيش».
+        if (commits.length === 0 && !carriesList(payload, ["items", "commits", "result"])) {
+          return { ok: true, text: UNREADABLE_REPLY, data: { unreadable: true, payload } };
+        }
       const where = branch ? ` على ${branch}` : " على الفرع الأساسي";
       const file = path ? ` في ${path}` : "";
       const head = `في ${target.owner}/${target.repo} فيه ${commits.length} كوميت${where}${file}.`;
