@@ -52,6 +52,8 @@ function fakeTurn(options: {
   memory?: () => Promise<Response> | Response;
   answer?: string;
   key?: boolean;
+  /** What her judgement returns for this turn: the JSON the extraction call answers with. */
+  extraction?: string;
 }) {
   const calls: { url: string; body: string }[] = [];
   const fetchImpl = (url: string, init?: RequestInit) => {
@@ -77,6 +79,11 @@ function fakeTurn(options: {
     if (url.includes("/rest/v1/ai_providers")) {
       return Promise.resolve(json([{ base_url: "https://tokenharbor.ai/v1" }]));
     }
+    if (body.includes("اقري رسالة صاحب الحساب")) {
+      return Promise.resolve(
+        json({ choices: [{ message: { content: options.extraction ?? '{"memories":[]}' } }] }),
+      );
+    }
     if (url.endsWith("/chat/completions")) {
       return Promise.resolve(
         json({ choices: [{ message: { content: options.answer ?? "أهلاً يا حبي." } }] }),
@@ -99,7 +106,11 @@ function fakeTurn(options: {
 
 function providerBodies(calls: { url: string; body: string }[]): { messages: { role: string; content: string }[] }[] {
   return calls
-    .filter((call) => call.url.endsWith("/chat/completions") && !call.body.includes(CLASSIFIER))
+    .filter((call) =>
+      call.url.endsWith("/chat/completions") &&
+      !call.body.includes(CLASSIFIER) &&
+      !call.body.includes("اقري رسالة صاحب الحساب")
+    )
     .map((call) => JSON.parse(call.body));
 }
 
@@ -147,8 +158,12 @@ Deno.test("a memory read that fails answers with the persona alone", async () =>
   assertEquals(sent.messages[0], { role: "system", content: MINIMAL_CHAT_PERSONA });
 });
 
-Deno.test("a fact he says is written to the account after the answer", async () => {
-  const { deps, calls } = fakeTurn({});
+Deno.test("what her judgement keeps is written to the account after the answer", async () => {
+  const { deps, calls } = fakeTurn({
+    extraction: JSON.stringify({
+      memories: [{ content: "هو ساكن في طنطا", kind: "fact", importance: 5 }],
+    }),
+  });
   const answer = await askMinimalChat(
     deps,
     input({ message: "أنا ساكن في طنطا" }),
@@ -165,7 +180,7 @@ Deno.test("a fact he says is written to the account after the answer", async () 
 });
 
 Deno.test("a greeting teaches nothing, so nothing is written", async () => {
-  const { deps, calls } = fakeTurn({});
+  const { deps, calls } = fakeTurn({ extraction: '{"memories":[]}' });
   const answer = await askMinimalChat(deps, input({ message: "مسا الفل يا حبي" }));
   assert(answer.kind === "answered");
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -187,4 +202,67 @@ Deno.test("the store speaks the PostgREST the memory modules use", async () => {
   assert(seen[1].includes('id=in.("a","b")'), seen[1]);
   assert(seen[2].includes("id=eq.c1"), seen[2]);
   assert(seen[2].includes("limit=1"), seen[2]);
+});
+
+Deno.test("a memory the model invented is dropped: it has to be anchored in what he said", async () => {
+  const { deps, calls } = fakeTurn({
+    extraction: JSON.stringify({
+      memories: [
+        { content: "هو ساكن في طنطا", kind: "fact", importance: 5 },
+        { content: "بيشتغل في بنك القاهرة", kind: "fact", importance: 5 },
+      ],
+    }),
+  });
+  const answer = await askMinimalChat(deps, input({ message: "أنا ساكن في طنطا" }));
+  assert(answer.kind === "answered");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const writes = calls.filter((call) => call.url.includes("/rpc/suly_memory_write"));
+  assertEquals(writes.length, 1, "only the anchored row is written");
+  assert(writes[0].body.includes("طنطا"), writes[0].body);
+  assert(!writes[0].body.includes("بنك"), writes[0].body);
+});
+
+Deno.test("an extraction that fails writes nothing and leaves the answer alone", async () => {
+  const { deps, calls } = fakeTurn({});
+  (deps as unknown as { fetchImpl: (url: string, init?: RequestInit) => Promise<Response> }).fetchImpl = (
+    url: string,
+    init?: RequestInit,
+  ) => {
+    const body = typeof init?.body === "string" ? init.body : "";
+    calls.push({ url, body });
+    if (body.includes("اقري رسالة صاحب الحساب")) {
+      return Promise.resolve(new Response("boom", { status: 500 }));
+    }
+    if (body.includes(CLASSIFIER)) return Promise.resolve(json({ choices: [{ message: { content: "CHAT" } }] }));
+    if (url.includes("/rpc/suly_memory_context")) return Promise.resolve(json(EMPTY_CONTEXT));
+    if (url.includes("/rest/v1/agent_memories") || url.includes("/rest/v1/suly_conversations")) {
+      return Promise.resolve(json([]));
+    }
+    if (url.includes("suly_service_get_active_provider_key")) {
+      return Promise.resolve(json([{ configured: true, key_id: "k", api_key: "sk-test" }]));
+    }
+    if (url.includes("/rest/v1/ai_providers")) return Promise.resolve(json([{ base_url: "https://tokenharbor.ai/v1" }]));
+    if (url.endsWith("/chat/completions")) {
+      return Promise.resolve(json({ choices: [{ message: { content: "أهلاً يا حبي." } }] }));
+    }
+    return Promise.resolve(json({}));
+  };
+  const answer = await askMinimalChat(deps, input({ message: "أنا ساكن في طنطا" }));
+  assert(answer.kind === "answered");
+  assertEquals(answer.answer.ok ? answer.answer.text : "", "أهلاً يا حبي.");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert(!calls.some((call) => call.url.includes("/rpc/suly_memory_write")), "nothing written");
+});
+
+Deno.test("the extraction is asked with the same model, no tools, and a ceiling", async () => {
+  const { deps, calls } = fakeTurn({ extraction: '{"memories":[]}' });
+  await askMinimalChat(deps, input({ message: "أنا ساكن في طنطا" }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const call = calls.find((entry) => entry.body.includes("اقري رسالة صاحب الحساب"));
+  assert(call, "the extraction was asked");
+  const body = JSON.parse(call.body);
+  assertEquals(body.model, MINIMAL_CHAT_MODEL);
+  assertEquals(body.temperature, 0);
+  assertEquals(body.stream, false);
+  assert(body.max_tokens <= 500, String(body.max_tokens));
 });

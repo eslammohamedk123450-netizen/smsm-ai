@@ -191,6 +191,20 @@ function makeHarness(options: {
       // The routing question is a four-token call to the same model, asked before the answer is
       // built. It is not an answer, so it is recorded apart and answered the way the model would:
       // this is conversation, not a tool call.
+      // Her judgement, asked once after the reply has gone out: a separate internal question,
+      // not an answer and not a second attempt at one.
+      if (
+        Array.isArray(posted.messages) &&
+        String((posted.messages as { role: string; content: string }[])[0]?.content ?? "")
+            .includes("اقري رسالة صاحب الحساب")
+      ) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ choices: [{ message: { role: "assistant", content: '{"memories":[]}' } }] }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
       if (posted.max_tokens === 4) {
         classifierBodies.push(posted);
         return Promise.resolve(

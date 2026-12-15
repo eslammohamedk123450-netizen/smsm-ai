@@ -27,7 +27,7 @@
  */
 
 import { buildMemoryBlock, readMemoryContext } from "../_shared/memory_scopes.ts";
-import { rememberTurn } from "../_shared/account_memory.ts";
+import { rememberAccountMemory, rememberTurn } from "../_shared/account_memory.ts";
 import type { FetchLike } from "./telegram_api.ts";
 
 export interface MemoryRpcResult {
@@ -207,4 +207,159 @@ export function keepAlive(work: Promise<unknown>): void {
     }
   }
   void work;
+}
+
+/**
+ * What this turn is worth remembering, decided in the turn rather than by a word list.
+ *
+ * The rule-based gate this replaced asked one question - is this sentence about him - and that is
+ * exactly the shape the owner rejected on 15 Dec: a worry, a plan, a person, a date, a thing he
+ * hates are all memory, and a rule about which sentences qualify drops them. So the same model that
+ * answers the turn is asked once, after the answer has gone out, what in it belongs in a later
+ * conversation. An empty list is the expected answer for a greeting, a question with nothing about
+ * him in it, or an instruction with no personal content - and an empty list writes nothing, so a
+ * turn with nothing to remember leaves the account exactly as it was.
+ *
+ * One guard keeps her judgement from inventing him: a row has to be anchored in words he actually
+ * used this turn, or it is dropped whatever the model thought of it.
+ */
+
+export type MemoryKindName = "fact" | "preference" | "event" | "task" | "note";
+
+export interface ExtractedMemory {
+  content: string;
+  kind: MemoryKindName;
+  importance: number;
+}
+
+/** The one instruction the extraction call carries. Not her prompt: a separate, internal question. */
+export const MEMORY_EXTRACTION_SYSTEM = `اقري رسالة صاحب الحساب وردّ سولينا عليها، واكتبي الحاجات اللي تخصه هو وتستاهل تفتكريها في محادثة تانية: حقيقة عنه، تفضيل، خطة، شخص مهم، تاريخ، همّ أو قلق، حاجة بيكرهها.
+مش كل دور فيه حاجة تستاهل: التحية، والسؤال اللي مالهوش حاجة عنه، والأمر اللي مفيهوش كلام عنه، دول بياخدوا [] وخلاص.
+اكتبي JSON بس، من غير أي كلام تاني، بالشكل ده:
+{"memories":[{"content":"جملة قصيرة بصيغة الغائب عن صاحب الحساب","kind":"fact|preference|event|note","importance":1}]}
+importance من 1 لـ 5: 5 لحاجة عن هويته (اسمه، شغله، سكنه)، و3 لتفضيل أو خطة، و1 لتفصيلة عابرة. أقصى حاجة ٣ عناصر. ولو مفيش حاجة تستاهل، اكتبي {"memories":[]}.`;
+
+const EXTRACTION_MAX_TOKENS = 400;
+
+function parseMemories(raw: string): ExtractedMemory[] {
+  const text = raw.trim();
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text.slice(start, end + 1));
+  } catch {
+    return [];
+  }
+  const list = (parsed as { memories?: unknown })?.memories;
+  if (!Array.isArray(list)) return [];
+  const out: ExtractedMemory[] = [];
+  for (const item of list) {
+    const row = item as { content?: unknown; kind?: unknown; importance?: unknown };
+    const content = String(row?.content ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+    if (content.length < 6) continue;
+    const kind: MemoryKindName = ["fact", "preference", "event", "note"].includes(String(row?.kind))
+      ? (String(row.kind) as MemoryKindName)
+      : "note";
+    const importance = Math.min(5, Math.max(1, Math.trunc(Number(row?.importance ?? 3)) || 3));
+    out.push({ content, kind, importance });
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
+/**
+ * Words of three letters or more, so a memory has to be about what he said this turn.
+ *
+ * This is the one thing that stops the model from writing a memory he never gave it: a row whose
+ * words do not appear in his own message is dropped, whatever the model thought of it.
+ */
+function anchoredIn(message: string, content: string): boolean {
+  const words = (value: string) =>
+    value.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 3);
+  const said = new Set(words(message));
+  if (said.size === 0) return false;
+  return words(content).some((word) => said.has(word));
+}
+
+/** One model call, no tools, low ceiling: what in this turn is worth carrying forward. */
+export async function extractTurnMemories(
+  fetchImpl: FetchLike,
+  endpoint: string,
+  key: string,
+  input: { message: string; answer: string; model: string },
+): Promise<ExtractedMemory[]> {
+  const message = input.message.trim();
+  if (message.length < 3) return [];
+  try {
+    const response = await fetchImpl(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model: input.model,
+        messages: [
+          { role: "system", content: MEMORY_EXTRACTION_SYSTEM },
+          {
+            role: "user",
+            content: `رسالته: ${message}\n\nردّك: ${input.answer.slice(0, 400)}`,
+          },
+        ],
+        temperature: 0,
+        max_tokens: EXTRACTION_MAX_TOKENS,
+        stream: false,
+      }),
+    });
+    if (!response.ok) return [];
+    const payload = (await response.json()) as { choices?: { message?: { content?: unknown } }[] };
+    const raw = String(payload.choices?.[0]?.message?.content ?? "");
+    return parseMemories(raw).filter((memory) => anchoredIn(message, memory.content));
+  } catch (error) {
+    console.warn("memory_extraction_failed", errorMessage(error));
+    return [];
+  }
+}
+
+export interface JudgedTurn extends MemoryTurn {
+  answer: string;
+  conversationId?: string | null;
+  /** The model that answers the turn, so the extraction speaks the same model. */
+  model: string;
+  endpoint: string;
+  key: string;
+  fetchImpl: FetchLike;
+}
+
+/**
+ * Her judgement, written down. Nothing is written for a turn with nothing to carry, and every
+ * failure is a turn without a memory rather than a turn that went wrong.
+ */
+export async function rememberWhatMatters(
+  store: MemoryStore | null,
+  turn: JudgedTurn,
+): Promise<number> {
+  if (!store || !turn.userId) return 0;
+  const memories = await extractTurnMemories(turn.fetchImpl, turn.endpoint, turn.key, {
+    message: turn.message,
+    answer: turn.answer,
+    model: turn.model,
+  });
+  let written = 0;
+  for (const memory of memories) {
+    try {
+      const id = await rememberAccountMemory(store as never, {
+        userId: turn.userId,
+        content: memory.content,
+        kind: memory.kind,
+        scope: memory.kind === "task" ? "conversation" : "person",
+        surface: turn.surface ?? "app",
+        sourceRef: turn.conversationId ?? null,
+        importance: memory.importance,
+      });
+      if (typeof id === "string" && id.length > 0) written += 1;
+    } catch (error) {
+      console.warn("memory_write_failed", errorMessage(error));
+    }
+  }
+  return written;
 }
