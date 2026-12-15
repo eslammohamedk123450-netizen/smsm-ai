@@ -210,7 +210,7 @@ export async function runDocumentSummaryJob(
       try {
         batch = await deps.pages.readPages(from, to);
       } catch (error) {
-        log({ event: "batch_failed", job_id: job.id, from, to, reason: (error as Error)?.name ?? "error" });
+        log({ event: "batch_failed", job_id: job.id, from, to, reason: (error as Error)?.name ?? "error", message: (error as Error)?.message ?? String(error) });
         batch = null;
       }
       if (!batch) {
@@ -227,7 +227,17 @@ export async function runDocumentSummaryJob(
         );
         if (answer.trim()) summary = trimSummary(answer);
       } catch (error) {
-        log({ event: "batch_summary_failed", job_id: job.id, from, to, reason: (error as Error)?.name ?? "error" });
+        // The class, not just the name. Every failure providerComplete can throw is a plain Error, so
+        // a rejected key, a provider 4xx/5xx and an empty 200 all logged as "Error" - which is why
+        // 15 Dec's part failure took an hour to reach a maybe. The message carries the class.
+        log({
+          event: "batch_summary_failed",
+          job_id: job.id,
+          from,
+          to,
+          reason: (error as Error)?.name ?? "error",
+          message: (error as Error)?.message ?? String(error),
+        });
         const spoken = await deps.deliver(`${summary}\n\n${coverageLine({ totalPages, coveredThrough: from - 1, missing })}`);
         // What he received decides the row. A summary that reached him and stopped at a checkpoint is
         // `partial` with the coverage it reached; `failed` is reserved for a run where nothing reached
@@ -276,7 +286,7 @@ export async function runDocumentSummaryJob(
     } catch (error) {
       // The part that broke is named by number, and the summary so far is kept: the next run starts
       // at this part, not at page one.
-      log({ event: "part_failed", job_id: job.id, part: index + 1, reason: (error as Error)?.name ?? "error" });
+      log({ event: "part_failed", job_id: job.id, part: index + 1, reason: (error as Error)?.name ?? "error", message: (error as Error)?.message ?? String(error) });
       const spoken = await deps.deliver(partialSummaryText(summary, done, parts.length));
       await deps.finish({
         status: "failed",
