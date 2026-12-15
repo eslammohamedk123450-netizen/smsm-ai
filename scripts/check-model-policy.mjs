@@ -1,0 +1,99 @@
+#!/usr/bin/env node
+// The lane table is the only place a model is decided. This checks the tree that ships.
+//
+// His policy, 15 Dec: chat is luna and only luna, everything behind the chat is the free allowance,
+// and the lane table decides which model answers. The document runner pinned a provider id, that key
+// hit its spending limit, and the whole product stopped summarising; the memory judgement was pinned
+// the same way. A model id written in code cannot move to the next row when the first one runs out of
+// credit, so no file under supabase/functions may name one.
+//
+// This used to be a rule a reviewer held in his head and re-ran by eye, which is the same failure
+// shape as a status list written twice. It is a step in the build now, so a tree that names a provider
+// id goes red on the commit that adds it rather than at the next review.
+//
+// The baseline is the debt that already existed when the check was written. It only shrinks: a file
+// listed there that is now clean fails the check until its line is deleted, so the list cannot rot
+// into a permanent allowlist.
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+
+const ROOT = "supabase/functions";
+const BASELINE = "scripts/model-policy-baseline.txt";
+
+// Provider model ids. A model identifier is a name a provider chose; it belongs in the lane table.
+const MODEL_ID =
+  /\b(?:gpt-[0-9][0-9a-z.-]*|o[13](?:-[a-z0-9]+)+|claude-[0-9][0-9a-z.-]*|gemini-[0-9][0-9a-z.-]*|llama-[0-9][0-9a-z.-]*|mistral-[0-9][0-9a-z.-]*|qwen[0-9][0-9a-z.-]*|deepseek-[a-z0-9][0-9a-z.:-]*|grok-[0-9][0-9a-z.-]*|agnes-[0-9][0-9a-z.-]*|text-embedding-[0-9][0-9a-z-]*)/g;
+// A model order or model set written as a constant: the second way the same policy gets restated.
+const MODEL_LIST = /\b(?:APPROVED_MODEL_CHAIN|MODEL_CHAIN|[A-Z_]*MODELS?|MODEL_ORDER|MODEL_PREFERENCE)\s*(?::[^=]+)?=\s*[[{]/;
+
+function walk(dir, out = []) {
+  for (const entry of readdirSync(dir).sort()) {
+    if (entry === "node_modules" || entry === ".git") continue;
+    const path = join(dir, entry);
+    const stat = statSync(path);
+    if (stat.isDirectory()) walk(path, out);
+    else if (/\.(ts|mjs|js)$/.test(entry)) out.push(path);
+  }
+  return out;
+}
+
+function violationsIn(path) {
+  const text = readFileSync(path, "utf8");
+  const ids = new Set();
+  for (const match of text.matchAll(MODEL_ID)) ids.add(match[0]);
+  const lists = [];
+  text.split("\n").forEach((line, index) => {
+    if (MODEL_LIST.test(line) && !/^\s*(\/\/|\*)/.test(line)) lists.push(index + 1);
+  });
+  return { ids: [...ids].sort(), lists };
+}
+
+function readBaseline() {
+  const map = new Map();
+  let text = "";
+  try {
+    text = readFileSync(BASELINE, "utf8");
+  } catch {
+    return map;
+  }
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const [path, ...rest] = line.split("#");
+    map.set(path.trim(), rest.join("#").trim());
+  }
+  return map;
+}
+
+const baseline = readBaseline();
+const found = new Map();
+for (const path of walk(ROOT)) {
+  const rel = relative(".", path);
+  const { ids, lists } = violationsIn(path);
+  if (ids.length || lists.length) found.set(rel, { ids, lists });
+}
+
+const known = [...found.keys()].filter((path) => baseline.has(path));
+const fresh = [...found.keys()].filter((path) => !baseline.has(path));
+const stale = [...baseline.keys()].filter((path) => !found.has(path));
+
+console.log(`model policy: ${found.size} file(s) under ${ROOT} name a provider id, ${known.length} of them in the baseline`);
+
+let failed = false;
+for (const path of fresh.sort()) {
+  const { ids, lists } = found.get(path);
+  failed = true;
+  console.error(`::error file=${path}::names a model in code: ${[...ids, ...lists.map((n) => `model list at line ${n}`)].join(", ")}`);
+  console.error(`  ${path}: ${ids.length ? ids.join(", ") : ""}${lists.length ? ` (model list, line ${lists.join(", ")})` : ""}`);
+  console.error("  A model belongs in suly_model_lanes, read through _shared/model_lanes.ts. If this file must name one, add a baseline line with the reason.");
+}
+for (const path of stale.sort()) {
+  failed = true;
+  console.error(`::error file=${path}::baseline line is stale: this file no longer names a model, delete its line from ${BASELINE}`);
+}
+
+if (failed) {
+  console.error("model policy: FAILED");
+  process.exit(1);
+}
+console.log("model policy: clean (no new provider ids, no stale baseline lines)");

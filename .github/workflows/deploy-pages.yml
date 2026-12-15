@@ -59,6 +59,16 @@ jobs:
           fi
           echo "no rollback file under supabase/migrations"
 
+      - name: No provider id or model list in the functions tree
+        # The lane table decides which model answers, and a model id written in code cannot move to
+        # the next row when the first one runs out of credit: the document runner pinned one, that key
+        # hit its spending limit, and the product stopped summarising. This rule used to live in a
+        # reviewer's attention, which is the same failure shape as a status list written twice. It is a
+        # step here, on the tree that would ship, so a commit that names a provider id goes red on
+        # itself. The baseline in scripts/model-policy-baseline.txt is the debt that already existed
+        # when the check was written, and it only shrinks.
+        run: node scripts/check-model-policy.mjs
+
       - name: One bar, one sheet
         # Every page under marketing/solina must carry the same bar and the same sheet, and every
         # page that is not a destination, a forwarder or /connect/ must have a row in that sheet.

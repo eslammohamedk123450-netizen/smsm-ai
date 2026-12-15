@@ -12,6 +12,7 @@
 // upserts, so the second write lands on the first row instead of beside it.
 
 import { rememberWhatMatters } from "./memory_judgement.ts";
+import { laneModels } from "./model_lanes.ts";
 
 export interface MemoryJudgementJob {
   id: string;
@@ -29,17 +30,38 @@ export interface MemoryJudgementJobDeps {
   log?: (event: Record<string, unknown>) => void;
 }
 
-/** The provider the direct path answers on. One model for the reply and its judgement. */
-const JUDGEMENT_PROVIDER_ID = 9;
-const JUDGEMENT_MODEL = "gpt-6-luna";
-
 interface Resolved {
   key: string;
   endpoint: string;
+  model: string;
 }
 
-async function resolveProvider(deps: MemoryJudgementJobDeps): Promise<Resolved | null> {
-  const fetchImpl = deps.fetchImpl ?? fetch;
+/**
+ * The judgement's model, from the lane table.
+ *
+ * This file used to name provider 9 and one model id, which is the same bug the document runner had
+ * when that key hit its spending limit and the product stopped remembering: a model written in code
+ * cannot move to the next row when the first one is out of credit. The lane is `judgement`, and a
+ * lane that cannot be read is a job that finishes failed with the reason rather than a call on a
+ * model this file picked.
+ */
+async function resolveProvider(
+  deps: MemoryJudgementJobDeps,
+  fetchImpl: typeof fetch,
+): Promise<Resolved | null> {
+  let lane: { id: number; providerId: number; model: string; name: string }[];
+  try {
+    lane = await laneModels({
+      supabaseUrl: deps.supabaseUrl,
+      serviceRoleKey: deps.serviceRoleKey,
+      lane: "judgement",
+      fetchImpl,
+    });
+  } catch {
+    return null;
+  }
+  const first = lane[0];
+  if (!first) return null;
   const headers = {
     apikey: deps.serviceRoleKey,
     Authorization: `Bearer ${deps.serviceRoleKey}`,
@@ -49,16 +71,16 @@ async function resolveProvider(deps: MemoryJudgementJobDeps): Promise<Resolved |
     const keyResponse = await fetchImpl(`${deps.supabaseUrl}/rest/v1/rpc/suly_service_get_active_provider_key`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ p_provider_id: JUDGEMENT_PROVIDER_ID, p_model_identifier: JUDGEMENT_MODEL }),
+      body: JSON.stringify({ p_provider_id: first.providerId, p_model_identifier: first.model }),
     });
     if (!keyResponse.ok) return null;
     const rows = await keyResponse.json().catch(() => []);
     const row = Array.isArray(rows) ? rows[0] : rows;
     const key = typeof row?.api_key === "string" ? row.api_key : "";
     if (!key) return null;
-    let endpoint = "https://tokenharbor.ai/v1/chat/completions";
+    let endpoint = "";
     const providerResponse = await fetchImpl(
-      `${deps.supabaseUrl}/rest/v1/ai_providers?id=eq.${JUDGEMENT_PROVIDER_ID}&select=base_url`,
+      `${deps.supabaseUrl}/rest/v1/ai_providers?id=eq.${first.providerId}&select=base_url`,
       { headers },
     );
     if (providerResponse.ok) {
@@ -66,7 +88,8 @@ async function resolveProvider(deps: MemoryJudgementJobDeps): Promise<Resolved |
       const base = Array.isArray(providers) ? providers[0]?.base_url : null;
       if (typeof base === "string" && base.trim()) endpoint = `${base.trim().replace(/\/+$/, "")}/chat/completions`;
     }
-    return { key, endpoint };
+    if (!endpoint) return null;
+    return { key, endpoint, model: first.model };
   } catch {
     return null;
   }
@@ -91,7 +114,8 @@ export async function runMemoryJudgementJob(
     await deps.finishJob({ status: "failed", errorCode: "empty_message", errorMessage: "The job carries no message to judge." });
     return { status: "failed", written: 0, reason: "empty_message" };
   }
-  const provider = await resolveProvider(deps);
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const provider = await resolveProvider(deps, fetchImpl);
   if (!provider) {
     await deps.finishJob({ status: "failed", errorCode: "provider_unavailable", errorMessage: "No provider key for the judgement." });
     return { status: "failed", written: 0, reason: "provider_unavailable" };
@@ -103,10 +127,10 @@ export async function runMemoryJudgementJob(
       answer,
       conversationId,
       surface,
-      model: JUDGEMENT_MODEL,
+      model: provider.model,
       endpoint: provider.endpoint,
       key: provider.key,
-      fetchImpl: deps.fetchImpl ?? fetch,
+      fetchImpl,
       knownText,
     });
     log({ event: "judged", job_id: job.id, written });
