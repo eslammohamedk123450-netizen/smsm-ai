@@ -130,3 +130,35 @@ Deno.test("a door that throws is a fallback, never a broken message", async () =
   assertEquals(typeof result.reason, "string");
   assertEquals(result.reason !== "", true);
 });
+
+Deno.test("a picture request reaches the generator through the door, with the description from his sentence", async () => {
+  // The sentence the old image matcher was written for. Nothing pre-opens the family any more:
+  // `mediaSkillIntents` is gone, so step 1 carries the door and nothing else, and the generator can
+  // only appear because the model opened `media` from the meaning it read.
+  const asked = "اعمل لي صورة قطة بتشرب قهوة على البحر";
+  const seen: AgentTool[][] = [];
+  const ran: Array<{ tool: string; input: Record<string, unknown> }> = [];
+  const result = await runChatDoorTurn({
+    messages: [{ role: "user", content: asked }],
+    text: asked,
+    plan: scripted([
+      { action: "tool", tool: CHAT_DOOR_TOOL, input: { family: "media" } },
+      { action: "tool", tool: "media.image_generate", input: { prompt: "قطة بتشرب قهوة على البحر" } },
+      { action: "respond", answer: "اتفضل الصورة" },
+    ], seen),
+    run: async (tool, input) => {
+      ran.push({ tool, input });
+      return { files: [{ name: "cat.png", url: "https://example.com/cat.png" }] };
+    },
+  });
+
+  // No special case anywhere: the picture sentence buys the door and nothing else.
+  assertEquals(seen[0].map((tool) => tool.name), [CHAT_DOOR_TOOL]);
+  // After the family is opened the generator is on the surface, with the prompt the model wrote.
+  assertEquals(seen[1].map((tool) => tool.name).includes("media.image_generate"), true);
+  assertEquals(seen[1].map((tool) => tool.name).includes("document.word"), false, "another family rode along");
+  assertEquals(ran, [{ tool: "media.image_generate", input: { prompt: "قطة بتشرب قهوة على البحر" } }]);
+  assertEquals(result.opened, ["media"]);
+  assertEquals(result.fallback, false);
+  assertEquals(result.answer, "اتفضل الصورة");
+});

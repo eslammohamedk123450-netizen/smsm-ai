@@ -546,9 +546,12 @@ export const ROUTING_CASES: ReadonlyArray<RoutingCase> = [
   // media
   // ---------------------------------------------------------------------------------------------
   {
-    id: "media/floor",
+    // This case used to be carried by the words: `mediaSkillIntents` read a picture noun plus a make
+    // verb and pre-opened the family. The list is gone, so the same sentence is carried by the door,
+    // which is the only way into the family now.
+    id: "media/door-picture",
     family: "media",
-    carrier: "floor",
+    carrier: "door",
     skill: "media.image_generate",
     text: "اعملي صورة لقطة بتشرب لبن",
   },

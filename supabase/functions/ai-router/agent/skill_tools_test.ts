@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { chatSkillsIndex, FAMILY_OFFERS, opensFamilyDoor, FAMILY_SUMMARY, FREE_SKILLS, MEDIA_SKILLS, OFFERED_SKILLS, freeSkillIds, mediaSkillIntents, offeredSkillIds, plannerSkillTools, SKILL_STEP_LABELS } from "./skill_tools.ts";
+import { chatSkillsIndex, FAMILY_OFFERS, opensFamilyDoor, FAMILY_SUMMARY, FREE_SKILLS, MEDIA_SKILLS, OFFERED_SKILLS, familySkillTools, freeSkillIds, offeredSkillIds, plannerSkillTools, SKILL_STEP_LABELS } from "./skill_tools.ts";
 import { isSkillTool, getSkill } from "../skills/registry.ts";
 
 const names = (text: string) => plannerSkillTools(text).map((tool) => tool.name);
@@ -43,23 +43,27 @@ Deno.test("no metered skill is ever offered, whatever the message asks for", () 
   for (const tool of asked) assert(OFFERED_SKILLS.includes(tool.name), tool.name);
 });
 
-Deno.test("a picture request offers the picture skill instead of leaving the turn with no tool", () => {
-  // The exact message the live test sent, and the turn it used to end in: "no tool ran".
+Deno.test("a picture request is answered by the media door, not by the message's words", () => {
+  // The exact message the live test sent, and the turn it used to end in: "no tool ran". The words no
+  // longer pre-open the family - `mediaSkillIntents` is gone - so the offer is the door's, and the
+  // test that the door reaches the generator lives in chat_door_test.ts where the turn is real.
   const got = names("اعملي صورة قطة صغيرة بتشرب لبن");
-  assert(got.includes("media.image_generate"), got.join(","));
-  const tool = plannerSkillTools("اعملي صورة قطة صغيرة بتشرب لبن").find((t) => t.name === "media.image_generate")!;
+  assert(got.includes("media.image_generate") === false, `the words pre-opened the media family: ${got.join(",")}`);
+  const tool = familySkillTools("media").find((t) => t.name === "media.image_generate")!;
   assertEquals((tool.inputSchema as { required: string[] }).required, ["prompt"]);
   assert((tool.description ?? "").length > 10);
   assert(typeof SKILL_STEP_LABELS["media.image_generate"] === "string", "the step row needs a label");
 });
 
-Deno.test("an edit, a voice note and a recording each ask for their own media skill", () => {
-  assert(names("عدّل الصورة دي وخليها بالليل").includes("media.image_edit"));
-  assert(names("عدّل الصورة دي").includes("media.image_generate") === false, "an edit is not a new picture");
-  assert(names("اقرا الرسالة دي بصوت").includes("media.text_to_speech"));
-  assert(names("فرّغ التسجيل ده لنص").includes("media.transcribe"));
-  assertEquals(mediaSkillIntents("اقرأ الصورة دي"), [], "reading a picture is not making one");
-  assertEquals(mediaSkillIntents("صباح الخير"), []);
+Deno.test("the media door offers all four media skills, whatever the sentence says", () => {
+  const offered = familySkillTools("media").map((tool) => tool.name);
+  for (const id of MEDIA_SKILLS) {
+    assert(offered.includes(id), `${id} is behind the media door but was not offered by it`);
+  }
+  // The sentence no longer decides which of them is reachable: a voice note, a recording and an edit
+  // all open the same family and the model picks inside it.
+  assertEquals(names("اقرا الرسالة دي بصوت").includes("media.text_to_speech"), false);
+  assertEquals(names("فرّغ التسجيل ده لنص").includes("media.transcribe"), false);
 });
 
 Deno.test("every media name offered is a skill the dispatcher will actually run", () => {
