@@ -5,7 +5,7 @@
 // pins the two things that must survive the cut: the four laws, and the character description that
 // produces the warmth. A shorter prompt that loses either is not a saving.
 import { assert, assertEquals } from "jsr:@std/assert";
-import { buildPrunedSystemPrompt, companyFactsAnswer, COMPANY_FACTS_TOOL, PRUNED_FACTS, PRUNED_IDENTITY, PRUNED_PERSONA, PRUNED_VISUAL } from "./pruned_prompt.ts";
+import { buildPrunedSystemPrompt, companyFactsAnswer, REFERENCE_TOOL, PRUNED_FACTS, PRUNED_IDENTITY, PRUNED_PERSONA, PRUNED_VISUAL } from "./pruned_prompt.ts";
 
 // The baseline is fixed on purpose. It is what a turn carried on 15 Dec, measured then: identity
 // 9,525 + dialect 11,243 = 20,768. Comparing against the live prompt made the guard go red the day the
@@ -87,7 +87,7 @@ Deno.test("the carried prompt names no tool", () => {
   // The owner's rule, 15 Dec: the chat path has no tools, so the carried prompt must not tell her to
   // call one - an instruction to call a tool that is not there is how she ends up saying «هشوف».
   const prompt = buildPrunedSystemPrompt();
-  assert(!prompt.includes("company.facts"), "the carried prompt names a tool the chat path does not have");
+  assert(!prompt.includes("reference.lookup"), "the carried prompt names a tool the chat path does not have");
 });
 
 Deno.test("the facts block never recites his record", () => {
@@ -96,7 +96,9 @@ Deno.test("the facts block never recites his record", () => {
 });
 
 Deno.test("the facts are one tool call away, and the tool carries them", () => {
-  assertEquals(COMPANY_FACTS_TOOL.name, "company.facts");
+  // The tool is the library's now, and it takes the question rather than a topic: the same entry set
+  // answers a company question, a link question and a question about what she must never reveal.
+  assertEquals(REFERENCE_TOOL.name, "reference.lookup");
   const all = companyFactsAnswer("all");
   for (const fact of ["Suly Technologies", "إسلام محمد", "2025", "رفيق", "Somega", "بوابة الذكاء الاصطناعي", "تطوير المواقع"]) {
     assert(all.includes(fact), `the tool does not carry: ${fact}`);

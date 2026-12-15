@@ -62,17 +62,17 @@ const registry: RegisteredTool[] = [
     available: true,
   },
   {
-    // The company and its products, for the pruned prompt path: there the facts are six short lines
-    // in the prompt, and the detail is here, called only when someone asks about the company or names
-    // a product. Read-only, from one editable block in company_profile.ts.
-    name: "company.facts",
-    description: "الشركة والمنتجات: اسم الشركة ومؤسسها وسنة تأسيسها وخدماتها وموقعها، ووصف كل منتج (رفيق، سوميجا، بوابة الذكاء الاصطناعي، الاستوديو). نادِها لما يسأل عن الشركة أو عن منتج بالاسم.",
+    // The reference library, for the pruned prompt path: there the prompt carries no facts, and this
+    // is how a turn that is about one reaches it. Read-only, deterministic, and free: no provider call,
+    // no key, no table - the entries are code, and the matcher is a token overlap.
+    name: "reference.lookup",
+    description: "المرجع: الشركة ومؤسسها وخدماتها ومنتجاتها ولينكاتها وإيميلاتها، وإزاي هي بتشتغل، واللي ممنوع تقوله. نادِها لما السؤال عن معلومة من دول، واقرأ اللي ترجع بس. متستعملهاش في تحية ولا في طلب شغل.",
     provider: "internal",
     effect: "read",
     inputSchema: {
       type: "object",
-      required: ["topic"],
-      properties: { topic: { type: "string", enum: ["company", "rafiq", "somega", "portal", "studio", "all"] } },
+      required: ["question"],
+      properties: { question: { type: "string", minLength: 2, maxLength: 300 } },
       additionalProperties: false,
     },
     requiredCapabilities: ["tools"],

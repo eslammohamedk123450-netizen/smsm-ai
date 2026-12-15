@@ -12,7 +12,11 @@ import { activateFeatureByCode, checkFeatureActivationRateLimit, getFeatureConte
 import { buildFeatureSystemContext, isFeatureResourceRequest } from "../_shared/feature_resource_context.ts";
 import { inviteContextFor } from "../_shared/invite_context.ts";
 import { buildSulyIdentityContext, IDENTITY_ANSWER_TEXT } from "../_shared/identity_context.ts";
-import { buildPrunedSystemPrompt, companyFactsAnswer, COMPANY_FACTS_TOOL, type CompanyFactTopic } from "../_shared/pruned_prompt.ts";
+import { buildPrunedSystemPrompt } from "../_shared/pruned_prompt.ts";
+// The reference library: what she knows, looked up for the turn instead of carried by every
+// turn. The lookup is deterministic and runs before the model is called, so a turn that is not
+// about a fact pays nothing for one and a turn that is about one pays for that entry only.
+import { REFERENCE_LOOKUP_TOOL, referenceAnswer, referenceBlockForTurn } from "../_shared/reference_library.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
 import { asksForSensitivePaste, findUnrunActionClaim, sensitivePasteReply, unrunActionReply } from "../_shared/action_claims.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift, guardChatAnswer, EMPTY_ANSWER_SENTENCE } from "../_shared/egyptian_persona.ts";
@@ -1620,8 +1624,12 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // The persona block goes after the identity rules, never instead of them: it changes what the
   // agent is called and how it talks, and the product's own rules stay where they are.
   const personaPromptBlock = buildPersonaPrompt(agentPersona);
+  // The entries this turn is about, or nothing. A greeting, a thanks, a request to do something: none
+  // of them is a question about a fact, so none of them carries one. The lookup is the same matcher
+  // the reference.lookup tool runs, so the chat path and the agent path answer from one library.
+  const referenceBlock = prunedPrompt ? referenceBlockForTurn(latestUserMessage) : "";
   let systemPrompt = prunedPrompt
-    ? buildPrunedSystemPrompt()
+    ? buildPrunedSystemPrompt(referenceBlock ? [referenceBlock] : [])
     : [identityContext.systemPrompt, personaPromptBlock].filter(Boolean).join("\n\n");
   turnClock.mark("prompt");
   let workspaceId: string | null = null;
@@ -3857,14 +3865,14 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     const agentTools: AgentTool[] = [
       ...dbTools.filter((tool) => !plannerSkills.some((skill) => skill.name === tool.name)),
       ...plannerSkills,
-      // The pruned path carries six lines of company facts and the detail behind this tool, so the
-      // tool is offered there and nowhere else: on the current path the facts are already in the
-      // prompt, and a second way to ask the same question is one more thing to get wrong.
+      // The pruned path carries no facts in the prompt: they live in the reference library, and this is
+      // the tool that reaches them. Offered there and nowhere else - on the current path the facts are
+      // already in the prompt, and a second way to ask the same question is one more thing to get wrong.
       ...(prunedPrompt
         ? [{
-          name: COMPANY_FACTS_TOOL.name,
-          description: COMPANY_FACTS_TOOL.description,
-          inputSchema: COMPANY_FACTS_TOOL.inputSchema as Record<string, unknown>,
+          name: REFERENCE_LOOKUP_TOOL.name,
+          description: REFERENCE_LOOKUP_TOOL.description,
+          inputSchema: REFERENCE_LOOKUP_TOOL.inputSchema as Record<string, unknown>,
           available: true,
         } as AgentTool]
         : []),
@@ -4608,12 +4616,13 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       if (!registeredTool) {
         throw new Error("tool_not_registered_or_invalid_input");
       }
-      if (tool === "company.facts") {
-        // The company and its products, from the one editable block. A sentence plus the topic it
-        // answered, so the next step has a handle and the model has something to say.
-        const topic = String(asRecord(input).topic ?? "all") as CompanyFactTopic;
-        const text = companyFactsAnswer(topic);
-        return { text, data: { topic } };
+      if (tool === REFERENCE_LOOKUP_TOOL.name) {
+        // The entries the question is about, with their sources, and nothing else from the library. An
+        // empty answer is a real answer: «مفيش عندي حاجة في المرجع عن ده» is what lets her say she does
+        // not know and then go and look, instead of filling the gap from the model's memory.
+        const question = String(asRecord(input).question ?? "").trim();
+        const answer = referenceAnswer(question);
+        return { text: answer.text, data: { question, entries: answer.ids, matched: answer.matched } };
       }
       if (tool === "connected_app.status") {
         // Each app is asked of whoever owns its connection: the vendor for Google, our own store for

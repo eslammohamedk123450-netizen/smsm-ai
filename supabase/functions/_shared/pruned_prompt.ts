@@ -10,7 +10,8 @@
 // behind a tool she calls when someone asks. Both paths stay in the tree so the same sentence can be
 // run through each and the answers compared.
 
-import { COMPANY_PROFILE, companyAnswer, productsBlock, siteAnswer, type Speaker } from "./company_profile.ts";
+import type { Speaker } from "./company_profile.ts";
+import { REFERENCE_ENTRIES, REFERENCE_LOOKUP_TOOL, referenceAnswer, renderReferenceBlock } from "./reference_library.ts";
 
 /** The character: the four paragraphs the owner approved on 15 Dec, kept verbatim, plus the hard noes. */
 export const PRUNED_PERSONA = [
@@ -65,16 +66,17 @@ export const PRUNED_VISUAL = [
 ].join("\n");
 
 /**
- * The facts she carries on every turn, and they are one line each.
+ * The facts she used to carry on every turn, kept as the comparison, not as the default.
  *
- * The owner's rule, 15 Dec: no tool on the chat path - a two-hop pause on a simple question is worse
- * than 300 characters, and a tool loop is new machinery on the path that has none. So the carried
- * facts are a short block: one line for the company, one line per product, name and what it is. The
- * full detail stays behind company.facts on the agent path, where a tool was already in the loop.
+ * 15 Dec, morning: no tool on the chat path, so six one-line facts rode along - a two-hop pause on a
+ * simple question looked worse than 300 characters.
+ * 15 Dec, 16:58, the owner approved the other design: «ما ارميش كل حاجه للنموذج مرة واحدة، الحاجة اللي
+ * محتاجها هي اللي يوصل لها». The facts left the prompt and became the reference library
+ * (reference_library.ts), which the router looks up before the model is called - one hop, not two.
  *
- * Every line here is one line on purpose. The test fails if a line grows into a paragraph, and it
- * fails if the triple name appears: a facts block that recites his record is how a greeting started
- * to sound like a brochure.
+ * This block stays exported for two reasons and no others: the measurement that shows what the move
+ * saved, and the flag that puts it back if the lookup turns out worse than carrying. It is not part of
+ * the prompt any more.
  */
 export const PRUNED_FACTS = [
   "- Suly Technologies: شركة برمجيات، 2025، suly.cloud.",
@@ -86,70 +88,69 @@ export const PRUNED_FACTS = [
 ].join("\n");
 
 /**
- * The company, as a tool instead of as text that rides along.
+ * The company, as one subject in the reference library instead of as text that rides along.
  *
- * It answers from the one editable block in company_profile.ts, so the facts stay in one place and a
- * turn that never asks about the company never pays for them.
+ * The tool is `reference.lookup` now, and its input is the question rather than a topic: the library
+ * holds more than the company (the links, how she works, what is forbidden, an account's own facts, a
+ * document's parts), and an enum of company topics would be a second list to edit every time it grows.
+ * `company.facts` is gone from the surface on purpose - two tools that answer the same question are
+ * one more thing to get wrong, and the pruned prompt test pins that.
  */
-export const COMPANY_FACTS_TOOL = {
-  name: "company.facts",
-  description: "الشركة والمنتجات: اسم الشركة ومؤسسها وسنة تأسيسها وخدماتها وموقعها، ووصف كل منتج (رفيق، سوميجا، بوابة الذكاء الاصطناعي، الاستوديو). نادِها لما يسأل عن الشركة أو عن منتج بالاسم.",
-  inputSchema: {
-    type: "object",
-    properties: {
-      topic: {
-        type: "string",
-        enum: ["company", "rafiq", "somega", "portal", "studio", "all"],
-        description: "الموضوع اللي بيسأل عنه. استخدم all لو السؤال عام عن الشركة ومنتجاتها.",
-      },
-    },
-    required: ["topic"],
-  },
-} as const;
+export const REFERENCE_TOOL = REFERENCE_LOOKUP_TOOL;
+
+/**
+ * The company, asked by topic, for the callers that still ask that way.
+ *
+ * It is the same lookup the tool runs, with the topic turned into the question a person would ask, so
+ * there is one copy of every fact and one matcher. Kept because a test and the old agent path both
+ * call it by name.
+ */
+export function companyFactsAnswer(topic: CompanyFactTopic, speaker: Speaker = { isOwner: false }): string {
+  const question: Record<CompanyFactTopic, string> = {
+    company: "الشركة",
+    rafiq: "رفيق",
+    somega: "سوميجا",
+    portal: "بوابة الذكاء الاصطناعي",
+    studio: "الاستوديو",
+    all: "الشركة وخدماتها والمنتجات واللينكات",
+  };
+  if (topic === "all") {
+    // "all" is the catalogue question, so it is the one call that answers with the catalogue rather
+    // than with the entries a question reaches. Everything a person could mean by "the company and
+    // its products", and nothing that is about this account or this file.
+    const catalogue = REFERENCE_ENTRIES.filter((entry) =>
+      entry.kind === "company" || entry.kind === "person" || entry.kind === "product"
+      || entry.kind === "link" || entry.kind === "contact"
+    );
+    return renderReferenceBlock(catalogue);
+  }
+  return referenceAnswer(question[topic], { limit: 2 }).text;
+}
 
 export type CompanyFactTopic = "company" | "rafiq" | "somega" | "portal" | "studio" | "all";
 
-/** What the tool says. The same documented text the identity block used to carry inline. */
-export function companyFactsAnswer(topic: CompanyFactTopic, speaker: Speaker = { isOwner: false }): string {
-  const company = companyAnswer(COMPANY_PROFILE);
-  const services = `الخدمات: ${COMPANY_PROFILE.services.join("، ")}.`;
-  const products = productsBlock(COMPANY_PROFILE);
-  const site = siteAnswer(COMPANY_PROFILE);
-  const studio = "الاستوديو مش منتج منفصل؛ هو سولينا نفسه، بنفس القدرات وبنفس الشغل.";
-  // One product's line for a question about that product: the whole catalogue answers a question
-  // nobody asked, and the person reads three products to find the one he named.
-  const one = (name: string): string | null => {
-    const product = COMPANY_PROFILE.products.find((entry) => entry.name === name);
-    if (!product) return null;
-    if (!product.what) return `${product.name} من منتجات ${COMPANY_PROFILE.companyName}، والتفاصيل الكاملة عنه لسه بتتجمع.`;
-    if (product.unpublished) return `${product.name}: ${product.what} لسه مش منشور، فمفيش تفاصيل أكتر عنه متاحة دلوقتي.`;
-    return `${product.name}: ${product.what}`;
-  };
-  switch (topic) {
-    case "company":
-      return [company, services, site].join("\n");
-    case "rafiq":
-      return one("رفيق") ?? products;
-    case "somega":
-      return one("Somega") ?? products;
-    case "portal":
-      return one("بوابة الذكاء الاصطناعي") ?? products;
-    case "studio":
-      return studio;
-    case "all":
-    default:
-      return [company, services, products, site, studio].join("\n");
-  }
+/**
+ * The pruned system prompt: persona, the four laws, the reply shape, and whatever this turn carries.
+ *
+ * `carryFacts` is off, and that is the approved design rather than a default nobody set: the facts
+ * live in the reference library, the router looks up the entries a turn is about before the model is
+ * called, and a turn that is not about a fact carries none. Turning it on puts the six one-line facts
+ * back, which is the shape this path had before 15 Dec 16:58 - kept so the two can be measured against
+ * each other on the same sentences instead of argued about.
+ *
+ * The turn blocks (memory, work log, connection state, the matched reference entries) are passed in by
+ * the caller so this module stays the place where the prompt's size is decided and measurable.
+ */
+export interface PrunedPromptOptions {
+  /** Put PRUNED_FACTS back in the prompt. Off: the library answers instead. */
+  carryFacts?: boolean;
 }
 
-/**
- * The pruned system prompt: this path's two static blocks, plus whatever the turn itself carries.
- *
- * The turn blocks (memory, work log, connection state) are passed in by the caller so this module
- * stays the place where the prompt's size is decided and measurable.
- */
-export function buildPrunedSystemPrompt(extraBlocks: ReadonlyArray<string | null | undefined> = []): string {
-  return [PRUNED_IDENTITY, PRUNED_PERSONA, PRUNED_FACTS, PRUNED_VISUAL, ...extraBlocks]
+export function buildPrunedSystemPrompt(
+  extraBlocks: ReadonlyArray<string | null | undefined> = [],
+  options: PrunedPromptOptions = {},
+): string {
+  return [PRUNED_IDENTITY, PRUNED_PERSONA, options.carryFacts ? PRUNED_FACTS : null, PRUNED_VISUAL, ...extraBlocks]
     .filter((block): block is string => typeof block === "string" && block.trim().length > 0)
     .join("\n\n");
 }
