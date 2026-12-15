@@ -7,7 +7,7 @@ Deno.test("a busy provider earns one more ask", () => {
     "provider_http_502",
     "provider_http_504",
     "TypeError: fetch failed",
-    "provider timed out after 15000ms",
+    "fetch failed",
   ]) {
     if (!isTransientProviderFailure(text)) throw new Error(`should be retried: ${text}`);
   }
@@ -21,6 +21,7 @@ Deno.test("a wrong request is not retried", () => {
     "provider_http_404",
     "provider_http_422: (asked for json_schema)",
     "provider returned no text",
+    "provider timed out after 15000ms",
   ]) {
     if (isTransientProviderFailure(text)) throw new Error(`must not be retried: ${text}`);
   }
