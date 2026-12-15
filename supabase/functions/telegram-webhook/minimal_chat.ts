@@ -99,10 +99,11 @@ export const MINIMAL_CHAT_ATTEMPT_CHAIN: readonly {
   modelId: number;
 }[] = [
   { providerId: MINIMAL_CHAT_PROVIDER_ID, model: MINIMAL_CHAT_MODEL, modelId: MINIMAL_CHAT_MODEL_ID },
+  // His order, 15 Dec: deepseek second, the two geminis after it, agnes last.
+  { providerId: 8, model: "deepseek-v4-flash:free", modelId: 20 },
   { providerId: MINIMAL_CHAT_FALLBACK_PROVIDER_ID, model: MINIMAL_CHAT_FALLBACK_MODEL, modelId: MINIMAL_CHAT_FALLBACK_MODEL_ID },
   { providerId: 2, model: "gemini-3.5-flash-lite", modelId: 3 },
   { providerId: 3, model: "agnes-3.0-flash", modelId: 30 },
-  { providerId: 8, model: "deepseek-v4-flash:free", modelId: 20 },
 ];
 
 /**
