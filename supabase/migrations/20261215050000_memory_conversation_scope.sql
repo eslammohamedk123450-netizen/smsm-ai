@@ -1,4 +1,4 @@
--- 20261215030000_memory_conversation_scope.sql
+-- 20261215050000_memory_conversation_scope.sql
 --
 -- The conversation slice belongs to a conversation.
 --
@@ -171,5 +171,5 @@ grant execute on function public.suly_memory_context(uuid, text, integer, text, 
 commit;
 
 insert into supabase_migrations.schema_migrations (version, name)
-values ('20261215030000', 'memory_conversation_scope')
+values ('20261215050000', 'memory_conversation_scope')
 on conflict (version) do nothing;
