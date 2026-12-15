@@ -1,6 +1,14 @@
+# Local development settings for the Supabase CLI.
+#
+# The project id is the live one. The [functions.*] blocks below carry the verify_jwt
+# flag each function is deployed with; a function that is not listed here is deployed
+# with the platform default (verify_jwt = true). scripts/deploy-function.sh writes its
+# own throwaway config per deploy, so nothing in this file reaches production on its
+# own: it is here so that a person running the CLI by hand gets the same flags.
+#
 [project]
-id = "your-project-ref"
-name = "multi-llm-ai-agent"
+id = "razvryvazmqvvqkzetuo"
+name = "solina"
 
 [database]
 port = 54322
@@ -16,7 +24,7 @@ port = 54324
 
 [edge_runtime]
 port = 54328
-deno_version = "1.42.0"
+deno_version = "2"
 
 [auth]
 site_url = "http://localhost:54321"
