@@ -969,6 +969,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // A build probe, behind the same authentication and admission as every other call and before any
   // model work: it reads nothing, writes nothing and spends nothing, and answers with the id of the
   // source that is running. A turn cannot ask for it and be charged for it.
+  if (body.probe === "build" && !ROUTER_BUILD_ID) return jsonResponse({ error: "the build id is not set on this deploy", code: "build_id_unavailable" }, 503, req);
   if (body.probe === "build") {
     return jsonResponse({ build_id: ROUTER_BUILD_ID, answered_at: new Date().toISOString() }, 200, req);
   }
@@ -7129,4 +7130,9 @@ import { deniesHeldEvidence, evidenceRetryMessages, EVIDENCE_RETRY_BUDGET_MS, re
 // (see scripts/router-build-id.mjs). It answers "is the code that just answered me the code in this
 // tree" from the running function itself, not from a deploy log or a platform read.
 declare const __ROUTER_BUILD_ID__: string | undefined;
-const ROUTER_BUILD_ID: string = typeof __ROUTER_BUILD_ID__ === "string" && __ROUTER_BUILD_ID__ ? __ROUTER_BUILD_ID__ : "unbuilt";
+// Two sources, both facts: the define injected by the bundling step, and the project secret set at
+// deploy time for a deploy that bundles server-side and cannot carry a define. There is deliberately
+// no fallback string: a placeholder id looks like a proof and is not one, and the owner's rule is that
+// this endpoint answers a real digest or says plainly that it cannot.
+const ROUTER_BUILD_ID: string = (typeof __ROUTER_BUILD_ID__ === "string" && __ROUTER_BUILD_ID__)
+  || (typeof Deno !== "undefined" ? (Deno.env.get("ROUTER_BUILD_ID") ?? "") : "");
