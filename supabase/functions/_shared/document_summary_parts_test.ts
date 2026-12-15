@@ -1,5 +1,6 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
+  classifyProviderFailure,
   decideNext,
   MAX_PARTS,
   mergePartSummaries,
@@ -8,13 +9,12 @@ import {
   partsCoverageLine,
   runDocumentSummaryParts,
   splitUnits,
-  summaryDeliveryKey,
   unitsPerPart,
   type PartRow,
   type RangeUnit,
 } from "./document_summary_parts.ts";
 import { NO_DOCUMENT_SENTENCE } from "./document_summary_job.ts";
-import { chatWorkRequestId, insertAssistantOnce } from "./chat_work.ts";
+import { insertAssistantOnce } from "./chat_work.ts";
 
 // The book is read in parts, at the same time. These pin the properties that make that safe to run
 // unattended: the split is fixed before anything is read, one owner per part, a dead part is
@@ -57,6 +57,7 @@ function fakeStore(options: { clock: { now: number }; startWith?: Partial<FakeRo
     ...row,
   }));
 
+  const claimLimits: number[] = [];
   const rpc = (name: string, args: Record<string, unknown>): { data: unknown; error: unknown } => {
     if (name === "claim_document_summary_parts") {
       const total = Number(args.p_total_units ?? 0);
@@ -88,6 +89,7 @@ function fakeStore(options: { clock: { now: number }; startWith?: Partial<FakeRo
         }
       }
       const limit = Number(args.p_limit ?? 1);
+      claimLimits.push(limit);
       const claimed = rows
         .filter((row) => {
           if (row.attempts >= row.max_attempts) return false;
@@ -136,7 +138,7 @@ function fakeStore(options: { clock: { now: number }; startWith?: Partial<FakeRo
     return chain;
   };
 
-  return { rows, client: { rpc, from } };
+  return { rows, claimLimits, client: { rpc, from } };
 }
 
 function harness(options: {
@@ -145,13 +147,17 @@ function harness(options: {
   clock: { now: number };
   startWith?: Partial<FakeRow>[];
   failParts?: number[];
+  capacityOnce?: number[];
+  capacityAlways?: number[];
   concurrency?: number;
   budgetMs?: number;
   noSource?: boolean;
+  storedSummary?: string | null;
 }) {
   const unit: RangeUnit = options.unit ?? "page";
   const store = fakeStore({ clock: options.clock, startWith: options.startWith });
   const calls: { from: number; to: number }[] = [];
+  const seen: Record<number, number> = {};
   const mergeInputs: string[] = [];
   const delivered: string[] = [];
   const finished: Record<string, unknown>[] = [];
@@ -165,6 +171,7 @@ function harness(options: {
         return Promise.resolve({ text: `نص ${unit} ${from}-${to}` });
       },
     };
+  const saved: string[] = [];
   const deps = {
     client: store.client as never,
     workerId: "worker-a",
@@ -174,7 +181,12 @@ function harness(options: {
       const match = /(\d+)-(\d+)/u.exec(user);
       const from = match ? Number(match[1]) : 0;
       const partIndex = splitUnits(options.totalUnits).findIndex((range) => range.from === from);
-      if ((options.failParts ?? []).includes(partIndex)) return Promise.reject(new Error("provider_http_500"));
+      seen[partIndex] = (seen[partIndex] ?? 0) + 1;
+      if ((options.failParts ?? []).includes(partIndex)) return Promise.reject(new Error("content_unreadable"));
+      if ((options.capacityAlways ?? []).includes(partIndex)) return Promise.reject(new Error("provider_http_429"));
+      if ((options.capacityOnce ?? []).includes(partIndex) && seen[partIndex] === 1) {
+        return Promise.reject(new Error("provider_http_429"));
+      }
       if (messages[0]?.content?.includes("ملخص واحد")) {
         mergeInputs.push(user);
         return Promise.resolve("ملخص الكتاب");
@@ -191,11 +203,17 @@ function harness(options: {
       return Promise.resolve(true);
     },
     heartbeat: () => Promise.resolve(),
+    // The backoff is proven by the sequence of calls, not by making the test wait for it.
+    sleep: () => Promise.resolve(),
+    storedSummary: async () => options.storedSummary ?? null,
+    saveSummary: async (summary: string) => {
+      saved.push(summary);
+    },
     concurrency: options.concurrency,
     budgetMs: options.budgetMs,
     now: () => options.clock.now,
   };
-  return { store, deps, calls, mergeInputs, delivered, finished };
+  return { store, deps, calls, mergeInputs, delivered, finished, saved, seen };
 }
 
 const input = (overrides: Partial<{ pauses: number }> = {}) => ({
@@ -543,11 +561,88 @@ Deno.test("one run reads its parts ten at a time, and every part is read exactly
   assertEquals(PART_CONCURRENCY, 10);
 });
 
-Deno.test("one ask is one message: the delivery key comes from the document, not the job", async () => {
-  // The live failure this fixes: two jobs opened for one ask, two summaries delivered a minute apart.
-  const first = summaryDeliveryKey("doc-1");
-  const second = summaryDeliveryKey("doc-1");
-  assertEquals(first, second);
-  assertEquals(await chatWorkRequestId(first), await chatWorkRequestId(second));
-  assert(summaryDeliveryKey("doc-1") !== summaryDeliveryKey("doc-2"));
+Deno.test("the book is read once: a second ask reuses the stored summary instead of merging again", async () => {
+  const clock = { now: Date.parse("2026-12-15T21:00:00Z") };
+  const { deps, delivered, mergeInputs, saved } = harness({
+    totalUnits: 60,
+    clock,
+    storedSummary: "ملخص الكتاب المحفوظ",
+  });
+  const result = await runDocumentSummaryParts(deps, input());
+  assertEquals(result.status, "completed");
+  assertEquals(mergeInputs.length, 0, "no merge call at all when the summary is already stored");
+  assert(delivered[0].includes("ملخص الكتاب المحفوظ"), delivered[0]);
+  assertEquals(saved.length, 0, "a summary that was reused is not stored again");
+});
+
+Deno.test("a complete book is stored against its document, once", async () => {
+  const clock = { now: Date.parse("2026-12-15T21:00:00Z") };
+  const { deps, saved } = harness({ totalUnits: 60, clock, storedSummary: null });
+  await runDocumentSummaryParts(deps, input());
+  assertEquals(saved.length, 1);
+  assertEquals(saved[0], "ملخص الكتاب");
+});
+
+Deno.test("a partial book is never stored as the book's summary", async () => {
+  const clock = { now: Date.parse("2026-12-15T21:00:00Z") };
+  const { deps, saved, delivered } = harness({ totalUnits: 60, clock, failParts: [1] });
+  const result = await runDocumentSummaryParts(deps, input());
+  assertEquals(result.status, "completed");
+  assertEquals(saved.length, 0, "a summary with an unread range is not stored");
+  assert(delivered[0].includes("21-40"), delivered[0]);
+});
+
+// --- a provider at capacity is not a part that failed --------------------------------------------
+
+Deno.test("the failure classes are told apart, because \"Error\" told nothing", () => {
+  assertEquals(classifyProviderFailure(new Error("provider_http_429")), "capacity");
+  assertEquals(classifyProviderFailure(new Error("provider_http_503")), "capacity");
+  assertEquals(classifyProviderFailure(new Error("rate limit exceeded")), "capacity");
+  assertEquals(classifyProviderFailure(new Error("no_provider_key")), "auth");
+  assertEquals(classifyProviderFailure(new Error("provider_http_401")), "auth");
+  assertEquals(classifyProviderFailure(new Error("empty_answer")), "empty");
+  assertEquals(classifyProviderFailure(new Error("content_unreadable")), "unknown");
+});
+
+Deno.test("a provider at capacity is asked again, and the part is not written off", async () => {
+  const clock = { now: Date.parse("2026-12-15T21:00:00Z") };
+  const { deps, store, delivered } = harness({ totalUnits: 60, clock, capacityOnce: [1] });
+  const result = await runDocumentSummaryParts(deps, input());
+  assertEquals(result.status, "completed");
+  assertEquals(result.partsDone, 3, "all three parts are read");
+  assertEquals(store.rows[1].status, "done", "the part that was rate-limited is done, not failed");
+  assert(delivered[0].includes("الكتاب كله"), "a book with no failed part claims the whole book");
+});
+
+Deno.test("a provider that stays at capacity halves the concurrency instead of asking ten at once", async () => {
+  const clock = { now: Date.parse("2026-12-15T21:00:00Z") };
+  const { deps, store } = harness({ totalUnits: 800, clock, concurrency: 10, capacityOnce: [0] });
+  await runDocumentSummaryParts(deps, input());
+  assert(store.claimLimits[0] === 10, `the first claim is at the ceiling (${store.claimLimits[0]})`);
+  assert(store.claimLimits[1] <= 5, `after the push-back the run asks for fewer (${store.claimLimits[1]})`);
+});
+
+Deno.test("a part still unanswered after the retries is named by range, and only then", async () => {
+  const clock = { now: Date.parse("2026-12-15T21:00:00Z") };
+  const { deps, delivered, saved, seen } = harness({ totalUnits: 60, clock, capacityAlways: [1] });
+  const result = await runDocumentSummaryParts(deps, input());
+  assertEquals(result.status, "completed");
+  assertEquals(result.unread, [{ from: 21, to: 40 }]);
+  assert(delivered[0].includes("21-40"), delivered[0]);
+  assertEquals(saved.length, 0, "a book with an unread range is never stored as the whole book");
+  // Four retries in place before the part is written off, and then the claim retries it.
+  assert((seen[1] ?? 0) > 4, `the part was re-asked (${seen[1]})`);
+});
+
+Deno.test("the log says what failed, not just that something did", async () => {
+  const clock = { now: Date.parse("2026-12-15T21:00:00Z") };
+  const events: Record<string, unknown>[] = [];
+  const { deps } = harness({ totalUnits: 60, clock, capacityAlways: [1] });
+  deps.log = (event: Record<string, unknown>) => events.push(event);
+  await runDocumentSummaryParts(deps, input());
+  const backedOff = events.filter((event) => event.event === "part_backing_off");
+  assert(backedOff.length > 0, "the back-off is logged");
+  assert(String(backedOff[0].reason).includes("429"), JSON.stringify(backedOff[0]));
+  const failed = events.find((event) => event.event === "part_failed");
+  assert(failed && String(failed.reason).includes("429"), JSON.stringify(failed));
 });

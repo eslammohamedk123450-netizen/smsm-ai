@@ -608,6 +608,9 @@ export function createHandler(
               job_type: "document_summary",
               payload: {
                 conversation_id: conversationId,
+                // The turn, not the book, owns the reply: the summary is delivered under this turn's
+                // key, so two asks about one file are two replies and one read.
+                user_message_id: userMessageId,
                 document_id: targetDocument.id,
                 file_id: targetDocument.telegramFileId,
                 // The objective carries the document, not the turn. A composer that only knows this

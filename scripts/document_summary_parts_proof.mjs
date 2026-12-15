@@ -37,6 +37,8 @@ const PARTS = "supabase/migrations/20261215234000_document_summary_parts.sql";
 const PARTS_ROLLBACK = "supabase/rollbacks/20261215234000_document_summary_parts_rollback.sql";
 const GUARDS = "supabase/migrations/20261215235000_document_summary_parts_guards.sql";
 const GUARDS_ROLLBACK = "supabase/rollbacks/20261215235000_document_summary_parts_guards_rollback.sql";
+const SUMMARIES = "supabase/migrations/20261215236000_document_summaries.sql";
+const SUMMARIES_ROLLBACK = "supabase/rollbacks/20261215236000_document_summaries_rollback.sql";
 
 let failures = 0;
 function check(name, condition, detail = "") {
@@ -67,6 +69,7 @@ await db.exec(readFileSync(resolve(ROOT, "supabase/migrations/20261114222418_age
 
 await db.exec(readFileSync(resolve(ROOT, PARTS), "utf8"));
 await db.exec(readFileSync(resolve(ROOT, GUARDS), "utf8"));
+await db.exec(readFileSync(resolve(ROOT, SUMMARIES), "utf8"));
 
 const one = async (sql, params = []) => {
   const result = await db.query(sql, params);
@@ -228,12 +231,45 @@ const execs = await many(
 );
 check("no client role may execute the parts functions", execs.length === 0, JSON.stringify(execs));
 
+// --- the merged summary, kept against the document ----------------------------------------------
+
+const summaryDoc = (await one(
+  "insert into public.reference_documents (user_id, name) values ($1, 'كتاب تاني.pdf') returning id",
+  [user],
+)).id;
+const writeSummary = (documentId) =>
+  one(
+    `insert into public.document_summaries (document_id, user_id, summary, parts_total, parts_done)
+     values ($1, $2, 'ملخص الكتاب', 19, 19)
+     on conflict (document_id) do update set summary = excluded.summary, updated_at = now()`,
+    [documentId, user],
+  );
+await writeSummary(summaryDoc);
+await writeSummary(summaryDoc);
+const summaries = await many("select summary from public.document_summaries where document_id = $1", [summaryDoc]);
+check("one summary row per document, however many times it is written", summaries.length === 1);
+
+await db.exec(`delete from public.reference_documents where id = '${summaryDoc}'`);
+const afterDelete = await many("select 1 from public.document_summaries where document_id = $1", [summaryDoc]);
+check("a summary is deleted with its document", afterDelete.length === 0);
+
+const summaryRls = await one("select relrowsecurity as on_ from pg_class where oid = 'public.document_summaries'::regclass");
+const summaryGrants = await many(
+  `select grantee from information_schema.role_table_grants
+    where table_name = 'document_summaries' and grantee in ('anon', 'authenticated', 'PUBLIC')`,
+);
+check("the summaries table is closed to clients", summaryRls.on_ === true && summaryGrants.length === 0);
+
 // --- the rollbacks ------------------------------------------------------------------------------
 
 await db.exec(readFileSync(resolve(ROOT, GUARDS_ROLLBACK), "utf8"));
 const guardsGone = await many("select conname from pg_constraint where conname in ('document_summary_parts_done_has_summary', 'document_summary_parts_running_has_lease')");
 const releaseGone = await many("select proname from pg_proc where proname = 'release_agent_task_job'");
 check("the guards rollback removes the two constraints and the release call", guardsGone.length === 0 && releaseGone.length === 0);
+
+await db.exec(readFileSync(resolve(ROOT, SUMMARIES_ROLLBACK), "utf8"));
+const summariesGone = await one("select to_regclass('public.document_summaries') as t");
+check("the summaries rollback drops the stored summaries", summariesGone.t === null);
 
 await db.exec(readFileSync(resolve(ROOT, PARTS_ROLLBACK), "utf8"));
 const tableGone = await one("select to_regclass('public.document_summary_parts') as t");

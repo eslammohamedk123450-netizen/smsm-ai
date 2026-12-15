@@ -47,6 +47,41 @@ const MERGE_MAX_TOKENS = 900;
 const MERGE_MAX_ROUNDS = 4;
 /** How many times a run may hand the book back before it speaks what it has. */
 export const MAX_PAUSES = 20;
+/** How many times one part is re-asked when the provider says it is at capacity. */
+export const CAPACITY_RETRIES = 4;
+/** How long to wait before re-asking, by attempt. The provider is asking for time, so give it time. */
+export const CAPACITY_BACKOFF_MS = [500, 1500, 4000, 8000];
+
+/**
+ * Why a model call failed, as far as the error can say.
+ *
+ * This exists because "Error" was the only thing the log ever said: a rate limit, an auth failure and
+ * a bad answer all arrived as the same word, so nothing could tell a provider at capacity from a book
+ * that will never summarise. A capacity answer is not a failed part - it is the provider asking for
+ * time, and the part is re-asked rather than written off.
+ */
+export type ProviderFailure = "capacity" | "auth" | "empty" | "unknown";
+
+export function classifyProviderFailure(error: unknown): ProviderFailure {
+  const message = String((error as Error)?.message ?? error ?? "").toLowerCase();
+  if (!message) return "unknown";
+  if (/(^|[^0-9])(429|500|501|502|503|504|529)([^0-9]|$)|rate.?limit|too many requests|overload|capacity|quota|timeout|timed out|econnreset|network|fetch failed/u.test(message)) {
+    return "capacity";
+  }
+  if (/(^|[^0-9])(401|403)([^0-9]|$)|unauthor|forbidden|no_provider_key|invalid.?key/u.test(message)) return "auth";
+  if (message.includes("empty_answer")) return "empty";
+  return "unknown";
+}
+
+/** What the run does about a provider at capacity: wait, and stop asking ten times at once. */
+export interface Throttle {
+  /** The concurrency the next claim may use. Never more than the run started with. */
+  concurrency(): number;
+  /** Called when the provider said it is at capacity: halve, and note that the run must pause. */
+  slowDown(): void;
+  /** True once the provider has pushed back in this run. */
+  throttled(): boolean;
+}
 
 /** What a range counts: pages of a file that opened, or parts of text that was stored. */
 export type RangeUnit = "page" | "part";
@@ -360,13 +395,71 @@ export async function mergePartSummaries(
 }
 
 /**
- * The delivery key for one document's summary.
+ * The merged summary already stored for this document, when it covers the whole book.
  *
- * Derived from the document, never from the job: a second job that merges the same book must not
- * write a second message, and the message row is unique on this key.
+ * The document is read once and the turn is answered as often as it is asked: a second question about
+ * the same book reuses this instead of merging again. A summary of a book with an unread range is
+ * never stored, so this can never hand back a partial read as the whole.
  */
-export function summaryDeliveryKey(documentId: string | null): string {
-  return `document-summary:${documentId ?? "unknown"}`;
+export async function readStoredSummary(
+  client: any,
+  input: { documentId: string; userId: string; partsTotal: number },
+): Promise<string | null> {
+  if (!input.documentId || !input.userId) return null;
+  try {
+    const { data, error } = await client
+      .from("document_summaries")
+      .select("summary,parts_total,parts_done,unread")
+      .eq("document_id", input.documentId)
+      .eq("user_id", input.userId)
+      .maybeSingle();
+    if (error || !data) return null;
+    const row = data as Record<string, unknown>;
+    const summary = typeof row.summary === "string" ? row.summary.trim() : "";
+    if (!summary) return null;
+    const unread = Array.isArray(row.unread) ? row.unread : [];
+    const total = Number(row.parts_total ?? 0);
+    const done = Number(row.parts_done ?? 0);
+    if (unread.length > 0) return null;
+    if (total > 0 && done > 0 && done < total) return null;
+    if (input.partsTotal > 0 && total > 0 && total !== input.partsTotal) return null;
+    return summary;
+  } catch {
+    return null;
+  }
+}
+
+/** Stores a complete merged summary against its document. Best effort: the message is the delivery. */
+export async function storeSummary(
+  client: any,
+  input: {
+    documentId: string;
+    userId: string;
+    summary: string;
+    partsTotal: number;
+    partsDone: number;
+    unread: UnitRange[];
+  },
+): Promise<boolean> {
+  const summary = String(input.summary ?? "").trim();
+  if (!input.documentId || !input.userId || !summary) return false;
+  if ((input.unread ?? []).length > 0) return false;
+  try {
+    const { error } = await client
+      .from("document_summaries")
+      .upsert({
+        document_id: input.documentId,
+        user_id: input.userId,
+        summary,
+        parts_total: input.partsTotal,
+        parts_done: input.partsDone,
+        unread: input.unread ?? [],
+        updated_at: new Date().toISOString(),
+      }, { onConflict: "document_id" });
+    return !error;
+  } catch {
+    return false;
+  }
 }
 
 export interface PartRunDeps {
@@ -387,10 +480,16 @@ export interface PartRunDeps {
   }) => Promise<boolean>;
   /** Extends the job's lease while parts are being read. */
   heartbeat?: () => Promise<void>;
+  /** A merged summary already stored for this document and covering the whole book, if there is one. */
+  storedSummary?: () => Promise<string | null>;
+  /** Stores the merged summary against the document, once it covers the whole book. */
+  saveSummary?: (summary: string, info: { partsTotal: number; partsDone: number }) => Promise<void>;
   /** How long this run may take before it hands the rest back. */
   budgetMs?: number;
   concurrency?: number;
   leaseSeconds?: number;
+  /** Waiting, injected so a test does not have to wait for the backoff it is proving. */
+  sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   log?: (event: Record<string, unknown>) => void;
 }
@@ -431,7 +530,20 @@ export async function runDocumentSummaryParts(
   const log = deps.log ?? ((event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "document_summary_parts", ...event })));
   const now = deps.now ?? (() => Date.now());
   const budget = deps.budgetMs ?? 150_000;
-  const concurrency = Math.max(1, Math.min(deps.concurrency ?? PART_CONCURRENCY, 10));
+  const ceiling = Math.max(1, Math.min(deps.concurrency ?? PART_CONCURRENCY, 10));
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  // The provider's own back-pressure, in one place: the run starts at the ceiling and steps down when
+  // the provider says it is at capacity, instead of hammering it with ten calls again.
+  let live = ceiling;
+  let pushedBack = false;
+  const throttle: Throttle = {
+    concurrency: () => Math.max(1, live),
+    slowDown: () => {
+      live = Math.max(1, Math.floor(live / 2));
+      pushedBack = true;
+    },
+    throttled: () => pushedBack,
+  };
   const startedAt = now();
 
   const fail = async (reason: string, errorCode: string): Promise<PartRunResult> => {
@@ -461,7 +573,7 @@ export async function runDocumentSummaryParts(
       documentId: input.documentId,
       userId: input.userId,
       workerId: deps.workerId,
-      limit: concurrency,
+      limit: throttle.concurrency(),
       leaseSeconds: deps.leaseSeconds ?? PART_LEASE_SECONDS,
       jobId: input.jobId,
       // The split is recorded inside this claim: the count is only needed while the table is empty,
@@ -471,7 +583,9 @@ export async function runDocumentSummaryParts(
     });
     if (!claimed.length) break;
     await deps.heartbeat?.().catch(() => false);
-    await Promise.all(claimed.map((part) => readOnePart(deps, part, log)));
+    await Promise.all(claimed.map((part) => readOnePart(deps, part, log, throttle, sleep)));
+    // A batch that met a provider at capacity pauses before asking for more work.
+    if (throttle.throttled()) await sleep(CAPACITY_BACKOFF_MS[0]);
     const table = await readPartTable(deps.client, { documentId: input.documentId, userId: input.userId });
     if (decideNext(table, now()).action === "merge") break;
   }
@@ -490,7 +604,14 @@ export async function runDocumentSummaryParts(
   if (decision.action === "merge" && decision.allFailed) return await fail("all_parts_failed", "all_parts_failed");
 
   if (decision.action === "merge") {
-    const summary = await merged();
+    // The book is read once and the turn is answered as often as it is asked: a complete summary
+    // already stored for this document is reused instead of merging the parts again.
+    const whole = decision.unread.length === 0;
+    const stored = whole && deps.storedSummary ? await deps.storedSummary().catch(() => null) : null;
+    const summary = stored ?? await merged();
+    if (whole && !stored && summary.trim() && deps.saveSummary) {
+      await deps.saveSummary(summary.trim(), { partsTotal, partsDone }).catch(() => undefined);
+    }
     const coverage = partsCoverageLine({ totalUnits, unit, unread: decision.unread });
     const text = [summary.trim(), coverage].filter(Boolean).join("\n\n");
     if (!text.trim()) return await fail("empty_summary", "empty_summary");
@@ -567,12 +688,15 @@ async function readOnePart(
   deps: PartRunDeps,
   part: PartRow,
   log: (event: Record<string, unknown>) => void,
+  throttle: Throttle,
+  sleep: (ms: number) => Promise<void>,
 ): Promise<void> {
   let batch: { text: string } | null = null;
   try {
     batch = await deps.source!.read(part.fromUnit, part.toUnit);
-  } catch {
+  } catch (error) {
     batch = null;
+    log({ event: "range_unreadable", part: part.partIndex, from: part.fromUnit, to: part.toUnit, reason: (error as Error)?.message ?? "error" });
   }
   if (!batch || !batch.text.trim()) {
     await finishPart(deps.client, {
@@ -584,24 +708,40 @@ async function readOnePart(
     log({ event: "part_unreadable", part: part.partIndex, from: part.fromUnit, to: part.toUnit });
     return;
   }
-  let answer = "";
-  try {
-    answer = await deps.complete(partMessages(part, batch.text), { maxTokens: PART_MAX_TOKENS });
-  } catch (error) {
+
+  // The provider at capacity is not the part failing: it is the provider asking for time. The same
+  // part is asked again after a pause, and the run stops asking ten times at once. Only a part that
+  // is still unanswered after that is written off, and only then is its range named unread.
+  for (let attempt = 0; ; attempt += 1) {
+    let answer = "";
+    try {
+      answer = await deps.complete(partMessages(part, batch.text), { maxTokens: PART_MAX_TOKENS });
+    } catch (error) {
+      const kind = classifyProviderFailure(error);
+      const reason = String((error as Error)?.message ?? error ?? "error").slice(0, 200);
+      if (kind === "capacity" && attempt < CAPACITY_RETRIES) {
+        throttle.slowDown();
+        const wait = CAPACITY_BACKOFF_MS[Math.min(attempt, CAPACITY_BACKOFF_MS.length - 1)];
+        log({ event: "part_backing_off", part: part.partIndex, attempt: attempt + 1, wait_ms: wait, reason, concurrency: throttle.concurrency() });
+        await sleep(wait);
+        continue;
+      }
+      await finishPart(deps.client, {
+        partId: part.id,
+        workerId: deps.workerId,
+        status: "failed",
+        errorCode: kind === "capacity" ? "provider_capacity" : "part_summary_failed",
+      });
+      log({ event: "part_failed", part: part.partIndex, attempt: attempt + 1, kind, reason });
+      return;
+    }
+    const summary = answer.trim().slice(0, PART_SUMMARY_CHARS);
     await finishPart(deps.client, {
       partId: part.id,
       workerId: deps.workerId,
-      status: "failed",
-      errorCode: "part_summary_failed",
+      status: "done",
+      summary,
     });
-    log({ event: "part_failed", part: part.partIndex, reason: (error as Error)?.name ?? "error" });
     return;
   }
-  const summary = answer.trim().slice(0, PART_SUMMARY_CHARS);
-  await finishPart(deps.client, {
-    partId: part.id,
-    workerId: deps.workerId,
-    status: "done",
-    summary,
-  });
 }

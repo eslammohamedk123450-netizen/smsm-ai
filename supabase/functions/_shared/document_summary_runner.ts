@@ -11,8 +11,7 @@
 // many times the book has been handed back. The parts are the work, and they are claimed by anyone.
 
 import { readDocumentParts } from "./document_store.ts";
-import { deliverMessage } from "./telegram_delivery.ts";
-import { insertAssistantOnce } from "./chat_work.ts";
+import { deliverSummaryOnce } from "./summary_delivery.ts";
 import {
   downloadTelegramFile,
   NO_DOCUMENT_SENTENCE,
@@ -21,9 +20,10 @@ import {
 } from "./document_summary_job.ts";
 import { openPdfPages } from "./media_content.ts";
 import {
+  readStoredSummary,
   releaseJob,
   runDocumentSummaryParts,
-  summaryDeliveryKey,
+  storeSummary,
   type PartRunResult,
   type UnitSource,
 } from "./document_summary_parts.ts";
@@ -127,6 +127,7 @@ export async function runQueuedDocumentSummary(deps: QueuedSummaryDeps): Promise
   const conversationId = typeof payload.conversation_id === "string" ? payload.conversation_id : null;
   const documentId = deps.documentId ?? (typeof payload.document_id === "string" ? payload.document_id : null);
   const carriedFileId = typeof payload.file_id === "string" ? payload.file_id : null;
+  const userMessageId = typeof payload.user_message_id === "string" ? payload.user_message_id : null;
   const fileId = carriedFileId ?? await telegramFileIdForConversation(deps.client, conversationId ?? "").catch(() => null);
 
   const source = await unitSourceFor({
@@ -138,28 +139,20 @@ export async function runQueuedDocumentSummary(deps: QueuedSummaryDeps): Promise
     log,
   });
 
-  // One ask is one message, even when two jobs opened for it. The row's request id is derived from
-  // the document, not from the job, so a second job that merges the same book writes nothing and
-  // pushes nothing: the conversation already holds the answer. This is the live failure it fixes -
-  // two jobs for one ask, two summaries delivered a minute apart.
-  const deliver = async (text: string) => {
-    const body = String(text ?? "").trim();
-    if (!body) return { delivered: false, reason: "empty_answer", messageId: null };
-    if (!conversationId) return { delivered: false, reason: "no_conversation", messageId: null };
-    const written = await insertAssistantOnce(deps.client, {
-      userId: deps.job.user_id,
-      conversationId,
-      jobId: summaryDeliveryKey(documentId),
-      text: body,
-    });
-    if (!written.messageId) return { delivered: false, reason: "not_stored", messageId: null };
-    if (!written.written) return { delivered: true, reason: "already_delivered", messageId: written.messageId };
-    const sent = await deliverMessage(
-      { supabase: deps.client as never, botToken: deps.botToken },
-      { userId: deps.job.user_id, text: body },
+  // The turn owns the message, and the claim is taken before anything is pushed: the two summaries he
+  // received a minute apart went out with no delivery row between them. `deliverSummaryOnce` claims
+  // the turn, writes the row once and then pushes; a second job on the same turn delivers nothing.
+  const deliver = (text: string) =>
+    deliverSummaryOnce(
+      { client: deps.client, botToken: deps.botToken, log },
+      {
+        userId: deps.job.user_id,
+        conversationId,
+        jobId: deps.job.id,
+        userMessageId,
+        text,
+      },
     );
-    return { delivered: sent.delivered, reason: sent.reason, messageId: written.messageId };
-  };
 
   const result = await runDocumentSummaryParts(
     {
@@ -175,6 +168,20 @@ export async function runQueuedDocumentSummary(deps: QueuedSummaryDeps): Promise
       deliver,
       finishJob: deps.finishJob,
       heartbeat: deps.heartbeat,
+      storedSummary: documentId
+        ? () => readStoredSummary(deps.client, { documentId, userId: deps.job.user_id, partsTotal: 0 })
+        : undefined,
+      saveSummary: documentId
+        ? (summary, info) =>
+          storeSummary(deps.client, {
+            documentId,
+            userId: deps.job.user_id,
+            summary,
+            partsTotal: info.partsTotal,
+            partsDone: info.partsDone,
+            unread: [],
+          }).then(() => undefined)
+        : undefined,
       budgetMs: deps.budgetMs ?? 150_000,
       concurrency: deps.concurrency,
       log,
