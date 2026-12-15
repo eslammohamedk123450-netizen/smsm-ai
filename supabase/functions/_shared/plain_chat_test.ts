@@ -43,7 +43,10 @@ Deno.test("the switch is wired: nothing that reads a word runs on a plain turn",
     "const plainChat = plainChatEnabled();",
     "plainChat ? null : detectComposioToolkitRequestFromConversation",
     "plainChat ? [] : detectComposioMultiReadRequest",
-    'plainChat ? "chat" : resolveRequestExecutionMode',
+    // Not `plainChat ? "chat"`: an internal brain call carries an agent job and must keep the
+    // agent path resolveRequestExecutionMode gives it. Caught in review on 15 Dec - the switch as
+    // written would have downgraded every brain worker to prose.
+    'plainChat && !internalBrainCall ? "chat" : resolveRequestExecutionMode',
     "internalBrainCall || plainChat",
   ];
   for (const needle of wired) check(source.includes(needle), `the switch is not wired at: ${needle}`);

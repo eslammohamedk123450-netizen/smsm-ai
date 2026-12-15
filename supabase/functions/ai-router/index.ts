@@ -1530,7 +1530,10 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // New clients select Chat or Agent explicitly. Internal Brain workers keep
   // their separately authenticated Agent execution path; a public request runs
   // on Agent only when it actually needs a tool, and stays direct chat otherwise.
-  const executionMode: ExecutionMode = plainChat ? "chat" : resolveRequestExecutionMode({
+  // A brain call is not a plain turn: it carries an agent job and keeps its separately
+  // authenticated agent path, which resolveRequestExecutionMode decides for it. Forcing chat here
+  // would downgrade every brain worker to prose.
+  const executionMode: ExecutionMode = plainChat && !internalBrainCall ? "chat" : resolveRequestExecutionMode({
     requestedMode: body.execution_mode === "chat" || body.execution_mode === "agent" || body.execution_mode === "auto"
       ? body.execution_mode
       : undefined,
