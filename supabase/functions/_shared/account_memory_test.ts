@@ -13,6 +13,7 @@ import {
   readAccountMemory,
   rememberAccountMemory,
   rememberSavedNote,
+  SAVED_NOTE_SOURCE,
   rememberTurn,
   surfaceFromRequest,
 } from "./account_memory.ts";
@@ -477,5 +478,5 @@ Deno.test("a note he asked the agent to keep is written with no turn behind it",
   });
   assert(result, "the save-note door still works");
   assertEquals(written.length, 1);
-  assertEquals(written[0].p_source_ref, null);
+  assertEquals(written[0].p_source_ref, SAVED_NOTE_SOURCE, "the note names its own door");
 });

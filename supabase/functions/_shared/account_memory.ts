@@ -153,7 +153,14 @@ export async function rememberSavedNote(
   supabase: any,
   input: Omit<RememberAccountMemoryInput, "sourceRef">,
 ): Promise<string | null> {
-  return await writeMemory(supabase, { ...input, sourceRef: null }, { savedOnPurpose: true });
+  // It names its own door rather than passing nothing: the store refuses a row with no source, and
+  // "a note the agent kept" is a source a person can read. A label is not a conversation id, so the
+  // reader does not try to check it against suly_conversations and does not drop the row.
+  return await writeMemory(
+    supabase,
+    { ...input, sourceRef: SAVED_NOTE_SOURCE },
+    { savedOnPurpose: true },
+  );
 }
 
 /**
@@ -356,6 +363,9 @@ export function distillTurnMemory(input: DistillTurnInput): DistilledMemory | nu
 
   return null;
 }
+
+/** The source a note carries when the agent kept it because the person asked it to. */
+export const SAVED_NOTE_SOURCE = "agent-note";
 
 const UUID_SHAPED =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
