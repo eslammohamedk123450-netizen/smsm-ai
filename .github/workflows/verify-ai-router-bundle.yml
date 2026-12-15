@@ -7,20 +7,6 @@ on:
       - "supabase/functions/_shared/**"
       - "supabase/functions/sync-models/**"
       - "supabase/functions/image-generator/**"
-      - "apps/mobile/src/features/admin/MediaGenerationModelsAdminScreen.tsx"
-      - "apps/mobile/src/theme/**"
-      - "apps/mobile/src/features/projects/project-validation.ts"
-      - "apps/mobile/src/features/projects/project-service.test.ts"
-      - "apps/mobile/src/features/brain/task-service.ts"
-      - "apps/mobile/src/features/brain/task-service.test.ts"
-      - "apps/mobile/src/features/chat/ConversationsScreen.tsx"
-      - "apps/mobile/src/features/chat/TaskHistoryPanel.tsx"
-      - "apps/mobile/src/components/navigation/**"
-      - "apps/mobile/app/(protected)/chat.tsx"
-      - "apps/mobile/app/+html.tsx"
-      - "apps/mobile/package.json"
-      - "apps/mobile/package-lock.json"
-      - "apps/mobile/tsconfig.json"
       - "supabase/migrations/**"
       - "supabase/deploy-artifacts/ai-router.bundle.js"
       - "supabase/deploy-artifacts/sync-models.bundle.js"
@@ -37,20 +23,6 @@ on:
       - "supabase/functions/_shared/**"
       - "supabase/functions/sync-models/**"
       - "supabase/functions/image-generator/**"
-      - "apps/mobile/src/features/admin/MediaGenerationModelsAdminScreen.tsx"
-      - "apps/mobile/src/theme/**"
-      - "apps/mobile/src/features/projects/project-validation.ts"
-      - "apps/mobile/src/features/projects/project-service.test.ts"
-      - "apps/mobile/src/features/brain/task-service.ts"
-      - "apps/mobile/src/features/brain/task-service.test.ts"
-      - "apps/mobile/src/features/chat/ConversationsScreen.tsx"
-      - "apps/mobile/src/features/chat/TaskHistoryPanel.tsx"
-      - "apps/mobile/src/components/navigation/**"
-      - "apps/mobile/app/(protected)/chat.tsx"
-      - "apps/mobile/app/+html.tsx"
-      - "apps/mobile/package.json"
-      - "apps/mobile/package-lock.json"
-      - "apps/mobile/tsconfig.json"
       - "supabase/migrations/**"
       - "supabase/deploy-artifacts/ai-router.bundle.js"
       - "supabase/deploy-artifacts/sync-models.bundle.js"
@@ -159,25 +131,19 @@ jobs:
 
 
   theme-regressions:
-    name: Monochrome theme and project defaults
+    name: Shared identity regressions
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: apps/mobile/package-lock.json
-      - name: Install mobile dependencies
-        working-directory: apps/mobile
-        run: npm ci
-      - name: Test theme contrast, grayscale tokens, and project defaults
-        working-directory: apps/mobile
-        run: npm test -- --runInBand src/theme/colors.test.ts src/features/projects/project-service.test.ts src/features/brain/task-service.test.ts src/features/chat/components/markdown-parser.test.ts src/features/chat/components/playground-validation.test.ts src/features/chat/image-generation.test.ts
+      # The theme and project-default tests, the app typecheck and the npm ci that served them were
+      # removed with the app on 15 Dec 2026 (branch app-drop). This job now holds only the identity
+      # test that never lived in the app.
+      # It named identity_context.test.ts, which does not exist in this tree; the test is
+      # identity_context.test.mjs. 8 tests, run and green before this change.
       - name: Test SULY identity and Agent mode guidance
-        run: node --experimental-strip-types --test supabase/functions/_shared/identity_context.test.mjs
-      - name: Type-check the shared Expo application
-        working-directory: apps/mobile
-        run: npm run typecheck
+        run: node --test supabase/functions/_shared/identity_context.test.mjs
