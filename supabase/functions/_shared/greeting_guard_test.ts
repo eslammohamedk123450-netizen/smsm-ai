@@ -67,9 +67,41 @@ Deno.test("the same greeting does not get the same line every time", () => {
 Deno.test("both surfaces take the same guard", async () => {
   // One guard, both doors. The bot and the app must not answer the same greeting differently, and a
   // rule that lives on one surface is the bug this test exists to prevent.
+  //
+  // The router reaches the guard through reply_finalize.ts, which is the exit every door passes
+  // through, so the assertion follows the call rather than the file it used to live in.
   const root = new URL("../", import.meta.url);
   const router = await Deno.readTextFile(new URL("ai-router/index.ts", root));
+  const exit = await Deno.readTextFile(new URL("ai-router/reply_finalize.ts", root));
   const channel = await Deno.readTextFile(new URL("telegram-webhook/handler.ts", root));
-  assert(router.includes("keepGreetingWarm("), "the router does not take the greeting guard");
+  assert(router.includes("finalizeReply("), "the router does not pass through the shared exit");
+  assert(exit.includes("keepGreetingWarm("), "the shared exit does not take the greeting guard");
   assert(channel.includes("keepGreetingWarm("), "the channel does not take the greeting guard");
+});
+
+Deno.test("every warm line answers the greeting, and none of them is a brief", () => {
+  // The coordinator's proof that this was missing: one variant replaced with «مسا الفل 🌙 نشتغل على إيه
+  // النهاردة؟» and the whole suite stayed green. The line he receives is data, so the test walks the
+  // data - every kind of greeting, every variant a coin could pick, with the endearment he used.
+  const greetings: Array<[string, string]> = [
+    ["salam", "السلام عليكم يا حبي"],
+    ["morning", "صباح الخير يا حبي"],
+    ["evening", "مسا الفل يا حبي"],
+    ["howareyou", "ازيك يا حبي"],
+    ["missed", "وحشتيني يا حبي"],
+    ["hello", "هاي يا حبي"],
+  ];
+  for (const [kind, his] of greetings) {
+    const read = readGreeting(his);
+    assertEquals(read.kind, kind, `«${his}» reads as ${read.kind}`);
+    assert(read.endearment, `«${his}» carries no endearment`);
+    // Every variant, not the one a coin happened to pick: the seed is the only thing that chooses.
+    const lines = new Set<string>();
+    for (let seed = 0; seed < 20; seed++) lines.add(warmGreeting(read, 20, seed));
+    assert(lines.size >= 2, `${kind} has one line for every time, which is a form letter: ${[...lines].join(" | ")}`);
+    for (const line of lines) {
+      assertEquals(asksAboutWork(line), false, `${kind} answers a greeting with a brief: ${line}`);
+      assert(line.includes("حبي"), `${kind} leaves his endearment hanging: ${line}`);
+    }
+  }
 });
