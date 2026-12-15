@@ -84,7 +84,7 @@ sentence would get wrong.
 | 29 | Tool result | A connector write that the connector confirmed and a reply that failed says exactly that | reply_failed | Gmail أكد إن العملية اتنفذت، بس ماقدرتش أكتب لك رد موثوق بعدها. | agent/agent_reply_test.ts::row 29: a write the connector confirmed and a reply that failed says exactly that | PROVEN |
 | 30 | Tool result | A tool result that is not JSON is reported unreadable, not as nothing ran | evidence_unreadable | (the answer, told its evidence could not be read) | agent/evidence_state_test.ts::a result that is not JSON is reported unreadable, not empty | PROVEN |
 | 31 | Tool result | Evidence over the size limit is cut, and the answer is told it was cut | evidence_truncated | (the answer, told its evidence was cut) | agent/evidence_state_test.ts::a result that does not fit is stored as a parseable envelope, not a sliced string | PROVEN |
-| 32 | Tool result | A search that ran and an answer that says searching is impossible is rebuilt from the rows | search_answer_replaced | (the answer built from the rows) | agent/search_answer_test.ts::a draft that denies a search which ran is replaced by the rows | PROVEN |
+| 32 | Tool result | A search that ran and an answer that says searching is impossible: the answer stands, and one closing turn writes the sentence from the rows the search returned | none - the cause is the fact, not a code (`search_answer_replaced` went with the call site) | (her sentence, written from the rows) | agent/search_answer_test.ts::search answer: the denial the person actually saw is caught | PROVEN |
 | 33 | Persona | A long answer that drifts into فصحى gets one repair, and the guard's verdict is recorded | persona_drift | (the repaired answer, or the answer as it stands) | _shared/egyptian_persona.test.ts::a repair is kept only when it passes the guard, and dropped when it does not | PROVEN |
 | 34 | Persona | An answer that names a model or its vendor is replaced before it is stored or streamed | answer_named_model | (the identity answer) | agent/loop_wiring_test.ts::wiring: the answer is filtered before it is stored or streamed, and the filter can see the evidence | PROVEN |
 | 35 | Stream | 90 s with no bytes ends the turn with the one sentence, not a hang | model_timeout | في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية. | apps/mobile/src/lib/network/sse-transport.test.ts::row 35 | PROVEN |
@@ -166,9 +166,9 @@ or saw words nobody pinned. Each one now has a test that was shown to fail with 
   what the screen actually shows; the old row said `stream_incomplete`, and that code is a server-side
   attempt reason the person never reads.
 - **32** — a search that ran and an answer that denies it. The join was inline in `index.ts` and
-  untested; it is now `denialFactFor + the closing turn` in `agent/search_answer.ts`, with three cases: a
-  denial is replaced by the rows, a real answer is left alone, and a denial with no usable rows keeps
-  the draft rather than leaving an empty reply. Returning `{content, replaced: false}` fails the first.
+  untested; it is now `denialFactFor` in `agent/search_answer.ts`, feeding one closing turn. What used
+  to be here built a sentence of its own and replaced hers; that is gone, so the three cases are now
+  two: a denial of a search that ran is caught, and a real answer that mentions sources is left alone.
 - **35 / 36 / 37** — the three stream endings in `sse-transport.ts`, which had no test file at all.
   `apps/mobile/src/lib/network/sse-transport.test.ts` covers them: a connection that never opens, a
   stream that goes quiet for 90 s, a stream that closes with no closing event, and an SSE `error` event.
