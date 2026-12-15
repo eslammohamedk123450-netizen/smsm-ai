@@ -15,6 +15,7 @@ import { buildFeatureSystemContext, isFeatureResourceRequest } from "../_shared/
 import { inviteContextFor } from "../_shared/invite_context.ts";
 import { buildSulyIdentityContext, IDENTITY_ANSWER_TEXT } from "../_shared/identity_context.ts";
 import { buildPrunedSystemPrompt, companyFactsAnswer, COMPANY_FACTS_TOOL, type CompanyFactTopic } from "../_shared/pruned_prompt.ts";
+import { fuelFactsBlock, readFuelPrices } from "../_shared/fuel_prices.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
 import { asksForSensitivePaste, findUnrunActionClaim, sensitivePasteReply, unrunActionReply } from "../_shared/action_claims.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift, guardChatAnswer, EMPTY_ANSWER_SENTENCE } from "../_shared/egyptian_persona.ts";
@@ -4592,6 +4593,16 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         const topic = String(asRecord(input).topic ?? "all") as CompanyFactTopic;
         const text = companyFactsAnswer(topic);
         return { text, data: { topic } };
+      }
+
+      if (tool === "fuel.prices") {
+        // Fuel and butane prices: one read a week, and the date she speaks is the decision date on the
+        // page, never the moment of asking. A reading with no decision date produces no price at all.
+        const reading = await readFuelPrices({ store: supabase });
+        return {
+          text: fuelFactsBlock(reading, String(asRecord(input).product ?? "")),
+          data: { ok: reading.ok, reason: reading.reason ?? null, decisionDate: reading.decisionDate, source: reading.source },
+        };
       }
       if (tool === "connected_app.status") {
         // Each app is asked of whoever owns its connection: the vendor for Google, our own store for
