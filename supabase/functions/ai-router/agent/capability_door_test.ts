@@ -87,11 +87,11 @@ Deno.test("the floor holds for every family in the index, not only the calendar"
     invites: "هات لينك الدعوة",
     contributions: "إيه مساهماتي؟",
     documents: "اعمل ملف Word",
-    reading: "لخص لي https://example.com/a",
   };
-  // Media is the one family with no floor any more: its words were `mediaSkillIntents`, and the door
-  // is the only way in. The assertion for it is below the loop, in the direction it now holds.
-  for (const family of doorNames.filter((name) => name !== "media")) {
+  // Media and reading are the two families with no floor any more: media's words were
+  // `mediaSkillIntents`, and reading's were a URL, and the door is the only way into either. Their
+  // assertions are below the loop, in the direction that now holds.
+  for (const family of doorNames.filter((name) => name !== "media" && name !== "reading")) {
     const text = floorSentences[family];
     assert(typeof text === "string", `no floor sentence for ${family}`);
     const floor = floorFamilies(text);
@@ -108,6 +108,10 @@ Deno.test("the floor holds for every family in the index, not only the calendar"
   const viaDoor = resolveRoute({ text: picture, doorCalls: ["media"] });
   assertEquals(viaDoor.floor, []);
   assert(viaDoor.offered.includes("media"), "the door did not open media for a picture request");
+  // And a link opens nothing: it is an argument the turn may carry, not a family.
+  const link = "لخص لي https://example.com/a";
+  assertEquals(floorFamilies(link).includes("reading"), false);
+  assert(resolveRoute({ text: link, doorCalls: ["reading"] }).offered.includes("reading"));
 });
 
 Deno.test("the door adds families and records what it could not open", () => {

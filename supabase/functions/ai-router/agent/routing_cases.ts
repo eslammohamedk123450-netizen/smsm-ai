@@ -521,9 +521,12 @@ export const ROUTING_CASES: ReadonlyArray<RoutingCase> = [
   // reading
   // ---------------------------------------------------------------------------------------------
   {
-    id: "reading/floor",
+    // The link used to be enough: URL_PATTERN pre-opened reading and offered the reader. A URL in the
+    // message is a fact for the page-claim guard now, not a family decision, so this case is carried
+    // by the door like the other two.
+    id: "reading/door-with-link",
     family: "reading",
-    carrier: "floor",
+    carrier: "door",
     skill: "reading.link_summary",
     text: "لخص لي https://example.com/article",
   },

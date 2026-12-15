@@ -14,7 +14,7 @@
 //   * a draft that says it searched when no search ran is refused.
 
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { classifyPreRoute } from "./pre_route.ts";
+import { wantsLinkRead } from "./pre_route.ts";
 import { familySkillTools } from "./skill_tools.ts";
 import { runAgentLoop, type AgentDecision } from "./orchestrator.ts";
 import { claimsSearchRan, guardSearchClaims } from "./search_answer.ts";
@@ -43,8 +43,9 @@ function scripted(decisions: AgentDecision[]) {
 }
 
 Deno.test("a picture that is asked for is decided by the model, and the tool is behind the media door", () => {
-  // Nothing is dispatched before a model reads the sentence.
-  assertEquals(classifyPreRoute(PICTURE_ASK), null);
+  // Nothing is dispatched before a model reads the sentence, and the sentence carries no link, so
+  // there is no fact in it for this module to act on at all.
+  assertEquals(wantsLinkRead(PICTURE_ASK), null);
   // The capability is reachable: the door carries the family, and the family carries the generator
   // with the description it must be given. The turn that proves the door actually gets there - a
   // planner opening `media` and then calling the generator with the words of the sentence - is in
@@ -56,7 +57,7 @@ Deno.test("a picture that is only mentioned opens nothing: the words decide no l
   // No pre-route and no pre-opened family. The surface still carries the door - the model may open
   // `media` if it reads an ask in the sentence - and what stops a mention becoming a picture is the
   // claim guard, not a word list. See "a reply that claims a picture it did not make is cleaned".
-  assertEquals(classifyPreRoute(PICTURE_MENTION), null);
+  assertEquals(wantsLinkRead(PICTURE_MENTION), null);
   assertEquals(behindDoor("media").includes("media.image_generate"), true);
 });
 

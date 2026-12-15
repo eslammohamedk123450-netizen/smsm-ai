@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { chatSkillsIndex, FAMILY_OFFERS, opensFamilyDoor, FAMILY_SUMMARY, FREE_SKILLS, MEDIA_SKILLS, OFFERED_SKILLS, familySkillTools, freeSkillIds, offeredSkillIds, plannerSkillTools, SKILL_STEP_LABELS } from "./skill_tools.ts";
+import { chatSkillsIndex, FAMILY_OFFERS, FAMILY_SUMMARY, floorFamilies, FREE_SKILLS, MEDIA_SKILLS, OFFERED_SKILLS, familySkillTools, freeSkillIds, offeredSkillIds, plannerSkillTools, SKILL_STEP_LABELS } from "./skill_tools.ts";
 import { isSkillTool, getSkill } from "../skills/registry.ts";
 
 const names = (text: string) => plannerSkillTools(text).map((tool) => tool.name);
@@ -21,11 +21,20 @@ Deno.test("a spreadsheet or a deck asks for its own builder", () => {
   assert(names("اعمل عرض تقديمي عن المشروع").includes("document.presentation"));
 });
 
-Deno.test("a link in the message offers the reader, and a PDF link offers the PDF reader", () => {
-  const got = names("لخص لي https://example.com/article");
-  assert(got.includes("reading.link_summary"), got.join(","));
-  assertEquals(got.includes("reading.pdf_text"), false);
-  assert(names("اقرأ https://example.com/report.pdf").includes("reading.pdf_text"));
+Deno.test("a link in the message offers nothing: reading is the door's, and the link stays an argument", () => {
+  // URL_PATTERN used to add reading.link_summary to every link-bearing turn, and floorFamilies used
+  // it to open the reading family. Both left on 15 Dec: a URL in the message is a fact the page-claim
+  // guard reads afterwards, not a family decision. «ساهم بالرابط ده» has to reach the contribution
+  // tool with the link as its argument, and a turn that pre-opened reading answered with the page.
+  // «لخص» still opens the study family by its own words - that is the floor, and it is not a link
+  // rule. What must be gone is the reader: no link offers reading.link_summary any more.
+  const summarize = names("لخص لي https://example.com/article");
+  assertEquals(summarize.includes("reading.link_summary"), false, summarize.join(","));
+  assertEquals(names("اقرأ https://example.com/report.pdf").includes("reading.pdf_text"), false);
+  // The capability is still there, behind the door.
+  const reading = familySkillTools("reading").map((tool) => tool.name);
+  assert(reading.includes("reading.link_summary"), reading.join(","));
+  assert(reading.includes("reading.pdf_text"), reading.join(","));
 });
 
 Deno.test("an ordinary question pays for no extra tools", () => {
@@ -245,15 +254,13 @@ Deno.test("an invite or a contribution ask opens its own family and nothing else
   assertEquals(offered.includes("invites.create"), false);
 });
 
-Deno.test("skill_tools: the door words open a family, a bare link does not", () => {
-  // The two sentences the rule exists for: one contributes, one orders the company to send a link.
-  assert(opensFamilyDoor("ساهم بيه https://raw.githubusercontent.com/eslam/skills/main/skills/hello.md"));
-  assert(opensFamilyDoor("ابعت اللينك ده لشركتي https://example.com/x"));
-  // Curiosity with a link and no door word keeps the page-read route.
-  assertEquals(opensFamilyDoor("https://openai.com/news"), false);
-  // «لخص» is the study family's door word, so this is true, and it is the case that made the rule
-  // need a second half: pre_route keeps the page read when the sentence asks for the page itself.
-  // That half is asserted in pre_route_test.ts, where the route is what is being decided.
-  assertEquals(opensFamilyDoor("لخص لي https://openai.com/news"), true);
-  assertEquals(opensFamilyDoor(""), false);
+Deno.test("a link never opens a family by itself, and a door word still opens its own", () => {
+  // opensFamilyDoor is gone with the pre-route's answer path; the floor is what is left to test, and
+  // the point of the old test survives in it: a bare link opens nothing, a family's own words open
+  // that family and nothing else. The contribution sentence is the one that made the rule necessary.
+  assertEquals(floorFamilies("https://openai.com/news"), []);
+  assertEquals(floorFamilies("ساهم بيه https://raw.githubusercontent.com/eslam/skills/main/skills/hello.md").includes("contributions"), true);
+  assertEquals(floorFamilies("ابعت اللينك ده لشركتي https://example.com/x").includes("company"), true);
+  assertEquals(floorFamilies("لخص لي https://openai.com/news").includes("reading"), false);
+  assertEquals(floorFamilies(""), []);
 });

@@ -1,30 +1,10 @@
-// The deterministic pre-route: what happens before any model chooses a tool.
-//
-// Two decisions have left this module and they left the same way. requestedDocument read a word list
-// to decide that a sentence was a request for a document; requestedImage read a word list to decide
-// that a noun plus a make verb was a request for a picture. Both then built the thing without a model
-// choosing anything, and both failed the same way: a word list cannot survive a person who phrases
-// things unusually, and he does, constantly.
-//
-// What is left is the one thing a message can carry without any reading: a link. The link is in the
-// message or it is not, so the page read stays here. The choice of whether to draw a picture belongs
-// to the model, which sees media.image_generate as a tool with a typed prompt and calls it when the
-// sentence asks for one. Nothing about a picture is decided by this file any more, in either
-// direction: a sentence that asks for one reaches the same surface as a sentence that only mentions
-// one, and the difference between them is the meaning the model reads.
-//
-// The page-reference route left on 15 Dec, the third decision to go the same way. PAGE_REFERENCE read
-// «الصفحة دي», «اللي فوق», «المقال ده» to decide that a sentence pointed at a page, resolved the link
-// against the recent turns, and answered «مفيش عندي صفحة أقراها» when it found none. That is a
-// judgement about meaning made by a word list, and it failed both ways: it fired on «اللي بعته» in a
-// mailbox question, and it answered a fixed sentence where a model could have read the page or asked
-// which one. The reading family is behind the door now. Nothing here recognises a page reference.
-//
-// The module still carries the guard for the worst failure of the link route: a page that could not
-// be read, then summarised from the model's memory. That reads as an answer, and it is invention.
-// When the page was not read, the reply is the failure sentence and nothing else.
-
-export type PreRoute = { kind: "link"; url: string };
+// What is left is the one thing a message can carry without any reading: a link. And what the module
+// does with it is no longer an answer. The deterministic link answer - fetch the page, return its
+// text, or the page's own headline - left on 15 Dec with the two hints that selected it, because the
+// question "does this turn act on the link?" is the door's now. A link in the message is a fact the
+// page-claim guard reads after the turn: if the turn tried to read the page and the read failed, or if
+// the answer quotes something the page does not carry, the answer is replaced whole. That guard is
+// the protection against an invented headline, and it never needed the route.
 
 const URL_PATTERN = /https?:\/\/[^\s<>"')\]]+/iu;
 /** The first http(s) link in the message, or null. */
@@ -63,65 +43,12 @@ export function lastUrlInContext(context: string): string | null {
   return null;
 }
 
-/**
- * What to do with this message before the planner sees it: read the link it carries, and nothing
- * else. A message that points at a page without carrying its link is the model's to read now.
- */
-export function classifyPreRoute(
-  text: string,
-  options: { familyDoor?: boolean } = {},
-): PreRoute | null {
-  // A door word in the sentence means the person is doing something with the link, not asking about
-  // the page it points at. The page read is not lost: the planner offers reading.link_summary to a
-  // turn that carries a URL, so a skill that needs the page opens it from inside the family.
-  if (options.familyDoor && !READ_PAGE_VERB.test(String(text ?? ""))) return null;
-  const link = wantsLinkRead(text);
-  return link ? { kind: "link", url: link } : null;
-}
-
 /** The words for a page that could not be read. Names what failed, promises nothing, invents nothing. */
 export function pageReadFailedReply(url: string, arabic = true): string {
   if (!arabic) {
     return `I could not open ${url} or read its content, so I will not summarise it from memory: a summary without the page is invention. Try the link again, or paste the text and I will summarise that.`;
   }
   return `مقدرتش أفتح الرابط ده (${url}) أو أقرا محتواه، فمش هألخصه من ذاكرتي: أي ملخص من غير قراءة يبقى تأليف. جرّب الرابط تاني، أو ابعتلي النص نفسه وأنا ألخصه.`;
-}
-
-/**
- * A question whose answer is the page's own headline or title. It is answered with the page's own
- * words and never by a model: a model writing about a page it read can still produce a headline the
- * page does not carry, and that reads as an answer. Only consulted on a link turn.
- */
-const HEADLINE_WORD = /(عنوان|عناوين|هيدلاين|\bheadline\b|\bheadlines\b|\btitle\b)/iu;
-export function asksForHeadline(text: string): boolean {
-  return HEADLINE_WORD.test(String(text ?? ""));
-}
-
-/**
- * The words for a page that opened and carries no headline of its own. It says exactly that and
- * names the URL, so it cannot be read as a headline from somewhere else.
- */
-export function pageNoHeadlineReply(url: string, arabic = true): string {
-  if (!arabic) {
-    return `I opened ${url} and it has no visible headline or title of its own, so there is nothing to quote. I will not make one up: send another link, or ask me for a summary of what the page says.`;
-  }
-  return `فتحت الرابط ده (${url}) وما لقيتش فيه عنوان أو تيتر ظاهر أقتبسه، فمفيش عنوان أقولك عليه. مش هأخترع واحد: ابعتلي رابط تاني، أو اسألني ألخصلك اللي في الصفحة.`;
-}
-
-/** The page's own headline, quoted verbatim, with the URL under it. */
-export function pageHeadlineReply(page: { title: string; headlines: string[] }, url: string, arabic = true): string {
-  const first = String(page.headlines[0] ?? page.title ?? "").trim();
-  const rest = page.headlines.slice(1, 4).map((line) => line.trim()).filter((line) => line && line !== first);
-  if (arabic) {
-    const lines = [`أول عنوان ظاهر في الصفحة: «${first}»`];
-    if (rest.length) lines.push(`وبعده: ${rest.map((line) => `«${line}»`).join(" · ")}`);
-    lines.push(`المصدر: ${url}`);
-    return lines.join("\n");
-  }
-  const lines = [`The first headline on the page: "${first}"`];
-  if (rest.length) lines.push(`Then: ${rest.map((line) => `"${line}"`).join(" · ")}`);
-  lines.push(`Source: ${url}`);
-  return lines.join("\n");
 }
 
 const ARABIC_MARKS = /[\u064B-\u0652\u0670\u06D6-\u06ED\u0640]/gu;
