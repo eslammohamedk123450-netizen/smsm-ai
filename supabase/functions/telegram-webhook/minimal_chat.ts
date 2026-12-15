@@ -118,8 +118,19 @@ export const MINIMAL_CHAT_TIMEOUT_MS = 60_000;
 export const MINIMAL_CHAT_FAILURE_SENTENCE = "معلش، مش قادرة أرد دلوقتي. ابعت تاني بعد شوية؟";
 const DEFAULT_ENDPOINT = "https://tokenharbor.ai/v1/chat/completions";
 
-/** How much of the conversation travels. The lane measured one turn at a time; this keeps continuity without a prompt that grows into the router's problem. */
-const HISTORY_LIMIT = 12;
+/**
+ * How much of the conversation travels verbatim.
+ *
+ * Six turns, not twelve. Every message pays for the window, and the older half was mostly his own
+ * short lines and her answers to them; the durable facts in them are already written into the
+ * account's memory, which is the block that survives the window sliding. What the window cannot
+ * carry is kept as a digest of his own words, below, so the thread keeps its subject.
+ */
+const HISTORY_LIMIT = 6;
+
+/** How much of the dropped conversation is kept as his own words, and how much of each. */
+const HISTORY_DIGEST_TURNS = 4;
+const HISTORY_DIGEST_CHARS = 60;
 
 /**
  * How the turn is classified, and by whom.
@@ -183,6 +194,7 @@ export function buildMinimalChatBody(
   // with the file, so the reply is the acknowledgement and carries no name, no page count, no
   // description; "offer" when the file arrived with no words and the notes are the whole point.
   documentMode: "offer" | "silent" = "offer",
+  digest?: string | null,
 ): MinimalChatBody {
   const history = input.history
     .filter((row) => row.content.trim().length > 0)
@@ -191,7 +203,7 @@ export function buildMinimalChatBody(
   return {
     model: MINIMAL_CHAT_MODEL,
     messages: [
-      { role: "system", content: systemContentFor(memoryBlock, workInstruction) },
+      { role: "system", content: systemContentFor(memoryBlock, workInstruction, digest) },
       ...history,
       { role: "user", content: userContentFor(input, documentMode) },
     ],
@@ -211,10 +223,39 @@ export function buildMinimalChatBody(
  * live provider on 15 Dec: a 1542-character persona sent first came back with prompt_tokens 96 and
  * «مين إنتي؟» answered «أنا مساعد ذكاء اصطناعي».
  */
-function systemContentFor(memoryBlock?: string | null, workInstruction?: string | null): string {
+/**
+ * What the window dropped, in his own words.
+ *
+ * Not a model-written summary: that would cost a call on every turn, which is the thing being saved.
+ * This is the last few things he said before the window, each cut short, so the thread keeps its
+ * subject when «كمّله» arrives about something that has scrolled out.
+ */
+export function historyDigestFor(
+  rows: { role: string; content: string }[],
+  limit = HISTORY_LIMIT,
+): string {
+  const older = rows.slice(0, Math.max(0, rows.length - limit));
+  const his = older
+    .filter((row) => row.role === "user")
+    .map((row) => row.content.replace(/\s+/g, " ").trim())
+    .filter((text) => text.length > 0)
+    .slice(-HISTORY_DIGEST_TURNS);
+  if (his.length === 0) return "";
+  return [
+    "قبل كده في نفس المحادثة (من كلامه، مختصر):",
+    ...his.map((text) => `- ${text.length > HISTORY_DIGEST_CHARS ? `${text.slice(0, HISTORY_DIGEST_CHARS)}…` : text}`),
+  ].join("\n");
+}
+
+function systemContentFor(
+  memoryBlock?: string | null,
+  workInstruction?: string | null,
+  digest?: string | null,
+): string {
   const block = typeof memoryBlock === "string" ? memoryBlock.trim() : "";
+  const dropped = typeof digest === "string" ? digest.trim() : "";
   const work = typeof workInstruction === "string" ? workInstruction.trim() : "";
-  return [MINIMAL_CHAT_PERSONA, block, work].filter((part) => part.length > 0).join("\n\n");
+  return [MINIMAL_CHAT_PERSONA, block, dropped, work].filter((part) => part.length > 0).join("\n\n");
 }
 
 
@@ -413,8 +454,9 @@ export function buildLinkChatBody(
   reading: PageReading,
   memoryBlock?: string | null,
   workInstruction?: string | null,
+  digest?: string | null,
 ): MinimalChatBody {
-  const body = buildMinimalChatBody(input, memoryBlock, workInstruction);
+  const body = buildMinimalChatBody(input, memoryBlock, workInstruction, "offer", digest);
   body.messages.push({ role: "user", content: pageNote(reading) });
   return body;
 }
@@ -1038,9 +1080,11 @@ export async function askMinimalChat(
   // One block protocol per turn: the loop carries its own tool instruction, so the handoff's
   // instruction is not sent with it.
   const workInstruction = workOpen && !useLoop ? workBlockInstruction() : "";
+  // What the six-message window dropped, in his own words, so a thread does not lose its subject.
+  const digest = historyDigestFor(input.history);
   const body = reading
-    ? buildLinkChatBody(input, reading, memoryBlockForReply, workInstruction)
-    : buildMinimalChatBody(input, memoryBlockForReply, workInstruction, fileWorkOpened ? "silent" : "offer");
+    ? buildLinkChatBody(input, reading, memoryBlockForReply, workInstruction, digest)
+    : buildMinimalChatBody(input, memoryBlockForReply, workInstruction, fileWorkOpened ? "silent" : "offer", digest);
   // The job is already open, so she is told to say it started: a second message is coming, and no
   // time is promised for it.
   if (offerAccepted || fileWorkOpened) {

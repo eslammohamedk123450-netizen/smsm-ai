@@ -3,6 +3,7 @@ import {
   askMinimalChat,
   buildMinimalChatBody,
   isDirectPathEligible,
+  historyDigestFor,
   turnNeedsTools,
   MINIMAL_CHAT_MODEL,
   MINIMAL_CHAT_PERSONA,
@@ -100,7 +101,9 @@ Deno.test("history is capped so the prompt cannot grow into the router's problem
     content: `message ${index}`,
   }));
   const body = buildMinimalChatBody(input({ history }));
-  assertEquals(body.messages.length, 14);
+  // Six turns verbatim, one system message, his own message: eight. It was fourteen before the
+  // window came down from twelve, and every one of those turns was paid for on every message.
+  assertEquals(body.messages.length, 8);
 });
 
 /** Answers the routing question with CHAT, and the memory read with an empty account, without
@@ -566,4 +569,38 @@ Deno.test("the persona stays inside its measured size, and a growth fails with t
   ]) {
     assert(MINIMAL_CHAT_PERSONA.includes(kept), `the compression dropped "${kept}"`);
   }
+});
+
+// The window is six, and what it drops is kept as his own words rather than lost. A model-written
+// summary would cost a call on every turn, which is the thing the window is saving.
+Deno.test("what the window dropped is kept as his own words, and it sits before the work block", () => {
+  const history = [
+    { role: "user" as const, content: "عايز أظبط ميزانية الشهر" },
+    { role: "assistant" as const, content: "تمام، هات الأرقام" },
+    { role: "user" as const, content: "الإيجار ٨٠٠٠" },
+    { role: "assistant" as const, content: "سجلته" },
+    { role: "user" as const, content: "والأكل ٣٠٠٠" },
+    { role: "assistant" as const, content: "سجلته" },
+    { role: "user" as const, content: "والباقي وفره" },
+    { role: "assistant" as const, content: "تمام" },
+  ];
+  const digest = historyDigestFor(history);
+  assert(digest.includes("عايز أظبط ميزانية الشهر"), "the subject of the thread was dropped");
+  assert(!digest.includes("والباقي وفره"), "a message inside the window must not be repeated in the digest");
+
+  const body = buildMinimalChatBody(input({ history }), "ذاكرة", workBlockInstruction(), "offer", digest);
+  const system = body.messages[0].content as string;
+  assertEquals(body.messages.filter((message) => message.role === "system").length, 1);
+  const personaAt = system.indexOf(MINIMAL_CHAT_PERSONA);
+  const memoryAt = system.indexOf("ذاكرة");
+  const digestAt = system.indexOf("قبل كده في نفس المحادثة");
+  const workAt = system.indexOf(workBlockInstruction());
+  assert(memoryAt > personaAt, "memory after the persona");
+  assert(digestAt > memoryAt, "the digest after memory");
+  assert(workAt > digestAt, "the work block last");
+});
+
+Deno.test("a short conversation carries no digest at all", () => {
+  assertEquals(historyDigestFor([{ role: "user", content: "ازيك" }]), "");
+  assertEquals(historyDigestFor([]), "");
 });
