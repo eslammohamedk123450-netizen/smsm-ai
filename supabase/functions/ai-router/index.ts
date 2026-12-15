@@ -97,7 +97,7 @@ import { listUserVaultEntries, listUserVaultLabelAddresses } from "../_shared/us
 import { SERVICE_SLOTS, resolveServiceKey, serviceKeyChain } from "../_shared/service_keys.ts";
 import { shouldReadServedText } from "./agent/served_text.ts";
 import { requestTextForRecord } from "./agent/request_text.ts";
-import { failureSentenceFor, isLiveSourceEnding, liveSourceAnswer, OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode, showsPressure, turnFailureInsertRow, type TurnFailure } from "../_shared/turn_failure.ts";
+import { failureSentenceFor, isLiveSourceEnding, liveSourceAnswer, OWNED_SENTENCES, PRESSURE_ANSWER, sentenceForCode, showsPressure, TOOL_FAILURE_CODE, toolFailureSentenceFor, turnFailureInsertRow, type TurnFailure } from "../_shared/turn_failure.ts";
 import { createRefusalGate, guardRefusalTurn } from "../_shared/refusal.ts";
 import { gatewayModelsAllowedFor, isGatewayProvider, resolveGatewayKey, type GatewayKey } from "./gateway_key.ts";
 import { resolveVaultProviderKey } from "./vault_provider_key.ts";
@@ -5379,6 +5379,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       connectorReadCompleted,
       connectorWriteCompleted,
       connectorToolkit: connectorRequest ? connectorWords(connectorRequest.toolkit) : null,
+      toolFailure: (loopResult as { lastToolFailure?: { tool: string; reason: string } | null }).lastToolFailure ?? null,
     };
     let content = operationalReply ?? agentReplyFor(agentReplyInput);
     // An ending that is the one sentence is a failure, and its cause is written before the person
@@ -5428,6 +5429,18 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     if (failureCause && completedToolSteps > 0 && isLiveSourceEnding(failureCause.reason) && searchRan()) {
       failureCause = { ...failureCause, reason: "live_source_unavailable" };
     }
+    // A loop that stopped because a tool had already failed owes the person that tool's sentence,
+    // not a description of the loop. It comes after the live-source clause on purpose: a live-fact
+    // question that ran out of road is answered by naming where the answer lives, and that is the
+    // better sentence even when a search is what failed.
+    const failedTool = agentReplyInput.toolFailure;
+    if (
+      failureCause && failedTool?.tool &&
+      (failureCause.reason === "repeated_tool" || failureCause.reason === "max_steps")
+    ) {
+      failureCause = { ...failureCause, reason: TOOL_FAILURE_CODE, detail: `${failedTool.tool}: ${failedTool.reason}` };
+    }
+    let closingSpoke = false;
     if (failureCause) {
       // The cause is written first, by the door that owns it. Then the sentence is hers: the fact of
       // what failed goes into the closing turn and she says it in her own words. The floor sentence is
@@ -5441,8 +5454,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         ? await closingSentence({ supabase, identity: systemPrompt, code: failureCause.reason, detail: failureCause.detail })
         : null;
       content = closing ?? floor;
+      closingSpoke = Boolean(closing);
     }
     if (failureCause?.reason === "live_source_unavailable") content = liveSourceAnswer(latestUserMessage);
+    // The wording lane's map is the fallback now, not the first word: if the closing turn spoke, her
+    // sentence stands and the two never fire on the same turn.
+    if (failureCause?.reason === TOOL_FAILURE_CODE && failedTool?.tool && !closingSpoke) {
+      content = toolFailureSentenceFor(failedTool.tool, failedTool.reason);
+    }
     let summarizerCandidateUsed: ReadyCandidate | null = null;
     let summarizerInputTokens = 0;
     let summarizerOutputTokens = 0;

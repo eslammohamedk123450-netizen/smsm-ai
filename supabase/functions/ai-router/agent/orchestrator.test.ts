@@ -600,3 +600,36 @@ Deno.test("an empty read result is handed back as the answer, not as an invitati
   assert(sawEmptyNote, "the model must be told that nothing found is the answer");
   assertEqual(plans, 2, "one call and one answer: the empty result is not followed by a second call");
 });
+
+Deno.test("a loop that stops after a failed tool says which tool failed", async () => {
+  // 14 Dec: the person read «لقيت نفسي بعيد نفس الخطوة» - the loop describing itself. The turn knew
+  // which tool had failed and threw that knowledge away at the exit.
+  const tool: AgentTool = {
+    name: "connected_app.read",
+    description: "Read a connected app",
+    effect: "read",
+    available: true,
+  };
+  let plans = 0;
+  const result = await runAgentLoop({
+    messages: [{ role: "user", content: "هات آخر ملفات من درايف" }],
+    tools: [tool],
+    maxSteps: 3,
+    plan: async () => {
+      plans += 1;
+      return { action: "tool", tool: "connected_app.read", input: { toolkit: "drive" } };
+    },
+    execute: async () => {
+      throw new Error("connector_operational_error");
+    },
+  });
+
+  assertEqual(result.status, "failed", "the turn fails");
+  // Three plans: the first call failed, the read is retried once because nothing was learned the
+  // first time, and the third identical call is the end.
+  assertEqual(plans, 3, "one failed call, one retry, one repeat, then the end");
+  assert(result.status === "failed" && result.reason === "repeated_tool", "the turn ends as a repeat");
+  const carried = (result as { lastToolFailure?: { tool: string; reason: string } | null }).lastToolFailure;
+  assert(carried?.tool === "connected_app.read", "the failed tool is carried out of the loop");
+  assert(carried?.reason === "connector_operational_error", "its reason is carried with it");
+});

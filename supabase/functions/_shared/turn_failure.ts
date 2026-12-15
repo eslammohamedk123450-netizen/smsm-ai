@@ -48,6 +48,33 @@ export const FAILURE_SENTENCES: Readonly<Record<string, string>> = {
 };
 
 /**
+ * What a person reads when the loop stopped because a tool it needed had already failed.
+ *
+ * The turn used to describe its own loop here: «لقيت نفسي بعيد نفس الخطوة» - us talking to ourselves,
+ * and the first thing he complained about on 14 Dec. The person does not need to know the loop went
+ * round; he needs to know what happened to the thing he asked for. So the sentence comes from the
+ * tool, and it says what he holds: nothing was read, nothing was written, or the search found nothing
+ * it can stand behind.
+ */
+export const TOOL_FAILURE_CODE = "tool_failed";
+
+/** The sentence for a tool that failed, by the family of tool it was. */
+export function toolFailureSentenceFor(tool: string, reason?: string | null): string {
+  const name = String(tool ?? "").trim();
+  const detail = String(reason ?? "").trim();
+  if (name === "web.search" || detail.startsWith("web_search")) {
+    return "دورت ومفيش مصدر أقدر أعتمد عليه للسؤال ده، فمش هديك رقم مش متأكد منه. تحب أدور بطريقة تانية؟";
+  }
+  if (name.startsWith("connected_app.write") || name.startsWith("connected_app") && detail.includes("write")) {
+    return "ما قدرتش أنفّذ العملية في التطبيق اللي طلبته، وما اتنفذتش. تحب أعيد المحاولة؟";
+  }
+  if (name.startsWith("connected_app.read") || name.startsWith("connected_app")) {
+    return "ما قدرتش أقرا من التطبيق اللي طلبته، فمش هديك جواب من غير قراءة. تحب أعيد المحاولة؟";
+  }
+  return "الأداة اللي المهمة كانت محتاجاها ما رجعتش نتيجة، فمش هديك جواب من غير تنفيذ. تحب أعيد المحاولة؟";
+}
+
+/**
  * The endings that can follow a search which came back with nothing usable.
  *
  * The turn that asks for a live fact runs its searches, and then one of these ends it. Any of them,

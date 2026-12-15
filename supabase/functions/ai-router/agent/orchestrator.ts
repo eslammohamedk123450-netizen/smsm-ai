@@ -117,7 +117,7 @@ export type AgentLoopResult =
   }
   | { status: "needs_clarification"; question: string; steps: AgentLoopStep[] }
   | { status: "cancelled"; steps: AgentLoopStep[] }
-  | { status: "failed"; reason: "max_steps" | "invalid_decision" | "unknown_tool" | "repeated_tool" | "missing_required_input"; steps: AgentLoopStep[] };
+  | { status: "failed"; reason: "max_steps" | "invalid_decision" | "unknown_tool" | "repeated_tool" | "missing_required_input"; steps: AgentLoopStep[]; lastToolFailure?: { tool: string; reason: string } | null };
 
 /**
  * What the planner is told when a tool fails. A search that found nothing is not
@@ -371,6 +371,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   // The result each completed call returned, so a repeat can be answered from the thing itself
   // rather than from a summary of it or from the model's own earlier reading of it.
   const toolResults = new Map<string, unknown>();
+  // The tool that failed last in this turn, kept so a turn that stops afterwards can tell the person
+  // about that tool instead of describing its own loop.
+  let lastToolFailure: { tool: string; reason: string } | null = null;
   // How many times this exact call has been answered with its own result. Explicit, not a flag.
   const readRepeatNudges = new Map<string, number>();
   // Tools already told, once, that a required field arrived empty. The second empty call ends the turn.
@@ -571,7 +574,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       const step: AgentLoopStep = { index, kind: "error", tool: tool.name, status: "failed" };
       steps.push(step);
       await options.onStep?.(step);
-      return { status: "failed", reason: "repeated_tool", steps };
+      return { status: "failed", reason: "repeated_tool", steps, lastToolFailure };
     }
 
     // A search that keeps coming back with nothing is a dead end even when the words change a little:
@@ -584,7 +587,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         const step: AgentLoopStep = { index, kind: "error", tool: tool.name, status: "failed" };
         steps.push(step);
         await options.onStep?.(step);
-        return { status: "failed", reason: "repeated_tool", steps };
+        return { status: "failed", reason: "repeated_tool", steps, lastToolFailure };
       }
     }
     if (executed.has(fingerprint)) {
@@ -621,7 +624,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         const step: AgentLoopStep = { index, kind: "error", tool: tool.name, status: "failed" };
         steps.push(step);
         await options.onStep?.(step);
-        return { status: "failed", reason: "repeated_tool", steps };
+        return { status: "failed", reason: "repeated_tool", steps, lastToolFailure };
       }
     }
     executed.add(fingerprint);
@@ -633,6 +636,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       result = await options.execute(tool.name, decision.input);
     } catch (error) {
       const safeReason = error instanceof Error ? error.message.slice(0, 300) : "tool_failed";
+      lastToolFailure = { tool: tool.name, reason: safeReason };
       await options.onToolError?.(tool.name, decision.input, safeReason, index);
       const step: AgentLoopStep = { index, kind: "tool", tool: tool.name, status: "failed", error: safeReason };
       steps.push(step);
@@ -688,5 +692,5 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       });
     }
   }
-  return { status: "failed", reason: "max_steps", steps };
+  return { status: "failed", reason: "max_steps", steps, lastToolFailure };
 }
