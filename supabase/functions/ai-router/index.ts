@@ -3870,7 +3870,15 @@ async function handleRequest(req: Request): Promise<Response> {
           gate_model: modelIdentifier,
         }));
       }
-      return surfaceWithDoor(keepConnectorToolsAvailable(agentTools, connectorRequest, surface.tools), surface.blocked);
+      // Agent mode starts from the door, the way plain chat does. Measured on 15 Dec: the surface at
+      // step 0 was 203 tools (8 built-in + 195 skills) and 18,796 characters of prompt with schemas,
+      // and a planner asked to choose one of those either asks a question or spends its deadline
+      // producing nothing. The families arrive as they are opened, which is what the door is for.
+      // A connector request keeps its hands: a write he asked for must not lose the tool that does it.
+      const base = executionMode === "agent"
+        ? keepConnectorToolsAvailable([], connectorRequest, surface.tools)
+        : keepConnectorToolsAvailable(agentTools, connectorRequest, surface.tools);
+      return surfaceWithDoor(base, surface.blocked);
     };
     /** The surface the step being planned is offered, kept in step with the attempt that ran. */
     let policyTools: AgentTool[] = gatedSurfaceFor(raceCandidates[0]?.model?.model_identifier ?? null);
