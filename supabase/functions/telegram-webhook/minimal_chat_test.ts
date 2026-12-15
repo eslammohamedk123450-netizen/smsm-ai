@@ -552,12 +552,18 @@ Deno.test("the reply's own token count is written down, not parsed and dropped",
 // number, instead of quietly costing a tenth of a kuruş on every message he sends.
 Deno.test("the persona stays inside its measured size, and a growth fails with the number", () => {
   const chars = [...MINIMAL_CHAT_PERSONA].length;
-  // Measured on 15 Dec night: 1,607 characters, against 1,615 before the compression, 1,135 after it,
-  // and 1,428 before the two rules that came out of live failures were added. The compression's
-  // saving is now spent on those rules, and this is the floor: anything further has to come out of
-  // behaviour, not out of padding. If this limit has to
-  // move, the number in this message has to move with it, on purpose, in a commit someone can read.
-  const limit = 1607;
+  // Measured on 15 Dec night: 2,133 characters, and the number moved on purpose in the commit that
+  // made the character one shared constant. What moved it: the compression of 5682874d had taken
+  // out five load-bearing lines - the warmth register, the barrier against false familiarity, the
+  // length law, the answer-first law, and the sentence saying safety, tools and approvals are not
+  // affected by style - and they are back, together with the exact self-introduction and the
+  // machinery rule. The previous limit, 1,607, was a limit on the compressed text and it could only
+  // stay if the behaviour stayed out.
+  //
+  // This is the floor now, and it is the same floor on both paths because both prompts interpolate
+  // `SOLINA_CHARACTER`. Anything further has to come out of behaviour, not out of padding: if this
+  // limit moves, the number in this message moves with it, on purpose, in a commit someone can read.
+  const limit = 2133;
   assert(
     chars <= limit,
     `the persona grew to ${chars} characters, over its ${limit} limit. Every message pays for it: compress, do not add.`,
@@ -568,8 +574,12 @@ Deno.test("the persona stays inside its measured size, and a growth fails with t
     "اللي بتكلميه راجل",
     "بتتكلمي عن نفسك بالمؤنث",
     "مش بتقولي إنك خلصت",
-    "كل رقم بمصدره",
-    "بيستنى كلمته الأول",
+    // The character is one shared constant now, so this is the router's wording of the same law:
+    // every number carries its source in the same sentence.
+    "بمصدره في نفس الجملة",
+    // Same law, the router's conjugation now that both prompts share one text: what returns or
+    // costs waits for his word first.
+    "بتستني كلمته الأول",
     // The address rule, with the example that carries the masculine «إنت». It was in the original
     // and the compression dropped the example, and within an hour she was writing «تحبي» and «شوفي».
     "قولّي إنت",

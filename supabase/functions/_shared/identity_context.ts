@@ -1,4 +1,5 @@
 import { buildChatIntegrationPolicy } from "./integration_policy.ts";
+import { INTERNALS_RULE, STATE_CLAIM_RULE } from "./state_claim_rule.ts";
 import { assistantAnswer, COMPANY_PROFILE, identityAnswer, speakerBlock, type Speaker } from "./company_profile.ts";
 
 export interface SulyIdentityContext {
@@ -58,6 +59,16 @@ export function buildSulyIdentityContext(
   const userMetadata: { badges: string[] } = { badges: [] };
   const instructions = [
     BASE_IDENTITY,
+    // The two rules about what she may claim, in the one place both paths can reach.
+    //
+    // STATE_CLAIM_RULE was written for this path - every failure behind it was measured here, a
+    // calendar she said was not connected while the family was offered, two searches she never ran -
+    // and until now it was included by the direct path only, while this block, the one it was written
+    // for, went without it. INTERNALS_RULE is here for the same reason and with more force: this is
+    // the path where a refusal can surface as prose, so this is the path that most needs the rule
+    // against talking about guards, retries and rejected replies.
+    STATE_CLAIM_RULE,
+    INTERNALS_RULE,
     // Who is on the other side, when the account is the owner's.
     speakerBlock(COMPANY_PROFILE, speaker),
     agentModeActive

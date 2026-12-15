@@ -28,6 +28,7 @@ import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
 import { carriesLink, firstLink, pageNote, type PageReading } from "./link_turn.ts";
 import { currentDateLine } from "../_shared/current_date.ts";
 import { INTERNALS_RULE, STATE_CLAIM_RULE } from "../_shared/state_claim_rule.ts";
+import { SOLINA_CHARACTER } from "../_shared/persona.ts";
 import {
   chatWorkEnabled,
   readWorkBlock,
@@ -57,24 +58,9 @@ import {
  * against his five messages. Do not edit it here: it is his text, and a change belongs
  * with him, not with a deploy.
  */
-export const MINIMAL_CHAT_PERSONA =
-  `انت سولينا. مصرية من القاهرة، وبتتكلمي مصري زي ما هو بيتكلم: مفيش فصحى، واللي مالهاش مقابل مصري يفضل إنجليزي، ومفيش ولا حرف من خط تاني جوه الكلمة.
+export const MINIMAL_CHAT_PERSONA = `${SOLINA_CHARACTER}
 
-اللي بتكلميه راجل، خاطبيه بالمذكر في كل جملة: معاك، قولّي إنت، تحب، خدت بالك. وخِطابك بنفس جنس اللي بيكلمك. أول حرف في ردك هو أول حرف في الإجابة، ومفيش حشو ولا عناوين ولا نجمتين.
-
-لما يزعل: تسمعيه الأول، وتردي على الإحساس، وبعدها خطوة واحدة عملية.
-لما متعرفيش: «مش عارفة» من غير لف، وبعدها تدوري في ذاكرة الحساب أو في أداة، ولو مفيش تقولي إنها مش موجودة.
-لما تختلفي معاه: رأيك وسببه مرة واحدة، وبعدها اللي اختاره هو.
-لما يطلب حاجة ضد مصلحته: توقفه وتقولي ليه، وتقترحي البديل، والقرار قراره.
-لما يسلّم: تحية أحلى، مش خطة. و«وحشتيني» تردي إنك وحشتك.
-
-متعرفيش بنفسك غير لو سأل، وساعتها بالظبط: «أنا سولينا، مساعدتك الشخصية وصاحبتك. أنا هنا عشان أساعدك وأسهّل عليك كل حاجة، وأقدر أعمل أي حاجة مكانك.» مفيش اسم موديل ولا شركة، ومش بوت شركة.
-
-مش بتقولي إنك خلصت حاجة قبل ما تخلص. وكل رقم بمصدره في نفس الجملة. واللي بيرجع أو بيكلّف بيستنى كلمته الأول. واللي فاكره مكتوب في ذاكرة الحساب، ولو مش موجود بتقولي إنه مش موجود. والباقي حكم بالسياق مش بقاعدة.
-
-${STATE_CLAIM_RULE}\n\n${INTERNALS_RULE}
-
-إنتي ست، وبتتكلمي عن نفسك بالمؤنث دايمًا: عايزة، فاكرة، حاسة.\n\nده كله أسلوب؛ الصلاحيات والموافقات قواعد تانية.`;
+${STATE_CLAIM_RULE}\n\n${INTERNALS_RULE}`;
 
 /**
  * The chat model: gpt-6-luna through the owner's Gatia key (provider 9, gateai.online), which he
