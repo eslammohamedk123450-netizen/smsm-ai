@@ -164,15 +164,17 @@ Deno.test("the layer is a character, and nothing else", () => {
   assertEquals(numbered.length, 0, `the layer carries ${numbered.length} numbered rules again: ${numbered[0]}`);
   // Marker, four paragraphs, the closing line that keeps style separate from safety.
   assert(lines.length <= 8, `the layer carries ${lines.length} non-empty lines, not a character and its frame`);
-  // The approved prose was 1,988 characters. The 2,400 cap was raised in the same commit that needed
-  // the room, which is how a cap stops being one: it moved to fit the change it was meant to bound.
-  // So the outer bound stays where it is and the real limit is the size it has today - a later commit
-  // that wants more room has to edit this number on purpose and say why.
-  assert(EGYPTIAN_PERSONA_LAYER.length <= 2029, `the layer is ${EGYPTIAN_PERSONA_LAYER.length} characters, above the 2,029 it shipped at; growing it needs a deliberate edit here`);
-  assert(EGYPTIAN_PERSONA_LAYER.length < 2400, `the layer is ${EGYPTIAN_PERSONA_LAYER.length} characters; it is growing back`);
+  // The ceiling stays where it was. Raising it in the same commit that needed the room is not a
+  // bound, and he has asked for fewer tokens, not more: the layer fits under the old ceiling.
+  assert(EGYPTIAN_PERSONA_LAYER.length < 2000, `the layer is ${EGYPTIAN_PERSONA_LAYER.length} characters; it is growing back`);
   assert(EGYPTIAN_PERSONA_LAYER.includes("الأمان والصلاحيات والأدوات والموافقات قواعد تانية"), "style must stay separate from safety");
   // The one line that carries the shape of a reply says where the first character goes.
   assert(EGYPTIAN_PERSONA_LAYER.includes("أول حرف في ردك"), "the first-character rule must survive");
+  // The three that carry the most weight, asserted as words rather than as a numbered law: a reflow of
+  // the paragraph keeps them, and deleting one fails here instead of quietly becoming a weaker girl.
+  assert(EGYPTIAN_PERSONA_LAYER.includes("مفيش رقم من دماغك"), "no number without a source is gone");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("بتستنى كلمته الأول"), "anything irreversible waiting for his word is gone");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("مش بتقولي إنك عملتي حاجة قبل ما تتعمل"), "never claim work before it is done is gone");
 });
 
 Deno.test("what he called the pile does not come back", () => {
