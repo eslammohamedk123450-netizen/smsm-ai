@@ -196,7 +196,7 @@ Deno.test("a failed direct call records why, and hands over to the router", asyn
   assert(!calls.some((call) => call.includes("suly_claim_ai_request")), "no request row for a turn that did not answer");
 });
 
-Deno.test("a call that never answered gets one more attempt, and the second one lands", async () => {
+Deno.test("a call that never answered ends the turn, because there is no cap to retry around", async () => {
   const calls: string[] = [];
   const d = deps([]);
   let index = 0;
@@ -205,27 +205,20 @@ Deno.test("a call that never answered gets one more attempt, and the second one 
     new Response(JSON.stringify([{ base_url: "https://tokenharbor.ai/v1" }]), { status: 200 }),
     Promise.reject(new DOMException("The signal has been aborted", "AbortError")),
     new Response("{}", { status: 200 }),
-    new Response(JSON.stringify({ choices: [{ message: { content: "أنا كويسة، وإنت؟" } }] }), { status: 200 }),
-    new Response("{}", { status: 200 }),
-    new Response("{}", { status: 201 }),
-    new Response("{}", { status: 200 }),
-    new Response("{}", { status: 201 }),
   ];
   (d as { fetchImpl: (url: string) => Promise<unknown> }).fetchImpl = (url: string) => {
     calls.push(url);
     return Promise.resolve(scripted[index++]);
   };
   const answer = await askMinimalChat(d, input());
-  assertEquals(answer.kind, "answered");
-  const attempts = calls.filter((call) => call.includes("record_ai_model_attempt"));
-  assertEquals(attempts.length, 2, "one row for the aborted attempt and one for the answer");
+  assertEquals(answer, { kind: "failed", reason: "model_timeout" });
+  assertEquals(calls.filter((call) => call.includes("record_ai_model_attempt")).length, 1);
 });
 
-Deno.test("the direct call is cut off well before the router's budget", () => {
+Deno.test("the only bound on the direct call is a safety net, not a budget", () => {
   // Live calls on 15 Dec answered in 3.6-6.5 s, so the cap sits above that and far below the
   // 24 s the router path took on a two-word message.
-  assert(MINIMAL_CHAT_TIMEOUT_MS >= 6000);
-  assert(MINIMAL_CHAT_TIMEOUT_MS <= 12000);
+  assert(MINIMAL_CHAT_TIMEOUT_MS >= 45_000);
 });
 
 Deno.test("a turn that is not plain chat never calls the provider", async () => {

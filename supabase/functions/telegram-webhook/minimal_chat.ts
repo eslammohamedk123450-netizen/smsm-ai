@@ -47,17 +47,18 @@ export const MINIMAL_CHAT_MODEL_ID = 20;
 const MINIMAL_CHAT_TEMPERATURE = 0.7;
 const MINIMAL_CHAT_MAX_TOKENS = 2048;
 /**
- * How long one attempt may take, and how many attempts a turn gets.
+ * The only bound on the direct call, and it is a safety net, not a budget.
  *
- * Both numbers come from measurement on his own messages on 15 Dec, not from taste: the same
- * key and persona answered in 4.1, 5.9, 6.9 and 8.6 s, and one call at 18:01 ran past 9 s and
- * was aborted by our cap (ai_model_attempt_logs ded6e92f, model_timeout, "The signal has been
- * aborted", 9003 ms, no HTTP status, no provider body). The provider is slow and variable, not
- * refusing, so a single cap always eventually fails: two attempts at 12 s each keep a real
- * answer, and the worst case is 24 s with words rather than a refusal at 9 s.
+ * The owner's words on 15 Dec: «مين اللي قالك تحطي سقف؟» - the 4.5 s and 9 s caps were mine,
+ * and they killed working calls (attempt row ded6e92f: aborted at 9003 ms with no provider
+ * response at all). A working answer must never be cut by a number invented here, so this is
+ * only high enough that a hung socket cannot hold a worker forever. It is not a latency target
+ * and it must not be tuned down: the measurements that choose a model live in the bench, not in
+ * this constant.
  */
-export const MINIMAL_CHAT_TIMEOUT_MS = 12000;
-export const MINIMAL_CHAT_ATTEMPTS = 2;
+export const MINIMAL_CHAT_TIMEOUT_MS = 60_000;
+/** One call per turn: with no real cap, a retry would only double the wait on a hung socket. */
+export const MINIMAL_CHAT_ATTEMPTS = 1;
 
 /**
  * What he reads when the direct call does not answer. He decided on 15 Dec that a plain chat
