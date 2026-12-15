@@ -145,6 +145,18 @@ function companyEntries(profile: CompanyProfile): ReferenceEntry[] {
       updated: CHECKED,
     });
   }
+  // The catalogue as one subject, because «إيه منتجاتكم؟» is one question and it has no product name in
+  // it: without this entry the only way to reach the products was to name one, which is the answer
+  // assuming the question.
+  entries.push({
+    id: "products",
+    kind: "company",
+    subject: "المنتجات",
+    aliases: ["المنتجات", "منتجات", "منتجاتكم", "منتجات الشركة", "products", "إيه منتجاتكم"],
+    body: `منتجات ${profile.companyName}: ${profile.products.map((product) => product.name).join("، ")}، والاستوديو هو سولينا نفسه مش منتج منفصل. اسأل عن أي واحد بالاسم وأنا أقول تفاصيله.`,
+    source: "company_profile.ts",
+    updated: CHECKED,
+  });
   // The studio is not a product: it was never one, and the alias resolves to her. The entry exists so
   // the question «الاستوديو إيه؟» has an answer that is not silence.
   entries.push({
@@ -171,7 +183,7 @@ const BEHAVIOUR_ENTRIES: ReferenceEntry[] = [
     id: "how.sheworks",
     kind: "how",
     subject: "طريقة شغلها",
-    aliases: ["بتشتغل ازاي", "قدراتك", "بتقدري تعملي ايه", "بتساعدي في ايه", "شغلك ايه", "بتعملي ايه", "what can you do"],
+    aliases: ["بتشتغل ازاي", "قدراتك", "بتقدري تعملي ايه", "بتعرفي تعملي ايه", "بتعرفي ايه", "تقدرى تعملي ايه", "بتساعدي في ايه", "شغلك ايه", "بتعملي ايه", "what can you do"],
     body: "شغلي: مساعدة في الشغل والكتابة والبحث والتحليل والبرمجة والملفات، على تليجرام وعلى الموقع. لو مش عارفة حاجة بقول مش عارفة وبعدها أدور عليها، ولو الطلب مش بترجع فيه أو بيكلّف بستنى كلمتك الأول.",
     source: "owner, 15 Dec 2026 (the approved design)",
     updated: CHECKED,

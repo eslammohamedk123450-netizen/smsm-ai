@@ -53,6 +53,17 @@ Deno.test("a product question carries that product, not the catalogue", () => {
   assert(!block.includes("بوابة الذكاء الاصطناعي"), "the catalogue came along with one product");
 });
 
+Deno.test("the catalogue and the capability question reach their own entries", () => {
+  // Neither question names a product or a skill, so neither could reach anything before: the only way
+  // to the products was to name one, and the only way to what she does was to name a task.
+  const catalogue = referenceBlockForTurn("إيه منتجاتكم؟");
+  assert(catalogue.includes("المنتجات"), "the catalogue question reaches no entry");
+  assert(catalogue.includes("رفيق") && catalogue.includes("Somega"), "the catalogue does not name the products");
+  const capability = referenceBlockForTurn("بتعرفي تعملي إيه؟");
+  assert(capability.includes("طريقة شغلها"), "the capability question reaches no entry");
+  assert(capability.includes("مش عارفة"), "her way of not knowing is not in the answer");
+});
+
 Deno.test("the links, the contact addresses and the forbidden list each answer their own question", () => {
   assert(referenceBlockForTurn("فين الموقع بتاعكم؟").includes("suly.cloud"), "the link entry is not reachable");
   assert(referenceBlockForTurn("إيه إيميل الدعم؟").includes("support@suly.cloud"), "the contact entry is not reachable");
