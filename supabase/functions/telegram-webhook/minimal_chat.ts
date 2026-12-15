@@ -866,7 +866,7 @@ async function noteDecline(
   const asUuid = (value: unknown): string | null =>
     typeof value === "string" && UUID_SHAPE.test(value) ? value : null;
   try {
-    await fetchImpl(`${deps.config.supabaseUrl}/rest/v1/suly_message_model_log`, {
+    const response = await fetchImpl(`${deps.config.supabaseUrl}/rest/v1/suly_message_model_log`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -890,8 +890,27 @@ async function noteDecline(
         created_at: new Date().toISOString(),
       }),
     });
-  } catch {
-    // Silence is fine here: the row is for us, and the turn goes on.
+    // A refused row is never silent. Until 16 Dec this table's check constraint did not allow
+    // "declined", so every refusal on this path was rejected and the rejection was swallowed: four
+    // identical failures in a row left no trace anywhere and looked exactly like her ignoring him.
+    // The turn still goes on; the rejection is said out loud so the next audit has something to read.
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      console.error(JSON.stringify({
+        fn: "minimal_chat",
+        event: "decline_row_rejected",
+        branch,
+        status: response.status,
+        detail: detail.slice(0, 300),
+      }));
+    }
+  } catch (error) {
+    console.error(JSON.stringify({
+      fn: "minimal_chat",
+      event: "decline_row_rejected",
+      branch,
+      reason: error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300),
+    }));
   }
 }
 
