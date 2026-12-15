@@ -25,3 +25,33 @@ export function countsTowardModelHealth(status: string, errorCode: string | null
   if (status !== "error" && status !== "timeout" && status !== "empty") return false;
   return !isProtocolSlip(errorCode);
 }
+
+/**
+ * The three columns the router's attempt row never carried: which route spoke, and what it cost.
+ *
+ * Measured on 16 Dec 00:34 EET: 829 of the day's 1184 ai_model_attempt_logs rows were written by
+ * this router with route null and both token counts null, while the RPC beside them already
+ * accepted p_route, p_prompt_tokens and p_completion_tokens. The turn's cost was not missing from
+ * the system - tool_execution_logs holds it per attempt - but the row a cost audit reads said a
+ * call happened and nothing about what it spent.
+ *
+ * A provider that reported no usage stays null, never zero: "not recorded" and "free" are
+ * different answers and only one of them is true.
+ */
+export function attemptCostColumns(attempt: {
+  usageReported?: boolean;
+  inputTokens?: number | null;
+  outputTokens?: number | null;
+}): { route: string; promptTokens: number | null; completionTokens: number | null } {
+  const reported = attempt.usageReported === true;
+  const count = (value: number | null | undefined): number | null => {
+    if (!reported) return null;
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
+    return Math.trunc(value);
+  };
+  return {
+    route: "router",
+    promptTokens: count(attempt.inputTokens),
+    completionTokens: count(attempt.outputTokens),
+  };
+}

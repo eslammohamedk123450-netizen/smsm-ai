@@ -79,7 +79,7 @@ import {
 } from "../_shared/shared_task_memory.ts";
 import { CircuitBreaker } from "./circuit_breaker.ts";
 import { buildIndependentTaskPlan, buildTaskPlan, executeTaskPlan, hasExplicitDependencyLanguage, mergePartAnswers, parseModelGeneratedTaskPlan, probeCandidates, providerOutputWasTruncated, buildTaskStepExecutionGuidance, splitTask, validateTaskPlan, type TaskPlanStep } from "./resilience.ts";
-import { countsTowardModelHealth, isProtocolSlip } from "./attempt_health.ts";
+import { attemptCostColumns, countsTowardModelHealth, isProtocolSlip } from "./attempt_health.ts";
 import { advanceProviderKey, keyFailureFromError, resolveProviderKeyForModel } from "./provider_keys.ts";
 import { MAX_KEY_HOPS_PER_ATTEMPT } from "../_shared/provider_key_rotation.ts";
 import { parseAgentDecision, parseAgentProseAnswer, runAgentLoop, type AgentLoopResumeStep, type AgentLoopStep, type AgentTool, type AgentDecision } from "./agent/orchestrator.ts";
@@ -2925,6 +2925,10 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
       console.warn("agent_protocol_slip", JSON.stringify({ model_id: candidate.model.id, code: errorCode }));
       return;
     }
+    // The route and the cost travel with the row. They were dropped here while the RPC already
+    // accepted them, so 829 of 16 Dec's attempt rows named a call that happened and nothing about
+    // which path made it or what it spent - the blindness the ledger kept asking about.
+    const cost = attemptCostColumns(candidate);
     const { error } = await supabase.rpc("record_ai_model_attempt", {
       p_model_id: candidate.model.id,
       p_provider_id: candidate.provider.id,
@@ -2934,6 +2938,9 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
       p_duration_ms: Math.max(0, Math.floor(durationMs)),
       p_error_code: errorCode,
       p_error_reason: safeReason || null,
+      p_route: cost.route,
+      p_prompt_tokens: cost.promptTokens,
+      p_completion_tokens: cost.completionTokens,
     });
     if (error) console.error("Could not persist model health attempt:", error.message);
     // Key rotation: a 401/402/403/429 is the key's problem, not the model's, so the
