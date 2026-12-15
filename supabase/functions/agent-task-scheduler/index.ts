@@ -114,20 +114,18 @@ export async function handJobToWorker(
   fetchImpl: typeof fetch = fetch,
 ): Promise<boolean> {
   const session = await ctx.sessions.forUser(job.user_id, null).catch(() => null);
-  const woken = await wakeWorkerForUser(
+  // The row goes back FIRST, then the worker is woken.
+  //
+  // The batch claim this tick took is not the worker's: the row is running, locked and leased to us.
+  // A worker woken against a running row cannot claim it, so waking first made the wake useless and
+  // left the row running for the rest of its 180 s lease with nothing behind it, blocking its whole
+  // lane - which is what happened on 15 Dec at 20:49. Queue first, wake second.
+  await requeueAgentTaskJob(ctx.admin, { jobId: job.id, workerId: ctx.workerId });
+  await releaseAgentJobClaim(ctx.admin, { jobId: job.id, workerId: ctx.workerId });
+  return await wakeWorkerForUser(
     { supabaseUrl: ctx.supabaseUrl, accessToken: session?.accessToken ?? null },
     fetchImpl,
   );
-  if (woken) {
-    // The batch claim this tick took is not the worker's, so the row is given back the moment the
-    // worker is awake - otherwise it stays running for the rest of its 180 s lease with nothing
-    // behind it and blocks its whole lane. On 15 Dec at 20:49 that is exactly what happened.
-    await requeueAgentTaskJob(ctx.admin, { jobId: job.id, workerId: ctx.workerId });
-  }
-  // The claim row goes either way: a worker that claimed it in the meantime keeps it, and an unwoken
-  // job stays queued for the next tick rather than failing as if no handler existed.
-  await releaseAgentJobClaim(ctx.admin, { jobId: job.id, workerId: ctx.workerId });
-  return woken;
 }
 
 function json(body: unknown, status = 200): Response {

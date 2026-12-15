@@ -95,10 +95,12 @@ Deno.test("a hand-off releases the claim even when the worker cannot be woken", 
   } as unknown as Parameters<typeof handJobToWorker>[1];
   const woken = await handJobToWorker({ id: jobId, user_id: owner }, ctx);
   assertEquals(woken, false);
-  assertEquals(rpc.length, 1);
-  assertEquals(rpc[0].name, "suly_release_agent_job_claim");
+  // Both go, in this order, whether or not the wake lands: the row is queued again first and the
+  // claim row released second, so the job is never left running with nothing behind it.
+  assertEquals(rpc.map((call) => call.name), ["suly_requeue_agent_task_job", "suly_release_agent_job_claim"]);
   assertEquals(rpc[0].args.p_job_id, jobId);
   assertEquals(rpc[0].args.p_claimed_by, "scheduled-batch-1");
+  assertEquals(rpc[1].args.p_claimed_by, "scheduled-batch-1");
 });
 
 Deno.test("a hand-off gives the claimed row back the moment the worker is awake", async () => {
@@ -128,4 +130,33 @@ Deno.test("a hand-off gives the claimed row back the moment the worker is awake"
   assertEquals(requeue!.args.p_job_id, jobId);
   assertEquals(requeue!.args.p_claimed_by, "scheduled-batch-2");
   assertEquals(Boolean(rpc.find((call) => call.name === "suly_release_agent_job_claim")), true);
+});
+
+Deno.test("the row is queued before the worker is woken, or the wake is wasted", async () => {
+  // A worker woken against a row that is still running cannot claim it: the wake does nothing and the
+  // row sits running for the rest of its lease, blocking its lane. The order is the fix.
+  const order: string[] = [];
+  const ctx = {
+    supabaseUrl: "https://project.example",
+    serviceRoleKey: "service-key",
+    admin: {
+      rpc: (name: string) => {
+        order.push(name);
+        return Promise.resolve({ data: true, error: null });
+      },
+    },
+    workerId: "scheduled-batch-3",
+    sessions: { forUser: () => Promise.resolve({ accessToken: "user-jwt" }) },
+    botToken: null,
+  } as unknown as Parameters<typeof handJobToWorker>[1];
+  const fetchImpl = (() => {
+    order.push("wake");
+    return Promise.resolve(new Response(JSON.stringify({ accepted: true }), { status: 202 }));
+  }) as unknown as typeof fetch;
+  await handJobToWorker({ id: jobId, user_id: owner }, ctx, fetchImpl);
+  const requeueAt = order.indexOf("suly_requeue_agent_task_job");
+  const wakeAt = order.indexOf("wake");
+  assertEquals(requeueAt >= 0, true, "the hand-off never gave the row back");
+  assertEquals(wakeAt >= 0, true, "the hand-off never woke the worker");
+  assertEquals(requeueAt < wakeAt, true, `the worker is woken before the row is queued: ${order.join(" -> ")}`);
 });
