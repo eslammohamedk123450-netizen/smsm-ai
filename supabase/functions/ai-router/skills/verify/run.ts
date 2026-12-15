@@ -125,6 +125,12 @@ async function runTests(files: string[]): Promise<{ cases: Case[]; output: strin
   const started = performance.now();
   const command = new Deno.Command(Deno.execPath(), {
     cwd: REPO_ROOT,
+    // The gate test runs this generator, and this generator runs the gate test. Without this flag
+    // in the child's environment the two recurse until the nested run dies, and every skill is then
+    // written as infra_failed: measured on 15 Dec as "0 registered, 195 refused", and on the GitHub
+    // runner on 13 Dec as "0 registered, 114 refused", which is why the test was reverted then. The
+    // guard belongs here, in the caller that spawns the run, not in whoever remembers to export it.
+    env: { SKILL_GATE_CHECK_NESTED: "1" },
     args: [
       "test",
       // The repo's deno.lock covers the app's npm graph too; a test run must not rewrite it.
