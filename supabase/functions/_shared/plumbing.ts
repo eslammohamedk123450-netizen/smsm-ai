@@ -143,22 +143,6 @@ export function isDataLine(line: string): boolean {
   return /^\s*(?:\d+[.)]|[-•*])/u.test(line) && /«[^»]{2,}»/u.test(line);
 }
 
-/** Whether the machinery words are only inside data lines. */
-function plumbingIsOnlyData(text: string): boolean {
-  const lines = text.split("\n");
-  return lines.some((line) => hasPlumbing(line) && isDataLine(line))
-    && !lines.some((line) => hasPlumbing(line) && !isDataLine(line));
-}
-
-export function plainReply(text: string): string {
-  // Silence is never a reply.
-  if (!text) return EMPTY_REPLY;
-  const clean = text.trim();
-  if (!clean) return EMPTY_REPLY;
-  if (hasPlumbing(clean) && !plumbingIsOnlyData(clean)) return PLAIN_FAILURE;
-  return fixCodeSwitch(text);
-}
-
 /**
  * Control payloads, removed before a person reads them.
  *
@@ -207,23 +191,3 @@ export function guardLoadExcuse(text: string): string {
  */
 export const READ_WORKED_NO_ANSWER =
   "قريت من الحساب فعلاً، بس ماقدرتش أكتب لك الرد. جرّب تسألني تاني، ولو اتكرر قوللي وأنا أشوفه.";
-
-/**
- * The reply for a turn that really did read something.
- *
- * On 13 Dec a completed Gmail read was answered with the model narrating its own tool («الأداة رجعت …»),
- * and plainReply replaced the whole answer with «حصلت مشكلة» - a lie about a turn that worked, and it
- * threw away a real subject and sender. Here the sentence that carries the machinery is removed and the
- * rest survives; only when nothing usable is left does the honest sentence take over.
- */
-export function plainReplyAfterRead(text: string): string {
-  const clean = String(text ?? "").trim();
-  if (!clean) return READ_WORKED_NO_ANSWER;
-  if (!hasPlumbing(clean)) return fixCodeSwitch(clean);
-  const sentences = clean.split(/(?<=[.!؟\n])\s+/).map((part) => part.trim()).filter(Boolean);
-  const kept = sentences.filter((sentence) => !hasPlumbing(sentence));
-  const joined = kept.join(" ").trim();
-  // A fragment shorter than this is not an answer; the honest sentence is better than a stub.
-  if (joined.length >= 12) return fixCodeSwitch(joined);
-  return READ_WORKED_NO_ANSWER;
-}

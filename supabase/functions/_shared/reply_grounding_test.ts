@@ -3,7 +3,8 @@
 // prompt is not evidence that the reply a person reads changed.
 
 import { assert, assertEquals } from "jsr:@std/assert";
-import { EMPTY_REPLY, fixCodeSwitch, guardLoadExcuse, plainReply, plainReplyAfterRead, READ_WORKED_NO_ANSWER } from "./plumbing.ts";
+import { EMPTY_REPLY, fixCodeSwitch, guardLoadExcuse, READ_WORKED_NO_ANSWER } from "./plumbing.ts";
+import { serveAnswer } from "./served_answer.ts";
 import { distillTurnMemory } from "./account_memory.ts";
 import { companyAnswer, creatorAnswer } from "./company_profile.ts";
 import { LIVE_SOURCE_ANSWER, PRESSURE_ANSWER, sentenceForCode } from "./turn_failure.ts";
@@ -11,21 +12,21 @@ import { LIVE_SOURCE_ANSWER, PRESSURE_ANSWER, sentenceForCode } from "./turn_fai
 const FOUNDER_FULL_NAME = "إسلام محمد البدوي";
 
 Deno.test("an empty reply becomes a sentence, never silence", () => {
-  assertEquals(plainReply(""), EMPTY_REPLY);
-  assertEquals(plainReply("   \n  "), EMPTY_REPLY);
-  assertEquals(plainReply(undefined as unknown as string), EMPTY_REPLY);
+  assertEquals(serveAnswer(""), EMPTY_REPLY);
+  assertEquals(serveAnswer("   \n  "), EMPTY_REPLY);
+  assertEquals(serveAnswer(undefined as unknown as string), EMPTY_REPLY);
 });
 
 Deno.test("an English word inside an Arabic sentence is replaced", () => {
   const whatHeRead = "جوجل درايف لسه مش متوصّل بحسابي، فمش able أفتحه دلوقتي.";
-  const fixed = plainReply(whatHeRead);
+  const fixed = serveAnswer(whatHeRead);
   assert(!/\bable\b/.test(fixed), `still code-switched: ${fixed}`);
   assert(fixed.includes("قادرة"), `the word did not land in Arabic: ${fixed}`);
 });
 
 Deno.test("a brand and a link are left alone", () => {
   const reply = "جوجل ميل متصل، وبعتلك على https://suly.cloud بالتفاصيل.";
-  assertEquals(plainReply(reply), reply);
+  assertEquals(serveAnswer(reply), reply);
   assertEquals(fixCodeSwitch("Gmail بتاعك موصول"), "Gmail بتاعك موصول");
 });
 
@@ -83,7 +84,7 @@ Deno.test("a completed turn never delivers a load excuse", () => {
 
 Deno.test("a real read keeps its answer, and loses only the sentence that narrates the tool", () => {
   const whatSheWrote = "لقيت رسالة من نون (support@noon.com) بعنوان «شكراً لطلبك من نون» بتاريخ 15 نوفمبر 2026. الأداة رجعت 3 رسائل من نفس المرسل.";
-  const forHim = plainReplyAfterRead(whatSheWrote);
+  const forHim = serveAnswer(whatSheWrote, { readWorked: true });
   assert(forHim.includes("نون"), `the real answer was thrown away: ${forHim}`);
   assert(forHim.includes("15 نوفمبر"), `the date was thrown away: ${forHim}`);
   assert(!forHim.includes("الأداة"), `machinery reached him: ${forHim}`);
@@ -91,8 +92,8 @@ Deno.test("a real read keeps its answer, and loses only the sentence that narrat
 });
 
 Deno.test("a reply that is nothing but machinery becomes the honest sentence", () => {
-  assertEquals(plainReplyAfterRead("الأداة رجعت 3 رسائل."), READ_WORKED_NO_ANSWER);
-  assertEquals(plainReplyAfterRead(""), READ_WORKED_NO_ANSWER);
+  assertEquals(serveAnswer("الأداة رجعت 3 رسائل.", { readWorked: true }), READ_WORKED_NO_ANSWER);
+  assertEquals(serveAnswer("", { readWorked: true }), READ_WORKED_NO_ANSWER);
   assert(READ_WORKED_NO_ANSWER.includes("قريت من الحساب"), READ_WORKED_NO_ANSWER);
   assert(!READ_WORKED_NO_ANSWER.includes("حصلت مشكلة"), READ_WORKED_NO_ANSWER);
 });

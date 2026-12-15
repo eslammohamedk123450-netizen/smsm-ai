@@ -14,7 +14,8 @@
 // proof and not a test written to pass. BEFORE_FIX below is the filter that served until this fix; it
 // is asserted to eat both answers, which is what makes the two tests above it real regressions.
 import { assert, assertEquals } from "jsr:@std/assert";
-import { plainReplyAfterRead, READ_WORKED_NO_ANSWER } from "./plumbing.ts";
+import { READ_WORKED_NO_ANSWER } from "./plumbing.ts";
+import { serveAnswer } from "./served_answer.ts";
 
 const PLUMBING_PATTERNS: RegExp[] = [
   /أدوات/i,
@@ -61,7 +62,7 @@ const LIST_NAMED_MACHINERY = "**جيميلك: 5 رسائل**\n\n1. GitHub، «Ru
 Deno.test("the paragraph summary survives the read filter", () => {
   // The paragraph in the shape the composer sent after the fix: his mail quoted, the count intact.
   const paragraph = FIXED_PARAGRAPH;
-  const served = plainReplyAfterRead(paragraph);
+  const served = serveAnswer(paragraph, { readWorked: true });
   assert(served !== READ_WORKED_NO_ANSWER, `the filter replaced the paragraph: ${served}`);
   assertEquals(served, paragraph, `the filter rewrote the paragraph: ${served}`);
   assert(served.includes("Verify Edge Function deployment artifacts workflow run"), `his mail body is gone: ${served}`);
@@ -71,7 +72,7 @@ Deno.test("the paragraph summary survives the read filter", () => {
 Deno.test("a mail body that says supabase and RPC survives the read filter", () => {
   const list = LIST_NAMED_MACHINERY;
   assert(list.includes("supabase") && list.includes("RPC"), `his body is not in the answer: ${list}`);
-  const served = plainReplyAfterRead(list);
+  const served = serveAnswer(list, { readWorked: true });
   assert(served !== READ_WORKED_NO_ANSWER, `the filter replaced the answer: ${served}`);
   assertEquals(served, list, `the filter rewrote the answer: ${served}`);
   assert(served.includes("supabase"), `his own words did not survive: ${served}`);
@@ -95,9 +96,9 @@ Deno.test("the filter before this fix ate both answers, which is the regression"
 Deno.test("narration outside his data is still caught", () => {
   // The exemption is his data and nothing else: the same words in our own sentence are still plumbing.
   const narrated = "الأداة رجعت ٣ رسائل من supabase بعد ما الـ endpoint رجّع 500.";
-  assertEquals(plainReplyAfterRead(narrated), READ_WORKED_NO_ANSWER, "a narration of the tool survived");
+  assertEquals(serveAnswer(narrated, { readWorked: true }), READ_WORKED_NO_ANSWER, "a narration of the tool survived");
   assertEquals(
-    plainReplyAfterRead("القراءة تمت من supabase عبر RPC."),
+    serveAnswer("القراءة تمت من supabase عبر RPC.", { readWorked: true }),
     READ_WORKED_NO_ANSWER,
     "a sentence about our own stack survived",
   );

@@ -1,4 +1,5 @@
-import { hasPlumbing, PLAIN_FAILURE, plainReply, stripControlBlocks } from "./plumbing.ts";
+import { hasPlumbing, PLAIN_FAILURE, stripControlBlocks } from "./plumbing.ts";
+import { serveAnswer } from "./served_answer.ts";
 import { assert, assertEquals, assertIncludes } from "../telegram-webhook/test_support.ts";
 
 /** The sentence he actually read at 18:49, written by the model, not by our constant. */
@@ -7,17 +8,17 @@ const WHAT_HE_READ =
 
 Deno.test("the sentence he read is caught, even though no constant wrote it", () => {
   assert(hasPlumbing(WHAT_HE_READ), "the model's own wording is plumbing too");
-  assertEquals(plainReply(WHAT_HE_READ), PLAIN_FAILURE);
-  assert(!plainReply(WHAT_HE_READ).includes("أداة"), "no machinery in what he reads");
+  assertEquals(serveAnswer(WHAT_HE_READ), PLAIN_FAILURE);
+  assert(!serveAnswer(WHAT_HE_READ).includes("أداة"), "no machinery in what he reads");
 });
 
 Deno.test("an ordinary answer is not touched", () => {
   // "API" is not on the list on purpose: he is a developer and it is his own vocabulary. The words
   // that only exist inside our machinery are the ones that fire.
   const aboutHisJob = "الـ API بتاعتك بترجع نفس الرد، جرّب تبعته تاني وأنا أشوفه معاك.";
-  assertEquals(plainReply(aboutHisJob), aboutHisJob, "his own vocabulary is left alone");
+  assertEquals(serveAnswer(aboutHisJob), aboutHisJob, "his own vocabulary is left alone");
   const ordinary = "الميعاد بكرة الساعة سبعة وأربعين، والقطر بيوصل تسعة.";
-  assertEquals(plainReply(ordinary), ordinary);
+  assertEquals(serveAnswer(ordinary), ordinary);
 });
 
 Deno.test("every plumbing word is caught, in either language", () => {
@@ -34,7 +35,7 @@ Deno.test("every plumbing word is caught, in either language", () => {
     ]
   ) {
     assertEquals(hasPlumbing(text), true, text);
-    assertEquals(plainReply(text), PLAIN_FAILURE, text);
+    assertEquals(serveAnswer(text), PLAIN_FAILURE, text);
   }
 });
 
@@ -61,5 +62,5 @@ Deno.test("13 Dec 19:21: a control card never reaches a person", () => {
 Deno.test("a number that is only a price is not a status code", () => {
   const price = "الاشتراك 500 جنيه في الشهر، وبيتجدد كل أول شهر.";
   assertEquals(hasPlumbing(price), false, "a price is not a failure code");
-  assertEquals(plainReply(price), price);
+  assertEquals(serveAnswer(price), price);
 });

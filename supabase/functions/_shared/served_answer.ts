@@ -94,7 +94,9 @@ function isMachinery(unit: string): boolean {
  */
 export function serveAnswerDetailed(text: string, options: ServeOptions = {}): ServedAnswer {
   const clean = stripControlBlocks(String(text ?? "")).trim();
-  if (!clean) return { text: EMPTY_REPLY, dropped: [] };
+  // An empty answer on a turn that read his account is not the same as an empty answer on a turn that
+  // did nothing: the read happened, and the sentence says so rather than saying there is nothing.
+  if (!clean) return { text: options.readWorked ? READ_WORKED_NO_ANSWER : EMPTY_REPLY, dropped: [] };
 
   const units = unitsOf(clean);
   const kept: string[] = [];
