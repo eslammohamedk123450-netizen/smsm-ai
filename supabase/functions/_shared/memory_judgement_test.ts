@@ -217,6 +217,59 @@ Deno.test("a fact said in two sentences in one turn is one name row and one city
   assertEquals(writes.filter((write) => write.content.includes("إسكندرية")).length, 1, "one row for the city");
 });
 
+Deno.test("settling never writes a fact the account already has", async () => {
+  // Measured live on site-chat v42 at 23:35: «أنا عندي أخت اسمها منة» then «أختي اسمها منة» left two
+  // rows, fact:family-منة and fact:name-منة, because the settle ran before the comparison and wrote
+  // the second turn's fact into the stamp's row without asking whether it was already there.
+  const calls: string[] = [];
+  const store = {
+    rpc: (name: string, params: Record<string, unknown>) => {
+      calls.push(name);
+      if (name === "suly_account_memory_read") {
+        // The account already has the fact, and the stamp holds this turn's own sentence.
+        return Promise.resolve({
+          data: [{ content: "عنده أخت اسمها منة" }, { content: "أختي اسمها منة" }],
+          error: null,
+        });
+      }
+      if (name === "suly_memory_stamp_drop") return Promise.resolve({ data: true, error: null });
+      return Promise.resolve({ data: "row-1", error: null });
+    },
+  };
+  await rememberWhatMatters(store as never, {
+    userId: "u1",
+    message: "أختي اسمها منة",
+    answer: "تمام.",
+    conversationId: "c1",
+    surface: "site",
+    model: "m",
+    endpoint: "https://provider.example/v1/chat/completions",
+    key: "k",
+    stampId: "stamp-1",
+    fetchImpl: (() =>
+      Promise.resolve(new Response(JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              memories: [{
+                content: "عنده أخت اسمها منة",
+                subject: "أخته",
+                attribute: "الاسم",
+                kind: "fact",
+                importance: 4,
+                about: "him",
+              }],
+            }),
+          },
+        }],
+      }), { status: 200 }))) as unknown as typeof fetch,
+    knownText: null,
+  });
+  assertEquals(calls.includes("suly_memory_settle"), false, `settle must not run: ${JSON.stringify(calls)}`);
+  assertEquals(calls.includes("suly_memory_write"), false, `and nothing is written again: ${JSON.stringify(calls)}`);
+  assertEquals(calls.includes("suly_memory_stamp_drop"), true, `the stamp is dropped: ${JSON.stringify(calls)}`);
+});
+
 Deno.test("a stamp holding the whole sentence does not swallow the facts inside it", async () => {
   // Measured live on site-chat v37 at 23:17: «أختي اسمها منة، وهي ساكنة في إسكندرية» stored the city
   // and lost the name, because the stamp row held the sentence and the name looked already stored.

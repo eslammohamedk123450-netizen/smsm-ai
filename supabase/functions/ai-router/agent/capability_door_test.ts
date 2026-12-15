@@ -100,6 +100,52 @@ Deno.test("the floor holds for every family in the index, not only the calendar"
   }
 });
 
+Deno.test("«من حساب <handle>» reaches GitHub, and a bank account does not", () => {
+  // 14 Dec: «اقرا الملف من حساب eslammohamedk123450-netizen» opened documents only, so no GitHub tool
+  // was on the surface and nothing in the turn could read the file. The rule is the shape - a handle
+  // after «حساب» - not the word, because the word is how the filter he hates gets rebuilt.
+  for (const text of [
+    "اقرا الملف من حساب eslammohamedk123450-netizen",
+    "هات لي الملفات من حساب smsm-ai",
+    "اقرا ملف README.md من ريبو smsm-ai",
+    "هات محتوى ملف package.json من المستودع بتاعي",
+  ]) {
+    const floor = floorFamilies(text);
+    assert(floor.includes("github"), `"${text}" should reach github, got ${floor.join(",")}`);
+  }
+  // The same word about money is not a repository and must not open one.
+  for (const text of [
+    "حوّل لي كشف حساب البنك لملف pdf",
+    "ابعتلي رصيد حساب البنك pdf",
+    "فاتورة حساب الكهربا",
+    "عايز ملخص حساب الشهر",
+  ]) {
+    const floor = floorFamilies(text);
+    assert(!floor.includes("github"), `"${text}" opened github: ${floor.join(",")}`);
+  }
+});
+
+Deno.test("a file named inside a repository is offered one reader, not two", () => {
+  // «اقرا ملف README.md من ريبو smsm-ai» used to offer documents.read beside github.read_file. Both
+  // cannot be right, and the model picking the document reader fails on a file that lives in a repo.
+  // Same rule as the web.search ambiguity one layer down: never offer two tools that cannot both win.
+  for (const text of [
+    "اقرا ملف README.md من ريبو smsm-ai",
+    "هات محتوى ملف package.json من المستودع بتاعي",
+    "لخص لي المستند اللي في الريبو",
+    "اقرا الملف من حساب eslammohamedk123450-netizen",
+  ]) {
+    const floor = floorFamilies(text);
+    assert(floor.includes("github"), `"${text}" lost github: ${floor.join(",")}`);
+    assert(!floor.includes("documents"), `"${text}" still offers the document reader: ${floor.join(",")}`);
+    const offered = resolveRoute({ text }).offered;
+    assert(!offered.includes("documents"), `the surface still carries documents for "${text}"`);
+  }
+  // Making a document is the one case where both families are the right answer.
+  const made = floorFamilies("اعمل لي مستند عن الريبو بتاعي");
+  assert(made.includes("documents") && made.includes("github"), `got ${made.join(",")}`);
+});
+
 Deno.test("the door adds families and records what it could not open", () => {
   const decision = resolveRoute({ text: "مين آخر واحد كاتبلي؟", doorCalls: ["gmail", "nonsense", "gmail"] });
   assertEquals(decision.floor, []);

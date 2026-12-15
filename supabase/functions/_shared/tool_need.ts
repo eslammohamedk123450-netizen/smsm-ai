@@ -78,7 +78,10 @@ export const FAMILY_TERMS: Record<string, RegExp> = {
     /(صوت|صوتك|تسجيل|ريكورد|فويس|voice|نطق|اتكلم(?!\p{L})|صورة|رسمة|ارسم|أرسم|عدّل\s*الصورة|image)/iu,
   // calendar.*
   calendar:
-    /(ميعاد|مواعيد|معادي|موعد|اجتماع|اجتماعات|كالندر|calendar|أجندة|اجندة|مشغول|فاضي\s*امتى|عندي\s*(إيه|ايه)\s*(بكرة|بكره|النهاردة|النهارده|الأسبوع|الاسبوع|الشهر))/iu,
+    // «التقويم» is here because the surface's own list has it and this one did not: a sentence that
+    // says «عندي إيه في التقويم الأسبوع الجاي» opened the calendar family on the surface while this
+    // list said no tool was needed, so the no-tool guard stayed silent and the answer stood.
+    /(ميعاد|مواعيد|معادي|موعد|اجتماع|اجتماعات|كالندر|calendar|تقويم|التقويم|أجندة|اجندة|مشغول|فاضي\s*امتى|عندي\s*(إيه|ايه)\s*(بكرة|بكره|النهاردة|النهارده|الأسبوع|الاسبوع|الشهر))/iu,
   // tasks.*
   tasks:
     /(مهمة|مهام|تاسك|تاسكات|فكرّني|فكرني|ذكّرني|ذكرني|افتكرني|remind|task)/iu,
@@ -91,7 +94,7 @@ export const FAMILY_TERMS: Record<string, RegExp> = {
     // «المستوضع» is how his voice note spells «المستودع»: without it the message never needed a tool,
     // the turn stayed in plain chat with no GitHub surface, and she answered that the repository names
     // were not reaching her (13 Dec 01:20).
-    /(جيت\s*هاب|جيتهاب|github|ريبو|ريبوز|ريبوزيتوري|مستودع|مستوضع|مستودعات|برانش|branch|كوميت|commit|بول\s*ريكوست|pull\s*request|ريليز)/iu,
+    /(جيت\s*هاب|جيتهاب|github|ريبو|ريبوز|ريبوزيتوري|مستودع|مستوضع|مستودعات|برانش|branch|كوميت|commit|بول\s*ريكوست|pull\s*request|ريليز|حساب\s+(?=[A-Za-z0-9._-]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9._-]{2,})/iu,
   // gmail.* and mail.*
   gmail: MAIL_TERMS,
   mail: MAIL_TERMS,
@@ -169,6 +172,21 @@ export const NOT_REACHED_FROM_CHAT: Record<string, string> = {
   supabase:
     "list_projects و list_organizations مجرد عرض لمشاريعه ومؤسساته على Supabase، مش حاجة شخص بيطلبها في محادثة. والاتجاه اللي العيلة دي بتفتحه أسوأ من كده: أي تغيير في schema قاعدة بيانات من رسالة في الشات من غير كارت ولا ماركر ولا نقطة رجوع، وعمود بيتشال مش بيرجع من نقطة رجوع زي ما الصفحة بترجع، وقاعدة بيانات Suly Studio مش بنلمسها أصلاً. أي تغيير في قاعدة بياناته يمشي من اللين المختص بنشر مرقّم ونقطة رجوع.",
 };
+
+/**
+ * Work was required this turn: the words asked for it, or the model itself opened a family.
+ *
+ * The second half is not a second rule. A door call is the model saying, in its own step, that this
+ * request needs that family; if it then answers without running anything, the requirement it named
+ * is unmet. Keying only on the words misses every phrasing the word lists do not carry - measured on
+ * 15 Dec 02:43:53Z, a calendar turn with route `door:["calendar"], floor:[]`: the surface was right,
+ * the model opened the calendar, ran no tool, and answered «حساب جوجل كالندر مش مربوط لسه» as if it
+ * had looked. The words had not matched, so this guard had nothing to refuse and the sentence shipped.
+ */
+export function toolWorkRequiredFor(message: string, doorFamilies: string[] = []): boolean {
+  if (needsToolWork(message)) return true;
+  return doorFamilies.length > 0;
+}
 
 /** True when the message asks for work a skill, a file or a connector has to do. */
 export function needsToolWork(message: string): boolean {

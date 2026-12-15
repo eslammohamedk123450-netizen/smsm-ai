@@ -98,7 +98,7 @@ import { agentReplyFor, agentReplyIsFailure } from "./agent/agent_reply.ts";
 import { directAnswerMessages } from "./agent/direct_answer.ts";
 import { learnFromStagedTurn } from "./agent/turn_learning.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
-import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion } from "../_shared/tool_need.ts";
+import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion, toolWorkRequiredFor } from "../_shared/tool_need.ts";
 import { pastedBodyFrom } from "../_shared/pasted_body.ts";
 import { listUserVaultEntries, listUserVaultLabelAddresses } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey, serviceKeyChain } from "../_shared/service_keys.ts";
@@ -5480,7 +5480,8 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // malformed, and this fallback answered «مش معايا وصول للكالندر بتاعك» about a connected
       // calendar - a confident statement about his own account that nothing had checked. The honest
       // ending for a tool turn that ran nothing is the no-tool sentence, not an invented reason.
-      const toolWorkUnmet = needsToolWork(stripVoiceMarker(latestUserMessage)) && completedToolSteps === 0;
+      const toolWorkUnmet = toolWorkRequiredFor(stripVoiceMarker(latestUserMessage), routeDecision.door)
+        && completedToolSteps === 0;
       if (toolWorkUnmet) {
         console.warn(JSON.stringify({ fn: "ai-router", direct_answer_fallback: "refused_for_tool_turn", planner_failure_detail: lastPlannerFailureDetail }));
       }
@@ -5598,7 +5599,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       status: loopResult.status,
       toolStepsCompleted,
       toolStepsFailed,
-      toolWorkRequired: needsToolWork(stripVoiceMarker(latestUserMessage)),
+      // The words, or the family the model itself opened: a door call is the model saying this turn
+      // needs that family, so answering with no step leaves the requirement it named unmet.
+      toolWorkRequired: toolWorkRequiredFor(stripVoiceMarker(latestUserMessage), routeDecision.door),
       writtenDeliverable,
     });
     if (noToolCompletion) {

@@ -5,6 +5,7 @@ import {
   NOT_REACHED_FROM_CHAT,
   needsToolWork,
   shouldRefuseNoToolCompletion,
+  toolWorkRequiredFor,
 } from "./tool_need.ts";
 import { skillCatalog } from "../ai-router/skills/registry.ts";
 import { claimsSearchRan, guardSearchClaims } from "../ai-router/agent/search_answer.ts";
@@ -198,4 +199,24 @@ Deno.test("a search that reports a finding is a claim", () => {
   ]) {
     if (!claimsSearchRan(claiming)) throw new Error(`a claim went unread: ${claiming}`);
   }
+});
+
+Deno.test("the words that open a family on the surface also require its work", () => {
+  // «التقويم» was in the surface's own list and missing from this one, so a sentence about it opened
+  // the calendar family while this list said no tool was needed: the guard stayed silent and an
+  // answer about a calendar nothing had read stood as a result.
+  for (const text of ["عندي إيه في التقويم الأسبوع الجاي", "افتح التقويم", "شوف تقويمي بكرة"]) {
+    assert(needsToolWork(text), `"${text}" opens the calendar but requires no work`);
+  }
+});
+
+Deno.test("a family the model opened itself makes work required", () => {
+  // 15 Dec 02:43:53Z: route door:["calendar"], floor:[], no tool step, and an answer saying the
+  // calendar was not connected. The words had not matched, so the word-only guard had nothing to
+  // refuse. A door call is the model saying the turn needs that family.
+  assert(toolWorkRequiredFor("ايه عندي بكرة", ["calendar"]));
+  assert(toolWorkRequiredFor("عندي إيه في التقويم", []));
+  // No family, no work, no refusal: plain conversation still answers.
+  assert(!toolWorkRequiredFor("ازيك عامل ايه", []));
+  assert(!toolWorkRequiredFor("شكراً", ["calendar"]) === false);
 });

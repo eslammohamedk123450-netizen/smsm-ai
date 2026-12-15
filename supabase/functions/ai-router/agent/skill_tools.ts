@@ -208,7 +208,12 @@ export const FAMILY_OFFERS: Record<string, { intent: RegExp; skills: ReadonlyArr
     // «المستوضع» is how his voice note spells «المستودع» (13 Dec 01:20), and with none of these
     // words matching, the turn never reached GitHub at all: no tool, no repo list, and a prompt line
     // telling him to flip a switch in the app.
-    intent: /(جيت\s*هاب|جيتهاب|ريبو|ريبوزيتوري|repository|\brepo\b|مستودع|مستوضع|مستودعات|برانش|\bbranch\b|بول\s*ريكوست|pull\s*request|\bcommit\b)/iu,
+    // «من حساب <handle>» is the same request said without the word ريبو: on 14 Dec «اقرا الملف من
+    // حساب eslammohamedk123450-netizen» opened documents only, so no GitHub tool was on the surface
+    // and the turn could not read anything. The shape is a handle, not the word «حساب»: a bare word
+    // would open GitHub for every sentence about a bank account, which is the filter he hates
+    // rebuilt in the floor.
+    intent: /(جيت\s*هاب|جيتهاب|ريبو|ريبوزيتوري|repository|\brepo\b|مستودع|مستوضع|مستودعات|برانش|\bbranch\b|بول\s*ريكوست|pull\s*request|\bcommit\b|حساب\s+(?=[A-Za-z0-9._-]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9._-]{2,})/iu,
     skills: [
       "github.search_repos",
       "github.read_file",
@@ -477,6 +482,18 @@ export function doorFamilyNames(): string[] {
  * and unknown to the floor. What the floor decides is only this: these families are on the surface,
  * and nothing downstream may take them off it.
  */
+/**
+ * A sentence that points at a repository, a branch or an owner.
+ *
+ * When one of these is present the file being talked about lives in that repository, so the document
+ * reader is not a second opinion about it - it is a wrong answer waiting to be picked. Offering both
+ * is the same mistake as offering web.search for a search inside a repository: two tools that cannot
+ * both be right.
+ */
+const REPO_REFERENCE = /(جيت\s*هاب|جيتهاب|github|ريبو|ريبوزيتوري|repository|\brepo\b|مستودع|مستوضع|برانش|\bbranch\b|حساب\s+(?=[A-Za-z0-9._-]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9._-]{2,})/iu;
+/** A verb that asks for a document to be made, which is the one case where both families are wanted. */
+const DOCUMENT_CREATION = /(اعمل|أعمل|اعملي|جهّز|جهز|اكتب|اكتبي|انشئ|أنشئ|سوّي|حضّر|حضر|ولّد|طلع)/iu;
+
 export function floorFamilies(text: string): string[] {
   const source = String(text ?? "");
   if (!source.trim()) return [];
@@ -488,5 +505,7 @@ export function floorFamilies(text: string): string[] {
   for (const [key, offer] of Object.entries(FAMILY_OFFERS)) {
     if (matchesArabic(offer.intent, source, normalized)) opened.add(key);
   }
+  // One reader, not two: a file named inside a repository is read by the repository's reader.
+  if (opened.has("github") && REPO_REFERENCE.test(source) && !DOCUMENT_CREATION.test(source)) opened.delete("documents");
   return FAMILY_INDEX_ORDER.filter((key) => opened.has(key));
 }

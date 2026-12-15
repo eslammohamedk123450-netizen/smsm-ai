@@ -220,7 +220,10 @@ function dedupeWithinTurn(rows: ExtractedMemory[]): ExtractedMemory[] {
  * that depends on the model's phrasing is not a key. The category is ours; the words are the model's.
  */
 const ATTRIBUTE_STEMS: { category: string; stems: string[] }[] = [
-  { category: "city", stems: ["سكن", "يسكن", "تسكن", "مدين", "محافظ", "عنوان", "بلد"] },
+  // «مكان» is how the judgement named a city on site-chat v42: same fact, a different word, and the
+  // key came out fact:other-الحساب-صاحب-مكان instead of fact:city-... The comparison still caught a
+  // repeat, but the key should not drift with the model's choice of word.
+  { category: "city", stems: ["سكن", "يسكن", "تسكن", "مدين", "محافظ", "عنوان", "بلد", "مكان", "منطق"] },
   { category: "job", stems: ["شغل", "يعمل", "بتشتغل", "وظيف", "مهن", "يدرس", "بيدرس", "دراس"] },
   { category: "name", stems: ["اسم", "اسام", "باسم"] },
   { category: "family", stems: ["اخت", "اخو", "ابو", "امه", "ابن", "بنت", "زوج", "جوز", "اب", "عائل", "اسر", "عيل", "قراب", "اهل"] },
@@ -268,7 +271,7 @@ function attributeKey(attribute: string): string | null {
  */
 async function alreadyStored(
   store: unknown,
-  input: { userId: string; content: string; subject: string; attribute: string },
+  input: { userId: string; content: string; subject: string; attribute: string; ignore?: string | null },
 ): Promise<boolean> {
   const key = attributeKey(input.attribute);
   if (!key) return false;
@@ -285,7 +288,12 @@ async function alreadyStored(
       p_query: `${input.subject} ${input.attribute}`,
       p_limit: 25,
     });
-    const rows = Array.isArray(data) ? data : [];
+    // The stamp holds this turn's own sentence, so it is not evidence that the fact is stored: it is
+    // the thing being stored. Any row that is just the message he sent is skipped.
+    const ignored = String(input.ignore ?? "").trim();
+    const rows = (Array.isArray(data) ? data : []).filter((row) =>
+      ignored.length === 0 || String((row as { content?: unknown })?.content ?? "").trim() !== ignored
+    );
     // Already stored means the row says what this memory says. A corrected value is not "already
     // stored": it carries a word the row does not have, so it is written, and because the key is the
     // subject and the category it updates that row instead of adding one beside it.
@@ -453,7 +461,20 @@ export async function rememberWhatMatters(
   const first = memories[0];
   if (first && typeof turn.stampId === "string" && turn.stampId.length > 0) {
     try {
-      const settledId = await settleStampedMemory(store as never, {
+      // Settling writes the fact into the stamp's row, so it must not run for a fact the account
+      // already has: that is how «أختي اسمها منة» became a second row beside «عنده أخت اسمها منة» on
+      // site-chat v42 at 23:35, one hour after the same pair measured as one row.
+      const storedAlready = Boolean(
+        first.subject && first.attribute &&
+          await alreadyStored(store, {
+            userId: turn.userId,
+            content: first.content,
+            subject: first.subject,
+            attribute: first.attribute,
+            ignore: turn.message,
+          }),
+      );
+      const settledId = storedAlready ? null : await settleStampedMemory(store as never, {
         userId: turn.userId,
         stampId: turn.stampId,
         content: first.content,
@@ -475,7 +496,13 @@ export async function rememberWhatMatters(
       if (stampSettled && memory === first) continue;
       if (
         memory.subject && memory.attribute &&
-        await alreadyStored(store, { userId: turn.userId, content: memory.content, subject: memory.subject, attribute: memory.attribute })
+        await alreadyStored(store, {
+          userId: turn.userId,
+          content: memory.content,
+          subject: memory.subject,
+          attribute: memory.attribute,
+          ignore: turn.message,
+        })
       ) {
         continue;
       }
