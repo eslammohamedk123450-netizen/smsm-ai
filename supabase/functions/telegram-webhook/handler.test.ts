@@ -1738,3 +1738,47 @@ Deno.test("a prompt setting that cannot be read takes the current path and still
   );
   assertEquals(harness.telegram.lastText, "ده رد الوكيل.");
 });
+
+
+Deno.test("a thread whose conversation is flagged AFTER the pointer was set resolves again", async () => {
+  // 15 Dec, in order: a probe opened a conversation, his chat pointed at it, the probe flagged it, and
+  // his messages went into a thread that never answered. The flag arrives after the pointer, so that
+  // is the order the test uses.
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+
+  await harness.webhook(
+    telegramUpdate({ updateId: 70, text: "إزيك", chatId: CHAT_ID, userId: TELEGRAM_USER_ID }),
+  );
+  const first = await harness.store.getConversationId(CHAT_ID);
+  if (!first) throw new Error("the first turn set no pointer");
+  harness.store.flagConversationTest(first);
+
+  harness.routerCalls.length = 0;
+  await harness.webhook(
+    telegramUpdate({ updateId: 71, text: "إزيك تاني", chatId: CHAT_ID, userId: TELEGRAM_USER_ID }),
+  );
+
+  const second = await harness.store.getConversationId(CHAT_ID);
+  if (!second) throw new Error("the pointer was cleared instead of moved");
+  if (second === first) throw new Error("the pointer stayed on a flagged conversation");
+  assertEquals(harness.routerCalls.length, 1, "the turn still ran");
+});
+
+Deno.test("adoption takes the oldest real conversation, never a probe's newest", async () => {
+  const harness = makeHarness();
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+
+  const oldest = harness.store.seedConversation(USER_ID, "تليجرام");
+  const probe = harness.store.seedConversation(USER_ID, "sentence-run-4");
+
+  await harness.webhook(
+    telegramUpdate({ updateId: 72, text: "إزيك", chatId: CHAT_ID, userId: TELEGRAM_USER_ID }),
+  );
+
+  const pointer = await harness.store.getConversationId(CHAT_ID);
+  assertEquals(pointer, oldest, "his thread is the oldest real conversation");
+  if (pointer === probe) throw new Error("a probe's conversation was adopted");
+});

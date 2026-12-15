@@ -94,6 +94,15 @@ export interface TelegramStore {
     enabled: boolean,
   ): Promise<void>;
   createConversation(userId: string, title: string): Promise<string>;
+  /**
+   * Whether the conversation this chat is pointed at can still carry its thread.
+   *
+   * A pointer is only as good as the row it points at: on 15 Dec his chat pointed at a conversation a
+   * probe had created two seconds earlier, and when that conversation was flagged `is_test` his
+   * messages went into a thread that never answered. A pointer to a flagged, renamed or deleted
+   * conversation has to resolve again instead of stranding him.
+   */
+  conversationUsable(conversationId: string): Promise<boolean>;
   /** The account's one conversation, whatever door it was opened from. */
   findAccountConversation(userId: string): Promise<string | null>;
   /** A message a background job delivered, stored in the same conversation so the thread stays whole. */
@@ -398,17 +407,39 @@ export class SupabaseStore implements TelegramStore {
       },
     );
   }
+  async conversationUsable(conversationId: string): Promise<boolean> {
+    try {
+      const rows = await this.request<Record<string, unknown>[]>(
+        "conversationUsable",
+        `/suly_conversations?id=eq.${encodeURIComponent(conversationId)}&select=id,title,is_test&limit=1`,
+      );
+      const row = rows?.[0];
+      if (!row) return false;
+      if (row.is_test === true) return false;
+      const title = typeof row.title === "string" ? row.title.toLowerCase() : "";
+      if (title.includes("harness")) return false;
+      return true;
+    } catch {
+      // A read that fails is not a reason to throw his thread away: the pointer stays, and the turn
+      // continues in the conversation he was already in.
+      return true;
+    }
+  }
+
   /**
    * The account's one conversation.
    *
    * Telegram and the app are doors onto the same person, so the transcript has to be one list. This
-   * reads the most recent real conversation on the account - not the chat's own id, which is how a second
-   * door used to start a second transcript.
+   * reads the OLDEST real conversation on the account, not the newest: a probe that opens a
+   * conversation on his account makes the newest one a test's, and on 15 Dec his chat adopted a
+   * conversation titled after somebody's test run and stopped answering. The oldest real conversation
+   * is the one that already carries his history, which is also the rule `account_conversation.ts`
+   * applies on the other doors.
    */
   async findAccountConversation(userId: string): Promise<string | null> {
     const rows = await this.request<Record<string, unknown>[]>(
       "findAccountConversation",
-      `/suly_conversations?user_id=eq.${encodeURIComponent(userId)}&select=id,title,is_test,created_at&order=created_at.desc&limit=50`,
+      `/suly_conversations?user_id=eq.${encodeURIComponent(userId)}&select=id,title,is_test,created_at&order=created_at.asc&limit=50`,
     );
     for (const row of rows ?? []) {
       if (row.is_test === true) continue;
@@ -560,6 +591,7 @@ export class MemoryStore implements TelegramStore {
     id: string;
     userId: string;
     title: string;
+    isTest?: boolean;
   }[] = [];
   private readonly messages = new Map<string, ChatMessageRow[]>();
   private readonly now: () => number;
@@ -578,6 +610,26 @@ export class MemoryStore implements TelegramStore {
       throw new StoreError("isAdmitted", this.admissionError);
     }
     return !this.deniedAdmission.has(userId);
+  }
+
+  /** Flags a conversation as a test's, the way a probe does, so the pointer has to resolve again. */
+  flagConversationTest(conversationId: string): void {
+    const row = this.conversations.find((conversation) => conversation.id === conversationId);
+    if (row) row.isTest = true;
+  }
+
+  /** Seeds a conversation without a turn, for a test about which one gets adopted. */
+  seedConversation(userId: string, title: string, createdAt = this.now()): string {
+    const id = `conv-${++this.counter}-${createdAt}`;
+    this.conversations.push({ id, userId, title });
+    return id;
+  }
+
+  async conversationUsable(conversationId: string): Promise<boolean> {
+    const row = this.conversations.find((conversation) => conversation.id === conversationId);
+    if (!row) return false;
+    if (row.isTest === true) return false;
+    return !row.title.toLowerCase().includes("harness");
   }
 
   async getLink(telegramUserId: number): Promise<LinkRecord | null> {
@@ -728,9 +780,11 @@ export class MemoryStore implements TelegramStore {
    * replace it if it wants a different one.
    */
   async findAccountConversation(userId: string): Promise<string | null> {
-    for (let index = this.conversations.length - 1; index >= 0; index -= 1) {
-      const conversation = this.conversations[index];
+    // Oldest first, and a conversation a probe flagged is skipped: the same rule the real store
+    // applies, so a test about which conversation gets adopted tests the rule and not the fake.
+    for (const conversation of this.conversations) {
       if (conversation.userId !== userId) continue;
+      if (conversation.isTest === true) continue;
       if (conversation.title.toLowerCase().includes("harness")) continue;
       return conversation.id;
     }

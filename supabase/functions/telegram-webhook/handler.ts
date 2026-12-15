@@ -386,8 +386,12 @@ export function createHandler(
     // transcript and she would look like she had forgotten the other door.
     // The thread he is already in wins: switching him into another conversation would show him a
     // history he did not write here. Only a chat with no conversation of its own adopts the account's.
+    // The pointer wins only while it still points at a conversation that can carry his thread. On
+    // 15 Dec it pointed at a conversation a probe had created two seconds before his message, that
+    // conversation was flagged is_test, and his four messages went into a thread that never answered.
+    // A flagged, renamed or deleted conversation resolves again instead of stranding him.
     const existing = await store.getConversationId(chatId);
-    if (existing) return existing;
+    if (existing && await store.conversationUsable(existing)) return existing;
     const accountConversation = await store.findAccountConversation(link.userId);
     if (accountConversation) {
       await store.setConversationId(chatId, link.telegramUserId, accountConversation);
