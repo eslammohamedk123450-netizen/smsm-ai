@@ -285,6 +285,7 @@ export function userContentFor(
       const opening = documentOpeningLine({
         name: input.media.name,
         chars: text.length,
+        totalChars: input.media.textTotalChars ?? null,
         text,
         pages: input.media.pages ?? null,
         pagesRead: input.media.pagesRead ?? null,

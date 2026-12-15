@@ -39,9 +39,21 @@ const CLOSE = "<</solina-file>>";
 const DOCUMENT_ID = /solina-doc:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/giu;
 
 /** The envelope the channel wraps a document in. */
-export function documentEnvelope(name: string, text: string): string {
+export function documentEnvelope(name: string, text: string, totalChars?: number | null): string {
   const safeName = String(name ?? "ملف").replace(/"/gu, " ");
-  return `<<solina-file name="${safeName}">>\n${String(text ?? "").trim()}\n${CLOSE}`;
+  const carried = String(text ?? "").trim();
+  const total = typeof totalChars === "number" && Number.isFinite(totalChars) ? Math.trunc(totalChars) : carried.length;
+  const cut = total > carried.length;
+  // Measured on 16 Dec: a 67 KB file reached the model as its first 12,000 characters with nothing
+  // saying so, and she described the opening and summarised from it. A cap the model does not know
+  // about is worse than no file support: it produces confident answers about a fifth of a document.
+  const head = cut
+    ? `<<solina-file name="${safeName}" shown="${carried.length}" of="${total}">>`
+    : `<<solina-file name="${safeName}">>`;
+  const note = cut
+    ? `\n[الملف أطول من اللي وصل: ده أول ${carried.length} حرف من ${total}. متقولش إنك قريت الملف كله، وقول إن الرد على الجزء اللي اتقرا.]`
+    : "";
+  return `${head}\n${carried}${note}\n${CLOSE}`;
 }
 
 /**
@@ -185,6 +197,8 @@ export function documentFactLine(name: string, reason?: string | null): string {
 export function documentOpeningLine(input: {
   name: string;
   chars: number;
+  /** How many characters the file really has, when the turn carries only the front of it. */
+  totalChars?: number | null;
   text: string;
   pages?: number | null;
   /** How many pages were actually read, when the read stopped before the last page. */
@@ -223,7 +237,14 @@ export function documentOpeningLine(input: {
   if (pages > 0) {
     notes.push(`عدد الصفحات: ${pages}${read > 0 && read < pages ? ` (اتقرأ ${read} منها)` : ""}`);
   } else {
-    notes.push(`الحجم: ${input.chars} حرف`);
+    // "First N of M", never just N: a cap the model cannot see produced confident answers about a
+    // fifth of a 67 KB file on 16 Dec.
+    const total = typeof input.totalChars === "number" && Number.isFinite(input.totalChars) ? Math.trunc(input.totalChars) : input.chars;
+    if (total > input.chars) {
+      notes.push(`الحجم: ${total} حرف، ووصل منها ${input.chars} حرف بس. متقولش إنك قريت الملف كله، وقول إن الرد على الجزء اللي اتقرا.`);
+    } else {
+      notes.push(`الحجم: ${input.chars} حرف`);
+    }
   }
 
   const given = (input.samples ?? []).filter((sample) => String(sample.text ?? "").trim().length > 0);

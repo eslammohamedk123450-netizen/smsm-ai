@@ -1221,6 +1221,9 @@ const SENDING = new Set(["sendText", "editText", "sendDocument", "sendVoice", "s
             kind: "document",
             name,
             text: documentText.slice(0, DOCUMENT_ENVELOPE_LIMIT),
+            // The real length, so the envelope can say "first N of M" instead of letting the model
+            // believe the turn carries the whole file.
+            textTotalChars: documentText.length,
             reason: documentText ? null : described.reason ?? null,
             documentId,
             fileId: attachment.fileId,

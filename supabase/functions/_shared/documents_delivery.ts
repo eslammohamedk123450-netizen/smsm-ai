@@ -94,7 +94,7 @@ export function documentsDeliveryTool(deps: DocumentsDeliveryDeps): LoopTool {
   const tool: LoopTool = {
     name: "file.make",
     line:
-      "بتعمل ملف من نص انت كتبتيه وتوصّليه له في المحادثة دي. arguments: format (pdf أو docx أو xlsx أو pptx)، title (مطلوب)، content (مطلوب، النص كامل). الرد بيرجّعلك سطر المرجع، انسخه في ردك زي ما هو.",
+      "بتعمل ملف من نص انت كتبتيه وتوصّليه له في المحادثة دي. arguments: format (pdf أو docx)، title (مطلوب)، content (مطلوب، النص كامل). الرد بيرجّعلك سطر المرجع، انسخه في ردك زي ما هو.",
     kind: "write-own",
     args: ["format", "title", "content"],
     async run(args, ctx): Promise<LoopToolResult> {

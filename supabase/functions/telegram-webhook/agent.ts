@@ -94,6 +94,8 @@ export type AgentMedia =
     name: string;
     /** What was read from it, which is empty for a scan or a file that would not open. */
     text: string;
+    /** How many characters the file's text really has, when more was read than the turn carries. */
+    textTotalChars?: number | null;
     /** Why there is no text, when there is none: the reader's own verdict, never a sentence. */
     reason?: string | null;
     /** Where the whole file is kept, so a later job can read it. Null when it was not kept. */
@@ -261,7 +263,7 @@ export function routerMessage(input: AgentInput): string {
     // A file with no text travels as its facts, never as an empty envelope: an empty envelope is a
     // file the router writes down as nothing, and the model then answers about a file it never saw.
     const body = text
-      ? documentEnvelope(input.media.name, input.media.text)
+      ? documentEnvelope(input.media.name, input.media.text, input.media.textTotalChars ?? null)
       : documentFactLine(input.media.name, input.media.reason);
     return input.message.trim() ? `${input.message}\n\n${body}` : body;
   }
