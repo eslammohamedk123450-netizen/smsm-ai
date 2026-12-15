@@ -1269,7 +1269,13 @@ export function createHandler(
       return;
     }
 
-    log(`telegram: voice heard, ${heard.text.length} chars, ${heard.seconds ?? 0}s`);
+    // The confidence and the words-per-second are the two numbers that decide whether a recording was
+    // heard or invented. They are logged on every voice turn so the next mishearing can be measured
+    // instead of argued about.
+    log(
+      `telegram: voice heard, ${heard.text.length} chars, ${heard.seconds ?? 0}s, ` +
+        `confidence ${heard.confidence ?? "none"}, unclear ${heard.unclear}`,
+    );
     const message = update.text
       ? `${update.text}\n\n${heard.marker}`
       : heard.marker;
@@ -1284,8 +1290,9 @@ export function createHandler(
       update.telegramUserId as number,
       message,
       {
-        // The router reads the marker; the thread he opens in the app reads his own words.
-        storedText: stripVoiceMarker(message),
+        // The router reads the marker; the thread he opens in the app reads his own words. A
+        // recording nobody could hear has no words to show, and a blank row reads as a bug.
+        storedText: stripVoiceMarker(message) || copy.attachment.voiceUnclearStored(),
       },
     );
     // Already on because he turned it on: the answer to his recording is still spoken. Nothing here

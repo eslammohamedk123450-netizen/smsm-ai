@@ -35,6 +35,48 @@ export type VaultRpc = (
 /** A recording longer than this is cut, not refused: the beginning is what he asked about. */
 export const MAX_TRANSCRIPT_CHARS = 4000;
 
+/**
+ * The line that says a recording came through as noise.
+ *
+ * It is not the transcript marker: there are no words to hand on, and handing on words that were
+ * guessed is what produced «تمام، وإيه الحاجة التانية؟» on 15 Dec and, at 22:55 the same night, a
+ * confident answer about the price of the dollar to a recording nobody could read.
+ */
+export const VOICE_UNCLEAR_MARKER = "[[suly-voice-unclear:v1]]";
+
+/**
+ * How sure the provider has to be before its words are handed to the model as his words.
+ *
+ * Deliberately low: a real Egyptian recording scores high even with background noise, and asking a
+ * man to repeat something he said clearly is its own failure. It is set to catch a mishearing, not
+ * a mediocre one.
+ */
+export const MIN_TRANSCRIPT_CONFIDENCE = 0.55;
+
+/** A recording this long, with this few words in it, was not heard - it was invented. */
+export const RATE_FLOOR_SECONDS = 5;
+export const MIN_WORDS_PER_SECOND = 0.5;
+
+/** Whether these words can be handed on as what he said. */
+export function transcriptLooksUnclear(input: {
+  text: string;
+  seconds: number | null;
+  confidence: number | null;
+}): boolean {
+  const text = input.text.trim();
+  if (!text) return true;
+  // He speaks Arabic. A recording of Arabic that comes back with no Arabic letter in it was not
+  // heard, whatever the provider thought of it.
+  if (/[A-Za-z]/.test(text) && !/[\u0600-\u06FF]/.test(text)) return true;
+  if (input.confidence !== null && input.confidence < MIN_TRANSCRIPT_CONFIDENCE) return true;
+  const words = text.split(/\s+/).filter(Boolean).length;
+  if (
+    input.seconds !== null && input.seconds >= RATE_FLOOR_SECONDS &&
+    words / input.seconds < MIN_WORDS_PER_SECOND
+  ) return true;
+  return false;
+}
+
 export interface VoiceInResult {
   ok: boolean;
   /** What was said, when it was heard. */
@@ -45,6 +87,10 @@ export interface VoiceInResult {
   seconds: number | null;
   /** One Arabic sentence for the person when the recording could not be heard. */
   failure: string | null;
+  /** True when the words were not trusted: the answer path is told, and gets no transcript. */
+  unclear: boolean;
+  /** What the provider said about its own words, for the log. */
+  confidence: number | null;
 }
 
 /**
@@ -58,8 +104,19 @@ export function voiceMarker(transcript: string): string {
   return `[رسالة صوتية من صاحب الحساب، مفرّغة إلى نص]\n${transcript}`;
 }
 
+/**
+ * What the answer path gets when the words are not trusted.
+ *
+ * The recording is announced - so the answer is spoken and short, like any spoken turn - and the
+ * words are left out entirely. A model given the garbled text will always find something in it; a
+ * model given no text can only say it did not hear him.
+ */
+export function voiceUnclearMarker(): string {
+  return `[رسالة صوتية من صاحب الحساب]\n${VOICE_UNCLEAR_MARKER}`;
+}
+
 function failed(sentence: string): VoiceInResult {
-  return { ok: false, text: "", marker: "", seconds: null, failure: sentence };
+  return { ok: false, text: "", marker: "", seconds: null, failure: sentence, unclear: false, confidence: null };
 }
 
 /**
@@ -101,11 +158,25 @@ export async function hearVoice(input: {
     return failed(mediaFailureText(new MediaError("bad_response", "voice_empty")));
   }
 
+  if (transcriptLooksUnclear({ text, seconds: heard.seconds, confidence: heard.confidence })) {
+    return {
+      ok: true,
+      text: "",
+      marker: voiceUnclearMarker(),
+      seconds: heard.seconds,
+      failure: null,
+      unclear: true,
+      confidence: heard.confidence,
+    };
+  }
+
   return {
     ok: true,
     text,
     marker: voiceMarker(text),
     seconds: heard.seconds,
     failure: null,
+    unclear: false,
+    confidence: heard.confidence,
   };
 }

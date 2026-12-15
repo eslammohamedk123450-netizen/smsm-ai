@@ -13,9 +13,26 @@
 /** The marker the webhook puts in front of a transcript. Kept in step with telegram-webhook/voice_in.ts. */
 export const VOICE_MARKER_PATTERN = /^\s*\[رسالة\s+صوتية[^\]]*\]\s*/u;
 
+/**
+ * The token that says the words were not trusted.
+ *
+ * Kept in step with telegram-webhook/voice_in.ts. When a recording comes through as noise the
+ * transcript is withheld and this token takes its place, so the answer is spoken and short like any
+ * spoken turn while nothing guessed is handed to the model.
+ */
+export const VOICE_UNCLEAR_TOKEN = "[[suly-voice-unclear:v1]]";
+
+/** Whether this recording came through as noise. */
+export function isUnclearVoice(text: string): boolean {
+  return String(text ?? "").includes(VOICE_UNCLEAR_TOKEN);
+}
+
 /** The words he actually said, with our marker taken off the front. */
 export function stripVoiceMarker(text: string): string {
-  return String(text ?? "").replace(VOICE_MARKER_PATTERN, "").trim();
+  return String(text ?? "")
+    .replace(VOICE_MARKER_PATTERN, "")
+    .split(VOICE_UNCLEAR_TOKEN).join("")
+    .trim();
 }
 
 /** Whether this message came as a recording. */

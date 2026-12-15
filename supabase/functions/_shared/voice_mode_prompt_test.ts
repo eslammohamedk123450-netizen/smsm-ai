@@ -192,3 +192,12 @@ Deno.test("the transcript block is the same every time, so a cache cannot drift"
     voiceTurnInstruction({ transcript: true }),
   );
 });
+
+Deno.test("an unclear recording is told not to guess, and gets no transcript rules to apply", () => {
+  const block = voiceTurnInstruction({ transcript: true, unclear: true });
+  assertIncludes(block, VOICE_TRANSCRIPT_MARKER);
+  assertIncludes(block, "ما تخمّنيش");
+  assertIncludes(block, "مش واضح");
+  assertNotIncludes(block, "لو اللي وصل مش مفهوم", "the judging rule is replaced, not stacked");
+  assertNotIncludes(block, "التسجيل ولا عن أي حاجة تقنية");
+});

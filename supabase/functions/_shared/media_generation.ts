@@ -150,6 +150,14 @@ export interface TranscriptResult {
   /** The language the provider heard, when it says. */
   language: string | null;
   seconds: number | null;
+  /**
+   * How sure the provider was of the words, 0 to 1, when it says.
+   *
+   * On 15 Dec a recording came back as «مصير فولد إلى أخبار ساعة كام دولات» and was answered as if it
+   * had been heard. A provider's own confidence is the one number that separates a mishearing from a
+   * real short note, and it was being thrown away with the rest of the response.
+   */
+  confidence: number | null;
 }
 
 type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
@@ -485,6 +493,8 @@ export async function transcribe(input: {
     text,
     language: typeof payload?.language === "string" ? payload.language : null,
     seconds: typeof payload?.duration === "number" && payload.duration > 0 ? payload.duration : null,
+    // This shape reports no confidence, and a made-up one is worse than none.
+    confidence: null,
   };
 }
 
@@ -522,10 +532,15 @@ async function transcribeDeepgram(input: {
   if (!response.ok) throw statusError(response.status);
 
   const payload = await response.json().catch(() => null) as {
-    results?: { channels?: Array<{ alternatives?: Array<{ transcript?: string }> }> };
+    results?: {
+      channels?: Array<{
+        alternatives?: Array<{ transcript?: string; confidence?: number }>;
+      }>;
+    };
     metadata?: { duration?: number };
   } | null;
-  const text = payload?.results?.channels?.[0]?.alternatives?.[0]?.transcript;
+  const alternative = payload?.results?.channels?.[0]?.alternatives?.[0];
+  const text = alternative?.transcript;
   if (typeof text !== "string" || !text.trim()) {
     throw new MediaError("bad_response", "media_transcribe_empty");
   }
@@ -534,6 +549,7 @@ async function transcribeDeepgram(input: {
     text: text.trim(),
     language: input.language ?? null,
     seconds: typeof duration === "number" && duration > 0 ? duration : null,
+    confidence: typeof alternative?.confidence === "number" ? alternative.confidence : null,
   };
 }
 
@@ -604,6 +620,7 @@ async function transcribeAssemblyAi(input: {
       status?: string;
       text?: string;
       audio_duration?: number;
+      confidence?: number;
     } | null;
     if (body?.status === "completed") {
       const text = typeof body.text === "string" ? body.text.trim() : "";
@@ -612,6 +629,7 @@ async function transcribeAssemblyAi(input: {
         text,
         language: input.language ?? null,
         seconds: typeof body.audio_duration === "number" && body.audio_duration > 0 ? body.audio_duration : null,
+        confidence: typeof body.confidence === "number" ? body.confidence : null,
       };
     }
     if (body?.status === "error") {

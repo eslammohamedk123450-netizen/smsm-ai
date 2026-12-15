@@ -47,8 +47,13 @@ export const VOICE_TRANSCRIPT_MARKER = "[[suly-voice-transcript:v1]]";
  * was answered with «تمام، وإيه الحاجة التانية؟» - she sounded like she had heard a request he never
  * made, and he could not tell she had guessed. No character count separates that from a real short
  * note like «تمام», so the model reads what arrived and decides whether it can answer it.
+ *
+ * `unclear` is the mechanical answer to the same night's second case: at 22:55 a garbled recording was
+ * read as a question about the price of the dollar and answered as one. Judgement was asked of the
+ * model and the model guessed. When the channel already knows the words cannot be trusted, the words
+ * are withheld and there is nothing left to guess from.
  */
-export function voiceTurnInstruction(input?: { transcript?: boolean }): string {
+export function voiceTurnInstruction(input?: { transcript?: boolean; unclear?: boolean }): string {
   const spoken = `${VOICE_TURN_MARKER}
 الدور ده جاله صوت: يا إما رسالة صوتية، يا إما هو مشغّل وضع الصوت.
 - اسمع الأول. ممكن يكون بيفضفض، بيفكر بصوت عالي، أو بيحكي حاجة حصلت. ما تحوّليش كل كلامه لطلب.
@@ -57,6 +62,14 @@ export function voiceTurnInstruction(input?: { transcript?: boolean }): string {
 - اللي بيقوله عن نفسه أو عن يومه خليه في حسبانك في الرد، وهو بيتحفظ في ذاكرته من غير ما تقوليله إنك سجلتي.
 - ما تكرريش كلامه ولا تقوليله إنك سمعاه؛ ردّي زي صاحبة بتسمع، مش زي مساعد بيسجل.`;
   if (input?.transcript !== true) return spoken;
+  if (input.unclear === true) {
+    return `${spoken}
+${VOICE_TRANSCRIPT_MARKER}
+التسجيل ده ما وصلش مفهوم، ومفيش كلام مكتوب منه.
+- ما تخمّنيش هو قال إيه، وما ترديش كأنك سمعاه، وما تسأليش سؤال بيفترض إنك فهمت.
+- قوليله في جملة واحدة إن التسجيل مش واضح عندك، واطلبي منه يبعته تاني أو يكتب اللي فيه.
+- ما تشرحيش إزاي الكلام وصلك، ولا تتكلمي عن التسجيل نفسه أكتر من الجملة دي.`;
+  }
   return `${spoken}
 ${VOICE_TRANSCRIPT_MARKER}
 الكلام اللي جالك مكتوب من تسجيل، فممكن تكون فيه كلمة ناقصة أو كلمة غلط.

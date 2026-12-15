@@ -257,6 +257,10 @@ export const copy = {
     unreadable(): string {
       return "مش عارف أقرا الملف ده كنص.";
     },
+    /** What his thread shows where a recording sat when the recording could not be heard. */
+    voiceUnclearStored(): string {
+      return "رسالة صوتية مش واضحة";
+    },
     /** A format we do not open at all: name it, so he knows what to send instead. */
     unsupportedType(label: string): string {
       const shown = label.trim().slice(0, 40) || "الملف ده";

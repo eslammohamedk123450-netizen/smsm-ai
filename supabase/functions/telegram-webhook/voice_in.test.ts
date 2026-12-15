@@ -1,4 +1,10 @@
-import { hearVoice, MAX_TRANSCRIPT_CHARS, voiceMarker } from "./voice_in.ts";
+import {
+  hearVoice,
+  MAX_TRANSCRIPT_CHARS,
+  VOICE_UNCLEAR_MARKER,
+  transcriptLooksUnclear,
+  voiceMarker,
+} from "./voice_in.ts";
 import { assert, assertEquals, assertIncludes } from "./test_support.ts";
 
 const SENTENCE = {
@@ -173,4 +179,87 @@ Deno.test("no bytes never reaches the vault", async () => {
 
   assertEquals(heard.ok, false);
   assertEquals(vault.calls.includes("suly_service_vault_use_secret"), false);
+});
+
+// ---------------------------------------------------------------------------
+// A recording that was not heard is not answered as if it was
+// ---------------------------------------------------------------------------
+
+// The recording he sent at 22:55 on 15 Dec, exactly as the provider returned it, and the answer it
+// produced: «أهو الكتاب نفسه… فمش فيه معلومة عن سعر الدولار». She guessed at a mangled sentence.
+const GARBLED = "مصير فولد إلى أخبار ساعة كام دولات";
+
+Deno.test("a mishearing is caught by the provider's own confidence", () => {
+  assertEquals(
+    transcriptLooksUnclear({ text: GARBLED, seconds: 4, confidence: 0.4 }),
+    true,
+  );
+  assertEquals(
+    transcriptLooksUnclear({ text: GARBLED, seconds: 4, confidence: 0.92 }),
+    false,
+    "the words are odd but the provider heard them; the model still reads them",
+  );
+});
+
+Deno.test("a short clear note is never called unclear", () => {
+  assertEquals(transcriptLooksUnclear({ text: "تمام", seconds: 1, confidence: 0.97 }), false);
+  assertEquals(transcriptLooksUnclear({ text: "عايز أعرف ميعاد القطر بكرة", seconds: 3.4, confidence: null }), false);
+});
+
+Deno.test("arabic that comes back with no arabic letter in it was not heard", () => {
+  assertEquals(transcriptLooksUnclear({ text: "masr fold el dollar kam", seconds: 3, confidence: null }), true);
+  assertEquals(transcriptLooksUnclear({ text: "سعر الدولار كام النهاردة", seconds: 3, confidence: null }), false);
+});
+
+Deno.test("a long recording with almost no words in it was invented, not heard", () => {
+  assertEquals(transcriptLooksUnclear({ text: "كام دولار", seconds: 20, confidence: null }), true);
+  assertEquals(transcriptLooksUnclear({ text: "كام دولار", seconds: 2, confidence: null }), false);
+});
+
+Deno.test("an unclear recording carries the token and no words", async () => {
+  const vault = vaultWith("k-123");
+  const heard = await hearVoice({
+    bytes: new Uint8Array([1, 2, 3]),
+    mime: "audio/ogg",
+    filename: null,
+    userId: "u-1",
+    rpc: vault.rpc,
+    env: emptyEnv,
+    fetchImpl: () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({ text: GARBLED, language: "ar", duration: 22 }),
+          { status: 200 },
+        ),
+      ),
+  });
+
+  assert(heard.ok, "the person still gets an answer, in her voice");
+  assertEquals(heard.unclear, true);
+  assertEquals(heard.text, "", "nothing guessed is handed on");
+  assert(heard.marker.includes(VOICE_UNCLEAR_MARKER), heard.marker);
+  assertEquals(heard.marker.includes(GARBLED), false, "the garbled words must not reach the model");
+});
+
+Deno.test("a recording that was heard carries no token", async () => {
+  const vault = vaultWith("k-123");
+  const heard = await hearVoice({
+    bytes: new Uint8Array([1, 2, 3]),
+    mime: "audio/ogg",
+    filename: null,
+    userId: "u-1",
+    rpc: vault.rpc,
+    env: emptyEnv,
+    fetchImpl: () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({ text: "عايز أعرف ميعاد القطر بكرة", language: "ar", duration: 3.4 }),
+          { status: 200 },
+        ),
+      ),
+  });
+
+  assert(heard.ok, "a clear recording is heard");
+  assertEquals(heard.unclear, false);
+  assertEquals(heard.marker.includes(VOICE_UNCLEAR_MARKER), false);
 });

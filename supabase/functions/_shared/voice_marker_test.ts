@@ -1,6 +1,11 @@
 // His voice note must classify as what he said, not as what our marker says.
 import { assert, assertEquals } from "jsr:@std/assert";
-import { isVoiceNote, stripVoiceMarker } from "./voice_marker.ts";
+import {
+  VOICE_UNCLEAR_TOKEN,
+  isUnclearVoice,
+  isVoiceNote,
+  stripVoiceMarker,
+} from "./voice_marker.ts";
 import { detectComposioToolkitRequest } from "./composio.ts";
 
 const HIS_WORDS = "مساء الخير لخصيلي اخر خمس ايميل التي اتبعتتلي على الجيميل";
@@ -31,4 +36,12 @@ Deno.test("a real request to send mail is still a write", () => {
     assertEquals(intent?.toolkit, "gmail", said);
     assertEquals(intent?.intent, "write", said);
   }
+});
+
+Deno.test("a recording nobody could hear is announced, and has no words to show", () => {
+  const message = `[رسالة صوتية من صاحب الحساب]\n${VOICE_UNCLEAR_TOKEN}`;
+  assert(isVoiceNote(message), "it is still a spoken turn: the answer is spoken and short");
+  assert(isUnclearVoice(message));
+  assertEquals(stripVoiceMarker(message), "", "his thread shows no words he did not say");
+  assert(!isUnclearVoice("[رسالة صوتية من صاحب الحساب، مفرّغة إلى نص]\nتمام"));
 });

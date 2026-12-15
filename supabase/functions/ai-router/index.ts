@@ -52,7 +52,7 @@ import { buildConnectorSummaryMessages, connectorSummaryRequested, groundSummary
 import { buildPlannerIntegrationPolicy, classifyIntegrationRequest, evaluateIntegrationGate, type IntegrationKey } from "../_shared/integration_policy.ts";
 import { connectReply, freshSiteConnectLink, notConnectedTurnReply } from "../_shared/connect_link.ts";
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
-import { isVoiceNote, stripVoiceMarker } from "../_shared/voice_marker.ts";
+import { isUnclearVoice, isVoiceNote, stripVoiceMarker } from "../_shared/voice_marker.ts";
 import { isVoiceTurn, voiceTurnInstruction } from "../_shared/voice_mode_prompt.ts";
 import { dropRepeatedOffer } from "../_shared/next_step_offer.ts";
 import { READ_PATH_PROBE_SETTING, readPathProbeOn, readPathProbeRow } from "../_shared/read_path_probe.ts";
@@ -3196,11 +3196,15 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     readState: async () => readConnectionState(supabase, user.id),
   }).catch(() => null) ?? connectionBlock(null);
 
-  // A recording is told apart from a typed message in the voice mode by the marker on the message,
-  // and it is judged on what arrived rather than on how long it is: a garbled transcript is the one
-  // case only the model can tell apart from a short note, and it must not be answered as if heard.
+  // A recording is told apart from a typed message in the voice mode by the marker on the message.
+  // Two cases, and they are not the same: a transcript that arrived is read and answered, and a
+  // recording the channel could not trust carries a token instead of words - there is nothing to read,
+  // so the model is told it did not hear him rather than asked to judge a garbled sentence.
   const voiceContextBlock = voiceTurn
-    ? voiceTurnInstruction({ transcript: isVoiceNote(latestUserMessage) })
+    ? voiceTurnInstruction({
+      transcript: isVoiceNote(latestUserMessage),
+      unclear: isUnclearVoice(latestUserMessage),
+    })
     : null;
   // What is running right now, read from the queue itself on every plain turn. It is not held in a
   // request: a job that outlives the turn that started it is still on this line when he asks about
