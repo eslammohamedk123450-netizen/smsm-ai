@@ -1,0 +1,47 @@
+import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { blockedCapabilityNotes, refusedOnlyAskedCapability, type GatedTool } from "./routing_policy.ts";
+
+// The live picture turn, 15 Dec: the gate refused media.image_generate for a sentence that asked for
+// nothing else, the planner was never told, the model wrote prose, the reviewer withheld it, and the
+// person read «مش هبعتلك إجابة مش متأكد منها». The two functions here are what stop a refused
+// capability from looking like a capability that never existed.
+
+const blockedImage: GatedTool = {
+  name: "media.image_generate",
+  available: false,
+  code: "no_image_provider",
+  insteadAr: "مفيش مزود عندنا بيولّد صور، فمش هدّعي إني عملت صورة.",
+};
+
+const blockedSearch: GatedTool = {
+  name: "web.search",
+  available: false,
+  code: "no_search_key",
+  insteadAr: "مفيش مفتاح بحث حي متظبط، فمش هقولك معلومة حديثة كأني شفتها.",
+};
+
+Deno.test("the planner is told what was refused, with the gate's own sentence", () => {
+  const notes = blockedCapabilityNotes([blockedImage, blockedSearch]);
+  assertEquals(notes.length, 2);
+  assertEquals(notes[0].startsWith("media.image_generate (no_image_provider): "), true);
+  assertEquals(notes[0].includes("مفيش مزود عندنا"), true);
+  // A refusal with no sentence contributes no line rather than an empty one.
+  assertEquals(blockedCapabilityNotes([{ ...blockedImage, insteadAr: "  " }]), []);
+});
+
+Deno.test("a turn that asked for one thing and had it refused is answered with the gate's sentence", () => {
+  const refusal = refusedOnlyAskedCapability(["media.image_generate"], [blockedImage]);
+  assertEquals(refusal.refused, true);
+  assertEquals(refusal.sentence, blockedImage.insteadAr);
+  assertEquals(refusal.code, "no_image_provider");
+});
+
+Deno.test("a turn with other work left keeps its planner", () => {
+  // One of the two asked skills is still available, so nothing is decided here.
+  const refusal = refusedOnlyAskedCapability(["media.image_generate", "document.word"], [blockedImage]);
+  assertEquals(refusal.refused, false);
+  // A turn that asked for nothing in particular is never answered by the gate.
+  assertEquals(refusedOnlyAskedCapability([], [blockedImage]).refused, false);
+  // A blocked tool the turn never asked for is not the turn's answer either.
+  assertEquals(refusedOnlyAskedCapability(["document.word"], [blockedImage]).refused, false);
+});

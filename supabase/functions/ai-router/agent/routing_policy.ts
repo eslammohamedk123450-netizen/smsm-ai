@@ -434,6 +434,46 @@ export function gateToolSurface(
 }
 
 /**
+ * The sentence a refused capability owes the planner.
+ *
+ * A tool the gate removed used to be indistinguishable, from the inside, from a tool that never
+ * existed: the planner saw a surface without it and no reason, wrote the best prose it could, and the
+ * person read a vague answer or a withheld draft. Measured on the live picture turn, 15 Dec: the
+ * capability gate blocked media.image_generate (no active image model row), the model answered in
+ * prose, the reviewer withheld it, and the person got a sentence about not being sure instead of the
+ * one thing we know - that the picture side is not configured.
+ *
+ * The sentence is the gate's own insteadAr: the same words the person would get, handed to the
+ * planner as a fact it may use and may not contradict.
+ */
+export function blockedCapabilityNotes(blocked: ReadonlyArray<GatedTool>): string[] {
+  return blocked
+    .filter((entry) => typeof entry.insteadAr === "string" && entry.insteadAr.trim().length > 0)
+    .map((entry) => `${entry.name} (${entry.code}): ${entry.insteadAr.trim()}`);
+}
+
+/**
+ * When the turn asked for exactly one kind of work and the gate refused all of it.
+ *
+ * The planner is not asked in that case: there is nothing for it to choose, and the honest answer is
+ * the gate's sentence rather than a model's paraphrase of an empty surface. A turn that asked for
+ * several things keeps its planner, because the other things may still be doable.
+ */
+export function refusedOnlyAskedCapability(
+  asked: ReadonlyArray<string>,
+  blocked: ReadonlyArray<GatedTool>,
+): { refused: boolean; sentence: string; code: string } {
+  const askedSet = [...new Set(asked.filter((name) => name.length > 0))];
+  if (askedSet.length === 0) return { refused: false, sentence: "", code: "" };
+  const byName = new Map(blocked.map((entry) => [entry.name, entry]));
+  if (!askedSet.every((name) => byName.has(name))) return { refused: false, sentence: "", code: "" };
+  const first = byName.get(askedSet[0])!;
+  const sentence = typeof first.insteadAr === "string" && first.insteadAr.trim().length > 0 ? first.insteadAr.trim() : "";
+  if (sentence.length === 0) return { refused: false, sentence: "", code: first.code };
+  return { refused: true, sentence, code: first.code };
+}
+
+/**
  * The connector tools a turn keeps, whatever the capability gate says about the model.
  *
  * Measured 13 Dec 18:45: a read turn built its surface on a model identifier that was null, the gate

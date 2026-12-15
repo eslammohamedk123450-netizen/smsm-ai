@@ -128,7 +128,7 @@ import { resolveSulyProfileKey } from "./agent/suly_profile_routing.ts";
 import { getAgentReservationCallCount } from "./agent/agent_budget_policy.ts";
 import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentProfile, type AgentProfile } from "./agent/agent_profiles.ts";
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput, type RegisteredTool } from "./agent/tool_registry.ts";
-import { describeRoutingConflicts, gateCapability, gateToolSurface, keepConnectorToolsAvailable, mayServeStage, orderLoadDecision } from "./agent/routing_policy.ts";
+import { blockedCapabilityNotes, describeRoutingConflicts, gateCapability, gateToolSurface, keepConnectorToolsAvailable, mayServeStage, orderLoadDecision, refusedOnlyAskedCapability, type GatedTool } from "./agent/routing_policy.ts";
 import { SKILL_STEP_LABELS, chatSkillsIndex, familySkillTools, floorFamilies, opensFamilyDoor, plannerSkillTools, turnFeatureFor } from "./agent/skill_tools.ts";
 import { CAPABILITY_DOOR_TOOL, capabilityDoorTool, doorOpenedNote, doorRefusalNote, doorToolsFor, familyFromDoorInput, resolveRoute, routeDecisionRecord, type RouteDecision } from "./agent/capability_door.ts";
 import { stagedStreamResponse } from "./agent/staged_stream.ts";
@@ -3933,8 +3933,12 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
         .filter((tool) => !blockedNames.has(tool.name) && !names.has(tool.name));
       return [...surface, ...extra];
     };
+    // What the gate refused this turn, with the gate's own sentence. Kept so the planner is told why a
+    // capability it might expect is missing, instead of seeing a surface that looks complete.
+    let blockedCapabilities: ReadonlyArray<GatedTool> = [];
     const gatedSurfaceFor = (modelIdentifier: string | null): AgentTool[] => {
       const surface = gateToolSurface(agentTools, { ...policyFacts, modelIdentifier });
+      blockedCapabilities = surface.blocked;
       gateForStep = { code: gateCapability("tools", { ...policyFacts, modelIdentifier }).code, model: modelIdentifier };
       if (surface.blocked.length > 0) {
         console.log(JSON.stringify({
@@ -3970,6 +3974,12 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     );
     // Before any attempt runs, judge the surface on the planner that will answer first.
     policyTools = gatedSurfaceFor(freePlanPool[0]?.model.model_identifier ?? raceCandidates[0]?.model?.model_identifier ?? null);
+    // A turn that asked for one kind of work and had all of it refused is answered with the gate's
+    // sentence, not with a planner's paraphrase of an empty surface. Everything else keeps its planner.
+    if (!operationalReply) {
+      const refusal = refusedOnlyAskedCapability(plannerSkills.map((tool) => tool.name), blockedCapabilities);
+      if (refusal.refused) operationalReply = refusal.sentence;
+    }
     const freeSummarizerPool = prioritizeAgentProfileCandidates(
       orderCandidatesByRoute(
         restrictModelsToAssignedRoute(summarizerCandidates.filter((candidate) => modelSupportsRole(candidate.model, "summarizer")), orderedRouteAssignments, "summarizer"),
@@ -4163,7 +4173,13 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
         schemaTools: matchedTools(latestUserMessage, policyTools.filter((tool) => tool.available !== false), 10),
       });
       // Everything that varies with the step, in one message at the end.
+      const blockedNote = blockedCapabilityNotes(blockedCapabilities);
       const plannerStepNote = [
+        ...(blockedNote.length > 0
+          ? [
+              `Tools refused for this turn, with the gate's own reason. Do not claim the feature does not exist and do not say you chose not to use it: if the person asked for it, tell them what is missing, in their language and your own words, and never invent the capability.\n${blockedNote.join("\n")}`,
+            ]
+          : []),
         ...(step > 0
           ? [
               "A tool has already run. Answer from the tool results in the conversation, not from memory or assumption.",
