@@ -5934,6 +5934,22 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       producedFiles.some((file) => /\.(?:png|jpe?g|webp|gif)$/iu.test(file.url) || /image|صورة/iu.test(file.name)),
       isArabic(latestUserMessage),
     ).text;
+    // An availability claim comes from a connection that exists. The families that actually ran are
+    // read from the turn's own steps: `drive` ran only if a `drive.*` step completed. A family named
+    // as available on a turn where nothing of it ran is removed, and the honest sentence takes its
+    // place - the rest of the answer stays.
+    {
+      const ranFamilies = new Set(
+        loopResult.steps
+          .filter((step) => step.kind === "tool" && step.status === "completed" && typeof step.tool === "string")
+          .map((step) => String(step.tool).split(".")[0].toLowerCase()),
+      );
+      const availability = guardAvailabilityClaims(content, ranFamilies, isArabic(latestUserMessage));
+      if (availability.changed) {
+        await recordAnswerGate("availability_claim", content, availability.text, `removed=${availability.removed.length} ran=${[...ranFamilies].join(",") || "none"}`);
+        content = availability.text;
+      }
+    }
     // One offer is a next step; two in a row is a tic. If the previous reply already closed with an
     // offer he did not take, this one ends where its answer ends.
     content = dropRepeatedOffer(content, previousAssistantReply);
@@ -7165,6 +7181,7 @@ import { connectionBlock } from "./connection_context.ts";
 import { isOwnAppToolkit, retireOwnAppConnector, retireOwnAppToolkits } from "./connector_retirement.ts";
 import { productChoices } from "./agent/product_choices.ts";
 import { guardFileClaims, guardPictureClaims, hasSandboxLink, isArabic, removeSandboxLinks, type RealFile } from "./file_delivery.ts";
+import { guardAvailabilityClaims } from "./availability_claim.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
 import { buildEvidenceDigest } from "./agent/evidence_digest.ts";
 import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from "./agent/workspace_lifecycle.ts";

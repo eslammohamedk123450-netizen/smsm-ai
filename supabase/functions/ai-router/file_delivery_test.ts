@@ -82,13 +82,37 @@ Deno.test("a saved SVG claimed with an empty link is a file claim, not a clean r
   assertEquals(out.text.includes("حمّله من هنا"), false);
 });
 
-Deno.test("a sentence that ends in a colon and promises a link is a claim on its own", () => {
-  // The structure is the claim: a handover with nothing after it. Whatever verb led there.
+Deno.test("a handover with nothing after it is a claim, whatever verb led there", () => {
+  // The structure is the claim: the colon is where the link should be, and there is nothing after it.
   for (const line of ["الرابط هنا:", "الملف جاهز:", "تحميل الملف:", "حمّله من هنا:"]) {
     const out = guardFileClaims(line, [], "اعمل ملف");
     assertEquals(out.reason, "claim_without_file", line);
     assertEquals(out.text.includes(line), false, line);
   }
+});
+
+Deno.test("a colon followed by content is an introduction, not a handover", () => {
+  // The deploy lane's gate caught this on 15 Dec: a legitimate lead-in was deleted and the answer was
+  // told it had made a fake file claim. "Nothing after the colon" is the condition.
+  const leadIns = [
+    "دي محتويات الملف:\n- البند الأول\n- البند التاني\n\nلو عايز أعدّل حاجة قولي.",
+    "المحتوى اللي جوه الملف:\nسطر أول\nسطر تاني",
+    "ملاحظة عن الملف:\nالنسخة دي أحدث من اللي بعتها امبارح.",
+  ];
+  for (const text of leadIns) {
+    const out = guardFileClaims(text, [], "اقرا الملف");
+    assertEquals(out.reason, "clean", text);
+    assertEquals(out.text, text, text);
+  }
+});
+
+Deno.test("a handover followed by a blank line is still a handover", () => {
+  // The specimen: the first line ended in a colon, the next line was blank, and the second handover
+  // ended the reply. Both are claims.
+  const out = guardFileClaims("الرابط صالح لمدة ساعة:\n\nالملف جاهز، حمّله من هنا:", [], "اعمل ملف");
+  assertEquals(out.reason, "claim_without_file");
+  assertEquals(out.text.includes("الرابط صالح"), false);
+  assertEquals(out.text.includes("حمّله من هنا"), false);
 });
 
 Deno.test("his own file, denied files and ordinary answers are untouched", () => {

@@ -69,8 +69,28 @@ const CLAIM_PATTERNS: RegExp[] = [
  * «الرابط صالح لمدة ساعة:» and «الملف جاهز، حمّله من هنا:» are claims on their structure alone - the
  * colon is where the link should be. Matching the shape rather than the verb is what stops this list
  * from being one verb behind the model every time.
+ *
+ * "Nothing after it" is the whole condition, so it is read from the text and not from the sentence:
+ * the line is the last one, or the next line is blank. A colon followed by content lines is an
+ * introduction - «دي محتويات الملف:» then the items - and deleting that would cost a good answer and
+ * accuse it of a lie. The deploy lane's gate caught exactly that on 15 Dec.
  */
-const DANGLING_HANDOVER = /(?:رابط|لينك|تحميل|حمّل|ملف|صورة|download|link|file)[^.!?\n]{0,40}[:：]\s*$/iu;
+const HANDOVER_WORDS = /(?:رابط|لينك|تحميل|حمّل|ملف|صورة|download|link|file)/iu;
+
+/** Whether line `index` promises a handover and is followed by nothing. */
+export function isDanglingHandover(lines: readonly string[], index: number): boolean {
+  const line = String(lines[index] ?? "").trim();
+  if (!/[:：]\s*$/u.test(line)) return false;
+  if (!HANDOVER_WORDS.test(line)) return false;
+  const next = lines[index + 1];
+  return next === undefined || next.trim() === "";
+}
+
+/** Whether any line in the text is a handover with nothing after it. */
+export function hasDanglingHandover(text: string): boolean {
+  const lines = String(text ?? "").split("\n");
+  return lines.some((_line, index) => isDanglingHandover(lines, index));
+}
 
 // sandbox:/name.docx, [label](sandbox:/name.docx), <sandbox:...>
 const SANDBOX_MARKDOWN = /!?\[([^\]]*)\]\(\s*sandbox:[^)\s]*\s*\)/giu;
@@ -89,7 +109,6 @@ export function removeSandboxLinks(text: string): string {
 
 function sentenceClaimsFile(sentence: string): boolean {
   if (NEGATION.test(sentence)) return false;
-  if (DANGLING_HANDOVER.test(sentence.trim())) return true;
   return CLAIM_PATTERNS.some((pattern) => pattern.test(sentence));
 }
 
@@ -97,6 +116,7 @@ function sentenceClaimsFile(sentence: string): boolean {
 export function claimsFileCreated(text: string): boolean {
   const value = String(text ?? "");
   if (hasSandboxLink(value)) return true;
+  if (hasDanglingHandover(value)) return true;
   return value.split(/(?<=[.!?؟\n])/u).some((sentence) => sentenceClaimsFile(sentence));
 }
 
@@ -231,8 +251,11 @@ export function guardFileClaims(text: string, files: RealFile[], userText = ""):
   }
 
   // 2. No real file: drop the sentences that claim one, keep everything else, say it plainly.
-  const lines = cleaned.split("\n").map((line) => {
+  const sourceLines = cleaned.split("\n");
+  const lines = sourceLines.map((line, index) => {
     if (!line.trim()) return line;
+    // A line that is a handover and has nothing after it goes whole: its claim is the line.
+    if (isDanglingHandover(sourceLines, index)) return "";
     const parts = line.split(/(?<=[.!?؟])\s+/u).filter((part) => !sentenceClaimsFile(part));
     return parts.join(" ");
   });
