@@ -164,7 +164,11 @@ Deno.test("the layer is a character, and nothing else", () => {
   assertEquals(numbered.length, 0, `the layer carries ${numbered.length} numbered rules again: ${numbered[0]}`);
   // Marker, four paragraphs, the closing line that keeps style separate from safety.
   assert(lines.length <= 8, `the layer carries ${lines.length} non-empty lines, not a character and its frame`);
-  // The approved prose is 1,988 characters. The cap is a growth guard, not a pin on today's number.
+  // The approved prose was 1,988 characters. The 2,400 cap was raised in the same commit that needed
+  // the room, which is how a cap stops being one: it moved to fit the change it was meant to bound.
+  // So the outer bound stays where it is and the real limit is the size it has today - a later commit
+  // that wants more room has to edit this number on purpose and say why.
+  assert(EGYPTIAN_PERSONA_LAYER.length <= 2029, `the layer is ${EGYPTIAN_PERSONA_LAYER.length} characters, above the 2,029 it shipped at; growing it needs a deliberate edit here`);
   assert(EGYPTIAN_PERSONA_LAYER.length < 2400, `the layer is ${EGYPTIAN_PERSONA_LAYER.length} characters; it is growing back`);
   assert(EGYPTIAN_PERSONA_LAYER.includes("الأمان والصلاحيات والأدوات والموافقات قواعد تانية"), "style must stay separate from safety");
   // The one line that carries the shape of a reply says where the first character goes.

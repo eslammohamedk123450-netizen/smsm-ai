@@ -29,7 +29,7 @@ const SELF_INTRODUCTION = /^\s*(أنا|انا)\s+(سولينا|سولي)(?![\p{L
  * that carries the name and a pleasantry and nothing else.
  */
 const BARE_INTRODUCTION =
-  /^\s*(?:أنا|انا)\s+(?:سولينا|سولي)(?:[\s،,]+(?:مساعد(?:تك|ك|ة|ة شخصيه)?|تحت أمرك|معاك|هنا|جاهزة|جاهز|في الشغل والكتابة والبرمجة والأسئلة|Suly))*\s*[.!؟?]*\s*$/u;
+  /^\s*(?:أنا|انا)\s+(?:سولينا|سولي)(?:[\s،,]+(?:مساعد(?:تك|ك|ة)?(?:\s+(?:الذكية|الذكي|الشخصية))?|تحت أمرك|معاك|هنا|جاهزة|جاهز|في الشغل والكتابة والبرمجة والأسئلة|Suly))*\s*[.!؟?]*\s*$/u;
 
 /** Sentences that announce where she lives rather than answering. */
 const SURFACES_LIST = /(تليجرام\s+و(الموقع|موقع|التطبيق))|((الموقع|التطبيق)\s+و(تليجرام|التطبيق|الموقع))|على\s+تليجرام\s+و|بتكلمه\s+على|بتتكلموا\s+على/u;
@@ -39,10 +39,18 @@ function asksAboutHer(userText: string): boolean {
   return ASKS_ABOUT_HER.test(userText);
 }
 
-/** Split into sentences, keeping the separators out of the result. */
+/**
+ * Split into sentences, keeping the separators out of the result.
+ *
+ * A comma also ends a candidate sentence, but only when what follows it is a self-introduction. The
+ * plain rule - every comma ends a sentence - broke warmth: «أنا سولينا، ومش هسيبك لحد ما نخلص» is one
+ * thought, and splitting it there turned its first half into a bare introduction and deleted it. What
+ * has to end a sentence is the boundary he actually hit: «أهلاً بيك، أنا سولينا مساعدتك الذكية» is two
+ * things said in a row, a greeting and an introduction, and the guard only ever saw the first.
+ */
 function sentencesOf(text: string): string[] {
   return text
-    .split(/(?<=[.!؟?\n])\s+/u)
+    .split(/(?<=[.!؟?\n])\s+|(?<=[،,])\s*(?=(?:أنا|انا)\s+(?:سولينا|سولي)(?![\p{L}]))/u)
     .map((part) => part.trim())
     .filter((part) => part.length > 0);
 }
@@ -67,8 +75,11 @@ export function stripUnsolicitedIdentity(reply: string, userText: string): strin
     // The opening sentence is the only one treated as an introduction; later sentences are judged
     // only for a surface list, so an answer that later says "التفاصيل على الموقع" is not touched
     // unless it is naming where SHE lives.
-    const isOpening = index === 0 || kept.length === 0;
-    const introduces = isOpening && SELF_INTRODUCTION.test(sentence) && BARE_INTRODUCTION.test(sentence);
+    // Any sentence that opens by introducing her counts, not only the first one: after the comma
+    // split above, «أهلاً بيك» is kept and the introduction behind it is the sentence under test.
+    // BARE_INTRODUCTION is what keeps warmth alive - a sentence that goes on to say something
+    // («ومش هسيبك») is not an introduction.
+    const introduces = SELF_INTRODUCTION.test(sentence) && BARE_INTRODUCTION.test(sentence);
     const namesSurfaces = SURFACES_LIST.test(sentence);
     if (introduces || namesSurfaces) continue;
     kept.push(sentence);
@@ -76,11 +87,13 @@ export function stripUnsolicitedIdentity(reply: string, userText: string): strin
 
   // A guard never empties an answer: if everything matched, the reply was nothing but an
   // introduction, and the caller replaces it rather than sending nothing.
-  return kept.join(" ").trim();
+  // The comma that joined the removed sentence to the one before it is not punctuation the person
+  // should receive: «أهلاً بيك،» is a dangling comma once the introduction behind it is gone.
+  return kept.join(" ").replace(/[،,]\s*$/u, "").trim();
 }
 
 /** True when the reply still opens by introducing her. Used by the tests and by the caller's log. */
 export function opensWithSelfIntroduction(reply: string): boolean {
   const sentences = sentencesOf(reply);
-  return sentences.length > 0 && SELF_INTRODUCTION.test(sentences[0]);
+  return sentences.length > 0 && SELF_INTRODUCTION.test(sentences[0]) && BARE_INTRODUCTION.test(sentences[0]);
 }
