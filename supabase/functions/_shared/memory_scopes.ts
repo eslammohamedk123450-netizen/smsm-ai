@@ -203,9 +203,15 @@ async function dropProbeSourced(
       return !source || !testSources.has(source);
     });
   } catch (error) {
+    // Failing open is the right direction here: losing his whole memory block because one lookup
+    // broke is worse than keeping a row that may be a probe's. But it must not be silent, or the
+    // filter disappears and nothing in the record says so. Named event, the count it kept, the error.
     console.warn(
-      "Could not check where this account's memories came from:",
-      error instanceof Error ? error.message : String(error),
+      "memory_provenance_unavailable",
+      JSON.stringify({
+        kept: memories.length,
+        error: error instanceof Error ? error.message : String(error),
+      }),
     );
     return memories;
   }

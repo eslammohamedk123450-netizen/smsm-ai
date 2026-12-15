@@ -394,3 +394,29 @@ Deno.test("a provenance lookup that fails keeps every row rather than emptying t
   const read = await readMemoryContext(supabase as any, "user-1", "أنا ساكن فين");
   assertEquals(read.person.length, 1, "one broken lookup must not silence his memory");
 });
+
+Deno.test("a fail-open says so, with the number of rows it kept", async () => {
+  // The filter must never vanish quietly: if the provenance lookup throws, the memory block still
+  // loads, and the record says which event it was and how many rows went in unchecked.
+  const supabase = fakeProvenanceStore(
+    [
+      { id: "m-tanta", content: "أنا ساكن في طنطا", kind: "fact", importance: 4 },
+      { id: "m-coffee", content: "إنّي بحب القهوة السادة الصبح", kind: "fact", importance: 5 },
+    ],
+    [],
+    [],
+    { fail: true },
+  );
+  const lines: string[] = [];
+  const original = console.warn;
+  console.warn = (...args: unknown[]) => lines.push(args.map(String).join(" "));
+  try {
+    const read = await readMemoryContext(supabase as any, "user-1", "أنا ساكن فين");
+    assertEquals(read.person.length, 2);
+  } finally {
+    console.warn = original;
+  }
+  const event = lines.find((line) => line.includes("memory_provenance_unavailable"));
+  assert(event, `the fail-open must be named in the record: ${JSON.stringify(lines)}`);
+  assertStringIncludes(event!, '"kept":2');
+});
