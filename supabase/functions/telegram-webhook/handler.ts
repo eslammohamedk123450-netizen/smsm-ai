@@ -40,7 +40,7 @@ import { extractPdfText } from "../_shared/media_content.ts";
 // takes it out before the model is called: it stores the parts and sends her a reference plus, when
 // this turn asks something, the one part that answers. 12,000 characters is the envelope's ceiling,
 // under the router's 16,000 per message, and twice what the old inline carried.
-import { documentEnvelope } from "../_shared/document_store.ts";
+import { documentEnvelope, documentRest, storeDocument } from "../_shared/document_store.ts";
 import { speakAnswer, wantsVoice } from "./voice_out.ts";
 import { sha256Hex } from "./store.ts";
 import type {
@@ -1084,6 +1084,28 @@ export function createHandler(
     log(
       `telegram: ${name}: ${documentText.length} chars${documentText ? "" : `, no text (${described.reason ?? "unknown"})`}`,
     );
+    // The file is kept before the turn is answered, so a later job can read all of it. A file that
+    // could not be kept is still answered: the turn carries the opening and says the whole is not
+    // held, rather than pretending it is somewhere.
+    let documentId: string | null = null;
+    let documentTruncated = false;
+    if (documentText) {
+      const kept = await storeDocument(
+        documentRest(config.supabaseUrl, config.serviceRoleKey, fetchImpl),
+        {
+          userId: link.userId,
+          name,
+          text: documentText,
+          mime: attachment.mimeType ?? null,
+          source: "telegram",
+        },
+      ).catch(() => null);
+      documentId = kept?.id ?? null;
+      documentTruncated = kept?.truncated === true;
+      log(
+        `telegram: ${name}: kept ${kept ? `${kept.parts} parts as ${kept.id}` : "nothing"}`,
+      );
+    }
     await withTyping(
       chatId,
       () =>
@@ -1093,6 +1115,13 @@ export function createHandler(
             name,
             text: documentText.slice(0, DOCUMENT_ENVELOPE_LIMIT),
             reason: documentText ? null : described.reason ?? null,
+            documentId,
+            truncated: documentTruncated,
+            bytes: attachment.fileSize,
+            // The extractor marks every page it reads, so the count is the file's own, not a guess.
+            pages: isPdfFile(attachment.mimeType, attachment.fileName)
+              ? (documentText.match(/\[صفحة \d+\]/gu) ?? []).length || null
+              : null,
           },
           storedText: update.text?.trim() || `[ملف: ${name}]`,
         }),

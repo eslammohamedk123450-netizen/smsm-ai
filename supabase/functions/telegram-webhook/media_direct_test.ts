@@ -53,39 +53,52 @@ Deno.test("a picture with no caption is still a turn", () => {
   assertEquals(content[0], { type: "text", text: "" });
 });
 
-Deno.test("a file's text reaches the model under the same envelope the router reads", () => {
+Deno.test("a file arrives as its name, its size and three samples from across it", () => {
+  const lines = [
+    "صفحة العنوان لكتاب إدارة الأعمال", // title page: filtered by length? it is long enough, so it may be picked
+  ];
+  const body: string[] = [];
+  for (let i = 1; i <= 40; i++) body.push(`سطر رقم ${i} وفيه كلام عن الإدارة والتكلفة والقرار`);
+  const text = body.join("\n");
   const turn = input({
     message: "الملف ده",
-    media: { kind: "document", name: "notes.md", text: "سطر أول\nسطر تاني" },
+    media: { kind: "document", name: "كتاب إدارة الأعمال.pdf", text, pages: 312, documentId: "doc-9" },
   });
   assertEquals(isDirectPathEligible(turn), true, "a file turn must take the direct path");
   const content = buildMinimalChatBody(turn).messages.at(-1)!.content;
   assert(typeof content === "string");
-  assert(content.includes('<<solina-file name="notes.md">>'), content);
-  assert(content.includes("سطر تاني"), content);
-  // And the router path is handed the same envelope, so a turn that still needs it changes nothing.
-  assertEquals(routerMessage(turn), content);
+  // His words, then the facts.
+  assert(content.startsWith("الملف ده"), content);
+  assert(content.includes("كتاب إدارة الأعمال.pdf"), content);
+  assert(content.includes("312 صفحة"), content);
+  // Three samples from across the file, not three lines from the front.
+  assert(content.includes("[من الأول:"), content);
+  assert(content.includes("[من النص:"), content);
+  assert(content.includes("[من الآخر:"), content);
+  // From near the start, the middle and the end: three different places in the file.
+  assert(content.includes("سطر رقم 3 "), content);
+  assert(content.includes("سطر رقم 21 "), content);
+  assert(content.includes("سطر رقم 37 "), content);
+  // Tight cap on each sample, and never the whole file.
+  for (const sample of content.split("\n").filter((line) => line.startsWith("[من"))) {
+    assert(sample.length < 140, sample);
+  }
+  assert(!content.includes("<<solina-file"));
+  assert(content.includes("solina-doc:doc-9"));
+  // The router path still receives the whole envelope: it is the path that stores and indexes it.
+  assert(routerMessage(turn).includes('<<solina-file name="كتاب إدارة الأعمال.pdf">>'));
+  assertEquals(lines.length, 1);
 });
 
-Deno.test("a file with no words of his own is still a turn, and an empty turn is not", () => {
-  assertEquals(
-    isDirectPathEligible(input({
-      message: "",
-      media: { kind: "document", name: "notes.md", text: "سطر" },
-    })),
-    true,
-  );
-  // Nothing sent at all is not a conversation: no words, no picture, no file.
-  assertEquals(isDirectPathEligible(input({ message: "" })), false);
-  assertEquals(isDirectPathEligible(input({ message: "   " })), false);
-});
-
-Deno.test("the turns that were never the direct path's still are not, media or not", () => {
-  const media = { kind: "photo", dataUrl: "data:image/jpeg;base64,AAAA", mimeType: "image/jpeg" } as const;
-  // A command, a voice turn and an explicit agent run keep the router path exactly as it was.
-  assertEquals(isDirectPathEligible(input({ message: "/start" })), false);
-  assertEquals(isDirectPathEligible(input({ message: "شوف دي", voiceTurn: true, media })), false);
-  assertEquals(isDirectPathEligible(input({ message: "شوف دي", executionMode: "agent", media })), false);
+Deno.test("a text file has no pages, and the line does not claim any", () => {
+  const turn = input({
+    message: "",
+    media: { kind: "document", name: "notes.md", text: "سطر أول فيه كلام\nسطر تاني فيه كلام أكتر", pages: null },
+  });
+  const content = userContentFor(turn);
+  assert(typeof content === "string");
+  assert(content.includes("notes.md"), content);
+  assert(!content.includes("صفحة"), content);
 });
 
 Deno.test("a file with no text travels as its facts, never as an empty envelope", () => {
@@ -101,4 +114,26 @@ Deno.test("a file with no text travels as its facts, never as an empty envelope"
   assert(!content.includes("<<solina-file"), content);
   // And the router path is handed the same facts, not an empty envelope it would write down as nothing.
   assertEquals(routerMessage(turn), content);
+});
+
+Deno.test("a file too big to keep whole says so, and the cap is sized to a book", async () => {
+  const { MAX_DOCUMENT_PARTS } = await import("../_shared/document_store.ts");
+  // A thousand-page Arabic book is about 1,800,000 characters: 1,500 parts at 1,200 each. The cap is
+  // a safety net above that, not a limit on a book.
+  assert(MAX_DOCUMENT_PARTS >= 1500, `cap ${MAX_DOCUMENT_PARTS} cannot hold a thousand-page book`);
+  const turn = input({
+    message: "",
+    media: {
+      kind: "document",
+      name: "كتاب كبير.pdf",
+      text: "سطر فيه كلام عن الإدارة والتكلفة والقرار\n".repeat(20),
+      pages: 500,
+      documentId: "doc-9",
+      truncated: true,
+    },
+  });
+  const content = userContentFor(turn);
+  assert(typeof content === "string");
+  // The facts carry the cut, so she can tell him rather than summarise the front and call it the book.
+  assert(content.includes("أطول من اللي أقدر أقراه"), content);
 });

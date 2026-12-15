@@ -21,8 +21,16 @@ import {
   type DocumentPartAnswer,
 } from "./document_parts.ts";
 
-/** The most one document may be split into. A 500-page book is not a chat turn's worth of parts. */
-export const MAX_DOCUMENT_PARTS = 80;
+/**
+ * The most one document may be split into.
+ *
+ * A safety net, not a restriction: it exists so one file cannot fill the database, and it is sized
+ * so that no real book ever touches it. A thousand-page Arabic book is about 1,800,000 characters,
+ * which is 1,500 parts at the size below; this sits above that with room to spare. A file that does
+ * exceed it is never silently cut - the store says it was cut, and the opening line tells him the
+ * file is bigger than she can read whole.
+ */
+export const MAX_DOCUMENT_PARTS = 2000;
 /** The most text one part carries. It is what a turn pays for when the part is carried. */
 export const DOCUMENT_PART_CHARS = 1200;
 
@@ -34,6 +42,77 @@ const DOCUMENT_ID = /solina-doc:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}
 export function documentEnvelope(name: string, text: string): string {
   const safeName = String(name ?? "ملف").replace(/"/gu, " ");
   return `<<solina-file name="${safeName}">>\n${String(text ?? "").trim()}\n${CLOSE}`;
+}
+
+/**
+ * A PostgREST client for the two tables a kept document lives in, for callers that are not the router.
+ *
+ * The channel has the service key and no supabase client; the router has both. This is the smallest
+ * thing that lets the channel keep a file for a later job with the same `storeDocument` the router
+ * uses, so there is one writer and one shape, not two.
+ */
+export function documentRest(
+  base: string,
+  serviceKey: string,
+  fetchImpl: (url: string, init?: RequestInit) => Promise<Response>,
+): any {
+  const headers = {
+    apikey: serviceKey,
+    Authorization: `Bearer ${serviceKey}`,
+    "Content-Type": "application/json",
+  };
+  const table = (name: string) => {
+    let method = "GET";
+    let body: unknown = null;
+    let query = "";
+    let single = false;
+    const send = async () => {
+      const response = await fetchImpl(`${base.replace(/\/+$/, "")}/rest/v1/${name}${query}`, {
+        method,
+        headers: {
+          ...headers,
+          ...(method === "POST" ? { Prefer: "return=representation" } : {}),
+        },
+        ...(body === null ? {} : { body: JSON.stringify(body) }),
+      });
+      if (!response.ok) {
+        const reason = await response.text().catch(() => "");
+        return { data: null, error: { message: `${response.status} ${reason}`.trim() } };
+      }
+      const text = await response.text().catch(() => "");
+      const parsed = text ? JSON.parse(text) : null;
+      if (Array.isArray(parsed)) return { data: single ? parsed[0] ?? null : parsed, error: null };
+      return { data: parsed, error: null };
+    };
+    const chain = {
+      insert(rows: unknown) {
+        method = "POST";
+        body = rows;
+        return chain;
+      },
+      delete() {
+        method = "DELETE";
+        return chain;
+      },
+      select() {
+        query = `${query}${query ? "&" : "?"}select=*`;
+        return chain;
+      },
+      eq(column: string, value: string) {
+        query = `${query}${query ? "&" : "?"}${column}=eq.${encodeURIComponent(value)}`;
+        return chain;
+      },
+      single() {
+        single = true;
+        return send();
+      },
+      then(resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) {
+        return send().then(resolve, reject);
+      },
+    };
+    return chain;
+  };
+  return { from: table };
 }
 
 /**
@@ -51,6 +130,68 @@ export function documentFactLine(name: string, reason?: string | null): string {
     ? "الملف فاضي"
     : "مفيش كلام اتقرأ منه";
   return `[ملف: ${String(name ?? "ملف").trim() || "ملف"} — اتقرأ 0 حرف، ${why}]`;
+}
+
+/**
+ * What the model is given about a file on the turn it arrives.
+ *
+ * Not the file. Its name, how big it is, three short samples - one from near the start, one from the
+ * middle, one from near the end - and the handle a later job uses to read the whole thing. The front
+ * of a book is a title page and an introduction, so three lines from the front say nothing about what
+ * the book is; three lines from across it do. A file arriving is not a request to read all of it.
+ */
+export function documentOpeningLine(input: {
+  name: string;
+  chars: number;
+  text: string;
+  pages?: number | null;
+  documentId?: string | null;
+  /** True when only the front of the file was kept, so the facts say so instead of pretending. */
+  truncated?: boolean;
+}): string {
+  const name = String(input.name ?? "ملف").trim() || "ملف";
+  // A PDF has pages and a text file does not. Saying "0 صفحة" for a text file would be a small lie,
+  // so the count is left out when there is none, and the characters carry the size instead.
+  const size = input.pages && input.pages > 0
+    ? `${input.pages} صفحة — ${input.chars} حرف`
+    : `${input.chars} حرف`;
+  const handle = input.documentId ? ` — solina-doc:${input.documentId}` : "";
+  // A file too long to keep whole is a fact she needs, so she can say it rather than summarise the
+  // front and call it the book.
+  const cut = input.truncated ? " — الملف أطول من اللي أقدر أقراه كله، فالمتاح منه الجزء الأول بس" : "";
+  const samples = sampleLines(input.text);
+  const shown = samples.length > 0
+    ? `\n[من الأول: ${samples[0]}]\n[من النص: ${samples[1] ?? samples[0]}]\n[من الآخر: ${samples[2] ?? samples[0]}]`
+    : "";
+  return `[ملف: ${name} — ${size}${handle}${cut}]${shown}`;
+}
+
+/** The most one sample may say. Three samples are a sense of the book, not a page of it. */
+export const SAMPLE_CHARS = 90;
+
+/**
+ * Three lines from across the file: near the start, near the middle, near the end.
+ *
+ * Short lines are skipped - a page number or a heading says nothing about the content - and the same
+ * line is never shown twice, so a one-page file gives one sample rather than three copies of it.
+ */
+export function sampleLines(text: string): string[] {
+  const all = String(text ?? "")
+    .split(/\r?\n/u)
+    .map((line) => line.replace(/\[صفحة \d+\]/gu, "").trim())
+    .filter((line) => line.length > 0);
+  // A page number or a heading says nothing about the content, so very short lines are skipped - but
+  // a file of short lines still gets its samples rather than none.
+  const long = all.filter((line) => line.length >= 8);
+  const lines = long.length > 0 ? long : all;
+  if (lines.length === 0) return [];
+  const at = (fraction: number) => lines[Math.min(lines.length - 1, Math.max(0, Math.round((lines.length - 1) * fraction)))];
+  const picked: string[] = [];
+  for (const candidate of [at(0.05), at(0.5), at(0.92)]) {
+    const short = candidate.length <= SAMPLE_CHARS ? candidate : `${candidate.slice(0, SAMPLE_CHARS)}…`;
+    if (!picked.includes(short)) picked.push(short);
+  }
+  return picked;
 }
 
 export interface ReadEnvelope {
@@ -116,6 +257,8 @@ export interface StoredDocument {
   name: string;
   parts: number;
   chars: number;
+  /** True when the file was longer than the cap: what was kept is the front of it, not all of it. */
+  truncated?: boolean;
   /** The part labels, so the reference line can index the file without reading it back. */
   labels: string[];
 }
@@ -129,7 +272,9 @@ export interface StoredDocument {
 export async function storeDocument(supabase: any, input: StoreDocumentInput): Promise<StoredDocument | null> {
   const text = String(input.text ?? "").trim();
   if (!text || !input.userId) return null;
-  const parts = splitDocumentParts(text, { maxChars: DOCUMENT_PART_CHARS }).slice(0, MAX_DOCUMENT_PARTS);
+  const split = splitDocumentParts(text, { maxChars: DOCUMENT_PART_CHARS });
+  const parts = split.slice(0, MAX_DOCUMENT_PARTS);
+  const truncated = split.length > MAX_DOCUMENT_PARTS;
   if (parts.length === 0) return null;
   const { data, error } = await supabase
     .from("reference_documents")
@@ -158,7 +303,14 @@ export async function storeDocument(supabase: any, input: StoreDocumentInput): P
     await supabase.from("reference_documents").delete().eq("id", id);
     return null;
   }
-  return { id, name: input.name, parts: parts.length, chars: text.length, labels: parts.map((part) => part.label) };
+  return {
+    id,
+    name: input.name,
+    parts: parts.length,
+    chars: text.length,
+    labels: parts.map((part) => part.label),
+    truncated,
+  };
 }
 
 /** A stored document's parts, in reading order, or an empty list when it is not this account's. */

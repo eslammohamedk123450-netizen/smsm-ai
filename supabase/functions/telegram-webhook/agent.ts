@@ -94,6 +94,14 @@ export type AgentMedia =
     text: string;
     /** Why there is no text, when there is none: the reader's own verdict, never a sentence. */
     reason?: string | null;
+    /** Where the whole file is kept, so a later job can read it. Null when it was not kept. */
+    documentId?: string | null;
+    /** The file's size on the wire, which is a fact about the file and not about its text. */
+    bytes?: number | null;
+    /** Pages, when the format has them. Null for a text file, which has none to count. */
+    pages?: number | null;
+    /** True when only the front of the file was kept, so the model can say so. */
+    truncated?: boolean;
   };
 
 export interface AgentInput {

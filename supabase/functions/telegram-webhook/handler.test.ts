@@ -168,6 +168,21 @@ function makeHarness(options: {
         }),
       );
     }
+    if (url.includes("/rest/v1/reference_documents")) {
+      // The document store, as the router writes it: one row, then its parts.
+      if (String(init?.method ?? "GET").toUpperCase() === "POST") {
+        return Promise.resolve(
+          new Response(JSON.stringify([{ id: "doc-1" }]), {
+            status: 201,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+    }
+    if (url.includes("/rest/v1/reference_document_parts")) {
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 201 }));
+    }
     if (url.includes("/rest/v1/ai_providers?")) {
       return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
     }
@@ -797,7 +812,9 @@ Deno.test("a text document is read and answered on the direct path, with the rou
   await harness.completeLink(GOOD_TOKEN, secret);
   harness.telegram.downloads.set(
     "file-2",
-    new TextEncoder().encode("سطر أول\nسطر تاني"),
+    new TextEncoder().encode(
+      Array.from({ length: 12 }, (_, i) => `سطر رقم ${i + 1} فيه كلام عن الشغل`).join("\n"),
+    ),
   );
 
   await harness.webhook(telegramUpdate({
@@ -823,9 +840,19 @@ Deno.test("a text document is read and answered on the direct path, with the rou
   assertEquals(messages[0].content, MINIMAL_CHAT_PERSONA);
   const sent = messages.at(-1)!.content;
   assert(typeof sent === "string", "a file turn sends one string, like the router path reads");
-  // The same envelope the router is handed, so a file read on either path reads the same thing.
-  assertIncludes(sent, '<<solina-file name="notes.md">>');
-  assertIncludes(sent, "سطر تاني");
+  // A file arriving is not a request to read it: she gets its name, its size and its opening lines.
+  assertIncludes(sent, "notes.md");
+  // Three samples from across the file: near the start, the middle, near the end.
+  assertIncludes(sent, "[من الأول: سطر رقم 2 ");
+  assertIncludes(sent, "[من النص: سطر رقم 7 ");
+  assertIncludes(sent, "[من الآخر: سطر رقم 11 ");
+  // Not the file itself.
+  assertNotIncludes(sent, "سطر رقم 12 ");
+  // A text file has no pages, so the line does not claim any.
+  assertNotIncludes(sent, "صفحة");
+  assertNotIncludes(sent, "<<solina-file");
+  // And the whole of it is kept under a handle a later job can read.
+  assertIncludes(sent, "solina-doc:doc-1");
   assertIncludes(harness.telegram.lastText, "ده ردها المباشر");
   // The thread keeps the file he sent, not the phrase handed to the model.
   assertEquals(await harness.storedUserMessages(), ["[ملف: notes.md]"]);

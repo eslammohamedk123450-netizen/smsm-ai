@@ -5,6 +5,9 @@ import { claimAgentTasks, finishAgentTask } from "../_shared/agent_task_queue.ts
 import { readBrainTaskPayload } from "../_shared/brain_task_payload.ts";
 import { settleTerminalAgentTaskUsage, type AgentSettlementClient, type TerminalAgentTaskStatus } from "../_shared/agent_usage_settlement.ts";
 import { runChatWorkJob, speakUnspokenFailures } from "../_shared/chat_work_job.ts";
+import { documentIdForConversation, providerComplete, runDocumentSummaryJob } from "../_shared/document_summary_job.ts";
+import { deliverWorkAnswer, type ChatWorkClient } from "../_shared/chat_work.ts";
+import { deliverMessage } from "../_shared/telegram_delivery.ts";
 
 declare const EdgeRuntime: {
   waitUntil(promise: Promise<unknown>): void;
@@ -61,7 +64,63 @@ async function processOne(url: string, serviceKey: string, userId: string, userJ
   const job = jobs[0];
   chatJobId = job.id;
 
+  // The second half of a file turn: he chose "summarise it", and this reads the parts the store kept
+  // and walks them. Same queue, same claim, same once-only delivery as the chat work.
+  const runDocumentSummary = async (payload: Record<string, unknown>, documentId: string | null) => {
+    const conversationId = typeof payload.conversation_id === "string" ? payload.conversation_id : null;
+    const botToken = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? null;
+    const log = (event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "agent-task-worker", ...event }));
+    await runDocumentSummaryJob({
+      client: admin,
+      complete: await providerComplete({
+        supabaseUrl: url,
+        serviceRoleKey: serviceKey,
+        providerId: 9,
+        model: "gpt-6-luna",
+        fetchImpl: fetch,
+      }),
+      finish: async (input) =>
+        await finishAndSettle(admin, job.id, workerId, userId, null, input.status, input),
+      saveProgress: async (progress) => {
+        await admin
+          .from("agent_task_jobs")
+          .update({ payload: { ...payload, progress } })
+          .eq("id", job.id);
+      },
+      deliver: async (text) =>
+        await deliverWorkAnswer(
+          {
+            client: admin as unknown as ChatWorkClient,
+            send: async ({ userId: owner, text: body }) =>
+              await deliverMessage(
+                { supabase: admin as never, botToken, fetchImpl: fetch },
+                { userId: owner, text: body },
+              ),
+            log,
+          },
+          { userId: job.user_id, conversationId, jobId: job.id, text },
+        ),
+      log,
+    }, {
+      id: job.id,
+      user_id: job.user_id,
+      job_type: job.job_type,
+      payload: { ...payload, document_id: documentId },
+      attempt_count: job.attempt_count,
+    });
+  };
+
   if (job.job_type === "chat_work") {
+    // The work block opened work, and the handle in the conversation says which kind: a file he sent
+    // is summarised part by part, and everything else is the generic work. No second decision-maker:
+    // the model decided to work, and the file decides the shape of the work.
+    const payload = (job.payload ?? {}) as Record<string, unknown>;
+    const conversationId = typeof payload.conversation_id === "string" ? payload.conversation_id : null;
+    const documentId = await documentIdForConversation(admin, conversationId ?? "");
+    if (documentId) {
+      await runDocumentSummary(payload, documentId);
+      return;
+    }
     await runChatWorkJob(chatWorkDeps, {
       id: job.id,
       user_id: job.user_id,
@@ -69,6 +128,13 @@ async function processOne(url: string, serviceKey: string, userId: string, userJ
       payload: (job.payload ?? null) as Record<string, unknown> | null,
       attempt_count: job.attempt_count,
     });
+    return;
+  }
+
+  if (job.job_type === "document_summary") {
+    const payload = (job.payload ?? {}) as Record<string, unknown>;
+    const documentId = typeof payload.document_id === "string" ? payload.document_id : null;
+    await runDocumentSummary(payload, documentId);
     return;
   }
 

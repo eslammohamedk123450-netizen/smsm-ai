@@ -20,7 +20,7 @@
 import type { AgentAnswer, AgentDeps, AgentInput } from "./agent.ts";
 import type { FetchLike } from "./telegram_api.ts";
 import { fingerprintAiRequest } from "../_shared/ai_request_idempotency.ts";
-import { documentEnvelope, documentFactLine } from "../_shared/document_store.ts";
+import { documentFactLine, documentOpeningLine } from "../_shared/document_store.ts";
 import { keepAlive, memoryBlockForTurn, memoryStore, rememberThisTurn } from "./minimal_memory.ts";
 import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
 import { carriesLink, firstLink, pageNote, type PageReading } from "./link_turn.ts";
@@ -165,9 +165,18 @@ export function userContentFor(input: AgentInput): string | MinimalChatPart[] {
   if (input.media?.kind === "document") {
     const text = input.media.text.trim();
     if (text) {
-      // The same envelope the router path is given, so a file read on either path reads the same thing.
-      const body = documentEnvelope(input.media.name, input.media.text);
-      return words ? `${words}\n\n${body}` : body;
+      // A file arriving is not a request to read it. She is given its name, its size and its opening
+      // lines, so she can say what it is and offer what to do with it, and he decides. The whole text
+      // is kept under the handle in the same line, for the job that runs once he has chosen.
+      const opening = documentOpeningLine({
+        name: input.media.name,
+        chars: text.length,
+        text,
+        pages: input.media.pages ?? null,
+        documentId: input.media.documentId ?? null,
+        truncated: input.media.truncated === true,
+      });
+      return words ? `${words}\n\n${opening}` : opening;
     }
     // No text came out of it. She is given the facts and speaks for herself: the file's name, that
     // nothing was read from it, and the reader's verdict. No sentence of ours is written for her.
