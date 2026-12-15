@@ -114,10 +114,13 @@ Deno.test("the measured reply comes back as the answer, marked minimal", async (
     input(),
   );
   assertEquals(answer, {
-    ok: true,
-    text: "مسا النور يا حبي، نورت.",
-    model: MINIMAL_CHAT_MODEL,
-    minimal: true,
+    kind: "answered",
+    answer: {
+      ok: true,
+      text: "مسا النور يا حبي، نورت.",
+      model: MINIMAL_CHAT_MODEL,
+      minimal: true,
+    },
   });
 });
 
@@ -126,19 +129,20 @@ Deno.test("no key means the router runs instead", async () => {
     deps([new Response(JSON.stringify([{ configured: true, key_id: null, api_key: null }]), { status: 200 })]),
     input(),
   );
-  assertEquals(answer, null);
+  assertEquals(answer, { kind: "not_applicable" });
 });
 
-Deno.test("a provider refusal means the router runs instead", async () => {
+Deno.test("a provider refusal is a failure the turn owns, not a handover", async () => {
   const answer = await askMinimalChat(
     deps([
       new Response(JSON.stringify([{ configured: true, key_id: "k", api_key: "sk-test" }]), { status: 200 }),
       new Response(JSON.stringify([{ base_url: "https://tokenharbor.ai/v1" }]), { status: 200 }),
       new Response("{\"error\":\"boom\"}", { status: 500 }),
+      new Response("{}", { status: 200 }),
     ]),
     input(),
   );
-  assertEquals(answer, null);
+  assertEquals(answer, { kind: "failed", reason: "provider_http_500" });
 });
 
 Deno.test("the turn is recorded before the answer is handed back", async () => {
@@ -159,7 +163,7 @@ Deno.test("the turn is recorded before the answer is handed back", async () => {
     return Promise.resolve(scripted[index++] ?? new Response("{}", { status: 200 }));
   };
   const answer = await askMinimalChat(d, input());
-  assert(answer && answer.ok);
+  assert(answer.kind === "answered");
   const joined = calls.join("\n");
   assert(joined.includes("suly_claim_ai_request"), "claim");
   assert(joined.includes("/rest/v1/suly_messages"), "her message row");
@@ -186,7 +190,7 @@ Deno.test("a failed direct call records why, and hands over to the router", asyn
     return Promise.resolve(scripted[index++] ?? new Response("{}", { status: 200 }));
   };
   const answer = await askMinimalChat(d, input());
-  assertEquals(answer, null);
+  assertEquals(answer.kind, "failed");
   const attempt = calls.find((call) => call.includes("record_ai_model_attempt")) ?? "";
   assert(attempt.includes("provider_http_429"), attempt);
   assert(!calls.some((call) => call.includes("suly_claim_ai_request")), "no request row for a turn that did not answer");
@@ -204,6 +208,6 @@ Deno.test("a turn that is not plain chat never calls the provider", async () => 
     return Promise.resolve(new Response("{}", { status: 500 }));
   };
   const answer = await askMinimalChat(d, input({ message: "ابعت ايميل لأحمد" }));
-  assertEquals(answer, null);
+  assertEquals(answer, { kind: "not_applicable" });
   assertEquals(calls, 0);
 });

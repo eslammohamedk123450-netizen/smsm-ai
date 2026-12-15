@@ -52,6 +52,13 @@ const MINIMAL_CHAT_MAX_TOKENS = 2048;
  * 11.5 s attempt plus the router's 12 s made a two-word message take 24 s.
  */
 export const MINIMAL_CHAT_TIMEOUT_MS = 4500;
+
+/**
+ * What he reads when the direct call does not answer. He decided on 15 Dec that a plain chat
+ * turn takes this path or says so - never a quiet handover to the router, which gave him 24
+ * seconds and a different voice on a two-word message.
+ */
+export const MINIMAL_CHAT_FAILURE_SENTENCE = "مش قادرة أرد دلوقتي.";
 const DEFAULT_ENDPOINT = "https://tokenharbor.ai/v1/chat/completions";
 
 /** How much of the conversation travels. The lane measured one turn at a time; this keeps continuity without a prompt that grows into the router's problem. */
@@ -308,14 +315,27 @@ async function recordAttempt(
  * exactly as before, so a provider outage, a missing key or a slow answer costs nothing
  * but the seconds already spent.
  */
+/**
+ * What the direct path did with this turn.
+ *
+ * `not_applicable` is the only outcome that may fall through to the router, and it means the
+ * turn never reached the provider: not a plain chat message, no key to call with, or no
+ * service credentials. `failed` means the turn was ours and the call did not answer - that one
+ * is said out loud, because handing it to the router gave him 24 seconds and a different voice.
+ */
+export type MinimalChatOutcome =
+  | { kind: "answered"; answer: AgentAnswer }
+  | { kind: "failed"; reason: string }
+  | { kind: "not_applicable" };
+
 export async function askMinimalChat(
   deps: AgentDeps,
   input: AgentInput,
-): Promise<AgentAnswer | null> {
-  if (!isPlainChat(input)) return null;
+): Promise<MinimalChatOutcome> {
+  if (!isPlainChat(input)) return { kind: "not_applicable" };
   const fetchImpl = deps.fetchImpl ?? ((url: string, init?: RequestInit) => fetch(url, init));
   const resolved = await resolveKey(deps, fetchImpl);
-  if (!resolved) return null;
+  if (!resolved) return { kind: "not_applicable" };
   const rest: RestContext = {
     base: deps.config.supabaseUrl,
     service: deps.config.serviceRoleKey,
@@ -340,7 +360,7 @@ export async function askMinimalChat(
       const body = await response.text().catch(() => "");
       await recordAttempt(rest, input, "error", durationMs, `provider_http_${response.status}`, body)
         .catch(() => {});
-      return null;
+      return { kind: "failed", reason: `provider_http_${response.status}` };
     }
     const payload = (await response.json()) as {
       choices?: { message?: { content?: unknown } }[];
@@ -349,19 +369,19 @@ export async function askMinimalChat(
     if (typeof content !== "string" || content.trim().length === 0) {
       await recordAttempt(rest, input, "error", durationMs, "empty_response", "the provider returned no text")
         .catch(() => {});
-      return null;
+      return { kind: "failed", reason: "empty_response" };
     }
     const text = content.trim();
     await recordAttempt(rest, input, "success", durationMs, null, null).catch(() => {});
     // The trace goes in before the answer goes out, so a delivered reply is always a recorded one.
     await persistTurn(rest, input, text, durationMs).catch(() => {});
-    return { ok: true, text, model: MINIMAL_CHAT_MODEL, minimal: true };
+    return { kind: "answered", answer: { ok: true, text, model: MINIMAL_CHAT_MODEL, minimal: true } };
   } catch (error) {
     const durationMs = Date.now() - started;
     const reason = error instanceof Error ? error.message : String(error);
     const code = /abort/i.test(reason) ? "model_timeout" : "provider_unreachable";
     await recordAttempt(rest, input, "error", durationMs, code, reason).catch(() => {});
-    return null;
+    return { kind: "failed", reason: code };
   } finally {
     clearTimeout(timer);
   }

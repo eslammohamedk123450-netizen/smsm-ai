@@ -13,7 +13,7 @@ import type { ChannelConfig } from "./config.ts";
 import type { SessionProvider } from "./session.ts";
 import type { ChatMessageRow } from "./store.ts";
 import type { FetchLike } from "./telegram_api.ts";
-import { askMinimalChat } from "./minimal_chat.ts";
+import { askMinimalChat, isPlainChat, MINIMAL_CHAT_FAILURE_SENTENCE } from "./minimal_chat.ts";
 
 export type AgentFailureCode =
   | "auth"
@@ -138,6 +138,18 @@ function readConnectorStatus(payload: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
+/** The honest failure a plain chat turn ends in when the direct call does not answer. */
+export function minimalChatFailure(): AgentAnswer {
+  return {
+    ok: false,
+    code: "model",
+    routerCode: "minimal_chat_failed",
+    sentence: MINIMAL_CHAT_FAILURE_SENTENCE,
+    detail: "the direct chat call did not answer",
+    retryable: true,
+  };
+}
+
 export function requestIdFor(userMessageId: string | null): string {
   return userMessageId && UUID_PATTERN.test(userMessageId)
     ? userMessageId
@@ -226,7 +238,11 @@ export async function askAgent(
   // below runs. Null means the turn was not plain chat, or that call failed: both leave this
   // function doing exactly what it did before.
   const minimal = await askMinimalChat(deps, input);
-  if (minimal) return minimal;
+  if (minimal.kind === "answered") return minimal.answer;
+  // His decision on 15 Dec: once the turn is the direct path's, it is the only path. A failure
+  // is said out loud rather than handed to the router, which answered a two-word message in 24
+  // seconds and in a different voice. A turn that never reached the provider falls through.
+  if (minimal.kind === "failed") return minimalChatFailure();
   const fetchImpl = deps.fetchImpl ??
     ((url: string, init?: RequestInit) => fetch(url, init));
   let session;
@@ -366,10 +382,11 @@ export async function askAgentStream(
   // before the stream is opened. Null means it did not apply or did not answer, and the
   // stream below then runs exactly as it did before.
   const minimal = await askMinimalChat(deps, input);
-  if (minimal && minimal.ok) {
-    handlers.onText?.(minimal.text);
-    return minimal;
+  if (minimal.kind === "answered") {
+    handlers.onText?.(minimal.answer.ok ? minimal.answer.text : "");
+    return minimal.answer;
   }
+  if (minimal.kind === "failed") return minimalChatFailure();
   const fetchImpl = deps.fetchImpl ??
     ((url: string, init?: RequestInit) => fetch(url, init));
   let session;
