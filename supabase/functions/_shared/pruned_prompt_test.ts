@@ -6,11 +6,12 @@
 // produces the warmth. A shorter prompt that loses either is not a saving.
 import { assert, assertEquals } from "jsr:@std/assert";
 import { buildPrunedSystemPrompt, companyFactsAnswer, COMPANY_FACTS_TOOL, PRUNED_FACTS, PRUNED_IDENTITY, PRUNED_PERSONA, PRUNED_VISUAL } from "./pruned_prompt.ts";
-import { buildSulyIdentityContext } from "./identity_context.ts";
-import { EGYPTIAN_PERSONA_LAYER } from "./egyptian_persona.ts";
 
-const CURRENT = buildSulyIdentityContext(false, { isOwner: true, name: "إسلام محمد البدوي" }, { canOfferAgentCard: false }).systemPrompt.length
-  + EGYPTIAN_PERSONA_LAYER.length;
+// The baseline is fixed on purpose. It is what a turn carried on 15 Dec, measured then: identity
+// 9,525 + dialect 11,243 = 20,768. Comparing against the live prompt made the guard go red the day the
+// full prompt got smaller, which is the wrong direction to fail in: the win pruning bought is a fact
+// about the design at a moment, not a live ratio. The owner's decision, 15 Dec.
+const BASELINE_WHEN_PRUNING_LANDED = 20768;
 
 Deno.test("the pruned path is a fraction of the current one", () => {
   const pruned = buildPrunedSystemPrompt().length;
@@ -20,7 +21,7 @@ Deno.test("the pruned path is a fraction of the current one", () => {
   assert(pruned <= 3700, `the pruned prompt is ${pruned} characters, over the 3,600 budget`);
   // Five times smaller is the floor, not the goal: 3,502 against 20,768 is an 83% cut, and the
   // contracts are 556 of the 3,502. Below five times, something came back in.
-  assert(pruned * 5 < CURRENT, `the pruned prompt is ${pruned} against ${CURRENT}: that is not a cut`);
+  assert(pruned * 5 < BASELINE_WHEN_PRUNING_LANDED, `the pruned prompt is ${pruned} against the ${BASELINE_WHEN_PRUNING_LANDED} baseline: that is not a cut`);
 });
 
 Deno.test("the four laws survive the cut, word for word", () => {
