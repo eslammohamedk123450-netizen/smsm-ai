@@ -1212,7 +1212,15 @@ export async function askMinimalChat(
           .catch(() => {});
         return { kind: "failed", reason: "empty_response" };
       }
-      await recordAttempt(rest, input, "success", result.durationMs, null, null, step).catch(() => {});
+      // The provider's own count travels with the answer and used to be dropped right here: the call
+      // parsed prompt_tokens and completion_tokens and the row was written without them, so every
+      // direct_path row was a call that cost money with no cost on it. The reply is the call he pays
+      // for on every message, so this is the counter, not a detail.
+      await recordAttempt(rest, input, "success", result.durationMs, null, null, step, {
+        providerId: step.providerId,
+        promptTokens: result.promptTokens,
+        completionTokens: result.completionTokens,
+      }).catch(() => {});
       // The trace goes in before the answer goes out, so a delivered reply is always recorded.
       await persistTurn(rest, input, spoken, result.durationMs, pageMeta).catch(() => {});
       // What this turn taught the account, written after the answer exists and after it is delivered.

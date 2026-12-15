@@ -494,3 +494,41 @@ Deno.test("the classifier's own decision is untouched: a TOOL turn still leaves 
   assertEquals(answer, { kind: "not_applicable" });
   assertEquals(orders.length, 0);
 });
+
+
+Deno.test("the reply's own token count is written down, not parsed and dropped", async () => {
+  // The reply is the call he pays for on every message, and its usage was parsed by the provider call
+  // and then never passed to the record: every direct_path row was a call that cost money with no
+  // count on it, while the judgement side call recorded its tokens. This asserts the number reaches
+  // the row.
+  const calls: string[] = [];
+  const d = deps([]);
+  let index = 0;
+  const scripted = [
+    new Response(JSON.stringify([{ configured: true, key_id: "k", api_key: "sk-test" }]), { status: 200 }),
+    new Response(JSON.stringify([{ base_url: "https://tokenharbor.ai/v1" }]), { status: 200 }),
+    new Response(
+      JSON.stringify({
+        choices: [{ message: { content: "مسا النور يا حبي، نورت." } }],
+        usage: { prompt_tokens: 1615, completion_tokens: 12 },
+      }),
+      { status: 200 },
+    ),
+    new Response("{}", { status: 200 }),
+    new Response("{}", { status: 201 }),
+    new Response("{}", { status: 200 }),
+    new Response("{}", { status: 201 }),
+  ];
+  (d as { fetchImpl: (url: string, init?: RequestInit) => Promise<Response> }).fetchImpl = withClassifier((
+    url: string,
+    init?: RequestInit,
+  ) => {
+    calls.push(`${url} ${init?.body ?? ""}`);
+    return Promise.resolve(scripted[index++] ?? new Response("{}", { status: 200 }));
+  });
+  const answer = await askMinimalChat(d, input());
+  assert(answer.kind === "answered", JSON.stringify(answer));
+  const attempt = calls.find((call) => call.includes("record_ai_model_attempt")) ?? "";
+  assert(attempt.includes('"p_prompt_tokens":1615'), attempt);
+  assert(attempt.includes('"p_completion_tokens":12'), attempt);
+});
