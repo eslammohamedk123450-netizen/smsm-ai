@@ -184,6 +184,14 @@ export interface AgentDeps {
   fetchImpl?: FetchLike;
   timeoutMs?: number;
   now?: () => number;
+  /**
+   * The account's zone, when the caller knows it.
+   *
+   * The loop is handed the date of the turn, and a date is only a date in a zone: 22:30 UTC is
+   * already the next day in Cairo. A caller that does not name one gets the product default rather
+   * than a guess about where he is.
+   */
+  timezone?: string;
 }
 
 const UUID_PATTERN =

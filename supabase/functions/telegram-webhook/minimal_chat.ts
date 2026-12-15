@@ -26,6 +26,7 @@ import { enqueueMemoryJudgement, finishMemoryWrite, keepAlive, memoryBlockForTur
 import { stampTurnMemory } from "../_shared/memory_stamp.ts";
 import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
 import { carriesLink, firstLink, pageNote, type PageReading } from "./link_turn.ts";
+import { currentDateLine } from "../_shared/current_date.ts";
 import {
   chatWorkEnabled,
   readWorkBlock,
@@ -1213,7 +1214,12 @@ export async function askMinimalChat(
         heartbeat: options.heartbeat,
       },
       {
-        systemPrompt: String(body.messages[0]?.content ?? MINIMAL_CHAT_PERSONA),
+        // The loop is the only path that searches, so it is the only path that needs the date, and
+        // it gets it here: the caller knows the account's zone and the clock at the moment of the
+        // turn. The plain reply above is untouched - his chat answers exactly as it did.
+        systemPrompt: `${String(body.messages[0]?.content ?? MINIMAL_CHAT_PERSONA)}\n\n${
+          currentDateLine(new Date(deps.now?.() ?? Date.now()), deps.timezone)
+        }`,
         context: {
           userId: input.userId,
           conversationId: input.conversationId,

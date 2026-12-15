@@ -215,3 +215,46 @@ Deno.test("a tool that does not exist is a sentence, never a claimed success", a
   assertEquals(h.calls.filter((call) => call.url.includes("mail")).length, 0);
   });
 });
+
+Deno.test("the loop is told today's date, so a search is anchored to a real day", async () => {
+  await withLoop(async () => {
+  // The defect this exists for, measured live on 15 December 2026: with no date in the prompt the
+  // model searched "AI news Egypt today June 2025", and her honest answer was that the dates in the
+  // results were muddled. She was right; the prompt was wrong.
+  const h = harness([FINAL_TEXT]);
+  (h.deps as unknown as { now: () => number }).now = () => Date.UTC(2026, 11, 15, 20, 53);
+
+  await askMinimalChat(h.deps, input({ message: "دور على آخر أخبار الذكاء الاصطناعي في مصر النهارده" }), {
+    surface: "telegram",
+  });
+
+  const system = h.model()[0]?.body ?? "";
+  assert(system.includes("2026-12-15"), `the loop's system prompt carries no real date: ${system.slice(0, 400)}`);
+  assert(system.includes("15 ديسمبر 2026"), "the loop's system prompt is missing the Arabic date");
+  assert(system.includes("15 December 2026"), "the loop's system prompt is missing the date a query can use");
+  assert(!system.includes("2025"), "the loop's system prompt still carries a stale year");
+  });
+});
+
+Deno.test("a plain chat turn is untouched: the date rides the loop, not the reply", async () => {
+  // The owner's rule: nothing may change the shape of a plain chat answer. With the loop off this
+  // turn never reaches the date line, and the body is the one it always was.
+  const h = harness([FINAL_TEXT]);
+  // The harness classifier always says TOOL; a plain turn needs the other verdict, or it is a loop
+  // turn wearing a chat message.
+  const original = (h.deps as unknown as { fetchImpl: (u: string, i?: RequestInit) => Promise<Response> }).fetchImpl;
+  (h.deps as unknown as { fetchImpl: unknown }).fetchImpl = (url: string, init?: RequestInit) => {
+    if (url.includes("tokenharbor.ai") && /"max_tokens":4/.test(String(init?.body ?? ""))) {
+      return Promise.resolve(new Response(
+        JSON.stringify({ choices: [{ message: { content: "CHAT" }, finish_reason: "stop" }] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ));
+    }
+    return original(url, init);
+  };
+  const outcome = await askMinimalChat(h.deps, input({ message: "إزيك" }), { surface: "telegram" });
+  assert(outcome.kind === "answered", `the turn ended as ${outcome.kind}`);
+  const first = h.model()[0]?.body ?? "";
+  assert(first.length > 0, "the plain turn made no direct call at all");
+  assert(!first.includes("التاريخ النهارده"), "the date line leaked into a plain chat turn");
+});
