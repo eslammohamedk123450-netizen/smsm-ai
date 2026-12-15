@@ -66,3 +66,60 @@ export function finalizeReply(text: string, ctx: ReplyContext = {}): string {
   );
   return guardLoadExcuse(stripForeignLinks(guarded, ctx.storageHosts ?? []));
 }
+
+/**
+ * The gate a streamed answer passes through, one sentence at a time.
+ *
+ * The JSON exit can finalise a whole answer because it has a whole answer. A token stream does not:
+ * by the time the text is complete the person has already read it, and the guard cannot un-send a
+ * chunk. So the opening is held until the first sentence is decidable, and from then on each sentence
+ * is finalised before it is released - which is the same unit every step in finalizeReply works on
+ * (serveAnswer drops a sentence, the attribution and identity guards drop a sentence, a greeting is
+ * replaced whole).
+ *
+ * A sentence that never ends cannot hold the stream forever, so past `maxHold` characters the buffer
+ * is released finalised. That cap is a safety net, not a budget.
+ */
+export interface SentenceGate {
+  /** Feed a delta. What comes back is what may be painted now, and may be empty. */
+  push(text: string): { emitText: string };
+  /** The stream is over: whatever is still held is finalised and returned. */
+  finish(): { emitText: string };
+}
+
+const SENTENCE_END = [".", "؟", "?", "!", "…", "\n"];
+
+export function createSentenceGate(ctx: ReplyContext = {}, options: { maxHold?: number } = {}): SentenceGate {
+  const maxHold = Math.max(80, Number(options.maxHold) || 400);
+  let buffer = "";
+  const finalise = (text: string) => (text ? finalizeReply(text, ctx) : "");
+  return {
+    push(text: string) {
+      if (!text) return { emitText: "" };
+      buffer += text;
+      let boundary = -1;
+      for (const mark of SENTENCE_END) boundary = Math.max(boundary, buffer.lastIndexOf(mark));
+      if (boundary >= 0) {
+        // The space after a full stop belongs to the sentence that ends there: a guard may trim the
+        // text it returns, and a stream that drops the space between two sentences reads as one run-on.
+        let gapEnd = boundary + 1;
+        while (gapEnd < buffer.length && /\s/.test(buffer[gapEnd])) gapEnd += 1;
+        const complete = buffer.slice(0, boundary + 1);
+        const gap = buffer.slice(boundary + 1, gapEnd);
+        buffer = buffer.slice(gapEnd);
+        return { emitText: `${finalise(complete)}${gap}` };
+      }
+      if (buffer.length >= maxHold) {
+        const held = buffer;
+        buffer = "";
+        return { emitText: finalise(held) };
+      }
+      return { emitText: "" };
+    },
+    finish() {
+      const held = buffer;
+      buffer = "";
+      return { emitText: finalise(held) };
+    },
+  };
+}

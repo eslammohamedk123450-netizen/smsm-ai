@@ -47,7 +47,7 @@ import { isVoiceTurn, voiceTurnInstruction } from "../_shared/voice_mode_prompt.
 import { dropRepeatedOffer } from "../_shared/next_step_offer.ts";
 import { READ_PATH_PROBE_SETTING, readPathProbeOn, readPathProbeRow } from "../_shared/read_path_probe.ts";
 import { guardLoadExcuse, stripControlBlocks } from "../_shared/plumbing.ts";
-import { finalizeReply } from "./reply_finalize.ts";
+import { createSentenceGate, finalizeReply } from "./reply_finalize.ts";
 
 // COLD START: MEASURED ON 13 DEC 2026. DO NOT TRY TO FIX THIS WITH A KEEP-WARM PING.
 //
@@ -6605,6 +6605,31 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // of it is ever painted: a fence and a raw JSON body on his screen is the defect this filter
         // exists to prevent.
         const workFilter = createWorkBlockFilter();
+        // The warmth guards cannot un-send a chunk, so the sentence gate holds the opening until the
+        // first sentence is decidable and finalises every sentence after it. Telegram is covered by
+        // the handler's own pass; the app reads this stream directly and had nothing behind it.
+        const warmthGate = createSentenceGate({ hisMessage: latestUserMessage });
+        const paint = (text: string) => {
+          const visible = workFilter.push(text);
+          if (!visible) return;
+          fullContent += visible;
+          emit({ chunk: visible, done: false });
+        };
+        const publish = (text: string) => {
+          const warmed = warmthGate.push(text);
+          if (warmed.emitText) paint(warmed.emitText);
+        };
+        const closeStream = () => {
+          // Whatever the gate still holds is finalised and released before the turn closes, so the last
+          // sentence is not lost and the stream ends with the words a JSON answer would carry.
+          const held = warmthGate.finish().emitText;
+          if (held) paint(held);
+          const workTail = workFilter.flush();
+          if (workTail) {
+            fullContent += workTail;
+            emit({ chunk: workTail, done: false });
+          }
+        };
         const appendRaw = (raw: string) => {
           if (!raw || outputGuard.reason) return;
           const clean = outputSanitizer.push(raw);
@@ -6613,9 +6638,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           // The opening of the answer waits just long enough to tell a refusal from an answer, so no
           // part of a canned refusal is ever painted on the screen before it can be caught.
           const gated = refusalGate.push(guarded.text);
-          const visible = workFilter.push(gated.emitText);
-          fullContent += visible;
-          if (visible) emit({ chunk: visible, done: false });
+          publish(gated.emitText);
           if (guarded.stopped) activeCandidate.controller.abort();
         };
         const consumeCandidate = async (candidate: ReadyCandidate) => {
@@ -6790,15 +6813,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             const cleanTail = outputSanitizer.finish();
             const sanitizedTail = outputGuard.push(cleanTail);
             const tailGate = refusalGate.push(sanitizedTail.text);
-            fullContent += tailGate.emitText;
-            if (tailGate.emitText) emit({ chunk: tailGate.emitText, done: false });
+            publish(tailGate.emitText);
             const finalOutput = outputGuard.finish();
             const finalGate = refusalGate.push(finalOutput.text);
-            fullContent += finalGate.emitText;
-            if (finalGate.emitText) emit({ chunk: finalGate.emitText, done: false });
+            publish(finalGate.emitText);
             const gateFlush = refusalGate.finish();
-            fullContent += gateFlush.emitText;
-            if (gateFlush.emitText) emit({ chunk: gateFlush.emitText, done: false });
+            publish(gateFlush.emitText);
             if (refusalGate.decision === "refusal") {
               // The model answered with a canned refusal. What he reads is settled here: warm and in
               // Egyptian when the turn was affection or play, one plain retry when it was an ordinary
@@ -6900,6 +6920,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             first_chunk_ms: firstClientChunkAt === null ? Date.now() - startedAt : firstClientChunkAt - startedAt,
             total_ms: Date.now() - startedAt,
           };
+          closeStream();
           await finishAiRequest(streamComplete ? "completed" : "failed", messageId, messageId ? null : fullContent, finalInfo, streamComplete ? null : "stream_incomplete");
           if (streamComplete && streamedWork?.order) await handOffReply(streamedWork.order);
           emit({ done: true, ...finalInfo });

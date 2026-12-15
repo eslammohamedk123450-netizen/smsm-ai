@@ -25,9 +25,13 @@ Deno.test("plain chat is offered the one door, and nothing else", async () => {
 Deno.test("the block is held back as it streams and read before the reply is stored", async () => {
   const index = await read("../index.ts");
   check(index.includes("const workFilter = createWorkBlockFilter();"), "the stream has no block filter");
-  check(index.includes("const visible = workFilter.push(gated.emitText);"), "the stream does not pass through the filter");
+  // The seam moved when the warmth gate was added: what the refusal gate releases now goes through
+  // warmthGate and then the block filter, inside one paint function. The property is unchanged - every
+  // chunk the stream paints passes the block filter, and what the turn keeps is the filtered text.
+  check(index.includes("publish(gated.emitText);"), "the stream does not pass through the gate seam");
+  check(index.includes("const visible = workFilter.push(text);"), "the stream does not pass through the filter");
   check(index.includes("fullContent += visible;"), "the filtered text is not what the turn keeps");
-  const flushAt = index.indexOf("fullContent += workFilter.flush();");
+  const flushAt = index.indexOf("const workTail = workFilter.flush();");
   const persistAt = index.indexOf("const messageId = await persistAssistant(supabase, conversationId, user.id, billingTaskId, activeCandidate, fullContent);");
   check(flushAt > 0, "the stream never flushes the filter");
   check(persistAt > flushAt, "the reply is stored before the block is removed from it");

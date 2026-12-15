@@ -11,7 +11,7 @@
  * the change is for.
  */
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { finalizeReply } from "./reply_finalize.ts";
+import { createSentenceGate, finalizeReply } from "./reply_finalize.ts";
 
 /** What he wrote, in the words he used. */
 const HIS_WORDS = "اصل المشروع واقف عند حتة معينة";
@@ -95,4 +95,52 @@ Deno.test("the router's exit is this function, and the guards are not also writt
   for (const guard of ["stripUnsolicitedIdentity(", "stripUnsupportedAttribution(", "keepGreetingWarm("]) {
     assertEquals(router.includes(guard), false, `${guard} is written out in index.ts as well as in the guard`);
   }
+});
+
+// ── the sentence gate: what a streamed answer is allowed to paint ─────────────
+
+Deno.test("the gate holds the opening until the first sentence is decidable", () => {
+  // His own exchange: the greeting he sent, and the reply that opens warm and then asks about work.
+  const gate = createSentenceGate({ hisMessage: "مساء الفل يا حبي", door: "app" });
+  assertEquals(gate.push("مساء الفل يا حبي، ").emitText, "", "half a sentence must not be painted");
+  const released = gate.push("نشتغل على إيه النهاردة؟").emitText;
+  // The whole reply is a greeting answered with a brief, so the warm line replaces it - and it is the
+  // first thing the screen sees, not the brief.
+  assertEquals(/نشتغل|نبدأ/.test(released), false, `a brief was painted: ${released}`);
+  assert(released.includes("حبي") || released.includes("مسا"), `the greeting is answered: ${released}`);
+});
+
+Deno.test("an ordinary streamed answer is released in sentences, and nothing is lost", () => {
+  const text = "المشروع واقف عند خطوة الاختبار. والخطوة اللي بعدها النشر. وبعدها نراجع الأرقام.";
+  const gate = createSentenceGate({ hisMessage: HIS_WORDS, door: "app" });
+  let painted = "";
+  for (const chunk of [text.slice(0, 12), text.slice(12, 40), text.slice(40)]) painted += gate.push(chunk).emitText;
+  painted += gate.finish().emitText;
+  assertEquals(painted, text, `the stream lost or reordered words: ${painted}`);
+});
+
+Deno.test("the last sentence is released when the stream ends", () => {
+  const gate = createSentenceGate({ hisMessage: HIS_WORDS, door: "app" });
+  assertEquals(gate.push("تمام، خلصنا").emitText, "", "an unfinished sentence waits");
+  assertEquals(gate.finish().emitText, "تمام، خلصنا", "the tail is released at the end");
+});
+
+Deno.test("a sentence that never ends is still released, finalised", () => {
+  const gate = createSentenceGate({ hisMessage: HIS_WORDS, door: "app" }, { maxHold: 80 });
+  const long = "كلمة ".repeat(60);
+  const released = gate.push(long).emitText;
+  assert(released.length > 0, "the cap must not hold a sentence forever");
+  assert(released.includes("كلمة"), `the held text was released whole: ${released}`);
+});
+
+Deno.test("the token stream paints through the gate, and closes it before the turn ends", async () => {
+  // The behaviour is measured on the gate above. This is the wiring, in the shape the repo's other
+  // router tests use, because the router cannot be started in a test. The token stream at the agent
+  // path is the surface the app reads directly, so a call site that moves is a guard that stops
+  // running without a single test going red.
+  const router = await Deno.readTextFile(new URL("./index.ts", import.meta.url));
+  assert(router.includes("createSentenceGate({ hisMessage: latestUserMessage })"), "the stream does not build the gate");
+  assert(router.includes("publish(gated.emitText)"), "the refusal gate's output no longer passes through the warmth gate");
+  assert(router.includes("publish(tailGate.emitText)"), "the tail flush bypasses the warmth gate");
+  assert(router.includes("closeStream();"), "the stream does not release what the gate holds before it closes");
 });
