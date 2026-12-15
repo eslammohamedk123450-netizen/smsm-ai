@@ -21,6 +21,7 @@ import type { AgentAnswer, AgentDeps, AgentInput } from "./agent.ts";
 import type { FetchLike } from "./telegram_api.ts";
 import { fingerprintAiRequest } from "../_shared/ai_request_idempotency.ts";
 import { documentFactLine, documentOpeningLine } from "../_shared/document_store.ts";
+import { laneModels } from "../_shared/model_lanes.ts";
 import { finishMemoryWrite, keepAlive, memoryBlockForTurn, memoryStore, rememberWhatMatters } from "./minimal_memory.ts";
 import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
 import { carriesLink, firstLink, pageNote, type PageReading } from "./link_turn.ts";
@@ -92,24 +93,6 @@ export const MINIMAL_CHAT_TIMEOUT_MS = 60_000;
  * His decision of 15 Dec stands unchanged: the direct path is the only path. A failure is never
  * handed to the router, which answered a two-word message in 24 seconds and in a different voice.
  */
-export const MINIMAL_CHAT_FALLBACK_PROVIDER_ID = 2;
-export const MINIMAL_CHAT_FALLBACK_MODEL = "gemini-3.8-flash";
-export const MINIMAL_CHAT_FALLBACK_MODEL_ID = 4;
-export const MINIMAL_CHAT_ATTEMPT_CHAIN: readonly {
-  providerId: number;
-  model: string;
-  modelId: number;
-}[] = [
-  { providerId: MINIMAL_CHAT_PROVIDER_ID, model: MINIMAL_CHAT_MODEL, modelId: MINIMAL_CHAT_MODEL_ID },
-  // His order, 15 Dec: deepseek second, then gemini-3.5-flash-lite, then agnes.
-  { providerId: 8, model: "deepseek-v4-flash:free", modelId: 20 },
-  { providerId: 2, model: "gemini-3.5-flash-lite", modelId: 3 },
-  { providerId: 3, model: "agnes-3.0-flash", modelId: 30 },
-  // gemini-3.8-flash is out of the chain until it answers again: on 15 Dec it failed three attempts in
-  // a row (two 503 UNAVAILABLE, one call that never returned inside 35 s). Putting it back is one line:
-  // { providerId: MINIMAL_CHAT_FALLBACK_PROVIDER_ID, model: MINIMAL_CHAT_FALLBACK_MODEL, modelId: MINIMAL_CHAT_FALLBACK_MODEL_ID },
-];
-
 /**
  * What he reads when every attempt in the chain has been spent.
  *
@@ -654,19 +637,36 @@ async function recordAttempt(
   code: string | null,
   reason: string | null,
   model: { model: string; modelId: number } = { model: MINIMAL_CHAT_MODEL, modelId: MINIMAL_CHAT_MODEL_ID },
+  extra: {
+    providerId?: number;
+    promptTokens?: number;
+    completionTokens?: number;
+    requestText?: string | null;
+    responseText?: string | null;
+  } = {},
 ): Promise<void> {
+  // The row says which route spoke, what was asked, what was answered, and how many tokens it took.
+  // Without those the record could say a call happened and how long it lasted, and nothing about
+  // what it cost or who it was - which is the blindness that made tonight's 402 unreadable.
   await rest.fetchImpl(`${rest.base}/rest/v1/rpc/record_ai_model_attempt`, {
     method: "POST",
     headers: restHeaders(rest.service),
     body: JSON.stringify({
       p_model_id: model.modelId,
-      p_provider_id: MINIMAL_CHAT_PROVIDER_ID,
+      p_provider_id: extra.providerId ?? MINIMAL_CHAT_PROVIDER_ID,
       p_model_name: model.model,
       p_user_id: input.userId,
       p_status: status,
       p_duration_ms: durationMs,
       p_error_code: code,
       p_error_reason: reason ? reason.slice(0, 300) : null,
+      p_route: "direct_path",
+      p_prompt_tokens: extra.promptTokens ?? null,
+      p_completion_tokens: extra.completionTokens ?? null,
+      p_request_text: extra.requestText ? extra.requestText.slice(0, 4000) : null,
+      p_response_text: extra.responseText ? extra.responseText.slice(0, 4000) : null,
+      p_turn_id: input.userMessageId ?? null,
+      p_user_message_id: input.userMessageId ?? null,
     }),
   });
 }
@@ -690,7 +690,7 @@ export type MinimalChatOutcome =
   | { kind: "not_applicable" };
 
 type AttemptResult =
-  | { ok: true; text: string; durationMs: number }
+  | { ok: true; text: string; durationMs: number; promptTokens: number; completionTokens: number }
   | { ok: false; retry: boolean; code: string; reason: string; durationMs: number };
 
 async function attemptOnce(
@@ -727,6 +727,7 @@ async function attemptOnce(
     }
     const payload = (await response.json()) as {
       choices?: { message?: { content?: unknown } }[];
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
     };
     const content = payload.choices?.[0]?.message?.content;
     if (typeof content !== "string" || content.trim().length === 0) {
@@ -738,7 +739,14 @@ async function attemptOnce(
         durationMs,
       };
     }
-    return { ok: true, text: content.trim(), durationMs };
+    // The provider's own count is what a cost is computed from, so it travels with the answer.
+    return {
+      ok: true,
+      text: content.trim(),
+      durationMs,
+      promptTokens: Math.max(0, Math.trunc(Number(payload.usage?.prompt_tokens ?? 0)) || 0),
+      completionTokens: Math.max(0, Math.trunc(Number(payload.usage?.completion_tokens ?? 0)) || 0),
+    };
   } catch (error) {
     const durationMs = Date.now() - started;
     const reason = error instanceof Error ? error.message : String(error);
@@ -846,7 +854,24 @@ export async function askMinimalChat(
     await noteDecline(deps, fetchImpl, input, "not_eligible", startedAt);
     return { kind: "not_applicable" };
   }
-  const resolved = await resolveKey(deps, fetchImpl);
+  // The chat lane comes from the one table, not from a list in this file. If the table cannot be
+  // read the turn fails honestly instead of falling back to a copy in code: a lane that exists in two
+  // places is a lane that will disagree with itself.
+  let chatLane: { id: number; providerId: number; model: string; name: string }[];
+  try {
+    chatLane = await laneModels({
+      supabaseUrl: deps.config.supabaseUrl,
+      serviceRoleKey: deps.config.serviceRoleKey,
+      lane: "chat",
+      fetchImpl,
+    });
+  } catch (error) {
+    console.warn(JSON.stringify({ fn: "minimal_chat", event: "chat_lane_unavailable", reason: error instanceof Error ? error.message : String(error) }));
+    await noteDecline(deps, fetchImpl, input, "no_key", startedAt);
+    return { kind: "failed", reason: "chat_lane_unavailable" };
+  }
+  const first = chatLane[0];
+  const resolved = await resolveKey(deps, fetchImpl, first.providerId, first.model);
   if (!resolved) {
     await noteDecline(deps, fetchImpl, input, "no_key", startedAt);
     return { kind: "not_applicable" };
@@ -954,14 +979,25 @@ export async function askMinimalChat(
     : null;
 
   let last: AttemptResult | null = null;
-  for (const step of MINIMAL_CHAT_ATTEMPT_CHAIN) {
-    // The first step resolved its key above; a later step resolves its own, and only when it is
+  for (const laneModel of chatLane) {
+    // The lane's first model resolved its key above; a later one resolves its own, and only when it is
     // actually reached, so a healthy turn never pays for a second lookup.
-    const stepKey = step.model === MINIMAL_CHAT_MODEL
+    const step = { model: laneModel.model, modelId: laneModel.id, providerId: laneModel.providerId };
+    const stepKey = laneModel.id === first.id
       ? resolved
-      : await resolveKey(deps, fetchImpl, step.providerId, step.model);
+      : await resolveKey(deps, fetchImpl, laneModel.providerId, laneModel.model);
     if (!stepKey) continue;
-    const stepBody = step.model === MINIMAL_CHAT_MODEL ? body : { ...body, model: step.model };
+    if (laneModel.id !== first.id) {
+      // A free model answering a user turn is a degradation, and it is written as one.
+      console.log(JSON.stringify({
+        fn: "minimal_chat",
+        event: "lane_degraded",
+        lane: "chat",
+        refused: chatLane.slice(0, chatLane.indexOf(laneModel)).map((entry) => entry.model),
+        answered: laneModel.model,
+      }));
+    }
+    const stepBody = laneModel.id === first.id ? body : { ...body, model: laneModel.model };
     const result = await attemptOnce(fetchImpl, stepKey.endpoint, stepKey.key, stepBody);
     last = result;
     if (result.ok) {

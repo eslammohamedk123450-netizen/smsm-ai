@@ -40,6 +40,18 @@ function harness(db: FakeDeviceDb) {
 
   const rest = fakeFetch(db);
   const fetchImpl = (url: string, init?: RequestInit): Promise<Response> => {
+    // The chat lane is a table read, answered here so a device test is not a test of the lane table.
+    if (url.includes("/rpc/suly_lane_models")) {
+      return Promise.resolve(new Response(JSON.stringify([32]), { status: 200 }));
+    }
+    if (url.includes("/rest/v1/ai_models")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify([{ id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna" }]),
+          { status: 200 },
+        ),
+      );
+    }
     if (url.includes("/rest/v1/")) return rest(url, init);
     routerCalls.push(url);
     return Promise.resolve(new Response(JSON.stringify({ ok: false }), { status: 404 }));

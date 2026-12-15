@@ -23,6 +23,17 @@ function scriptedFetch(
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const body = init?.body ? JSON.parse(String(init.body)) : null;
     calls.push({ url, body });
+    if (url.includes("rpc/suly_lane_models")) {
+      return Promise.resolve(new Response(JSON.stringify([32]), { status: 200 }));
+    }
+    if (url.includes("ai_models")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify([{ id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna" }]),
+          { status: 200 },
+        ),
+      );
+    }
     if (url.includes("suly_service_get_active_provider_key")) {
       return new Response(JSON.stringify([{ api_key: "test-key" }]), { status: 200 });
     }

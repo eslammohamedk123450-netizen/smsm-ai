@@ -164,6 +164,19 @@ function makeHarness(options: {
         ),
       );
     }
+    if (url.endsWith("/rest/v1/rpc/suly_lane_models")) {
+      // The chat lane is read from the table, so every fake answers it. The provider key below is
+      // still the thing that decides whether the direct path runs at all.
+      return Promise.resolve(new Response(JSON.stringify([32]), { status: 200 }));
+    }
+    if (url.includes("/rest/v1/ai_models?")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify([{ id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna" }]),
+          { status: 200 },
+        ),
+      );
+    }
     if (url.endsWith("/rest/v1/rpc/suly_service_get_active_provider_key")) {
       return Promise.resolve(
         new Response(JSON.stringify([{ api_key: options.minimalChatKey ?? "" }]), {

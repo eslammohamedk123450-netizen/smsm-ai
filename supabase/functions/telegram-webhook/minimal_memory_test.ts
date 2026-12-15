@@ -71,6 +71,14 @@ function fakeTurn(options: {
     if (url.includes("/rpc/suly_memory_write")) {
       return Promise.resolve(json("memory-1"));
     }
+    if (url.includes("/rpc/suly_lane_models")) {
+      return Promise.resolve(json([32]));
+    }
+    if (url.includes("/rest/v1/ai_models")) {
+      return Promise.resolve(
+        json([{ id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna" }]),
+      );
+    }
     if (url.includes("suly_service_get_active_provider_key")) {
       return Promise.resolve(
         json([{ configured: true, key_id: "k", api_key: options.key === false ? null : "sk-test" }]),
@@ -288,6 +296,14 @@ Deno.test("an extraction that fails writes nothing and leaves the answer alone",
     if (url.includes("/rpc/suly_memory_context")) return Promise.resolve(json(EMPTY_CONTEXT));
     if (url.includes("/rest/v1/agent_memories") || url.includes("/rest/v1/suly_conversations")) {
       return Promise.resolve(json([]));
+    }
+    if (url.includes("/rpc/suly_lane_models")) {
+      return Promise.resolve(json([32]));
+    }
+    if (url.includes("/rest/v1/ai_models")) {
+      return Promise.resolve(
+        json([{ id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna" }]),
+      );
     }
     if (url.includes("suly_service_get_active_provider_key")) {
       return Promise.resolve(json([{ configured: true, key_id: "k", api_key: "sk-test" }]));

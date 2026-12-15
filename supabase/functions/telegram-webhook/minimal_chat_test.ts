@@ -116,6 +116,19 @@ function withClassifier(
         new Response(JSON.stringify({ choices: [{ message: { content: "CHAT" } }] }), { status: 200 }),
       );
     }
+    if (url.includes("/rpc/suly_lane_models")) {
+      // The chat lane is a table read now, and it is answered here rather than from the script so a
+      // test that counts provider calls still counts only provider calls.
+      return Promise.resolve(new Response(JSON.stringify([32]), { status: 200 }));
+    }
+    if (url.includes("/rest/v1/ai_models")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify([{ id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna" }]),
+          { status: 200 },
+        ),
+      );
+    }
     if (url.includes("/rpc/suly_memory_context")) {
       return Promise.resolve(
         new Response(
@@ -292,6 +305,17 @@ Deno.test("a turn the model calls a tool request goes to the router without answ
     init?: RequestInit,
   ) => {
     const body = typeof init?.body === "string" ? init.body : "";
+    if (url.includes("rpc/suly_lane_models")) {
+      return Promise.resolve(new Response(JSON.stringify([32]), { status: 200 }));
+    }
+    if (url.includes("ai_models")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify([{ id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna" }]),
+          { status: 200 },
+        ),
+      );
+    }
     if (url.includes("suly_service_get_active_provider_key")) {
       return Promise.resolve(new Response(JSON.stringify([{ configured: true, api_key: "sk" }]), { status: 200 }));
     }
@@ -448,6 +472,17 @@ Deno.test("the classifier's own decision is untouched: a TOOL turn still leaves 
     const body = typeof init?.body === "string" ? init.body : "";
     if (body.includes("صنّف رسالة واحدة")) {
       return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: "TOOL" } }] }), { status: 200 }));
+    }
+    if (url.includes("rpc/suly_lane_models")) {
+      return Promise.resolve(new Response(JSON.stringify([32]), { status: 200 }));
+    }
+    if (url.includes("ai_models")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify([{ id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna" }]),
+          { status: 200 },
+        ),
+      );
     }
     if (url.includes("suly_service_get_active_provider_key")) {
       return Promise.resolve(new Response(JSON.stringify([{ configured: true, key_id: "k", api_key: "sk-test" }]), { status: 200 }));

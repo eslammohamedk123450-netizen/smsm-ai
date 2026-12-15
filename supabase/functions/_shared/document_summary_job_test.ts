@@ -330,7 +330,7 @@ Deno.test("a 256-page book walks every batch, keeps a resume point, and says it 
   // at zero rather than nowhere), after every batch, and once at the end. Counted as a floor rather
   // than an equality: the invariant is that no batch can complete without a resume point behind it.
   assertEquals(saved[0], 0, "no resume point before the first batch");
-  assertEquals(saved.length >= calls, true, `only ${saved.length} resume points for ${calls} batches`);
+  assertEquals(saved.length, calls + 1, `resume points: ${saved.length} for ${calls} batches`);
   assertEquals(saved[saved.length - 1], 256, "the resume point reaches the end");
   assertEquals(delivered.length, 1, "one message, not one per batch");
   assert(delivered[0].includes("الملخص ده بيغطي الكتاب كله — 256 صفحة."), delivered[0].slice(-80));

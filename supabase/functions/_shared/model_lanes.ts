@@ -40,7 +40,7 @@ export async function laneModels(options: {
   supabaseUrl: string;
   serviceRoleKey: string;
   lane: string;
-  fetchImpl?: typeof fetch;
+  fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
 }): Promise<LaneModel[]> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const headers = headersFor(options.serviceRoleKey);
@@ -83,7 +83,7 @@ export async function laneComplete(options: {
   supabaseUrl: string;
   serviceRoleKey: string;
   lane: string;
-  fetchImpl?: typeof fetch;
+  fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
   log?: (event: Record<string, unknown>) => void;
 }): Promise<LaneComplete> {
   const log = options.log ?? ((event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "model_lanes", ...event })));
@@ -93,7 +93,7 @@ export async function laneComplete(options: {
       providerComplete({
         supabaseUrl: options.supabaseUrl,
         serviceRoleKey: options.serviceRoleKey,
-        fetchImpl: options.fetchImpl,
+        fetchImpl: options.fetchImpl as unknown as typeof fetch,
         providerId: model.providerId,
         model: model.model,
       })

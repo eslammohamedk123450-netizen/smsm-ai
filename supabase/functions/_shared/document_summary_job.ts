@@ -411,6 +411,13 @@ export async function downloadTelegramFile(options: {
  * same two reads and the same POST, kept here so the job owns no secret of its own.
  */
 /**
+ * One model call, over the same key the chat lane uses.
+ *
+ * The chat lane resolves its key privately inside the telegram function; a job runs in the worker,
+ * which cannot import that function's module graph without pulling Telegram in with it. This is the
+ * same two reads and the same POST, kept here so the job owns no secret of its own.
+ */
+/**
  * The approved model order, in his words: luna, then deepseek, then gemini-3.5-flash-lite, then agnes.
  *
  * The document job and the memory judgement used to name luna and only luna. On 15 Dec that key hit

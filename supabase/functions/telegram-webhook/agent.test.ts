@@ -28,10 +28,33 @@ const session: SessionProvider = {
     }),
 };
 
+/**
+ * The chat lane is read from the table now, so every fake must be able to answer it.
+ *
+ * A lane that returns nothing makes the direct path fail honestly, which is the behaviour we want in
+ * production and the wrong thing to let a router test trip over: these tests are about what happens
+ * after the direct path declines, so the lane answers here and the provider key is left unanswered on
+ * purpose, exactly as it was before the lane existed.
+ */
+function withChatLane(
+  fetchImpl: (url: string, init?: RequestInit) => Promise<Response>,
+): (url: string, init?: RequestInit) => Promise<Response> {
+  return (url, init) => {
+    const href = String(url);
+    if (href.includes("rpc/suly_lane_models")) return Promise.resolve(jsonResponse([32]));
+    if (href.includes("/ai_models")) {
+      return Promise.resolve(
+        jsonResponse([{ id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna" }]),
+      );
+    }
+    return fetchImpl(url, init);
+  };
+}
+
 function deps(
   fetchImpl: (url: string, init?: RequestInit) => Promise<Response>,
 ): AgentDeps {
-  return { config, session, fetchImpl };
+  return { config, session, fetchImpl: withChatLane(fetchImpl) };
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -169,7 +192,7 @@ Deno.test("a session that cannot be minted is an auth failure, not a crash", asy
       session: {
         forUser: () => Promise.reject(new Error("generate_link_failed: 422")),
       },
-      fetchImpl: () => Promise.resolve(jsonResponse({})),
+      fetchImpl: withChatLane(() => Promise.resolve(jsonResponse({}))),
     },
     {
       userId: "user-1",
