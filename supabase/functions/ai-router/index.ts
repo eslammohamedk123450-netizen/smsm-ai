@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { classifyProviderAttemptFailure, formatSseDataEvent, formatSseKeepAlive, partialStreamChars, providerStreamTimeoutMs, readOpenAiResponse, shouldRetryIncompleteStream } from "./openai_compat_stream.ts";
 import { isTransientProviderFailure, TRANSIENT_RETRY_WAIT_MS } from "./transient_failure.ts";
+import { findProviderText, PROVIDER_TEXT_REPLACED } from "../_shared/provider_text.ts";
 import { corsHeadersForRequest } from "../_shared/cors.ts";
 import { buildAgentUsageLedgerRecord } from "./agent_usage_ledger.ts";
 import { persistAssistantText } from "./agent/assistant_message_store.ts";
@@ -809,6 +810,15 @@ async function collectCandidate(candidate: ReadyCandidate, maxChars: number, sig
     if (!guard.reason) content += guard.push(sanitizer.finish()).text;
     const tail = guard.finish();
     content += tail.text;
+    // A provider's error string is not something to say to a person. On 16 Dec a 503 closed a turn
+    // and the reply he read was the provider's own message about its own infrastructure. An answer
+    // that IS that body is replaced; an answer that merely mentions an error is left alone, because
+    // he asks about errors for a living.
+    const providerText = findProviderText(content);
+    if (providerText) {
+      console.log(JSON.stringify({ fn: "ai-router", provider_text_in_answer: providerText.marker, model: candidate.model.model_identifier }));
+      return { content: PROVIDER_TEXT_REPLACED, reason: guard.reason };
+    }
     return { content, reason: guard.reason };
   } catch (error) {
     // The stream died mid-answer. Keep how much text had arrived, so the caller can tell an
