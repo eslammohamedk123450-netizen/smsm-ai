@@ -244,6 +244,15 @@ export function classifyProviderResponse(input: {
     }
     return decide("rate_limited", "rate_limited", body || "The provider is rate limiting.");
   }
+  // Groq answers 413 when a request would exceed the key's tokens-per-minute
+  // ceiling. That is the key's allowance for the minute, not the model's fault
+  // and not a defect in our request: another key for the same model can serve
+  // the turn, so the failure moves the chain instead of being charged to the
+  // model. A 413 with no rate marker is a genuinely oversized request and still
+  // moves nothing.
+  if (status === 413 && includesAny(body, RATE_MARKERS)) {
+    return decide("rate_limited", "rate_limited_tpm", body || "The request would exceed this key's tokens-per-minute ceiling.");
+  }
   if (status === 404 || status === 405 || status === 501) {
     return decide("unsupported", "probe_endpoint_unsupported", body || "This provider has no cheap list endpoint.");
   }

@@ -53,6 +53,33 @@ test("an exhausted quota moves the pointer on the first failure", () => {
   assert.ok(verdict.cooldownSeconds >= 60);
 });
 
+test("a tokens-per-minute 413 moves the chain instead of charging the model", () => {
+  // Groq's body for the failure that restricted gpt-oss-safeguard-20b at 15:17:
+  // a 413 whose cause is this key's per-minute ceiling.
+  const verdict = classifyProviderResponse({
+    httpStatus: 413,
+    body: JSON.stringify({
+      error: {
+        message:
+          "Request too large for model `openai/gpt-oss-safeguard-20b` in organization `org_x` on tokens per minute (TPM): Limit 8000, Requested 9240, please reduce your message size.",
+        type: "tokens",
+        code: "rate_limit_exceeded",
+      },
+    }),
+  });
+  assert.equal(verdict.kind, "rate_limited");
+  assert.equal(verdict.switches, true);
+  assert.ok(verdict.cooldownSeconds > 0);
+});
+
+test("a 413 with no rate marker is our oversized request and moves nothing", () => {
+  const verdict = classifyProviderResponse({
+    httpStatus: 413,
+    body: JSON.stringify({ error: { message: "Request too large for model: context length exceeded." } }),
+  });
+  assert.equal(verdict.switches, false);
+});
+
 test("a plain rate limit is not mistaken for an exhausted quota", () => {
   const verdict = classifyProviderResponse({
     httpStatus: 429,
