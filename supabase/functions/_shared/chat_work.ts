@@ -381,6 +381,9 @@ export async function insertAssistantOnce(
         role: "assistant",
         content: body,
         tokens_used: Math.ceil(body.length / 4),
+        // The job that produced this row. Without it the row is indistinguishable from a turn, and
+        // "did a job deliver this, and which one" is unanswerable from the conversation alone.
+        job_id: input.jobId,
       }, { onConflict: "request_id", ignoreDuplicates: true })
       .select("id")
       .maybeSingle();

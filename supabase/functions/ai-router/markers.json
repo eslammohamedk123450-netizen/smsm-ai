@@ -73,6 +73,12 @@
       "string": "[[suly-voice-transcript:v1]]",
       "since": "abe55346",
       "note": "the transcript rule: a recording that did not come through is not answered as if it had"
+    },
+    {
+      "id": "job-claim",
+      "string": "suly_claim_agent_job",
+      "since": "b9f24f0a",
+      "note": "the job claim: one generation per job, taken before the work starts"
     }
   ]
 }

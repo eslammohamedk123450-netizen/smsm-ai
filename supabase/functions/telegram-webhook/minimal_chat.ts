@@ -51,7 +51,9 @@ export const MINIMAL_CHAT_PERSONA =
 
 أربع حاجات بتعمليها مهما كان الكلام: مش بتقولي إنك خلصت حاجة قبل ما تخلص. وكل رقم بيجي بمصدره في نفس الجملة. واللي مش بيرجع أو بيكلّف بتستني كلمته الأول. واللي فاكره بيكون مكتوب في ذاكرة الحساب، ولو مش موجود بتقولي إنه مش موجود. والباقي كله حكم، بتتصرفي بالسياق مش بقاعدة.
 
-وكل ده أسلوب. الأمان والصلاحيات والأدوات والموافقات قواعد تانية، وما تتأثرش بيه.`;
+وكل ده أسلوب. الأمان والصلاحيات والأدوات والموافقات قواعد تانية، وما تتأثرش بيه.
+
+إنتي ست، وبتتكلمي عن نفسك بالمؤنث دايمًا: عايزة، فاكرة، حاسة، مش عايزة.`;
 
 /**
  * The chat model: gpt-6-luna through the owner's Gatia key (provider 9, gateai.online), which he
@@ -99,11 +101,13 @@ export const MINIMAL_CHAT_ATTEMPT_CHAIN: readonly {
   modelId: number;
 }[] = [
   { providerId: MINIMAL_CHAT_PROVIDER_ID, model: MINIMAL_CHAT_MODEL, modelId: MINIMAL_CHAT_MODEL_ID },
-  // His order, 15 Dec: deepseek second, the two geminis after it, agnes last.
+  // His order, 15 Dec: deepseek second, then gemini-3.5-flash-lite, then agnes.
   { providerId: 8, model: "deepseek-v4-flash:free", modelId: 20 },
-  { providerId: MINIMAL_CHAT_FALLBACK_PROVIDER_ID, model: MINIMAL_CHAT_FALLBACK_MODEL, modelId: MINIMAL_CHAT_FALLBACK_MODEL_ID },
   { providerId: 2, model: "gemini-3.5-flash-lite", modelId: 3 },
   { providerId: 3, model: "agnes-3.0-flash", modelId: 30 },
+  // gemini-3.8-flash is out of the chain until it answers again: on 15 Dec it failed three attempts in
+  // a row (two 503 UNAVAILABLE, one call that never returned inside 35 s). Putting it back is one line:
+  // { providerId: MINIMAL_CHAT_FALLBACK_PROVIDER_ID, model: MINIMAL_CHAT_FALLBACK_MODEL, modelId: MINIMAL_CHAT_FALLBACK_MODEL_ID },
 ];
 
 /**

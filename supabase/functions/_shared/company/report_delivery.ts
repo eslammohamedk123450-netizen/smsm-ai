@@ -197,6 +197,9 @@ export async function deliverToAppChat(
     content: input.text,
     tokens_used: Math.ceil(input.text.length / 4),
     request_id: requestId,
+    // A delivered row says what delivered it, the same way a background job's row does: a report is
+    // recognisable as a report, not indistinguishable from her answering him.
+    delivery_id: `company_report:${input.day}`,
   }).select("id").maybeSingle();
   if (error) {
     const message = String((error as { message?: unknown }).message ?? "");

@@ -125,6 +125,7 @@ Deno.test("the work runs on the agent path and its answer lands as one message i
   check(messages[0].conversation_id === "conv-1", "the answer went to another conversation");
   check(messages[0].role === "assistant", "the answer is not an assistant message");
   check(messages[0].request_id === await chatWorkRequestId("job-1"), "the message does not carry the job's id");
+  check(messages[0].job_id === "job-1", "the answer does not say which job wrote it");
   check(finished[0]?.status === "completed", "the job was not finished as completed");
 });
 

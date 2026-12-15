@@ -7,6 +7,7 @@ import { runChatWorkJob } from "../_shared/chat_work_job.ts";
 import { buildUserTaskPrompt, readUserTaskPayload, taskReportSummary } from "../_shared/user_task_prompt.ts";
 import { runDirectTurn } from "../_shared/direct_turn.ts";
 import { deliverMessage, deliverTaskReport, type TelegramDeliveryClient } from "../_shared/telegram_delivery.ts";
+import { claimAgentJob, releaseAgentJobClaim } from "../_shared/job_claim.ts";
 import {
   buildAlertText,
   buildPauseText,
@@ -467,6 +468,34 @@ async function askForMailHelp(
 }
 
 async function processJob(job: QueueJob, ctx: RunContext): Promise<void> {
+  // Before any handler runs: one claim per job, keyed on the job id. A lease that expires hands the
+  // same job to a second worker, and without this the second worker runs the whole turn again - two
+  // model calls, two answers, one person. The delivery claim covers the message; this covers the
+  // generation that happens before there is a message to cover.
+  const claim = await claimAgentJob(ctx.admin, {
+    jobId: job.id,
+    kind: job.job_type,
+    workerId: ctx.workerId,
+    userId: job.user_id,
+  });
+  if (claim.error) {
+    // An unread claim is not permission to run. The queue's own retry comes back and asks again.
+    console.error("Job claim could not be read:", job.id, claim.error);
+    await finishAndSettle(ctx.admin, job, ctx.workerId, job.task_id ?? null, "failed", {
+      errorCode: "job_claim_unavailable",
+      errorMessage: "The job claim could not be read, so the job did not run.",
+    });
+    return;
+  }
+  if (!claim.claimed) {
+    // Someone else already has it. Closing the row here is what stops the second run, and the answer
+    // the first worker produced stays the only answer.
+    console.info("Job already claimed; not running it again:", job.id, claim.claimedBy ?? "unknown");
+    await finishAndSettle(ctx.admin, job, ctx.workerId, job.task_id ?? null, "completed", {
+      result: { duplicate: true, claimed_by: claim.claimedBy, claimed_at: claim.claimedAt },
+    });
+    return;
+  }
   if (job.job_type === "chat_work") {
     // The work a plain reply handed off. The worker normally takes it the moment it is opened; this
     // tick is what carries it when that wake never landed.
@@ -503,6 +532,9 @@ async function processJob(job: QueueJob, ctx: RunContext): Promise<void> {
   }
 
   if (job.job_type !== "brain_task") {
+    // No handler ran, so nothing was produced: the claim goes back rather than holding a job that
+    // never started.
+    await releaseAgentJobClaim(ctx.admin, { jobId: job.id, workerId: ctx.workerId });
     await finishAndSettle(ctx.admin, job, ctx.workerId, job.task_id ?? null, "failed", {
       errorCode: "unsupported_job_type",
       errorMessage: "No scheduled handler is registered for this job type.",
@@ -512,6 +544,7 @@ async function processJob(job: QueueJob, ctx: RunContext): Promise<void> {
 
   const task = readBrainTaskPayload(job);
   if (!task) {
+    await releaseAgentJobClaim(ctx.admin, { jobId: job.id, workerId: ctx.workerId });
     await finishAndSettle(ctx.admin, job, ctx.workerId, job.task_id ?? null, "failed", {
       errorCode: "invalid_brain_payload",
       errorMessage: "The queued Brain task payload is incomplete or user-mismatched.",
@@ -563,7 +596,12 @@ async function processJob(job: QueueJob, ctx: RunContext): Promise<void> {
       signal: controller.signal,
     });
 
-    if (leaseLost) return;
+    if (leaseLost) {
+      // This worker will not decide anything: the lease is gone and a newer worker owns the job. The
+      // claim goes back so that worker can run it.
+      await releaseAgentJobClaim(ctx.admin, { jobId: job.id, workerId: ctx.workerId });
+      return;
+    }
     const result = await response.json().catch(() => ({}));
     if (response.ok && result?.status === "cancelled") {
       await finishAndSettle(ctx.admin, job, ctx.workerId, task.taskId, "cancelled", {
@@ -572,6 +610,10 @@ async function processJob(job: QueueJob, ctx: RunContext): Promise<void> {
       return;
     }
     if (!response.ok || typeof result?.response !== "string" || !result.response.trim()) {
+      // The router answered with a failure, so nothing was generated. The claim goes back and the
+      // bounded reclaim policy gets its retry; brain-router keeps its own idempotency key on the
+      // job id, so a retry of a run that did happen still cannot produce a second answer.
+      await releaseAgentJobClaim(ctx.admin, { jobId: job.id, workerId: ctx.workerId });
       // The terminal job transition settles only after all provider usage rows are known.
       // Unknown usage keeps both reservations pending for late reconciliation.
       await finishAndSettle(ctx.admin, job, ctx.workerId, task.taskId, "failed", {
@@ -593,7 +635,9 @@ async function processJob(job: QueueJob, ctx: RunContext): Promise<void> {
     });
   } catch {
     // Leave the lease to expire on transport/runtime interruption. The bounded
-    // reclaim policy will retry the task and eventually mark it failed.
+    // reclaim policy will retry the task and eventually mark it failed - which needs the claim back,
+    // and the router's own key on the job id still stops a second answer if the first one landed.
+    await releaseAgentJobClaim(ctx.admin, { jobId: job.id, workerId: ctx.workerId });
   } finally {
     clearInterval(heartbeat);
   }
