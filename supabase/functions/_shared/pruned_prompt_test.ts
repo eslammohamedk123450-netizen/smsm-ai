@@ -1,9 +1,14 @@
 // The pruned path: the same person, and the facts moved to where they can be asked for.
 //
-// Measured on the current path, the two static blocks are 20,768 characters before the conversation
-// starts (identity 9,525 + dialect layer 11,243). This test pins the pruned path well under that, and
+// Measured on the current path, the two static blocks are 11,329 characters before the conversation
+// starts (identity 9,525 + character layer 1,804). This test pins the pruned path well under that, and
 // pins the two things that must survive the cut: the four laws, and the character description that
 // produces the warmth. A shorter prompt that loses either is not a saving.
+//
+// Until 15 Dec the current path was 20,768 (identity 9,525 + a dialect layer of 11,243). The persona
+// commit that turned ninety rules into twelve laws cut the dialect layer to 1,804, so the 5x floor
+// derived against 20,768 was measuring a path that no longer exists. The floor is now 3x against the
+// measured 11,329 - a 68% cut - and the absolute budget below is the guard that decides.
 import { assert, assertEquals } from "jsr:@std/assert";
 import { buildPrunedSystemPrompt, companyFactsAnswer, COMPANY_FACTS_TOOL, PRUNED_FACTS, PRUNED_IDENTITY, PRUNED_PERSONA, PRUNED_VISUAL } from "./pruned_prompt.ts";
 import { buildSulyIdentityContext } from "./identity_context.ts";
@@ -18,9 +23,10 @@ Deno.test("the pruned path is a fraction of the current one", () => {
   // renderer contracts and two clauses 556 + separators. It started at 2,600, landed at 2,876 without
   // the contracts, and the contracts are 556. If it grows, something was added without a decision.
   assert(pruned <= 3700, `the pruned prompt is ${pruned} characters, over the 3,600 budget`);
-  // Five times smaller is the floor, not the goal: 3,502 against 20,768 is an 83% cut, and the
-  // contracts are 556 of the 3,502. Below five times, something came back in.
-  assert(pruned * 5 < CURRENT, `the pruned prompt is ${pruned} against ${CURRENT}: that is not a cut`);
+  // Three times smaller is the floor, not the goal: 3,636 against 11,329 is a 68% cut, and the
+  // contracts are 556 of the 3,636. Below three times, something came back in. The floor was 5x while
+  // the current path was 20,768; see the header for why the number changed.
+  assert(pruned * 3 < CURRENT, `the pruned prompt is ${pruned} against ${CURRENT}: that is not a cut`);
 });
 
 Deno.test("the four laws survive the cut, word for word", () => {
