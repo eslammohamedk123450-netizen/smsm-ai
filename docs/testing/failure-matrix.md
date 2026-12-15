@@ -1,6 +1,6 @@
 # Failure matrix — one chat turn, from send to answer
 
-**Rows: 58. Proven by removal: 49. Test named, not yet proven by removal: 0. No test at all: 9.**
+**Rows: 59. Proven by removal: 49. Test named, not yet proven by removal: 0. No test at all: 10.**
 
 Checked against `release/v1` at `8e640218` on 13 Dec 2026, 17:45 EET.
 
@@ -111,6 +111,7 @@ sentence would get wrong.
 | 56 | DB / money | The service's own daily budget could not be read, so the turn says the one sentence and records the cause | daily_quota_unavailable | في ضغط على الخدمة دلوقتي، جرّب تاني بعد شوية. | _shared/turn_failure_test.ts::every failure code the router returns is classified on purpose | PROVEN |
 | 57 | Chat | A question only a live source can answer is refused with the source named and the offer kept, and no value is invented | live_source_unavailable | مش قادرة أشوف المواعيد الحية دلوقتي، ومش هخترعلك ميعاد. أقدر أقولك المصادر الرسمية اللي تتأكد منها، أو ابعتلي لينك أو جدول وأنا أقراه وألخصهولك. | _shared/reply_grounding_test.ts::a live-source question refuses, will not guess, and offers what it can do | PROVEN |
 | 58 | Agent loop | A tool called without the content it requires is told which field once, and the turn then ends saying what was missing instead of repeating the same empty call | missing_required_input | الطلب محتاج المحتوى نفسه (نص أو ملف) ووصلني من غير محتوى، فمش هنفّذ حاجة ناقصة. ابعته في رسالة واحدة، تحب أعيد المحاولة؟ | ai-router/agent/orchestrator.test.ts::an empty required field is re-planned once with the field named, then ends as itself | PROVEN |
+| 59 | Client (out of tree) | A failed admission read keeps the last answer instead of caching null, so one bad read does not lock the person out of the app | - | (the app's own) | out of tree: fixed in `9004f582`, in `apps/mobile/app/(protected)/_layout.tsx`. The app was cancelled and its files removed on 15 Dec 2026; `e1df94ac` moved six files to `client/` and their sentences with them, but this fix has no version there and `_shared/admission.ts` is server only. Pick the line up when the client comes back. | NONE |
 
 **Row 3 is not done, and neither are rows 11 and 38.** Their marks are for the code and the call site:
 the module, the wiring, the helper and the branch are pinned by tests that fail when the behaviour is

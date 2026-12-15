@@ -41,8 +41,8 @@ if (mapStart >= 0) {
   }
 }
 
-Deno.test("the matrix exists and carries its 57 rows", () => {
-  check(rows.length === 58, `the matrix has ${rows.length} rows, not 58`);
+Deno.test("the matrix exists and carries its rows", () => {
+  check(rows.length === 59, `the matrix has ${rows.length} rows, not 59`);
 });
 
 Deno.test("every row carries a surface, a behaviour and a sentence", () => {
