@@ -11,7 +11,7 @@ const conversationId = "11111111-1111-4111-8111-111111111111";
 const userId = "22222222-2222-4222-8222-222222222222";
 const turnId = "33333333-3333-4333-8333-333333333333";
 
-function client(options: { newestUser?: string | null; claim?: (key: string) => boolean }) {
+function client(options: { newestUser?: string | null; claim?: (key: string) => boolean; holder?: string | null }) {
   const claims: string[] = [];
   const writes: { requestId?: string; jobId?: string; text: string }[] = [];
   const updates: { id: string; delivery_id: string }[] = [];
@@ -49,7 +49,14 @@ function client(options: { newestUser?: string | null; claim?: (key: string) => 
         };
       }
       if (table === "telegram_deliveries") {
-        return { delete: () => ({ eq: () => Promise.resolve({ error: null }) }) };
+        const chain: Record<string, unknown> = {};
+        chain.eq = () => chain;
+        chain.limit = () =>
+          Promise.resolve({ data: options.holder ? [{ job_id: options.holder }] : [], error: null });
+        return {
+          select: () => chain,
+          delete: () => ({ eq: () => Promise.resolve({ error: null }) }),
+        };
       }
       throw new Error(`unexpected table ${table}`);
     },
@@ -118,9 +125,35 @@ Deno.test("a second job on the same turn writes nothing and sends nothing", asyn
     },
     { userId, conversationId, jobId: "d0092f36-ef1c-4660-9a68-030ff41e29ca", userMessageId: null, text: "ملخص" },
   );
-  assertEquals(result.reason, "already_delivered");
+  assertEquals(result.delivered, false);
+  assertEquals(result.reason, "duplicate", "a job whose turn another job answered delivered nothing");
   assertEquals(fake.writes.length, 0, "the duplicate wrote an answer");
   assertEquals(sent.length, 0, "the duplicate pushed a message");
+});
+
+Deno.test("a job whose own earlier attempt already pushed the turn says already delivered", async () => {
+  const jobId = "d0092f36-ef1c-4660-9a68-030ff41e29ca";
+  const fake = client({
+    newestUser: turnId,
+    claim: (key) => key !== `turn:${conversationId}:${turnId}`,
+    holder: jobId,
+  });
+  const sent: string[] = [];
+  const result = await deliverSummaryOnce(
+    {
+      client: fake as never,
+      botToken: null,
+      send: ({ text }) => {
+        sent.push(text);
+        return Promise.resolve({ delivered: true });
+      },
+    },
+    { userId, conversationId, jobId, userMessageId: null, text: "ملخص" },
+  );
+  assertEquals(result.delivered, true);
+  assertEquals(result.reason, "already_delivered");
+  assertEquals(fake.writes.length, 0);
+  assertEquals(sent.length, 0, "the second attempt pushed the same turn twice");
 });
 
 Deno.test("a job that carries its own turn keys on it, never on the newest message", async () => {

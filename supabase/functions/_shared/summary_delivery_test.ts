@@ -7,7 +7,7 @@ import { deliverSummaryOnce, turnKeyOf, turnRequestId } from "./summary_delivery
 
 function fakeClient(options: { claim?: boolean | "error"; failPush?: boolean } = {}) {
   const order: string[] = [];
-  const claims = new Set<string>();
+  const claims = new Map<string, string>();
   const rows: Record<string, unknown>[] = [];
   const deleted: string[] = [];
   let pushFailed = options.failPush === true;
@@ -17,12 +17,23 @@ function fakeClient(options: { claim?: boolean | "error"; failPush?: boolean } =
     if (options.claim === "error") return Promise.resolve({ data: null, error: { message: "claim_unavailable" } });
     const key = String(args.p_delivery_key);
     if (claims.has(key)) return Promise.resolve({ data: false, error: null });
-    claims.add(key);
+    // The claim row records which job took it, which is what tells a retry from a second job.
+    claims.set(key, String(args.p_job_id ?? ""));
     return Promise.resolve({ data: true, error: null });
   };
   const from = (table: string) => {
     if (table === "telegram_deliveries") {
+      const holder = () => ({
+        eq: (_column: string, value: string) => ({
+          limit: () =>
+            Promise.resolve({
+              data: claims.has(value) ? [{ job_id: claims.get(value) }] : [],
+              error: null,
+            }),
+        }),
+      });
       return {
+        select: holder,
         delete: () => ({
           eq: (_column: string, value: string) => {
             deleted.push(value);

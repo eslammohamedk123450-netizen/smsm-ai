@@ -72,6 +72,18 @@ async function claimDelivery(deps: SummaryDeliveryDeps, input: SummaryDeliveryIn
   }
 }
 
+/** Which job holds the claim on a turn, when the claim table can be read. */
+async function claimHolder(deps: SummaryDeliveryDeps, key: string): Promise<string | null> {
+  try {
+    const { data, error } = await deps.client.from("telegram_deliveries").select("job_id").eq("delivery_key", key).limit(1);
+    if (error || !Array.isArray(data) || data.length === 0) return null;
+    const id = (data[0] as { job_id?: unknown }).job_id;
+    return typeof id === "string" ? id : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Gives the claim back when the push did not go out, so the next attempt can send it. */
 async function releaseDelivery(deps: SummaryDeliveryDeps, key: string): Promise<void> {
   try {
@@ -128,8 +140,17 @@ export async function deliverSummaryOnce(
   const key = await turnKeyOf({ ...input, userMessageId });
   const claim = await claimDelivery(deps, { ...input, userMessageId, key, text });
   if (claim === "taken") {
-    log({ event: "delivery_already_claimed", job_id: input.jobId, key });
-    return { delivered: true, reason: "already_delivered", messageId: null };
+    const holder = await claimHolder(deps, key);
+    if (holder === input.jobId) {
+      // This job took the turn earlier and its push landed; there is nothing left to send.
+      log({ event: "delivery_already_sent", job_id: input.jobId, key });
+      return { delivered: true, reason: "already_delivered", messageId: null };
+    }
+    // Another job answered this turn. This job delivered nothing, so its row says duplicate rather
+    // than completed: a row that says completed beside a delivery another job made is the ledger
+    // repeating a claim that is not this job's to make.
+    log({ event: "delivery_duplicate_turn", job_id: input.jobId, key, holder });
+    return { delivered: false, reason: "duplicate", messageId: null };
   }
   if (claim === "unavailable") {
     log({ event: "delivery_claim_unavailable", job_id: input.jobId, key });

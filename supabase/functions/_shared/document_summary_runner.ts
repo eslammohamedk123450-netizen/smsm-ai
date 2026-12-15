@@ -50,7 +50,7 @@ export interface QueuedSummaryDeps {
   finishJob: (
     input:
       | { status: "completed"; result: { delivered: true } & Record<string, unknown>; errorCode?: string; errorMessage?: string }
-      | { status: "failed" | "partial"; result?: Record<string, unknown>; errorCode?: string; errorMessage?: string },
+      | { status: "failed" | "partial" | "duplicate"; result?: Record<string, unknown>; errorCode?: string; errorMessage?: string },
   ) => Promise<boolean>;
   /** Renews the umbrella's lease while parts are read. */
   heartbeat?: () => Promise<void>;

@@ -155,6 +155,8 @@ function harness(options: {
   storedSummary?: string | null;
   /** A push that was attempted and did not land, which is not the same as a summary that was finished. */
   pushLands?: boolean;
+  /** Another job answered this turn, so this one delivered nothing. */
+  duplicateTurn?: boolean;
 }) {
   const unit: RangeUnit = options.unit ?? "page";
   const store = fakeStore({ clock: options.clock, startWith: options.startWith });
@@ -198,7 +200,11 @@ function harness(options: {
     source,
     deliver: (text: string) => {
       delivered.push(text);
-      return Promise.resolve({ delivered: options.pushLands !== false, messageId: "msg-1" });
+      return Promise.resolve({
+        delivered: options.duplicateTurn ? false : options.pushLands !== false,
+        messageId: "msg-1",
+        reason: options.duplicateTurn ? "duplicate" : undefined,
+      });
     },
     finishJob: (input: Record<string, unknown>) => {
       finished.push(input);
@@ -429,6 +435,21 @@ Deno.test("a book whose every part failed says the file could not be opened, not
   assertEquals(result.status, "failed");
   assertEquals(delivered[0], NO_DOCUMENT_SENTENCE);
   assertEquals(finished[0].status, "failed");
+});
+
+Deno.test("a job whose turn another job answered is recorded as duplicate, never as completed", async () => {
+  const clock = { now: 0 };
+  const { deps, finished } = harness({ totalUnits: 60, clock, duplicateTurn: true });
+  const outcome = await runDocumentSummaryParts(deps, {
+    userId: "user-1",
+    jobId: "job-duplicate",
+    documentId: "doc-1",
+    conversationId: "conv-1",
+  });
+  assertEquals(finished.length, 1);
+  assertEquals(finished[0].status, "duplicate");
+  assertEquals(outcome.status, "duplicate");
+  assertEquals(outcome.delivered, false);
 });
 
 Deno.test("a summary whose push did not land is recorded as partial, never as completed", async () => {

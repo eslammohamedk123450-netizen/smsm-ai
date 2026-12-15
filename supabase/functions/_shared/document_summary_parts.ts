@@ -481,7 +481,7 @@ export interface PartRunDeps {
   finishJob: (
     input:
       | { status: "completed"; result: { delivered: true } & Record<string, unknown>; errorCode?: string; errorMessage?: string }
-      | { status: "failed" | "partial"; result?: Record<string, unknown>; errorCode?: string; errorMessage?: string },
+      | { status: "failed" | "partial" | "duplicate"; result?: Record<string, unknown>; errorCode?: string; errorMessage?: string },
   ) => Promise<boolean>;
   /** Extends the job's lease while parts are being read. */
   heartbeat?: () => Promise<void>;
@@ -509,7 +509,7 @@ export interface PartRunInput {
 }
 
 export interface PartRunResult {
-  status: "completed" | "failed" | "partial" | "paused";
+  status: "completed" | "failed" | "partial" | "paused" | "duplicate";
   delivered: boolean;
   partsDone: number;
   partsTotal: number;
@@ -528,6 +528,29 @@ function countDone(rows: PartRow[]): number {
  * Never throws: every way out of here either delivers the merged summary, says the file could not be
  * opened, or hands the book back for the next run with what it already read written down.
  */
+/**
+ * Ends the job with the settlement the delivery earned.
+ *
+ * `completed` means the answer reached him; `duplicate` means another job answered this turn and
+ * this one delivered nothing; `partial` means the answer was written and did not reach him.
+ */
+async function settleDelivery(
+  deps: PartRunDeps,
+  spoken: { delivered: boolean; reason?: string | null },
+  outcome: Record<string, unknown>,
+): Promise<"completed" | "partial" | "duplicate"> {
+  if (spoken.reason === "duplicate") {
+    await deps.finishJob({ status: "duplicate", result: { ...outcome, delivered: false } });
+    return "duplicate";
+  }
+  if (spoken.delivered) {
+    await deps.finishJob({ status: "completed", result: { ...outcome, delivered: true } });
+    return "completed";
+  }
+  await deps.finishJob({ status: "partial", result: { ...outcome, delivered: false } });
+  return "partial";
+}
+
 export async function runDocumentSummaryParts(
   deps: PartRunDeps,
   input: PartRunInput,
@@ -641,13 +664,7 @@ export async function runDocumentSummaryParts(
       message_id: spoken.messageId ?? null,
       delivery_reason: spoken.reason ?? null,
     };
-    if (spoken.delivered) {
-      await deps.finishJob({ status: "completed", result: { ...outcome, delivered: true } });
-    } else {
-      // A summary that was written and not pushed did not reach him: `partial`, with the reason.
-      await deps.finishJob({ status: "partial", result: { ...outcome, delivered: false } });
-    }
-    const terminal = spoken.delivered ? "completed" as const : "partial" as const;
+    const terminal = await settleDelivery(deps, spoken, outcome);
     return {
       status: terminal,
       delivered: spoken.delivered,
@@ -677,13 +694,9 @@ export async function runDocumentSummaryParts(
     const spoken = text.trim() ? await deps.deliver(text) : await deps.deliver(NO_DOCUMENT_SENTENCE);
     log({ event: "book_paused_out", job_id: input.jobId, parts_done: partsDone, parts_total: partsTotal });
     const pausedOut = { unit, parts_total: partsTotal, parts_done: partsDone, paused_out: true };
-    if (spoken.delivered) {
-      await deps.finishJob({ status: "completed", result: { ...pausedOut, delivered: true } });
-    } else {
-      await deps.finishJob({ status: "partial", result: { ...pausedOut, delivered: false } });
-    }
+    const pausedTerminal = await settleDelivery(deps, spoken, pausedOut);
     return {
-      status: spoken.delivered ? "completed" : "partial",
+      status: pausedTerminal,
       delivered: spoken.delivered,
       partsDone,
       partsTotal,
