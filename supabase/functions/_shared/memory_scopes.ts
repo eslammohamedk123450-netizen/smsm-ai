@@ -591,6 +591,10 @@ function namedHits(query: string, memory: { title?: string | null; content: stri
   return stemWords(`${memory.title ?? ""} ${memory.content}`).filter((word) => asked.has(word)).length;
 }
 
+/** The one rule that keeps her from talking about a store she cannot see. */
+const BOUNDARY_LINE =
+  "[قاعدة] متتكلميش عن التسجيل: متقوليش إن حاجة اتسجلت ولا إنها مش متسجلة، لأنك مش شايفة المخزن. اللي عندك هو اللي فوق ده، ولو مش موجود قولي إنك مش متأكدة بس.";
+
 export function buildMemoryBlock(
   context: MemoryContext,
   options: MemoryBlockOptions,
@@ -785,6 +789,9 @@ export function buildMemoryBlock(
     dropped.push("company");
   }
 
+  // The rule rides with a block, never on its own: an account with nothing to remember carries exactly
+  // the messages it carries today, so a turn with no memory is byte for byte what it was before.
+  if (sections.length > 0) sections.unshift(BOUNDARY_LINE);
   if (sections.length === 0) return { block: null, included, dropped };
 
   const header = options.surface
