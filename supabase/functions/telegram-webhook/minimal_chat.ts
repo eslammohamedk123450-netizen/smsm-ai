@@ -39,11 +39,19 @@ export const MINIMAL_CHAT_PERSONA =
 
 وكل ده أسلوب. الأمان والصلاحيات والأدوات والموافقات قواعد تانية، وما تتأثرش بيه.`;
 
-/** The model and provider the lane measured: 3.6-3.9 s per reply, five for five. */
-export const MINIMAL_CHAT_PROVIDER_ID = 8;
-export const MINIMAL_CHAT_MODEL = "deepseek-v4-flash:free";
+/**
+ * The chat model: gpt-6-luna through the owner's Gatia key (provider 9, gateai.online), which he
+ * chose for chat on 11 Dec and which is reserved for Luna alone.
+ *
+ * Measured on 15 Dec at 18:06 on this exact path, same persona, same twelve-message history:
+ * 1486 ms on the first call and 54-80 ms on four identical repeats of the same prompt, which is
+ * the provider answering from cache rather than generating again - so the honest figure for a
+ * new message is about 1.5 s, against deepseek's 4.5-12.6 s on the same five messages.
+ */
+export const MINIMAL_CHAT_PROVIDER_ID = 9;
+export const MINIMAL_CHAT_MODEL = "gpt-6-luna";
 /** The registry row this model is, so its attempts and its turns are readable by every lane. */
-export const MINIMAL_CHAT_MODEL_ID = 20;
+export const MINIMAL_CHAT_MODEL_ID = 32;
 const MINIMAL_CHAT_TEMPERATURE = 0.7;
 const MINIMAL_CHAT_MAX_TOKENS = 2048;
 /**
