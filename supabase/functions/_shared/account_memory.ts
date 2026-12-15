@@ -116,7 +116,7 @@ async function writeMemory(
       p_surface: input.surface ? clean(input.surface, 24) : null,
       p_source_ref: input.sourceRef ? clean(input.sourceRef, 120) : null,
       p_importance: Math.min(5, Math.max(1, Math.trunc(input.importance ?? 3))),
-      p_memory_key: input.memoryKey ? clean(input.memoryKey, 80) : null,
+      p_memory_key: input.memoryKey ? clean(input.memoryKey, 80) : factKey(content),
       p_scope: input.scope === "conversation" ? "conversation" : "person",
       // The tag travels with the write. Without it every row is null-tagged, and a null-tagged row
       // loads in every turn - so the one thing the tag exists to prevent would be the one thing it
@@ -513,6 +513,41 @@ export async function rememberTurn(
     importance: distilled.importance,
     feature: input.feature ?? null,
   });
+}
+
+/**
+ * The words that make two sentences the same fact.
+ *
+ * He says «بحب القهوة السادة» on Monday and «أنا بحب القهوة السادة» on Thursday: one fact, two
+ * phrasings, and the store kept both because the key was a hash of the exact text. The key is the
+ * content words instead. Scaffolding («أنا»، «يا»، «اللي») and negation («مش»، «لا») are not part of
+ * what the sentence is about, so they do not change the key - which is also why a negation and its
+ * opposite land on one row and the newer sentence wins.
+ *
+ * A differing content word is a different fact: «باللبن» is not «السادة». A merge that ate that
+ * difference would be worse than the duplicate it fixed.
+ */
+const SCAFFOLDING = new Set([
+  "انا", "أنا", "احنا", "إحنا", "ان", "إن", "انه", "إنه", "اللي", "الي", "ده", "دي", "دا",
+  "يا", "سولينا", "بس", "كمان", "جدا", "جداً", "the", "that", "this", "and",
+]);
+
+const NEGATIONS = new Set(["مش", "مو", "لا", "مابقاش", "بقاش", "not", "dont", "don't", "no"]);
+
+export function factKey(content: string): string {
+  const words = normalizeText(content)
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670]/g, "")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .split(/\s+/)
+    .filter((word) =>
+      word.length >= 3 && !SCAFFOLDING.has(word) && !NEGATIONS.has(word)
+    );
+  // The key is the signature itself, not a hash of it: public.suly_memory_fact_key(text) has to
+  // produce the identical string when it re-keys the rows already in the store, and a hash would
+  // have to be implemented twice and kept in step. The equality rule is what matters, and it is the
+  // same either way.
+  return `fact:${[...new Set(words)].sort().join("-")}`;
 }
 
 /** Stable dedupe key for a memory's text, for callers that want their own namespace. */

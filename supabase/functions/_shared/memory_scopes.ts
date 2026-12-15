@@ -485,6 +485,28 @@ const SELF_LABEL: Record<string, string> = {
  * turn's own words, and it says which slice each line came from so a wrong line can be
  * traced to its table instead of being argued about.
  */
+/**
+ * How much a row still counts, and how old it is.
+ *
+ * A stable attribute - a name, a city, an employer - does not get less true with age, so a fact keeps
+ * its weight and only says its date once it is old. Anything about now does decay: a preference or a
+ * note loses one rank every 30 days, because a preference said in March should not outrank what he
+ * said this week. One sentence to explain, no new column: updated_at and kind are already on the row.
+ */
+const DECAY_DAYS = 30;
+const STALE_DAYS = 90;
+
+function ageInDays(updatedAt: string | null | undefined): number {
+  const at = updatedAt ? Date.parse(updatedAt) : NaN;
+  if (!Number.isFinite(at)) return 0;
+  return Math.max(0, Math.floor((Date.now() - at) / 86_400_000));
+}
+
+function effectiveImportance(memory: PersonMemory): number {
+  if (memory.kind === "fact") return memory.importance;
+  return Math.max(1, memory.importance - Math.floor(ageInDays(memory.updated_at) / DECAY_DAYS));
+}
+
 export function buildMemoryBlock(
   context: MemoryContext,
   options: MemoryBlockOptions,
@@ -519,7 +541,8 @@ export function buildMemoryBlock(
       score: relevance(query, `${memory.title ?? ""} ${memory.content}`),
     }))
     .sort((a, b) =>
-      b.score - a.score || b.memory.importance - a.memory.importance ||
+      b.score - a.score ||
+      effectiveImportance(b.memory) - effectiveImportance(a.memory) ||
       String(b.memory.updated_at ?? "").localeCompare(
         String(a.memory.updated_at ?? ""),
       )
@@ -533,17 +556,28 @@ export function buildMemoryBlock(
   const personLines: string[] = [];
   let preferenceLines = 0;
   let personChars = 0;
+  let staleLines = 0;
   for (const { memory, score } of personScored) {
     if (personLines.length >= personLimit) break;
     const isPreference = memory.kind === "preference";
     if (isPreference && preferenceLines >= PREFERENCE_LINES) continue;
     // On a task turn only a match or an important row is carried; on a person turn the row is here
     // because it is about him, which is the only reason a greeting can carry anything at all.
-    if (!personTurn && score === 0 && memory.importance < 4) continue;
-    const line = `- ${memory.content}`;
+    // The gate reads the same weight the ranking uses. Reading raw importance here let an old
+    // preference keep passing the gate while its ranking decayed, which is the one thing the
+    // freshness rule exists to stop.
+    if (!personTurn && score === 0 && effectiveImportance(memory) < 4) continue;
+    // Past ninety days the line says how old it is, so she can say it instead of stating it as
+    // today's truth. Nothing is dropped: an old city is still his city, it is just from then.
+    const age = ageInDays(memory.updated_at);
+    const stamp = age >= STALE_DAYS && memory.updated_at
+      ? `(من ${memory.updated_at.slice(0, 10)}، قديم) `
+      : "";
+    const line = `- ${stamp}${memory.content}`;
     if (personChars + line.length > PERSON_CHARS) break;
     personLines.push(line);
     personChars += line.length;
+    if (stamp) staleLines += 1;
     if (isPreference) preferenceLines += 1;
   }
   if (personLines.length > 0) {
@@ -555,6 +589,10 @@ export function buildMemoryBlock(
         }`
         : `[الشخص] حاجات هو قالها بنفسه قبل كده. استخدميها كخلفية، ومتنطقيش بها من غير مناسبة.\n${
           personLines.join("\n")
+        }${
+          staleLines > 0
+            ? "\nاللي مكتوب عليه «قديم» قولي إنه من التاريخ المكتوب، واتأكدي منه قبل ما تعتمدي عليه."
+            : ""
         }`,
     );
   } else {

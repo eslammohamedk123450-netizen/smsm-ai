@@ -484,3 +484,54 @@ Deno.test("a note he asked the agent to keep is written with no turn behind it",
   assertEquals(written.length, 1);
   assertEquals(written[0].p_source_ref, SAVED_NOTE_SOURCE, "the note names its own door");
 });
+
+// --- One fact is one row ----------------------------------------------------------------------
+//
+// The store keyed a memory by a hash of its exact text, so «بحب القهوة السادة» and «أنا بحب القهوة
+// السادة» were two rows that both looked true. These three are the behaviour, through the write path:
+// reverting the key line in writeMemory makes the first and second red and leaves the third green,
+// which is the pair of reds the rule needs.
+
+Deno.test("two phrasings of one fact are one row, and the newer sentence wins", async () => {
+  const { supabase, rows } = fakeStore();
+  for (const request of ["بحب القهوة السادة", "أنا بحب القهوة السادة"]) {
+    await rememberTurn(supabase, {
+      userId: USER_A,
+      request,
+      surface: "telegram",
+      conversationId: CONV,
+      completed: true,
+    });
+  }
+  assertEquals(rows.length, 1, "the same fact in two phrasings became two rows");
+  assertEquals(rows[0].content, "أنا بحب القهوة السادة", "the older phrasing won");
+});
+
+Deno.test("a negation over the same words corrects the row instead of adding one", async () => {
+  const { supabase, rows } = fakeStore();
+  for (const request of ["بحب القهوة السادة", "مش بحب القهوة السادة"]) {
+    await rememberTurn(supabase, {
+      userId: USER_A,
+      request,
+      surface: "telegram",
+      conversationId: CONV,
+      completed: true,
+    });
+  }
+  assertEquals(rows.length, 1, "a correction became a second fact");
+  assertEquals(rows[0].content, "مش بحب القهوة السادة");
+});
+
+Deno.test("a negation over different words is a separate fact", async () => {
+  const { supabase, rows } = fakeStore();
+  for (const request of ["بحب القهوة السادة", "مش بحب القهوة باللبن"]) {
+    await rememberTurn(supabase, {
+      userId: USER_A,
+      request,
+      surface: "telegram",
+      conversationId: CONV,
+      completed: true,
+    });
+  }
+  assertEquals(rows.length, 2, "two different preferences were merged into one");
+});
