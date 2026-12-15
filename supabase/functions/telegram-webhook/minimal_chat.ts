@@ -21,7 +21,7 @@ import type { AgentAnswer, AgentDeps, AgentInput } from "./agent.ts";
 import type { FetchLike } from "./telegram_api.ts";
 import { fingerprintAiRequest } from "../_shared/ai_request_idempotency.ts";
 import { documentFactLine, documentOpeningLine } from "../_shared/document_store.ts";
-import { keepAlive, memoryBlockForTurn, memoryStore, rememberWhatMatters } from "./minimal_memory.ts";
+import { finishMemoryWrite, keepAlive, memoryBlockForTurn, memoryStore, rememberWhatMatters } from "./minimal_memory.ts";
 import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
 import { carriesLink, firstLink, pageNote, type PageReading } from "./link_turn.ts";
 import {
@@ -978,11 +978,20 @@ export async function askMinimalChat(
       await recordAttempt(rest, input, "success", result.durationMs, null, null, step).catch(() => {});
       // The trace goes in before the answer goes out, so a delivered reply is always recorded.
       await persistTurn(rest, input, spoken, result.durationMs, pageMeta).catch(() => {});
-      // What this turn taught the account, written after the answer exists and after it is
-      // delivered: the reply never waits on a memory write, and a write that fails costs the
-      // memory, never the turn.
-      keepAlive(
-        rememberWhatMatters(store, {
+      // What this turn taught the account, written after the answer exists and after it is delivered.
+      //
+      // It used to be a bare floating promise. Measured on 15 Dec on fresh accounts, the same plain
+      // fact stored on one turn and vanished on the next, and the difference was the clock: the turns
+      // whose judgement answered in 83ms and 195ms stored the row, the turn that took 1138ms stored
+      // nothing. A promise that is neither awaited nor handed to the runtime dies with the response,
+      // and that is how a fact he said became a fact she never knew.
+      //
+      // So it is awaited while it is quick: an answer inside the budget is written before the reply
+      // returns, which is the common case because most turns carry nothing to write. Past the budget
+      // the runtime holds it (`waitUntil`) instead of a bare promise, and the delay is logged so the
+      // slow case is visible rather than silent. A judgement that fails still costs the memory, never
+      // the turn.
+      const judged = rememberWhatMatters(store, {
           userId: input.userId,
           message: input.message,
           answer: spoken,
@@ -999,8 +1008,8 @@ export async function askMinimalChat(
           },
           // The block she was handed: a memory that only repeats it came from memory, not from him.
           knownText: memoryBlock,
-        }),
-      );
+      });
+      await finishMemoryWrite(judged, input.conversationId);
       // And the work opens after the reply is written: a queue that is down costs him nothing he has
       // already read, and a handoff that throws still leaves the answer in place.
       if (handed?.order && workOpen && options.workDoor) {

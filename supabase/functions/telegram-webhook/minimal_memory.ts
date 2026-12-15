@@ -190,6 +190,45 @@ export function keepAlive(work: Promise<unknown>): void {
   void work;
 }
 
+/** How long a turn waits for its judgement before the runtime is asked to carry it. */
+export const MEMORY_WRITE_BUDGET_MS = 300;
+
+/**
+ * The turn's memory write: awaited while it is quick, handed to the runtime when it is not.
+ *
+ * Measured on 15 Dec on fresh accounts: the same plain fact stored on two turns and vanished on the
+ * third, and the only difference was the clock - 83ms and 195ms stored the row, 1138ms stored nothing.
+ * A promise that is neither awaited nor given to the runtime dies with the response, and that is a
+ * fact he said becoming a fact she never knew. So the write is awaited inside a small budget, and past
+ * it the runtime holds the promise (`waitUntil`) and the delay is logged, so the slow case is visible
+ * instead of silent. Never a bare floating promise on this path.
+ */
+export async function finishMemoryWrite(
+  work: Promise<unknown>,
+  conversationId?: string | null,
+): Promise<void> {
+  let settled = false;
+  const guarded = work.then(
+    () => {
+      settled = true;
+    },
+    () => {
+      settled = true;
+    },
+  );
+  await Promise.race([
+    guarded,
+    new Promise<void>((resolve) => setTimeout(resolve, MEMORY_WRITE_BUDGET_MS)),
+  ]);
+  if (settled) return;
+  console.warn(JSON.stringify({
+    fn: "memory_write_slow",
+    conversation_id: conversationId ?? null,
+    budget_ms: MEMORY_WRITE_BUDGET_MS,
+  }));
+  keepAlive(guarded);
+}
+
 /**
  * What this turn is worth remembering, decided in the turn rather than by a word list.
  *
