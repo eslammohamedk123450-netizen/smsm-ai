@@ -4,20 +4,33 @@
 // and disappears when the process exits. It is NOT the project's database and must never be pointed
 // at one.
 //
+// The tables it runs against are the project's own: profiles and admin_audit_logs are read out of
+// supabase/migrations/001_initial_schema.sql and executed verbatim, so admin_id is uuid not null
+// referencing profiles(id) and target_id is uuid, exactly as in the store. agent_memories is declared
+// from the columns the repo's migrations and readers use, with the constraint name the store reports
+// (agent_memories_user_id_memory_key_key). pgvector is loaded, so the write path's embedding
+// parameter is the real type.
+//
 // What it proves, because reading the SQL cannot:
 //   - the function returns the same string the TypeScript factKey returns, for the same sentences;
 //   - it works under a C ctype, where [[:alnum:]] does not match Arabic letters - the reason the
 //     punctuation is an explicit list instead of a character class;
 //   - two phrasings of one fact collapse onto one row, and the newer one wins;
-//   - a conversation row and a person row with the same words do NOT collapse (scope is in the
-//     partition), so a chat line cannot archive a fact about him;
-//   - the archived rows are named in admin_audit_logs, so the set can be found and rolled back;
-//   - the rollback file restores the set and the previous key scheme.
+//   - the key carries no scope and no kind: the same words written as a note and as a fact are one
+//     row, and a person row wins over a conversation row with the same words;
+//   - the archived rows are named in public.memory_rekey_archive, and admin_audit_logs is not written
+//     at all - an insert there without a real administrator raises 23502, which is why the first cut
+//     never named the set;
+//   - the partial unique index refuses a second active row with the same key, and allows an archived
+//     row to hold it;
+//   - the write path's upsert infers the partial index (no 42P10) and merges onto the active row;
+//   - the rollback restores every recorded row and the previous key scheme.
 //
-//   node scripts/memory_fact_key_proof.mjs
+//   node --experimental-transform-types scripts/memory_fact_key_proof.mjs
 //
 // Exits non-zero if any check fails. It changes nothing outside this process.
 import { PGlite } from "@electric-sql/pglite";
+import { vector } from "@electric-sql/pglite/vector";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -37,7 +50,7 @@ function check(name, condition, detail = "") {
   }
 }
 
-const db = new PGlite();
+const db = new PGlite({ extensions: { vector } });
 
 // The roles the migration revokes from and grants to. A throwaway engine has none of them.
 await db.exec(`
@@ -47,9 +60,31 @@ await db.exec(`
     if not exists (select 1 from pg_roles where rolname = 'authenticated') then create role authenticated; end if;
     if not exists (select 1 from pg_roles where rolname = 'service_role') then create role service_role; end if;
   end $$;
+  create schema if not exists auth;
+  create table if not exists auth.users (id uuid primary key);
+  create extension if not exists vector;
 `);
 
-// The tables the migration touches, reduced to the columns it reads and writes.
+// admin_audit_logs, verbatim from 001_initial_schema.sql:90-98, and the profiles table it references
+// (001_initial_schema.sql:8-19). Only auth.users is stubbed: profiles references it and this harness
+// has no auth schema of its own.
+const initial = readFileSync(resolve(ROOT, "supabase/migrations/001_initial_schema.sql"), "utf8");
+function createTableBlock(sql, name) {
+  const match = sql.match(new RegExp(`CREATE TABLE ${name} \\([\\s\\S]*?\\n\\);`, "i"));
+  if (!match) throw new Error(`could not read CREATE TABLE ${name} out of 001_initial_schema.sql`);
+  return match[0];
+}
+await db.exec(createTableBlock(initial, "profiles"));
+await db.exec(createTableBlock(initial, "admin_audit_logs"));
+
+// 043_admin_change_audit.sql adds the columns the current table carries.
+const changeAudit = readFileSync(resolve(ROOT, "supabase/migrations/043_admin_change_audit.sql"), "utf8");
+for (const line of changeAudit.split("\n")) {
+  if (/^alter table public\.admin_audit_logs add column/i.test(line.trim())) await db.exec(`${line.trim()}\n`);
+}
+
+// agent_memories as the store has it: the columns the migrations add and the readers use, the
+// constraint name the store reports, and the vector embedding column.
 await db.exec(`
   create table public.agent_memories (
     id uuid primary key default gen_random_uuid(),
@@ -61,26 +96,36 @@ await db.exec(`
     surface text,
     source_ref text,
     importance integer not null default 3,
+    embedding public.vector,
     status text not null default 'active',
     scope text not null default 'person',
     feature text,
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now(),
-    unique (user_id, memory_key)
-  );
-  create table public.admin_audit_logs (
-    id bigserial primary key,
-    admin_id uuid,
-    action text not null,
-    target_table text not null,
-    target_id text not null,
-    old_value jsonb,
-    new_value jsonb,
-    created_at timestamptz not null default now()
+    constraint agent_memories_user_id_memory_key_key unique (user_id, memory_key)
   );
 `);
 
+const auditColumns = await db.query(
+  `select column_name, data_type, is_nullable from information_schema.columns
+   where table_schema = 'public' and table_name = 'admin_audit_logs'
+   order by ordinal_position`,
+);
+const adminId = auditColumns.rows.find((row) => row.column_name === "admin_id");
+const targetId = auditColumns.rows.find((row) => row.column_name === "target_id");
+check(
+  "the harness runs against the real admin_audit_logs: admin_id uuid not null",
+  adminId?.data_type === "uuid" && adminId?.is_nullable === "NO",
+  JSON.stringify(adminId),
+);
+check(
+  "the harness runs against the real admin_audit_logs: target_id uuid",
+  targetId?.data_type === "uuid",
+  JSON.stringify(targetId),
+);
+
 const USER = "11111111-1111-4111-8111-111111111111";
+const WRITER = "22222222-2222-4222-8222-222222222222";
 const OLD_KEY = (content) => createHash("md5").update(content.trim().toLowerCase()).digest("hex");
 
 // The store as it was before this migration: keyed by a hash of the exact text.
@@ -89,13 +134,13 @@ await db.query(
      ($1, $2, 'بحب القهوة السادة', 'preference', 'person', now() - interval '2 days'),
      ($1, $3, 'أنا بحب القهوة السادة', 'preference', 'person', now()),
      ($1, $4, 'أنا ساكن في طنطا', 'fact', 'person', now() - interval '100 days'),
-     ($1, $5, 'أنا ساكن في طنطا.', 'task', 'conversation', now())`,
+     ($1, $5, 'ساكن في طنطا.', 'task', 'conversation', now())`,
   [
     USER,
     OLD_KEY("بحب القهوة السادة"),
     OLD_KEY("أنا بحب القهوة السادة"),
     OLD_KEY("أنا ساكن في طنطا"),
-    OLD_KEY("أنا ساكن في طنطا."),
+    OLD_KEY("ساكن في طنطا."),
   ],
 );
 
@@ -136,12 +181,26 @@ check(
   arabic.rows[0].k,
 );
 
-// 3. the two phrasings collapsed, the newer kept its key, and the older was archived not deleted
+// 3. the key carries no scope and no kind
+const noScope = await db.query(
+  "select public.suly_memory_fact_key('ساكن في طنطا.') as a, public.suly_memory_fact_key('أنا ساكن في طنطا') as b",
+);
+check(
+  "the key is the signature alone, with no scope or kind in front of it",
+  noScope.rows[0].a === noScope.rows[0].b && noScope.rows[0].a === "fact:ساكن-طنطا",
+  JSON.stringify(noScope.rows[0]),
+);
+
+// 4. the two coffee phrasings collapsed, the newer kept its key, and the older was archived not deleted
 const rows = await db.query(
-  "select content, status, scope, kind from public.agent_memories order by updated_at",
+  "select content, status, scope, kind, memory_key from public.agent_memories order by updated_at",
 );
 const coffee = rows.rows.filter((row) => row.content.includes("القهوة"));
-check("the two coffee phrasings are one active row", coffee.filter((r) => r.status === "active").length === 1, JSON.stringify(coffee));
+check(
+  "the two coffee phrasings are one active row",
+  coffee.filter((r) => r.status === "active").length === 1,
+  JSON.stringify(coffee),
+);
 check(
   "the newer phrasing is the one that stayed active",
   coffee.find((r) => r.status === "active")?.content === "أنا بحب القهوة السادة",
@@ -149,33 +208,156 @@ check(
 );
 check("nothing was deleted", rows.rows.length === 4, `${rows.rows.length} rows`);
 
-// 4. scope is in the partition: the person fact is not archived because a conversation row is newer
-const tanta = rows.rows.filter((row) => row.content.startsWith("أنا ساكن في طنطا"));
-check("the person fact and the conversation row both survive", tanta.length === 2, JSON.stringify(tanta));
+// 5. one fact is one row whatever the classifier calls it: the person fact survives, the conversation
+//    row with the same words is archived - and it was the newer of the two.
+const tanta = rows.rows.filter((row) => row.content.includes("طنطا"));
 check(
-  "the person fact is still active",
-  tanta.find((r) => r.scope === "person")?.status === "active",
+  "a person row and a conversation row with one fact are one active row",
+  tanta.filter((r) => r.status === "active").length === 1,
   JSON.stringify(tanta),
 );
-
-// 5. the archived set is named
-const audit = await db.query(
-  "select target_id, new_value->>'migration' as migration from public.admin_audit_logs where action = 'memory_rekey_archive'",
+check(
+  "the person fact is the one that stayed active, though the chat row was newer",
+  tanta.find((r) => r.status === "active")?.scope === "person",
+  JSON.stringify(tanta),
 );
-check("the archived row is named in the audit log", audit.rows.length === 1, JSON.stringify(audit.rows));
-check("the audit row names this migration", audit.rows[0]?.migration === "20261215160000", JSON.stringify(audit.rows));
+check(
+  "both rows now hold the same key",
+  tanta.every((r) => r.memory_key === "fact:ساكن-طنطا"),
+  JSON.stringify(tanta.map((r) => r.memory_key)),
+);
 
-// 6. the rollback restores the set and the previous key scheme
+// 6. the archive set is named by this change, in its own table
+const named = await db.query(
+  "select memory_id, previous_key, new_key, previous_status, new_status from public.memory_rekey_archive where migration = '20261215160000'",
+);
+check("every row the migration moved is named", named.rows.length === 4, JSON.stringify(named.rows));
+check(
+  "the archive names the two rows it archived",
+  named.rows.filter((r) => r.new_status === "archived").length === 2,
+  JSON.stringify(named.rows),
+);
+const previousKeys = await db.query(
+  `select m.content, a.previous_key
+   from public.memory_rekey_archive a
+   join public.agent_memories m on m.id = a.memory_id
+   where a.migration = '20261215160000'`,
+);
+check(
+  "the archive keeps the key each row had before",
+  previousKeys.rows.length === 4 &&
+    previousKeys.rows.every((r) => r.previous_key === OLD_KEY(r.content)),
+  JSON.stringify(previousKeys.rows),
+);
+
+// 7. admin_audit_logs is not written at all, and could not have been
+const audit = await db.query("select count(*)::int as n from public.admin_audit_logs");
+check("admin_audit_logs is untouched by the migration", audit.rows[0].n === 0, JSON.stringify(audit.rows));
+let auditInsertFailed = false;
+try {
+  await db.query(
+    `insert into public.admin_audit_logs (action, target_table, target_id, old_value, new_value)
+     values ('memory_rekey_archive', 'agent_memories', gen_random_uuid(), '{}'::jsonb, '{}'::jsonb)`,
+  );
+} catch (error) {
+  auditInsertFailed = /admin_id|null value/i.test(String(error?.message ?? ""));
+}
+check(
+  "an audit row with no administrator is refused (23502), which is why the first cut named nothing",
+  auditInsertFailed,
+);
+
+// 8. the index is partial, and it is the guard
+const indexDef = await db.query(
+  "select indexdef from pg_indexes where schemaname = 'public' and indexname = 'agent_memories_active_memory_key_uidx'",
+);
+check(
+  "the unique index covers active rows only",
+  /unique/i.test(indexDef.rows[0]?.indexdef ?? "") &&
+    /where \(status = 'active'::text\)/i.test(indexDef.rows[0]?.indexdef ?? ""),
+  JSON.stringify(indexDef.rows),
+);
+let secondActiveRefused = false;
+try {
+  await db.query(
+    `insert into public.agent_memories (user_id, memory_key, content, kind, scope, status)
+     values ($1, 'fact:ساكن-طنطا', 'أنا ساكن في طنطا', 'fact', 'person', 'active')`,
+    [USER],
+  );
+} catch (error) {
+  secondActiveRefused = /duplicate key|23505/i.test(String(error?.message ?? ""));
+}
+check("a second active row on one key is refused by the index", secondActiveRefused);
+
+const archivedCopy = await db.query(
+  `insert into public.agent_memories (user_id, memory_key, content, kind, scope, status)
+   values ($1, 'fact:ساكن-طنطا', 'ساكن في طنطا', 'task', 'conversation', 'archived')
+   returning id`,
+  [USER],
+);
+check("an archived row may hold the key of the row that replaced it", archivedCopy.rows.length === 1);
+
+// 9. the write path still works: the upsert infers the partial index and merges onto the active row
+async function write(content, kind) {
+  const result = await db.query(
+    "select public.suly_memory_write($1, $2, $3, null, null, 'proof-turn', 3, $4, null, 'person', null) as id",
+    [WRITER, content, kind, factKey(content)],
+  );
+  return result.rows[0].id;
+}
+let writeError = null;
+let firstId = null;
+let secondId = null;
+try {
+  firstId = await write("بشتغل من البيت", "note");
+  secondId = await write("أنا بشتغل من البيت", "fact");
+} catch (error) {
+  writeError = String(error?.message ?? error);
+}
+check("the write path runs after the index change (no 42P10)", writeError === null, String(writeError));
+check(
+  "one fact written twice as a note and then as a fact is one row",
+  firstId !== null && firstId === secondId,
+  `first=${firstId} second=${secondId}`,
+);
+const written = await db.query(
+  "select count(*)::int as n, min(kind) as kind from public.agent_memories where user_id = $1 and status = 'active'",
+  [WRITER],
+);
+check(
+  "the note and the fact are one active row, and the newer kind is what stands",
+  written.rows[0].n === 1 && written.rows[0].kind === "fact",
+  JSON.stringify(written.rows),
+);
+
+// 10. the rollback restores every recorded row and the previous key scheme
 await db.exec(readFileSync(resolve(ROOT, ROLLBACK), "utf8"));
-const after = await db.query("select content, status, memory_key from public.agent_memories order by updated_at");
-check("the rollback puts the archived row back", after.rows.every((row) => row.status === "active"), JSON.stringify(after.rows));
+const after = await db.query(
+  "select content, status, memory_key from public.agent_memories where user_id = $1 order by created_at",
+  [USER],
+);
+const SEEDED = ["بحب القهوة السادة", "أنا بحب القهوة السادة", "أنا ساكن في طنطا", "ساكن في طنطا."];
+const seeded = after.rows.filter((row) => SEEDED.includes(row.content));
+check(
+  "the rollback puts every archived row back",
+  seeded.every((row) => row.status === "active"),
+  JSON.stringify(seeded),
+);
 check(
   "the rollback restores the previous key scheme",
-  after.rows.every((row) => row.memory_key === OLD_KEY(row.content)),
-  JSON.stringify(after.rows.map((row) => row.memory_key)),
+  seeded.every((row) => row.memory_key === OLD_KEY(row.content)),
+  JSON.stringify(seeded.map((row) => row.memory_key)),
 );
+const constraint = await db.query(
+  "select count(*)::int as n from pg_constraint where conname = 'agent_memories_user_id_memory_key_key'",
+);
+check("the rollback puts the original constraint back", constraint.rows[0].n === 1, JSON.stringify(constraint.rows));
+const indexAfter = await db.query(
+  "select count(*)::int as n from pg_indexes where indexname = 'agent_memories_active_memory_key_uidx'",
+);
+check("the rollback drops the partial index", indexAfter.rows[0].n === 0, JSON.stringify(indexAfter.rows));
 const fn = await db.query("select to_regprocedure('public.suly_memory_fact_key(text)') as f");
-check("the rollback drops the function", fn.rows[0].f === null, JSON.stringify(fn.rows));
+check("the rollback drops the key function", fn.rows[0].f === null, JSON.stringify(fn.rows));
 
 await db.close();
 

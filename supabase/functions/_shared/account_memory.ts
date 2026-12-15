@@ -116,14 +116,10 @@ async function writeMemory(
       p_surface: input.surface ? clean(input.surface, 24) : null,
       p_source_ref: input.sourceRef ? clean(input.sourceRef, 120) : null,
       p_importance: Math.min(5, Math.max(1, Math.trunc(input.importance ?? 3))),
-      // The key carries the scope and the kind in front of the signature: the store's unique index is
-      // (user_id, memory_key), and a chat line and a fact about him can hold the same words without
-      // being the same memory.
-      p_memory_key: input.memoryKey
-        ? clean(input.memoryKey, 80)
-        : `${
-          input.scope === "conversation" ? "conversation" : "person"
-        }:${kind}:${factKey(content)}`,
+      // The key is the signature and nothing else: the store's unique index covers active rows only,
+      // so a chat line and a fact about him that hold the same words are one memory, and a duplicate
+      // is merged even when the classifier calls one a note and the other a fact.
+      p_memory_key: input.memoryKey ? clean(input.memoryKey, 80) : factKey(content),
       p_scope: input.scope === "conversation" ? "conversation" : "person",
       // The tag travels with the write. Without it every row is null-tagged, and a null-tagged row
       // loads in every turn - so the one thing the tag exists to prevent would be the one thing it
