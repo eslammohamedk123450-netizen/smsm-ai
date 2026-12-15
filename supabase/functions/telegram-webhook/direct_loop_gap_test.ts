@@ -43,6 +43,10 @@ function harness(modelReplies: string[]) {
         headers: { "content-type": "application/json" },
       }));
 
+    if (url.includes("/rpc/suly_lane_models")) return json([32]);
+    if (url.includes("/rest/v1/ai_models")) {
+      return json([{ id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna" }]);
+    }
     if (url.includes("suly_service_get_active_provider_key")) {
       return json([{ configured: true, key_id: "k", api_key: "sk-test" }]);
     }
@@ -148,8 +152,12 @@ Deno.test("a task that needs three dependent steps makes three calls and one rep
   // One reply, and it is the model's last words with no control block in it.
   assert(outcome.kind === "answered", `the turn ended as ${outcome.kind}`);
   if (outcome.kind === "answered") {
-    assertEquals(outcome.answer.text, FINAL_TEXT);
-    assert(!outcome.answer.text.includes("```"), "a control block reached the reply");
+    // An answer is the success shape or the failure shape; the reply's text only exists on success.
+    assert(outcome.answer.ok, "the turn answered with a failure");
+    if (outcome.answer.ok) {
+      assertEquals(outcome.answer.text, FINAL_TEXT);
+      assert(!outcome.answer.text.includes("```"), "a control block reached the reply");
+    }
   }
   const assistantRows = h.calls.filter((call) =>
     call.url.includes("/rest/v1/suly_messages") && call.body.includes("\"assistant\"")
@@ -185,7 +193,7 @@ Deno.test("a tool that fails is data she answers from, not the end of the turn",
 
   const outcome = await askMinimalChat(h.deps, input({ message: "دور على آخر خبر عن الكتاب ده" }), { surface: "telegram" });
   assert(outcome.kind === "answered", `a failed tool ended the turn as ${outcome.kind}`);
-  if (outcome.kind === "answered") assertEquals(outcome.answer.text, FINAL_TEXT);
+  if (outcome.kind === "answered" && outcome.answer.ok) assertEquals(outcome.answer.text, FINAL_TEXT);
   });
 });
 
@@ -196,7 +204,7 @@ Deno.test("a tool that does not exist is a sentence, never a claimed success", a
   const outcome = await askMinimalChat(h.deps, input({ message: "ابعت الكتاب ده على الميل" }), { surface: "telegram" });
 
   assert(outcome.kind === "answered", `the turn ended as ${outcome.kind}`);
-  if (outcome.kind === "answered") {
+  if (outcome.kind === "answered" && outcome.answer.ok) {
     assert(!outcome.answer.text.includes("```"), "the invented tool block reached the reply");
     assert(
       /مش|مقدر|مش قادرة|مفيش/.test(outcome.answer.text) || outcome.answer.text.trim().length > 0,

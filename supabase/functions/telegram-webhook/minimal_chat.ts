@@ -1050,14 +1050,15 @@ export async function askMinimalChat(
       conversationId: input.conversationId,
     }).catch(() => null);
     const callModel = async (messages: LoopMessage[], limits: { maxTokens?: number }): Promise<LoopCall> => {
-      for (const chainStep of MINIMAL_CHAT_ATTEMPT_CHAIN) {
-        const stepKey = chainStep.model === MINIMAL_CHAT_MODEL
+      // The same chat lane the turn used: the loop does not get a list of its own.
+      for (const laneModel of chatLane) {
+        const stepKey = laneModel.id === first.id
           ? resolved
-          : await resolveKey(deps, fetchImpl, chainStep.providerId, chainStep.model);
+          : await resolveKey(deps, fetchImpl, laneModel.providerId, laneModel.model);
         if (!stepKey) continue;
         const result = await attemptOnce(fetchImpl, stepKey.endpoint, stepKey.key, {
           ...body,
-          model: chainStep.model,
+          model: laneModel.model,
           messages,
           max_tokens: limits.maxTokens ?? body.max_tokens,
         });
