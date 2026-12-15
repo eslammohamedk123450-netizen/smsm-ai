@@ -34,17 +34,23 @@ Deno.test("coverage: the persona layer is applied before that dispatch sends mes
   assert(!text.includes("messages: candidate.requestMessages"), "no dispatch may send the raw messages");
 });
 
-Deno.test("coverage: only machine-parsed calls opt out, and every opt-out is on the allowlist", async () => {
+Deno.test("coverage: only a call that asks the provider for a JSON object opts out", async () => {
+  // The rule was always "keep the laws away from a call whose output is machine-parsed", and the
+  // planner used to be one of those calls: it answered in our own JSON decision format. It does not
+  // any more - its output is a tool call or prose, and it asks for no response_format - so the rule
+  // no longer reaches it, and the answer it writes should sound like her. What is left on the list
+  // is exactly the calls that still ask for a JSON object: the dag planner, the decision-format
+  // repair, and the reviewer.
   const text = await source(ROUTER);
   const optOuts = text.split("personaEnabled: false").length - 1;
-  assert(optOuts === 4, `expected 4 opt-outs (dag planner, agent planner, plan repair, reviewer), found ${optOuts}`);
-  const allowlist = ["dag-planner", "agent-loop-planner", "reviewMessages"];
+  assert(optOuts === 3, `expected 3 opt-outs (dag planner, decision repair, reviewer), found ${optOuts}`);
+  const allowlist = ["dag-planner", "responseSchema: AGENT_DECISION_SCHEMA", "reviewMessages"];
   let cursor = 0;
   while (true) {
     const at = text.indexOf("personaEnabled: false", cursor);
     if (at < 0) break;
     const context = text.slice(Math.max(0, at - 500), at + 500);
-    assert(allowlist.some((marker) => context.includes(marker)), "an opt-out appeared outside the machine-parsed allowlist");
+    assert(allowlist.some((marker) => context.includes(marker)), "an opt-out appeared on a call that does not ask for a JSON object");
     cursor = at + 1;
   }
 });
