@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { classifyProviderAttemptFailure, formatSseDataEvent, formatSseKeepAlive, partialStreamChars, providerStreamTimeoutMs, readOpenAiResponse, shouldRetryIncompleteStream } from "./openai_compat_stream.ts";
 import { ToolCallAccumulator, decisionFromNativeCall, nativeToolRequest } from "./agent/native_tools.ts";
+import { supportsNativeTools } from "./agent/native_tool_models.ts";
 import { corsHeadersForRequest } from "../_shared/cors.ts";
 import { buildAgentUsageLedgerRecord } from "./agent_usage_ledger.ts";
 import { persistAssistantText } from "./agent/assistant_message_store.ts";
@@ -80,7 +81,7 @@ import { isModelEligibleForRequest, modelSupportsRole as supportsModelRole } fro
 import { isKeyLevelFailure, recordKeyFailure, recordKeyTrouble, resolveModelKey, spreadToNextKey } from "./agent/provider_keys.ts";
 import { maxTokensForModel, REVIEWER_BUDGET } from "./agent/reasoning_budget.ts";
 import { AGENT_DECISION_SCHEMA, isStructuredOutputRejection, responseFormatFor, REVIEW_VERDICT_SCHEMA, structuredOutputModes, type ResponseSchema, type StructuredMode } from "./agent/structured_output.ts";
-import { buildPlannerSystemPrompt, foldPlannerNotes, plannerConversation } from "./agent/planner_prompt.ts";
+import { buildPlannerSystemPrompt, foldPlannerNotes, matchedTools, plannerConversation } from "./agent/planner_prompt.ts";
 import { evaluateUserBudget } from "./agent/user_request_budget.ts";
 import { resolveRoutingMode } from "./agent/routing_mode.ts";
 import { STAGED_TURN_ERROR, stagedLoopEnabled, stagedRequestOutcome, type StagedTurnStatus } from "./agent/staged_flag.ts";
@@ -4118,13 +4119,12 @@ async function handleRequest(req: Request): Promise<Response> {
       // The text list in the prompt is built from the same surface, so the names the prompt shows
       // and the functions the provider validates are the same set. A tool the model can see but not
       // call is the failure this replaces, in the other direction.
-      const nativePlannerSurface: AgentTool[] = (() => {
+      const nativePlannerSurfaceFor = (surface: AgentTool[]): AgentTool[] => {
         const wanted = new Set<string>([CAPABILITY_DOOR_TOOL, ...doorToolsFor(routeDecision).map((tool) => tool.name)]);
-        const carried = policyTools.filter((tool) => tool.available !== false && wanted.has(tool.name));
+        const carried = surface.filter((tool) => tool.available !== false && wanted.has(tool.name));
         // A gate that closed even the door would leave the step with no way to ask for anything.
         return carried.some((tool) => tool.name === CAPABILITY_DOOR_TOOL) ? carried : [capabilityDoorTool(), ...carried];
-      })();
-      const plannerSystem = buildPlannerSystemPrompt(nativePlannerSurface, {});
+      };
       // Everything that varies with the step, in one message at the end.
       const plannerStepNote = [
         ...(step > 0
@@ -4191,18 +4191,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             ].filter((block) => block.length > 0)
           : []),
       ].join("\n");
-      const planningMessages: ChatMessage[] = [
-        { role: "system", content: plannerSystem },
-        ...plannerConversation(history).map((message) => ({ role: message.role as ChatRole, content: message.content })),
-      ];
-      // Attachments are attached to the real question by providerMessagesForModel,
-      // so the step note is appended after that call instead of being one more
-      // message it could mistake for the question.
-      const requestMessages = [
-        ...providerMessagesForModel(planningMessages, trustedAttachments),
-        { role: "user" as ChatRole, content: foldPlannerNotes(plannerStepNote, plannerCorrections) },
-      ];
-      const makePlanningCandidate = (candidate: Candidate): Candidate => ({
+      const makePlanningCandidate = (
+        candidate: Candidate,
+        nativeOk: boolean,
+        surface: AgentTool[],
+        requestMessages: ProviderChatMessage[],
+      ): Candidate => ({
         ...candidate,
         usageStepKey: `agent-loop-planner-${step}`,
         usageAttemptNo: Math.max(1, plannerAttemptCount),
@@ -4211,13 +4205,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         // on every call: a short answer the planner writes itself should sound like her, not like a
         // planner. Off today because the block is about sixty bullets.
         personaEnabled: false,
-        // No JSON decision format any more: the call arrives as the provider's own tool call, with
-        // the arguments validated against the schema we sent. Asking for a JSON object at the same
-        // time would be two formats for one answer, and a provider that accepts only one of them
-        // turns that into a 400.
-        jsonMode: false,
-        responseSchema: undefined,
-        nativeTools: nativePlannerSurface,
+        // The format is decided per model, not per turn. A model the probe measured as calling
+        // functions is asked in its own format: the call arrives as a tool call and the arguments
+        // are validated against the schema we sent, so asking for a JSON object at the same time
+        // would be two formats for one answer. A model that refused keeps the JSON path that was
+        // already there and already tested, which is what makes a refusal a fallback.
+        jsonMode: !nativeOk,
+        responseSchema: nativeOk ? undefined : AGENT_DECISION_SCHEMA,
+        nativeTools: nativeOk ? surface : undefined,
         temperature: 0.1,
         // A reasoning model spends output tokens thinking before it answers, and that
         // thinking counts against this budget. Measured: the same prompt scored 0/4 at
@@ -4235,7 +4230,28 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           // model widens what is offered, a fallback to an unmeasured one narrows it, and either
           // way the loop checks the decision against the list this attempt was really given.
           policyTools = gatedSurfaceFor(baseCandidate.model.model_identifier);
-          const collectedStep = await collectStep(makePlanningCandidate(baseCandidate), pool.timeoutMs, 8000);
+          // The surface and the prompt are built per attempt, because the format is per model: a
+          // native candidate is offered the door and the families it opened, as functions; a JSON
+          // candidate keeps the whole catalog in the prompt, because a tool it can name but cannot
+          // see would be the same silent miss in the other direction.
+          const nativeOk = supportsNativeTools(baseCandidate.model.model_identifier);
+          const plannerSurface = nativeOk ? nativePlannerSurfaceFor(policyTools) : policyTools;
+          const plannerSystem = buildPlannerSystemPrompt(
+            plannerSurface,
+            nativeOk ? {} : { schemaTools: matchedTools(latestUserMessage, plannerSurface.filter((tool) => tool.available !== false), 10) },
+          );
+          const planningMessages: ChatMessage[] = [
+            { role: "system", content: plannerSystem },
+            ...plannerConversation(history).map((message) => ({ role: message.role as ChatRole, content: message.content })),
+          ];
+          // Attachments are attached to the real question by providerMessagesForModel,
+          // so the step note is appended after that call instead of being one more
+          // message it could mistake for the question.
+          const requestMessages = [
+            ...providerMessagesForModel(planningMessages, trustedAttachments),
+            { role: "user" as ChatRole, content: foldPlannerNotes(plannerStepNote, plannerCorrections) },
+          ];
+          const collectedStep = await collectStep(makePlanningCandidate(baseCandidate, nativeOk, plannerSurface, requestMessages), pool.timeoutMs, 8000);
           const ready = collectedStep.ready;
           const collected = collectedStep.collected;
           if (!ready || !collected) {
