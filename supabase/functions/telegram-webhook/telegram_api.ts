@@ -398,6 +398,20 @@ export class TelegramClient {
   }
 
   /** Telegram caps bot uploads at 50 MB; anything larger is refused here, not there. */
+  /**
+   * A reaction on his own message: the cheapest way to say "I heard you".
+   *
+   * `null` clears it. It commits nothing, is reversible and stays inside his conversation, and a
+   * failed reaction must never cost the turn - so every caller catches.
+   */
+  async setMessageReaction(chatId: number, messageId: number, emoji: string | null): Promise<void> {
+    await this.call("setMessageReaction", {
+      chat_id: chatId,
+      message_id: messageId,
+      reaction: emoji ? [{ type: "emoji", emoji }] : [],
+    });
+  }
+
   async sendDocument(
     chatId: number,
     filename: string,

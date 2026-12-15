@@ -63,6 +63,8 @@ function makeHarness(options: {
    * read the exact body the model was sent and prove a turn never went to the router.
    */
   minimalChatKey?: string;
+  /** How long a turn must have taken before the reflex reaction is placed. 0 in most tests. */
+  reflexDelayMs?: number;
 } = {}) {
   const clock = { value: 1_800_000_000_000 };
   const now = options.now ?? (() => clock.value);
@@ -313,6 +315,7 @@ function makeHarness(options: {
     session,
     fetchImpl,
     now,
+    reflexDelayMs: options.reflexDelayMs ?? 0,
     logger: () => {},
     background: (task) => {
       pending.push(task);
@@ -2360,4 +2363,58 @@ Deno.test("a fresh account: file, «لخصه», and the summary arrives as a sec
   assert(delivered[0].includes("بيغطي الكتاب كله — 60 صفحة"), delivered[0]);
   assertEquals(batches.length, 6, "60 pages in batches of 10");
   assertEquals(finished.at(-1)!.status, "completed");
+});
+
+Deno.test("the reflex reaction is placed at the turn boundary and cleared when the turn ends", async () => {
+  const harness = makeHarness({ minimalChatKey: "mk" });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+
+  await harness.webhook(telegramUpdate({
+    updateId: 910,
+    chatId: CHAT_ID,
+    userId: TELEGRAM_USER_ID,
+    text: "الكتاب ده بيقول إيه؟",
+  }));
+  await harness.settle();
+
+  const placed = harness.telegram.reactions.filter((row) => row.emoji !== null);
+  const cleared = harness.telegram.reactions.filter((row) => row.emoji === null);
+  assert(placed.length === 1, `expected one reflex, got ${placed.length}`);
+  assert(cleared.length === 1, "the reflex was never cleared");
+  assert(placed[0].emoji === "👀", `unexpected reflex ${placed[0].emoji}`);
+  assert(placed[0].messageId === 910 + 100, `placed on the wrong message: ${placed[0].messageId}`);
+});
+
+Deno.test("a turn that answers in under a second does not flicker a reaction", async () => {
+  const harness = makeHarness({ minimalChatKey: "mk", reflexDelayMs: 10_000 });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+
+  await harness.webhook(telegramUpdate({
+    updateId: 911,
+    chatId: CHAT_ID,
+    userId: TELEGRAM_USER_ID,
+    text: "إيه الأخبار؟",
+  }));
+  await harness.settle();
+
+  assert(harness.telegram.reactions.length === 0, `a fast turn reacted: ${JSON.stringify(harness.telegram.reactions)}`);
+});
+
+Deno.test("a reaction that fails costs the turn nothing", async () => {
+  const harness = makeHarness({ minimalChatKey: "mk" });
+  const secret = await harness.startLinking();
+  await harness.completeLink(GOOD_TOKEN, secret);
+  harness.telegram.failReactions = true;
+
+  await harness.webhook(telegramUpdate({
+    updateId: 912,
+    chatId: CHAT_ID,
+    userId: TELEGRAM_USER_ID,
+    text: "إيه الأخبار؟",
+  }));
+  await harness.settle();
+
+  assert(harness.telegram.sent.length > 0, "the turn produced no answer when the reaction failed");
 });

@@ -96,6 +96,14 @@ export interface HandlerDeps {
   /** Runs a task after the response is sent. Edge functions use waitUntil. */
   background?: (task: Promise<void>) => void;
   /**
+   * How long a turn must already have taken before the reflex reaction is placed.
+   *
+   * The reflex means "I heard you and I am working on it", so a turn that answers in under a second
+   * must not flicker a reaction he cannot read. 600ms by default; a test sets it to 0 to watch the
+   * placement, or to a large number to prove a fast turn stays silent.
+   */
+  reflexDelayMs?: number;
+  /**
    * Runs a write the person approved on a card, and nothing else.
    *
    * Injected so a test can prove the press reaches this with the card's own row and never re-enters
@@ -215,7 +223,9 @@ export function createHandler(
   // yet" from "he already has his answer" without threading a flag through nine functions. It wraps
   // whatever client was handed in, which is also what makes it testable with a fake.
   const spokeFor = new Map<number, boolean>();
-  const SENDING = new Set(["sendText", "editText", "sendDocument", "sendVoice", "sendPhoto"]);
+  /** What the reflex says while a turn is being worked on. One emoji, no words. */
+const WORKING_REACTION = "👀";
+const SENDING = new Set(["sendText", "editText", "sendDocument", "sendVoice", "sendPhoto"]);
   const telegram = new Proxy(deps.telegram, {
     get(target, prop, receiver) {
       const value = Reflect.get(target, prop, receiver);
@@ -1561,7 +1571,49 @@ export function createHandler(
     }
   }
 
+  /**
+   * The reflex reaction, at the turn boundary rather than inside any one answer path.
+   *
+   * A reaction placed inside `answer` only fires for the paths that go through `answer`, and the
+   * measurement that found this was a plain text turn that recorded nothing at all. The turn starts
+   * here and ends here whatever route it takes, so the reflex belongs here: one entrance, one exit,
+   * and it works for text, photo, voice, document and a webhook retry by construction.
+   *
+   * Two conditions, both his: a turn that answers in under a second does not flicker, and a message
+   * we have already reacted to is never reacted to twice.
+   */
+  const reactedTo = new Set<number>();
+  const reflexDelayMs = deps.reflexDelayMs ?? 600;
+
+  async function withReflex<T>(update: ParsedUpdate, run: () => Promise<T>): Promise<T> {
+    const chatId = Number(update.chatId ?? 0);
+    const messageId = Number(update.messageId ?? 0);
+    if (!chatId || !messageId || reactedTo.has(messageId)) return await run();
+    let placed = false;
+    const place = () => {
+      if (reactedTo.has(messageId)) return;
+      reactedTo.add(messageId);
+      placed = true;
+      // Fire and forget: the reaction is a courtesy, so its failure can never cost the turn.
+      telegram.setMessageReaction(chatId, messageId, WORKING_REACTION).catch(() => {});
+    };
+    // Zero means "place it now": a test watches the placement without waiting, and a caller that
+    // wants the reflex on every turn can ask for it.
+    const timer = reflexDelayMs <= 0 ? null : setTimeout(place, reflexDelayMs);
+    if (reflexDelayMs <= 0) place();
+    try {
+      return await run();
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+      if (placed) await telegram.setMessageReaction(chatId, messageId, null).catch(() => {});
+    }
+  }
+
   async function handleUpdate(update: ParsedUpdate): Promise<void> {
+    return await withReflex(update, () => dispatchUpdate(update));
+  }
+
+  async function dispatchUpdate(update: ParsedUpdate): Promise<void> {
     const chatId = update.chatId;
     const telegramUserId = update.telegramUserId;
     if (!chatId || !telegramUserId) return;

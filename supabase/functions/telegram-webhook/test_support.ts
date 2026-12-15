@@ -111,6 +111,14 @@ export class FakeTelegram {
     return { ok: true, file: { bytes, filePath: `documents/${fileId}` } };
   }
 
+  readonly reactions: { chatId: number; messageId: number; emoji: string | null }[] = [];
+  failReactions = false;
+
+  async setMessageReaction(chatId: number, messageId: number, emoji: string | null): Promise<void> {
+    if (this.failReactions) throw new Error("reaction failed");
+    this.reactions.push({ chatId, messageId, emoji });
+  }
+
   readonly documents: { chatId: number; filename: string; byteLength: number }[] = [];
 
   async sendDocument(
