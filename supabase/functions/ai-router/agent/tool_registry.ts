@@ -59,6 +59,24 @@ const registry: RegisteredTool[] = [
     available: true,
   },
   {
+    // Fuel and butane prices for Egypt: read from a dated page at most once a week, and spoken with the
+    // date of the decision that set them. The ministry's own homepage is one pricing decision behind, so
+    // it is the source of the station guide and the mechanism, never of a price.
+    name: "fuel.prices",
+    description: "أسعار البنزين والسولار والبوتاجاز وغاز السيارات في مصر، بتاريخ قرار لجنة التسعير اللي حددها، ومعاها أرقام الشكاوى. نادِيها لما يسأل عن سعر وقود أو عن أسطوانة غاز.",
+    provider: "internal",
+    effect: "read",
+    inputSchema: {
+      type: "object",
+      properties: { product: { type: "string" } },
+      additionalProperties: false,
+    },
+    requiredCapabilities: ["tools"],
+    requiresApproval: false,
+    boundary: "proceed",
+    available: true,
+  },
+  {
     name: "connected_app.read_multiple",
     description: "قراءة فقط من موصلات ذكرها المستخدم صراحة.",
     provider: "composio",
