@@ -78,9 +78,26 @@ function withoutHisData(text: string): string {
 }
 
 /** Whether a reply talks about the inside of the system. */
+/**
+ * A sentence about HIS account, not about our machinery.
+ *
+ * Measured on 16 Dec: the worker composed «مش هقدر أنفذها دلوقتي لأن مفيش أداة اتصال متوصلة في
+ * الحساب» - the only sentence in the reply that explained why - and the exit removed it because it
+ * contains «أداة», leaving «دي مستنية موافقتك» as the whole message. The person was told nothing.
+ * The same file already draws this line twice: a URL is an address, not prose, and a developer
+ * saying "API" is talking about his job. A negated capability about his own account is the same
+ * kind of sentence: it names what he does not have, which is his situation, not our stack.
+ */
+const HIS_ACCOUNT_CAPABILITY = /(?:مفيش|مش\s*(?:فيه|موجود|متاح|متوصلة|متوصل))\s*(?:أداة|أدوات|وسيلة|خدمة)\s*(?:اتصال|إرسال|قراءة|كتابة|ميل|جيميل|واتساب|تقويم|درايف|جوجل)/u;
+
 export function hasPlumbing(text: string): boolean {
   if (!text) return false;
-  return PLUMBING_PATTERNS.some((pattern) => pattern.test(withoutHisData(text)));
+  const his = withoutHisData(text);
+  // The allowance is checked first and only covers the negated form above. Everything else the
+  // patterns catch - a tool name, an endpoint, a status code, a stack trace - still replaces the
+  // sentence, because that is the leak this exists for.
+  const scrubbed = his.replace(new RegExp(HIS_ACCOUNT_CAPABILITY.source, "gu"), " ");
+  return PLUMBING_PATTERNS.some((pattern) => pattern.test(scrubbed));
 }
 
 /**
