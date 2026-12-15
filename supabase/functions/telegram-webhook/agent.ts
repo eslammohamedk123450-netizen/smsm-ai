@@ -13,6 +13,7 @@ import type { ChannelConfig } from "./config.ts";
 import type { SessionProvider } from "./session.ts";
 import type { ChatMessageRow } from "./store.ts";
 import type { FetchLike } from "./telegram_api.ts";
+import { askMinimalChat } from "./minimal_chat.ts";
 
 export type AgentFailureCode =
   | "auth"
@@ -42,6 +43,12 @@ export type AgentAnswer =
     ok: true;
     text: string;
     model: string | null;
+    /**
+     * The answer came from the one-call path in minimal_chat.ts rather than the router. It is
+     * the model's own words, so the door does not run the reply guards over it: the owner's
+     * instruction for that path is the persona and nothing else.
+     */
+    minimal?: boolean;
     approval?: ConnectorApprovalEnvelope | null;
     /**
      * The router's own statement about the write this turn carried: "executed" only when a tool step
@@ -215,6 +222,11 @@ export async function askAgent(
   deps: AgentDeps,
   input: AgentInput,
 ): Promise<AgentAnswer> {
+  // A plain conversational turn is answered by one model call before any of the machinery
+  // below runs. Null means the turn was not plain chat, or that call failed: both leave this
+  // function doing exactly what it did before.
+  const minimal = await askMinimalChat(deps, input);
+  if (minimal) return minimal;
   const fetchImpl = deps.fetchImpl ??
     ((url: string, init?: RequestInit) => fetch(url, init));
   let session;
@@ -350,6 +362,14 @@ export async function askAgentStream(
   input: AgentInput,
   handlers: AgentStreamHandlers = {},
 ): Promise<AgentAnswer> {
+  // The same one-call path askAgent uses: a plain conversational turn is answered whole,
+  // before the stream is opened. Null means it did not apply or did not answer, and the
+  // stream below then runs exactly as it did before.
+  const minimal = await askMinimalChat(deps, input);
+  if (minimal && minimal.ok) {
+    handlers.onText?.(minimal.text);
+    return minimal;
+  }
   const fetchImpl = deps.fetchImpl ??
     ((url: string, init?: RequestInit) => fetch(url, init));
   let session;

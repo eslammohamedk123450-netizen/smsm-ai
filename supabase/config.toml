@@ -19,7 +19,7 @@ port = 54321
 [studio]
 port = 54323
 
-[inbucket]
+[local_smtp]
 port = 54324
 
 [edge_runtime]

@@ -1,0 +1,147 @@
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import {
+  askMinimalChat,
+  buildMinimalChatBody,
+  isPlainChat,
+  MINIMAL_CHAT_MODEL,
+  MINIMAL_CHAT_PERSONA,
+} from "./minimal_chat.ts";
+import type { AgentInput } from "./agent.ts";
+
+function input(overrides: Partial<AgentInput> = {}): AgentInput {
+  return {
+    userId: "u1",
+    userEmail: null,
+    conversationId: "c1",
+    userMessageId: "m1",
+    history: [],
+    message: "مسا الفل يا حبي",
+    ...overrides,
+  };
+}
+
+Deno.test("a greeting is plain chat", () => {
+  assert(isPlainChat(input()));
+});
+
+Deno.test("a question about him is plain chat", () => {
+  assert(isPlainChat(input({ message: "فاكره اسمي؟" })));
+});
+
+Deno.test("a request for work goes to the router", () => {
+  for (const message of [
+    "ابعت ايميل لأحمد",
+    "احجز لي طاولة",
+    "ابحث عن سعر التذكرة",
+    "send this to Sara",
+  ]) {
+    assert(!isPlainChat(input({ message })), message);
+  }
+});
+
+Deno.test("an approval, a voice turn and an agent run never take this path", () => {
+  assert(!isPlainChat(input({ approval: { requestId: "r1", originalText: "x" } })));
+  assert(!isPlainChat(input({ voiceTurn: true })));
+  assert(!isPlainChat(input({ executionMode: "agent" })));
+});
+
+Deno.test("a command, a link or a long message never take this path", () => {
+  assert(!isPlainChat(input({ message: "/start" })));
+  assert(!isPlainChat(input({ message: "شوف https://example.com" })));
+  assert(!isPlainChat(input({ message: "ا".repeat(401) })));
+});
+
+Deno.test("the body is the persona, the conversation, and the measured parameters", () => {
+  const body = buildMinimalChatBody(input({
+    history: [
+      { role: "user", content: "ازيك" },
+      { role: "assistant", content: "أهلاً، أنا كويسة، وأنت ازيك؟" },
+    ],
+  }));
+  assertEquals(body.model, MINIMAL_CHAT_MODEL);
+  assertEquals(body.temperature, 0.7);
+  assertEquals(body.max_tokens, 2048);
+  assertEquals(body.stream, false);
+  assertEquals(body.messages[0], { role: "system", content: MINIMAL_CHAT_PERSONA });
+  assertEquals(body.messages.length, 4);
+  assertEquals(body.messages[3], { role: "user", content: "مسا الفل يا حبي" });
+  assertEquals(body.messages.filter((message) => message.role === "system").length, 1);
+});
+
+Deno.test("history is capped so the prompt cannot grow into the router's problem", () => {
+  const history = Array.from({ length: 40 }, (_, index) => ({
+    role: (index % 2 === 0 ? "user" : "assistant") as "user" | "assistant",
+    content: `message ${index}`,
+  }));
+  const body = buildMinimalChatBody(input({ history }));
+  assertEquals(body.messages.length, 14);
+});
+
+function deps(responses: Response[]) {
+  let index = 0;
+  return {
+    config: {
+      supabaseUrl: "https://project.supabase.co",
+      serviceRoleKey: "service",
+      anonKey: "anon",
+      agentUrl: "https://project.supabase.co/functions/v1/ai-router",
+    },
+    session: { forUser: () => Promise.reject(new Error("not used")) },
+    fetchImpl: (_url: string, _init?: RequestInit) => {
+      const response = responses[index++] ?? new Response("{}", { status: 500 });
+      return Promise.resolve(response);
+    },
+  } as never;
+}
+
+Deno.test("the measured reply comes back as the answer, marked minimal", async () => {
+  const answer = await askMinimalChat(
+    deps([
+      new Response(JSON.stringify([{ configured: true, key_id: "k", api_key: "sk-test" }]), { status: 200 }),
+      new Response(JSON.stringify([{ base_url: "https://tokenharbor.ai/v1" }]), { status: 200 }),
+      new Response(
+        JSON.stringify({ choices: [{ message: { content: "مسا النور يا حبي، نورت." } }] }),
+        { status: 200 },
+      ),
+    ]),
+    input(),
+  );
+  assertEquals(answer, {
+    ok: true,
+    text: "مسا النور يا حبي، نورت.",
+    model: MINIMAL_CHAT_MODEL,
+    minimal: true,
+  });
+});
+
+Deno.test("no key means the router runs instead", async () => {
+  const answer = await askMinimalChat(
+    deps([new Response(JSON.stringify([{ configured: true, key_id: null, api_key: null }]), { status: 200 })]),
+    input(),
+  );
+  assertEquals(answer, null);
+});
+
+Deno.test("a provider refusal means the router runs instead", async () => {
+  const answer = await askMinimalChat(
+    deps([
+      new Response(JSON.stringify([{ configured: true, key_id: "k", api_key: "sk-test" }]), { status: 200 }),
+      new Response(JSON.stringify([{ base_url: "https://tokenharbor.ai/v1" }]), { status: 200 }),
+      new Response("{\"error\":\"boom\"}", { status: 500 }),
+    ]),
+    input(),
+  );
+  assertEquals(answer, null);
+});
+
+Deno.test("a turn that is not plain chat never calls the provider", async () => {
+  let calls = 0;
+  const d = deps([]);
+  (d as { fetchImpl: () => Promise<Response> }).fetchImpl = () => {
+    calls += 1;
+    return Promise.resolve(new Response("{}", { status: 500 }));
+  };
+  const answer = await askMinimalChat(d, input({ message: "ابعت ايميل لأحمد" }));
+  assertEquals(answer, null);
+  assertEquals(calls, 0);
+});

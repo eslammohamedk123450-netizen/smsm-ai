@@ -605,7 +605,7 @@ export function createHandler(
       .filter((row) => row.role === "user")
       .map((row) => (typeof row.content === "string" ? row.content : ""))
       .join("\n");
-    const delivered = forDelivery(answerText, hisWords, message);
+    const delivered = forDelivery(answerText, hisWords, message, result.minimal === true);
     // A write the router stopped is a card, not a sentence: what he already read, one plain line about
     // what will happen, and the two buttons. Nothing has run at this point, and the buttons carry only
     // a decision and the request id.
@@ -1070,7 +1070,10 @@ export function createHandler(
    * plumbing in his face. The connect page is ours, the file he asked for is on our storage, and
    * anything else is dropped.
    */
-  function forDelivery(text: string, hisWords = "", hisQuestion = ""): string {
+  function forDelivery(text: string, hisWords = "", hisQuestion = "", minimal = false): string {
+    // The one-call path in minimal_chat.ts is the persona and nothing else, by his instruction:
+    // its words go out as the model wrote them, with only the channel's formatting on the way.
+    if (minimal) return stripMarkdownEmphasis(stripControlBlocks(text));
     // One guard set, one order, one owner. This used to compose its own chain here, in its own order,
     // with its own set - which meant the router and the bot were two products that happened to share
     // a model. It now calls the same function the router calls, so a guard added or reordered on one
