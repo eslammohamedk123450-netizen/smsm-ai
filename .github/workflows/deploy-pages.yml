@@ -128,11 +128,14 @@ jobs:
       # that only existed to serve the app export - verifying site/_expo and archiving it as
       # suly-web-assets - because nothing writes site/_expo any more.
       # The published site never came from the app: it is the marketing/solina tree, copied file by
-      # file in the step below, and that is unchanged by this removal.
+      # file in the step below. But `site/` did come from the app: the expo export created it, and
+      # nothing in git does. Removing that step left the publish step's first line (`find site ...`)
+      # failing on a directory that was not there, which is how this change broke publishing while
+      # reading like it could not. The step now creates the directory itself.
       - name: Publish the Solina site and its forwarders
         run: |
           set -euo pipefail
-          find site -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          rm -rf site && mkdir -p site
           # The site is the tree. A page ships by existing under marketing/solina, and an asset
           # ships the same way, so adding /work/ with its video is two files and no edit here.
           files="$(cd marketing/solina && find . -type f | sed 's|^\./||' | sort)"
