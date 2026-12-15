@@ -144,10 +144,10 @@ Deno.test("the schema accepts the empty search phrase its own description asks f
   // The description tells the model to leave the phrase empty when it is not clear, so the empty
   // string has to be a valid call. It was not: `minLength: 1` refused it, and the executor throws
   // `tool_not_registered_or_invalid_input` before the read path's own fallback can run.
-  assertEquals(validateToolInput(tool, { toolkit: "gmail", query: "", limit: 3 }), true, "an empty query is refused");
-  assertEquals(validateToolInput(tool, { toolkit: "gmail", query: "عقد الشقة", limit: 3 }), true, "a filled query is refused");
-  assertEquals(validateToolInput(tool, { toolkit: "gmail" }), true, "the app alone is refused");
-  assertEquals(validateToolInput(tool, { limit: 3 }), false, "a call with no app is accepted");
+  assertEquals(validateToolInput(tool, { toolkit: "gmail", query: "", limit: 3 }), true, "an empty query is accepted");
+  assertEquals(validateToolInput(tool, { toolkit: "gmail", query: "عقد الشقة", limit: 3 }), true, "a filled query is accepted");
+  assertEquals(validateToolInput(tool, { toolkit: "gmail" }), true, "the app alone is accepted");
+  assertEquals(validateToolInput(tool, { limit: 3 }), false, "a call with no app is refused");
 });
 
 Deno.test("a stubbed mailbox turn: a step runs, and the answer names the sender and the subject", async () => {
