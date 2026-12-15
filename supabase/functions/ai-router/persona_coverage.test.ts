@@ -7,7 +7,6 @@
 // are the reason a model added later cannot quietly skip the layer.
 
 const ROUTER = new URL("./index.ts", import.meta.url);
-const RACING = new URL("./racing_engine.ts", import.meta.url);
 const SKILL_LLM = new URL("./skills/lib/llm.ts", import.meta.url);
 const PERSONA = new URL("../_shared/egyptian_persona.ts", import.meta.url);
 
@@ -49,23 +48,16 @@ Deno.test("coverage: only machine-parsed calls opt out, and every opt-out is on 
   }
 });
 
-Deno.test("coverage: the two secondary dispatch paths also apply the layer", async () => {
-  const racing = await source(RACING);
-  assert(racing.includes("provider.chatStream(applyEgyptianPersona(messages))"), "the racing engine must apply the layer");
+Deno.test("coverage: the skill dispatch path also applies the layer", async () => {
+  // The racing engine and the provider adapters this file used to guard are gone with the
+  // adapter directory; the skill path is the only secondary dispatch left.
   const skillLlm = await source(SKILL_LLM);
   assert(skillLlm.includes("options.json ? options.messages : applyEgyptianPersona(options.messages)"), "skill text calls must apply the layer and json calls must not");
 });
 
-Deno.test("coverage: provider adapters stay unaware of the layer, so a new adapter inherits it", async () => {
+Deno.test("coverage: the persona layer stays one exported function", async () => {
   const persona = await source(PERSONA);
   assert(persona.includes("export function applyEgyptianPersona"), "the layer must be a single exported function");
-  const adapters = [...Deno.readDirSync(new URL("./providers/", import.meta.url))]
-    .filter((entry) => entry.isFile && entry.name.endsWith(".ts"));
-  assert(adapters.length >= 10, `expected the full adapter set, found ${adapters.length}`);
-  for (const adapter of adapters) {
-    const text = await Deno.readTextFile(new URL(`./providers/${adapter.name}`, import.meta.url));
-    assert(!text.includes("egyptian_persona"), `${adapter.name} must not carry its own persona copy`);
-  }
 });
 
 Deno.test("coverage: the image and document stack is not loaded on the chat path", async () => {
