@@ -12,6 +12,7 @@ import {
   gateToolSurface,
   isAvailableNow,
   isMeasuredUsable,
+  SEARCH_NOT_SET_UP_AR,
   mayServeStage,
   measuredConnectorFlags,
   measurementFor,
@@ -143,7 +144,11 @@ Deno.test("montage, peer messaging and search refuse with the missing piece name
   assert(gateCapability("montage", {}).code === "montage_render_not_wired", "montage render is not wired today");
   assert(gateCapability("montage", { montageRenderWired: true }).allowed, "a wired queue allows montage");
   assert(gateCapability("peer_agent", {}).code === "no_peer_transport", "no peer transport today");
-  assert(gateCapability("web_search", {}).code === "no_search_key", "no search key configured");
+  // No key is not a refusal: the chain has a keyless lane, so the capability stays and only the lane
+  // it spends changes.
+  const keyless = gateCapability("web_search", {});
+  assert(keyless.allowed, "a search with no key must still be allowed on the free lane");
+  assert(keyless.code === "keyless_search_lane", `expected the keyless code, got ${keyless.code}`);
   assert(gateCapability("web_search", { searchKeyConfigured: true }).allowed, "a configured key allows search");
 
   // research.deep_search spends the same key. It used to fall through to "tools", so it was offered
@@ -154,12 +159,30 @@ Deno.test("montage, peer messaging and search refuse with the missing piece name
     "deep_search is not gated on the search key, so its failure arrives as a claim about the account",
   );
   assert(
-    gateCapability(capabilityForTool("research.deep_search"), { searchKeyConfigured: false }).code === "no_search_key",
-    "deep_search must be refused before it runs when no search key is configured",
+    gateCapability(capabilityForTool("research.deep_search"), { searchKeyConfigured: false }).allowed,
+    "deep_search must run on the keyless lane rather than be refused for a missing key",
   );
   assert(
     gateCapability(capabilityForTool("research.deep_search"), { searchKeyConfigured: true }).allowed,
     "deep_search must be allowed when a search key is configured",
+  );
+});
+
+Deno.test("the search sentence is about this deployment and never about his account", () => {
+  // 15 Dec: an account holding eleven search keys was told the search key was not configured. That
+  // sentence is what must never come back, whatever the mechanism turns out to be, so the wording is
+  // pinned here: it says search is not set up on this server, and it names nothing of his.
+  assert(SEARCH_NOT_SET_UP_AR.includes("مش متظبط"), `the sentence must say search is not set up here: ${SEARCH_NOT_SET_UP_AR}`);
+  for (const aboutHim of ["حسابك", "عندك", "مفاتيحك", "الخزنة", "خزنتك", "اشتراكك", "مفتاحك"]) {
+    assert(
+      !SEARCH_NOT_SET_UP_AR.includes(aboutHim),
+      `the sentence must not describe his account: "${aboutHim}" in ${SEARCH_NOT_SET_UP_AR}`,
+    );
+  }
+  // And the decision that carries it still carries it, so the wording cannot rot away from the gate.
+  assert(
+    gateCapability("web_search", {}).insteadAr === SEARCH_NOT_SET_UP_AR,
+    "the keyless decision stopped carrying the sentence it exists to word",
   );
 });
 
@@ -174,7 +197,9 @@ Deno.test("the gated tool surface never offers a tool the platform cannot run", 
     { modelIdentifier: "gemini-3.6-flash" },
   );
   const names = blocked.map((tool) => tool.name);
-  assert(names.includes("web.search"), "search is blocked without a key");
+  // Search stays on the surface with no key: the keyless lane costs nothing and works, and a gate may
+  // refuse on what the system can do, never on what his account holds.
+  assert(!names.includes("web.search"), "search must not be blocked for a missing key");
   assert(names.includes("montage.render"), "montage render is blocked without a queue");
   assert(!names.includes("writing.social_post"), "a writing skill runs on a usable model");
 });

@@ -288,6 +288,17 @@ export interface GateDecision {
 const allow = (capability: CapabilityKey): GateDecision => ({ capability, allowed: true, code: "allowed", insteadAr: "" });
 
 /**
+ * What the person reads when a search cannot run on this deployment at all.
+ *
+ * It is a sentence about the system and only about the system. The one it replaces said the search
+ * key was not configured, which read to the person as a statement about his own account - and on
+ * 15 Dec it was said to an account holding eleven search keys. Whatever the mechanism turns out to
+ * be, this sentence must never name his account: not his keys, not his vault, not his subscription.
+ */
+export const SEARCH_NOT_SET_UP_AR =
+  "البحث الحي مش متظبط على السيرفر ده، فمش هأقولك معلومة حديثة كأني شفتها. هقولك إن ده محتاج بحث حي، وأديك اللي أعرفه من غير ما أختلق مصدر.";
+
+/**
  * The exact condition under which the agent may use a capability, and what it
  * does instead when the condition is not met. Nothing here is a guess: every
  * denial names the missing piece, and the alternative is something the agent can
@@ -372,13 +383,14 @@ export function gateCapability(capability: CapabilityKey, facts: CapabilityFacts
       };
     }
     case "web_search": {
+      // A key is not a precondition. The chain has a free lane - Tavily's documented keyless mode and
+      // the Bing News RSS feed - and runWebSearchOn uses it when the key is null, so refusing here
+      // refused on a fact about his account while the system could do the work. A gate may refuse on
+      // what the system can actually do, never on what his account happens to hold: the two are
+      // different questions, and answering the second with the first is the original mistake in a
+      // politer sentence. The key now decides which lane is spent, not whether a search is possible.
       if (facts.searchKeyConfigured === true) return allow(capability);
-      return {
-        capability,
-        allowed: false,
-        code: "no_search_key",
-        insteadAr: "مفيش مفتاح بحث حي متظبط، فمش هقولك معلومة حديثة كأني شفتها. هقولك إن ده محتاج بحث حي، وأديك اللي أعرفه من غير ما أختلق مصدر.",
-      };
+      return { capability, allowed: true, code: "keyless_search_lane", insteadAr: SEARCH_NOT_SET_UP_AR };
     }
     case "file_write": {
       if (facts.writesIntoOwnScope === true) return allow(capability);
