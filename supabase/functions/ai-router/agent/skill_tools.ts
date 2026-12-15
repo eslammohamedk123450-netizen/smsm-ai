@@ -17,69 +17,24 @@
 //
 // The list is intent-gated, not "all 130 skills": the tool block is paid for on every turn, so a
 // plain question carries none of it.
+//
+// The media family left the word list on 15 Dec, the same way the document and picture routes left
+// the pre-route: `mediaSkillIntents` read a picture noun plus a make verb and pre-opened the family,
+// so a sentence phrased outside its lists opened nothing, and a sentence that only mentioned a
+// picture could open it. The door opens it now - `capability.open` carries the family index and the
+// model names the family it read - so nothing here has to recognise a picture, a voice or a
+// recording before a model reads the sentence. The four media skills are still in MEDIA_SKILLS and
+// still reachable; what is gone is the list that decided when. Do not put it back: the words it knew
+// are the words he happened to use.
 import { featureFor } from "../../_shared/memory_scopes.ts";
 import { matchesArabic, normalizeArabicText } from "../../_shared/arabic_normalize.ts";
 import { getSkill, isSkillTool, SKILLS } from "../skills/registry.ts";
 import type { SkillSpec } from "../skills/types.ts";
 import type { AgentTool } from "./orchestrator.ts";
 
-const URL_PATTERN = /https?:\/\/[^\s<>"')\]]+/iu;
 const FILE_WORDS = /(ملف|مستند|docx|pdf|word|excel|xlsx|pptx|powerpoint|csv|تقرير|عرض\s*تقديمي|report)/iu;
 const SPREADSHEET_WORDS = /(excel|xlsx|شيت|سبريدشيت|جدول\s*بيانات|spreadsheet)/iu;
 const SLIDES_WORDS = /(pptx|powerpoint|عرض\s*تقديمي|سلايد|شرائح|presentation|slides)/iu;
-const PDF_LINK = /https?:\/\/[^\s<>"')\]]+\.pdf(?:[?#][^\s]*)?/iu;
-
-/** A verb that means "make one". "اقرأ الصورة دي" is a read, not this. */
-const MAKE_VERB = /(اعمل|أعمل|اعملي|أعملي|تعمل|تعملي|ارسم|ارسمي|ارسملي|سوي|سوّي|انشئ|أنشئ|اصنع|generate|create|make|draw|render)/iu;
-/**
- * A change asked for by name. Matched word by word, not by substring: "صغيرة" carries "غيرة"
- * inside it, and a substring match turned every kitten picture into an edit request.
- */
-const EDIT_ROOTS = ["عدل", "غير", "بدل", "شيل", "احذف", "امسح", "edit", "change", "remove", "replace"];
-const WANT_WORD = /(عايز|عاوز|محتاج|محتاجة|أريد|اريد|عاوزة|want|need)/iu;
-/** The thing itself: a picture, a drawing, a logo, a poster. */
-const PICTURE_WORD = /(صور[ةه]|صور|رسم[ةه]|لوجو|شعار|تصميم|بوستر|بانر|image|picture|photo|drawing|logo|poster|banner)/iu;
-/** A picture that already exists, so an edit has something to work on. */
-const EXISTING_PICTURE = /(الصور[ةه]|الصور|الرسم[ةه]|المرفق|اللي بعته|اللى بعته|اللي في المكتبة|the (image|picture|photo)|this (image|picture|photo)|attached)/iu;
-/** The part of a picture an edit names without calling it a picture. */
-const PICTURE_PART = /(خلفي|لون|background|colou?r)/iu;
-/** Sound coming out: a voice note read from text. */
-const SPEECH_WORD = /(صوت|بصوت|فويس|voice|audio|mp3|نطق|speech|tts)/iu;
-const SPEAK_VERB = /(اقرا|اقرأ|قراها|اقرالي|قول|قولي|قولها|انطق|سجل|سجّل|حوّل|حول|read|say|speak|record|convert)/iu;
-/** Sound going in: a recording turned into text. */
-const TRANSCRIBE_WORD = /(فرّغ|فرغ|تفريغ|transcri|تحويل\s*الصوت|الصوت\s*لنص|نص\s*المقطع|نص\s*التسجيل|كلام\s*المقطع|subtitle)/iu;
-
-/**
- * The words of the message, with the vowel marks dropped and any attached و/ب/ف/ك peeled off the
- * front of each one. The marks matter: a shadda is not a letter, so a naive split cuts "عدّل" in two.
- */
-function wordsOf(source: string): string[] {
-  return source
-    .split(/[^\p{L}\p{N}\p{M}]+/u)
-    .filter(Boolean)
-    .map((word) => word.replace(/\p{M}+/gu, "").replace(/^[وبفك]/, ""));
-}
-
-/**
- * The media skills this message asks for. Intent only: whether the platform can actually run one is
- * the capability gate's question, and it answers with a sentence rather than a dead end.
- */
-export function mediaSkillIntents(text: string): string[] {
-  const source = String(text ?? "");
-  if (!source.trim()) return [];
-  const words = wordsOf(source);
-  const asked: string[] = [];
-  const picture = PICTURE_WORD.test(source);
-  const making = MAKE_VERB.test(source) || WANT_WORD.test(source);
-  const editing = words.some((word) => EDIT_ROOTS.some((root) => word === root || word.startsWith(root)));
-  if (picture && making && !editing) asked.push("media.image_generate");
-  if (editing && (picture || PICTURE_PART.test(source)) && (EXISTING_PICTURE.test(source) || PICTURE_PART.test(source))) {
-    asked.push("media.image_edit");
-  }
-  if (SPEECH_WORD.test(source) && SPEAK_VERB.test(source)) asked.push("media.text_to_speech");
-  if (TRANSCRIBE_WORD.test(source)) asked.push("media.transcribe");
-  return asked;
-}
 
 /**
  * The skills this module is allowed to offer. Adding a name here is a promise that running it costs
@@ -269,21 +224,6 @@ export function turnFeatureFor(text: string): string | null {
   return featureFor(text, FAMILY_OFFERS);
 }
 
-/**
- * Whether the sentence carries a family's own door words, whatever link sits inside it.
- *
- * A bare URL used to be enough to send a turn down the page-read route, and that was right while a
- * link meant curiosity. It stopped being right once families take a link as their input: «ساهم بيه»
- * with a GitHub link is a contribution, not a page to summarise, and «ابعت اللينك ده لشركتي» is an
- * order to the company. The door words are the test, so a link on its own keeps the page read, and
- * a turn that opens a door can still read the page inside the skill that wants it.
- */
-export function opensFamilyDoor(text: string): boolean {
-  const value = String(text ?? "");
-  if (!value.trim()) return false;
-  return Object.values(FAMILY_OFFERS).some((offer) => offer.intent.test(value));
-}
-
 /** Every skill a family door can open. */
 const FAMILY_SKILLS: ReadonlyArray<string> = Object.values(FAMILY_OFFERS).flatMap((offer) => [...offer.skills]);
 
@@ -359,7 +299,7 @@ export function chatSkillsIndex(): string {
   return [
     "قدراتك اللي بتشتغل فعلاً (سطر لكل عائلة، مش قائمة أدوات):",
     lines,
-    "لو الطلب واقع في واحدة منها، متقولش «مش قادرة» ولا تطلب منه يغيّر وضع: قولله إيه اللي هتعمله، ولو محتاج تفعّلها قولله يقول الطلب بنفس كلمات الخدمة أو الشيء (زي «شوف مواعيدي بكرة»، «اقرا ملف README في ريبو smsm-ai»، «اعمل ملف نصي فيه ٣ سطور»).",
+    "لو الطلب واقع في واحدة منها، متقولش «مش قادرة» ولا تطلب منه يغيّر وضع: قولله إيه اللي هتعمله، وافتح العيلة اللي الطلب بتاعها بـ capability.open بدل ما تقولله يعيد الطلب بكلمات تانية.",
     "في الوضع ده متقولش إنك عملت أو بعتت أو حفظت حاجة. التنفيذ الحقيقي بيحصل لما الطلب يفتح عائلة من اللي فوق.",
   ].join("\n");
 }
@@ -393,11 +333,6 @@ export function plannerSkillTools(userText: string): AgentTool[] {
   }
   if (SPREADSHEET_WORDS.test(text)) wanted.add("document.excel");
   if (SLIDES_WORDS.test(text)) wanted.add("document.presentation");
-  if (URL_PATTERN.test(text)) {
-    wanted.add("reading.link_summary");
-    if (PDF_LINK.test(text)) wanted.add("reading.pdf_text");
-  }
-  for (const id of mediaSkillIntents(text)) wanted.add(id);
   const normalized = normalizeArabicText(text).text;
   for (const offer of Object.values(FAMILY_OFFERS)) {
     if (!matchesArabic(offer.intent, text, normalized)) continue;
@@ -442,8 +377,9 @@ export function offeredSkillIds(): string[] {
  *
  * The door exists because a word list can only open what it already knows the words for. Once the
  * door is called, the whole family is offered, and the planner chooses inside it. The three families
- * that are not in FAMILY_OFFERS are named here with their own ids, because their tools are decided
- * by the file, link and media predicates rather than by an intent regex.
+ * that are not in FAMILY_OFFERS are named here with their own ids: `media` because its four skills
+ * are a fixed list the registry does not group, and `documents` and `reading` because their tools are
+ * decided by the file and link predicates rather than by an intent regex.
  */
 /**
  * The door key a skill opens.
@@ -520,8 +456,6 @@ export function floorFamilies(text: string): string[] {
   if (!source.trim()) return [];
   const opened = new Set<string>();
   if (FILE_WORDS.test(source) || SPREADSHEET_WORDS.test(source) || SLIDES_WORDS.test(source)) opened.add("documents");
-  if (URL_PATTERN.test(source)) opened.add("reading");
-  if (mediaSkillIntents(source).length > 0) opened.add("media");
   const normalized = normalizeArabicText(source).text;
   for (const [key, offer] of Object.entries(FAMILY_OFFERS)) {
     if (matchesArabic(offer.intent, source, normalized)) opened.add(key);

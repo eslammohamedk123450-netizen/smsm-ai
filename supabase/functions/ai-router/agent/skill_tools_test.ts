@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { chatSkillsIndex, FAMILY_OFFERS, opensFamilyDoor, FAMILY_SUMMARY, FREE_SKILLS, MEDIA_SKILLS, OFFERED_SKILLS, freeSkillIds, mediaSkillIntents, offeredSkillIds, plannerSkillTools, SKILL_STEP_LABELS } from "./skill_tools.ts";
+import { chatSkillsIndex, FAMILY_OFFERS, FAMILY_SUMMARY, floorFamilies, FREE_SKILLS, MEDIA_SKILLS, OFFERED_SKILLS, familySkillTools, freeSkillIds, offeredSkillIds, plannerSkillTools, SKILL_STEP_LABELS } from "./skill_tools.ts";
 import { isSkillTool, getSkill } from "../skills/registry.ts";
 
 const names = (text: string) => plannerSkillTools(text).map((tool) => tool.name);
@@ -21,11 +21,20 @@ Deno.test("a spreadsheet or a deck asks for its own builder", () => {
   assert(names("اعمل عرض تقديمي عن المشروع").includes("document.presentation"));
 });
 
-Deno.test("a link in the message offers the reader, and a PDF link offers the PDF reader", () => {
-  const got = names("لخص لي https://example.com/article");
-  assert(got.includes("reading.link_summary"), got.join(","));
-  assertEquals(got.includes("reading.pdf_text"), false);
-  assert(names("اقرأ https://example.com/report.pdf").includes("reading.pdf_text"));
+Deno.test("a link in the message offers nothing: reading is the door's, and the link stays an argument", () => {
+  // URL_PATTERN used to add reading.link_summary to every link-bearing turn, and floorFamilies used
+  // it to open the reading family. Both left on 15 Dec: a URL in the message is a fact the page-claim
+  // guard reads afterwards, not a family decision. «ساهم بالرابط ده» has to reach the contribution
+  // tool with the link as its argument, and a turn that pre-opened reading answered with the page.
+  // «لخص» still opens the study family by its own words - that is the floor, and it is not a link
+  // rule. What must be gone is the reader: no link offers reading.link_summary any more.
+  const summarize = names("لخص لي https://example.com/article");
+  assertEquals(summarize.includes("reading.link_summary"), false, summarize.join(","));
+  assertEquals(names("اقرأ https://example.com/report.pdf").includes("reading.pdf_text"), false);
+  // The capability is still there, behind the door.
+  const reading = familySkillTools("reading").map((tool) => tool.name);
+  assert(reading.includes("reading.link_summary"), reading.join(","));
+  assert(reading.includes("reading.pdf_text"), reading.join(","));
 });
 
 Deno.test("an ordinary question pays for no extra tools", () => {
@@ -43,23 +52,27 @@ Deno.test("no metered skill is ever offered, whatever the message asks for", () 
   for (const tool of asked) assert(OFFERED_SKILLS.includes(tool.name), tool.name);
 });
 
-Deno.test("a picture request offers the picture skill instead of leaving the turn with no tool", () => {
-  // The exact message the live test sent, and the turn it used to end in: "no tool ran".
+Deno.test("a picture request is answered by the media door, not by the message's words", () => {
+  // The exact message the live test sent, and the turn it used to end in: "no tool ran". The words no
+  // longer pre-open the family - `mediaSkillIntents` is gone - so the offer is the door's, and the
+  // test that the door reaches the generator lives in chat_door_test.ts where the turn is real.
   const got = names("اعملي صورة قطة صغيرة بتشرب لبن");
-  assert(got.includes("media.image_generate"), got.join(","));
-  const tool = plannerSkillTools("اعملي صورة قطة صغيرة بتشرب لبن").find((t) => t.name === "media.image_generate")!;
+  assert(got.includes("media.image_generate") === false, `the words pre-opened the media family: ${got.join(",")}`);
+  const tool = familySkillTools("media").find((t) => t.name === "media.image_generate")!;
   assertEquals((tool.inputSchema as { required: string[] }).required, ["prompt"]);
   assert((tool.description ?? "").length > 10);
   assert(typeof SKILL_STEP_LABELS["media.image_generate"] === "string", "the step row needs a label");
 });
 
-Deno.test("an edit, a voice note and a recording each ask for their own media skill", () => {
-  assert(names("عدّل الصورة دي وخليها بالليل").includes("media.image_edit"));
-  assert(names("عدّل الصورة دي").includes("media.image_generate") === false, "an edit is not a new picture");
-  assert(names("اقرا الرسالة دي بصوت").includes("media.text_to_speech"));
-  assert(names("فرّغ التسجيل ده لنص").includes("media.transcribe"));
-  assertEquals(mediaSkillIntents("اقرأ الصورة دي"), [], "reading a picture is not making one");
-  assertEquals(mediaSkillIntents("صباح الخير"), []);
+Deno.test("the media door offers all four media skills, whatever the sentence says", () => {
+  const offered = familySkillTools("media").map((tool) => tool.name);
+  for (const id of MEDIA_SKILLS) {
+    assert(offered.includes(id), `${id} is behind the media door but was not offered by it`);
+  }
+  // The sentence no longer decides which of them is reachable: a voice note, a recording and an edit
+  // all open the same family and the model picks inside it.
+  assertEquals(names("اقرا الرسالة دي بصوت").includes("media.text_to_speech"), false);
+  assertEquals(names("فرّغ التسجيل ده لنص").includes("media.transcribe"), false);
 });
 
 Deno.test("every media name offered is a skill the dispatcher will actually run", () => {
@@ -205,6 +218,10 @@ Deno.test("the plain-chat skills index names every family and how to ask for it"
   assert(index.includes("جيت هاب"), "the GitHub line is missing");
   assert(index.includes("ملف نصي"), "the plain-text file is missing");
   assert(index.includes("متقولش «مش قادرة»"), "the index does not forbid the refusal it replaces");
+  // The instruction that sent him back to re-say the request in a service's words is gone: that was
+  // the instruction for feeding the word lists, and the door is how a family opens now.
+  assert(!index.includes("بنفس كلمات الخدمة"), "the index still tells her to ask him to re-say the request");
+  assert(index.includes("capability.open"), "the index does not name the door that opens the family");
 });
 
 Deno.test("a company ask opens the company family, and the order it offers stops for his approval", () => {
@@ -237,15 +254,13 @@ Deno.test("an invite or a contribution ask opens its own family and nothing else
   assertEquals(offered.includes("invites.create"), false);
 });
 
-Deno.test("skill_tools: the door words open a family, a bare link does not", () => {
-  // The two sentences the rule exists for: one contributes, one orders the company to send a link.
-  assert(opensFamilyDoor("ساهم بيه https://raw.githubusercontent.com/eslam/skills/main/skills/hello.md"));
-  assert(opensFamilyDoor("ابعت اللينك ده لشركتي https://example.com/x"));
-  // Curiosity with a link and no door word keeps the page-read route.
-  assertEquals(opensFamilyDoor("https://openai.com/news"), false);
-  // «لخص» is the study family's door word, so this is true, and it is the case that made the rule
-  // need a second half: pre_route keeps the page read when the sentence asks for the page itself.
-  // That half is asserted in pre_route_test.ts, where the route is what is being decided.
-  assertEquals(opensFamilyDoor("لخص لي https://openai.com/news"), true);
-  assertEquals(opensFamilyDoor(""), false);
+Deno.test("a link never opens a family by itself, and a door word still opens its own", () => {
+  // opensFamilyDoor is gone with the pre-route's answer path; the floor is what is left to test, and
+  // the point of the old test survives in it: a bare link opens nothing, a family's own words open
+  // that family and nothing else. The contribution sentence is the one that made the rule necessary.
+  assertEquals(floorFamilies("https://openai.com/news"), []);
+  assertEquals(floorFamilies("ساهم بيه https://raw.githubusercontent.com/eslam/skills/main/skills/hello.md").includes("contributions"), true);
+  assertEquals(floorFamilies("ابعت اللينك ده لشركتي https://example.com/x").includes("company"), true);
+  assertEquals(floorFamilies("لخص لي https://openai.com/news").includes("reading"), false);
+  assertEquals(floorFamilies(""), []);
 });

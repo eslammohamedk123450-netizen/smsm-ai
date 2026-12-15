@@ -14,9 +14,9 @@
 //   * a draft that says it searched when no search ran is refused.
 
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { classifyPreRoute } from "./pre_route.ts";
-import { plannerSkillTools } from "./skill_tools.ts";
-import { runAgentLoop, type AgentDecision, type AgentTool } from "./orchestrator.ts";
+import { wantsLinkRead } from "./pre_route.ts";
+import { familySkillTools } from "./skill_tools.ts";
+import { runAgentLoop, type AgentDecision } from "./orchestrator.ts";
 import { claimsSearchRan, guardSearchClaims } from "./search_answer.ts";
 import { guardPictureClaims } from "../file_delivery.ts";
 import { getAgentTools } from "./tool_registry.ts";
@@ -24,8 +24,9 @@ import { getAgentTools } from "./tool_registry.ts";
 const PICTURE_ASK = "اعمل لي صورة قطة بتشرب قهوة على البحر";
 const PICTURE_MENTION = "الصورة دي حلوة";
 
-function offered(text: string): string[] {
-  return plannerSkillTools(text).map((tool) => tool.name);
+/** What the door puts up once the model has named a family. The words no longer open anything. */
+function behindDoor(family: string): string[] {
+  return familySkillTools(family).map((tool) => tool.name);
 }
 
 function scripted(decisions: AgentDecision[]) {
@@ -41,38 +42,23 @@ function scripted(decisions: AgentDecision[]) {
   };
 }
 
-Deno.test("a picture that is asked for reaches the model, and the picture tool is on its surface", async () => {
-  // Nothing is dispatched before a model reads the sentence.
-  assertEquals(classifyPreRoute(PICTURE_ASK), null);
-  // And the capability is reachable: the media door offers the generator for this sentence.
-  assertEquals(offered(PICTURE_ASK).includes("media.image_generate"), true);
-
-  // The choice runs end to end: a planner that picks the tool gets it executed and the file back.
-  const tools: AgentTool[] = plannerSkillTools(PICTURE_ASK);
-  const planner = scripted([
-    { action: "tool", tool: "media.image_generate", input: { prompt: "قطة بتشرب قهوة على البحر" } },
-    { action: "respond", answer: "اتفضل الصورة" },
-  ]);
-  const ran: string[] = [];
-  const result = await runAgentLoop({
-    messages: [{ role: "user", content: PICTURE_ASK }],
-    tools,
-    plan: planner.plan,
-    execute: async (tool) => {
-      ran.push(tool);
-      return { ok: true, files: [{ name: "image", url: "https://example.com/cat.png" }] };
-    },
-    toolWorkRequired: () => true,
-  });
-  assertEquals(result.status, "completed");
-  assertEquals(ran, ["media.image_generate"]);
+Deno.test("a picture that is asked for is decided by the model, and the tool is behind the media door", () => {
+  // Nothing is dispatched before a model reads the sentence, and the sentence carries no link, so
+  // there is no fact in it for this module to act on at all.
+  assertEquals(wantsLinkRead(PICTURE_ASK), null);
+  // The capability is reachable: the door carries the family, and the family carries the generator
+  // with the description it must be given. The turn that proves the door actually gets there - a
+  // planner opening `media` and then calling the generator with the words of the sentence - is in
+  // chat_door_test.ts, where the door is the real one.
+  assertEquals(behindDoor("media").includes("media.image_generate"), true);
 });
 
-Deno.test("a picture that is only mentioned is not a request for one", () => {
-  // No pre-route, and no picture tool on the surface, so there is nothing for the model to mistake for
-  // an ask. This is the half the old word list existed to protect, and it is now the offer that holds.
-  assertEquals(classifyPreRoute(PICTURE_MENTION), null);
-  assertEquals(offered(PICTURE_MENTION).includes("media.image_generate"), false);
+Deno.test("a picture that is only mentioned opens nothing: the words decide no longer", () => {
+  // No pre-route and no pre-opened family. The surface still carries the door - the model may open
+  // `media` if it reads an ask in the sentence - and what stops a mention becoming a picture is the
+  // claim guard, not a word list. See "a reply that claims a picture it did not make is cleaned".
+  assertEquals(wantsLinkRead(PICTURE_MENTION), null);
+  assertEquals(behindDoor("media").includes("media.image_generate"), true);
 });
 
 Deno.test("a live question reaches the model with the search tool on its surface, and no step is forced", async () => {

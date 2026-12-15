@@ -135,86 +135,16 @@ import { getAgentReservationCallCount } from "./agent/agent_budget_policy.ts";
 import { buildAgentRoleGuidance, prioritizeAgentProfileCandidates, selectAgentProfile, type AgentProfile } from "./agent/agent_profiles.ts";
 import { getAgentToolsFromDatabase, getRegisteredTool, validateToolInput, type RegisteredTool } from "./agent/tool_registry.ts";
 import { describeRoutingConflicts, gateCapability, gateToolSurface, keepConnectorToolsAvailable, mayServeStage, orderLoadDecision } from "./agent/routing_policy.ts";
-import { SKILL_STEP_LABELS, chatSkillsIndex, familySkillTools, floorFamilies, opensFamilyDoor, plannerSkillTools, turnFeatureFor } from "./agent/skill_tools.ts";
+import { SKILL_STEP_LABELS, chatSkillsIndex, familySkillTools, floorFamilies, plannerSkillTools, turnFeatureFor } from "./agent/skill_tools.ts";
 import { CAPABILITY_DOOR_TOOL, capabilityDoorTool, doorOpenedNote, doorRefusalNote, doorToolsFor, familyFromDoorInput, resolveRoute, routeDecisionRecord, type RouteDecision } from "./agent/capability_door.ts";
 import { stagedStreamResponse } from "./agent/staged_stream.ts";
-import { asksForHeadline, classifyPreRoute, guardPageClaims, lastUrlInContext, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, pageReadOutcome, refersToPage, wantsLinkRead } from "./agent/pre_route.ts";
+import { guardPageClaims, lastUrlInContext, pageReadOutcome, wantsLinkRead } from "./agent/pre_route.ts";
 import { imageStateUnknownReply, mediaReadiness, type MediaReadiness } from "./agent/media_readiness.ts";
 
 // The skills tree (../skills) is imported on the first tool call that needs it, never at boot: the
 // PDF writer behind it needs npm pdf-lib and fontkit, and a problem there must cost one skill call
 // instead of taking plain chat and web.search down with the whole function. A failed load is
 // remembered as null, so a broken skills bundle degrades to "skills unavailable" for that instance.
-/**
- * The link reader, called directly. Same skill the dispatcher would run; the difference is that no
- * model decides whether to call it. A read that fails or comes back empty says so, and the caller
- * must never let a summary stand in for it.
- */
-async function runLinkRead(url: string, supabase: any, userId: string): Promise<{ ok: boolean; text: string; pageText: string }> {
-  try {
-    const [runner, llm] = await Promise.all([
-      import("./skills/runner.ts"),
-      import("./skills/lib/llm.ts"),
-    ]);
-    const result = await runner.runSkill("reading.link_summary", { url }, {
-      supabase,
-      userId,
-      llm: (options: any) => llm.providerCompletion(supabase, options),
-      log: (event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "ai-router", skill: true, ...event })),
-    });
-    const text = String(result.text ?? "").trim();
-    // The page's own text comes back with the summary so the answer can be checked against the page
-    // it claims to be about. A quote that is not in this text is not on the page.
-    const pageText = typeof (result as { data?: { pageText?: unknown } }).data?.pageText === "string"
-      ? String((result as { data: { pageText: string } }).data.pageText)
-      : "";
-    return { ok: result.ok === true && text.length > 0, text, pageText };
-  } catch (error) {
-    console.error(JSON.stringify({ fn: "ai-router", link_read_failed: String(error).slice(0, 200) }));
-    return { ok: false, text: "", pageText: "" };
-  }
-}
-
-/**
- * The page's own headline, read straight from the page with no model in the loop. Used when the
- * question asks for a headline: the answer is then the page's words, so there is nothing to invent
- * and nothing to check afterwards.
- */
-async function runPageHeadline(url: string): Promise<{ ok: boolean; title: string; headlines: string[] }> {
-  try {
-    const reader = await import("./skills/families/reading.ts");
-    const page = await reader.pageHeadline(url);
-    return { ok: page.ok, title: page.title, headlines: page.headlines };
-  } catch (error) {
-    console.error(JSON.stringify({ fn: "ai-router", page_headline_failed: String(error).slice(0, 200) }));
-    return { ok: false, title: "", headlines: [] };
-  }
-}
-
-/**
- * The stored turns of this conversation, newest last. A page reference ("الصفحة دي") is answerable
- * only when the link the person sent a turn ago is in front of the router, and a client that sends
- * one message per turn leaves nothing to resolve. Reading the stored turns closes that hole; it is
- * the same conversation the person is looking at, so nothing new is disclosed to anyone.
- */
-async function recentConversationText(supabase: any, conversationId: string, userId: string): Promise<string> {
-  try {
-    const { data } = await supabase
-      .from("suly_messages")
-      .select("role,content,created_at")
-      .eq("conversation_id", conversationId)
-      .eq("user_id", userId)
-      .order("created_at", { ascending: false })
-      .limit(10);
-    return (Array.isArray(data) ? data : [])
-      .map((row: any) => String(row?.content ?? ""))
-      .reverse()
-      .join("\n");
-  } catch {
-    return "";
-  }
-}
-
 let skillRegistryPromise: Promise<typeof import("./skills/registry.ts") | null> | null = null;
 function loadSkillRegistry(): Promise<typeof import("./skills/registry.ts") | null> {
   skillRegistryPromise ??= import("./skills/registry.ts").catch((error) => {
@@ -1814,17 +1744,11 @@ async function handleRequest(req: Request): Promise<Response> {
   // read goes to the reader. The planner was given both skills and still answered in prose with
   // formatting advice, so it no longer gets the choice. No model decides here; a model only writes
   // the document text or the summary, and the link path refuses to summarise a page it did not read.
-  // The conversation's own recent turns, so "الصفحة دي" can find the link the person sent a turn ago.
-  // A page reference with no link in either place answers that there is no page, never content.
-  const recentTurns = messages.slice(-8).map((message) => message.content).join("\n");
-  // A page reference whose link is not in the messages the client sent is resolved against the
-  // conversation this router already holds, before the answer becomes "there is no page".
-  const preRouteContext = refersToPage(latestUserMessage) && !lastUrlInContext(recentTurns) && conversationId
-    ? `${recentTurns}\n${await recentConversationText(supabase, conversationId, user.id)}`
-    : recentTurns;
-  const preRoute = internalBrainCall
-    ? null
-    : classifyPreRoute(latestUserMessage, preRouteContext, { familyDoor: opensFamilyDoor(latestUserMessage) });
+  // Nothing here reads the message to decide whether the turn acts. The door is that decision: a
+  // link in the message is a fact the page-claim guard reads afterwards, and a sentence that points
+  // at a page without carrying its link is the model's to read, because the reading family is behind
+  // the door. The deterministic link answer and the two hints that selected it - the familyDoor word
+  // list and asksForHeadline - left together on 15 Dec.
   // Direct calls are now down to one row. The picture row left with the picture decision: the model
   // chooses media.image_generate from the offered surface, so nothing here has to recognise a picture
   // request before a model reads it. What is left is the transcribe row, whose input is a URL the
@@ -1881,53 +1805,6 @@ async function handleRequest(req: Request): Promise<Response> {
       },
     });
   };
-  if (preRoute) {
-    const steps: Array<{ task: string; status: "running" | "completed" | "failed" }> = [];
-    const arabic = isArabic(latestUserMessage);
-    if (preRoute.kind === "no_page") {
-      // No link in the message and none in the recent turns. Saying so is the whole answer.
-      return respondDeterministically(pageMissingReply(arabic), { billing: null, pre_route: "no_page" }, "pre_route:no_page", "error");
-    }
-    // A question about the page's own headline is answered with the page's own words: a model
-    // writing about a page it read can still hand back a headline the page does not carry, and a
-    // headline that is not on the page is an invented one however plausible it reads.
-    if (asksForHeadline(latestUserMessage)) {
-      const page = await runPageHeadline(preRoute.url);
-      steps.push({ task: arabic ? "قراءة الرابط" : "Reading the link", status: page.ok ? "completed" : "failed" });
-      const headline = page.ok && (page.headlines.length > 0 || page.title.trim().length > 0);
-      const text = !page.ok
-        ? pageReadFailedReply(preRoute.url, arabic)
-        : headline
-          ? pageHeadlineReply(page, preRoute.url, arabic)
-          : pageNoHeadlineReply(preRoute.url, arabic);
-      return respondDeterministically(
-        text,
-        { billing: null, pre_route: "link" },
-        !page.ok ? "pre_route:link_read_failed" : headline ? "pre_route:link_headline" : "pre_route:link_no_headline",
-        !page.ok ? "error" : "success",
-        steps,
-      );
-    }
-    const read = await runLinkRead(preRoute.url, supabase, user.id);
-    const source = arabic ? `المصدر: ${preRoute.url}` : `Source: ${preRoute.url}`;
-    // The page's own text goes into the guard, so a quoted headline the page does not contain
-    // replaces the answer instead of standing in it.
-    const text = guardPageClaims(read.ok ? `${read.text}\n\n${source}` : "", {
-      url: preRoute.url,
-      readOk: read.ok,
-      arabic,
-      pageText: read.pageText,
-    });
-    steps.push({ task: arabic ? "قراءة الرابط" : "Reading the link", status: read.ok ? "completed" : "failed" });
-    return respondDeterministically(
-      text,
-      { billing: null, pre_route: "link" },
-      read.ok ? "pre_route:link" : "pre_route:link_read_failed",
-      read.ok ? "success" : "error",
-      steps,
-    );
-  }
-
   // The vault answer gate is gone with the rest: it read his sentence to decide whether this was a
   // question about his secrets, and answered it without a model. The vault still reaches the model as
   // instruction (vaultChatInstruction below) and as the agent's tool path, where the steps are shown.

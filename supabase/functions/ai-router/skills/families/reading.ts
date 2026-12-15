@@ -305,10 +305,17 @@ export const READING_SKILLS: SkillSpec[] = [
     title: "تلخيص رابط",
     family: "reading",
     description:
-      "يقرأ مقالاً أو صفحة من رابط يرسله المستخدم ويلخّصه بالعربية في نقاط. استخدمها عندما يرسل المستخدم رابطاً ويطلب تلخيصه أو أهم ما فيه.",
+      "يقرأ مقالاً أو صفحة من رابط يرسله المستخدم: يلخّصه بالعربية في نقاط، أو يرجّع اللي في الصفحة نفسها لما يطلب المحتوى. استخدمها عندما يرسل المستخدم رابطاً ويسأل عنه.",
     runner: "llm",
     effect: "read",
-    props: { url: str("الرابط الكامل الذي أرسله المستخدم") },
+    props: {
+      url: str("الرابط الكامل الذي أرسله المستخدم"),
+      mode: {
+        type: "string",
+        enum: ["summary", "content"],
+        description: "summary (الافتراضي) لتلخيص الصفحة في نقاط، وcontent لما يطلب اللي في الصفحة نفسها أو نصها بدل الملخص.",
+      },
+    },
     required: ["url"],
     priceKey: "link_summary",
     source: "supabase/functions/link-summary/index.ts",
@@ -317,9 +324,27 @@ export const READING_SKILLS: SkillSpec[] = [
     run: async (input, ctx) => {
       const url = safeHttpUrl(input.url);
       if (!url) return fail("الرابط غير صالح أو ليس رابطاً عاماً.", "bad_url");
-      if (!ctx.llm) throw new Error("llm_unavailable");
       const page = await readPage(url);
       if (page.text.length < 200) return fail("الصفحة لم تُعطِ نصاً كافياً للتلخيص. اطلب من المستخدم رابطاً آخر أو نص الصفحة.", "empty_page");
+      // What is on the page, asked for as what is on the page. No model: a summary when he asked
+      // for the contents is the same failure as an invented headline, in a nicer wrapper. The text
+      // is the page's own, and it is the answer.
+      const mode = String((input as { mode?: unknown }).mode ?? "summary").trim().toLowerCase();
+      if (mode === "content") {
+        return {
+          ok: true,
+          text: page.text.trim(),
+          data: {
+            url: url.toString(),
+            title: page.title,
+            chars: page.text.length,
+            reader: page.source,
+            mode: "content",
+            pageText: page.text.slice(0, 8000),
+          },
+        };
+      }
+      if (!ctx.llm) throw new Error("llm_unavailable");
       const answer = await ctx.llm({
         messages: [
           {

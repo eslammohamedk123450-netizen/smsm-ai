@@ -238,14 +238,17 @@ export const SKILL_GATE: GateFile = {
     },
     {
       "id": "reading.link_summary",
-      "fingerprint": "3f4cdcd5111493349a77a7ca5c4f50e2def9a9802e1d05f28df3e1aa66486e7f",
+      "fingerprint": "1b76ea379311612e96c082c0f93fa2a360476f39dfdf0259da07101d3bd9c855",
       "tests": [
-        "reading.link_summary: a private address is refused before any fetch"
+        "reading.link_summary: a private address is refused before any fetch",
+        "reading.link_summary: content mode returns what is on the page, with no model in the loop",
+        "reading.link_summary: the mode is declared, so the model can choose it"
       ],
       "files": [
+        "families/reading_test.ts",
         "tests/reading.test.ts"
       ],
-      "at": "2026-12-15T00:39:49.743Z"
+      "at": "2026-12-15T01:11:00.000Z"
     },
     {
       "id": "reading.pdf_text",

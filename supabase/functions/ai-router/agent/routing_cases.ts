@@ -521,9 +521,12 @@ export const ROUTING_CASES: ReadonlyArray<RoutingCase> = [
   // reading
   // ---------------------------------------------------------------------------------------------
   {
-    id: "reading/floor",
+    // The link used to be enough: URL_PATTERN pre-opened reading and offered the reader. A URL in the
+    // message is a fact for the page-claim guard now, not a family decision, so this case is carried
+    // by the door like the other two.
+    id: "reading/door-with-link",
     family: "reading",
-    carrier: "floor",
+    carrier: "door",
     skill: "reading.link_summary",
     text: "لخص لي https://example.com/article",
   },
@@ -546,9 +549,12 @@ export const ROUTING_CASES: ReadonlyArray<RoutingCase> = [
   // media
   // ---------------------------------------------------------------------------------------------
   {
-    id: "media/floor",
+    // This case used to be carried by the words: `mediaSkillIntents` read a picture noun plus a make
+    // verb and pre-opened the family. The list is gone, so the same sentence is carried by the door,
+    // which is the only way into the family now.
+    id: "media/door-picture",
     family: "media",
-    carrier: "floor",
+    carrier: "door",
     skill: "media.image_generate",
     text: "اعملي صورة لقطة بتشرب لبن",
   },

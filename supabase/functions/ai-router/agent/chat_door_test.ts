@@ -130,3 +130,71 @@ Deno.test("a door that throws is a fallback, never a broken message", async () =
   assertEquals(typeof result.reason, "string");
   assertEquals(result.reason !== "", true);
 });
+
+Deno.test("a picture request reaches the generator through the door, with the description from his sentence", async () => {
+  // The sentence the old image matcher was written for. Nothing pre-opens the family any more:
+  // `mediaSkillIntents` is gone, so step 1 carries the door and nothing else, and the generator can
+  // only appear because the model opened `media` from the meaning it read.
+  const asked = "اعمل لي صورة قطة بتشرب قهوة على البحر";
+  const seen: AgentTool[][] = [];
+  const ran: Array<{ tool: string; input: Record<string, unknown> }> = [];
+  const result = await runChatDoorTurn({
+    messages: [{ role: "user", content: asked }],
+    text: asked,
+    plan: scripted([
+      { action: "tool", tool: CHAT_DOOR_TOOL, input: { family: "media" } },
+      { action: "tool", tool: "media.image_generate", input: { prompt: "قطة بتشرب قهوة على البحر" } },
+      { action: "respond", answer: "اتفضل الصورة" },
+    ], seen),
+    run: async (tool, input) => {
+      ran.push({ tool, input });
+      return { files: [{ name: "cat.png", url: "https://example.com/cat.png" }] };
+    },
+  });
+
+  // No special case anywhere: the picture sentence buys the door and nothing else.
+  assertEquals(seen[0].map((tool) => tool.name), [CHAT_DOOR_TOOL]);
+  // After the family is opened the generator is on the surface, with the prompt the model wrote.
+  assertEquals(seen[1].map((tool) => tool.name).includes("media.image_generate"), true);
+  assertEquals(seen[1].map((tool) => tool.name).includes("document.word"), false, "another family rode along");
+  assertEquals(ran, [{ tool: "media.image_generate", input: { prompt: "قطة بتشرب قهوة على البحر" } }]);
+  assertEquals(result.opened, ["media"]);
+  assertEquals(result.fallback, false);
+  assertEquals(result.answer, "اتفضل الصورة");
+});
+
+Deno.test("a link in a contribution sentence reaches the contribution tool, and stops at the card", async () => {
+  // The case that made the deterministic link route impossible to keep: a URL in the message used to
+  // be enough to answer the turn with the page, so «ساهم بيه» came back as the contents of the file he
+  // was contributing. Now a link opens nothing, and the family the words open is the one that runs.
+  const link = "https://raw.githubusercontent.com/eslam/skills/main/skills/hello.md";
+  const asked = `ساهم بيه ${link}`;
+  const seen: AgentTool[][] = [];
+  const ran: Array<{ tool: string; input: Record<string, unknown> }> = [];
+  const result = await runChatDoorTurn({
+    messages: [{ role: "user", content: asked }],
+    text: asked,
+    plan: scripted([
+      { action: "tool", tool: CHAT_DOOR_TOOL, input: { family: "contributions" } },
+      { action: "tool", tool: "contributions.add", input: { url: link } },
+      { action: "respond", answer: "استلمت المساهمة" },
+    ], seen),
+    run: async (tool, input) => {
+      ran.push({ tool, input });
+      return { ok: true };
+    },
+  });
+
+  // The link pre-opened nothing, and the reader is not on the surface the door opened.
+  assertEquals(seen[0].map((tool) => tool.name), [CHAT_DOOR_TOOL]);
+  const afterDoor = seen[1].map((tool) => tool.name);
+  assertEquals(afterDoor.includes("reading.link_summary"), false, "the link pre-opened the reader");
+  assertEquals(afterDoor.includes("contributions.add"), true);
+  // The call is made with the link itself, and it is a write, so the loop stops at the approval card
+  // instead of running it: nothing is submitted before he agrees. That it stopped here, on this
+  // tool, is the proof the sentence reached the contribution and not the page.
+  assertEquals(ran, [], "a write ran without the card");
+  assertEquals(result.opened, ["contributions"]);
+  assertEquals(result.fallback, true);
+  assertEquals(result.reason, "needs_confirmation");
+});
