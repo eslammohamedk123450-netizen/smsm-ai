@@ -5419,8 +5419,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       // the fallback for the case where no model answers at all, so the map is the last resort and the
       // two never fire on the same turn.
       const floor = await pressureAnswer(failureCause);
-      const closing = closingFactLine(failureCause.reason)
-        ? await closingSentence({ supabase, identity: systemPrompt, code: failureCause.reason })
+      // The detail is the wording lane's "<tool>: <reason>" for tool_failed. Without it the closing
+      // turn knows a tool failed but not which way - found nothing, could not read, could not write -
+      // and that difference is the whole sentence.
+      const closing = closingFactLine(failureCause.reason, failureCause.detail)
+        ? await closingSentence({ supabase, identity: systemPrompt, code: failureCause.reason, detail: failureCause.detail })
         : null;
       content = closing ?? floor;
     }
