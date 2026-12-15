@@ -379,6 +379,35 @@ export function withoutForeignLinks(body: unknown, hisMessage = "", hisWords = "
   };
 }
 
+/**
+ * Which surface a turn is filed under, decided by who called us and never by the body alone.
+ *
+ * The surface decides which memory is read and written and what a document row is filed under, so a
+ * caller does not get to choose it by asking. On 15 Dec a document row was written with
+ * `source: "document"` - a value no function in this repo sends - which means the router believed a
+ * body that claimed a surface it could not be. This refuses instead: the credential decides which
+ * surfaces are possible (the internal worker key speaks for the worker and the Telegram channel, a
+ * person's own session speaks for Telegram, the app and the site), and a body that names anything
+ * else, or disagrees with the header, gets no surface at all.
+ */
+export function surfaceForCaller(input: {
+  internal: boolean;
+  header: string | null;
+  bodySurface: unknown;
+}): string | null {
+  const allowed = input.internal ? ["telegram", "worker"] : ["telegram", "app", "site"];
+  const declared = String(input.header ?? "").trim().toLowerCase();
+  const claimed = typeof input.bodySurface === "string" ? input.bodySurface.trim().toLowerCase() : "";
+  if (claimed && !allowed.includes(claimed)) return null;
+  if (declared) {
+    if (!allowed.includes(declared)) return null;
+    if (claimed && claimed !== declared) return null;
+    return declared;
+  }
+  if (claimed) return claimed;
+  return input.internal ? "worker" : "app";
+}
+
 function jsonResponse(body: unknown, status = 200, req?: Request, hisMessage = "", hisWords = ""): Response {
   return new Response(JSON.stringify(withoutForeignLinks(body, hisMessage, hisWords)), {
     status,
@@ -1624,7 +1653,16 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   turnClock.mark("context");
   // The Telegram channel has no agent-mode button, so it never gets the card instruction: the block
   // it produces is a message to a client and reached him as raw JSON once already.
-  const surface = typeof body.surface === "string" ? body.surface : "app";
+  const surface = surfaceForCaller({
+    internal: internalBrainCall,
+    header: req.headers.get("x-solina-surface"),
+    bodySurface: body.surface,
+  });
+  if (!surface) {
+    // A request that cannot say who it is does not get a surface, and without one it cannot file a
+    // document or a memory row under anything.
+    return jsonResponse({ error: "Unknown surface for this caller." }, 400, req);
+  }
   // The prompt path was read here before; the flag is declared above finishAiRequest so the request
   // row can record which path ran.
   // A turn that arrived as a recording, or in the voice mode, is read differently: he is talking,

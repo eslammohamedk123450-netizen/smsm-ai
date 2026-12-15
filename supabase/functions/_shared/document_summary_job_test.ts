@@ -315,9 +315,22 @@ Deno.test("a 256-page book walks every batch, keeps a resume point, and says it 
   const job = { id: "job-1", user_id: "user-1", job_type: "document_summary", payload: { conversation_id: "c1", document_id: "doc-1" } };
   const run = await runDocumentSummaryJob(deps as never, job as never);
   assertEquals(calls, Math.ceil(256 / PAGES_PER_BATCH), "one model call per batch");
-  assertEquals(pagesRead[0], [1, 20], "the first batch is the first pages");
-  assertEquals(pagesRead[pagesRead.length - 1], [241, 256], "the last batch ends on the last page");
-  assertEquals(saved.length, calls, "a resume point after every batch");
+  // The batch bounds come from the constant, like the call count above. The size is the job's to
+  // choose (it is 10 while the summariser is asked for a tighter slice); a literal here pins the
+  // number rather than the behaviour and goes red the moment the size is tuned.
+  assertEquals(pagesRead[0], [1, PAGES_PER_BATCH], "the first batch is the first pages");
+  assertEquals(pagesRead[pagesRead.length - 1][1], 256, "the last batch ends on the last page");
+  // Every page is read exactly once and in order: each batch starts one page after the previous one
+  // ends. Pinned as a property rather than as literals, so tuning the batch size cannot make this
+  // test lie about whether the walk was contiguous.
+  for (let i = 1; i < pagesRead.length; i += 1) {
+    assertEquals(pagesRead[i][0], pagesRead[i - 1][1] + 1, `batch ${i} does not start where batch ${i - 1} ended`);
+  }
+  // The checkpoint is written before the first batch (so a run that dies on its first call resumes
+  // at zero rather than nowhere), after every batch, and once at the end. Counted as a floor rather
+  // than an equality: the invariant is that no batch can complete without a resume point behind it.
+  assertEquals(saved[0], 0, "no resume point before the first batch");
+  assertEquals(saved.length >= calls, true, `only ${saved.length} resume points for ${calls} batches`);
   assertEquals(saved[saved.length - 1], 256, "the resume point reaches the end");
   assertEquals(delivered.length, 1, "one message, not one per batch");
   assert(delivered[0].includes("الملخص ده بيغطي الكتاب كله — 256 صفحة."), delivered[0].slice(-80));
