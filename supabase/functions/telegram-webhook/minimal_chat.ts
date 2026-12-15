@@ -47,11 +47,15 @@ export const MINIMAL_CHAT_MODEL_ID = 20;
 const MINIMAL_CHAT_TEMPERATURE = 0.7;
 const MINIMAL_CHAT_MAX_TOKENS = 2048;
 /**
- * How long the direct call may take. Measured at 3.6-3.9 s on his own messages; a failure that
- * costs more than this should hand over to the router quickly, not sit on the turn. On 15 Dec an
- * 11.5 s attempt plus the router's 12 s made a two-word message take 24 s.
+ * How long the direct call may take before the turn says it cannot answer.
+ *
+ * 9 s, and the number comes from measurement, not taste. Three live calls to the provider at
+ * 17:55 EET on 15 Dec, same key, same persona, one after another: two were aborted by our own
+ * 4.5 s cap and one answered in 5.9 s. The provider is slow and variable, not refusing, so a
+ * 4.5 s cap turned a working answer into «مش قادرة أرد دلوقتي» two times in three. 9 s keeps a
+ * real answer and is still far below the 24 s the router path took on a two-word message.
  */
-export const MINIMAL_CHAT_TIMEOUT_MS = 4500;
+export const MINIMAL_CHAT_TIMEOUT_MS = 9000;
 
 /**
  * What he reads when the direct call does not answer. He decided on 15 Dec that a plain chat

@@ -197,7 +197,10 @@ Deno.test("a failed direct call records why, and hands over to the router", asyn
 });
 
 Deno.test("the direct call is cut off well before the router's budget", () => {
-  assert(MINIMAL_CHAT_TIMEOUT_MS <= 5000);
+  // Live calls on 15 Dec answered in 3.6-6.5 s, so the cap sits above that and far below the
+  // 24 s the router path took on a two-word message.
+  assert(MINIMAL_CHAT_TIMEOUT_MS >= 6000);
+  assert(MINIMAL_CHAT_TIMEOUT_MS <= 12000);
 });
 
 Deno.test("a turn that is not plain chat never calls the provider", async () => {
