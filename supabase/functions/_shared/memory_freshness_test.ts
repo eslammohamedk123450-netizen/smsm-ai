@@ -85,3 +85,18 @@ Deno.test("an old preference stops passing the gate on a task turn", () => {
   }).block ?? "";
   assertEquals(block.includes("القهوة"), false, `an aged preference rode a task turn: ${block}`);
 });
+
+Deno.test("a long fact keeps its whole key, so it never misses its own row", () => {
+  // The write path used to cap a key at 80 characters while the migration did not. A fourteen-word
+  // memory gives a longer signature than that: the migration would key it in full and the next write
+  // would cut it, miss, and write a second row - the duplicate this whole change exists to stop.
+  // There is no cap on either side now, so two facts that differ in a late word stay apart.
+  const base = "بشتغل في شركة سولي وبحب القهوة السادة وبسكن في طنطا وبدرس البرمجة وبحب الشاي بالنعناع وبكره الزحمة وبشتري الكتب";
+  const right = `${base} وبحب يسار`;
+  const left = `${base} وبحب يمين`;
+  const rightKey = factKey(right);
+  const leftKey = factKey(left);
+  assert(rightKey.length > 80, `the key was cut at ${rightKey.length} characters`);
+  assert(leftKey.length > 80, `the key was cut at ${leftKey.length} characters`);
+  assert(rightKey !== leftKey, "two facts differing past the eightieth character shared a key");
+});
