@@ -185,6 +185,10 @@ Deno.test("a fact copied from a tool result is not saved as something he said", 
   assert(factComesFromTool("المشروع اتنقل لمرحلة تانية والموعد بقى الشهر الجاي", [page]));
   assert(!factComesFromTool("بيحب يقرا عن التاريخ", [page]));
   assert(!factComesFromTool("قصير", [page]), "a short fact cannot be a copy of a paragraph");
+  // Measured live on 15 Dec: this fact is about him and shares only the topic phrase with the
+  // results, and the run-based rule refused it. A conclusion about him is not a copy.
+  const results = "آخر أخبار الذكاء الاصطناعي في مصر اليوم: إعلان عن مركز تميّز في القاهرة، وتفاصيل عن شركة كرنك.";
+  assert(!factComesFromTool("هو متابع أخبار الذكاء الاصطناعي في مصر.", [results]));
 });
 
 Deno.test("the flag can be narrowed to named accounts, so a proof never runs in his own chat", () => {

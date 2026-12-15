@@ -57,8 +57,12 @@ export function factComesFromTool(fact: string, toolTexts: string[]): boolean {
   for (const text of toolTexts) {
     const corpus = normalised(text);
     if (!corpus) continue;
-    for (let index = 0; index + 20 <= said.length; index += 10) {
-      if (corpus.includes(said.slice(index, index + 20))) return true;
+    // A copy is verbatim, and a conclusion is not. Measured on 15 Dec: a coverage rule refused
+    // «هو متابع أخبار الذكاء الاصطناعي في مصر» because the topic phrase fills most of it, and that
+    // fact is his, not the page's. So the test is one contiguous run: forty characters or more of
+    // the fact appearing in the tool's text is a copy, and anything shorter is a phrase they share.
+    for (let index = 0; index + 40 <= said.length; index += 1) {
+      if (corpus.includes(said.slice(index, index + 40))) return true;
     }
   }
   return false;

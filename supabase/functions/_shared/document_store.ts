@@ -129,7 +129,32 @@ export function documentRest(
     };
     return chain;
   };
-  return { from: table };
+  return {
+    from: table,
+    /**
+     * The RPC half of the client. `rememberAccountMemory` writes through `suly_memory_write`, so a
+     * client with only `from` turns every memory save into a silent no-op - measured on 15 Dec: the
+     * loop's memory.save answered `not_saved` with nothing in the log, because `supabase.rpc` did not
+     * exist on this object and the writer's catch swallowed it.
+     */
+    rpc: async (name: string, args: Record<string, unknown> = {}) => {
+      try {
+        const response = await fetchImpl(`${base.replace(/\/+$/, "")}/rest/v1/rpc/${name}`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(args),
+        });
+        if (!response.ok) {
+          const reason = await response.text().catch(() => "");
+          return { data: null, error: { message: `${response.status} ${reason}`.trim() } };
+        }
+        const text = await response.text().catch(() => "");
+        return { data: text ? JSON.parse(text) : null, error: null };
+      } catch (error) {
+        return { data: null, error: { message: String((error as Error)?.message ?? error) } };
+      }
+    },
+  };
 }
 
 /**
