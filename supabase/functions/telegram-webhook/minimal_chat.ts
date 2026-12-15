@@ -46,6 +46,7 @@ import {
   type LoopMessage,
 } from "../_shared/direct_loop.ts";
 import { directLoopTools, searchKeyResolver, workOpenTool } from "../_shared/direct_loop_tools.ts";
+import { directSurfaceGaps } from "../_shared/direct_surface.ts";
 import { writeMemoryThenPersist } from "../_shared/memory_write_order.ts";
 import { documentsDeliveryTool } from "../_shared/documents_delivery.ts";
 import {
@@ -1354,6 +1355,23 @@ export async function askMinimalChat(
         },
       }),
     );
+
+    // The surface is assembled by pushing into an array, from four modules, and until now nothing
+    // compared what a turn was offered against the list anyone believed it had: gmail.read reached
+    // his turn while appearing in no list, and file.make showed up in a step row while
+    // direct_loop_tools.ts named no such tool. The declared list lives in _shared/direct_surface.ts
+    // with a test holding the modules against it; this catches a module that is never pushed.
+    {
+      const surfaceGaps = directSurfaceGaps(tools.map((tool) => tool.name), { withOptional: Boolean(workOpen && options.workDoor) });
+      if (surfaceGaps.missing.length > 0 || surfaceGaps.undeclared.length > 0) {
+        console.error(JSON.stringify({
+          fn: "minimal_chat",
+          event: "direct_surface_gap",
+          missing: surfaceGaps.missing,
+          undeclared: surfaceGaps.undeclared,
+        }));
+      }
+    }
     const loop = await runDirectLoop(
       {
         requestId: requestIdFor(input.userMessageId),
