@@ -121,10 +121,20 @@ function companyEntries(profile: CompanyProfile): ReferenceEntry[] {
       updated: CHECKED,
     },
   ];
+  // A product's id is written down, not derived from whichever alias happens to sit second in the
+  // list: an id is what a log line and a test name, and «product.البوابة» is neither stable nor
+  // readable in a URL or a grep.
+  const productIds: Record<string, string> = {
+    "رفيق": "product.rafeeq",
+    "سولينا": "product.solina",
+    "Somega": "product.somega",
+    "بوابة الذكاء الاصطناعي": "product.portal",
+  };
   for (const product of profile.products) {
     const line = one(product.name);
     if (!line) continue;
-    const id = product.name === "سولينا" ? "product.solina" : `product.${product.aliases[1] ?? product.name}`;
+    const asciiAlias = product.aliases.map((alias) => alias.toLowerCase()).find((alias) => /^[a-z][a-z0-9_-]*$/u.test(alias));
+    const id = productIds[product.name] ?? `product.${asciiAlias ?? `item${entries.length + 1}`}`;
     entries.push({
       id,
       kind: "product",

@@ -62,6 +62,8 @@ Deno.test("the links, the contact addresses and the forbidden list each answer t
 
 Deno.test("every entry says where it came from, and none of them recites his record", () => {
   for (const entry of REFERENCE_ENTRIES) {
+    // An id is what a log line, a test and a URL carry, so it is ASCII and stable.
+    assert(/^[a-z][a-z0-9._]*$/u.test(entry.id), `an entry id is not a stable handle: ${entry.id}`);
     assert(entry.source.trim().length > 0, `an entry has no source: ${entry.id}`);
     assert(entry.body.trim().length > 0, `an entry has no body: ${entry.id}`);
     assert(entry.body.length <= 400, `an entry grew into a paragraph (${entry.body.length}): ${entry.id}`);
