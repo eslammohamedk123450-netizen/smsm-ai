@@ -562,6 +562,35 @@ function effectiveImportance(memory: PersonMemory): number {
   return Math.max(1, memory.importance - Math.floor(ageInDays(memory.updated_at) / DECAY_DAYS));
 }
 
+/**
+ * The words a question and a memory can share, with the Arabic endings that hide a match taken off.
+ *
+ * «أختي» in the question and «أخته» in the row are the same sister; without this the block could not
+ * tell which rows answer a question about her. Short words are dropped, and so are the prepositions,
+ * because «في» appears in every sentence and would name a person on every turn.
+ */
+const STEM_STOP = new Set(["في", "من", "عن", "على", "الى", "إلى", "مع", "هو", "هي", "انا", "أنا", "انت", "إنت", "ايه", "إيه", "كان", "كانت", "اللي", "التي", "الذي"]);
+
+function stemWords(value: string): string[] {
+  return String(value ?? "")
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670]/g, "")
+    // The same word is written with and without its hamza in one conversation: the query is
+    // normalised by text() and the stored row is not, so «أختي» and «اختي» have to stem alike.
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/ى/g, "ي")
+    .split(/[^\p{L}\p{N}]+/u)
+    .map((word) => word.replace(/^(?:وال|بال|كال|فال|لل|ال|و|ب|ل|ف|ك)/u, ""))
+    .map((word) => word.replace(/(?:ها|هم|هما|كم|كن|نا|ين|ون|ات|ي|ه|ة|ك)$/u, ""))
+    .filter((word) => word.length >= 3 && !STEM_STOP.has(word));
+}
+
+function namedHits(query: string, memory: { title?: string | null; content: string }): number {
+  const asked = new Set(stemWords(query));
+  if (asked.size === 0) return 0;
+  return stemWords(`${memory.title ?? ""} ${memory.content}`).filter((word) => asked.has(word)).length;
+}
+
 export function buildMemoryBlock(
   context: MemoryContext,
   options: MemoryBlockOptions,
@@ -594,8 +623,15 @@ export function buildMemoryBlock(
     .map((memory) => ({
       memory,
       score: relevance(query, `${memory.title ?? ""} ${memory.content}`),
+      hits: namedHits(query, memory),
     }))
+    // When the question names a person, that person's rows come first: he asked about his sister, so
+    // the block is about his sister before it is about anything else, and inside that set the row that
+    // answers what was asked comes before the row that only names her. Measured on 15 Dec:
+    // «اسم أختي إيه وفين ساكنة؟» rendered two lines, both the sister's name, and the city row that
+    // answers the second half of the question never reached her.
     .sort((a, b) =>
+      b.hits - a.hits ||
       b.score - a.score ||
       effectiveImportance(b.memory) - effectiveImportance(a.memory) ||
       String(b.memory.updated_at ?? "").localeCompare(
@@ -604,8 +640,14 @@ export function buildMemoryBlock(
     );
   const asksWhoAmI = identityIntent(query);
   const asksAboutMemory = MEMORY_QUESTION.test(text(query, 500));
-  const personTurn = isOpeningTurn(query) || asksWhoAmI || asksAboutMemory;
-  const personLimit = asksWhoAmI ? 2 : personTurn ? 3 : 5;
+  // A question that names a person is a person turn, whatever shape it has: «اسم أختي إيه وفين
+  // ساكنة؟» is not a greeting and not «تعرفيني؟», so it was judged a task turn and the gate below
+  // dropped every row that scored nothing - the city among them. A named person's set may carry five
+  // lines: the identity limit of two is too small for a two-part question about one person. A question
+  // that names nobody keeps today's limit and today's order exactly.
+  const namesAPerson = personScored.some((row) => row.hits > 0);
+  const personTurn = isOpeningTurn(query) || asksWhoAmI || asksAboutMemory || namesAPerson;
+  const personLimit = namesAPerson ? 5 : asksWhoAmI ? 2 : personTurn ? 3 : 5;
   const PREFERENCE_LINES = 2;
   const PERSON_CHARS = 300;
   const personLines: string[] = [];

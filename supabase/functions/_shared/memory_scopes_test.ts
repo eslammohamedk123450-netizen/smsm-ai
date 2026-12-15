@@ -502,3 +502,24 @@ Deno.test("a greeting carries three rows at most, however much the account holds
   );
   assertEquals(lines.length, 3);
 });
+
+Deno.test("a question that names a person carries that person's rows, the city included", () => {
+  // Measured on a fresh account on 15 Dec: the question rendered two lines, both the sister's name,
+  // and «أخته منة تسكن في الإسكندرية» never reached her. She answered «مش موجود عندي هي ساكنة فين»
+  // and she was right about what she had been given.
+  const rows = [
+    { id: "1", kind: "fact", title: null, content: "لديه أخت اسمها منة.", importance: 3, updated_at: "2026-12-15T19:09:15Z", feature: null, surface: "site" },
+    { id: "2", kind: "preference", title: null, content: "أخته منة تحب المشمش.", importance: 3, updated_at: "2026-12-15T19:09:15Z", feature: null, surface: "site" },
+    { id: "3", kind: "fact", title: null, content: "أخته منة تسكن في الإسكندرية.", importance: 3, updated_at: "2026-12-15T19:09:15Z", feature: null, surface: "site" },
+    { id: "4", kind: "fact", title: null, content: "اسم أخته منة.", importance: 3, updated_at: "2026-12-15T19:11:01Z", feature: null, surface: "site" },
+  ];
+  const context = { person: rows, conversation: [], work: { state: [], entries: [] }, company: [], self: [] };
+  const named = buildMemoryBlock(context as never, { query: "اسم أختي إيه وفين ساكنة؟", maxChars: 1800 } as never);
+  const namedBlock = typeof named === "string" ? named : String((named as { block?: string }).block ?? "");
+  assert(namedBlock.includes("تسكن في الإسكندرية"), namedBlock);
+
+  // A question that names nobody keeps today's limit and today's order: three lines, no more.
+  const plain = buildMemoryBlock(context as never, { query: "إزيك", maxChars: 1800 } as never);
+  const plainBlock = typeof plain === "string" ? plain : String((plain as { block?: string }).block ?? "");
+  assertEquals(plainBlock.split("\n").filter((line) => line.startsWith("- ")).length, 3);
+});
