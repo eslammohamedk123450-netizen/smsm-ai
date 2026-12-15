@@ -89,6 +89,10 @@ Deno.test("the floor holds for every family in the index, not only the calendar"
     documents: "اعمل ملف Word",
     reading: "لخص لي https://example.com/a",
     media: "اعملي صورة لقطة",
+    // Added with the tasks family: the sentence is the patch's own live failure («فكريني بعد عشر
+    // دقايق أشرب مياه»), not an invented one. The map exists to prove every family in the index has
+    // a floor sentence; a family with no entry is the map being incomplete, not the test being wrong.
+    tasks: "فكريني بعد عشر دقايق أشرب مياه",
   };
   for (const family of doorNames) {
     const text = floorSentences[family];

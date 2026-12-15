@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { chatSkillsIndex, FAMILY_OFFERS, opensFamilyDoor, FAMILY_SUMMARY, FREE_SKILLS, MEDIA_SKILLS, OFFERED_SKILLS, freeSkillIds, mediaSkillIntents, offeredSkillIds, plannerSkillTools, SKILL_STEP_LABELS } from "./skill_tools.ts";
+import { chatSkillsIndex, FAMILY_OFFERS, opensFamilyDoor, FAMILY_SUMMARY, FREE_SKILLS, MEDIA_SKILLS, OFFERED_SKILLS, freeSkillIds, mediaSkillIntents, offeredSkillIds, plannerSkillTools, SKILL_STEP_LABELS, turnFeatureFor } from "./skill_tools.ts";
 import { isSkillTool, getSkill } from "../skills/registry.ts";
 
 const names = (text: string) => plannerSkillTools(text).map((tool) => tool.name);
@@ -248,4 +248,20 @@ Deno.test("skill_tools: the door words open a family, a bare link does not", () 
   // That half is asserted in pre_route_test.ts, where the route is what is being decided.
   assertEquals(opensFamilyDoor("لخص لي https://openai.com/news"), true);
   assertEquals(opensFamilyDoor(""), false);
+});
+
+Deno.test("a reminder sentence opens the tasks family and offers its tools", () => {
+  // The failure this covers, measured on the live build on 15 Dec: the family was in the registry
+  // and missing from FAMILY_OFFERS, so the planner offered nothing, no model could call the tool,
+  // and «فكريني بعد عشر دقايق أشرب مياه» was answered with advice to open a reminders app.
+  const reminder = "فكريني بعد عشر دقايق أشرب مياه";
+  const offered = plannerSkillTools(reminder).map((tool) => tool.name);
+  for (const id of ["task.create", "task.list", "task.set_state", "task.run_now"]) {
+    assertEquals(offered.includes(id), true, `${id} was not offered for a reminder`);
+  }
+  assertEquals(turnFeatureFor(reminder), "tasks");
+  assertEquals(opensFamilyDoor(reminder), true);
+  // A greeting still opens no door and pays for no tools.
+  assertEquals(plannerSkillTools("ازيك").length, 0);
+  assertEquals(turnFeatureFor("ازيك"), null);
 });

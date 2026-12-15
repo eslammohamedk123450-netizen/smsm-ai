@@ -255,6 +255,15 @@ export const FAMILY_OFFERS: Record<string, { intent: RegExp; skills: ReadonlyArr
     intent: /(دعو[ةهاتي]|دعوات|invit|referr|مين\s+دخل|كام\s+واحد\s+دخل|who\s+joined)/iu,
     skills: ["invites.link", "invites.joined"],
   },
+  tasks: {
+    // Reminders and scheduled work. This family was in the registry and not in this table, which is
+    // why «فكريني بعد عشر دقايق أشرب مياه» was answered with advice to use a reminders app on
+    // 15 Dec: the planner never offered the tool, so no model could call it. The words are his,
+    // not a work-verb list: «فكريني» and «ذكرني» and «نبهني» are how a reminder is actually asked
+    // for, and «كل يوم»/«كل أسبوع» is how a schedule is.
+    intent: /(فكرني|فكريني|فكّرني|فكّريني|ذكرني|ذكّرني|ذكريني|نبهني|نبّهني|تذكير|تذكيري|ريمايندر|remind|reminder|مهمة|مهام|مهمتي|تابعلي|تابع\s+لي|كل\s*يوم|كل\s*أسبوع|كل\s*اسبوع|كل\s*ساعة|كل\s*كام\s*ساعة|task|schedule)/iu,
+    skills: ["task.create", "task.list", "task.set_state", "task.run_now"],
+  },
   contributions: {
     // What he contributed to the product's own skills, and what the proof decided. Submitting a new
     // link is not here: `functions/v1/contributions` is not deployed, so there is nothing to send to.
@@ -325,6 +334,7 @@ export const FAMILY_SUMMARY: Record<string, string> = {
   company: "شركة: حالة شركتك وأوامر النهاردة، وأمر جديد، ورد على المدير، وتوظيف في قسم.",
   invites: "دعوات: لينك الدعوة بتاعك، وفاضلك كام دعوة، ومين دخل من لينكك.",
   contributions: "مساهمات: اللينك اللي بعته، والمهارة اللي اتقرت منه، وهل اختبارها نجح.",
+  tasks: "تذكير ومهام: أظبطلك تذكير بعد شوية أو في وقت معين، وأعمل مهمة ترجع لوحدها كل يوم أو كل أسبوع، وأعرض أو أوقف مهامك.",
 };
 
 /** The order the index is shown in: the things he asks for most, first. */
@@ -333,6 +343,9 @@ const FAMILY_INDEX_ORDER: ReadonlyArray<string> = [
   "reading",
   "media",
   "calendar",
+  // Reminders come right after the calendar: it is the same question ("when"), and on 15 Dec she
+  // knew about the calendar and not about her own reminders.
+  "tasks",
   "gmail",
   "github",
   "drive",
