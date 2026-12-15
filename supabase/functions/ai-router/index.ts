@@ -2957,7 +2957,9 @@ async function handleRequest(req: Request): Promise<Response> {
   const turnFeature = internalBrainCall ? null : turnFeatureFor(latestUserMessage);
   const accountMemories = internalBrainCall
     ? EMPTY_MEMORY_CONTEXT
-    : await readMemoryContext(supabase, user.id, latestUserMessage, { limit: 12, feature: turnFeature });
+    // The conversation is part of the read, not decoration: the store returns this thread's own
+    // rows and nothing else, so a brand-new conversation carries no [الكلام] section at all.
+    : await readMemoryContext(supabase, user.id, latestUserMessage, { limit: 12, feature: turnFeature, conversationId });
   const memorySelection = internalBrainCall
     ? { block: null as string | null }
     : buildMemoryBlock(accountMemories, {
