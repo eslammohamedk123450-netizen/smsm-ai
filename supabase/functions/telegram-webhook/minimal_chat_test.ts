@@ -551,9 +551,10 @@ Deno.test("the reply's own token count is written down, not parsed and dropped",
 // number, instead of quietly costing a tenth of a kuruş on every message he sends.
 Deno.test("the persona stays inside its measured size, and a growth fails with the number", () => {
   const chars = [...MINIMAL_CHAT_PERSONA].length;
-  // Measured after the compression on 15 Dec: 1,135 characters, from 1,615. If this limit has to
+  // Measured on 15 Dec after two rules were added on purpose: 1,428 characters, from 1,615 before the
+  // compression and 1,135 after it. If this limit has to
   // move, the number in this message has to move with it, on purpose, in a commit someone can read.
-  const limit = 1135;
+  const limit = 1428;
   assert(
     chars <= limit,
     `the persona grew to ${chars} characters, over its ${limit} limit. Every message pays for it: compress, do not add.`,
@@ -566,6 +567,11 @@ Deno.test("the persona stays inside its measured size, and a growth fails with t
     "مش بتقولي إنك خلصت",
     "كل رقم بمصدره",
     "بيستنى كلمته الأول",
+    // The two rules added on 15 Dec night, each from a live failure: a state she never read, and a
+    // Japanese fragment inside an Arabic word.
+    "إلا لو نتيجة أداة في الدور ده قالتلك كده",
+    "مفيش ولا حرف من خط تاني جوه الكلمة",
+    "متوعديش بحاجة مفيش أداة تعملها",
   ]) {
     assert(MINIMAL_CHAT_PERSONA.includes(kept), `the compression dropped "${kept}"`);
   }
