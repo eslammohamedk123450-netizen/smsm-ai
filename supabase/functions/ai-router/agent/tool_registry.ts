@@ -45,7 +45,12 @@ const registry: RegisteredTool[] = [
         // them alone gets exactly the behaviour it got yesterday.
         query: {
           type: "string",
-          minLength: 1,
+          // No minLength. The description below tells the model to leave the phrase empty when it is
+          // not clear, and the executor treats an empty phrase as "read the sentence as before" - but
+          // `minLength: 1` made the empty string an invalid call, and index.ts throws
+          // `tool_not_registered_or_invalid_input` on an invalid one, so the fallback it documents was
+          // unreachable for the model that followed the instruction. Omitting the field was fine and
+          // sending "" was a failed step; both mean the same thing to the executor.
           maxLength: 500,
           description: "صياغة البحث نفسها: بتدور على إيه، ومين باعت، وإيه الموضوع - بالكلمات اللي هتلاقيها في الرسالة، من غير أي طلب أو تعليمة. سيبها فاضية لو مش واضح.",
         },

@@ -229,8 +229,18 @@ export function buildConnectorAnalysisContext(toolkit: ComposioToolkitKey, userR
   };
 }
 
-/** The rows the composed answer was written from, for the bounded content-summary step. */
+/**
+ * The rows the answer is written from, for the bounded content-summary step.
+ *
+ * A result that already carries `records` has been shaped once, by the read that produced it, and it
+ * is returned as it is. Shaping it again read the sentence a second time for a count: the read had
+ * honoured the model's `limit`, and the second pass cut the same rows down to the number the sentence
+ * mentioned - so «آخر إيميل» with `limit: 5` answered from one row, and every record's `requested_limit`
+ * said something different from the call that fetched it. One shape, applied once, at the read.
+ */
 export function shapedConnectorRecords(toolkit: ComposioToolkitKey, request: string, result: unknown): Array<Record<string, string>> {
+  const already = asRecord(result).records;
+  if (Array.isArray(already)) return already as Array<Record<string, string>>;
   return (shapeComposioReadResult(toolkit, request, result).records ?? []) as Array<Record<string, string>>;
 }
 
