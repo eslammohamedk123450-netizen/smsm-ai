@@ -80,8 +80,10 @@ Deno.test("one fact split across two rows is written once", async () => {
 Deno.test("the same subject and attribute is one row, whatever the value says", async () => {
   const keys: string[] = [];
   const capture = {
-    rpc: (_name: string, params: Record<string, unknown>) => {
-      keys.push(String(params.p_memory_key ?? ""));
+    rpc: (name: string, params: Record<string, unknown>) => {
+      // The writer now reads the account's rows first, so only the writes carry a key.
+      if (name === "suly_memory_write") keys.push(String(params.p_memory_key ?? ""));
+      if (name === "suly_account_memory_read") return Promise.resolve({ data: [], error: null });
       return Promise.resolve({ data: "row-1", error: null });
     },
   };
@@ -142,4 +144,48 @@ Deno.test("a judgement that the provider refused leaves a record instead of vani
   assertEquals(failures.length, 1);
   assertEquals(failures[0].status, 402);
   assertEquals(failures[0].reason, "judgement_http_402");
+});
+
+Deno.test("the same fact in three phrasings is one row", async () => {
+  // Measured on 15 Dec: the identical fact sent twice left «أخته اسمها منة.» beside «لديه أخت اسمها
+  // منة.», because the key came from whatever the model called the subject that time. The category is
+  // ours now, and a row the account already holds is not written again.
+  const phrasings = [
+    { content: "أخته اسمها منة.", subject: "أخته منة", attribute: "الاسم" },
+    { content: "لديه أخت اسمها منة.", subject: "أخته", attribute: "اسمها" },
+    { content: "اسم أخته منة.", subject: "أخته منة", attribute: "الاسم" },
+  ];
+  const writes: string[] = [];
+  let stored: string[] = [];
+  const store = {
+    rpc: (name: string, params: Record<string, unknown>) => {
+      if (name === "suly_memory_write") {
+        writes.push(String(params.p_content ?? ""));
+        stored = [...stored, String(params.p_content ?? "")];
+        return Promise.resolve({ data: "row-1", error: null });
+      }
+      if (name === "suly_account_memory_read") {
+        return Promise.resolve({ data: stored.map((content) => ({ content })), error: null });
+      }
+      return Promise.resolve({ data: null, error: null });
+    },
+  };
+  for (const phrasing of phrasings) {
+    await rememberWhatMatters(store as never, {
+      userId: "u1",
+      message: "أنا عندي أخت اسمها منة",
+      answer: "تمام.",
+      conversationId: "c1",
+      surface: "site",
+      model: "m",
+      endpoint: "https://provider.example/v1/chat/completions",
+      key: "k",
+      fetchImpl: (() =>
+        Promise.resolve(new Response(JSON.stringify({
+          choices: [{ message: { content: JSON.stringify({ memories: [{ ...phrasing, kind: "fact", importance: 3, about: "him" }] }) } }],
+        }), { status: 200 }))) as unknown as typeof fetch,
+      knownText: null,
+    });
+  }
+  assertEquals(writes.length, 1, `one row, not three: ${JSON.stringify(writes)}`);
 });
