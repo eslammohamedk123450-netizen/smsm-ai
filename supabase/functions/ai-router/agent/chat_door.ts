@@ -119,6 +119,13 @@ export async function runChatDoorTurn(turn: ChatDoorTurn): Promise<ChatDoorResul
       },
     });
 
+    // Nothing was opened, so the door was not needed: the answer belongs to the path that would have
+    // written it without a door, in the words that path uses, not in a planner's. This is the case
+    // the caller tests first, and it is why this module never returns a prose answer of its own for a
+    // turn that opened nothing.
+    if (opened.length === 0) {
+      return { answer: "", route: route(), opened, steps: result.steps.length, fallback: true, reason: "door_not_needed" };
+    }
     if (result.status === "completed") {
       return { answer: result.answer, route: route(), opened, steps: result.steps.length, fallback: false };
     }

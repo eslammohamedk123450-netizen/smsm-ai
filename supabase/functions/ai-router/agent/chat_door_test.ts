@@ -30,8 +30,10 @@ Deno.test("a chat turn that answers straight away carries the door and nothing e
       throw new Error("nothing should run");
     },
   });
-  assertEquals(result.answer, "صباح النور");
-  assertEquals(result.fallback, false);
+  // The words are not taken from this step: nothing was opened, so the chat path writes the answer.
+  assertEquals(result.answer, "");
+  assertEquals(result.fallback, true);
+  assertEquals(result.reason, "door_not_needed");
   assertEquals(result.steps, 1);
   assertEquals(seen[0].map((tool) => tool.name), [CHAT_DOOR_TOOL]);
 });
@@ -94,8 +96,10 @@ Deno.test("a family that does not exist is named back, and the turn still answer
     run: async () => ({}),
   });
   assertEquals(result.opened, []);
-  assertEquals(result.answer, "مفيش عندي حاجة اسمها كده");
-  assertEquals(result.fallback, false);
+  // A refused family opens nothing, so this is a turn the door was not needed for: the chat path
+  // answers it, and the refusal note is what the model read on its next step, not what he reads.
+  assertEquals(result.answer, "");
+  assertEquals(result.fallback, true);
   // The surface after a refusal is the one it had: the door and nothing else.
   assertEquals(seen[1].map((tool) => tool.name), [CHAT_DOOR_TOOL]);
 });
