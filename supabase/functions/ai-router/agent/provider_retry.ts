@@ -42,3 +42,17 @@ export function withNoToolsInstruction<T extends { role: string; content: unknow
 export function noToolsBody(): { tools: never[]; tool_choice: "none" } {
   return { tools: [], tool_choice: "none" };
 }
+
+/**
+ * Whether an empty answer earns the one no-tools retry.
+ *
+ * On 15 Dec, 62 of 78 empty planner attempts finished with finish_reason tool_calls: the model emitted
+ * a tool call into a request that offered no tools, the stack answered 200, and the content was empty.
+ * That is our request being unanswerable for that model, not the model failing, so the same candidate
+ * gets one more ask with the empty surface stated. A timeout, a 429 or a real provider error is not
+ * this case and must never be retried here.
+ */
+export function shouldRetryEmptyAnswer(errorText: string, alreadyRetried: boolean): boolean {
+  if (alreadyRetried) return false;
+  return errorText.trim() === "provider returned no text";
+}

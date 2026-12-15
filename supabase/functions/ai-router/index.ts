@@ -296,6 +296,12 @@ type Candidate = {
   usageCallKey?: string;
   usageReported?: boolean;
   finishReason?: string | null;
+  /**
+   * The empty-answer retry. A model asked with no tools can still emit a tool call; the stack accepts
+   * the request, the content comes back empty, and the turn dies with no words. The retry states the
+   * empty tool surface and asks for plain text. One per attempt, set by openCandidate.
+   */
+  noToolsRetry?: boolean;
   /** Output tokens the model spent thinking, reported by the provider inside completion_tokens. */
   reasoningTokens?: number | null;
   /** Machine-parsed calls (planner, reviewer, plan repair) opt out of the persona layer. */
@@ -541,7 +547,7 @@ async function openCandidateOnce(candidate: Candidate, controller: AbortControll
     // One provider, one dispatch point. The tool-call retry goes through the same call: a second
     // fetch here would be a second place the persona layer, the headers and the body builder could
     // drift apart.
-    let noToolsRetryUsed = false;
+    let noToolsRetryUsed = candidate.noToolsRetry === true;
     // The structured-output ladder: ask for the schema, then for a bare JSON object, then for
     // nothing. It only ever degrades, and it always ends at a plain request, so a provider with no
     // structured output support still gets its attempt instead of losing the candidate.
@@ -635,6 +641,24 @@ async function openCandidate(candidate: Candidate, controller: AbortController):
     } catch (error) {
       if (controller.signal.aborted) throw error;
       const errorText = error instanceof Error ? error.message : String(error);
+      // 62 of 78 empty planner attempts on 15 Dec finished with finish_reason tool_calls: the model
+      // reached for a tool it was never offered, the stack answered 200, and the content was empty.
+      // The provider's refusal path is handled inside openCandidateOnce; this is the same candidate
+      // asked once more with the empty tool surface stated and plain text requested. Only an empty
+      // answer earns it - a timeout or a real provider error still ends the candidate here.
+      if (shouldRetryEmptyAnswer(errorText, attempt.noToolsRetry === true)) {
+        attempt = {
+          ...attempt,
+          noToolsRetry: true,
+          requestMessages: withNoToolsInstruction(attempt.requestMessages),
+        };
+        console.log(JSON.stringify({
+          fn: "ai-router",
+          provider_retry: "empty_answer_with_tool_call",
+          model: attempt.model.model_identifier,
+        }));
+        continue;
+      }
       const failure = keyFailureFromError(errorText, attempt.keyId ?? null, attempt.apiKey, attempt.keyFailures ?? 0);
       if (!failure || hop >= MAX_KEY_HOPS_PER_ATTEMPT) throw error;
       const nextKey = await advanceProviderKey(attempt.provider.id, attempt.model.model_identifier, attempt.keyId as string, failure);
@@ -7037,7 +7061,7 @@ import { buildEvidenceDigest } from "./agent/evidence_digest.ts";
 import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from "./agent/workspace_lifecycle.ts";
 import { answerFreshnessDate, liveFactNewestEvidence, newestSubjectFigure } from "./agent/live_retry.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
-import { isToolCallRejection, noToolsBody, withNoToolsInstruction } from "./agent/provider_retry.ts";
+import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { boundedReviewerEvidence, boundEvidenceResult, evidenceIssues, honestyNotes, SINGLE_READ_CHAR_LIMIT } from "./agent/evidence_state.ts";
 import { parseReviewerVerdict } from "./agent/review_verdict.ts";
 import { chainDeadline, nextCandidateBudget } from "./agent/chain_budget.ts";

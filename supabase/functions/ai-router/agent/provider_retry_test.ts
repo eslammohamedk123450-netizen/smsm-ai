@@ -4,7 +4,7 @@
 // "Tool choice is none, but model called a tool". Our request carries no tools and no tool_choice,
 // so the retry is the client's only lever, and a second refusal must cost one model, not the stage.
 
-import { isToolCallRejection, NO_TOOLS_INSTRUCTION, noToolsBody, withNoToolsInstruction } from "./provider_retry.ts";
+import { isToolCallRejection, NO_TOOLS_INSTRUCTION, noToolsBody, withNoToolsInstruction, shouldRetryEmptyAnswer } from "./provider_retry.ts";
 
 function check(condition: unknown, message: string): void {
   if (!condition) throw new Error(message);
@@ -43,4 +43,15 @@ Deno.test("the retry states the empty tool surface and says it in words, once", 
 
   const twice = withNoToolsInstruction(retried);
   check(twice.length === retried.length, "the instruction was added twice");
+});
+
+Deno.test("an empty answer earns exactly one no-tools retry, and only an empty answer", () => {
+  // 15 Dec: 62 of 78 empty planner attempts finished with finish_reason tool_calls. The model reached
+  // for a tool nobody offered, the stack answered 200 with no content, and the turn died with no
+  // words. The same candidate is asked once more with the empty surface stated; nothing else is.
+  check(shouldRetryEmptyAnswer("provider returned no text", false), "an empty answer earns the retry");
+  check(!shouldRetryEmptyAnswer("provider returned no text", true), "one retry, never a loop");
+  check(!shouldRetryEmptyAnswer("provider timed out after 25000ms", false), "a timeout is not an empty answer");
+  check(!shouldRetryEmptyAnswer("provider_http_429: rate limited", false), "a 429 is not an empty answer");
+  check(!shouldRetryEmptyAnswer("", false), "no error text is not an empty answer");
 });
