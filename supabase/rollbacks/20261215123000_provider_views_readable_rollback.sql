@@ -8,6 +8,7 @@
 begin;
 
 drop function if exists public.suly_provider_identity();
+drop function if exists public.suly_provider_catalog();
 
 create or replace view public.suly_provider_key_status
 with (security_invoker = true) as

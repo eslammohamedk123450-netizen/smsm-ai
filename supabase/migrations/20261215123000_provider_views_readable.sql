@@ -22,10 +22,15 @@
 --     unchanged and still filtered by its own policies, because the views stay security_invoker.
 --
 --   * `ai_providers_catalog` is the opposite case: it exists so that a signed-in user can see the
---     provider list, and it selects only non-secret columns. It becomes a definer view
---     (security_invoker = false) so it can read the table it was written to read. It still exposes only
---     its own column list - name, type, base_url, enabled, priority, timeouts, description and probe
---     status - and never a credential or a vault identifier.
+--     provider list, and it selects only non-secret columns. It goes through
+--     `public.suly_provider_catalog()`, which returns exactly those twelve columns, in that order, and
+--     only to an authenticated or service_role call. The view stays security_invoker and is now a thin
+--     select over the function.
+--
+--     It is deliberately NOT a definer view. A definer view would read the table with the owner's
+--     rights and return whatever its column list says today - and the next person to add a column to
+--     `ai_providers` and to that list would widen what a client can read without noticing. A function
+--     with an explicit RETURNS TABLE is a contract that has to be edited on purpose.
 --
 -- Verified as a non-admin, the admin and service_role in a rolled-back transaction; see the report.
 --
@@ -43,7 +48,8 @@ as $$
   select p.id, p.name, p.provider_type
   from public.ai_providers p
   where public.suly_is_admin()
-     or coalesce((select auth.role()), '') = 'service_role';
+     or coalesce((select auth.role()), '') = 'service_role'
+     or current_setting('role', true) = 'service_role';
 $$;
 
 revoke all on function public.suly_provider_identity() from public, anon;
@@ -99,8 +105,38 @@ join public.suly_provider_identity() p on p.id = e.provider_id
 left join public.ai_provider_keys fk on fk.id = e.from_key_id
 left join public.ai_provider_keys tk on tk.id = e.to_key_id;
 
+create or replace function public.suly_provider_catalog()
+returns table (
+  id integer,
+  name text,
+  provider_type text,
+  base_url text,
+  enabled boolean,
+  priority integer,
+  timeout_seconds integer,
+  description text,
+  last_test_status text,
+  last_tested_at timestamptz,
+  created_at timestamptz,
+  updated_at timestamptz
+)
+language sql
+stable
+security definer
+set search_path to 'pg_catalog', 'public'
+as $$
+  select p.id, p.name, p.provider_type, p.base_url, p.enabled, p.priority, p.timeout_seconds,
+         p.description, p.last_test_status, p.last_tested_at, p.created_at, p.updated_at
+  from public.ai_providers p
+  where coalesce((select auth.role()), '') in ('authenticated', 'service_role')
+     or current_setting('role', true) = 'service_role';
+$$;
+
+revoke all on function public.suly_provider_catalog() from public, anon;
+grant execute on function public.suly_provider_catalog() to authenticated, service_role;
+
 create or replace view public.ai_providers_catalog
-with (security_invoker = false)
+with (security_invoker = true)
 as
 select
   id,
@@ -115,6 +151,6 @@ select
   last_tested_at,
   created_at,
   updated_at
-from public.ai_providers;
+from public.suly_provider_catalog();
 
 commit;
