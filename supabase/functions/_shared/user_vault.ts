@@ -32,6 +32,7 @@
 
 type RpcResult = { data: unknown; error: { message?: string } | null };
 import { addressesIn, maskAccountIdentifiers } from "./account_masking.ts";
+import { decryptSecret, loadVaultKeys, vaultAad } from "./vault_crypto.ts";
 
 export type VaultClient = { rpc: (fn: string, args?: Record<string, unknown>) => PromiseLike<RpcResult> };
 
@@ -80,7 +81,13 @@ export type VaultUseRefusal =
   | "action_not_permitted"
   | "usage_ceiling_reached"
   | "permission_required"
-  | "permission_exhausted";
+  | "permission_exhausted"
+  // A stored value that is ciphertext cannot be opened. Configuration and data problems are their
+  // own codes so a caller can tell "the deployment is wrong" from "this key is unreadable".
+  | "not_provisioned"
+  | "plaintext_disabled"
+  | "key_missing"
+  | "secret_unreadable";
 
 export class VaultUseError extends Error {
   readonly code: VaultUseRefusal;
@@ -342,6 +349,7 @@ const REFUSAL_CODES: VaultUseRefusal[] = [
   "usage_ceiling_reached",
   "permission_required",
   "permission_exhausted",
+  "plaintext_disabled",
 ];
 
 /**
@@ -361,18 +369,52 @@ export async function useUserSecret(
   slotKey: string,
   actionKey: string,
 ): Promise<string> {
-  const { data, error } = await client.rpc("suly_service_vault_use_secret", {
+  const normalizedSlot = normalizeSlotKey(slotKey);
+
+  // The ciphertext reader carries the same checks and counters as the plaintext one; what differs is
+  // that it hands back the stored blob and its version, and the plaintext is produced here, in
+  // memory, for the length of this call.
+  const { data, error } = await client.rpc("suly_service_vault_use_secret_ciphertext", {
     p_user_id: userId,
-    p_slot_key: normalizeSlotKey(slotKey),
+    p_slot_key: normalizedSlot,
     p_action_key: normalizeActionKey(actionKey),
   });
+
   if (error) {
     const message = text(error.message);
+    // A vault whose ciphertext migration has not been applied is a deployment-order problem. It is
+    // reported as that, and never answered by falling back to the plaintext reader: a fallback here
+    // would keep the old path alive in exactly the world this change exists to leave.
+    if (/PGRST202|Could not find the function|schema cache|does not exist/i.test(message)) {
+      throw new VaultUseError("not_provisioned");
+    }
     const refusal = REFUSAL_CODES.find((code) => message.includes(code));
     throw new VaultUseError(refusal ?? "permission_required");
   }
-  if (typeof data !== "string" || data.length === 0) throw new VaultUseError("secret_missing");
-  return data;
+
+  const row = asRecord(Array.isArray(data) ? data[0] : data);
+  const stored = text(row.blob);
+  const version = Number(row.enc_version ?? 0);
+  if (!stored) throw new VaultUseError("secret_missing");
+
+  // A row written before the ciphertext migration. Readable until the re-encryptor has been over
+  // every row; the cutover sets plaintext_reads_allowed = false and the database refuses these.
+  if (version === 0) return stored;
+  if (version !== 1) throw new VaultUseError("secret_unreadable");
+
+  let keys;
+  try {
+    keys = await loadVaultKeys();
+  } catch {
+    // No key configured is a configuration error, never a reason to hand back whatever is stored.
+    throw new VaultUseError("key_missing");
+  }
+
+  try {
+    return await decryptSecret(stored, vaultAad(userId, normalizedSlot), keys);
+  } catch {
+    throw new VaultUseError("secret_unreadable");
+  }
 }
 
 /**
