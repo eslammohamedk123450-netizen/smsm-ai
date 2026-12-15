@@ -92,7 +92,7 @@ jobs:
       - name: Run every test under supabase/functions
         run: |
           set +e
-          deno test --allow-read --allow-env --allow-net --allow-write --node-modules-dir=auto supabase/functions/ > /tmp/whole-tree.log 2>&1
+          deno test --allow-read --allow-env --allow-net --allow-write --allow-run --node-modules-dir=auto supabase/functions/ > /tmp/whole-tree.log 2>&1
           status=$?
           echo "===== summary ====="
           grep -E "^(ok|FAILED) \|" /tmp/whole-tree.log || echo "no summary line: the run did not get that far"
