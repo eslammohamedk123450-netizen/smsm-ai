@@ -41,6 +41,10 @@ export function currentDateLine(now: Date, timezone?: string | null): string {
   return [
     `التاريخ النهارده: ${arabic} — ${english} — ${iso}، والساعة ${clock} بتوقيت ${zone}.`,
     "أي «النهارده» أو «دلوقتي» في طلبه معناه التاريخ والوقت ده، وما تخترعيش تاريخ تاني.",
+    // The rule, not the habit. Measured on v37: she knew the date and put it in the price query,
+    // then searched «أخبار الذكاء الاصطناعي في مصر» with no date at all for a «النهارده» question,
+    // and the results came back unrelated. The date she is given belongs in the query itself.
+    `ولو البحث عن حاجة حصلت النهارده أو دلوقتي، التاريخ ده يدخل في صيغة البحث زي ما هو مكتوب — ${english} أو ${iso} — مش كلمة «النهارده» لوحدها.`,
     "ولو النتائج اللي رجعت قديمة أو تاريخها مش واضح، قولي كده بدل ما تقدّميها كخبر النهارده.",
   ].join(" ");
 }

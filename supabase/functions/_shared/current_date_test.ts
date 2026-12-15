@@ -37,3 +37,13 @@ Deno.test("an unreadable zone falls back instead of failing the turn", () => {
   const line = currentDateLine(EVENING, "Mars/Olympus_Mons");
   assert(line.includes("2026-12-15"), line);
 });
+
+Deno.test("a search about today carries the date, as a rule rather than a habit", () => {
+  // Measured on v37: the price query carried «النهارده» and the answer's date was right, while the
+  // news query for the same kind of question carried no date at all and came back unrelated.
+  const line = currentDateLine(EVENING, "Africa/Cairo");
+  assert(line.includes("15 December 2026"), line);
+  assert(line.includes("2026-12-15"), line);
+  assert(/صيغة البحث/.test(line), "the line does not say the date belongs in the query");
+  assert(/مش كلمة «النهارده» لوحدها/.test(line), "the line does not refuse a bare «النهارده» query");
+});

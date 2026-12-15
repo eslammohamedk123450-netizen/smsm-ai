@@ -233,6 +233,8 @@ Deno.test("the loop is told today's date, so a search is anchored to a real day"
   assert(system.includes("15 ديسمبر 2026"), "the loop's system prompt is missing the Arabic date");
   assert(system.includes("15 December 2026"), "the loop's system prompt is missing the date a query can use");
   assert(!system.includes("2025"), "the loop's system prompt still carries a stale year");
+  // And the rule that makes the date useful: a query about today carries it.
+  assert(system.includes("صيغة البحث"), "the loop is told the date but not that it belongs in the query");
   });
 });
 
