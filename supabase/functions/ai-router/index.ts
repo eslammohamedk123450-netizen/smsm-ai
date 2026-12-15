@@ -4209,10 +4209,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         usageStepKey: `agent-loop-planner-${step}`,
         usageAttemptNo: Math.max(1, plannerAttemptCount),
         requestMessages,
-        // The line to flip when the twelve laws land and the persona block is cheap enough to carry
-        // on every call: a short answer the planner writes itself should sound like her, not like a
-        // planner. Off today because the block is about sixty bullets.
-        personaEnabled: false,
+        // On, and on purpose: a short answer the planner writes itself should sound like her, not
+        // like a planner. It was off while the block was about sixty bullets and cost 19,779 bytes,
+        // which broke the input ceiling the moment a family opened; the twelve laws cost a fifth of
+        // that and fit beside the door and the largest family (worst measured case: rules 391 +
+        // laws 635 + examples 308 + door 852 + gmail 2,812 + a long message 1,140 = 6,138 of 7,000).
+        // The planner asks for no JSON object any more, so the rule this flag was obeying - keep the
+        // laws away from a machine-parsed call - does not reach it.
+        personaEnabled: true,
         // The format is decided per model, not per turn. A model the probe measured as calling
         // functions is asked in its own format: the call arrives as a tool call and the arguments
         // are validated against the schema we sent, so asking for a JSON object at the same time
