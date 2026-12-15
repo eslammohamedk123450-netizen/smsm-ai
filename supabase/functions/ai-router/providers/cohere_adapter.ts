@@ -34,8 +34,7 @@ export class CohereAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      const errorText = await response.text().catch(() => 'Unknown error');
-      throw new Error(`Cohere API error: ${response.status} ${errorText}`);
+      await this.failForResponse("Cohere", response);
     }
 
     const stream = response.body.pipeThrough(

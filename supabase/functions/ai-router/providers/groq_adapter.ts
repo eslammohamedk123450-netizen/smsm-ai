@@ -26,8 +26,7 @@ export class GroqAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      const errorText = await response.text().catch(() => 'Unknown error');
-      throw new Error(`Groq API error: ${response.status} ${errorText}`);
+      await this.failForResponse("Groq", response);
     }
 
     const stream = response.body.pipeThrough(

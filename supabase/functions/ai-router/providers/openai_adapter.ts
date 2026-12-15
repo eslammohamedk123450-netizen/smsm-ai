@@ -26,8 +26,7 @@ export class OpenAIAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      const errorText = await response.text().catch(() => 'Unknown error');
-      throw new Error(`OpenAI API error: ${response.status} ${errorText}`);
+      await this.failForResponse("OpenAI", response);
     }
 
     const stream = response.body.pipeThrough(

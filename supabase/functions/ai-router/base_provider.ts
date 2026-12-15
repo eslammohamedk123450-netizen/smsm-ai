@@ -52,6 +52,19 @@ export abstract class BaseProvider {
     }
   }
 
+  /**
+   * The one place a provider's HTTP failure becomes an error message.
+   *
+   * Every adapter routes its non-ok response here instead of building its own message, because the
+   * next adapter will be written by copying the last one and a rule in a comment is not a mechanism.
+   * The body is redacted with the key this call used, so a provider that echoes the request cannot
+   * put a credential into a thrown error, a log line or a tool result.
+   */
+  protected async failForResponse(label: string, response: Response): Promise<never> {
+    const errorText = await response.text().catch(() => "Unknown error");
+    throw new Error(redactSecrets(`${label} API error: ${response.status} ${errorText}`, this.config.apiKey));
+  }
+
   protected parseSseLines(text: string): Array<{ event: string | null; data: string | null }> {
     const lines = text.split('\n');
     const events: Array<{ event: string | null; data: string | null }> = [];

@@ -26,8 +26,7 @@ export class TogetherAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      const errorText = await response.text().catch(() => 'Unknown error');
-      throw new Error(`Together AI API error: ${response.status} ${errorText}`);
+      await this.failForResponse("Together AI", response);
     }
 
     const stream = response.body.pipeThrough(

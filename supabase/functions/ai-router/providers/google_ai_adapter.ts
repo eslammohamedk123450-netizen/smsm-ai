@@ -29,8 +29,7 @@ export class GoogleAIAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      const errorText = await response.text().catch(() => 'Unknown error');
-      throw new Error(redactSecrets(`Google AI API error: ${response.status} ${errorText}`, this.config.apiKey));
+      await this.failForResponse("Google AI", response);
     }
 
     const stream = response.body.pipeThrough(

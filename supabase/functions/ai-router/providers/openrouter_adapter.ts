@@ -28,8 +28,7 @@ export class OpenRouterAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      const errorText = await response.text().catch(() => 'Unknown error');
-      throw new Error(`OpenRouter API error: ${response.status} ${errorText}`);
+      await this.failForResponse("OpenRouter", response);
     }
 
     const stream = response.body.pipeThrough(

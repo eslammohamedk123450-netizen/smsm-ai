@@ -26,8 +26,7 @@ export class DeepSeekAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      const errorText = await response.text().catch(() => 'Unknown error');
-      throw new Error(`DeepSeek API error: ${response.status} ${errorText}`);
+      await this.failForResponse("DeepSeek", response);
     }
 
     const stream = response.body.pipeThrough(

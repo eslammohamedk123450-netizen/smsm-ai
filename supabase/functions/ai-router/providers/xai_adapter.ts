@@ -26,8 +26,7 @@ export class XAIAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      const errorText = await response.text().catch(() => 'Unknown error');
-      throw new Error(`xAI API error: ${response.status} ${errorText}`);
+      await this.failForResponse("xAI", response);
     }
 
     const stream = response.body.pipeThrough(

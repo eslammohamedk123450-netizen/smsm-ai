@@ -26,8 +26,7 @@ export class PerplexityAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      const errorText = await response.text().catch(() => 'Unknown error');
-      throw new Error(`Perplexity API error: ${response.status} ${errorText}`);
+      await this.failForResponse("Perplexity", response);
     }
 
     const stream = response.body.pipeThrough(

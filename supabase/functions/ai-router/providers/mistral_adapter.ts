@@ -26,8 +26,7 @@ export class MistralAdapter extends BaseProvider {
     );
 
     if (!response.ok || !response.body) {
-      const errorText = await response.text().catch(() => 'Unknown error');
-      throw new Error(`Mistral API error: ${response.status} ${errorText}`);
+      await this.failForResponse("Mistral", response);
     }
 
     const stream = response.body.pipeThrough(
