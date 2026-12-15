@@ -463,6 +463,14 @@ export interface MemoryBlockOptions {
   capabilities?: string[];
   /** The account's own name, when the turn already knows it. */
   accountName?: string | null;
+  /**
+   * The last few things he said, oldest first.
+   *
+   * The work log is the project's record, and it belongs in a turn that is about the work - not in
+   * one that happens to share a word with it. Work therefore rides on the conversation: a turn that
+   * names the work opens the slice, and so does a turn that follows one which did.
+   */
+  conversation?: string[];
   maxChars?: number;
 }
 
@@ -485,6 +493,53 @@ const SELF_LABEL: Record<string, string> = {
  * turn's own words, and it says which slice each line came from so a wrong line can be
  * traced to its table instead of being argued about.
  */
+/**
+ * The words that carry no meaning on their own.
+ *
+ * This is not a rule about what qualifies as memory. It is the definition of a match: «اللي»,
+ * «إيه» and «عني» are in almost every Arabic sentence, so a hit on one says nothing about the
+ * subject. On 15 Dec a single such hit put the whole project work log into «إيه اللي فاكره عني؟»
+ * on an account that had never seen the project.
+ */
+const FUNCTION_WORDS = new Set([
+  "اللي", "إيه", "ايه", "إيش", "ايش", "فين", "امتى", "إمتى", "ليه", "ازاي", "إزاي", "مين", "هل",
+  "عني", "عنه", "عنها", "فيه", "فيها", "منه", "منها", "ليه", "كده", "كدا", "ده", "دي", "دول",
+  "أنا", "انا", "انت", "إنت", "انتي", "إنتي", "احنا", "إحنا", "هو", "هي", "هم", "كان", "كانت",
+  "كنت", "يكون", "بقى", "بقت", "لسه", "دلوقتي", "النهاردة", "النهارده", "امبارح", "بكرة", "بكره",
+  "حاجة", "حاجه", "أي", "اي", "كل", "بعض", "مع", "على", "علي", "في", "فى", "من", "عن", "إلى",
+  "الى", "لحد", "لما", "لو", "علشان", "عشان", "زي", "برضو", "بس", "ولا", "أو", "او", "مش", "ما",
+  "لا", "إن", "ان", "قال", "بعد", "قبل", "تاني", "تانيين", "أوي", "اوي", "خالص", "يعني",
+]);
+
+/** Words of four letters or more that can mean something: the ones a match is allowed on. */
+function contentWords(value: string): string[] {
+  return text(value, 4000)
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .map((word) => word.replace(/^ال/, ""))
+    .filter((word) => word.length >= 4 && !FUNCTION_WORDS.has(word));
+}
+
+/**
+ * How much of this entry the question actually names.
+ *
+ * One shared word is a coincidence unless it is long enough to be a term of its own: two shared
+ * content words, or one of six letters or more, is the question naming the work.
+ */
+function workOverlap(query: string, corpus: string): { shared: number; longest: number } {
+  const said = new Set(contentWords(query));
+  if (said.size === 0) return { shared: 0, longest: 0 };
+  let shared = 0;
+  let longest = 0;
+  for (const word of new Set(contentWords(corpus))) {
+    if (said.has(word)) {
+      shared += 1;
+      longest = Math.max(longest, word.length);
+    }
+  }
+  return { shared, longest };
+}
+
 /**
  * How much a row still counts, and how old it is.
  *
@@ -613,17 +668,23 @@ export function buildMemoryBlock(
     dropped.push("conversation");
   }
 
-  const workRelevant = workIntent(query);
+  // Work appears when there is work in this conversation: this turn names it, or one of the last
+  // few does. Not because the project has entries, and not because a function word appears in both.
+  const conversationTurns = (options.conversation ?? [])
+    .map((turn) => text(turn, 500))
+    .filter((turn) => turn.length > 0)
+    .slice(-3);
+  const workRelevant = workIntent(query) || conversationTurns.some((turn) => workIntent(turn));
   const matchedWork = context.work.entries
     .map((entry) => ({
       entry,
-      score: relevance(
+      overlap: workOverlap(
         query,
         [entry.title, entry.symptom, entry.cause, entry.rule, entry.area]
           .filter(Boolean).join(" "),
       ),
     }))
-    .filter((row) => row.score > 0);
+    .filter((row) => row.overlap.shared >= 2 || row.overlap.longest >= 6);
   const openWork = context.work.entries.filter((entry) =>
     entry.state === "open" || entry.state === "watching"
   );

@@ -125,6 +125,8 @@ export interface MemoryTurn {
   userId: string;
   message: string;
   surface?: string | null;
+  /** The last few things he said, oldest first: the work slice rides on the conversation. */
+  conversation?: string[];
 }
 
 /**
@@ -146,6 +148,7 @@ export async function memoryBlockForTurn(
     const selection = buildMemoryBlock(context, {
       query: turn.message,
       surface: turn.surface ?? null,
+      conversation: turn.conversation ?? [],
     });
     const block = typeof selection.block === "string" ? selection.block.trim() : "";
     return block.length > 0 ? block : null;

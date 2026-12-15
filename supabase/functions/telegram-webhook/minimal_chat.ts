@@ -730,6 +730,7 @@ export async function askMinimalChat(
       userId: input.userId,
       message: input.message,
       surface: options.surface ?? null,
+      conversation: input.history.filter((row) => row.role === "user").slice(-3).map((row) => row.content),
     }),
   ]);
   if (needsTools) {

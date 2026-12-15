@@ -3077,6 +3077,11 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
       query: latestUserMessage,
       surface: turnSurface,
       capabilities: connectionCapabilities(lastConnectionState(user.id)),
+      // Work rides on the conversation, not on the account: the last few things he said decide
+      // whether this turn is about the work at all.
+      conversation: messages.filter((message) => message.role === "user").slice(-3).map((message) =>
+        typeof message.content === "string" ? message.content : ""
+      ),
     });
   const accountMemoryBlock = memorySelection.block;
   // What was fixed today, read from the work log itself. He asks this in his own words, so the
