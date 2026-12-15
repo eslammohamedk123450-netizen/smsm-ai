@@ -20,6 +20,7 @@ export const DIRECT_SURFACE_REQUIRED = [
   "file.make",
   "gmail.read",
   "calendar.read",
+  "drive.read",
 ] as const;
 
 /** Present only when the path was given something to wire it to (the work door). */

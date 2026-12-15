@@ -3,6 +3,7 @@ import { directLoopTools, workOpenTool } from "./direct_loop_tools.ts";
 import { documentsDeliveryTool } from "./documents_delivery.ts";
 import { gmailReadTool } from "./gmail_read.ts";
 import { calendarReadTool } from "./calendar_read.ts";
+import { driveReadTool } from "./drive_read.ts";
 
 const stubDeps = {
   supabaseUrl: "https://example.supabase.co",
@@ -25,6 +26,7 @@ function surfaceFromTheModules(): string[] {
     documentsDeliveryTool({} as never).name,
     gmailReadTool({} as never).name,
     calendarReadTool({} as never).name,
+    driveReadTool({} as never).name,
   ];
 }
 

@@ -29,6 +29,7 @@ import { carriesLink, firstLink, pageNote, type PageReading } from "./link_turn.
 import { currentDateLine } from "../_shared/current_date.ts";
 import { gmailReadTool } from "../_shared/gmail_read.ts";
 import { calendarReadTool } from "../_shared/calendar_read.ts";
+import { driveReadTool } from "../_shared/drive_read.ts";
 import { runComposioReadOnlyTask } from "../_shared/composio.ts";
 import { INTERNALS_RULE, STATE_CLAIM_RULE } from "../_shared/state_claim_rule.ts";
 import { SOLINA_CHARACTER } from "../_shared/persona.ts";
@@ -1382,12 +1383,13 @@ export async function askMinimalChat(
           }
         },
       }),
-      // Reading his mailbox and his calendar: inside his account, nothing leaves it. The write half
+      // Reading his mailbox, his calendar and his drive: inside his account, nothing leaves it. The write half
       // is deliberately absent - a message sent as him, or an event created for him, needs his
       // approval of the recipient and the words, which a loop step cannot carry, and both are
       // refused by name in assertNoCommittingTool.
       gmailReadTool({ read: (input) => readConnector("gmail", input) }),
       calendarReadTool({ read: (input) => readConnector("googlecalendar", input) }),
+      driveReadTool({ read: (input) => readConnector("googledrive", input) }),
     );
 
     // The surface is assembled by pushing into an array, from four modules, and until now nothing

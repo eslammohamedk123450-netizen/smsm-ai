@@ -414,7 +414,7 @@ Deno.test("the surface she is actually offered is the pinned list, composed wher
   // No door on this harness, so work.open is absent by design — "a surface with no door gets no tool".
   assertEquals(
     offered,
-    ["task.create", "document.read", "web.search", "memory.save", "file.make", "gmail.read", "calendar.read"],
+    ["task.create", "document.read", "web.search", "memory.save", "file.make", "gmail.read", "calendar.read", "drive.read"],
     `the composed surface changed: ${offered.join(", ")}`,
   );
   });
