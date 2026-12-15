@@ -33,6 +33,15 @@ export interface SummaryDeliveryInput {
   /** The turn the answer belongs to. Its key is the delivery claim's key. */
   userMessageId: string | null;
   text: string;
+  /**
+   * The document this summary belongs to, when there is one.
+   *
+   * A document's summary is delivered once, not once per turn. On 15 Dec the same 2,536 characters
+   * went to him three times - 20:58:38, 21:19:04, 21:57:06 - because the claim was keyed on the turn
+   * and every new turn was a fresh claim. The work was done and the record of it being delivered was
+   * what was missing, so the claim moves to the document and `delivered_at` on its row is the mark.
+   */
+  documentId?: string | null;
 }
 
 export interface SummaryDeliveryResult {
@@ -113,6 +122,42 @@ async function newestUserMessageId(deps: SummaryDeliveryDeps, conversationId: st
   }
 }
 
+
+/**
+ * Whether this document's summary has already gone to him.
+ *
+ * A read that fails is treated as "not delivered": refusing to deliver because a read failed would
+ * turn a transient error into a summary he never receives, and the claim below still prevents a
+ * second push within the same document.
+ */
+async function documentAlreadyDelivered(deps: SummaryDeliveryDeps, input: SummaryDeliveryInput): Promise<boolean> {
+  try {
+    const { data, error } = await deps.client
+      .from("document_summaries")
+      .select("delivered_at")
+      .eq("document_id", input.documentId)
+      .eq("user_id", input.userId)
+      .maybeSingle();
+    if (error || !data) return false;
+    return Boolean((data as Record<string, unknown>).delivered_at);
+  } catch {
+    return false;
+  }
+}
+
+/** Marks the document's summary as handed over. Best effort: the message is the delivery. */
+async function stampDocumentDelivered(deps: SummaryDeliveryDeps, input: SummaryDeliveryInput): Promise<void> {
+  try {
+    await deps.client
+      .from("document_summaries")
+      .update({ delivered_at: new Date().toISOString() })
+      .eq("document_id", input.documentId)
+      .eq("user_id", input.userId);
+  } catch {
+    // The claim still holds for this document, so a failed stamp costs the mark, not a second push.
+  }
+}
+
 /**
  * Writes and pushes one summary, once, for one turn.
  *
@@ -137,7 +182,12 @@ export async function deliverSummaryOnce(
     log({ event: "delivery_turn_unknown", job_id: input.jobId, conversation_id: input.conversationId });
     return { delivered: false, reason: "turn_unknown", messageId: null };
   }
-  const key = await turnKeyOf({ ...input, userMessageId });
+  // A document's summary is claimed once for the document; anything else is claimed for its turn.
+  const key = input.documentId ? `doc:${input.documentId}` : await turnKeyOf({ ...input, userMessageId });
+  if (input.documentId && await documentAlreadyDelivered(deps, input)) {
+    log({ event: "summary_already_delivered", document_id: input.documentId, job_id: input.jobId, key });
+    return { delivered: false, reason: "already_delivered", messageId: null };
+  }
   const claim = await claimDelivery(deps, { ...input, userMessageId, key, text });
   if (claim === "taken") {
     const holder = await claimHolder(deps, key);
@@ -186,7 +236,8 @@ export async function deliverSummaryOnce(
     await releaseDelivery(deps, key);
     return { delivered: false, reason: sent.reason ?? "push_failed", messageId: written.messageId };
   }
-  log({ event: "summary_delivered", job_id: input.jobId, key, written: written.written });
+  if (input.documentId) await stampDocumentDelivered(deps, input);
+  log({ event: "summary_delivered", job_id: input.jobId, key, written: written.written, document_id: input.documentId ?? null });
   return { delivered: true, messageId: written.messageId, reason: written.written ? undefined : "already_stored" };
 }
 

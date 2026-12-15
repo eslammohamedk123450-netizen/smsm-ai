@@ -149,6 +149,8 @@ export async function runQueuedDocumentSummary(deps: QueuedSummaryDeps): Promise
         conversationId,
         jobId: deps.job.id,
         userMessageId,
+        // The document, so the claim and the delivered mark live on it rather than on the turn.
+        documentId,
         text,
       },
     );

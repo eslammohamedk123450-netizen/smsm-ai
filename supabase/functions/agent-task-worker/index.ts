@@ -6,6 +6,7 @@ import { readBrainTaskPayload } from "../_shared/brain_task_payload.ts";
 import { settleTerminalAgentTaskUsage, type AgentSettlementClient, type TerminalAgentTaskStatus } from "../_shared/agent_usage_settlement.ts";
 import { runChatWorkJob, speakUnspokenFailures } from "../_shared/chat_work_job.ts";
 import { documentIdForConversation } from "../_shared/document_summary_job.ts";
+import { objectiveWantsDocument } from "../_shared/document_scope.ts";
 import { runQueuedDocumentSummary } from "../_shared/document_summary_runner.ts";
 import { newestDocumentForConversation } from "../_shared/document_store.ts";
 import { claimTurnDelivery, deliverWorkAnswer, type ChatWorkClient } from "../_shared/chat_work.ts";
@@ -133,7 +134,11 @@ async function processOne(url: string, serviceKey: string, userId: string, userJ
     const documentId = (typeof payload.document_id === "string" ? payload.document_id : null) ??
       known?.id ??
       await documentIdForConversation(admin, conversationId ?? "");
-    if (documentId) {
+    // The objective decides, not the conversation. On 15 Dec two chat_work jobs - one about AI
+    // models and one about a PDF - were answered with the book summary because the conversation held
+    // a document. A job that does not name the document gets the generic work.
+    const objective = typeof payload.objective === "string" ? payload.objective : "";
+    if (documentId && objectiveWantsDocument(objective, known?.name ?? null)) {
       await runDocumentSummary(payload, documentId);
       return;
     }
