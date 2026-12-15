@@ -136,6 +136,24 @@ function anchoredIn(message: string, content: string): boolean {
  * question that happens to state a new fact still writes it, because those words are not in the block.
  */
 /** The words a fact and a stored row can share, with the endings and the hamza forms taken off. */
+/**
+ * Predicates that mean the same thing, folded to one word before stemming.
+ *
+ * Measured live on 15 Dec, site-chat v32: one sentence about a sister's name was stored twice,
+ * «لديه أخت اسمها منة» and «لديه أخت تُدعى منة», because after stemming the two sentences shared only
+ * «أخت» and the second read as a new fact. Naming is naming, however the model words it.
+ */
+const PREDICATE_ALIASES: Record<string, string> = {
+  "تدعي": "اسم",
+  "تسمي": "اسم",
+  "ينادي": "اسم",
+  "بتنادي": "اسم",
+  "اسمها": "اسم",
+  "اسمه": "اسم",
+  "باسم": "اسم",
+  "يدعي": "اسم",
+};
+
 function stemWords(value: string): string[] {
   return String(value ?? "")
     .toLowerCase()
@@ -144,6 +162,7 @@ function stemWords(value: string): string[] {
     .replace(/ى/g, "ي")
     .split(/[^\p{L}\p{N}]+/u)
     .map((word) => word.replace(/^(?:وال|بال|كال|فال|لل|ال|و|ب|ل|ف|ك)/u, ""))
+    .map((word) => PREDICATE_ALIASES[word] ?? word)
     .map((word) => word.replace(/(?:ها|هم|هما|كم|كن|نا|ين|ون|ات|ي|ه|ة|ك)$/u, ""))
     .filter((word) => word.length >= 3);
 }
