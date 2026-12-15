@@ -20,6 +20,7 @@ import { REFERENCE_LOOKUP_TOOL, referenceAnswer, referenceBlockForTurn } from ".
 // A file the channel handed over is stored, not pasted: the turn carries a reference to it and, when
 // the turn asks something, the one part that answers. The file itself never rides in the prompt.
 import { answerFromDocument, DOCUMENT_PART_TOOL, documentRefLine, readDocumentEnvelope, recentDocumentId, storeDocument } from "../_shared/document_store.ts";
+import { documentArrivedNotStored } from "../_shared/document_failure.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
 import { asksForSensitivePaste, findUnrunActionClaim, sensitivePasteReply, unrunActionReply } from "../_shared/action_claims.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift, guardChatAnswer, EMPTY_ANSWER_SENTENCE } from "../_shared/egyptian_persona.ts";
@@ -1665,9 +1666,11 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
         }
       } else {
         // The file arrived and could not be written down. Saying so is the difference between "I
-        // could not read your file" and the model inventing that he never sent one.
+        // could not read your file" and the model inventing that he never sent one. The cause stays
+        // in the log; the sentence handed to the model comes from the shared helper, so the fact has
+        // one home and it is a fact for her to phrase, not a reply of ours standing in for hers.
         console.error("Could not store the document for this turn:", pendingDocument.name);
-        documentBlock = `[الملف «${pendingDocument.name}» وصل بس مش قادرة أفتحه أو أقراه.] لو محتاجه، قوللي إيه اللي فيه وأنا أشتغل عليه.`;
+        documentBlock = documentArrivedNotStored(pendingDocument.name);
       }
     } else {
       // A question about a file that is already in the conversation. The newest handle wins: a person

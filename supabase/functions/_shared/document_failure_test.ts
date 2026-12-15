@@ -1,0 +1,37 @@
+import { documentArrivedNotStored } from "./document_failure.ts";
+
+function check(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+Deno.test("a file that arrived and could not be stored is said, not omitted", () => {
+  const line = documentArrivedNotStored("تقرير.pdf");
+  check(line.includes("تقرير.pdf"), "the file is named");
+  check(line.includes("وصل فعلًا"), "it says the file arrived");
+  check(line.includes("ما اتعرفش يتخزن"), "it says what failed");
+  check(line.includes("متقولش إن مفيش ملف"), "it forbids the false sentence");
+});
+
+Deno.test("a nameless file still produces the fact", () => {
+  const line = documentArrivedNotStored("");
+  check(line.includes("الملف"), "a default name is used");
+  check(line.includes("وصل فعلًا"), "the fact survives");
+});
+
+Deno.test("the router's document block has an else: the line is wired, not just defined", async () => {
+  const source = await Deno.readTextFile(new URL("../ai-router/index.ts", import.meta.url));
+  check(source.includes("documentArrivedNotStored("), "the line is never called");
+  const at = source.indexOf("if (stored) {");
+  check(at > 0, "the stored branch is gone");
+  const block = source.slice(at, at + 2000);
+  check(block.includes("} else {"), "the stored branch still has no else");
+  check(block.includes("documentArrivedNotStored("), "the else does not set the fact line");
+});
+
+Deno.test("the literal the files patch wrote is replaced, not kept beside the helper", async () => {
+  const source = await Deno.readTextFile(new URL("../ai-router/index.ts", import.meta.url));
+  // The sentence said the file could not be opened or read, and it ended in a reply of ours. The
+  // fact is that it could not be stored, and the words are hers. If the literal comes back beside
+  // the helper, there are two answers to one question and one of them is wrong.
+  check(!source.includes("مش قادرة أفتحه أو أقراه"), "the old literal sentence is back in the router");
+});
