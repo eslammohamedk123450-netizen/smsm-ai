@@ -100,3 +100,32 @@ Deno.test("a hand-off releases the claim even when the worker cannot be woken", 
   assertEquals(rpc[0].args.p_job_id, jobId);
   assertEquals(rpc[0].args.p_claimed_by, "scheduled-batch-1");
 });
+
+Deno.test("a hand-off gives the claimed row back the moment the worker is awake", async () => {
+  // The batch claim this tick takes is not the worker's. On 15 Dec at 20:49 two rows sat running
+  // under the scheduler with nothing behind them, and the summary retry queued behind them at
+  // available_at 18:50:18 never ran because a running job blocks its own lane.
+  const rpc: { name: string; args: Record<string, unknown> }[] = [];
+  const ctx = {
+    supabaseUrl: "https://project.example",
+    serviceRoleKey: "service-key",
+    admin: {
+      rpc: (name: string, args: Record<string, unknown>) => {
+        rpc.push({ name, args });
+        return Promise.resolve({ data: true, error: null });
+      },
+    },
+    workerId: "scheduled-batch-2",
+    sessions: { forUser: () => Promise.resolve({ accessToken: "user-jwt" }) },
+    botToken: null,
+  } as unknown as Parameters<typeof handJobToWorker>[1];
+  const fetchImpl = (() =>
+    Promise.resolve(new Response(JSON.stringify({ accepted: true }), { status: 202 }))) as unknown as typeof fetch;
+  const woken = await handJobToWorker({ id: jobId, user_id: owner }, ctx, fetchImpl);
+  assertEquals(woken, true);
+  const requeue = rpc.find((call) => call.name === "suly_requeue_agent_task_job");
+  assertEquals(Boolean(requeue), true, "the hand-off did not give the row back");
+  assertEquals(requeue!.args.p_job_id, jobId);
+  assertEquals(requeue!.args.p_claimed_by, "scheduled-batch-2");
+  assertEquals(Boolean(rpc.find((call) => call.name === "suly_release_agent_job_claim")), true);
+});

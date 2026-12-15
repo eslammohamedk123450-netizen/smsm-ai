@@ -7,7 +7,7 @@ import { runChatWorkJob } from "../_shared/chat_work_job.ts";
 import { buildUserTaskPrompt, readUserTaskPayload, taskReportSummary } from "../_shared/user_task_prompt.ts";
 import { runDirectTurn } from "../_shared/direct_turn.ts";
 import { deliverMessage, deliverTaskReport, type TelegramDeliveryClient } from "../_shared/telegram_delivery.ts";
-import { claimAgentJob, releaseAgentJobClaim } from "../_shared/job_claim.ts";
+import { claimAgentJob, releaseAgentJobClaim, requeueAgentTaskJob } from "../_shared/job_claim.ts";
 import {
   buildAlertText,
   buildPauseText,
@@ -118,8 +118,14 @@ export async function handJobToWorker(
     { supabaseUrl: ctx.supabaseUrl, accessToken: session?.accessToken ?? null },
     fetchImpl,
   );
-  // Released after the wake: a worker that claimed it in the meantime keeps it, and an unwoken job
-  // stays queued for the next tick rather than failing as if no handler existed.
+  if (woken) {
+    // The batch claim this tick took is not the worker's, so the row is given back the moment the
+    // worker is awake - otherwise it stays running for the rest of its 180 s lease with nothing
+    // behind it and blocks its whole lane. On 15 Dec at 20:49 that is exactly what happened.
+    await requeueAgentTaskJob(ctx.admin, { jobId: job.id, workerId: ctx.workerId });
+  }
+  // The claim row goes either way: a worker that claimed it in the meantime keeps it, and an unwoken
+  // job stays queued for the next tick rather than failing as if no handler existed.
   await releaseAgentJobClaim(ctx.admin, { jobId: job.id, workerId: ctx.workerId });
   return woken;
 }

@@ -72,6 +72,35 @@ async function processOne(url: string, serviceKey: string, userId: string, userJ
   const job = jobs[0];
   chatJobId = job.id;
 
+  // The lease is renewed for every job type, not only brain_task.
+  //
+  // On 15 Dec a document summary read 379 parts of a 272,638-character book and outlived its 180 s
+  // lease with nothing renewing it: the interval below used to be started inside the brain_task
+  // branch, after the document_summary and chat_work early returns. The lease expired mid-book, the
+  // row was requeued, and the next run started the book again. One interval, started before the
+  // dispatch, cleared by the finally around it - so every early return still clears it.
+  let leaseLost = false;
+  const controller = new AbortController();
+  const heartbeat = setInterval(() => {
+    void (async () => {
+      try {
+        const { data, error } = await admin.rpc("heartbeat_agent_task_job", {
+          p_job_id: job.id,
+          p_worker_id: workerId,
+          p_lease_seconds: 180,
+        });
+        if (error || data !== true) {
+          leaseLost = true;
+          controller.abort();
+        }
+      } catch {
+        leaseLost = true;
+        controller.abort();
+      }
+    })();
+  }, 45_000);
+  try {
+
   // The second half of a file turn: he chose "summarise it", and this reads the parts the store kept
   // and walks them. Same queue, same claim, same once-only delivery as the chat work.
   const runDocumentSummary = async (payload: Record<string, unknown>, documentId: string | null) => {
@@ -185,27 +214,6 @@ async function processOne(url: string, serviceKey: string, userId: string, userJ
   }
   const { taskId, objective } = task;
 
-  const controller = new AbortController();
-  let leaseLost = false;
-  const heartbeat = setInterval(() => {
-    void (async () => {
-      try {
-        const { data, error } = await admin.rpc("heartbeat_agent_task_job", {
-          p_job_id: job.id,
-          p_worker_id: workerId,
-          p_lease_seconds: 180,
-        });
-        if (error || data !== true) {
-          leaseLost = true;
-          controller.abort();
-        }
-      } catch {
-        leaseLost = true;
-        controller.abort();
-      }
-    })();
-  }, 45_000);
-
   try {
     const response = await fetch(`${url}/functions/v1/brain-router`, {
       method: "POST",
@@ -251,6 +259,9 @@ async function processOne(url: string, serviceKey: string, userId: string, userJ
         capabilities: result.capabilities,
       },
     });
+  } finally {
+    clearInterval(heartbeat);
+  }
   } finally {
     clearInterval(heartbeat);
   }

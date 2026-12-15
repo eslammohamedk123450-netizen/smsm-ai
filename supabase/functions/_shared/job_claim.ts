@@ -100,3 +100,26 @@ export async function releaseAgentJobClaim(
     return false;
   }
 }
+
+/**
+ * Give a claimed row back to the queue so another function can take it now, not after its lease.
+ *
+ * Releasing the claim row alone does not clear `locked_by`, `lease_until` or `status`, so a hand-off
+ * that only released the claim left the job running for the rest of its lease and blocked its whole
+ * lane. This is the other half.
+ */
+export async function requeueAgentTaskJob(
+  client: JobClaimClient,
+  input: { jobId: string; workerId: string },
+): Promise<boolean> {
+  if (!input.jobId) return false;
+  try {
+    const { data, error } = await client.rpc("suly_requeue_agent_task_job", {
+      p_job_id: input.jobId,
+      p_claimed_by: input.workerId,
+    });
+    return !error && data === true;
+  } catch {
+    return false;
+  }
+}
