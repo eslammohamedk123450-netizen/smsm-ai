@@ -159,9 +159,15 @@ Deno.test("a task that needs three dependent steps makes three calls and one rep
     // An answer is the success shape or the failure shape; the reply's text only exists on success.
     assert(outcome.answer.ok, "the turn answered with a failure");
     if (outcome.answer.ok) {
-      // The model's words, then the one sentence code writes because a search step really ran. The
-      // order matters: her answer first, the code's sentence after it.
-      assertEquals(outcome.answer.text, `${FINAL_TEXT}\n\nالبحث ده اللي وصلني دلوقتي.`);
+      // The model's words, then what the code writes because a search step really ran: the work
+      // sentence, and the sources line built from the rows the search returned. The order matters -
+      // her answer first, the code's lines after it - and the sources line is here because the model
+      // cannot be trusted to reproduce a link it was handed (T6: 0 of 8 citations, on rows that had
+      // the url in them).
+      assertEquals(
+        outcome.answer.text,
+        `${FINAL_TEXT}\n\nالبحث ده اللي وصلني دلوقتي.\n\nالمصادر:\n- نتيجة — https://example.com/r`,
+      );
       assert(!outcome.answer.text.includes("```"), "a control block reached the reply");
     }
   }

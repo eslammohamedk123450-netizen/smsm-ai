@@ -18,6 +18,7 @@
  */
 
 import type { AgentAnswer, AgentDeps, AgentInput } from "./agent.ts";
+import { searchRowsFrom } from "../_shared/sources_line.ts";
 import type { FetchLike } from "./telegram_api.ts";
 import { fingerprintAiRequest } from "../_shared/ai_request_idempotency.ts";
 import { documentFactLine, documentOpeningLine, documentRest } from "../_shared/document_store.ts";
@@ -1635,7 +1636,11 @@ async function askMinimalChatTurn(
     // The row first, the sentence second: workSentenceFor returns nothing when no step succeeded, so a
     // promise cannot exist without a row behind it.
     const workLine = workSentenceFor(loop.steps);
-    const delivered = workLine ? `${spoken}\n\n${workLine}` : spoken;
+    // The sources line is written here, from the rows the turn opened, and not by her: measured on
+    // T6, the rows carried a url and a date and the answer carried neither. Appended after her words
+    // so nothing she wrote can remove it, and empty when the turn searched nothing.
+    const sources = sourcesLineFor(searchRowsFrom(loop.evidence));
+    const delivered = [spoken, workLine, sources].filter((part) => part && part.length > 0).join("\n\n");
     // An empty answer is not a success. Until 16 Dec this row was written as "success" before the
     // sentence was even chosen, so a third of the direct path's turns failed while its own record said
     // they had succeeded - and the only trace was a sentence that never reached the table. The status
