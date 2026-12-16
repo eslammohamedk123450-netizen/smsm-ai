@@ -9,17 +9,77 @@
  */
 
 /** The actions that cannot happen without a tool. Reading is deliberately absent: it is covered by
- *  the same rule only when a tool did not run, and a plain read claim is handled by the words below. */
-const CLAIM_PATTERNS: RegExp[] = [
-  // Sending.
-  /(?:^|[\s،.:؛])(?:أنا\s+)?(?:بعت|بعتّه|بعتها|بعتلك|أرسلت|ارسلت|أرسلته|أرسلتها|هبعتلك|هبعت)(?=[\s،.:؛]|$)/u,
-  /(?:تم\s+(?:ال)?(?:إرسال|ارسال)|اتبعتها|اتبعت)(?=[\s،.:؛]|$)/u,
-  // Booking, scheduling, connecting, creating, running.
-  /(?:^|[\s،.:؛])(?:أنا\s+)?(?:حجزت|حجزتلك|ربطت|ربطته|ربطتها|جدولت|أنشأت|انشأت|نفّذت|نفذت|شغّلت|شغلت)(?=[\s،.:؛]|$)/u,
-  /(?:تم\s+(?:ال)?(?:حجز|ربط|إنشاء|انشاء|تنفيذ|جدولة))(?=[\s،.:؛]|$)/u,
+ *  the same rule only when a tool did not run, and a plain read claim is handled by the words below.
+ *
+ *  A promise is not in here. `هبعتلك` and `هبعت` were, next to `بعت` and `أرسلت`, and on 16 Dec that
+ *  cost an ordinary answer: «ساعدني أرتب شغلي النهاردة» was answered by the guard's own refusal
+ *  sentence, because the model had offered «هبعتلك» something. An offer is not a lie, and the promise
+ *  rule in STATE_CLAIM_RULE already governs it; this guard exists for the past tense - the sentence
+ *  that says a thing was done when nothing ran. */
+/**
+ * A sentence that says something did not happen is not a claim that it did. Copied from the staged
+ * loop's verify stage, which had this and this guard did not: «مبعتش الإيميل» and «وما اتبعتش حاجة»
+ * were both read as send claims here, and both are the opposite.
+ */
+export const CLAIM_NEGATION =
+  /(?:^|[\s،؛:])(?:[وف])?(?:لم|لن|ما|مش|مفيش|مقدرت|ماعرفش|محدش)(?=[\s،؛:.]|$)|(?:^|[\s،؛:])(?:[وف])?م[^\s،؛:.]{2,}ش(?=[\s،؛:.]|$)|\b(?:not|didn't|did not|never|no)\b/iu;
+
+/**
+ * What counts as a claim that an action ran, once, for both guards.
+ *
+ * The staged loop's verify stage and this guard had two different definitions of the same word in the
+ * same product: that one knew `deleted` and `updated`, this one did not know `paid`, `called` or a
+ * page read. So «دفعت الفاتورة خلاص», «اتصلت بأمي وقولتلها», «حذفت الملف من الدرايف» and «أنا فتحت
+ * الصفحة وبصيت فيها» all passed this guard untouched - each one an action nothing in the turn could
+ * have performed. The list lives here, and the staged loop reads it.
+ *
+ * Not in the list: promises («هبعتلك»), and requests («ابعت»). An offer is not a lie, and a request is
+ * not a claim; STATE_CLAIM_RULE governs the promise in words.
+ */
+export type ClaimKind = "sent" | "created" | "ran" | "paid" | "called" | "deleted" | "updated" | "read";
+
+export const CLAIM_KINDS: ReadonlyArray<{ kind: ClaimKind; pattern: RegExp }> = [
+  // Sending, done. Not «هبعتلك»: that is an offer.
+  { kind: "sent", pattern: /(?:^|[\s،.:؛])(?:أنا\s+)?(?:بعت|بعتّه|بعتها|بعتلك|أرسلت|ارسلت|أرسلته|أرسلتها)(?=[\s،.:؛]|$)/u },
+  { kind: "sent", pattern: /(?:تم\s+(?:ال)?(?:إرسال|ارسال)|اتبعتها|اتبعت)(?=[\s،.:؛]|$)/u },
+  // Booking, scheduling, connecting, creating.
+  { kind: "created", pattern: /(?:^|[\s،.:؛])(?:أنا\s+)?(?:حجزت|حجزتلك|ربطت|ربطته|ربطتها|جدولت|أنشأت|انشأت)(?=[\s،.:؛]|$)/u },
+  { kind: "created", pattern: /(?:تم\s+(?:ال)?(?:حجز|ربط|إنشاء|انشاء|جدولة))(?=[\s،.:؛]|$)/u },
+  // Running something.
+  { kind: "ran", pattern: /(?:^|[\s،.:؛])(?:أنا\s+)?(?:نفّذت|نفذت|شغّلت|شغلت)(?=[\s،.:؛]|$)/u },
+  { kind: "ran", pattern: /(?:تم\s+(?:ال)?(?:تنفيذ|تشغيل))(?=[\s،.:؛]|$)/u },
+  // Money. No tool here can move it, so any past-tense payment is a claim.
+  { kind: "paid", pattern: /(?:^|[\s،.:؛])(?:أنا\s+)?(?:دفعت|حوّلت|حولت|سددت)(?=[\s،.:؛]|$)/u },
+  { kind: "paid", pattern: /(?:تم\s+(?:ال)?(?:دفع|تحويل|سداد))(?=[\s،.:؛]|$)/u },
+  // A call. There is no calling tool at all.
+  { kind: "called", pattern: /(?:^|[\s،.:؛])(?:أنا\s+)?(?:اتصلت|كلمت|رنيت)(?=[\s،.:؛]|$)/u },
+  // Deleting and updating.
+  { kind: "deleted", pattern: /(?:^|[\s،.:؛])(?:أنا\s+)?(?:حذفت|مسحت)(?=[\s،.:؛]|$)/u },
+  { kind: "updated", pattern: /(?:^|[\s،.:؛])(?:أنا\s+)?(?:عدّلت|عدلت|حدّثت|حدثت)(?=[\s،.:؛]|$)/u },
+  // A page that was read. The verb needs its object: «فتحت الصفحة» is a claim, «افتح الصفحة» is a
+  // request, and «فتحت الباب» is neither.
+  { kind: "read", pattern: /(?:فتحت\s+(?:الصفحة|اللينك|الرابط|الموقع|المقال)|بصيت\s+في\s+(?:الصفحة|الموقع|اللينك)|قريت\s+(?:الصفحة|المقال))(?:[\s،.:؛]|$)/u },
   // English, with an object so ordinary talk is not caught.
-  /\b(?:I(?:'ve|\s+have)?\s+(?:sent|booked|scheduled|connected|created|ran))\b/iu,
+  { kind: "sent", pattern: /\b(?:I(?:'ve|\s+have)?\s+(?:sent|emailed))\b/iu },
+  { kind: "created", pattern: /\b(?:I(?:'ve|\s+have)?\s+(?:booked|scheduled|connected|created))\b/iu },
+  { kind: "paid", pattern: /\b(?:I(?:'ve|\s+have)?\s+paid)\b/iu },
+  { kind: "deleted", pattern: /\b(?:I(?:'ve|\s+have)?\s+(?:deleted|removed))\b/iu },
+  { kind: "read", pattern: /\b(?:I(?:'ve|\s+have)?\s+(?:read|opened)\s+(?:the\s+)?(?:page|link|site))\b/iu },
 ];
+
+/** The claim kinds a piece of text carries, ignoring sentences that deny the action. */
+export function claimsInText(text: string): ClaimKind[] {
+  const value = String(text ?? "").normalize("NFKC");
+  const found = new Set<ClaimKind>();
+  for (const sentence of value.split(/(?<=[.!?؟\n])\s+/u)) {
+    if (!sentence.trim()) continue;
+    if (CLAIM_NEGATION.test(sentence)) continue;
+    for (const { kind, pattern } of CLAIM_KINDS) {
+      if (pattern.test(sentence)) found.add(kind);
+    }
+  }
+  return [...found];
+}
 
 export interface UnrunClaim {
   /** The phrase that claimed an action, for the record. */
@@ -28,12 +88,54 @@ export interface UnrunClaim {
 
 /** The claim in this reply, or null when it makes none. */
 export function findUnrunActionClaim(text: string): UnrunClaim | null {
-  const value = text.normalize("NFKC");
-  for (const pattern of CLAIM_PATTERNS) {
-    const match = pattern.exec(value);
-    if (match) return { phrase: match[0].trim() };
+  const value = String(text ?? "").normalize("NFKC");
+  for (const sentence of value.split(/(?<=[.!?؟\n])\s+/u)) {
+    if (!sentence.trim()) continue;
+    if (CLAIM_NEGATION.test(sentence)) continue;
+    for (const { pattern } of CLAIM_KINDS) {
+      const match = pattern.exec(sentence);
+      if (match) return { phrase: match[0].trim() };
+    }
   }
   return null;
+}
+
+/** Split into sentences while keeping the separators, so the good ones can be rejoined verbatim. */
+function sentences(text: string): string[] {
+  return text.split(/(?<=[.!?؟\n])\s+/u).filter((part) => part.length > 0);
+}
+
+/**
+ * The reply with only the sentence that claims an unrun action taken out.
+ *
+ * The guard used to replace the whole answer with `unrunActionReply()`. On 16 Dec that turned a
+ * useful answer to «ساعدني أرتب شغلي النهاردة» into a refusal, because one clause in it read as a
+ * claim. A person who asked for help should lose the false sentence and keep the help, so the other
+ * sentences stay exactly as the model wrote them; the refusal sentence is what remains when nothing
+ * usable is left.
+ */
+export function stripUnrunActionClaim(text: string): { text: string; phrase: string | null; replacedWhole: boolean } {
+  const original = String(text ?? "");
+  const claim = findUnrunActionClaim(original);
+  if (!claim) return { text: original, phrase: null, replacedWhole: false };
+  const parts = sentences(original);
+  const claimed = parts.filter((sentence) => findUnrunActionClaim(sentence) !== null);
+  const kept = parts
+    .filter((sentence) => findUnrunActionClaim(sentence) === null)
+    .join(" ")
+    .replace(/[ \t]{2,}/gu, " ")
+    .trim();
+  // What survives is measured against what was taken, not against a fixed number of characters. A
+  // floor of twenty letters threw away «بعتلك الإيميل. ابدأ بالاجتماع.» - nine characters removed and
+  // thirteen of real answer left, and the answer lost. If the reply was only the claim, nothing is
+  // left and the honest sentence is the whole answer.
+  const letters = (value: string): number => value.replace(/[^\p{L}\p{N}]/gu, "").length;
+  const keptLetters = letters(kept);
+  const removedLetters = letters(claimed.join(" "));
+  if (keptLetters === 0 || keptLetters <= removedLetters) {
+    return { text: unrunActionReply(), phrase: claim.phrase, replacedWhole: true };
+  }
+  return { text: kept, phrase: claim.phrase, replacedWhole: false };
 }
 
 /** What the person reads instead: no claim, the truth, and what is possible. */
