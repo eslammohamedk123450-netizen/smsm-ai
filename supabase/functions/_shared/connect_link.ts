@@ -81,3 +81,64 @@ export async function freshSiteConnectLink(
     return null;
   }
 }
+
+/**
+ * A sentence that promises a link, when no link is in the reply.
+ *
+ * v478, 16 Dec: «اربطلي جوجل درايف» came back «يمكنك ربط حساب Google Drive عبر الرابط التالي:» and
+ * then nothing - a promise of an artifact that did not exist, which is worse than saying it cannot be
+ * connected right now. The link is minted by `freshSiteConnectLink` and handed over by
+ * `connectReply`; a model sentence about a link is only true when a URL follows it. So the sentence
+ * goes, and the honest sentence takes its place.
+ */
+const LINK_PROMISE =
+  /(?:الرابط التالي|اللينك التالي|عبر الرابط|عبر اللينك|من خلال الرابط|لينك الربط|رابط الربط|هذا الرابط|هذا اللينك|the link below|following link)/iu;
+
+// No promise about what happens after: a fallback that says it cannot connect must not promise the
+// execution that would follow it. The reviewer's measurement, 16 Dec.
+export const NO_CONNECT_LINK_REPLY = "مش قادرة أربط التطبيق ده دلوقتي. اربط من صفحة الحساب.";
+
+/**
+ * A sentence that says it can connect, which contradicts the fallback once it goes in.
+ *
+ * «هقدر أربط درايف دلوقتي. الرابط التالي:» became «هقدر أربط درايف دلوقتي. مش قادرة أربط التطبيق ده
+ * دلوقتي» - the promise went and the claim stayed, so the reply argued with itself. When the fallback
+ * replaces a link promise, the sentences that claim a connection is possible go with it.
+ */
+const CONNECT_CLAIM =
+  /(?:هقدر|أقدر|اقدر|نقدر|تقدر|هتقدر|ينفع|هينفع|ممكن|بتقدر|بتقدري)[^.!?؟\n]{0,20}ربط/iu;
+
+/** The reply with a link promise removed when no link came with it. */
+export function withoutEmptyLinkPromise(text: string): { text: string; removed: boolean } {
+  const original = String(text ?? "");
+  const urls = original.match(/https?:\/\/\S+/giu) ?? [];
+  if (urls.length > 0) return { text: original, removed: false };
+  if (!LINK_PROMISE.test(original)) return { text: original, removed: false };
+  const parts = original.split(/(?<=[.!?؟\n])\s+/u);
+  const survivors = parts.filter((sentence) => !LINK_PROMISE.test(sentence) && !CONNECT_CLAIM.test(sentence));
+  const kept = dropOrphanedConnective(survivors, parts).join(" ").replace(/[ \t]{2,}/gu, " ").trim();
+  const letters = kept.replace(/[^\p{L}\p{N}]/gu, "").length;
+  return { text: letters > 0 ? `${kept} ${NO_CONNECT_LINK_REPLY}` : NO_CONNECT_LINK_REPLY, removed: true };
+}
+
+/**
+ * A sentence that opened with «و» because it followed the one that was removed.
+ *
+ * «الرابط التالي: وده اللي هيحظ. والسعر 52 جنيه.» came out as «والسعر 52 جنيه. مش قادرة أربط...» - the
+ * connective belongs to the sentence that went. `dropOrphanedOpening` in freshness.ts does this job for
+ * the verdict; it is not on origin yet (checked every branch, 16 Dec), so the same three lines live
+ * here and the guard should call that one when it lands.
+ */
+export function dropOrphanedConnective(survivors: string[], parts: string[]): string[] {
+  if (survivors.length === 0) return survivors;
+  // Nothing was dropped before the first survivor: the opening is the sentence's own.
+  if (parts[0] === survivors[0]) return survivors;
+  const [first, ...rest] = survivors;
+  // Arabic joins «و» to the next word: «والسعر» is «و» + «السعر», with no space to split on. So the
+  // joined form is only stripped when what follows is a word that can open a sentence - «ال» or one of
+  // the demonstratives - and «واحد» keeps its «و».
+  const trimmed = first
+    .replace(/^[وف](?=(?:ال|هذا|هذه|ده|دي|هو|هي|إحنا))/u, "")
+    .replace(/^(?:ثم|وبعدها|بعدها|كمان|بس|لكن)\s+/u, "");
+  return trimmed.length > 0 ? [trimmed, ...rest] : survivors;
+}
