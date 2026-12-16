@@ -5076,6 +5076,12 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           // a search whose only rows were self-conversions returned nothing to answer from.
           const keptRows = dropSelfConversions(searchRows);
           selfConversionRowsDropped += keptRows.dropped;
+          // A row with no url is not a source. This path handed those rows straight to the model, which
+          // is why one build produced a cited answer and, five minutes later, the same shape with an
+          // empty bracket: the guarded path dropped them and the loop did not. Same rule, one place
+          // further along, and the existing empty branch below says so when nothing survives.
+          const urlRows = keptRows.rows.filter((row) => typeof row?.url === "string" && row.url.trim().length > 0);
+          const rowsWithoutUrl = keptRows.rows.length - urlRows.length;
           const searchAnswer = typeof searchResult.answer === "string" ? searchResult.answer : "";
           // A provider that answered with nothing usable is a failed search, not a
           // silent success: the loop's failure text then reaches the planner.
@@ -5085,8 +5091,8 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           // Central Bank page with a dated table. The search is empty only when
           // there is no usable row at all.
           const usableAnswer = searchAnswerCoversNothing(searchAnswer) ? "" : searchAnswer;
-          if (keptRows.rows.length === 0 && !usableAnswer) return { status: "failed", reason: "web_search_empty" };
-          return { status: "executed", data: { ...searchResult, results: keptRows.rows, answer: usableAnswer } };
+          if (urlRows.length === 0 && !usableAnswer) return { status: "failed", reason: "web_search_empty" };
+          return { status: "executed", data: { ...searchResult, results: urlRows, answer: usableAnswer, rows_without_url: rowsWithoutUrl } };
         } catch {
           operationalReply = "تعذر البحث الحي في الويب لأن خدمة البحث غير مهيأة أو واجهت خطأ. لم أستخدم معلومات حديثة غير متحقق منها.";
           return { status: "failed", reason: "web_search_unavailable" };

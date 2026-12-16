@@ -106,9 +106,14 @@ export function hasPlumbing(text: string): boolean {
  * On 13 Dec a booking turn came back 200 with an empty body. In Telegram that is a message with no
  * answer, which reads as being ignored. Silence is never a valid reply: an empty reply becomes this
  * sentence, at the exit, on every surface.
+ *
+ * It used to say «جرّب تقوله بطريقة تانية» first, which blames his wording for a turn where no words
+ * were produced at all - the one thing he reads as an insult. It is the PLAIN_FAILURE shape now: what
+ * happened, then one way forward. The attempt row still carries empty_response for whoever looks; the
+ * person gets the truth.
  */
 export const EMPTY_REPLY =
-  "معلش، مش عارفة أرد على ده دلوقتي. جرّب تقوله بطريقة تانية، ولو اتكرر قوللي.";
+  "معلش، حصلت مشكلة وأنا بجهّز الرد، ومفيش رد خرج. جرّب تاني بعد شوية، ولو اتكرر قوللي وأنا أشوفه بطريقة تانية.";
 
 /**
  * An English word inside an Arabic sentence.

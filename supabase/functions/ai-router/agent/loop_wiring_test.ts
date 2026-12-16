@@ -60,9 +60,15 @@ Deno.test("wiring: an approval nobody gave is not written, and a self-conversion
   check(gate > 0, "the review row is not gated on a reviewer having answered");
   check(insert > gate, "the review row is written before the gate");
   const drop = text.indexOf("const keptRows = dropSelfConversions(searchRows);");
-  const returned = text.indexOf("results: keptRows.rows");
+  // A row with no url is not a source either, and this path used to hand those straight to the model -
+  // which is why one build produced a cited answer and the same shape with an empty bracket minutes
+  // later. The filter has to sit between the drop and the return, and the return has to use it.
+  const urlFilter = text.indexOf("const urlRows = keptRows.rows.filter(");
+  const returned = text.indexOf("results: urlRows");
   check(drop > 0, "self-conversions are not dropped from the search rows");
-  check(returned > drop, "the search result is returned without the filtered rows");
+  check(urlFilter > drop, "rows with no url are not filtered after the self-conversions");
+  check(returned > urlFilter, "the search result is returned without the url-filtered rows");
+  check(!text.includes("results: keptRows.rows"), "the unfiltered rows still reach the writer");
 });
 
 Deno.test("wiring: the freshness gate reads the row the answer used, at both gates", async () => {
