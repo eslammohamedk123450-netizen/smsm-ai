@@ -159,7 +159,9 @@ Deno.test("a task that needs three dependent steps makes three calls and one rep
     // An answer is the success shape or the failure shape; the reply's text only exists on success.
     assert(outcome.answer.ok, "the turn answered with a failure");
     if (outcome.answer.ok) {
-      assertEquals(outcome.answer.text, FINAL_TEXT);
+      // The model's words, then the one sentence code writes because a search step really ran. The
+      // order matters: her answer first, the code's sentence after it.
+      assertEquals(outcome.answer.text, `${FINAL_TEXT}\n\nالبحث ده اللي وصلني دلوقتي.`);
       assert(!outcome.answer.text.includes("```"), "a control block reached the reply");
     }
   }

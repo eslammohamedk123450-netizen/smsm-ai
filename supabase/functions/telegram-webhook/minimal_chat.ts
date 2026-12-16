@@ -1254,7 +1254,9 @@ async function askMinimalChatTurn(
   // She is no longer told to announce that a job started. Until 16 Dec that instruction was how a
   // promise with no row got out: the sentence was hers and the row was whatever the queue did after.
   // The announcement is code's now - see workSentenceFor - and it exists only when a row exists.
-  if (input.media?.kind === "document") {
+  // The offer is still only for a file that arrived with no instruction: he asked for the summary,
+  // so he is not asked again whether he wants it.
+  if (input.media?.kind === "document" && !(offerAccepted || fileWorkOpened)) {
     // No instruction came with the file, so this is the one case that gets an offer: what it is, and
     // whether he wants it summarised or studied.
     body.messages.push({

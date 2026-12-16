@@ -2224,10 +2224,12 @@ Deno.test("a file, then «لخصه»: the job opens on the direct path, and the 
   assertEquals(harness.classifierBodies.length - before, 1, "one four-token question: the acceptance");
   const asked = String((harness.classifierBodies.at(-1)!.messages as { content: string }[])[0].content);
   assert(asked.includes("موافقة على العرض"), asked);
-  // The turn was answered on the direct path, and she was told the summary is on its way.
+  // The turn was answered on the direct path. She is NOT told to announce the summary any more:
+  // until 16 Dec that instruction was how a promise with no row got out, and the sentence about work
+  // is code's now, written only when a row exists.
   const body = harness.minimalChatBodies.at(-1)!;
   const sent = JSON.stringify(body.messages);
-  assert(sent.includes("بدأ الملخص في الخلفية"), sent);
+  assert(!sent.includes("بدأ الملخص في الخلفية"), sent);
 });
 
 Deno.test("a file that arrives with «لخص لي الكتاب» is work, not an offer", async () => {
@@ -2253,7 +2255,8 @@ Deno.test("a file that arrives with «لخص لي الكتاب» is work, not an
   assertEquals(harness.queuedJobs.length, 1);
   assertEquals((harness.queuedJobs[0].payload as Record<string, unknown>).document_id, "doc-1");
   const sent = JSON.stringify(harness.minimalChatBodies.at(-1)!.messages);
-  assert(sent.includes("بدأ الملخص في الخلفية"), sent);
+  // No instruction to announce it: the announcement is code's, and the job row above is what backs it.
+  assert(!sent.includes("بدأ الملخص في الخلفية"), sent);
   assert(!sent.includes("تحب تلخصه ولا نذاكر منه"), sent);
   // And the facts are silent on this branch: no file name, no page count, no subject line to recite.
   assert(!sent.includes("كتاب.txt"), sent);
