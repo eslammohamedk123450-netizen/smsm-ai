@@ -139,6 +139,12 @@ export const TASK_SKILLS: SkillSpec[] = [
     description:
       "أنشئ مهمة تخص المستخدم، والوكيل يرجع لها لوحده حسب الجدول: كل يوم، كل أسبوع، كل عدد ساعات، مرة واحدة، أو بدون جدول لما يطلبها. استخدمها لما يقول «اعمل مهمة»، «خليها مهمة كل يوم»، «تابع لي حاجة كل أسبوع». وهي كمان الطريق الوحيد لأي تذكير: «فكريني»، «ذكرني»، «فكرني بعد عشر دقايق أشرب مياه»، «نبهني بكرة الصبح». التذكير مهمة مرة واحدة في وقته، مش رسالة رد، ومينفعش تقولي له استخدم تطبيق تاني. المهمة تظهر في صفحة المهام على الموقع كمان.",
     runner: "llm",
+    // It inserts a row into user_tasks and is declared read, which is wrong and stays for now: the
+    // registry refuses a write that is not approval-gated, and refuses an act skill that is not read,
+    // so there is no way for a skill to write to the person's own account without asking him first.
+    // The loop's tool surface has that third kind (write-own); the skill surface does not. Until it
+    // does, declaring this "write" would mean a reminder needs his approval, which is worse than a
+    // wrong label on a spec.
     effect: "read",
     tier: "act",
     props: {
@@ -204,6 +210,10 @@ export const TASK_SKILLS: SkillSpec[] = [
         p_run_at: runAt || null,
         p_timezone: timezone,
         p_source: "chat",
+        // A one-shot task asked for in chat is a reminder, and the row says so: the scheduler reads
+        // the kind, and 'task' meant it delivered a model report instead of the line he asked for.
+        p_kind: cadence === "once" ? "reminder" : "task",
+        p_request_key: ctx.requestKey ?? null,
       });
       if (error) return fail("مقدرتش أحفظ المهمة دلوقتي. جرّب تاني بعد شوية.", "create_failed");
 

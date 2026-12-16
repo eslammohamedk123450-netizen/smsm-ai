@@ -33,6 +33,10 @@ export interface LoopToolContext {
   userId: string;
   conversationId: string | null;
   surface: string | null;
+  /** The inbound message this turn answers. A write that must happen once per request keys its row
+   *  on this, so a tool called twice in a turn, or a turn the client retried, still makes one row.
+   *  It is the id the webhook already holds, never anything the model produces. */
+  requestKey?: string | null;
   /** Every text a tool returned this turn: what came from a tool is not something he said. */
   toolTexts: string[];
 }
@@ -257,7 +261,14 @@ export interface LoopInput {
   /** The persona and whatever the door already carries (memory, page). The loop appends to it. */
   systemPrompt: string;
   /** Who the turn belongs to, and where it is happening: every tool is scoped by these. */
-  context: { userId: string; conversationId: string | null; surface: string | null };
+  context: {
+    userId: string;
+    conversationId: string | null;
+    surface: string | null;
+    /** The inbound message being answered, when the caller has it: a write that must happen once per
+     *  request keys its row on this. */
+    requestKey?: string | null;
+  };
   /** History and his own turn, last. */
   messages: LoopMessage[];
   /** What he asked for, for the resume row. */

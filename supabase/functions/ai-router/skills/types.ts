@@ -90,6 +90,10 @@ export interface SkillContext {
   /** The person's own message for this turn, when the caller has it. A skill that has to record
    *  what an approval was for stores this, so the row carries his words rather than a summary. */
   userText?: string;
+  /** The inbound message this turn answers, when the caller has it. A write that must happen once
+   *  per request - a reminder is the case - keys its row on this, so a tool called twice in a turn,
+   *  or a turn the client retried, still makes one row. Never produced by the model. */
+  requestKey?: string;
   /** The caller's own access token, when the skill has to talk to an endpoint that authenticates the
    *  person rather than the platform - `functions/v1/contributions` stamps its row with whoever the
    *  token belongs to. Absent means the skill must refuse, never write as somebody else. */

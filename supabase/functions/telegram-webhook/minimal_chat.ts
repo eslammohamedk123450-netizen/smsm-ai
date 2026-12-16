@@ -1573,6 +1573,9 @@ async function askMinimalChatTurn(
           userId: input.userId,
           conversationId: input.conversationId,
           surface: options.surface ?? null,
+          // The id of the message being answered: the reminder writer keys its row on it, so the same
+          // request cannot make a second row and a retried turn cannot make a duplicate.
+          requestKey: input.userMessageId ?? null,
         },
         // The loop only takes a turn with work in it, and such a turn is text: a photo or a document
         // is answered by the single call above. Parts are dropped rather than guessed at.

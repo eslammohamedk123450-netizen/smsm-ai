@@ -4724,6 +4724,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           // The person's own message for this turn. A skill that has to record what an approval was
           // for stores this, so the row carries his words rather than a summary of them.
           userText: latestUserMessage,
+          // The inbound message this turn answers, for a skill whose write must happen once per
+          // request. The reminder writer keys its row on it.
+          requestKey: userMessageId ?? undefined,
           // His own token, for a skill that must call an endpoint which authenticates the person:
           // contributions stamps the row with whoever the token belongs to, and the service role
           // cannot stand in for him.
