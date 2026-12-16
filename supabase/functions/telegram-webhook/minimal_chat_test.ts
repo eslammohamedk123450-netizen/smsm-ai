@@ -499,6 +499,18 @@ Deno.test("the door opens a row before the answer and closes it with what happen
   assert(typeof closed.duration_ms === "number", "the row must carry how long the turn took");
 });
 
+Deno.test("a turn this path never asked closes as not_asked, and says so", async () => {
+  // Not "declined": on this path the model was never asked. A decline is something a provider says, and
+  // writing the two the same way is what made a row that asked nobody look like a strong model refusing
+  // every search turn.
+  const calls: string[] = [];
+  const answer = await askMinimalChat(deps(said("لم تُقرأ"), {}, calls), input({ message: "/start" }));
+  assertEquals(answer, { kind: "not_applicable" });
+  const closed = doorRow(calls, /\/rest\/v1\/suly_ai_request_events\?id=eq\.1/);
+  assertEquals(closed.status, "not_asked");
+  assertEquals(closed.error_summary, "no_request_made");
+});
+
 Deno.test("an empty answer closes as empty, and a provider failure closes as error", async () => {
   // Two diseases, two words. On 16 Dec they were indistinguishable in the record, which is why the
   // first diagnosis of the night was wrong.

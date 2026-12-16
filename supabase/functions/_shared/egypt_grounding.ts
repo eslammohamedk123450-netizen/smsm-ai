@@ -580,7 +580,9 @@ export async function buildEgyptGrounding(input: {
     const block = [
       "## بيانات مصر (أسعار من بحث حي)",
       ...ordered.map((hit, index) =>
-        `${index + 1}. ${hit.price} جنيه — ${hit.title} — ${hit.url}${
+        // A row with no url never renders a trailing dash: the sources line is built from rows that
+        // have one, and a frame with nothing in it is the «()» defect in a different costume.
+        `${index + 1}. ${hit.price} جنيه — ${hit.title}${hit.url ? ` — ${hit.url}` : ""}${
           isPrimaryPriceSource(hit.url) ? "" : " — (مش مصدر أساسي: رقم موجود على الصفحة ومش سعر السوق)"
         }`),
       "كل رقم تكتبه لازم يظهر في نفس السطر معاه رابطه من اللي فوق. متذكرش رقم مش موجود هنا، ومتسمّيش مصدر مش من اللي فوق.",

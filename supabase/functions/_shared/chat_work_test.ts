@@ -174,7 +174,7 @@ Deno.test("she knows what is running here, and nothing about what is running els
   const now = new Date("2026-12-15T16:00:00Z");
   const rows = [
     { id: "a", status: "running", conversation_id: "conv-1", objective: "ملخص الإيميلات", started_at: "2026-12-15T15:57:00Z", created_at: "2026-12-15T15:57:00Z", attempt_count: 1 },
-    { id: "b", status: "queued", conversation_id: "conv-2", objective: "سر في محادثة تانية", started_at: null, created_at: "2026-12-15T15:59:00Z", attempt_count: 1 },
+    { id: "b", status: "running", conversation_id: "conv-2", objective: "سر في محادثة تانية", started_at: "2026-12-15T15:59:00Z", created_at: "2026-12-15T15:59:00Z", attempt_count: 1 },
   ];
   const block = inFlightBlock(rows, "conv-1", now);
   check(block.includes("ملخص الإيميلات"), "the work in this conversation is not known");
@@ -182,6 +182,19 @@ Deno.test("she knows what is running here, and nothing about what is running els
   check(!block.includes("سر في محادثة تانية"), "another conversation's work leaked into this one");
   check(block.includes("محادثة تانية"), "she does not know that work is running elsewhere");
   check(inFlightBlock([], "conv-1", now) === "", "an idle account got an in-flight block");
+});
+
+Deno.test("a row that is not running is not work that is running", () => {
+  // Measured on v53, 16 Dec: a queued row with nothing running made the block say «شغل شغال دلوقتي في
+  // المحادثة دي: search for the latest artificial intelligence news in Egypt بدأت 07:30», and she said
+  // it to him while no step row was ever written. The existence of a row is not the fact; the status is.
+  const now = new Date("2026-12-15T16:00:00Z");
+  const queued = [{ id: "a", status: "queued", conversation_id: "conv-1", objective: "ملخص الإيميلات", started_at: null, created_at: "2026-12-15T15:57:00Z", attempt_count: 1 }];
+  check(inFlightBlock(queued, "conv-1", now) === "", "a queued row was reported as work that is running");
+  const unknown = [{ id: "a", status: "", conversation_id: "conv-1", objective: "ملخص الإيميلات", started_at: null, created_at: "2026-12-15T15:57:00Z", attempt_count: 1 }];
+  check(inFlightBlock(unknown, "conv-1", now) === "", "a row that cannot say it is running was reported as running");
+  const failed = [{ id: "a", status: "failed", conversation_id: "conv-1", objective: "ملخص الإيميلات", started_at: "2026-12-15T15:57:00Z", created_at: "2026-12-15T15:57:00Z", attempt_count: 1 }];
+  check(inFlightBlock(failed, "conv-1", now) === "", "a finished row was reported as running");
 });
 
 Deno.test("one word turns the handoff off everywhere, and the default is on", () => {

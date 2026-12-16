@@ -206,6 +206,9 @@ export async function chatWorkRequestId(jobId: string): Promise<string> {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
+/** The only status that means work is happening now. Queued is a row waiting, not work running. */
+export const RUNNING_STATUS = "running";
+
 export interface InFlightRow {
   id: string;
   status: string;
@@ -227,6 +230,16 @@ export function inFlightLines(rows: InFlightRow[], conversationId: string | null
   const clock = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit", hour12: false });
   const lines: string[] = [];
   for (const row of rows) {
+    // The status is the fact; the row's existence is not.
+    //
+    // Measured on site-chat v53, 16 Dec: a queued row with nothing running made this block tell her
+    // «شغل شغال دلوقتي في المحادثة دي: search for the latest artificial intelligence news in Egypt بدأت
+    // 07:30», and she said it to him - the model's own English search string, read back as work in
+    // progress, while no step row was ever written. A row that is queued has not started, and a row that
+    // cannot say it is running must not become "it is running": that is the prompt instructing a lie, and
+    // the lie is the whole family of promises. So only a running row renders, and nothing renders when
+    // the fact is missing.
+    if (row.status !== RUNNING_STATUS) continue;
     if (row.conversation_id && conversationId && row.conversation_id === conversationId) {
       const startedAt = row.started_at ?? row.created_at;
       const started = new Date(startedAt);
