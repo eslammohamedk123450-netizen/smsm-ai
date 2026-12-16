@@ -18,7 +18,19 @@ export type AnswerGateRow = {
   latency_ms: null;
 };
 
-const digest = async (text: string): Promise<string> => {
+/**
+ * The digest is skipped below this length.
+ *
+ * A hash of a short, low-entropy string is the string: «ghp_ABC123» has few enough candidates to be
+ * counted, and a token or an account number is exactly the short text this row is written about. The
+ * row still carries the length, the gate and the reason, and a short reply can be found by its time
+ * and length. A salted digest was the other option and it does not work here: the salt would have to
+ * be stable to match the answer in suly_messages, and stable-plus-stored is a new secret to keep.
+ */
+const DIGEST_MIN_CHARS = 20;
+
+const digest = async (text: string): Promise<string | null> => {
+  if (text.length < DIGEST_MIN_CHARS) return null;
   const bytes = new TextEncoder().encode(text);
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return Array.from(hash.slice(0, 8)).map((byte) => byte.toString(16).padStart(2, "0")).join("");
