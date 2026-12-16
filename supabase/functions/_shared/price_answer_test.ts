@@ -87,6 +87,12 @@ Deno.test("a price figure with no row behind it becomes the honest sentence", as
   assertEquals(verdict.replaced, true);
   assertEquals(verdict.text, PRICE_NO_LINKED_SOURCE_SENTENCE);
   assertEquals(verdict.figure, "52.49");
+  // What the person actually reads, asserted on the words and not only against the constant: with both
+  // sides read from PRICE_NO_LINKED_SOURCE_SENTENCE this passed on an empty sentence. Review, 16 Dec.
+  assert(verdict.text.trim().length > 0, "the person would read an empty bubble");
+  assert(verdict.text.includes("مش هقول رقم"), `the honest sentence does not say it will not invent a number: ${verdict.text}`);
+  assert(verdict.text.includes("من مصدر"), `the honest sentence does not say it needs a source: ${verdict.text}`);
+  assert(!verdict.text.includes("52.49"), `the figure survived into the sentence: ${verdict.text}`);
 
   // The same figure backed by a row is left alone.
   const backed = figuresMustHaveRows(served, ["البنك المركزي: 52.49 جنيه للدولار - 16 ديسمبر 2026"]);

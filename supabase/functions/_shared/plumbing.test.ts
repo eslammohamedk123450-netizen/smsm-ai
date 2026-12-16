@@ -1,4 +1,4 @@
-import { hasPlumbing, PLAIN_FAILURE, plainReply, stripControlBlocks } from "./plumbing.ts";
+import { hasPlumbing, PLAIN_FAILURE, plainReply, plainReplyAfterRead, READ_WORKED_NO_ANSWER, stripControlBlocks } from "./plumbing.ts";
 import { assert, assertEquals, assertIncludes } from "../telegram-webhook/test_support.ts";
 
 /** The sentence he actually read at 18:49, written by the model, not by our constant. */
@@ -62,4 +62,14 @@ Deno.test("a number that is only a price is not a status code", () => {
   const price = "الاشتراك 500 جنيه في الشهر، وبيتجدد كل أول شهر.";
   assertEquals(hasPlumbing(price), false, "a price is not a failure code");
   assertEquals(plainReply(price), price);
+});
+
+Deno.test("the read-worked sentence says the read worked, and is not empty", () => {
+  // Every other test compares a reply to this constant, so an emptied constant passed all of them.
+  // Review, 16 Dec: assert the words a person reads.
+  assert(READ_WORKED_NO_ANSWER.trim().length > 0, "the person would read an empty bubble");
+  assert(READ_WORKED_NO_ANSWER.includes("قريت"), `the sentence does not say the read worked: ${READ_WORKED_NO_ANSWER}`);
+  assert(READ_WORKED_NO_ANSWER.includes("جرّب تسألني تاني"), `the sentence does not ask him to try again: ${READ_WORKED_NO_ANSWER}`);
+  assertEquals(plainReplyAfterRead(""), READ_WORKED_NO_ANSWER);
+  assertEquals(plainReplyAfterRead("الأداة رجعت: 3 رسائل"), READ_WORKED_NO_ANSWER);
 });

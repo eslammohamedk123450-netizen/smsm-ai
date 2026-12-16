@@ -82,3 +82,20 @@ Deno.test("the refusal comes before the order, not after the spend", () => {
   const exact = spendState({ dailyCap: 10 }, 8);
   assert(spendRefusal(exact, orderCost(1)) === null, "an order that lands exactly on the cap was refused");
 });
+
+Deno.test("the default daily cap is fifty credits, and the day stops there", () => {
+  // The number is the one he agreed to spend in a day, so it is asserted as a number, not compared to
+  // itself: a test that reads DEFAULT_DAILY_CAP_CREDITS on both sides passes at 5000 just as happily.
+  // Review, 16 Dec.
+  // Read through a widened local: compared against the literal, TypeScript narrows the constant and the
+  // check turns into a compile error instead of an assertion, which is a weaker proof than a failing test.
+  const cap: number = DEFAULT_DAILY_CAP_CREDITS;
+  assert(cap === 50, `the default daily cap moved to ${cap}: 50 credits is the number he agreed to`);
+  const noCap = spendState(null, 0);
+  assert(noCap.cap === 50, `a company with no cap of its own runs on ${noCap.cap}, not 50`);
+  assert(!spendBlocked(spendState(null, 49)), "49 of the default 50 was treated as full");
+  assert(spendBlocked(spendState(null, 50)), "50 of the default 50 was still allowed");
+  const refusal = capRefusal(spendState(null, 50));
+  assert(refusal.includes("50"), `the refusal at the default cap does not say 50: ${refusal}`);
+  assert(refusal.includes("سقف الصرف"), `the refusal does not name the cap: ${refusal}`);
+});

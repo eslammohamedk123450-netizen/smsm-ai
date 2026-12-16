@@ -153,3 +153,16 @@ Deno.test("the pruned prompt's prohibition line is read by a test", () => {
     assert(pruned.includes(form), `the pruned prompt does not forbid ${form}`);
   }
 });
+
+Deno.test("the address rule and the state rule carry the words that make them rules", () => {
+  // Both are compared to themselves everywhere else, so an emptied or rewritten constant passed every
+  // test that only asked whether the prompt contains it. Review, 16 Dec.
+  assert(ADDRESS_RULE.trim().length > 0, "the address rule is empty");
+  assert(ADDRESS_RULE.includes("بالمذكر"), `the address rule lost the masculine default: ${ADDRESS_RULE}`);
+  assert(ADDRESS_RULE.includes("ممنوع خلط"), `the address rule lost the ban on mixing: ${ADDRESS_RULE}`);
+  assert(ADDRESS_RULE.includes("إلا لو قال إنه ست"), `the address rule lost the override: ${ADDRESS_RULE}`);
+  assert(STATE_CLAIM_RULE.trim().length > 0, "the state rule is empty");
+  assert(STATE_CLAIM_RULE.includes("«ما عنديش»"), `the state rule lost the shape of a real absence: ${STATE_CLAIM_RULE}`);
+  assert(STATE_CLAIM_RULE.includes("مش مربوطة"), `the state rule lost the denial it forbids: ${STATE_CLAIM_RULE}`);
+  assert(STATE_CLAIM_RULE.includes("الوعد بحاجة كمان كلام عن حالة"), `the state rule lost the promise clause: ${STATE_CLAIM_RULE}`);
+});
