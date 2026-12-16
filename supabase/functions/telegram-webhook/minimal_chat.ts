@@ -1452,7 +1452,28 @@ export async function askMinimalChat(
     // The resume row is spent once it has been used, so a continuation cannot fire twice.
     if (resume) await clearDirectResume(loopStore, { conversationId: input.conversationId }).catch(() => false);
     if (!loop.ok) {
+      // A failed turn is a turn that happened. Until 16 Dec this branch wrote nothing at all: no reply
+      // row, no attempt row, no cost - only a decline call and a reason string that died with the
+      // request. That is why a day of «معلش، مش قادرة أرد دلوقتي» left one matching message row in the
+      // whole table, and why a failure he calls very frequent never appeared in any count. A failure
+      // has the same weight in the record as a success, or the record is a fiction.
+      await recordAttempt(
+        rest,
+        input,
+        "empty",
+        loop.turnMs,
+        loop.reason ?? "loop_failed",
+        `every model in the chat lane was tried and none returned text (${chatLane.map((entry) => entry.model).join(", ")})`,
+        { model: first.model, modelId: first.id },
+        { providerId: first.providerId, promptTokens: loop.promptTokens, completionTokens: loop.completionTokens },
+      ).catch(() => {});
       await noteDecline(deps, fetchImpl, input, "loop_failed", startedAt);
+      // The sentence he reads is the turn's answer, so it belongs in the transcript with the other
+      // answers. A turn that spoke and left no row is the same defect as a promise with no row.
+      await persistTurn(rest, input, MINIMAL_CHAT_FAILURE_SENTENCE, loop.turnMs, null, {
+        promptTokens: loop.promptTokens,
+        completionTokens: loop.completionTokens,
+      }).catch(() => {});
       return { kind: "failed", reason: loop.reason ?? "loop_failed" };
     }
     // A reply that says a reminder was set, on a turn where task.create never ran, is the worst

@@ -478,7 +478,14 @@ Deno.test("a reply that is only a block is not delivered and opens nothing", asy
   const answer = await askMinimalChat(scriptedDeps(answering(onlyBlock), calls), input({ message: MAILBOX_QUESTION }), { workDoor: door });
   assertEquals(answer, { kind: "failed", reason: "empty_response" });
   assertEquals(orders.length, 0, "work was opened on words he never received");
-  assert(!calls.some((call) => call.includes("/rest/v1/suly_messages")), "an empty message was stored");
+  // Changed deliberately on 16 Dec, by the deploy lane, on main's instruction. This used to assert
+  // that NOTHING was stored, because the text being stored was empty. But the turn is not empty from
+  // where he sits: he reads the failure sentence, and a turn that spoke and left no row is a promise
+  // with no row. So a failed turn must now leave a record of its failure and attempt to store the
+  // sentence it spoke. The store itself cannot complete in this harness - the scripted fetch answers
+  // no claim call - which is why the assertion is on the attempt to write rather than on the row.
+  const failedAttempt = calls.find((call) => call.includes("record_ai_model_attempt") && call.includes("empty")) ?? "";
+  assert(failedAttempt.length > 0, "a failed turn must leave an attempt row saying it was empty");
 });
 
 Deno.test("the classifier's own decision is untouched: a TOOL turn still leaves this path", async () => {
