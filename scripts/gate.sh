@@ -53,10 +53,11 @@ step() {
   steps_run=$((steps_run + 1))
   printf '== %s ... ' "$name"
   local out
+  local started=$SECONDS
   if out="$(cd "$tree" && "$@" 2>&1)"; then
-    printf 'PASS\n'
+    printf 'PASS (%ss)\n' "$((SECONDS - started))"
   else
-    printf 'FAIL\n'
+    printf 'FAIL (%ss)\n' "$((SECONDS - started))"
     printf '%s\n' "$out" | tail -25
     failures=$((failures + 1))
     printf '\n== gate FAILED at: %s\n' "$name"
@@ -97,7 +98,14 @@ step "model policy (no provider id in code)" node scripts/check-model-policy.mjs
 step "one bar, one sheet" node scripts/check-solina-nav.mjs
 step "skill gate is fresh" "$deno_bin" run --allow-env --allow-net --allow-read --node-modules-dir=auto supabase/functions/ai-router/skills/skills_verify.ts
 step "the gate file survives an independent read" "$deno_bin" test -A --node-modules-dir=auto supabase/functions/ai-router/skills/verify/gate_integrity_test.ts
-step "every test under supabase/functions" "$deno_bin" test -A --node-modules-dir=auto supabase/functions/
+# --parallel is here for one reason: this step runs every test under supabase/functions, it takes
+# longer than a two-minute tool window when run file by file, and a gate that cannot print its sixth
+# verdict in one command is a gate people split in half and then read as green. It changes nothing
+# about what runs - the same files, the same tests, the same count - only whether two files are in
+# flight at once. Deno gives each test module its own isolate, so a file that sets an env var or keeps
+# a module-level array still sees only its own. Measured on 2fc9a80b: 1m11s parallel against 1m40s
+# serial for 3110 passed, 0 failed, 1 ignored, identical counts both ways.
+step "every test under supabase/functions" "$deno_bin" test -A --parallel --node-modules-dir=auto supabase/functions/
 
 printf '\n== gate PASSED: all 6 steps green on %s\n' "$(git rev-parse --short "$sha")"
 if [ -n "$record" ]; then
