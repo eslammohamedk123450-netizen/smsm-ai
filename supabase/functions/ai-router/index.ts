@@ -6460,6 +6460,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         conversationId,
         surface: turnSurface,
         fetchImpl: fetch,
+        messageId: userMessageId,
         stampId: turnStamp.stampId,
       });
     }
@@ -6760,6 +6761,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         conversationId,
         surface: turnSurface,
         fetchImpl: fetch,
+        messageId: userMessageId,
         stampId: turnStamp.stampId,
       });
     }
@@ -7341,6 +7343,14 @@ async function judgeDeliveredTurn(
     answer: string;
     conversationId: string | null;
     surface: string | null;
+    /**
+     * The row his message was stored as.
+     *
+     * Without it every fact the router wrote landed with source_message_id null: the citation was
+     * never broken in the writer, this door simply never handed it the id. Measured 16 Dec - 85
+     * memory rows, none of them cited, and the Telegram door's own call passing the id all along.
+     */
+    messageId?: string | null;
     /** The provisional row written before the reply, if the insert landed. */
     stampId?: string | null;
     fetchImpl: typeof fetch;
@@ -7361,6 +7371,7 @@ async function judgeDeliveredTurn(
       endpoint,
       key,
       fetchImpl: input.fetchImpl,
+      messageId: input.messageId ?? null,
       stampId: input.stampId ?? null,
     });
   } catch (error) {
