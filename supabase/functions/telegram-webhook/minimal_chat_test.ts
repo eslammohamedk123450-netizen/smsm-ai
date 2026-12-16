@@ -522,6 +522,26 @@ Deno.test("the row is opened before the model is asked, and a turn that dies the
   assertEquals(closed.status, "error");
 });
 
+Deno.test("a refused claim still answers, and closes the row the door opened", async () => {
+  // `suly_claim_ai_request` answers 409 when this request id was already claimed: one message
+  // delivered twice. The duplicate must not become a second reply row in his history, and it must not
+  // take the answer away either. The door row is opened before the claim is even asked, so it closes
+  // on this path too - a turn that left no row here would be the 02:05 shape again, with an answer.
+  const calls: string[] = [];
+  const answer = await askMinimalChat(
+    deps(said("مسا النور يا حبي، نورت."), { "/rest/v1/rpc/suly_claim_ai_request": refused(409, "") }, calls),
+    input(),
+  );
+  assert(answer.kind === "answered", JSON.stringify(answer));
+  assertEquals(
+    calls.filter((call) => call.includes("/rest/v1/suly_messages")).length,
+    0,
+    "a refused claim must not write a second reply row",
+  );
+  const closed = doorRow(calls, /\/rest\/v1\/suly_ai_request_events\?id=eq\.1/);
+  assertEquals(closed.status, "answered");
+});
+
 Deno.test("a turn this path never asked closes as not_asked, and says so", async () => {
   // Not "declined": on this path the model was never asked. A decline is something a provider says, and
   // writing the two the same way is what made a row that asked nobody look like a strong model refusing
