@@ -530,6 +530,15 @@ export async function extractTurnMemories(
 export interface JudgedTurn {
   userId: string;
   message: string;
+  /**
+   * The row his message was stored as, when the caller knows it.
+   *
+   * A fact keeps a reference to the message it was read from, and the reference is only worth having
+   * if it names the message rather than a copy of it. A caller that does not know the id passes
+   * nothing and the row is written without a citation, which is the honest state rather than a guess
+   * from the conversation's last message.
+   */
+  messageId?: string | null;
   surface?: string | null;
   /** The block this turn was handed, so a memory that came from it is not written back. */
   knownText?: string | null;
@@ -600,6 +609,8 @@ export async function rememberWhatMatters(
         memoryKey: first.key ?? factKey(first.content),
         kind: first.kind,
         importance: first.importance,
+        sourceMessageId: turn.messageId ?? null,
+        sourceExcerpt: transcriptOnly(first.span ?? ""),
       });
       if (typeof settledId === "string" && settledId.length > 0) {
         stampSettled = true;
@@ -632,6 +643,11 @@ export async function rememberWhatMatters(
         scope: memory.kind === "task" ? "conversation" : "person",
         surface: turn.surface ?? "app",
         sourceRef: turn.conversationId ?? null,
+        // The citation: the message this was read from, and the words inside it. Verified in the
+        // store against that message on this account, never a copy of the message and never the
+        // transcription envelope.
+        sourceMessageId: turn.messageId ?? null,
+        sourceExcerpt: transcriptOnly(memory.span ?? ""),
         importance: memory.importance,
         memoryKey: memory.key ?? null,
       });

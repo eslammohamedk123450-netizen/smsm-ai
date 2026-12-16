@@ -49,6 +49,15 @@ export interface RememberAccountMemoryInput {
   title?: string | null;
   surface?: string | null;
   sourceRef?: string | null;
+  /**
+   * The message this fact was read from, and the words inside it that were read.
+   *
+   * A reference, not a copy: the store checks that the message belongs to this account and that the
+   * excerpt really is inside it before either is kept, and keeps only the id when the whole message
+   * would be the excerpt. Null means the caller did not know the message, and nothing is guessed.
+   */
+  sourceMessageId?: string | null;
+  sourceExcerpt?: string | null;
   importance?: number;
   /** Omit to let the store key the row by its content, which is what dedupes repeats. */
   memoryKey?: string | null;
@@ -127,6 +136,8 @@ async function writeMemory(
       // loads in every turn - so the one thing the tag exists to prevent would be the one thing it
       // could never do.
       p_feature: input.feature ?? null,
+      p_source_message_id: input.sourceMessageId ?? null,
+      p_source_excerpt: input.sourceExcerpt ?? null,
     });
     if (error) throw new Error(error.message);
     return typeof data === "string" ? data : null;

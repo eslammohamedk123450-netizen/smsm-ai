@@ -208,7 +208,16 @@ export function keepAlive(work: Promise<unknown>): void {
  */
 export async function enqueueMemoryJudgement(
   store: MemoryStore | null,
-  input: { userId: string; message: string; answer: string; conversationId?: string | null; surface?: string | null; knownText?: string | null },
+  input: {
+    userId: string;
+    message: string;
+    answer: string;
+    conversationId?: string | null;
+    surface?: string | null;
+    knownText?: string | null;
+    /** The stored row his message became, so the fact written from it can cite it. */
+    messageId?: string | null;
+  },
 ): Promise<boolean> {
   const table = (store as unknown as { from?: (name: string) => { insert?: (rows: Record<string, unknown>[]) => Promise<MemoryRpcResult> } })?.from?.("agent_task_jobs");
   if (!table?.insert) return false;
@@ -223,6 +232,7 @@ export async function enqueueMemoryJudgement(
         answer: input.answer,
         surface: input.surface ?? null,
         known_text: input.knownText ?? null,
+        message_id: input.messageId ?? null,
       },
     }]);
     return !result.error;
