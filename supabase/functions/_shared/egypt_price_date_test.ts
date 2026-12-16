@@ -38,7 +38,9 @@ Deno.test("only an exact real calendar day, or one explicit RFC-822 timestamp, i
   assertEquals(publishedDate("2026-13-45"), null);
   assertEquals(publishedDate("2026-02-31"), null);
   assertEquals(publishedDate("2026-12-16extra"), null);
-  assertEquals(publishedDate("2026-12-16T05:37:29Z"), null);
+  // The provider's own ISO-with-time shape is unambiguous, so it is read; a partial one is not.
+  assertEquals(publishedDate("2026-12-16T05:37:29Z"), "2026-12-16");
+  assertEquals(publishedDate("2026-12-16T05:37:29+03:00"), "2026-12-16");
   assertEquals(publishedDate("16 Dec 2026 05:37:29 +9999"), null);
   assertEquals(publishedDate("16 Dec 2026 25:00:00 +0300"), null);
   assertEquals(publishedDate(""), null);

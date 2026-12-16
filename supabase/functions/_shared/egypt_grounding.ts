@@ -15,6 +15,8 @@
 //     at Egyptian sources. It returns snippets and URLs; it never returns a
 //     number this module asserts as fact on its own.
 
+import { parsePublishedDate } from "./source_date_parse.ts";
+
 export interface EgyptPlace {
   query: string;
   name: string;
@@ -417,45 +419,14 @@ export function priceIn(text: string): string | null {
 }
 
 /**
- * The provider's publication date as YYYY-MM-DD, or null.
+ * The provider's publication date, read by the one reader both paths share.
  *
- * Two shapes and nothing else. An exact `YYYY-MM-DD` whose calendar date is real, and one explicit RFC-822
- * timestamp with an offset. Everything else is null, and the line then carries no date - which is the whole
- * point: a wrong date on the line licenses the answer to state a wrong date, and the line is what makes a
- * date sayable at all.
- *
- * What the reviewer measured through the first version, and why the parser is this narrow: `new Date()` on
- * arbitrary text reads "2026" as 1 January, "Dec 2026" as 30 November, "16 Dec" as December 2001, and
- * "March 15" as March 2001. A date it invents is worse than a date it drops, because the invented one looks
- * like it came from the page.
- *
- * The RFC-822 day is the day the publisher wrote, not the UTC day it converts to: a page that says 16
- * December is dated the 16th, and converting 00:30 +0300 back to UTC would print the 15th and make the line
- * disagree with the page it cites. The offset is read so the shape is a real timestamp and nothing more.
+ * The rule and the shapes live in `_shared/source_date_parse.ts`: an exact `YYYY-MM-DD` whose day exists, an
+ * ISO timestamp, or one RFC-822 timestamp. Two readers on the same provider shape meant the same page could
+ * carry two dates depending on which path reached it, and a date is a fact the answer may state.
  */
 export function publishedDate(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  const iso = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(trimmed);
-  if (iso) return isRealDay(Number(iso[1]), Number(iso[2]), Number(iso[3])) ? trimmed : null;
-  const rfc = /^(?:[A-Za-z]{3},\s*)?(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})\s+(\d{2}):(\d{2})(?::(\d{2}))?\s*(?:[+-](\d{2}):?(\d{2})|(?:GMT|UTC|Z))$/u.exec(trimmed);
-  if (!rfc) return null;
-  const month = EN_MONTHS[rfc[2].toLowerCase()];
-  const day = Number(rfc[1]);
-  const year = Number(rfc[3]);
-  if (!month || !isRealDay(year, month, day)) return null;
-  if (Number(rfc[4]) > 23 || Number(rfc[5]) > 59 || (rfc[6] !== undefined && Number(rfc[6]) > 59)) return null;
-  if (rfc[7] !== undefined && (Number(rfc[7]) > 14 || Number(rfc[8]) > 59)) return null;
-  return `${rfc[3]}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-}
-
-const EN_MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
-
-/** A calendar date that exists: 2026-02-31 and 2026-13-45 are not dates, they are shapes. */
-function isRealDay(year: number, month: number, day: number): boolean {
-  if (!Number.isInteger(year) || month < 1 || month > 12 || day < 1) return false;
-  const probe = new Date(Date.UTC(year, month - 1, day));
-  return probe.getUTCFullYear() === year && probe.getUTCMonth() === month - 1 && probe.getUTCDate() === day;
+  return parsePublishedDate(value);
 }
 
 /** The query to send for a price: his words, and the two facts that make them a search for Egypt. */

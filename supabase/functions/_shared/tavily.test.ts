@@ -179,3 +179,28 @@ Deno.test("the tool's window argument maps to the days the news lane filters by"
   assertEquals(windowDaysForRange(null), null);
   assertEquals(windowDaysForRange("year"), null);
 });
+
+Deno.test("the search path reads a date by the same rule the price path does", async () => {
+  // One reader for both paths. Measured as a risk before it was a defect: two readers on the same provider
+  // shape would let one page carry two dates, and a date is a fact the answer may state.
+  const { parsePublishedDate } = await import("./source_date_parse.ts");
+  // A fresh Response per call: a body can be read once, and the chain retries the same provider.
+  const answer = (published: unknown) => () => Promise.resolve(new Response(JSON.stringify({
+    results: [{ title: "t", url: "https://www.theverge.com/a", content: "c", published_date: published }],
+  }), { status: 200 }));
+  const read = async (published: unknown) => {
+    const result = await runWebSearch("k", "q", null, {}, {}, answer(published) as never);
+    return result.results[0]?.published_date ?? null;
+  };
+  assertEquals(await read("2026-12-07T02:08:00Z"), "2026-12-07");
+  assertEquals(await read("Wed, 09 Dec 2026 04:45:20 GMT"), "2026-12-09");
+  assertEquals(await read("2026"), null);
+  assertEquals(await read("Dec 2026"), null);
+  assertEquals(await read("16 Dec"), null);
+  assertEquals(await read("2026-02-31"), null);
+  assertEquals(await read("2026-12-16extra"), null);
+  // And the same input gives the same answer through the price path's reader.
+  for (const value of ["2026-12-07T02:08:00Z", "Wed, 09 Dec 2026 04:45:20 GMT", "2026", "2026-02-31"]) {
+    assertEquals(await read(value), parsePublishedDate(value), `the two readers disagree on ${value}`);
+  }
+});

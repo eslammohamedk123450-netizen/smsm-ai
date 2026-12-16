@@ -13,6 +13,8 @@
 // them, the date normalisation, and the row shape the rest of the router reads. The query is the
 // model's own argument now, and so are the two facts the old plan used to derive from words: topic
 // (general or news) and time_range (day, week or month).
+import { parsePublishedDate } from "./source_date_parse.ts";
+
 type JsonRecord = Record<string, unknown>;
 
 /**
@@ -152,17 +154,16 @@ function unwrapBingLink(link: string): string {
 }
 
 /**
- * The provider answers an ISO date on some categories and an RFC-822 string on news, and the
- * digest and the freshness clause read ISO dates only. A date that arrives in the other shape is
- * a date the answer would call missing.
+ * The provider's date, read by the one reader both paths share.
+ *
+ * This used to take the first ten characters of anything that started like an ISO date and run `new Date()`
+ * on the rest, which is how "2026" became 1 January and "16 Dec" became December 2001. The price block had a
+ * second reader with its own rules, so the same page could carry two dates depending on the path. One reader
+ * now: `_shared/source_date_parse.ts`. A shape it does not know is null, and a null date means the row
+ * carries no date rather than a guessed one.
  */
 function normalizePublishedDate(value: unknown): string | null {
-  if (typeof value !== "string" || value.trim().length === 0) return null;
-  const trimmed = value.trim();
-  const iso = trimmed.match(/^(20\d{2}-\d{2}-\d{2})/);
-  if (iso) return iso[1];
-  const parsed = new Date(trimmed);
-  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString().slice(0, 10);
+  return parsePublishedDate(value);
 }
 
 /** RSS pubDate is RFC 822; the digest and the freshness clause read ISO dates. */
