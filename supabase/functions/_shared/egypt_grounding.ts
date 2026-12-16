@@ -37,6 +37,16 @@ export interface EgyptPriceHit {
   title: string;
   url: string;
   snippet: string;
+  /**
+   * The date the search says the page was published, as YYYY-MM-DD, or null when it says none.
+   *
+   * This field is the fix for a live sentence: «الدولار بكام النهاردة؟» was answered with 52.49 and then
+   * «والنهاردة الأحد 15 مارس 2026» on 16 December. Every priced line in the block carried a price, a title
+   * and a url and no date at all, so the one thing the question asked for - today - had nothing behind it,
+   * and the answer supplied a date from nowhere. A date is a fact like a price: it is on the line or it is
+   * not stated.
+   */
+  published: string | null;
 }
 
 export interface EgyptGrounding {
@@ -396,6 +406,48 @@ export function priceIn(text: string): string | null {
   return value || null;
 }
 
+/**
+ * The provider's publication date as YYYY-MM-DD, or null.
+ *
+ * Two shapes and nothing else. An exact `YYYY-MM-DD` whose calendar date is real, and one explicit RFC-822
+ * timestamp with an offset. Everything else is null, and the line then carries no date - which is the whole
+ * point: a wrong date on the line licenses the answer to state a wrong date, and the line is what makes a
+ * date sayable at all.
+ *
+ * What the reviewer measured through the first version, and why the parser is this narrow: `new Date()` on
+ * arbitrary text reads "2026" as 1 January, "Dec 2026" as 30 November, "16 Dec" as December 2001, and
+ * "March 15" as March 2001. A date it invents is worse than a date it drops, because the invented one looks
+ * like it came from the page.
+ *
+ * The RFC-822 day is the day the publisher wrote, not the UTC day it converts to: a page that says 16
+ * December is dated the 16th, and converting 00:30 +0300 back to UTC would print the 15th and make the line
+ * disagree with the page it cites. The offset is read so the shape is a real timestamp and nothing more.
+ */
+export function publishedDate(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(trimmed);
+  if (iso) return isRealDay(Number(iso[1]), Number(iso[2]), Number(iso[3])) ? trimmed : null;
+  const rfc = /^(?:[A-Za-z]{3},\s*)?(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})\s+(\d{2}):(\d{2})(?::(\d{2}))?\s*(?:[+-](\d{2}):?(\d{2})|(?:GMT|UTC|Z))$/u.exec(trimmed);
+  if (!rfc) return null;
+  const month = EN_MONTHS[rfc[2].toLowerCase()];
+  const day = Number(rfc[1]);
+  const year = Number(rfc[3]);
+  if (!month || !isRealDay(year, month, day)) return null;
+  if (Number(rfc[4]) > 23 || Number(rfc[5]) > 59 || (rfc[6] !== undefined && Number(rfc[6]) > 59)) return null;
+  if (rfc[7] !== undefined && (Number(rfc[7]) > 14 || Number(rfc[8]) > 59)) return null;
+  return `${rfc[3]}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+const EN_MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+
+/** A calendar date that exists: 2026-02-31 and 2026-13-45 are not dates, they are shapes. */
+function isRealDay(year: number, month: number, day: number): boolean {
+  if (!Number.isInteger(year) || month < 1 || month > 12 || day < 1) return false;
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  return probe.getUTCFullYear() === year && probe.getUTCMonth() === month - 1 && probe.getUTCDate() === day;
+}
+
 /** The query to send for a price: his words, and the two facts that make them a search for Egypt. */
 export function priceSearchQuery(text: string, now: Date = new Date()): string {
   const base = String(text ?? "").replace(/\s+/gu, " ").trim().slice(0, 160);
@@ -430,7 +482,9 @@ export async function egyptPriceSearch(query: string, apiKey: string, fetchImpl:
     const response = await fetchImpl(TAVILY, {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ query, search_depth: "basic", max_results: 4, country: "egypt" }),
+      // The date is asked for because the answer is asked for the date: without `include_published_date`
+      // the provider leaves it out, and a row with no date cannot date a price.
+      body: JSON.stringify({ query, search_depth: "basic", max_results: 4, country: "egypt", include_published_date: true }),
     });
     if (!response.ok) return [];
     const payload = await response.json().catch(() => null) as Record<string, any> | null;
@@ -439,6 +493,7 @@ export async function egyptPriceSearch(query: string, apiKey: string, fetchImpl:
       title: String(row.title ?? "").slice(0, 160),
       url: String(row.url ?? ""),
       snippet: String(row.content ?? "").replace(/\s+/gu, " ").slice(0, 400),
+      published: publishedDate(row.published_date),
     }))
       .filter((hit: EgyptPriceHit) => hit.url.length > 0)
       .filter((hit: EgyptPriceHit) => !NOT_A_PRICE_SOURCE.test(hit.url));
@@ -523,17 +578,17 @@ export async function buildEgyptGrounding(input: {
     if (!hits.length) return null;
     // A snippet is not a source. A line is offered to the model only when a number was found in it
     // or in the page behind it, and every such line carries the URL the number came from.
-    const priced: Array<{ title: string; url: string; price: string; kind: PriceSourceKind }> = [];
+    const priced: Array<{ title: string; url: string; price: string; kind: PriceSourceKind; published: string | null }> = [];
     for (const hit of hits.slice(0, 4)) {
       const kind = classifyPriceSource(hit.url);
       const fromSnippet = priceIn(hit.snippet);
       if (fromSnippet) {
-        priced.push({ title: hit.title, url: hit.url, price: fromSnippet, kind });
+        priced.push({ title: hit.title, url: hit.url, price: fromSnippet, kind, published: hit.published });
         continue;
       }
       const page = await readPricePage(hit.url, fetchImpl);
       const fromPage = page ? priceIn(page) : null;
-      if (fromPage) priced.push({ title: hit.title, url: hit.url, price: fromPage, kind });
+      if (fromPage) priced.push({ title: hit.title, url: hit.url, price: fromPage, kind, published: hit.published });
     }
     // The gate, and the whole point of the classification: a range is only offered when at least one
     // of the priced pages is one a person would take a price from. When every number came from an
@@ -581,10 +636,16 @@ export async function buildEgyptGrounding(input: {
       "## بيانات مصر (أسعار من بحث حي)",
       ...ordered.map((hit, index) =>
         // A row with no url never renders a trailing dash: the sources line is built from rows that
-        // have one, and a frame with nothing in it is the «()» defect in a different costume.
-        `${index + 1}. ${hit.price} جنيه — ${hit.title}${hit.url ? ` — ${hit.url}` : ""}${
+        // have one, and a frame with nothing in it is the «()» defect in a different costume. The date
+        // rides on the same line, when the search said there is one.
+        `${index + 1}. ${hit.price} جنيه — ${hit.title}${hit.url ? ` — ${hit.url}` : ""}${hit.published ? ` — ${hit.published}` : ""}${
           isPrimaryPriceSource(hit.url) ? "" : " — (مش مصدر أساسي: رقم موجود على الصفحة ومش سعر السوق)"
         }`),
+      // The date rule, and it is his own: a fact may only be stated if a source returned it, and a date is
+      // a fact like a price. A line with no date on it does not license one, and the clock is not a source:
+      // computing today's date into the sentence produces something that looks sourced and is not.
+      "أي تاريخ تكتبه لازم يكون مكتوب في نفس السطر اللي جنبه. لو السطر مفيهوش تاريخ، متقولش تاريخ خالص - لا النهاردة ولا يوم الأسبوع ولا سنة. ولو هو سأل عن النهاردة والسطر مفيهوش تاريخ، قول إن السعر ده من غير تاريخ ظاهر.",
+
       rangeRule,
       "اكتب الرقم بالمصري: «270 جنيه»، مش «270 جنيهًا». وما تكتبش «بدل 280» من غير ما تقول بدل إيه، وما تخلطش مصدرين في رقم واحد.",
     ].join("\n");
