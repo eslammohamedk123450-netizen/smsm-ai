@@ -706,7 +706,10 @@ Deno.test("the persona stays inside its measured size, and a growth fails with t
   // This is the floor now, and it is the same floor on both paths because both prompts interpolate
   // `SOLINA_CHARACTER`. Anything further has to come out of behaviour, not out of padding: if this
   // limit moves, the number in this message moves with it, on purpose, in a commit someone can read.
-  const limit = 2133;
+  // Moved on 16 Dec from 2,133 to 2220: the two persona sentences were rewritten on main's approval,
+  // so that the knowledge carve-out lives in one place (line 28) and the memory clause only narrows what
+  // the memory is about. That is a change to his persona, made by him, and the number moves with it.
+  const limit = 2220;
   assert(
     chars <= limit,
     `the persona grew to ${chars} characters, over its ${limit} limit. Every message pays for it: compress, do not add.`,
