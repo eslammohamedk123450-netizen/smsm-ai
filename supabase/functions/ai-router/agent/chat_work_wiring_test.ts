@@ -2,7 +2,7 @@
 //
 // Every rule below is one line of the router or of a worker, and each one is load-bearing: without it
 // the module compiles, its own tests pass, and the person still waits for the work or reads a fence
-// and a raw JSON body. This is the same guard shape as plain_chat_test.ts: the source is the thing
+// and a raw JSON body. This is the same guard shape the plain-chat test used: the source is the thing
 // that has to hold, because the alternative is a test that mocks the router it is testing.
 
 function check(condition: unknown, message: string): asserts condition {
@@ -59,7 +59,14 @@ Deno.test("the work is opened after the reply, never before, and never as words"
 Deno.test("the handed-off turn runs the agent path, and only with the queue's own proof", async () => {
   const index = await read("../index.ts");
   check(index.includes('req.headers.get("x-suly-chat-work-key") === serviceRoleKey'), "the work route has no proof");
-  check(index.includes('const executionMode: ExecutionMode = chatWorkCall ? "agent"'), "a work turn is forced back to plain chat");
+  // 16 Dec: the plain-chat path is gone, so a work turn cannot be forced back onto it even by
+  // accident - every public turn runs the agent path. The invariant is kept in its stronger form:
+  // the public arm of the mode is the constant, and only an internal brain call consults a resolver.
+  check(
+    index.includes('const executionMode: ExecutionMode = internalBrainCall ? resolveRequestExecutionMode({'),
+    "the public execution mode is decided by something other than the constant",
+  );
+  check(index.includes('}) : "agent";'), "a public turn can still be routed to plain chat");
   check(index.includes("if (!basicChatOnly || !chatWorkEnabled()) return;"), "the handoff can run on the agent path, or ignores its switch");
   check(index.includes("chatWorkEnabled() ? workBlockInstruction() : \"\""), "the instruction ignores the kill switch");
 });
