@@ -7,6 +7,7 @@ import {
   acceptEgyptianRepair,
   normalizeEgyptianWording,
   egyptianLetterSlips,
+  EMPTY_ANSWER_SENTENCE,
   EGYPTIAN_PERSONA_LAYER,
   EGYPTIAN_PERSONA_MARKER,
   hasEgyptianPersona,
@@ -348,6 +349,10 @@ Deno.test("«سيدي الفاضل» is an address, «سيدي جابر» is a d
   assert(!detectEgyptianDrift("سيدي الفاضل، وصلنا طلبك.").ok, "«سيدي الفاضل» passed");
   assert(!detectEgyptianDrift("سيدي المحترم، شكراً لرسالتك.").ok, "«سيدي المحترم» passed");
   assert(detectEgyptianDrift("سكنت في سيدي جابر سنتين.").ok, "the district was flagged");
+  // The review: the remover cut «أهلاً سيدي المحترم، شكراً لرسالتك» and the detector passed it, because
+  // «سيدي» was preceded by a word and a space rather than by the start of the sentence. The title is
+  // what tells the address from the district, not the character in front of it.
+  assert(!detectEgyptianDrift("أهلاً سيدي المحترم، شكراً لرسالتك.").ok, "the address after a word passed");
 });
 
 Deno.test("what a person wrote inside «» is not her address", () => {
@@ -372,6 +377,32 @@ Deno.test("a reply with a quotation, a code block and a link comes out whole", (
   assertEquals(guardChatAnswer(link), link, "the link was touched");
   // And the address outside them still goes.
   assertEquals(guardChatAnswer("تمام يا فندم، وصلني طلبك."), "تمام، وصلني طلبك.");
-  assertEquals(guardChatAnswer("تحت أمرك في أي وقت."), ".");
+  assertEquals(guardChatAnswer("تحت أمرك في أي وقت."), EMPTY_ANSWER_SENTENCE, "the period was served as the reply");
   assertEquals(guardChatAnswer("أهلاً سيدي الفاضل، وصلني طلبك."), "أهلاً، وصلني طلبك.");
+});
+
+Deno.test("the cleanup after a deletion keeps the line and the span", () => {
+  // The mutation log said this test saw the global space collapse, and it did not: the case it used had
+  // no address in it, so nothing was deleted and the cleanup never ran. This one deletes and keeps a
+  // code block in the same reply. Review, 16 Dec.
+  const withCode = "تمام يا فندم، شوف:\n\n    const x = 1;\n    const y = 2;";
+  assertEquals(
+    guardChatAnswer(withCode),
+    "تمام، شوف:\n\n    const x = 1;\n    const y = 2;",
+    "the code block lost its indentation after a deletion",
+  );
+  // The quotation keeps its own spacing: the space before the period inside «» is his, not a leftover
+  // from the deletion outside it.
+  assertEquals(guardChatAnswer("قال: «كذا .» وتحت أمرك في أي وقت."), "قال: «كذا .».", "the space inside the quotation was tidied");
+  // Outside the spans the leftover is cleaned.
+  assertEquals(guardChatAnswer("تمام يا فندم،  شوف كذا"), "تمام، شوف كذا", "the doubled space the deletion left is still there");
+});
+
+Deno.test("a reply that was only an address is a sentence, not a period", () => {
+  // guardChatAnswer("تحت أمرك.") came back as «.», and the chat route replaces an empty answer only, so
+  // the period was served as the reply. Review, 16 Dec.
+  assertEquals(guardChatAnswer("تحت أمرك."), EMPTY_ANSWER_SENTENCE, "a bare closing left a period");
+  assertEquals(guardChatAnswer("حضراتك؟"), EMPTY_ANSWER_SENTENCE, "a bare address left punctuation");
+  // What is not empty is untouched.
+  assertEquals(guardChatAnswer("تمام يا فندم."), "تمام.", "a real sentence was replaced");
 });

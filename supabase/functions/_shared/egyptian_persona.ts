@@ -149,7 +149,11 @@ const HONORIFIC_MARKERS: ReadonlyArray<[string, RegExp]> = [
   ["يا سيدي", /يا\s+سيدي(?![\p{L}])/u],
   // «سيدي الفاضل» and «سيدي المحترم» carry no «يا» and are the same address. «سيدي جابر» is a district
   // and keeps its name: the vocative here is followed by a title, a comma or the end of a sentence.
-  ["سيدي الفاضل", /(?:^|[.!؟\n،]\s*)سيدي\s+(?:الفاضل|المحترم|العزيز)|(?:^|[.!؟\n]\s*)سيدي\s*،/u],
+  // The whitespace in the leading class: the review found the remover cutting «أهلاً سيدي المحترم،
+  // شكراً لرسالتك» while the detector passed it, because «سيدي» was preceded by a word and a space,
+  // not by the start of the sentence. The title is what separates the address from the district, not
+  // the character before it.
+  ["سيدي الفاضل", /(?:^|[\s.!؟\n،])سيدي\s+(?:الفاضل|المحترم|العزيز)|(?:^|[\s.!؟\n،])سيدي\s*،/u],
   // The opening only: «أوضتك منورة النهاردة» and «البيت منوّر بيك» are the adjective, and the prompt
   // forbids opening a reply with it. Review, 16 Dec.
   ["منوّر", /^(?:يا\s+)?منوّ?ر(?:[\s،.!؟]|$)/u],
@@ -442,6 +446,42 @@ const WORDING_FIXES: ReadonlyArray<[RegExp, string]> = [
   [/سباح النور/gu, "صباح النور"],
 ];
 
+/**
+ * What a deletion leaves behind, on her words only.
+ *
+ * The deletion already skipped the spans; the cleanup that follows it did not, so «قال: «كذا .»» lost the
+ * space inside the quotation on its way out. The review, 16 Dec: the same splitter in both places, or the
+ * span is protected from the rule and not from the tidying. A line's leading spaces are a code block, not a
+ * doubled space, so only the piece that really opens a line keeps its indent.
+ */
+function tidyAfterRemoval(text: string): string {
+  const { segments, protectedFlags } = splitProtectedSpans(text);
+  let atLineStart = true;
+  const cleaned = segments.map((segment, index) => {
+    if (protectedFlags[index]) {
+      atLineStart = segment.endsWith("\n");
+      return segment;
+    }
+    const lines = segment.split("\n").map((line, lineIndex) => {
+      // Every line of a piece opens a line; only the first line of a piece can start mid-line, when a
+      // quotation or a link sits in front of it, and a doubled space there is a leftover from the
+      // deletion rather than an indent.
+      const opensLine = lineIndex > 0 || atLineStart;
+      const lead = opensLine ? (/^[ \t]*/u.exec(line)?.[0] ?? "") : "";
+      return lead + line.slice(lead.length).replace(/[ \t]{2,}/gu, " ");
+    });
+    atLineStart = segment.endsWith("\n");
+    return lines
+      .join("\n")
+      // A doubled connector reads worse than the formal one it replaced.
+      .replace(/وفي نفس الوقت وفي نفس الوقت/gu, "وفي نفس الوقت")
+      .replace(/([.!?؟\n])\s*،\s*/gu, "$1 ")
+      // Spaces only: a newline before a period is not a leftover from deleting an address.
+      .replace(/[ \t]+([.!?؟])/gu, "$1");
+  });
+  return cleaned.join("").trim();
+}
+
 export function normalizeEgyptianWording(text: string): string {
   const original = String(text ?? "");
   // The same spans the detector skips: a quotation, a code sample and a link are the person's own
@@ -459,23 +499,11 @@ export function normalizeEgyptianWording(text: string): string {
     }
     return piece;
   });
-  let out = rewritten.join("");
+  const out = rewritten.join("");
+  // Nothing was deleted, so there is no leftover to clean: the pass used to run on every reply, and
+  // «    const x = 1» lost its indentation on both paths for a rule about addresses.
   if (!removedAny) return out;
-  // A doubled connector reads worse than the formal one it replaced.
-  out = out.replace(/وفي نفس الوقت وفي نفس الوقت/gu, "وفي نفس الوقت");
-  // What deleting an address leaves behind, and nothing else. This runs only when something was
-  // actually removed: it used to run on every reply, so «const x = 1» lost its indentation on both
-  // paths. Spaces at the start of a line are never touched - that is a code block, not a sentence.
-  return out
-    .split("\n")
-    .map((line) => {
-      const lead = /^[ \t]*/u.exec(line)?.[0] ?? "";
-      return lead + line.slice(lead.length).replace(/[ \t]{2,}/gu, " ");
-    })
-    .join("\n")
-    .replace(/([.!?؟\n])\s*،\s*/gu, "$1 ")
-    .replace(/\s+([.!?؟])/gu, "$1")
-    .trim();
+  return tidyAfterRemoval(out);
 }
 
 /**
@@ -575,7 +603,12 @@ export function demoteNumberingForSimpleAnswer(text: string): string {
 export function guardChatAnswer(text: string): string {
   const stripped = stripInternalDirectives(text);
   if (!stripped) return stripped;
-  return demoteNumberingForSimpleAnswer(normalizeEgyptianWording(stripped));
+  const normalized = demoteNumberingForSimpleAnswer(normalizeEgyptianWording(stripped));
+  // What deleting an address leaves can be a bare period: «تحت أمرك.» came back as «.», and the chat
+  // route only replaces an empty answer, so the person was served the period. A reply with no letter
+  // and no digit in it is not a reply, whatever punctuation survived it. Review, 16 Dec.
+  if (!/[\p{L}\p{N}]/u.test(normalized)) return EMPTY_ANSWER_SENTENCE;
+  return normalized;
 }
 
 /** What a person reads when the model returned nothing usable. Never an empty bubble. */
