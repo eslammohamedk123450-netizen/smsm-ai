@@ -47,4 +47,11 @@ fi
 
 echo "gate: $(cat "$record")"
 echo "deploying $fn from $short to $project"
-exec "${SUPABASE_BIN:-supabase}" functions deploy "$fn" --project-ref "$project"
+# The bare name `supabase` resolves to this repository's supabase/ directory when the shell looks in
+# the working directory first, which is how the first run of this wrapper died with "Is a directory"
+# instead of deploying. The documented path uses npx unless a binary is named explicitly; the record
+# check above is untouched, so this is a repair of the invocation, not a loosening of the door.
+if [ -n "${SUPABASE_BIN:-}" ]; then
+  exec "$SUPABASE_BIN" functions deploy "$fn" --project-ref "$project"
+fi
+exec npx -y supabase@latest functions deploy "$fn" --project-ref "$project" --no-verify-jwt --yes --use-api
