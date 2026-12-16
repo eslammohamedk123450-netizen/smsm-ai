@@ -49,7 +49,6 @@ import {
 } from "../_shared/direct_loop.ts";
 import { directLoopTools, searchKeyResolver, workOpenTool } from "../_shared/direct_loop_tools.ts";
 import { directSurfaceGaps } from "../_shared/direct_surface.ts";
-import { REMINDER_NOT_SET_SENTENCE, reminderClaimWithoutStep } from "../_shared/reminder_claim.ts";
 import { writeMemoryThenPersist } from "../_shared/memory_write_order.ts";
 import { documentsDeliveryTool } from "../_shared/documents_delivery.ts";
 import {
@@ -924,6 +923,30 @@ async function noteDecline(
  * Neither write may take the answer away from him: a failure here is recorded as an attempt row of its
  * own, so a turn that could not write its row is still visible.
  */
+/**
+ * The one sentence about work that leaves this path, and it is code's.
+ *
+ * A sentence that promises work may not exist before the row that backs it. Until 16 Dec that was
+ * enforced only for reminders, by matching her words - and a decision based on matching words is
+ * fragile and out of bounds by the owner's rule. So the rule is structural: she does not narrate work
+ * at all, and the only sentence about work is this one, appended by code when the turn wrote a row.
+ * No row, no sentence; nothing to match and nothing to be fooled by two words.
+ */
+export function workSentenceFor(steps: readonly { tool: string; status: string }[]): string | null {
+  const done = steps.filter((step) => step.status === "ok");
+  if (done.length === 0) return null;
+  if (done.some((step) => step.tool === "task.create")) return "التذكير اتسجل عندي.";
+  if (done.some((step) => step.tool === "web.search")) return "البحث ده اللي وصلني دلوقتي.";
+  return null;
+}
+
+/**
+ * The rule that goes with the composer: she answers, she does not narrate. A sentence about work is
+ * written by code, from a row, and only after the row exists.
+ */
+export const NO_WORK_NARRATION =
+  "ممنوع تقولي إنك بتدوري أو إنك هتعملي حاجة أو إن الشغل بدأ. ردك هو النتيجة بس. لو الشغل بدأ فعلاً، الكود هو اللي هيقوله.";
+
 type TurnOutcome = "answered" | "empty" | "error" | "declined";
 
 async function beginTurnRow(rest: RestContext, input: AgentInput): Promise<number | null> {
@@ -1228,15 +1251,10 @@ async function askMinimalChatTurn(
   const body = reading
     ? buildLinkChatBody(input, reading, memoryBlockForReply, workInstruction, digest)
     : buildMinimalChatBody(input, memoryBlockForReply, workInstruction, fileWorkOpened ? "silent" : "offer", digest);
-  // The job is already open, so she is told to say it started: a second message is coming, and no
-  // time is promised for it.
-  if (offerAccepted || fileWorkOpened) {
-    body.messages.push({
-      role: "user",
-      content:
-        "[بدأ الملخص في الخلفية، وهيوصلك في رسالة تانية لوحده. قوللي له إنه بدأ وإن الرسالة جاية، من غير ما تحدد وقت.]",
-    });
-  } else if (input.media?.kind === "document") {
+  // She is no longer told to announce that a job started. Until 16 Dec that instruction was how a
+  // promise with no row got out: the sentence was hers and the row was whatever the queue did after.
+  // The announcement is code's now - see workSentenceFor - and it exists only when a row exists.
+  if (input.media?.kind === "document") {
     // No instruction came with the file, so this is the one case that gets an offer: what it is, and
     // whether he wants it summarised or studied.
     body.messages.push({
@@ -1522,7 +1540,7 @@ async function askMinimalChatTurn(
         // turn. The plain reply above is untouched - his chat answers exactly as it did.
         systemPrompt: `${String(body.messages[0]?.content ?? MINIMAL_CHAT_PERSONA)}\n\n${
           currentDateLine(new Date(deps.now?.() ?? Date.now()), deps.timezone)
-        }`,
+        }\n\n${NO_WORK_NARRATION}`,
         context: {
           userId: input.userId,
           conversationId: input.conversationId,
@@ -1574,28 +1592,16 @@ async function askMinimalChatTurn(
       }).catch(() => {});
       return { kind: "failed", reason: loop.reason ?? "loop_failed", status: "empty" };
     }
-    // A reply that says a reminder was set, on a turn where task.create never ran, is the worst
-    // sentence she can say: he stops waiting for something that was never queued. Measured on
-    // 16 Dec - «هعملك تذكير تشرب مياه بعد دقيقتين» and «حاضر، هنبّهك تروح تنام بعد ١٥ دقيقة» both
-    // went out with zero steps. The guard is narrow: it fires on an assertion and only when the step
-    // is missing, so a mention, a denial, an offer or his own words echoed back all pass untouched.
-    const claimedReminder = reminderClaimWithoutStep(loop.text, loop.steps);
-    if (claimedReminder) {
-      await recordAttempt(
-        rest,
-        input,
-        "error",
-        loop.turnMs,
-        "reminder_without_step",
-        "the reply promised a reminder and no task.create step ran",
-        { model: first.model, modelId: first.id },
-        { providerId: first.providerId },
-      ).catch(() => {});
-    }
+    // The word-matching reminder guard lived here until 16 Dec: it fired on a reminder-shaped claim
+    // and replaced the sentence. It is gone, because it decided from her words, and the benchmark's
+    // own phrasing walked straight past it. What replaces it is structural: the prompt forbids her to
+    // narrate work, and the only sentence about work is appended below from the steps that ran.
     const emptyAnswer = loop.text.trim().length === 0;
-    const spoken = claimedReminder
-      ? REMINDER_NOT_SET_SENTENCE
-      : loop.text.trim() || MINIMAL_CHAT_FAILURE_SENTENCE;
+    const spoken = loop.text.trim() || MINIMAL_CHAT_FAILURE_SENTENCE;
+    // The row first, the sentence second: workSentenceFor returns nothing when no step succeeded, so a
+    // promise cannot exist without a row behind it.
+    const workLine = workSentenceFor(loop.steps);
+    const delivered = workLine ? `${spoken}\n\n${workLine}` : spoken;
     // An empty answer is not a success. Until 16 Dec this row was written as "success" before the
     // sentence was even chosen, so a third of the direct path's turns failed while its own record said
     // they had succeeded - and the only trace was a sentence that never reached the table. The status
@@ -1615,13 +1621,13 @@ async function askMinimalChatTurn(
     // for again, not what he cannot. A memory write that fails is recorded on the turn instead of
     // vanishing, so the rows say a reply went out that kept nothing.
     const kept = await writeMemoryThenPersist(
-      async () => writeMemoryForTurn(spoken, await judgementModel()),
+      async () => writeMemoryForTurn(delivered, await judgementModel()),
       (delivered) =>
         persistTurn(rest, input, delivered, loop.turnMs, pageMeta, {
           promptTokens: loop.promptTokens,
           completionTokens: loop.completionTokens,
         }),
-      spoken,
+      delivered,
     );
     if (!kept.memoryWritten) {
       await recordAttempt(rest, input, "error", loop.turnMs, "memory_write_failed", "the turn answered and its memory write failed")

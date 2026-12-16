@@ -9,6 +9,7 @@ import {
   MINIMAL_CHAT_PERSONA,
   MINIMAL_CHAT_FAILURE_SENTENCE,
   MINIMAL_CHAT_MODEL_ID,
+  workSentenceFor,
   MINIMAL_CHAT_TIMEOUT_MS,
   TURN_CLASSIFIER_SYSTEM,
 } from "./minimal_chat.ts";
@@ -523,6 +524,27 @@ Deno.test("a row that cannot be written does not take the answer away, and is re
   assert(failure.length > 0, "a turn whose row could not be written must say so somewhere");
 });
 
+
+// The composer: the only sentence about work, and it exists only when the row does. A test that only
+// checked the present case would pass on the old code, where the sentence was hers and the row was
+// whatever happened next.
+Deno.test("no row, no sentence about work - and a row, a sentence", () => {
+  // Nothing ran: she says nothing about work. This is the case that produced «أنا هدور لك» with
+  // nothing behind it.
+  assertEquals(workSentenceFor([]), null);
+  // A step that FAILED is not a row that says work was done.
+  assertEquals(workSentenceFor([{ tool: "web.search", status: "error" }]), null);
+  assertEquals(workSentenceFor([{ tool: "gmail.read", status: "ok" }]), null, "a read is not announced");
+  // A reminder row exists, so the sentence may exist - and it is the code's, not hers.
+  assertEquals(workSentenceFor([{ tool: "task.create", status: "ok" }]), "التذكير اتسجل عندي.");
+  // A search ran, so the sentence about the search may exist.
+  assertEquals(workSentenceFor([{ tool: "web.search", status: "ok" }]), "البحث ده اللي وصلني دلوقتي.");
+  // A failed search beside a successful reminder: the reminder is the row that exists.
+  assertEquals(
+    workSentenceFor([{ tool: "web.search", status: "error" }, { tool: "task.create", status: "ok" }]),
+    "التذكير اتسجل عندي.",
+  );
+});
 Deno.test("a reply that is only a block is not delivered and opens nothing", async () => {
   const calls: string[] = [];
   const { door, orders } = doorRecorder();
