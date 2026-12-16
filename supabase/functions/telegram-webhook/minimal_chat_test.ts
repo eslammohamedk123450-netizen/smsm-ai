@@ -10,8 +10,7 @@ import {
   MINIMAL_CHAT_FAILURE_SENTENCE,
   MINIMAL_CHAT_MODEL_ID,
   workSentenceFor,
-  NO_WORK_NARRATION,
-  NO_SOURCE_NO_CITATION,
+  sourcesLineFor,
   MINIMAL_CHAT_TIMEOUT_MS,
   TURN_CLASSIFIER_SYSTEM,
 } from "./minimal_chat.ts";
@@ -419,8 +418,11 @@ Deno.test("one system message, and the order inside it is persona, memory, work 
   // which is the point of putting them in the one builder both paths use.
   const plain = String(buildMinimalChatBody(input()).messages[0].content);
   assert(plain.startsWith(MINIMAL_CHAT_PERSONA));
-  assertEquals(plain.split(NO_WORK_NARRATION).length - 1, 1, "the narration rule must be there exactly once");
-  assertEquals(plain.split(NO_SOURCE_NO_CITATION).length - 1, 1, "the citation rule must be there exactly once");
+  // No instruction about sources or narration rides in the system message any more: the rules were
+  // deleted rather than replaced, and the sources line is code's. This asserts the absence, because
+  // the failure mode was a sentence coming back.
+  assert(!plain.includes("بمصدره في نفس الجملة"), "the citation instruction is back in the persona");
+  assert(!plain.includes("هتعمله"), "the instruction to promise is back");
 });
 
 Deno.test("a reply that hands off work: he reads her words, and the order is opened once, after they are stored", async () => {
@@ -568,6 +570,20 @@ Deno.test("no row, no sentence about work - and a row, a sentence", () => {
     "التذكير اتسجل عندي.",
   );
 });
+
+Deno.test("the sources line is written from rows, and renders nothing when there are none", () => {
+  assertEquals(sourcesLineFor([]), null, "no rows, no line");
+  assertEquals(sourcesLineFor([{ url: "  " }]), null, "a row with no url is not a source");
+  const line = sourcesLineFor([
+    { url: "https://www.youm7.com/x", title: "اليوم السابع", published: "2026-12-16" },
+    { url: "https://example.com/y" },
+    { url: "" },
+  ]);
+  assertEquals(
+    line,
+    "المصادر:\n- اليوم السابع — https://www.youm7.com/x (2026-12-16)\n- https://example.com/y",
+  );
+});
 Deno.test("a reply that is only a block is not delivered and opens nothing", async () => {
   const calls: string[] = [];
   const { door, orders } = doorRecorder();
@@ -701,9 +717,6 @@ Deno.test("the persona stays inside its measured size, and a growth fails with t
     "اللي بتكلميه راجل",
     "بتتكلمي عن نفسك بالمؤنث",
     "مش بتقولي إنك خلصت",
-    // The character is one shared constant now, so this is the router's wording of the same law:
-    // every number carries its source in the same sentence.
-    "بمصدره في نفس الجملة",
     // Same law, the router's conjugation now that both prompts share one text: what returns or
     // costs waits for his word first.
     "بتستني كلمته الأول",

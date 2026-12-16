@@ -185,7 +185,6 @@ Deno.test("the layer is a character: five stances and four laws, and nothing els
 
   const laws: Array<[string, string]> = [
     ["no claim before it is done", "قبل ما تخلص"],
-    ["no number without a source", "بمصدره"],
     ["irreversible waits for his word", "بتستني كلمته"],
     ["memory is written", "مكتوب في ذاكرة الحساب"],
   ];

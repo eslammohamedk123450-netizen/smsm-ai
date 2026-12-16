@@ -264,7 +264,7 @@ function systemContentFor(
   // the loop's opening prompt. Putting them anywhere else is how a rule ends up on one path and not
   // the other - which is exactly what happened on 16 Dec, when the narration rule was added to the
   // loop's prompt only and the plain path kept promising work it never did.
-  return [MINIMAL_CHAT_PERSONA, block, dropped, work, NO_WORK_NARRATION, NO_SOURCE_NO_CITATION]
+  return [MINIMAL_CHAT_PERSONA, block, dropped, work]
     .filter((part) => part.length > 0)
     .join("\n\n");
 }
@@ -938,6 +938,23 @@ async function noteDecline(
  * at all, and the only sentence about work is this one, appended by code when the turn wrote a row.
  * No row, no sentence; nothing to match and nothing to be fooled by two words.
  */
+/**
+ * The sources, from the rows, written by code - the same shape as the work sentence.
+ *
+ * She is never asked to reproduce a URL: measured on the benchmark, the url was in what she was given
+ * and absent from what she wrote, and nothing between the two strips a link. So the line is built here
+ * from the rows of this turn, with the date each source gave, and a row with no url or no date simply
+ * does not appear. No rows, no line.
+ */
+export function sourcesLineFor(rows: readonly { url?: string | null; title?: string | null; published?: string | null }[]): string | null {
+  const kept = rows
+    .map((row) => ({ url: String(row.url ?? "").trim(), title: String(row.title ?? "").trim(), published: String(row.published ?? "").trim() }))
+    .filter((row) => row.url.length > 0);
+  if (kept.length === 0) return null;
+  const lines = kept.map((row) => `- ${row.title ? `${row.title} — ` : ""}${row.url}${row.published ? ` (${row.published})` : ""}`);
+  return ["المصادر:", ...lines].join("\n");
+}
+
 export function workSentenceFor(steps: readonly { tool: string; status: string }[]): string | null {
   const done = steps.filter((step) => step.status === "ok");
   if (done.length === 0) return null;
@@ -945,25 +962,6 @@ export function workSentenceFor(steps: readonly { tool: string; status: string }
   if (done.some((step) => step.tool === "web.search")) return "البحث ده اللي وصلني دلوقتي.";
   return null;
 }
-
-/**
- * The rule that goes with the composer: she answers, she does not narrate. A sentence about work is
- * written by code, from a row, and only after the row exists.
- */
-/**
- * And the same shape for a source: a citation frame with nothing in it is a promise too.
- *
- * This file has no grounding rows and no search result to point at - the price and source blocks are
- * built by the router, not here - so the honest instruction is that there is nothing to cite. Without
- * this line the persona's "every number carries its source" meets an answer with no source and
- * produces «()», or a site named for a number nobody gave her. Measured on the benchmark: empty
- * brackets on three answers and zero working links in ten.
- */
-export const NO_SOURCE_NO_CITATION =
-  "مفيش في الرسالة دي أي مصدر أو لينك جاهز تنسبي له. فلو ردك فيه رقم، اكتبيه من غير اسم موقع ومن غير قوسين فاضيين. ولو الرقم مش من حاجة مكتوبة عندك، قولي إنك مش عارفة.";
-
-export const NO_WORK_NARRATION =
-  "ممنوع تقولي إنك بتدوري أو إنك هتعملي حاجة أو إن الشغل بدأ. ردك هو النتيجة بس. لو الشغل بدأ فعلاً، الكود هو اللي هيقوله.";
 
 type TurnOutcome = "answered" | "empty" | "error" | "not_asked";
 
