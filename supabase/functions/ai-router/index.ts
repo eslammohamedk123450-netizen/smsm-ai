@@ -3207,6 +3207,16 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
       if (typeof tavilySecret === "string") tavilyKey = tavilySecret;
     }
     egyptGrounding = await buildEgyptGrounding({ text: latestUserMessage, tavilyKey }).catch(() => null);
+    // The source classes a price block refused, in the log and never in her mouth: a thin source list is
+    // widened from this line, and the sentence he reads stays one clause long.
+    if (egyptGrounding?.rejected?.length) {
+      console.log(JSON.stringify({
+        fn: "ai-router",
+        event: "price_source_rejected",
+        request_id: billingTaskId,
+        rejected: egyptGrounding.rejected.slice(0, 8),
+      }));
+    }
   }
   // Which apps this account has connected, as a fact in the prompt rather than a tool call the
   // turn may never make. The failure this prevents: a person connects Gmail, asks about his mail,
@@ -5985,6 +5995,27 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         content = WITHHELD_TEXT;
       }
     }
+    // A price answer's number and its link are one sentence. The block gives every line a URL and says
+    // every number must carry it, and the live reply printed the number with no link (16 Dec): a prompt
+    // rule is what already failed, so this is a check on the composed sentence. A price figure with no
+    // link on its line takes the link of the source line its number came from; a price figure that
+    // appears in no source line loses its sentence, because there is no page behind it to point at.
+    if (
+      loopResult.status === "completed" && egyptGrounding?.kind === "price" && withheldBy === null &&
+      !agentCancellationObserved && !(await checkAgentCancellation())
+    ) {
+      const linked = ensureFiguresCarryTheirLink(content, egyptGrounding.figures ?? []);
+      if (linked.rewritten > 0 || linked.dropped > 0) {
+        const after = linked.emptied ? PRICE_NO_LINKED_SOURCE_SENTENCE : linked.text;
+        await recordAnswerGate(
+          "price_figure_link",
+          content,
+          after,
+          `rewritten=${linked.rewritten} dropped=${linked.dropped} offered=${(egyptGrounding.figures ?? []).length}`,
+        );
+        content = after;
+      }
+    }
     if (loopResult.status === "completed" && withheldBy === null && !agentCancellationObserved) {
       const newest = answerFreshnessDate(content, evidenceRows(), freshnessNewest());
       if (newest && daysBetween(newest.date, todayInCairo()) > 0) {
@@ -7465,6 +7496,7 @@ import { buildEvidenceDigest } from "./agent/evidence_digest.ts";
 import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from "./agent/workspace_lifecycle.ts";
 import { answerFreshnessDate, liveFactNewestEvidence, newestSubjectFigure } from "./agent/live_retry.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
+import { ensureFiguresCarryTheirLink, PRICE_NO_LINKED_SOURCE_SENTENCE } from "../_shared/price_answer.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { boundedReviewerEvidence, boundEvidenceResult, evidenceIssues, evidenceRecord, honestyNotes, SINGLE_READ_CHAR_LIMIT } from "./agent/evidence_state.ts";
 import { parseReviewerVerdict } from "./agent/review_verdict.ts";

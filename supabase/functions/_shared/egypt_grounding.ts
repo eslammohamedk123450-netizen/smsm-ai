@@ -43,6 +43,21 @@ export interface EgyptGrounding {
   block: string;
   sources: string[];
   kind: "prayer" | "price" | "place";
+  /**
+   * The prices the block offers, each with the page it came from.
+   *
+   * The block is prose the model reads; this is the same list as data, so the answer's sentence can be
+   * held against it after the model has written it. A figure the answer states that is not one of these
+   * values came from nowhere, and the guard in price_answer.ts drops the sentence instead of shipping a
+   * number with no page behind it.
+   */
+  figures?: Array<{ value: string; url: string }>;
+  /**
+   * The pages that carried a number and were not offered as a price, with the class each was refused
+   * under. The person never hears these classes; the log line does, so a source list that is too thin
+   * can be widened from evidence instead of from memory.
+   */
+  rejected?: Array<{ url: string; kind: PriceSourceKind }>;
 }
 
 // Names only, no coordinates: a coordinate typed from memory is exactly the kind
@@ -275,6 +290,91 @@ export async function egyptPrayerTimes(
 /** Price snippets from Egyptian sources, through the search key the platform already holds. */
 /** Videos and social posts are not a price source: a cooking channel or a reel is not the market. */
 const NOT_A_PRICE_SOURCE = /youtube\.com|youtu\.be|tiktok\.com|facebook\.com|instagram\.com|twitter\.com|x\.com/u;
+/**
+ * What kind of page a priced hit is: would a person take a price from it?
+ *
+ * Measured on the live build, 16 Dec: «بكام الآيفون 17 في مصر النهاردة؟» came back as
+ * «الأسعار بتختلف بين المصادر: من 45,000 جنيه (aboutmsr) لحد 52,000 جنيه (alibaba)». aboutmsr is a
+ * price aggregator and alibaba is a marketplace. Neither publishes a price, and both arrived in the
+ * same list as anything real, because the only filter here was a social-and-video regex. The
+ * instruction that fires on a difference between two numbers then wrote the sentence, so the defect
+ * was the condition, not the wording.
+ *
+ * The judgement is deliberately negative. Only the kinds a person would refuse are named; a host
+ * nobody has classified stays `unknown` and is treated as an ordinary page. That is what keeps a
+ * shop's own page, a manufacturer's page and an outlet's article usable without this file pretending
+ * to know every site in Egypt. The lists grow from measurement, one entry per answer that quoted a
+ * page a person would not accept, and never from guessing at domains.
+ */
+export type PriceSourceKind = "news" | "official" | "aggregator" | "marketplace" | "social" | "unknown";
+
+/** A host, without the www and in lower case, or "" when the url is not one. */
+function hostOf(url: string): string {
+  try {
+    return new URL(String(url ?? "")).host.replace(/^www\./u, "").toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+/** An entry ending in a dot matches every TLD: `amazon.` is amazon.eg and amazon.com both. */
+function hostIn(host: string, entries: readonly string[]): boolean {
+  return entries.some((entry) => entry.endsWith(".")
+    ? host.startsWith(entry) || host.includes(`.${entry}`)
+    : host === entry || host.endsWith(`.${entry}`));
+}
+
+const SOCIAL_HOSTS: readonly string[] = [
+  "youtube.com", "youtu.be", "tiktok.com", "facebook.com", "fb.com", "instagram.com",
+  "twitter.com", "x.com", "threads.net", "t.me", "telegram.me", "reddit.com", "pinterest.com",
+  "linkedin.com",
+];
+/** A platform that hosts other people's listings is not the seller, and its price is not the price. */
+const MARKETPLACE_HOSTS: readonly string[] = [
+  "alibaba.com", "aliexpress.", "amazon.", "ebay.", "jumia.", "noon.", "olx.", "dubizzle.",
+  "opensooq.", "souq.com", "etsy.com", "carousell.",
+];
+/** A page that collects other pages' prices and publishes none of its own. */
+const AGGREGATOR_HOSTS: readonly string[] = [
+  "aboutmsr.com", "yaoota.com", "pricena.", "priceza.", "pricemania.",
+];
+/** Government, regulators and institutions: a page that states a price as a matter of record. */
+const OFFICIAL_HOSTS: readonly string[] = [
+  "cbe.org.eg", "capmas.gov.eg", "gov.eg", "presidency.eg", "who.int", "worldbank.org", "imf.org",
+  "un.org", "europa.eu", "oecd.org",
+];
+/** Outlets whose article a person would accept as the report of a price. */
+const NEWS_HOSTS: readonly string[] = [
+  "youm7.com", "masrawy.com", "elbalad.news", "ahram.org.eg", "almasryalyoum.com",
+  "shorouknews.com", "alwafd.news", "dostor.org", "mobtada.com", "masr360.com",
+  "alborsanews.com", "amwalalghad.com", "enterprise.press", "aitnews.com", "reuters.com",
+  "apnews.com", "bbc.com", "bbc.co.uk", "aljazeera.net", "cnn.com", "skynewsarabia.com",
+  "theverge.com", "techcrunch.com", "bloomberg.com",
+];
+
+/** What kind of page this is, for the question "would a person take a price from it?". */
+export function classifyPriceSource(url: string): PriceSourceKind {
+  const host = hostOf(url);
+  if (!host) return "unknown";
+  if (hostIn(host, SOCIAL_HOSTS)) return "social";
+  if (hostIn(host, MARKETPLACE_HOSTS)) return "marketplace";
+  if (hostIn(host, AGGREGATOR_HOSTS)) return "aggregator";
+  if (/\.gov(?:\.[a-z]{2})?$/u.test(host) || hostIn(host, OFFICIAL_HOSTS)) return "official";
+  if (hostIn(host, NEWS_HOSTS)) return "news";
+  return "unknown";
+}
+
+/**
+ * A page a price may be quoted from: an outlet, an official page, or an ordinary page nobody refused.
+ *
+ * This is the condition the range instruction hangs on. A range is a statement about the market, and
+ * a market is only described by pages that publish prices. Two aggregators disagreeing describe
+ * nothing, and the sentence that says they disagree is worse than an honest "I could not find a price".
+ */
+export function isPrimaryPriceSource(url: string): boolean {
+  const kind = classifyPriceSource(url);
+  return kind === "news" || kind === "official" || kind === "unknown";
+}
 
 /**
  * The number inside a piece of text, as it is written: 45000 جنيه, 45,000 EGP, ٤٥٬٠٠٠ جنيه.
@@ -423,36 +523,77 @@ export async function buildEgyptGrounding(input: {
     if (!hits.length) return null;
     // A snippet is not a source. A line is offered to the model only when a number was found in it
     // or in the page behind it, and every such line carries the URL the number came from.
-    const priced: Array<{ title: string; url: string; price: string }> = [];
+    const priced: Array<{ title: string; url: string; price: string; kind: PriceSourceKind }> = [];
     for (const hit of hits.slice(0, 4)) {
+      const kind = classifyPriceSource(hit.url);
       const fromSnippet = priceIn(hit.snippet);
       if (fromSnippet) {
-        priced.push({ title: hit.title, url: hit.url, price: fromSnippet });
+        priced.push({ title: hit.title, url: hit.url, price: fromSnippet, kind });
         continue;
       }
       const page = await readPricePage(hit.url, fetchImpl);
       const fromPage = page ? priceIn(page) : null;
-      if (fromPage) priced.push({ title: hit.title, url: hit.url, price: fromPage });
+      if (fromPage) priced.push({ title: hit.title, url: hit.url, price: fromPage, kind });
     }
-    if (!priced.length) {
-      // Nothing carried a number. The block says exactly that, and says what was searched, so the
-      // answer can be an honest "I found no live price" instead of a newspaper named as a source.
+    // The gate, and the whole point of the classification: a range is only offered when at least one
+    // of the priced pages is one a person would take a price from. When every number came from an
+    // aggregator, a marketplace or a social page, the answer is the honest one, because "the sources
+    // disagree" between two pages that do not publish prices is the most confident-sounding sentence
+    // this block can produce and the least true.
+    const primary = priced.filter((hit) => isPrimaryPriceSource(hit.url));
+    if (!primary.length) {
+      // Nothing a person would accept carried a number. The block says exactly that, and says what
+      // was searched, so the answer can be an honest "I found no live price" instead of a marketplace
+      // named as a source.
+      // Two sentences, both short, and neither of them a taxonomy. He does not want to hear about source
+      // classes; he wants to hear that there is no number and, in a handful of words, why. The classes
+      // travel in `rejected` to the log, where they are useful and where nobody has to read them.
+      const reason = priced.length === 0
+        ? "مفيش رقم سعر ظاهر في الصفحات اللي قدرت أفتحها، فمفيش رقم تقدر تنقله."
+        : "مفيش سعر أقدر أنقله، اللي لقيته مواقع بتجمع أسعار مش مصدر.";
       const block = [
-        "## بيانات مصر (بحث أسعار حي، من غير رقم)",
+        "## بيانات مصر (بحث أسعار حي، من غير مصدر أساسي)",
         `بحثت عن: «${query}».`,
-        "مفيش رقم سعر ظاهر في الصفحات اللي قدرت أفتحها، فمفيش رقم تقدر تنقله.",
-        "لو سأل عن السعر: قول إنك بحثت ومفيش سعر حي ظاهر، واذكر اللي بحثت عنه. ومتسمّيش موقع أو جريدة على إنه مصدر لرقم، ومتقولش رقم من دماغك.",
+        reason,
+        "لو سأل عن السعر: قول إنك بحثت ومفيش سعر حي من مصدر أساسي ظاهر، واذكر اللي بحثت عنه. ومتسمّيش موقع أو جريدة على إنه مصدر لرقم، ومتقولش رقم من دماغك.",
       ].join("\n");
-      return { block, sources: hits.map((hit) => hit.url), kind: "price" };
+      return {
+        block,
+        sources: hits.map((hit) => hit.url),
+        kind: "price",
+        figures: [],
+        rejected: priced.map((hit) => ({ url: hit.url, kind: hit.kind })),
+      };
     }
+    // Primary lines first, then the pages that carried a number but are not a source for one. The
+    // second group is kept because it is what was actually found, and labelled so the answer can say
+    // where a number came from without offering it as the price.
+    const ordered = [...primary, ...priced.filter((hit) => !isPrimaryPriceSource(hit.url))];
+    const primaryNumbers = [...new Set(primary.map((hit) => hit.price))];
+    const rangeRule = primaryNumbers.length >= 2
+      // Two pages a person would accept, disagreeing: that difference is information, and it is the
+      // only case where the range sentence is allowed to exist.
+      ? "لو الأرقام مختلفة بين المصادر الأساسية، قول إن الأرقام مختلفة واذكر المدى مع اسم الموقع مرة واحدة. ومتعملش مدى من رقم مصدره مش أساسي."
+      : "اذكر الرقم اللي من مصدر أساسي. ولو في أرقام تانية على مواقع مش أساسية، متعملهاش مدى ومتقارنهاش بيها ومتسمّيهاش مصدر للسعر.";
     const block = [
       "## بيانات مصر (أسعار من بحث حي)",
-      ...priced.map((hit, index) => `${index + 1}. ${hit.price} جنيه — ${hit.title} — ${hit.url}`),
+      ...ordered.map((hit, index) =>
+        `${index + 1}. ${hit.price} جنيه — ${hit.title} — ${hit.url}${
+          isPrimaryPriceSource(hit.url) ? "" : " — (مش مصدر أساسي: رقم موجود على الصفحة ومش سعر السوق)"
+        }`),
       "كل رقم تكتبه لازم يظهر في نفس السطر معاه رابطه من اللي فوق. متذكرش رقم مش موجود هنا، ومتسمّيش مصدر مش من اللي فوق.",
-      "لو الأرقام مختلفة بين المصادر، قول إن الأرقام مختلفة واذكر المدى مع اسم الموقع مرة واحدة. ومتقولش سعر من دماغك لو مش موجود هنا.",
+      rangeRule,
       "اكتب الرقم بالمصري: «270 جنيه»، مش «270 جنيهًا». وما تكتبش «بدل 280» من غير ما تقول بدل إيه، وما تخلطش مصدرين في رقم واحد.",
     ].join("\n");
-    return { block, sources: priced.map((hit) => hit.url), kind: "price" };
+    return {
+      block,
+      sources: ordered.map((hit) => hit.url),
+      kind: "price",
+      // Only the primary numbers: a figure the answer states that is not here has no page behind it a
+      // person would accept, and the sentence that carries it is dropped rather than shipped.
+      figures: primary.map((hit) => ({ value: hit.price, url: hit.url })),
+      rejected: ordered.filter((hit) => !isPrimaryPriceSource(hit.url)).map((hit) => ({ url: hit.url, kind: hit.kind })),
+    };
   }
 
   const place = await geocodeEgyptPlace(intent.place, fetchImpl);

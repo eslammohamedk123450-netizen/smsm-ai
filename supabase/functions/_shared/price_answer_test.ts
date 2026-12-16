@@ -1,0 +1,80 @@
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { ensureFiguresCarryTheirLink, PRICE_NO_LINKED_SOURCE_SENTENCE } from "./price_answer.ts";
+
+// The number and its link are one sentence, checked after the model wrote it.
+//
+// The failure these pin, measured on the live build on 16 Dec: the block carried a URL on every price
+// line and told the model every number must appear with its link, and the reply printed the number with
+// no link. The instruction was already there and already failed, so this is a check rather than a third
+// instruction. Two outcomes only: the sentence takes the link of the source its number came from, or it
+// goes.
+
+const FIGURES = [
+  { value: "45,000", url: "https://www.youm7.com/story/1" },
+  { value: "47,000", url: "https://www.masrawy.com/story/2" },
+];
+
+Deno.test("a price figure with no link on its line takes the link of the source it came from", () => {
+  const result = ensureFiguresCarryTheirLink("الآيفون 17 برو سعره 45,000 جنيه في مصر.", FIGURES);
+  assertEquals(result.rewritten, 1);
+  assertEquals(result.dropped, 0);
+  assert(result.text.includes("https://www.youm7.com/story/1"), result.text);
+  assert(result.text.includes("45,000 جنيه"), "the sentence itself is not rewritten, only given its link");
+});
+
+Deno.test("a price figure that appears in no source line loses its sentence", () => {
+  const result = ensureFiguresCarryTheirLink(
+    "الآيفون 17 برو سعره 52,000 جنيه في مصر.\nوبتلاقيه في كل الفروع.",
+    FIGURES,
+  );
+  assertEquals(result.dropped, 1);
+  assertEquals(result.rewritten, 0);
+  assert(!result.text.includes("52,000"), result.text);
+  assert(result.text.includes("وبتلاقيه في كل الفروع"), result.text);
+});
+
+Deno.test("a sentence that already carries a link is left exactly as it is", () => {
+  const said = "الآيفون 17 برو سعره 45,000 جنيه (https://www.youm7.com/story/1).";
+  const result = ensureFiguresCarryTheirLink(said, FIGURES);
+  assertEquals(result.text, said);
+  assertEquals(result.rewritten, 0);
+  assertEquals(result.dropped, 0);
+});
+
+Deno.test("a number in prose is not a price claim and is never cut", () => {
+  // Three digits, no currency word, no source line: this is a count in a sentence, not a figure.
+  const said = "المقارنة دي معمولة على 400 مراجعة من المستخدمين.";
+  const result = ensureFiguresCarryTheirLink(said, FIGURES);
+  assertEquals(result.text, said);
+  assertEquals(result.dropped, 0);
+});
+
+Deno.test("two source figures in one sentence take both links, in the order they were offered", () => {
+  const result = ensureFiguresCarryTheirLink("الأسعار من 45,000 جنيه لحد 47,000 جنيه.", FIGURES);
+  assertEquals(result.rewritten, 1);
+  assert(result.text.includes("https://www.youm7.com/story/1"), result.text);
+  assert(result.text.includes("https://www.masrawy.com/story/2"), result.text);
+});
+
+Deno.test("Arabic-Indic digits are the same figure, not a shape the check cannot see", () => {
+  const result = ensureFiguresCarryTheirLink("سعره ٤٥٬٠٠٠ جنيه.", FIGURES);
+  assertEquals(result.rewritten, 1);
+  assert(result.text.includes("https://www.youm7.com/story/1"), result.text);
+});
+
+Deno.test("when the block offered no price at all, no price sentence survives", () => {
+  const result = ensureFiguresCarryTheirLink("سعره حوالي 52,000 جنيه في مصر.", []);
+  assertEquals(result.dropped, 1);
+  assertEquals(result.emptied, true);
+  // The caller owes the person this line instead of silence.
+  assert(PRICE_NO_LINKED_SOURCE_SENTENCE.includes("مفيش"), PRICE_NO_LINKED_SOURCE_SENTENCE);
+});
+
+Deno.test("the answer's own shape survives: line breaks and sentence order are kept", () => {
+  const said = "أهلاً يا سمسم.\n\nالآيفون 17 برو سعره 45,000 جنيه.\n\nولو عايز أعرف حاجة تانية قوللي.";
+  const result = ensureFiguresCarryTheirLink(said, FIGURES);
+  assertEquals(result.rewritten, 1);
+  assertEquals(result.text.split("\n").length, said.split("\n").length);
+  assert(result.text.startsWith("أهلاً يا سمسم."), result.text);
+  assert(result.text.trimEnd().endsWith("قوللي."), result.text);
+});

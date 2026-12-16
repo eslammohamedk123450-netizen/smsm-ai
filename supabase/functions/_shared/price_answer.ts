@@ -1,0 +1,99 @@
+// supabase/functions/_shared/price_answer.ts
+//
+// A price answer is a number and the page it came from, in one sentence.
+//
+// The failure this file exists for, measured on the live build on 16 Dec: the price block gives every
+// line a URL and tells the model, in the block's own words, that every number it writes must appear on
+// the same line as its link. The reply printed the number with no link at all. So the missing half was
+// never the source - the source was there and was dropped - and another instruction would be the third
+// time the same sentence was asked for. This is a check on the composed sentence instead, after the
+// model has written it.
+//
+// Two outcomes, and no third. A price figure with no link on its line takes the link of the source line
+// its number came from. A price figure that appears in no source line loses its sentence, because there
+// is no page behind it to point at and a number nobody can check is the confident answer this whole
+// path is built to refuse.
+//
+// What it deliberately does not touch: prose that carries a number and no currency ("الآيفون 17 نزل
+// مصر"), a sentence that already carries a link, and any figure shorter than three digits, which
+// `numbersIn` leaves alone because a two-digit number in a sentence is a count, not a price.
+
+import { numbersIn } from "./freshness.ts";
+import { normalizeDigits } from "./source_dates.ts";
+
+export type PriceFigure = { value: string; url: string };
+
+/** A url in the sentence: what makes the number checkable by the person reading it. */
+const LINK = /https?:\/\/\S+/iu;
+/** A currency word, which is what makes a number in a sentence a price claim rather than a count. */
+const CURRENCY = /(?:جنيه|جنية|جنيهًا|ج\.م|\bEGP\b|\bLE\b|\bL\.E\b|دولار|\bUSD\b|يورو|\bEUR\b)/iu;
+/** Sentence ends and line breaks, kept so the answer's own shape survives the check. */
+const SPLIT = /((?<=[.!?؟])\s+|\n+)/u;
+
+/** A figure compared as its digits: 45,000 and 45000 are the same number written two ways. */
+const bare = (value: string): string => String(value ?? "").replace(/[,٬\s]/gu, "").trim();
+
+/** The sentence a turn gets when every price sentence it wrote had no source behind it. */
+export const PRICE_NO_LINKED_SOURCE_SENTENCE =
+  "مفيش رقم سعر أقدر أنقله من مصدر، ومش هقول رقم من دماغي.";
+
+export type PriceLinkResult = {
+  text: string;
+  /** Sentences that took the link of the source line their number came from. */
+  rewritten: number;
+  /** Sentences dropped because their price appeared in no source line. */
+  dropped: number;
+  /** Every sentence was dropped, so the caller owes the person an honest line instead of silence. */
+  emptied: boolean;
+};
+
+/**
+ * Hold the answer's price sentences against the block's own list, and repair or drop each one.
+ *
+ * `figures` is the block's `figures` field: the prices it offered and the url each came from. An empty
+ * list means the block offered no price at all - every number it found came from a page a person would
+ * not take a price from - and then no price sentence may survive: there is no page to point at, so a
+ * sentence carrying one is dropped rather than shipped with a number nobody can check.
+ */
+export function ensureFiguresCarryTheirLink(
+  content: string,
+  figures: readonly PriceFigure[],
+): PriceLinkResult {
+  const known = figures.filter((figure) => bare(figure.value).length > 0 && String(figure.url ?? "").length > 0);
+  const urlOf = new Map(known.map((figure) => [bare(figure.value), String(figure.url)]));
+
+  const parts = String(content ?? "").split(SPLIT);
+  const kept: string[] = [];
+  let rewritten = 0;
+  let dropped = 0;
+  for (const part of parts) {
+    // The separators are kept as they were: this check repairs sentences, it does not reflow an answer.
+    if (part.length === 0 || SPLIT.test(part) || /^\s+$/u.test(part)) {
+      kept.push(part);
+      continue;
+    }
+    // Arabic-Indic digits are the same figure: ٤٥٬٠٠٠ جنيه is 45,000 جنيه, and a check that only reads
+    // ASCII would keep the one shape a model writes when it is being careful about register.
+    const numbers = numbersIn(normalizeDigits(part));
+    if (numbers.length === 0 || LINK.test(part)) {
+      kept.push(part);
+      continue;
+    }
+    const urls = [...new Set(numbers.map((number) => urlOf.get(bare(number))).filter((url): url is string => Boolean(url)))];
+    if (urls.length > 0) {
+      rewritten += 1;
+      kept.push(`${part.trimEnd()} (${urls.join(" , ")})`);
+      continue;
+    }
+    // A number that matches no source line is only dropped when the sentence is a price claim. A
+    // sentence without a currency word is prose that happens to carry a number, and cutting it would be
+    // this guard editing an answer it has no evidence about.
+    if (!CURRENCY.test(part)) {
+      kept.push(part);
+      continue;
+    }
+    dropped += 1;
+  }
+  const text = kept.join("").trim();
+  return { text, rewritten, dropped, emptied: text.length === 0 };
+}
