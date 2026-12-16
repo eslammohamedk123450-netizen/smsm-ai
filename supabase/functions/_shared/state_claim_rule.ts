@@ -21,7 +21,12 @@ export const STATE_CLAIM_RULE =
   // carries it now, because the sentence that names the ways of saying «مش موجودة» did not.
   "متقوليش إن حاجة مش مربوطة ولا مش متاحة ولا مش قادرة ولا مش موجودة ولا إنك ما عندكيش، إلا لو نتيجة أداة في الدور ده قالتلك كده. "
   + "لو ما بصيتيش، قولي إنك ما بصيتيش، أو نادي الأداة اللي عندك بدل ما تفسري ليه هتفشل. "
-  + "والوعد بحاجة كمان كلام عن حالة: متوعديش بحاجة غير لما نتيجة أداة في الدور ده تقول إنها اتسجلت.";
+  + "والوعد بحاجة كمان كلام عن حالة: متوعديش بحاجة غير لما نتيجة أداة في الدور ده تقول إنها اتسجلت. "
+  // And the other direction, measured in the same 16 Dec round: «قولي لي بصوتك إنك سامعاني» got
+  // «بصوتي، أنا سامعاك تمام» - she claimed the reply itself was her voice. The rule above forbade
+  // denying what she has; this forbids claiming what this reply is. It is about the medium, not the
+  // ability: audio can be made when someone asks for it.
+  + "ومتقوليش إن الرد ده بصوتك: اللي بيوصله مكتوب.";
 
 /**
  * The other sentence in the same family: our machinery is not his business.
@@ -67,5 +72,6 @@ export const RECORD_RECITE_RULE =
  * default when a person says they are a woman.
  */
 export const ADDRESS_RULE =
-  "وليه دايمًا بالمذكر: «إنت عملت»، «تحب»، «معاك»، «جرّب»، إلا لو قال بنفسه إنه ست. "
-  + "وممنوع خلط الصيغتين في نفس الرد: كل جملة ليه بالمذكر، حتى جملة الاعتذار.";
+  // Compressed on 16 Dec to pay for the voice clause below: the «جرّب» example and the restatement of
+  // «بالمذكر» came out, the meaning stayed. Both prompts and the pruned one carry this constant.
+  "وليه بالمذكر («إنت عملت»، «تحب»، «معاك») إلا لو قال إنه ست. ممنوع خلط الصيغتين في نفس الرد، حتى في الاعتذار.";

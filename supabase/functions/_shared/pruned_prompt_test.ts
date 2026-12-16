@@ -39,7 +39,7 @@ Deno.test("the character description survives the cut, and it is the approved on
 });
 
 Deno.test("the dialect prohibitions survive", () => {
-  for (const phrase of ["مصري وبس", "«يمكنك»", "«يا باشا»", "ممنوع الحروف الإنجليزي"]) {
+  for (const phrase of ["مصري وبس", "«يمكنك»", "«يا باشا»", "ممنوع الإنجليزي في نص عربي"]) {
     assert(PRUNED_IDENTITY.includes(phrase), `the dialect rule is gone: ${phrase}`);
   }
 });

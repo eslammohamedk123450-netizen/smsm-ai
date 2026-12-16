@@ -87,3 +87,24 @@ Deno.test("the address rule reaches every prompt shape, including the pruned one
   assert(ADDRESS_RULE.includes("الاعتذار"), "the address rule does not cover the sentence that failed");
   assert(ADDRESS_RULE.includes("خلط"), "the address rule does not forbid mixing the two in one reply");
 });
+
+Deno.test("the state rule closes the claim in both directions: not the ability, and not the medium", () => {
+  // 16 Dec, one conversation, two answers that contradict each other: «أنا مش بقدر أبعثلك صوت في
+  // المحادثة دي» (right) and «بصوتي، أنا سامعاك تمام» (she claimed the reply was her voice). The
+  // first shape is the one the list of «مش موجودة» now covers; the second is a claim about what this
+  // reply is, and it has its own sentence.
+  assert(STATE_CLAIM_RULE.includes("ما عندكيش"), "the rule lost the shape about what she has");
+  assert(STATE_CLAIM_RULE.includes("الرد ده بصوتك"), "the rule lost the shape about the reply's medium");
+  assert(STATE_CLAIM_RULE.includes("مكتوب"), "the rule does not say what the reply actually is");
+});
+
+Deno.test("one English rule on every path: a name without an Arabic word, never a verb", () => {
+  // The persona allowed «المصطلح اللي مالهاش مقابل مصري يفضل إنجليزي» and the pruned prompt forbade
+  // every Latin letter in Arabic text. Same message, two paths, two rules - and «prioritize» came out
+  // of the path that allowed it, for a verb that has an Egyptian word.
+  assert(SOLINA_CHARACTER.includes("مالهوش مقابل"), `the persona lost the rule: ${SOLINA_CHARACTER.slice(0, 120)}`);
+  assert(SOLINA_CHARACTER.includes("مش لفعل"), "the persona does not separate a name from a verb");
+  const pruned = buildPrunedSystemPrompt();
+  assert(pruned.includes("إلا اسم مالوش مقابل"), "the pruned prompt still bans every Latin letter outright");
+  assert(!pruned.includes("وممنوع الحروف الإنجليزي في نص عربي."), "the pruned prompt kept the absolute ban");
+});
