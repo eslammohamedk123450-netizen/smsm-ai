@@ -82,7 +82,7 @@ for (const file of files) {
   testsPassed += result.passed;
   const clean = result.failures.length === 0 && result.loaded && result.total > 0;
   if (clean) filesPassed += 1;
-  console.log(`${clean ? "PASS" : "FAIL"}  ${result.passed}/${result.total}  ${relative}`);
+  console.log(`${clean ? "PASS" : "FAIL"}  ${result.passed}/${result.total}  ${relative}${result.ignored ? ` (${result.ignored} ignored)` : ""}`);
   for (const failure of result.failures) {
     console.log(`        ${failure}`);
     failures.push(`${relative} :: ${failure}`);

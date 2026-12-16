@@ -65,5 +65,5 @@ for (const file of files) {
 const result = await runRegisteredTests();
 for (const failure of result.failures) console.log(`FAIL  ${failure}`);
 for (const failure of loadFailures) console.log(`FAIL  ${failure}`);
-console.log(`\n${files.length} files in one process, ${result.passed}/${result.total} tests pass, ${result.failures.length + loadFailures.length} failure(s)`);
+console.log(`\n${files.length} files in one process, ${result.passed}/${result.total} tests pass${result.ignored ? ` (${result.ignored} ignored)` : ""}, ${result.failures.length + loadFailures.length} failure(s)`);
 process.exit(result.failures.length + loadFailures.length === 0 ? 0 : 1);
