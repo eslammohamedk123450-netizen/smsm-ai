@@ -61,3 +61,4 @@ begin
   return jsonb_build_object('finalized', true, 'status', p_status);
 end;
 $function$
+;

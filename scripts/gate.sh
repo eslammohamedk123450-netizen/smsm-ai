@@ -94,6 +94,9 @@ rollback_check() {
 }
 
 step "no rollback file in migrations" rollback_check
+# A rollback that cannot run is worse than one that is missing: it reads as an escape hatch and is
+# not one. The check above looks at where the files must NOT be; this one opens where they are.
+step "every rollback file is a closed statement" node scripts/check-rollbacks.mjs
 step "model policy (no provider id in code)" node scripts/check-model-policy.mjs
 step "one bar, one sheet" node scripts/check-solina-nav.mjs
 step "skill gate is fresh" "$deno_bin" run --allow-env --allow-net --allow-read --node-modules-dir=auto supabase/functions/ai-router/skills/skills_verify.ts

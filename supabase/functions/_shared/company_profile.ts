@@ -153,7 +153,10 @@ export function productsBlock(profile: CompanyProfile = COMPANY_PROFILE): string
       ? `- ${product.name}: ${product.what} (المصدر: ${product.source})`
       : `- ${product.name}: من منتجات الشركة، والتفاصيل الكاملة عنها لسه بتتجمع. (المصدر: ${product.source})`,
   );
-  return `منتجات ${profile.companyName} ووظيفة كل واحد، من كلام الشركة نفسها. جاوب من السطور دي بس، ولو التفاصيل مش موجودة قول إنها لسه بتتجمع ومتخترعش:\n${lines.join("\n")}`;
+  // The Arabic name, not the trade name: a prompt line is still a line she reads, and the Latin name
+  // belongs in a link or a mailbox. productsBlock has no caller today; it was fixed anyway, so that
+  // whoever wires it next does not bring the trade name back without noticing.
+  return `منتجات ${profile.companyNameAr} ووظيفة كل واحد، من كلام الشركة نفسها. جاوب من السطور دي بس، ولو التفاصيل مش موجودة قول إنها لسه بتتجمع ومتخترعش:\n${lines.join("\n")}`;
 }
 
 /** The owner, when he asks about himself in his own account. */
