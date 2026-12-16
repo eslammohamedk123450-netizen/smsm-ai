@@ -20,6 +20,21 @@ Written after the 02:00 outage on 13 Dec 2026, when a feature lane deployed `ai-
    confirm it answers, and only then work out why. Restoring the source of the previous commit
    through the CLI is the rollback that worked.
 
+   A rollback is still a deploy, so it goes through the same door. Since 16 Dec 2026 the gate record
+   names the gate that produced it (`gate=<blob>` in the record line) and
+   `scripts/deploy-functions.sh` requires that blob to be the gate at the commit being deployed, with
+   the step count taken from `git show <rev>:scripts/gate.sh`. Records written before that change
+   have no `gate=` field and are refused, and there are 49 of them, one for every commit gated up to
+   then. So rolling back to a commit gated earlier needs one thing first:
+
+   ```bash
+   scripts/gate.sh --rev <the commit you are rolling back to>   # about 95 seconds
+   scripts/deploy-functions.sh <slug> --rev <the same commit>
+   ```
+
+   Budget the 95 seconds at 3am and run it. Do not call the vendor CLI directly to skip the wait: a
+   rollback made outside the wrapper is the outage described below with an extra step.
+
 ## What went wrong, in one paragraph
 
 The tasks lane needed new skills inside `ai-router`, treated "merged" as "deployed", and pushed the
