@@ -72,12 +72,19 @@ if [ "$mode" = "worktree" ]; then
   printf '== gate on the working tree, %s file(s) differ from %s\n' "$dirty" "$(git rev-parse --short HEAD 2>/dev/null)"
   printf '   this is not a commit gate: a publish may not quote it\n'
   record=""
+  live_tip=""
+  live_tip_contained=0
 else
   sha="$(git rev-parse "$rev")" || { echo "gate: cannot resolve $rev" >&2; exit 2; }
   tree="$(mktemp -d)"
   trap 'rm -rf "$tree"' EXIT
   git archive "$sha" | tar -x -C "$tree" || { echo "gate: cannot extract $sha" >&2; exit 2; }
   record="$(git rev-parse --absolute-git-dir)/gate/$(git rev-parse --short "$sha").txt"
+  live_tip="$(git rev-parse --verify -q release/v1 2>/dev/null || true)"
+  live_tip_contained=0
+  if [ -n "$live_tip" ] && git merge-base --is-ancestor "$live_tip" "$sha" 2>/dev/null; then
+    live_tip_contained=1
+  fi
   printf '== gate on %s %s (extracted, the clone is not touched)\n' "$(git rev-parse --short "$sha")" "$(git log -1 --format=%s "$sha")"
 fi
 
@@ -93,6 +100,28 @@ rollback_check() {
   echo "no rollback file under supabase/migrations"
 }
 
+# The live tip has to be in the change's history.
+#
+# On 16 Dec five branches were cut on the tree that had already been rolled back, and the gate passed
+# every one of them: a branch that does not contain the live tip silently reverts live work, and the
+# suite cannot see it because the tests are green on both trees. This is the check, not a habit.
+# The rev is extracted with `git archive`, so it has no .git: the comparison is made here, where the
+# refs are, and the step reads the answer.
+live_tip_check() {
+  if [ -z "$live_tip" ]; then
+    echo "no release/v1 ref in this checkout, so the live tip cannot be compared - refusing rather than passing blind"
+    return 1
+  fi
+  if [ "$live_tip_contained" = "1" ]; then
+    echo "the change contains the live tip $(git rev-parse --short "$live_tip")"
+    return 0
+  fi
+  echo "the change does not contain the live tip $(git rev-parse --short "$live_tip"): it was cut on an older tree and would revert live work"
+  return 1
+}
+
+step "the change contains the live tip" live_tip_check "$sha"
+# A rollback file in supabase/migrations would execute as a migration on the next push.
 step "no rollback file in migrations" rollback_check
 # A rollback that cannot run is worse than one that is missing: it reads as an escape hatch and is
 # not one. The check above looks at where the files must NOT be; this one opens where they are.
