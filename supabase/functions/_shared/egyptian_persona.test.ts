@@ -358,3 +358,20 @@ Deno.test("what a person wrote inside «» is not her address", () => {
   // Outside the quotes it is still hers.
   assert(!detectEgyptianDrift("تحت أمرك في أي وقت.").ok, "her own closing passed");
 });
+
+Deno.test("a reply with a quotation, a code block and a link comes out whole", () => {
+  // The rule from the review: any fix that rewrites the reply gets a test with a quotation, a code
+  // block and a link before anything else, because those are the replies people build on.
+  const quoted = "كتبت في الخطاب: «وتحت أمرك في أي وقت» وده مناسب.";
+  assertEquals(guardChatAnswer(quoted), quoted, "a quoted closing was rewritten");
+  const draft = "«أهلاً يا فندم، وصلني طلبك» دي المسودة.";
+  assertEquals(guardChatAnswer(draft), draft, "the address was cut out of his own draft");
+  const code = "شوف:\n\n    const x = 1;\n    const y = 2;";
+  assertEquals(guardChatAnswer(code), code, "the code block lost its indentation");
+  const link = "الرابط: https://sulina.suly.cloud/connect/googledrive?t=abc&b=2 وده اللي تفتحه.";
+  assertEquals(guardChatAnswer(link), link, "the link was touched");
+  // And the address outside them still goes.
+  assertEquals(guardChatAnswer("تمام يا فندم، وصلني طلبك."), "تمام، وصلني طلبك.");
+  assertEquals(guardChatAnswer("تحت أمرك في أي وقت."), ".");
+  assertEquals(guardChatAnswer("أهلاً سيدي الفاضل، وصلني طلبك."), "أهلاً، وصلني طلبك.");
+});

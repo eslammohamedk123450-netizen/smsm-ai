@@ -149,7 +149,7 @@ const HONORIFIC_MARKERS: ReadonlyArray<[string, RegExp]> = [
   ["يا سيدي", /يا\s+سيدي(?![\p{L}])/u],
   // «سيدي الفاضل» and «سيدي المحترم» carry no «يا» and are the same address. «سيدي جابر» is a district
   // and keeps its name: the vocative here is followed by a title, a comma or the end of a sentence.
-  ["سيدي الفاضل", /(?:^|[.!؟\n]\s*)سيدي\s+(?:الفاضل|المحترم|العزيز)|(?:^|[.!؟\n]\s*)سيدي\s*،/u],
+  ["سيدي الفاضل", /(?:^|[.!؟\n،]\s*)سيدي\s+(?:الفاضل|المحترم|العزيز)|(?:^|[.!؟\n]\s*)سيدي\s*،/u],
   // The opening only: «أوضتك منورة النهاردة» and «البيت منوّر بيك» are the adjective, and the prompt
   // forbids opening a reply with it. Review, 16 Dec.
   ["منوّر", /^(?:يا\s+)?منوّ?ر(?:[\s،.!؟]|$)/u],
@@ -343,6 +343,33 @@ function withoutProtectedSpans(text: string): string {
 }
 
 /**
+ * The text cut into alternating spans, with a flag per span: true means it is quoted, code or a link
+ * and no rule may rewrite it. One splitter for the detector and for the remover - the review found
+ * them disagreeing about the same text.
+ */
+function splitProtectedSpans(text: string): { segments: string[]; protectedFlags: boolean[] } {
+  const segments: string[] = [];
+  const protectedFlags: boolean[] = [];
+  const pattern = new RegExp(PROTECTED_SPAN.source, "gu");
+  let last = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > last) {
+      segments.push(text.slice(last, match.index));
+      protectedFlags.push(false);
+    }
+    segments.push(match[0]);
+    protectedFlags.push(true);
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) {
+    segments.push(text.slice(last));
+    protectedFlags.push(false);
+  }
+  return { segments, protectedFlags };
+}
+
+/**
  * Flag the individual sentences of a long answer that have slid into فصحى.
  *
  * A whole-answer score misses this: one paragraph of فصحى inside a warm answer
@@ -393,8 +420,11 @@ const WORDING_FIXES: ReadonlyArray<[RegExp, string]> = [
   [/\s*،?\s*يا\s+فندم/gu, ""],
   [/\s*،?\s*يا\s+سيدي(?![\p{L}])/gu, ""],
   [/\s*،?\s*يا\s+سيدتي(?![\p{L}])/gu, ""],
+  // The vocative with a title and no «يا»: «أهلاً سيدي الفاضل». «سيدي جابر» is a district and keeps
+  // its name, so the title has to be there.
+  [/\s*،?\s*سيدي\s+(?:الفاضل|المحترم|العزيز)/gu, ""],
   [/\s*،?\s*حضراتك(?:\s+الكريم)?/gu, ""],
-  [/\s*،?\s*وتحت\s+أمرك[^.!؟\n]*/gu, ""],
+  [/\s*،?\s*(?:و)?تحت\s+أمرك[^.!؟\n]*/gu, ""],
   [/بينما/gu, "وفي نفس الوقت"],
   [/في حين أن/gu, "وفي نفس الوقت"],
   [/جنيهًا/gu, "جنيه"],
@@ -413,15 +443,36 @@ const WORDING_FIXES: ReadonlyArray<[RegExp, string]> = [
 ];
 
 export function normalizeEgyptianWording(text: string): string {
-  let out = String(text ?? "");
-  for (const [pattern, replacement] of WORDING_FIXES) out = out.replace(pattern, replacement);
+  const original = String(text ?? "");
+  // The same spans the detector skips: a quotation, a code sample and a link are the person's own
+  // words. The remover used to run over them, so «كتبت في الخطاب: «وتحت أمرك في أي وقت»» came back as
+  // «كتبت في الخطاب: «.» - the letter, the quote and the rest of the sentence deleted. Review, 16 Dec.
+  const { segments, protectedFlags } = splitProtectedSpans(original);
+  let removedAny = false;
+  const rewritten = segments.map((segment, index) => {
+    if (protectedFlags[index]) return segment;
+    let piece = segment;
+    for (const [pattern, replacement] of WORDING_FIXES) {
+      const next = piece.replace(pattern, replacement);
+      if (next !== piece) removedAny = true;
+      piece = next;
+    }
+    return piece;
+  });
+  let out = rewritten.join("");
+  if (!removedAny) return out;
   // A doubled connector reads worse than the formal one it replaced.
   out = out.replace(/وفي نفس الوقت وفي نفس الوقت/gu, "وفي نفس الوقت");
-  // What deleting an address leaves behind: a comma at the start of a sentence, a doubled space, or a
-  // space before a full stop. «أنا تمام يا فندم.» reads «أنا تمام.» and «تمام يا سيدي، أنا موجود.»
-  // reads «تمام، أنا موجود.» - the comma the vocative carried stays as the sentence's own.
+  // What deleting an address leaves behind, and nothing else. This runs only when something was
+  // actually removed: it used to run on every reply, so «const x = 1» lost its indentation on both
+  // paths. Spaces at the start of a line are never touched - that is a code block, not a sentence.
   return out
-    .replace(/[ \t]{2,}/gu, " ")
+    .split("\n")
+    .map((line) => {
+      const lead = /^[ \t]*/u.exec(line)?.[0] ?? "";
+      return lead + line.slice(lead.length).replace(/[ \t]{2,}/gu, " ");
+    })
+    .join("\n")
     .replace(/([.!?؟\n])\s*،\s*/gu, "$1 ")
     .replace(/\s+([.!?؟])/gu, "$1")
     .trim();
@@ -482,7 +533,17 @@ export function stripInternalDirectives(text: string): string {
   let out = String(text ?? "");
   out = out.replace(/```(?:agent|json|suly|directive|action)[\s\S]*?```/giu, " ");
   out = out.replace(/^\s*\{\s*"(?:title|action|type|step)"\s*:[\s\S]*\}\s*$/gmu, " ");
-  return out.replace(/[ \t]{2,}/gu, " ").replace(/\n{3,}/gu, "\n\n").trim();
+  // Indentation at the start of a line is a code block, not a doubled space: this used to flatten
+  // «    const x = 1» to « const x = 1» on every reply, on both paths.
+  return out
+    .split("\n")
+    .map((line) => {
+      const lead = /^[ \t]*/u.exec(line)?.[0] ?? "";
+      return lead + line.slice(lead.length).replace(/[ \t]{2,}/gu, " ");
+    })
+    .join("\n")
+    .replace(/\n{3,}/gu, "\n\n")
+    .trim();
 }
 
 /**
