@@ -105,3 +105,25 @@ Deno.test("a price figure with no row behind it becomes the honest sentence", as
   // A sentence with no currency word is prose that happens to carry a number.
   assertEquals(figuresMustHaveRows("عندي 52.49 من الحاجات", []).replaced, false);
 });
+
+Deno.test("a file the person sent backs the figure in the answer", async () => {
+  const { figuresMustHaveRowsWithAttachments } = await import("./price_answer.ts");
+  const summary = "المبلغ الإجمالي 51300 جنيه، وآخر ميعاد للسداد 20 ديسمبر 2026.";
+  const invoice = "فاتورة رقم 88\nالمبلغ الإجمالي: 51300 جنيه\nآخر ميعاد للسداد: 20 ديسمبر 2026";
+
+  // Without the file the gate deletes the summary - that is what happened at 23:30 on 16 Dec.
+  const withoutFile = figuresMustHaveRowsWithAttachments(summary, [], 0);
+  assertEquals(withoutFile.verdict.replaced, true);
+
+  // With the file as a row the same sentence stands.
+  const withFile = figuresMustHaveRowsWithAttachments(summary, [invoice], 1);
+  assertEquals(withFile.verdict.replaced, false);
+  assertEquals(withFile.verdict.text, summary);
+  assertEquals(withFile.rows, 1);
+
+  // A file that produced no text cannot back the figure, and the answer is left alone rather than cut.
+  const noText = figuresMustHaveRowsWithAttachments(summary, [], 1);
+  assertEquals(noText.verdict.replaced, false);
+  assertEquals(noText.verdict.text, summary);
+  assertEquals(noText.skippedForAttachment, true);
+});

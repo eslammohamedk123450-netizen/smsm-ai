@@ -131,3 +131,26 @@ export function figuresMustHaveRows(answer: string, rows: readonly string[]): Fi
   }
   return { text, replaced: false, figure: null };
 }
+
+/**
+ * The price gate, with the file the person sent counted as a source.
+ *
+ * At 23:30 on 16 Dec a turn carried an invoice and asked for its total and last payment date. The
+ * answer named the invoice's own amount and dates, and this gate - which knew only about search rows,
+ * and the chat route has none - deleted it and served «مفيش رقم سعر أقدر أنقله من مصدر». The number
+ * came from the document the person attached, so the document is a row.
+ *
+ * When a file arrived but produced no text, the figure cannot be checked either way, and skipping
+ * beats deleting a true answer: that case is reported as skipped, never as a replacement.
+ */
+export function figuresMustHaveRowsWithAttachments(
+  answer: string,
+  attachmentTexts: readonly string[],
+  attachmentCount: number,
+): { verdict: FigureRowVerdict; skippedForAttachment: boolean; rows: number } {
+  const rows = attachmentTexts.map((text) => String(text ?? "")).filter((text) => text.trim().length > 0);
+  if (attachmentCount > 0 && rows.length === 0) {
+    return { verdict: { text: String(answer ?? ""), replaced: false, figure: null }, skippedForAttachment: true, rows: 0 };
+  }
+  return { verdict: figuresMustHaveRows(answer, rows), skippedForAttachment: false, rows: rows.length };
+}

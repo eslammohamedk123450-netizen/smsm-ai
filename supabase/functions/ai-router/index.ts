@@ -7511,10 +7511,20 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // agent loop - so the rule that a price figure needs a row behind it is applied here too, and it
     // reads rows. The chat route has none today, so a price answer becomes the honest sentence until
     // it can search; that is the agreed cost of never stating an unsourced number.
-    const figureRows = figuresMustHaveRows(content, []);
-    if (figureRows.replaced) {
-      await recordAnswerGate("price_figure_no_rows", content, figureRows.text, `figure=${figureRows.figure} rows=0`);
-      content = figureRows.text;
+    // A file the person sent is a source: on 16 Dec at 23:30 an invoice summary was deleted by this
+    // gate because the invoice's own amount had no search row behind it. The attachment's text is the
+    // row, and a file that produced no text skips the gate rather than cutting a true answer.
+    const figureCheck = figuresMustHaveRowsWithAttachments(
+      content,
+      trustedAttachments.map((asset) => asset.extractedText ?? ""),
+      trustedAttachments.length,
+    );
+    if (figureCheck.skippedForAttachment) {
+      await recordAnswerGate("price_figure_skipped_attachment", content, content, `attachments=${trustedAttachments.length} text=0`);
+    }
+    if (figureCheck.verdict.replaced) {
+      await recordAnswerGate("price_figure_no_rows", content, figureCheck.verdict.text, `figure=${figureCheck.verdict.figure} rows=${figureCheck.rows}`);
+      content = figureCheck.verdict.text;
     }
     if (!content.trim()) {
       content = EMPTY_ANSWER_SENTENCE;
@@ -7779,7 +7789,7 @@ import { answerFreshnessDate, liveFactNewestEvidence, newestSubjectFigure } from
 import { answerGateRow } from "./answer_gate_row.ts";
 import { distinctDates } from "./agent/single_date.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
-import { ensureFiguresCarryTheirLink, figuresMustHaveRows, PRICE_NO_LINKED_SOURCE_SENTENCE } from "../_shared/price_answer.ts";
+import { ensureFiguresCarryTheirLink, figuresMustHaveRows, figuresMustHaveRowsWithAttachments, PRICE_NO_LINKED_SOURCE_SENTENCE } from "../_shared/price_answer.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { boundedReviewerEvidence, boundEvidenceResult, evidenceIssues, evidenceRecord, honestyNotes, SINGLE_READ_CHAR_LIMIT } from "./agent/evidence_state.ts";
 import { parseReviewerVerdict } from "./agent/review_verdict.ts";
