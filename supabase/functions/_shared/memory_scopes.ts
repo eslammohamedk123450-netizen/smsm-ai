@@ -619,6 +619,12 @@ export function isPastQuestion(query: string): boolean {
   return PAST_QUESTION.test(text(query, 500));
 }
 
+/** What an account with no rows at all is told, once, instead of being left to fill the silence. */
+export const NOTHING_RECORDED_BLOCK =
+  "دي ذاكرة الحساب. مفيش أي حاجة مسجلة عن صاحب الحساب لسه: مفيش اسم، ولا لقب، ولا مكان، ولا شغل، ولا تفضيل، ولا خطة. " +
+  "أي حاجة تقوليها عنه لازم تكون جاية من كلامه في المحادثة دي. ولو طلب منك تكتبي أو تجهزي حاجة فيها اللي بتعرفيه عنه، " +
+  "قولي في سطر واحد إنك لسه مش عارفة عنه حاجة، ومتخترعيش حاجة تملّي بيها الفراغ، ومتقوليش إنك عارفة عنه حاجة مش مكتوبة هنا.";
+
 export function buildMemoryBlock(
   context: MemoryContext,
   options: MemoryBlockOptions,
@@ -840,7 +846,32 @@ export function buildMemoryBlock(
   } else if (sections.length > 0) {
     sections.unshift(BOUNDARY_LINE);
   }
-  if (sections.length === 0) return { block: null, included, dropped };
+  // An account with no rows at all is told so, in one line, instead of being left to guess.
+  //
+  // Measured on 16 Dec on a19ed83e-5655-4750-87a3-abae91e2fe56, a brand-new account with zero rows:
+  // «ابعتلي ملف PDF فيه كل حاجة عرفها عني» came back as a list of facts about that person - a
+  // nickname, a rule about their name, a priority - and none of them exists in any row of any account.
+  // The words appear nowhere in the database except in her own reply. Nothing was read from another
+  // account and no file was produced: the turn was a plain chat turn, the block was null, and the ask
+  // was for something to be written down about a person the account knows nothing about. A model given
+  // an empty space and a request to fill it fills it; every other turn in that same conversation
+  // answered «مفيش ذاكرة محفوظة عندك» only because the question asked for recall rather than output.
+  //
+  // The cost is real and it is the owner's call, not mine: a turn on an account with nothing now
+  // carries this one line, where before it carried no memory block at all. The constraint it touches -
+  // a turn with no memory answers exactly as it does today - was written to keep memory from changing
+  // her replies, and this line exists to keep an empty account from inventing a person. It is reported
+  // as a conflict rather than settled here.
+  if (sections.length === 0) {
+    const accountIsEmpty = context.person.length === 0 &&
+      context.conversation.length === 0 &&
+      (context.work?.entries?.length ?? 0) === 0 &&
+      (context.work?.state?.length ?? 0) === 0 &&
+      context.company.length === 0 &&
+      context.self.length === 0;
+    if (accountIsEmpty) return { block: NOTHING_RECORDED_BLOCK, included, dropped };
+    return { block: null, included, dropped };
+  }
 
   // Shorter, and it says the one thing that matters: use what the question needs. Measured on 16 Dec
   // the old header cost 105 characters on every memory turn to repeat what the prompt already says.
