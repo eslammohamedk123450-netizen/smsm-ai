@@ -1,6 +1,6 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { readBrainTaskPayload } from "../_shared/brain_task_payload.ts";
-import { handJobToWorker, jobRoute, wakeWorkerForUser } from "./index.ts";
+import { chatConversationFor, conversationForTask, handJobToWorker, jobRoute, wakeWorkerForUser } from "./index.ts";
 
 const owner = "123e4567-e89b-42d3-a456-426614174000";
 const other = "123e4567-e89b-42d3-a456-426614174001";
@@ -161,4 +161,117 @@ Deno.test("the row is queued before the worker is woken, or the wake is wasted",
   assertEquals(requeueAt >= 0, true, "the hand-off never gave the row back");
   assertEquals(wakeAt >= 0, true, "the hand-off never woke the worker");
   assertEquals(requeueAt < wakeAt, true, `the worker is woken before the row is queued: ${order.join(" -> ")}`);
+});
+
+// ---------------------------------------------------------------------------
+// Where a task's answer lands
+// ---------------------------------------------------------------------------
+
+function ctxWith(tables: Record<string, Array<Record<string, unknown>>>, inserted?: Array<Record<string, unknown>>) {
+  return {
+    supabaseUrl: "https://example.test",
+    serviceRoleKey: "k",
+    admin: {
+      from(table: string) {
+        const rows = [...(tables[table] ?? [])];
+        const builder: Record<string, unknown> = {
+          select: () => builder,
+          eq: () => builder,
+          not: (column: string) => {
+            const kept = rows.filter((row) => row[column] !== null && row[column] !== undefined);
+            rows.length = 0;
+            rows.push(...kept);
+            return builder;
+          },
+          order: (column: string, options?: { ascending?: boolean }) => {
+            rows.sort((a, b) => {
+              const av = String(a[column] ?? "");
+              const bv = String(b[column] ?? "");
+              return options?.ascending === false ? bv.localeCompare(av) : av.localeCompare(bv);
+            });
+            return builder;
+          },
+          limit: () => Promise.resolve({ data: rows }),
+          maybeSingle: () => Promise.resolve({ data: rows[0] ?? null }),
+          insert: (values: Record<string, unknown>) => {
+            inserted?.push({ table, ...values });
+            return {
+              select: () => ({ single: () => Promise.resolve({ data: { id: "created-conv" } }) }),
+            };
+          },
+        };
+        return builder;
+      },
+      rpc: (fn: string) => {
+        inserted?.push({ table: "rpc", fn });
+        return Promise.resolve({ data: null, error: null });
+      },
+    },
+    workerId: "w",
+    sessions: {} as never,
+    botToken: null,
+  } as never;
+}
+
+Deno.test("a reminder answers in the chat he talks in", async () => {
+  const ctx = ctxWith({
+    telegram_links: [{ telegram_user_id: 555 }],
+    telegram_chats: [{ conversation_id: "chat-1", updated_at: "2026-12-15T18:02:00Z" }],
+  });
+  assertEquals(await chatConversationFor(ctx, "u-1"), "chat-1");
+});
+
+Deno.test("with his chat and a group, the newest one with a conversation wins", async () => {
+  // telegram_chats has a row per chat the bot has seen him in: his own and any group. The row that
+  // comes back must not be whatever the planner likes - a reminder about water in a family group is
+  // not a detail.
+  const ctx = ctxWith({
+    telegram_links: [{ telegram_user_id: 555 }],
+    telegram_chats: [
+      { conversation_id: "group-old", updated_at: "2026-12-10T09:00:00Z" },
+      { conversation_id: null, updated_at: "2026-12-16T12:00:00Z" },
+      { conversation_id: "chat-new", updated_at: "2026-12-15T18:02:00Z" },
+    ],
+  });
+  assertEquals(await chatConversationFor(ctx, "u-1"), "chat-new");
+});
+
+Deno.test("an account with no chat has no conversation to fall back to", async () => {
+  assertEquals(await chatConversationFor(ctxWith({}), "u-1"), null);
+  assertEquals(
+    await chatConversationFor(ctxWith({ telegram_links: [{ telegram_user_id: 555 }] }), "u-1"),
+    null,
+  );
+  assertEquals(
+    await chatConversationFor(ctxWith({
+      telegram_links: [{ telegram_user_id: 555 }],
+      telegram_chats: [{ conversation_id: null, updated_at: "2026-12-16T12:00:00Z" }],
+    }), "u-1"),
+    null,
+  );
+});
+
+Deno.test("a reminder borrows his chat; every other task keeps a thread of its own", async () => {
+  // The stamp is permanent. A recurring task that borrowed his chat would write its reports into it
+  // for good, so the chat is only for reminders.
+  const chatTables = {
+    telegram_links: [{ telegram_user_id: 555 }],
+    telegram_chats: [{ conversation_id: "chat-1", updated_at: "2026-12-15T18:02:00Z" }],
+  };
+  const reminderWrites: Array<Record<string, unknown>> = [];
+  const reminder = await conversationForTask(ctxWith(chatTables, reminderWrites), "u-1", "t-1", "اشرب مياه", null, "reminder");
+  assertEquals(reminder, "chat-1");
+  assertEquals(reminderWrites.some((w) => w.table === "suly_conversations"), false, "no thread is made for a reminder");
+
+  const taskWrites: Array<Record<string, unknown>> = [];
+  const task = await conversationForTask(ctxWith(chatTables, taskWrites), "u-1", "t-2", "تقرير يومي", null, "daily");
+  assertEquals(task, "created-conv", "a daily report gets a thread of its own even though a chat exists");
+  assertEquals(taskWrites.some((w) => w.table === "suly_conversations"), true);
+});
+
+Deno.test("a task with a conversation already on its row keeps it, whatever kind it is", async () => {
+  const writes: Array<Record<string, unknown>> = [];
+  const kept = await conversationForTask(ctxWith({}, writes), "u-1", "t-3", "x", "existing-conv", "reminder");
+  assertEquals(kept, "existing-conv");
+  assertEquals(writes.length, 0);
 });

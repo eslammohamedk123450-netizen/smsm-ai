@@ -166,14 +166,62 @@ async function finishAndSettle(
 }
 
 /** The one thread a task keeps its own work in, so the next run continues instead of starting over. */
-async function conversationForTask(
+/**
+ * The conversation he actually talks to her in, when the account has one.
+ *
+ * Read from the link the channel already keeps: telegram_links says who he is, telegram_chats says
+ * which conversation. Both are rows the delivery path already trusts, so this adds no new lookup.
+ */
+export async function chatConversationFor(ctx: RunContext, userId: string): Promise<string | null> {
+  try {
+    const link = await ctx.admin
+      .from("telegram_links")
+      .select("telegram_user_id")
+      .eq("user_id", userId)
+      .limit(1);
+    const telegramUserId = (Array.isArray(link?.data) ? link.data[0] : link?.data)?.telegram_user_id;
+    if (telegramUserId === undefined || telegramUserId === null) return null;
+    // A person has one telegram_chats row per chat the bot has seen him in - his own, and any group
+    // he has talked to her in. The newest one that carries a conversation is the one to use; without
+    // the order the row that comes back is whatever the planner likes, and a reminder about drinking
+    // water could be stamped into a family group for good.
+    const chat = await ctx.admin
+      .from("telegram_chats")
+      .select("conversation_id, updated_at")
+      .eq("telegram_user_id", telegramUserId)
+      .not("conversation_id", "is", null)
+      .order("updated_at", { ascending: false })
+      .limit(1);
+    const conversationId = (Array.isArray(chat?.data) ? chat.data[0] : chat?.data)?.conversation_id;
+    return typeof conversationId === "string" && conversationId.trim() ? conversationId : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function conversationForTask(
   ctx: RunContext,
   userId: string,
   taskId: string,
   title: string,
   existing: unknown,
+  kind: string,
 ): Promise<string | null> {
   if (typeof existing === "string" && existing.trim()) return existing;
+  // A reminder belongs in the chat he talks to her in; a task does not. On 16 Dec at 00:20 a reminder
+  // he asked for in his own thread ran into a conversation this function had just created
+  // (`74dcd212`) and was written there, delivered nowhere. But the stamp is permanent, so a recurring
+  // task that borrowed his chat would go on writing its reports into it for good - the chat is only
+  // for reminders, and everything else keeps the thread it has always had.
+  const chat = kind === "reminder" ? await chatConversationFor(ctx, userId) : null;
+  if (chat) {
+    try {
+      await ctx.admin.rpc("suly_task_attach_conversation", { p_task_id: taskId, p_conversation_id: chat });
+    } catch {
+      // Still the right place to answer, even if the row could not be stamped.
+    }
+    return chat;
+  }
   try {
     const created = await ctx.admin
       .from("suly_conversations")
@@ -216,15 +264,17 @@ async function processUserTask(job: QueueJob, ctx: RunContext): Promise<void> {
 
   const runId = typeof run.run_id === "string" ? run.run_id : payload.runId;
   const title = typeof run.title === "string" ? run.title : "";
-  const conversationId = await conversationForTask(ctx, payload.userId, payload.taskId, title, run.conversation_id);
+  // Read before the conversation is chosen: what a task is decides where it may write.
+  const { data: kindRow } = await ctx.admin.from("user_tasks").select("kind").eq("id", payload.taskId).maybeSingle();
+  const taskKind = String((kindRow as { kind?: string } | null)?.kind ?? "");
+  const conversationId = await conversationForTask(ctx, payload.userId, payload.taskId, title, run.conversation_id, taskKind);
 
   // A reminder is not a task. Measured on 16 Dec: «بعد ٤ دقايق قوليلي أتصل بأمي» became a task whose
   // run handed the brief to a model, which tried to make the call and failed for want of a calling
   // tool. He asked to be reminded to call, not to have her call. A reminder's run delivers its title
   // and nothing else: no model is asked for its words, and the line the run records, the line
   // delivered to his chat and the line the job reports are one string (reminder_run.ts).
-  const { data: kindRow } = await ctx.admin.from("user_tasks").select("kind").eq("id", payload.taskId).maybeSingle();
-  if ((kindRow as { kind?: string } | null)?.kind === "reminder") {
+  if (taskKind === "reminder") {
     const outcome = reminderRunOutcome(title);
     await ctx.admin.rpc("suly_task_finish_run", {
       p_run_id: runId,
