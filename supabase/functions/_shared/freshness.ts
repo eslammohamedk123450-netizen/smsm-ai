@@ -139,7 +139,11 @@ const SENTENCE_BREAK = /(?<=[.!?؟])\s+|\n+/u;
  * standing on its own, and «ثم». A waw that is part of the word itself («واضح», «وقت») stays, because
  * clipping a word to repair a sentence is the worse defect.
  */
-const ORPHANED_CONNECTIVE = /^(?:و(?=ال)|و\s+|ثمّ?\s+)/u;
+// «ف» joins the same way «و» does, and the letter is dropped only when «ال» is followed by a letter -
+// i.e. when it really is the definite article attached to a word. Measured by the review, 16 Dec: the
+// looser form turned «فال حسن إن السعر غالي.» into «ال حسن إن السعر غالي.», cutting the «ف» out of the
+// word «فال». «فالسعر» -> «السعر», «فالحقيقة» -> «الحقيقة», and «فال حسن» and «واحد» keep their letters.
+const ORPHANED_CONNECTIVE = /^(?:[وف](?=ال[^\s])|و\s+|ثمّ?\s+)/u;
 
 export const dropOrphanedOpening = (before: string, after: string): string => {
   if (before === after) return after;
