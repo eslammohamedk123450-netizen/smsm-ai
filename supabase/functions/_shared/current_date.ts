@@ -24,6 +24,16 @@ export function safeTimezone(timezone?: string | null): string {
   }
 }
 
+/** The account's own date as YYYY-MM-DD: what a "today" question is measured against. */
+export function todayIso(now: Date, timezone?: string | null): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: safeTimezone(timezone),
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+}
+
 /**
  * The date and the local time in the account's zone, in words a search query can use.
  *

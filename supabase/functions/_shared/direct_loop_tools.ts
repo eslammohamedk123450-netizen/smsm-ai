@@ -13,7 +13,8 @@
 
 import { readDocumentParts, newestDocumentForConversation } from "./document_store.ts";
 import { rememberAccountMemory } from "./account_memory.ts";
-import { readTavilyApiKey, runWebSearch } from "./tavily.ts";
+import { readTavilyApiKey, runWebSearch, windowDaysForRange } from "./tavily.ts";
+import { labelledSearchBlock } from "./source_quality.ts";
 import { assertNoCommittingTool, type LoopTool, type LoopToolContext, type LoopToolResult } from "./direct_loop.ts";
 
 /** The document's text travels to the model, so it is bounded here rather than by the model's window. */
@@ -48,6 +49,11 @@ export interface ToolSurfaceDeps {
   client: any;
   /** The account's search key, resolved once per turn and only when a search is asked for. */
   searchKey?: () => Promise<string | null>;
+  /**
+   * The account's own date, so "today" means his today and not the server's. Optional: a caller without
+   * it behaves exactly as before, and the date sentence is simply never owed.
+   */
+  today?: string;
 }
 
 function serviceHeaders(key: string): Record<string, string> {
@@ -113,7 +119,7 @@ export function directLoopTools(deps: ToolSurfaceDeps): LoopTool[] {
 
   const search: LoopTool = {
     name: "web.search",
-    line: "بتدور في النت. arguments: query (مطلوب)، time_range اختياري (day أو week أو month).",
+    line: "بتدور في النت. arguments: query (مطلوب)؛ topic اختياري (news لو السؤال عن أخبار أو حاجة حصلت النهاردة، general لغيره)؛ time_range اختياري (day أو week أو month) — وهو اللي بيخلي البحث يجيب حاجة بتاريخ النهاردة.",
     kind: "read",
     args: ["query"],
     async run(args): Promise<LoopToolResult> {
@@ -130,7 +136,14 @@ export function directLoopTools(deps: ToolSurfaceDeps): LoopTool[] {
       try {
         // The same search the rest of the app runs, with this turn's fetch so a test never needs the
         // network and a failure is a failed step rather than a real request.
-        const result = await runWebSearch(key, query, range, {}, {}, deps.fetchImpl);
+        // Which lane and which window are the model's own arguments, not a guess this file makes about
+        // his sentence. Measured 16 Dec: «آخر أخبار الذكاء الاصطناعي في مصر النهاردة» was answered from an
+        // events notice with no visible date, because the general index answers a today question with
+        // pages that carry no date at all and an undated page cannot be checked against today. The news
+        // lane and the day window exist on the provider already; what was missing was a way for the model
+        // to ask for them here.
+        const news = args.topic === "news";
+        const result = await runWebSearch(key, query, range, { news, windowDays: windowDaysForRange(range) }, {}, deps.fetchImpl);
         const results = (result.results ?? []).slice(0, SEARCH_RESULTS_LIMIT).map((row) => ({
           title: String(row.title ?? ""),
           url: String(row.url ?? ""),
@@ -142,7 +155,18 @@ export function directLoopTools(deps: ToolSurfaceDeps): LoopTool[] {
         }
         // The query in full, in its own field: an excerpt cut at 200 characters can lose the tail of
         // a long query, and the row must always say what was actually asked.
-        return { ok: true, data: { query, answer: result.answer ?? null, results }, fields: { query } };
+        // The same rows, labelled and ordered by what a person would accept, with the date sentence when
+        // the model asked for a day window and the newest row is older than his own date. The raw rows
+        // stay beside it: the block is what she reads, and the rows are what a later step checks against.
+        const labelled = labelledSearchBlock(result.results ?? [], {
+          today: deps.today ?? "",
+          dayWindow: range === "day",
+        });
+        return {
+          ok: true,
+          data: { query, answer: result.answer ?? null, results, sources: labelled.block, newest_date: labelled.newest },
+          fields: { query },
+        };
       } catch {
         return { ok: false, code: "search_failed", sentence: "البحث ماردّش" };
       }

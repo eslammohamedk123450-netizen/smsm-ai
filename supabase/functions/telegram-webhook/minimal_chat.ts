@@ -26,7 +26,7 @@ import { enqueueMemoryJudgement, finishMemoryWrite, keepAlive, memoryBlockForTur
 import { stampTurnMemory } from "../_shared/memory_stamp.ts";
 import { readPage, safeHttpUrl } from "../ai-router/skills/lib/web.ts";
 import { carriesLink, firstLink, pageNote, type PageReading } from "./link_turn.ts";
-import { currentDateLine } from "../_shared/current_date.ts";
+import { currentDateLine, todayIso } from "../_shared/current_date.ts";
 import { gmailReadTool } from "../_shared/gmail_read.ts";
 import { calendarReadTool } from "../_shared/calendar_read.ts";
 import { driveReadTool } from "../_shared/drive_read.ts";
@@ -1281,6 +1281,8 @@ export async function askMinimalChat(
       serviceRoleKey: deps.config.serviceRoleKey,
       fetchImpl,
       client: documentRest(deps.config.supabaseUrl, deps.config.serviceRoleKey, fetchImpl),
+      // What day it is here: a dated answer is checked against his own date, not the server's.
+      today: todayIso(new Date(deps.now?.() ?? Date.now()), deps.timezone),
       searchKey: searchKeyResolver({
         supabaseUrl: deps.config.supabaseUrl,
         serviceRoleKey: deps.config.serviceRoleKey,
