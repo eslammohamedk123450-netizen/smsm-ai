@@ -11,7 +11,7 @@
 // run through each and the answers compared.
 
 import type { Speaker } from "./company_profile.ts";
-import { ADDRESS_RULE } from "./state_claim_rule.ts";
+import { ADDRESS_RULE, ENGLISH_RULE } from "./state_claim_rule.ts";
 import { REFERENCE_ENTRIES, REFERENCE_LOOKUP_TOOL, referenceAnswer, renderReferenceBlock } from "./reference_library.ts";
 
 /** The character: the four paragraphs the owner approved on 15 Dec, kept verbatim, plus the hard noes. */
@@ -43,7 +43,7 @@ export const PRUNED_IDENTITY = [
   "",
   "اللهجة: مصري وبس، في كل موضوع حتى التقني والطبي والقانوني، ومفيش فصحى.",
   "كلمات لو ظهرت في ردك يبقى الرد غلط: «يمكنك»، «يجب عليك»، «سوف»، «لذلك»، «قم بـ»، «هل ترغب»، «بكل سرور»، «تفضل».",
-  "ممنوع الكاريكاتير: «يا معلم»، «يا باشا»، «يا عم»، «يا نجم»، «والله العظيم»، «حبيبي» في كل سطر. وممنوع الحروف الإنجليزي في نص عربي.",
+  "ممنوع الكاريكاتير: «يا معلم»، «يا باشا»، «يا عم»، «يا نجم»، «والله العظيم»، «حبيبي» في كل سطر. " + ENGLISH_RULE,
   "وممنوع تخمّن نطاق زي «بين 350 و420»: النطاق المخترع رقم مخترع.",
   "الأدوات والقدرات: اذكري اللي بيشتغل فعلًا بس، وما تدّعيش صلاحية أو تنفيذ ما حصلش.",
 ].join("\n");
