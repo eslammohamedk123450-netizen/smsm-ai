@@ -303,6 +303,15 @@ export interface LoopResult {
   nudges?: number;
   /** What the work guard did to the answer, when it did anything. */
   workGuard?: "nudge" | "refuse";
+  /**
+   * Every tool result this turn produced, with the tool that produced it, in the order it ran.
+   *
+   * The loop used to keep only `toolTexts` - the bodies without their tool names - and return neither,
+   * so the only thing a caller could rebuild a source row from was `output_excerpt`, a truncated copy.
+   * A sources line built from an excerpt can carry a cut-off url, which is the almost-true shape this
+   * morning was spent removing. The full result travels here instead, and the caller builds from it.
+   */
+  evidence: Array<{ tool: string; result: string }>;
 }
 
 /** One nudge per turn. A second would be the loop arguing with the model at his expense. */
@@ -438,6 +447,7 @@ export async function runDirectLoop(deps: LoopEngineDeps, input: LoopInput): Pro
   const toolTimeoutMs = deps.toolTimeoutMs ?? TOOL_TIMEOUT_MS;
   const steps: LoopStepRow[] = [];
   const toolTexts: string[] = [];
+  const evidence: Array<{ tool: string; result: string }> = [];
   const ctx: LoopToolContext = { ...input.context, toolTexts };
 
   const messages: LoopMessage[] = [
@@ -502,6 +512,7 @@ export async function runDirectLoop(deps: LoopEngineDeps, input: LoopInput): Pro
       stopped: "budget",
       text: text || "الشغل ده محتاج وقت أكتر من اللي عندي دلوقتي. خلصت جزء، والباقي هكمّل فيه المرة الجاية.",
       steps,
+      evidence,
       turnMs: now() - startedAt, ...usage() };
   };
 
@@ -516,7 +527,7 @@ export async function runDirectLoop(deps: LoopEngineDeps, input: LoopInput): Pro
     stepPromptTokens = call.promptTokens ?? 0;
     stepCompletionTokens = call.completionTokens ?? 0;
     if (!call.ok) {
-      return { ok: false, stopped: "failed", text: "", steps, turnMs: now() - startedAt, reason: call.reason, ...usage() };
+      return { ok: false, stopped: "failed", text: "", steps, evidence, turnMs: now() - startedAt, reason: call.reason, ...usage() };
     }
     const parsed = readToolBlock(call.text ?? "");
     if (!parsed.call) {
@@ -556,6 +567,7 @@ export async function runDirectLoop(deps: LoopEngineDeps, input: LoopInput): Pro
         stopped: "answered",
         text: verdict.kind === "refuse" ? verdict.sentence : parsed.text,
         steps,
+        evidence,
         turnMs: now() - startedAt,
         ...usage(),
         nudges,
@@ -583,7 +595,7 @@ export async function runDirectLoop(deps: LoopEngineDeps, input: LoopInput): Pro
         turn_ms: now() - startedAt,
       });
       if (askedUnknown === tool) {
-        return { ok: true, stopped: "unknown_tool", text: UNKNOWN_TOOL_SENTENCE, steps, turnMs: now() - startedAt, ...usage() };
+        return { ok: true, stopped: "unknown_tool", text: UNKNOWN_TOOL_SENTENCE, steps, evidence, turnMs: now() - startedAt, ...usage() };
       }
       askedUnknown = tool;
       messages.push({ role: "assistant", content: call.text ?? "" });
@@ -662,7 +674,10 @@ export async function runDirectLoop(deps: LoopEngineDeps, input: LoopInput): Pro
     const body = result.ok
       ? (typeof result.data === "string" ? result.data : JSON.stringify(result.data ?? ""))
       : "";
-    if (body) toolTexts.push(body);
+    if (body) {
+      toolTexts.push(body);
+      evidence.push({ tool, result: body });
+    }
 
     await record({
       request_id: deps.requestId,
