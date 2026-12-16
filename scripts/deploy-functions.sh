@@ -33,10 +33,13 @@ fi
 # hand-written one look different from a gate-written one, so a bypass is a decision rather than a
 # slip. It names the commit and the tree the six steps ran on.
 tree="$(git rev-parse "$sha^{tree}")"
-if ! grep -qx "GATE PASSED $sha tree=$tree .*" "$record"; then
+# The step count is checked, not assumed: a record from a gate that ran five steps is a gate that
+# skipped one, and the commit message on 220d114a already claimed this was enforced. It was not.
+expected_steps="${GATE_STEPS:-6}"
+if ! grep -qx "GATE PASSED $sha tree=$tree .* steps=$expected_steps" "$record"; then
   echo "refusing to deploy $fn: $record is not a green gate for $sha ($tree)." >&2
   echo "  it says: $(cat "$record" 2>/dev/null || echo '<unreadable>')" >&2
-  echo "  a record this wrapper accepts looks like: GATE PASSED $sha tree=$tree <iso time> steps=6" >&2
+  echo "  a record this wrapper accepts looks like: GATE PASSED $sha tree=$tree <iso time> steps=$expected_steps" >&2
   exit 1
 fi
 
