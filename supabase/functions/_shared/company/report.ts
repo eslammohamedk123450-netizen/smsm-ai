@@ -150,6 +150,33 @@ function capNote(spend?: SpendState): string | null {
   return spendBlocked(spend) ? capLine(spend) : null;
 }
 
+/**
+ * The question a held order asks him.
+ *
+ * On 16 Dec the one order of the day was held because no desk covered it, and the decision block
+ * offered the manager's last line - «قولّي «ابعت كده»» - as the thing to answer. He could have said
+ * yes and the order would still have been held, because what was missing was a desk, not a
+ * confirmation. One question per held order, and it is the one that unblocks it.
+ */
+/** The one question a held order asks, kept in one place so it cannot be asked twice in two words. */
+export const DESK_QUESTION = "مين القسم اللي يمسكها؟";
+
+function decisionLines(order: DayBook["orders"][number]): string[] {
+  const objective = clean(order.objective);
+  const note = clean(order.managerNote);
+  const asked = clean(order.openQuestion ?? "");
+  if (order.status !== "triage") return [`- ${objective} — ${asked || note}`];
+  // The order is in triage because it has no desk, and the reason is already printed above the block.
+  // So the block asks one thing - the desk that unblocks it - and repeats the manager's question only
+  // when it is a different sentence from the reason, which means it has not been said yet.
+  const lines = [`- ${objective}`];
+  // When the manager's own question is already the desk question, printing it under the bullet and
+  // then asking for the desk says the same thing twice. The desk line covers it.
+  if (asked && asked !== note && !asked.includes(DESK_QUESTION)) lines.push(`  ← ${asked}`);
+  lines.push(`  ← القرار المطلوب: ${DESK_QUESTION}`);
+  return lines;
+}
+
 function compose(day: DayBook, withWork: boolean, spend?: SpendState): string {
   const lines: string[] = [`تقرير الشركة · ${day.day}`, day.headline];
   if (day.orders.length) lines.push("", ...day.orders.map((order) => orderBlock(order, withWork)).join("\n\n").split("\n"));
@@ -163,10 +190,7 @@ function compose(day: DayBook, withWork: boolean, spend?: SpendState): string {
     // The manager's own question when he asked one: it says what is missing, and
     // it is the sentence the answer goes to. The routing note is only the
     // fallback for an order that has no thread.
-    for (const order of waiting) {
-      const said = clean(order.openQuestion ?? "") || clean(order.managerNote);
-      lines.push(`- ${clean(order.objective)} — ${said}`);
-    }
+    for (const order of waiting) lines.push(...decisionLines(order));
   }
   const capped = capNote(spend);
   if (capped) lines.push("", capped);
@@ -218,7 +242,7 @@ export function buildDailyReport(day: DayBook, options: { spend?: SpendState } =
   const waiting = day.orders.filter((order) => order.status === "triage");
   if (waiting.length) {
     kept.push("", "محتاج قرارك:");
-    for (const order of waiting) kept.push(`- ${clean(order.objective)} — ${clean(order.managerNote)}`);
+    for (const order of waiting) kept.push(...decisionLines(order));
   }
   const cappedNote = capNote(options.spend);
   if (cappedNote) kept.push("", cappedNote);

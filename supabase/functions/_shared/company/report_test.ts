@@ -256,3 +256,75 @@ Deno.test("a long delivery is cut at a clause, never mid-phrase", () => {
   assert(!excerpt.endsWith("قميص…"), `the excerpt stopped mid-phrase: ${excerpt}`);
   assert(/[.،:؛]$|…$/.test(excerpt), `the excerpt ends nowhere in particular: ${excerpt}`);
 });
+
+Deno.test("a held order asks for the desk that unblocks it, not for a yes", () => {
+  // 16 Dec, the one order of the day: held because no desk covered it, and the decision block asked
+  // «ابعت كده» - an answer that would have left it exactly as held as before.
+  const managerNote = "ماهر: مفيش قسم في AD بيغطي الطلب ده. لو ده المطلوب قولّي «ابعت كده».";
+  const view = day({
+    headline: "النهاردة 1 أمر، 1 مستنية المدير.",
+    orders: [order({ status: "triage", managerNote, desks: [] })],
+  });
+  const report = buildDailyReport(view);
+  assert(report.text.includes("مين القسم اللي يمسكها"), `the blocking question is missing:\n${report.text}`);
+  assert(report.text.includes(managerNote), "the reason the manager gave is no longer shown");
+  assert(report.needsHim.length === 1, "a held order must still count as one decision");
+});
+
+Deno.test("an order that is not held for a desk asks in the manager's own words", () => {
+  const managerNote = "ماهر: السعر مش واضح.";
+  const view = day({ orders: [order({ status: "held", managerNote, desks: [desk({ status: "held", reviewNote: "السعر مش واضح." })] })] });
+  const report = buildDailyReport(view);
+  assert(!report.text.includes("مين القسم اللي يمسكها"), "a desk question appeared for an order that has a desk");
+});
+
+function countOf(haystack: string, needle: string): number {
+  return haystack.split(needle).length - 1;
+}
+
+Deno.test("a triage order whose note is the same question prints it once", () => {
+  const question = "تحب مين يمسكها؟";
+  const view = day({
+    headline: "النهاردة 1 أمر، 1 مستنية المدير.",
+    orders: [order({ status: "triage", managerNote: question, openQuestion: question, desks: [] })],
+  });
+  const report = buildDailyReport(view);
+  assert(countOf(report.text, question) === 1, `the question is printed ${countOf(report.text, question)} times:\n${report.text}`);
+  assert(report.text.includes("مين القسم اللي يمسكها"), "the blocking question is missing");
+});
+
+Deno.test("a triage order with a note and a different question asks one thing", () => {
+  const managerNote = "ماهر: مفيش قسم بيغطي الطلب ده.";
+  const openQuestion = "تحب مين يمسكها؟";
+  const view = day({
+    headline: "النهاردة 1 أمر، 1 مستنية المدير.",
+    orders: [order({ status: "triage", managerNote, openQuestion, desks: [] })],
+  });
+  const report = buildDailyReport(view);
+  assert(report.text.includes(managerNote), "the manager's reason is gone");
+  assert(countOf(report.text, openQuestion) === 1, `the manager's question is printed ${countOf(report.text, openQuestion)} times:\n${report.text}`);
+  assert(countOf(report.text, "مين القسم اللي يمسكها") === 1, "the desk question is not asked exactly once");
+});
+
+Deno.test("a triage order with no note prints the question once and the desk once", () => {
+  const openQuestion = "تحب مين يمسكها؟";
+  const view = day({
+    headline: "النهاردة 1 أمر، 1 مستنية المدير.",
+    orders: [order({ status: "triage", managerNote: "", openQuestion, desks: [] })],
+  });
+  const report = buildDailyReport(view);
+  assert(countOf(report.text, openQuestion) === 1, `the question is printed ${countOf(report.text, openQuestion)} times:\n${report.text}`);
+  assert(countOf(report.text, "مين القسم اللي يمسكها") === 1, "the desk question is not asked exactly once");
+});
+
+Deno.test("a triage order whose open question is the desk question prints it once", () => {
+  // The natural collision: no note, and the manager asked exactly what the block asks. Three tests
+  // with a different sentence stayed green over it.
+  const desk = "مين القسم اللي يمسكها؟";
+  const view = day({
+    headline: "النهاردة 1 أمر، 1 مستنية المدير.",
+    orders: [order({ status: "triage", managerNote: "", openQuestion: desk, desks: [] })],
+  });
+  const report = buildDailyReport(view);
+  assert(countOf(report.text, desk) === 1, `the desk question is printed ${countOf(report.text, desk)} times:\n${report.text}`);
+});
