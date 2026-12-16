@@ -7,6 +7,7 @@ import {
   turnNeedsTools,
   MINIMAL_CHAT_MODEL,
   MINIMAL_CHAT_PERSONA,
+  MINIMAL_CHAT_FAILURE_SENTENCE,
   MINIMAL_CHAT_TIMEOUT_MS,
   TURN_CLASSIFIER_SYSTEM,
 } from "./minimal_chat.ts";
@@ -484,8 +485,33 @@ Deno.test("a reply that is only a block is not delivered and opens nothing", asy
   // with no row. So a failed turn must now leave a record of its failure and attempt to store the
   // sentence it spoke. The store itself cannot complete in this harness - the scripted fetch answers
   // no claim call - which is why the assertion is on the attempt to write rather than on the row.
-  const failedAttempt = calls.find((call) => call.includes("record_ai_model_attempt") && call.includes("empty")) ?? "";
-  assert(failedAttempt.length > 0, "a failed turn must leave an attempt row saying it was empty");
+  // A test that would pass with the behaviour deleted is a comment, not a test. This one did: the
+  // reviewer deleted a persistTurn call on the tip and the file still reported 31 passed, because the
+  // old assertion only asked whether SOME call in the payload mentioned "empty". It was also reading
+  // a row from a different branch than the one it sat in. What follows is this branch's row, by its
+  // fields; the branch that speaks the failure sentence has its own test below.
+  //
+  // 2. The attempt row says the turn was empty - the status, not a word appearing somewhere in the
+  // payload - and its reason names the models that were actually tried, so a lane change shows up
+  // here rather than in a table nobody reads.
+  // 2. The attempt row for THIS branch, by its fields: an error, the block as the code, and the
+  // reason in words. The old assertion looked for "empty" anywhere in the payload, which this row
+  // satisfies through "empty_response" - so it was measuring a different branch than the one it sat
+  // in, and it would have passed with the row deleted and any other empty-ish row present.
+  const failedAttempt = calls.find((call) => call.includes("record_ai_model_attempt")) ?? "";
+  assert(failedAttempt.length > 0, "a failed turn must leave an attempt row");
+  const attemptBody = JSON.parse(failedAttempt.slice(failedAttempt.indexOf("{")));
+  assertEquals(attemptBody.p_status, "error");
+  assertEquals(attemptBody.p_error_code, "empty_response");
+  assertEquals(attemptBody.p_error_reason, "the reply was only a work block");
+});
+
+// Everything above asserts the request this function builds. Whether Postgres accepts it - the CHECK
+// on attempt_status, the content column, the row appearing in suly_messages for his conversation -
+// cannot be seen from a scripted fetch. Named here so the half that did not run shows up in the test
+// output instead of only in a commit message.
+Deno.test.ignore("the failure sentence is a real row in suly_messages, not just a request (skipped: no database here)", () => {
+  // Runs nowhere yet. It needs a project it may write to, which is the fresh-build comparison.
 });
 
 Deno.test("the classifier's own decision is untouched: a TOOL turn still leaves this path", async () => {
@@ -668,4 +694,65 @@ Deno.test("the classifier asks for a live fact, not only for an action on his ac
   assert(TURN_CLASSIFIER_SYSTEM.includes("معلومة حية"), TURN_CLASSIFIER_SYSTEM);
   // And it still keeps the link case on the direct path, which is the one that was measured.
   assert(TURN_CLASSIFIER_SYSTEM.includes("لينك"), TURN_CLASSIFIER_SYSTEM);
+});
+
+// The branch the reviewer's deletion left unguarded. It is the one that speaks when the loop tried
+// every model and none returned text: it must store the sentence he read as the turn's answer, and
+// its attempt row must say the turn was empty and name the models that were tried. Reaching it needs
+// the loop switched on, which is a flag read per isolate, so the flag is set and removed inside the
+// test and nothing outside it sees the change.
+Deno.test("a loop where every model fails still speaks, and leaves the sentence and the reason behind", async () => {
+  Deno.env.set("S0LY_DIRECT_LOOP", "on");
+  try {
+    const calls: string[] = [];
+    const d = scriptedDeps([], calls);
+    (d as { fetchImpl: (url: string, init?: RequestInit) => Promise<Response> }).fetchImpl = (url: string, init?: RequestInit) => {
+      const body = typeof init?.body === "string" ? init.body : "";
+      calls.push(`${url} ${body}`.trim());
+      if (body.includes("صنّف رسالة واحدة")) {
+        return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: "TOOL" } }] }), { status: 200 }));
+      }
+      if (url.includes("rpc/suly_lane_models")) return Promise.resolve(new Response(JSON.stringify([32]), { status: 200 }));
+      if (url.includes("ai_models")) {
+        return Promise.resolve(new Response(JSON.stringify([{ id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna" }]), { status: 200 }));
+      }
+      if (url.includes("suly_service_get_active_provider_key")) {
+        return Promise.resolve(new Response(JSON.stringify([{ configured: true, key_id: "k", api_key: "sk-test" }]), { status: 200 }));
+      }
+      if (url.includes("ai_providers")) return Promise.resolve(new Response(JSON.stringify([{ base_url: "https://tokenharbor.ai/v1" }]), { status: 200 }));
+      if (url.includes("chat/completions")) return Promise.resolve(new Response("upstream is having a moment", { status: 500 }));
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    };
+    const answer = await askMinimalChat(d, input({ message: MAILBOX_QUESTION }));
+    assertEquals(answer, { kind: "failed", reason: "provider_http_500" });
+
+    // The sentence he read is the turn's answer, stored, character for character. Delete the
+    // persistTurn call in the failure branch and this goes red.
+    const spokenRow = calls.find((call) => call.includes("/rest/v1/suly_messages")) ?? "";
+    assert(spokenRow.length > 0, "a failed turn must store the sentence it spoke");
+    const spokenBody = JSON.parse(spokenRow.slice(spokenRow.indexOf("{")));
+    assertEquals(spokenBody.role, "assistant");
+    assertEquals(spokenBody.content, MINIMAL_CHAT_FAILURE_SENTENCE, "the stored answer is not the sentence he read");
+
+    // The attempt row: empty as a status, the provider's own code as the code, and a reason that
+    // names the models tried rather than saying "it failed".
+    const failedAttempt = calls.find((call) => call.includes("record_ai_model_attempt")) ?? "";
+    assert(failedAttempt.length > 0, "a failed turn must leave an attempt row saying it was empty");
+    const attemptBody = JSON.parse(failedAttempt.slice(failedAttempt.indexOf("{")));
+    assertEquals(attemptBody.p_status, "empty");
+    assertEquals(attemptBody.p_error_code, "provider_http_500");
+    const named = /^every model in the chat lane was tried and none returned text \((.+)\)$/.exec(attemptBody.p_error_reason ?? "");
+    assert(named, `the reason must name the models tried, and it says: ${attemptBody.p_error_reason}`);
+    assertEquals(named[1].split(",").map((entry) => entry.trim()), ["gpt-6-luna"]);
+  } finally {
+    Deno.env.delete("S0LY_DIRECT_LOOP");
+  }
+});
+
+// Everything above asserts the request this function builds. Whether Postgres accepts it - the CHECK
+// on attempt_status, the content column, the row appearing in suly_messages for his conversation -
+// cannot be seen from a scripted fetch. Named here so the half that did not run shows up in the test
+// output instead of only in a commit message.
+Deno.test.ignore("the failure sentence is a real row in suly_messages, not just a request (skipped: no database here)", () => {
+  // Runs nowhere yet. It needs a project it may write to, which is the fresh-build comparison.
 });
