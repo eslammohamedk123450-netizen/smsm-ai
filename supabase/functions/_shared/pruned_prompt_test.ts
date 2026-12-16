@@ -5,6 +5,7 @@
 // pins the two things that must survive the cut: the four laws, and the character description that
 // produces the warmth. A shorter prompt that loses either is not a saving.
 import { assert, assertEquals } from "jsr:@std/assert";
+import { ENGLISH_RULE } from "./state_claim_rule.ts";
 import { buildPrunedSystemPrompt, companyFactsAnswer, REFERENCE_TOOL, PRUNED_FACTS, PRUNED_IDENTITY, PRUNED_PERSONA, PRUNED_VISUAL } from "./pruned_prompt.ts";
 
 // The baseline is fixed on purpose. It is what a turn carried on 15 Dec, measured then: identity
@@ -39,7 +40,7 @@ Deno.test("the character description survives the cut, and it is the approved on
 });
 
 Deno.test("the dialect prohibitions survive", () => {
-  for (const phrase of ["مصري وبس", "«يمكنك»", "«يا باشا»", "ممنوع الحروف الإنجليزي"]) {
+  for (const phrase of ["مصري وبس", "«يمكنك»", "«يا باشا»", ENGLISH_RULE]) {
     assert(PRUNED_IDENTITY.includes(phrase), `the dialect rule is gone: ${phrase}`);
   }
 });

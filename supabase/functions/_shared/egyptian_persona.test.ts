@@ -210,7 +210,11 @@ Deno.test("what he called the pile does not come back", () => {
 Deno.test("law 6 says the dialect and keeps the technical term English", () => {
   assert(EGYPTIAN_PERSONA_LAYER.includes("مصري زي ما هو بيتكلم"), "law 6 states the dialect");
   assert(EGYPTIAN_PERSONA_LAYER.includes("مفيش فصحى"), "and forbids فصحى in so many words");
-  assert(EGYPTIAN_PERSONA_LAYER.includes("يفضل إنجليزي"), "and keeps the technical term where he says it");
+  // Reworded on 16 Dec: the old wording («يفضل إنجليزي») was a licence for any Latin word, and a live
+  // turn used it for a verb - «من غير ما ت prioritize حاجة» - that has an Egyptian word. The rule keeps
+  // the technical term and names what it is: a name, not a verb.
+  assert(EGYPTIAN_PERSONA_LAYER.includes("مالهوش مقابل"), "and keeps the technical term where he says it");
+  assert(EGYPTIAN_PERSONA_LAYER.includes("مش لفعل"), "and separates a name from a verb");
 });
 
 Deno.test("wording: the deterministic fixes rewrite only the closed list", () => {

@@ -8,7 +8,7 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { SOLINA_CHARACTER, SOLINA_CHARACTER_LAWS } from "./persona.ts";
 import { EGYPTIAN_PERSONA_LAYER } from "./egyptian_persona.ts";
-import { ADDRESS_RULE, INTERNALS_RULE, RECORD_RECITE_RULE, STATE_CLAIM_RULE } from "./state_claim_rule.ts";
+import { ADDRESS_RULE, ENGLISH_RULE, INTERNALS_RULE, RECORD_RECITE_RULE, STATE_CLAIM_RULE } from "./state_claim_rule.ts";
 import { EGYPTIAN_PERSONA_MARKER } from "./egyptian_persona.ts";
 import { MINIMAL_CHAT_PERSONA } from "../telegram-webhook/minimal_chat.ts";
 import { buildSulyIdentityContext } from "./identity_context.ts";
@@ -86,4 +86,28 @@ Deno.test("the address rule reaches every prompt shape, including the pruned one
   assert(ADDRESS_RULE.includes("بالمذكر"), "the address rule does not say how to address him");
   assert(ADDRESS_RULE.includes("الاعتذار"), "the address rule does not cover the sentence that failed");
   assert(ADDRESS_RULE.includes("خلط"), "the address rule does not forbid mixing the two in one reply");
+});
+
+Deno.test("the state rule closes the claim in both directions: not the ability, and not the medium", () => {
+  // 16 Dec, one conversation, two answers that contradict each other: «أنا مش بقدر أبعثلك صوت في
+  // المحادثة دي» (right) and «بصوتي، أنا سامعاك تمام» (she claimed the reply was her voice). The
+  // first shape is the one the list of «مش موجودة» now covers; the second is a claim about what this
+  // reply is, and it has its own sentence.
+  assert(STATE_CLAIM_RULE.includes("ما عندكيش"), "the rule lost the shape about what she has");
+  assert(STATE_CLAIM_RULE.includes("الرد المكتوب ده صوت"), "the rule lost the claim that this reply is her voice");
+  // And it says nothing about the medium in general: telegram-webhook/voice_out.ts really does send a
+  // voice reply, so a rule saying the reply is always text would be false in that role. The reviewer's
+  // correction, 16 Dec, and this is the assertion that keeps it out.
+  assert(!STATE_CLAIM_RULE.includes("اللي بيوصله مكتوب"), "the rule claims the medium is always text");
+});
+
+Deno.test("one English rule on every path: a name without an Arabic word, never a verb", () => {
+  // The persona allowed «المصطلح اللي مالهاش مقابل مصري يفضل إنجليزي» and the pruned prompt forbade
+  // every Latin letter in Arabic text. Same message, two paths, two rules - and «prioritize» came out
+  // of the path that allowed it, for a verb that has an Egyptian word.
+  // The same words on both paths, not merely the same meaning: one constant, interpolated twice.
+  assert(SOLINA_CHARACTER.includes(ENGLISH_RULE), `the persona lost the rule: ${SOLINA_CHARACTER.slice(0, 120)}`);
+  assert(buildPrunedSystemPrompt().includes(ENGLISH_RULE), "the pruned prompt does not carry the same sentence");
+  assert(ENGLISH_RULE.includes("مش لفعل"), "the rule does not separate a name from a verb");
+  assert(!buildPrunedSystemPrompt().includes("وممنوع الحروف الإنجليزي في نص عربي."), "the pruned prompt kept the absolute ban");
 });
