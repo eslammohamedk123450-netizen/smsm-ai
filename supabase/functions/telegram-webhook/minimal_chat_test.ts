@@ -501,6 +501,27 @@ Deno.test("the door opens a row before the answer and closes it with what happen
   assert(typeof closed.duration_ms === "number", "the row must carry how long the turn took");
 });
 
+Deno.test("the row is opened before the model is asked, and a turn that dies there still closes it", async () => {
+  // The 02:05 turn died before it wrote anything, and a row written after the model call would die
+  // with it. So the ORDER is asserted, not only the row: a begin row that lands after the provider
+  // is a row that a dead provider never writes. The close is asserted here too, on the one path where
+  // the provider never answers at all - a throw, not a status - because that is the path a finally is
+  // for and the only one no other test closes.
+  const calls: string[] = [];
+  const answer = await askMinimalChat(deps(unreachable("connection reset"), {}, calls), input());
+  assert(answer.kind === "failed", JSON.stringify(answer));
+  if (answer.kind !== "failed") return;
+  assertEquals(answer.status, "error");
+  const at = (matches: (url: string) => boolean) => calls.findIndex((entry) => matches(entry.split(" ")[0]));
+  const openedAt = at((url) => /\/rest\/v1\/suly_ai_request_events$/.test(url));
+  const askedAt = at((url) => url === MODEL_URL);
+  assert(openedAt >= 0, "no row was opened at the door");
+  assert(askedAt >= 0, "the model was never asked");
+  assert(openedAt < askedAt, `the row was opened at call ${openedAt}, after the model at call ${askedAt}`);
+  const closed = doorRow(calls, /\/rest\/v1\/suly_ai_request_events\?id=eq\.1/);
+  assertEquals(closed.status, "error");
+});
+
 Deno.test("a turn this path never asked closes as not_asked, and says so", async () => {
   // Not "declined": on this path the model was never asked. A decline is something a provider says, and
   // writing the two the same way is what made a row that asked nobody look like a strong model refusing
