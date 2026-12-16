@@ -583,9 +583,27 @@ export async function buildEgyptGrounding(input: {
     // the one fact the model cannot supply for itself.
     const query = priceSearchQuery(intent.query, now);
     const hits = await egyptPriceSearch(query, input.tavilyKey ?? "", fetchImpl);
-    // No hits at all is not "I searched and found nothing": nothing was searched, so there is no
-    // block to build and no sentence about a search that did not happen.
-    if (!hits.length) return null;
+    // A price was asked and the search came back with nothing. Until now this returned null, and the turn
+    // then fell through to the general search, which answered with five old links and no number: measured
+    // on the live door, 16 Dec, «الأسعار دي ممكن تختلف من بنك لآخر… المصادر:» and five rows dated 2024-09 to
+    // 2026-11-29. The honest sentence already existed further down; this line was skipping it. A block with
+    // no rows and one sentence is what the answer needs, and it claims nothing about a search: it says no
+    // live price could be reached, which is true whether the key was missing, the provider failed, or it
+    // returned nothing.
+    if (!hits.length) {
+      return {
+        block: [
+          "## بيانات مصر (سؤال سعر، من غير سعر حي)",
+          "معرفتش أوصل لسعر حي دلوقتي، فمفيش رقم تقدر تنقله.",
+          "متقولش رقم ولا مدى، ومتسمّيش موقع على إنه مصدر لسعر. ولو سأل عن النهاردة، قول إنك مالقيتش سعر النهاردة.",
+        ].join("\n"),
+        sources: [],
+        kind: "price",
+        rows: [],
+        figures: [],
+        rejected: [],
+      };
+    }
     // A snippet is not a source. A line is offered to the model only when a number was found in it
     // or in the page behind it, and every such line carries the URL the number came from.
     const priced: Array<{ title: string; url: string; price: string; kind: PriceSourceKind; published: string | null }> = [];

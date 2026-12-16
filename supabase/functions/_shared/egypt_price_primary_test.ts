@@ -145,8 +145,12 @@ Deno.test("a social or video page is not a price: it is dropped before any block
       ],
     },
   });
-  // The search filter drops it, so nothing priced is left and there is no block to build: the answer
-  // then has no source to quote, which is the zero-source path this file already had.
+  // The search filter drops it, so nothing priced is left. The block still exists and says no live price
+  // could be reached - the assertion used to be `null`, which is what let the turn fall through to the
+  // general search and answer with old links.
   const grounding = await buildEgyptGrounding({ text: ASK, tavilyKey: "k", now: NOW, fetchImpl });
-  assertEquals(grounding, null);
+  assert(grounding, "the honest block is built");
+  assertEquals(grounding!.rows, []);
+  assert(grounding!.block.includes("معرفتش أوصل لسعر حي دلوقتي"), grounding!.block);
+  assert(!grounding!.block.includes("youtube"), grounding!.block);
 });

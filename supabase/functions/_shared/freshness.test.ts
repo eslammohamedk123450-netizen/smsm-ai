@@ -78,6 +78,21 @@ Deno.test("wording that claims today is caught, and the dated sentence survives 
   if (claimsFreshWording("بحسب بيانات البنك المركزي بتاريخ 2026-12-01 يسجل 53.94 جنيه.")) throw new Error("a dated sentence is not a claim");
 });
 
+Deno.test("cutting the opening sentence takes its successor's dangling «و» with it", () => {
+  // Every caller of the cut inherits this: the claim sentence is removed, and the sentence after it was
+  // written to continue from it. «النهاردة الأحد. والسعر 52.49.» must not come back as «والسعر 52.49.».
+  if (stripFreshWordingSentences("النهاردة الأحد. والسعر 52.49.") !== "السعر 52.49.") {
+    throw new Error(`a dangling connective survived: ${stripFreshWordingSentences("النهاردة الأحد. والسعر 52.49.")}`);
+  }
+  if (stripFreshWordingSentences("النهاردة الأحد. ثم السعر 52.49.") !== "السعر 52.49.") {
+    throw new Error("«ثم» was left pointing at a removed sentence");
+  }
+  // A waw that belongs to the word is not a connective and is left alone.
+  if (stripFreshWordingSentences("النهاردة الأحد. واضح إن الأسعار بتختلف.") !== "واضح إن الأسعار بتختلف.") {
+    throw new Error("a word was clipped to repair a sentence");
+  }
+});
+
 Deno.test("a schedule question opens the tool loop, which is where the search can be chosen", () => {
   // The live-fact test that used to sit in tavily.ts is gone: whether a sentence needs the web is the
   // model's reading now. What still has to hold is that the sentence reaches a surface with web.search
