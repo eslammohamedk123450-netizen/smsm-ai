@@ -630,6 +630,19 @@ export class SupabaseStore implements TelegramStore {
     );
     const id = rows?.[0]?.id;
     if (!id) throw new StoreError("saveUserMessage", "no id returned");
+    // The message names its own request, at the moment it is stored.
+    //
+    // requestIdFor() uses this same id as the request id, so linking it here means a turn that dies
+    // anywhere after this write is a message whose request never completed - a row anyone can query.
+    // Measured on 16 Dec: his 02:05 message landed here and the turn died before the request row was
+    // ever written, so the tables held his words and nothing else, and ten and a half hours passed
+    // before anyone could see it. This write must never cost the turn: a failed link is ignored and
+    // the message row stands.
+    await this.request<void>("linkUserMessageRequest", `/suly_messages?id=eq.${id}`, {
+      method: "PATCH",
+      headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({ request_id: id }),
+    }).catch(() => {});
     return String(id);
   }
 
