@@ -165,7 +165,12 @@ function parseMemories(raw: string): ExtractedMemory[] {
     const importance = Math.min(5, Math.max(1, Math.trunc(Number(row?.importance ?? 3)) || 3));
     const subject = String(row?.subject ?? "").replace(/\s+/g, " ").trim();
     const attribute = String(row?.attribute ?? "").replace(/\s+/g, " ").trim();
-    const span = String(row?.span ?? "").replace(/\s+/g, " ").trim();
+    // The span is kept exactly as the judgement wrote it, because it has to be findable in his
+    // message: collapsing its whitespace here made a span that crossed a newline impossible to verify
+    // - the line became a space on the way in - and the citation was dropped in silence. Only the
+    // ends are trimmed, and the store compares against the message with its whitespace folded, so a
+    // span that differs only in spacing still verifies.
+    const span = String(row?.span ?? "").replace(/^\s+|\s+$/g, "");
     const category = attribute ? attributeKey(attribute) : null;
     // The value is deliberately not in the key: subject and attribute are the row, the value is what
     // that row currently says. A key with the value in it appends a correction beside the old fact.
