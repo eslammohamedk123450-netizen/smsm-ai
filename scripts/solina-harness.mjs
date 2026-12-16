@@ -201,6 +201,9 @@ async function main() {
     let reply = "", route = null, status = 0, error = null;
     try {
       const response = await fetch(`${URL_BASE}/functions/v1/ai-router`, {
+        // A turn gets 90 seconds; the answers here run 18 to 47 seconds, and a turn that hangs must land as
+        // "no reply" in its own row instead of stalling the round.
+        signal: AbortSignal.timeout(90000),
         method: "POST",
         headers: {
           apikey: ANON,
