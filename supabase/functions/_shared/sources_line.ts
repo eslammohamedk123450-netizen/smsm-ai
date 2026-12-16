@@ -45,3 +45,18 @@ export function searchRowsFrom(evidence: ReadonlyArray<{ tool: string; result: s
   }
   return rows;
 }
+
+/**
+ * The line itself, in the shape the webhook has always rendered: one row per source, the link on it,
+ * the date beside it. Null when there is no row, so a turn that searched nothing gains no line.
+ *
+ * Both doors call this one function. A second formatter is how the two paths drift.
+ */
+export function sourcesLine(rows: readonly SourceRowForLine[]): string | null {
+  const kept = rows
+    .map((row) => ({ url: String(row.url ?? "").trim(), title: String(row.title ?? "").trim(), published: String(row.published ?? "").trim() }))
+    .filter((row) => row.url.length > 0);
+  if (kept.length === 0) return null;
+  const lines = kept.map((row) => `- ${row.title ? `${row.title} — ` : ""}${row.url}${row.published ? ` (${row.published})` : ""}`);
+  return ["المصادر:", ...lines].join("\n");
+}

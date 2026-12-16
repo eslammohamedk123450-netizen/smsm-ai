@@ -18,7 +18,7 @@
  */
 
 import type { AgentAnswer, AgentDeps, AgentInput } from "./agent.ts";
-import { searchRowsFrom } from "../_shared/sources_line.ts";
+import { searchRowsFrom, sourcesLine } from "../_shared/sources_line.ts";
 import type { FetchLike } from "./telegram_api.ts";
 import { fingerprintAiRequest } from "../_shared/ai_request_idempotency.ts";
 import { documentFactLine, documentOpeningLine, documentRest } from "../_shared/document_store.ts";
@@ -948,12 +948,12 @@ async function noteDecline(
  * does not appear. No rows, no line.
  */
 export function sourcesLineFor(rows: readonly { url?: string | null; title?: string | null; published?: string | null }[]): string | null {
-  const kept = rows
-    .map((row) => ({ url: String(row.url ?? "").trim(), title: String(row.title ?? "").trim(), published: String(row.published ?? "").trim() }))
-    .filter((row) => row.url.length > 0);
-  if (kept.length === 0) return null;
-  const lines = kept.map((row) => `- ${row.title ? `${row.title} — ` : ""}${row.url}${row.published ? ` (${row.published})` : ""}`);
-  return ["المصادر:", ...lines].join("\n");
+  // One formatter for both doors: this delegates rather than keeping a second copy that drifts.
+  return sourcesLine(rows.map((row) => ({
+    url: String(row.url ?? ""),
+    title: String(row.title ?? ""),
+    published: String(row.published ?? ""),
+  })));
 }
 
 export function workSentenceFor(steps: readonly { tool: string; status: string }[]): string | null {

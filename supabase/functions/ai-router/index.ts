@@ -6422,6 +6422,13 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       });
       if (notes.length > 0) content = `${content.trimEnd()}\n\n${notes.join("\n")}`;
     }
+    // The sources line, written here from the rows the turn opened, because this is the one place every
+    // agent reply leaves from: the store below and the response at the end both read `content`. Measured
+    // on T6 on two builds, acceptable citations 0 of 8, on rows that carried a url and a date - the line
+    // was still her sentence, and a small model does not reproduce a link it was handed. Last, after her
+    // words and after the honesty notes, so nothing she wrote can remove it and nothing cut it short.
+    const sourceLines = sourcesLine(searchRowsFrom(agentEvidence));
+    if (sourceLines) content = `${content.trimEnd()}\n\n${sourceLines}`;
     const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, selected?.model.id ?? null, content, {
       // The store has its own last gate, and it runs on the same evidence the answer was built from.
       // Without it this gate cut every line that named a provider his vault holds and stored the
@@ -7504,6 +7511,7 @@ import { chatWorkEnabled, createWorkBlockFilter, handOffWork, inFlightBlock, rea
 import { draftInstruction } from "../_shared/draft_instruction.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
 import { buildEvidenceDigest } from "./agent/evidence_digest.ts";
+import { searchRowsFrom, sourcesLine } from "../_shared/sources_line.ts";
 import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from "./agent/workspace_lifecycle.ts";
 import { answerFreshnessDate, liveFactNewestEvidence, newestSubjectFigure } from "./agent/live_retry.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
