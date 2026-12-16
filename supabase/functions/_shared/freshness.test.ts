@@ -1,4 +1,5 @@
-import { buildFreshnessInstruction, daysBetween } from "./freshness.ts";
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { buildFreshnessInstruction, daysBetween, dropOrphanedOpening } from "./freshness.ts";
 
 const TODAY = "2026-12-09";
 
@@ -133,4 +134,19 @@ Deno.test("the instruction names the one row the figure may come from", () => {
   if (!today.includes("Do not state a figure from any other row")) throw new Error("a today-dated figure needs the same rule");
   const unnamed = buildFreshnessInstruction({ date: "2026-12-10", clear: true }, "2026-12-10");
   if (unnamed.includes("Do not state a figure from any other row")) throw new Error("no row named, no rule");
+});
+
+Deno.test("the orphaned waw goes, and a word that begins with it keeps its letter", () => {
+  // The link guard's case, 16 Dec, brought to the one place the rule lives.
+  assertEquals(dropOrphanedOpening("الرابط التالي: وده اللي هيحظ. والسعر 52 جنيه.", "والسعر 52 جنيه."), "السعر 52 جنيه.");
+  // «ف» joins the same way.
+  assertEquals(dropOrphanedOpening("الرابط التالي: كلام. فالسعر 52 جنيه.", "فالسعر 52 جنيه."), "السعر 52 جنيه.");
+  assertEquals(dropOrphanedOpening("النهاردة الأحد. ثم السعر 52.49.", "ثم السعر 52.49."), "السعر 52.49.");
+  // A waw that is part of the word stays: clipping a word to repair a sentence is the worse defect.
+  assertEquals(dropOrphanedOpening("النهاردة الأحد. واضح إن السعر 52.49.", "واضح إن السعر 52.49."), "واضح إن السعر 52.49.");
+  assertEquals(dropOrphanedOpening("النهاردة الأحد. واحد من العروض سعره 52.49.", "واحد من العروض سعره 52.49."), "واحد من العروض سعره 52.49.");
+  // «فال» is a word of its own: the letter alone is not enough, the opener has to be attached.
+  assertEquals(dropOrphanedOpening("الرابط التالي: كلام. فال حسن جاي بكرة.", "فال حسن جاي بكرة."), "فال حسن جاي بكرة.");
+  // A sentence that was always first keeps its own opening.
+  assertEquals(dropOrphanedOpening("والسعر 52 جنيه. الرابط التالي:", "والسعر 52 جنيه."), "والسعر 52 جنيه.");
 });

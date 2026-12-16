@@ -125,9 +125,37 @@ const FRESH_CLAIM = /(?:\btoday\b|\btonight\b|\bcurrent(?:ly)?\b|\blatest\b|ال
 
 export const claimsFreshWording = (content: string): boolean => FRESH_CLAIM.test(content);
 
+/** Sentence boundaries, the split every cut below uses. */
+const SENTENCE_BREAK = /(?<=[.!?؟])\s+|\n+/u;
+
+/**
+ * The opening connective goes when the opening sentence is the one that was removed.
+ *
+ * Measured: «النهاردة الأحد. والسعر 52.49.» came out as «والسعر 52.49. أحدث سعر عندي...». Nothing was cut
+ * mid-sentence, but the reply opened with a «و» whose partner is gone, and a person reads that as a message
+ * that arrived truncated. The waw is a prefix, so it goes with the sentence that went.
+ *
+ * Only the shapes that are unambiguously a connective are touched: «و» before the definite article, a waw
+ * standing on its own, and «ثم». A waw that is part of the word itself («واضح», «وقت») stays, because
+ * clipping a word to repair a sentence is the worse defect.
+ */
+// «ف» joins the same way «و» does, and the letter is dropped only when «ال» is followed by a letter -
+// i.e. when it really is the definite article attached to a word. Measured by the review, 16 Dec: the
+// looser form turned «فال حسن إن السعر غالي.» into «ال حسن إن السعر غالي.», cutting the «ف» out of the
+// word «فال». «فالسعر» -> «السعر», «فالحقيقة» -> «الحقيقة», and «فال حسن» and «واحد» keep their letters.
+const ORPHANED_CONNECTIVE = /^(?:[وف](?=ال[^\s])|و\s+|ثمّ?\s+)/u;
+
+export const dropOrphanedOpening = (before: string, after: string): string => {
+  if (before === after) return after;
+  const firstBefore = before.split(SENTENCE_BREAK)[0]?.trim() ?? "";
+  const firstAfter = after.split(SENTENCE_BREAK)[0]?.trim() ?? "";
+  if (!firstAfter || firstBefore === firstAfter) return after;
+  return after.replace(ORPHANED_CONNECTIVE, "").trimStart();
+};
+
 /** Drop the sentences that claim today, so the dated clause stands alone. */
 export const stripFreshWordingSentences = (content: string): string => {
-  const sentences = content.split(/(?<=[.!?؟])\s+|\n+/).filter((part) => part.trim().length > 0);
+  const sentences = content.split(SENTENCE_BREAK).filter((part) => part.trim().length > 0);
   const kept = sentences.filter((sentence) => !FRESH_CLAIM.test(sentence));
-  return kept.join(" ").trim();
+  return dropOrphanedOpening(content.trim(), kept.join(" ").trim());
 };
