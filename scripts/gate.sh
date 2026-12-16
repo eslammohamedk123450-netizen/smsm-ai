@@ -110,7 +110,7 @@ step "the gate file survives an independent read" "$deno_bin" test -A --node-mod
 # serial for 3110 passed, 0 failed, 1 ignored, identical counts both ways.
 step "every test under supabase/functions" "$deno_bin" test -A --parallel --node-modules-dir=auto supabase/functions/
 
-printf '\n== gate PASSED: all 6 steps green on %s\n' "$(git rev-parse --short "$sha")"
+printf '\n== gate PASSED: all %s steps green on %s\n' "$steps_run" "$(git rev-parse --short "$sha")"
 if [ -n "$record" ]; then
   mkdir -p "$(dirname "$record")"
   printf 'GATE PASSED %s tree=%s %s steps=%s\n' "$(git rev-parse "$sha")" "$(git rev-parse "$sha^{tree}")" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$steps_run" > "$record"
