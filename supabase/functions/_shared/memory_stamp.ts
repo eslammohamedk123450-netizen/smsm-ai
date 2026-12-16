@@ -67,6 +67,9 @@ export async function settleStampedMemory(
     memoryKey: string;
     kind?: string;
     importance?: number;
+    /** The message the fact was read from, and the words inside it. See account_memory. */
+    sourceMessageId?: string | null;
+    sourceExcerpt?: string | null;
   },
 ): Promise<string | null> {
   const rpc = (store as StampStore)?.rpc;
@@ -79,6 +82,8 @@ export async function settleStampedMemory(
       p_memory_key: input.memoryKey,
       p_kind: input.kind ?? "fact",
       p_importance: input.importance ?? 3,
+      p_source_message_id: input.sourceMessageId ?? null,
+      p_source_excerpt: input.sourceExcerpt ?? null,
     });
     if (error) return null;
     return typeof data === "string" ? data : null;

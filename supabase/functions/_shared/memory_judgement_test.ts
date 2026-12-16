@@ -963,3 +963,118 @@ Deno.test("a fact his own sentence attributes to him is stored", async () => {
   assertEquals(memories.length, 1, JSON.stringify(memories));
   assertEquals(memories[0].content, "يسكن في طنطا");
 });
+
+Deno.test("a stored fact carries the message it was read from and the words inside it", async () => {
+  // The proactive lane's review, 16 Dec: the citation is a reference that can be looked at - the
+  // message's id plus a verified excerpt - and never a copy of the message. The store verifies it
+  // against that message on this account; the writer's job is to hand over the id it knows and the
+  // span it was given, and to hand over nothing it does not know.
+  const params: Record<string, unknown>[] = [];
+  const store = {
+    rpc: (name: string, values: Record<string, unknown>) => {
+      if (name === "suly_memory_write") params.push(values);
+      if (name === "suly_account_memory_read") return Promise.resolve({ data: [], error: null });
+      return Promise.resolve({ data: "row-1", error: null });
+    },
+  };
+  await rememberWhatMatters(store as never, {
+    userId: "u1",
+    message: "أنا ساكن في طنطة وبشتغل مهندس ارمغيات",
+    answer: "تمام.",
+    conversationId: "c1",
+    surface: "site",
+    messageId: "msg-1",
+    model: "m",
+    endpoint: "https://provider.example/v1/chat/completions",
+    key: "k",
+    fetchImpl: judgement([
+      {
+        content: "يسكن في طنطا",
+        kind: "fact",
+        importance: 5,
+        about: "him",
+        subject: "هو",
+        attribute: "السكن",
+        span: "أنا ساكن في طنطة",
+      },
+    ]) as unknown as JudgementFetch,
+    knownText: null,
+  });
+  assertEquals(params.length, 1, JSON.stringify(params));
+  assertEquals(params[0].p_source_message_id, "msg-1");
+  assertEquals(params[0].p_source_excerpt, "أنا ساكن في طنطة", "the sentence, not the message");
+});
+
+Deno.test("a turn with no message id stores the fact with no citation, and guesses none", async () => {
+  const params: Record<string, unknown>[] = [];
+  const store = {
+    rpc: (name: string, values: Record<string, unknown>) => {
+      if (name === "suly_memory_write") params.push(values);
+      if (name === "suly_account_memory_read") return Promise.resolve({ data: [], error: null });
+      return Promise.resolve({ data: "row-1", error: null });
+    },
+  };
+  await rememberWhatMatters(store as never, {
+    userId: "u1",
+    message: "أنا ساكن في طنطا",
+    answer: "تمام.",
+    conversationId: "c1",
+    surface: "site",
+    model: "m",
+    endpoint: "https://provider.example/v1/chat/completions",
+    key: "k",
+    fetchImpl: judgement([
+      {
+        content: "يسكن في طنطا",
+        kind: "fact",
+        importance: 5,
+        about: "him",
+        subject: "هو",
+        attribute: "السكن",
+        span: "أنا ساكن في طنطا",
+      },
+    ]) as unknown as JudgementFetch,
+    knownText: null,
+  });
+  assertEquals(params.length, 1, JSON.stringify(params));
+  assertEquals(params[0].p_source_message_id, null, "no id is invented from the conversation");
+  assertEquals(params[0].p_source_excerpt, "أنا ساكن في طنطا");
+});
+
+Deno.test("the transcription envelope never becomes the citation", async () => {
+  // A recording arrives with the marker in front of his words. The citation is what he said, so the
+  // marker is stripped before it is handed to the store, which refuses it on its own as well.
+  const params: Record<string, unknown>[] = [];
+  const store = {
+    rpc: (name: string, values: Record<string, unknown>) => {
+      if (name === "suly_memory_write") params.push(values);
+      if (name === "suly_account_memory_read") return Promise.resolve({ data: [], error: null });
+      return Promise.resolve({ data: "row-1", error: null });
+    },
+  };
+  await rememberWhatMatters(store as never, {
+    userId: "u1",
+    message: "[رسالة صوتية من صاحب الحساب، مفرّغة إلى نص] أنا ساكن في طنطا",
+    answer: "تمام.",
+    conversationId: "c1",
+    surface: "telegram",
+    messageId: "msg-2",
+    model: "m",
+    endpoint: "https://provider.example/v1/chat/completions",
+    key: "k",
+    fetchImpl: judgement([
+      {
+        content: "يسكن في طنطا",
+        kind: "fact",
+        importance: 5,
+        about: "him",
+        subject: "هو",
+        attribute: "السكن",
+        span: "[رسالة صوتية من صاحب الحساب، مفرّغة إلى نص] أنا ساكن في طنطا",
+      },
+    ]) as unknown as JudgementFetch,
+    knownText: null,
+  });
+  assertEquals(params.length, 1, JSON.stringify(params));
+  assertEquals(params[0].p_source_excerpt, "أنا ساكن في طنطا", String(params[0].p_source_excerpt));
+});

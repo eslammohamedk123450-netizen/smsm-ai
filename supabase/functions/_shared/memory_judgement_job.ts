@@ -110,6 +110,7 @@ export async function runMemoryJudgementJob(
   const conversationId = typeof payload.conversation_id === "string" ? payload.conversation_id : null;
   const surface = typeof payload.surface === "string" ? payload.surface : null;
   const knownText = typeof payload.known_text === "string" ? payload.known_text : null;
+  const messageId = typeof payload.message_id === "string" ? payload.message_id : null;
   if (!message.trim()) {
     await deps.finishJob({ status: "failed", errorCode: "empty_message", errorMessage: "The job carries no message to judge." });
     return { status: "failed", written: 0, reason: "empty_message" };
@@ -127,6 +128,7 @@ export async function runMemoryJudgementJob(
       answer,
       conversationId,
       surface,
+      messageId,
       model: provider.model,
       endpoint: provider.endpoint,
       key: provider.key,

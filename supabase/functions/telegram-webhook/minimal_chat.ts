@@ -1326,6 +1326,8 @@ async function askMinimalChatTurn(
         keepAlive(recordJudgement(rest, input, judge.step, usage).catch(() => {}));
       },
       knownText: memoryBlockForReply,
+      // The message this turn stored, so the fact can cite it. A reference, not a copy.
+      messageId: input.userMessageId ?? null,
       // The row written before the answer settles into the fact this judgement names.
       stampId: stamped.stampId,
       onJudgementFailed: (info: { status: number | null; reason: string; durationMs: number }) => {
@@ -1345,6 +1347,7 @@ async function askMinimalChatTurn(
         conversationId: input.conversationId,
         surface: options.surface ?? null,
         knownText: memoryBlockForReply,
+        messageId: input.userMessageId ?? null,
       }));
   };
 
