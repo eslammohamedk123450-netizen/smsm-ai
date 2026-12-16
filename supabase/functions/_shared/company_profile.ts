@@ -28,7 +28,14 @@ export interface Product {
 
 export interface CompanyProfile {
   agentName: string;
+  /**
+   * The trade name as the site and the mailbox domain write it. It is not prose: on 16 Dec a new
+   * account asked «إيه هي سولي بالظبط؟» and got «Suly Technologies» in the middle of an Arabic
+   * sentence. Latin letters belong in a link or a mail address, not in a sentence she says.
+   */
   companyName: string;
+  /** The name in a sentence. Every answer below uses this one. */
+  companyNameAr: string;
   site: string;
   founded: number;
   founderName: string;
@@ -41,6 +48,7 @@ export interface CompanyProfile {
 export const COMPANY_PROFILE: CompanyProfile = {
   agentName: "سولينا",
   companyName: "Suly Technologies",
+  companyNameAr: "سولي",
   site: "https://suly.cloud",
   founded: 2025,
   founderName: "إسلام محمد البدوي",
@@ -100,7 +108,7 @@ export function identityAnswer(profile: CompanyProfile = COMPANY_PROFILE): strin
 
 /** "Whose assistant are you?" The company is named as who made it, never as who it belongs to. */
 export function assistantAnswer(profile: CompanyProfile = COMPANY_PROFILE): string {
-  return `أنا مساعدك إنت، مش بوت شركة بيرد عليك بالنيابة عنها. اتعملت في ${profile.companyName}، لكن شغلتي إني أساعدك إنت في اللي تحتاجه.`;
+  return `أنا مساعدك إنت، مش بوت شركة بيرد عليك بالنيابة عنها. اتعملت في ${profile.companyNameAr}، لكن شغلتي إني أساعدك إنت في اللي تحتاجه.`;
 }
 
 /** Who made it, when that is the question. */
@@ -110,7 +118,9 @@ export function creatorAnswer(profile: CompanyProfile = COMPANY_PROFILE): string
   // persona rules forbid reciting it; the first name alone was a guess no one made. This used to
   // carry the full name on the argument that shortening it "dropped the name he put in his product" -
   // the name he put there is the two-part one.
-  return `اتعملت في ${profile.companyName}، والمؤسس ${firstTwoNamesOf(profile.founderName)}. الشركة بدأت سنة ${profile.founded}.`;
+  // The year is gone from this sentence: «مؤسسها إسلام محمد، واتأسست سنة 2025» answered a question
+  // about who made her with a date nobody asked for, on 16 Dec. The date has its own entry now.
+  return `اتعملت في ${profile.companyNameAr}، والمؤسس ${firstTwoNamesOf(profile.founderName)}.`;
 }
 
 /**
@@ -124,7 +134,9 @@ export function creatorAnswer(profile: CompanyProfile = COMPANY_PROFILE): string
 export function companyAnswer(profile: CompanyProfile = COMPANY_PROFILE): string {
   // Two names, not three: «إسلام محمد» identifies him, and the third name plus the services is the
   // card read aloud that this answer exists to avoid.
-  return `${profile.companyName} شركة اتأسست سنة ${profile.founded}، ومؤسسها ${firstTwoNamesOf(profile.founderName)}. لو عايز تعرف حاجة محددة عن خدماتها أو منتجاتها، اسألني عنها وأنا أقولها.`;
+  // No year, and the name in Arabic. The question this answers is «إيه هي سولي؟»; the founding date
+  // is a different question with its own answer, and reading it out here is what a card does.
+  return `${profile.companyNameAr} شركة برمجيات، ومؤسسها ${firstTwoNamesOf(profile.founderName)}. لو عايز تعرف حاجة محددة عن خدماتها أو منتجاتها، اسألني عنها وأنا أقولها.`;
 }
 
 /** The site link, when it is asked for. */

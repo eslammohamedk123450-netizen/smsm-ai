@@ -31,7 +31,7 @@ import { gmailReadTool } from "../_shared/gmail_read.ts";
 import { calendarReadTool } from "../_shared/calendar_read.ts";
 import { driveReadTool } from "../_shared/drive_read.ts";
 import { runComposioReadOnlyTask } from "../_shared/composio.ts";
-import { INTERNALS_RULE, STATE_CLAIM_RULE } from "../_shared/state_claim_rule.ts";
+import { ADDRESS_RULE, INTERNALS_RULE, RECORD_RECITE_RULE, STATE_CLAIM_RULE } from "../_shared/state_claim_rule.ts";
 import { SOLINA_CHARACTER } from "../_shared/persona.ts";
 import {
   chatWorkEnabled,
@@ -65,7 +65,7 @@ import {
  */
 export const MINIMAL_CHAT_PERSONA = `${SOLINA_CHARACTER}
 
-${STATE_CLAIM_RULE}\n\n${INTERNALS_RULE}`;
+${STATE_CLAIM_RULE}\n\n${INTERNALS_RULE}\n\n${RECORD_RECITE_RULE}\n\n${ADDRESS_RULE}`;
 
 /**
  * The chat model: gpt-6-luna through the owner's Gatia key (provider 9, gateai.online), which he

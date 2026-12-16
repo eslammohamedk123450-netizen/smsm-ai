@@ -713,7 +713,18 @@ Deno.test("the persona stays inside its measured size, and a growth fails with t
   // read as written it allowed a promise whenever a tool existed, whether or not it was ever called -
   // the licence behind an empty user_tasks and a sentence saying the reminder was set. The new clause
   // is 31 characters longer and the floor moves with it. Nothing was padded to fill the gap.
-  const limit = 2251;
+  // Moved on 16 Dec from 2251 to 2452: two rules, both of them measured failures on that day. The
+  // record rule (a triple name, a Latin trade name and a founding year read out to a stranger who had
+  // asked what the company is) now reaches every role, not only the owner's block, so it is a shared
+  // constant on this path too; and the state rule names «ما عندكيش», the shape of the false voice
+  // denial, which its list of shapes did not cover. The rule was compressed once already before the
+  // number moved - 45 characters came out of it - and what is left is one sentence per failure.
+  // Moved again on 16 Dec from 2452 to 2607 for the third rule of the same round: «لو كنتي عملتِ حاجة
+  // زعلتك أو مضايقاك، أنا آسفة» - a man addressed in the feminine, in a reply that mixed both. The
+  // address rule is a shared constant now, so this path carries it too; the clause about her own
+  // sentences was left out because the character already says she speaks in the feminine, and only
+  // the part about him and the mixing is here.
+  const limit = 2607;
   assert(
     chars <= limit,
     `the persona grew to ${chars} characters, over its ${limit} limit. Every message pays for it: compress, do not add.`,

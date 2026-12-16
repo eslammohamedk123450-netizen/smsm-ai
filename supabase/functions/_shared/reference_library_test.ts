@@ -35,7 +35,10 @@ Deno.test("a greeting that names her does not reach her own entry", () => {
 
 Deno.test("a company question carries the company entries and nothing else", () => {
   const block = referenceBlockForTurn("مين صاحب الشركة وإيه اللي بتعمله؟");
-  assert(block.includes("Suly Technologies"), "the company entry is not in the block");
+  // Arabic in a sentence someone reads. This asserted the Latin trade name until 16 Dec, which is
+  // how «سولي دي شركة Suly Technologies» reached a new account.
+  assert(block.includes("سولي"), "the company entry is not in the block");
+  assert(!block.includes("Suly Technologies"), "the trade name is in the block she reads");
   assert(block.includes("المؤسس"), "the founder entry is not in the block");
   for (const absent of ["رفيق", "Somega", "بوابة الذكاء الاصطناعي", "تطوير المواقع"]) {
     assert(!block.includes(absent), `a company question carried an unrelated entry: ${absent}`);
@@ -130,7 +133,10 @@ Deno.test("the tool contract takes the question, and its answer is the matched l
   assertEquals(schema.required, ["question"]);
   const answer = referenceAnswer("الشركة إمتى اتأسست؟");
   assertEquals(answer.matched, true);
-  assert(answer.ids.includes("company"), "the company entry was not the one that answered");
+  // The date answers the date question, and only that one. It used to ride along on the company
+  // entry, so every «إيه هي الشركة؟» volunteered it; on 16 Dec that year was read to a new account
+  // that had not asked. The question still has an answer, in the entry that owns it.
+  assert(answer.ids.includes("founded"), "the founding entry was not the one that answered");
   assert(answer.text.includes("2025"), "the founding year is not in the answer");
   assert(answer.text.includes("المصدر:"), "the answer does not carry its source");
 });
@@ -138,4 +144,21 @@ Deno.test("the tool contract takes the question, and its answer is the matched l
 Deno.test("rendering is the same text for a match and for an entry", () => {
   const [match] = searchReference("فين الموقع؟");
   assertEquals(renderReferenceBlock([match]), renderReferenceBlock([match.entry]));
+});
+
+Deno.test("no entry reads a record out: no trade name in Latin letters, no third name, no year unasked", () => {
+  // 16 Dec, a new account: «مين صاحب سولي؟ وإيه هي سولي بالظبط؟» came back «سولي دي شركة Suly
+  // Technologies، ومؤسسها إسلام محمد البدوي، واتأسست سنة 2025». Three defects in one sentence, all
+  // three of them from the entries below rather than from the model's own knowledge. This is the
+  // assertion that they cannot come back: the trade name is for links, the third name is his record,
+  // and the year answers one question only.
+  const entries = staticReferenceEntries();
+  for (const entry of entries) {
+    assert(!/suly\s*technologies/i.test(entry.body), `${entry.id} says the trade name in Latin letters: ${entry.body}`);
+    assert(!entry.body.includes("البدوي"), `${entry.id} recites the third name: ${entry.body}`);
+    if (entry.id !== "founded") assert(!/\b2025\b/.test(entry.body), `${entry.id} volunteers the founding year: ${entry.body}`);
+  }
+  const company = entries.find((entry) => entry.id === "company");
+  assert(company !== undefined, "the company entry is gone");
+  assert(company!.body.includes("سولي"), `the company is not named in Arabic: ${company!.body}`);
 });

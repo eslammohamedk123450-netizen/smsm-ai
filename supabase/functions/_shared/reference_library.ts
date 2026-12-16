@@ -73,13 +73,18 @@ function companyEntries(profile: CompanyProfile): ReferenceEntry[] {
     if (!product.what) return `${product.name}: من منتجات الشركة، والتفاصيل عنه لسه بتتجمع.`;
     return `${product.name}: ${product.what}`;
   };
+  // Every body below is a sentence someone reads, so the company is named the way it is said out
+  // loud. `profile.companyName` is the trade name for links and mailboxes.
+  const named = profile.companyNameAr || profile.companyName;
   const entries: ReferenceEntry[] = [
     {
       id: "company",
       kind: "company",
       subject: "الشركة",
       aliases: ["الشركة", "شركة", "سولي تكنولوجي", "suly technologies", "suly", "مين الشركة", "ايه هي الشركة", "about the company"],
-      body: `${profile.companyName} شركة برمجيات، اتأسست سنة ${profile.founded}، وموقعها ${profile.site}.`,
+      // The year left this line on 16 Dec: it was volunteered to a new account that had asked what
+      // the company is, not when it started. A question about the date reaches the entry below.
+      body: `${named} شركة برمجيات، وموقعها ${profile.site}.`,
       source: "company_profile.ts (from suly.cloud)",
       updated: CHECKED,
     },
@@ -89,7 +94,18 @@ function companyEntries(profile: CompanyProfile): ReferenceEntry[] {
       subject: "المؤسس",
       aliases: ["المؤسس", "مؤسس", "صاحب الشركة", "صاحبها", "مين عاملك", "مين اللي عامل", "مين صاحب", "founder", "اسلام محمد", "إسلام محمد"],
       // Two names, never three: the third is his record, and the persona forbids reciting it.
-      body: `مؤسس الشركة ${profile.founderName.split(/\s+/).slice(0, 2).join(" ")}، والشركة بدأت سنة ${profile.founded}.`,
+      body: `مؤسس الشركة ${profile.founderName.split(/\s+/).slice(0, 2).join(" ")}.`,
+      source: "company_profile.ts (owner)",
+      updated: CHECKED,
+    },
+    {
+      // The date on its own, because the company entry no longer carries it and «إمتى اتأسست؟» still
+      // has to have an answer that is not silence.
+      id: "founded",
+      kind: "company",
+      subject: "سنة التأسيس",
+      aliases: ["اتأسست امتى", "إمتى اتأسست", "امتى اتأسست", "سنة التأسيس", "بدأت سنة امتى", "بدأت امتى", "تاريخ التأسيس", "founded", "since when"],
+      body: `الشركة اتأسست سنة ${profile.founded}.`,
       source: "company_profile.ts (owner)",
       updated: CHECKED,
     },
@@ -98,7 +114,7 @@ function companyEntries(profile: CompanyProfile): ReferenceEntry[] {
       kind: "company",
       subject: "خدمات الشركة",
       aliases: ["الخدمات", "خدمات", "بتقدموا ايه", "بتقدم ايه", "بتعملوا ايه", "الشركة بتعمل ايه", "services"],
-      body: `خدمات ${profile.companyName}: ${profile.services.join("، ")}.`,
+      body: `خدمات ${named}: ${profile.services.join("، ")}.`,
       source: "company_profile.ts (from suly.cloud)",
       updated: CHECKED,
     },
@@ -116,7 +132,7 @@ function companyEntries(profile: CompanyProfile): ReferenceEntry[] {
       kind: "contact",
       subject: "التواصل",
       aliases: ["الايميل", "إيميل", "ايميل", "التواصل", "نتواصل", "contact", "email", "الدعم", "support", "المبيعات"],
-      body: `إيميلات ${profile.companyName}: ${profile.emails.info} للاستفسار، ${profile.emails.sales} للمبيعات، ${profile.emails.support} للدعم.`,
+      body: `إيميلات ${named}: ${profile.emails.info} للاستفسار، ${profile.emails.sales} للمبيعات، ${profile.emails.support} للدعم.`,
       source: "company_profile.ts (owner)",
       updated: CHECKED,
     },
@@ -153,7 +169,7 @@ function companyEntries(profile: CompanyProfile): ReferenceEntry[] {
     kind: "company",
     subject: "المنتجات",
     aliases: ["المنتجات", "منتجات", "منتجاتكم", "منتجات الشركة", "products", "إيه منتجاتكم"],
-    body: `منتجات ${profile.companyName}: ${profile.products.map((product) => product.name).join("، ")}، والاستوديو هو سولينا نفسه مش منتج منفصل. اسأل عن أي واحد بالاسم وأنا أقول تفاصيله.`,
+    body: `منتجات ${named}: ${profile.products.map((product) => product.name).join("، ")}، والاستوديو هو سولينا نفسه مش منتج منفصل. اسأل عن أي واحد بالاسم وأنا أقول تفاصيله.`,
     source: "company_profile.ts",
     updated: CHECKED,
   });

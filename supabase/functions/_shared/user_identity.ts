@@ -191,11 +191,14 @@ export function buildGenderPrompt(rawGender: unknown): string {
 
 export function buildPersonalContextBlocks(rawName: unknown, rawFacts: unknown, rawGender?: unknown): string[] {
   const nameBlock = buildUserIdentityPrompt(rawName);
-  // The address rides with the name block: an account with nothing on it gets no personal context
-  // at all, which is the contract the cache and the "nothing entered" test depend on.
+  // The address used to ride on the name block, so a woman who had recorded her gender and never a
+  // name was addressed as a man - and the shared ADDRESS_RULE defaults to masculine. A recorded
+  // gender is a fact on its own; only the unknown default stays out, which is what keeps an empty
+  // account on the global cache.
+  const recordedGender = typeof rawGender === "string" && /^(male|female)$/i.test(rawGender.trim());
   return [
     nameBlock,
-    nameBlock ? buildGenderPrompt(rawGender) : "",
+    recordedGender ? buildGenderPrompt(rawGender) : "",
     buildStatedFactsPrompt(rawFacts),
   ]
     .filter((block) => block.length > 0);

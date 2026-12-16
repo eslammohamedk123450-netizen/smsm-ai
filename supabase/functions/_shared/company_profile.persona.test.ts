@@ -37,7 +37,10 @@ Deno.test("canned answers: the assistant says its name when asked who it is", ()
 
 Deno.test("canned answers: the creator answer names the company and the founder", () => {
   const answer = creatorAnswer();
-  assert(/suly[\s-]*technologies/i.test(answer), "the company must be named");
+  // The name in Arabic, and only in Arabic: this asserted the Latin trade name until 16 Dec, which
+  // is the assertion that let «Suly Technologies» into a sentence she says out loud.
+  assert(answer.includes("سولي"), `the company must be named in Arabic: ${answer}`);
+  assert(!/suly[\s-]*technologies/i.test(answer), `the trade name is in the sentence: ${answer}`);
   // «إسلام محمد», the form he asked to be shown as (5 Dec), not the three-part record. This test used
   // to demand the full name while reply_grounding_test.ts demanded the opposite, so the two could
   // never both pass and one of them was always red. One rule, stated once, in both places.

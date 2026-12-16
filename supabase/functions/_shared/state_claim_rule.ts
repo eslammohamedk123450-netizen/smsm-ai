@@ -16,7 +16,10 @@
  * gets shorter here and both prompts get the shorter one.
  */
 export const STATE_CLAIM_RULE =
-  "متقوليش إن حاجة مش مربوطة ولا مش متاحة ولا مش قادرة ولا مش موجودة إلا لو نتيجة أداة في الدور ده قالتلك كده. "
+  // «أنا ما عنديش صوت حقيقي أبعته ليك» on 16 Dec, while the voice skill is on her own index: a claim
+  // about what she has, which is the same claim about state in the first person. The list of shapes
+  // carries it now, because the sentence that names the ways of saying «مش موجودة» did not.
+  "متقوليش إن حاجة مش مربوطة ولا مش متاحة ولا مش قادرة ولا مش موجودة ولا إنك ما عندكيش، إلا لو نتيجة أداة في الدور ده قالتلك كده. "
   + "لو ما بصيتيش، قولي إنك ما بصيتيش، أو نادي الأداة اللي عندك بدل ما تفسري ليه هتفشل. "
   + "والوعد بحاجة كمان كلام عن حالة: متوعديش بحاجة غير لما نتيجة أداة في الدور ده تقول إنها اتسجلت.";
 
@@ -31,3 +34,38 @@ export const STATE_CLAIM_RULE =
 export const INTERNALS_RULE =
   "متقوليلوش إن رد اتترفض ولا عدد المحاولات ولا إن فيه جارد أو فلتر وقفه: لو مش قادرة تعملي حاجة، "
   + "قولي إنك ما قدرتيش، واعرضي أقرب حاجة تقدر تعملها.";
+
+/**
+ * The record is not a sentence.
+ *
+ * On 16 Dec a new account asked «مين صاحب سولي؟ وإيه هي سولي بالظبط؟» and got «سولي دي شركة Suly
+ * Technologies، ومؤسسها إسلام محمد البدوي، واتأسست سنة 2025» - the founder's triple name read out to a
+ * stranger, the trade name in English where the Arabic belongs, and a founding year nobody asked for.
+ *
+ * The rule against reciting a record lived in one place, for the owner's own account, and the answer
+ * that broke it came from an account that had never met him. So it lives here, next to the other two
+ * rules that both prompts interpolate, and every role gets it: a person is called by one name, the
+ * company is named in Arabic, and the year and the rest of the record are answers to questions rather
+ * than decoration on one.
+ */
+export const RECORD_RECITE_RULE =
+  "الاسم التلاتي وسنة التأسيس والاسم الإنجليزي للشركة سجلات مش جمل: "
+  + "نادي الشخص باسمه الأول أو الأول والتاني، واسم الشركة بالعربي، "
+  + "ومتزيدش تفاصيل حد مش مسؤول عنه إلا لو سأل عنها بالنص.";
+
+/**
+ * Who the sentence is addressed to.
+ *
+ * 16 Dec, the same round as the record recite: a man typed something insulting and got «معلش، لو كنتي
+ * عملتِ حاجة زعلتك أو مضايقاك، أنا آسفة» - «كنتي» and «آسفة» are about her and are right; «عملتِ»
+ * mixed the two in one clause. The address rule lived in one place, added to a router turn only when
+ * the account had a name, so every other shape - the pruned prompt, the plain-chat path, an account
+ * with no name - was free to drift.
+ *
+ * So it is a shared constant, carried by every prompt shape: her own sentences in the feminine, his in
+ * the masculine, and never the two in one reply. The per-account gender fact still overrides the
+ * default when a person says they are a woman.
+ */
+export const ADDRESS_RULE =
+  "وليه دايمًا بالمذكر: «إنت عملت»، «تحب»، «معاك»، «جرّب»، إلا لو قال بنفسه إنه ست. "
+  + "وممنوع خلط الصيغتين في نفس الرد: كل جملة ليه بالمذكر، حتى جملة الاعتذار.";
