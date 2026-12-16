@@ -7446,11 +7446,28 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         detail: `refusal:${refusal.outcome}`,
       });
     }
+    // The one row a reply that left nothing writes, from either of the two ways it happens: the guard
+    // stripped the whole answer, or the guard handed back its fallback because what survived the wording
+    // fixes had no letter and no digit in it. One shape, so the row stays filterable.
+    const recordEmptyAnswer = (): void => {
+      void recordTurnFailure({
+        requestId: billingTaskId,
+        step: "serve",
+        reason: "empty_answer",
+        modelIdentifier: winner.model.model_identifier,
+        detail: "guard_left_nothing",
+      });
+    };
     // The last thing a person reads: no internal directive block served as an answer, the wording
     // fixes the skills path already runs, and no numbered list on a short daily answer. It is
     // deterministic, so it costs nothing and cannot make the answer worse; when it strips the whole
     // reply the person gets a sentence, never an empty bubble.
+    const beforeGuard = content;
     content = guardChatAnswer(content);
+    // «تحت أمرك.» came out of the guard as the fallback sentence, not as an empty string, so the empty
+    // check at the serve point never saw it and the turn failed with no row in the log. A reply that was
+    // one bare address is exactly the failure worth reading, so it writes the same row. Review, 16 Dec.
+    if (beforeGuard.trim() && content === EMPTY_ANSWER_SENTENCE) recordEmptyAnswer();
     // The leak guard, on this route too. It lived only inside the agent block until 16 Dec, so a chat
     // answer that printed a credential, a JWT or one of his own addresses went out untouched. Same
     // guard, same narrow allowance: a link this system signed for this person is not a leak.
@@ -7494,13 +7511,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     }
     if (!content.trim()) {
       content = EMPTY_ANSWER_SENTENCE;
-      void recordTurnFailure({
-        requestId: billingTaskId,
-        step: "serve",
-        reason: "empty_answer",
-        modelIdentifier: winner.model.model_identifier,
-        detail: "guard_left_nothing",
-      });
+      recordEmptyAnswer();
     }
     const plainWork = basicChatOnly ? readWorkBlock(content) : null;
     if (plainWork) content = plainWork.text;
