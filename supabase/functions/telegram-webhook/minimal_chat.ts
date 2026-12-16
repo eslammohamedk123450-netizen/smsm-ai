@@ -966,27 +966,53 @@ export function workSentenceFor(steps: readonly { tool: string; status: string }
 
 type TurnOutcome = "answered" | "empty" | "error" | "not_asked";
 
-async function beginTurnRow(rest: RestContext, input: AgentInput): Promise<number | null> {
-  try {
-    const response = await rest.fetchImpl(`${rest.base}/rest/v1/suly_ai_request_events`, {
-      method: "POST",
-      headers: { ...restHeaders(rest.service), Prefer: "return=representation" },
-      body: JSON.stringify({
+export async function beginTurnRow(rest: RestContext, input: AgentInput): Promise<number | null> {
+  // Two attempts, because the row that says a turn started is the only thing standing between a dead
+  // turn and a silence. On 16 Dec this insert failed once and the turn ran on with no row at all, and
+  // nothing recorded that it had - so the failure is retried once and then written down as loudly as
+  // this process can: a structured line the logs will hold, and the row attempt below it.
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const response = await rest.fetchImpl(`${rest.base}/rest/v1/suly_ai_request_events`, {
+        method: "POST",
+        headers: { ...restHeaders(rest.service), Prefer: "return=representation" },
+        body: JSON.stringify({
+          user_id: input.userId,
+          conversation_id: input.conversationId,
+          model_id: MINIMAL_CHAT_MODEL_ID,
+          status: "started",
+          duration_ms: 0,
+          error_summary: null,
+        }),
+      });
+      if (response.ok) {
+        const rows = await response.json().catch(() => null);
+        const id = Array.isArray(rows) ? Number(rows[0]?.id) : NaN;
+        if (Number.isFinite(id)) return id;
+      } else {
+        const body = await response.text().catch(() => "");
+        console.error(JSON.stringify({
+          fn: "telegram-webhook",
+          turn_row_not_written: true,
+          attempt,
+          status: response.status,
+          detail: body.slice(0, 200),
+          user_id: input.userId,
+          conversation_id: input.conversationId,
+        }));
+      }
+    } catch (error) {
+      console.error(JSON.stringify({
+        fn: "telegram-webhook",
+        turn_row_not_written: true,
+        attempt,
+        thrown: String(error).slice(0, 200),
         user_id: input.userId,
         conversation_id: input.conversationId,
-        model_id: MINIMAL_CHAT_MODEL_ID,
-        status: "started",
-        duration_ms: 0,
-        error_summary: null,
-      }),
-    });
-    if (!response.ok) return null;
-    const rows = await response.json().catch(() => null);
-    const id = Array.isArray(rows) ? Number(rows[0]?.id) : NaN;
-    return Number.isFinite(id) ? id : null;
-  } catch {
-    return null;
+      }));
+    }
   }
+  return null;
 }
 
 async function closeTurnRow(
@@ -999,9 +1025,21 @@ async function closeTurnRow(
 ): Promise<void> {
   if (id === null) {
     // The row that says the turn happened could not be written. That is its own failure and it is
-    // recorded as one, rather than being swallowed with the answer.
-    await recordAttempt(rest, input, "error", durationMs, "turn_row_not_written", "the begin row for this turn could not be written")
-      .catch(() => {});
+    // recorded as one, rather than being swallowed with the answer - and if even that write fails,
+    // the line goes to the logs so the turn is not a silence in every place at once.
+    try {
+      await recordAttempt(rest, input, "error", durationMs, "turn_row_not_written", "the begin row for this turn could not be written");
+    } catch (error) {
+      console.error(JSON.stringify({
+        fn: "telegram-webhook",
+        turn_row_not_written: true,
+        recorded_nowhere: true,
+        thrown: String(error).slice(0, 200),
+        user_id: input.userId,
+        conversation_id: input.conversationId,
+        duration_ms: durationMs,
+      }));
+    }
     return;
   }
   try {
