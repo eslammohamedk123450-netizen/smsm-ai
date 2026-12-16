@@ -100,6 +100,6 @@ step "every test under supabase/functions" "$deno_bin" test -A --node-modules-di
 printf '\n== gate PASSED: all 6 steps green on %s\n' "$(git rev-parse --short "$sha")"
 if [ -n "$record" ]; then
   mkdir -p "$(dirname "$record")"
-  printf 'GATE PASSED %s %s\n' "$(git rev-parse "$sha")" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$record"
+  printf 'GATE PASSED %s tree=%s %s steps=%s\n' "$(git rev-parse "$sha")" "$(git rev-parse "$sha^{tree}")" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${steps:-6}" > "$record"
   printf '== record written: %s\n' "$record"
 fi

@@ -29,8 +29,14 @@ if [ ! -f "$record" ]; then
   echo "run: scripts/gate.sh --rev $short" >&2
   exit 1
 fi
-if ! grep -qx "GATE PASSED $sha .*" "$record"; then
-  echo "refusing to deploy $fn: $record is not a green gate for $sha." >&2
+# The record is a marker, not a signature: anyone can write this file. What it can do is make a
+# hand-written one look different from a gate-written one, so a bypass is a decision rather than a
+# slip. It names the commit and the tree the six steps ran on.
+tree="$(git rev-parse "$sha^{tree}")"
+if ! grep -qx "GATE PASSED $sha tree=$tree .*" "$record"; then
+  echo "refusing to deploy $fn: $record is not a green gate for $sha ($tree)." >&2
+  echo "  it says: $(cat "$record" 2>/dev/null || echo '<unreadable>')" >&2
+  echo "  a record this wrapper accepts looks like: GATE PASSED $sha tree=$tree <iso time> steps=6" >&2
   exit 1
 fi
 
@@ -45,13 +51,32 @@ if [ -z "$project" ]; then
   exit 1
 fi
 
-echo "gate: $(cat "$record")"
-echo "deploying $fn from $short to $project"
-# The bare name `supabase` resolves to this repository's supabase/ directory when the shell looks in
-# the working directory first, which is how the first run of this wrapper died with "Is a directory"
-# instead of deploying. The documented path uses npx unless a binary is named explicitly; the record
-# check above is untouched, so this is a repair of the invocation, not a loosening of the door.
+# Resolving the binary, and saying which one. The first version exec'd `${SUPABASE_BIN:-supabase}`,
+# and in this repository `supabase` is a directory, so the wrapper died with "cannot execute: Is a
+# directory" after the gate had passed. A wrapper that cannot run is a wrapper people route around,
+# so every candidate is checked for being an executable file and every failure names what was tried.
 if [ -n "${SUPABASE_BIN:-}" ]; then
-  exec "$SUPABASE_BIN" functions deploy "$fn" --project-ref "$project"
+  if [ -d "$SUPABASE_BIN" ]; then
+    echo "refusing to deploy $fn: SUPABASE_BIN=$SUPABASE_BIN is a directory, not the supabase CLI." >&2
+    exit 1
+  fi
+  if [ ! -x "$SUPABASE_BIN" ]; then
+    echo "refusing to deploy $fn: SUPABASE_BIN=$SUPABASE_BIN is not executable." >&2
+    exit 1
+  fi
+  cli="$SUPABASE_BIN"
+elif command -v supabase >/dev/null 2>&1 && [ ! -d "$(command -v supabase)" ]; then
+  cli="$(command -v supabase)"
+elif command -v npx >/dev/null 2>&1; then
+  # npx is the portable route: it runs the CLI from node_modules or fetches it, and it is not a
+  # directory named supabase, which is the whole reason this branch exists.
+  cli="npx --yes supabase"
+else
+  echo "refusing to deploy $fn: no supabase CLI found. Set SUPABASE_BIN to the CLI, or install npx." >&2
+  exit 1
 fi
-exec npx -y supabase@latest functions deploy "$fn" --project-ref "$project" --no-verify-jwt --yes --use-api
+
+echo "gate: $(cat "$record")"
+echo "deploying $fn from $short to $project with: $cli"
+# shellcheck disable=SC2086
+exec $cli functions deploy "$fn" --project-ref "$project"
