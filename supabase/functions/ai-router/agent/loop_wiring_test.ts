@@ -170,7 +170,11 @@ Deno.test("wiring: an identifier in a draft is refused before the reviewer sees 
   // The set is what makes the address rule precise instead of blanket: his own entries' addresses,
   // read from the vault module, and only when the draft carries an address at all.
   check(text.includes("listUserVaultLabelAddresses(supabase as never, user.id)"), "the guard is not given his own label addresses, so it cannot tell his from anyone else's");
-  check(text.includes("return leakGuard(text, { ownAddresses });"), "the label set is read and then not used");
+  check(text.includes("return leakGuard(text, { ...signedLinkContext, ownAddresses });"), "the label set is read and then not used");
+  // 16 Dec: the guard swallowed two image replies because the signature on our own signed link is a
+  // JWT. It now has to be told which links are ours, and only that - the allowance is the link, not
+  // the shape of the token.
+  check(text.includes("projectHost: projectHostForGuard, userId: user.id"), "the guard is not told which signed links are ours");
 });
 
 // Rows 8, 9, 10 and 5. The English words are gone from the live tree and that is not proof: a sentence

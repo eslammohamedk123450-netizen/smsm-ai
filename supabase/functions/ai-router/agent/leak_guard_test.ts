@@ -9,6 +9,7 @@
 // The fixtures are synthetic. His real labels stay in his table: a test that carried them would put them
 // in git, which is the same leak with a longer fuse.
 
+import { assertEquals } from "jsr:@std/assert";
 import { maskAccountIdentifiers } from "../../_shared/account_masking.ts";
 import { findLeakedIdentifiers, leakGuard, redactLeakedIdentifiers } from "./leak_guard.ts";
 
@@ -111,4 +112,27 @@ Deno.test("the redacted draft keeps the sentence and loses the identifiers", () 
   check(redacted.includes("استخدمته 56 مرة"), "the redacted draft lost the sentence that makes it judgeable");
   const credential = redactLeakedIdentifiers("sk-proj-AbCdEfGhIjKlMnOpQrStUvWx");
   check(!credential.includes("AbCdEf"), "the redacted draft still carries the credential");
+});
+
+Deno.test("our own signed link is not a leak, and nothing else is allowed through", () => {
+  const host = "razvryvazmqvvqkzetuo.supabase.co";
+  const userId = "ef222adc-8325-4327-93f5-941b05702971";
+  const token = "eyJhbGciOiJIUzI1NiJ9.eyJ1cmwiOiJ4In0.c2lnbmF0dXJlLXNpZ25hdHVyZQ";
+  const own = `![قطة](https://${host}/storage/v1/object/sign/media/${userId}/general/pic.png?token=${token})`;
+  // The exact reply that was swallowed twice on 16 Dec: our own signature on our own link.
+  assertEquals(leakGuard(own, { projectHost: host, userId }).refused, false);
+
+  // The same token pasted on its own is still a leaked JWT.
+  assertEquals(leakGuard(`التوكن ${token}`, { projectHost: host, userId }).refused, true);
+  // Our host, but somebody else's folder: not this person's link.
+  const otherUser = own.replace(userId, "cf71b144-afaa-4d97-aa80-9aba434b253d");
+  assertEquals(leakGuard(otherUser, { projectHost: host, userId }).refused, true);
+  // A different host with the same path and token: not ours.
+  const foreign = own.replace(host, "evil.example.com");
+  assertEquals(leakGuard(foreign, { projectHost: host, userId }).refused, true);
+  // With no context the guard recognises nothing, so it still refuses: the allowance is never the shape.
+  assertEquals(leakGuard(own).refused, true);
+  // A signed link that is not the storage sign path is not ours either.
+  const otherPath = own.replace("/storage/v1/object/sign/", "/storage/v1/object/public/");
+  assertEquals(leakGuard(otherPath, { projectHost: host, userId }).refused, true);
 });

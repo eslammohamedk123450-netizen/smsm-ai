@@ -55,6 +55,14 @@ export type LeakGuardOptions = {
    * no address refuses, which is the rule: an address that is not his is ordinary content.
    */
   ownAddresses?: string[];
+  /**
+   * The host of this project, and the id of the person the answer is for. Together with the signed
+   * object path they identify a link this system minted for this user, whose `token` is a JWT by
+   * design. Without both, no link is recognised and every JWT still refuses: the allowance is about
+   * the link we created, never about the shape of the string.
+   */
+  projectHost?: string;
+  userId?: string;
 };
 
 export type LeakGuardResult = {
@@ -90,6 +98,34 @@ const KEY_PATTERNS: Array<{ label: string; pattern: RegExp }> = [
 ];
 
 /**
+ * The tokens of the links this system signed, for this person, in this text.
+ *
+ * A signed storage link carries its signature as a `token` query parameter, and that signature is a
+ * JWT. On 16 Dec that made the guard swallow two whole image replies: `identifiers=key:jwt (380
+ * chars)`, where the 380 characters were our own signature on our own link.
+ *
+ * Recognised narrowly, on purpose: our project host, the signed-object path, and the person's own
+ * folder inside it. A JWT that is not the token of exactly that link still refuses, so this cannot be
+ * widened into "any JWT is fine".
+ */
+export function ownSignedLinkTokens(text: string, options: LeakGuardOptions = {}): Set<string> {
+  const tokens = new Set<string>();
+  const host = String(options.projectHost ?? "").trim().toLowerCase();
+  const userId = String(options.userId ?? "").trim().toLowerCase();
+  if (!host || !userId) return tokens;
+  for (const match of text.matchAll(/https?:\/\/[^\s)\]"'<>]+/g)) {
+    let parsed: URL;
+    try { parsed = new URL(match[0]); } catch { continue; }
+    if (parsed.host.toLowerCase() !== host) continue;
+    if (!parsed.pathname.startsWith("/storage/v1/object/sign/")) continue;
+    if (!parsed.pathname.toLowerCase().includes(`/${userId}/`)) continue;
+    const token = parsed.searchParams.get("token");
+    if (token) tokens.add(token);
+  }
+  return tokens;
+}
+
+/**
  * Every identifier this answer must not carry: a credential of any kind, and an address that is one of
  * his own. Deduplicated by label, so the same address printed twice is one defect.
  */
@@ -104,8 +140,11 @@ export function findLeakedIdentifiers(answer: string, options: LeakGuardOptions 
       findings.push({ kind: "address", label: maskAccountIdentifiers(address) });
     }
   }
+  const ownSignedTokens = ownSignedLinkTokens(text, options);
   for (const { label, pattern } of KEY_PATTERNS) {
     for (const match of text.matchAll(pattern)) {
+      // Our own signature on our own signed link is not a leak. Every other JWT still is.
+      if (label === "jwt" && ownSignedTokens.has(match[0])) continue;
       findings.push({ kind: "key", label: `${label} (${match[0].length} chars)` });
     }
   }

@@ -935,6 +935,10 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   if (!supabaseUrl || !serviceRoleKey) return jsonResponse({ error: "Server database configuration is incomplete." }, 500);
 
   const supabase = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } });
+  // The host whose signed storage links are ours. Used by the leak guard to recognise its own signature.
+  const projectHostForGuard = (() => {
+    try { return new URL(supabaseUrl).host; } catch { return ""; }
+  })();
   let body: Record<string, unknown>;
   try { body = asRecord(await req.json()); }
   catch { return jsonResponse({ error: "Request body must be valid JSON." }, 400); }
@@ -5801,14 +5805,17 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // out loud and leaves addresses unchecked: upgrading that to a blanket refusal would refuse the
     // ordinary work an address is part of.
     const contentLeakCheck = async (text: string) => {
-      if (addressesIn(text).length === 0) return leakGuard(text);
+      // A signed link this system minted carries its signature as a JWT in the token parameter, so the
+      // guard is told which host and whose folder make a link ours; anything else still refuses.
+      const signedLinkContext = { projectHost: projectHostForGuard, userId: user.id };
+      if (addressesIn(text).length === 0) return leakGuard(text, signedLinkContext);
       let ownAddresses: string[] = [];
       try {
         ownAddresses = await listUserVaultLabelAddresses(supabase as never, user.id);
       } catch (error) {
         console.error("leak_guard: vault label set unavailable, addresses not checked", error);
       }
-      return leakGuard(text, { ownAddresses });
+      return leakGuard(text, { ...signedLinkContext, ownAddresses });
     };
     if (loopResult.status === "completed" && !operationalReply && !agentCancellationObserved && !(await checkAgentCancellation())) {
       taskUpdates.push({ task: reviewTask, status: "running" });
