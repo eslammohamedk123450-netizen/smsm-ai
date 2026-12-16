@@ -35,16 +35,19 @@ fi
 tree="$(git rev-parse "$sha^{tree}")"
 # The step count is checked, not assumed: a record from a gate that ran five steps is a gate that
 # skipped one, and the commit message on 220d114a already claimed this was enforced. It was not.
-# (a) THE COARSE WARNING, and it is coarse: this lists the commits between the rev being deployed and
-# the current tip that touched this function's own directory or _shared, which is the code it bundles.
-# It is a diff, not a guess - but it does not know which shared modules this function actually imports,
-# so it over-warns. That is why it warns and does not refuse: a guard that fires on everything is a
-# guard people learn to ignore. The refusal is the import-graph version, and it is not this.
-if [ -n "$(git rev-parse --git-dir 2>/dev/null)" ]; then
-  stale="$(git log --oneline "$sha"..HEAD -- "supabase/functions/$fn" "supabase/functions/_shared" 2>/dev/null | head -10)"
+# THE TIP IS origin, NOT HEAD. HEAD is the deployer's own checkout, so comparing against it gave
+# silence to exactly the person the warning exists for - the one deploying the commit they are standing
+# on. If the tip cannot be resolved, say that; silence and "nothing to warn about" must not look alike.
+tip="${DEPLOY_TIP:-origin/release/v1}"
+if ! tip_sha="$(git rev-parse --verify -q "$tip")"; then
+  echo "warning: cannot resolve the tip ($tip), so this deploy's staleness was NOT checked." >&2
+  tip_sha=""
+fi
+if [ -n "$tip_sha" ] && [ "$tip_sha" != "$sha" ]; then
+  stale="$(git log --oneline "$sha".."$tip_sha" -- "supabase/functions/$fn" "supabase/functions/_shared" 2>/dev/null | head -10)"
   if [ -n "$stale" ]; then
-    echo "warning: $fn is being deployed from a commit that is not the tip, and these commits since it" >&2
-    echo "         touched its own directory or _shared - the code it bundles:" >&2
+    echo "warning: $fn is being deployed from a commit that is not the tip ($tip), and these commits" >&2
+    echo "         since it touched its own directory or _shared - the code it bundles:" >&2
     printf '%s\n' "$stale" | sed 's/^/         /' >&2
     echo "         this is the coarse check: it does not know which shared files $fn imports." >&2
   fi
@@ -102,4 +105,12 @@ echo "deploying $fn from $short to $project with: $cli"
 # without --use-api it wants a local docker path that does not exist here. The gate record check above
 # is untouched - the door still refuses a commit whose gate did not pass; this only stops it asking a
 # question it cannot be answered, in the one place the reviewer wants it to work, which is CI.
-exec $cli functions deploy "$fn" --project-ref "$project" --yes --use-api
+# The deployed rev, written down at the moment the deploy succeeds. Without it nothing can answer the
+# question that actually cost us tonight: not "is the function I am deploying stale" but "is a function
+# nobody is deploying stale", because shared code moved and nobody rebuilt the importers.
+if $cli functions deploy "$fn" --project-ref "$project" --yes --use-api; then
+  mkdir -p "$(git rev-parse --absolute-git-dir)/deploy"
+  printf '%s %s\n' "$sha" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$(git rev-parse --absolute-git-dir)/deploy/$fn.txt"
+  exit 0
+fi
+exit 1
