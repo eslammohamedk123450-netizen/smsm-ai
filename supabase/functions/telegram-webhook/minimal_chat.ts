@@ -922,7 +922,7 @@ async function noteDecline(
  *
  * Until now a turn that hung left nothing at all - not a failure, not a row, not a count. That is why
  * a night of «معلش، مش قادرة أرد دلوقتي» could not be measured and why the first diagnosis was wrong.
- * One row per turn, opened with status "started" and closed as answered / empty / error (or "no_request"
+ * One row per turn, opened with status "started" and closed as answered / empty / error (or "not_asked"
  * when the turn turned out not to be ours and left for another path). A row that stays "started" is a
  * turn that never finished, which is exactly the fact nobody could see.
  *
@@ -965,7 +965,7 @@ export const NO_SOURCE_NO_CITATION =
 export const NO_WORK_NARRATION =
   "ممنوع تقولي إنك بتدوري أو إنك هتعملي حاجة أو إن الشغل بدأ. ردك هو النتيجة بس. لو الشغل بدأ فعلاً، الكود هو اللي هيقوله.";
 
-type TurnOutcome = "answered" | "empty" | "error" | "no_request";
+type TurnOutcome = "answered" | "empty" | "error" | "not_asked";
 
 async function beginTurnRow(rest: RestContext, input: AgentInput): Promise<number | null> {
   try {
@@ -1029,7 +1029,7 @@ function outcomeFor(result: MinimalChatOutcome): TurnOutcome {
   // "not_applicable" means this path asked nobody: no request was made. It was written as "declined"
   // until 16 Dec, and that word is true about a different thing - it reads as a model refusing, which
   // is how a wrong diagnosis got handed to two lanes in one morning.
-  return "no_request";
+  return "not_asked";
 }
 
 /**
@@ -1054,7 +1054,14 @@ export async function askMinimalChat(
     outcome = outcomeFor(result);
     return result;
   } finally {
-    await closeTurnRow(rest, input, row, outcome, Date.now() - startedAt, outcome === "error" ? "the turn did not answer" : null);
+    await closeTurnRow(
+      rest,
+      input,
+      row,
+      outcome,
+      Date.now() - startedAt,
+      outcome === "error" ? "the turn did not answer" : outcome === "not_asked" ? "no_request_made" : null,
+    );
   }
 }
 
