@@ -1,6 +1,7 @@
 import {
   applyEgyptianPersona,
   detectEgyptianDrift,
+  guardChatAnswer,
   egyptianDriftSentences,
   needsEgyptianRepair,
   acceptEgyptianRepair,
@@ -323,4 +324,37 @@ Deno.test("the honorifics are formal sentences, and «سيدي جابر» is not
   }
   // The district keeps its name: no vocative, no flag.
   assert(detectEgyptianDrift("سكنت في سيدي جابر سنتين.").formalStrong.length === 0, "the district was flagged");
+});
+
+Deno.test("the vocative is deleted from the words the person reads, not just recorded", () => {
+  // The review's finding: on the chat path guardChatAnswer is what changes the words, and the wording
+  // list had no address in it - «أنا تمام يا فندم» was measured and shipped as written.
+  assertEquals(guardChatAnswer("أنا تمام يا فندم"), "أنا تمام");
+  assertEquals(guardChatAnswer("تمام يا سيدي، أنا موجود"), "تمام، أنا موجود");
+  assertEquals(guardChatAnswer("أنا تمام يا فندم."), "أنا تمام.");
+  assertEquals(guardChatAnswer("حضراتك تقدر تتابع من هنا"), "تقدر تتابع من هنا");
+  // No substitute honorific, and the words around it are untouched.
+  assert(!guardChatAnswer("أنا تمام يا فندم").includes("فندم"), "the vocative is still there");
+  assertEquals(guardChatAnswer("أنا تمام"), "أنا تمام");
+});
+
+Deno.test("the adjective is not the address: «منورة» and «منوّر بيك» stay", () => {
+  assert(detectEgyptianDrift("أوضتك منورة النهاردة، ربنا يخليك").ok, "the adjective was flagged");
+  assert(detectEgyptianDrift("البيت منوّر بيك").ok, "the adjective was flagged");
+  assert(!detectEgyptianDrift("منوّر، إيه الأخبار؟").ok, "the opening was not flagged");
+});
+
+Deno.test("«سيدي الفاضل» is an address, «سيدي جابر» is a district", () => {
+  assert(!detectEgyptianDrift("سيدي الفاضل، وصلنا طلبك.").ok, "«سيدي الفاضل» passed");
+  assert(!detectEgyptianDrift("سيدي المحترم، شكراً لرسالتك.").ok, "«سيدي المحترم» passed");
+  assert(detectEgyptianDrift("سكنت في سيدي جابر سنتين.").ok, "the district was flagged");
+});
+
+Deno.test("what a person wrote inside «» is not her address", () => {
+  // «وتحت أمرك في أي وقت» is a natural closing in a letter to a client, and inside «» it is the words
+  // of the letter, not her talking to him. The sentence detector already skipped these; the
+  // whole-answer detector did not, so the reply failed and the repair pass could not fix it.
+  assert(detectEgyptianDrift("كتبت في الخطاب: «وتحت أمرك في أي وقت» وده مناسب.").ok, "a quoted closing failed the reply");
+  // Outside the quotes it is still hers.
+  assert(!detectEgyptianDrift("تحت أمرك في أي وقت.").ok, "her own closing passed");
 });
