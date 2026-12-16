@@ -62,3 +62,15 @@ export function introducedClaims(revised: string, given: { draft: string; rows: 
 export function revisionIsFaithful(revised: string, given: { draft: string; rows: readonly string[] }): boolean {
   return introducedClaims(revised, given).length === 0;
 }
+
+/**
+ * Whether the reviewer has anything to do.
+ *
+ * A chat-shaped turn that ran no tool and states no figure, date or source has nothing a reviewer can
+ * check: on 16 Dec the revision stage cost 12.6s a call on turns like that. A turn that used a tool, or
+ * that states any of those three, keeps its reviewer - that is the case the stage exists for.
+ */
+export function reviewIsNeeded(input: { toolStepsRan: number; answer: string }): boolean {
+  if (Math.max(0, Math.floor(input.toolStepsRan)) > 0) return true;
+  return claimsIn(String(input.answer ?? "")).size > 0;
+}

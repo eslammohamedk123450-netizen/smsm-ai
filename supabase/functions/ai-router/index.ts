@@ -101,7 +101,7 @@ import { directAnswerMessages } from "./agent/direct_answer.ts";
 import { learnFromStagedTurn } from "./agent/turn_learning.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
 import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion, toolWorkRequiredFor } from "../_shared/tool_need.ts";
-import { introducedClaims } from "../_shared/reviewer_revision_guard.ts";
+import { introducedClaims, reviewIsNeeded } from "../_shared/reviewer_revision_guard.ts";
 import { pastedBodyFrom } from "../_shared/pasted_body.ts";
 import { listUserVaultEntries, listUserVaultLabelAddresses } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey, serviceKeyChain } from "../_shared/service_keys.ts";
@@ -2181,6 +2181,11 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
 
 
   latestUserMessage = originalUserInstruction;
+  // A chat-shaped turn is one that names no tool work: the same signal the no-tool guard uses, read
+  // before the stages are built so a conversation does not pay for thinking it does not need.
+  // Measured 16 Dec: the loop averaged 40.9s per turn, and the same models with thinking off answered
+  // a chat turn in 1.7s.
+  const chatShapedTurn = !toolWorkRequiredFor(stripVoiceMarker(latestUserMessage));
   // Basic public chat sends the conversation directly to the selected model.
   if (basicChatOnly) {
     // The one door out of plain chat. No matcher, no word list: the model decides whether the message
@@ -2853,7 +2858,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
       return null;
     }
   };
-  const workerCandidates = makeCandidates(orderedWorkerModels);
+  const workerCandidates = makeCandidates(orderedWorkerModels, chatShapedTurn);
   const reviewerCandidates = makeCandidates(orderedReviewerModels);
   const summarizerCandidates = makeCandidates(orderedSummarizerModels);
   const recordAttempt: AttemptRecorder = async (candidate, status, durationMs, errorCode = null, errorReason = null, stage = "finished") => {
@@ -5822,7 +5827,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       }
       return leakGuard(text, { ...signedLinkContext, ownAddresses });
     };
-    if (loopResult.status === "completed" && !operationalReply && !agentCancellationObserved && !(await checkAgentCancellation())) {
+    // The reviewer is skipped only when it has nothing to check: no tool step ran and the reply states
+    // no figure, date or source. A turn that used a tool, or that states any of those, keeps it.
+    const reviewerHasWork = reviewIsNeeded({ toolStepsRan: toolStepsCompleted + toolStepsFailed, answer: content });
+    if (loopResult.status === "completed" && !operationalReply && !agentCancellationObserved && reviewerHasWork && !(await checkAgentCancellation())) {
       taskUpdates.push({ task: reviewTask, status: "running" });
       // Declared outside the attempt loop because the record below is built after it, and a skip in
       // the last pass is the one that describes the turn.

@@ -29,3 +29,15 @@ Deno.test("a new date, a new source, or a figure in another notation are all ref
   // 54,01 is the same figure as 54.01, so it is not new.
   assertEquals(introducedClaims("السعر 54,01", { draft, rows }).length, 0);
 });
+
+Deno.test("the reviewer is skipped only when it has nothing to check", async () => {
+  const { reviewIsNeeded } = await import("./reviewer_revision_guard.ts");
+  // A chat-shaped turn with no tool and no figure, date or source: nothing to review.
+  assertEquals(reviewIsNeeded({ toolStepsRan: 0, answer: "إزيك؟ أنا بخير الحمد لله." }), false);
+  // A tool ran: the reviewer stays.
+  assertEquals(reviewIsNeeded({ toolStepsRan: 1, answer: "إزيك؟ أنا بخير الحمد لله." }), true);
+  // The reply states a figure, a date or a source: the reviewer stays.
+  assertEquals(reviewIsNeeded({ toolStepsRan: 0, answer: "السعر 54.01 جنيه" }), true);
+  assertEquals(reviewIsNeeded({ toolStepsRan: 0, answer: "آخر نشرة 13 ديسمبر" }), true);
+  assertEquals(reviewIsNeeded({ toolStepsRan: 0, answer: "شوف cbe.org.eg" }), true);
+});
