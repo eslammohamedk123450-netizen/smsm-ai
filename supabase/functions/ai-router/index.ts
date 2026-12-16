@@ -1852,12 +1852,10 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // read was not the answer the turn produced, and nothing said so.
   const recordAnswerGate = async (gate: string, before: string, after: string, reason: string) => {
     try {
+      // The row says the gate fired, why, and how much text it saw. It never carries the text: a gate
+      // that refused to serve a credential must not store it instead. See answer_gate_row.ts.
       await supabase.from("tool_execution_logs").insert({
-        tool_name: `answer_gate:${gate}`,
-        args: JSON.stringify({ request_id: billingTaskId, before: before.slice(0, 1500) }).slice(0, 8000),
-        result: JSON.stringify({ after: after.slice(0, 1500), reason }).slice(0, 8000),
-        status: "applied",
-        latency_ms: null,
+        ...await answerGateRow(gate, before, after, reason, billingTaskId ?? null),
         user_id: user.id,
         created_at: new Date().toISOString(),
       });
@@ -7758,6 +7756,7 @@ import { buildEvidenceDigest } from "./agent/evidence_digest.ts";
 import { searchRowsFrom, sourcesLine } from "../_shared/sources_line.ts";
 import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from "./agent/workspace_lifecycle.ts";
 import { answerFreshnessDate, liveFactNewestEvidence, newestSubjectFigure } from "./agent/live_retry.ts";
+import { answerGateRow } from "./answer_gate_row.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { ensureFiguresCarryTheirLink, figuresMustHaveRows, PRICE_NO_LINKED_SOURCE_SENTENCE } from "../_shared/price_answer.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
