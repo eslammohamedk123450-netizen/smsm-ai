@@ -79,4 +79,9 @@ fi
 echo "gate: $(cat "$record")"
 echo "deploying $fn from $short to $project with: $cli"
 # shellcheck disable=SC2086
-exec $cli functions deploy "$fn" --project-ref "$project"
+# --yes and --use-api, added by the deploy lane on 16 Dec with main's authorisation, and nothing else:
+# the CLI asks for a confirmation that a non-interactive shell cannot give ("Re-run with --yes"), and
+# without --use-api it wants a local docker path that does not exist here. The gate record check above
+# is untouched - the door still refuses a commit whose gate did not pass; this only stops it asking a
+# question it cannot be answered, in the one place the reviewer wants it to work, which is CI.
+exec $cli functions deploy "$fn" --project-ref "$project" --yes --use-api
