@@ -406,6 +406,8 @@ export function parsePlan(raw: string, liveIds: ReadonlySet<string>): PlanParse 
   return { steps };
 }
 
+import { CLAIM_KINDS, CLAIM_NEGATION } from "../../_shared/action_claims.ts";
+
 // ---------------------------------------------------------------------------------------------
 // The verify stage: claims against observations, never against the model's word
 // ---------------------------------------------------------------------------------------------
@@ -416,15 +418,19 @@ export function parsePlan(raw: string, liveIds: ReadonlySet<string>): PlanParse 
  * The negation word can carry a joined و or ف ("وما اتبعتش حاجة"), which is how people actually
  * write it, so the prefix is optional rather than required to be separated by a space.
  */
-const NEGATION =
-  /(?:^|[\s،؛:])(?:[وف])?(?:لم|لن|ما|مش|مفيش|مقدرت|ماعرفش|محدش)(?=[\s،؛:.]|$)|(?:^|[\s،؛:])(?:[وف])?م[^\s،؛:.]{2,}ش(?=[\s،؛:.]|$)|\b(?:not|didn't|did not|never|no)\b/iu;
+// The vocabulary of a claim is shared with the reply guard (`_shared/action_claims.ts`): the two
+// guards disagreed on the same word in the same product, and this one knew `deleted` and `updated`
+// while that one did not know `paid`, `called` or a page read. One list, read by both. A kind this
+// stage cannot prove is mapped to the nearest kind it can: a payment, a call and a run are all an
+// action that had to change something, which is what `created` means here.
+const CLAIM_KINDS_FOR_STAGE: Array<{ kind: EvidenceKind; pattern: RegExp }> = CLAIM_KINDS.map(({ kind, pattern }) => ({
+  kind: kind === "paid" || kind === "called" || kind === "ran" ? "created" : kind,
+  pattern,
+}));
 
 const CLAIM_PATTERNS: Array<{ kind: EvidenceKind; pattern: RegExp }> = [
   { kind: "file", pattern: /https?:\/\/|\.(?:docx|xlsx|pptx|pdf|csv)\b|الملف|ملف\b|\b(?:saved|uploaded|attached|file)\b/iu },
-  { kind: "sent", pattern: /بعت|أرسل|ارسل|اتبعت|بعتن|\b(?:sent|emailed)\b/iu },
-  { kind: "created", pattern: /حجزت|أنشأت|انشأت|ضفت|أضفت|جددت|\b(?:created|booked|scheduled|added)\b/iu },
-  { kind: "updated", pattern: /عدّلت|عدلت|حدّثت|حدثت|\b(?:updated|changed)\b/iu },
-  { kind: "deleted", pattern: /حذفت|مسحت|\b(?:deleted|removed)\b/iu },
+  ...CLAIM_KINDS_FOR_STAGE,
 ];
 
 function sentences(text: string): string[] {
@@ -435,7 +441,7 @@ function sentences(text: string): string[] {
 export function claimsIn(text: string): EvidenceKind[] {
   const found = new Set<EvidenceKind>();
   for (const sentence of sentences(String(text ?? ""))) {
-    if (NEGATION.test(sentence)) continue;
+    if (CLAIM_NEGATION.test(sentence)) continue;
     for (const { kind, pattern } of CLAIM_PATTERNS) {
       if (pattern.test(sentence)) found.add(kind);
     }

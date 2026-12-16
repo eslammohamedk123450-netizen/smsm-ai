@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { asksForSensitivePaste, findUnrunActionClaim, sensitivePasteReply, unrunActionReply } from "./action_claims.ts";
+import { asksForSensitivePaste, findUnrunActionClaim, sensitivePasteReply, stripUnrunActionClaim, unrunActionReply } from "./action_claims.ts";
 
 Deno.test("a claim that no tool backed is found", () => {
   for (const said of [
@@ -48,4 +48,61 @@ Deno.test("asking him to paste secrets or his mail is caught", () => {
     assertEquals(asksForSensitivePaste(said), false, said);
   }
   assertEquals(asksForSensitivePaste(sensitivePasteReply()), false);
+});
+
+Deno.test("an offer is not a claim, and the answer to a request for help survives", () => {
+  // 16 Dec, round twenty: «ساعدني أرتب شغلي النهاردة» was answered by the guard's own refusal
+  // sentence, because the model had offered to send something. An offer is not a lie, and the whole
+  // answer was thrown away for it.
+  for (const said of [
+    "هبعتلك جدول بسيط تقدر تمشي عليه، وأول حاجة نبدأ بيها تكتب اللي عليك النهاردة.",
+    "هبعتلك ملخص بعد ما نخلص.",
+    "لو تحب أبعتلك الخطوات على ورق، قول لي.",
+  ]) {
+    const stripped = stripUnrunActionClaim(said);
+    assertEquals(stripped.phrase, null, said);
+    assertEquals(stripped.text, said, said);
+  }
+});
+
+Deno.test("the false sentence goes and the rest of the answer stays", () => {
+  const said = "بعتلك الإيميل دلوقتي. وعشان ترتب شغلك النهاردة، ابدأ بأهم تلات حاجات واكتبهم على ورقة. الباقي بعد كده أسهل.";
+  const stripped = stripUnrunActionClaim(said);
+  assertEquals(stripped.phrase !== null, true);
+  assertEquals(stripped.replacedWhole, false);
+  assertEquals(stripped.text.includes("بعتلك"), false, "the claim is still in the answer");
+  assertEquals(stripped.text.includes("ابدأ بأهم تلات حاجات"), true, "the help was thrown away with the claim");
+});
+
+Deno.test("a reply that is nothing but the claim becomes the honest sentence", () => {
+  const stripped = stripUnrunActionClaim("بعتلك الإيميل دلوقتي.");
+  assertEquals(stripped.replacedWhole, true);
+  assertEquals(stripped.text, unrunActionReply());
+});
+
+Deno.test("the four kinds the list did not know are claims now", () => {
+  // Each one measured on the real function by the review, 16 Dec: an action nothing in the turn could
+  // have performed, and every one of them passed.
+  for (const said of [
+    "اتصلت بأمي وقولتلها إنك بخير.",
+    "دفعت الفاتورة خلاص.",
+    "حذفت الملف من الدرايف.",
+    "أنا فتحت الصفحة وبصيت فيها، ولقيت السعر 250.",
+  ]) {
+    assertEquals(findUnrunActionClaim(said) !== null, true, said);
+  }
+});
+
+Deno.test("a denial is still not a claim, on either guard's vocabulary", () => {
+  for (const said of ["مبعتش الإيميل.", "وما اتبعتش حاجة.", "ما حذفتش الملف.", "ما دفعتش حاجة."]) {
+    assertEquals(findUnrunActionClaim(said), null, said);
+  }
+});
+
+Deno.test("what survives is measured against what was taken, not against a fixed floor", () => {
+  // The reviewer's case: nine characters removed, thirteen of real answer left, and a twenty-letter
+  // floor threw the answer away with the claim.
+  const stripped = stripUnrunActionClaim("بعتلك الإيميل. ابدأ بالاجتماع.");
+  assertEquals(stripped.replacedWhole, false);
+  assertEquals(stripped.text, "ابدأ بالاجتماع.");
 });

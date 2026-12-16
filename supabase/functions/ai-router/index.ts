@@ -26,7 +26,7 @@ import { REFERENCE_LOOKUP_TOOL, referenceAnswer, referenceBlockForTurn } from ".
 import { answerFromDocument, DOCUMENT_PART_TOOL, documentRefLine, readDocumentEnvelope, recentDocumentId, storeDocument } from "../_shared/document_store.ts";
 import { documentArrivedNotStored } from "../_shared/document_failure.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
-import { asksForSensitivePaste, findUnrunActionClaim, sensitivePasteReply, unrunActionReply } from "../_shared/action_claims.ts";
+import { asksForSensitivePaste, sensitivePasteReply, stripUnrunActionClaim } from "../_shared/action_claims.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift, guardChatAnswer, EMPTY_ANSWER_SENTENCE } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks } from "../_shared/user_identity.ts";
 import { loadAgentPersona, loadGoalsForPrompt } from "../_shared/goals.ts";
@@ -6178,15 +6178,15 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       });
     }
     if (agentEvidence.length === 0) {
-      const unrunClaim = findUnrunActionClaim(content);
-      if (unrunClaim) {
-        content = unrunActionReply();
+      const stripped = stripUnrunActionClaim(content);
+      if (stripped.phrase) {
+        content = stripped.text;
         void recordTurnFailure({
           requestId: billingTaskId,
           step: "serve",
           reason: "action_claim_blocked",
           modelIdentifier: summarizerCandidateUsed?.model.model_identifier ?? "",
-          detail: `claim:${unrunClaim.phrase}`.slice(0, 200),
+          detail: `claim:${stripped.phrase}${stripped.replacedWhole ? ":whole" : ":sentence"}`.slice(0, 200),
         });
       }
     }
@@ -7240,15 +7240,15 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         detail: "reply asked him to paste a secret or his mail",
       });
     }
-    const plainUnrunClaim = findUnrunActionClaim(content);
-    if (plainUnrunClaim) {
-      content = unrunActionReply();
+    const plainStripped = stripUnrunActionClaim(content);
+    if (plainStripped.phrase) {
+      content = plainStripped.text;
       void recordTurnFailure({
         requestId: billingTaskId,
         step: "serve",
         reason: "action_claim_blocked",
         modelIdentifier: winner.model.model_identifier,
-        detail: `claim:${plainUnrunClaim.phrase}`.slice(0, 200),
+        detail: `claim:${plainStripped.phrase}${plainStripped.replacedWhole ? ":whole" : ":sentence"}`.slice(0, 200),
       });
     }
     if (refusal.outcome) {
