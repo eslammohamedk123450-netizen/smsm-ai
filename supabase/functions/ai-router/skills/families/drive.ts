@@ -28,7 +28,7 @@ const MAX_TREE_DEPTH = 4;
 const MAX_TREE_ENTRIES = 80;
 const NOT_CONNECTED =
   "محتاج أربط جوجل درايف بتاعك الأول عشان أقدر أوصل لملفاتك. اربطه من صفحة الربط اللي هبعتهالك، وبعدها ارجع لي.";
-const TOOL_FAILED = "جوجل درايف رفض الطلب أو مش راضي يرد دلوقتي، فما عملتش حاجة. جرّب تاني بعد شوية.";
+const TOOL_FAILED = "جوجل درايف رفض الطلب أو مش راضي يرد دلوقتي، فما عملتش حاجة.";
 
 const GOOGLE_NATIVE_EXPORTS: Record<string, string> = {
   "application/vnd.google-apps.document": "text/plain",
@@ -267,10 +267,10 @@ export const DRIVE_SKILLS: SkillSpec[] = [
       }
       const bytes = await contentBytes(payload, ctx.httpFetch);
       if (!bytes || bytes.byteLength === 0) {
-        return fail("الملف رجع بشكل مش مفهوم، فما حفظتش نسخة ناقصة. جرّب تاني بعد شوية.", "unreadable_content");
+        return fail("الملف رجع بشكل مش مفهوم، فما حفظتش نسخة ناقصة.", "unreadable_content");
       }
       if (!ctx.upload) {
-        return fail("مفيش مكان خاص أحفظ فيه الملف دلوقتي، فمش هبعتلك لينك مش مضمون. جرّب تاني بعد شوية.", "no_storage");
+        return fail("مفيش مكان خاص أحفظ فيه الملف دلوقتي، فمش هبعتلك لينك مش مضمون.", "no_storage");
       }
       const filename = exportMime ? `${file.name}.pdf` : file.name;
       const mimeType = exportMime ?? file.mimeType;

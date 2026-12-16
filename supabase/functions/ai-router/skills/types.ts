@@ -10,6 +10,7 @@
 // Source of the port: eslammohamedk123450-netizen/Suly_Studio, read-only (see PROVENANCE.md).
 
 import type { CompanyAssistantDeps } from "../../_shared/company/assistant.ts";
+import { stripRetryAdvice } from "../../_shared/retry_advice.ts";
 
 export type SkillRunner = "model" | "docgen" | "llm" | "job";
 
@@ -164,5 +165,9 @@ export const arr = (description: string, items: Record<string, unknown> = { type
 });
 
 export function fail(text: string, refused?: string): SkillResult {
-  return { ok: false, text, refused };
+  // A failure is said once, with its cause, and stops. Retry advice at the end («جرّب تاني بعد
+  // شوية») promises that trying again will work, and on 16 Dec the benchmark read it twice on the
+  // same failure where nothing had changed. The door strips it, so no family can serve it again,
+  // and a sentence that carries it is a sentence to rewrite rather than to rely on this.
+  return { ok: false, text: stripRetryAdvice(text), refused };
 }

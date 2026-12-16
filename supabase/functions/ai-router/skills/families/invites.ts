@@ -59,7 +59,7 @@ function when(iso: unknown): string {
 
 /** The link and the allowance, in the words the page uses. */
 export function inviteLinkText(context: InviteContextRow | null): string {
-  if (!context) return "مقدرتش أقرأ دعواته دلوقتي. جرّب تاني بعد شوية.";
+  if (!context) return "مقدرتش أقرأ دعواته دلوقتي.";
   const code = typeof context.code === "string" ? context.code.trim() : "";
   const left = count(context.invites_left);
   const accepted = count(context.accepted_total);
@@ -113,9 +113,9 @@ export const INVITE_SKILLS: SkillSpec[] = [
       const { data, error } = await (ctx.supabase as RpcClient).rpc("suly_invite_context_for", {
         p_user_id: ctx.userId,
       });
-      if (error) return fail("مقدرتش أقرأ دعواته دلوقتي. جرّب تاني بعد شوية.", "invites_unavailable");
+      if (error) return fail("مقدرتش أقرأ دعواته دلوقتي.", "invites_unavailable");
       const row = (data ?? null) as InviteContextRow | null;
-      if (!row) return fail("مقدرتش أقرأ دعواته دلوقتي. جرّب تاني بعد شوية.", "invites_unavailable");
+      if (!row) return fail("مقدرتش أقرأ دعواته دلوقتي.", "invites_unavailable");
       return { ok: true, text: inviteLinkText(row), data: { invite: row } };
     },
   },
@@ -137,7 +137,7 @@ export const INVITE_SKILLS: SkillSpec[] = [
       const { data, error } = await (ctx.supabase as RpcClient).rpc("suly_invite_joins_for", {
         p_user_id: ctx.userId,
       });
-      if (error) return fail("مقدرتش أقرأ اللي دخلوا من لينكه دلوقتي. جرّب تاني بعد شوية.", "invites_unavailable");
+      if (error) return fail("مقدرتش أقرأ اللي دخلوا من لينكه دلوقتي.", "invites_unavailable");
       const rows = (Array.isArray(data) ? data : []) as JoinRow[];
       return { ok: true, text: inviteJoinsText(rows), data: { joins: rows } };
     },

@@ -64,7 +64,7 @@ const NO_SERVICE =
   "خدمة التطبيقات المتصلة مش مضبوطة على السيرفر دلوقتي، فمش قادر أوصل لحساب GitHub بتاعك. ما عملتش حاجة.";
 const TOOL_NOT_ALLOWED = "الأداة دي مش مسموحة للوكيل، فما عملتش حاجة.";
 const TOOL_FAILED =
-  "GitHub رفض الطلب أو مش راضي يرد دلوقتي، فما اتعملش حاجة. جرّب تاني بعد شوية، ولو الحكاية كررت راجع صلاحيات الحساب المتصل.";
+  "GitHub رفض الطلب أو مش راضي يرد دلوقتي، فما اتعملش حاجة. ولو الحكاية كررت راجع صلاحيات الحساب المتصل.";
 /**
  * Whether GitHub's reply carries the list we asked for, even when that list is empty.
  *
@@ -82,11 +82,11 @@ function carriesList(payload: unknown, keys: readonly string[]): boolean {
 
 /** The sentence for a reply we could not read. */
 const UNREADABLE_REPLY =
-  "وصلني رد من جيت هاب، بس مش قادر أقراه، فمش هقول مفيش. جرّب تاني أو ضيّق السؤال.";
+  "وصلني رد من جيت هاب، بس مش قادر أقراه، فمش هقول مفيش.";
 
 /** The sentence for a file reply we could not read. */
 const UNREADABLE_FILE_REPLY =
-  "وصلني رد من جيت هاب على الملف ده، بس مش قادر أقراه، فمش هحكم على محتواه. جرّب تاني.";
+  "وصلني رد من جيت هاب على الملف ده، بس مش قادر أقراه، فمش هحكم على محتواه.";
 
 const BAD_REPO = "محتاج اسم الريبو بصيغة owner/repo، زي eslammohamedk123450-netizen/smsm-ai.";
 
@@ -811,7 +811,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
       const meta = normalizePull(pullPayload);
       if (!meta.head || !meta.base) {
         return fail(
-          "البول ريكوست مش راجع بالفرعين اللي بيقارنهم، فمش هخمّن التغييرات. جرّب تاني بعد شوية.",
+          "البول ريكوست مش راجع بالفرعين اللي بيقارنهم، فمش هخمّن التغييرات.",
           "unknown_refs",
         );
       }
@@ -876,7 +876,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
       }
       const identity = identityOf(payload);
       if (!identity.login) {
-        return fail("الحساب المتصل مش راجع باسم حساب، فمش هخمّن مين المتصل. جرّب تاني بعد شوية.", "unknown_account");
+        return fail("الحساب المتصل مش راجع باسم حساب، فمش هخمّن مين المتصل.", "unknown_account");
       }
       const name = identity.name ? ` (${identity.name})` : "";
       const url = identity.url ? `\n${identity.url}` : "";
@@ -1253,7 +1253,7 @@ export const GITHUB_SKILLS: SkillSpec[] = [
       }
       if (!defaultBranch) {
         return fail(
-          "مش عارف أتأكد إن الفرع ده مش الفرع الأساسي للريبو، فما عملتش كوميت. جرّب تاني بعد شوية.",
+          "مش عارف أتأكد إن الفرع ده مش الفرع الأساسي للريبو، فما عملتش كوميت.",
           "unknown_default_branch",
         );
       }

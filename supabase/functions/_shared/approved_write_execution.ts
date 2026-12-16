@@ -28,7 +28,7 @@ export const APPROVED_WRITE_WORDS: Record<ApprovedWriteRefusal, string> = {
   stale_approval: "البطاقة دي انتهت صلاحيتها، ومش هينفّذ حاجة. اطلب تاني وأنا أجهّزلك بطاقة جديدة.",
   no_approved_payload: "مش هنفّذ: البطاقة اللي وافقت عليها مفيهاش الحقول اللي هتتبعت، ومش هبعت طلب من نص حر.",
   already_decided: "البطاقة دي اتنفذت خلاص، ومش هينفّذ تاني. لو محتاج نفس الحاجة تاني، اطلبها من جديد.",
-  connector_unavailable: "مش قادرة أوصل للمزوّد دلوقتي، ومفيش حاجة اتبعتت. جرّب تاني بعد شوية.",
+  connector_unavailable: "مش قادرة أوصل للمزوّد دلوقتي، ومفيش حاجة اتبعتت.",
 };
 
 /** Why an approved write did not run. */

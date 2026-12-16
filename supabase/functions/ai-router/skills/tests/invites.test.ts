@@ -104,6 +104,6 @@ Deno.test("invites.link: the family is two reads and no write, because inviting 
     assert.equal(skill.requiresApproval, undefined, `${skill.id} has nothing to approve`);
     assert.deepEqual(skill.required, []);
   }
-  assert.equal(inviteLinkText(null), "مقدرتش أقرأ دعواته دلوقتي. جرّب تاني بعد شوية.");
+  assert.equal(inviteLinkText(null), "مقدرتش أقرأ دعواته دلوقتي.");
   assert.equal(inviteJoinsText([]), "محدش دخل من لينكه لسه.");
 });

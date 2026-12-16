@@ -430,7 +430,7 @@ export const READING_SKILLS: SkillSpec[] = [
         return fail(
           message.includes("file_too_large") || message.includes("413")
             ? "الصورة كبيرة على القراءة. ابعت نسخة أصغر منها وأنا أقراها."
-            : "مقدرتش أقرا الصورة دلوقتي. جرّب تاني بعد شوية أو ابعت صورة تانية.",
+            : "مقدرتش أقرا الصورة دلوقتي. ابعت صورة تانية.",
           "vision_call_failed",
         );
       }
@@ -486,13 +486,13 @@ export const READING_SKILLS: SkillSpec[] = [
           return fail(
             response.status === 401 || response.status === 403
               ? "خدمة قراءة المستندات رفضت المفتاح: المفتاح غلط أو منتهي. حدّثه من صفحة المفاتيح وأنا أعيد القراءة."
-              : "تعذّر استخراج بيانات الفاتورة الآن. جرّب تاني بعد شوية.",
+              : "تعذّر استخراج بيانات الفاتورة من الملف ده.",
             `invoice_http_${response.status}`,
           );
         }
         payload = await response.json().catch(() => null);
       } catch {
-        return fail("مقدرتش أوصل لخدمة قراءة المستندات (الاتصال فشل). جرّب تاني بعد شوية.", "provider_unreachable");
+        return fail("مقدرتش أوصل لخدمة قراءة المستندات، والاتصال فشل.", "provider_unreachable");
       }
       const lines = invoiceLines(payload);
       const extracted = lines.some((line, index) => index > 0 && !line.includes("غير مذكور"));

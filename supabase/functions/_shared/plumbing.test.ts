@@ -40,7 +40,7 @@ Deno.test("every plumbing word is caught, in either language", () => {
 
 Deno.test("the plain sentence is honest and gives one way forward", () => {
   assert(PLAIN_FAILURE.includes("ما اتنفذش"), "it does not claim the work was done");
-  assert(PLAIN_FAILURE.includes("جرّب تاني"), "it says what he can do");
+  assert(!PLAIN_FAILURE.includes("جرّب تاني"), "it promises a retry will work, which 16 Dec showed it does not");
   for (const word of ["أداة", "الأدوات", "tool", "endpoint", "provider", "HTTP"]) {
     assert(!PLAIN_FAILURE.includes(word), `the plain sentence must not contain ${word}`);
   }
