@@ -48,6 +48,35 @@ const admin = (path, init = {}) =>
     },
   });
 
+/** The account a handed-in session belongs to, read from the token itself so no extra env is needed. */
+const uidFromToken = (token) => {
+  try {
+    return JSON.parse(Buffer.from(String(token).split(".")[1], "base64url").toString("utf8")).sub ?? "";
+  } catch {
+    return "";
+  }
+};
+
+/** The claim gate in ai-router refuses a turn whose user message row does not exist, and the Telegram
+ *  webhook writes that row before it calls the router. A scripted turn has to do the same, or a fresh
+ *  account answers every turn with request_claim_unavailable. Owner RLS policies let the user's own
+ *  session write both rows, so this needs no service key. */
+async function ensureTurnRows(conversationId, userMessageId, content, accessToken, uid) {
+  const headers = { apikey: ANON, Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" };
+  const conversation = await fetch(`${URL_BASE}/rest/v1/suly_conversations?on_conflict=id`, {
+    method: "POST",
+    headers: { ...headers, Prefer: "resolution=ignore-duplicates,return=minimal" },
+    body: JSON.stringify([{ id: conversationId, user_id: uid, title: "harness" }]),
+  });
+  if (!conversation.ok) console.error(`conversation row ${conversation.status} ${(await conversation.text()).slice(0, 200)}`);
+  const message = await fetch(`${URL_BASE}/rest/v1/suly_messages?on_conflict=id`, {
+    method: "POST",
+    headers: { ...headers, Prefer: "resolution=ignore-duplicates,return=minimal" },
+    body: JSON.stringify([{ id: userMessageId, conversation_id: conversationId, user_id: uid, role: "user", content }]),
+  });
+  if (!message.ok) console.error(`user message row ${message.status} ${(await message.text()).slice(0, 200)}`);
+}
+
 /** A real session for the account, minted the way the bot mints one. */
 async function mintSession() {
   const user = await admin(`/auth/v1/admin/users/${USER_ID}`);
@@ -150,12 +179,14 @@ async function main() {
   const { accessToken, email } = GIVEN_TOKEN
     ? { accessToken: GIVEN_TOKEN, email: process.env.HARNESS_EMAIL ?? "(given token)" }
     : await mintSession();
+  const authUid = USER_ID || uidFromToken(accessToken);
   const conversationId = uuid();
   const history = [];
   const turns = LIMIT ? TURNS.slice(0, LIMIT) : TURNS;
   const rows = [];
   for (const turn of turns) {
     const userMessageId = uuid();
+    await ensureTurnRows(conversationId, userMessageId, turn.say, accessToken, authUid);
     const body = {
       conversation_id: conversationId,
       user_message_id: userMessageId,
