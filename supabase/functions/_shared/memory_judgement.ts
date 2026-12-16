@@ -46,19 +46,13 @@ export interface ExtractedMemory {
   attribute?: string;
   category?: string | null;
   /**
-   * The words of his message this fact was read from, as the judgement copied them.
+   * The sentence of his message this fact was read from, copied verbatim - and the row's citation.
    *
-   * This is the evidence a memory exists in something he said. A paraphrase cites his span, so it is
-   * kept; an invented fact has no span to cite, so it cannot be stored. See citedSpanExists.
+   * One field, one check: the sentence has to be in his message (see citedSpanExists), and it is
+   * stored with the row so anyone can read later whether the fact was about him. It replaces a pair of
+   * fields - the span and the words that tied it to him - whose containment test accepted any two
+   * characters and dropped a true fact whose attribution was not inside its span.
    */
-  /**
-   * The words of his message that tie this fact to him.
-   *
-   * A span says where the fact was read; the attribution says why it is his. «أنا ساكن في طنطا» carries
-   * «أنا ساكن»; «الجو في طنطا حلو» carries nothing of his, and a residence read out of a weather remark
-   * is a fact he never stated. See attributedToHim.
-   */
-  attribution?: string;
   span?: string;
 }
 
@@ -68,12 +62,11 @@ export const MEMORY_EXTRACTION_SYSTEM = `اقري رسالة صاحب الحسا
 ولو رسالته أمر أو طلب منك تعملي حاجة - زي «شوفي كده» أو «ابعتيللي» - ده مش حقيقة عنه، متكتبيش منه حاجة عن صاحب الحساب.
 والتعليمات اللي بتقولك إنت تتكلمي إزاي أو تتصرفي إزاي - اللغة، الأسلوب، الطول، إمتى تردي، تنادي عليه بإيه، تفتكري إيه - دي تعليمات ليكي إنت، مش حقيقة عنه، ومكانهاش في ذاكرته. «خلي بالك من دلوقتي إنت ترد عليّ بالعامية المصرية دايماً» تعليم ليكي إنت، مش تفضيل عنه، حتى لو اتكتب بصيغة «يفضل». اللي يتكتب هو اللي بيقول هو مين أو بيحب إيه أو بيعمل إيه في حياته هو - زي «أنا بحب القهوة التركي».
 وكل حاجة تكتبيها حدّدي موضوعها وخاصيتها: "subject" هو اللي الحاجة عنه (زي «أخته منة»)، و"attribute" هي الخاصية (زي «المدينة» أو «الشغل» أو «الاسم»). نفس الموضوع ونفس الخاصية معناها نفس الحاجة، حتى لو القيمة اتغيرت: «أخته منة تسكن في إسكندرية» و«أخته منة ساكنة في القاهرة» ليهم نفس subject ونفس attribute. ولو الخاصية مش من اللي فوق (زي الخوف أو الوعد أو اسم حيوان أو الدين أو ميعاد)، اكتبها كلمة واحدة ثابتة واستخدمها هي نفسها كل مرة تحكي فيها عن نفس الحاجة.
-وكل حاجة تكتبيها لازم يكون معاها "attribution": الكلام من رسالته اللي بيربط الحاجة دي بصاحب الحساب - يا إما هو بيتكلم عن نفسه (زي «أنا ساكن» أو «بشتغل مهندس» أو «بحب القهوة»)، يا إما بيتكلم عن حاجة من حاجاته (زي «أختي اسمها منة»). منقول حرف بحرف من رسالته. ولو رسالته بتتكلم عن حاجة مالهاش علاقة بيه - زي «الجو في طنطا حلو» أو «إسكندرية جميلة» - يبقى مفيش attribution، ومتكتبيش الحاجة دي خالص: الجو في مكان مش سكن، والمدينة مش صاحب الحساب.
 وكل حاجة تكتبيها لازم يكون معاها "span": الكلام اللي في رسالته هو اللي الحاجة دي طلعت منه، منقول حرف بحرف زي ما هو مكتوب في الرسالة، من غير ما تغيّري ولا كلمة ولا تضيفي حرف ولا تشيلي حرف. مثال: لو قال «أنا ساكن في طنطة وبشتغل مهندس» وكتبتي «يسكن في طنطة»، يبقى الـspan بتاعها «ساكن في طنطة»، ولو كتبتي «يعمل مهندساً» يبقى الـspan بتاعها «بشتغل مهندس». ولو مش قادرة تنقلي الكلام حرف بحرف من رسالته، يبقى الحاجة دي مش في رسالته ومتكتبيهاش.
 وكل حاجة تكتبيها حدّدي about بتاعها: "him" لو الحاجة عنه هو، و"her" لو هي تعليم ليكي إنت. وأي حاجة about بتاعها "her" متكتبيهاش خالص.
 ولو رسالته سؤال ومفيش جوّاه حاجة عن نفسه - زي «أنا ساكن فين؟» وهو لسه مقالش مكانه - سيبيها []. إنما لو قال حاجة عن نفسه وهو بيسأل - زي «مش فاكرة إني بحب القهوة السادة؟» - اكتبي الحاجة اللي قالها هو، مش السؤال.
 اكتبي JSON بس، من غير أي كلام تاني، بالشكل ده:
-{"memories":[{"content":"جملة قصيرة بصيغة الغائب عن صاحب الحساب","kind":"fact|preference|event|note","importance":1,"about":"him","subject":"اللي الحاجة عنه","attribute":"الخاصية","span":"نص كلامه هو، منقول حرف بحرف","attribution":"الكلام اللي بيربطها بيه"}]}
+{"memories":[{"content":"جملة قصيرة بصيغة الغائب عن صاحب الحساب","kind":"fact|preference|event|note","importance":1,"about":"him","subject":"اللي الحاجة عنه","attribute":"الخاصية","span":"الجملة اللي في رسالته اللي الحاجة دي اتقالت فيها، منقولة حرف بحرف"}]}
 حاجة واحدة في سطر واحد: لو نفس الحاجة اتقسمت على أكتر من سطر، اكتبيها مرة واحدة بس.
 واكتبي "content" بلغة كلامه هو: لو رسالته عربي، الجملة عربي، ومتكتبيش جملة إنجليزية في ذاكرة حساب بيتكلم عربي.
 importance من 1 لـ 5: 5 لحاجة عن هويته (اسمه، شغله، سكنه)، و3 لتفضيل أو خطة، و1 لتفصيلة عابرة. أقصى حاجة ٣ عناصر. ولو مفيش حاجة تستاهل، اكتبي {"memories":[]}.`;
@@ -156,7 +149,7 @@ function parseMemories(raw: string): ExtractedMemory[] {
   if (!Array.isArray(list)) return [];
   const out: ExtractedMemory[] = [];
   for (const item of list) {
-    const row = item as { content?: unknown; kind?: unknown; importance?: unknown; about?: unknown; subject?: unknown; attribute?: unknown; span?: unknown; attribution?: unknown };
+    const row = item as { content?: unknown; kind?: unknown; importance?: unknown; about?: unknown; subject?: unknown; attribute?: unknown; span?: unknown };
     // A rule for her is not a fact about him. The extraction is asked to mark every row with who it
     // is about, and the ones it marks "her" are dropped here: on 15 Dec «خلي بالك من دلوقتي إنت ترد
     // عليّ بالعامية المصرية دايماً» was stored as «يفضل أن تكون الردود عليه بالعامية المصرية دائمًا»,
@@ -173,14 +166,13 @@ function parseMemories(raw: string): ExtractedMemory[] {
     const subject = String(row?.subject ?? "").replace(/\s+/g, " ").trim();
     const attribute = String(row?.attribute ?? "").replace(/\s+/g, " ").trim();
     const span = String(row?.span ?? "").replace(/\s+/g, " ").trim();
-    const attribution = String(row?.attribution ?? "").replace(/\s+/g, " ").trim();
     const category = attribute ? attributeKey(attribute) : null;
     // The value is deliberately not in the key: subject and attribute are the row, the value is what
     // that row currently says. A key with the value in it appends a correction beside the old fact.
     // The key is the subject's words plus the category, never the sentence: «أخته اسمها منة» and
     // «لديه أخت اسمها منة» are one row, whatever words the model chose that time.
     const key = subject && (category || attribute) ? factKey(`${subject} ${category ?? attribute}`) : null;
-    out.push({ content, kind, importance, key, subject, attribute, category, span, attribution });
+    out.push({ content, kind, importance, key, subject, attribute, category, span });
     if (out.length >= 3) break;
   }
   return out;
@@ -215,34 +207,6 @@ function citedSpanExists(message: string, span: string | undefined): boolean {
   const cited = normalizeSpan(span ?? "");
   if (cited.length < 2) return false;
   return normalizeSpan(message).includes(cited);
-}
-
-/**
- * Did his own sentence attribute this fact to him?
- *
- * Measured live on 1ec8593c at 08:29 EET, on a throwaway account: the filler «الجو في طنطا حلو» became
- * «يسكن في طنطا». The span was in his sentence, so the citation test passed, and the row was read back
- * to him as something he told her - the same failure as the invented source, one level up: a claim
- * wider than the row behind it, except here the row itself was the invention. A remark about the
- * weather is not a residence, and a city is not its resident.
- *
- * The question that decides is not what the words mean but what exists: the judgement must cite the
- * words that tie the fact to him, and those words must be inside the span it cited. A residence read
- * out of «الجو في طنطا حلو» has nothing to cite, so no row is written and the absence is the correct
- * outcome. Measured on the same judgement lane with this rule in the instruction, the weather sentence
- * and «إسكندرية جميلة جدا وفيها بحر» both came back [] on their own.
- *
- * Counted, because a judgement that stops attributing is a judgement problem, not a filter.
- */
-function attributedToHim(message: string, span: string | undefined, attribution: string | undefined): boolean {
-  const cited = normalizeSpan(attribution ?? "");
-  const read = normalizeSpan(span ?? "");
-  if (cited.length < 2 || read.length < 2) return false;
-  // His words, and the same passage the span came from. Measured on the same judgement lane: it cited
-  // «إني بحب القهوة السادة» for the span «بحب القهوة السادة», one word wider than the span, so either
-  // one containing the other is the same passage and neither containing the other is two passages.
-  if (!normalizeSpan(message).includes(cited)) return false;
-  return cited.includes(read) || read.includes(cited);
 }
 
 /**
@@ -550,12 +514,9 @@ export async function extractTurnMemories(
     if (droppedWithoutSpan > 0) {
       console.log(JSON.stringify({ fn: "memory_judgement", net: "span", dropped: droppedWithoutSpan }));
     }
-    const attributed = cited.filter((memory) => attributedToHim(message, memory.span, memory.attribution));
-    const droppedWithoutAttribution = cited.length - attributed.length;
-    if (droppedWithoutAttribution > 0) {
-      console.log(JSON.stringify({ fn: "memory_judgement", net: "attribution", dropped: droppedWithoutAttribution }));
-    }
-    const parsed = attributed
+    // The row is cited or it is not: the sentence it was read from has to be in his message, and it
+    // travels with the row. There is no second pairing to get wrong.
+    const parsed = cited
       .filter((memory) => !restatesTheTurn(message, memory.content))
       .filter((memory) => !cameFromTheBlock(input.knownText, memory.content));
     return dedupeWithinTurn(parsed);

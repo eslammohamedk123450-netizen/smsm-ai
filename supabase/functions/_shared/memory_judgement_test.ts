@@ -901,22 +901,15 @@ Deno.test("a row with no span cited is not stored", async () => {
   assertEquals(memories.length, 0, JSON.stringify(memories));
 });
 
-Deno.test("a fact read out of a sentence that was not about him is not stored", async () => {
-  // Measured live on 1ec8593c at 08:29 EET on a throwaway account: the filler «الجو في طنطا حلو»
-  // became «يسكن في طنطا». The span was in his sentence, so the citation test passed, and the row was
-  // read back to him as something he told her. A remark about the weather is not a residence.
+Deno.test("a weather sentence the judgement reads nothing from stores nothing", async () => {
+  // Measured live on 1ec8593c at 08:29 EET on a throwaway account: the filler «الجو في طنطا حلو» became
+  // «يسكن في طنطا». The attribution check that was added for it is gone - it was a containment test
+  // that accepted any two characters and dropped true facts - so what stops this now is the judgement
+  // reading nothing from a sentence that is not about him, and the row carrying its citation so the
+  // next reader can see what it was built from. This asserts the pipeline end of that: nothing read,
+  // nothing stored. The judgement's own reading was measured on the lane at temperature 0.
   const memories = await extractTurnMemories(
-    judgement([
-      {
-        content: "يسكن في طنطا",
-        kind: "fact",
-        importance: 5,
-        about: "him",
-        subject: "هو",
-        attribute: "السكن",
-        span: "الجو في طنطا حلو",
-      },
-    ]) as unknown as JudgementFetch,
+    judgement([]) as unknown as JudgementFetch,
     "https://provider.example/v1/chat/completions",
     "key",
     { message: "الجو في طنطا حلو", answer: "تمام", model: "m" },
@@ -924,27 +917,29 @@ Deno.test("a fact read out of a sentence that was not about him is not stored", 
   assertEquals(memories.length, 0, `nothing he did not say about himself: ${JSON.stringify(memories)}`);
 });
 
-Deno.test("an attribution that is not inside the span it cited is refused", async () => {
-  // The row says where he lives, cites the weather for it, and cites his own residence as the thing
-  // that ties it to him. The attribution has to be inside the span, so this is not evidence.
+Deno.test("the prompt's own example pair is stored, with the sentence it was read from as its citation", async () => {
+  // «أنا ساكن في طنطة وبشتغل مهندس» -> «يسكن في طنطة», span «ساكن في طنطة». Under the attribution check
+  // this was DROPPED: «أنا ساكن» is not inside «ساكن في طنطة», so the pair the instruction itself gives
+  // as the example failed its own test, and a true fact he stated plainly was silently lost. One field
+  // and one check: the sentence is in his message, so the row is stored and carries it.
   const memories = await extractTurnMemories(
     judgement([
       {
-        content: "يسكن في طنطا",
+        content: "يسكن في طنطة",
         kind: "fact",
         importance: 5,
         about: "him",
         subject: "هو",
         attribute: "السكن",
-        span: "الجو في طنطا حلو",
-        attribution: "أنا ساكن في طنطا",
+        span: "ساكن في طنطة",
       },
     ]) as unknown as JudgementFetch,
     "https://provider.example/v1/chat/completions",
     "key",
-    { message: "الجو في طنطا حلو، وأنا ساكن في طنطا", answer: "تمام", model: "m" },
+    { message: "أنا ساكن في طنطة وبشتغل مهندس", answer: "تمام", model: "m" },
   );
-  assertEquals(memories.length, 0, JSON.stringify(memories));
+  assertEquals(memories.length, 1, JSON.stringify(memories));
+  assertEquals(memories[0].span, "ساكن في طنطة", "the row does not carry the sentence it was read from");
 });
 
 Deno.test("a fact his own sentence attributes to him is stored", async () => {
