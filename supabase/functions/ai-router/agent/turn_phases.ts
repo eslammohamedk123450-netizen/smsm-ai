@@ -7,7 +7,7 @@
 // difference between two marks is the phase's cost.
 //
 // It adds no query: the summary goes into the `response_metadata` the turn already writes at the end.
-export type TurnPhase = "claim" | "context" | "prompt" | "order" | "workspace" | "finish";
+export type TurnPhase = "preflight" | "claim" | "context" | "prompt" | "order" | "workspace" | "finish";
 
 export interface TurnClock {
   mark(phase: TurnPhase): void;

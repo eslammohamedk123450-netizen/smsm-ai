@@ -927,6 +927,41 @@ function lastResortClient(): any | null {
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
+/**
+ * The four facts the door reads before the claim, in one round trip.
+ *
+ * Measured 16 Dec on the 18:32 turn: the claim phase cost 2.66s while the SQL behind these reads
+ * costs 0.1-6ms each. The time was four sequential PostgREST round trips, so this returns the same
+ * four facts in one call (suly_turn_preflight). It returns null on any failure and the caller then
+ * reads them the way it always did: a broken convenience must never be the reason a turn dies.
+ */
+type DoorFacts = {
+  maintenance: string | null;
+  isAdmin: boolean;
+  profile: { is_banned: boolean | null; full_name: string | null; admitted_at: string | null; gender: string | null } | null;
+  conversation: { id: string; is_test: boolean | null } | null;
+};
+
+async function readDoorFacts(supabase: any, userId: string, conversationId: string | null): Promise<DoorFacts | null> {
+  try {
+    const { data, error } = await supabase.rpc("suly_turn_preflight", {
+      p_user_id: userId,
+      p_conversation_id: conversationId,
+    });
+    if (error || !data || typeof data !== "object") return null;
+    const row = data as Record<string, unknown>;
+    return {
+      maintenance: typeof row.maintenance === "string" ? row.maintenance : null,
+      isAdmin: row.is_admin === true,
+      profile: (row.profile && typeof row.profile === "object") ? row.profile as DoorFacts["profile"] : null,
+      conversation: (row.conversation && typeof row.conversation === "object") ? row.conversation as DoorFacts["conversation"] : null,
+    };
+  } catch (error) {
+    console.error("Turn preflight unavailable, reading the door sequentially:", error instanceof Error ? error.message : String(error));
+    return null;
+  }
+}
+
 async function handleRequest(req: Request, turnClock: TurnClock = createTurnClock()): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeadersFor(req) });
   if (req.method !== "POST") return jsonResponse({ error: "Method not allowed; use POST." }, 405);
@@ -976,29 +1011,49 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     const metadataName = authData.user.user_metadata?.full_name;
     accountMetadataName = typeof metadataName === "string" ? metadataName : null;
   }
-  const { data: maintenanceSetting, error: maintenanceError } = await supabase
-    .from("system_settings").select("value").eq("key", "maintenance_mode").maybeSingle();
-  if (maintenanceError) {
-    console.error("Maintenance mode lookup failed:", maintenanceError.message);
-    return jsonResponse({ error: "Could not validate service availability." }, 503, req);
-  }
-  if (maintenanceSetting?.value === "true") {
-    const { data: admin, error: adminError } = await supabase
-      .from("suly_admins").select("user_id").eq("user_id", user.id).maybeSingle();
-    if (adminError) {
-      console.error("Maintenance admin check failed:", adminError.message);
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  // One round trip for maintenance, the owner flag, the profile and the conversation; the four
+  // sequential reads below stay as the fallback when that call is unavailable.
+  const doorConversationId = typeof body.conversation_id === "string" ? body.conversation_id : null;
+  const doorFacts = await readDoorFacts(supabase, user.id, doorConversationId && uuidPattern.test(doorConversationId) ? doorConversationId : null);
+  turnClock.mark("preflight");
+  let maintenanceValue: string | null = null;
+  if (doorFacts) {
+    maintenanceValue = doorFacts.maintenance;
+  } else {
+    const { data: maintenanceSetting, error: maintenanceError } = await supabase
+      .from("system_settings").select("value").eq("key", "maintenance_mode").maybeSingle();
+    if (maintenanceError) {
+      console.error("Maintenance mode lookup failed:", maintenanceError.message);
       return jsonResponse({ error: "Could not validate service availability." }, 503, req);
     }
-    if (!admin) return jsonResponse({ error: "الخدمة تحت الصيانة حاليًا. حاول مرة أخرى لاحقًا." }, 503, req);
+    maintenanceValue = (maintenanceSetting?.value as string | null) ?? null;
   }
-  const { data: profile, error: profileError } = await supabase
-    .from("suly_profiles")
-    .select("is_banned, full_name, admitted_at, gender")
-    .eq("id", user.id)
-    .maybeSingle();
-  if (profileError) {
-    console.error("suly_profiles lookup failed:", profileError.message);
-    return jsonResponse({ error: "Could not validate the application account." }, 500);
+  if (maintenanceValue === "true") {
+    let isAdmin = doorFacts?.isAdmin === true;
+    if (!doorFacts) {
+      const { data: admin, error: adminError } = await supabase
+        .from("suly_admins").select("user_id").eq("user_id", user.id).maybeSingle();
+      if (adminError) {
+        console.error("Maintenance admin check failed:", adminError.message);
+        return jsonResponse({ error: "Could not validate service availability." }, 503, req);
+      }
+      isAdmin = Boolean(admin);
+    }
+    if (!isAdmin) return jsonResponse({ error: "الخدمة تحت الصيانة حاليًا. حاول مرة أخرى لاحقًا." }, 503, req);
+  }
+  let profile = doorFacts?.profile ?? null;
+  if (!doorFacts) {
+    const { data: profileRow, error: profileError } = await supabase
+      .from("suly_profiles")
+      .select("is_banned, full_name, admitted_at, gender")
+      .eq("id", user.id)
+      .maybeSingle();
+    if (profileError) {
+      console.error("suly_profiles lookup failed:", profileError.message);
+      return jsonResponse({ error: "Could not validate the application account." }, 500);
+    }
+    profile = profileRow;
   }
   if (!profile) return jsonResponse({ error: "Application profile is missing. Sign out and sign in again." }, 403);
   if (profile.is_banned) return jsonResponse({ error: "This account is suspended." }, 403);
@@ -1017,8 +1072,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     return jsonResponse({ build_id: ROUTER_BUILD_ID, answered_at: new Date().toISOString() }, 200, req);
   }
   // The owner of the account is the founder, and the agent knows who it is talking to.
-  const { data: ownerRow } = await supabase.from("suly_admins").select("user_id").eq("user_id", user.id).maybeSingle();
-  const speakerIsOwner = Boolean(ownerRow);
+  const speakerIsOwner = doorFacts ? doorFacts.isAdmin : Boolean((await supabase.from("suly_admins").select("user_id").eq("user_id", user.id).maybeSingle()).data);
   // The plain-chat fast path: answer first, and only do work when there is work. Platform level, on
   // by default, one env var to turn it off everywhere - see _shared/plain_chat.ts for why there is no
   // matcher here.
@@ -1102,7 +1156,6 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   }
 
   const conversationId = typeof body.conversation_id === "string" ? body.conversation_id : null;
-  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const turnRequestId = typeof body.request_id === "string" ? body.request_id : crypto.randomUUID();
   if (!uuidPattern.test(turnRequestId)) return jsonResponse({ error: "request_id must be a valid UUID." }, 400);
   // An approved press is a new claim, not a retry of the turn that produced the card.
@@ -1179,9 +1232,13 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   let conversationIsTest = false;
   if (conversationId) {
     if (!uuidPattern.test(conversationId)) return jsonResponse({ error: "conversation_id must be a valid UUID." }, 400);
-    const { data: conversation, error: conversationError } = await supabase
-      .from("suly_conversations").select("id,is_test").eq("id", conversationId).eq("user_id", user.id).maybeSingle();
-    if (conversationError) return jsonResponse({ error: "Could not validate conversation access." }, 500);
+    let conversation: { id: string; is_test?: boolean | null } | null = doorFacts?.conversation ?? null;
+    if (!doorFacts) {
+      const { data: conversationRow, error: conversationError } = await supabase
+        .from("suly_conversations").select("id,is_test").eq("id", conversationId).eq("user_id", user.id).maybeSingle();
+      if (conversationError) return jsonResponse({ error: "Could not validate conversation access." }, 500);
+      conversation = conversationRow;
+    }
     if (!conversation) return jsonResponse({ error: "Conversation not found or access denied." }, 404);
     conversationIsTest = (conversation as { is_test?: boolean | null }).is_test === true;
   }
