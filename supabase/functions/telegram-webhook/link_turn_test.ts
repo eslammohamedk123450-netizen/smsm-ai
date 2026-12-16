@@ -88,7 +88,8 @@ Deno.test("the link body is the measured body plus one message, and nothing else
   assertEquals(withPage.messages.slice(0, plain.messages.length), plain.messages);
   assertEquals(withPage.messages.length, plain.messages.length + 1);
   assertEquals(withPage.messages.filter((message) => message.role === "system").length, 1);
-  assertEquals(withPage.messages[0], { role: "system", content: MINIMAL_CHAT_PERSONA });
+  assertEquals(withPage.messages[0].role, "system");
+  assert(String(withPage.messages[0].content).startsWith(MINIMAL_CHAT_PERSONA));
 });
 
 Deno.test("the page reaches the model as data, after the instruction, with its title and its url", () => {
@@ -214,7 +215,7 @@ Deno.test("a link turn: the page is read, the provider is asked once, and the tu
   const asked = providerCalls();
   assertEquals(asked.length, 1, `the provider was asked ${asked.length} times`);
   const sent = JSON.parse(String(asked[0].body)) as { messages: { role: string; content: string }[] };
-  assertEquals(sent.messages[0].content, MINIMAL_CHAT_PERSONA);
+  assert(String(sent.messages[0].content).startsWith(MINIMAL_CHAT_PERSONA));
   assertEquals(sent.messages.filter((message) => message.role === "system").length, 1);
   const page = sent.messages[sent.messages.length - 1];
   assert(page.content.includes("54.26"), "the page text did not reach the model");
@@ -289,7 +290,7 @@ Deno.test("a plain turn still fetches nothing and sends the measured body", asyn
   assertEquals(asked.length, 1);
   const sent = JSON.parse(String(asked[0].body)) as { messages: { role: string; content: string }[] };
   assertEquals(sent.messages.length, 2);
-  assertEquals(sent.messages[0].content, MINIMAL_CHAT_PERSONA);
+  assert(String(sent.messages[0].content).startsWith(MINIMAL_CHAT_PERSONA));
   assertEquals(sent.messages[1], { role: "user", content: "مسا الفل يا حبي" });
   const finish = calls.find((call) => call.url.includes("suly_finish_ai_request"));
   const metadata = JSON.parse(String(finish!.body)).p_response_metadata as Record<string, unknown>;

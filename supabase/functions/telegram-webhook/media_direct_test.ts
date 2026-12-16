@@ -25,7 +25,10 @@ function input(overrides: Partial<AgentInput> = {}): AgentInput {
 
 Deno.test("a plain chat turn builds the same body it built before media existed", () => {
   const body = buildMinimalChatBody(input());
-  assertEquals(body.messages[0].content, MINIMAL_CHAT_PERSONA);
+  // The persona is still first, character for character - and the two rules every path must carry
+  // follow it, which is why this is startsWith rather than equality: the system message is the persona
+  // plus the rules, in that order, and nothing else.
+  assert(String(body.messages[0].content).startsWith(MINIMAL_CHAT_PERSONA));
   // String content, not a parts array: the shape the lane measured and the cache reads.
   assertEquals(typeof body.messages.at(-1)!.content, "string");
   assertEquals(body.messages.at(-1)!.content, "عامل ايه النهاردة");

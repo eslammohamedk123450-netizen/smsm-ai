@@ -10,6 +10,8 @@ import {
   MINIMAL_CHAT_FAILURE_SENTENCE,
   MINIMAL_CHAT_MODEL_ID,
   workSentenceFor,
+  NO_WORK_NARRATION,
+  NO_SOURCE_NO_CITATION,
   MINIMAL_CHAT_TIMEOUT_MS,
   TURN_CLASSIFIER_SYSTEM,
 } from "./minimal_chat.ts";
@@ -89,7 +91,11 @@ Deno.test("the body is the persona, the conversation, and the measured parameter
   assertEquals(body.temperature, 0.7);
   assertEquals(body.max_tokens, 2048);
   assertEquals(body.stream, false);
-  assertEquals(body.messages[0], { role: "system", content: MINIMAL_CHAT_PERSONA });
+  // The system message is the persona plus the two rules every path carries; the persona is first,
+  // character for character. Equality with the bare persona is no longer the shape - see the order
+  // test above for what the message must contain and in which order.
+  assertEquals(body.messages[0].role, "system");
+  assert(String(body.messages[0].content).startsWith(MINIMAL_CHAT_PERSONA));
   assertEquals(body.messages.length, 4);
   assertEquals(body.messages[3], { role: "user", content: "مسا الفل يا حبي" });
   assertEquals(body.messages.filter((message) => message.role === "system").length, 1);
@@ -409,7 +415,12 @@ Deno.test("one system message, and the order inside it is persona, memory, work 
   const noMemory = buildMinimalChatBody(input(), null, workBlockInstruction());
   assertEquals(noMemory.messages.filter((message) => message.role === "system").length, 1);
   assert((noMemory.messages[0].content as string).includes(workBlockInstruction()));
-  assertEquals(buildMinimalChatBody(input()).messages[0].content, MINIMAL_CHAT_PERSONA);
+  // The persona is first, character for character, and the two rules every path carries follow it -
+  // which is the point of putting them in the one builder both paths use.
+  const plain = String(buildMinimalChatBody(input()).messages[0].content);
+  assert(plain.startsWith(MINIMAL_CHAT_PERSONA));
+  assertEquals(plain.split(NO_WORK_NARRATION).length - 1, 1, "the narration rule must be there exactly once");
+  assertEquals(plain.split(NO_SOURCE_NO_CITATION).length - 1, 1, "the citation rule must be there exactly once");
 });
 
 Deno.test("a reply that hands off work: he reads her words, and the order is opened once, after they are stored", async () => {

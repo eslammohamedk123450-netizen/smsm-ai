@@ -260,7 +260,13 @@ function systemContentFor(
   const block = typeof memoryBlock === "string" ? memoryBlock.trim() : "";
   const dropped = typeof digest === "string" ? digest.trim() : "";
   const work = typeof workInstruction === "string" ? workInstruction.trim() : "";
-  return [MINIMAL_CHAT_PERSONA, block, dropped, work].filter((part) => part.length > 0).join("\n\n");
+  // Both rules ride here, which is the one builder every path uses: the plain reply, the link turn and
+  // the loop's opening prompt. Putting them anywhere else is how a rule ends up on one path and not
+  // the other - which is exactly what happened on 16 Dec, when the narration rule was added to the
+  // loop's prompt only and the plain path kept promising work it never did.
+  return [MINIMAL_CHAT_PERSONA, block, dropped, work, NO_WORK_NARRATION, NO_SOURCE_NO_CITATION]
+    .filter((part) => part.length > 0)
+    .join("\n\n");
 }
 
 
@@ -916,7 +922,7 @@ async function noteDecline(
  *
  * Until now a turn that hung left nothing at all - not a failure, not a row, not a count. That is why
  * a night of «معلش، مش قادرة أرد دلوقتي» could not be measured and why the first diagnosis was wrong.
- * One row per turn, opened with status "started" and closed as answered / empty / error (or "declined"
+ * One row per turn, opened with status "started" and closed as answered / empty / error (or "no_request"
  * when the turn turned out not to be ours and left for another path). A row that stays "started" is a
  * turn that never finished, which is exactly the fact nobody could see.
  *
@@ -944,10 +950,22 @@ export function workSentenceFor(steps: readonly { tool: string; status: string }
  * The rule that goes with the composer: she answers, she does not narrate. A sentence about work is
  * written by code, from a row, and only after the row exists.
  */
+/**
+ * And the same shape for a source: a citation frame with nothing in it is a promise too.
+ *
+ * This file has no grounding rows and no search result to point at - the price and source blocks are
+ * built by the router, not here - so the honest instruction is that there is nothing to cite. Without
+ * this line the persona's "every number carries its source" meets an answer with no source and
+ * produces «()», or a site named for a number nobody gave her. Measured on the benchmark: empty
+ * brackets on three answers and zero working links in ten.
+ */
+export const NO_SOURCE_NO_CITATION =
+  "مفيش في الرسالة دي أي مصدر أو لينك جاهز تنسبي له. فلو ردك فيه رقم، اكتبيه من غير اسم موقع ومن غير قوسين فاضيين. ولو الرقم مش من حاجة مكتوبة عندك، قولي إنك مش عارفة.";
+
 export const NO_WORK_NARRATION =
   "ممنوع تقولي إنك بتدوري أو إنك هتعملي حاجة أو إن الشغل بدأ. ردك هو النتيجة بس. لو الشغل بدأ فعلاً، الكود هو اللي هيقوله.";
 
-type TurnOutcome = "answered" | "empty" | "error" | "declined";
+type TurnOutcome = "answered" | "empty" | "error" | "no_request";
 
 async function beginTurnRow(rest: RestContext, input: AgentInput): Promise<number | null> {
   try {
@@ -1008,7 +1026,10 @@ function outcomeFor(result: MinimalChatOutcome): TurnOutcome {
     return result.answer.ok && result.answer.text.trim().length > 0 ? "answered" : "empty";
   }
   if (result.kind === "failed") return result.status ?? "error";
-  return "declined";
+  // "not_applicable" means this path asked nobody: no request was made. It was written as "declined"
+  // until 16 Dec, and that word is true about a different thing - it reads as a model refusing, which
+  // is how a wrong diagnosis got handed to two lanes in one morning.
+  return "no_request";
 }
 
 /**
@@ -1542,7 +1563,7 @@ async function askMinimalChatTurn(
         // turn. The plain reply above is untouched - his chat answers exactly as it did.
         systemPrompt: `${String(body.messages[0]?.content ?? MINIMAL_CHAT_PERSONA)}\n\n${
           currentDateLine(new Date(deps.now?.() ?? Date.now()), deps.timezone)
-        }\n\n${NO_WORK_NARRATION}`,
+        }`,
         context: {
           userId: input.userId,
           conversationId: input.conversationId,
