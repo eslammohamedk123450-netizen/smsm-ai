@@ -13,6 +13,7 @@ import {
 import type { AgentInput } from "./agent.ts";
 import { workBlockInstruction } from "../_shared/chat_work.ts";
 import { INTERNALS_RULE, STATE_CLAIM_RULE } from "../_shared/state_claim_rule.ts";
+import { MEMORY_EXTRACTION_SYSTEM } from "./minimal_memory.ts";
 import type { MinimalChatWorkDoor } from "./minimal_chat.ts";
 
 function input(overrides: Partial<AgentInput> = {}): AgentInput {
@@ -108,89 +109,153 @@ Deno.test("history is capped so the prompt cannot grow into the router's problem
   assertEquals(body.messages.length, 8);
 });
 
-/** Answers the routing question with CHAT, and the memory read with an empty account, without
-    consuming the scripted responses - so each test still describes the provider call it is about.
-    A test that is about memory answers those two itself. */
-function withClassifier(
-  inner: (url: string, init?: RequestInit) => Promise<Response>,
-): (url: string, init?: RequestInit) => Promise<Response> {
-  return (url: string, init?: RequestInit) => {
+// ---------------------------------------------------------------------------
+// The harness: one fetch backend, and every answer in it is keyed by the URL it is for.
+//
+// Until 16 Dec this file had four backends - `deps`, `scriptedDeps`, and two tests that replaced
+// `fetchImpl` with an array of their own - and all four answered by position: the first call got the
+// first Response, the second got the second. A row added at the door is one more call, so it moved
+// every answer below it, and the suite went red in ways that said nothing about the change. That is
+// why four attempts at converting this file one test at a time failed: the door row hit whichever
+// backends had not been converted yet.
+//
+// There is one backend now and it has no queue. A call to a URL no test scripted throws with the URL
+// in the message, so a test cannot stay green by spending an answer that belonged to another call.
+// Adding a row at the door is one more route in the table; every other route stays where it was.
+// ---------------------------------------------------------------------------
+
+const SUPABASE = "https://project.supabase.co";
+/** The endpoint `resolveKey` builds from the provider row below: the reply and the judgement. */
+const MODEL_URL = "https://tokenharbor.ai/v1/chat/completions";
+/**
+ * The routing question and the memory judgement go to the same endpoint as the reply, so the body is
+ * what tells them apart. Each marker is the first line of the prompt it comes from, because a newline
+ * inside a JSON string is escaped and would never be found in the body.
+ */
+const CLASSIFIER_MARK = TURN_CLASSIFIER_SYSTEM.split("\n")[0].slice(0, 40);
+const JUDGEMENT_MARK = MEMORY_EXTRACTION_SYSTEM.split("\n")[0].slice(0, 40);
+
+/** One URL's answer. Called per request, so two calls to one URL are two fresh Responses. */
+type Reply = (url: string, init?: RequestInit) => Response | Promise<Response>;
+type Routes = Record<string, Reply>;
+
+/** A body, built fresh on every call: a Response body can only be read once. */
+function jsonBody(body: unknown, status = 200): Reply {
+  return () => new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
+}
+
+/** The empty 2xx a write answers with. */
+function accepted(status = 200): Reply {
+  return () => new Response("{}", { status });
+}
+
+/** A refusal that is an answer: the provider or the database said no, in these words. */
+function refused(status: number, body = ""): Reply {
+  return () => new Response(body, { status });
+}
+
+/** A call that never answered at all. */
+function unreachable(reason: string): Reply {
+  return () => Promise.reject(new Error(reason));
+}
+
+/** What she said, and what it cost when the provider said. */
+function said(text: string, usage?: { prompt_tokens: number; completion_tokens: number }): Reply {
+  return jsonBody({ choices: [{ message: { content: text } }], ...(usage ? { usage } : {}) });
+}
+
+/**
+ * The model endpoint: the routing question, the memory judgement, and the reply, told apart by the
+ * body. One URL and one route - the classifier is asked before the reply on every turn, and a
+ * positional queue would have to know that in advance.
+ */
+function modelRoute(reply: Reply, classify: Reply = said("CHAT")): Reply {
+  return (url, init) => {
     const body = typeof init?.body === "string" ? init.body : "";
-    if (body.includes("صنّف رسالة واحدة")) {
-      return Promise.resolve(
-        new Response(JSON.stringify({ choices: [{ message: { content: "CHAT" } }] }), { status: 200 }),
-      );
+    if (body.includes(CLASSIFIER_MARK)) return classify(url, init);
+    if (body.includes(JUDGEMENT_MARK)) {
+      // A turn with nothing to remember. The judgement is its own lane with its own tests; here it
+      // answers "nothing", so a plain turn stays a plain turn instead of failing on an unread model.
+      return jsonBody({
+        choices: [{ message: { content: "[]" } }],
+        usage: { prompt_tokens: 0, completion_tokens: 0 },
+      })(url, init);
     }
-    if (url.includes("/rpc/suly_lane_models")) {
-      // The chat lane is a table read now, and it is answered here rather than from the script so a
-      // test that counts provider calls still counts only provider calls.
-      return Promise.resolve(new Response(JSON.stringify([32]), { status: 200 }));
-    }
-    if (url.includes("/rest/v1/ai_models")) {
-      return Promise.resolve(
-        new Response(
-          JSON.stringify([{ id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna" }]),
-          { status: 200 },
-        ),
-      );
-    }
-    if (url.includes("/rpc/suly_memory_context")) {
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({ person: [], conversation: [], work: { state: [], entries: [] }, company: [], self: [] }),
-          { status: 200 },
-        ),
-      );
-    }
-    if (url.includes("/rest/v1/agent_memories") || url.includes("/rest/v1/suly_conversations")) {
-      return Promise.resolve(new Response("[]", { status: 200 }));
-    }
-    if (url.includes("/rpc/suly_memory_write")) {
-      return Promise.resolve(new Response(JSON.stringify("memory-1"), { status: 200 }));
-    }
-    // The row written before the reply, answered here so it never eats a scripted provider response.
-    if (url.includes("/rpc/suly_memory_stamp")) {
-      return Promise.resolve(new Response(JSON.stringify("stamp-1"), { status: 200 }));
-    }
-    if (url.includes("/rpc/suly_memory_settle")) {
-      return Promise.resolve(new Response(JSON.stringify("memory-1"), { status: 200 }));
-    }
-    if (url.includes("/rpc/suly_memory_stamp_drop")) {
-      return Promise.resolve(new Response(JSON.stringify(true), { status: 200 }));
-    }
-    return inner(url, init);
+    return reply(url, init);
   };
 }
 
-function deps(responses: Response[]) {
-  let index = 0;
+/** Every call made to a URL no test scripted, so a swallow cannot hide one. The last test reads it. */
+const UNSCRIPTED: string[] = [];
+
+/**
+ * The one backend.
+ *
+ * The longest matching key wins, so "/rest/v1/suly_messages" cannot answer
+ * "/rest/v1/suly_message_model_log". A URL that matches no key throws, and the throw names the URL.
+ */
+function scripted(routes: Routes, calls: string[] = []): (url: string, init?: RequestInit) => Promise<Response> {
+  const keys = Object.keys(routes).sort((a, b) => b.length - a.length);
+  return async (url: string, init?: RequestInit) => {
+    calls.push(`${url} ${init?.body ?? ""}`.trim());
+    const key = keys.find((candidate) => url.includes(candidate));
+    if (!key) {
+      const missed = `unscripted fetch: ${url}`;
+      UNSCRIPTED.push(missed);
+      throw new Error(
+        `${missed} - no route in this test matches it. Declare the answer in the route table; there is no queue to fall back on.`,
+      );
+    }
+    return await routes[key](url, init);
+  };
+}
+
+/**
+ * The calls every plain turn makes, answered once here by URL: the lane table, the provider key, the
+ * memory read and its stamp, the four rows a delivered turn writes, its attempt row, its judgement
+ * row and the decline log. A test overrides the URL it is about; the door tests override none.
+ */
+function theTurn(reply: Reply): Routes {
+  return {
+    "/rest/v1/rpc/suly_lane_models": jsonBody([32]),
+    "/rest/v1/ai_models": jsonBody([{ id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna" }]),
+    "/rest/v1/rpc/suly_service_get_active_provider_key": jsonBody([{ configured: true, key_id: "k", api_key: "sk-test" }]),
+    "/rest/v1/ai_providers": jsonBody([{ base_url: "https://tokenharbor.ai/v1" }]),
+    "/rest/v1/suly_direct_loop": jsonBody([]),
+    "/rest/v1/rpc/suly_memory_context": jsonBody({ person: [], conversation: [], work: { state: [], entries: [] }, company: [], self: [] }),
+    "/rest/v1/agent_memories": jsonBody([]),
+    "/rest/v1/suly_conversations": jsonBody([]),
+    "/rest/v1/rpc/suly_memory_write": jsonBody("memory-1"),
+    "/rest/v1/rpc/suly_memory_stamp": jsonBody("stamp-1"),
+    "/rest/v1/rpc/suly_memory_settle": jsonBody("memory-1"),
+    "/rest/v1/rpc/suly_memory_stamp_drop": jsonBody(true),
+    "/rest/v1/rpc/suly_claim_ai_request": accepted(),
+    "/rest/v1/suly_messages": accepted(201),
+    "/rest/v1/rpc/suly_finish_ai_request": accepted(),
+    "/rest/v1/suly_ai_request_events": accepted(201),
+    "/rest/v1/rpc/record_ai_model_attempt": accepted(),
+    "/rest/v1/ai_model_attempt_logs": accepted(201),
+    "/rest/v1/suly_message_model_log": accepted(201),
+    [MODEL_URL]: modelRoute(reply),
+  };
+}
+
+/** A turn that answers as `reply` says, with `overrides` replacing the URLs this test is about. */
+function deps(reply: Reply, overrides: Routes = {}, calls: string[] = []) {
   return {
     config: {
-      supabaseUrl: "https://project.supabase.co",
+      supabaseUrl: SUPABASE,
       serviceRoleKey: "service",
       anonKey: "anon",
-      agentUrl: "https://project.supabase.co/functions/v1/ai-router",
+      agentUrl: `${SUPABASE}/functions/v1/ai-router`,
     },
     session: { forUser: () => Promise.reject(new Error("not used")) },
-    fetchImpl: withClassifier((_url: string, _init?: RequestInit) => {
-      const response = responses[index++] ?? new Response("{}", { status: 500 });
-      return Promise.resolve(response);
-    }),
+    fetchImpl: scripted({ ...theTurn(reply), ...overrides }, calls),
   } as never;
 }
 
 Deno.test("the measured reply comes back as the answer, marked minimal", async () => {
-  const answer = await askMinimalChat(
-    deps([
-      new Response(JSON.stringify([{ configured: true, key_id: "k", api_key: "sk-test" }]), { status: 200 }),
-      new Response(JSON.stringify([{ base_url: "https://tokenharbor.ai/v1" }]), { status: 200 }),
-      new Response(
-        JSON.stringify({ choices: [{ message: { content: "مسا النور يا حبي، نورت." } }] }),
-        { status: 200 },
-      ),
-    ]),
-    input(),
-  );
+  const answer = await askMinimalChat(deps(said("مسا النور يا حبي، نورت.")), input());
   assertEquals(answer, {
     kind: "answered",
     answer: {
@@ -204,43 +269,22 @@ Deno.test("the measured reply comes back as the answer, marked minimal", async (
 
 Deno.test("no key means the router runs instead", async () => {
   const answer = await askMinimalChat(
-    deps([new Response(JSON.stringify([{ configured: true, key_id: null, api_key: null }]), { status: 200 })]),
+    deps(said("لم تُقرأ"), {
+      "/rest/v1/rpc/suly_service_get_active_provider_key": jsonBody([{ configured: true, key_id: null, api_key: null }]),
+    }),
     input(),
   );
   assertEquals(answer, { kind: "not_applicable" });
 });
 
 Deno.test("a provider refusal is a failure the turn owns, not a handover", async () => {
-  const answer = await askMinimalChat(
-    deps([
-      new Response(JSON.stringify([{ configured: true, key_id: "k", api_key: "sk-test" }]), { status: 200 }),
-      new Response(JSON.stringify([{ base_url: "https://tokenharbor.ai/v1" }]), { status: 200 }),
-      new Response("{\"error\":\"boom\"}", { status: 500 }),
-      new Response("{}", { status: 200 }),
-    ]),
-    input(),
-  );
+  const answer = await askMinimalChat(deps(refused(500, "{\"error\":\"boom\"}")), input());
   assertEquals(answer, { kind: "failed", reason: "provider_http_500" });
 });
 
 Deno.test("the turn is recorded before the answer is handed back", async () => {
   const calls: string[] = [];
-  const d = deps([]);
-  let index = 0;
-  const scripted = [
-    new Response(JSON.stringify([{ configured: true, key_id: "k", api_key: "sk-test" }]), { status: 200 }),
-    new Response(JSON.stringify([{ base_url: "https://tokenharbor.ai/v1" }]), { status: 200 }),
-    new Response(JSON.stringify({ choices: [{ message: { content: "مسا النور يا حبي، نورت." } }] }), { status: 200 }),
-    new Response("{}", { status: 200 }),
-    new Response("{}", { status: 201 }),
-    new Response("{}", { status: 200 }),
-    new Response("{}", { status: 201 }),
-  ];
-  (d as { fetchImpl: (url: string, init?: RequestInit) => Promise<Response> }).fetchImpl = withClassifier((url: string) => {
-    calls.push(url);
-    return Promise.resolve(scripted[index++] ?? new Response("{}", { status: 200 }));
-  });
-  const answer = await askMinimalChat(d, input());
+  const answer = await askMinimalChat(deps(said("مسا النور يا حبي، نورت."), {}, calls), input());
   assert(answer.kind === "answered");
   const joined = calls.join("\n");
   assert(joined.includes("suly_claim_ai_request"), "claim");
@@ -248,26 +292,21 @@ Deno.test("the turn is recorded before the answer is handed back", async () => {
   assert(joined.includes("suly_finish_ai_request"), "finish");
   assert(joined.includes("suly_ai_request_events"), "the event every lane reads");
   assert(joined.includes("record_ai_model_attempt"), "the attempt");
+  // Her reply is the only row this turn writes to suly_messages. A second write there is a row in
+  // the wrong place - a begin row, a decline, an attempt - and this is the test that says so.
+  assertEquals(
+    calls.filter((call) => call.includes("/rest/v1/suly_messages")).length,
+    1,
+    "her reply is the only row this turn writes to suly_messages",
+  );
 });
 
 Deno.test("a failed direct call records why, and hands over to the router", async () => {
   const calls: string[] = [];
-  const d = deps([]);
-  let index = 0;
-  const scripted = [
-    new Response(JSON.stringify([{ configured: true, key_id: "k", api_key: "sk-test" }]), { status: 200 }),
-    new Response(JSON.stringify([{ base_url: "https://tokenharbor.ai/v1" }]), { status: 200 }),
-    new Response(JSON.stringify({ error: { message: "rate limit" } }), { status: 429 }),
-    new Response("{}", { status: 200 }),
-  ];
-  (d as { fetchImpl: (url: string, init?: RequestInit) => Promise<Response> }).fetchImpl = withClassifier((
-    url: string,
-    init?: RequestInit,
-  ) => {
-    calls.push(`${url} ${init?.body ?? ""}`);
-    return Promise.resolve(scripted[index++] ?? new Response("{}", { status: 200 }));
-  });
-  const answer = await askMinimalChat(d, input());
+  const answer = await askMinimalChat(
+    deps(refused(429, JSON.stringify({ error: { message: "rate limit" } })), {}, calls),
+    input(),
+  );
   assertEquals(answer.kind, "failed");
   const attempt = calls.find((call) => call.includes("record_ai_model_attempt")) ?? "";
   assert(attempt.includes("provider_http_429"), attempt);
@@ -276,19 +315,7 @@ Deno.test("a failed direct call records why, and hands over to the router", asyn
 
 Deno.test("a call that never answered ends the turn, because there is no cap to retry around", async () => {
   const calls: string[] = [];
-  const d = deps([]);
-  let index = 0;
-  const scripted: Array<Promise<Response> | Response> = [
-    new Response(JSON.stringify([{ configured: true, key_id: "k", api_key: "sk-test" }]), { status: 200 }),
-    new Response(JSON.stringify([{ base_url: "https://tokenharbor.ai/v1" }]), { status: 200 }),
-    Promise.reject(new DOMException("The signal has been aborted", "AbortError")),
-    new Response("{}", { status: 200 }),
-  ];
-  (d as { fetchImpl: (url: string, init?: RequestInit) => Promise<Response> }).fetchImpl = withClassifier((url: string) => {
-    calls.push(url);
-    return Promise.resolve(scripted[index++] as Response);
-  });
-  const answer = await askMinimalChat(d, input());
+  const answer = await askMinimalChat(deps(unreachable("The signal has been aborted"), {}, calls), input());
   assertEquals(answer, { kind: "failed", reason: "model_timeout" });
   assertEquals(calls.filter((call) => call.includes("record_ai_model_attempt")).length, 1);
 });
@@ -300,50 +327,29 @@ Deno.test("the only bound on the direct call is a safety net, not a budget", () 
 });
 
 Deno.test("a command never reaches the provider", async () => {
-  let calls = 0;
-  const d = deps([]);
-  (d as { fetchImpl: (url: string, init?: RequestInit) => Promise<Response> }).fetchImpl = withClassifier((url) => {
-    // A row in the direct path's own decline log is not a provider call: the guard is that a
-    // command never reaches a model, and the log table is how a decline stops being invisible.
-    if (!url.includes("/rest/v1/suly_message_model_log")) calls += 1;
-    return Promise.resolve(new Response("{}", { status: 500 }));
-  });
-  const answer = await askMinimalChat(d, input({ message: "/start" }));
+  const calls: string[] = [];
+  const answer = await askMinimalChat(deps(said("لم تُقرأ"), {}, calls), input({ message: "/start" }));
   assertEquals(answer, { kind: "not_applicable" });
-  assertEquals(calls, 0);
+  // The one call a refused turn makes is the decline row: a command never reaches a model, and the
+  // log table is how a decline stops being invisible.
+  assert(!calls.some((call) => call.includes(MODEL_URL)), calls.join("\n"));
+  assertEquals(
+    calls.filter((call) => !call.includes("/rest/v1/suly_message_model_log")).length,
+    0,
+    calls.join("\n"),
+  );
 });
 
 Deno.test("a turn the model calls a tool request goes to the router without answering", async () => {
-  const d = deps([]);
-  (d as { fetchImpl: (url: string, init?: RequestInit) => Promise<Response> }).fetchImpl = (
-    url: string,
-    init?: RequestInit,
-  ) => {
-    const body = typeof init?.body === "string" ? init.body : "";
-    if (url.includes("rpc/suly_lane_models")) {
-      return Promise.resolve(new Response(JSON.stringify([32]), { status: 200 }));
-    }
-    if (url.includes("ai_models")) {
-      return Promise.resolve(
-        new Response(
-          JSON.stringify([{ id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna" }]),
-          { status: 200 },
-        ),
-      );
-    }
-    if (url.includes("suly_service_get_active_provider_key")) {
-      return Promise.resolve(new Response(JSON.stringify([{ configured: true, api_key: "sk" }]), { status: 200 }));
-    }
-    if (url.includes("ai_providers")) {
-      return Promise.resolve(new Response(JSON.stringify([{ base_url: "https://x/v1" }]), { status: 200 }));
-    }
-    if (body.includes("صنّف رسالة واحدة")) {
-      return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: "TOOL" } }] }), { status: 200 }));
-    }
-    return Promise.resolve(new Response("{}", { status: 200 }));
-  };
-  const answer = await askMinimalChat(d, input({ message: "ابعت ايميل لأحمد" }));
+  const calls: string[] = [];
+  const answer = await askMinimalChat(
+    deps(said("لم تُقرأ"), { [MODEL_URL]: modelRoute(said("لم تُقرأ"), said("TOOL")) }, calls),
+    input({ message: "ابعت ايميل لأحمد" }),
+  );
   assertEquals(answer, { kind: "not_applicable" });
+  // The routing question was asked and the reply never was: a TOOL turn leaves this path.
+  assertEquals(calls.filter((call) => call.includes(MODEL_URL)).length, 1, calls.join("\n"));
+  assert(calls.some((call) => call.includes(MODEL_URL) && call.includes(CLASSIFIER_MARK)), "the routing question");
 });
 
 // ---------------------------------------------------------------------------
@@ -367,30 +373,6 @@ const WORK_REPLY = [
 const MAILBOX_QUESTION = "فيه إيه جديد في الميل؟";
 const MEMORY = "ذكريات الحساب: بيحب القهوة السادة، وبيشتغل من طنطا.";
 
-function answering(text: string) {
-  return [
-    new Response(JSON.stringify([{ configured: true, key_id: "k", api_key: "sk-test" }]), { status: 200 }),
-    new Response(JSON.stringify([{ base_url: "https://tokenharbor.ai/v1" }]), { status: 200 }),
-    new Response(JSON.stringify({ choices: [{ message: { content: text } }] }), { status: 200 }),
-  ];
-}
-
-function scriptedDeps(responses: Response[], calls: string[] = []) {
-  let index = 0;
-  return {
-    config: {
-      supabaseUrl: "https://project.supabase.co",
-      serviceRoleKey: "service",
-      anonKey: "anon",
-      agentUrl: "https://project.supabase.co/functions/v1/ai-router",
-    },
-    session: { forUser: () => Promise.reject(new Error("not used")) },
-    fetchImpl: withClassifier((url: string, init?: RequestInit) => {
-      calls.push(`${url} ${init?.body ?? ""}`.trim());
-      return Promise.resolve(responses[index++] ?? new Response("{}", { status: 200 }));
-    }),
-  } as never;
-}
 
 function doorRecorder() {
   const orders: Array<{ objective: string; expectedSeconds: number | null }> = [];
@@ -424,7 +406,7 @@ Deno.test("one system message, and the order inside it is persona, memory, work 
 Deno.test("a reply that hands off work: he reads her words, and the order is opened once, after they are stored", async () => {
   const calls: string[] = [];
   const { door, orders } = doorRecorder();
-  const answer = await askMinimalChat(scriptedDeps(answering(WORK_REPLY), calls), input({ message: MAILBOX_QUESTION }), { workDoor: door });
+  const answer = await askMinimalChat(deps(said(WORK_REPLY), {}, calls), input({ message: MAILBOX_QUESTION }), { workDoor: door });
 
   assert(answer.kind === "answered");
   // The answer is a union of the success and failure shapes; read it only after saying which.
@@ -445,13 +427,13 @@ Deno.test("a reply that hands off work: he reads her words, and the order is ope
 
 Deno.test("no block, no work: a reply that answers leaves the door shut", async () => {
   const { door, orders } = doorRecorder();
-  const answer = await askMinimalChat(scriptedDeps(answering("مسا النور يا حبي، نورت.")), input({ message: MAILBOX_QUESTION }), { workDoor: door });
+  const answer = await askMinimalChat(deps(said("مسا النور يا حبي، نورت.")), input({ message: MAILBOX_QUESTION }), { workDoor: door });
   assert(answer.kind === "answered");
   assertEquals(orders.length, 0);
 });
 
 Deno.test("no door, no instruction, and no work even if the model writes a block", async () => {
-  const answer = await askMinimalChat(scriptedDeps(answering(WORK_REPLY)), input({ message: MAILBOX_QUESTION }));
+  const answer = await askMinimalChat(deps(said(WORK_REPLY)), input({ message: MAILBOX_QUESTION }));
   assert(answer.kind === "answered");
   // The answer is a union of the success and failure shapes; read it only after saying which.
   assert(answer.answer.ok, "the direct path refused instead of answering");
@@ -463,7 +445,7 @@ Deno.test("a queue that is down costs him nothing he already read", async () => 
   const door: MinimalChatWorkDoor = {
     handOff: () => Promise.reject(new Error("queue unavailable")),
   };
-  const answer = await askMinimalChat(scriptedDeps(answering(WORK_REPLY)), input({ message: MAILBOX_QUESTION }), { workDoor: door });
+  const answer = await askMinimalChat(deps(said(WORK_REPLY)), input({ message: MAILBOX_QUESTION }), { workDoor: door });
   assert(answer.kind === "answered");
   // The answer is a union of the success and failure shapes; read it only after saying which.
   assert(answer.answer.ok, "the direct path refused instead of answering");
@@ -475,46 +457,31 @@ Deno.test("a reply that is only a block is not delivered and opens nothing", asy
   const calls: string[] = [];
   const { door, orders } = doorRecorder();
   const onlyBlock = "```work\n{\"objective\": \"افتح الميل\", \"expected_seconds\": 30}\n```";
-  const answer = await askMinimalChat(scriptedDeps(answering(onlyBlock), calls), input({ message: MAILBOX_QUESTION }), { workDoor: door });
+  const answer = await askMinimalChat(deps(said(onlyBlock), {}, calls), input({ message: MAILBOX_QUESTION }), { workDoor: door });
   assertEquals(answer, { kind: "failed", reason: "empty_response" });
   assertEquals(orders.length, 0, "work was opened on words he never received");
   // Changed deliberately on 16 Dec, by the deploy lane, on main's instruction. This used to assert
   // that NOTHING was stored, because the text being stored was empty. But the turn is not empty from
   // where he sits: he reads the failure sentence, and a turn that spoke and left no row is a promise
-  // with no row. So a failed turn must now leave a record of its failure and attempt to store the
-  // sentence it spoke. The store itself cannot complete in this harness - the scripted fetch answers
-  // no claim call - which is why the assertion is on the attempt to write rather than on the row.
+  // with no row. So a failed turn must leave a record of its failure. On this path the turn returns
+  // before any reply row is written, so the record that exists is the attempt row that names the
+  // reason - which is what this asserts, and the harness now answers every write the turn does make,
+  // so a missing row here means the turn really did not write one.
   const failedAttempt = calls.find((call) => call.includes("record_ai_model_attempt") && call.includes("empty")) ?? "";
   assert(failedAttempt.length > 0, "a failed turn must leave an attempt row saying it was empty");
 });
 
 Deno.test("the classifier's own decision is untouched: a TOOL turn still leaves this path", async () => {
-  const d = scriptedDeps([]);
-  (d as { fetchImpl: (url: string, init?: RequestInit) => Promise<Response> }).fetchImpl = (url: string, init?: RequestInit) => {
-    const body = typeof init?.body === "string" ? init.body : "";
-    if (body.includes("صنّف رسالة واحدة")) {
-      return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: "TOOL" } }] }), { status: 200 }));
-    }
-    if (url.includes("rpc/suly_lane_models")) {
-      return Promise.resolve(new Response(JSON.stringify([32]), { status: 200 }));
-    }
-    if (url.includes("ai_models")) {
-      return Promise.resolve(
-        new Response(
-          JSON.stringify([{ id: 32, provider_id: 9, model_identifier: "gpt-6-luna", name: "GPT-6 Luna" }]),
-          { status: 200 },
-        ),
-      );
-    }
-    if (url.includes("suly_service_get_active_provider_key")) {
-      return Promise.resolve(new Response(JSON.stringify([{ configured: true, key_id: "k", api_key: "sk-test" }]), { status: 200 }));
-    }
-    return Promise.resolve(new Response(JSON.stringify([{ base_url: "https://tokenharbor.ai/v1" }]), { status: 200 }));
-  };
+  const calls: string[] = [];
   const { door, orders } = doorRecorder();
-  const answer = await askMinimalChat(d, input({ message: "ابعت ايميل لأحمد" }), { workDoor: door });
+  const answer = await askMinimalChat(
+    deps(said("لم تُقرأ"), { [MODEL_URL]: modelRoute(said("لم تُقرأ"), said("TOOL")) }, calls),
+    input({ message: "ابعت ايميل لأحمد" }),
+    { workDoor: door },
+  );
   assertEquals(answer, { kind: "not_applicable" });
   assertEquals(orders.length, 0);
+  assert(calls.some((call) => call.includes(MODEL_URL) && call.includes(CLASSIFIER_MARK)), "the routing question");
 });
 
 
@@ -524,31 +491,10 @@ Deno.test("the reply's own token count is written down, not parsed and dropped",
   // count on it, while the judgement side call recorded its tokens. This asserts the number reaches
   // the row.
   const calls: string[] = [];
-  const d = deps([]);
-  let index = 0;
-  const scripted = [
-    new Response(JSON.stringify([{ configured: true, key_id: "k", api_key: "sk-test" }]), { status: 200 }),
-    new Response(JSON.stringify([{ base_url: "https://tokenharbor.ai/v1" }]), { status: 200 }),
-    new Response(
-      JSON.stringify({
-        choices: [{ message: { content: "مسا النور يا حبي، نورت." } }],
-        usage: { prompt_tokens: 1615, completion_tokens: 12 },
-      }),
-      { status: 200 },
-    ),
-    new Response("{}", { status: 200 }),
-    new Response("{}", { status: 201 }),
-    new Response("{}", { status: 200 }),
-    new Response("{}", { status: 201 }),
-  ];
-  (d as { fetchImpl: (url: string, init?: RequestInit) => Promise<Response> }).fetchImpl = withClassifier((
-    url: string,
-    init?: RequestInit,
-  ) => {
-    calls.push(`${url} ${init?.body ?? ""}`);
-    return Promise.resolve(scripted[index++] ?? new Response("{}", { status: 200 }));
-  });
-  const answer = await askMinimalChat(d, input());
+  const answer = await askMinimalChat(
+    deps(said("مسا النور يا حبي، نورت.", { prompt_tokens: 1615, completion_tokens: 12 }), {}, calls),
+    input(),
+  );
   assert(answer.kind === "answered", JSON.stringify(answer));
   const attempt = calls.find((call) => call.includes("record_ai_model_attempt")) ?? "";
   assert(attempt.includes('"p_prompt_tokens":1615'), attempt);
@@ -668,4 +614,12 @@ Deno.test("the classifier asks for a live fact, not only for an action on his ac
   assert(TURN_CLASSIFIER_SYSTEM.includes("معلومة حية"), TURN_CLASSIFIER_SYSTEM);
   // And it still keeps the link case on the direct path, which is the one that was measured.
   assert(TURN_CLASSIFIER_SYSTEM.includes("لينك"), TURN_CLASSIFIER_SYSTEM);
+});
+
+// The one thing a positional queue could do that this backend cannot: answer a call nobody scripted.
+// A miss throws, and it also lands in UNSCRIPTED, because a turn that catches its own fetch error
+// would otherwise swallow the throw and leave a green suite that proves less than it says. This runs
+// last and names every URL that went unscripted.
+Deno.test("every call the suite made was scripted, and an unscripted one is named here", () => {
+  assertEquals(UNSCRIPTED, []);
 });
