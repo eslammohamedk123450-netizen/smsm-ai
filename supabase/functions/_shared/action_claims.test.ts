@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { asksForSensitivePaste, findUnrunActionClaim, sensitivePasteReply, stripUnrunActionClaim, unrunActionReply } from "./action_claims.ts";
+import { asksForSensitivePaste, findUnrunActionClaim, NO_MACHINERY_REPLY, NOT_READY_REPLY, sensitivePasteReply, stripEmptyPromise, stripMachineryTalk, stripUnrunActionClaim, talksAboutMachinery, unrunActionReply } from "./action_claims.ts";
 
 Deno.test("a claim that no tool backed is found", () => {
   for (const said of [
@@ -105,4 +105,68 @@ Deno.test("what survives is measured against what was taken, not against a fixed
   const stripped = stripUnrunActionClaim("بعتلك الإيميل. ابدأ بالاجتماع.");
   assertEquals(stripped.replacedWhole, false);
   assertEquals(stripped.text, "ابدأ بالاجتماع.");
+});
+
+Deno.test("the reply does not report the inside of the machine", () => {
+  // Live turn, 16 Dec, asked for an image: «مش هعمل الطلب ده زي ما هو... الرد اترفض مرتين ورا بعض من
+  // غير سبب واضح، ومش هخبي عليك ده».
+  const said = "مش هعمل الطلب ده زي ما هو. الرد اترفض مرتين ورا بعض من غير سبب واضح، ومش هخبي عليك ده.";
+  assertEquals(talksAboutMachinery(said), true);
+  const fixed = stripMachineryTalk(said);
+  assertEquals(fixed.removed, true);
+  assertEquals(fixed.text.includes("اترفض"), false, fixed.text);
+  assertEquals(fixed.text.includes("مرتين"), false, fixed.text);
+  assertEquals(fixed.text.includes("مش هخبي"), false, fixed.text);
+  assertEquals(fixed.text, NO_MACHINERY_REPLY);
+  // An answer that says what she can and cannot do is untouched.
+  const plain = "مش قادرة أعمل الصورة دي دلوقتي. أقدر أعملك صورة بوصف تاني لو تحب.";
+  assertEquals(stripMachineryTalk(plain).removed, false);
+});
+
+Deno.test("a promise of a coming result needs a job behind it", () => {
+  // Live turn, 16 Dec, asked about the weather: «لسه مكملش... أول ما تظهر هقولك», with no job running.
+  const said = "لسه مكملش. أول ما تظهر هقولك.";
+  const fixed = stripEmptyPromise(said, { jobRunning: false });
+  assertEquals(fixed.removed, true);
+  assertEquals(fixed.text.includes("هقولك"), false, fixed.text);
+  assertEquals(fixed.text, NOT_READY_REPLY);
+  // The same words with a job actually running are true, and stay.
+  const running = stripEmptyPromise(said, { jobRunning: true });
+  assertEquals(running.removed, false);
+  assertEquals(running.text, said);
+});
+
+Deno.test("the honest sentence is not machinery, and an empty strip falls back to it", () => {
+  // A reply that is nothing but what she can and cannot do must survive whole: «مش قادرة» is the
+  // honest answer, not a report about the inside of the machine.
+  for (const said of [
+    "مش قادرة أنفّذ الطلب ده دلوقتي.",
+    "مش قادرة أعمل الصورة دي دلوقتي. أقدر أعملك صورة بوصف تاني لو تحب.",
+    "مش قادرة أوصل للمعلومة دي من غير ما أدور.",
+  ]) {
+    assertEquals(talksAboutMachinery(said), false, said);
+    assertEquals(stripMachineryTalk(said).text, said, said);
+  }
+  // And when every sentence in the reply is machinery, the answer is the honest sentence, never an
+  // empty message.
+  const onlyMachinery = stripMachineryTalk("الرد اترفض مرتين ورا بعض. مش هخبي عليك ده.");
+  assertEquals(onlyMachinery.removed, true);
+  assertEquals(onlyMachinery.text, NO_MACHINERY_REPLY);
+  assertEquals(onlyMachinery.text.length > 0, true);
+});
+
+Deno.test("a true sentence is not replaced by a false one", () => {
+  // Both measured by the review, 16 Dec. The first two are his situation, not our machinery, and the
+  // third is ordinary unfinished work - each one was replaced by a sentence that asserted something
+  // untrue about her or about what is running.
+  for (const said of [
+    "الطلب رفضه البنك ومحتاج حد يتابع.",
+    "الرد رفضه المدير.",
+  ]) {
+    assertEquals(talksAboutMachinery(said), false, said);
+    assertEquals(stripMachineryTalk(said).text, said, said);
+  }
+  const unfinished = "لسه مكملتش القراية، هكمّل بعد شوية.";
+  assertEquals(stripEmptyPromise(unfinished, { jobRunning: false }).text, unfinished);
+  assertEquals(stripEmptyPromise(unfinished, { jobRunning: false }).removed, false);
 });

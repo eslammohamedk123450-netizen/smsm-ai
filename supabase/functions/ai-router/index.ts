@@ -26,7 +26,7 @@ import { REFERENCE_LOOKUP_TOOL, referenceAnswer, referenceBlockForTurn } from ".
 import { answerFromDocument, DOCUMENT_PART_TOOL, documentRefLine, readDocumentEnvelope, recentDocumentId, storeDocument } from "../_shared/document_store.ts";
 import { documentArrivedNotStored } from "../_shared/document_failure.ts";
 import { filterModelMentions } from "../_shared/identity_filter.ts";
-import { asksForSensitivePaste, sensitivePasteReply, stripUnrunActionClaim } from "../_shared/action_claims.ts";
+import { asksForSensitivePaste, sensitivePasteReply, stripEmptyPromise, stripMachineryTalk, stripUnrunActionClaim } from "../_shared/action_claims.ts";
 import { applyEgyptianPersona, describeEgyptianDrift, detectEgyptianDrift, guardChatAnswer, EMPTY_ANSWER_SENTENCE } from "../_shared/egyptian_persona.ts";
 import { buildPersonalContextBlocks } from "../_shared/user_identity.ts";
 import { loadAgentPersona, loadGoalsForPrompt } from "../_shared/goals.ts";
@@ -3271,9 +3271,10 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // What is running right now, read from the queue itself on every plain turn. It is not held in a
   // request: a job that outlives the turn that started it is still on this line when he asks about
   // something else, and a job in another conversation is named and never described.
-  const inFlight = basicChatOnly
-    ? inFlightBlock(await readInFlight(supabase, { userId: user.id }), conversationId, new Date())
-    : "";
+  const inFlightRows = basicChatOnly ? await readInFlight(supabase, { userId: user.id }) : [];
+  const inFlight = basicChatOnly ? inFlightBlock(inFlightRows, conversationId, new Date()) : "";
+  // A promise that a result is coming is only true when something is actually running to produce it.
+  const jobRunning = inFlightRows.length > 0;
   const contextBlocks = (basicChatOnly
     ? [...personalContextBlocks, accountMemoryBlock, workLogBlock, cornerBlock, connectionContext, deliveryDirective, featureSystemContext, inviteSystemContext, vaultChatInstruction(), egyptGrounding?.block ?? null, voiceContextBlock, inFlight]
     : [
@@ -6246,6 +6247,31 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     }
     if (agentEvidence.length === 0) {
       {
+        // The inside of the machine is not her news, and a promise of a result needs a job behind it.
+        const machinery = stripMachineryTalk(content);
+        if (machinery.removed) {
+          content = machinery.text;
+          void recordTurnFailure({
+            requestId: billingTaskId,
+            step: "serve",
+            reason: "machinery_talk",
+            modelIdentifier: summarizerCandidateUsed?.model.model_identifier ?? "",
+            detail: "the reply reported refusals, retries or stages",
+          });
+        }
+        const promise = stripEmptyPromise(content, { jobRunning });
+        if (promise.removed) {
+          content = promise.text;
+          void recordTurnFailure({
+            requestId: billingTaskId,
+            step: "serve",
+            reason: "promise_without_job",
+            modelIdentifier: summarizerCandidateUsed?.model.model_identifier ?? "",
+            detail: "the reply promised a coming result with nothing running",
+          });
+        }
+      }
+      {
         // A link sentence with no link: v478 promised «عبر الرابط التالي» and handed over nothing.
         const linkless = withoutEmptyLinkPromise(content);
         if (linkless.removed) {
@@ -7331,6 +7357,30 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         modelIdentifier: winner.model.model_identifier,
         detail: "reply asked him to paste a secret or his mail",
       });
+    }
+    {
+      const machinery = stripMachineryTalk(content);
+      if (machinery.removed) {
+        content = machinery.text;
+        void recordTurnFailure({
+          requestId: billingTaskId,
+          step: "serve",
+          reason: "machinery_talk",
+          modelIdentifier: winner.model.model_identifier,
+          detail: "the reply reported refusals, retries or stages",
+        });
+      }
+      const promise = stripEmptyPromise(content, { jobRunning });
+      if (promise.removed) {
+        content = promise.text;
+        void recordTurnFailure({
+          requestId: billingTaskId,
+          step: "serve",
+          reason: "promise_without_job",
+          modelIdentifier: winner.model.model_identifier,
+          detail: "the reply promised a coming result with nothing running",
+        });
+      }
     }
     {
       const linkless = withoutEmptyLinkPromise(content);
