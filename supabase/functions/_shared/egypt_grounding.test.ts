@@ -143,7 +143,12 @@ Deno.test("prices: when every hit is a video or a social post there is no block"
       },
     }) as any,
   });
-  assert(grounding === null, "no real source, no block: the model must not invent a price");
+  // This used to assert null, and that assertion encoded the defect: with no block the turn fell through
+  // to the general search and answered a price question with old links and no number (measured 16 Dec).
+  // The block now exists and says only that no live price could be reached, and it forbids a number.
+  assert(grounding !== null, "a price ask gets a block even when nothing priced was found");
+  assert(grounding!.block.includes("معرفتش أوصل لسعر حي دلوقتي"), grounding!.block);
+  assert(grounding!.rows?.length === 0, "no rows, so nothing can be cited");
 });
 
 Deno.test("prices: without a search key the answer has no number to quote", async () => {
@@ -152,7 +157,10 @@ Deno.test("prices: without a search key the answer has no number to quote", asyn
     tavilyKey: "",
     fetchImpl: fakeFetch({}) as any,
   });
-  assert(grounding === null, "no key, no block");
+  // Same correction as above: no key means no live price, and the answer is told that rather than left
+  // to the general search.
+  assert(grounding !== null, "a price ask with no key still gets the honest block");
+  assert(grounding!.block.includes("معرفتش أوصل لسعر حي دلوقتي"), grounding!.block);
 });
 
 Deno.test("places: geocoding names the governorate from the live result", async () => {

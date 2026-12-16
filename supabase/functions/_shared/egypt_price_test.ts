@@ -91,10 +91,17 @@ Deno.test("when nothing carries a number the block says so, names the query, and
   assert(!grounding!.block.includes("جنيه —"), "no price line is offered");
 });
 
-Deno.test("a search that returns nothing builds no block, because nothing was searched", async () => {
-  // "I searched and found nothing" is only true when a search happened. With no hits there is no
-  // block at all, and no sentence about a search that did not happen.
+Deno.test("a price search that returns nothing still builds a block, and it forbids a number", async () => {
+  // This used to assert `null`, and that assertion encoded the defect: with no block the turn fell
+  // through to the general search and answered a price question with five old links and no number.
+  // Measured on the live door, 16 Dec. The block now exists and says only that no live price could be
+  // reached - which claims nothing about a search, because whether the key was missing, the provider
+  // failed, or it returned nothing, the sentence is the same and true.
   const fetchImpl = fakeFetch({ tavily: { results: [] }, pages: {} });
   const grounding = await buildEgyptGrounding({ text: ASK, tavilyKey: "k", now: NOW, fetchImpl });
-  assertEquals(grounding, null);
+  assert(grounding, "the block is built");
+  assertEquals(grounding!.kind, "price");
+  assertEquals(grounding!.rows, []);
+  assert(grounding!.block.includes("معرفتش أوصل لسعر حي دلوقتي"), grounding!.block);
+  assert(!/^\d\./mu.test(grounding!.block), "no numbered price line is offered");
 });

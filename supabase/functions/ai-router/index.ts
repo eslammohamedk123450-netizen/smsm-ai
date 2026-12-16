@@ -6438,6 +6438,15 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // The price block's rows are evidence too, and they are not in `agentEvidence` because the block is
     // built before the model is asked rather than by a tool call. Without them a price answer was the one
     // answer on this door with no sources line at all.
+    // What a price answer owes, from the rows and the clock and nothing else: no row carried a price, or the
+    // newest one is not today's. Measured twice on the live door one morning apart - five old links with no
+    // price, then a number with no link. Her sentence is kept; this is the fact it has to sit next to.
+    const verdict = priceVerdict(egyptGrounding, todayInCairo());
+    const withVerdict = withPriceVerdict(content, verdict);
+    if (withVerdict.changed) {
+      await recordAnswerGate("price_verdict", content, withVerdict.text, verdict.reason);
+      content = withVerdict.text;
+    }
     const sourceLines = sourcesLine([...searchRowsFrom(agentEvidence), ...(egyptGrounding?.rows ?? [])]);
     if (sourceLines) content = `${content.trimEnd()}\n\n${sourceLines}`;
     const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, selected?.model.id ?? null, content, {
@@ -7541,6 +7550,7 @@ import { draftInstruction } from "../_shared/draft_instruction.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
 import { buildEvidenceDigest } from "./agent/evidence_digest.ts";
 import { searchRowsFrom, sourcesLine } from "../_shared/sources_line.ts";
+import { priceVerdict, withPriceVerdict } from "../_shared/price_verdict.ts";
 import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from "./agent/workspace_lifecycle.ts";
 import { answerFreshnessDate, liveFactNewestEvidence, newestSubjectFigure } from "./agent/live_retry.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
