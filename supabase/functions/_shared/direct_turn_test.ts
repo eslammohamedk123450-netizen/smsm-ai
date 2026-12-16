@@ -23,6 +23,11 @@ function scriptedFetch(
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const body = init?.body ? JSON.parse(String(init.body)) : null;
     calls.push({ url, body });
+    // The door opens a turn row at entry and closes it in a finally. It answers with the row it
+    // created, because an insert that returns nothing is a turn whose close cannot name it.
+    if (url.includes("suly_ai_request_events")) {
+      return Promise.resolve(new Response(JSON.stringify([{ id: 1 }]), { status: 201 }));
+    }
     if (url.includes("rpc/suly_lane_models")) {
       return Promise.resolve(new Response(JSON.stringify([32]), { status: 200 }));
     }
@@ -123,10 +128,18 @@ Deno.test("a department's agent turn is refused before any call, because the pat
     executionMode: "agent",
   });
   assertEquals(outcome, { kind: "not_this_path" });
-  // Only provider calls count here: the direct path's decline log is a row about the decision, not
-  // a call to a model, and the guard is that a department turn never reaches one.
-  const providerCalls = calls.filter((call) => !String((call as { url?: string }).url ?? "").includes("suly_message_model_log"));
+  // Only provider calls count here: the direct path's decline log and the door's own turn row are
+  // rows about the turn, not calls to a model, and the guard is that a department turn never reaches
+  // one. Changed on 16 Dec by the deploy lane when the door started opening a row at entry - the
+  // guard is unchanged, and the row is asserted below so the exclusion is not a hole.
+  const nonModelRows = ["suly_message_model_log", "suly_ai_request_events"];
+  const providerCalls = calls.filter((call) => {
+    const url = String((call as { url?: string }).url ?? "");
+    return !nonModelRows.some((row) => url.includes(row));
+  });
   assertEquals(providerCalls.length, 0);
+  const doorRows = calls.filter((call) => String((call as { url?: string }).url ?? "").includes("suly_ai_request_events"));
+  assert(doorRows.length > 0, "the door's row must be written even for a turn this path refuses");
 });
 
 Deno.test("a provider refusal is this surface's failure, not a handover", async () => {
