@@ -64,7 +64,7 @@ Deno.test("when every number came from an aggregator or a marketplace, the range
   assertEquals(grounding!.rejected?.map((entry) => entry.kind).sort(), ["aggregator", "marketplace"]);
 });
 
-Deno.test("one outlet and one aggregator: the number is the outlet's, the aggregator line is labelled", async () => {
+Deno.test("one outlet and one aggregator: the outlet's number is offered, the aggregator's is not", async () => {
   const fetchImpl = fakeFetch({
     tavily: {
       results: [
@@ -79,12 +79,33 @@ Deno.test("one outlet and one aggregator: the number is the outlet's, the aggreg
   // One primary number is not a range, and a marketplace's number cannot make one.
   assert(!block.includes(RANGE_SENTENCE), block);
   assert(block.includes("متعملهاش مدى"), block);
-  assert(block.includes("45,000"), block);
-  assert(block.includes("(مش مصدر أساسي"), block);
-  // The outlet's line comes first, and only its figure is offered as a price.
+  // The outlet's line is the only price line she is given: the aggregator's number is not offered with a
+  // label, because a label is not a refusal.
   const lines = block.split("\n").filter((line) => /^\d\./u.test(line));
+  assertEquals(lines.length, 1);
   assert(lines[0].includes("youm7.com"), lines[0]);
-  assertEquals(grounding!.figures, [{ value: "45,000", url: "https://www.youm7.com/story/1" }]);
+  assert(lines[0].includes("45,000"), lines[0]);
+  assert(!block.includes("39,000"), block);
+  assert(!block.includes("aboutmsr"), block);
+  assertEquals(grounding!.rejected?.map((entry) => entry.kind), ["aggregator"]);
+});
+
+Deno.test("a single number from a marketplace is not offered with a caveat, it is refused", async () => {
+  // Measured on v446: «آيفون 17 برو ماكس بـ 106,666 جنيه حسب electronics.alibaba.com (مش مصدر أساسي: ...)».
+  // The label was there and the number was still the answer, which is the worst of the three modes.
+  const fetchImpl = fakeFetch({
+    tavily: {
+      results: [
+        { title: "iPhone 17 Pro Max", url: "https://electronics.alibaba.com/product/17", content: "السعر 106,666 جنيه" },
+      ],
+    },
+  });
+  const grounding = await buildEgyptGrounding({ text: ASK, tavilyKey: "k", now: NOW, fetchImpl });
+  assert(grounding, "a block is built, because a search did happen");
+  assert(grounding!.block.includes(HONEST), grounding!.block);
+  assert(!grounding!.block.includes("106,666"), grounding!.block);
+  assert(!grounding!.block.includes("alibaba"), grounding!.block);
+  assertEquals(grounding!.rejected?.map((entry) => entry.kind), ["marketplace"]);
 });
 
 Deno.test("two outlets that disagree are a range, and the range sentence is allowed", async () => {

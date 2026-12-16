@@ -41,6 +41,32 @@ function localTime(iso: string): string {
 }
 const SEARCH_RESULTS_LIMIT = 5;
 
+/**
+ * The tool result the model receives, in the order it has to arrive in.
+ *
+ * The loop hands this JSON over through a 6000-character slice, and the provider's own summary can be
+ * 5000 characters by itself. Measured on v446: with the block last, a gold and a dollar search cut it
+ * away entirely and the model, told every number needs its link, wrote empty brackets - «حسب الأسبوع ()»,
+ * «حسب موقع Pricetoday ()». So the block and the rows go first and the summary goes last and short. It is
+ * exported so a test can hold that order: a test that builds its own object would pass while the tool
+ * reverted.
+ */
+export function searchToolData(input: {
+  query: string;
+  answer: string | null;
+  results: Array<{ title: string; url: string; excerpt: string; published: string | null }>;
+  block: string;
+  newest: string;
+}): Record<string, unknown> {
+  return {
+    sources: input.block,
+    newest_date: input.newest,
+    query: input.query,
+    results: input.results,
+    answer: typeof input.answer === "string" ? input.answer.slice(0, 1200) : null,
+  };
+}
+
 export interface ToolSurfaceDeps {
   supabaseUrl: string;
   serviceRoleKey: string;
@@ -162,9 +188,20 @@ export function directLoopTools(deps: ToolSurfaceDeps): LoopTool[] {
           today: deps.today ?? "",
           dayWindow: range === "day",
         });
+        // The order of these fields is the fix for a measured defect, so it is not cosmetic. The loop
+        // hands the model this JSON through a 6000-character slice, and the provider's own summary can be
+        // 5000 characters by itself. With the block last, a gold or dollar search cut it away entirely and
+        // the model, told every number needs its link, wrote empty brackets: «حسب الأسبوع ()». The block
+        // and the rows go first, the provider's summary last and short - it is a summary, not a source.
         return {
           ok: true,
-          data: { query, answer: result.answer ?? null, results, sources: labelled.block, newest_date: labelled.newest },
+          data: searchToolData({
+            query,
+            answer: typeof result.answer === "string" ? result.answer : null,
+            results,
+            block: labelled.block,
+            newest: labelled.newest,
+          }),
           fields: { query },
         };
       } catch {

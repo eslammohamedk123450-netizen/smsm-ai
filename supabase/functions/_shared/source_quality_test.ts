@@ -81,3 +81,32 @@ Deno.test("an undated row says so, and the block stops at five rows", () => {
   assertEquals(block.split("\n").filter((line) => /^\d\./u.test(line)).length, 5);
   assert(block.includes("من غير تاريخ"), block);
 });
+
+Deno.test("the block survives the loop's 6000-character slice, with the provider's summary long", async () => {
+  // The measured failure this pins: on v446 a gold and a dollar answer printed empty brackets -
+  // «حسب الأسبوع ()», «حسب موقع Pricetoday ()» - because the loop hands the model its tool result through
+  // a 6000-character slice and the provider's own summary was 5900 of them. With the block last, every
+  // URL was cut away. The tool now sends the block first and the summary short, and this holds it there.
+  const { toolDataMessage } = await import("./direct_loop.ts");
+  const { searchToolData } = await import("./direct_loop_tools.ts");
+  const rows = [
+    { title: "سعر الذهب اليوم في مصر", url: "https://www.youm7.com/story/1", content: "عيار 21 بـ 4,150 جنيه", published_date: "2026-12-15" },
+    { title: "Gold price Egypt", url: "https://www.pricetoday.com/eg/gold", content: "21k 4,200 EGP", published_date: "2026-12-15" },
+  ];
+  const labelled = labelledSearchBlock(rows, { today: TODAY, dayWindow: true });
+  const longSummary = "أسعار الذهب في مصر اليوم: عيار 21 حوالي 4,150 جنيه. ".repeat(120);
+  // The tool's own function, not a copy of its shape: a test that built its own object would stay green
+  // while the tool reverted to putting the block last.
+  const data = searchToolData({
+    query: "سعر الذهب النهاردة",
+    answer: longSummary,
+    results: rows.map((row) => ({ title: row.title, url: row.url, excerpt: row.content, published: row.published_date })),
+    block: labelled.block,
+    newest: labelled.newest,
+  });
+  const message = toolDataMessage("web.search", { ok: true, data });
+  assert(message.length <= 6200, `the message stays inside the slice: ${message.length}`);
+  assert(message.includes("https://www.youm7.com/story/1"), "the outlet's link survives");
+  assert(message.includes("https://www.pricetoday.com/eg/gold"), "the second link survives");
+  assert(message.includes("أحدث مصدر عندي بتاريخ"), "the date sentence survives");
+});

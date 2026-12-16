@@ -565,10 +565,12 @@ export async function buildEgyptGrounding(input: {
         rejected: priced.map((hit) => ({ url: hit.url, kind: hit.kind })),
       };
     }
-    // Primary lines first, then the pages that carried a number but are not a source for one. The
-    // second group is kept because it is what was actually found, and labelled so the answer can say
-    // where a number came from without offering it as the price.
-    const ordered = [...primary, ...priced.filter((hit) => !isPrimaryPriceSource(hit.url))];
+    // Only the primary lines are offered. A number from an aggregator or a marketplace is not offered
+    // with a label, because a label is not a refusal: measured on v446, a single alibaba number came back
+    // as «بـ 106,666 جنيه حسب electronics.alibaba.com (مش مصدر أساسي: ...)» - the label was there and the
+    // number was still the answer. A caveat on a number is the third mode, and it is the worst of the
+    // three. What a person would not accept is not shown to her at all; it goes to `rejected` for the log.
+    const ordered = primary;
     const primaryNumbers = [...new Set(primary.map((hit) => hit.price))];
     const rangeRule = primaryNumbers.length >= 2
       // Two pages a person would accept, disagreeing: that difference is information, and it is the
@@ -592,7 +594,7 @@ export async function buildEgyptGrounding(input: {
       // Only the primary numbers: a figure the answer states that is not here has no page behind it a
       // person would accept, and the sentence that carries it is dropped rather than shipped.
       figures: primary.map((hit) => ({ value: hit.price, url: hit.url })),
-      rejected: ordered.filter((hit) => !isPrimaryPriceSource(hit.url)).map((hit) => ({ url: hit.url, kind: hit.kind })),
+      rejected: priced.filter((hit) => !isPrimaryPriceSource(hit.url)).map((hit) => ({ url: hit.url, kind: hit.kind })),
     };
   }
 
