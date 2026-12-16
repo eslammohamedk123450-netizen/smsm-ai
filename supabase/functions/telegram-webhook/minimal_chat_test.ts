@@ -709,7 +709,11 @@ Deno.test("the persona stays inside its measured size, and a growth fails with t
   // Moved on 16 Dec from 2,133 to 2220: the two persona sentences were rewritten on main's approval,
   // so that the knowledge carve-out lives in one place (line 28) and the memory clause only narrows what
   // the memory is about. That is a change to his persona, made by him, and the number moves with it.
-  const limit = 2220;
+  // Moved on 16 Dec from 2220 to 2251: main replaced the promise clause of STATE_CLAIM_RULE, because
+  // read as written it allowed a promise whenever a tool existed, whether or not it was ever called -
+  // the licence behind an empty user_tasks and a sentence saying the reminder was set. The new clause
+  // is 31 characters longer and the floor moves with it. Nothing was padded to fill the gap.
+  const limit = 2251;
   assert(
     chars <= limit,
     `the persona grew to ${chars} characters, over its ${limit} limit. Every message pays for it: compress, do not add.`,
@@ -734,7 +738,7 @@ Deno.test("the persona stays inside its measured size, and a growth fails with t
     // about the constant being included, not about a sentence that could drift in either prompt.
     STATE_CLAIM_RULE,
     "مفيش ولا حرف من خط تاني جوه الكلمة",
-    "متوعديش بحاجة مفيش أداة تعملها",
+    "متوعديش بحاجة غير لما نتيجة أداة في الدور ده تقول إنها اتسجلت",
   ]) {
     assert(MINIMAL_CHAT_PERSONA.includes(kept), `the compression dropped "${kept}"`);
   }

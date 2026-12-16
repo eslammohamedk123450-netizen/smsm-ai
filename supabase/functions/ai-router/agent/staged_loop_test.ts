@@ -7,6 +7,7 @@
 import {
   claimsIn,
   EMPTY_PLAN_WORDS,
+  unsupportedClaims,
   runStagedLoop,
   UNCHECKED_WORDS,
   type LiveSkill,
@@ -350,6 +351,19 @@ Deno.test("an Arabic negation is not a claim that it happened, and a real claim 
   check(claimsIn("فما مسحتش الملف، وما حجزتش.").length === 0, "a joined ف negation was read as a claim");
   check(claimsIn("بعت الإيميل لسارة.").includes("sent"), "a real send claim stopped counting as one");
   check(claimsIn("حذفت الملف من الدرايف.").includes("deleted"), "a real delete claim stopped counting as one");
+});
+
+Deno.test("a promise cannot be made on a turn where nothing ran, and can be made on one where a tool returned ok", () => {
+  // The rule sentence in state_claim_rule.ts now says a promise is allowed only when a tool result in
+  // this turn says the thing was recorded. This is that decision, made on the fact - is there an
+  // observation - rather than on how the sentence is phrased. Three cases: nothing ran, a tool
+  // returned ok, and a tool failed. Only the second may promise.
+  const promise = "هفكرك بعد دقيقتين.";
+  check(unsupportedClaims(promise, []).includes("created"), "a promise with nothing behind it counted as supported");
+  const observed = [{ step: 1, action: "task.create", status: "observed" as const, evidence: ["created" as const], words: "ok", files: [], refs: [], ms: 0 }];
+  check(unsupportedClaims(promise, observed).length === 0, "a promise after a tool returned ok was still called unsupported");
+  const failed = [{ ...observed[0], status: "failed" as const, evidence: [] }];
+  check(unsupportedClaims(promise, failed).includes("created"), "a failed tool was read as permission to promise");
 });
 
 Deno.test("the verify stage throws out a claim no observation supports", async () => {

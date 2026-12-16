@@ -422,7 +422,10 @@ const NEGATION =
 const CLAIM_PATTERNS: Array<{ kind: EvidenceKind; pattern: RegExp }> = [
   { kind: "file", pattern: /https?:\/\/|\.(?:docx|xlsx|pptx|pdf|csv)\b|الملف|ملف\b|\b(?:saved|uploaded|attached|file)\b/iu },
   { kind: "sent", pattern: /بعت|أرسل|ارسل|اتبعت|بعتن|\b(?:sent|emailed)\b/iu },
-  { kind: "created", pattern: /حجزت|أنشأت|انشأت|ضفت|أضفت|جددت|\b(?:created|booked|scheduled|added)\b/iu },
+  // A promise is a claim on a state like any other. «هفكرك» said on a turn where nothing ran is the
+  // sentence that left an empty user_tasks behind it: the promise was the only thing that existed.
+  // The words are matched here; whether it is allowed is decided by the ledger, which is a fact.
+  { kind: "created", pattern: /حجزت|أنشأت|انشأت|ضفت|أضفت|جددت|هفكرك|هفكّرك|أفكرك|هنبهك|أنبهك|هذكّرك|\b(?:created|booked|scheduled|added|remind)\b/iu },
   { kind: "updated", pattern: /عدّلت|عدلت|حدّثت|حدثت|\b(?:updated|changed)\b/iu },
   { kind: "deleted", pattern: /حذفت|مسحت|\b(?:deleted|removed)\b/iu },
 ];
