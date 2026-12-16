@@ -6628,7 +6628,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
   // allowance plus a tail, so a dead horse costs its own wait and the next horse still gets a chance
   // to say its first word. A horse that answers inside its allowance is untouched.
   const freeChainStartedAt = Date.now();
-  const freeChainDeadline = chainDeadline(freeChainStartedAt, settings.freeRaceTimeoutMs);
+  // One allowance for the first horse, then one tail per horse behind it, capped at MAX_TAIL_HORSES
+  // and at the chain ceiling. One shared tail meant the second candidate consumed everything that
+  // was left and the chain ended with three or four models still unheard.
+  const freeChainDeadline = chainDeadline(
+    freeChainStartedAt,
+    settings.freeRaceTimeoutMs,
+    Math.min(MAX_TAIL_HORSES, Math.max(0, boundedFreeCandidates.length - 1)),
+  );
   // The reason the last free attempt failed, so a busy provider can be told apart from a wrong
   // request. A 503 at 01:23 ended a turn by repeating the provider's own sentence back to him; the
   // chain had other horses and never asked them, because nothing classified the failure.
@@ -6637,7 +6644,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     if (stage !== "started" && errorReason) lastFreeFailure = errorReason;
     return await recordAttempt(candidate, status, durationMs, errorCode, errorReason, stage);
   };
-  for (const candidate of boundedFreeCandidates) {
+  for (const [freeIndex, candidate] of boundedFreeCandidates.entries()) {
     if (req.signal.aborted) break;
     const providerTimeout = Math.max(1000, Math.min(120000, (Number(candidate.provider.timeout_seconds) || 30) * 1000));
     const modelTimeout = Math.max(1000, Math.min(120000, Number(candidate.model.response_timeout_ms) || 15000));
@@ -6647,7 +6654,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // Code generation keeps its own long budgets: a 120s continuation is a designed wait, not a queue.
     const candidateBudget = codeGenerationRequest
       ? ownBudget
-      : nextCandidateBudget({ now: Date.now(), deadline: freeChainDeadline, ownBudget });
+      : nextCandidateBudget({ now: Date.now(), deadline: freeChainDeadline, ownBudget, capMs: freeIndex === 0 ? undefined : CHAIN_TAIL_MS });
     if (candidateBudget === null) break;
     const freeStartedAt = Date.now();
     lastFreeFailure = "";
@@ -7519,7 +7526,7 @@ import { ensureFiguresCarryTheirLink, PRICE_NO_LINKED_SOURCE_SENTENCE } from "..
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { boundedReviewerEvidence, boundEvidenceResult, evidenceIssues, evidenceRecord, honestyNotes, SINGLE_READ_CHAR_LIMIT } from "./agent/evidence_state.ts";
 import { parseReviewerVerdict } from "./agent/review_verdict.ts";
-import { chainDeadline, nextCandidateBudget, retryAfterTransient } from "./agent/chain_budget.ts";
+import { CHAIN_TAIL_MS, chainDeadline, MAX_TAIL_HORSES, nextCandidateBudget, retryAfterTransient } from "./agent/chain_budget.ts";
 import { figureGuard } from "./agent/figure_guard.ts";
 import { leakGuard, redactLeakedIdentifiers } from "./agent/leak_guard.ts";
 import { addressesIn } from "../_shared/account_masking.ts";

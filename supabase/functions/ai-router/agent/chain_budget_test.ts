@@ -3,7 +3,7 @@
 // The live turn this is written against: 100.5 seconds, 60.5 of them three 20s waits that returned
 // nothing. These tests are about the arithmetic that turns three allowances into one and a tail.
 
-import { CHAIN_TAIL_MS, chainDeadline, nextCandidateBudget } from "./chain_budget.ts";
+import { CHAIN_CEILING_MS, CHAIN_TAIL_MS, chainDeadline, MAX_TAIL_HORSES, nextCandidateBudget } from "./chain_budget.ts";
 
 function check(condition: unknown, message: string): void {
   if (!condition) throw new Error(message);
@@ -56,9 +56,53 @@ Deno.test("the chat free chain uses the chain deadline, not one allowance per ho
   const end = source.indexOf("if (!winner && !req.signal.aborted", start);
   check(start > 0 && end > start, "the free chain block is not where it was");
   const chain = source.slice(start, end);
-  check(chain.includes("chainDeadline(freeChainStartedAt, settings.freeRaceTimeoutMs)"), "the chain deadline is not built from the allowance");
-  check(chain.includes("nextCandidateBudget({ now: Date.now(), deadline: freeChainDeadline, ownBudget })"), "a horse is given its own allowance without asking the chain");
+  check(chain.includes("chainDeadline(\n    freeChainStartedAt,\n    settings.freeRaceTimeoutMs,\n    Math.min(MAX_TAIL_HORSES, Math.max(0, boundedFreeCandidates.length - 1)),\n  )"), "the chain deadline is not built from the allowance and the horses behind it");
+  check(chain.includes("nextCandidateBudget({ now: Date.now(), deadline: freeChainDeadline, ownBudget, capMs: freeIndex === 0 ? undefined : CHAIN_TAIL_MS })"), "a horse is given its own allowance without asking the chain");
+  check(chain.includes("for (const [freeIndex, candidate] of boundedFreeCandidates.entries())"), "the chain no longer knows which horse it is on, so it cannot cap the tails");
   check(chain.includes("if (candidateBudget === null) break;"), "a chain with nothing left still starts another horse");
   // And the allowance itself is untouched: this is a chain change, not a budget cut.
   check(chain.includes("Math.min(settings.freeRaceTimeoutMs, providerTimeout, modelTimeout)"), "the per-candidate allowance changed size");
+});
+
+// The live chain on 16 Dec: a 20000ms allowance and nineteen candidates in the order the resolver
+// returned. The first horse timed out at 20003ms and exactly one horse behind it got the same 3s.
+Deno.test("a dead first horse leaves three tails, not one shared tail", () => {
+  const start = 1_000_000;
+  const allowance = 20000;
+  const deadline = chainDeadline(start, allowance, MAX_TAIL_HORSES);
+  check(deadline === start + allowance + CHAIN_TAIL_MS * MAX_TAIL_HORSES, `the deadline is ${deadline - start}ms, not the allowance plus three tails`);
+  check(deadline - start <= CHAIN_CEILING_MS, `the chain passed its ceiling: ${deadline - start}ms`);
+  // Walk it the way index.ts walks it: the first horse gets its allowance, every horse after it
+  // gets one tail, and the chain is over when there is no tail left.
+  const heard: number[] = [];
+  let now = start;
+  for (let i = 0; i < 6; i += 1) {
+    const budget = nextCandidateBudget({ now, deadline, ownBudget: allowance, capMs: i === 0 ? undefined : CHAIN_TAIL_MS });
+    if (budget === null) break;
+    heard.push(budget);
+    now += budget;
+  }
+  check(heard[0] === allowance, `the first horse lost part of its allowance: ${heard[0]}`);
+  check(heard.length === 1 + MAX_TAIL_HORSES, `the chain heard ${heard.length} horses, not ${1 + MAX_TAIL_HORSES}`);
+  check(heard.slice(1).every((budget) => budget === CHAIN_TAIL_MS), `a tail horse got something other than a tail: ${heard.slice(1)}`);
+  check(now - start <= CHAIN_CEILING_MS, `the chain spent ${now - start}ms`);
+});
+
+// The planted failure: without the cap the second horse takes every millisecond that is left and the
+// horses behind it are unreachable, which is the empty turn this change exists for. If the cap is
+// ever dropped from the caller, this goes red.
+Deno.test("an uncapped second horse swallows the chain and a capped one does not", () => {
+  const start = 1_000_000;
+  const allowance = 20000;
+  const deadline = chainDeadline(start, allowance, MAX_TAIL_HORSES);
+  const uncapped = nextCandidateBudget({ now: start + allowance, deadline, ownBudget: allowance });
+  check(uncapped === CHAIN_TAIL_MS * MAX_TAIL_HORSES, `expected the whole remainder ${CHAIN_TAIL_MS * MAX_TAIL_HORSES}ms, got ${uncapped}`);
+  const capped = nextCandidateBudget({ now: start + allowance, deadline, ownBudget: allowance, capMs: CHAIN_TAIL_MS });
+  check(capped === CHAIN_TAIL_MS, `the cap did not apply: ${capped}`);
+});
+
+Deno.test("the ceiling never shrinks the first horse's own allowance", () => {
+  const start = 0;
+  const deadline = chainDeadline(start, 120000, 3);
+  check(deadline === start + 120000, `a long allowance was cut to ${deadline}ms`);
 });

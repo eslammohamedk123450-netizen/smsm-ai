@@ -22,10 +22,32 @@
  */
 export const CHAIN_TAIL_MS = 3000;
 
+/**
+ * How many horses after the first may be heard from.
+ *
+ * One tail was the right number for the turn that named it (three full allowances in a row) and the
+ * wrong number for this one: on 16 Dec a turn died at 26-28s with the first horse timing out at
+ * 20003ms and exactly one horse behind it getting the same 3s. Everything past the second candidate
+ * was unreachable whatever it was, which is how a turn ends with no reply at all while eight models
+ * sit in the chain. Three tails is 9s of listening, not three allowances: a healthy candidate's
+ * first chunk measured about 800ms.
+ */
+export const MAX_TAIL_HORSES = 3;
+
+/**
+ * The ceiling on a chain, so a longer tail cannot become a longer wait.
+ *
+ * The live allowance is 20s, so three tails land at 29s and the ceiling is 30s. The ceiling bounds
+ * the tails, never the first horse: a caller whose own allowance is larger keeps that allowance.
+ */
+export const CHAIN_CEILING_MS = 30_000;
+
 /** The deadline for one chain of candidates, measured from the moment the first horse started. */
-export function chainDeadline(startedAtMs: number, perCandidateMs: number): number {
+export function chainDeadline(startedAtMs: number, perCandidateMs: number, horsesAfter = 1): number {
   const perCandidate = Math.max(0, Math.floor(perCandidateMs));
-  return Math.floor(startedAtMs) + perCandidate + CHAIN_TAIL_MS;
+  const tails = Math.max(0, Math.floor(horsesAfter));
+  const ceiling = Math.max(perCandidate, CHAIN_CEILING_MS);
+  return Math.floor(startedAtMs) + Math.min(perCandidate + CHAIN_TAIL_MS * tails, ceiling);
 }
 
 /**
@@ -35,11 +57,15 @@ export function chainDeadline(startedAtMs: number, perCandidateMs: number): numb
  * healthy first horse sees its own allowance unchanged; a horse after a dead one sees the tail; a
  * horse after that sees nothing, and the chain ends instead of queueing another full allowance.
  */
-export function nextCandidateBudget(input: { now: number; deadline: number; ownBudget: number }): number | null {
+export function nextCandidateBudget(input: { now: number; deadline: number; ownBudget: number; capMs?: number }): number | null {
   const own = Math.max(0, Math.floor(input.ownBudget));
   const left = Math.floor(input.deadline) - Math.floor(input.now);
   if (left <= 0 || own <= 0) return null;
-  return Math.min(own, left);
+  // A horse after the first is heard from, not given a second allowance: the cap is what turns the
+  // chain's remaining time into one tail per horse instead of nine seconds for whichever horse is
+  // next in line. Without it a longer deadline only makes the second wait longer.
+  const cap = input.capMs === undefined ? Infinity : Math.max(0, Math.floor(input.capMs));
+  return Math.min(own, left, cap);
 }
 
 /**
