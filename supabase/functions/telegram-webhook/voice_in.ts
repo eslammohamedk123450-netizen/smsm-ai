@@ -15,6 +15,7 @@
  *  - It never guesses what was said. An empty transcript is a failure with a sentence, not a
  *    message that says "[رسالة صوتية]" with nothing in it.
  */
+import { TRANSCRIPTION_PREFIX } from "../_shared/transcription.ts";
 import {
   MediaError,
   mediaFailureText,
@@ -55,7 +56,7 @@ export interface VoiceInResult {
  * place to hide anything - the transcript follows it word for word.
  */
 export function voiceMarker(transcript: string): string {
-  return `[رسالة صوتية من صاحب الحساب، مفرّغة إلى نص]\n${transcript}`;
+  return `${TRANSCRIPTION_PREFIX}\n${transcript}`;
 }
 
 function failed(sentence: string): VoiceInResult {
