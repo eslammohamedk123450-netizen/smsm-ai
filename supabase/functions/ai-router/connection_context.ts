@@ -66,6 +66,65 @@ export function connectionBlock(state: ConnectionState | null): string {
 }
 
 
+/**
+ * Which service the ask named, if it named one.
+ *
+ * 16 Dec, v473: «اربطلي جوجل درايف» was answered with «Gmail مش موصولة بحسابك دلوقتي، فمش قادرة أفتح
+ * حساب جيميلك وأوصلك جوجل درايف» - the wrong service first, and two services joined in one sentence.
+ * The block above lists every app, so the model read the first line and answered about it. The
+ * decision here is which app the sentence is about, and it is made from the person's own words.
+ */
+const SERVICE_ALIASES: Array<{ key: ComposioToolkitKey; label: string; pattern: RegExp }> = [
+  { key: "gmail", label: "Gmail", pattern: /(?:gmail|جيميل|جي\s?ميل|البريد|الإيميل|الايميل|ايميل|إيميل)/iu },
+  // «تقويم» is a schedule as often as it is the app, and «المواعيد» was dropped for the same reason:
+  // «فين مواعيد القطر» is not a calendar question. The word stays because «اربطلي التقويم» is a real
+  // ask, and the line below tells the model to disregard it when the message is not about the app.
+  { key: "googlecalendar", label: "Google Calendar", pattern: /(?:calendar|كالندر|التقويم|تقويم)/iu },
+  // Bare Latin «drive» is a verb - «I drive to work» - so the Latin form needs its brand in front of
+  // it. The Arabic «درايف» is the app and nothing else.
+  { key: "googledrive", label: "Google Drive", pattern: /(?:google\s*drive|درايف|دريف)/iu },
+  { key: "github", label: "GitHub", pattern: /(?:github|جيت\s?هاب|جيت\s?هَب)/iu },
+];
+
+/**
+ * Whether the message is doing something with an app, or only talking about email as content.
+ *
+ * «اكتبلي إيميل لمديري» mentions mail and is not a mail-connection question; «اربطلي جوجل درايف» is.
+ * The line below exists to stop the wrong app being answered about, not to announce an app for every
+ * message that mentions one, so it fires on the ask and stays quiet on the mention. A message with no
+ * such cue gets no line at all, which is the honest answer when the two cannot be told apart.
+ */
+const APP_ASK =
+  /(?:اربط|أربط|ربط|ربطي|وصل|وصلي|موصل|اتصل|افتح|افتحي|شوف|شوفي|هات|هاتي|جيب|نزّل|نزل|رفع|ارفع|حط|حطي|اقرا|اقرأ|بص|بصي|زامن|زامني|\b(?:sync|connect|open|check)\b)/iu;
+
+/** The services named in a message, in the order the block lists them. */
+export function servicesNamedIn(message: string): Array<{ key: ComposioToolkitKey; label: string }> {
+  const text = String(message ?? "");
+  if (!text.trim()) return [];
+  return SERVICE_ALIASES.filter(({ pattern }) => pattern.test(text)).map(({ key, label }) => ({ key, label }));
+}
+
+/**
+ * The sentence that makes the named service the subject.
+ *
+ * It adds a subject and forbids nothing that was not named. The first version forbade naming another
+ * app at all, and the review measured what that costs: «وصلني إيميل فيه ملف، حطه على نوشن» named
+ * Notion, which is outside the four, and the line told her not to name it. A focus line may never
+ * suppress a service the person named, so the only thing it narrows is where the connect link goes.
+ */
+export function connectionFocusLine(message: string): string {
+  const text = String(message ?? "");
+  const named = servicesNamedIn(text);
+  if (named.length === 0 || !APP_ASK.test(text)) return "";
+  if (named.length === 1) {
+    return `الطلب ده فيه ${named[0].label}. لو محتاج ربط، ابدأي بيه: الكلام عنه هو، ولينك الربط بتاعه هو. `
+      + `وأي تطبيق تاني هو ذكره في رسالته ليه موضوعه برضه، فمتلغيهوش. `
+      + `ولو الكلام مش عن التطبيق ده فعلاً، تجاهليه في الموضوع، ومتبعتيش أكتر من لينك ربط واحد.`;
+  }
+  return `الطلب ده فيه ${named.map((entry) => entry.label).join(" و ")}: دول موضوع الرد. `
+    + `وأي تطبيق تاني هو ذكره ليه موضوعه برضه، فمتلغيهوش، ومتبعتيش أكتر من لينك ربط واحد.`;
+}
+
 export function connectionCapabilities(state: ConnectionState | null): string[] {
   if (!state) return [];
   return LABELS.filter(({ key }) => state[key]?.connected === true).map(({ label }) => label);
@@ -77,6 +136,8 @@ export function lastConnectionState(userId: string): ConnectionState | null {
 
 export interface ConnectionContextOptions {
   userId: string;
+  /** The person's own words for this turn: the app they named is the subject of the answer. */
+  message?: string;
   /** The live read, injected so a test never touches the provider. */
   readState: () => Promise<ConnectionState>;
   now?: () => number;
@@ -87,8 +148,12 @@ export interface ConnectionContextOptions {
 export async function connectionContextFor(options: ConnectionContextOptions): Promise<string> {
   const now = options.now ?? (() => Date.now());
   const ttl = options.ttlMs ?? CONNECTION_TTL_MS;
+  // The focus line is per message, so it is added after the cached block rather than inside it: two
+  // turns a minute apart name two different apps, and the state is the part worth caching.
+  const focus = connectionFocusLine(options.message ?? "");
+  const withFocus = (block: string): string => (focus ? `${block}\n${focus}` : block);
   const cached = cache.get(options.userId);
-  if (cached && now() - cached.at < ttl) return cached.block;
+  if (cached && now() - cached.at < ttl) return withFocus(cached.block);
 
   let block: string;
   let state: ConnectionState | null = null;
@@ -97,8 +162,8 @@ export async function connectionContextFor(options: ConnectionContextOptions): P
     block = connectionBlock(state);
   } catch {
     // Not cached: a failed read must be retried on the next turn rather than remembered.
-    return connectionBlock(null);
+    return withFocus(connectionBlock(null));
   }
   cache.set(options.userId, { at: now(), block, state });
-  return block;
+  return withFocus(block);
 }

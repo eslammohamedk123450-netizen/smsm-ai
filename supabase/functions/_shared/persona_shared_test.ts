@@ -71,7 +71,7 @@ Deno.test("the state rule names the first-person shape of the same false claim",
   // 16 Dec: «ابعتيلي صوت» got «أنا ما عنديش صوت حقيقي أبعته ليك، أنا مساعدتك النصية هنا» - a claim
   // about what she has, while the voice family sits in her own skill index. The list of shapes in the
   // rule named «مش موجودة» and not this one, so this one went through.
-  assert(/ما عندكيش|معندكيش/.test(STATE_CLAIM_RULE), `the rule does not name it: ${STATE_CLAIM_RULE}`);
+  assert(/«ما عنديش»/.test(STATE_CLAIM_RULE), `the rule does not name it: ${STATE_CLAIM_RULE}`);
   // And the record rule says all three of the things that sentence on 16 Dec got wrong.
   assert(RECORD_RECITE_RULE.includes("التلاتي"), "the record rule does not name the triple name");
   assert(RECORD_RECITE_RULE.includes("بالعربي"), "the record rule does not ask for the Arabic name");
@@ -93,7 +93,11 @@ Deno.test("the state rule closes the claim in both directions: not the ability, 
   // المحادثة دي» (right) and «بصوتي، أنا سامعاك تمام» (she claimed the reply was her voice). The
   // first shape is the one the list of «مش موجودة» now covers; the second is a claim about what this
   // reply is, and it has its own sentence.
-  assert(STATE_CLAIM_RULE.includes("ما عندكيش"), "the rule lost the shape about what she has");
+  // Quoted in the first person, not in the second: the rule used to say «ولا إنك ما عندكيش», and on
+  // 16 Dec that form came back to a man as «ما عندكيش اسم» - the rule's own feminine address copied
+  // onto the person. The shape is her own words now, so it cannot be handed to him.
+  assert(STATE_CLAIM_RULE.includes("«ما عنديش»"), "the rule lost the shape about what she has");
+  assert(!STATE_CLAIM_RULE.includes("عندكيش"), `the rule addresses the person in the feminine: ${STATE_CLAIM_RULE}`);
   assert(STATE_CLAIM_RULE.includes("الرد المكتوب ده صوت"), "the rule lost the claim that this reply is her voice");
   // And it says nothing about the medium in general: telegram-webhook/voice_out.ts really does send a
   // voice reply, so a rule saying the reply is always text would be false in that role. The reviewer's
