@@ -147,6 +147,17 @@ Deno.test("wiring: a withheld turn always leaves a durable reason, even when the
   check(shared.includes("TURN_FAILURE_UUID.test(ctx.conversationId) ? ctx.conversationId : null"), "an untyped conversation id can still fail the whole row");
 });
 
+Deno.test("wiring: a dropped figure serves the honest sentence and does not close the turn as operational", async () => {
+  const text = await source();
+  // 16 Dec: the price gate dropped the figure, the paragraph around it stayed, and the turn closed
+  // as agent_operational_outcome - a machine sentence on a turn that did the work and refused an
+  // unsourced number.
+  check(text.includes("linked.dropped > 0 || linked.emptied ? PRICE_NO_LINKED_SOURCE_SENTENCE : linked.text"), "a dropped figure no longer serves the honest sentence");
+  check(text.includes("figureGateServedHonestSentence = true;"), "the gate does not record that it served the honest sentence");
+  check(text.includes("if (noToolCompletion && !figureGateServedHonestSentence) content = NO_TOOL_WORDS;"), "the no-tool guard overwrites the honest sentence with the operational one");
+  check(text.includes("operationalReply && !figureGateServedHonestSentence ? \"error\" : \"success\""), "the door still closes the honest turn as an operational outcome");
+});
+
 Deno.test("wiring: an identifier in a draft is refused before the reviewer sees it, and again before serve", async () => {
   const text = await source();
   const loop = text.indexOf("for (let reviewAttempt = 0; reviewAttempt < 2; reviewAttempt += 1)");

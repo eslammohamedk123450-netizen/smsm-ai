@@ -5646,7 +5646,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // A turn that needed a tool and ran none did not do the job, whatever the loop reported. The
     // model can produce a friendly sentence without doing any of the work, and that sentence must
     // never be shown as a result: it is the same broken promise as a file link that does not exist.
-    const toolStepsCompleted = completedToolSteps;
+    // Set when the price gate drops a figure and serves the honest sentence in its place. Such a turn
+  // is answered, not unfinished: the no-tool guard must not overwrite it, and the door must not close
+  // it as an operational outcome.
+  let figureGateServedHonestSentence = false;
+  const toolStepsCompleted = completedToolSteps;
     // A step that ran and failed is not a step that never ran: the model has the failure in front
     // of it and its answer stands. Only a turn with nothing completed and nothing failed is the
     // turn this guard is for.
@@ -6054,7 +6058,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     ) {
       const linked = ensureFiguresCarryTheirLink(content, egyptGrounding.figures ?? []);
       if (linked.rewritten > 0 || linked.dropped > 0) {
-        const after = linked.emptied ? PRICE_NO_LINKED_SOURCE_SENTENCE : linked.text;
+        // A dropped figure leaves nothing sourced to stand on, so the person gets the honest sentence
+        // and not a paragraph that talks around the missing price. Measured 16 Dec: the figure went,
+        // the paragraph stayed, and the turn then closed as "I understood but did not do it" - a
+        // machine sentence about a turn where we did the work and refused an unsourced number.
+        const after = linked.dropped > 0 || linked.emptied ? PRICE_NO_LINKED_SOURCE_SENTENCE : linked.text;
         await recordAnswerGate(
           "price_figure_link",
           content,
@@ -6062,6 +6070,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
           `rewritten=${linked.rewritten} dropped=${linked.dropped} offered=${(egyptGrounding.figures ?? []).length}`,
         );
         content = after;
+        figureGateServedHonestSentence = true;
       }
     }
     if (loopResult.status === "completed" && withheldBy === null && !agentCancellationObserved) {
@@ -6267,7 +6276,7 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     });
     // The summarizer and the reviewer both rewrite `content`; a refusal must survive them, so it is
     // re-applied last, right before the reply is stored and streamed.
-    if (noToolCompletion) content = NO_TOOL_WORDS;
+    if (noToolCompletion && !figureGateServedHonestSentence) content = NO_TOOL_WORDS;
     // A search that ran is evidence. If the text still tells the person a live search is impossible,
     // the answer is built from the rows instead: the step row shows the search ran, so that sentence
     // would be a false statement about our own work.
@@ -6559,7 +6568,11 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         durationMs: Date.now() - summarizerCandidateUsed.startedAtMs,
       });
     }
-    await recordEvent(selected?.model ?? null, operationalReply ? "error" : "success", operationalReply ? "agent_operational_outcome" : null);
+    await recordEvent(
+      selected?.model ?? null,
+      operationalReply && !figureGateServedHonestSentence ? "error" : "success",
+      operationalReply && !figureGateServedHonestSentence ? "agent_operational_outcome" : null,
+    );
     const billing = await finalizeBilling(billingCandidate, content, agentWorkspaceStatus === "cancelled" ? "client_cancelled" : "agent", Boolean(billingCandidate));
     // One answer to "did this turn deliver", shared by the envelope and the records. A withheld answer
     // is a failed turn with a reason the client can name, not a completed turn showing a refusal.
