@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The gate, as one command.
+# The gate, as one command, on a commit.
 #
 # On 16 Dec 2026 the deploy lane published thirteen deploys running one of the six steps below, by
 # hand, and did not know the other five existed. The step it skipped - the model policy check - was
@@ -7,16 +7,51 @@
 # thing you did not know about. So the six steps the workflow runs on a tree that would ship are here,
 # in the same order, with one verdict at the end and a stop at the first red.
 #
-# It checks the working tree it is run in. Run it before every publish, and quote its verdict.
+# It gates a COMMIT, not the directory it happens to stand in. The first version read the working
+# tree, which is the same thing only while the publisher is also the author on the same machine; the
+# moment a deploy is built from a pushed commit, a green gate on a dirty tree is a green light for
+# code that is not going out. The commit is extracted to a temp directory and the six steps run there,
+# so what passes is what ships.
+#
+# Usage:
+#   scripts/gate.sh                 gate HEAD's commit
+#   scripts/gate.sh --rev <rev>     gate that commit (a branch, a tag, a sha)
+#   scripts/gate.sh --worktree      gate the working tree as it stands, for a run before committing
+#
+# On green it writes .git/gate/<sha>.txt. scripts/deploy-functions.sh refuses to deploy a function
+# without that file for the commit it is deploying, so the record is the only thing that unlocks a
+# deploy through that path.
 set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
+mode="commit"
+rev="HEAD"
+case "${1:-}" in
+  --rev) mode="commit"; rev="${2:?usage: gate.sh --rev <rev>}";;
+  --worktree) mode="worktree";;
+  "") ;;
+  *) echo "usage: gate.sh [--rev <rev> | --worktree]" >&2; exit 2;;
+esac
+
+# Deno is on PATH in CI (setup-deno puts it there) and usually not on a developer's; a gate that
+# fails with "command not found" is a gate people stop running.
+deno_bin="${DENO_BIN:-$(command -v deno || true)}"
+if [ -z "$deno_bin" ] || [ ! -x "$deno_bin" ]; then
+  for candidate in "$HOME/.deno/bin/deno" /usr/local/bin/deno /opt/deno/bin/deno; do
+    if [ -x "$candidate" ]; then deno_bin="$candidate"; break; fi
+  done
+fi
+if [ -z "$deno_bin" ] || [ ! -x "$deno_bin" ]; then
+  echo "gate: deno not found. Set DENO_BIN to the deno binary." >&2
+  exit 2
+fi
+
 failures=0
 step() {
   local name="$1"; shift
   printf '== %s ... ' "$name"
   local out
-  if out="$("$@" 2>&1)"; then
+  if out="$(cd "$tree" && "$@" 2>&1)"; then
     printf 'PASS\n'
   else
     printf 'FAIL\n'
@@ -26,6 +61,22 @@ step() {
     exit 1
   fi
 }
+
+if [ "$mode" = "worktree" ]; then
+  tree="$(pwd)"
+  sha="$(git rev-parse HEAD 2>/dev/null || echo 'no-git')"
+  dirty="$(git status --porcelain 2>/dev/null | wc -l | tr -d ' ')"
+  printf '== gate on the working tree, %s file(s) differ from %s\n' "$dirty" "$(git rev-parse --short HEAD 2>/dev/null)"
+  printf '   this is not a commit gate: a publish may not quote it\n'
+  record=""
+else
+  sha="$(git rev-parse "$rev")" || { echo "gate: cannot resolve $rev" >&2; exit 2; }
+  tree="$(mktemp -d)"
+  trap 'rm -rf "$tree"' EXIT
+  git archive "$sha" | tar -x -C "$tree" || { echo "gate: cannot extract $sha" >&2; exit 2; }
+  record="$(git rev-parse --absolute-git-dir)/gate/$(git rev-parse --short "$sha").txt"
+  printf '== gate on %s %s (extracted, the clone is not touched)\n' "$(git rev-parse --short "$sha")" "$(git log -1 --format=%s "$sha")"
+fi
 
 # 1. A rollback file in supabase/migrations would execute as a migration on the next push.
 rollback_check() {
@@ -42,8 +93,13 @@ rollback_check() {
 step "no rollback file in migrations" rollback_check
 step "model policy (no provider id in code)" node scripts/check-model-policy.mjs
 step "one bar, one sheet" node scripts/check-solina-nav.mjs
-step "skill gate is fresh" deno run --allow-env --allow-net --allow-read --node-modules-dir=auto supabase/functions/ai-router/skills/skills_verify.ts
-step "the gate file survives an independent read" deno test -A --node-modules-dir=auto supabase/functions/ai-router/skills/verify/gate_integrity_test.ts
-step "every test under supabase/functions" deno test -A --node-modules-dir=auto supabase/functions/
+step "skill gate is fresh" "$deno_bin" run --allow-env --allow-net --allow-read --node-modules-dir=auto supabase/functions/ai-router/skills/skills_verify.ts
+step "the gate file survives an independent read" "$deno_bin" test -A --node-modules-dir=auto supabase/functions/ai-router/skills/verify/gate_integrity_test.ts
+step "every test under supabase/functions" "$deno_bin" test -A --node-modules-dir=auto supabase/functions/
 
-printf '\n== gate PASSED: all 6 steps green on %s\n' "$(git rev-parse --short HEAD 2>/dev/null || echo 'no git')"
+printf '\n== gate PASSED: all 6 steps green on %s\n' "$(git rev-parse --short "$sha")"
+if [ -n "$record" ]; then
+  mkdir -p "$(dirname "$record")"
+  printf 'GATE PASSED %s %s\n' "$(git rev-parse "$sha")" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$record"
+  printf '== record written: %s\n' "$record"
+fi

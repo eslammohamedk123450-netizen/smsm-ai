@@ -2,35 +2,9 @@
 # This is debt, not permission: a line is deleted when its file is cleaned, and the check fails on a
 # line whose file is already clean, so the list can only shrink. The lane table is the one place a
 # model is decided; _shared/model_lanes.ts is the one reader.
-supabase/functions/_shared/direct_turn_test.ts  # gpt-6-luna
-supabase/functions/_shared/document_summary_runner.ts  # gemini-3.5-flash
 supabase/functions/_shared/identity_filter.ts  # gpt-4, gpt-4o, gpt-5
-supabase/functions/_shared/memory_judgement_job_test.ts  #  (model list, line 15)
-supabase/functions/_shared/memory_judgement_test.ts  # gpt-6-luna
-supabase/functions/_shared/model_lanes.ts  # gpt-6-luna
-supabase/functions/_shared/model_lanes_test.ts  # deepseek-v4-flash:free, gemini-3.5-flash, gpt-6-luna (model list, line 10)
-supabase/functions/_shared/placement_test.ts  # gemini-3.5-flash-lite
-supabase/functions/_shared/provider_key_rotation.test.mjs  # gemini-3, gemini-3-pro, gpt-5, gpt-5-mini
-supabase/functions/_shared/turn_failure_test.ts  # gpt-4o-mini, qwen3.8-27b
-supabase/functions/ai-router/agent/key_handoff.test.ts  # deepseek-v4.1-flash:free, qwen3.8-27b
-supabase/functions/ai-router/agent/model_log_test.ts  # gemini-3.5-flash-lite, gemini-3.5-pro
-supabase/functions/ai-router/agent/model_output_caps.test.ts  # deepseek-v4.1-flash:free, gemini-3.5-flash-lite, qwen3.8-27b
 supabase/functions/ai-router/agent/model_output_caps.ts  # gemini-3.5-flash-lite, qwen3.8-27b
-supabase/functions/ai-router/agent/planner_prompt.ts  # qwen3.8-27b
-supabase/functions/ai-router/agent/reasoning_budget.test.ts  # deepseek-v4.1-flash:free, gemini-3.5-flash-lite, qwen3.8-27b
 supabase/functions/ai-router/agent/reasoning_budget.ts  # deepseek-v4, gemini-3.5-flash-lite
-supabase/functions/ai-router/agent/routing_policy.test.ts  # agnes-3.0-flash, gemini-2.5-flash, gemini-3.1-pro-preview, gemini-3.5-flash-lite, gemini-3.6-flash, gemini-3.8-flash, gemini-4-hydrogen, qwen3.8-27b
 supabase/functions/ai-router/agent/routing_policy.ts  # agnes-3.0-flash, gemini-2.5-computer-use-preview-10-2025, gemini-2.5-flash, gemini-2.5-flash-image, gemini-2.5-flash-lite, gemini-2.5-flash-preview-tts, gemini-2.5-pro, gemini-2.5-pro-preview-tts, gemini-3-flash-preview, gemini-3-pro-image, gemini-3-pro-image-preview, gemini-3.1-flash-image, gemini-3.1-flash-image-preview, gemini-3.1-flash-lite, gemini-3.1-flash-lite-image, gemini-3.1-flash-lite-preview, gemini-3.1-flash-tts-preview, gemini-3.1-pro-preview, gemini-3.1-pro-preview-customtools, gemini-3.5-flash, gemini-3.5-flash-lite, gemini-3.5-transcribe, gemini-3.6-flash, gemini-3.7-flash, gemini-3.8-flash, gemini-3.8-flash-lite-tts, gemini-3.8-flash-tts, gemini-4-argon, gemini-4-carbon, gemini-4-hydrogen, gemini-4-neon, qwen3.8-27b (model list, line 73)
-supabase/functions/ai-router/fixtures/twenty_run.ts  # gemini-3.5-flash-lite
-supabase/functions/ai-router/index.ts  # qwen3.8-27b
 supabase/functions/bench-minimal/index.ts  # deepseek-v4-flash:free, gpt-6-luna
-supabase/functions/site-chat/parity_test.ts  # gpt-6-luna
-supabase/functions/site-voice/voice_turn_test.ts  # gpt-6-luna
-supabase/functions/telegram-webhook/agent.test.ts  # gemini-2.5-flash, gpt-6-luna
-supabase/functions/telegram-webhook/direct_loop_gap_test.ts  # gpt-6-luna
-supabase/functions/telegram-webhook/handler.device.test.ts  # gpt-6-luna
-supabase/functions/telegram-webhook/handler.test.ts  # gpt-6-luna
-supabase/functions/telegram-webhook/link_turn_test.ts  # gpt-6-luna
 supabase/functions/telegram-webhook/minimal_chat.ts  # gpt-6-luna
-supabase/functions/telegram-webhook/minimal_chat_test.ts  # gpt-6-luna
-supabase/functions/telegram-webhook/minimal_memory_test.ts  # gemini-3.5-flash-lite, gpt-6-luna

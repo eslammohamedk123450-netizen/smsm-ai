@@ -47,20 +47,38 @@ function walk(dir, out = []) {
   return out;
 }
 
+/**
+ * A comment cannot choose a model. The scan used to read the whole file text, so a comment that
+ * quoted the incident - "gpt-6-luna answered 503 after 6,599ms" - turned the build red on 16 Dec and
+ * blocked ten runs. Strip comments before the id scan; keep `https://` intact by requiring the two
+ * slashes not to follow a colon.
+ */
+function stripComments(text) {
+  return text
+    .replace(/\/\*[\s\S]*?\*\//g, " ")
+    .replace(/(^|[^:])\/\/.*$/gm, "$1");
+}
+
 /** A test file may name a model the product does not call; source may not. */
 function isTestFile(path) {
-  return /(_test\.tsx?|\.test\.tsx?)$/.test(path) || /\/(tests?)\//.test(path);
+  return /(_test\.(tsx?|mjs|js)|\.test\.(tsx?|mjs|js))$/.test(path) || /\/(tests?)\//.test(path);
 }
 
 function violationsIn(path) {
   const text = readFileSync(path, "utf8");
+  const code = stripComments(text);
+  const source = !isTestFile(path);
   const ids = new Set();
-  for (const match of text.matchAll(MODEL_ID)) ids.add(match[0]);
+  // Same exemption the slug rule already has: a fixture is allowed to name a model the product
+  // does not call. Applying it to one rule and not the other is what made the two disagree.
+  if (source) for (const match of code.matchAll(MODEL_ID)) ids.add(match[0]);
   const lists = [];
   const slugs = new Set();
-  const source = !isTestFile(path);
   text.split("\n").forEach((line, index) => {
-    if (MODEL_LIST.test(line) && !/^\s*(\/\/|\*)/.test(line)) lists.push(index + 1);
+    // The same reason the id rule exempts tests: a fixture may hold a model order the product does
+    // not call, and a baseline line written to get past a rule that should not apply is how a rule
+    // stops meaning anything.
+    if (source && MODEL_LIST.test(line) && !/^\s*(\/\/|\*)/.test(line)) lists.push(index + 1);
     if (!source || /^\s*(\/\/|\*)/.test(line) || !MODEL_CONTEXT.test(line)) return;
     for (const literal of line.matchAll(/"([^"\n]{2,60})"|'([^'\n]{2,60})'/g)) {
       const value = literal[1] ?? literal[2] ?? "";
@@ -103,10 +121,10 @@ console.log(`model policy: ${found.size} file(s) under ${ROOT} name a provider i
 
 let failed = false;
 for (const path of fresh.sort()) {
-  const { ids, lists } = found.get(path);
+  const { ids, lists, slugs } = found.get(path);
   failed = true;
-  console.error(`::error file=${path}::names a model in code: ${[...ids, ...lists.map((n) => `model list at line ${n}`)].join(", ")}`);
-  console.error(`  ${path}: ${ids.length ? ids.join(", ") : ""}${lists.length ? ` (model list, line ${lists.join(", ")})` : ""}`);
+  console.error(`::error file=${path}::names a model in code: ${[...ids, ...slugs, ...lists.map((n) => `model list at line ${n}`)].join(", ")}`);
+  console.error(`  ${path}: ${[...ids, ...slugs].join(", ")}${lists.length ? ` (model list, line ${lists.join(", ")})` : ""}`);
   console.error("  A model belongs in suly_model_lanes, read through _shared/model_lanes.ts. If this file must name one, add a baseline line with the reason.");
 }
 for (const path of stale.sort()) {
