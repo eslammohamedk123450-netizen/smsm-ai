@@ -358,3 +358,25 @@ Deno.test("what a person wrote inside «» is not her address", () => {
   // Outside the quotes it is still hers.
   assert(!detectEgyptianDrift("تحت أمرك في أي وقت.").ok, "her own closing passed");
 });
+
+Deno.test("the indentation of a code block is not the reply's spacing", () => {
+  // The doubled space inside the code line is what proves the guard skips the block: the indentation
+  // alone is spared by the lookbehind, so a version that still rewrites code would pass it.
+  const reply = "جرّب الكود ده:\n```ts\nfunction f(x) {\n    const a  =  1;\n    if (x) {\n        return a;\n    }\n}\n```\nوبعدين قولّي.";
+  assertEquals(guardChatAnswer(reply), reply);
+  assertEquals(normalizeEgyptianWording(reply), reply);
+});
+
+Deno.test("the address deletion does not reach inside the person's own words", () => {
+  const quoted = "كتبت في الخطاب: «وتحت أمرك في أي وقت» وده مناسب.";
+  assertEquals(guardChatAnswer(quoted), quoted);
+  assertEquals(normalizeEgyptianWording(quoted), quoted);
+  const quotedAddress = "العميل قال: «أنا تمام يا فندم» فسجلتها.";
+  assertEquals(guardChatAnswer(quotedAddress), quotedAddress);
+});
+
+Deno.test("the address outside the quotes is still deleted, and the code keeps its shape", () => {
+  assertEquals(guardChatAnswer("أنا تمام يا فندم، الحمد لله."), "أنا تمام، الحمد لله.");
+  const both = "تمام يا سيدي، جرّب ده:\n```ts\n  const x = 1;\n    const y = 2;\n```";
+  assertEquals(guardChatAnswer(both), "تمام، جرّب ده:\n```ts\n  const x = 1;\n    const y = 2;\n```");
+});

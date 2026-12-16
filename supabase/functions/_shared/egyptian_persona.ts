@@ -343,6 +343,24 @@ function withoutProtectedSpans(text: string): string {
 }
 
 /**
+ * Apply a transform to the text outside the spans a person wrote and outside code blocks.
+ *
+ * `withoutProtectedSpans` blanks the spans so the detector cannot read them; this keeps them whole and
+ * transforms only what is left, so a deletion can never edit a quote or an indented code block.
+ */
+function mapOutsideProtectedSpans(text: string, transform: (segment: string) => string): string {
+  const spans = new RegExp(`\`\`\`[\\s\\S]*?\`\`\`|${PROTECTED_SPAN.source}`, "gu");
+  let out = "";
+  let last = 0;
+  for (const match of String(text ?? "").matchAll(spans)) {
+    const start = match.index ?? 0;
+    out += transform(text.slice(last, start)) + match[0];
+    last = start + match[0].length;
+  }
+  return out + transform(text.slice(last));
+}
+
+/**
  * Flag the individual sentences of a long answer that have slid into فصحى.
  *
  * A whole-answer score misses this: one paragraph of فصحى inside a warm answer
@@ -414,17 +432,37 @@ const WORDING_FIXES: ReadonlyArray<[RegExp, string]> = [
 
 export function normalizeEgyptianWording(text: string): string {
   let out = String(text ?? "");
-  for (const [pattern, replacement] of WORDING_FIXES) out = out.replace(pattern, replacement);
+  let deleted = false;
+  const applyFixes = (segment: string): string => {
+    let next = segment;
+    for (const [pattern, replacement] of WORDING_FIXES) {
+      const before = next;
+      next = next.replace(pattern, replacement);
+      if (replacement === "" && next !== before) deleted = true;
+    }
+    return next;
+  };
+  // The address deletion is the only thing allowed to change the words, and it does not reach inside a
+  // span the person wrote, a quoted string or a code block: «وتحت أمرك في أي وقت» in a letter to a
+  // client is the client's closing, not her address to him. Review, 16 Dec: the remover read the
+  // whole reply and turned «كتبت في الخطاب: «وتحت أمرك في أي وقت»» into «كتبت في الخطاب: «.».
+  out = mapOutsideProtectedSpans(out, applyFixes);
   // A doubled connector reads worse than the formal one it replaced.
   out = out.replace(/وفي نفس الوقت وفي نفس الوقت/gu, "وفي نفس الوقت");
-  // What deleting an address leaves behind: a comma at the start of a sentence, a doubled space, or a
-  // space before a full stop. «أنا تمام يا فندم.» reads «أنا تمام.» and «تمام يا سيدي، أنا موجود.»
-  // reads «تمام، أنا موجود.» - the comma the vocative carried stays as the sentence's own.
-  return out
-    .replace(/[ \t]{2,}/gu, " ")
-    .replace(/([.!?؟\n])\s*،\s*/gu, "$1 ")
-    .replace(/\s+([.!?؟])/gu, "$1")
-    .trim();
+  // The cleanup runs only when a deletion actually happened, so a reply with no address in it is
+  // returned byte for byte. Review, 16 Dec: it ran on every reply and turned the indentation of every
+  // code block into one space, on both paths.
+  if (!deleted) return out;
+  return mapOutsideProtectedSpans(out, (segment) =>
+    segment
+      // A doubled space, but never the indentation at the start of a line.
+      .replace(/(?<=\S)[ \t]{2,}/gu, " ")
+      // The space a deleted address left at the start of a line («حضراتك تقدر» reads «تقدر»).
+      .replace(/^[ \t]+(?=\S)/gmu, "")
+      // A comma the deleted vocative carried, stranded at the start of a sentence.
+      .replace(/([.!?؟])[ \t]*،[ \t]*/gu, "$1 ")
+      .replace(/[ \t]+([.!?؟])/gu, "$1")
+  );
 }
 
 /**
@@ -482,7 +520,11 @@ export function stripInternalDirectives(text: string): string {
   let out = String(text ?? "");
   out = out.replace(/```(?:agent|json|suly|directive|action)[\s\S]*?```/giu, " ");
   out = out.replace(/^\s*\{\s*"(?:title|action|type|step)"\s*:[\s\S]*\}\s*$/gmu, " ");
-  return out.replace(/[ \t]{2,}/gu, " ").replace(/\n{3,}/gu, "\n\n").trim();
+  // A doubled space, but not the indentation at the start of a line and never inside a code block or a
+  // span the person wrote. Review, 16 Dec: this rule ran on every reply and turned every indented line
+  // into a single space - «    if (x) {» came out as « if (x) {» on both paths.
+  out = mapOutsideProtectedSpans(out, (segment) => segment.replace(/(?<=\S)[ \t]{2,}/gu, " "));
+  return out.replace(/\n{3,}/gu, "\n\n").trim();
 }
 
 /**
