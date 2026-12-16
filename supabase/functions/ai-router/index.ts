@@ -3224,6 +3224,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // a connect link. Without this the turn has no fact at all and answers account state it never read.
   const connectionContext = await connectionContextFor({
     userId: user.id,
+    message: latestUserMessage,
     readState: async () => readConnectionState(supabase, user.id),
   }).catch(() => null) ?? connectionBlock(null);
 

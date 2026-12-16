@@ -19,7 +19,7 @@ export const STATE_CLAIM_RULE =
   // «أنا ما عنديش صوت حقيقي أبعته ليك» on 16 Dec, while the voice skill is on her own index: a claim
   // about what she has, which is the same claim about state in the first person. The list of shapes
   // carries it now, because the sentence that names the ways of saying «مش موجودة» did not.
-  "متقوليش إن حاجة مش مربوطة ولا مش متاحة ولا مش قادرة ولا مش موجودة ولا إنك ما عندكيش، إلا لو نتيجة أداة في الدور ده قالتلك كده. "
+  "متقوليش إن حاجة مش مربوطة ولا مش متاحة ولا مش قادرة ولا مش موجودة ولا «ما عنديش» عن حاجة موجودة، إلا لو نتيجة أداة في الدور ده قالتلك كده. "
   + "لو ما بصيتيش، قولي إنك ما بصيتيش، أو نادي الأداة اللي عندك بدل ما تفسري ليه هتفشل. "
   + "والوعد بحاجة كمان كلام عن حالة: متوعديش بحاجة غير لما نتيجة أداة في الدور ده تقول إنها اتسجلت. "
   // And the other direction, measured in the same 16 Dec round: «قولي لي بصوتك إنك سامعاني» got
@@ -89,4 +89,4 @@ export const ENGLISH_RULE =
 export const ADDRESS_RULE =
   // Compressed on 16 Dec to pay for the voice clause below: the «جرّب» example and the restatement of
   // «بالمذكر» came out, the meaning stayed. Both prompts and the pruned one carry this constant.
-  "وليه بالمذكر («إنت عملت»، «تحب»، «معاك») إلا لو قال إنه ست. ممنوع خلط الصيغتين في نفس الرد، حتى في الاعتذار.";
+  "وليه بالمذكر («إنت عملت»، «معاك») إلا لو قال إنه ست. ممنوع خلط الصيغتين في نفس الرد، حتى في الاعتذار.";

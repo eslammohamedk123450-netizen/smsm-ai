@@ -2,7 +2,7 @@
 // connected, a failed read says "unknown" and never "not connected", the answer is cached for a
 // minute per account, and one person's cache is never another person's answer.
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { clearConnectionCache, connectionBlock, connectionContextFor } from "./connection_context.ts";
+import { clearConnectionCache, connectionBlock, connectionContextFor, connectionFocusLine, servicesNamedIn } from "./connection_context.ts";
 
 Deno.test("a connected app reads as connected and an unconnected one as unconnected", () => {
   const block = connectionBlock({ gmail: { connected: true }, googledrive: { connected: false } });
@@ -87,4 +87,55 @@ Deno.test("an unread state forbids both claims and forbids a connect link", () =
   assert(line.includes("متقولش إن مفيش اتصال"), "no not-connected claim without a read");
   assert(line.includes("ولا إن فيه اتصال"), "and no connected claim either");
   assert(line.includes("متبعتش لينك ربط"), "and no connect link unless the state said not connected");
+});
+
+Deno.test("the app the person named is the subject, and nothing he named is suppressed", () => {
+  // 16 Dec, v473: «اربطلي جوجل درايف» was answered about Gmail, with the two services joined in one
+  // sentence. The block lists every app, so the first line was answered instead of the question.
+  const named = servicesNamedIn("اربطلي جوجل درايف");
+  assertEquals(named.map((entry) => entry.key), ["googledrive"]);
+  const line = connectionFocusLine("اربطلي جوجل درايف");
+  assert(line.includes("Google Drive"), line);
+  assert(!line.includes("Gmail"), `the focus line names the other service: ${line}`);
+  // And it forbids nothing that was not named: the first version said «متقوليش اسم تطبيق تاني», and
+  // «وصلني إيميل فيه ملف، حطه على نوشن» named Notion - outside the four - so the line silenced a
+  // service the person had just asked for.
+  assert(!line.includes("متقوليش اسم تطبيق"), `the line still forbids an unnamed app: ${line}`);
+  assert(line.includes("فمتلغيهوش"), line);
+  assert(line.includes("أكتر من لينك ربط واحد"), "the one-link rule is gone");
+  const notion = connectionFocusLine("وصلني إيميل فيه ملف، حطه على نوشن");
+  assert(!notion.includes("متقوليش اسم تطبيق"), notion);
+});
+
+Deno.test("a message that only mentions mail gets no line at all", () => {
+  // «اكتبلي إيميل لمديري» mentions mail and asks for nothing from the mailbox. The line exists to stop
+  // the wrong app being answered about, not to announce an app on every mention.
+  assertEquals(connectionFocusLine("اكتبلي إيميل لمديري"), "");
+  assertEquals(connectionFocusLine("عايز أرتب تقويم يومي"), "");
+  assertEquals(connectionFocusLine("فين مواعيد القطر؟"), "");
+  // The ask itself still fires.
+  assert(connectionFocusLine("شوفي إيميل سامي").includes("Gmail"));
+});
+
+Deno.test("a question about mail is about Gmail, and a question about two apps names both", () => {
+  assertEquals(servicesNamedIn("وصلي ايه في الجيميل؟").map((entry) => entry.key), ["gmail"]);
+  assertEquals(servicesNamedIn("اربطلي الكالندر والدرايف").map((entry) => entry.key), ["googlecalendar", "googledrive"]);
+  assertEquals(connectionFocusLine("عامل ايه النهاردة؟"), "");
+});
+
+Deno.test("the focus line is per message, and the cached state is not", async () => {
+  const state = { gmail: { connected: false }, googledrive: { connected: false } };
+  const first = await connectionContextFor({
+    userId: "u-focus",
+    message: "اربطلي جوجل درايف",
+    readState: () => Promise.resolve(state),
+  });
+  const second = await connectionContextFor({
+    userId: "u-focus",
+    message: "وصلي ايه في الجيميل؟",
+    readState: () => Promise.reject(new Error("must not be read again inside the ttl")),
+  });
+  assert(first.includes("الطلب ده فيه Google Drive"), first);
+  assert(second.includes("الطلب ده فيه Gmail"), "the second turn kept the first turn's subject");
+  assert(!second.includes("Google Drive."), second);
 });
