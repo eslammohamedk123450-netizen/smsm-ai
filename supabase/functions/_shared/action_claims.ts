@@ -1,3 +1,4 @@
+import { dropOrphanedOpening } from "./freshness.ts";
 /**
  * A reply must not say she did something no tool did.
  *
@@ -164,4 +165,74 @@ export function asksForSensitivePaste(text: string): boolean {
 /** What the person reads instead: the link is the way in, and nothing of his is pasted here. */
 export function sensitivePasteReply(): string {
   return "مش هطلب منك تبعت كلمة السر ولا كود الدخول ولا محتوى رسايلك هنا، وده مش مكان آمن لحاجة زي دي. الطريقة الصح إنك تربط الحساب من صفحة تسجيل الدخول بتاعته، وبعدها أقدر أوصل لللي اللي محتاجه بنفسي.";
+}
+
+/**
+ * Our machinery is not her news.
+ *
+ * Live turn, 16 Dec: asked for an image, she answered «مش هعمل الطلب ده زي ما هو... الرد اترفض مرتين
+ * ورا بعض من غير سبب واضح، ومش هخبي عليك ده». A count of refused attempts, a retry loop and a stage
+ * are the inside of the machine; the person asked for a picture. INTERNALS_RULE says this in the
+ * prompt and the model did it anyway, so the answer is checked: the sentence that reports the inside
+ * goes, and what she can and cannot do is said in one plain sentence instead.
+ */
+const MACHINERY_TALK: RegExp[] = [
+  /(?:الرد|الطلب|المحاولة|النداء)\s+(?:اترفض|اترفضت|رفض)/iu,
+  /(?:رفض|رفضوا|اترفض)\s+(?:مرتين|تلات|٣|3|أكتر من مرة)/iu,
+  /(?:مرتين|تلات مرات|أكتر من مرة)\s+(?:ورا بعض|متتالية)/iu,
+  /(?:مش هخبي عليك|بصراحة كده ومش هخبي)/iu,
+  // The narration that goes with it: «مش هعمل الطلب ده زي ما هو» is her describing the request she is
+  // not doing, which is the same inside view from the other side.
+  /(?:مش|ما)\s*(?:هعمل|هنفّذ|هنفذ|هقدر أعمل)\s+(?:الطلب|الحاجة)\s+ده\s+زي\s+ما\s+هو/iu,
+  /(?:المرحلة|الستيج|stage|retry|retries|attempt|attempts|provider|endpoint|timeout)\b/iu,
+];
+
+/** True when the reply reports something that happened inside the machine. */
+export function talksAboutMachinery(text: string): boolean {
+  const value = String(text ?? "");
+  return MACHINERY_TALK.some((pattern) => pattern.test(value));
+}
+
+export const NO_MACHINERY_REPLY = "مش قادرة أنفّذ الطلب ده دلوقتي.";
+
+/**
+ * A promise that a result is coming, when nothing is running to produce it.
+ *
+ * Live turn, 16 Dec: asked about the weather, she answered «لسه مكملش... أول ما تظهر هقولك», and no
+ * job existed behind it. A reply may say a result is coming only when something is actually running;
+ * otherwise it says plainly that she cannot see it right now.
+ */
+const COMING_PROMISE: RegExp[] = [
+  /(?:أول|اول)\s+ما\s+(?:تظهر|يوصل|يخلص|تخلص|يجهز|تجهز|يرجع|ترجع|توصلك)[^.!?؟\n]{0,40}(?:هقولك|هبعتلك|هعلمك|هبلغك)/iu,
+  /(?:هقولك|هبعتلك|هعلمك|هبلغك)\s+(?:أول|اول)\s+ما/iu,
+  /لسه\s+(?:مكملش|مكملتش|شغال|بيشتغل|بيتظبط|بيتحمل)/iu,
+  /(?:النتيجة|الرد|الطلب)\s+(?:هيوصل|هيوصلك|هتوصلك|هيظهر|هيظهرلك)\s+(?:بعد|قريب|أول)/iu,
+];
+
+export const NOT_READY_REPLY = "مش شايفة الحاجة دي دلوقتي، ومفيش حاجة شغّالة تجيبها.";
+
+/** The reply with a promise of a coming result removed when nothing is running to produce it. */
+export function stripEmptyPromise(
+  text: string,
+  options: { jobRunning?: boolean } = {},
+): { text: string; removed: boolean } {
+  const original = String(text ?? "");
+  if (options.jobRunning) return { text: original, removed: false };
+  if (!COMING_PROMISE.some((pattern) => pattern.test(original))) return { text: original, removed: false };
+  const parts = original.split(/(?<=[.!?؟\n])\s+/u);
+  const survivors = parts.filter((sentence) => !COMING_PROMISE.some((pattern) => pattern.test(sentence)));
+  const kept = dropOrphanedOpening(original.trim(), survivors.join(" ").trim()).replace(/[ \t]{2,}/gu, " ").trim();
+  const letters = kept.replace(/[^\p{L}\p{N}]/gu, "").length;
+  return { text: letters > 0 ? `${kept} ${NOT_READY_REPLY}` : NOT_READY_REPLY, removed: true };
+}
+
+/** The reply with the sentences that report the inside of the machine removed. */
+export function stripMachineryTalk(text: string): { text: string; removed: boolean } {
+  const original = String(text ?? "");
+  if (!talksAboutMachinery(original)) return { text: original, removed: false };
+  const parts = original.split(/(?<=[.!?؟\n])\s+/u);
+  const survivors = parts.filter((sentence) => !MACHINERY_TALK.some((pattern) => pattern.test(sentence)));
+  const kept = dropOrphanedOpening(original.trim(), survivors.join(" ").trim()).replace(/[ \t]{2,}/gu, " ").trim();
+  const letters = kept.replace(/[^\p{L}\p{N}]/gu, "").length;
+  return { text: letters > 0 ? `${kept} ${NO_MACHINERY_REPLY}` : NO_MACHINERY_REPLY, removed: true };
 }

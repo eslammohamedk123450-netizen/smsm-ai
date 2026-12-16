@@ -66,7 +66,12 @@ Deno.test("the handed-off turn runs the agent path, and only with the queue's ow
 
 Deno.test("she reads what is in flight on every plain turn", async () => {
   const index = await read("../index.ts");
-  check(index.includes("inFlightBlock(await readInFlight(supabase, { userId: user.id }), conversationId, new Date())"), "the in-flight record is not read");
+  // The rows are read into a name first, because the answer guard needs to know whether anything is
+  // running before it lets a reply promise a coming result. The read is the same read, on the same
+  // turn; only the shape of the line changed (16 Dec).
+  check(index.includes("const inFlightRows = basicChatOnly ? await readInFlight(supabase, { userId: user.id }) : [];"), "the in-flight record is not read");
+  check(index.includes("inFlightBlock(inFlightRows, conversationId, new Date())"), "the in-flight record does not reach the block");
+  check(index.includes("const jobRunning = inFlightRows.length > 0;"), "nothing tells the answer guard whether a job is running");
   const blocks = index.slice(index.indexOf("const contextBlocks = (basicChatOnly"), index.indexOf("const contextBlocks = (basicChatOnly") + 500);
   check(blocks.includes("inFlight"), "the in-flight record never reaches the prompt");
 });

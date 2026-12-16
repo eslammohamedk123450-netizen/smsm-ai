@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { asksForSensitivePaste, findUnrunActionClaim, sensitivePasteReply, stripUnrunActionClaim, unrunActionReply } from "./action_claims.ts";
+import { asksForSensitivePaste, findUnrunActionClaim, NO_MACHINERY_REPLY, NOT_READY_REPLY, sensitivePasteReply, stripEmptyPromise, stripMachineryTalk, stripUnrunActionClaim, talksAboutMachinery, unrunActionReply } from "./action_claims.ts";
 
 Deno.test("a claim that no tool backed is found", () => {
   for (const said of [
@@ -105,4 +105,33 @@ Deno.test("what survives is measured against what was taken, not against a fixed
   const stripped = stripUnrunActionClaim("بعتلك الإيميل. ابدأ بالاجتماع.");
   assertEquals(stripped.replacedWhole, false);
   assertEquals(stripped.text, "ابدأ بالاجتماع.");
+});
+
+Deno.test("the reply does not report the inside of the machine", () => {
+  // Live turn, 16 Dec, asked for an image: «مش هعمل الطلب ده زي ما هو... الرد اترفض مرتين ورا بعض من
+  // غير سبب واضح، ومش هخبي عليك ده».
+  const said = "مش هعمل الطلب ده زي ما هو. الرد اترفض مرتين ورا بعض من غير سبب واضح، ومش هخبي عليك ده.";
+  assertEquals(talksAboutMachinery(said), true);
+  const fixed = stripMachineryTalk(said);
+  assertEquals(fixed.removed, true);
+  assertEquals(fixed.text.includes("اترفض"), false, fixed.text);
+  assertEquals(fixed.text.includes("مرتين"), false, fixed.text);
+  assertEquals(fixed.text.includes("مش هخبي"), false, fixed.text);
+  assertEquals(fixed.text, NO_MACHINERY_REPLY);
+  // An answer that says what she can and cannot do is untouched.
+  const plain = "مش قادرة أعمل الصورة دي دلوقتي. أقدر أعملك صورة بوصف تاني لو تحب.";
+  assertEquals(stripMachineryTalk(plain).removed, false);
+});
+
+Deno.test("a promise of a coming result needs a job behind it", () => {
+  // Live turn, 16 Dec, asked about the weather: «لسه مكملش... أول ما تظهر هقولك», with no job running.
+  const said = "لسه مكملش. أول ما تظهر هقولك.";
+  const fixed = stripEmptyPromise(said, { jobRunning: false });
+  assertEquals(fixed.removed, true);
+  assertEquals(fixed.text.includes("هقولك"), false, fixed.text);
+  assertEquals(fixed.text, NOT_READY_REPLY);
+  // The same words with a job actually running are true, and stay.
+  const running = stripEmptyPromise(said, { jobRunning: true });
+  assertEquals(running.removed, false);
+  assertEquals(running.text, said);
 });
