@@ -15,7 +15,7 @@ function store(calls: string[]) {
 }
 
 function judgement(
-  memories: { content: string; kind?: string; importance?: number; about?: string; subject?: string; attribute?: string; span?: string }[],
+  memories: { content: string; kind?: string; importance?: number; about?: string; subject?: string; attribute?: string; span?: string; attribution?: string }[],
 ): typeof fetch {
   return (() =>
     Promise.resolve(
@@ -45,7 +45,7 @@ Deno.test("a memory that only repeats the block she was handed is not written ag
       about: "him",
       subject: "أخته",
       attribute: "الاسم",
-      span: "اسم أختي",
+      span: "اسم أختي", attribution: "اسم أختي",
     }]),
     knownText: BLOCK,
   });
@@ -72,7 +72,7 @@ Deno.test("a fact he stated that is not in the block is still written", async ()
       about: "him",
       subject: "هو",
       attribute: "الشغل",
-      span: "بشتغل دكتور أسنان في المنصورة",
+      span: "بشتغل دكتور أسنان في المنصورة", attribution: "بشتغل دكتور أسنان في المنصورة",
     }]),
     knownText: BLOCK,
   });
@@ -100,9 +100,9 @@ Deno.test("one fact split across two rows is written once", async () => {
         about: "him",
         subject: "هو",
         attribute: "الشغل",
-        span: "بشتغل دكتور أسنان في المنصورة",
+        span: "بشتغل دكتور أسنان في المنصورة", attribution: "بشتغل دكتور أسنان في المنصورة",
       },
-      { content: "طبيب أسنان.", kind: "fact", importance: 3, about: "him", subject: "هو", attribute: "الشغل", span: "دكتور أسنان" },
+      { content: "طبيب أسنان.", kind: "fact", importance: 3, about: "him", subject: "هو", attribute: "الشغل", span: "دكتور أسنان", attribution: "دكتور أسنان" },
     ]),
     knownText: null,
   });
@@ -133,7 +133,7 @@ Deno.test("the same subject and attribute is one row, whatever the value says", 
                   about: "him",
                   subject: "أخته منة",
                   attribute: "المدينة",
-                  span: `ساكنة في ${value}`,
+                  span: `ساكنة في ${value}`, attribution: `ساكنة في ${value}`,
                 }],
               }),
             },
@@ -181,8 +181,8 @@ Deno.test("a subject that is only a name still matches the row already stored", 
     },
   };
   const turns = [
-    { content: "اسم أخته منة", subject: "أخته منة", attribute: "الاسم", span: "عندي أخت اسمها منة" },
-    { content: "عنده أخت اسمها منة", subject: "منة", attribute: "العائلة", span: "أخت اسمها منة" },
+    { content: "اسم أخته منة", subject: "أخته منة", attribute: "الاسم", span: "عندي أخت اسمها منة", attribution: "عندي أخت اسمها منة" },
+    { content: "عنده أخت اسمها منة", subject: "منة", attribute: "العائلة", span: "أخت اسمها منة", attribution: "أخت اسمها منة" },
   ];
   for (const turn of turns) {
     await rememberWhatMatters(store as never, {
@@ -235,9 +235,9 @@ Deno.test("a fact said in two sentences in one turn is one name row and one city
           message: {
             content: JSON.stringify({
               memories: [
-                { content: "أخته اسمها منة", subject: "أخته", attribute: "الاسم", span: "أختي اسمها منة", kind: "fact", importance: 4, about: "him" },
-                { content: "أخته تُدعى منة", subject: "أخته", attribute: "العائلة", span: "اسمها منة", kind: "fact", importance: 3, about: "him" },
-                { content: "أخته ساكنة في إسكندرية", subject: "أخته", attribute: "المدينة", span: "ساكنة في إسكندرية", kind: "fact", importance: 4, about: "him" },
+                { content: "أخته اسمها منة", subject: "أخته", attribute: "الاسم", span: "أختي اسمها منة", attribution: "أختي اسمها منة", kind: "fact", importance: 4, about: "him" },
+                { content: "أخته تُدعى منة", subject: "أخته", attribute: "العائلة", span: "اسمها منة", attribution: "اسمها منة", kind: "fact", importance: 3, about: "him" },
+                { content: "أخته ساكنة في إسكندرية", subject: "أخته", attribute: "المدينة", span: "ساكنة في إسكندرية", attribution: "ساكنة في إسكندرية", kind: "fact", importance: 4, about: "him" },
               ],
             }),
           },
@@ -288,7 +288,7 @@ Deno.test("settling never writes a fact the account already has", async () => {
                 content: "عنده أخت اسمها منة",
                 subject: "أخته",
                 attribute: "الاسم",
-                span: "أختي اسمها منة",
+                span: "أختي اسمها منة", attribution: "أختي اسمها منة",
                 kind: "fact",
                 importance: 4,
                 about: "him",
@@ -349,8 +349,8 @@ Deno.test("a stamp holding the whole sentence does not swallow the facts inside 
           message: {
             content: JSON.stringify({
               memories: [
-                { content: "أخته اسمها منة", subject: "أخته", attribute: "الاسم", span: "أختي اسمها منة", kind: "fact", importance: 4, about: "him" },
-                { content: "أخته ساكنة في إسكندرية", subject: "أخته", attribute: "المدينة", span: "ساكنة في إسكندرية", kind: "fact", importance: 4, about: "him" },
+                { content: "أخته اسمها منة", subject: "أخته", attribute: "الاسم", span: "أختي اسمها منة", attribution: "أختي اسمها منة", kind: "fact", importance: 4, about: "him" },
+                { content: "أخته ساكنة في إسكندرية", subject: "أخته", attribute: "المدينة", span: "ساكنة في إسكندرية", attribution: "ساكنة في إسكندرية", kind: "fact", importance: 4, about: "him" },
               ],
             }),
           },
@@ -388,7 +388,7 @@ Deno.test("the loop's row and the pipeline's row for one turn are one fact", asy
         choices: [{
           message: {
             content: JSON.stringify({
-              memories: [{ content, subject, attribute, span: "أنا بحب القهوة السادة", kind: "preference", importance: 4, about: "him" }],
+              memories: [{ content, subject, attribute, span: "أنا بحب القهوة السادة", attribution: "أنا بحب القهوة السادة", kind: "preference", importance: 4, about: "him" }],
             }),
           },
         }],
@@ -444,7 +444,7 @@ Deno.test("the same fact written by two passes over one turn is one row", async 
                 content: "يسكن في طنطا",
                 subject,
                 attribute: "المدينة",
-                span: "أنا ساكن في طنطا",
+                span: "أنا ساكن في طنطا", attribution: "أنا ساكن في طنطا",
                 kind: "fact",
                 importance: 4,
                 about: "him",
@@ -505,8 +505,8 @@ Deno.test("naming a thing two ways in one turn is one fact", async () => {
           message: {
             content: JSON.stringify({
               memories: [
-                { content: "لديه أخت اسمها منة", subject: "أخته منة", attribute: "الاسم", span: "اسمها منة", kind: "fact", importance: 4, about: "him" },
-                { content: "لديه أخت تُدعى منة", subject: "منة", attribute: "العائلة", span: "اسمها منة", kind: "fact", importance: 3, about: "him" },
+                { content: "لديه أخت اسمها منة", subject: "أخته منة", attribute: "الاسم", span: "اسمها منة", attribution: "اسمها منة", kind: "fact", importance: 4, about: "him" },
+                { content: "لديه أخت تُدعى منة", subject: "منة", attribute: "العائلة", span: "اسمها منة", attribution: "اسمها منة", kind: "fact", importance: 3, about: "him" },
               ],
             }),
           },
@@ -542,7 +542,7 @@ Deno.test("a fact outside the eight categories is stored, and two phrasings are 
                   about: "him",
                   subject: "هو",
                   attribute,
-                  span: content,
+                  span: content, attribution: content,
                 }],
               }),
             },
@@ -600,7 +600,7 @@ Deno.test("a reminder he asked for is a request, not a fact about him", async ()
                 about: "him",
                 subject: "هو",
                 attribute: "الخطة",
-                span: "أتصل بوالدتي",
+                span: "أتصل بوالدتي", attribution: "أتصل بوالدتي",
               }],
             }),
           },
@@ -627,7 +627,7 @@ Deno.test("a standing fact said inside a reminder request is still kept", async 
                 about: "him",
                 subject: "هو",
                 attribute: "المدينة",
-                span: "أنا ساكن في طنطا",
+                span: "أنا ساكن في طنطا", attribution: "أنا ساكن في طنطا",
               }],
             }),
           },
@@ -660,7 +660,7 @@ Deno.test("one row holding two facts is stored as the judgement wrote it, and th
                 about: "him",
                 subject: "أخته",
                 attribute: "الاسم",
-                span: "أختي اسمها منة وساكنة في إسكندرية",
+                span: "أختي اسمها منة وساكنة في إسكندرية", attribution: "أختي اسمها منة وساكنة في إسكندرية",
               }],
             }),
           },
@@ -690,7 +690,7 @@ Deno.test("the transcription marker never reaches a stored fact", async () => {
                 about: "him",
                 subject: "هو",
                 attribute: "السكن",
-                span: "انا ساكن في طنطة وبحب القهوة السادة",
+                span: "انا ساكن في طنطة وبحب القهوة السادة", attribution: "انا ساكن في طنطة وبحب القهوة السادة",
               }],
             }),
           },
@@ -741,7 +741,7 @@ Deno.test("an English command is not a fact about an Arabic-speaking account", a
                 about: "him",
                 subject: "هو",
                 attribute: "التذكير",
-                span: "بعد عشر دقايق",
+                span: "بعد عشر دقايق", attribution: "بعد عشر دقايق",
               }],
             }),
           },
@@ -768,7 +768,7 @@ Deno.test("his language is kept when he speaks it", async () => {
                 about: "him",
                 subject: "هو",
                 attribute: "التفضيل",
-                span: "بشرب مياه كتير",
+                span: "بشرب مياه كتير", attribution: "بشرب مياه كتير",
               }],
             }),
           },
@@ -804,9 +804,9 @@ Deno.test("the same fact in three phrasings is one row", async () => {
   // منة.», because the key came from whatever the model called the subject that time. The category is
   // ours now, and a row the account already holds is not written again.
   const phrasings = [
-    { content: "أخته اسمها منة.", subject: "أخته منة", attribute: "الاسم", span: "اسمها منة" },
-    { content: "لديه أخت اسمها منة.", subject: "أخته", attribute: "اسمها", span: "اسمها منة" },
-    { content: "اسم أخته منة.", subject: "أخته منة", attribute: "الاسم", span: "اسمها منة" },
+    { content: "أخته اسمها منة.", subject: "أخته منة", attribute: "الاسم", span: "اسمها منة", attribution: "اسمها منة" },
+    { content: "لديه أخت اسمها منة.", subject: "أخته", attribute: "اسمها", span: "اسمها منة", attribution: "اسمها منة" },
+    { content: "اسم أخته منة.", subject: "أخته منة", attribute: "الاسم", span: "اسمها منة", attribution: "اسمها منة" },
   ];
   const writes: string[] = [];
   let stored: string[] = [];
@@ -856,7 +856,7 @@ Deno.test("a paraphrase is stored when the span it cites is in his message", asy
         about: "him",
         subject: "هو",
         attribute: "الشغل",
-        span: "بشتغل مهندس",
+        span: "بشتغل مهندس", attribution: "بشتغل مهندس",
       },
     ]) as unknown as JudgementFetch,
     "https://provider.example/v1/chat/completions",
@@ -879,7 +879,7 @@ Deno.test("a fact whose span is not in his message is not stored", async () => {
         about: "him",
         subject: "هو",
         attribute: "الحيوان",
-        span: "عندي كلب اسمه زيكو",
+        span: "عندي كلب اسمه زيكو", attribution: "عندي كلب اسمه زيكو",
       },
     ]) as unknown as JudgementFetch,
     "https://provider.example/v1/chat/completions",
@@ -899,4 +899,72 @@ Deno.test("a row with no span cited is not stored", async () => {
     { message: "أنا ساكن في طنطا", answer: "تمام", model: "m" },
   );
   assertEquals(memories.length, 0, JSON.stringify(memories));
+});
+
+Deno.test("a fact read out of a sentence that was not about him is not stored", async () => {
+  // Measured live on 1ec8593c at 08:29 EET on a throwaway account: the filler «الجو في طنطا حلو»
+  // became «يسكن في طنطا». The span was in his sentence, so the citation test passed, and the row was
+  // read back to him as something he told her. A remark about the weather is not a residence.
+  const memories = await extractTurnMemories(
+    judgement([
+      {
+        content: "يسكن في طنطا",
+        kind: "fact",
+        importance: 5,
+        about: "him",
+        subject: "هو",
+        attribute: "السكن",
+        span: "الجو في طنطا حلو",
+      },
+    ]) as unknown as JudgementFetch,
+    "https://provider.example/v1/chat/completions",
+    "key",
+    { message: "الجو في طنطا حلو", answer: "تمام", model: "m" },
+  );
+  assertEquals(memories.length, 0, `nothing he did not say about himself: ${JSON.stringify(memories)}`);
+});
+
+Deno.test("an attribution that is not inside the span it cited is refused", async () => {
+  // The row says where he lives, cites the weather for it, and cites his own residence as the thing
+  // that ties it to him. The attribution has to be inside the span, so this is not evidence.
+  const memories = await extractTurnMemories(
+    judgement([
+      {
+        content: "يسكن في طنطا",
+        kind: "fact",
+        importance: 5,
+        about: "him",
+        subject: "هو",
+        attribute: "السكن",
+        span: "الجو في طنطا حلو",
+        attribution: "أنا ساكن في طنطا",
+      },
+    ]) as unknown as JudgementFetch,
+    "https://provider.example/v1/chat/completions",
+    "key",
+    { message: "الجو في طنطا حلو، وأنا ساكن في طنطا", answer: "تمام", model: "m" },
+  );
+  assertEquals(memories.length, 0, JSON.stringify(memories));
+});
+
+Deno.test("a fact his own sentence attributes to him is stored", async () => {
+  const memories = await extractTurnMemories(
+    judgement([
+      {
+        content: "يسكن في طنطا",
+        kind: "fact",
+        importance: 5,
+        about: "him",
+        subject: "هو",
+        attribute: "السكن",
+        span: "أنا ساكن في طنطا",
+        attribution: "أنا ساكن",
+      },
+    ]) as unknown as JudgementFetch,
+    "https://provider.example/v1/chat/completions",
+    "key",
+    { message: "أنا ساكن في طنطا", answer: "تمام", model: "m" },
+  );
+  assertEquals(memories.length, 1, JSON.stringify(memories));
+  assertEquals(memories[0].content, "يسكن في طنطا");
 });

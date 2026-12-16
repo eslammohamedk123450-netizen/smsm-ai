@@ -13,7 +13,7 @@ const MEMORIES = JSON.stringify({
     about: "him",
     subject: "هو",
     attribute: "المدينة",
-    span: "أنا ساكن في طنطا",
+    span: "أنا ساكن في طنطا", attribution: "أنا ساكن في طنطا",
   }],
 });
 

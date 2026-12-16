@@ -49,7 +49,7 @@ function judgementAnswer(content: string): typeof fetch {
                 about: "him",
                 subject: "هو",
                 attribute: "الشغل",
-                span: "أنا بشتغل في شركة سولي",
+                span: "أنا بشتغل في شركة سولي", attribution: "أنا بشتغل في شركة سولي",
               }],
             }),
           },

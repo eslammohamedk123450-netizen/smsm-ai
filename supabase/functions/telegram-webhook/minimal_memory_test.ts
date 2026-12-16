@@ -222,7 +222,7 @@ Deno.test("a turn that stored nothing and failed nothing carries no memory rule 
 Deno.test("what her judgement keeps is written to the account after the answer", async () => {
   const { deps, calls } = fakeTurn({
     extraction: JSON.stringify({
-      memories: [{ content: "هو ساكن في طنطا", kind: "fact", importance: 5, subject: "هو", attribute: "المدينة", span: "أنا ساكن في طنطا" }],
+      memories: [{ content: "هو ساكن في طنطا", kind: "fact", importance: 5, subject: "هو", attribute: "المدينة", span: "أنا ساكن في طنطا", attribution: "أنا ساكن في طنطا" }],
     }),
   });
   const answer = await askMinimalChat(
@@ -293,10 +293,10 @@ Deno.test("a memory the model invented is dropped: it has to cite a span in what
   const { deps, calls } = fakeTurn({
     extraction: JSON.stringify({
       memories: [
-        { content: "هو ساكن في طنطا", kind: "fact", importance: 5, subject: "هو", attribute: "المدينة", span: "أنا ساكن في طنطا" },
+        { content: "هو ساكن في طنطا", kind: "fact", importance: 5, subject: "هو", attribute: "المدينة", span: "أنا ساكن في طنطا", attribution: "أنا ساكن في طنطا" },
         // The invented row names a job and cites words he never said, so the span it gives is not in
         // his message. The citation is the evidence, and there is none.
-        { content: "بيشتغل في بنك القاهرة", kind: "fact", importance: 5, subject: "هو", attribute: "الشغل", span: "بشتغل في بنك القاهرة" },
+        { content: "بيشتغل في بنك القاهرة", kind: "fact", importance: 5, subject: "هو", attribute: "الشغل", span: "بشتغل في بنك القاهرة", attribution: "بشتغل في بنك القاهرة" },
       ],
     }),
   });
@@ -339,7 +339,7 @@ Deno.test("an instruction about how she should talk is not a fact about him", as
 Deno.test("a fact he stated in the same turn still writes when it is marked as his", async () => {
   const { deps, calls } = fakeTurn({
     extraction: JSON.stringify({
-      memories: [{ content: "هو ساكن في طنطا", kind: "fact", importance: 5, about: "him", subject: "هو", attribute: "المدينة", span: "أنا ساكن في طنطا" }],
+      memories: [{ content: "هو ساكن في طنطا", kind: "fact", importance: 5, about: "him", subject: "هو", attribute: "المدينة", span: "أنا ساكن في طنطا", attribution: "أنا ساكن في طنطا" }],
     }),
   });
   const answer = await askMinimalChat(
@@ -441,7 +441,7 @@ Deno.test("a question whose answer is inside the question writes no fact", async
 Deno.test("a fact he states inside a question is still kept", async () => {
   const { deps, calls } = fakeTurn({
     extraction: JSON.stringify({
-      memories: [{ content: "هو بيحب القهوة السادة", kind: "preference", importance: 3, subject: "هو", attribute: "التفضيل", span: "إني بحب القهوة السادة" }],
+      memories: [{ content: "هو بيحب القهوة السادة", kind: "preference", importance: 3, subject: "هو", attribute: "التفضيل", span: "إني بحب القهوة السادة", attribution: "إني بحب القهوة السادة" }],
     }),
   });
   const answer = await askMinimalChat(deps, input({ message: "مش فاكرة إني بحب القهوة السادة؟" }));
