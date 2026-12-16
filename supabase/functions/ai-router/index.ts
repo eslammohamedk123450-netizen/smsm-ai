@@ -149,79 +149,8 @@ import { sseTextResponse } from "./sse_answer.ts";
 import { asksForHeadline, classifyPreRoute, guardPageClaims, lastUrlInContext, pageHeadlineReply, pageMissingReply, pageNoHeadlineReply, pageReadFailedReply, pageReadOutcome, refersToPage, wantsLinkRead } from "./agent/pre_route.ts";
 import { imageStateUnknownReply, mediaReadiness, type MediaReadiness } from "./agent/media_readiness.ts";
 
-// The skills tree (../skills) is imported on the first tool call that needs it, never at boot: the
-// PDF writer behind it needs npm pdf-lib and fontkit, and a problem there must cost one skill call
-// instead of taking plain chat and web.search down with the whole function. A failed load is
-// remembered as null, so a broken skills bundle degrades to "skills unavailable" for that instance.
-/**
- * The link reader, called directly. Same skill the dispatcher would run; the difference is that no
- * model decides whether to call it. A read that fails or comes back empty says so, and the caller
- * must never let a summary stand in for it.
- */
-async function runLinkRead(url: string, supabase: any, userId: string): Promise<{ ok: boolean; text: string; pageText: string }> {
-  try {
-    const [runner, llm] = await Promise.all([
-      import("./skills/runner.ts"),
-      import("./skills/lib/llm.ts"),
-    ]);
-    const result = await runner.runSkill("reading.link_summary", { url }, {
-      supabase,
-      userId,
-      llm: (options: any) => llm.providerCompletion(supabase, options),
-      log: (event: Record<string, unknown>) => console.log(JSON.stringify({ fn: "ai-router", skill: true, ...event })),
-    });
-    const text = String(result.text ?? "").trim();
-    // The page's own text comes back with the summary so the answer can be checked against the page
-    // it claims to be about. A quote that is not in this text is not on the page.
-    const pageText = typeof (result as { data?: { pageText?: unknown } }).data?.pageText === "string"
-      ? String((result as { data: { pageText: string } }).data.pageText)
-      : "";
-    return { ok: result.ok === true && text.length > 0, text, pageText };
-  } catch (error) {
-    console.error(JSON.stringify({ fn: "ai-router", link_read_failed: String(error).slice(0, 200) }));
-    return { ok: false, text: "", pageText: "" };
-  }
-}
 
-/**
- * The page's own headline, read straight from the page with no model in the loop. Used when the
- * question asks for a headline: the answer is then the page's words, so there is nothing to invent
- * and nothing to check afterwards.
- */
-async function runPageHeadline(url: string): Promise<{ ok: boolean; title: string; headlines: string[] }> {
-  try {
-    const reader = await import("./skills/families/reading.ts");
-    const page = await reader.pageHeadline(url);
-    return { ok: page.ok, title: page.title, headlines: page.headlines };
-  } catch (error) {
-    console.error(JSON.stringify({ fn: "ai-router", page_headline_failed: String(error).slice(0, 200) }));
-    return { ok: false, title: "", headlines: [] };
-  }
-}
 
-/**
- * The stored turns of this conversation, newest last. A page reference ("الصفحة دي") is answerable
- * only when the link the person sent a turn ago is in front of the router, and a client that sends
- * one message per turn leaves nothing to resolve. Reading the stored turns closes that hole; it is
- * the same conversation the person is looking at, so nothing new is disclosed to anyone.
- */
-async function recentConversationText(supabase: any, conversationId: string, userId: string): Promise<string> {
-  try {
-    const { data } = await supabase
-      .from("suly_messages")
-      .select("role,content,created_at")
-      .eq("conversation_id", conversationId)
-      .eq("user_id", userId)
-      .order("created_at", { ascending: false })
-      .limit(10);
-    return (Array.isArray(data) ? data : [])
-      .map((row: any) => String(row?.content ?? ""))
-      .reverse()
-      .join("\n");
-  } catch {
-    return "";
-  }
-}
 
 let skillRegistryPromise: Promise<typeof import("./skills/registry.ts") | null> | null = null;
 function loadSkillRegistry(): Promise<typeof import("./skills/registry.ts") | null> {
@@ -1068,10 +997,11 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   }
   // The owner of the account is the founder, and the agent knows who it is talking to.
   const speakerIsOwner = doorFacts ? doorFacts.isAdmin : Boolean((await supabase.from("suly_admins").select("user_id").eq("user_id", user.id).maybeSingle()).data);
-  // The plain-chat fast path: answer first, and only do work when there is work. Platform level, on
-  // by default, one env var to turn it off everywhere - see _shared/plain_chat.ts for why there is no
-  // matcher here.
-  const plainChat = plainChatEnabled();
+  // The plain-chat fast path is gone (16 Dec). It was introduced because a word filter was deciding the
+  // route of a sentence; a switch that forces every sentence down one path is the same mistake with the
+  // sign flipped, and it also meant no tool could ever run on a public turn. There is no switch and no
+  // matcher here now: every public turn runs the agent loop and the model decides from the conversation
+  // whether it needs a tool. See the executionMode decision below.
   // TEMPORARY BASIC CHAT MODE:
   // Subscription tiers and plan entitlements are intentionally bypassed.
   // Keep authentication, account suspension, provider credentials, model
@@ -1610,7 +1540,13 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // 13 Dec «[رسالة صوتية … مفرّغة إلى نص] لخصيلي اخر خمس ايميل» was read as a request to SEND mail because
   // of «رسالة … إلى» inside our marker. The read tool was never offered and the turn ended in a refusal.
   const intentText = stripVoiceMarker(originalUserInstruction);
-  const detectedToolkitRequest = plainChat ? null : detectComposioToolkitRequestFromConversation(intentText, previousUserMessages.map(stripVoiceMarker));
+  // No word matcher decides which app a turn may reach. The apps the account actually has are read
+  // below, and the model chooses among them; a matcher here would be the fragile decision the plain-chat
+  // switch existed to remove, wearing a different name.
+  // Typed as the detector's own result and set to null: the connector path downstream stays exactly as
+  // it was, it simply never receives a word-matched request any more. Deleting the path itself is a
+  // separate change; this one is about the route, and a route is not a reason to rip out a surface.
+  const detectedToolkitRequest = null as ReturnType<typeof detectComposioToolkitRequestFromConversation> | null;
   // Google Calendar is reached only through its named skills (skills/families/calendar.ts), whose
   // slugs are the reviewed list in COMPOSIO_EXPLICIT_TOOLS. Detection is still needed so a plain
   // "مواعيدي بكرة" enters Agent mode, but it must never become a natural-language connector
@@ -1618,7 +1554,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // calendar refuses to do.
   const detectedCalendarRequest = detectedToolkitRequest?.toolkit === "googlecalendar" ? detectedToolkitRequest : null;
   const detectedConnectorRequest = detectedToolkitRequest && detectedToolkitRequest.toolkit !== "googlecalendar" ? detectedToolkitRequest : null;
-  const detectedMultiReadToolkits = plainChat ? [] : detectComposioMultiReadRequest(intentText);
+  const detectedMultiReadToolkits = [] as ReturnType<typeof detectComposioMultiReadRequest>;
   let latestUserMessage = originalUserInstruction;
   // What he wrote, for the attribution guard: the client's own user messages plus this turn's words.
   // A sentence that attributes something to him is kept only when one of its content words appears
@@ -1648,7 +1584,13 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // would downgrade every brain worker to prose.
   // A handed-off work turn is the one thing that runs the agent path while plain chat is on: it is not
   // a plain turn, it is the work the plain turn could not do.
-  const executionMode: ExecutionMode = chatWorkCall ? "agent" : plainChat && !internalBrainCall ? "chat" : resolveRequestExecutionMode({
+  // Every public turn runs the agent loop, and the model decides from the conversation whether it needs
+  // a tool. Nothing reads a word to decide the route any more: the two lists below (tool_need and the
+  // skill families) were the last of it, and they disagreed with each other on 14 Dec («لخص لي الفصل
+  // التاني» opened five skills and never entered the loop; «أنا مشغول بكرة؟» entered it with no calendar
+  // skill offered). An internal brain call keeps its own decision, because it carries an agent job and
+  // forcing it either way would downgrade or promote a worker that is not a person's sentence.
+  const executionMode: ExecutionMode = internalBrainCall ? resolveRequestExecutionMode({
     requestedMode: body.execution_mode === "chat" || body.execution_mode === "agent" || body.execution_mode === "auto"
       ? body.execution_mode
       : undefined,
@@ -1675,7 +1617,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     // A request for a recording is answered in chat: the same test the channel uses to decide it
     // will speak the reply decides that the reply must come from here.
     voiceRequest: wantsVoice(latestUserMessage),
-  });
+  }) : "agent";
   // Plain chat is not the agent with fewer tools: it has none. The loop below is never entered and
   // no tool list is sent, so a feature that exists only as a tool is invisible here and the model
   // will say it does not exist. Answer those questions on the server, or say the feature exists and
@@ -2051,12 +1993,9 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   const recentTurns = messages.slice(-8).map((message) => message.content).join("\n");
   // A page reference whose link is not in the messages the client sent is resolved against the
   // conversation this router already holds, before the answer becomes "there is no page".
-  const preRouteContext = refersToPage(latestUserMessage) && !lastUrlInContext(recentTurns) && conversationId
-    ? `${recentTurns}\n${await recentConversationText(supabase, conversationId, user.id)}`
-    : recentTurns;
-  const preRoute = internalBrainCall || plainChat
-    ? null
-    : classifyPreRoute(latestUserMessage, preRouteContext, { familyDoor: opensFamilyDoor(latestUserMessage) });
+  // The pre-route is gone with the switch that guarded it: a page reference now reaches the model, which
+  // chooses the link tool from the conversation. Nothing decides from the words that this turn is about
+  // a page before the model has read the turn.
   // Direct calls are now down to one row. The picture row left with the picture decision: the model
   // chooses media.image_generate from the offered surface, so nothing here has to recognise a picture
   // request before a model reads it. What is left is the transcribe row, whose input is a URL the
@@ -2112,53 +2051,6 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
       },
     });
   };
-  if (preRoute) {
-    const steps: Array<{ task: string; status: "running" | "completed" | "failed" }> = [];
-    const arabic = isArabic(latestUserMessage);
-    if (preRoute.kind === "no_page") {
-      // No link in the message and none in the recent turns. Saying so is the whole answer.
-      return respondDeterministically(pageMissingReply(arabic), { billing: null, pre_route: "no_page" }, "pre_route:no_page", "error");
-    }
-    // A question about the page's own headline is answered with the page's own words: a model
-    // writing about a page it read can still hand back a headline the page does not carry, and a
-    // headline that is not on the page is an invented one however plausible it reads.
-    if (asksForHeadline(latestUserMessage)) {
-      const page = await runPageHeadline(preRoute.url);
-      steps.push({ task: arabic ? "قراءة الرابط" : "Reading the link", status: page.ok ? "completed" : "failed" });
-      const headline = page.ok && (page.headlines.length > 0 || page.title.trim().length > 0);
-      const text = !page.ok
-        ? pageReadFailedReply(preRoute.url, arabic)
-        : headline
-          ? pageHeadlineReply(page, preRoute.url, arabic)
-          : pageNoHeadlineReply(preRoute.url, arabic);
-      return respondDeterministically(
-        text,
-        { billing: null, pre_route: "link" },
-        !page.ok ? "pre_route:link_read_failed" : headline ? "pre_route:link_headline" : "pre_route:link_no_headline",
-        !page.ok ? "error" : "success",
-        steps,
-      );
-    }
-    const read = await runLinkRead(preRoute.url, supabase, user.id);
-    const source = arabic ? `المصدر: ${preRoute.url}` : `Source: ${preRoute.url}`;
-    // The page's own text goes into the guard, so a quoted headline the page does not contain
-    // replaces the answer instead of standing in it.
-    const text = guardPageClaims(read.ok ? `${read.text}\n\n${source}` : "", {
-      url: preRoute.url,
-      readOk: read.ok,
-      arabic,
-      pageText: read.pageText,
-    });
-    steps.push({ task: arabic ? "قراءة الرابط" : "Reading the link", status: read.ok ? "completed" : "failed" });
-    return respondDeterministically(
-      text,
-      { billing: null, pre_route: "link" },
-      read.ok ? "pre_route:link" : "pre_route:link_read_failed",
-      read.ok ? "success" : "error",
-      steps,
-    );
-  }
-
   // The vault answer gate is gone with the rest: it read his sentence to decide whether this was a
   // question about his secrets, and answered it without a model. The vault still reaches the model as
   // instruction (vaultChatInstruction below) and as the agent's tool path, where the steps are shown.
@@ -7643,7 +7535,6 @@ import { connectorCallToolkits, connectorSurface, connectorToolNote, type Connec
 import { productChoices } from "./agent/product_choices.ts";
 import { guardFileClaims, guardPictureClaims, hasSandboxLink, isArabic, removeSandboxLinks, type RealFile } from "./file_delivery.ts";
 import { guardAvailabilityClaims } from "./availability_claim.ts";
-import { plainChatEnabled } from "../_shared/plain_chat.ts";
 import { chatWorkEnabled, createWorkBlockFilter, handOffWork, inFlightBlock, readInFlight, readWorkBlock, wakeChatWorker, workBlockInstruction, type ChatWorkOrder } from "../_shared/chat_work.ts";
 import { draftInstruction } from "../_shared/draft_instruction.ts";
 import { buildFreshnessInstruction, claimsFreshWording, dateOfUsedRow, daysBetween, searchAnswerCoversNothing, stripFreshWordingSentences, type EvidenceRow } from "../_shared/freshness.ts";
