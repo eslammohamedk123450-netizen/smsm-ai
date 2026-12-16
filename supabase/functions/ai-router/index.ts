@@ -101,6 +101,7 @@ import { directAnswerMessages } from "./agent/direct_answer.ts";
 import { learnFromStagedTurn } from "./agent/turn_learning.ts";
 import { resolveRequestExecutionMode, type ExecutionMode } from "./execution_mode.ts";
 import { NO_TOOL_WORDS, needsToolWork, shouldRefuseNoToolCompletion, toolWorkRequiredFor } from "../_shared/tool_need.ts";
+import { introducedClaims } from "../_shared/reviewer_revision_guard.ts";
 import { pastedBodyFrom } from "../_shared/pasted_body.ts";
 import { listUserVaultEntries, listUserVaultLabelAddresses } from "../_shared/user_vault.ts";
 import { SERVICE_SLOTS, resolveServiceKey, serviceKeyChain } from "../_shared/service_keys.ts";
@@ -5965,6 +5966,19 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
             if (await checkAgentCancellation()) { agentCancellationObserved = true; break; }
             if (collected.content.trim().length < 1 || collected.content.trim().length > 6000) continue;
             const revisedText = collected.content.trim();
+            // A reviewer may shorten, reorder and refuse, and it may not introduce a claim. On 16 Dec it
+            // rewrote an answer with no sourced price into a figure, an authority and a day that were in
+            // neither the draft nor a row. Such a revision is not used at all: the draft stands.
+            const invented = introducedClaims(revisedText, { draft: content, rows: evidenceRows().map((row) => `${row.text} ${row.date}`) });
+            if (invented.length > 0) {
+              await recordAnswerGate(
+                "reviewer_revision_refused_new_claim",
+                content,
+                revisedText,
+                `introduced=${invented.map((claim) => `${claim.kind}:${claim.value}`).join(",")}`,
+              );
+              continue;
+            }
             await recordAnswerGate("reviewer_revision", content, revisedText, reviewFeedbackForWriter.slice(0, 300) || "reviewer asked for a revision");
             content = revisedText;
             summarizerCandidateUsed = ready;
