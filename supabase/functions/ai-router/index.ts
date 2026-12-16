@@ -7498,6 +7498,15 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       await recordAnswerGate("freshness_no_todays_row", content, after, `newest=${chatNewest.date} today=${chatToday} rows=0`);
       content = after;
     }
+    // Two clocks and no row to say which one is the source's: this route records the pair and leaves the
+    // text alone. Removing either date would be deleting a true fact to answer a maybe, and the parent's
+    // decision on 16 Dec is to measure first. One row per answer, and nothing was removed.
+    {
+      const dates = distinctDates(content);
+      if (dates.length >= 2) {
+        await recordAnswerGate("two_clocks_no_row", content, content, `dates=${dates.join("|")} removed=none rows=0`);
+      }
+    }
     // The chat route's serve point. The agent block's price gate never runs here - it sits inside the
     // agent loop - so the rule that a price figure needs a row behind it is applied here too, and it
     // reads rows. The chat route has none today, so a price answer becomes the honest sentence until
@@ -7768,6 +7777,7 @@ import { searchRowsFrom, sourcesLine } from "../_shared/sources_line.ts";
 import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from "./agent/workspace_lifecycle.ts";
 import { answerFreshnessDate, liveFactNewestEvidence, newestSubjectFigure } from "./agent/live_retry.ts";
 import { answerGateRow } from "./answer_gate_row.ts";
+import { distinctDates } from "./agent/single_date.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
 import { ensureFiguresCarryTheirLink, figuresMustHaveRows, PRICE_NO_LINKED_SOURCE_SENTENCE } from "../_shared/price_answer.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";

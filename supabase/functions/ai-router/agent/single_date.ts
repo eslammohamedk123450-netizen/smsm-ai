@@ -185,3 +185,26 @@ export function ensureNotTodaysClause(answer: string, sourceDate: string, today:
   lines[last] = `${line}${/[.!؟?]$/u.test(line) ? " " : ". "}${NOT_TODAY_CLAUSE}`;
   return { text: lines.join("\n"), changed: true };
 }
+
+/**
+ * The distinct dates an answer names, in the order they appear.
+ *
+ * The chat route has no evidence rows, so it cannot tell which of two dates is the source's own - and
+ * removing either one would be deleting a true fact to answer a maybe. The parent's decision on 16 Dec
+ * is that this route records the pair instead of touching the text: the row is
+ * answer_gate:two_clocks_no_row, one per answer, and it says which dates the answer carried.
+ */
+export function distinctDates(answer: string): string[] {
+  const seen = new Set<string>();
+  const dates: string[] = [];
+  for (const match of String(answer ?? "").matchAll(DATE_RE)) {
+    const token = match[0].trim().replace(/\s+/gu, " ");
+    // The same day written two ways is one clock: the key is the day it names, not the token.
+    const day = readDay(token);
+    const key = day ? `${day.year ?? ""}-${day.month}-${day.day}` : normaliseDigits(token).toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    dates.push(token);
+  }
+  return dates;
+}

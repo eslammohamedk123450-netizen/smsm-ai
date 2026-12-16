@@ -88,3 +88,17 @@ Deno.test("the clause goes before a sources list, not inside it", () => {
   const sourcesAt = text.indexOf("المصادر:");
   check(clauseAt > 0 && sourcesAt > clauseAt, `the clause landed after the sources list: ${text}`);
 });
+
+Deno.test("the dates an answer carries are listed once each, and one date is not two", async () => {
+  const { distinctDates } = await import("./single_date.ts");
+  const same = (actual: string[], expected: string[], label: string) => {
+    if (actual.length !== expected.length || actual.some((value, index) => value !== expected[index])) {
+      throw new Error(`${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+    }
+  };
+  same(distinctDates("حسب آخر تحديث 2026-12-09، وما عنديش بيانات لغاية 10 ديسمبر."), ["2026-12-09", "10 ديسمبر"], "two clocks");
+  same(distinctDates("الرقم من 2026-12-09 بس."), ["2026-12-09"], "one clock");
+  // The same day written twice is one clock, not two.
+  same(distinctDates("التحديث 2026-12-09، وبرضه 09/12/2026."), ["2026-12-09"], "same day twice");
+  same(distinctDates("مفيش أي تاريخ هنا."), [], "no dates");
+});
