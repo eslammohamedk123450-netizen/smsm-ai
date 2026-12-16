@@ -81,3 +81,45 @@ export async function freshSiteConnectLink(
     return null;
   }
 }
+
+/**
+ * A sentence that promises a link, when no link is in the reply.
+ *
+ * v478, 16 Dec: «اربطلي جوجل درايف» came back «يمكنك ربط حساب Google Drive عبر الرابط التالي:» and
+ * then nothing - a promise of an artifact that did not exist, which is worse than saying it cannot be
+ * connected right now. The link is minted by `freshSiteConnectLink` and handed over by
+ * `connectReply`; a model sentence about a link is only true when a URL follows it. So the sentence
+ * goes, and the honest sentence takes its place.
+ */
+const LINK_PROMISE =
+  /(?:الرابط التالي|اللينك التالي|عبر الرابط|عبر اللينك|من خلال الرابط|لينك الربط|رابط الربط|هذا الرابط|هذا اللينك|the link below|following link)/iu;
+
+// No promise about what happens after: a fallback that says it cannot connect must not promise the
+// execution that would follow it. The reviewer's measurement, 16 Dec.
+export const NO_CONNECT_LINK_REPLY = "مش قادرة أربط التطبيق ده دلوقتي. اربط من صفحة الحساب.";
+
+/**
+ * A sentence that says it can connect, which contradicts the fallback once it goes in.
+ *
+ * «هقدر أربط درايف دلوقتي. الرابط التالي:» became «هقدر أربط درايف دلوقتي. مش قادرة أربط التطبيق ده
+ * دلوقتي» - the promise went and the claim stayed, so the reply argued with itself. When the fallback
+ * replaces a link promise, the sentences that claim a connection is possible go with it.
+ */
+const CONNECT_CLAIM =
+  /(?:هقدر|أقدر|اقدر|نقدر|تقدر|هتقدر|ينفع|هينفع|ممكن|بتقدر|بتقدري)[^.!?؟\n]{0,20}ربط/iu;
+
+/** The reply with a link promise removed when no link came with it. */
+export function withoutEmptyLinkPromise(text: string): { text: string; removed: boolean } {
+  const original = String(text ?? "");
+  const urls = original.match(/https?:\/\/\S+/giu) ?? [];
+  if (urls.length > 0) return { text: original, removed: false };
+  if (!LINK_PROMISE.test(original)) return { text: original, removed: false };
+  const kept = original
+    .split(/(?<=[.!?؟\n])\s+/u)
+    .filter((sentence) => !LINK_PROMISE.test(sentence) && !CONNECT_CLAIM.test(sentence))
+    .join(" ")
+    .replace(/[ \t]{2,}/gu, " ")
+    .trim();
+  const letters = kept.replace(/[^\p{L}\p{N}]/gu, "").length;
+  return { text: letters > 0 ? `${kept} ${NO_CONNECT_LINK_REPLY}` : NO_CONNECT_LINK_REPLY, removed: true };
+}

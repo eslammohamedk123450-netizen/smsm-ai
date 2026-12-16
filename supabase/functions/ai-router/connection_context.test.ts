@@ -2,7 +2,7 @@
 // connected, a failed read says "unknown" and never "not connected", the answer is cached for a
 // minute per account, and one person's cache is never another person's answer.
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { clearConnectionCache, connectionBlock, connectionContextFor, connectionFocusLine, servicesNamedIn } from "./connection_context.ts";
+import { appAskIn, clearConnectionCache, connectionBlock, connectionContextFor, connectionFocusLine, connectionSnapshotFor, servicesNamedIn } from "./connection_context.ts";
 
 Deno.test("a connected app reads as connected and an unconnected one as unconnected", () => {
   const block = connectionBlock({ gmail: { connected: true }, googledrive: { connected: false } });
@@ -138,4 +138,42 @@ Deno.test("the focus line is per message, and the cached state is not", async ()
   assert(first.includes("الطلب ده فيه Google Drive"), first);
   assert(second.includes("الطلب ده فيه Gmail"), "the second turn kept the first turn's subject");
   assert(!second.includes("Google Drive."), second);
+});
+
+Deno.test("the block never tells her to send a link that may not exist", () => {
+  // v478: the line said «ولو محتاج تطبيق مش موصول ابعتله لينك الربط» and the model wrote the promise
+  // with nothing after it. A link sentence is allowed only when a link is in the row.
+  const block = connectionBlock({ googledrive: { connected: false } });
+  assertEquals(block.includes("ابعتله لينك الربط"), false, block);
+  assert(block.includes("ولو مفيش لينك"), block);
+  assert(block.includes("متكتبيش «الرابط التالي»"), block);
+  const unknown = connectionBlock(null);
+  assert(unknown.includes("لينك الربط") === false, unknown);
+});
+
+Deno.test("the snapshot returns the state the block was built from", async () => {
+  // The mint in the router uses this state: reading the cache separately could mint a link for an app
+  // the person connected a second ago.
+  const state = { googledrive: { connected: false } };
+  const snapshot = await connectionSnapshotFor({
+    userId: "u-snapshot",
+    message: "اربطلي جوجل درايف",
+    readState: () => Promise.resolve(state),
+  });
+  assertEquals(snapshot.state, state);
+  assert(snapshot.block.includes("الطلب ده فيه Google Drive"), snapshot.block);
+  const again = await connectionSnapshotFor({
+    userId: "u-snapshot",
+    message: "اكتبلي إيميل لمديري",
+    readState: () => Promise.reject(new Error("cached, must not read again")),
+  });
+  assertEquals(again.state, state);
+  assert(!again.block.includes("الطلب ده فيه"), "a mention got a focus line");
+});
+
+Deno.test("a mention is not an ask, and the mint uses the same gate", () => {
+  assertEquals(appAskIn("اكتبلي إيميل لمديري"), false);
+  assertEquals(appAskIn("اربطلي جوجل درايف"), true);
+  // The gate the focus line uses and the gate the mint uses are one function, so they cannot drift.
+  assertEquals(connectionFocusLine("اكتبلي إيميل لمديري"), "");
 });

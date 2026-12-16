@@ -61,7 +61,10 @@ export function connectionBlock(state: ConnectionState | null): string {
   return [
     header,
     parts.join(" · "),
-    "«مش معروف» مش معناها «مش موصول»: جرّب الأداة الأول، ولو محتاج تطبيق مش موصول ابعتله لينك الربط.",
+    // v478, 16 Dec: this line said «ولو محتاج تطبيق مش موصول ابعتله لينك الربط» and the model wrote
+    // the promise with no link, because no link existed in the turn. A link is written only when one
+    // is in the row; otherwise the sentence is the honest one.
+    "«مش معروف» مش معناها «مش موصول»: جرّب الأداة الأول. ولو تطبيق مش موصول وفيه لينك ربط جاهز في السطور فوق، ابعته زي ما هو. ولو مفيش لينك، قولي إنك مش قادرة تربطه دلوقتي، ومتكتبيش «الرابط التالي» ولا أي لينك من عندك.",
   ].join("\n");
 }
 
@@ -94,8 +97,13 @@ const SERVICE_ALIASES: Array<{ key: ComposioToolkitKey; label: string; pattern: 
  * message that mentions one, so it fires on the ask and stays quiet on the mention. A message with no
  * such cue gets no line at all, which is the honest answer when the two cannot be told apart.
  */
-const APP_ASK =
+export const APP_ASK =
   /(?:اربط|أربط|ربط|ربطي|وصل|وصلي|موصل|اتصل|افتح|افتحي|شوف|شوفي|هات|هاتي|جيب|نزّل|نزل|رفع|ارفع|حط|حطي|اقرا|اقرأ|بص|بصي|زامن|زامني|\b(?:sync|connect|open|check)\b)/iu;
+
+/** True when the message is doing something with an app rather than only mentioning one. */
+export function appAskIn(message: string): boolean {
+  return APP_ASK.test(String(message ?? ""));
+}
 
 /** The services named in a message, in the order the block lists them. */
 export function servicesNamedIn(message: string): Array<{ key: ComposioToolkitKey; label: string }> {
@@ -145,7 +153,21 @@ export interface ConnectionContextOptions {
 }
 
 /** The block for this account, from cache when it is fresh, from the provider when it is not. */
-export async function connectionContextFor(options: ConnectionContextOptions): Promise<string> {
+export interface ConnectionSnapshot {
+  /** The block, with this message's focus line when the message asks for an app. */
+  block: string;
+  /** The state the block was built from - the live read, or the cached one when it is still fresh. */
+  state: ConnectionState | null;
+}
+
+/**
+ * The block and the state it came from, together.
+ *
+ * They are returned as one value because the caller mints a connect link from the same state: reading
+ * `lastConnectionState` separately is a second read of a cache that may be older than the block, and
+ * a link minted for an app the person has since connected is a wrong link. One read, one answer.
+ */
+export async function connectionSnapshotFor(options: ConnectionContextOptions): Promise<ConnectionSnapshot> {
   const now = options.now ?? (() => Date.now());
   const ttl = options.ttlMs ?? CONNECTION_TTL_MS;
   // The focus line is per message, so it is added after the cached block rather than inside it: two
@@ -153,7 +175,7 @@ export async function connectionContextFor(options: ConnectionContextOptions): P
   const focus = connectionFocusLine(options.message ?? "");
   const withFocus = (block: string): string => (focus ? `${block}\n${focus}` : block);
   const cached = cache.get(options.userId);
-  if (cached && now() - cached.at < ttl) return withFocus(cached.block);
+  if (cached && now() - cached.at < ttl) return { block: withFocus(cached.block), state: cached.state };
 
   let block: string;
   let state: ConnectionState | null = null;
@@ -162,8 +184,12 @@ export async function connectionContextFor(options: ConnectionContextOptions): P
     block = connectionBlock(state);
   } catch {
     // Not cached: a failed read must be retried on the next turn rather than remembered.
-    return withFocus(connectionBlock(null));
+    return { block: withFocus(connectionBlock(null)), state: null };
   }
   cache.set(options.userId, { at: now(), block, state });
-  return withFocus(block);
+  return { block: withFocus(block), state };
+}
+
+export async function connectionContextFor(options: ConnectionContextOptions): Promise<string> {
+  return (await connectionSnapshotFor(options)).block;
 }
