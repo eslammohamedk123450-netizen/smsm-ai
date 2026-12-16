@@ -17,11 +17,8 @@ const source = await Deno.readTextFile(new URL("./index.ts", import.meta.url));
 
 Deno.test("no serve path fires the page-claim guard on a constant", () => {
   assertEquals(source.includes("readOk: false,"), false, "the guard is given readOk:false at a call site again");
-  // One call site since 16 Dec: the link route left with the pre-route when the plain-chat switch was
-  // removed, and the agent path is now the only place a page read can happen. The invariant is
-  // unchanged and is the point of the test: the guard is never given a constant.
   const calls = (source.match(/guardPageClaims\(/g) ?? []).length;
-  assertEquals(calls, 1, "a page-claim call site was added or removed without deciding what it knows about a read");
+  assertEquals(calls, 2, "a page-claim call site was added or removed without deciding what it knows about a read");
 });
 
 Deno.test("the agent path passes the url only when a read was attempted", () => {

@@ -2,9 +2,8 @@
 //
 // The work a plain turn hands off.
 //
-// A plain answer is one call with no tools (docs/architecture/plain-chat-has-no-tools.md, written when
-// the plain-chat path still existed and kept as the reason the work path exists). So a plain turn
-// cannot do work, and before this
+// Plain chat answers in one call and carries no tools (plain_chat.ts, and
+// docs/architecture/plain-chat-has-no-tools.md). So a plain turn cannot do work, and before this
 // module the only way to get work done was to leave the path he talks on. He asked for the opposite
 // on 15 Dec: talk to me while the work runs, and send me the result when it is done.
 //
@@ -22,7 +21,7 @@
 import { enqueueAgentTask, type AgentTaskJob } from "./agent_task_queue.ts";
 
 /**
- * The one-word kill switch.
+ * The one-word kill switch, the same shape as plain_chat.ts.
  *
  * On unless `S0LY_CHAT_WORK=off`. With it off the chat prompt carries no instruction about the block
  * and no order is ever opened: a plain turn is exactly what it was before this existed. It is the
