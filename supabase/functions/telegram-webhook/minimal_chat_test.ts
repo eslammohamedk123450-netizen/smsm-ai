@@ -8,6 +8,7 @@ import {
   MINIMAL_CHAT_MODEL,
   MINIMAL_CHAT_PERSONA,
   MINIMAL_CHAT_FAILURE_SENTENCE,
+  MINIMAL_CHAT_MODEL_ID,
   MINIMAL_CHAT_TIMEOUT_MS,
   TURN_CLASSIFIER_SYSTEM,
 } from "./minimal_chat.ts";
@@ -233,7 +234,9 @@ function theTurn(reply: Reply): Routes {
     "/rest/v1/rpc/suly_claim_ai_request": accepted(),
     "/rest/v1/suly_messages": accepted(201),
     "/rest/v1/rpc/suly_finish_ai_request": accepted(),
-    "/rest/v1/suly_ai_request_events": accepted(201),
+    // The door opens a row at entry and closes it in a finally, so this route has to answer with
+    // the row it just created - an insert that returns nothing is a turn whose close cannot name it.
+    "/rest/v1/suly_ai_request_events": jsonBody([{ id: 1 }], 201),
     "/rest/v1/rpc/record_ai_model_attempt": accepted(),
     "/rest/v1/ai_model_attempt_logs": accepted(201),
     "/rest/v1/suly_message_model_log": accepted(201),
@@ -280,7 +283,7 @@ Deno.test("no key means the router runs instead", async () => {
 
 Deno.test("a provider refusal is a failure the turn owns, not a handover", async () => {
   const answer = await askMinimalChat(deps(refused(500, "{\"error\":\"boom\"}")), input());
-  assertEquals(answer, { kind: "failed", reason: "provider_http_500" });
+  assertEquals(answer, { kind: "failed", reason: "provider_http_500", status: "error" });
 });
 
 Deno.test("the turn is recorded before the answer is handed back", async () => {
@@ -317,7 +320,7 @@ Deno.test("a failed direct call records why, and hands over to the router", asyn
 Deno.test("a call that never answered ends the turn, because there is no cap to retry around", async () => {
   const calls: string[] = [];
   const answer = await askMinimalChat(deps(unreachable("The signal has been aborted"), {}, calls), input());
-  assertEquals(answer, { kind: "failed", reason: "model_timeout" });
+  assertEquals(answer, { kind: "failed", reason: "model_timeout", status: "error" });
   assertEquals(calls.filter((call) => call.includes("record_ai_model_attempt")).length, 1);
 });
 
@@ -334,8 +337,12 @@ Deno.test("a command never reaches the provider", async () => {
   // The one call a refused turn makes is the decline row: a command never reaches a model, and the
   // log table is how a decline stops being invisible.
   assert(!calls.some((call) => call.includes(MODEL_URL)), calls.join("\n"));
+  // The door's own row is the second thing a turn writes, and it is not a model call: it says the
+  // turn started and then that it was declined. Named here rather than filtered away silently.
   assertEquals(
-    calls.filter((call) => !call.includes("/rest/v1/suly_message_model_log")).length,
+    calls.filter((call) =>
+      !call.includes("/rest/v1/suly_message_model_log") && !call.includes("/rest/v1/suly_ai_request_events")
+    ).length,
     0,
     calls.join("\n"),
   );
@@ -454,12 +461,74 @@ Deno.test("a queue that is down costs him nothing he already read", async () => 
   assertEquals(answer.answer.text, "هبصلك على الميل دلوقتي وأقولك اللي فيه.");
 });
 
+// The door's row: opened before anything in the turn can fail, closed in a finally with what actually
+// happened. Asserted by the BODY of both calls, not by the fact that a call was sent - the reviewer's
+// first reduction, and the reason the old assertions in this file were reading rows from branches
+// they never reached.
+function doorRow(calls: string[], pattern: RegExp): Record<string, unknown> {
+  const call = calls.find((entry) => pattern.test(entry.split(" ")[0])) ?? "";
+  assert(call.length > 0, `no call matched ${pattern}`);
+  return JSON.parse(call.slice(call.indexOf("{")));
+}
+
+Deno.test("the door opens a row before the answer and closes it with what happened", async () => {
+  const calls: string[] = [];
+  const answer = await askMinimalChat(deps(said("مسا النور يا حبي، نورت."), {}, calls), input());
+  assert(answer.kind === "answered");
+  const opened = doorRow(calls, /\/rest\/v1\/suly_ai_request_events$/);
+  assertEquals(opened.status, "started");
+  assertEquals(opened.user_id, "u1");
+  assertEquals(opened.conversation_id, "c1");
+  assertEquals(opened.model_id, MINIMAL_CHAT_MODEL_ID);
+  assertEquals(opened.duration_ms, 0);
+  const closed = doorRow(calls, /\/rest\/v1\/suly_ai_request_events\?id=eq\.1/);
+  assertEquals(closed.status, "answered");
+  assertEquals(closed.error_summary, null);
+  assert(typeof closed.duration_ms === "number", "the row must carry how long the turn took");
+});
+
+Deno.test("an empty answer closes as empty, and a provider failure closes as error", async () => {
+  // Two diseases, two words. On 16 Dec they were indistinguishable in the record, which is why the
+  // first diagnosis of the night was wrong.
+  const emptyCalls: string[] = [];
+  const onlyBlock = "```work\n{\"objective\": \"افتح الميل\", \"expected_seconds\": 30}\n```";
+  const empty = await askMinimalChat(deps(said(onlyBlock), {}, emptyCalls), input({ message: MAILBOX_QUESTION }), { workDoor: doorRecorder().door });
+  assertEquals(empty, { kind: "failed", reason: "empty_response", status: "empty" });
+  assertEquals(doorRow(emptyCalls, /\/rest\/v1\/suly_ai_request_events\?id=eq\.1/).status, "empty");
+
+  const errorCalls: string[] = [];
+  const failed = await askMinimalChat(deps(refused(500, "{\"error\":\"boom\"}"), {}, errorCalls), input());
+  assertEquals(failed, { kind: "failed", reason: "provider_http_500", status: "error" });
+  const closed = doorRow(errorCalls, /\/rest\/v1\/suly_ai_request_events\?id=eq\.1/);
+  assertEquals(closed.status, "error");
+  assert(typeof closed.error_summary === "string" && closed.error_summary.length > 0, "an error row says why");
+});
+
+Deno.test("a row that cannot be written does not take the answer away, and is recorded as its own failure", async () => {
+  // The mistake made once tonight with the reply persist, not to be made twice: the record write is
+  // never allowed to decide whether he gets an answer.
+  const calls: string[] = [];
+  const d = deps(said("مسا النور يا حبي، نورت."), {}, calls);
+  const inner = (d as { fetchImpl: (url: string, init?: RequestInit) => Promise<Response> }).fetchImpl;
+  (d as { fetchImpl: (url: string, init?: RequestInit) => Promise<Response> }).fetchImpl = (url: string, init?: RequestInit) => {
+    if (url.includes("/rest/v1/suly_ai_request_events") && !url.includes("?id=eq.")) {
+      calls.push(`${url} ${init?.body ?? ""}`.trim());
+      return Promise.resolve(new Response("nope", { status: 500 }));
+    }
+    return inner(url, init);
+  };
+  const answer = await askMinimalChat(d, input());
+  assert(answer.kind === "answered", JSON.stringify(answer));
+  const failure = calls.find((call) => call.includes("record_ai_model_attempt") && call.includes("turn_row_not_written")) ?? "";
+  assert(failure.length > 0, "a turn whose row could not be written must say so somewhere");
+});
+
 Deno.test("a reply that is only a block is not delivered and opens nothing", async () => {
   const calls: string[] = [];
   const { door, orders } = doorRecorder();
   const onlyBlock = "```work\n{\"objective\": \"افتح الميل\", \"expected_seconds\": 30}\n```";
   const answer = await askMinimalChat(deps(said(onlyBlock), {}, calls), input({ message: MAILBOX_QUESTION }), { workDoor: door });
-  assertEquals(answer, { kind: "failed", reason: "empty_response" });
+  assertEquals(answer, { kind: "failed", reason: "empty_response", status: "empty" });
   assertEquals(orders.length, 0, "work was opened on words he never received");
   // Changed deliberately on 16 Dec, by the deploy lane, on main's instruction. This used to assert
   // that NOTHING was stored, because the text being stored was empty. But the turn is not empty from
@@ -496,7 +565,7 @@ Deno.test("a loop where every model fails still speaks, and leaves the sentence 
       }, calls),
       input({ message: MAILBOX_QUESTION }),
     );
-    assertEquals(answer, { kind: "failed", reason: "provider_http_500" });
+    assertEquals(answer, { kind: "failed", reason: "provider_http_500", status: "empty" });
 
     // The sentence he read is the turn's answer, stored, character for character. Delete the
     // persistTurn call in the failure branch and this fails.

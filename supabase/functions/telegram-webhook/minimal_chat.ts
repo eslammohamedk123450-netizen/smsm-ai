@@ -655,18 +655,8 @@ async function persistTurn(
       p_error_code: null,
     }),
   });
-  await rest.fetchImpl(`${rest.base}/rest/v1/suly_ai_request_events`, {
-    method: "POST",
-    headers: restHeaders(rest.service, "return=minimal"),
-    body: JSON.stringify({
-      user_id: input.userId,
-      conversation_id: input.conversationId,
-      model_id: MINIMAL_CHAT_MODEL_ID,
-      status: "success",
-      duration_ms: durationMs,
-      error_summary: null,
-    }),
-  });
+  // The turn's row is no longer written here. It is opened at the door and closed in a finally, so a
+  // turn that never reaches this point still leaves a row saying it started - see beginTurnRow.
 }
 
 /**
@@ -761,7 +751,10 @@ async function recordAttempt(
  */
 export type MinimalChatOutcome =
   | { kind: "answered"; answer: AgentAnswer }
-  | { kind: "failed"; reason: string }
+  // `status` is the door's terminal word for this turn: "empty" when the model answered with nothing,
+  // "error" when the call itself did not. Kept apart because on 16 Dec they looked the same and the
+  // first diagnosis of the night was wrong for exactly that reason.
+  | { kind: "failed"; reason: string; status?: "empty" | "error" }
   | { kind: "not_applicable" };
 
 type AttemptResult =
@@ -918,7 +911,110 @@ async function noteDecline(
   }
 }
 
+
+/**
+ * The door's row: written before anything in the turn can fail, closed in a finally.
+ *
+ * Until now a turn that hung left nothing at all - not a failure, not a row, not a count. That is why
+ * a night of «معلش، مش قادرة أرد دلوقتي» could not be measured and why the first diagnosis was wrong.
+ * One row per turn, opened with status "started" and closed as answered / empty / error (or "declined"
+ * when the turn turned out not to be ours and left for another path). A row that stays "started" is a
+ * turn that never finished, which is exactly the fact nobody could see.
+ *
+ * Neither write may take the answer away from him: a failure here is recorded as an attempt row of its
+ * own, so a turn that could not write its row is still visible.
+ */
+type TurnOutcome = "answered" | "empty" | "error" | "declined";
+
+async function beginTurnRow(rest: RestContext, input: AgentInput): Promise<number | null> {
+  try {
+    const response = await rest.fetchImpl(`${rest.base}/rest/v1/suly_ai_request_events`, {
+      method: "POST",
+      headers: { ...restHeaders(rest.service), Prefer: "return=representation" },
+      body: JSON.stringify({
+        user_id: input.userId,
+        conversation_id: input.conversationId,
+        model_id: MINIMAL_CHAT_MODEL_ID,
+        status: "started",
+        duration_ms: 0,
+        error_summary: null,
+      }),
+    });
+    if (!response.ok) return null;
+    const rows = await response.json().catch(() => null);
+    const id = Array.isArray(rows) ? Number(rows[0]?.id) : NaN;
+    return Number.isFinite(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+async function closeTurnRow(
+  rest: RestContext,
+  input: AgentInput,
+  id: number | null,
+  outcome: TurnOutcome,
+  durationMs: number,
+  reason: string | null,
+): Promise<void> {
+  if (id === null) {
+    // The row that says the turn happened could not be written. That is its own failure and it is
+    // recorded as one, rather than being swallowed with the answer.
+    await recordAttempt(rest, input, "error", durationMs, "turn_row_not_written", "the begin row for this turn could not be written")
+      .catch(() => {});
+    return;
+  }
+  try {
+    await rest.fetchImpl(`${rest.base}/rest/v1/suly_ai_request_events?id=eq.${id}`, {
+      method: "PATCH",
+      headers: restHeaders(rest.service, "return=minimal"),
+      body: JSON.stringify({
+        status: outcome,
+        duration_ms: Math.max(0, Math.round(durationMs)),
+        error_summary: reason ? reason.slice(0, 300) : null,
+      }),
+    });
+  } catch {
+    await recordAttempt(rest, input, "error", durationMs, "turn_row_not_closed", "the turn's row could not be closed")
+      .catch(() => {});
+  }
+}
+
+function outcomeFor(result: MinimalChatOutcome): TurnOutcome {
+  if (result.kind === "answered") {
+    return result.answer.ok && result.answer.text.trim().length > 0 ? "answered" : "empty";
+  }
+  if (result.kind === "failed") return result.status ?? "error";
+  return "declined";
+}
+
+/**
+ * The door around the turn: one row opened before anything can fail, closed in a finally that no
+ * early return, throw or abandoned path can skip.
+ */
 export async function askMinimalChat(
+  deps: AgentDeps,
+  input: AgentInput,
+  options: Parameters<typeof askMinimalChatTurn>[2] = {},
+): Promise<MinimalChatOutcome> {
+  const rest: RestContext = {
+    base: deps.config.supabaseUrl,
+    service: deps.config.serviceRoleKey,
+    fetchImpl: deps.fetchImpl ?? ((url: string, init?: RequestInit) => fetch(url, init)),
+  };
+  const startedAt = Date.now();
+  const row = await beginTurnRow(rest, input);
+  let outcome: TurnOutcome = "error";
+  try {
+    const result = await askMinimalChatTurn(deps, input, options);
+    outcome = outcomeFor(result);
+    return result;
+  } finally {
+    await closeTurnRow(rest, input, row, outcome, Date.now() - startedAt, outcome === "error" ? "the turn did not answer" : null);
+  }
+}
+
+async function askMinimalChatTurn(
   deps: AgentDeps,
   input: AgentInput,
   options: {
@@ -976,7 +1072,7 @@ export async function askMinimalChat(
   } catch (error) {
     console.warn(JSON.stringify({ fn: "minimal_chat", event: "chat_lane_unavailable", reason: error instanceof Error ? error.message : String(error) }));
     await noteDecline(deps, fetchImpl, input, "no_key", startedAt);
-    return { kind: "failed", reason: "chat_lane_unavailable" };
+    return { kind: "failed", reason: "chat_lane_unavailable", status: "error" };
   }
   const first = chatLane[0];
   // The judgement is a background lane and must never run on the model that talks to him: measured on
@@ -1476,7 +1572,7 @@ export async function askMinimalChat(
         promptTokens: loop.promptTokens,
         completionTokens: loop.completionTokens,
       }).catch(() => {});
-      return { kind: "failed", reason: loop.reason ?? "loop_failed" };
+      return { kind: "failed", reason: loop.reason ?? "loop_failed", status: "empty" };
     }
     // A reply that says a reminder was set, on a turn where task.create never ran, is the worst
     // sentence she can say: he stops waiting for something that was never queued. Measured on
@@ -1572,7 +1668,7 @@ export async function askMinimalChat(
       if (spoken.trim().length === 0) {
         await recordAttempt(rest, input, "error", result.durationMs, "empty_response", "the reply was only a work block", step)
           .catch(() => {});
-        return { kind: "failed", reason: "empty_response" };
+        return { kind: "failed", reason: "empty_response", status: "empty" };
       }
       // The provider's own count travels with the answer and used to be dropped right here: the call
       // parsed prompt_tokens and completion_tokens and the row was written without them, so every
@@ -1633,5 +1729,5 @@ export async function askMinimalChat(
     if (!result.retry) break;
   }
   await noteDecline(deps, fetchImpl, input, "provider_failed", startedAt);
-  return { kind: "failed", reason: last && !last.ok ? last.code : "unknown" };
+  return { kind: "failed", reason: last && !last.ok ? last.code : "unknown", status: "error" };
 }
