@@ -20,7 +20,7 @@ const NOT_CONNECTED =
   "محتاج توكن Cloudflare في الخزنة الأول. أعملك رابط تحطه فيه مرة واحدة، وبعدها أقرأ نطاقاتك بنفسي من غير ما تكتبه في المحادثة.";
 const TOKEN_REFUSED =
   "Cloudflare رفض التوكن: يا إما اتلغي، يا إما مش معاه صلاحية القراءة. اعمل توكن جديد بصلاحية Zone:Read و DNS:Read وحطه في الخزنة، وأنا أقرأ على طول.";
-const REQUEST_FAILED = "Cloudflare مش راضي يرد دلوقتي، فما قريتش حاجة. جرّب تاني بعد شوية.";
+export const REQUEST_FAILED = "Cloudflare مش راضي يرد دلوقتي، فما قريتش حاجة.";
 const NO_ZONE = "محتاج اسم النطاق زي suly.cloud عشان أدور على سجلاته.";
 
 function refusal(error: unknown): SkillResult {

@@ -36,7 +36,7 @@ const PLUMBING_PATTERNS: ReadonlyArray<RegExp> = [
  * one way forward - without a single word about what we run underneath.
  */
 export const PLAIN_FAILURE =
-  "معلش، حصلت مشكلة وأنا بنفّذ الطلب ده، وما اتنفذش. جرّب تاني بعد شوية، ولو اتكرر قوللي وأنا أشوفه بطريقة تانية.";
+  "معلش، حصلت مشكلة وأنا بنفّذ الطلب ده، وما اتنفذش. لو اتكرر قوللي وأنا أسجّله.";
 
 /**
  * The composed read answer's own data lines: what his mail or file says, read out verbatim.
@@ -113,7 +113,7 @@ export function hasPlumbing(text: string): boolean {
  * person gets the truth.
  */
 export const EMPTY_REPLY =
-  "معلش، حصلت مشكلة وأنا بجهّز الرد، ومفيش رد خرج. جرّب تاني بعد شوية، ولو اتكرر قوللي وأنا أشوفه بطريقة تانية.";
+  "معلش، حصلت مشكلة وأنا بجهّز الرد، ومفيش رد خرج. لو اتكرر قوللي وأنا أسجّله.";
 
 /**
  * An English word inside an Arabic sentence.

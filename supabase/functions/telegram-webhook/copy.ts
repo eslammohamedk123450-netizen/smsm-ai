@@ -14,14 +14,14 @@ const LINE = "\n\n";
 export const copy = {
   /** Said when a file the agent built could not be handed over. It must never read as success. */
   fileNotSent(): string {
-    return "الملف اتبنى بس مش قدرت أبعته هنا. جرّب تاني بعد شوية، ولو اتكرر قوللي وأنا أبعته بطريقة تانية.";
+    return "الملف اتبنى بس مش قدرت أبعته هنا. لو اتكرر قوللي وأنا أسجّله.";
   },
   /**
    * One sentence when a turn failed before anything was said. It names no internals: the reason
    * belongs in the log, not in his chat, and it must not promise a fix it cannot make.
    */
   failureLine(): string {
-    return "حصلت مشكلة عندي وأنا بجرب أخلّص ده. جرّب تاني بعد شوية.";
+    return "حصلت مشكلة عندي وأنا بجرب أخلّص ده، ومفيش حاجة اتبعتت.";
   },
   startUnlinked(firstName: string | null): string {
     const hello = firstName ? `أهلاً ${firstName}.` : "أهلاً.";
@@ -143,7 +143,7 @@ export const copy = {
     },
     /** The switch itself failed. It says the mode did not change, never that it did. */
     failed(): string {
-      return "مش قدرت أغير وضع الصوت دلوقتي. جرّب تاني بعد شوية.";
+      return "مش قدرت أغير وضع الصوت دلوقتي.";
     },
   },
 
@@ -170,7 +170,7 @@ export const copy = {
   /** What the account remembers, as the bot shows it. One list, the same one the site shows. */
   memory(rows: { content: string; kind: string; surface: string | null }[] | null): string {
     if (rows === null) {
-      return "مش قادر أقرا الذاكرة دلوقتي. جرّب تاني بعد شوية.";
+      return "مش قادر أقرا الذاكرة دلوقتي.";
     }
     if (rows.length === 0) {
       return [
@@ -204,16 +204,16 @@ export const copy = {
     // Four of these carry a next step that only exists on this channel: /link, /new, and the size
     // Telegram allows. They say what the person can do here, and they stay.
     auth(): string {
-      return "مش قادر أوصل لحسابك دلوقتي. جرّب تبعت تاني بعد شوية. لو فضلت بتحصل: ابعت /unlink وبعدها /link، واربط من جديد من اللينك اللي هيوصلك.";
+      return "مش قادر أوصل لحسابك دلوقتي. لو فضلت بتحصل: ابعت /unlink وبعدها /link، واربط من جديد من اللينك اللي هيوصلك.";
     },
     account(): string {
       return "الحساب مربوط، بس مش قادر أوصله دلوقتي (حساب موقوف أو بياناته ناقصة). راجع حسابك من الموقع.";
     },
     conversation(): string {
-      return "تعذر فتح المحادثة. ابعت /new وجرّب تاني.";
+      return "تعذر فتح المحادثة. ابعت /new.";
     },
     too_long(): string {
-      return "الرسالة طويلة على الوكيل. اختصرها شوية وجرّب تاني.";
+      return "الرسالة طويلة على الوكيل. اختصرها شوية.";
     },
     // These are the same failures the app shows, so they are the same words: the bot reads the one
     // table instead of keeping a second copy of the wording.
@@ -300,10 +300,10 @@ export const copy = {
     },
     /** The admission question could not be asked. Refusing is the safe side, and it says so plainly. */
     admissionUnavailable(): string {
-      return "مش قادر أتأكد من حالة الحساب دلوقتي، فمش هربطه وأنا مش متأكد. جرّب تاني بعد شوية.";
+      return "مش قادر أتأكد من حالة الحساب دلوقتي، فمش هربطه وأنا مش متأكد.";
     },
     internal(): string {
-      return "حصلت مشكلة عندنا وأنا بربط الحساب. جرّب تاني بعد شوية.";
+      return "حصلت مشكلة عندنا وأنا بربط الحساب، والحساب ما اتربطش.";
     },
   },
 
