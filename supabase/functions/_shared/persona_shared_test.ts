@@ -115,3 +115,31 @@ Deno.test("one English rule on every path: a name without an Arabic word, never 
   assert(ENGLISH_RULE.includes("مش لفعل"), "the rule does not separate a name from a verb");
   assert(!buildPrunedSystemPrompt().includes("وممنوع الحروف الإنجليزي في نص عربي."), "the pruned prompt kept the absolute ban");
 });
+
+Deno.test("she is his friend, not a help desk: no formal address", () => {
+  // Live turn, 16 Dec: «أنا تمام يا فندم». That is not manners, it is the wrong character - he asked
+  // for a friend, not an assistant. The forms are named where the address is decided, on both paths,
+  // and one few-shot example that taught «وتحت أمرك» lost it.
+  // The character carries the three that matter on every door; the pruned prompt carries all four,
+  // and the router reads both. The character has a size floor, so it names the shortest list.
+  for (const form of ["يا فندم", "سيدي"]) {
+    assert(SOLINA_CHARACTER.includes(`«${form}»`), `the persona does not forbid «${form}»: ${SOLINA_CHARACTER}`);
+  }
+  for (const form of ["يا فندم", "حضراتك", "سيدي", "تحت أمرك"]) {
+    assert(buildPrunedSystemPrompt().includes(`«${form}»`), `the pruned prompt does not forbid «${form}»`);
+  }
+  assert(SOLINA_CHARACTER.includes("خاطبيه بالمذكر"), "the address rule left the character with them");
+  assert(buildPrunedSystemPrompt().includes("يا فندم"), "the pruned prompt still allows it");
+});
+
+Deno.test("no few-shot example teaches her to say «تحت أمرك»", async () => {
+  // The prohibition is not enough while an example in the prompt shows the opposite: writing-03 ended
+  // «وتحت أمرك في أي وقت», and the model reads examples as instructions. Checked at the source,
+  // because which examples a turn selects depends on the question.
+  const source = await Deno.readTextFile(new URL("./egyptian_examples.ts", import.meta.url));
+  // «سيدي» on its own is not checked: «سيدي جابر» is a district, and the vocative form is what the
+  // persona forbids.
+  for (const form of ["تحت أمرك", "يا فندم", "حضراتك"]) {
+    assert(!source.includes(form), `a few-shot example still teaches «${form}»`);
+  }
+});
