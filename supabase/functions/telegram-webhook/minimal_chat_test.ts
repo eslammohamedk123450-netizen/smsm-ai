@@ -724,7 +724,10 @@ Deno.test("the persona stays inside its measured size, and a growth fails with t
   // address rule is a shared constant now, so this path carries it too; the clause about her own
   // sentences was left out because the character already says she speaks in the feminine, and only
   // the part about him and the mixing is here.
-  const limit = 2607;
+  // Moved on 16 Dec from 2607 to 2606: the address rule gained the formal-address prohibition
+  // («يا فندم»، «حضراتك»، «سيدي»، «تحت أمرك» - he asked for a friend, not an assistant) and lost the
+  // clause that restated what the shared ADDRESS_RULE already says.
+  const limit = 2606;
   assert(
     chars <= limit,
     `the persona grew to ${chars} characters, over its ${limit} limit. Every message pays for it: compress, do not add.`,

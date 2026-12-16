@@ -48,6 +48,10 @@ export function connectionBlock(state: ConnectionState | null): string {
     return [
       header,
       "مش قادر أتأكد من حالة التطبيقات دلوقتي: جرّب أداة التطبيق الأول، ومتقولش إن مفيش اتصال ولا إن فيه اتصال من غير نتيجة أداة، ومتبعتش لينك ربط إلا لو الحالة اتقريت وقالت إن التطبيق مش متصل.",
+      // Live turn, 16 Dec: «ابعتلي آخر إيميل من بنكي» answered «Gmail مش مربوط بالحساب» with no state
+      // read behind it. Unknown is not disconnected, and the sentence for unknown is about looking,
+      // not about the person's account.
+      "ولو حد سأل عن إيميل أو درايف أو تقويم والحالة مش مقروءة، قولي إنك محتاجة تشوفي الحساب الأول، ومتقوليش إن التطبيق مش مربوط.",
     ].join("\n");
   }
   const parts = LABELS.map(({ key, label }) => {
