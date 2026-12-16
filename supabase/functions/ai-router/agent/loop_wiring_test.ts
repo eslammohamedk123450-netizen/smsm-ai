@@ -332,3 +332,15 @@ Deno.test("wiring: the answer is filtered before it is stored or streamed, and t
     "the store no longer filters by default, so a caller that forgets to sanitize stores a model name",
   );
 });
+
+Deno.test("wiring: the leak guard runs on the chat route, not only inside the agent block", async () => {
+  const text = await source();
+  const chatServe = text.indexOf("content = guardChatAnswer(content);");
+  const chatGuard = text.indexOf("const chatLeak = await chatContentLeakCheck(content);");
+  const agentGuard = text.indexOf("const serveLeakCheck = withheldBy === null");
+  check(chatServe > 0, "the chat serve point moved");
+  check(chatGuard > chatServe, "the chat route does not run the leak guard before it serves");
+  check(text.includes('recordAnswerGate("content_guard", content, WITHHELD_TEXT'), "the chat leak refusal is not recorded as a gate");
+  check(text.includes("chat_route identifiers="), "the chat leak cause row does not say which route it came from");
+  check(agentGuard > 0, "the agent route lost its own leak guard");
+});

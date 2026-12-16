@@ -6721,6 +6721,20 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
 
   // Writes the turn's rows in one go: every failed attempt, then the serving model when there is
   // one. Called before the stream opens and on the no-answer path, so a turn is never invisible.
+  // The leak guard for the chat route. It is the same guard and the same context the agent path uses;
+  // what differed was that the chat route never called it.
+  const chatContentLeakCheck = async (text: string) => {
+    const signedLinkContext = { projectHost: projectHostForGuard, userId: user.id };
+    if (addressesIn(text).length === 0) return leakGuard(text, signedLinkContext);
+    let ownAddresses: string[] = [];
+    try {
+      ownAddresses = await listUserVaultLabelAddresses(supabase as never, user.id);
+    } catch (error) {
+      console.error("leak_guard: vault label set unavailable, addresses not checked", error);
+    }
+    return leakGuard(text, { ...signedLinkContext, ownAddresses });
+  };
+
   const logChatTurn = async (winnerAttempt: ModelAttempt | null): Promise<void> => {
     const rows = buildModelLogRows({
       route: basicChatOnly ? "chat" : modeUsedRoute(),
@@ -7437,6 +7451,21 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // deterministic, so it costs nothing and cannot make the answer worse; when it strips the whole
     // reply the person gets a sentence, never an empty bubble.
     content = guardChatAnswer(content);
+    // The leak guard, on this route too. It lived only inside the agent block until 16 Dec, so a chat
+    // answer that printed a credential, a JWT or one of his own addresses went out untouched. Same
+    // guard, same narrow allowance: a link this system signed for this person is not a leak.
+    const chatLeak = await chatContentLeakCheck(content);
+    if (chatLeak.refused) {
+      await recordAnswerGate("content_guard", content, WITHHELD_TEXT, `identifiers=${chatLeak.findings.map((finding) => `${finding.kind}:${finding.label}`).join(",")}`);
+      await recordTurnFailure({
+        requestId: billingTaskId,
+        step: "verify",
+        reason: WITHHELD_CODES.content_guard,
+        modelIdentifier: winner.model.model_identifier,
+        detail: `chat_route identifiers=${chatLeak.findings.length} kinds=${[...new Set(chatLeak.findings.map((finding) => finding.kind))].join(",")}`,
+      });
+      content = WITHHELD_TEXT;
+    }
     // The chat route's serve point. The agent block's price gate never runs here - it sits inside the
     // agent loop - so the rule that a price figure needs a row behind it is applied here too, and it
     // reads rows. The chat route has none today, so a price answer becomes the honest sentence until
