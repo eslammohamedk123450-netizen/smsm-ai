@@ -6,7 +6,15 @@ import { runMemoryJudgementJob } from "./memory_judgement_job.ts";
 // because the write was a promise nobody held; this is the path that cannot lose it to a response.
 
 const MEMORIES = JSON.stringify({
-  memories: [{ content: "هو ساكن في طنطا", kind: "fact", importance: 5, about: "him" }],
+  memories: [{
+    content: "هو ساكن في طنطا",
+    kind: "fact",
+    importance: 5,
+    about: "him",
+    subject: "هو",
+    attribute: "المدينة",
+    span: "أنا ساكن في طنطا",
+  }],
 });
 
 // The model the lane table hands back. Nothing in the code under test may name it: the assertion
@@ -87,8 +95,10 @@ Deno.test("the queued judgement asks the model and writes the row", async () => 
   assertEquals(run.status, "completed");
   assertEquals(run.written, 1);
   assertEquals(d.finished[0].status, "completed");
-  assertEquals(d.writes.length, 1);
-  assertEquals(d.writes[0].startsWith("suly_memory_write:"), true, d.writes[0]);
+  // The client records every rpc it gets, and the writer reads the account before it writes now that
+  // the row has a key. The write is what this test counts.
+  assertEquals(d.writes.filter((write) => write.startsWith("suly_memory_write:")).length, 1, d.writes.join(","));
+  assertEquals(d.writes.filter((write) => write.startsWith("suly_memory_write:"))[0].includes("طنطا"), true, d.writes.join(","));
   // The judgement is a background lane, and the job asks the table for it: the lane name, the row
   // the table returned, and the model and provider taken from that row rather than from this code.
   assertEquals(d.asked.lane, "judgement");

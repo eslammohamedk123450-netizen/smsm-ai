@@ -38,7 +38,23 @@ function recordingClient(options: { throwOn?: string } = {}) {
 function judgementAnswer(content: string): typeof fetch {
   return (() =>
     Promise.resolve(
-      new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ memories: [{ content, kind: "fact", importance: 4, about: "him" }] }) } }] }), { status: 200 }),
+      new Response(JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              memories: [{
+                content,
+                kind: "fact",
+                importance: 4,
+                about: "him",
+                subject: "هو",
+                attribute: "الشغل",
+                span: "أنا بشتغل في شركة سولي",
+              }],
+            }),
+          },
+        }],
+      }), { status: 200 }),
     )) as unknown as typeof fetch;
 }
 

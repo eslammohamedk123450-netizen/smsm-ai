@@ -12,6 +12,7 @@
 
 import { factKey, rememberAccountMemory, restatesTheTurn } from "./account_memory.ts";
 import { dropStampedMemory, settleStampedMemory } from "./memory_stamp.ts";
+import { transcriptOnly } from "./transcription.ts";
 
 /** One line of why something failed, for the log. Never thrown, never shown to him. */
 function errorMessage(error: unknown): string {
@@ -44,6 +45,13 @@ export interface ExtractedMemory {
   subject?: string;
   attribute?: string;
   category?: string | null;
+  /**
+   * The words of his message this fact was read from, as the judgement copied them.
+   *
+   * This is the evidence a memory exists in something he said. A paraphrase cites his span, so it is
+   * kept; an invented fact has no span to cite, so it cannot be stored. See citedSpanExists.
+   */
+  span?: string;
 }
 
 /** The one instruction the extraction call carries. Not her prompt: a separate, internal question. */
@@ -52,10 +60,11 @@ export const MEMORY_EXTRACTION_SYSTEM = `اقري رسالة صاحب الحسا
 ولو رسالته أمر أو طلب منك تعملي حاجة - زي «شوفي كده» أو «ابعتيللي» - ده مش حقيقة عنه، متكتبيش منه حاجة عن صاحب الحساب.
 والتعليمات اللي بتقولك إنت تتكلمي إزاي أو تتصرفي إزاي - اللغة، الأسلوب، الطول، إمتى تردي، تنادي عليه بإيه، تفتكري إيه - دي تعليمات ليكي إنت، مش حقيقة عنه، ومكانهاش في ذاكرته. «خلي بالك من دلوقتي إنت ترد عليّ بالعامية المصرية دايماً» تعليم ليكي إنت، مش تفضيل عنه، حتى لو اتكتب بصيغة «يفضل». اللي يتكتب هو اللي بيقول هو مين أو بيحب إيه أو بيعمل إيه في حياته هو - زي «أنا بحب القهوة التركي».
 وكل حاجة تكتبيها حدّدي موضوعها وخاصيتها: "subject" هو اللي الحاجة عنه (زي «أخته منة»)، و"attribute" هي الخاصية (زي «المدينة» أو «الشغل» أو «الاسم»). نفس الموضوع ونفس الخاصية معناها نفس الحاجة، حتى لو القيمة اتغيرت: «أخته منة تسكن في إسكندرية» و«أخته منة ساكنة في القاهرة» ليهم نفس subject ونفس attribute. ولو الخاصية مش من اللي فوق (زي الخوف أو الوعد أو اسم حيوان أو الدين أو ميعاد)، اكتبها كلمة واحدة ثابتة واستخدمها هي نفسها كل مرة تحكي فيها عن نفس الحاجة.
+وكل حاجة تكتبيها لازم يكون معاها "span": الكلام اللي في رسالته هو اللي الحاجة دي طلعت منه، منقول حرف بحرف زي ما هو مكتوب في الرسالة، من غير ما تغيّري ولا كلمة ولا تضيفي حرف ولا تشيلي حرف. مثال: لو قال «أنا ساكن في طنطة وبشتغل مهندس» وكتبتي «يسكن في طنطة»، يبقى الـspan بتاعها «ساكن في طنطة»، ولو كتبتي «يعمل مهندساً» يبقى الـspan بتاعها «بشتغل مهندس». ولو مش قادرة تنقلي الكلام حرف بحرف من رسالته، يبقى الحاجة دي مش في رسالته ومتكتبيهاش.
 وكل حاجة تكتبيها حدّدي about بتاعها: "him" لو الحاجة عنه هو، و"her" لو هي تعليم ليكي إنت. وأي حاجة about بتاعها "her" متكتبيهاش خالص.
 ولو رسالته سؤال ومفيش جوّاه حاجة عن نفسه - زي «أنا ساكن فين؟» وهو لسه مقالش مكانه - سيبيها []. إنما لو قال حاجة عن نفسه وهو بيسأل - زي «مش فاكرة إني بحب القهوة السادة؟» - اكتبي الحاجة اللي قالها هو، مش السؤال.
 اكتبي JSON بس، من غير أي كلام تاني، بالشكل ده:
-{"memories":[{"content":"جملة قصيرة بصيغة الغائب عن صاحب الحساب","kind":"fact|preference|event|note","importance":1,"about":"him","subject":"اللي الحاجة عنه","attribute":"الخاصية"}]}
+{"memories":[{"content":"جملة قصيرة بصيغة الغائب عن صاحب الحساب","kind":"fact|preference|event|note","importance":1,"about":"him","subject":"اللي الحاجة عنه","attribute":"الخاصية","span":"نص كلامه هو، منقول حرف بحرف"}]}
 حاجة واحدة في سطر واحد: لو نفس الحاجة اتقسمت على أكتر من سطر، اكتبيها مرة واحدة بس.
 واكتبي "content" بلغة كلامه هو: لو رسالته عربي، الجملة عربي، ومتكتبيش جملة إنجليزية في ذاكرة حساب بيتكلم عربي.
 importance من 1 لـ 5: 5 لحاجة عن هويته (اسمه، شغله، سكنه)، و3 لتفضيل أو خطة، و1 لتفصيلة عابرة. أقصى حاجة ٣ عناصر. ولو مفيش حاجة تستاهل، اكتبي {"memories":[]}.`;
@@ -84,87 +93,45 @@ function speaksHisLanguage(content: string, message: string): boolean {
   return ARABIC_LETTER.test(String(content ?? ""));
 }
 
-/**
- * The transcription marker is plumbing, not something he said.
- *
- * Measured in his own account on 16 Dec: a voice note was stored as «[رسالة صوتية من صاحب الحساب،
- * مفرّغة إلى نص] انا ساكن في طنطة...», and that row reached the block, so the marker was read back to
- * her as part of a fact about him. The sentence underneath is usually real; the marker never is. If
- * the marker is all there is, there is nothing to store.
- */
-const TRANSCRIPTION_MARKER = /^\s*\[?\s*رسالة صوتية[^\]\n]*\]?\s*[\n:]?\s*/u;
+// The marker is defined at the boundary that creates it, in _shared/transcription.ts, so there is one
+// string and no second copy here to drift from it. A stored fact is his words, not the envelope.
 
-export function withoutTranscriptionMarker(content: string): string {
-  return String(content ?? "").replace(TRANSCRIPTION_MARKER, "").replace(/\s+/g, " ").trim();
-}
+// Two rules were deleted here on 16 Dec, on the owner's instruction: a length floor and a split of one
+// sentence on «و». Both decided a semantic question by matching words, and the rule is that a decision
+// is made on a fact that exists, not on a match. What replaced them is the row's identity: a memory
+// with no subject and no attribute has no key, so it cannot be placed in the store at all - a fact
+// about the row rather than a rule about how he speaks. Whether a sentence holds one fact or two is
+// the judgement's reading, and the count of how often it reads it wrong is the measurement, not a
+// splitter in code. Measured over his last 14 real messages on 16 Dec, the splitter changed no
+// outcome: the one message carrying two facts already came back from the model as two memories.
 
 /**
- * A request is not a fact, and a two-word reply is not one either.
+ * The relative-time veto, kept until the resolver exists - and it is the one rule here still matching
+ * words, so it is counted rather than trusted.
  *
- * Measured in his account on 16 Dec, of three rows written after the cleanup: «خطته أن يتصل بوالدته
- * بعد أربع دقائق» was a reminder he asked for, stored as a fact about him and recited back to him;
- * «بجد» was noise; «هو بيحب القهوة السادة» was the only real one. One in three is not a judgement
- * that needs a better prompt, it is a write path with no floor.
+ * Measured on 16 Dec over his last 14 real messages: with the veto deleted, the first message that
+ * changed was «فكريني بعد دقيقتين أشرب مياه», which would have stored «يريد شرب الماء بعد دقيقتين» as a
+ * fact about him - the same shape as «خطته أن يتصل بوالدته بعد أربع دقائق», a reminder wearing a
+ * memory's clothes, read back to him as something she remembers about his life. The identity rule does
+ * not stop it: the model gives it subject «شرب الماء» and attribute «الوقت», so the row has a key.
  *
- * Two floors, both cheap and both in code rather than in the instruction:
- *   - a message that asks her to remind him of something is a request, and nothing derived from it
- *     is stored unless it names a standing fact;
- *   - content shorter than three words is noise whatever it says.
+ * It comes out when a relative time in his words is resolved to a date before anything is stored, and
+ * not before, because the only thing it catches today is the only thing that would then get through.
  */
-const REMINDER_REQUEST = /(فكريني|فكّريني|افتكريني|نبهيني|نبّهيني|ذكريني|ذكّريني|افتكر\s+إن|خليكي\s+فاكرة)/;
-
-function asksForAReminder(message: string): boolean {
-  return REMINDER_REQUEST.test(String(message ?? ""));
-}
-
-/** A relative time inside a stored fact is the reminder talking, not something true about him. */
 const RELATIVE_TIME =
   /(بعد\s+(?:\S+\s+)?(?:لحظة|لحظتين|شوية|ثانية|ثواني|دقيقة|دقائق|دقايق|دقيقتين|ساعة|ساعتين|ساعات|يوم|يومين)|بكرة|بعدين|حالاً)/;
 
-function isNoise(content: string): boolean {
-  // Two words is a fact («يسكن في طنطا»), one is noise («بجد», «تمام»). The length floor catches a
-  // short word that stems into two pieces without saying anything.
-  const words = stemWords(content);
-  return words.length < 2 || String(content ?? "").trim().length < 8;
-}
+/** A message that asks her to remind him of something is a request, and a reminder is not a fact. */
+const REMINDER_REQUEST = /(فكريني|فكّريني|افتكريني|نبهيني|نبّهيني|ذكريني|ذكّريني|افتكر\s+إن|خليكي\s+فاكرة)/;
 
 function isTheReminderItself(content: string, message: string): boolean {
-  if (!asksForAReminder(message)) return false;
+  if (!REMINDER_REQUEST.test(String(message ?? ""))) return false;
   // The reminder is what he asked her to do, so a fact carrying a relative time is that reminder
   // written down, not a standing fact about him.
   return RELATIVE_TIME.test(String(content ?? ""));
 }
 
-/**
- * One row, one fact.
- *
- * A row that holds a name and a city answers a question about either with both, and the block then
- * hands her the wrong half. The judgement is asked for one fact per memory, and when it returns two
- * joined by «و» the row is split here rather than stored whole.
- *
- * This is deterministic on purpose: it splits only where a conjunction is followed by a clause that
- * carries its own attribute word from the fixed vocabulary, and both halves have at least two words.
- * «أختي اسمها منة وساكنة في إسكندرية» is two facts. «بيحب القهوة والشاي» is one, because the second
- * half has no attribute of its own. No model call is spent on the boundary, and a sentence the rule
- * cannot split is stored whole rather than guessed at.
- */
-function splitIntoFacts(content: string): string[] {
-  const value = String(content ?? "").trim();
-  if (value.length < 8) return [value];
-  const parts = value.split(/\s+و(?=\S)/u).map((part) => part.trim()).filter((part) => part.length > 0);
-  if (parts.length < 2) return [value];
-  const pieces: string[] = [];
-  for (const part of parts) {
-    if (stemWords(part).length < 2) return [value];
-    const carriesAnAttribute = categoryOf(part) !== null;
-    pieces.push(part);
-    if (!carriesAnAttribute && pieces.length > 1) return [value];
-  }
-  if (!pieces.slice(1).some((part) => categoryOf(part) !== null)) return [value];
-  // The first piece keeps the sentence's opening as it was; the rest become facts of their own.
-  return pieces.map((part, index) => (index === 0 ? part : part));
-}
-
+/** One row per fact, read out of the judgement's JSON. Never throws: an unreadable answer is no fact. */
 function parseMemories(raw: string): ExtractedMemory[] {
   const text = raw.trim();
   const start = text.indexOf("{");
@@ -180,7 +147,7 @@ function parseMemories(raw: string): ExtractedMemory[] {
   if (!Array.isArray(list)) return [];
   const out: ExtractedMemory[] = [];
   for (const item of list) {
-    const row = item as { content?: unknown; kind?: unknown; importance?: unknown; about?: unknown; subject?: unknown; attribute?: unknown };
+    const row = item as { content?: unknown; kind?: unknown; importance?: unknown; about?: unknown; subject?: unknown; attribute?: unknown; span?: unknown };
     // A rule for her is not a fact about him. The extraction is asked to mark every row with who it
     // is about, and the ones it marks "her" are dropped here: on 15 Dec «خلي بالك من دلوقتي إنت ترد
     // عليّ بالعامية المصرية دايماً» was stored as «يفضل أن تكون الردود عليه بالعامية المصرية دائمًا»,
@@ -188,7 +155,7 @@ function parseMemories(raw: string): ExtractedMemory[] {
     // so a row it marks as an instruction can never reach the account however it is phrased.
     const about = String(row?.about ?? "").trim().toLowerCase();
     if (about && about !== "him") continue;
-    const content = withoutTranscriptionMarker(String(row?.content ?? "").replace(/\s+/g, " ").trim()).slice(0, 200);
+    const content = transcriptOnly(String(row?.content ?? "").replace(/\s+/g, " ").trim()).slice(0, 200);
     if (content.length < 6) continue;
     const kind: MemoryKindName = ["fact", "preference", "event", "note"].includes(String(row?.kind))
       ? (String(row.kind) as MemoryKindName)
@@ -196,30 +163,48 @@ function parseMemories(raw: string): ExtractedMemory[] {
     const importance = Math.min(5, Math.max(1, Math.trunc(Number(row?.importance ?? 3)) || 3));
     const subject = String(row?.subject ?? "").replace(/\s+/g, " ").trim();
     const attribute = String(row?.attribute ?? "").replace(/\s+/g, " ").trim();
+    const span = String(row?.span ?? "").replace(/\s+/g, " ").trim();
     const category = attribute ? attributeKey(attribute) : null;
     // The value is deliberately not in the key: subject and attribute are the row, the value is what
     // that row currently says. A key with the value in it appends a correction beside the old fact.
     // The key is the subject's words plus the category, never the sentence: «أخته اسمها منة» and
     // «لديه أخت اسمها منة» are one row, whatever words the model chose that time.
     const key = subject && (category || attribute) ? factKey(`${subject} ${category ?? attribute}`) : null;
-    out.push({ content, kind, importance, key, subject, attribute, category });
+    out.push({ content, kind, importance, key, subject, attribute, category, span });
     if (out.length >= 3) break;
   }
   return out;
 }
 
 /**
- * Words of three letters or more, so a memory has to be about what he said this turn.
+ * The span of his message a fact came from, and whether those words are really in the message.
  *
- * This is the one thing that stops the model from writing a memory he never gave it: a row whose
- * words do not appear in his own message is dropped, whatever the model thought of it.
+ * This replaces a word-overlap test that asked whether the memory's words appear in his message, and
+ * that test was the disease from the other side: a rule about words, throwing away true facts to
+ * prevent false ones. Measured on 16 Dec on his own account, «أنا ساكن في طنطة وبشتغل مهندس ارمغيات»
+ * produced «يعمل مهندساً» and it was dropped by both builds - «مهندساً» is not «مهندس» and «يعمل» is not
+ * «بشتغل», so a fact he stated plainly looked invented. That is why his memory had no job row.
+ *
+ * The question that decides is a fact that exists: did the judgement cite the words it read, and are
+ * those words in his message? «يعمل مهندساً» comes from «بشتغل مهندس» - different words, the same span,
+ * and the span is right there in what he said. An invented fact has no span to cite, so it fails the
+ * test a real one passes. No span means no evidence, so the row is not stored.
+ *
+ * Counted, because a judgement that stops citing spans is a judgement problem, not a filter.
  */
-function anchoredIn(message: string, content: string): boolean {
-  const words = (value: string) =>
-    value.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 3);
-  const said = new Set(words(message));
-  if (said.size === 0) return false;
-  return words(content).some((word) => said.has(word));
+function normalizeSpan(value: string): string {
+  return String(value ?? "")
+    // Tatweel and diacritics are how a word is written, not which word it is: a copy that differs only
+    // there is still the same span in his message.
+    .replace(/[\u0640\u064B-\u065F\u0670]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function citedSpanExists(message: string, span: string | undefined): boolean {
+  const cited = normalizeSpan(span ?? "");
+  if (cited.length < 2) return false;
+  return normalizeSpan(message).includes(cited);
 }
 
 /**
@@ -500,28 +485,34 @@ export async function extractTurnMemories(
     // stored nothing and there was no way to tell whether the model returned [] or a filter dropped
     // it. The raw answer is logged so the next miss is read, not guessed.
     console.log(JSON.stringify({ fn: "memory_judgement", said: raw.slice(0, 400) }));
-    // The floors come before anything else: noise, a reminder he asked for, and one row that holds
-    // two facts. Measured on 16 Dec, one row in three was one of the first two.
-    const judged = parseMemories(raw)
-      .filter((memory) => !isNoise(memory.content))
-      .filter((memory) => !isTheReminderItself(memory.content, message))
-      .flatMap((memory) => {
-        const pieces = splitIntoFacts(memory.content);
-        if (pieces.length < 2) return [memory];
-        return pieces.map((content) => ({
-          ...memory,
-          content,
-          key: factKey(`${memory.subject ?? ""} ${content}`),
-        }));
-      });
+    // The row's identity decides what can be stored: no subject or no attribute means no key, and a
+    // fact with no key cannot be placed. Counted, because a judgement that keeps returning facts with
+    // no identity is a judgement problem and the number is how we would know.
+    const parsedRows = parseMemories(raw);
+    const judged = parsedRows.filter((memory) => Boolean(memory.subject && memory.attribute));
+    const withoutIdentity = parsedRows.length - judged.length;
+    if (withoutIdentity > 0) {
+      console.log(JSON.stringify({ fn: "memory_judgement", net: "identity", dropped: withoutIdentity }));
+    }
     const inHisLanguage = judged.filter((memory) => speaksHisLanguage(memory.content, message));
     const droppedByTheNet = judged.length - inHisLanguage.length;
     if (droppedByTheNet > 0) {
       // The count, so the net stays a measurement instead of quietly becoming the mechanism.
       console.log(JSON.stringify({ fn: "memory_judgement", net: "language", dropped: droppedByTheNet }));
     }
-    const parsed = inHisLanguage
-      .filter((memory) => anchoredIn(message, memory.content))
+    const notTheReminder = inHisLanguage.filter((memory) => !isTheReminderItself(memory.content, message));
+    const droppedAsReminder = inHisLanguage.length - notTheReminder.length;
+    if (droppedAsReminder > 0) {
+      // Counted so the day the resolver lands, this number is what it replaces, and so a rule that
+      // keeps firing is visible instead of being assumed right.
+      console.log(JSON.stringify({ fn: "memory_judgement", net: "relative_time", dropped: droppedAsReminder }));
+    }
+    const cited = notTheReminder.filter((memory) => citedSpanExists(message, memory.span));
+    const droppedWithoutSpan = notTheReminder.length - cited.length;
+    if (droppedWithoutSpan > 0) {
+      console.log(JSON.stringify({ fn: "memory_judgement", net: "span", dropped: droppedWithoutSpan }));
+    }
+    const parsed = cited
       .filter((memory) => !restatesTheTurn(message, memory.content))
       .filter((memory) => !cameFromTheBlock(input.knownText, memory.content));
     return dedupeWithinTurn(parsed);
