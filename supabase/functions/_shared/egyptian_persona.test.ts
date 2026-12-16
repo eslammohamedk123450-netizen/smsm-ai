@@ -149,10 +149,16 @@ Deno.test("drift guard: chat-alphabet Arabic written in Latin letters is caricat
   assert(report.verdict === "caricature", `expected caricature, got ${report.verdict}`);
 });
 
-Deno.test("drift guard: a short greeting is not judged either way", () => {
-  const report = detectEgyptianDrift("تمام يا فندم، أنا موجود.");
-  assert(report.ok, "a greeting carries too few words to call drift");
-  assert(report.arabicWords < 20, "the guard must report the word count it judged on");
+Deno.test("drift guard: a short greeting is not judged by length, but an honorific is still an honorific", () => {
+  // Length is not evidence either way in a greeting - but «يا فندم» is a hard fail at any length, and
+  // this test used to bless it. Review, 16 Dec: the guard that could have caught the honorific said
+  // it was clean.
+  const plain = detectEgyptianDrift("تمام، أنا موجود.");
+  assert(plain.ok, "a greeting carries too few words to call drift");
+  assert(plain.arabicWords < 20, "the guard must report the word count it judged on");
+  const honorific = detectEgyptianDrift("تمام يا فندم، أنا موجود.");
+  assert(!honorific.ok, "an honorific passed the guard on a short answer");
+  assert(honorific.formalStrong.includes("يا فندم"), "the hit is not named");
 });
 
 Deno.test("the layer is a character: five stances and four laws, and nothing else", () => {
@@ -299,4 +305,22 @@ Deno.test("the ص/س slip is fixed by the guard, and a real تسبح is left alo
   assert(normalizeEgyptianWording("بيسبح في البحر") === "بيسبح في البحر", "a real تسبح must not be rewritten");
   assert(normalizeEgyptianWording("تسبح لله") === "تسبح لله", "a real تسبح must not be rewritten");
   assert(egyptianLetterSlips("وإنت من أهله").length === 0, "a clean reply reports nothing");
+});
+
+Deno.test("the honorifics are formal sentences, and «سيدي جابر» is not", () => {
+  // The hole the review found: «يا فندم» sat in the caricature table, so the usefulness guard - the
+  // only check that asks about formal sentences - reported a recorded answer opening «أهلاً بيك يا
+  // فندم» as clean.
+  for (const said of [
+    "أهلاً بيك يا فندم،",
+    "بص يا سيدي، خدمة التصميم بسعر مناسب.",
+    "تحت أمرك في أي وقت.",
+    "حضراتك تقدر تتابع من هنا.",
+    "منوّر، إيه الأخبار؟",
+    "إيه اللي أقدر أساعدك بيه؟",
+  ]) {
+    assertEquals(detectEgyptianDrift(said).formalStrong.length > 0, true, said);
+  }
+  // The district keeps its name: no vocative, no flag.
+  assert(detectEgyptianDrift("سكنت في سيدي جابر سنتين.").formalStrong.length === 0, "the district was flagged");
 });

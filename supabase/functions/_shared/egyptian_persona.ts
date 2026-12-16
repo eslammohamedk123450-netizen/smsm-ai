@@ -136,6 +136,21 @@ const DIALECT_MARKERS: ReadonlyArray<[string, RegExp]> = [
 
 // Function words that only فصحى uses. One or two inside a warm Egyptian answer
 // is a slip; two or more, or one inside prose with no dialect at all, is drift.
+// The honorifics. «يا فندم» used to sit in the caricature table, which is the wrong table: the
+// usefulness guard asks about formal sentences, so a recorded answer opening «أهلاً بيك يا فندم»
+// passed both checks - the only guard that could have caught it said it was clean. Review, 16 Dec.
+// They are also a hard fail on their own, not a count, because one is enough to read as a help desk.
+const HONORIFIC_MARKERS: ReadonlyArray<[string, RegExp]> = [
+  ["يا فندم", /يا\s+فندم/u],
+  ["حضراتك", /حضراتك/u],
+  ["تحت أمرك", /تحت\s+أمرك/u],
+  // The vocative only: «سيدي جابر» is a district in Cairo and Alexandria, and the guard must not
+  // touch it. Review, 16 Dec: «بص يا سيدي، خدمة كذا بسعر مناسب» passed every check.
+  ["يا سيدي", /يا\s+سيدي(?=[\s،.:؛!؟)]|$)/u],
+  ["منوّر", /منوّ?ر/u],
+  ["إيه اللي أقدر أساعدك بيه", /إيه\s+اللي\s+أقدر\s+أساعدك\s+بيه/u],
+];
+
 const FORMAL_STRONG: ReadonlyArray<[string, RegExp]> = [
   ["الذي", /الذي/u],
   ["التي", /التي/u],
@@ -173,7 +188,10 @@ const FORMAL_STRONG: ReadonlyArray<[string, RegExp]> = [
   ["فيما يخص", /فيما\s+يخص/u],
   ["على سبيل المثال", /على\s+سبيل\s+المثال/u],
   ["من أجل", /من\s+أجل/u],
+  // Read with the rest of the strong hits wherever the tables are used together.
+  ...HONORIFIC_MARKERS,
 ];
+
 
 // Softer formal tells that Egyptians do write now and then. They count only as
 // supporting evidence, never on their own.
@@ -205,7 +223,6 @@ const CARICATURE_MARKERS: ReadonlyArray<[string, RegExp]> = [
   ["يا زعيم", /يا\s+زعيم/u],
   ["يا كبير", /يا\s+كبير/u],
   ["يا جدع", /يا\s+جدع/u],
-  ["يا فندم", /يا\s+فندم/u],
 ];
 
 // Chat-alphabet Egyptian written in Latin letters: the layer forbids it.
@@ -272,6 +289,14 @@ export function detectEgyptianDrift(text: string): EgyptianDriftReport {
     caricatureHits,
     transliterationHits,
   };
+  // An honorific is a hard fail on its own. The count-based rules below need two strong hits, or one
+  // with no dialect around it, so a warm answer that opens «أهلاً بيك يا فندم» read as clean - which is
+  // exactly what the review found in a recorded answer: the only guard that could have caught it said
+  // it was fine.
+  const honorifics = collectHits(normalized, HONORIFIC_MARKERS);
+  if (honorifics.length > 0) {
+    return { ok: false, verdict: "formal", ...base, formalStrong: [...formalStrong, ...honorifics.filter((hit) => !formalStrong.includes(hit))] };
+  }
   if (caricatureHits.length >= 2 || transliterationHits.length >= 2) {
     return { ok: false, verdict: "caricature", ...base };
   }
