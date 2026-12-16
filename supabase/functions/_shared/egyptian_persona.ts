@@ -146,8 +146,13 @@ const HONORIFIC_MARKERS: ReadonlyArray<[string, RegExp]> = [
   ["تحت أمرك", /تحت\s+أمرك/u],
   // The vocative only: «سيدي جابر» is a district in Cairo and Alexandria, and the guard must not
   // touch it. Review, 16 Dec: «بص يا سيدي، خدمة كذا بسعر مناسب» passed every check.
-  ["يا سيدي", /يا\s+سيدي(?=[\s،.:؛!؟)]|$)/u],
-  ["منوّر", /منوّ?ر/u],
+  ["يا سيدي", /يا\s+سيدي(?![\p{L}])/u],
+  // «سيدي الفاضل» and «سيدي المحترم» carry no «يا» and are the same address. «سيدي جابر» is a district
+  // and keeps its name: the vocative here is followed by a title, a comma or the end of a sentence.
+  ["سيدي الفاضل", /(?:^|[.!؟\n]\s*)سيدي\s+(?:الفاضل|المحترم|العزيز)|(?:^|[.!؟\n]\s*)سيدي\s*،/u],
+  // The opening only: «أوضتك منورة النهاردة» and «البيت منوّر بيك» are the adjective, and the prompt
+  // forbids opening a reply with it. Review, 16 Dec.
+  ["منوّر", /^(?:يا\s+)?منوّ?ر(?:[\s،.!؟]|$)/u],
   ["إيه اللي أقدر أساعدك بيه", /إيه\s+اللي\s+أقدر\s+أساعدك\s+بيه/u],
 ];
 
@@ -274,9 +279,13 @@ export function detectEgyptianDrift(text: string): EgyptianDriftReport {
   const normalized = String(text ?? "").normalize("NFKC").replace(DIACRITICS, "");
   const arabicWords = (normalized.match(ARABIC_WORD) ?? []).length;
   const dialectHits = collectHits(normalized, DIALECT_MARKERS);
-  const formalStrong = collectHits(normalized, FORMAL_STRONG);
-  const formalWeak = collectHits(normalized, FORMAL_WEAK);
-  const caricatureHits = collectHits(normalized, CARICATURE_MARKERS);
+  // The hits are read outside quoted spans, the way the sentence detector reads them: «وتحت أمرك في أي
+  // وقت» is a closing in a letter to a client, and inside «» it is the person's own words, not her
+  // address to him. The word counts above stay on the whole text.
+  const hitSource = withoutProtectedSpans(normalized);
+  const formalStrong = collectHits(hitSource, FORMAL_STRONG);
+  const formalWeak = collectHits(hitSource, FORMAL_WEAK);
+  const caricatureHits = collectHits(hitSource, CARICATURE_MARKERS);
   const latinWords = normalized.match(LATIN_WORD) ?? [];
   const transliterationHits = latinWords.filter((word) => collectHits(word, TRANSLITERATION_MARKERS).length > 0);
   const dialectPer100 = arabicWords > 0 ? (dialectHits.length * 100) / arabicWords : 0;
@@ -293,7 +302,7 @@ export function detectEgyptianDrift(text: string): EgyptianDriftReport {
   // with no dialect around it, so a warm answer that opens «أهلاً بيك يا فندم» read as clean - which is
   // exactly what the review found in a recorded answer: the only guard that could have caught it said
   // it was fine.
-  const honorifics = collectHits(normalized, HONORIFIC_MARKERS);
+  const honorifics = collectHits(hitSource, HONORIFIC_MARKERS);
   if (honorifics.length > 0) {
     return { ok: false, verdict: "formal", ...base, formalStrong: [...formalStrong, ...honorifics.filter((hit) => !formalStrong.includes(hit))] };
   }
@@ -377,6 +386,15 @@ export function needsEgyptianRepair(text: string): boolean {
  */
 // No word boundaries here: JavaScript boundaries are ASCII, so they never match Arabic.
 const WORDING_FIXES: ReadonlyArray<[RegExp, string]> = [
+  // The vocatives. The guard recorded «أنا تمام يا فندم» and the person still read «يا فندم»: on the
+  // chat path this list is the only thing that changes the words, and it had no address in it.
+  // Deleted, not replaced - there is no substitute honorific - and the comma or space it left behind
+  // is cleaned up after.
+  [/\s*،?\s*يا\s+فندم/gu, ""],
+  [/\s*،?\s*يا\s+سيدي(?![\p{L}])/gu, ""],
+  [/\s*،?\s*يا\s+سيدتي(?![\p{L}])/gu, ""],
+  [/\s*،?\s*حضراتك(?:\s+الكريم)?/gu, ""],
+  [/\s*،?\s*وتحت\s+أمرك[^.!؟\n]*/gu, ""],
   [/بينما/gu, "وفي نفس الوقت"],
   [/في حين أن/gu, "وفي نفس الوقت"],
   [/جنيهًا/gu, "جنيه"],
@@ -398,7 +416,15 @@ export function normalizeEgyptianWording(text: string): string {
   let out = String(text ?? "");
   for (const [pattern, replacement] of WORDING_FIXES) out = out.replace(pattern, replacement);
   // A doubled connector reads worse than the formal one it replaced.
-  return out.replace(/وفي نفس الوقت وفي نفس الوقت/gu, "وفي نفس الوقت");
+  out = out.replace(/وفي نفس الوقت وفي نفس الوقت/gu, "وفي نفس الوقت");
+  // What deleting an address leaves behind: a comma at the start of a sentence, a doubled space, or a
+  // space before a full stop. «أنا تمام يا فندم.» reads «أنا تمام.» and «تمام يا سيدي، أنا موجود.»
+  // reads «تمام، أنا موجود.» - the comma the vocative carried stays as the sentence's own.
+  return out
+    .replace(/[ \t]{2,}/gu, " ")
+    .replace(/([.!?؟\n])\s*،\s*/gu, "$1 ")
+    .replace(/\s+([.!?؟])/gu, "$1")
+    .trim();
 }
 
 /**
