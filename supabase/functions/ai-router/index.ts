@@ -1,7 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { classifyProviderAttemptFailure, formatSseDataEvent, formatSseKeepAlive, partialStreamChars, providerStreamTimeoutMs, readOpenAiResponse, shouldRetryIncompleteStream } from "./openai_compat_stream.ts";
-import { isTransientProviderFailure, TRANSIENT_RETRY_WAIT_MS } from "./transient_failure.ts";
-import { findProviderText, PROVIDER_TEXT_REPLACED } from "../_shared/provider_text.ts";
+import { deservesOneMoreAsk, TRANSIENT_RETRY_WAIT_MS } from "./transient_failure.ts";
 import { providerFailureText } from "../_shared/redact.ts";
 import { corsHeadersForRequest } from "../_shared/cors.ts";
 import { buildAgentUsageLedgerRecord } from "./agent_usage_ledger.ts";
@@ -604,7 +603,12 @@ async function openCandidateOnce(candidate: Candidate, controller: AbortControll
       // The provider's own body is not carried raw: the key that made the call travels in a URL on
       // some providers, so an error that quotes the URL quotes the key, and this string goes to a
       // log line as well as to an answer. Redacted where it is built, so every exit is clean.
-      throw new Error(providerFailureText(response?.status ?? 0, body, candidate.apiKey, structuredMode));
+      // The status travels as a number on the error as well as inside the sentence: the retry decides
+      // from the fact, so a provider that words its failure differently cannot change the decision.
+      throw Object.assign(
+        new Error(providerFailureText(response?.status ?? 0, body, candidate.apiKey, structuredMode)),
+        { providerStatus: response?.status ?? 0 },
+      );
     }
     let readyCandidate: ReadyCandidate | null = null;
     const iterator = readOpenAiResponse(response, (inputTokens, outputTokens, providerCostEgp, reasoningTokens) => {
@@ -709,6 +713,10 @@ async function firstReady(candidates: Candidate[], waitMs: number, recordAttempt
       return await openCandidate(attemptCandidate, controller);
     })().catch(async (error) => {
       const errorText = error instanceof Error ? error.message : String(error);
+      // The facts of the failure, kept where the chain can read them without parsing anything.
+      const facts = error as { providerStatus?: number };
+      if (typeof facts.providerStatus === "number") (attemptCandidate as { providerStatus?: number }).providerStatus = facts.providerStatus;
+      else (attemptCandidate as { networkFailure?: boolean }).networkFailure = true;
       if (providerCallStarted) {
         const cancelledByWinner = raceState.winnerSelected && controller.signal.aborted;
         const cancelledByRequest = signal?.aborted === true;
@@ -814,15 +822,6 @@ async function collectCandidate(candidate: ReadyCandidate, maxChars: number, sig
     if (!guard.reason) content += guard.push(sanitizer.finish()).text;
     const tail = guard.finish();
     content += tail.text;
-    // A provider's error string is not something to say to a person. On 16 Dec a 503 closed a turn
-    // and the reply he read was the provider's own message about its own infrastructure. An answer
-    // that IS that body is replaced; an answer that merely mentions an error is left alone, because
-    // he asks about errors for a living.
-    const providerText = findProviderText(content);
-    if (providerText) {
-      console.log(JSON.stringify({ fn: "ai-router", provider_text_in_answer: providerText.marker, model: candidate.model.model_identifier }));
-      return { content: PROVIDER_TEXT_REPLACED, reason: guard.reason };
-    }
     return { content, reason: guard.reason };
   } catch (error) {
     // The stream died mid-answer. Keep how much text had arrived, so the caller can tell an
@@ -6643,7 +6642,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // may only spend what is left after the tail the chain keeps for the candidate that follows. A
     // 4xx that means the request itself is wrong earns nothing here - asking again spends the same
     // allowance on the same refusal.
-    if (!req.signal.aborted && isTransientProviderFailure(lastFreeFailure)) {
+    if (!req.signal.aborted && deservesOneMoreAsk({
+      status: (candidate as { providerStatus?: number }).providerStatus,
+      networkFailure: (candidate as { networkFailure?: boolean }).networkFailure === true,
+    })) {
       const retryBudget = retryAfterTransient({
         now: Date.now(),
         deadline: freeChainDeadline,
