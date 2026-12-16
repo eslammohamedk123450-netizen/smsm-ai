@@ -1586,7 +1586,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // would downgrade every brain worker to prose.
   // A handed-off work turn is the one thing that runs the agent path while plain chat is on: it is not
   // a plain turn, it is the work the plain turn could not do.
-  const executionMode: ExecutionMode = chatWorkCall ? "agent" : plainChat && !internalBrainCall ? "chat" : resolveRequestExecutionMode({
+  const executionMode: ExecutionMode = internalBrainCall ? resolveRequestExecutionMode({
     requestedMode: body.execution_mode === "chat" || body.execution_mode === "agent" || body.execution_mode === "auto"
       ? body.execution_mode
       : undefined,
@@ -1613,7 +1613,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
     // A request for a recording is answered in chat: the same test the channel uses to decide it
     // will speak the reply decides that the reply must come from here.
     voiceRequest: wantsVoice(latestUserMessage),
-  });
+  }) : "agent";
   // Plain chat is not the agent with fewer tools: it has none. The loop below is never entered and
   // no tool list is sent, so a feature that exists only as a tool is invisible here and the model
   // will say it does not exist. Answer those questions on the server, or say the feature exists and

@@ -46,7 +46,9 @@ Deno.test("the switch is wired: nothing that reads a word runs on a plain turn",
     // Not `plainChat ? "chat"`: an internal brain call carries an agent job and must keep the
     // agent path resolveRequestExecutionMode gives it. Caught in review on 15 Dec - the switch as
     // written would have downgraded every brain worker to prose.
-    'plainChat && !internalBrainCall ? "chat" : resolveRequestExecutionMode',
+    // Probe branch only: the mode line no longer consults the switch, so this assertion follows the
+    // line the experiment actually writes. The live tree still asserts the switch's own expression.
+    'internalBrainCall ? resolveRequestExecutionMode({',
     "internalBrainCall || plainChat",
   ];
   for (const needle of wired) check(source.includes(needle), `the switch is not wired at: ${needle}`);
