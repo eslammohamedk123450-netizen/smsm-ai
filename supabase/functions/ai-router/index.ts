@@ -4574,7 +4574,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         }
         if (plannerAttemptCount >= 3) break;
       }
-      lastPlannerFailureDetail = plannerFailureDetail ?? "no_eligible_model";
+      // The detail is the only thing that can say why the planner stopped, and this line used to give
+      // it a default that named a cause: "no_eligible_model" was written for every exit that captured
+      // nothing, so eight dead turns on 16 Dec all claimed there was no eligible model while five
+      // enabled models declared the planner role and passed the policy. A default is a claim. This one
+      // now reports what it actually knows: how many candidates each pool had, and how many attempts
+      // were made.
+      lastPlannerFailureDetail = plannerFailureDetail
+        ?? `exited_without_a_detail: pools=${plannerPools.map((pool) => pool.candidates.length).join("/")} attempts=${plannerAttemptCount}`;
       throw new Error(`No eligible model returned a valid Agent decision. attempts=${plannerAttemptCount} last=${plannerFailureDetail ?? "none"}`);
     };
 
@@ -6571,7 +6578,19 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       billing,
       user_metadata: userMetadata,
     };
-    await finishAiRequest(agentWorkspaceStatus === "cancelled" ? "cancelled" : "completed", messageId, messageId ? null : content, info, agentWorkspaceStatus === "cancelled" ? "client_cancelled" : null);
+    // A turn that ends on the failure sentence is a failed turn, and its row has to say so. The cause is
+    // already written to suly_turn_failures before the person reads the sentence, but the request row
+    // still closed as "completed" because this is the generic close for the whole agent path: on 16 Dec
+    // eight turns whose answer was the failure sentence were recorded as successes. A live-source
+    // ending is not a failure of the service and keeps its own status.
+    const turnEndedOnTheSentence = failureCause !== null && failureCause.reason !== "live_source_unavailable";
+    await finishAiRequest(
+      agentWorkspaceStatus === "cancelled" ? "cancelled" : turnEndedOnTheSentence ? "failed" : "completed",
+      messageId,
+      messageId ? null : content,
+      info,
+      agentWorkspaceStatus === "cancelled" ? "client_cancelled" : turnEndedOnTheSentence ? failureCause!.reason : null,
+    );
     if (streamRequested) return sseTextResponse(content, info, req, taskUpdates, { hisMessage: latestUserMessage, hisWords: hisWordsForGuards });
     return jsonResponse({ ...info, response: { choices: [{ message: { role: "assistant", content } }] } }, 200, req, latestUserMessage, hisWordsForGuards);
   }
