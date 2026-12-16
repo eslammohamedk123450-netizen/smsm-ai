@@ -113,6 +113,11 @@ step "every test under supabase/functions" "$deno_bin" test -A --parallel --node
 printf '\n== gate PASSED: all %s steps green on %s\n' "$steps_run" "$(git rev-parse --short "$sha")"
 if [ -n "$record" ]; then
   mkdir -p "$(dirname "$record")"
-  printf 'GATE PASSED %s tree=%s %s steps=%s\n' "$(git rev-parse "$sha")" "$(git rev-parse "$sha^{tree}")" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$steps_run" > "$record"
+  # The record carries the blob of the gate that produced it, so a record made by a different gate (an
+  # older checkout, a hand-edited one) is not accepted for this commit. `git hash-object` on the file
+  # that actually ran, not on the commit's copy: if the gate was dirty, the two differ and the wrapper
+  # refuses, which is the point.
+  gate_blob="$(git -C "$tree" hash-object scripts/gate.sh)"
+  printf 'GATE PASSED %s tree=%s gate=%s %s steps=%s\n' "$(git rev-parse "$sha")" "$(git rev-parse "$sha^{tree}")" "$gate_blob" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$steps_run" > "$record"
   printf '== record written: %s\n' "$record"
 fi

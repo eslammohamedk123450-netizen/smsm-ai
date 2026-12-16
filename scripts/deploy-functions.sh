@@ -70,18 +70,49 @@ if [ -n "$tip_sha" ] && [ "$tip_sha" != "$sha" ]; then
   fi
 fi
 
-# The gate's step count is a floor, not an equality: the point is that a green record for this exact
-# sha and tree exists and is not truncated, and a hardcoded number makes every new gate step look like
-# a missing gate. 16 Dec: adding the rollback check made seven steps and this wrapper refused a record
-# that was green, which is a guard blocking the work instead of the lie. A truncated record (steps=1)
-# still fails.
-min_steps="${GATE_STEPS:-6}"
-record_steps="$(sed -n 's/^GATE PASSED .* steps=\([0-9][0-9]*\)$/\1/p' "$record" 2>/dev/null | tail -1)"
-if ! grep -qx "GATE PASSED $sha tree=$tree .* steps=[0-9][0-9]*" "$record" \
-  || [ -z "$record_steps" ] || [ "$record_steps" -lt "$min_steps" ]; then
+# The gate's step count and the gate's own identity are read from the commit being deployed, and the
+# record has to match both exactly.
+#
+# 16 Dec, three generations of this line. A hardcoded 6 refused a green record for 0756e5f6 whose gate
+# had run seven steps because a step had just been added: a guard blocking green work. The replacement
+# made it a floor, and a floor is worse: a record from a gate that skipped a step passed, which is the
+# lie the count exists to catch, and `[ 6 -lt abc ]` returns false, so a typo in GATE_STEPS opened the
+# gate (measured: ACCEPT). The count now comes from `git show <rev>:scripts/gate.sh` - the gate that
+# this commit will be checked by, not whatever is checked out - and the record must name the blob of the
+# gate that produced it. There is no GATE_STEPS any more: it existed to patch a hardcoded number, and
+# with the number read from the commit it has nothing left to do but lower the bar.
+gate_steps_expected() {
+  gate_source=$(git show "$1:scripts/gate.sh" 2>/dev/null) || return 2
+  count=$(printf '%s\n' "$gate_source" | grep -cE '^step ') || count=0
+  printf '%s\n' "${count:-0}"
+}
+
+# 0 = a green record for this sha and tree, from this commit's gate, with its exact step count.
+# 1 = no. 2 = the gate at this commit could not be read, which is a refusal, not a pass.
+gate_record_ok() {
+  ok_record=$1
+  ok_sha=$2
+  ok_tree=$3
+  expected=$(gate_steps_expected "$ok_sha") || return 2
+  [ -n "$expected" ] && [ "$expected" -gt 0 ] || return 2
+  gate_blob=$(git rev-parse "$ok_sha:scripts/gate.sh" 2>/dev/null) || return 2
+  [ -n "$gate_blob" ] || return 2
+  grep -qx "GATE PASSED $ok_sha tree=$ok_tree gate=$gate_blob .* steps=$expected" "$ok_record" || return 1
+  return 0
+}
+
+if gate_record_ok "$record" "$sha" "$tree"; then
+  :
+else
+  record_rc=$?
+  if [ "$record_rc" -eq 2 ]; then
+    echo "refusing to deploy $fn: I cannot read the gate at $sha (scripts/gate.sh), so the record cannot be checked." >&2
+    exit 2
+  fi
   echo "refusing to deploy $fn: $record is not a green gate for $sha ($tree)." >&2
   echo "  it says: $(cat "$record" 2>/dev/null || echo '<unreadable>')" >&2
-  echo "  a record this wrapper accepts looks like: GATE PASSED $sha tree=$tree <iso time> steps=$min_steps" >&2
+  echo "  a record this wrapper accepts looks like: GATE PASSED $sha tree=$tree gate=$(git rev-parse "$sha:scripts/gate.sh" 2>/dev/null || echo '<the gate blob at this commit>') <iso time> steps=$(gate_steps_expected "$sha" 2>/dev/null || echo '<the step count in that gate>')" >&2
+  echo "  re-run the gate on this commit if the record predates the gate it names." >&2
   exit 1
 fi
 
