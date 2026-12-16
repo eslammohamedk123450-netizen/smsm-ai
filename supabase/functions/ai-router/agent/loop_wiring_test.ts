@@ -344,3 +344,13 @@ Deno.test("wiring: the leak guard runs on the chat route, not only inside the ag
   check(text.includes("chat_route identifiers="), "the chat leak cause row does not say which route it came from");
   check(agentGuard > 0, "the agent route lost its own leak guard");
 });
+
+Deno.test("wiring: the chat route cuts a today claim that no row backs", async () => {
+  const text = await source();
+  const chatServe = text.indexOf("content = guardChatAnswer(content);");
+  const freshness = text.indexOf("const chatNewest = answerFreshnessDate(content, [], null);");
+  check(chatServe > 0, "the chat serve point moved");
+  check(freshness > chatServe, "the chat route serves a today claim with no freshness check");
+  check(text.includes('recordAnswerGate("freshness_no_todays_row"'), "the cut is not recorded as a gate");
+  check(text.includes("claimsFreshWording(content)"), "the cut does not test whether the answer claims today");
+});

@@ -7466,6 +7466,23 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       });
       content = WITHHELD_TEXT;
     }
+    // A claim that a fact is today's needs a row that is today's, and the chat route had no such
+    // check at all: the freshness gate lived inside the agent block. With no evidence rows on this
+    // route, any "today" wording on a dated fact is cut rather than shipped as today's.
+    const chatToday = ((): string => {
+      try {
+        return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+      } catch {
+        return new Date().toISOString().slice(0, 10);
+      }
+    })();
+    const chatNewest = answerFreshnessDate(content, [], null);
+    if (chatNewest && daysBetween(chatNewest.date, chatToday) > 0 && claimsFreshWording(content)) {
+      const stripped = stripFreshWordingSentences(content);
+      const after = stripped && stripped.trim().length > 0 ? stripped : content;
+      await recordAnswerGate("freshness_no_todays_row", content, after, `newest=${chatNewest.date} today=${chatToday} rows=0`);
+      content = after;
+    }
     // The chat route's serve point. The agent block's price gate never runs here - it sits inside the
     // agent loop - so the rule that a price figure needs a row behind it is applied here too, and it
     // reads rows. The chat route has none today, so a price answer becomes the honest sentence until
