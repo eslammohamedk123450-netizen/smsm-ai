@@ -120,6 +120,8 @@ export function factComesFromTool(fact: string, toolTexts: string[]): boolean {
   return false;
 }
 
+import { taskRequestKey } from "./task_request_key.ts";
+
 export function directLoopTools(deps: ToolSurfaceDeps): LoopTool[] {
   const document: LoopTool = {
     name: "document.read",
@@ -248,7 +250,8 @@ export function directLoopTools(deps: ToolSurfaceDeps): LoopTool[] {
         p_run_at: runAt,
         p_timezone: TASK_TIMEZONE,
         p_source: "chat",
-        p_request_key: ctx.requestKey ?? null,
+        // The message, and which reminder inside it: two reminders in one message are two rows.
+        p_request_key: taskRequestKey(ctx.requestKey, title, runAt),
         // Every task this tool creates is a reminder: one shot, brief equal to the title, at a time.
         // The kind travels in the same call, so the row is born knowing what it is - and the
         // scheduler delivers its line instead of handing the brief to a model that would try to DO

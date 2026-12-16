@@ -6,6 +6,7 @@
 // rows the site's tasks page reads, so a task made in the bot appears on the site and the other way
 // round. Nothing here holds a timer; the schedule lives in the database, in one place.
 import { int, str, fail, type SkillContext, type SkillSpec } from "../types.ts";
+import { taskRequestKey } from "../../../_shared/task_request_key.ts";
 
 export const TASKS_FAMILY = "tasks";
 
@@ -213,7 +214,8 @@ export const TASK_SKILLS: SkillSpec[] = [
         // A one-shot task asked for in chat is a reminder, and the row says so: the scheduler reads
         // the kind, and 'task' meant it delivered a model report instead of the line he asked for.
         p_kind: cadence === "once" ? "reminder" : "task",
-        p_request_key: ctx.requestKey ?? null,
+        // The message, and which reminder inside it: two reminders in one message are two rows.
+        p_request_key: taskRequestKey(ctx.requestKey, title, runAt || ""),
       });
       if (error) return fail("مقدرتش أحفظ المهمة دلوقتي. جرّب تاني بعد شوية.", "create_failed");
 
