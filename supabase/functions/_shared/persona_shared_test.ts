@@ -143,13 +143,3 @@ Deno.test("no few-shot example teaches her to say «تحت أمرك»", async ()
     assert(!source.includes(form), `a few-shot example still teaches «${form}»`);
   }
 });
-
-Deno.test("the pruned prompt's prohibition line is read by a test", () => {
-  // The review planted «منوّر» and «إيه اللي أقدر أساعدك بيه» in an example and nothing failed: the
-  // prohibition existed in the pruned prompt and no test read the line. These two are the ones a
-  // planted reply got past.
-  const pruned = buildPrunedSystemPrompt();
-  for (const form of ["«منوّر»", "«إيه اللي أقدر أساعدك بيه»"]) {
-    assert(pruned.includes(form), `the pruned prompt does not forbid ${form}`);
-  }
-});

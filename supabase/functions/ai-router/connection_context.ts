@@ -47,9 +47,11 @@ export function connectionBlock(state: ConnectionState | null): string {
     // fix something that is not broken, so when the read did not happen the turn may say neither.
     return [
       header,
-      // One instruction, one «الأول»: the two sentences used to say it twice, and the second named
-      // three apps while the block above lists four. Review, 16 Dec.
-      "مش قادر أتأكد من حالة التطبيقات دلوقتي. جرّب أداة التطبيق، ومتقولش إن مفيش اتصال ولا إن فيه اتصال من غير نتيجة أداة، ومتبعتش لينك ربط إلا لو الحالة اتقريت وقالت إن التطبيق مش متصل. ولو حد سأل عن Gmail أو Google Drive أو Google Calendar أو GitHub والحالة مش مقروءة، قولي إنك محتاجة تشوفي الحساب قبل ما تردي، ومتقوليش إن التطبيق مش مربوط.",
+      "مش قادر أتأكد من حالة التطبيقات دلوقتي: جرّب أداة التطبيق الأول، ومتقولش إن مفيش اتصال ولا إن فيه اتصال من غير نتيجة أداة، ومتبعتش لينك ربط إلا لو الحالة اتقريت وقالت إن التطبيق مش متصل.",
+      // Live turn, 16 Dec: «ابعتلي آخر إيميل من بنكي» answered «Gmail مش مربوط بالحساب» with no state
+      // read behind it. Unknown is not disconnected, and the sentence for unknown is about looking,
+      // not about the person's account.
+      "ولو حد سأل عن إيميل أو درايف أو تقويم والحالة مش مقروءة، قولي إنك محتاجة تشوفي الحساب الأول، ومتقوليش إن التطبيق مش مربوط.",
     ].join("\n");
   }
   const parts = LABELS.map(({ key, label }) => {
