@@ -2444,7 +2444,7 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // longer read: two tables that both claim to say what comes first is how a lane ends
   // up serving a model nobody put there.
   const [{ data: settingsRow }, { data: allModels, error: modelsError }, { data: providers, error: providersError }, ...orderResults] = await Promise.all([
-    supabase.from("ai_router_settings").select("free_race_timeout_ms,paid_fallback_enabled,paid_fallback_timeout_ms,max_parallel_free_models,health_auto_restrict_enabled,preflight_probe_enabled,preflight_probe_timeout_ms,preflight_probe_max_models,task_split_enabled,task_split_max_parts,gmail_task_model_id,agent_planner_model_id,agent_summarizer_model_id").eq("id", 1).maybeSingle(),
+    supabase.from("ai_router_settings").select("free_race_timeout_ms,chat_first_model_budget_ms,paid_fallback_enabled,paid_fallback_timeout_ms,max_parallel_free_models,health_auto_restrict_enabled,preflight_probe_enabled,preflight_probe_timeout_ms,preflight_probe_max_models,task_split_enabled,task_split_max_parts,gmail_task_model_id,agent_planner_model_id,agent_summarizer_model_id").eq("id", 1).maybeSingle(),
     supabase.from("ai_models").select("id,name,provider_id,model_identifier,enabled,priority,routing_group,allowed_tiers,capabilities_json,allowed_modes,task_roles,context_window,response_timeout_ms,restriction_failure_threshold,restriction_window_minutes").eq("enabled", true).order("priority", { ascending: false }).limit(500),
     supabase.from("ai_providers").select("id,name,provider_type,base_url,enabled,timeout_seconds,api_key_vault_id").limit(100),
     ...ROUTE_ROLES.map((role) => supabase.rpc("suly_service_model_order", { p_job: role })),
@@ -2504,6 +2504,11 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
 
   const settings = {
     freeRaceTimeoutMs: Math.max(1000, Math.min(30000, Number(settingsRow?.free_race_timeout_ms) || 5000)),
+    // How long the first model in the chat order may take to start answering, read from its own
+    // row rather than from the free-race number every stage shares. The default is a number from
+    // rows, not an opinion: the first chat model's slowest successful turn in its last twenty was
+    // 19,736 ms, and 30,000 is that plus half again. Raising or lowering it is a row edit.
+    chatFirstModelBudgetMs: Math.max(1000, Math.min(90000, Number(settingsRow?.chat_first_model_budget_ms) || 30000)),
     paidFallbackEnabled: settingsRow?.paid_fallback_enabled !== false,
     paidFallbackTimeoutMs: Math.max(1000, Math.min(120000, Number(settingsRow?.paid_fallback_timeout_ms) || 30000)),
     gmailTaskModelId: Number.isSafeInteger(Number(settingsRow?.gmail_task_model_id)) && Number(settingsRow?.gmail_task_model_id) > 0 ? Number(settingsRow?.gmail_task_model_id) : null,
@@ -6747,12 +6752,22 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
   // allowance plus a tail, so a dead horse costs its own wait and the next horse still gets a chance
   // to say its first word. A horse that answers inside its allowance is untouched.
   const freeChainStartedAt = Date.now();
+  // The order decides who answers, so the first horse is given the allowance in its own settings
+  // row and not the free-race number the whole turn shares. A provider or model that declares a
+  // shorter timeout keeps it: the row is a ceiling on the wait, not an order to wait.
+  const firstChatCandidate = boundedFreeCandidates[0] ?? null;
+  const firstHorseBudget = (() => {
+    if (!firstChatCandidate) return settings.freeRaceTimeoutMs;
+    const providerTimeout = Math.max(1000, Math.min(120000, (Number(firstChatCandidate.provider.timeout_seconds) || 30) * 1000));
+    const modelTimeout = Math.max(1000, Math.min(120000, Number(firstChatCandidate.model.response_timeout_ms) || 15000));
+    return Math.max(1000, Math.min(settings.chatFirstModelBudgetMs, providerTimeout, modelTimeout));
+  })();
   // One allowance for the first horse, then one tail per horse behind it, capped at MAX_TAIL_HORSES
   // and at the chain ceiling. One shared tail meant the second candidate consumed everything that
   // was left and the chain ended with three or four models still unheard.
   const freeChainDeadline = chainDeadline(
     freeChainStartedAt,
-    settings.freeRaceTimeoutMs,
+    firstHorseBudget,
     Math.min(MAX_TAIL_HORSES, Math.max(0, boundedFreeCandidates.length - 1)),
   );
   // The reason the last free attempt failed, so a busy provider can be told apart from a wrong
@@ -6769,7 +6784,9 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     const modelTimeout = Math.max(1000, Math.min(120000, Number(candidate.model.response_timeout_ms) || 15000));
     const ownBudget = codeGenerationRequest
       ? providerStreamTimeoutMs(providerTimeout, modelTimeout, true)
-      : Math.max(1000, Math.min(settings.freeRaceTimeoutMs, providerTimeout, modelTimeout));
+      : freeIndex === 0
+        ? firstHorseBudget
+        : Math.max(1000, Math.min(settings.freeRaceTimeoutMs, providerTimeout, modelTimeout));
     // Code generation keeps its own long budgets: a 120s continuation is a designed wait, not a queue.
     const candidateBudget = codeGenerationRequest
       ? ownBudget

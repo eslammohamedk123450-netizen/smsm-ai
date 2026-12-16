@@ -46,7 +46,12 @@ export const CHAIN_CEILING_MS = 30_000;
 export function chainDeadline(startedAtMs: number, perCandidateMs: number, horsesAfter = 1): number {
   const perCandidate = Math.max(0, Math.floor(perCandidateMs));
   const tails = Math.max(0, Math.floor(horsesAfter));
-  const ceiling = Math.max(perCandidate, CHAIN_CEILING_MS);
+  // The ceiling bounds the tails, never the first horse: a caller whose own allowance is larger
+  // keeps that allowance. It also floors at one tail, because a first allowance that reached the
+  // ceiling used to leave every horse behind it at zero - the first horse's own budget is read from
+  // a settings row and can be raised without this arithmetic knowing, and a chain with no tail is
+  // a turn that dies on the first dead horse.
+  const ceiling = Math.max(perCandidate + CHAIN_TAIL_MS, CHAIN_CEILING_MS);
   return Math.floor(startedAtMs) + Math.min(perCandidate + CHAIN_TAIL_MS * tails, ceiling);
 }
 

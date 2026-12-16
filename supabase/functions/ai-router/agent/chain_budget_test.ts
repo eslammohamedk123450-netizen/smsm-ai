@@ -56,7 +56,12 @@ Deno.test("the chat free chain uses the chain deadline, not one allowance per ho
   const end = source.indexOf("if (!winner && !req.signal.aborted", start);
   check(start > 0 && end > start, "the free chain block is not where it was");
   const chain = source.slice(start, end);
-  check(chain.includes("chainDeadline(\n    freeChainStartedAt,\n    settings.freeRaceTimeoutMs,\n    Math.min(MAX_TAIL_HORSES, Math.max(0, boundedFreeCandidates.length - 1)),\n  )"), "the chain deadline is not built from the allowance and the horses behind it");
+  check(chain.includes("chainDeadline(\n    freeChainStartedAt,\n    firstHorseBudget,\n    Math.min(MAX_TAIL_HORSES, Math.max(0, boundedFreeCandidates.length - 1)),\n  )"), "the chain deadline is not built from the first horse's allowance and the horses behind it");
+  // The order decides who answers, so the first horse's allowance is the settings row, not the
+  // number the whole turn shares. A literal here would be a budget nobody can change without a deploy.
+  check(chain.includes("settings.chatFirstModelBudgetMs"), "the first horse's allowance does not come from its own row");
+  check(chain.includes("freeIndex === 0\n        ? firstHorseBudget"), "the first horse is not the one that gets the row's allowance");
+  check(!/\b30_?000\b/.test(chain), "a first-model budget was typed into the chain instead of read from the row");
   check(chain.includes("nextCandidateBudget({ now: Date.now(), deadline: freeChainDeadline, ownBudget, capMs: freeIndex === 0 ? undefined : CHAIN_TAIL_MS })"), "a horse is given its own allowance without asking the chain");
   check(chain.includes("for (const [freeIndex, candidate] of boundedFreeCandidates.entries())"), "the chain no longer knows which horse it is on, so it cannot cap the tails");
   check(chain.includes("if (candidateBudget === null) break;"), "a chain with nothing left still starts another horse");
@@ -104,5 +109,21 @@ Deno.test("an uncapped second horse swallows the chain and a capped one does not
 Deno.test("the ceiling never shrinks the first horse's own allowance", () => {
   const start = 0;
   const deadline = chainDeadline(start, 120000, 3);
-  check(deadline === start + 120000, `a long allowance was cut to ${deadline}ms`);
+  // The ceiling caps the tails, not the first horse: a caller with a long allowance keeps it, and
+  // one tail stays behind it so a dead first horse still has a horse behind it.
+  check(deadline === start + 120000 + CHAIN_TAIL_MS, `a long allowance was cut to ${deadline}ms`);
+});
+
+// The settings row can raise the first horse's allowance to the ceiling itself. When it does, the
+// horses behind it must still be heard from: the arithmetic that makes that true is the floor on
+// the ceiling, and without it a 30s first budget left every tail at zero.
+Deno.test("a first allowance at the settings default still leaves a horse behind it", () => {
+  const start = 0;
+  const allowance = 30000;
+  const deadline = chainDeadline(start, allowance, MAX_TAIL_HORSES);
+  check(deadline === start + allowance + CHAIN_TAIL_MS, `the chain kept ${deadline - start}ms, not the allowance plus one tail`);
+  const first = nextCandidateBudget({ now: start, deadline, ownBudget: allowance, capMs: undefined });
+  check(first === allowance, `the first horse got ${first}ms of its ${allowance}ms`);
+  const second = nextCandidateBudget({ now: start + allowance, deadline, ownBudget: allowance, capMs: CHAIN_TAIL_MS });
+  check(second === CHAIN_TAIL_MS, `the horse behind a dead first horse got ${second}ms`);
 });
