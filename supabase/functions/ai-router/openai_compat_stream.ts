@@ -199,6 +199,27 @@ export function classifyProviderAttemptFailure(
 export const ROUTER_OWN_FAILURE_CODES = ["router_deadline", "client_cancelled", "race_lost", "probe_timeout"] as const;
 const ROUTER_OWN_FAILURE_CODE_SET = new Set<string>(ROUTER_OWN_FAILURE_CODES);
 
+/**
+ * The chat turn asks DeepSeek not to think first.
+ *
+ * Measured on 16 Dec, same day, same accounts: deepseek-v4-flash:free reached its first word in
+ * 8,100ms and finished in 14,877ms across 244 turns, while openai/gpt-oss-20b, which does not think,
+ * reached its first word in 626ms and finished in 1,795ms across 50. The gap is the thinking, not the
+ * network. DeepSeek's own API documents the switch for the OpenAI shape as thinking:{type:"disabled"},
+ * and it is on by default at effort high.
+ *
+ * Only the chat route sends it: the machine-parsed stages want the accuracy thinking buys. Only a
+ * deepseek model gets it, because a field another provider does not know is a 400 we would pay for.
+ */
+export function thinkingDisabledBody(
+  modelIdentifier: string | null | undefined,
+  thinkingOff: boolean,
+): Record<string, unknown> {
+  if (!thinkingOff) return {};
+  if (!/^deepseek/i.test(String(modelIdentifier ?? ""))) return {};
+  return { thinking: { type: "disabled" } };
+}
+
 /** True for a failure the router or its probe caused, never for one the provider caused. */
 export function isRouterOwnFailureCode(code: string | null | undefined): boolean {
   return typeof code === "string" && ROUTER_OWN_FAILURE_CODE_SET.has(code);

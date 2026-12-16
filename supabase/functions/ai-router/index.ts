@@ -1,5 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
-import { attemptFailureCode, classifyProviderAttemptFailure, formatSseDataEvent, formatSseKeepAlive, partialStreamChars, providerStreamTimeoutMs, readOpenAiResponse, shouldRetryIncompleteStream } from "./openai_compat_stream.ts";
+import { attemptFailureCode, classifyProviderAttemptFailure, formatSseDataEvent, thinkingDisabledBody, formatSseKeepAlive, partialStreamChars, providerStreamTimeoutMs, readOpenAiResponse, shouldRetryIncompleteStream } from "./openai_compat_stream.ts";
 import { deservesOneMoreAsk, TRANSIENT_RETRY_WAIT_MS } from "./transient_failure.ts";
 import { providerFailureText } from "../_shared/redact.ts";
 import { corsHeadersForRequest } from "../_shared/cors.ts";
@@ -299,6 +299,8 @@ type Candidate = {
   /** Consecutive failures already recorded against that key, for the slow-switch kinds. */
   keyFailures?: number;
   endpoint: string;
+  /** The chat route asks the provider not to think before answering (see thinkingDisabledBody). */
+  thinkingOff?: boolean;
   requestMessages: ProviderChatMessage[];
   temperature: number;
   maxTokens: number;
@@ -555,6 +557,7 @@ async function openCandidateOnce(candidate: Candidate, controller: AbortControll
       // Nothing in this router offers a tool to a model over the wire, so the only lever left when a
       // serving stack refuses its model's own tool call is to state the empty surface out loud.
       ...(noTools ? noToolsBody() : {}),
+      ...thinkingDisabledBody(candidate.model.model_identifier, candidate.thinkingOff === true),
       });
     };
     // One dispatch point, and the JSON-mode request is a second attempt through the same one: a
@@ -2794,16 +2797,16 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   };
   await prefetchProviderKeys((candidatesFrom as ModelRow[]).concat(orderedWorkerModels, orderedReviewerModels, orderedSummarizerModels));
 
-  const makeCandidates = (models: ModelRow[]): Candidate[] => models.flatMap((model) => {
+  const makeCandidates = (models: ModelRow[], thinkingOff = false): Candidate[] => models.flatMap((model) => {
     const provider = providerById.get(model.provider_id);
     const resolved = modelKeys.get(modelKeyId(model));
     const apiKey = resolved?.apiKey;
     const endpoint = safeChatEndpoint(provider?.base_url);
     if (!provider || !provider.enabled || !apiKey || !endpoint) return [];
-    return [{ model, provider, apiKey, keyId: resolved?.keyId ?? null, keyFailures: resolved?.consecutiveFailures ?? 0, endpoint, requestMessages: providerMessagesForModel(messages, trustedAttachments), temperature, maxTokens, inputTokens: 0, outputTokens: 0, providerCostEgp: null }];
+    return [{ model, provider, apiKey, keyId: resolved?.keyId ?? null, keyFailures: resolved?.consecutiveFailures ?? 0, endpoint, thinkingOff, requestMessages: providerMessagesForModel(messages, trustedAttachments), temperature, maxTokens, inputTokens: 0, outputTokens: 0, providerCostEgp: null }];
   });
 
-  const usableInitial = makeCandidates(candidatesFrom);
+  const usableInitial = makeCandidates(candidatesFrom, true);
   if (basicChatOnly && routingMode === "auto" && usableInitial.length === 0) {
     return await failedResponse(jsonResponse({
       error: "لا يوجد مفتاح API متاح للنماذج المحددة في ترتيب الشات. تحقق من حالة المفتاح ورابط المزود.",

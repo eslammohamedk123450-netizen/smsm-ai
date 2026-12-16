@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { attemptFailureCode, classifyProviderAttemptFailure, extractOpenAiText, isRouterOwnFailureCode, ROUTER_OWN_FAILURE_CODES, extractOpenAiUsage, formatSseDataEvent, formatSseKeepAlive, providerStreamTimeoutMs, readOpenAiResponse, isIncompleteStreamError, partialStreamChars, shouldRetryIncompleteStream } from "./openai_compat_stream.ts";
+import { attemptFailureCode, classifyProviderAttemptFailure, extractOpenAiText, isRouterOwnFailureCode, ROUTER_OWN_FAILURE_CODES, thinkingDisabledBody, extractOpenAiUsage, formatSseDataEvent, formatSseKeepAlive, providerStreamTimeoutMs, readOpenAiResponse, isIncompleteStreamError, partialStreamChars, shouldRetryIncompleteStream } from "./openai_compat_stream.ts";
 
 Deno.test("extracts JSON Chat Completions message content", () => {
   assertEquals(
@@ -289,4 +289,13 @@ Deno.test("the codes health skips are written the same in the database", async (
   for (const code of ROUTER_OWN_FAILURE_CODES) {
     assertEquals(line.includes(`'${code}'`), true, `${code} is missing from the database's skip list`);
   }
+});
+
+Deno.test("the chat route asks deepseek not to think, and nobody else gets the field", () => {
+  assertEquals(thinkingDisabledBody("deepseek-v4-flash:free", true), { thinking: { type: "disabled" } });
+  // Not a deepseek model: an unknown field is a 400 we would pay for.
+  assertEquals(thinkingDisabledBody("openai/gpt-oss-20b", true), {});
+  // Not the chat route: the machine-parsed stages keep the thinking they were chosen for.
+  assertEquals(thinkingDisabledBody("deepseek-v4-flash:free", false), {});
+  assertEquals(thinkingDisabledBody(null, true), {});
 });
