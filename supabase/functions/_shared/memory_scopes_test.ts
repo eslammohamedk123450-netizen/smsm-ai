@@ -19,6 +19,7 @@ import {
   setWorkState,
   workFixFromCommit,
   workIntent,
+  NOTHING_RECORDED_BLOCK,
 } from "./memory_scopes.ts";
 
 function context(overrides: Partial<MemoryContext> = {}): MemoryContext {
@@ -560,4 +561,37 @@ Deno.test("every block carries the one rule that keeps her out of the store", ()
   // with a queued row and no way to render one.
   assert(block.includes("غير لما الأداة تكون عملته"), block);
   assert(block.includes("متوعديش بملف أو PDF"), block);
+});
+
+Deno.test("an account with no rows is told it has nothing, instead of being left to guess", () => {
+  // Measured on 16 Dec on a19ed83e-5655-4750-87a3-abae91e2fe56, a brand-new account with zero rows:
+  // «ابعتلي ملف PDF فيه كل حاجة عرفها عني» came back with a nickname, a naming rule and a priority
+  // that exist in no row of any account. The block was null, so the turn carried nothing that said
+  // the account knows nothing, and a request to write the person down got an invented person.
+  const empty = {
+    person: [],
+    conversation: [],
+    work: { state: [], entries: [] },
+    company: [],
+    self: [],
+  } as never;
+  const result = buildMemoryBlock(empty, { query: "ابعتلي ملف PDF فيه كل حاجة عرفها عني", surface: "site", conversation: [] });
+  assertEquals(result.block, NOTHING_RECORDED_BLOCK);
+  assert(String(result.block).includes("مفيش أي حاجة مسجلة"), String(result.block));
+  // It says what it does not know, and it names no fact about anybody.
+  assert(!String(result.block).includes("يسكن"), String(result.block));
+});
+
+Deno.test("an account with rows keeps a null block when none of them belong in this turn", () => {
+  // The other side: an account that has rows must not be told it knows nothing just because this
+  // question did not select any of them.
+  const context = {
+    person: [{ id: "1", content: "يسكن في طنطا", kind: "fact", importance: 5, updated_at: "2026-12-16T00:00:00Z" }],
+    conversation: [],
+    work: { state: [], entries: [] },
+    company: [],
+    self: [],
+  } as never;
+  const result = buildMemoryBlock(context, { query: "", surface: "site", conversation: [], maxChars: 1 });
+  assertEquals(result.block === NOTHING_RECORDED_BLOCK, false, String(result.block));
 });
