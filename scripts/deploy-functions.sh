@@ -52,6 +52,31 @@ if [ "$head_sha" != "$sha" ]; then
   exit 1
 fi
 
+# ON ORIGIN, OR NOT AT ALL. On 16 Dec the attribution commit 61fa7673 was deployed at 08:41 and
+# reported as live while it existed only in the deployer's worktree: the push had never been run, so
+# for seven minutes production ran code nobody could check out, and every claim resting on that sha
+# was unverifiable. Neither guard above could catch it - the gate runs on a local commit, and HEAD
+# equalled the rev the whole time. This refuses rather than warns: "not on origin" is the state in
+# which nothing else in the ledger can be trusted, and a warning in a scroll of output would not have
+# stopped it.
+#
+# It answers the real question - is this commit in ANY remote branch - not the cheap one: matching the
+# sha against the tips would refuse a good commit that sits behind a tip, which is what every merge
+# produces. So the heads are fetched into the remote-tracking refs and `git branch -r --contains` is
+# asked. A caller with no read access to origin is refused too, with its own message: "could not
+# check" and "checked and fine" must never look alike.
+if ! GIT_TERMINAL_PROMPT=0 git fetch --quiet origin '+refs/heads/*:refs/remotes/origin/*' 2>/dev/null; then
+  echo "refusing to deploy $fn: cannot read origin, so ${short} was not checked against it." >&2
+  echo "  a deploy whose commit is in no remote branch cannot be checked out by anyone else." >&2
+  echo "  give this command read access to origin (git credentials in the environment) and retry." >&2
+  exit 1
+fi
+if [ -z "$(git branch -r --contains "$sha" 2>/dev/null | head -1)" ]; then
+  echo "refusing to deploy $fn: ${short} is not on origin - no remote branch contains it." >&2
+  echo "  push it first: git push origin ${sha}:refs/heads/<branch>" >&2
+  exit 1
+fi
+
 # THE TIP IS origin, NOT HEAD. HEAD is the deployer's own checkout, so comparing against it gave
 # silence to exactly the person the warning exists for - the one deploying the commit they are standing
 # on. If the tip cannot be resolved, say that; silence and "nothing to warn about" must not look alike.
