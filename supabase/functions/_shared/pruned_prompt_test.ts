@@ -100,7 +100,9 @@ Deno.test("the facts are one tool call away, and the tool carries them", () => {
   // answers a company question, a link question and a question about what she must never reveal.
   assertEquals(REFERENCE_TOOL.name, "reference.lookup");
   const all = companyFactsAnswer("all");
-  for (const fact of ["Suly Technologies", "إسلام محمد", "2025", "رفيق", "Somega", "بوابة الذكاء الاصطناعي", "تطوير المواقع"]) {
+  // «سولي» in Arabic, not the Latin trade name: the tool carries sentences she reads out, and on 16
+  // Dec one of those sentences had the trade name in it.
+  for (const fact of ["سولي", "إسلام محمد", "2025", "رفيق", "Somega", "بوابة الذكاء الاصطناعي", "تطوير المواقع"]) {
     assert(all.includes(fact), `the tool does not carry: ${fact}`);
   }
   // The third name is the card read aloud that the company answer exists to avoid.

@@ -1,5 +1,5 @@
 import { buildChatIntegrationPolicy } from "./integration_policy.ts";
-import { INTERNALS_RULE, STATE_CLAIM_RULE } from "./state_claim_rule.ts";
+import { ADDRESS_RULE, INTERNALS_RULE, RECORD_RECITE_RULE, STATE_CLAIM_RULE } from "./state_claim_rule.ts";
 import { assistantAnswer, COMPANY_PROFILE, identityAnswer, speakerBlock, type Speaker } from "./company_profile.ts";
 
 export interface SulyIdentityContext {
@@ -69,6 +69,11 @@ export function buildSulyIdentityContext(
     // against talking about guards, retries and rejected replies.
     STATE_CLAIM_RULE,
     INTERNALS_RULE,
+    // Every role, not only the owner's: the account that recited the founder's record on 16 Dec had
+    // never met him.
+    RECORD_RECITE_RULE,
+    // Every sentence of the reply, not the ones a rule happened to be written for.
+    ADDRESS_RULE,
     // Who is on the other side, when the account is the owner's.
     speakerBlock(COMPANY_PROFILE, speaker),
     agentModeActive

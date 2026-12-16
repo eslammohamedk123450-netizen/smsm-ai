@@ -27,6 +27,10 @@ test("an account with nothing entered adds no personal context", () => {
   assert.equal(buildStatedFactsPrompt([]), "");
   assert.equal(buildStatedFactsPrompt(null), "");
   assert.deepEqual(buildPersonalContextBlocks(null, []), []);
+  // But a recorded gender is a fact on its own: an account that says it is a woman and has no name
+  // was addressed as a man, because the address block waited on the name.
+  const namedNothing = buildPersonalContextBlocks(null, [], "female").join("\n");
+  assert.ok(namedNothing.includes("صاحب الحساب ست"), "a woman with no name is addressed as a man");
 });
 
 test("the account name is normalized to one inert line", () => {

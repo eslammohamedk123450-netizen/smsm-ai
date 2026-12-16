@@ -24,18 +24,25 @@ test("a clean answer is left exactly as written", () => {
 
 test("the identity card answers from one block", () => {
   assert.equal(COMPANY_PROFILE.site, "https://suly.cloud");
-  // The card is one short block on purpose: the company, the year, and the founder by two names, with an
+  // The card is one short block on purpose: the company in Arabic and the founder by two names, with an
   // invitation to ask about a service or a product. It used to read the whole profile aloud - services,
   // products and the third name - and the answer exists to avoid exactly that. The services and products
   // are still there to answer with, in their own blocks, which is what the next assertions check.
-  assert.ok(companyAnswer().includes("Suly Technologies"));
-  assert.ok(companyAnswer().includes(String(COMPANY_PROFILE.founded)));
+  //
+  // Two things left this card on 16 Dec: the Latin trade name, which sat in the middle of an Arabic
+  // sentence, and the founding year, which answered «إيه هي سولي؟» with a date nobody asked for. The
+  // year still has an answer, in the reference entry that owns it.
+  assert.ok(companyAnswer().includes("سولي"));
+  assert.ok(!companyAnswer().includes("Suly Technologies"), "the trade name is in a sentence she says");
+  assert.ok(!companyAnswer().includes(String(COMPANY_PROFILE.founded)), "the year is back in the card");
   assert.ok(companyAnswer().includes("إسلام محمد"));
   assert.ok(!companyAnswer().includes(COMPANY_PROFILE.founderName), "the card must not read the third name aloud");
   assert.ok(!companyAnswer().includes(COMPANY_PROFILE.services[0]), "the card must not list the services");
   assert.equal(siteAnswer(), "الموقع: https://suly.cloud");
   assert.ok(productsBlock().includes(COMPANY_PROFILE.products[0].name), "the products still have their own block");
-  assert.ok(creatorAnswer().includes("2025"));
+  // The year is not in the answer about who made her either, for the same reason: it was read to a
+  // new account on 16 Dec that had asked what the company is, and had not asked when it started.
+  assert.ok(!creatorAnswer().includes(String(COMPANY_PROFILE.founded)), "the year is back in the creator answer");
 });
 
 test("the product lines are the source, and the studio is not a product row", () => {
@@ -63,7 +70,7 @@ test("she is the person's assistant, and the company is what she knows", () => {
   assert.ok(assistantAnswer().includes("مساعدك"));
   assert.ok(assistantAnswer().includes("مش بوت شركة"));
   // The company is still named when it is the question, just never as the self-description.
-  assert.ok(companyAnswer().includes("Suly Technologies"));
+  assert.ok(companyAnswer().includes("سولي"));
   assert.ok(creatorAnswer().includes("اتعملت في"));
   assert.ok(speakerBlock(COMPANY_PROFILE, { isOwner: true }).includes("مش"));
 });

@@ -11,6 +11,7 @@
 // run through each and the answers compared.
 
 import type { Speaker } from "./company_profile.ts";
+import { ADDRESS_RULE } from "./state_claim_rule.ts";
 import { REFERENCE_ENTRIES, REFERENCE_LOOKUP_TOOL, referenceAnswer, renderReferenceBlock } from "./reference_library.ts";
 
 /** The character: the four paragraphs the owner approved on 15 Dec, kept verbatim, plus the hard noes. */
@@ -150,7 +151,9 @@ export function buildPrunedSystemPrompt(
   extraBlocks: ReadonlyArray<string | null | undefined> = [],
   options: PrunedPromptOptions = {},
 ): string {
-  return [PRUNED_IDENTITY, PRUNED_PERSONA, options.carryFacts ? PRUNED_FACTS : null, PRUNED_VISUAL, ...extraBlocks]
+  // ADDRESS_RULE rides on every shape: this mode had no address rule at all, so a reply built here
+  // could address him in the feminine while the same turn on the full path could not.
+  return [PRUNED_IDENTITY, PRUNED_PERSONA, ADDRESS_RULE, options.carryFacts ? PRUNED_FACTS : null, PRUNED_VISUAL, ...extraBlocks]
     .filter((block): block is string => typeof block === "string" && block.trim().length > 0)
     .join("\n\n");
 }
