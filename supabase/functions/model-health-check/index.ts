@@ -250,7 +250,9 @@ async function probeModel(
     return {
       status: "error",
       duration_ms: Date.now() - startedAt,
-      error_code: timedOut ? "model_timeout" : "provider_unreachable",
+      // MAX_PROBE_TIMEOUT_MS is our cap, not the model's: a probe that runs out of our own
+        // window must not count as the model failing three times and getting restricted.
+        error_code: timedOut ? "probe_timeout" : "provider_unreachable",
     };
   } finally {
     clearTimeout(timeoutId);

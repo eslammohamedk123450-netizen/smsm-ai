@@ -1,5 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
-import { classifyProviderAttemptFailure, formatSseDataEvent, formatSseKeepAlive, partialStreamChars, providerStreamTimeoutMs, readOpenAiResponse, shouldRetryIncompleteStream } from "./openai_compat_stream.ts";
+import { attemptFailureCode, classifyProviderAttemptFailure, formatSseDataEvent, formatSseKeepAlive, partialStreamChars, providerStreamTimeoutMs, readOpenAiResponse, shouldRetryIncompleteStream } from "./openai_compat_stream.ts";
 import { deservesOneMoreAsk, TRANSIENT_RETRY_WAIT_MS } from "./transient_failure.ts";
 import { providerFailureText } from "../_shared/redact.ts";
 import { corsHeadersForRequest } from "../_shared/cors.ts";
@@ -725,7 +725,9 @@ async function firstReady(candidates: Candidate[], waitMs: number, recordAttempt
           cancelledByRequest,
           raceDeadlineExpired: raceState.deadlineExpired,
         });
-        const errorCode = status === "cancelled" ? "client_cancelled" : status === "timeout" ? "model_timeout" : status === "empty" ? "empty_response" : "provider_error";
+        // A deadline we set is our failure, not the model's. Naming it router_deadline keeps it out
+        // of the health score and out of auto-restriction (see record_ai_model_attempt).
+        const errorCode = attemptFailureCode(status, { cancelledByWinner, cancelledByRequest, raceDeadlineExpired: raceState.deadlineExpired });
         await recordAttempt(attemptCandidate, status, Math.max(0, Date.now() - startedAtMs), errorCode, errorText, "finished");
       }
       throw error;

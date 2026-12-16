@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { classifyProviderAttemptFailure, extractOpenAiText, extractOpenAiUsage, formatSseDataEvent, formatSseKeepAlive, providerStreamTimeoutMs, readOpenAiResponse, isIncompleteStreamError, partialStreamChars, shouldRetryIncompleteStream } from "./openai_compat_stream.ts";
+import { attemptFailureCode, classifyProviderAttemptFailure, extractOpenAiText, isRouterOwnFailureCode, ROUTER_OWN_FAILURE_CODES, extractOpenAiUsage, formatSseDataEvent, formatSseKeepAlive, providerStreamTimeoutMs, readOpenAiResponse, isIncompleteStreamError, partialStreamChars, shouldRetryIncompleteStream } from "./openai_compat_stream.ts";
 
 Deno.test("extracts JSON Chat Completions message content", () => {
   assertEquals(
@@ -265,4 +265,28 @@ Deno.test("the characters that arrived before a cut are kept with the failure", 
   // Zero is a real measurement - an empty stream - and must not read as "unknown".
   cut.partialChars = 0;
   assertEquals(partialStreamChars(cut), 0);
+});
+
+Deno.test("our own race deadline is recorded as ours, not as the model timing out", () => {
+  const deadline = { cancelledByWinner: false, cancelledByRequest: false, raceDeadlineExpired: true };
+  assertEquals(attemptFailureCode("timeout", deadline), "router_deadline");
+  assertEquals(isRouterOwnFailureCode("router_deadline"), true);
+  // A provider that ran out of its own window is still the model's call to answer for.
+  const providerSlow = { cancelledByWinner: false, cancelledByRequest: false, raceDeadlineExpired: false };
+  assertEquals(attemptFailureCode("timeout", providerSlow), "model_timeout");
+  assertEquals(isRouterOwnFailureCode("model_timeout"), false);
+  assertEquals(isRouterOwnFailureCode("provider_error"), false);
+});
+
+Deno.test("the codes health skips are written the same in the database", async () => {
+  // Two places decide whose failure it is, so a test holds them equal: the router names the code and
+  // record_ai_model_attempt skips it by name. If one list moves without the other, this fails.
+  const sql = await Deno.readTextFile(
+    new URL("../../migrations/20261216203000_our_timeouts_are_not_the_models_failure.sql", import.meta.url),
+  );
+  const line = sql.split("\n").find((row) => row.includes("not in (") && row.includes("router_deadline"));
+  if (!line) throw new Error("record_ai_model_attempt no longer names the codes health skips");
+  for (const code of ROUTER_OWN_FAILURE_CODES) {
+    assertEquals(line.includes(`'${code}'`), true, `${code} is missing from the database's skip list`);
+  }
 });

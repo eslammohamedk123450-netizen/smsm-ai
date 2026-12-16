@@ -191,6 +191,27 @@ export function classifyProviderAttemptFailure(
   return "error";
 }
 
+/**
+ * Whose failure it was. The race deadline is our own cap: it cuts a model that is still working, so
+ * the row has to name it as ours and health must not read it as a verdict on the model. That is how
+ * a 20-second cap once marked a model that was only slow. A provider's own timeout keeps its name.
+ */
+export const ROUTER_OWN_FAILURE_CODES = ["router_deadline", "client_cancelled", "race_lost", "probe_timeout"] as const;
+const ROUTER_OWN_FAILURE_CODE_SET = new Set<string>(ROUTER_OWN_FAILURE_CODES);
+
+/** True for a failure the router or its probe caused, never for one the provider caused. */
+export function isRouterOwnFailureCode(code: string | null | undefined): boolean {
+  return typeof code === "string" && ROUTER_OWN_FAILURE_CODE_SET.has(code);
+}
+
+/** The error code written for an attempt, from the status and who ended it. */
+export function attemptFailureCode(status: ProviderAttemptFailureStatus, context: FailureContext): string {
+  if (status === "cancelled") return "client_cancelled";
+  if (status === "timeout") return context.raceDeadlineExpired ? "router_deadline" : "model_timeout";
+  if (status === "empty") return "empty_response";
+  return "provider_error";
+}
+
 function parseSseFrame(
   data: string,
   onUsage: ProviderUsageReporter,
