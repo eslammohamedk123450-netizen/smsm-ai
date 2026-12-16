@@ -70,11 +70,18 @@ if [ -n "$tip_sha" ] && [ "$tip_sha" != "$sha" ]; then
   fi
 fi
 
-expected_steps="${GATE_STEPS:-6}"
-if ! grep -qx "GATE PASSED $sha tree=$tree .* steps=$expected_steps" "$record"; then
+# The gate's step count is a floor, not an equality: the point is that a green record for this exact
+# sha and tree exists and is not truncated, and a hardcoded number makes every new gate step look like
+# a missing gate. 16 Dec: adding the rollback check made seven steps and this wrapper refused a record
+# that was green, which is a guard blocking the work instead of the lie. A truncated record (steps=1)
+# still fails.
+min_steps="${GATE_STEPS:-6}"
+record_steps="$(sed -n 's/^GATE PASSED .* steps=\([0-9][0-9]*\)$/\1/p' "$record" 2>/dev/null | tail -1)"
+if ! grep -qx "GATE PASSED $sha tree=$tree .* steps=[0-9][0-9]*" "$record" \
+  || [ -z "$record_steps" ] || [ "$record_steps" -lt "$min_steps" ]; then
   echo "refusing to deploy $fn: $record is not a green gate for $sha ($tree)." >&2
   echo "  it says: $(cat "$record" 2>/dev/null || echo '<unreadable>')" >&2
-  echo "  a record this wrapper accepts looks like: GATE PASSED $sha tree=$tree <iso time> steps=$expected_steps" >&2
+  echo "  a record this wrapper accepts looks like: GATE PASSED $sha tree=$tree <iso time> steps=$min_steps" >&2
   exit 1
 fi
 
