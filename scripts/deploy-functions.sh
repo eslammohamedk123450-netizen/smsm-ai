@@ -35,6 +35,21 @@ fi
 tree="$(git rev-parse "$sha^{tree}")"
 # The step count is checked, not assumed: a record from a gate that ran five steps is a gate that
 # skipped one, and the commit message on 220d114a already claimed this was enforced. It was not.
+# (a) THE COARSE WARNING, and it is coarse: this lists the commits between the rev being deployed and
+# the current tip that touched this function's own directory or _shared, which is the code it bundles.
+# It is a diff, not a guess - but it does not know which shared modules this function actually imports,
+# so it over-warns. That is why it warns and does not refuse: a guard that fires on everything is a
+# guard people learn to ignore. The refusal is the import-graph version, and it is not this.
+if [ -n "$(git rev-parse --git-dir 2>/dev/null)" ]; then
+  stale="$(git log --oneline "$sha"..HEAD -- "supabase/functions/$fn" "supabase/functions/_shared" 2>/dev/null | head -10)"
+  if [ -n "$stale" ]; then
+    echo "warning: $fn is being deployed from a commit that is not the tip, and these commits since it" >&2
+    echo "         touched its own directory or _shared - the code it bundles:" >&2
+    printf '%s\n' "$stale" | sed 's/^/         /' >&2
+    echo "         this is the coarse check: it does not know which shared files $fn imports." >&2
+  fi
+fi
+
 expected_steps="${GATE_STEPS:-6}"
 if ! grep -qx "GATE PASSED $sha tree=$tree .* steps=$expected_steps" "$record"; then
   echo "refusing to deploy $fn: $record is not a green gate for $sha ($tree)." >&2
