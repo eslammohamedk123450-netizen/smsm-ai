@@ -52,6 +52,16 @@ export interface EgyptPriceHit {
 export interface EgyptGrounding {
   block: string;
   sources: string[];
+  /**
+   * The priced rows the block offers, in the shape the sources line reads.
+   *
+   * A price answer's numbers do not come from a tool call: this block is built before the model is asked,
+   * so the turn's evidence is empty and the code-rendered sources line had nothing to write from. Measured
+   * on v473, 16 Dec: a dollar answer gave 52.49 with no sources line at all, while a search answer on the
+   * same build carried one. The same rows the block shows are the rows the line is written from, so a price
+   * with no source and a date with no source stop being two different defects.
+   */
+  rows?: Array<{ url: string; title: string; published: string }>;
   kind: "prayer" | "price" | "place";
   /**
    * The prices the block offers, each with the page it came from.
@@ -616,6 +626,9 @@ export async function buildEgyptGrounding(input: {
         block,
         sources: hits.map((hit) => hit.url),
         kind: "price",
+        // Nothing was offered, so there is nothing to cite: no line, rather than a line naming a page the
+        // answer did not use.
+        rows: [],
         figures: [],
         rejected: priced.map((hit) => ({ url: hit.url, kind: hit.kind })),
       };
@@ -652,6 +665,10 @@ export async function buildEgyptGrounding(input: {
     return {
       block,
       sources: ordered.map((hit) => hit.url),
+      // The offered lines, as rows: the same url, the same title, and the date the line carries or "".
+      rows: ordered
+        .filter((hit) => hit.url.trim().length > 0)
+        .map((hit) => ({ url: hit.url.trim(), title: hit.title.trim(), published: hit.published ?? "" })),
       kind: "price",
       // Only the primary numbers: a figure the answer states that is not here has no page behind it a
       // person would accept, and the sentence that carries it is dropped rather than shipped.

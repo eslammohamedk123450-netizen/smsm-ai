@@ -57,6 +57,14 @@ export function sourcesLine(rows: readonly SourceRowForLine[]): string | null {
     .map((row) => ({ url: String(row.url ?? "").trim(), title: String(row.title ?? "").trim(), published: String(row.published ?? "").trim() }))
     .filter((row) => row.url.length > 0);
   if (kept.length === 0) return null;
-  const lines = kept.map((row) => `- ${row.title ? `${row.title} — ` : ""}${row.url}${row.published ? ` (${row.published})` : ""}`);
+  // One line per url. The same page can arrive twice - a search row and a price row are both rows - and
+  // two identical lines read as two sources. The one that carries a date wins, because that is the row the
+  // answer may date itself from.
+  const byUrl = new Map<string, SourceRowForLine>();
+  for (const row of kept) {
+    const existing = byUrl.get(row.url);
+    if (!existing || (!existing.published && row.published)) byUrl.set(row.url, row);
+  }
+  const lines = [...byUrl.values()].map((row) => `- ${row.title ? `${row.title} — ` : ""}${row.url}${row.published ? ` (${row.published})` : ""}`);
   return ["المصادر:", ...lines].join("\n");
 }

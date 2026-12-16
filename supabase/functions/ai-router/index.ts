@@ -6435,7 +6435,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // on T6 on two builds, acceptable citations 0 of 8, on rows that carried a url and a date - the line
     // was still her sentence, and a small model does not reproduce a link it was handed. Last, after her
     // words and after the honesty notes, so nothing she wrote can remove it and nothing cut it short.
-    const sourceLines = sourcesLine(searchRowsFrom(agentEvidence));
+    // The price block's rows are evidence too, and they are not in `agentEvidence` because the block is
+    // built before the model is asked rather than by a tool call. Without them a price answer was the one
+    // answer on this door with no sources line at all.
+    const sourceLines = sourcesLine([...searchRowsFrom(agentEvidence), ...(egyptGrounding?.rows ?? [])]);
     if (sourceLines) content = `${content.trimEnd()}\n\n${sourceLines}`;
     const messageId = await persistAssistantText(supabase, conversationId, user.id, billingTaskId, selected?.model.id ?? null, content, {
       // The store has its own last gate, and it runs on the same evidence the answer was built from.
