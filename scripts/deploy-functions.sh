@@ -35,6 +35,23 @@ fi
 tree="$(git rev-parse "$sha^{tree}")"
 # The step count is checked, not assumed: a record from a gate that ran five steps is a gate that
 # skipped one, and the commit message on 220d114a already claimed this was enforced. It was not.
+# THE TREE MUST BE THE COMMIT. `supabase functions deploy` bundles the working tree, so a deploy from a
+# dirty tree records a commit whose content is not what shipped - and every check built on that number
+# (the gate record, the staleness ledger, the import graph) is then built on a number that lies. This
+# refuses rather than warns, because there is no reading of a dirty deploy that is worth keeping.
+if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
+  echo "refusing to deploy $fn: the working tree has uncommitted changes, and the CLI bundles the tree." >&2
+  echo "  commit them, or deploy a clean checkout of the commit you mean." >&2
+  git status --porcelain | head -10 | sed 's/^/  /' >&2
+  exit 1
+fi
+head_sha="$(git rev-parse HEAD 2>/dev/null || echo '')"
+if [ "$head_sha" != "$sha" ]; then
+  echo "refusing to deploy $fn: HEAD is ${head_sha:0:8} and --rev is ${sha:0:8}." >&2
+  echo "  the CLI bundles the tree at HEAD, so the commit recorded would not be the commit shipped." >&2
+  exit 1
+fi
+
 # THE TIP IS origin, NOT HEAD. HEAD is the deployer's own checkout, so comparing against it gave
 # silence to exactly the person the warning exists for - the one deploying the commit they are standing
 # on. If the tip cannot be resolved, say that; silence and "nothing to warn about" must not look alike.
