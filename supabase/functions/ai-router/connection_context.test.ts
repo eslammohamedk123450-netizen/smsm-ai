@@ -139,3 +139,14 @@ Deno.test("the focus line is per message, and the cached state is not", async ()
   assert(second.includes("الطلب ده فيه Gmail"), "the second turn kept the first turn's subject");
   assert(!second.includes("Google Drive."), second);
 });
+
+Deno.test("the block never tells her to send a link that may not exist", () => {
+  // v478: the line said «ولو محتاج تطبيق مش موصول ابعتله لينك الربط» and the model wrote the promise
+  // with nothing after it. A link sentence is allowed only when a link is in the row.
+  const block = connectionBlock({ googledrive: { connected: false } });
+  assertEquals(block.includes("ابعتله لينك الربط"), false, block);
+  assert(block.includes("ولو مفيش لينك"), block);
+  assert(block.includes("متكتبيش «الرابط التالي»"), block);
+  const unknown = connectionBlock(null);
+  assert(unknown.includes("لينك الربط") === false, unknown);
+});

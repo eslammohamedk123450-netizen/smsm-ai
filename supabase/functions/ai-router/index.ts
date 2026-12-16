@@ -52,7 +52,7 @@ import { isConnectorApprovalBoundToRequest } from "../_shared/connector_approval
 import { approvalContinuationId } from "../_shared/approval_continuation.ts";
 import { buildConnectorSummaryMessages, connectorSummaryRequested, groundSummaryInRecords, type ConnectorRecord } from "../_shared/connector_summary.ts";
 import { buildPlannerIntegrationPolicy, classifyIntegrationRequest, evaluateIntegrationGate, type IntegrationKey } from "../_shared/integration_policy.ts";
-import { connectReply, freshSiteConnectLink, notConnectedTurnReply } from "../_shared/connect_link.ts";
+import { connectReply, freshSiteConnectLink, notConnectedTurnReply, withoutEmptyLinkPromise } from "../_shared/connect_link.ts";
 import { stripForeignLinks } from "../_shared/outbound_links.ts";
 import { isUnclearVoice, isVoiceNote, stripVoiceMarker } from "../_shared/voice_marker.ts";
 import { isVoiceTurn, voiceTurnInstruction } from "../_shared/voice_mode_prompt.ts";
@@ -3222,11 +3222,31 @@ async function handleRequest(req: Request, turnClock: TurnClock = createTurnCloc
   // and the bot answers that it cannot see a connection while an active one exists.
   // A failed read is not silence: the block then says the state is unknown and forbids both claims and
   // a connect link. Without this the turn has no fact at all and answers account state it never read.
-  const connectionContext = await connectionContextFor({
+  let connectionContext = await connectionContextFor({
     userId: user.id,
     message: latestUserMessage,
     readState: async () => readConnectionState(supabase, user.id),
   }).catch(() => null) ?? connectionBlock(null);
+  // The app he named and has not linked gets a real link in the block, minted here and now. Without
+  // this the block told her to send a connect link and the turn had none, so v478 promised «عبر
+  // الرابط التالي» and handed over nothing. A link in the row is the only reason a link sentence is
+  // allowed to exist.
+  {
+    const state = lastConnectionState(user.id);
+    if (state) {
+      for (const { key, label } of servicesNamedIn(latestUserMessage)) {
+        if (state[key]?.connected !== false) continue;
+        const link = await freshSiteConnectLink({
+          rpc: (name: string, args?: Record<string, unknown>) =>
+            Promise.resolve(supabase.rpc(name, args)).then((r) => ({
+              data: (r as { data: unknown }).data,
+              error: (r as { error: unknown }).error,
+            })),
+        }, key, user.id).catch(() => null);
+        if (link) connectionContext += `\n${label}: لينك الربط الجاهز، ابعته زي ما هو من غير أي تغيير:\n${link}`;
+      }
+    }
+  }
 
   // A recording is told apart from a typed message in the voice mode by the marker on the message.
   // Two cases, and they are not the same: a transcript that arrived is read and answered, and a
@@ -6179,6 +6199,20 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       });
     }
     if (agentEvidence.length === 0) {
+      {
+        // A link sentence with no link: v478 promised «عبر الرابط التالي» and handed over nothing.
+        const linkless = withoutEmptyLinkPromise(content);
+        if (linkless.removed) {
+          content = linkless.text;
+          void recordTurnFailure({
+            requestId: billingTaskId,
+            step: "serve",
+            reason: "link_promise_without_link",
+            modelIdentifier: summarizerCandidateUsed?.model.model_identifier ?? "",
+            detail: "a link sentence was written and no link came with it",
+          });
+        }
+      }
       const stripped = stripUnrunActionClaim(content);
       if (stripped.phrase) {
         content = stripped.text;
@@ -7241,6 +7275,19 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         detail: "reply asked him to paste a secret or his mail",
       });
     }
+    {
+      const linkless = withoutEmptyLinkPromise(content);
+      if (linkless.removed) {
+        content = linkless.text;
+        void recordTurnFailure({
+          requestId: billingTaskId,
+          step: "serve",
+          reason: "link_promise_without_link",
+          modelIdentifier: winner.model.model_identifier,
+          detail: "a link sentence was written and no link came with it",
+        });
+      }
+    }
     const plainStripped = stripUnrunActionClaim(content);
     if (plainStripped.phrase) {
       content = plainStripped.text;
@@ -7516,7 +7563,7 @@ import { connectorWritePlan } from "../_shared/connector_write_approval.ts";
 import { readTavilyApiKey, runWebSearchOn, SEARCH_TIME_RANGES, windowDaysForRange } from "../_shared/tavily.ts";
 import { isolateDistributor } from "../_shared/request_distributor.ts";
 import { isConcreteSearchQuery } from "../_shared/search_intent.ts";
-import { connectionCapabilities, connectionContextFor, lastConnectionState } from "./connection_context.ts";
+import { connectionCapabilities, connectionContextFor, lastConnectionState, servicesNamedIn } from "./connection_context.ts";
 import { connectorReadLanded, sameServiceReadTool } from "./read_landed.ts";
 import { readConnectionState } from "./connection_state.ts";
 import { connectionBlock } from "./connection_context.ts";

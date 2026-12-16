@@ -61,7 +61,10 @@ export function connectionBlock(state: ConnectionState | null): string {
   return [
     header,
     parts.join(" · "),
-    "«مش معروف» مش معناها «مش موصول»: جرّب الأداة الأول، ولو محتاج تطبيق مش موصول ابعتله لينك الربط.",
+    // v478, 16 Dec: this line said «ولو محتاج تطبيق مش موصول ابعتله لينك الربط» and the model wrote
+    // the promise with no link, because no link existed in the turn. A link is written only when one
+    // is in the row; otherwise the sentence is the honest one.
+    "«مش معروف» مش معناها «مش موصول»: جرّب الأداة الأول. ولو تطبيق مش موصول وفيه لينك ربط جاهز في السطور فوق، ابعته زي ما هو. ولو مفيش لينك، قولي إنك مش قادرة تربطه دلوقتي، ومتكتبيش «الرابط التالي» ولا أي لينك من عندك.",
   ].join("\n");
 }
 

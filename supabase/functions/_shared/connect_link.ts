@@ -81,3 +81,34 @@ export async function freshSiteConnectLink(
     return null;
   }
 }
+
+/**
+ * A sentence that promises a link, when no link is in the reply.
+ *
+ * v478, 16 Dec: «اربطلي جوجل درايف» came back «يمكنك ربط حساب Google Drive عبر الرابط التالي:» and
+ * then nothing - a promise of an artifact that did not exist, which is worse than saying it cannot be
+ * connected right now. The link is minted by `freshSiteConnectLink` and handed over by
+ * `connectReply`; a model sentence about a link is only true when a URL follows it. So the sentence
+ * goes, and the honest sentence takes its place.
+ */
+const LINK_PROMISE =
+  /(?:الرابط التالي|اللينك التالي|عبر الرابط|عبر اللينك|من خلال الرابط|لينك الربط|رابط الربط|هذا الرابط|هذا اللينك|the link below|following link)/iu;
+
+export const NO_CONNECT_LINK_REPLY =
+  "مش قادرة أربط التطبيق ده دلوقتي. اربط من صفحة الحساب، وبعدها أنفذ الطلب على طول.";
+
+/** The reply with a link promise removed when no link came with it. */
+export function withoutEmptyLinkPromise(text: string): { text: string; removed: boolean } {
+  const original = String(text ?? "");
+  const urls = original.match(/https?:\/\/\S+/giu) ?? [];
+  if (urls.length > 0) return { text: original, removed: false };
+  if (!LINK_PROMISE.test(original)) return { text: original, removed: false };
+  const kept = original
+    .split(/(?<=[.!?؟\n])\s+/u)
+    .filter((sentence) => !LINK_PROMISE.test(sentence))
+    .join(" ")
+    .replace(/[ \t]{2,}/gu, " ")
+    .trim();
+  const letters = kept.replace(/[^\p{L}\p{N}]/gu, "").length;
+  return { text: letters > 0 ? `${kept} ${NO_CONNECT_LINK_REPLY}` : NO_CONNECT_LINK_REPLY, removed: true };
+}
