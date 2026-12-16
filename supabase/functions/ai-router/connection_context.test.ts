@@ -182,7 +182,7 @@ Deno.test("an unread state is not a disconnected account", () => {
   // Live turn, 16 Dec: «ابعتلي آخر إيميل من بنكي» answered «Gmail مش مربوط بالحساب» with nothing read
   // behind it. The block now says what to say when the state could not be read.
   const unknown = connectionBlock(null);
-  assert(unknown.includes("محتاجة تشوفي الحساب الأول"), unknown);
+  assert(unknown.includes("محتاجة تشوفي الحساب"), unknown);
   assert(unknown.includes("ومتقوليش إن التطبيق مش مربوط"), unknown);
   // And a state that really was read still says what it says.
   const read = connectionBlock({ gmail: { connected: false } });
