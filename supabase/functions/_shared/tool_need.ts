@@ -212,6 +212,14 @@ export function needsToolWork(message: string): boolean {
  * produce a friendly sentence. That sentence must never stand as a result, so the router asks this
  * before it shows anything: completed, tool work was required, and no tool step finished.
  */
+/**
+ * A sentence that says plainly there is nothing to hand over: no figure, no page, no result.
+ *
+ * Measured 16 Dec: «مش عارفة السعر النهاردة بالظبط، بيتغيّر على طول» is the honest answer to a price
+ * question, and the guard replaced it with "I understood but did not do it".
+ */
+const honestIgnorance = /(?:مش عارف|مش عارفة|معرفش|مش لاقي|مش لاقية|مش عندي|مش متأكد|مش متأكدة|ما عنديش|مفيش عندي|مش قادر أتأكد)/u;
+
 export function shouldRefuseNoToolCompletion(input: {
   status: string;
   toolStepsCompleted: number;
@@ -238,11 +246,29 @@ export function shouldRefuseNoToolCompletion(input: {
    * Brain call can set this, and the claim checks on the reply still run.
    */
   writtenDeliverable?: boolean;
+  /**
+   * How many evidence rows the turn's own work produced.
+   *
+   * The guard exists to catch a friendly sentence with no work behind it. On 16 Dec it fired twice on
+   * a dollar question whose answer arrived with four source links: the work had happened and left
+   * rows, and the guard counted tool steps instead of rows. A row of evidence is work that happened.
+   */
+  evidenceRowCount?: number;
+  /**
+   * The answer the turn is about to serve. A turn that honestly says it does not know, with no
+   * evidence and no tool step, has answered: the word that made the request look like tool work is
+   * not proof that work was possible.
+   */
+  answer?: string;
 }): boolean {
   if (input.writtenDeliverable === true) return false;
+  if (Math.max(0, Math.floor(input.evidenceRowCount ?? 0)) > 0) return false;
+  const answeredHonestly = honestIgnorance.test(String(input.answer ?? ""));
+  if (answeredHonestly) return false;
   return input.status === "completed" && input.toolWorkRequired && input.toolStepsCompleted === 0 &&
     (input.toolStepsFailed ?? 0) === 0;
 }
+
 
 /** What the person reads when that happens: no claim, no apology theatre, and a way forward. */
 /**

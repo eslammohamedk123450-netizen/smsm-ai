@@ -5660,6 +5660,10 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
       status: loopResult.status,
       toolStepsCompleted,
       toolStepsFailed,
+      // A row of evidence is work that happened. The guard counted tool steps and fired on a sourced
+      // answer twice on 16 Dec; it reads the rows now, and it leaves an honest "I don't know" alone.
+      evidenceRowCount: evidenceRows().length,
+      answer: content,
       // The words, or the family the model itself opened: a door call is the model saying this turn
       // needs that family, so answering with no step leaves the requirement it named unmet.
       toolWorkRequired: toolWorkRequiredFor(stripVoiceMarker(latestUserMessage), routeDecision.door),
@@ -6582,10 +6586,14 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
         durationMs: Date.now() - summarizerCandidateUsed.startedAtMs,
       });
     }
+    // A turn that serves the refusal sentence is not a success, whatever the loop reported. The row
+    // is what a reader uses to say what happened; "success" on a refusal is the defect that muddled
+    // 18:13 tonight.
+    const servedRefusal = Boolean(operationalReply && !figureGateServedHonestSentence) || noToolCompletion;
     await recordEvent(
       selected?.model ?? null,
-      operationalReply && !figureGateServedHonestSentence ? "error" : "success",
-      operationalReply && !figureGateServedHonestSentence ? "agent_operational_outcome" : null,
+      servedRefusal ? "error" : "success",
+      servedRefusal ? (noToolCompletion ? "no_tool_ran_refusal" : "agent_operational_outcome") : null,
     );
     const billing = await finalizeBilling(billingCandidate, content, agentWorkspaceStatus === "cancelled" ? "client_cancelled" : "agent", Boolean(billingCandidate));
     // One answer to "did this turn deliver", shared by the envelope and the records. A withheld answer
