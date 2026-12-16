@@ -7420,6 +7420,15 @@ ${skillResults.map((entry) => `${entry.tool}: ${entry.result}`).join("\n")}`]
     // deterministic, so it costs nothing and cannot make the answer worse; when it strips the whole
     // reply the person gets a sentence, never an empty bubble.
     content = guardChatAnswer(content);
+    // The chat route's serve point. The agent block's price gate never runs here - it sits inside the
+    // agent loop - so the rule that a price figure needs a row behind it is applied here too, and it
+    // reads rows. The chat route has none today, so a price answer becomes the honest sentence until
+    // it can search; that is the agreed cost of never stating an unsourced number.
+    const figureRows = figuresMustHaveRows(content, []);
+    if (figureRows.replaced) {
+      await recordAnswerGate("price_figure_no_rows", content, figureRows.text, `figure=${figureRows.figure} rows=0`);
+      content = figureRows.text;
+    }
     if (!content.trim()) {
       content = EMPTY_ANSWER_SENTENCE;
       void recordTurnFailure({
@@ -7687,7 +7696,7 @@ import { searchRowsFrom, sourcesLine } from "../_shared/sources_line.ts";
 import { staleWorkspaceCutoff, strandedFinalResult, supersededFinalResult } from "./agent/workspace_lifecycle.ts";
 import { answerFreshnessDate, liveFactNewestEvidence, newestSubjectFigure } from "./agent/live_retry.ts";
 import { dropSecondClock, ensureNotTodaysClause } from "./agent/single_date.ts";
-import { ensureFiguresCarryTheirLink, PRICE_NO_LINKED_SOURCE_SENTENCE } from "../_shared/price_answer.ts";
+import { ensureFiguresCarryTheirLink, figuresMustHaveRows, PRICE_NO_LINKED_SOURCE_SENTENCE } from "../_shared/price_answer.ts";
 import { isToolCallRejection, noToolsBody, shouldRetryEmptyAnswer, withNoToolsInstruction } from "./agent/provider_retry.ts";
 import { boundedReviewerEvidence, boundEvidenceResult, evidenceIssues, evidenceRecord, honestyNotes, SINGLE_READ_CHAR_LIMIT } from "./agent/evidence_state.ts";
 import { parseReviewerVerdict } from "./agent/review_verdict.ts";

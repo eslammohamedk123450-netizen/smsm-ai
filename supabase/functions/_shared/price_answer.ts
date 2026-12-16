@@ -97,3 +97,37 @@ export function ensureFiguresCarryTheirLink(
   const text = kept.join("").trim();
   return { text, rewritten, dropped, emptied: text.length === 0 };
 }
+
+export type FigureRowVerdict = {
+  /** What to serve: the answer untouched, or the honest sentence. */
+  text: string;
+  replaced: boolean;
+  /** The first unbacked figure, for the gate row. */
+  figure: string | null;
+};
+
+/**
+ * A price figure that no row backs is not an answer.
+ *
+ * On 16 Dec the chat route served «السعر اللي طلع عندي النهاردة من موقع الأسبوع: 52.49 جنيه للدولار.»
+ * with no source row and no link: the price gate lived inside the agent block, and the chat route
+ * never enters it. The rule belongs at the serve point, on every route, and it reads rows: a number
+ * is allowed only when one of the rows behind the turn carries it.
+ *
+ * With no rows at all - the chat route cannot search today - every price answer becomes the honest
+ * sentence. That is the intended cost: a temporary "I have no sourced figure" beats an invented
+ * number someone builds on.
+ */
+export function figuresMustHaveRows(answer: string, rows: readonly string[]): FigureRowVerdict {
+  const text = String(answer ?? "");
+  const rowText = rows.map((row) => normalizeDigits(String(row ?? ""))).join("\n");
+  const backed = new Set(numbersIn(rowText).map((number) => bare(number)));
+  for (const part of text.split(SPLIT)) {
+    if (!part.trim() || !CURRENCY.test(part)) continue;
+    const numbers = numbersIn(normalizeDigits(part));
+    if (numbers.length === 0) continue;
+    if (numbers.some((number) => backed.has(bare(number)))) continue;
+    return { text: PRICE_NO_LINKED_SOURCE_SENTENCE, replaced: true, figure: numbers[0] };
+  }
+  return { text, replaced: false, figure: null };
+}

@@ -78,3 +78,24 @@ Deno.test("the answer's own shape survives: line breaks and sentence order are k
   assert(result.text.startsWith("أهلاً يا سمسم."), result.text);
   assert(result.text.trimEnd().endsWith("قوللي."), result.text);
 });
+
+Deno.test("a price figure with no row behind it becomes the honest sentence", async () => {
+  const { figuresMustHaveRows, PRICE_NO_LINKED_SOURCE_SENTENCE } = await import("./price_answer.ts");
+  // The exact reply the chat route served on 16 Dec, with no row and no link behind it.
+  const served = "السعر اللي طلع عندي النهاردة من موقع الأسبوع:52.49 جنيه للدولار.";
+  const verdict = figuresMustHaveRows(served, []);
+  assertEquals(verdict.replaced, true);
+  assertEquals(verdict.text, PRICE_NO_LINKED_SOURCE_SENTENCE);
+  assertEquals(verdict.figure, "52.49");
+
+  // The same figure backed by a row is left alone.
+  const backed = figuresMustHaveRows(served, ["البنك المركزي: 52.49 جنيه للدولار - 16 ديسمبر 2026"]);
+  assertEquals(backed.replaced, false);
+  assertEquals(backed.text, served);
+
+  // A row that carries a different number does not back this one.
+  assertEquals(figuresMustHaveRows(served, ["البنك المركزي: 51.20 جنيه"]).replaced, true);
+
+  // A sentence with no currency word is prose that happens to carry a number.
+  assertEquals(figuresMustHaveRows("عندي 52.49 من الحاجات", []).replaced, false);
+});
