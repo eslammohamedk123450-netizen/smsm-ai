@@ -25,12 +25,19 @@ export async function writeMemoryThenPersist(
   write: () => Promise<void>,
   persist: (delivered: string) => Promise<void>,
   text: string,
-): Promise<{ memoryWritten: boolean; text: string }> {
+): Promise<{ memoryWritten: boolean; text: string; persistFailed: boolean }> {
   let memoryWritten = true;
   await write().catch(() => {
     memoryWritten = false;
   });
   const delivered = memoryWritten ? text : `${text}\n\n${MEMORY_FAILED_SENTENCE}`;
-  await persist(delivered).catch(() => {});
-  return { memoryWritten, text: delivered };
+  // A reply row that does not land is reported, not swallowed. Measured 16 Dec: the failure sentence
+  // for an empty answer appeared once in a day of suly_messages, because this catch ate the error and
+  // the turn left no trace. The caller records it; the sentence is still delivered, because a missing
+  // row is not a reason to leave him without an answer.
+  let persistFailed = false;
+  await persist(delivered).catch(() => {
+    persistFailed = true;
+  });
+  return { memoryWritten, text: delivered, persistFailed };
 }

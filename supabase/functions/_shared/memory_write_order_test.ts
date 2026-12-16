@@ -47,3 +47,26 @@ Deno.test("a reply that fails to store does not undo the memory that was written
   assertEquals(wrote, true);
   assertEquals(result.memoryWritten, true);
 });
+
+// A reply row that does not land must be reported, not swallowed.
+//
+// Measured 16 Dec: the empty-answer sentence appeared once in a day of suly_messages. The turn
+// happened, he read an answer, and the table said nothing - because the persist error was caught and
+// dropped. A failure with no record is a failure nobody fixes.
+Deno.test("a persist that throws is reported, and the sentence still goes out", async () => {
+  const result = await writeMemoryThenPersist(
+    async () => {},
+    async () => { throw new Error("insert refused"); },
+    "معلش، مش قادرة أرد دلوقتي.",
+  );
+  if (!result.persistFailed) throw new Error("a failed persist must be reported to the caller");
+  if (result.text !== "معلش، مش قادرة أرد دلوقتي.") throw new Error("he still gets the sentence");
+  if (!result.memoryWritten) throw new Error("the memory write succeeded and must say so");
+});
+
+Deno.test("a persist that lands is not reported as a failure", async () => {
+  let stored = "";
+  const result = await writeMemoryThenPersist(async () => {}, async (delivered) => { stored = delivered; }, "تمام");
+  if (result.persistFailed) throw new Error("a good persist must not be flagged");
+  if (stored !== "تمام") throw new Error("the delivered text must be what was persisted");
+});

@@ -707,7 +707,7 @@ async function recordJudgement(
 async function recordAttempt(
   rest: RestContext,
   input: AgentInput,
-  status: "success" | "error",
+  status: "success" | "error" | "empty",
   durationMs: number,
   code: string | null,
   reason: string | null,
@@ -1473,18 +1473,22 @@ export async function askMinimalChat(
         { providerId: first.providerId },
       ).catch(() => {});
     }
+    const emptyAnswer = loop.text.trim().length === 0;
     const spoken = claimedReminder
       ? REMINDER_NOT_SET_SENTENCE
       : loop.text.trim() || MINIMAL_CHAT_FAILURE_SENTENCE;
-    // The loop's own cost, on the loop's own row: the chat lane's first model, with every call this
-    // turn made summed. Without this the row said a loop turn happened and nothing about what it cost.
+    // An empty answer is not a success. Until 16 Dec this row was written as "success" before the
+    // sentence was even chosen, so a third of the direct path's turns failed while its own record said
+    // they had succeeded - and the only trace was a sentence that never reached the table. The status
+    // is what actually happened, and the cost stays attached to it: a failure that cost money is still
+    // a failure, and the price of it is the number that makes it worth fixing.
     await recordAttempt(
       rest,
       input,
-      "success",
+      emptyAnswer ? "empty" : "success",
       loop.turnMs,
-      null,
-      null,
+      emptyAnswer ? "empty_answer" : null,
+      emptyAnswer ? "the loop returned no text; the turn answered with the failure sentence" : null,
       { model: first.model, modelId: first.id },
       { providerId: first.providerId, promptTokens: loop.promptTokens, completionTokens: loop.completionTokens },
     ).catch(() => {});
@@ -1502,6 +1506,13 @@ export async function askMinimalChat(
     );
     if (!kept.memoryWritten) {
       await recordAttempt(rest, input, "error", loop.turnMs, "memory_write_failed", "the turn answered and its memory write failed")
+        .catch(() => {});
+    }
+    // The reply row is the only record of the turn. When it does not land, the turn still happened and
+    // he still read an answer, so the row that says so is the difference between a missing reply and a
+    // reply nobody wrote down. Swallowing this is how a day of failure sentences went missing.
+    if (kept.persistFailed) {
+      await recordAttempt(rest, input, "error", loop.turnMs, "reply_not_persisted", "the turn answered and its reply row did not land")
         .catch(() => {});
     }
     return { kind: "answered", answer: { ok: true, text: kept.text, model: MINIMAL_CHAT_MODEL, minimal: true } };
