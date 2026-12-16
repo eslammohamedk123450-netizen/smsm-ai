@@ -345,6 +345,28 @@ Deno.test("wiring: the leak guard runs on the chat route, not only inside the ag
   check(agentGuard > 0, "the agent route lost its own leak guard");
 });
 
+Deno.test("wiring: a reply the guard turned into the fallback sentence still writes the empty row", async () => {
+  // «تحت أمرك.» came back from the guard as the fallback sentence, not as an empty string, so the
+  // `!content.trim()` check at the serve point never fired and the turn failed with no row in the log.
+  // The row is what the review reads to say what happened, so the guard's substitution writes it too.
+  const text = await source();
+  const before = text.indexOf("const beforeGuard = content;");
+  const guard = text.indexOf("content = guardChatAnswer(content);");
+  check(before > 0, "the chat serve point no longer keeps what the guard was handed");
+  check(guard > before, "the guard runs before its input is kept, so the comparison reads the wrong text");
+  check(
+    text.includes("if (beforeGuard.trim() && content === EMPTY_ANSWER_SENTENCE) recordEmptyAnswer();"),
+    "a reply that came back as one bare address writes no row",
+  );
+  check(text.includes('reason: "empty_answer"'), "the empty row lost its reason");
+  check(text.includes('detail: "guard_left_nothing"'), "the empty row lost its detail");
+  // One shape for both ways it happens, so the row stays filterable.
+  const rows = text.split('detail: "guard_left_nothing"').length - 1;
+  check(rows === 1, `${rows} places write the row, so the two paths can drift apart`);
+  check(text.includes("const recordEmptyAnswer = (): void => {"), "the row is not one closure both paths call");
+  check((text.split("recordEmptyAnswer();").length - 1) === 2, "the closure is not called from both paths");
+});
+
 Deno.test("wiring: the chat route cuts a today claim that no row backs", async () => {
   const text = await source();
   const chatServe = text.indexOf("content = guardChatAnswer(content);");
