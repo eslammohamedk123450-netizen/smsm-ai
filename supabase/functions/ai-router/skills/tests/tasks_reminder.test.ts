@@ -75,6 +75,24 @@ Deno.test("task.create: a reminder said after ten minutes is a once task ten min
   assert.match(result.text, /أشرب مياه/);
 });
 
+Deno.test("task.create: the same reminder asked twice makes one request key, a different one makes another", async () => {
+  // The caller is the half that was wrong: the key hashed the run time, which is computed from
+  // Date.now() with milliseconds and recomputed on every call, so a retried reminder made a new key
+  // and the dedupe was off. This drives the skill twice with a fresh clock reading in between.
+  const { client, calls } = stubClient(() => ({ ...TASK, title: "أشرب مياه", cadence: "once", at_time: null, next_run_at: new Date(Date.now() + 600_000).toISOString() }));
+  const ctx = { ...ctxFor(client), requestKey: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0" };
+  await runSkill("task.create", { title: "أشرب مياه", brief: "أشرب مياه", cadence: "once", after_minutes: 10 }, ctx);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  await runSkill("task.create", { title: "أشرب مياه", brief: "أشرب مياه", cadence: "once", after_minutes: 10 }, ctx);
+  await runSkill("task.create", { title: "أذاكر", brief: "أذاكر", cadence: "once", after_minutes: 10 }, ctx);
+  await runSkill("task.create", { title: "أشرب مياه", brief: "أشرب مياه", cadence: "once", after_minutes: 20 }, ctx);
+  const keys = calls.filter((entry) => entry.name === "suly_task_create_for").map((entry) => entry.args.p_request_key);
+  assert.equal(keys.length, 4);
+  assert.equal(keys[0], keys[1], "the same reminder asked twice made two request keys, so the dedupe is off");
+  assert.notEqual(keys[0], keys[2], "two different reminders in one message collapsed into one key");
+  assert.notEqual(keys[0], keys[3], "the same reminder at another time collapsed into the first");
+});
+
 Deno.test("task.create: the reminder is named in the description, so the model can find it", () => {
   const skill = getSkill("task.create");
   assert.ok(skill);

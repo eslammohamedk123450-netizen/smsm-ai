@@ -251,7 +251,9 @@ export function directLoopTools(deps: ToolSurfaceDeps): LoopTool[] {
         p_timezone: TASK_TIMEZONE,
         p_source: "chat",
         // The message, and which reminder inside it: two reminders in one message are two rows.
-        p_request_key: taskRequestKey(ctx.requestKey, title, runAt),
+        // What he asked for, not the instant computed from it: the run time carries milliseconds and
+        // is recomputed on every call, so hashing it would give a retried reminder a new key.
+        p_request_key: taskRequestKey(ctx.requestKey, title, `minutes:${Math.round(minutes)}`),
         // Every task this tool creates is a reminder: one shot, brief equal to the title, at a time.
         // The kind travels in the same call, so the row is born knowing what it is - and the
         // scheduler delivers its line instead of handing the brief to a model that would try to DO

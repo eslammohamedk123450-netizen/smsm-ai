@@ -4,7 +4,7 @@
 // عشر دقايق أشرب مياه» was answered with advice to use a reminders app, and no user_tasks row
 // existed afterwards. The pass condition is the row, so every test here asserts what was written.
 
-import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assert, assertEquals, assertNotEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { directLoopTools } from "./direct_loop_tools.ts";
 import { assertNoCommittingTool, type LoopTool, type LoopToolContext } from "./direct_loop.ts";
 
@@ -99,4 +99,28 @@ Deno.test("the reminder is on the surface and the surface still passes the commi
   const { tools } = surface(() => ({ data: [{ id: "x" }], error: null }));
   assertEquals(tools.map((tool) => tool.name), ["task.create", "document.read", "web.search", "memory.save"]);
   assertNoCommittingTool(tools);
+});
+
+Deno.test("the same reminder asked twice makes one request key, and a different reminder makes another", async () => {
+  // The reviewer's catch, and the caller was the wrong half: the tool computed the run time from
+  // Date.now() and the key hashed that instant, so two calls for «بعد عشر دقايق» made two different
+  // keys and the dedupe was off. A pure-function test with a fixed ISO string asserts that a
+  // deterministic function is deterministic and cannot see this. So this drives the real tool twice.
+  const withMessage = { ...ctx, requestKey: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0" };
+  const { tools, calls } = surface(() => ({
+    data: [{ id: "33333333-3333-4333-8333-333333333333", next_run_at: new Date().toISOString() }],
+    error: null,
+  }));
+  const tool = reminder(tools);
+  await tool.run({ title: "أشرب مياه", after_minutes: 10 }, withMessage);
+  // A fresh clock reading between the two calls, which is exactly what broke the key.
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  await tool.run({ title: "أشرب مياه", after_minutes: 10 }, withMessage);
+  await tool.run({ title: "أذاكر", after_minutes: 10 }, withMessage);
+  await tool.run({ title: "أشرب مياه", after_minutes: 15 }, withMessage);
+  const keys = calls.filter((entry) => entry.name === "suly_task_create_for").map((entry) => entry.args.p_request_key);
+  assertEquals(keys.length, 4, "the tool did not write four rows");
+  assertEquals(keys[0], keys[1], "the same reminder asked twice made two request keys, so the dedupe is off");
+  assertNotEquals(keys[0], keys[2], "two different reminders in one message collapsed into one key");
+  assertNotEquals(keys[0], keys[3], "the same reminder at another time collapsed into the first");
 });

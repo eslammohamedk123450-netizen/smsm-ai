@@ -215,7 +215,13 @@ export const TASK_SKILLS: SkillSpec[] = [
         // the kind, and 'task' meant it delivered a model report instead of the line he asked for.
         p_kind: cadence === "once" ? "reminder" : "task",
         // The message, and which reminder inside it: two reminders in one message are two rows.
-        p_request_key: taskRequestKey(ctx.requestKey, title, runAt || ""),
+        // What he asked for, never the instant computed from it: an absolute time hashes its own
+        // words, a relative one hashes the minutes.
+        p_request_key: taskRequestKey(
+          ctx.requestKey,
+          title,
+          String(input.run_at ?? "").trim() ? `at:${String(input.run_at).trim()}` : `minutes:${afterMinutes}`,
+        ),
       });
       if (error) return fail("مقدرتش أحفظ المهمة دلوقتي. جرّب تاني بعد شوية.", "create_failed");
 

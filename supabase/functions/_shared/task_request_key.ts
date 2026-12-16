@@ -28,17 +28,25 @@ function shortHash(value: string): string {
 /**
  * The key for one reminder inside one message.
  *
- * `messageId` is the inbound message the webhook already holds; `title` and `runAt` are the reminder
- * the tool was asked for. A missing message id keeps the old behaviour - no key, no collapse - because
- * a caller with no message cannot say which request it is repeating.
+ * `messageId` is the inbound message the webhook already holds; `title` is what he asked to be
+ * reminded of; `when` is WHAT HE ASKED FOR, not the instant computed from it.
+ *
+ * That distinction is the whole of a bug found after the first version shipped: the callers passed
+ * `new Date(Date.now() + minutes * 60000).toISOString()`, milliseconds included, recomputed on every
+ * call - so the same reminder asked twice made two different keys and the dedupe was off. Hashing the
+ * request («minutes:10», «at:2026-12-16T10:00:00Z») instead of the clock reading makes a retry
+ * collapse and a different reminder go through, which is what the key exists for.
+ *
+ * A missing message id keeps the old behaviour - no key, no collapse - because a caller with no
+ * message cannot say which request it is repeating.
  */
 export function taskRequestKey(
   messageId: string | null | undefined,
   title: string,
-  runAt: string,
+  when: string,
 ): string | null {
   const message = String(messageId ?? "").trim();
   if (!message) return null;
-  const reminder = `${String(title ?? "").replace(/\s+/g, " ").trim()}|${String(runAt ?? "").trim()}`;
+  const reminder = `${String(title ?? "").replace(/\s+/g, " ").trim()}|${String(when ?? "").trim()}`;
   return `${message}:${shortHash(reminder)}`;
 }
