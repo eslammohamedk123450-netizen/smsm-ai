@@ -46,7 +46,9 @@ export class SessionError extends Error {
 interface SessionProviderOptions {
   supabaseUrl: string;
   serviceRoleKey: string;
-  fetchImpl?: FetchLike;
+  /** Required: a path that falls through to the global fetch is a path whose test verdict
+   * depends on the network. */
+  fetchImpl: FetchLike;
   now?: () => number;
   /** Re-mint this many seconds before the token actually expires. */
   refreshSkewSeconds?: number;
@@ -82,7 +84,10 @@ export function createSessionProvider(
 ): SessionProvider {
   const base = options.supabaseUrl.replace(/\/+$/, "");
   const key = options.serviceRoleKey;
-  const fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
+  const fetchImpl = options.fetchImpl;
+  if (typeof options.fetchImpl !== "function") {
+    throw new Error("session needs an injected fetchImpl: this path must never read over the live network");
+  }
   const now = options.now ?? (() => Date.now());
   const skew = (options.refreshSkewSeconds ?? 60) * 1000;
   const cache = new Map<string, UserSession>();

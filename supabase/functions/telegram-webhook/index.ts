@@ -27,14 +27,18 @@ console.log(
 
 const logger = (line: string) => console.log(line);
 
+// Every one of these takes its fetch explicitly: a constructor that falls back to the global fetch is
+// a constructor whose tests read the network.
 const store = new SupabaseStore({
   url: config.supabaseUrl,
   serviceRoleKey: config.serviceRoleKey,
+  fetchImpl: fetch,
 });
 
 const session = createSessionProvider({
   supabaseUrl: config.supabaseUrl,
   serviceRoleKey: config.serviceRoleKey,
+  fetchImpl: fetch,
 });
 
 const telegram = new TelegramClient({
