@@ -254,6 +254,9 @@ function theTurn(reply: Reply): Routes {
     // The classifier's own row: written once per turn, beside the attempt rows. Declared here so the
     // route table stays the one list of every call a turn makes.
     "/rest/v1/tool_execution_logs": accepted(201),
+    // Where a write that failed says so: a rejected classifier row leaves one of these instead of a
+    // silent zero.
+    "/rest/v1/suly_turn_failures": accepted(201),
     [MODEL_URL]: modelRoute(reply),
   };
 }
@@ -555,6 +558,27 @@ Deno.test("a turn writes one classifier row with its verdict and its time", asyn
   assert(typeof body.latency_ms === "number", "the row carried no time");
   assertEquals(JSON.parse(body.result).verdict, "CHAT");
   assertEquals(JSON.parse(body.args).chars, "مسا الفل يا حبي".length);
+});
+
+// A classifier row that cannot be written is said, not swallowed: the reply stands, and the failure
+// lands in suly_turn_failures so "zero rows" can never mean "the write was lost".
+Deno.test("a rejected classifier row is recorded as a failure, and the reply still goes out", async () => {
+  const calls: string[] = [];
+  const answer = await askMinimalChat(
+    deps(said("مسا النور يا حبي، نورت."), {
+      "/rest/v1/tool_execution_logs": () => Promise.resolve(new Response("nope", { status: 500 })),
+    }, calls),
+    input(),
+  );
+  assert(answer.kind === "answered");
+  if (!answer.answer.ok) return;
+  assertEquals(answer.answer.text, "مسا النور يا حبي، نورت.");
+  const failure = calls.filter((entry) => entry.startsWith(`${SUPABASE}/rest/v1/suly_turn_failures`));
+  assertEquals(failure.length, 1, "a rejected classifier row left no failure row");
+  const body = JSON.parse(failure[0].slice(failure[0].indexOf("{")));
+  assertEquals(body.step, "classifier_row");
+  assertEquals(body.user_id, "u1");
+  assert(String(body.reason).includes("classifier row rejected"), "the failure row does not say what was rejected");
 });
 
 Deno.test("a queue that is down costs him nothing he already read", async () => {

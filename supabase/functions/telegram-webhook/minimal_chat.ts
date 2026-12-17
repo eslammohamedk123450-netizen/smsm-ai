@@ -425,7 +425,7 @@ async function recordTurnClassifier(
   reading: TurnClassifierReading,
 ): Promise<void> {
   const failed = reading.raw.startsWith("http_") || reading.raw.startsWith("threw:") || reading.raw === "empty";
-  await rest.fetchImpl(`${rest.base}/rest/v1/tool_execution_logs`, {
+  const response = await rest.fetchImpl(`${rest.base}/rest/v1/tool_execution_logs`, {
     method: "POST",
     headers: restHeaders(rest.service, "return=minimal"),
     body: JSON.stringify({
@@ -435,6 +435,40 @@ async function recordTurnClassifier(
       status: failed ? "error" : "success",
       latency_ms: reading.ms,
       user_id: input.userId,
+      created_at: new Date().toISOString(),
+    }),
+  });
+  // A rejected row is said, not swallowed: the caller turns this into a failure row and a log line.
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(`classifier row rejected: ${response.status} ${detail.slice(0, 200)}`);
+  }
+}
+
+/**
+ * The row that says a write failed.
+ *
+ * `suly_turn_failures` is where a turn's own failure belongs, so a classifier row that could not be
+ * written leaves a row that names it instead of a silent zero. Written with the same client the turn
+ * already holds; if this write fails too, the log line the caller already emitted is the record.
+ */
+async function recordTurnFailure(
+  rest: RestContext,
+  input: AgentInput,
+  step: string,
+  reason: string,
+): Promise<void> {
+  await rest.fetchImpl(`${rest.base}/rest/v1/suly_turn_failures`, {
+    method: "POST",
+    headers: restHeaders(rest.service, "return=minimal"),
+    body: JSON.stringify({
+      request_id: (input as { userMessageId?: string | null }).userMessageId ?? null,
+      user_id: input.userId,
+      conversation_id: input.conversationId ?? null,
+      step,
+      model_identifier: MINIMAL_CHAT_MODEL,
+      reason: reason.slice(0, 200),
+      detail: reason.slice(0, 500),
       created_at: new Date().toISOString(),
     }),
   });
@@ -1344,11 +1378,21 @@ async function askMinimalChatTurn(
   // more. A write that fails is not allowed to cost the reply.
   if (classifierReading) {
     const reading = classifierReading as TurnClassifierReading;
-    await recordTurnClassifier(
-      { base: deps.config.supabaseUrl, service: deps.config.serviceRoleKey, fetchImpl },
-      input,
-      reading,
-    ).catch(() => {});
+    const classifierRest = { base: deps.config.supabaseUrl, service: deps.config.serviceRoleKey, fetchImpl };
+    try {
+      await recordTurnClassifier(classifierRest, input, reading);
+    } catch (error) {
+      // The turn keeps its reply; the missing row is not allowed to be quiet. "Zero rows" has to mean
+      // the classifier was never asked, never that the write was lost.
+      const reason = error instanceof Error ? error.message : String(error);
+      console.error(JSON.stringify({
+        fn: "minimal_chat",
+        event: "classifier_row_failed",
+        verdict: reading.verdict,
+        reason: reason.slice(0, 300),
+      }));
+      await recordTurnFailure(classifierRest, input, "classifier_row", reason).catch(() => {});
+    }
   }
   // A failed insert has one thing to say, and it is not in the memory block the read produced.
   const saveFailed = stamped.attempted && !stamped.saved;
