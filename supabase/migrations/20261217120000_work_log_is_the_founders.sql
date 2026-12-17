@@ -125,6 +125,10 @@ AS $function$
     ) order by updated_at desc) as rows
     from public.suly_work_state
     where project = 'solina'
+      -- The state half of the same slice, and the half that was measured leaking: «router: النسخة
+      -- v282» and the deploy habit are suly_work_state rows. Gating only the entries left this open -
+      -- the probe after the entries gate returned 4 state rows for a non-admin account.
+      and exists (select 1 from public.suly_admins a where a.user_id = p_user_id)
   ),
   company as (
     select jsonb_agg(jsonb_build_object(
