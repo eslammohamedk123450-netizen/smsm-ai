@@ -15,17 +15,25 @@ import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.t
 import { guardChatAnswer } from "./egyptian_persona.ts";
 import { draftInstruction } from "./draft_instruction.ts";
 
-Deno.test("her own words about herself are hers", () => {
-  // The exact reply the live door served, and its neighbours.
-  assertEquals(
-    guardChatAnswer("عشان أقدر أساعدك، محتاج أعرف إيه اللي بيضايقك بالظبط."),
-    "عشان أقدر أساعدك، محتاجة أعرف إيه اللي بيضايقك بالظبط.",
-  );
+Deno.test("her own gender is fixed where «أنا» marks the speaker, and nowhere else", () => {
+  // «أنا» is the anchor, and it is the only shape a rewrite may touch: it is her, talking about herself.
   assertEquals(guardChatAnswer("أنا محتاج أفهم أكتر."), "أنا محتاجة أفهم أكتر.");
-  assertEquals(guardChatAnswer("مش قادر أوصل للحل لوحدي."), "مش قادرة أوصل للحل لوحدي.");
-  // His gender stays his, and a quotation is nobody's to change.
-  assertEquals(guardChatAnswer("إنت محتاج ترتاح شوية."), "إنت محتاج ترتاح شوية.");
-  assertEquals(guardChatAnswer("قال: «محتاج وقت» وده كلامه هو."), "قال: «محتاج وقت» وده كلامه هو.");
+  assertEquals(guardChatAnswer("أنا مش قادر أوصل للحل لوحدي."), "أنا مش قادرة أوصل للحل لوحدي.");
+  // His gender stays his. The second and third lines are the defect this test was written for: the
+  // sentence-opening rule that lived here for a day read «محتاج» as hers because it opened a sentence,
+  // so «وإنت؟ محتاج حاجة؟» came back as «محتاجة» - 2 of 6 live replies on v529 addressed him that way.
+  // The third line is her own sentence and stays masculine now: that case belongs to the prompt rule,
+  // not to a rewrite that cannot tell the two apart. It is asserted unchanged so the trade is visible.
+  for (const said of [
+    "وإنت؟ محتاج حاجة؟",
+    "إنت محتاج ترتاح شوية.",
+    "عشان أقدر أساعدك، محتاج أعرف إيه اللي بيضايقك بالظبط.",
+    "مش قادر أوصل للحل لوحده.",
+  ]) {
+    assertEquals(guardChatAnswer(said), said, `the wording guard rewrote a gender: ${said}`);
+  }
+  // A quotation is his words, and the span guard keeps it out of reach of the «أنا» rule too.
+  assertEquals(guardChatAnswer("قال: «أنا محتاج وقت» وده كلامه هو."), "قال: «أنا محتاج وقت» وده كلامه هو.");
 });
 
 Deno.test("a draft in his voice takes his gender", () => {
