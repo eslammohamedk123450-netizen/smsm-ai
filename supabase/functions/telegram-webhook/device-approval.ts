@@ -21,7 +21,9 @@ import type { FetchLike } from "./telegram_api.ts";
 export interface DeviceApprovalOptions {
   url: string;
   serviceRoleKey: string;
-  fetchImpl?: FetchLike;
+  /** Required: a path that falls through to the global fetch is a path whose test verdict
+   * depends on the network. */
+  fetchImpl: FetchLike;
   now?: () => Date;
 }
 
@@ -60,7 +62,10 @@ export function readTypedDecision(text: string | null | undefined): "approved" |
 export function createDeviceApprovals(options: DeviceApprovalOptions) {
   const base = `${options.url.replace(/\/+$/, "")}/rest/v1`;
   const key = options.serviceRoleKey;
-  const fetchImpl: FetchLike = options.fetchImpl ?? ((input, init) => fetch(input, init));
+  const fetchImpl: FetchLike = options.fetchImpl;
+  if (typeof options.fetchImpl !== "function") {
+    throw new Error("device-approval needs an injected fetchImpl: this path must never read over the live network");
+  }
   const now = options.now ?? (() => new Date());
 
   const headers = (extra: Record<string, string> = {}): Record<string, string> => ({
