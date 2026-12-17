@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
 # The gate, as one command, on a commit.
 #
-# On 16 Dec 2026 the deploy lane published thirteen deploys running one of the six steps below, by
-# hand, and did not know the other five existed. The step it skipped - the model policy check - was
+# On 16 Dec 2026 the deploy lane published thirteen deploys running one of the steps below, by
+# hand, and did not know the others existed. The step it skipped - the model policy check - was
 # red on the tree the whole time. A person cannot be their own gate: the thing you skip is always the
-# thing you did not know about. So the six steps the workflow runs on a tree that would ship are here,
+# thing you did not know about. So the steps the workflow runs on a tree that would ship are here,
 # in the same order, with one verdict at the end and a stop at the first red.
 #
 # It gates a COMMIT, not the directory it happens to stand in. The first version read the working
 # tree, which is the same thing only while the publisher is also the author on the same machine; the
 # moment a deploy is built from a pushed commit, a green gate on a dirty tree is a green light for
-# code that is not going out. The commit is extracted to a temp directory and the six steps run there,
+# code that is not going out. The commit is extracted to a temp directory and the steps run there,
 # so what passes is what ships.
 #
 # Usage:
 #   scripts/gate.sh                 gate HEAD's commit
 #   scripts/gate.sh --rev <rev>     gate that commit (a branch, a tag, a sha)
+#   scripts/gate.sh --branch <name> also compare that branch's base with the live tip (origin/<name>)
 #   scripts/gate.sh --worktree      gate the working tree as it stands, for a run before committing
 #
 # On green it writes .git/gate/<sha>.txt. scripts/deploy-functions.sh refuses to deploy a function
@@ -26,12 +27,19 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 mode="commit"
 rev="HEAD"
-case "${1:-}" in
-  --rev) mode="commit"; rev="${2:?usage: gate.sh --rev <rev>}";;
-  --worktree) mode="worktree";;
-  "") ;;
-  *) echo "usage: gate.sh [--rev <rev> | --worktree]" >&2; exit 2;;
-esac
+# Which branch is going to publish. Named by the caller because the gate stands in a checkout that may
+# have no branch at all; without it the step compares release/v1 with itself, which is a no-op and says
+# so by printing the same sha twice.
+branch_name=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --rev) mode="commit"; rev="${2:?usage: gate.sh --rev <rev>}"; shift 2;;
+    --branch) branch_name="${2:?usage: gate.sh --branch <name>}"; shift 2;;
+    --worktree) mode="worktree"; shift;;
+    "") shift;;
+    *) echo "usage: gate.sh [--rev <rev>] [--branch <name>] [--worktree]" >&2; exit 2;;
+  esac
+done
 
 # Deno is on PATH in CI (setup-deno puts it there) and usually not on a developer's; a gate that
 # fails with "command not found" is a gate people stop running.
@@ -108,6 +116,24 @@ live_tip_check() {
 }
 
 step "the change contains the live tip" live_tip_check "$live_tip_target"
+# The branch going to publish has to sit on the live tip. On 17 Dec three branches reached publish
+# with a base older than the tip; the last would have dropped 280 lines of that day's work and no test
+# could see it, because the suite is green on both trees. The comparison lives in scripts/parent_check.sh
+# so it can be tested on a fixture repository, and it prints both shas on one line either way.
+parent_check() {
+  if [ "$mode" = "worktree" ]; then
+    echo "a working-tree gate is not a commit gate: the branch's parent is not compared"
+    return 0
+  fi
+  sh "$repo_root/scripts/parent_check.sh" "$repo_root" "${branch_ref}" "${LIVE_TIP_REF:-origin/release/v1}"
+}
+
+if [ -n "$branch_name" ]; then
+  branch_ref="origin/${branch_name}"
+else
+  branch_ref="${LIVE_TIP_REF:-origin/release/v1}"
+fi
+step "the branch is based on the live tip" parent_check
 # A rollback file in supabase/migrations would execute as a migration on the next push.
 step "no rollback file in migrations" rollback_check
 # A rollback that cannot run is worse than one that is missing: it reads as an escape hatch and is
