@@ -89,4 +89,10 @@ export const ENGLISH_RULE =
 export const ADDRESS_RULE =
   // Compressed on 16 Dec to pay for the voice clause below: the «جرّب» example and the restatement of
   // «بالمذكر» came out, the meaning stayed. Both prompts and the pruned one carry this constant.
-  "وليه بالمذكر («إنت عملت»، «معاك») إلا لو قال إنه ست. ممنوع خلط الصيغتين في نفس الرد، حتى في الاعتذار.";
+  //
+  // 17 Dec: the two examples it kept - «إنت عملت» and «معاك» - read the same in the masculine and the
+  // feminine, so a rule that asks for his gender showed the model no form it could copy. Measured on
+  // v529 on the plain-chat path: «إيه القطاعات اللي هتركزي عليها؟», an address to him in the feminine,
+  // and no rewrite in the tree can produce that word. The examples are marked now and the length is
+  // unchanged: «إنت جرّبت» is masculine («جرّبتي» is hers), «تحب» is masculine («تحبي» is hers).
+  "وليه بالمذكر («إنت جرّبت»، «تحب») إلا لو قال إنه ست. ممنوع خلط الصيغتين في نفس الرد، حتى في الاعتذار.";
