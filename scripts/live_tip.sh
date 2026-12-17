@@ -25,8 +25,20 @@
 # Exit 1: a deployed sha is missing from the change, or nothing can be established - a refusal either
 #         way, because passing blind is how the five branches got through.
 set -eu
-repo="${1:?usage: live_tip.sh <repo-dir> <rev|--worktree>}"
-target="${2:?usage: live_tip.sh <repo-dir> <rev|--worktree>}"
+repo="${1:?usage: live_tip.sh <repo-dir> <rev|--worktree> [--function <fn>]}"
+target="${2:?usage: live_tip.sh <repo-dir> <rev|--worktree> [--function <fn>]}"
+# The function being deployed, when there is one. deploy-functions.sh deploys one function at a time,
+# and a change for one function must not be held behind another function's newer deploy: comparing all
+# of them turns a one-function fix into "take every commit since the newest deploy of anything", which
+# is the branch-head trap again, one level down.
+only="${GATE_FUNCTION:-}"
+shift 2
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --function) only="${2:?--function needs a name}"; shift 2;;
+    *) echo "live_tip.sh: unknown argument $1" >&2; exit 2;;
+  esac
+done
 ref="${LIVE_TIP_REF:-origin/release/v1}"
 mode="${LIVE_TIP_MODE:-deployed}"
 
@@ -66,6 +78,7 @@ if [ -f "$shas_file" ]; then
   while read -r deployed fn rest; do
     case "$deployed" in ''|'#'*) continue;; esac
     [ -n "${fn:-}" ] || continue
+    if [ -n "$only" ] && [ "$fn" != "$only" ]; then continue; fi
     if ! git -C "$repo" cat-file -e "$deployed^{commit}" 2>/dev/null; then
       echo "$fn is recorded as deployed at $deployed ($shas_file), a commit this checkout does not have - refusing rather than passing blind"
       exit 1
@@ -83,7 +96,7 @@ if [ -f "$shas_file" ]; then
     exit 1
   fi
   if [ "$checked" -gt 0 ]; then
-    echo "the change contains what is deployed for all $checked function(s) in $shas_file"
+    echo "the change contains what is deployed for all $checked function(s) in $shas_file${only:+ (compared $only only)}"
     exit 0
   fi
   echo "$shas_file names no deployed function, so it says nothing"
@@ -99,6 +112,7 @@ checked=0
 stale=""
 for file in $(find "$records" -maxdepth 1 -name '*.txt' -print | sort); do
   fn="$(basename "$file" .txt)"
+  if [ -n "$only" ] && [ "$fn" != "$only" ]; then continue; fi
   deployed="$(awk 'NR==1{print $1}' "$file")"
   if [ -z "$deployed" ] || ! git -C "$repo" cat-file -e "$deployed^{commit}" 2>/dev/null; then
     echo "$fn has a deploy record ($file) whose sha is not in this checkout - refusing rather than passing blind"
@@ -117,5 +131,5 @@ if [ -n "$stale" ]; then
   echo "the change does not contain what is deployed for:$stale"
   exit 1
 fi
-echo "the change contains what is deployed for all $checked function(s) with a record"
+echo "the change contains what is deployed for all $checked function(s) with a record${only:+ (compared $only only)}"
 exit 0

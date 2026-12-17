@@ -16,6 +16,10 @@
 # Usage:
 #   scripts/gate.sh                 gate HEAD's commit
 #   scripts/gate.sh --rev <rev>     gate that commit (a branch, a tag, a sha)
+#   scripts/gate.sh --rev <rev> --function <name>
+#                                   the same, for one function's publish: the live-tip step compares that
+#                                   function's deployed sha, not every function's
+#   scripts/gate.sh --branch <name> also compare that branch's base with the live tip (origin/<name>)
 #   scripts/gate.sh --worktree      gate the working tree as it stands, for a run before committing
 #
 # On green it writes .git/gate/<sha>.txt. scripts/deploy-functions.sh refuses to deploy a function
@@ -26,12 +30,24 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 mode="commit"
 rev="HEAD"
-case "${1:-}" in
-  --rev) mode="commit"; rev="${2:?usage: gate.sh --rev <rev>}";;
-  --worktree) mode="worktree";;
-  "") ;;
-  *) echo "usage: gate.sh [--rev <rev> | --worktree]" >&2; exit 2;;
-esac
+# The function being deployed, when the gate is run for one function's publish. The live-tip step then
+# compares that function's deployed sha instead of every function's, so a fix for one is not held behind
+# another's newer deploy.
+gate_function="${GATE_FUNCTION:-}"
+# Which branch is going to publish. Named by the caller because the gate stands in a checkout that may
+# have no branch at all; without it the step compares release/v1 with itself, which is a no-op and says
+# so by printing the same sha twice.
+branch_name=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --rev) mode="commit"; rev="${2:?usage: gate.sh --rev <rev>}"; shift 2;;
+    --branch) branch_name="${2:?usage: gate.sh --branch <name>}"; shift 2;;
+    --worktree) mode="worktree"; shift;;
+    --function) gate_function="${2:?usage: gate.sh --function <name>}"; shift 2;;
+    "") shift;;
+    *) echo "usage: gate.sh [--rev <rev>] [--branch <name>] [--worktree] [--function <name>]" >&2; exit 2;;
+  esac
+done
 
 # Deno is on PATH in CI (setup-deno puts it there) and usually not on a developer's; a gate that
 # fails with "command not found" is a gate people stop running.
@@ -104,7 +120,11 @@ rollback_check() {
 # be tested on a fixture repository, which is the only way to prove it refuses: the case it must catch
 # is a stale ref that passes, and a test that only ever sees the real repo cannot build that case.
 live_tip_check() {
-  sh "$repo_root/scripts/live_tip.sh" "$repo_root" "$1"
+  if [ -n "$gate_function" ]; then
+    sh "$repo_root/scripts/live_tip.sh" "$repo_root" "$1" --function "$gate_function"
+  else
+    sh "$repo_root/scripts/live_tip.sh" "$repo_root" "$1"
+  fi
 }
 
 step "the change contains the live tip" live_tip_check "$live_tip_target"

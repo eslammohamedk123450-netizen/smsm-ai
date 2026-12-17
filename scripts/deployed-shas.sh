@@ -87,12 +87,17 @@ if not isinstance(rows, list) or not rows:
     sys.exit("deployed-shas: deploy_log answered nothing, so the file was not written")
 
 def rank(row):
-    """The newest deploy of a slug. A NULL version is older than any numbered deploy, whatever its
-    timestamp says: 70 rows in the log carry one, and trusting the database's ordering put three
-    functions on a commit they are not running."""
+    """The newest deploy of a slug, by when it was deployed. The version only breaks a tie.
+
+    17 Dec, two shapes in the same log. Seventy rows carry a NULL version, and ordering by version
+    descending put them first: three functions came back on a commit they are not running. Then a
+    rollback wrote its row without a version at all, and that row is the newest true thing that
+    happened - so "a NULL version never wins" was the wrong rule too, and would have kept answering
+    the pre-rollback commit. The timestamp is what a deploy actually records; a row with no version is
+    a recording defect to report, not a deploy to ignore."""
     version = row.get("version")
-    at = row.get("deployed_at") or ""
-    return (1 if isinstance(version, int) else 0, version if isinstance(version, int) else 0, str(at))
+    at = str(row.get("deployed_at") or "")
+    return (at, 1 if isinstance(version, int) else 0, version if isinstance(version, int) else 0)
 
 winners = {}
 for row in rows:
@@ -102,7 +107,7 @@ for row in rows:
     if slug not in winners or rank(row) > rank(winners[slug]):
         winners[slug] = row
 
-lines = ["# <sha> <function> - the newest deploy_log row per slug (a NULL version never wins)"]
+lines = ["# <sha> <function> - the newest deploy_log row per slug, by deployed_at"]
 skipped = []
 kept = 0
 for slug in sorted(winners):
@@ -111,6 +116,10 @@ for slug in sorted(winners):
         continue
     lines.append(f"{winners[slug]['sha']} {slug}")
     kept += 1
+    if not isinstance(winners[slug].get("version"), int):
+        sys.stderr.write(
+            "deployed-shas: %s's newest row has no version; the record is incomplete, and this line comes from its sha and time\n" % slug
+        )
 
 if kept == 0:
     sys.exit("deployed-shas: no slug in the log is a function in this tree, so the file was not written")

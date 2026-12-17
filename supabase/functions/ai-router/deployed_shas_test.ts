@@ -41,7 +41,7 @@ const ROWS = [
   { slug: "bench-tools", sha: "e1e8df530000", version: 10, deployed_at: "2026-12-17T11:00:00Z" },
 ];
 
-Deno.test("a NULL version never wins over a numbered deploy", () => {
+Deno.test("the newest deploy wins, whatever its version says", () => {
   const { dir, json } = fixture(ROWS);
   const result = run([`--from-json=${json}`, "--print"], dir);
   if (result.code !== 0) throw new Error(`the script refused the lane's own rows: ${result.err}`);
@@ -50,7 +50,7 @@ Deno.test("a NULL version never wins over a numbered deploy", () => {
   if (byFn.get("ai-router") !== "fd490d74bbbb") throw new Error(`ai-router points at ${byFn.get("ai-router")}, not fd490d74`);
   if (byFn.get("telegram-webhook") !== "4e7fd3b5cccc") throw new Error(`telegram-webhook points at ${byFn.get("telegram-webhook")}, not 4e7fd3b5`);
   if (byFn.get("site-chat") !== "175e6cb1dddd") throw new Error(`site-chat points at ${byFn.get("site-chat")}, not 175e6cb1`);
-  if (lines.some((line) => line.startsWith("f21102a9aaaa"))) throw new Error("the NULL-version commit was written as a deploy");
+  if (lines.some((line) => line.startsWith("f21102a9aaaa"))) throw new Error("an older row won on its version alone");
 });
 
 Deno.test("a slug the tree does not have is left out, and said out loud", () => {
@@ -76,4 +76,18 @@ Deno.test("without a token it refuses rather than comparing against nothing", ()
   const result = run([], dir);
   if (result.code === 0) throw new Error("the script wrote a file with no way to know what is deployed");
   if (!result.err.includes("no SUPABASE_ACCESS_TOKEN")) throw new Error(result.err);
+});
+
+Deno.test("a rollback row with no version is still the newest deploy, and its defect is reported", () => {
+  // 17 Dec: the rollback of ai-router wrote its row without a version. "A NULL version never wins"
+  // then answered the pre-rollback commit - the same wrong answer, from the opposite rule.
+  const { dir, json } = fixture([
+    { slug: "ai-router", sha: "4e7fd3b5cccc", version: 561, deployed_at: "2026-12-17T15:48:00Z" },
+    { slug: "ai-router", sha: "fd490d74bbbb", version: null, deployed_at: "2026-12-17T18:20:00Z" },
+  ]);
+  const result = run([`--from-json=${json}`, "--print"], dir);
+  if (result.code !== 0) throw new Error(result.err);
+  const line = result.out.split("\n").find((entry) => entry.endsWith(" ai-router"));
+  if (!line?.startsWith("fd490d74bbbb")) throw new Error(`the rollback was ignored: ${line}`);
+  if (!result.err.includes("no version")) throw new Error(`the incomplete row was not reported: ${result.err}`);
 });

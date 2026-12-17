@@ -154,3 +154,37 @@ Deno.test("the deployed-shas file decides, and a function missing from it is ref
   check(bad.code === 1, `a sha this checkout does not have passed: ${bad.out}`);
   check(bad.out.includes("telegram-webhook"), `the refusal does not name the function: ${bad.out}`);
 });
+
+// 17 Dec, second scope correction: the step compared every deployed function, so a fix for one was held
+// behind another function's newer deploy - the branch-head trap one level down. deploy-functions.sh
+// deploys one function at a time, so the step takes the function being deployed and compares that one.
+
+Deno.test("a function-scoped gate compares only the function being deployed", () => {
+  const { dir, old, live, branch } = fixture();
+  const shas = `${dir}/deploy-shas.txt`;
+  // ai-router is deployed at a commit the branch contains; telegram-webhook is deployed at one it does not.
+  Deno.writeTextFileSync(shas, `${old} ai-router\n${live} telegram-webhook\n`);
+
+  const all = script(dir, branch, { DEPLOYED_SHAS_FILE: shas });
+  check(all.code === 1, `the unscoped comparison passed, so this test proves nothing: ${all.out}`);
+  check(all.out.includes("telegram-webhook"), all.out);
+
+  const scoped = script(dir, branch, { DEPLOYED_SHAS_FILE: shas, GATE_FUNCTION: "ai-router" });
+  check(scoped.code === 0, `a fix for ai-router was held behind telegram-webhook: ${scoped.out}`);
+  check(scoped.out.includes("compared ai-router only"), `the pass does not say it was scoped: ${scoped.out}`);
+  check(!scoped.out.includes("telegram-webhook"), `a scoped run still compared another function: ${scoped.out}`);
+
+  // And the scope cannot be used to dodge: the same flag on the function that is behind still refuses.
+  const behind = script(dir, branch, { DEPLOYED_SHAS_FILE: shas, GATE_FUNCTION: "telegram-webhook" });
+  check(behind.code === 1, `the scope let a stale function through: ${behind.out}`);
+});
+
+Deno.test("the --function argument works as well as the environment", () => {
+  const { dir, old, branch } = fixture();
+  const shas = `${dir}/deploy-shas.txt`;
+  Deno.writeTextFileSync(shas, `${old} ai-router\n`);
+  const result = new Deno.Command("sh", { args: [SCRIPT, dir, branch, "--function", "ai-router"], env: { DEPLOYED_SHAS_FILE: shas }, stdout: "piped", stderr: "piped" }).outputSync();
+  const out = new TextDecoder().decode(result.stdout);
+  check(result.code === 0, out);
+  check(out.includes("compared ai-router only"), out);
+});
